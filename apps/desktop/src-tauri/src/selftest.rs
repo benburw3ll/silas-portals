@@ -26,7 +26,8 @@
 // fallback page while core is held, the gate opening no hub then, the page back after and the
 // scene's hub following with core's page). slotOpen (#472): a portal's body under its slot
 // (slot_open_check). slotCard (ADR-0032): the example portal's card in a slot window of its own
-// (slot_card_check).
+// (slot_card_check). console (#695): the console placed by a stand-in style, its region, a body
+// in its pane, open and close, and the command bar refused without a click (console_check).
 // The scene stages run in the gate's style as placed (#594), reported as `style`: in the door a
 // body opens in the doorway as a rectangle with no region, and the door never grows.
 // In both modes, finding (#505): the finding hotkey's capture is the gate monitor's work area in
@@ -808,6 +809,10 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         |p| slot_open_check(app, p),
     );
     let slot_card = slot_card_check(app, &widgets, user_app);
+    let console = portal.as_deref().map_or_else(
+        || json!({ "ok": none, "skipped": "no portal" }),
+        |p| console_check(app, p),
+    );
     let focus_one = if none {
         json!({ "ok": true, "skipped": "no portal" })
     } else {
@@ -863,6 +868,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         && portal_page["ok"] == true
         && slot_open["ok"] == true
         && slot_card["ok"] == true
+        && console["ok"] == true
         && rects["ok"] == true
         && moved["ok"] == true;
 
@@ -933,6 +939,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         "portalPage": portal_page,
         "slotOpen": slot_open,
         "slotCard": slot_card,
+        "console": console,
         "rects": rects,
         "monitorUnplugged": moved,
         "msToSceneShown": shown_ms,
@@ -1427,6 +1434,96 @@ fn slot_open_check(app: &AppHandle, portal: &str) -> Value {
     })
 }
 
+/// The console (#695), placed by the self-test's stand-in style whatever the home's setting:
+/// its rectangles inside the work area, the region the strip alone while closed and the body too
+/// while open, a body opening the console and taking the pane's rect with `place=pane` in its
+/// address, closing the console closing that body, and the command bar refused while the owner's
+/// app has the foreground. The home's own style comes back after.
+fn console_check(app: &AppHandle, portal: &str) -> Value {
+    let label = format!("{WIDGET_PREFIX}{portal}");
+    let _ = scene::request_focus(app, None, false);
+    scene::use_style(app, Some(geo::GateStyle::Console));
+    sleep(Duration::from_millis(300));
+    let scene_h = scene_hwnd(app);
+    // A point in the middle of a rect, from the scene window's top-left.
+    let mid = |m: &Monitor, r: &geo::LRect| {
+        let p = scene_physical(m, r);
+        (p.x - m.work.x + p.width / 2, p.y - m.work.y + p.height / 2)
+    };
+    let hits = |m: &Monitor, r: &geo::LRect| {
+        let (x, y) = mid(m, r);
+        region::contains(scene_h, x, y)
+    };
+    let shut = scene::console(app).zip(scene::placed(app));
+    let (closed_ok, inside) = shut.as_ref().map_or((false, false), |(c, (m, _))| {
+        let work = geo::scene_work(m);
+        let inside = [c.panel, c.strip, c.body, c.rail, c.pane]
+            .iter()
+            .chain(&c.tiles)
+            .all(|r| r.inside(&work));
+        let tiles = c.tiles.iter().all(|t| hits(m, t));
+        (
+            !c.open && hits(m, &c.panel) && !hits(m, &c.pane) && tiles,
+            inside,
+        )
+    });
+    let rects = scene_rects_check(app);
+
+    // A body opens the console and takes the pane.
+    let opened = scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
+    let w = app.get_webview_window(&label);
+    let in_pane = scene::place_of(app, &label) == Some(scene::FocusPlace::Pane);
+    let address = w
+        .as_ref()
+        .and_then(|w| w.url().ok())
+        .is_some_and(|u| u.as_str().ends_with("place=pane"));
+    let h = w.as_ref().map_or(0, hwnd);
+    let open = scene::console(app).zip(scene::placed(app));
+    let (open_ok, at_pane) = open.as_ref().map_or((false, false), |(c, (m, _))| {
+        let at = rect_of(h).is_some_and(|g| near(g, scene_physical(m, &c.pane)));
+        (c.open && hits(m, &c.pane), at)
+    });
+    let no_region = h != 0 && !region::has(h);
+
+    // Closing the console closes the body in the pane; opening and closing it again sends new
+    // rectangles each time.
+    let closes = scene::set_console(app, false).is_ok();
+    sleep(Duration::from_millis(300));
+    let body_closed = scene::focus_plugin(app).is_none() && widget_windows(app).is_empty();
+    let reopened =
+        scene::set_console(app, true).is_ok() && scene::console(app).is_some_and(|c| c.open);
+    let shut_again =
+        scene::set_console(app, false).is_ok() && scene::console(app).is_some_and(|c| !c.open);
+
+    // The command bar: refused while the owner's app, not the scene, has the foreground.
+    let bar_refused = focus::foreground() != scene_h
+        && scene::show_bar(app).is_err()
+        && app.get_webview_window(crate::bar::BAR).is_none();
+
+    let _ = scene::request_focus(app, None, false);
+    scene::use_style(app, None);
+    sleep(Duration::from_millis(300));
+    let restored = scene::console(app).is_none();
+    json!({
+        "ok": closed_ok && inside && rects["ok"] == true && opened && in_pane && address
+            && open_ok && at_pane && no_region && closes && body_closed && reopened
+            && shut_again && bar_refused && restored,
+        "closedRegionIsTheStrip": closed_ok,
+        "insideWorkArea": inside,
+        "rects": rects,
+        "bodyOpened": opened,
+        "inPane": in_pane,
+        "addressSaysPane": address,
+        "openRegionHasTheBody": open_ok,
+        "atPaneRect": at_pane,
+        "bodyHasNoRegion": no_region,
+        "closingClosesTheBody": closes && body_closed,
+        "opensAndClosesAgain": reopened && shut_again,
+        "barRefusedWithoutAClick": bar_refused,
+        "styleRestored": restored,
+    })
+}
+
 /// Saves the slots' chosen views through core's layout API and has the shell read them again, as
 /// the hub's Apply and the scene page's next scene_rects do. The self-test's throwaway home only.
 fn choose_slots(app: &AppHandle, views: &Value) -> bool {
@@ -1585,12 +1682,15 @@ fn scene_rects_check(app: &AppHandle) -> Value {
     };
     // The door's zone is the box round the door and its shelf, which runs past the door's right
     // jamb under the hub screen: the door and the shelf are checked each on its own (#594).
-    let mut rects = match scene::door(app) {
-        Some(d) => vec![
+    // The console's zone holds its tiles (#695): the panel is checked on its own, the tiles as
+    // the slots below.
+    let mut rects = match (scene::door(app), scene::console(app)) {
+        (Some(d), _) => vec![
             ("door".to_string(), scene_physical(&m, &plan.gate)),
             ("shelf".to_string(), scene_physical(&m, &d.parts.shelf)),
         ],
-        None => vec![("zone".to_string(), scene_physical(&m, &plan.zone))],
+        (None, Some(c)) => vec![("console".to_string(), scene_physical(&m, &c.panel))],
+        (None, None) => vec![("zone".to_string(), scene_physical(&m, &plan.zone))],
     };
     rects.push(("focus".into(), scene_physical(&m, &plan.focus)));
     for (i, r) in plan.slots.iter().enumerate() {

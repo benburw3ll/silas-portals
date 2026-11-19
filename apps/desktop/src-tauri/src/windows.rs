@@ -328,6 +328,19 @@ pub(crate) fn revoke_on_close(w: &WebviewWindow, core: &Core, token_id: String) 
     });
 }
 
+/// The end of a widget page's address: none for a plain widget, else its focus view laid out for
+/// where it opens (the console's pane too, #695).
+fn focus_address(place: Option<scene::FocusPlace>) -> &'static str {
+    match place {
+        Some(scene::FocusPlace::Ring) => "?view=focus&place=ring",
+        Some(scene::FocusPlace::Screen) => "?view=focus&place=page",
+        Some(scene::FocusPlace::Slot(_)) => "?view=focus&place=slot",
+        Some(scene::FocusPlace::Pane) => "?view=focus&place=pane",
+        Some(scene::FocusPlace::Stage) => "?view=focus",
+        None => "",
+    }
+}
+
 /// A widget window for a plugin. With an `owner` it is the scene's focus window (ADR-0030,
 /// decision 2): the same window, token and capability, owned by the scene window so Win32 keeps
 /// it above the scene, and placed inside the ring or at the focus rect (scene.rs, #436) instead
@@ -343,31 +356,35 @@ pub(crate) fn open_widget(
     // The focus view is the same page in its focus view: expanded, a close control, no pin (#392),
     // laid out for the ring's inside when it opens there (#436), or as the portal's page on the
     // hub screen (#468).
-    let view = match owner.map(|_| scene::opening_place(app)) {
-        Some(scene::FocusPlace::Ring) => "?view=focus&place=ring",
-        Some(scene::FocusPlace::Screen) => "?view=focus&place=page",
-        Some(scene::FocusPlace::Slot(_)) => "?view=focus&place=slot",
-        Some(scene::FocusPlace::Stage) => "?view=focus",
-        None => "",
-    };
+    let view = focus_address(owner.map(|_| scene::opening_place(app)));
     let url = WebviewUrl::App(format!("widget.html#/{plugin}{view}").into());
-    let mut b = builder(app, &label, url, Some((core, &minted.token)));
-    if let Some(owner) = owner {
-        b = b.parent(owner).map_err(|e| e.to_string())?;
-    }
-    let w = b
-        .title(format!("Silas Portals: {plugin}"))
-        .inner_size(320.0, 200.0)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .resizable(false)
-        .skip_taskbar(true)
-        .always_on_bottom(true)
-        .focused(false)
-        .visible(false)
-        .build()
-        .map_err(|e| e.to_string())?;
+    let built = (|| {
+        let mut b = builder(app, &label, url, Some((core, &minted.token)));
+        if let Some(owner) = owner {
+            b = b.parent(owner)?;
+        }
+        b.title(format!("Silas Portals: {plugin}"))
+            .inner_size(320.0, 200.0)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .resizable(false)
+            .skip_taskbar(true)
+            .always_on_bottom(true)
+            .focused(false)
+            .visible(false)
+            .build()
+    })();
+    let w = match built {
+        Ok(w) => w,
+        Err(e) => {
+            // No window holds the token: it goes now, not with core (as for a slot window).
+            if let Err(r) = core.revoke(&minted.id) {
+                warn!("{label}: could not revoke the unused token: {r}");
+            }
+            return Err(e.to_string());
+        }
+    };
     revoke_on_close(&w, core, minted.id);
     let h = hwnd(&w);
     if on_main(app, move || win::subclass::pin_to_desktop(h)) != Some(true) {
@@ -1324,5 +1341,13 @@ mod tests {
         assert_eq!(pull, (72, 0));
         let (back, _) = refit_rect(after, pull, (320, 40), Edge::Right, WORK);
         assert_eq!(back, before);
+    }
+
+    #[test]
+    fn a_body_in_the_consoles_pane_says_so_in_its_address() {
+        let pane = focus_address(Some(scene::FocusPlace::Pane));
+        assert!(pane.ends_with("place=pane"));
+        assert_eq!(focus_address(Some(scene::FocusPlace::Stage)), "?view=focus");
+        assert_eq!(focus_address(None), "");
     }
 }

@@ -30,9 +30,11 @@ use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WindowEvent,
 };
 
+use crate::bar;
 use crate::core_api::{Core, SceneSettings};
+use crate::layout::scene::console::{self as console_geo, ConsoleInput, ConsoleParts};
 use crate::layout::scene::door::Door;
-use crate::layout::scene::{self as geo, LRect, SceneInput, ScenePlan};
+use crate::layout::scene::{self as geo, GateStyle, LRect, SceneInput, ScenePlan};
 use crate::layout::{self, Monitor, Rect};
 use crate::log::{error, info, warn};
 use crate::tray;
@@ -81,6 +83,13 @@ struct State {
     /// Where the scene was placed last, and on which monitor.
     /// In the door style, the door's scale and parts too (#594).
     placed: Option<(Monitor, ScenePlan, Option<Door>)>,
+    /// In the console style (#695), its parts as placed last; None in any other style.
+    console: Option<ConsoleParts>,
+    /// The console's body is open under its strip (scene_console). Closed at start, and
+    /// forgotten on a restart as the focus is.
+    console_open: bool,
+    /// The self-test's stand-in for the gate's style; None: the setting's.
+    style: Option<GateStyle>,
     /// The plugin whose focus view is open.
     focus: Option<String>,
     /// The open focus view was asked for from the keyboard while the scene had it, so its window
@@ -138,7 +147,8 @@ impl OpenCard {
 /// Where the one focus window is (#468): inside the ring at its cap with the ring's elliptic
 /// region; in the outside stage, a plain rectangle at `plan.focus` for a body too wide for the
 /// ring; on the hub screen at `plan.screen`, no region, the ring at idle, as the portal's page; or
-/// under slot `i` (#472), a plain opaque rectangle at most `plan.slot_bodies[i]`, from its top-left.
+/// under slot `i` (#472), a plain opaque rectangle at most `plan.slot_bodies[i]`, from its top-left;
+/// or in the console's pane (#695), a plain opaque rectangle at `plan.interior`, the pane.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FocusPlace {
     Ring,
@@ -146,6 +156,7 @@ pub enum FocusPlace {
     Stage,
     Screen,
     Slot(usize),
+    Pane,
 }
 
 impl FocusPlace {
@@ -156,6 +167,7 @@ impl FocusPlace {
             FocusPlace::Stage => "stage",
             FocusPlace::Screen => "page",
             FocusPlace::Slot(_) => "slot",
+            FocusPlace::Pane => "pane",
         }
     }
 
@@ -163,7 +175,7 @@ impl FocusPlace {
     /// has (the rail changed meanwhile) falls back to the stage's.
     fn rect(self, plan: &ScenePlan) -> LRect {
         match self {
-            FocusPlace::Ring => plan.interior,
+            FocusPlace::Ring | FocusPlace::Pane => plan.interior,
             FocusPlace::Stage => plan.focus,
             FocusPlace::Screen => plan.screen,
             FocusPlace::Slot(i) => plan.slot_bodies.get(i).copied().unwrap_or(plan.focus),
@@ -183,11 +195,12 @@ impl FocusPlace {
     }
 }
 
-/// Where a body leaving the hub screen goes: back under the slot it came from (#472), to the ring
-/// it came from while the ring's box still holds a body, else the outside stage.
+/// Where a body leaving the hub screen goes: back under the slot it came from (#472), to the
+/// console's pane it came from (#695), to the ring it came from while the ring's box still holds a
+/// body, else the outside stage.
 fn back_from_screen(back: FocusPlace, ring_holds_a_body: bool) -> FocusPlace {
     match back {
-        FocusPlace::Slot(_) => back,
+        FocusPlace::Slot(_) | FocusPlace::Pane => back,
         FocusPlace::Ring if ring_holds_a_body => FocusPlace::Ring,
         _ => FocusPlace::Stage,
     }
@@ -276,6 +289,7 @@ pub fn forget_windows(app: &AppHandle) {
     s.back = FocusPlace::default();
     s.hub = false;
     s.collection = false;
+    s.console_open = false;
     drop(s);
     // After any reconcile in flight, which would write its list back over this one.
     let _cards = cards_lock();
@@ -361,14 +375,19 @@ pub fn on_screen(app: &AppHandle, label: &str) -> bool {
 }
 
 /// The side of the ring's box in logical pixels, when `label` is the open focus view's window and
-/// it is inside the ring: a body measured wider goes to the outside stage (windows.rs, fit).
+/// it is inside the ring; in the console's pane (#695), the pane's width. A body measured wider
+/// goes to the outside stage (windows.rs, fit), and the window keeps the place's rect meanwhile.
 pub fn ring_box(app: &AppHandle, label: &str) -> Option<f64> {
     let s = state(app);
-    if !may_move(s.focus.as_deref(), label) || s.place != FocusPlace::Ring {
+    if !may_move(s.focus.as_deref(), label) {
         return None;
     }
     let (_, plan, door) = s.placed.as_ref()?;
-    Some(body_box(plan, door.as_ref()))
+    match s.place {
+        FocusPlace::Ring => Some(body_box(plan, door.as_ref())),
+        FocusPlace::Pane => Some(plan.interior.width),
+        _ => None,
+    }
 }
 
 /// The width a body in the gate has: in the ring, the box inside its circle (RING_BOX of the
@@ -387,7 +406,8 @@ pub fn claim_stage(app: &AppHandle, label: &str) -> bool {
     let mine = label
         .strip_prefix(WIDGET_PREFIX)
         .is_some_and(|p| s.focus.as_deref() == Some(p));
-    if !mine || s.place != FocusPlace::Ring || s.staging {
+    let movable = matches!(s.place, FocusPlace::Ring | FocusPlace::Pane);
+    if !mine || !movable || s.staging {
         return false;
     }
     s.staging = true;
@@ -413,8 +433,7 @@ pub fn plan_for(
     settings: &SceneSettings,
     monitors: &[Monitor],
 ) -> Option<(Monitor, ScenePlan, Option<Door>)> {
-    let m =
-        monitors[layout::monitor_or_primary(settings.gate_monitor.as_deref(), monitors)?].clone();
+    let m = gate_monitor(settings, monitors)?;
     let (plan, door) = geo::place_gate(&SceneInput {
         work: geo::scene_work(&m),
         style: settings.style,
@@ -426,6 +445,29 @@ pub fn plan_for(
         sockets: settings.sockets,
     });
     Some((m, plan, door))
+}
+
+fn gate_monitor(settings: &SceneSettings, monitors: &[Monitor]) -> Option<Monitor> {
+    Some(monitors[layout::monitor_or_primary(settings.gate_monitor.as_deref(), monitors)?].clone())
+}
+
+/// What one placement holds: the monitor, the plan, the door's parts (door style) and the
+/// console's (console style).
+type Placed = (Monitor, ScenePlan, Option<Door>, Option<ConsoleParts>);
+
+/// plan_for, with the console (#695) placed open or closed as `console_open` says.
+fn place_for(settings: &SceneSettings, monitors: &[Monitor], console_open: bool) -> Option<Placed> {
+    if settings.style != GateStyle::Console {
+        let (m, plan, door) = plan_for(settings, monitors)?;
+        return Some((m, plan, door, None));
+    }
+    let m = gate_monitor(settings, monitors)?;
+    let c = console_geo::place_console(&ConsoleInput {
+        work: geo::scene_work(&m),
+        slots: settings.slots,
+        open: console_open,
+    });
+    Some((m, c.plan, None, Some(c.console)))
 }
 
 fn rect(r: &LRect) -> Value {
@@ -461,7 +503,25 @@ fn rects(s: &State) -> Value {
         o.insert("style".into(), json!("door"));
         o.insert("door".into(), door_rects(d));
     }
+    if let (Some(c), Some(o)) = (&s.console, v.as_object_mut()) {
+        o.insert("style".into(), json!("console"));
+        o.insert("console".into(), console_rects(c));
+    }
     v
+}
+
+/// The console's own rects (#695): `panel` and `tiles` where they are now; `strip`, `body`,
+/// `rail` and `pane` always the open state's, so the page lays out before it opens; `open` which.
+fn console_rects(c: &ConsoleParts) -> Value {
+    json!({
+        "panel": rect(&c.panel),
+        "strip": rect(&c.strip),
+        "body": rect(&c.body),
+        "rail": rect(&c.rail),
+        "pane": rect(&c.pane),
+        "tiles": c.tiles.iter().map(rect).collect::<Vec<_>>(),
+        "open": c.open,
+    })
 }
 
 fn classic_rects(s: &State, p: &ScenePlan) -> Value {
@@ -505,19 +565,34 @@ pub fn apply(app: &AppHandle) {
 }
 
 fn apply_now(app: &AppHandle) {
-    let (settings, hub, focus, place, collection) = {
+    let (settings, hub, focus, place, collection, console_open) = {
         let s = state(app);
         let mut settings = s.settings.clone();
         if let Some(gate) = &s.gate {
             settings.gate_monitor = gate.clone();
         }
-        (settings, s.hub, s.focus.clone(), s.place, s.collection)
+        if let Some(style) = s.style {
+            settings.style = style;
+        }
+        let open = s.console_open;
+        (
+            settings,
+            s.hub,
+            s.focus.clone(),
+            s.place,
+            s.collection,
+            open,
+        )
     };
-    let Some((m, plan, door)) = plan_for(&settings, &monitors(app)) else {
+    let Some((m, plan, door, console)) = place_for(&settings, &monitors(app), console_open) else {
         warn!("no monitor to place the scene on");
         return;
     };
-    state(app).placed = Some((m.clone(), plan.clone(), door.clone()));
+    {
+        let mut s = state(app);
+        s.placed = Some((m.clone(), plan.clone(), door.clone()));
+        s.console = console.clone();
+    }
     let Some(w) = app.get_webview_window(SCENE) else {
         return;
     };
@@ -535,9 +610,11 @@ fn apply_now(app: &AppHandle) {
     let inside = focus.is_some() && place == FocusPlace::Ring;
     let staged = focus.is_some() && place == FocusPlace::Stage;
     // The door never grows for a body: its crown, jambs and shelf whatever is open (#594).
-    let shapes = match &door {
-        Some(d) => geo::door::door_region(&m, &plan, &d.parts, staged || collection),
-        None => geo::scene_region(&m, &plan, inside, staged, collection),
+    // The console (#695): rectangles only, the strip alone while closed; it has no collection.
+    let shapes = match (&door, &console) {
+        (Some(d), _) => geo::door::door_region(&m, &plan, &d.parts, staged || collection),
+        (None, Some(c)) => console_geo::console_region(&m, c, staged.then_some(&plan.focus)),
+        (None, None) => geo::scene_region(&m, &plan, inside, staged, collection),
     };
     let h = hwnd(&w);
     if on_main(app, move || region::set(h, &shapes)) != Some(true) {
@@ -554,6 +631,11 @@ fn apply_now(app: &AppHandle) {
         // The portal's page (#468): the screen's rect, rectangular, no region, opaque.
         let _ = AsRef::<tauri::Webview>::as_ref(f).set_background_color(Some(HUB_IRON));
         place_at(app, f, geo::scene_physical(&m, &plan.screen), false);
+    } else if let Some(f) = f.as_ref().filter(|_| place == FocusPlace::Pane) {
+        // In the console's pane (#695): the pane's rect whole, rectangular, no region, opaque,
+        // never a see-through window before its page paints.
+        let _ = AsRef::<tauri::Webview>::as_ref(f).set_background_color(Some(HUB_IRON));
+        place_at(app, f, geo::scene_physical(&m, &plan.interior), false);
     } else if let Some(f) = f {
         if matches!(place, FocusPlace::Slot(_)) {
             // Under a slot (#472): a rectangle with no region over the desktop takes every click
@@ -622,6 +704,8 @@ fn open_now(app: &AppHandle, core: &Core, settings: SceneSettings) -> Result<(),
         s.focus = None;
         s.place = FocusPlace::default();
         s.hub = false;
+        // A new scene page starts with the console closed (#695), as with no focus.
+        s.console_open = false;
         s.instance += 1;
         s.instance
     };
@@ -758,6 +842,7 @@ fn fall_back_now(app: &AppHandle, reason: &str) {
         s.fell_back = true;
         s.on = false;
         s.placed = None;
+        s.console = None;
     }
     // An apply that raced the close above opens no card now (the scene is off): any it did goes.
     close_cards(app);
@@ -886,11 +971,13 @@ pub fn open_focus(
         };
         slot_allows(n, &portals, i, p)?;
     }
-    let (open, place) = {
+    let (open, place, console) = {
         let s = state(app);
-        (s.focus.clone(), s.place)
+        (s.focus.clone(), s.place, s.console.is_some())
     };
-    let elsewhere = slot.is_some_and(|i| place != FocusPlace::Slot(i));
+    // In the console every body opens in the pane, a slot's too (#695): there is no room under a
+    // tile, so the portal open there is not elsewhere.
+    let elsewhere = !console && slot.is_some_and(|i| place != FocusPlace::Slot(i));
     if open.as_deref() == plugin && !elsewhere {
         if page && let Some(label) = focus_label(app) {
             move_to(app, &label, true);
@@ -916,7 +1003,11 @@ pub fn open_focus(
             } else {
                 FocusPlace::Stage
             };
-            let home = slot.map_or(home, FocusPlace::Slot);
+            let home = if console {
+                FocusPlace::Pane
+            } else {
+                slot.map_or(home, FocusPlace::Slot)
+            };
             s.focus = Some(plugin.clone());
             s.focus_keys = keys;
             s.place = if page { FocusPlace::Screen } else { home };
@@ -926,12 +1017,18 @@ pub fn open_focus(
             s.collection = false;
             s.place
         };
+        // A body in the pane opens the console first (#695).
+        let opens_console = place == FocusPlace::Pane && !state(app).console_open;
+        if opens_console {
+            state(app).console_open = true;
+        }
         let ring = place == FocusPlace::Ring;
         // The hub and a body never share the ring: the hub leaves first (#436), with the body
         // already the scene's, so a ring the body swells never shrinks in between.
         leave(app);
-        // The gate swells to its cap before the body opens in it, as on entry.
-        if ring {
+        // The gate swells to its cap before the body opens in it, as on entry; the console
+        // opens before a body opens in its pane.
+        if ring || opens_console {
             apply(app);
         }
         if let Err(e) = windows::open_widget(app, &core, &plugin, Some(&owner)) {
@@ -940,6 +1037,10 @@ pub fn open_focus(
                 s.focus = None;
                 s.focus_keys = false;
                 s.place = FocusPlace::default();
+                // The console opened for this body only: no empty pane is left open.
+                if opens_console {
+                    s.console_open = false;
+                }
             }
             apply(app);
             return Err(e);
@@ -949,6 +1050,7 @@ pub fn open_focus(
             FocusPlace::Stage => "in the outside stage",
             FocusPlace::Screen => "on the hub screen",
             FocusPlace::Slot(_) => "under its slot",
+            FocusPlace::Pane => "in the console's pane",
         };
         info!("scene: focus view {plugin}, {place}");
     } else if view_had_keys && let Some(scene) = app.get_webview_window(SCENE) {
@@ -969,7 +1071,8 @@ pub fn set_collection(app: &AppHandle, open: bool) -> Result<(), String> {
     if !on(app) {
         return Err("the scene is not open".into());
     }
-    if state(app).collection == open {
+    // The console's rail holds every portal (#695): it has no collection to open.
+    if state(app).collection == open || (open && state(app).console.is_some()) {
         return Ok(());
     }
     // A work area too small for the stage squeezes its rect: the panel would be drawn outside
@@ -986,6 +1089,60 @@ pub fn set_collection(app: &AppHandle, open: bool) -> Result<(), String> {
     }
     state(app).collection = open;
     apply(app);
+    Ok(())
+}
+
+/// Opens or closes the console's body (#695): the console is placed again, its region set and
+/// the page sent its rectangles, as on a display change. Closing closes the body in the pane
+/// first; one that does not close keeps the console open. Not on the main thread.
+pub fn set_console(app: &AppHandle, open: bool) -> Result<(), String> {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    if !on(app) {
+        return Err("the scene is not open".into());
+    }
+    let (console, now, in_pane) = {
+        let s = state(app);
+        let in_pane = s.focus.is_some() && s.place == FocusPlace::Pane;
+        (s.console.is_some(), s.console_open, in_pane)
+    };
+    if !console {
+        return Err("the gate is not the console".into());
+    }
+    if now == open {
+        return Ok(());
+    }
+    if !open && in_pane {
+        close_focus(app)?;
+    }
+    state(app).console_open = open;
+    apply(app);
+    Ok(())
+}
+
+/// The owner's last input is at most this old when the scene asks for the command bar.
+const BAR_AFTER_INPUT_MS: u64 = 1000;
+
+/// Whether the scene may show the command bar now: only right after the owner clicked the scene,
+/// so it is the foreground window and the owner's last input (`idle_ms`) was just now. The bar
+/// opens focused and on top, so a page asking at any other time would take the keyboard from the
+/// owner's app. An input time Windows cannot give refuses.
+fn bar_allowed(scene_has_foreground: bool, idle_ms: Option<u64>) -> Result<(), String> {
+    let just_now = idle_ms.is_some_and(|ms| ms <= BAR_AFTER_INPUT_MS);
+    if scene_has_foreground && just_now {
+        Ok(())
+    } else {
+        Err("the command bar opens only from a click on the scene".into())
+    }
+}
+
+/// The strip's command bar control (#695): shows the command bar as its keys do (#504), but
+/// never closes it, and only while the scene window is the foreground window right after an input.
+pub fn show_bar(app: &AppHandle) -> Result<(), String> {
+    bar_allowed(
+        has_foreground(app.get_webview_window(SCENE)),
+        win::activity::idle_millis(),
+    )?;
+    bar::show(app);
     Ok(())
 }
 
@@ -1231,10 +1388,14 @@ fn move_to(app: &AppHandle, label: &str, page: bool) {
         }
         s.place = to;
         s.staging = false;
+        // Back to the console's pane (#695): the console opens for it, if it was closed meanwhile.
+        if to == FocusPlace::Pane {
+            s.console_open = true;
+        }
     }
-    if from == FocusPlace::Screen && !matches!(to, FocusPlace::Slot(_)) {
+    if from == FocusPlace::Screen && !matches!(to, FocusPlace::Slot(_) | FocusPlace::Pane) {
         // Out of the screen's rectangle: see-through again round the disc or the stage's frame
-        // (under a slot it stays opaque, #472).
+        // (under a slot and in the console's pane it stays opaque, #472, #695).
         let _ = AsRef::<tauri::Webview>::as_ref(&w).set_background_color(Some(CLEAR));
     }
     tell_place(&w, to);
@@ -1269,14 +1430,20 @@ pub fn to_stage(app: &AppHandle, label: &str) {
     if ring_box(app, label).is_none() || !std::mem::take(&mut state(app).staging) {
         return;
     }
-    {
+    let from = {
         let mut s = state(app);
+        let from = s.place;
         s.place = FocusPlace::Stage;
         s.back = FocusPlace::Stage;
-    }
+        from
+    };
     let (Some(w), Some((m, plan))) = (app.get_webview_window(label), placed(app)) else {
         return;
     };
+    if from == FocusPlace::Pane {
+        // Out of the console's pane (#695): see-through again round the stage's frame.
+        let _ = AsRef::<tauri::Webview>::as_ref(&w).set_background_color(Some(CLEAR));
+    }
     let r = geo::scene_physical(&m, &plan.focus);
     let size = w.outer_size().ok();
     let fit = |have: Option<u32>, room: i32| have.map_or(room, |v| (v as i32).min(room));
@@ -1624,6 +1791,18 @@ pub fn place_on(app: &AppHandle, monitors: Option<Vec<Monitor>>, gate: Option<Op
     apply(app);
 }
 
+/// Places the scene in this gate style (None: the setting's), so the self-test can check the
+/// console (#695) on a home whose setting is another style. Nothing is saved.
+pub fn use_style(app: &AppHandle, style: Option<GateStyle>) {
+    state(app).style = style;
+    apply(app);
+}
+
+/// The console's parts as placed now (#695); None in any other style.
+pub fn console(app: &AppHandle) -> Option<ConsoleParts> {
+    state(app).console.clone()
+}
+
 /// Reads the slots as if they showed these portals (None: the setting's), so the self-test can
 /// open a body under a slot on a home whose slots are empty (#472). Nothing is saved.
 pub fn show_in_slots(app: &AppHandle, portals: Option<Vec<Option<String>>>) {
@@ -1739,6 +1918,25 @@ pub async fn scene_collection(
 ) -> Result<(), String> {
     scene_label(&window)?;
     set_collection(&app, open)
+}
+
+/// Opens or closes the console's body (#695); the scene's own region and windows only.
+#[tauri::command]
+pub async fn scene_console(
+    app: AppHandle,
+    window: WebviewWindow,
+    open: bool,
+) -> Result<(), String> {
+    scene_label(&window)?;
+    set_console(&app, open)
+}
+
+/// Shows the command bar (#695, #504): only opens it, never closes it, and only while the scene
+/// window is the foreground window (the owner just clicked it).
+#[tauri::command]
+pub async fn scene_bar(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    scene_label(&window)?;
+    show_bar(&app)
 }
 
 /// Opens the hub screen on a hub page, or leaves it (`page: null`).
@@ -2062,6 +2260,107 @@ mod tests {
             ..State::default()
         };
         assert_eq!(rects(&elsewhere)["focusSlot"], Value::Null);
+    }
+
+    fn console_state(open: bool, focus: Option<&str>, place: FocusPlace) -> State {
+        let settings = SceneSettings {
+            style: GateStyle::Console,
+            slots: 3,
+            ..SceneSettings::default()
+        };
+        let (m, plan, door, console) =
+            place_for(&settings, &[monitor("main", true, 0)], open).unwrap();
+        State {
+            placed: Some((m, plan, door)),
+            console,
+            console_open: open,
+            focus: focus.map(String::from),
+            place,
+            ..State::default()
+        }
+    }
+
+    #[test]
+    fn a_console_answer_adds_its_style_and_parts_and_opening_sends_new_rects() {
+        let shut = rects(&console_state(false, None, FocusPlace::Stage));
+        assert_eq!(shut["style"], "console");
+        let c = &shut["console"];
+        let mut keys: Vec<&str> = c.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["body", "open", "pane", "panel", "rail", "strip", "tiles"]
+        );
+        assert_eq!(c["open"], false);
+        assert_eq!(c["panel"]["height"], 44.0);
+        assert_eq!(c["tiles"].as_array().map(Vec::len), Some(3));
+        // No orbs and no labels; a body's rect in the gate is the pane.
+        assert_eq!(shut["orbs"], json!([]));
+        assert_eq!(shut["interior"], c["pane"]);
+        // Open: the panel and the tiles move, the open state's parts and the stage do not.
+        let open = rects(&console_state(true, None, FocusPlace::Stage));
+        let o = &open["console"];
+        assert_eq!(o["open"], true);
+        assert_eq!(o["panel"]["height"], 676.0);
+        assert_ne!(o["tiles"], c["tiles"]);
+        for part in ["strip", "body", "rail", "pane"] {
+            assert_eq!(o[part], c[part], "{part}");
+        }
+        assert_eq!(open["focus"], shut["focus"]);
+        assert_eq!(open["screen"], shut["screen"]);
+        // A door or classic answer carries no console.
+        let door = plan_for(&SceneSettings::default(), &[monitor("main", true, 0)]);
+        let s = State {
+            placed: door,
+            ..State::default()
+        };
+        assert_eq!(rects(&s)["console"], Value::Null);
+    }
+
+    #[test]
+    fn a_body_in_the_pane_has_the_panes_rect_and_goes_back_there_from_the_page() {
+        let s = console_state(true, Some("example"), FocusPlace::Pane);
+        let plan = s.placed.as_ref().map(|(_, p, _)| p.clone()).unwrap();
+        let pane = s.console.as_ref().unwrap().pane;
+        assert_eq!(FocusPlace::Pane.rect(&plan), pane);
+        let work = s
+            .placed
+            .as_ref()
+            .map(|(m, _, _)| geo::scene_work(m))
+            .unwrap();
+        assert_eq!(FocusPlace::Pane.rect_for(&plan, &work, 300.0), pane);
+        let v = rects(&s);
+        assert_eq!(v["focusPlace"], "pane");
+        assert_eq!(v["focusInRing"], false);
+        assert_eq!(back_from_screen(FocusPlace::Pane, false), FocusPlace::Pane);
+    }
+
+    #[test]
+    fn the_command_bar_opens_only_while_the_scene_has_the_foreground() {
+        assert!(bar_allowed(true, Some(40)).is_ok());
+        // Another app has the foreground, the last input was long ago, or Windows cannot say.
+        assert!(bar_allowed(false, Some(40)).is_err());
+        assert!(bar_allowed(true, Some(5000)).is_err());
+        assert!(bar_allowed(true, None).is_err());
+    }
+
+    #[test]
+    fn the_scene_capability_grants_the_two_console_commands_and_nothing_else_new() {
+        let cap: Value = serde_json::from_str(include_str!("../capabilities/scene.json")).unwrap();
+        assert_eq!(cap["windows"], json!(["scene"]));
+        assert_eq!(
+            cap["permissions"],
+            json!([
+                "allow-scene-rects",
+                "allow-scene-ready",
+                "allow-scene-focus",
+                "allow-scene-pointer",
+                "allow-scene-enter",
+                "allow-scene-collection",
+                "allow-scene-console",
+                "allow-scene-bar"
+            ])
+        );
     }
 
     #[test]

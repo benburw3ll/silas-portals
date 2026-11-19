@@ -83,6 +83,14 @@ Set it on the test home with `cli layout mode scene` before starting the shell (
 6. **Scaling:** at 100%, 125% and 150%, and with the taskbar on each side, the gate, the orbs, the slots and the focus view are all on-screen, and none overlaps another.
 7. **Tray:** it says "Mode: scene", and Arrange widgets and Tidy widgets are greyed.
 8. **The gate's style (#594):** the tower door is the default. It stands bottom left on its shelf, every plate under its orb, and the hub screen opens beside it (above it on the portrait monitor). A click on an orb opens the body inside the doorway, a plain rectangle, and the door does not grow; a body too wide for the doorway opens on the hub screen's stage. The desktop takes clicks everywhere but the crown, the jambs, the shelf, the slots and an open stage. The Gate section of the hub's Desktop page sets the door's size (0.8 to 1.2): the door and its plates follow on the next placement, and on a small work area the door shrinks before the hub screen does. `cli layout scene set gate '{"style":"classic"}'` brings back the classic ring exactly as before, and `'{"style":"door"}'` the door.
+9. **The console (#695), once core takes the style (#694):** `cli layout scene set gate '{"style":"console"}'`.
+   - **Closed:** the console starts closed: the strip alone, 24 px in from the bottom-left corner, with the slots as tiles in rows of three just above it. The desktop takes clicks everywhere but the tiles and the strip.
+   - **A body:** a click on a portal opens the console and the portal's body in the pane, right of the rail, filling it; a slot's control does the same. The hub screen and the stage do not move.
+   - **Wide bodies and the page:** a body too wide for the pane opens on the stage. "Open the full page" moves the body to the hub screen, and back returns it to the pane.
+   - **Closing:** the open/close control closes the body with the console, and no body window is left behind.
+   - **Command bar:** the strip's command bar control opens the bar, focused. A second click leaves it open, and the bar's keys still close it.
+   - **Scaling:** at 100%, 125% and 150%, and with the taskbar on each side, the strip, the tiles and the open body are on-screen, and none overlaps another.
+   - **Self-test:** its `console` stage checks this by placing the console itself, whatever the home's style.
 
 ## The scene (#395)
 
