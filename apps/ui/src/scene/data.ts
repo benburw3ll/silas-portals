@@ -41,6 +41,8 @@ const Plugins = z.object({
 })
 const SceneAnswer = z.object({
   scene: z.object({
+    // The gate's style (#694): with no shell, the page draws the console when it says so.
+    gate: z.object({ style: z.string() }).optional(),
     belt: z.object({ limit: z.number(), order: z.array(z.string()) }),
     slots: z.object({
       count: z.number(),
@@ -51,7 +53,9 @@ const SceneAnswer = z.object({
 export type Slots = z.infer<typeof SceneAnswer>['scene']['slots']
 const LineAnswer = z.object({
   state: z.string(),
-  payload: z.object({ state: z.string(), tone: z.string() }).nullable(),
+  payload: z
+    .object({ value: z.string().optional(), state: z.string(), tone: z.string() })
+    .nullable(),
 })
 const GlanceChanged = z.object({ portal: z.string(), view: z.string() })
 
@@ -77,6 +81,8 @@ export interface Portal {
   name: string
   glyph: string
   state: PortalState
+  /** Its line view's value while it is ready (the console's rail, #697); none otherwise. */
+  value?: string | undefined
   /** The glance views it declares, in its order. */
   views: { id: string; shape: GlanceShape }[]
 }
@@ -110,8 +116,17 @@ export interface SceneData {
   belt: Portal[]
   limit: number
   slots: Slots
+  /** The gate's style as core says it (#697), for the page with no shell; undefined until read. */
+  style?: string | undefined
   online: boolean
   error: string | null
+}
+
+/** A ready line's value, unless it is the free line's '--'. */
+const valueOf = (line: z.infer<typeof LineAnswer> | undefined, online: boolean) => {
+  const value = line?.payload?.value
+  const ready = online && line?.state !== 'needs-setup' && line?.state !== 'failing'
+  return ready && value !== undefined && value !== '' && value !== '--' ? value : undefined
 }
 
 /** The portals, the belt and each portal's state, kept current by core's events. */
@@ -157,6 +172,7 @@ export function useSceneData(): SceneData {
     name: p.name,
     glyph: p.scene?.glyph ?? 'generic',
     state: stateOf(lines[i]?.data, online),
+    value: valueOf(lines[i]?.data, online),
     views: p.scene?.glance ?? [],
   }))
   // Off ones last, unlit: their line isn't read (an off portal has none) and they never equip.
@@ -177,5 +193,6 @@ export function useSceneData(): SceneData {
     .slice(0, limit)
   const error = plugins.error ?? scene.error
   const slots = scene.data?.scene.slots ?? { count: 0, views: [] }
-  return { portals, belt, limit, slots, online, error: error === null ? null : error.message }
+  const style = scene.data?.scene.gate?.style
+  return { portals, belt, limit, slots, style, online, error: error?.message ?? null }
 }

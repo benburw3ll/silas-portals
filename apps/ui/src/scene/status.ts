@@ -1,0 +1,104 @@
+// The console's status rule (#697, docs/design/desktop-console.md section 6), and the summary that
+// the door's board and the console's pane both show (section 8). Pure: from what the scene page
+// already reads (each portal's state and line, its `due` views), with the time passed in.
+import type { Portal } from './data.ts'
+import type { SlotData } from './slots/useSlotViews.ts'
+
+/** A `due` view's ready answer: what, its state word, and when (null without a clock time). */
+export interface Due {
+  title: string
+  state: string
+  at: Date | null
+}
+
+/** A due view's answer when it is ready, else null. */
+export function dueOf(d: SlotData | null): Due | null {
+  if (d?.kind !== 'view' || d.state !== 'ready') return null
+  const p = d.payload as { title?: unknown; state?: unknown; at?: unknown } | null
+  if (typeof p?.title !== 'string') return null
+  const at = typeof p.at === 'string' ? new Date(p.at) : null
+  return {
+    title: p.title,
+    state: typeof p.state === 'string' ? p.state : '',
+    at: at === null || Number.isNaN(at.getTime()) ? null : at,
+  }
+}
+
+/** The portals in plain words: how many, and how many in each state. */
+export function beltSummary(belt: Portal[]): { head: string; parts: string[] } {
+  const count = new Map<string, number>()
+  for (const p of belt) count.set(p.state.word, (count.get(p.state.word) ?? 0) + 1)
+  const parts = [...count].map(([word, n]) =>
+    word === '' ? `${String(n)} ready` : `${String(n)} ${word.toLowerCase()}`,
+  )
+  const head = `${String(belt.length)} ${belt.length === 1 ? 'portal' : 'portals'} on the belt`
+  return { head, parts }
+}
+
+/** The portals that want something: each one whose state has words, in order, at most `n`. */
+export const wanting = (portals: Portal[], n: number) =>
+  portals.filter((p) => p.state.word !== '').slice(0, n)
+
+const pad = (n: number) => String(n).padStart(2, '0')
+/** "10:05", in this machine's zone. */
+export const clockTime = (at: Date) => `${pad(at.getHours())}:${pad(at.getMinutes())}`
+/** "01:02:03": hours, minutes and seconds between two times, never negative. */
+export function span(from: Date, to: Date): string {
+  const s = Math.max(0, Math.floor((to.getTime() - from.getTime()) / 1000))
+  return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`
+}
+
+/** The nearest due item still to come; none when nothing has a time after `now`. */
+export function nextDue<T extends Due>(dues: T[], now: Date): (T & { at: Date }) | undefined {
+  return dues
+    .flatMap((d) => (d.at !== null && d.at > now ? [{ ...d, at: d.at }] : []))
+    .sort((a, b) => a.at.getTime() - b.at.getTime())[0]
+}
+
+export interface ConsoleStatus {
+  level: 'red' | 'waiting' | 'clear' | 'offline'
+  /** The chip: `<n> RED`, `<n> WAITING`, `ALL CLEAR` or `OFFLINE`. */
+  chip: string
+  /** The portal the ticker names, which its click opens; null when it names none. */
+  portal: Portal | null
+  /** The ticker: what it names (a portal, or the next due item's title; '' for nothing), the
+   * state text it gives it, and the due item's time. */
+  name: string
+  words: string
+  time: Date | null
+  /** What the ticker counts from: `T+` since an overdue time, `T−` to the next; null for none. */
+  count: { sign: '+' | '−'; at: Date } | null
+}
+
+const QUIET = { portal: null, name: '', words: '', time: null, count: null }
+
+/**
+ * The strip's status from the portals in rail order, their `due` views, whether core is reached
+ * and the time now: red for a `bad` tone (a failing portal has it), else waiting for a `warn` tone
+ * (one that needs setup has it), else all clear with the nearest due item still to come.
+ */
+export function consoleStatus(
+  portals: Portal[],
+  dues: (Due & { portal: string })[],
+  online: boolean,
+  now: Date,
+): ConsoleStatus {
+  if (!online) return { ...QUIET, level: 'offline', chip: 'OFFLINE' }
+  const on = portals.filter((p) => !p.state.off)
+  const red = on.filter((p) => p.state.tone === 'bad')
+  const waiting = on.filter((p) => p.state.tone === 'warn')
+  const first = red[0] ?? waiting[0]
+  if (first !== undefined) {
+    const named = { portal: first, name: first.name, words: first.state.word, time: null }
+    if (red.length === 0) {
+      return { ...named, level: 'waiting', chip: `${String(waiting.length)} WAITING`, count: null }
+    }
+    const late = dues.find((d) => d.portal === first.id && d.at !== null && d.at <= now)?.at ?? null
+    const count = late === null ? null : { sign: '+' as const, at: late }
+    return { ...named, level: 'red', chip: `${String(red.length)} RED`, count }
+  }
+  const next = nextDue(dues, now)
+  const clear = { level: 'clear', chip: 'ALL CLEAR' } as const
+  if (next === undefined) return { ...QUIET, ...clear }
+  return { ...QUIET, ...clear, name: next.title, time: next.at, count: { sign: '−', at: next.at } }
+}

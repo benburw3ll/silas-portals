@@ -2,7 +2,8 @@
 // scene's three GET routes are stubbed here, with twenty invented portals, "Portal A" to
 // "Portal T" (C needs setup), and a belt of limit 6 whose order lists all twenty: the page itself
 // must keep to the limit. The door's tests (#595) set another limit, rename a portal and give
-// each portal a line view of its own.
+// each portal a line view of its own. The console's (#697) set the gate style, the slots, failing
+// portals and `due` views.
 import { CoreClient } from '@silas/sdk/client'
 import { MockCore } from '@silas/sdk/testing'
 
@@ -19,6 +20,16 @@ export interface SceneCoreOptions {
   views?: boolean
   /** Portals switched off (#617), listed under `off`. */
   off?: { id: string; name: string; glyph: string }[]
+  /** How many of the twenty portals core runs (all), the gate style core answers (#697), and how
+   * many glance slots, all empty. */
+  count?: number
+  style?: string
+  slots?: number
+  /** Portals whose line view says failing, and those that need setup (C). */
+  failing?: string[]
+  setup?: string[]
+  /** A `due` view per portal, by id: declared as "next" and answered ready. */
+  dues?: Record<string, { title: string; at: string | null }>
 }
 
 /** The client, the mock behind it, and every request it made as "METHOD /path". */
@@ -27,7 +38,8 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
   calls: string[]
   mock: MockCore
 } {
-  const { limit = 6, belt = IDS.length, names = {}, views = false, off = [] } = opts
+  const { limit = 6, belt = IDS.length, names = {}, views = false, off = [], dues = {} } = opts
+  const { count = IDS.length, style, slots = 0, failing = [], setup = ['portal-c'] } = opts
   const mock = new MockCore()
   const calls: string[] = []
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -36,13 +48,16 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
     if (url.pathname === '/v1/plugins') {
       return Promise.resolve(
         Response.json({
-          plugins: IDS.map((id) => ({
+          plugins: IDS.slice(0, count).map((id) => ({
             id,
             name: names[id] ?? nameOf(id),
             widget: true,
             scene: {
               glyph: id === 'portal-a' ? 'lamp' : 'generic',
-              glance: views ? [{ id: 'line', shape: 'line' }] : [],
+              glance: [
+                ...(views ? [{ id: 'line', shape: 'line' }] : []),
+                ...(dues[id] === undefined ? [] : [{ id: 'next', shape: 'due' }]),
+              ],
             },
           })),
           off,
@@ -52,7 +67,11 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
     if (url.pathname === '/v1/layout/scene') {
       return Promise.resolve(
         Response.json({
-          scene: { belt: { limit, order: IDS.slice(0, belt) }, slots: { count: 0, views: [] } },
+          scene: {
+            ...(style === undefined ? {} : { gate: { style } }),
+            belt: { limit, order: IDS.slice(0, Math.min(belt, count)) },
+            slots: { count: slots, views: Array.from({ length: slots }, () => null) },
+          },
         }),
       )
     }
@@ -63,12 +82,23 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
           shape: 'line',
           portal: line,
           view: 'line',
-          state: line === 'portal-c' ? 'needs-setup' : 'ready',
+          state: failing.includes(line)
+            ? 'failing'
+            : setup.includes(line)
+              ? 'needs-setup'
+              : 'ready',
           class: null,
           updatedAt: '2000-01-01T00:00:00.000Z',
           payload: { value: views ? `${line} reading` : '--', state: '', tone: 'neutral' },
         }),
       )
+    }
+    const due = /^\/v1\/portals\/([^/]+)\/glance\/next$/.exec(url.pathname)?.[1]
+    const payload = due === undefined ? undefined : dues[due]
+    if (payload !== undefined) {
+      const updatedAt = '2000-01-01T00:00:00.000Z'
+      const answer = { shape: 'due', state: 'ready', updatedAt, payload: { ...payload, state: '' } }
+      return Promise.resolve(Response.json(answer))
     }
     return mock.fetch(input, init)
   }

@@ -19,7 +19,8 @@ import { GlyphIcon } from './glyphs.tsx'
 import { NamePlate } from './Plate.tsx'
 import type { DoorRects } from './rects.ts'
 import { HOVER_MS, place, type Rect } from './Scene.tsx'
-import { useSlotViews, type SlotCore, type SlotData } from './slots/useSlotViews.ts'
+import { useSlotViews, type SlotCore } from './slots/useSlotViews.ts'
+import { beltSummary, dueOf, wanting } from './status.ts'
 
 /** The baked jambs (layers.ts, `doorJambs`): four strips side by side, in its own px. */
 const STRIP = { ring: 185, field: 317 }
@@ -41,17 +42,6 @@ const tone = (t: string) => `var(--wb-tone-${t})`
 /** The board's inside, in the door's own px: 440 by 270 less its padding and border. */
 const BOARD_INNER = { width: 404, height: 234 }
 
-/** The belt in plain words: how many portals, and how many in each state. */
-export function beltSummary(belt: Portal[]): { head: string; parts: string[] } {
-  const count = new Map<string, number>()
-  for (const p of belt) count.set(p.state.word, (count.get(p.state.word) ?? 0) + 1)
-  const parts = [...count].map(([word, n]) =>
-    word === '' ? `${String(n)} ready` : `${String(n)} ${word.toLowerCase()}`,
-  )
-  const head = `${String(belt.length)} ${belt.length === 1 ? 'portal' : 'portals'} on the belt`
-  return { head, parts }
-}
-
 /** `value` once it has held for `ms`; a clear ('') at once. */
 function useSettled(value: string, ms: number): string {
   const [settled, setSettled] = useState(value)
@@ -71,14 +61,6 @@ function useSettled(value: string, ms: number): string {
 
 /** The view the board shows for a portal: its first that the page can draw (not a card). */
 const boardView = (p: Portal) => p.views.find((v) => v.shape !== 'card')
-
-const DuePayload = (d: SlotData | null): { title: string; state: string } | null => {
-  if (d?.kind !== 'view' || d.state !== 'ready') return null
-  const p = d.payload as { title?: unknown; state?: unknown } | null
-  return typeof p?.title === 'string'
-    ? { title: p.title, state: typeof p.state === 'string' ? p.state : '' }
-    : null
-}
 
 function Board({
   belt,
@@ -155,7 +137,7 @@ function Board({
     )
   }
   const { head, parts } = beltSummary(belt)
-  const next = dueRead.map(DuePayload).find((d) => d !== null) ?? null
+  const next = dueRead.map(dueOf).find((d) => d !== null) ?? null
   return (
     <>
       <span className={styles.eyebrow}>The belt</span>
@@ -169,14 +151,11 @@ function Board({
         ))}
       </div>
       <ul className={styles.wants}>
-        {belt
-          .filter((p) => p.state.word !== '')
-          .slice(0, 3)
-          .map((p) => (
-            <li key={p.id} style={{ color: tone(p.state.tone) }}>
-              <b>{p.name}</b> {p.state.word.toLowerCase()}
-            </li>
-          ))}
+        {wanting(belt, 3).map((p) => (
+          <li key={p.id} style={{ color: tone(p.state.tone) }}>
+            <b>{p.name}</b> {p.state.word.toLowerCase()}
+          </li>
+        ))}
       </ul>
       {next !== null && (
         <p className={styles.boardNext}>

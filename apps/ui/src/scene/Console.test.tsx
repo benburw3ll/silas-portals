@@ -1,0 +1,198 @@
+// @vitest-environment jsdom
+// The console (#697): the scene page in the `console` gate style, at the rects the shell sends
+// (consoleRects, the shell's rule, on a 1600 by 1000 window), against the stand-in core of
+// testing.ts and a fake clock at noon on an invented day.
+import { CoreProvider, createQueryClient } from '@silas/sdk/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { consoleRects } from './console.ts'
+import { Scene, type Rects } from './Scene.tsx'
+import { sceneCore, type SceneCoreOptions } from './testing.ts'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const NOW = new Date(2000, 0, 1, 12, 0, 0)
+const clock = () => NOW
+const minutes = (n: number) => new Date(NOW.getTime() + n * 60_000).toISOString()
+
+function rectsFor(open: boolean): Rects {
+  const c = consoleRects(1600, 1000, 3, open)
+  const gate = { gate: c.panel, entered: c.panel, orbs: [], slots: c.tiles }
+  return { style: 'console', console: c, ...gate, focusOpen: null, hubOpen: false }
+}
+
+function renderConsole(opts: SceneCoreOptions & { rects?: Rects | null; reduced?: boolean } = {}) {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: opts.reduced ?? false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }))
+  const core = sceneCore({ slots: 3, ...opts })
+  const shell = {
+    focus: vi.fn(),
+    enter: vi.fn(),
+    console: vi.fn(() => Promise.resolve()),
+    bar: vi.fn(),
+  }
+  const rects = opts.rects === undefined ? rectsFor(true) : opts.rects
+  render(
+    <CoreProvider client={core.client} queryClient={createQueryClient()}>
+      <Scene
+        rects={rects}
+        shell={shell}
+        core={{ client: core.client, still: () => Promise.resolve(null) }}
+        clock={clock}
+      />
+    </CoreProvider>,
+  )
+  return { ...core, shell, rects }
+}
+
+const strip = () => screen.getByRole('region', { name: 'The console' })
+const chip = () => within(strip()).getByRole('status')
+const rows = () =>
+  within(screen.getByRole('navigation', { name: 'Portals' })).getAllByRole('button')
+const nameOf = (row: HTMLElement) => row.querySelector('span')?.textContent
+const nth = <T,>(list: readonly T[], i: number): T => {
+  const item = list[i]
+  if (item === undefined) throw new Error(`no item ${String(i)}`)
+  return item
+}
+
+describe('the console (#697)', () => {
+  it('draws the strip, the rail and the tiles in the console family, and no door, shelf or orb', async () => {
+    const { shell } = renderConsole()
+    await waitFor(() => {
+      expect(rows()).toHaveLength(21)
+    })
+    expect(strip().closest('[data-wb-family]')?.getAttribute('data-wb-family')).toBe('console')
+    expect(document.querySelectorAll('[data-slot][data-variant="console"]')).toHaveLength(3)
+    expect(screen.queryByRole('region', { name: 'The gate' })).toBeNull()
+    expect(document.querySelector('[data-shelf], [data-plate], button[aria-pressed]')).toBeNull()
+    expect(screen.getByRole('region', { name: 'Overview' }).textContent).toContain('20 portals')
+    fireEvent.click(screen.getByRole('button', { name: 'Open the command bar' }))
+    expect(shell.bar).toHaveBeenCalledOnce()
+  })
+
+  it('says 1 WAITING, 1 RED with the time since its due time, or ALL CLEAR with the next item', async () => {
+    renderConsole()
+    await waitFor(() => {
+      expect(chip().textContent).toBe('1 WAITING')
+    })
+    cleanup()
+    renderConsole({
+      failing: ['portal-e'],
+      dues: { 'portal-e': { title: 'Check', at: minutes(-1) } },
+    })
+    await waitFor(() => {
+      expect(chip().textContent).toBe('1 RED')
+    })
+    await waitFor(() => {
+      expect(within(strip()).getByRole('button', { name: /^Portal E/ }).textContent).toBe(
+        'Portal E · Not responding · T+ 00:01:00',
+      )
+    })
+    cleanup()
+    renderConsole({ setup: [], dues: { 'portal-b': { title: 'Zorbulon', at: minutes(60) } } })
+    await waitFor(() => {
+      expect(strip().textContent).toContain('ALL CLEARNext: Zorbulon by 13:00 · T− 01:00:00')
+    })
+  })
+
+  it('lists the belt first, then by name, and says "Set up" in place of a value', async () => {
+    const names = { 'portal-a': 'Zorbulon', 'portal-t': 'Aardvark Example' }
+    renderConsole({ limit: 2, names, views: true })
+    await waitFor(() => {
+      expect(rows()).toHaveLength(21)
+    })
+    const list = rows()
+    expect(list.slice(0, 4).map(nameOf)).toEqual([
+      'Zorbulon',
+      'Portal B',
+      'Aardvark Example',
+      'Portal C',
+    ])
+    expect(nth(list, 1).textContent).toBe('Portal Bportal-b reading')
+    await waitFor(() => {
+      expect(nth(list, 3).textContent).toBe('Portal CSet up')
+    })
+    expect(nameOf(nth(list, 20))).toBe('Overview')
+  })
+
+  it('keeps the console’s rectangle with 20 portals as with 2, opened by the page with no shell', async () => {
+    const boxes = async (count: number) => {
+      renderConsole({ count, style: 'console', rects: null })
+      fireEvent.click(await screen.findByRole('button', { name: 'Open the console' }))
+      await waitFor(() => {
+        expect(rows()).toHaveLength(count + 1)
+      })
+      const rail = screen.getByRole('navigation', { name: 'Portals' }).getAttribute('style')
+      const panel = document.querySelector('[data-open="true"]')?.getAttribute('style')
+      cleanup()
+      return { panel, rail }
+    }
+    const twenty = await boxes(20)
+    expect(twenty.panel).toContain('height')
+    expect(twenty).toEqual(await boxes(2))
+  })
+
+  it('a row asks for its body; closed, the ticker asks the shell to open the console first', async () => {
+    const open = renderConsole()
+    await waitFor(() => {
+      expect(rows()).toHaveLength(21)
+    })
+    fireEvent.click(nth(rows(), 1))
+    await waitFor(() => {
+      expect(open.shell.focus).toHaveBeenCalledWith('portal-b')
+    })
+    expect(open.shell.console).not.toHaveBeenCalled()
+    cleanup()
+    const closed = renderConsole({ failing: ['portal-e'], rects: rectsFor(false) })
+    expect(screen.queryByRole('navigation')).toBeNull()
+    await waitFor(() => {
+      expect(chip().textContent).toBe('1 RED')
+    })
+    fireEvent.click(within(strip()).getByRole('button', { name: /^Portal E/ }))
+    await waitFor(() => {
+      expect(closed.shell.focus).toHaveBeenCalledWith('portal-e')
+    })
+    expect(closed.shell.console).toHaveBeenCalledWith(true)
+    const [asked] = closed.shell.console.mock.invocationCallOrder
+    expect(asked).toBeLessThan(nth(closed.shell.focus.mock.invocationCallOrder, 0))
+  })
+
+  it('says OFFLINE on the chip and every row, and the hub’s control still works', async () => {
+    const { mock, shell } = renderConsole()
+    await waitFor(() => {
+      expect(rows()).toHaveLength(21)
+    })
+    act(() => {
+      mock.disconnect({ stayDown: true })
+    })
+    await waitFor(() => {
+      expect(chip().textContent).toBe('OFFLINE')
+    })
+    for (const r of rows().slice(0, 20)) expect(r.textContent).toMatch(/Offline$/)
+    fireEvent.click(screen.getByRole('button', { name: 'Open the hub' }))
+    expect(shell.enter).toHaveBeenCalledWith('portals', false)
+  })
+
+  it('pulses the red dot only with motion, and marks the page still under reduced motion', async () => {
+    const pulse = () => chip().querySelector('[data-pulse]')?.getAttribute('data-pulse')
+    renderConsole({ failing: ['portal-e'] })
+    await waitFor(() => {
+      expect(chip().textContent).toBe('1 RED')
+    })
+    expect(pulse()).toBe('true')
+    cleanup()
+    renderConsole({ failing: ['portal-e'], reduced: true })
+    await waitFor(() => {
+      expect(chip().textContent).toBe('1 RED')
+    })
+    expect(pulse()).toBe('false')
+    expect(document.querySelector('[data-motion]')?.getAttribute('data-motion')).toBe('off')
+  })
+})
