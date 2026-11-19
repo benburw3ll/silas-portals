@@ -1797,6 +1797,11 @@ pub fn is_kept(app: &AppHandle, label: &str) -> bool {
         .is_some_and(|p| state(app).kept.iter().any(|k| k.plugin == p))
 }
 
+/// The kept bodies open now, by portal (the self-test).
+pub fn kept_open(app: &AppHandle) -> Vec<String> {
+    state(app).kept.iter().map(|k| k.plugin.clone()).collect()
+}
+
 /// The kept windows there are now; with `shown`, only the ones placed and showing (the hotkey
 /// hides and shows those with the scene).
 fn kept_windows(app: &AppHandle, shown: bool) -> Vec<WebviewWindow> {
@@ -1816,6 +1821,59 @@ pub fn kept_fitted(app: &AppHandle, label: &str, size: (f64, f64)) {
     if let Some(k) = state(app).kept.iter_mut().find(|k| k.plugin == plugin) {
         k.size = Some(capped);
     }
+}
+
+/// Whether the body in window `plugin` may keep itself open or let itself go (widget_keep): the
+/// scene on in the console style, and the caller the body in the pane or a kept body; never a
+/// plain widget window. Answers whether the caller is the body in the pane.
+fn keep_allowed(s: &State, plugin: &str) -> Result<bool, String> {
+    if !s.on || s.fell_back {
+        return Err("the scene is not open".into());
+    }
+    if style_of(s) != GateStyle::Console {
+        return Err("bodies are kept open in the console style only".into());
+    }
+    let in_pane = s.focus.as_deref() == Some(plugin) && s.place == FocusPlace::Pane;
+    if !in_pane && !s.kept.iter().any(|k| k.plugin == plugin) {
+        return Err("only the body in the pane or a kept body can do that".into());
+    }
+    Ok(in_pane)
+}
+
+/// widget_keep (windows.rs): keeps the calling body's own portal open, or lets it go, under
+/// ONE_AT_A_TIME with the focus view, so a label is never opened twice. Core saves the one id
+/// and refuses a fifth even when this copy is stale; only then does the body in the pane close,
+/// and the apply after opens it kept (or closes the kept body let go). Not on the main thread.
+pub fn keep(app: &AppHandle, label: &str, kept: bool) -> Result<(), String> {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let plugin = label
+        .strip_prefix(WIDGET_PREFIX)
+        .filter(|p| !p.is_empty())
+        .ok_or("only a body can do that")?;
+    let (in_pane, full) = {
+        let s = state(app);
+        let in_pane = keep_allowed(&s, plugin)?;
+        let saved = &s.settings.kept;
+        (
+            in_pane,
+            saved.len() >= MAX_KEPT && !saved.iter().any(|p| p == plugin),
+        )
+    };
+    if kept && full {
+        return Err("four bodies are already kept open".into());
+    }
+    let core = windows::core(app).ok_or("core is down")?;
+    let ids = core.save_kept(plugin, kept)?;
+    state(app).settings.kept = ids;
+    if kept && in_pane {
+        close_focus(app)?;
+    }
+    info!(
+        "scene: {plugin} {}",
+        if kept { "kept open" } else { "let go" }
+    );
+    apply(app);
+    Ok(())
 }
 
 /// Brings the kept windows in step with the list (apply, not on the main thread): one let go,
@@ -2779,5 +2837,49 @@ mod tests {
             ..console_scene(&["example"])
         };
         assert!(!kept_portal(&door, "example"));
+    }
+
+    #[test]
+    fn only_the_body_in_the_pane_or_a_kept_body_may_keep_itself_in_the_console() {
+        let pane = State {
+            focus: Some("example".into()),
+            place: FocusPlace::Pane,
+            kept: vec![open_kept("zorbulon")],
+            ..console_scene(&["zorbulon"])
+        };
+        assert_eq!(keep_allowed(&pane, "example"), Ok(true));
+        assert_eq!(keep_allowed(&pane, "zorbulon"), Ok(false));
+        // A plain widget window (neither in the pane nor kept) is refused.
+        assert!(keep_allowed(&pane, "quibble").is_err());
+        // The same body anywhere else than the pane is refused.
+        let stage = State {
+            place: FocusPlace::Stage,
+            ..pane
+        };
+        assert!(keep_allowed(&stage, "example").is_err());
+        // Outside the console style, with the scene off or fallen back: refused.
+        let door = State {
+            settings: SceneSettings {
+                style: GateStyle::Door,
+                ..SceneSettings::default()
+            },
+            focus: Some("example".into()),
+            place: FocusPlace::Pane,
+            on: true,
+            ..State::default()
+        };
+        assert!(keep_allowed(&door, "example").is_err());
+        let off = State {
+            on: false,
+            kept: vec![open_kept("zorbulon")],
+            ..console_scene(&["zorbulon"])
+        };
+        assert!(keep_allowed(&off, "zorbulon").is_err());
+        let fell = State {
+            fell_back: true,
+            kept: vec![open_kept("zorbulon")],
+            ..console_scene(&["zorbulon"])
+        };
+        assert!(keep_allowed(&fell, "zorbulon").is_err());
     }
 }

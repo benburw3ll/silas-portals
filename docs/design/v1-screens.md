@@ -238,3 +238,7 @@ Pop-out, close, the score control; per goal Change time, then each bulb's Delete
 ### Where it lands
 
 #644 builds the body to this section (the ring, the page and the plain widget) and the draft for a picked bulb (`red-light.draftRule { text, goals, light }`, where `light` is new).
+
+### In the console
+
+#701 orders the body for the console's pane (`docs/design/desktop-console.md`, the Red Light pane of `docs/design/console-concept.html`), the same body from a 340 px widget to the 656 px pane: the alarm first (what is red, since when, the time since counting every second, and "Ends when … is done"; with nothing red, the next deadline counting down), its rule as three chips, the rules as a table (one row a bulb's rule, with every control above), every colour bulb by room as a lamp (red, a violet edge with a rule, plain and pickable when free), the last 14 days, and the score folded under one line when narrow. Nothing in it ends a lock.

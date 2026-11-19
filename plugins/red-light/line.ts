@@ -15,11 +15,13 @@ export const duration = (minutes: number): string =>
 
 /**
  * "Red light · 12 min" while a light is red, "Overdue" while a goal's time passed with no light
- * held (#673), else "3 dodged · 14 red min".
+ * held (#673), else "3 dodged · 14 red min". A red light is a goal overdue, so its tone is `bad`:
+ * red in the line and the compact dot, and red in the console's strip (desktop-console.md
+ * sections 3 and 6, #701).
  */
 export function scoreLine(s: Score, now: Date): { value: string; tone: GlanceTone } {
   if (s.red !== null) {
-    return { value: `Red light · ${duration(elapsedMinutes(s.red.since, now))}`, tone: 'warn' }
+    return { value: `Red light · ${duration(elapsedMinutes(s.red.since, now))}`, tone: 'bad' }
   }
   if (s.overdue.length > 0) return { value: 'Overdue', tone: 'neutral' }
   return {
