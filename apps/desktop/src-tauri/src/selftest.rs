@@ -1,39 +1,38 @@
 // The window self-test (ADR-0010). `silas-portals --selftest <report.json>` checks from Win32
-// that the widgets stay desktop widgets through what users and other apps do to windows, that
-// their pages come from core (#204), that core comes back after a crash, and after a core swap
-// (#198), with every widget in its place, and that a window shows the fallback page while core is
-// down and gets its page back after; then it writes a JSON report and quits (exit code 1 if
-// anything failed). It's the check for win/subclass.rs, for core's restart and hold
-// (core_proc.rs) and for ui.rs: run it after changing those or windows.rs, and after Windows
-// updates (docs/testing/desktop-checklist.md).
-// It saves a place for one widget, then tidies them all (saving every place), so run it on a dev
-// or test data home.
-// In the layout's scene mode (ADR-0030, #389) it runs the scene's stages instead, on the console
-// (the only desktop, ADR-0039): sceneOk (every scene window a tool window at the bottom, the
-// owner's app keeps the focus, the region set, the focus view owned by the scene and above it,
-// focusOne (two focus requests leave one window in the console's pane, or on the stage when it is
-// wider, with no region, clear of the tiles, above the scene and below the owner's app; Enter's
-// view takes the keyboard and gives it back; a body measured wider than the pane goes to the
-// stage, and the hub closes a body and a body closes the hub), no two scene rects overlapping,
-// each inside its work area, the gate monitor unplugged and replugged by code), sceneKept (the
-// same after a core crash), rendererKilled and scenePageRefused (#395: the renderer ended, and
-// core's answers refused as a bad signature is; each ends in core's page again and the console
-// opening the hub; no portal skips the focus stages), windowsFallback last (the renderer failing
-// twice falls back to the widgets for the run), hubScreen (ADR-0031: the scene's hub at the hub screen's rect with no
+// that the scene (ADR-0030), the only desktop (ADR-0039), stays on the desktop through what users
+// and other apps do to windows, that its pages come from core (#204), that it comes back after a
+// core crash, and that it shows the fallback page while core is down and its page again after;
+// then it writes a JSON report and quits (exit code 1 if anything failed). It's the check for
+// win/subclass.rs, for core's restart and hold (core_proc.rs) and for ui.rs: run it after
+// changing those, windows.rs or scene.rs, and after Windows updates
+// (docs/testing/desktop-checklist.md). It keeps a portal's body open and chooses a slot's card
+// through core, so run it on a dev or test data home.
+// The stages, on the console whatever the home saved: sceneOk (every scene window a tool window
+// at the bottom, also after a caller sets WS_EX_APPWINDOW, the owner's app keeps the focus, the
+// region set, the focus view owned by the scene and above it; focusOne (two focus requests leave
+// one window in the console's pane, or on the stage when it is wider, with no region, clear of
+// the tiles, above the scene and below the owner's app; Enter's view takes the keyboard and gives
+// it back; a body measured wider than the pane goes to the stage, and the hub closes a body and a
+// body closes the hub); no two scene rects overlapping, each inside its work area; the gate
+// monitor unplugged and replugged by code), sceneKept (the same after a core crash),
+// rendererKilled and scenePageRefused (#395: the renderer ended, and core's answers refused as a
+// bad signature is; each ends in core's page again and the console opening the hub; no portal
+// skips the focus stages), hubScreen (ADR-0031: the scene's hub at the hub screen's rect with no
 // region, above the scene, below the owner's app, over no tile; closed on leaving; the tray's hub
-// the plain window) and sceneFallback, reported as coreSwap too (the
-// fallback page while core is held, the gate opening no hub then, the page back after and the
-// scene's hub following with core's page). slotOpen (#472): a tile opens only its own portal's
-// body, in the pane (slot_open_check). slotCard (ADR-0032): the example portal's card in a slot
-// window of its own (slot_card_check). console (#695): the console's region, a body in its pane,
-// open and close, and the command bar refused without a click (console_check). The report's
-// `style` is `console` once the console is placed, whatever style the home has saved.
-// In both modes, finding (#505): the finding hotkey's capture is the gate monitor's work area in
-// size and shows the shell's windows, the box it opens is never in a capture, only the box's save
-// is taken and it carries the capture to core (the self-test's own finding, deleted after) and
-// closes the box, and the hotkey again closes a box and drops its capture.
-// `pnpm desktop dev --selftest` runs the shell once in each mode (scripts/desktop.ts).
-use std::collections::BTreeMap;
+// the plain window), sceneFallback, reported as coreSwap too (the fallback page while core is
+// held, no hub then, the page back after and the scene's hub following with core's page), and
+// fallBack last (ADR-0039, decision 5: the renderer failing twice falls back, and the plain hub
+// opens with `desktop=renderer` in its address and no widget window). slotOpen (#472): a tile
+// opens only its own portal's body, in the pane (slot_open_check). slotCard (ADR-0032): the
+// example portal's card in a slot window of its own (slot_card_check). console (#695): the
+// console's region, a body in its pane, open and close, and the command bar refused without a
+// click (console_check). kept (#700): a body kept open beside the console. The report's `mode`
+// is `scene`, and its `style` is `console` once the console is placed. finding (#505): the
+// finding hotkey's capture is the gate monitor's work area in size and shows the shell's windows,
+// the box it opens is never in a capture, only the box's save is taken and it carries the capture
+// to core (the self-test's own finding, deleted after) and closes the box, and the hotkey again
+// closes a box and drops its capture.
+// `pnpm desktop dev --selftest <report.json>` runs it once (scripts/desktop.ts).
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
@@ -49,15 +48,17 @@ use crate::config::Config;
 use crate::core_proc::{self, CoreProc};
 use crate::finding::{self, FINDING};
 use crate::layout::scene::{self as geo, scene_physical};
-use crate::layout::{self, Edge, Monitor, Rect};
+use crate::layout::{Monitor, Rect};
 use crate::log::{error, info};
 use crate::scene::{self, SCENE};
 use crate::ui::{self, Served};
-use crate::win::{Hwnd, capture, focus, monitors, probe, region, subclass};
+use crate::win::{Hwnd, capture, focus, monitors, probe, region};
 use crate::windows::{self, HUB, WIDGET_PREFIX, hwnd, on_main, widget_windows};
 
 /// How long core may take to come back after a crash (the desktop checklist's bar).
 const RESTART_BAR: Duration = Duration::from_secs(5);
+/// How long the hold keeps core down, as an install does while it swaps core.
+const SWAP_HOLD: Duration = Duration::from_secs(2);
 
 pub fn run(app: AppHandle, report: PathBuf, user_app: Hwnd, started: Instant) {
     std::thread::spawn(move || {
@@ -81,275 +82,13 @@ pub fn run(app: AppHandle, report: PathBuf, user_app: Hwnd, started: Instant) {
     });
 }
 
-/// Waits until every widget window of the current core has been fitted and shown.
-fn wait_for_widgets(app: &AppHandle, after_generation: u64, limit: Duration) -> Option<Duration> {
-    let t = Instant::now();
-    while t.elapsed() < limit {
-        let ws = widget_windows(app);
-        let (generation, expected) = windows::generation(app);
-        if generation > after_generation
-            && expected > 0
-            && ws.len() == expected
-            && ws
-                .iter()
-                .all(|w| windows::is_fitted(app, w.label()) && probe::is_visible(hwnd(w)))
-        {
-            return Some(t.elapsed());
-        }
-        sleep(Duration::from_millis(20));
-    }
-    None
-}
-
 fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
-    // Which mode's windows come is known once core is up (windows.rs, core_ready).
+    // The scene's windows come once core is up (windows.rs, core_ready): the only desktop.
     let t = Instant::now();
     while windows::generation(app).0 == 0 && t.elapsed() < Duration::from_secs(60) {
         sleep(Duration::from_millis(20));
     }
-    if scene::scene_mode(app) {
-        return scene_checks(app, user_app, started);
-    }
-    let Some(_) = wait_for_widgets(app, 0, Duration::from_secs(60)) else {
-        return json!({ "pass": false, "error": "the widgets never showed" });
-    };
-    let shown_ms = started.elapsed().as_millis();
-    sleep(Duration::from_secs(2));
-    let mut snaps = vec![snapshot("after start", app)];
-    snaps[0]["userAppKeptFocus"] = json!(focus::foreground() == user_app);
-    // Every widget's page came from core, through the app's protocol (ui.rs).
-    let served_from_core = widget_windows(app)
-        .iter()
-        .all(|w| ui::served(w.label()) == Some(Served::Core));
-    let finding = finding_check(app, user_app);
-    let finding_ok = finding["ok"] == true;
-
-    for _ in 0..3 {
-        windows::toggle_widgets(app);
-        sleep(Duration::from_millis(400));
-        windows::toggle_widgets(app);
-        sleep(Duration::from_millis(600));
-    }
-    snaps.push(snapshot("after 3 hide/show cycles", app));
-
-    let own: Vec<Hwnd> = widget_windows(app).iter().map(hwnd).collect();
-    let first = own[0];
-    // Activation the way a click does it (a plain set_focus from a background process is
-    // refused right after the user typed or clicked elsewhere).
-    let activated = on_main(app, move || focus::force_foreground(first)).unwrap_or(false);
-    sleep(Duration::from_millis(500));
-    let mut s = snapshot("after activating the first widget", app);
-    s["activationSucceeded"] = json!(activated);
-    snaps.push(s);
-    probe::raise_to_top(first);
-    sleep(Duration::from_millis(500));
-    snaps.push(snapshot("after raising it to the top", app));
-
-    // The case that got through in the spike without the re-bottom step: a widget raised while
-    // another app has the focus. This also gives the focus back to what the user had.
-    if user_app != 0 && !own.contains(&user_app) {
-        let returned = on_main(app, move || focus::force_foreground(user_app)).unwrap_or(false);
-        sleep(Duration::from_millis(300));
-        probe::raise_to_top(first);
-        sleep(Duration::from_millis(500));
-        let mut s = snapshot("after raising it while another app has the focus", app);
-        s["focusReturned"] = json!(returned);
-        snaps.push(s);
-    }
-
-    probe::make_app_window(first);
-    sleep(Duration::from_millis(500));
-    snaps.push(snapshot("after setting WS_EX_APPWINDOW on it", app));
-
-    // A drag that ends on another monitor (if there's only one, on that): the shell saves the
-    // place, and the widget must be back there after the crash below, like every other widget.
-    let last = *own.last().unwrap_or(&first);
-    let monitors = monitors::all();
-    if let Some(m) = monitors.iter().find(|m| !m.primary).or(monitors.first()) {
-        probe::drop_at(
-            last,
-            m.work.x + m.work.width / 4,
-            m.work.y + m.work.height / 4,
-        );
-        // The shell saves it on its own thread.
-        sleep(Duration::from_secs(1));
-    }
-
-    let before = places(app);
-
-    // Core crashes: it must be back within the bar, with every widget reopened against it.
-    let (generation, _) = windows::generation(app);
-    let killed = core_proc::kill(app);
-    let t = Instant::now();
-    let mut core_back = None;
-    while t.elapsed() < Duration::from_secs(30) {
-        if windows::generation(app).0 > generation {
-            core_back = Some(t.elapsed());
-            break;
-        }
-        sleep(Duration::from_millis(20));
-    }
-    let widgets_back = core_back.and(wait_for_widgets(app, generation, Duration::from_secs(30)));
-    sleep(Duration::from_secs(1));
-    let after = places(app);
-    let places_kept = !before.is_empty() && after == before;
-    let mut s = snapshot("after core crashed and came back", app);
-    s["placesBefore"] = json!(before);
-    s["placesAfter"] = json!(after);
-    s["coreKilled"] = json!(killed);
-    s["msToCoreBack"] = json!(core_back.map(|d| d.as_millis()));
-    s["msToWidgetsBack"] = json!(
-        core_back
-            .zip(widgets_back)
-            .map(|(c, w)| (c + w).as_millis())
-    );
-    snaps.push(s);
-
-    // Tidy widgets (#294), as the tray does it, once the widgets have stopped resizing (a page
-    // refits itself as its data comes in): no two widgets overlap, and each is inside a monitor's
-    // work area. The core swap below restarts core and checks the tidied places come back.
-    let settled = windows::wait_for_sizes_to_settle(app, Duration::from_secs(10));
-    let tidied = windows::tidy(app);
-    sleep(Duration::from_secs(1));
-    let tidy_check = tidy_check(app);
-    let places_tidy = tidied.as_ref().is_ok_and(|&n| n > 0) && tidy_check["ok"] == true;
-    let mut s = snapshot("after tidying the widgets", app);
-    s["tidy"] = tidy_check;
-    s["sizesSettled"] = json!(settled);
-    s["tidyMoved"] = json!(tidied.as_ref().ok());
-    s["tidyError"] = json!(tidied.err());
-    snaps.push(s);
-
-    // A compact widget grows (#295): the one lowest in the dock column grows past the work
-    // area's bottom, as a hover does, then goes back to its size. Run after the tidy, so the core
-    // swap below checks that it went back to its tidied place.
-    let compact = compact_fit(app);
-    let compact_ok = compact["ok"] == true;
-    let mut s = snapshot("after a widget grew and shrank back", app);
-    s["compactFit"] = compact;
-    snaps.push(s);
-
-    // A core-only install (#198), the shell's side of it.
-    let swap = core_swap(app);
-    let places_tidy_kept = places_tidy && swap["placesKept"] == true;
-    let swap_ok = swap["ok"] == true;
-    let mut s = snapshot("after a core swap", app);
-    s["coreSwap"] = swap;
-    snaps.push(s);
-
-    // The fallback page brings its page back by itself, with no core restart.
-    let fallback = fallback_recovers(app);
-    let fallback_ok = fallback["ok"] == true;
-    let mut s = snapshot("after the fallback page recovered", app);
-    s["fallback"] = fallback;
-    snaps.push(s);
-
-    let restart_ok =
-        killed && core_back.is_some_and(|d| d <= RESTART_BAR) && widgets_back.is_some();
-    let windows_ok = snaps.iter().all(|s| {
-        s["allToolWindows"] == true && s["noneInAltTab"] == true && s["allAtBottom"] == true
-    });
-    let focus_ok = snaps[0]["userAppKeptFocus"] == true;
-    let monitors: Vec<Value> = app
-        .available_monitors()
-        .unwrap_or_default()
-        .iter()
-        .map(|m| json!({ "scale": m.scale_factor(), "size": [m.size().width, m.size().height] }))
-        .collect();
-    json!({
-        "mode": "windows",
-        "pass": windows_ok && focus_ok && restart_ok && places_kept && swap_ok
-            && served_from_core && fallback_ok && places_tidy && places_tidy_kept && compact_ok
-            && finding_ok,
-        "finding": finding,
-        "placesTidy": places_tidy,
-        "compactFit": compact_ok,
-        "placesTidyKept": places_tidy_kept,
-        "windowsOk": windows_ok,
-        "servedFromCore": served_from_core,
-        "fallbackOk": fallback_ok,
-        "userAppKeptFocus": focus_ok,
-        "restartOk": restart_ok,
-        "placesKept": places_kept,
-        "coreSwapOk": swap_ok,
-        "msToWidgetsShown": shown_ms,
-        "monitors": monitors,
-        "snapshots": snaps,
-    })
-}
-
-/// How long the core swap holds core down, as an install does while it swaps core\.
-const SWAP_HOLD: Duration = Duration::from_secs(2);
-
-/// The shell's side of a core-only install (#198), done the way `cli install` does it: write the
-/// hold file, ask for a restart, wait, delete the file. Core must stop and stay down while held,
-/// the widgets must stay on screen meanwhile, and once the hold goes core must be back within the
-/// bar with every widget in its place. (The install's side, swapping core\, is tested in
-/// apps/core/test/install.test.ts.)
-fn core_swap(app: &AppHandle) -> Value {
-    let hold = app.state::<Config>().hold_file();
-    let pid = || app.state::<CoreProc>().pid();
-    let before = places(app);
-    let (generation, expected) = windows::generation(app);
-    if std::fs::write(&hold, r#"{"by":"selftest"}"#).is_err() {
-        return json!({ "ok": false, "error": "could not write the hold file" });
-    }
-    core_proc::restart(app);
-    let t = Instant::now();
-    while pid() != 0 && t.elapsed() < Duration::from_secs(10) {
-        sleep(Duration::from_millis(20));
-    }
-    let stopped = pid() == 0;
-    // Held: nothing may start core, and the widgets stay where they are.
-    let t = Instant::now();
-    let mut stayed_down = stopped;
-    while t.elapsed() < SWAP_HOLD {
-        stayed_down &= pid() == 0 && windows::generation(app).0 == generation;
-        sleep(Duration::from_millis(50));
-    }
-    let ws = widget_windows(app);
-    let widgets_stayed = ws.len() == expected && ws.iter().all(|w| probe::is_visible(hwnd(w)));
-    // Core is down: a widget that loads again, and the hub opened now, show the fallback page.
-    let first = ws
-        .first()
-        .map(|w| w.label().to_string())
-        .unwrap_or_default();
-    if let Some(w) = ws.first() {
-        let _ = w.reload();
-    }
-    windows::open_hub_focused(app, false);
-    let fallback_shown =
-        wait_served(&first, Served::Fallback) && wait_served(HUB, Served::Fallback);
-    let _ = std::fs::remove_file(&hold);
-    let t = Instant::now();
-    let mut core_back = None;
-    while t.elapsed() < Duration::from_secs(30) {
-        if windows::generation(app).0 > generation {
-            core_back = Some(t.elapsed());
-            break;
-        }
-        sleep(Duration::from_millis(20));
-    }
-    let widgets_back = core_back.and(wait_for_widgets(app, generation, Duration::from_secs(30)));
-    // Back with core: the widget and the hub (reopened with its token) have core's pages.
-    let pages_back = wait_served(&first, Served::Core) && wait_served(HUB, Served::Core);
-    if let Some(hub) = app.get_webview_window(HUB) {
-        let _ = hub.destroy();
-    }
-    sleep(Duration::from_secs(1));
-    let after = places(app);
-    let places_kept = !before.is_empty() && after == before;
-    json!({
-        "ok": stopped && stayed_down && widgets_stayed && places_kept && fallback_shown
-            && pages_back && core_back.is_some_and(|d| d <= RESTART_BAR) && widgets_back.is_some(),
-        "coreStopped": stopped,
-        "stayedDownWhileHeld": stayed_down,
-        "widgetsStayedOnScreen": widgets_stayed,
-        "fallbackWhileDown": fallback_shown,
-        "pagesBackWithCore": pages_back,
-        "msToCoreBackAfterHold": core_back.map(|d| d.as_millis()),
-        "placesKept": places_kept,
-    })
+    scene_checks(app, user_app, started)
 }
 
 /// Waits a while for a window to have been given that page (ui.rs).
@@ -364,105 +103,16 @@ fn wait_served(label: &str, page: Served) -> bool {
     false
 }
 
-/// A widget gets the fallback page while core can't answer (ui.rs answers as if it were down),
-/// then its own page back from the fallback's retry alone: the same core, no window reopened.
-fn fallback_recovers(app: &AppHandle) -> Value {
-    let Some(w) = widget_windows(app).into_iter().next() else {
-        return json!({ "ok": false, "error": "no widget" });
-    };
-    let label = w.label().to_string();
-    let (generation, _) = windows::generation(app);
-    ui::set_offline(true);
-    let _ = w.reload();
-    let shown = wait_served(&label, Served::Fallback);
-    ui::set_offline(false);
-    let t = Instant::now();
-    let back = wait_served(&label, Served::Core);
-    let ms = t.elapsed().as_millis();
-    let same_core = windows::generation(app).0 == generation;
-    sleep(Duration::from_secs(1));
-    let visible = probe::is_visible(hwnd(&w));
-    json!({
-        "ok": shown && back && same_core && visible,
-        "fallbackShown": shown,
-        "pageBack": back,
-        "msToPageBack": ms,
-        "sameCore": same_core,
-        "visible": visible,
-    })
-}
-
-/// Where each widget window is, by label, in physical pixels.
-fn places(app: &AppHandle) -> BTreeMap<String, (i32, i32)> {
-    widget_windows(app)
-        .iter()
-        .map(|w| (w.label().to_string(), probe::position(hwnd(w))))
-        .collect()
-}
-
-/// After a tidy: every widget window inside one monitor's work area, and no two overlapping.
-/// Physical pixels, from the windows' outer rects; a 1 px overlap is allowed, since places are
-/// rounded from logical pixels at the monitor's scale.
-fn tidy_check(app: &AppHandle) -> Value {
-    let work: Vec<Rect> = monitors::all().iter().map(|m| m.work).collect();
-    let rects: Vec<(String, Rect)> = widget_windows(app)
-        .iter()
-        .filter_map(|w| {
-            let (p, s) = (w.outer_position().ok()?, w.outer_size().ok()?);
-            Some((
-                w.label().to_string(),
-                Rect {
-                    x: p.x,
-                    y: p.y,
-                    width: s.width as i32,
-                    height: s.height as i32,
-                },
-            ))
-        })
-        .collect();
-    let inside = |r: &Rect| {
-        work.iter().any(|a| {
-            r.x >= a.x
-                && r.y >= a.y
-                && r.x + r.width <= a.x + a.width
-                && r.y + r.height <= a.y + a.height
-        })
-    };
-    let outside: Vec<&str> = rects
-        .iter()
-        .filter(|(_, r)| !inside(r))
-        .map(|(l, _)| l.as_str())
-        .collect();
-    let mut overlapping = Vec::new();
-    for (i, (la, a)) in rects.iter().enumerate() {
-        for (lb, b) in &rects[i + 1..] {
-            let w = (a.x + a.width).min(b.x + b.width) - a.x.max(b.x);
-            let h = (a.y + a.height).min(b.y + b.height) - a.y.max(b.y);
-            if w > 1 && h > 1 {
-                overlapping.push(format!("{la} and {lb}"));
-            }
-        }
-    }
-    json!({
-        "ok": !rects.is_empty() && outside.is_empty() && overlapping.is_empty(),
-        "widgets": rects.len(),
-        "outsideWorkArea": outside,
-        "overlapping": overlapping,
-    })
-}
-
 /// finding (#505), the finding hotkey's way from the shell's side. The box opens after its capture,
 /// which is the gate monitor's work area in size (found here from Win32's own rects: the scene
-/// window's monitor, else the one holding most widgets) and shows the shell's windows; a second
+/// window's monitor) and shows the shell's windows; a second
 /// capture taken while the box shows is the same inside the box's rectangle, so the box is never
 /// in one. The box's own save (another window's is refused) carries the capture to core (the
 /// self-test's own finding, deleted after), closes the box and drops the capture; a second box
 /// closes on the hotkey again and drops its capture. A focus view is closed first.
 fn finding_check(app: &AppHandle, user_app: Hwnd) -> Value {
-    if scene::scene_mode(app) {
-        scene::close_focus_view(app);
-        sleep(Duration::from_millis(500));
-    }
+    scene::close_focus_view(app);
+    sleep(Duration::from_millis(500));
     let expected = expected_area(app);
     let opened = finding::open(app);
     let shown = wait_box(app, true);
@@ -579,8 +229,7 @@ fn capture_dropped() -> bool {
     finding::pending_shot().is_none()
 }
 
-/// The gate monitor's work area from Win32's own rects: the scene window's monitor, else the one
-/// holding the centres of most widget windows.
+/// The gate monitor's work area from Win32's own rects: the scene window's monitor.
 fn expected_area(app: &AppHandle) -> Option<Rect> {
     let ms = monitors::all();
     let holds = |m: &Monitor, r: Rect| {
@@ -596,15 +245,7 @@ fn expected_area(app: &AppHandle) -> Option<Rect> {
     {
         return ms.iter().find(|m| holds(m, scene)).map(|m| m.work);
     }
-    let rects: Vec<Rect> = widget_windows(app)
-        .iter()
-        .filter_map(|w| rect_of(hwnd(w)))
-        .collect();
-    ms.iter()
-        .map(|m| (rects.iter().filter(|r| holds(m, **r)).count(), m))
-        .filter(|&(n, _)| n > 0)
-        .max_by_key(|&(n, m)| (n, m.primary))
-        .map(|(_, m)| m.work)
+    None
 }
 
 /// A PNG's pixels as RGBA, for the finding check; None when it isn't an 8-bit RGBA PNG.
@@ -654,82 +295,6 @@ fn below(h: Hwnd) -> Vec<Hwnd> {
     out
 }
 
-/// The widget nearest its work area's bottom grows through the shell's own fit (as a hover does),
-/// enough to cross that bottom, so the refit must pull it up: it must stay inside the work area,
-/// keep the edge facing the dock, end up above every other widget and still below every other
-/// app; then it goes back to its size and its place.
-fn compact_fit(app: &AppHandle) -> Value {
-    let ws = widget_windows(app);
-    let Some((w, h, before)) = ws
-        .iter()
-        .filter_map(|w| Some((w, hwnd(w), rect_of(hwnd(w))?)))
-        .max_by_key(|(_, _, r)| r.y + r.height)
-    else {
-        return json!({ "ok": false, "error": "no widget" });
-    };
-    let label = w.label().to_string();
-    let Some((width, height)) = windows::fitted_size(app, &label) else {
-        return json!({ "ok": false, "error": "the widget has no fitted size" });
-    };
-    let monitors = monitors::all();
-    let Some(work) = layout::nearest(
-        &monitors,
-        before.x + before.width / 2,
-        before.y + before.height / 2,
-    )
-    .map(|m| monitors[m].work) else {
-        return json!({ "ok": false, "error": "no monitor" });
-    };
-    // 300 px, or enough to cross the work area's bottom by 100 px.
-    let scale = w.scale_factor().unwrap_or(1.0);
-    let room = f64::from(work.y + work.height - (before.y + before.height)) / scale;
-    let grow_by = (room + 100.0).max(300.0);
-    let neighbours: Vec<Hwnd> = ws.iter().map(hwnd).filter(|&n| n != h).collect();
-    // It starts below every other widget, so being above them after is the raise's doing.
-    subclass::rebottom_later(h);
-    sleep(Duration::from_millis(300));
-    let lower = below(h);
-    let started_lowest = !neighbours.iter().any(|n| lower.contains(n));
-    let grew = windows::refit(app, &label, width, height + grow_by);
-    // The raise is posted: let the main thread run it.
-    sleep(Duration::from_millis(500));
-    let after = rect_of(h);
-    let at_bottom = snapshot("while a widget is grown", app)["allAtBottom"] == true;
-    let inside = after.is_some_and(|r| {
-        r.x >= work.x
-            && r.y >= work.y
-            && r.x + r.width <= work.x + work.width
-            && r.y + r.height <= work.y + work.height
-    });
-    let lower = below(h);
-    let above = !neighbours.is_empty() && neighbours.iter().all(|n| lower.contains(n));
-    let anchored = after.is_some_and(|r| match windows::dock_edge(app) {
-        Edge::Left => r.x == before.x,
-        Edge::Right => r.x + r.width == before.x + before.width,
-    });
-    let taller = after.is_some_and(|r| r.height > before.height);
-    let pulled = after.is_some_and(|r| r.y < before.y);
-    let shrank = windows::refit(app, &label, width, height);
-    sleep(Duration::from_millis(500));
-    let restored = rect_of(h) == Some(before);
-    json!({
-        "ok": grew.is_ok() && shrank.is_ok() && started_lowest && taller && pulled && inside
-            && above && at_bottom && anchored && restored,
-        "widget": label,
-        "startedBelowNeighbours": started_lowest,
-        "grew": taller,
-        "pulledUp": pulled,
-        "insideWorkArea": inside,
-        "aboveNeighbours": above,
-        "belowOtherAppsWhileGrown": at_bottom,
-        "anchoredEdgeHeld": anchored,
-        "backInPlace": restored,
-        "before": [before.x, before.y, before.width, before.height],
-        "grown": after.map(|r| [r.x, r.y, r.width, r.height]),
-        "error": grew.err().or(shrank.err()),
-    })
-}
-
 /// Waits until the scene window of a core after `after_generation` is shown and its page said it is
 /// ready.
 fn wait_for_scene(app: &AppHandle, after_generation: u64, limit: Duration) -> Option<Duration> {
@@ -754,7 +319,7 @@ fn scene_hwnd(app: &AppHandle) -> Hwnd {
 fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     if wait_for_scene(app, 0, Duration::from_secs(60)).is_none() {
         let why = if scene::fell_back(app) {
-            "the scene fell back to the widgets"
+            "the scene fell back to the hub"
         } else {
             "the scene never showed"
         };
@@ -841,6 +406,10 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     probe::raise_to_top(h);
     sleep(Duration::from_millis(500));
     snaps.push(scene_snapshot("after raising it to the top", app));
+    // A misbehaving caller turns it into an app window: the subclass keeps it a tool window.
+    probe::make_app_window(h);
+    sleep(Duration::from_millis(500));
+    snaps.push(scene_snapshot("after setting WS_EX_APPWINDOW on it", app));
     if user_app != 0 && user_app != h {
         let _ = on_main(app, move || focus::force_foreground(user_app));
         sleep(Duration::from_millis(300));
@@ -879,12 +448,19 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     let (generation, _) = windows::generation(app);
     let instance = scene::instance(app);
     let killed = core_proc::kill(app);
+    // Core itself is back within the checklist's bar, then the scene with it.
+    let t = Instant::now();
+    while windows::generation(app).0 == generation && t.elapsed() < Duration::from_secs(30) {
+        sleep(Duration::from_millis(20));
+    }
+    let core_back = (windows::generation(app).0 > generation).then(|| t.elapsed());
     let back = wait_for_scene(app, generation, Duration::from_secs(30));
     sleep(Duration::from_secs(1));
     let mut s = scene_snapshot("after core crashed and came back", app);
     let focus_closed = scene::focus_plugin(app).is_none() && widget_windows(app).is_empty();
     let kept_rects = scene_rects_check(app);
     let scene_kept = killed
+        && core_back.is_some_and(|d| d <= RESTART_BAR)
         && back.is_some()
         && scene::instance(app) > instance
         && focus_closed
@@ -895,6 +471,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         && s["regionSet"] == true
         && ui::served(SCENE) == Some(Served::Core);
     s["coreKilled"] = json!(killed);
+    s["msToCoreBack"] = json!(core_back.map(|d| d.as_millis()));
     s["msToSceneBack"] = json!(back.map(|d| d.as_millis()));
     s["focusClosed"] = json!(focus_closed);
     s["rects"] = kept_rects;
@@ -914,16 +491,16 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     let mut s = scene_snapshot("after the fallback page", app);
     s["fallback"] = fallback;
     snaps.push(s);
-    let to_windows = windows_fallback(app, widgets.len());
-    let to_windows_ok = to_windows["ok"] == true;
+    let fall_back = fall_back_check(app, user_app);
+    let fall_back_ok = fall_back["ok"] == true;
 
     json!({
         "mode": "scene",
         "style": style,
-        "pass": scene_ok && scene_kept && recovered && entry_ok && fallback_ok && to_windows_ok
+        "pass": scene_ok && scene_kept && recovered && entry_ok && fallback_ok && fall_back_ok
             && finding_ok,
         "finding": finding,
-        "windowsFallback": to_windows,
+        "fallBack": fall_back,
         "portals": widgets.len(),
         "belt": belt.len(),
         "rendererKilled": renderer,
@@ -1061,11 +638,14 @@ fn page_refused(app: &AppHandle) -> Value {
     })
 }
 
-/// windowsFallback (#395), the last stage since it ends the scene for the run: the renderer
-/// failing twice within a minute falls back to `windows` mode, the scene's windows closed and the
-/// widgets open (when any portal is on). The tray's line and the hub's reason are checked by hand.
-fn windows_fallback(app: &AppHandle, portals: usize) -> Value {
+/// fallBack (ADR-0039, decision 5), the last stage since it ends the scene for the run: the
+/// renderer failing twice within a minute falls back. The scene's windows close, the plain hub
+/// opens at an address carrying `desktop=renderer` and does not take the focus, no widget window
+/// opens, and core holds no scene token.
+fn fall_back_check(app: &AppHandle, user_app: Hwnd) -> Value {
     ui::forget(SCENE);
+    // The hub's page is read again below: a mark from an earlier stage proves nothing.
+    ui::forget(HUB);
     let mut ended = kill_renderers();
     let _ = wait_core_page(SCENE, Duration::from_secs(10));
     if !scene::fell_back(app) {
@@ -1077,19 +657,40 @@ fn windows_fallback(app: &AppHandle, portals: usize) -> Value {
         sleep(Duration::from_millis(50));
     }
     let fell_back = scene::fell_back(app);
+    let hub_says = || {
+        app.get_webview_window(HUB)
+            .and_then(|w| w.url().ok())
+            .is_some_and(|u| u.as_str().ends_with("#/?desktop=renderer"))
+    };
     let t = Instant::now();
-    while portals > 0 && widget_windows(app).is_empty() && t.elapsed() < Duration::from_secs(20) {
+    while !hub_says() && t.elapsed() < Duration::from_secs(10) {
         sleep(Duration::from_millis(100));
     }
-    sleep(Duration::from_secs(1));
+    // A moment for anything else that might open, then what is there.
+    sleep(Duration::from_secs(2));
+    let hub_opened = hub_says() && wait_served(HUB, Served::Core);
     let scene_closed = !scene::on(app) && app.get_webview_window(SCENE).is_none();
     let widgets = widget_windows(app).len();
+    let others: Vec<String> = app
+        .webview_windows()
+        .into_keys()
+        .filter(|l| l != HUB)
+        .collect();
+    let kept_focus = user_app == 0 || focus::foreground() == user_app;
+    let scene_token_gone = windows::core(app)
+        .and_then(|c| c.token_names().ok())
+        .is_some_and(|t| !t.iter().any(|n| n == "window:scene"));
     json!({
-        "ok": ended > 0 && fell_back && scene_closed && (portals == 0 || widgets > 0),
+        "ok": ended > 0 && fell_back && hub_opened && scene_closed && widgets == 0
+            && others.is_empty() && kept_focus && scene_token_gone,
         "renderersEnded": ended,
         "fellBack": fell_back,
+        "hubOpenedWithTheCode": hub_opened,
         "sceneClosed": scene_closed,
         "widgetWindows": widgets,
+        "otherWindows": others,
+        "userAppKeptFocus": kept_focus,
+        "sceneTokenRevoked": scene_token_gone,
     })
 }
 
@@ -1510,9 +1111,9 @@ fn wait_kept(app: &AppHandle, portal: &str, open: bool) -> bool {
 
 /// Bodies kept open (#700) beside the console: a portal kept through core's route opens one window,
 /// owned by the scene, with `place=kept` in its address, at most 656 by 632, inside the work area
-/// and clear of the console's panel and tiles, with no region; it has no lock and no drag; its row
-/// asks for nothing (no focus view, no second window); the scene opened again brings it back kept,
-/// with a fresh window; let go, it closes. The throwaway home's list is left empty.
+/// and clear of the console's panel and tiles, with no region; its row asks for nothing (no focus
+/// view, no second window); the scene opened again brings it back kept, with a fresh window; let
+/// go, it closes. The throwaway home's list is left empty.
 fn kept_check(app: &AppHandle, portal: &str) -> Value {
     let label = format!("{WIDGET_PREFIX}{portal}");
     let _ = scene::request_focus(app, None, false);
@@ -1555,12 +1156,6 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
         _ => (false, false, false),
     };
     let no_region = h != 0 && !region::has(h);
-    let (no_lock, no_drag) = w.as_ref().map_or((false, false), |w| {
-        (
-            windows::widget_lock(app.clone(), w.clone(), false).is_err(),
-            windows::widget_drag(app.clone(), w.clone()).is_err(),
-        )
-    });
     // Its row and its slot's control ask for nothing: no focus view, the same one window.
     let row_quiet = scene::request_focus(app, Some(portal), false).is_ok()
         && scene::focus_plugin(app).is_none()
@@ -1583,15 +1178,14 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
     let let_go = save(false) && wait_kept(app, portal, false);
     sleep(Duration::from_millis(300));
     json!({
-        "ok": opened && address && inside && clear && capped && no_region && no_lock && no_drag
-            && row_quiet && back && let_go,
+        "ok": opened && address && inside && clear && capped && no_region && row_quiet && back
+            && let_go,
         "opened": opened,
         "addressSaysKept": address,
         "insideWorkArea": inside,
         "clearOfTheConsole": clear,
         "atMost656By632": capped,
         "noRegion": no_region,
-        "noLockNoDrag": no_lock && no_drag,
         "rowAsksForNothing": row_quiet,
         "backAfterReopen": back,
         "letGoCloses": let_go,
@@ -1867,6 +1461,13 @@ fn scene_fallback(app: &AppHandle) -> Value {
         sleep(Duration::from_millis(20));
     }
     let stopped = pid() == 0;
+    // Held: nothing may start core meanwhile, as an install holds it while it swaps core.
+    let t = Instant::now();
+    let mut stayed_down = stopped;
+    while t.elapsed() < SWAP_HOLD {
+        stayed_down &= pid() == 0 && windows::generation(app).0 == generation;
+        sleep(Duration::from_millis(50));
+    }
     let shown = wait_served(SCENE, Served::Fallback);
     sleep(Duration::from_millis(500));
     let h = scene_hwnd(app);
@@ -1888,11 +1489,12 @@ fn scene_fallback(app: &AppHandle) -> Value {
         && wait_served(HUB, Served::Core);
     scene::leave(app);
     json!({
-        "ok": stopped && shown && visible && no_region && at_gate && page_back
+        "ok": stopped && stayed_down && shown && visible && no_region && at_gate && page_back
             && no_hub_while_held && hub_follows,
         "noHubWhileHeld": no_hub_while_held,
         "hubFollowsCore": hub_follows,
         "coreStopped": stopped,
+        "stayedDownWhileHeld": stayed_down,
         "fallbackWhileHeld": shown,
         "visibleWhileHeld": visible,
         "inTheGatesRect": at_gate,
@@ -2079,44 +1681,4 @@ fn allowed_below(desc: &str, own_exe: &str) -> bool {
     desc == "explorer.exe:progman"
         || desc == "explorer.exe:workerw"
         || desc.starts_with(&format!("{own_exe}:"))
-}
-
-fn snapshot(stage: &str, app: &AppHandle) -> Value {
-    let own_exe = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()))
-        .unwrap_or_default();
-    let ws = widget_windows(app);
-    let handles: Vec<Hwnd> = ws.iter().map(hwnd).collect();
-    let fg = focus::foreground();
-    let windows: Vec<Value> = ws
-        .iter()
-        .zip(&handles)
-        .map(|(w, &h)| {
-            let above: Vec<String> = probe::visible_below(h, &handles)
-                .into_iter()
-                .filter(|d| !allowed_below(d, &own_exe))
-                .collect();
-            json!({
-                "label": w.label(),
-                "foreground": fg == h,
-                "appWindowsBelow": above,
-                "visible": probe::is_visible(h),
-                "toolWindow": probe::is_tool_window(h),
-                "appWindow": probe::is_app_window(h),
-                "inAltTab": probe::in_alt_tab(h),
-                "dpi": probe::dpi(h),
-                "scale": w.scale_factor().ok(),
-                "innerSize": w.inner_size().ok().map(|s| [s.width, s.height]),
-            })
-        })
-        .collect();
-    json!({
-        "stage": stage,
-        "allToolWindows": windows.iter().all(|w| w["toolWindow"] == true && w["appWindow"] == false),
-        "noneInAltTab": windows.iter().all(|w| w["inAltTab"] == false),
-        "allAtBottom": windows.iter().all(|w| w["appWindowsBelow"].as_array().is_some_and(Vec::is_empty)),
-        "foregroundWidget": windows.iter().find(|w| w["foreground"] == true).map(|w| w["label"].clone()),
-        "windows": windows,
-    })
 }

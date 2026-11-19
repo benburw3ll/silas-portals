@@ -2,7 +2,7 @@
 // and below every other window. Tauri's own flags (skip_taskbar, always_on_bottom) don't stick on
 // Windows, so a window subclass enforces both on every change, whoever makes it. The self-test
 // (selftest.rs) is this module's check; rerun it after any change here or a Windows update.
-// It also tells the shell when a drag ends and when the monitors change (Event).
+// It also tells the shell when the monitors change (Event).
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -13,8 +13,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, PostMessageW, SPI_SETWORKAREA, STYLESTRUCT,
     SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOWPOS, WM_ACTIVATE, WM_APP, WM_DISPLAYCHANGE,
-    WM_EXITSIZEMOVE, WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW,
+    WS_EX_TOOLWINDOW,
 };
 
 use super::{Hwnd, h};
@@ -26,10 +26,8 @@ const WM_REBOTTOM: u32 = WM_APP + 0x57;
 /// widget window belongs to the main thread, so one flag covers them all.
 static REBOTTOMING: AtomicBool = AtomicBool::new(false);
 
-/// What widget windows tell the shell (windows.rs).
+/// What the shell's windows tell it (windows.rs).
 pub enum Event {
-    /// A drag of this widget ended.
-    Moved(Hwnd),
     /// A monitor came or went, or a resolution or work area (the taskbar) changed. Every widget
     /// hears it, so it comes several times at once.
     DisplayChanged,
@@ -90,7 +88,6 @@ unsafe extern "system" fn desktop_proc(
                 REBOTTOMING.store(false, Ordering::Relaxed);
                 return 0;
             }
-            WM_EXITSIZEMOVE => send(Event::Moved(hwnd as Hwnd)),
             WM_DISPLAYCHANGE => send(Event::DisplayChanged),
             WM_SETTINGCHANGE if wparam as u32 == SPI_SETWORKAREA => send(Event::DisplayChanged),
             _ => {}
@@ -121,16 +118,6 @@ pub fn pin_to_desktop(hwnd: Hwnd) -> bool {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         );
         true
-    }
-}
-
-/// Sends a widget to the bottom once the messages already queued on its thread have run: the
-/// re-bottom step above, asked for by the shell. windows.rs sends every other widget there after
-/// one grew, so the grown one ends up above them, while all of them stay below every other app.
-/// Every request goes to HWND_BOTTOM, so WM_WINDOWPOSCHANGING above has nothing to undo.
-pub fn rebottom_later(hwnd: Hwnd) {
-    unsafe {
-        PostMessageW(h(hwnd), WM_REBOTTOM, 0, 0);
     }
 }
 

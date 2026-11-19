@@ -1,8 +1,8 @@
 fn main() {
-    // The app's own commands (windows.rs). Listing them here turns each into a permission, such as
+    // The app's own command (windows.rs). Listing it here turns it into a permission,
     // allow-widget-fit, so only windows whose capability grants it can call it: the widgets
-    // (capabilities/).
-    let commands = &["widget_fit", "widget_layout", "widget_lock", "widget_drag"];
+    // (capabilities/). The others are written by hand in permissions/.
+    let commands = &["widget_fit"];
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(commands)),

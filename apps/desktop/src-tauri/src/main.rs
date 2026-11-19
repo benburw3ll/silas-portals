@@ -95,9 +95,6 @@ fn main() {
         .manage(scene::Scene::default())
         .invoke_handler(tauri::generate_handler![
             windows::widget_fit,
-            windows::widget_layout,
-            windows::widget_lock,
-            windows::widget_drag,
             windows::widget_page,
             windows::widget_keep,
             scene::scene_rects,

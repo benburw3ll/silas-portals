@@ -13,16 +13,11 @@ use crate::{core_proc, shortcuts, win, windows};
 
 pub struct Tray {
     status: MenuItem<Wry>,
-    mode: MenuItem<Wry>,
-    arrange: CheckMenuItem<Wry>,
-    tidy: MenuItem<Wry>,
 }
 
 pub fn create(app: &App) -> tauri::Result<()> {
     let default_home = app.state::<Config>().default_home;
     let status = MenuItem::with_id(app, "status", "Core: starting", false, None::<&str>)?;
-    // The layout mode (ADR-0030): the widgets, or the desktop scene; set once core is up.
-    let mode = MenuItem::with_id(app, "mode", "Mode: widgets", false, None::<&str>)?;
     let hub = MenuItem::with_id(app, "hub", "Open hub", true, None::<&str>)?;
     // The keys go in the label's accelerator column (after the tab): a Windows menu accelerator
     // can't hold the Windows key, and the hotkey is global anyway (shortcuts.rs).
@@ -33,11 +28,6 @@ pub fn create(app: &App) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
-    // Edit mode: every widget can be dragged, locked or not (windows.rs).
-    let arrange =
-        CheckMenuItem::with_id(app, "arrange", "Arrange widgets", true, false, None::<&str>)?;
-    // One column down the dock edge, every place saved, locks kept (windows.rs, #294).
-    let tidy = MenuItem::with_id(app, "tidy", "Tidy widgets", true, None::<&str>)?;
     // Autostart registers this exe without the environment, so it would start on the real data
     // home: only offered when this shell runs on the real home.
     let autostart = CheckMenuItem::with_id(
@@ -55,24 +45,16 @@ pub fn create(app: &App) -> tauri::Result<()> {
         app,
         &[
             &status,
-            &mode,
             &PredefinedMenuItem::separator(app)?,
             &hub,
             &toggle,
-            &arrange,
-            &tidy,
             &autostart,
             &PredefinedMenuItem::separator(app)?,
             &restart,
             &exit,
         ],
     )?;
-    let kept = Tray {
-        status,
-        mode,
-        arrange: arrange.clone(),
-        tidy: tidy.clone(),
-    };
+    let kept = Tray { status };
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("Silas Portals")
         .menu(&menu)
@@ -80,17 +62,6 @@ pub fn create(app: &App) -> tauri::Result<()> {
         .on_menu_event(move |app, e| match e.id.as_ref() {
             "hub" => windows::open_hub(app),
             "toggle" => windows::toggle_widgets(app),
-            // The click has already toggled the check mark.
-            "arrange" => windows::set_editing(app, arrange.is_checked().unwrap_or(false)),
-            "tidy" => {
-                // Off the main thread: it waits on core and moves windows.
-                let app = app.clone();
-                thread::spawn(move || {
-                    if let Err(e) = windows::tidy(&app) {
-                        warn!("could not tidy the widgets: {e}");
-                    }
-                });
-            }
             "autostart" => set_autostart(app, &autostart),
             "restart-core" => core_proc::restart(app),
             "quit" => quit(app),
@@ -124,23 +95,6 @@ pub fn set_status(app: &AppHandle, text: &str) {
     if let Some(tray) = app.try_state::<Tray>() {
         let _ = tray.status.set_text(text);
     }
-}
-
-/// The mode line, and "Arrange widgets" and "Tidy widgets" greyed while the scene shows (they move
-/// widget windows, which scene mode doesn't have). `note` replaces the line, such as the scene's
-/// fall back (scene.rs).
-pub fn set_mode(app: &AppHandle, scene: bool, note: Option<&str>) {
-    let Some(tray) = app.try_state::<Tray>() else {
-        return;
-    };
-    let line = note.unwrap_or(if scene {
-        "Mode: scene"
-    } else {
-        "Mode: widgets"
-    });
-    let _ = tray.mode.set_text(line);
-    let _ = tray.arrange.set_enabled(!scene);
-    let _ = tray.tidy.set_enabled(!scene);
 }
 
 fn set_autostart(app: &AppHandle, item: &CheckMenuItem<Wry>) {
