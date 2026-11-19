@@ -2414,18 +2414,19 @@ mod tests {
         assert!(!wider_than_pane(655.5, room));
         assert!(wider_than_pane(656.0, room));
         assert!(wider_than_pane(720.0, room));
-        // At 125% and 150% the pane window is whole physical pixels, 655.2 and 655.33 logical: a
-        // body that fills it measures 656 (the page rounds up) and stays; one a pixel wider goes.
-        for (scale, px) in [(1.25, 819), (1.5, 983)] {
+        // The pane window is whole physical pixels: at 125% and 150% 655.2 and 655.33 logical, so
+        // a page that fills it rounds its measure up to 656, which stays, and 657 goes; at 175%
+        // 654.86, so it measures 655, which stays, and 656 goes.
+        for (scale, px, fills) in [(1.25, 819, 656.0), (1.5, 983, 656.0), (1.75, 1146, 655.0)] {
             let m = Monitor {
                 scale,
                 ..monitor("main", true, 0)
             };
             assert_eq!(geo::scene_physical(&m, &pane).width, px);
             let room = pane_window_width(&m, &pane);
-            assert!(room > 655.0 && room < 656.0, "{scale}: {room}");
-            assert!(!wider_than_pane(656.0, room), "{scale}");
-            assert!(wider_than_pane(657.0, room), "{scale}");
+            assert_eq!(room.ceil(), fills, "{scale}: {room}");
+            assert!(!wider_than_pane(fills, room), "{scale}");
+            assert!(wider_than_pane(fills + 1.0, room), "{scale}");
         }
         assert_eq!(FocusPlace::Stage.rect(plan), plan.focus);
         // Back from the page to where it was: the pane, or the stage; never anywhere else.
