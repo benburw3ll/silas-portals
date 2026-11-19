@@ -88,13 +88,14 @@ switch (command) {
       break
     }
     // One self-test: the scene in the console, which core answers whatever the home saved
-    // (ADR-0039). A report that says another mode ran the wrong stages, so it fails.
+    // (ADR-0039). A report that says another mode, or a scene that placed no console, ran the
+    // wrong stages, so it fails.
     let status = cargoStatus(['run', '--', ...shellArgs], env)
     const ran = await readFile(report, 'utf8').then(
-      (text) => JSON.parse(text) as { mode?: string },
+      (text) => JSON.parse(text) as { mode?: string; style?: string },
       () => undefined,
     )
-    if (status === 0 && ran?.mode !== 'scene') status = 1
+    if (status === 0 && (ran?.mode !== 'scene' || ran.style !== 'console')) status = 1
     console.log(`Self-test: ${status === 0 ? 'passed' : 'FAILED'} (${report})`)
     if (status !== 0) process.exit(status)
     break
