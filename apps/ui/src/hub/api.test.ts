@@ -43,9 +43,13 @@ describe('the layout schemas', () => {
         focus: { open: 'click' },
       },
     }
-    for (const answer of [lean, old]) {
+    for (const [answer, belt] of [
+      [lean, {}],
+      [old, { belt: { order: ['zorb'] } }],
+    ] as const) {
       const read = Layout.parse(answer)
-      expect(read.scene).toEqual(scene)
+      // The belt keeps its order alone: the portal order (ADR-0039, decision 4).
+      expect(read.scene).toEqual({ ...scene, ...belt })
       expect(Object.keys(read)).not.toContain('dock')
       expect(Object.keys(read)).not.toContain('compact')
     }

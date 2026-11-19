@@ -63,9 +63,17 @@ export const Plugins = z.object({
       widget: z.boolean(),
       /** One sentence on why it may break without notice (an unofficial API). */
       experimental: z.string().optional(),
+      /** Its glyph and glance views (#388), the first view the default; an older core sends none. */
+      scene: z
+        .object({
+          glyph: z.string().optional(),
+          glance: z.array(z.object({ id: z.string(), label: z.string() })),
+        })
+        .optional(),
     }),
   ),
 })
+export type Plugins = z.output<typeof Plugins>
 
 /**
  * GET /v1/plugins/switches (#201): every compiled-in portal, whether it's on in this home and
@@ -122,28 +130,42 @@ export type Cluster = z.infer<typeof Cluster>
 
 /**
  * The desktop scene (#387; core's apps/core/src/layout/settings.ts), the parts the hub shows: the
- * console's monitor, the glance slots and the kept bodies. The console is the only desktop
- * (ADR-0039), so the rest core may still answer (`mode`, the gate's corner, style and sizes, the
- * belt with its limit, `focus`) is optional and unused: a zod object drops a key it does not name,
- * so the scene parses with them or without them.
+ * console's monitor, the portals at a glance, the kept bodies and the portal order. The console is
+ * the only desktop (ADR-0039), so the rest core may still answer (`mode`, the gate's corner, style
+ * and sizes, the belt's limit, `focus`) is optional and unused: a zod object drops a key it does
+ * not name, so the scene parses with them or without them.
  */
 export const Gate = z.object({ monitor: z.string() })
 export type Gate = z.infer<typeof Gate>
 export const Scene = z.object({
   gate: Gate,
+  // The portals at a glance (#728, ADR-0040): those on and not kept, in the portal order.
   slots: z.object({
     count: z.number(),
     views: z.array(z.object({ portal: z.string(), view: z.string() }).nullable()),
   }),
   // The portals whose bodies are kept open beside the console (#700); none from an older core.
   kept: z.object({ ids: z.array(z.string()) }).optional(),
+  // The portal order (ADR-0039, decision 4): every portal on, the saved order first.
+  belt: z.object({ order: z.array(z.string()) }).optional(),
 })
 export type Scene = z.infer<typeof Scene>
 /** What PATCH /v1/layout/<portal>/kept answers (#700): the kept ids after the change. */
 export const KeptSaved = z.object({ kept: z.object({ ids: z.array(z.string()) }) })
 export type KeptSaved = z.infer<typeof KeptSaved>
-/** The most bodies kept open beside the console; core refuses a fifth. */
-export const MAX_KEPT = 4
+/** The most bodies kept open beside the console (ADR-0040); core refuses a seventh. */
+export const MAX_KEPT = 6
+/** Where a portal is on the desktop (ADR-0040): not at all, at a glance (a tile), or its body. */
+export const DESKTOP_SHOWS = ['off', 'glance', 'full'] as const
+export type DesktopShow = (typeof DESKTOP_SHOWS)[number]
+/** What PUT /v1/layout/<portal>/desktop answers (#728): where the portal is now. */
+export const DesktopSaved = z.object({
+  desktop: z.object({ show: z.enum(DESKTOP_SHOWS), view: z.string().nullish() }),
+})
+export type DesktopSaved = z.infer<typeof DesktopSaved>
+/** What PATCH /v1/layout/scene/belt answers: the saved portal order. */
+export const OrderSaved = z.object({ belt: z.object({ order: z.array(z.string()).nullable() }) })
+export type OrderSaved = z.infer<typeof OrderSaved>
 /** What PATCH /v1/layout/scene/gate answers: the gate, of which the hub reads the monitor. */
 export const GateSaved = z.object({ gate: Gate })
 export type GateSaved = z.infer<typeof GateSaved>
@@ -429,6 +451,7 @@ export type PortalStatus = z.output<typeof PortalStatus>
 export const PortalStates = z.object({
   portals: z.array(z.object({ id: z.string(), name: z.string(), status: PortalStatus })),
 })
+export type PortalStates = z.output<typeof PortalStates>
 
 export const AlertsView = z.object({
   telegram: z.object({ on: z.boolean(), chatSet: z.boolean() }),
@@ -627,19 +650,10 @@ export const ChoicesOutput = z.object({
 })
 
 const GlanceShape = z.enum(GLANCE_SHAPES)
-/** GET /v1/portals/<id>/glance (#388): a portal's glance views, for the slots' picker (#391). */
-export const GlanceViews = z.object({
-  portal: z.string(),
-  glance: z.array(z.object({ id: z.string(), label: z.string(), shape: GlanceShape })),
-})
-export type GlanceViews = z.infer<typeof GlanceViews>
-/** GET /v1/portals/<id>/glance/<view>: one view's answer, for the picker's preview. */
+/** GET /v1/portals/<id>/glance/<view>: one view's answer, for the Portals page's values. */
 export const GlanceAnswer = z.object({
   shape: GlanceShape,
   state: z.string(),
   updatedAt: z.string(),
   payload: z.unknown(),
 })
-/** What PATCH /v1/layout/scene/slots answers. */
-export const SlotsSaved = z.object({ slots: Scene.shape.slots })
-export type SlotsSaved = z.infer<typeof SlotsSaved>

@@ -13,14 +13,12 @@ import {
   CLUSTERS,
   ClusterSaved,
   coreKey,
-  GlanceViews,
   KeptSaved,
   Layout,
   MAX_KEPT,
   MastersView,
   MasterView,
   NudgesView,
-  SlotsSaved,
   useCoreGet,
 } from './api.ts'
 import { AUTOMATIONS } from './AutomationParts.tsx'
@@ -40,7 +38,6 @@ export const SECTIONS = [
   ['nudges', 'Nudges'],
   ['automations', 'Automations'],
   ['may', 'Silas may'],
-  ['views', 'Slot views'],
   ['desktop', 'Desktop'],
 ] as const
 
@@ -294,82 +291,6 @@ export function MaySection(p: SectionProps) {
   )
 }
 
-interface SlotView {
-  portal: string
-  view: string
-}
-
-/**
- * Slot views: the glance views this portal offers, and the slot that shows each. A choice writes
- * the slots as the Desktop page's Glance slots card does (PATCH /v1/layout/scene/slots { views }):
- * the view leaves the slots it was in and takes the one chosen.
- */
-export function SlotViewsSection(p: SectionProps) {
-  const client = useCore()
-  const queryClient = useQueryClient()
-  const views = useCoreGet(`/v1/portals/${encodeURIComponent(p.id)}/glance`, GlanceViews)
-  const layout = useCoreGet(LAYOUT, Layout)
-  const save = useMutation<SlotsSaved, CoreError, (SlotView | null)[]>({
-    mutationFn: (next) =>
-      client.request('PATCH', `${LAYOUT}/scene/slots`, SlotsSaved, { body: { views: next } }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) }),
-  })
-  const slots = layout.data?.scene?.slots
-  const current =
-    slots === undefined ? [] : Array.from({ length: slots.count }, (_, i) => slots.views[i] ?? null)
-  const slotOf = (view: string) =>
-    current.findIndex((v) => v !== null && v.portal === p.id && v.view === view)
-  const place = (view: string, slot: number) => {
-    const next = current.map((v) => (v !== null && v.portal === p.id && v.view === view ? null : v))
-    if (slot >= 0) next[slot] = { portal: p.id, view }
-    save.mutate(next)
-  }
-  if (!p.running) {
-    const off = offLine(p.name, 'its slot views', p.on)
-    return (
-      <Panel title="Slot views" id="views" empty={off}>
-        <p className={styles.muted}>{off}</p>
-      </Panel>
-    )
-  }
-  const none = views.data?.glance.length === 0 && layout.error === null
-  return (
-    <Panel title="Slot views" id="views" empty={fold(none, p, 'No glance views', 'its slot views')}>
-      <p className={styles.muted}>The glances this portal offers, and the slot that shows each.</p>
-      <ListState pending={views.isPending} error={views.error} />
-      <ListState pending={layout.isPending} error={layout.error} />
-      {layout.data !== undefined && slots === undefined && (
-        <p className={styles.muted}>The slots come with the desktop scene&apos;s layout.</p>
-      )}
-      {views.data?.glance.length === 0 && (
-        <p className={styles.muted}>This portal has no glance views.</p>
-      )}
-      {views.data?.glance.map((v) => (
-        <label key={v.id} className={page.row}>
-          <span>
-            {v.label} <span className={styles.muted}>{v.shape}</span>
-          </span>
-          <select
-            value={String(slotOf(v.id))}
-            disabled={save.isPending || slots === undefined}
-            onChange={(e) => {
-              place(v.id, Number(e.currentTarget.value))
-            }}
-          >
-            <option value="-1">Not shown</option>
-            {current.map((_, i) => (
-              <option key={i} value={String(i)}>
-                Slot {i + 1}
-              </option>
-            ))}
-          </select>
-        </label>
-      ))}
-      <SaveError error={save.error} />
-    </Panel>
-  )
-}
-
 const CLUSTER_TITLE: Record<Cluster, string> = { home: 'Home', body: 'Body', mind: 'Mind' }
 
 /** The fixed line under "Keep open on the desktop" (#700): the shell says nothing back to the hub. */
@@ -442,7 +363,7 @@ export function DesktopSection(p: SectionProps) {
               <span>
                 Keep open on the desktop{' '}
                 <span className={styles.muted}>
-                  {full && 'Four are already kept open. '}
+                  {full && 'Six are already kept open. '}
                   {KEEP_LINE}
                 </span>
               </span>

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// A portal's page (#616): the head, the six sections in order with only this portal's items, the
+// A portal's page (#616): the head, the five sections in order with only this portal's items, the
 // PATCH bodies the sections send, one failing list kept to its section, and the list beside it.
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
@@ -192,7 +192,6 @@ const SECTION_TITLES = [
   'Nudges',
   'Automations',
   'What Silas may do',
-  'Slot views',
   'On the desktop',
 ]
 
@@ -202,7 +201,7 @@ afterEach(() => {
 })
 
 describe('a portal’s page', () => {
-  it('has the portal’s head, its setup band, and the six sections in order', async () => {
+  it('has the portal’s head, its setup band, and the five sections in order', async () => {
     show()
     expect(await screen.findByRole('heading', { level: 1, name: 'Example Lamp' })).toBeTruthy()
     expect(screen.getByText('Example Lamp, an invented portal.')).toBeTruthy()
@@ -217,7 +216,7 @@ describe('a portal’s page', () => {
     expect(titles).toEqual(SECTION_TITLES)
   })
 
-  it('shows only this portal’s wants, check-ins, automations, actions and views', async () => {
+  it('shows only this portal’s wants, check-ins, automations and actions, and no slot views (ADR-0040)', async () => {
     show()
     await screen.findByRole('heading', { level: 1, name: 'Example Lamp' })
     const region = (name: string) => within(screen.getByRole('region', { name }))
@@ -233,7 +232,8 @@ describe('a portal’s page', () => {
     expect(region('Automations').queryByText('Jar at noon')).toBeNull()
     expect(region('What Silas may do').getByText('zorb-lamp.poke')).toBeTruthy()
     expect(region('What Silas may do').queryByText('zorb-jar.poke')).toBeNull()
-    expect(await region('Slot views').findByText('Lamp now')).toBeTruthy()
+    // The table on the Desktop page is the one place a glance is chosen.
+    expect(screen.queryByRole('region', { name: 'Slot views' })).toBeNull()
   })
 
   it('saves goals, check-ins and what Silas may do with today’s PATCH /v1/masters bodies', async () => {
@@ -310,11 +310,11 @@ describe('a portal’s page', () => {
     ])
   })
 
-  it('says when four are already kept, and keeps the switch from a fifth (#700)', async () => {
-    show('zorb-lamp', null, ['zorb-a', 'zorb-b', 'zorb-c', 'zorb-d'])
+  it('says when six are already kept, and keeps the switch from a seventh (#700, ADR-0040)', async () => {
+    show('zorb-lamp', null, ['zorb-a', 'zorb-b', 'zorb-c', 'zorb-d', 'zorb-e', 'zorb-f'])
     const desk = within(await screen.findByRole('region', { name: 'On the desktop' }))
     const keep = await desk.findByRole('switch', { name: 'Keep open on the desktop' })
-    expect(desk.getByText(/Four are already kept open/)).toBeTruthy()
+    expect(desk.getByText(/Six are already kept open/)).toBeTruthy()
     expect((keep as HTMLButtonElement).disabled).toBe(true)
   })
 
@@ -350,7 +350,6 @@ describe('a portal’s page', () => {
       await screen.findByText('Example Off is off: switch it on to set its goals.'),
     ).toBeTruthy()
     expect(screen.getByText('Example Off is off: switch it on to set its nudges.')).toBeTruthy()
-    expect(screen.getByText('Example Off is off: switch it on to set its slot views.')).toBeTruthy()
     expect(
       screen.getByRole('switch', { name: 'Example Off portal' }).getAttribute('aria-checked'),
     ).toBe('false')

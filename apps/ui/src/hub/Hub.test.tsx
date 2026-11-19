@@ -159,7 +159,7 @@ describe('the hub routes', () => {
 describe('the hub pages', () => {
   it.each([
     ['#/portals', ['Portals']],
-    ['#/desktop', ['Screen', 'Glance slots']],
+    ['#/desktop', ['Screen']],
     ['#/system', ['Plugins', 'Scheduled jobs', 'Findings']],
     ['#/automations', ['Waiting for your yes']],
     ['#/settings', ['Connections']],
