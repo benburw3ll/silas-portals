@@ -19,7 +19,8 @@ import { automationKind, checkinKind, mayKind, nudgeKind, ruleKind } from './pro
 import { ProposalService } from './proposals/service.ts'
 import { FindingsStore } from './findings/store.ts'
 import { ProposalStore } from './proposals/store.ts'
-import { AssistantActions } from './assistant/actions.ts'
+import { AssistantActions, type ListedLight } from './assistant/actions.ts'
+import { nudgeViews } from './http/routes/nudges.ts'
 import { Assistant } from './assistant/assistant.ts'
 import { ChatMemory } from './assistant/memory.ts'
 import { AssistantStore } from './assistant/store.ts'
@@ -356,6 +357,24 @@ async function startLocked(
           proposals,
           ruleChanges: { confirms, log },
           nudgeStats: new NudgeStatsReader({ db, timeZone }),
+          // Reads only (#671): the tools file a proposal and never reach the masters' writes.
+          lightRules: {
+            plugins: () => registry.plugins,
+            quietHours: async () => (await nudgeSettings.get()).quietHours,
+            // Read at call time, after `lightKinds` below exists.
+            lights: () => lightKinds(),
+            nudges: () =>
+              nudgeViews({
+                db,
+                plugins: () => registry.plugins,
+                masters: {
+                  refresh: () => masters.refresh(),
+                  values: (id) => masters.values(id),
+                },
+                timeZone,
+              }),
+            pending: () => proposals.pending(),
+          },
         }),
         // The owner's lock-rule actions from a portal's window (ADR-0037 decision 2).
         new NudgeOwnerActions({
@@ -413,15 +432,28 @@ async function startLocked(
       if ((await plugins.mayFor(name)) === 'never') return null
       const out = await plugins.call(name, {}, { via: 'automation' })
       if (!out.ok) return null
-      const { choices } = out.output as { choices?: { id: string; kind?: unknown }[] }
+      const { choices } = out.output as {
+        choices?: { id: string; kind?: unknown; label?: unknown; room?: unknown }[]
+      }
       return Array.isArray(choices) ? choices : null
     }
-    // Its lights (`hue.lights`), each with what it can show (ADR-0037 decision 8), the same way.
-    const lightKinds = async () => {
+    // Its lights (`hue.lights`), each with what it can show (ADR-0037 decision 8), the same way,
+    // with its name and room for Silas's light-rule tools (#671).
+    const lightKinds = async (): Promise<ListedLight[] | null> => {
       const choices = await lightsRead('lights')
       return (
-        choices?.flatMap((c) => (typeof c.kind === 'string' ? [{ id: c.id, kind: c.kind }] : [])) ??
-        null
+        choices?.flatMap((c) =>
+          typeof c.kind === 'string'
+            ? [
+                {
+                  id: c.id,
+                  kind: c.kind,
+                  label: typeof c.label === 'string' ? c.label : '',
+                  room: typeof c.room === 'string' ? c.room : null,
+                },
+              ]
+            : [],
+        ) ?? null
       )
     }
     // The proposals inbox (#148): each kind's applier runs only on the owner's Approve.

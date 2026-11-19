@@ -27,6 +27,9 @@ export const RULES_ACTION = 'assistant.rules'
  * rules line does.
  */
 export const PROPOSE_ACTION = 'assistant.propose'
+/** A light's lock rule the owner asks for (#671): the read, then the checked proposal. */
+export const LIGHT_RULES_ACTION = 'assistant.lightRules'
+export const LIGHT_RULE_ACTION = 'assistant.lightRule'
 /** How the system prompt marks a portal whose tools a message doesn't carry (#140). */
 export const NOT_ATTACHED = 'tools not attached to this message'
 /** How the system prompt marks a portal that needs the owner to set it up first (#206). */
@@ -116,6 +119,12 @@ export const RULE_PREVIEW = `${toolName(RULES_ACTION)} edit and remove never cha
 export const EXPLICIT_PATH = `What {owner} asks for is never a proposal: a rule {owner} asks for ("from now on …") is saved with ${toolName(RULES_ACTION)}, and an automation {owner} asks for is made the explicit way, never with ${toolName(PROPOSE_ACTION)}. Use ${toolName(PROPOSE_ACTION)} only for what you think of yourself, and say that a proposal changes nothing until {owner} approves it in the inbox.`
 
 /**
+ * A light's lock rule (#671, ADR-0037 condition 17): the one thing {owner} asks for that waits for
+ * a button. In the prompt while both tools are offered.
+ */
+export const LIGHT_RULE = `A light that turns red when a goal isn't done in time ("turn … red if I haven't … by …") is a lock rule: only when {owner} asks for one, read the goals and bulbs with ${toolName(LIGHT_RULES_ACTION)}, then file it with ${toolName(LIGHT_RULE_ACTION)}. It changes nothing until {owner} presses Approve: say so.`
+
+/**
  * The built-in rules, worded for core's tool results; {owner} is the owner's name. The coach's
  * first, then v0.1's routing and safety rules with "portal" for "area". A line that names one of
  * core's own tools drops out while that tool isn't offered.
@@ -134,13 +143,16 @@ export const CORE_RULES: readonly string[] = [
   CHANGE_RULE,
   RULE_PREVIEW,
   EXPLICIT_PATH,
+  LIGHT_RULE,
 ]
 
 /** The rule the prompt carries while a portal needs setup (#206); {owner} is the owner's name. */
 export const SETUP_RULE = `A portal marked "${NEEDS_SETUP}" can't be used until {owner} sets it up. If a request needs it, don't guess and don't answer from memory: say it isn't set up yet, and give the step it names.`
 
 /** Core's own tools that a rules line names: the line drops out while its tool is off. */
-const TOOL_LINES = [RULES_ACTION, PROPOSE_ACTION].map((a) => [a, toolName(a)] as const)
+const TOOL_LINES = [RULES_ACTION, PROPOSE_ACTION, LIGHT_RULES_ACTION, LIGHT_RULE_ACTION].map(
+  (a) => [a, toolName(a)] as const,
+)
 
 /** Whether a rule may go in the prompt: every one of core's tools it names is offered. */
 const ruleHolds = (rule: string, offered: ReadonlySet<string>): boolean =>
