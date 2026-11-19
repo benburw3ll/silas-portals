@@ -222,25 +222,28 @@ export function Console({
           aria-label="Portals"
           onKeyDown={onRailKey}
         >
-          {rail.length === 0 && (
-            <p className={styles.empty}>No portals yet. Switch one on in the hub.</p>
-          )}
-          {rail.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className={styles.row}
-              data-row={p.id}
-              aria-current={rects.focusOpen === p.id || undefined}
-              onClick={() => void openRow(p.id)}
-            >
-              <GlyphIcon name={p.glyph} size={16} />
-              <span className={styles.name}>{p.name}</span>
-              <span className={styles.value} data-tone={p.state.tone}>
-                {rowValue(p)}
-              </span>
-            </button>
-          ))}
+          {/* The rows scroll above the foot, which stays inside the panel at the rail's inset. */}
+          <div className={styles.rows} data-rows="">
+            {rail.length === 0 && (
+              <p className={styles.empty}>No portals yet. Switch one on in the hub.</p>
+            )}
+            {rail.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={styles.row}
+                data-row={p.id}
+                aria-current={rects.focusOpen === p.id || undefined}
+                onClick={() => void openRow(p.id)}
+              >
+                <GlyphIcon name={p.glyph} size={16} />
+                <span className={styles.name}>{p.name}</span>
+                <span className={styles.value} data-tone={p.state.tone}>
+                  {rowValue(p)}
+                </span>
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             className={styles.row}

@@ -215,10 +215,19 @@ button.ticker {
 .rail {
   display: flex;
   flex-direction: column;
-  overflow-y: auto;
+  gap: 6px;
   padding: 6px 8px 8px;
   border-top: 1px solid var(--wb-window-border);
   border-right: 1px solid var(--wb-window-border);
+}
+
+/* The rows scroll; the foot (Overview) stays under them, inside the rail's padding. */
+.rows {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
   scrollbar-color: var(--wb-track) transparent;
   scrollbar-width: thin;
 }
@@ -244,10 +253,6 @@ button.ticker {
   background: var(--wb-control-hover-bg);
   box-shadow: var(--edge);
   color: var(--wb-text);
-}
-
-.row:last-child {
-  margin-top: auto;
 }
 
 .name {

@@ -34,7 +34,15 @@ test('the scene page draws the console in its style: strip, rail and summary, an
 
     await strip.getByRole('button', { name: 'Open the console' }).click()
     await expect(rail.getByRole('button', { name: /^Example/ })).toBeVisible()
-    expect(await rail.evaluate((el) => getComputedStyle(el).overflowY)).toBe('auto')
+    // The rows scroll; the foot (Overview) stays whole inside the rail.
+    const rows = rail.locator('[data-rows]')
+    expect(await rows.evaluate((el) => getComputedStyle(el).overflowY)).toBe('auto')
+    const foot = await rail.evaluate((nav) => {
+      const r = nav.getBoundingClientRect()
+      const f = nav.querySelector(':scope > button')?.getBoundingClientRect()
+      return f !== undefined && f.top >= r.top && f.bottom <= r.bottom && f.right <= r.right
+    })
+    expect(foot).toBe(true)
     await expect(page.getByRole('region', { name: 'Overview' })).toContainText('Wants something')
     // Up and Down move between the rows.
     await rail.getByRole('button').first().focus()
