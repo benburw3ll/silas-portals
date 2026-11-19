@@ -62,7 +62,7 @@ function setMode(env: NodeJS.ProcessEnv, mode: 'windows' | 'scene'): void {
 }
 
 /** `cli layout scene set gate` with the gate's style (#593) on the dev home, with core quit. */
-function setStyle(env: NodeJS.ProcessEnv, style: 'door' | 'classic'): void {
+function setStyle(env: NodeJS.ProcessEnv, style: 'door' | 'classic' | 'console'): void {
   const cli = join(repo, 'apps', 'core', 'src', 'cli.ts')
   const gate = JSON.stringify({ style })
   const result = spawnSync(process.execPath, [cli, 'layout', 'scene', 'set', 'gate', gate], {

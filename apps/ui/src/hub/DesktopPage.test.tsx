@@ -162,6 +162,29 @@ describe('the Desktop page, the desktop (#387)', () => {
       ])
     })
   })
+
+  it('offers the console, with no size control, and saves only its style (#694)', async () => {
+    const core = fakeCore()
+    render(
+      <CoreProvider client={core.client}>
+        <DesktopPage />
+      </CoreProvider>,
+    )
+    const style = await screen.findByRole('combobox', { name: 'Gate style' })
+    // A door size moved before the switch is not sent: the console has none.
+    fireEvent.change(screen.getByRole('slider', { name: /Gate size/ }), {
+      target: { value: '0.9' },
+    })
+    fireEvent.change(style, { target: { value: 'console' } })
+    expect(screen.queryByRole('slider', { name: /Gate size/ })).toBeNull()
+    expect(screen.getByText(/A status strip, a rail with a row per portal and a pane/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Save gate' }))
+    await waitFor(() => {
+      expect(core.calls.filter((c) => c.method === 'PATCH').map((c) => [c.path, c.body])).toEqual([
+        ['/v1/layout/scene/gate', { style: 'console' }],
+      ])
+    })
+  })
 })
 
 describe('the Desktop page, the belt (#390, #596)', () => {
