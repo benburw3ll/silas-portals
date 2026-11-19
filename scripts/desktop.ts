@@ -2,12 +2,8 @@
 //   dev    builds the UI (core serves it to the windows, #204), then runs the shell from source
 //          against core from source, on the dev data home with a file master key, dev plugins and
 //          the fake AI client (like `pnpm dev`).
-//          `pnpm desktop dev --selftest <report.json>` runs the window self-test instead, once per run:
-//          in the layout's windows mode (that report), then in scene mode (<report>.scene.json,
-//          ADR-0030), each set with `cli layout mode` on the dev home before the shell starts,
-//          and windows mode set again after; the scene is the console whatever gate style the
-//          home has saved (ADR-0039), and its report must say so. SILAS_SELFTEST_MODES=scene (or
-//          windows) runs one.
+//          `pnpm desktop dev --selftest <report.json>` runs the window self-test instead, once: the
+//          scene in the console, the only desktop (ADR-0039), with nothing to set first.
 //          `--portals <n>` adds n synthetic stand-in portals (#395), dev homes only.
 //   build  bundles core with the UI, builds the shell for release and puts a runnable copy in
 //          apps/desktop/dist/: SilasPortals.exe, core\ (the bundle, the UI inside it) and node.exe
@@ -46,19 +42,6 @@ function cargoStatus(args: string[], env: NodeJS.ProcessEnv = cargoEnv): number 
 function cargo(args: string[], env: NodeJS.ProcessEnv = cargoEnv): void {
   const status = cargoStatus(args, env)
   if (status !== 0) process.exit(status)
-}
-
-/**
- * `cli layout mode <mode>` on the dev home, with core quit (#387). A home with no database yet
- * (never started) is in windows mode already, so only scene mode must take.
- */
-function setMode(env: NodeJS.ProcessEnv, mode: 'windows' | 'scene'): void {
-  const cli = join(repo, 'apps', 'core', 'src', 'cli.ts')
-  const result = spawnSync(process.execPath, [cli, 'layout', 'mode', mode], {
-    env,
-    stdio: 'inherit',
-  })
-  if (result.status !== 0 && mode === 'scene') throw new Error('cli layout mode scene failed')
 }
 
 /**
@@ -104,38 +87,17 @@ switch (command) {
       cargo(['run', '--', ...shellArgs], env)
       break
     }
-    // The self-test in each layout mode (ADR-0030): a report each, and windows mode left set. The
-    // scene is the console whatever style the home has saved (ADR-0039), so none is set first.
-    const modes = (process.env.SILAS_SELFTEST_MODES ?? 'windows,scene').split(',')
-    const runs = [
-      { name: 'windows', mode: 'windows', style: undefined, suffix: '' },
-      { name: 'scene', mode: 'scene', style: 'console', suffix: '.scene.json' },
-    ] as const
-    // A run name this script no longer has (scene-classic went with ADR-0039) runs nothing: refused.
-    const unknown = modes.filter((m) => !runs.some((r) => r.name === m))
-    if (unknown.length > 0) throw new Error(`no self-test run named ${unknown.join(', ')}`)
-    let failed = 0
-    try {
-      for (const run of runs) {
-        if (!modes.includes(run.name)) continue
-        setMode(env, run.mode)
-        const out = run.suffix === '' ? report : report.replace(/(\.json)?$/, run.suffix)
-        const args = shellArgs.map((a, i) => (i === at + 1 ? out : a))
-        let status = cargoStatus(['run', '--', ...args], env)
-        // A home whose mode or style didn't take would run the other's stages under this name.
-        const ran = await readFile(out, 'utf8').then(
-          (text) => JSON.parse(text) as { mode?: string; style?: string },
-          () => undefined,
-        )
-        if (status === 0 && ran?.mode !== run.mode) status = 1
-        if (status === 0 && run.style !== undefined && ran?.style !== run.style) status = 1
-        console.log(`Self-test ${run.name}: ${status === 0 ? 'passed' : 'FAILED'} (${out})`)
-        if (status !== 0) failed = status
-      }
-    } finally {
-      setMode(env, 'windows')
-    }
-    if (failed !== 0) process.exit(failed)
+    // One self-test: the scene in the console, which core answers whatever the home saved
+    // (ADR-0039). A report that says another mode, or a scene that placed no console, ran the
+    // wrong stages, so it fails.
+    let status = cargoStatus(['run', '--', ...shellArgs], env)
+    const ran = await readFile(report, 'utf8').then(
+      (text) => JSON.parse(text) as { mode?: string; style?: string },
+      () => undefined,
+    )
+    if (status === 0 && (ran?.mode !== 'scene' || ran.style !== 'console')) status = 1
+    console.log(`Self-test: ${status === 0 ? 'passed' : 'FAILED'} (${report})`)
+    if (status !== 0) process.exit(status)
     break
   }
   case 'build': {

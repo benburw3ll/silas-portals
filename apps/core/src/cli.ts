@@ -50,16 +50,8 @@ import { checkRecoveryKey, exportRecoveryKey, importRecoveryKey } from './ops/re
 import { backfillDaily, parseBackfillArgs } from './ops/daily.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { installCommand } from './ops/install-run.ts'
-import { NoMonitorsError } from './layout/tidy.ts'
-import {
-  keepPortal,
-  listCompact,
-  listLayout,
-  setScene,
-  showScene,
-  tidyLayout,
-} from './ops/layout.ts'
-import { SceneMode, ScenePart } from './layout/settings.ts'
+import { keepPortal, listLayout, setScene, showScene } from './ops/layout.ts'
+import { ScenePart } from './layout/settings.ts'
 import {
   adoptLegacyHome,
   adoptLegacyHomeForCli,
@@ -107,22 +99,14 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   plugins enable | disable <id>...     Switch portals on or off for this home. Their data stays.
                                        A running core restarts by itself a few seconds later to
                                        apply it; core's own (assistant, telegram) stay on.
-  layout list                          Each widget's lock, cluster and saved places, and the
-                                       compact default with the widgets that override it.
-  layout tidy                          Stack the widgets down the dock edge, as the tray's Tidy
-                                       does, on the monitors the shell last reported. Locks stay.
-                                       A running shell shows it when it or core next starts.
-  layout scene show                    The desktop scene's settings: the mode, gate, belt,
-                                       slots and focus.
-  layout scene set <part> <json>       Change one part, such as gate '{"style":"classic"}'
-                                       (style door, classic or console; doorScale 0.8 to 1.2
-                                       for the door; idleSize 400 to 900 for classic; the
-                                       console has no size); a value out of bounds is refused
-                                       and nothing is saved.
-  layout mode windows | scene          Switch the desktop between today's widget windows and the
-                                       scene. A running core restarts by itself to apply it.
+  layout list                          Each portal's cluster.
+  layout scene show                    The desktop scene's settings: the gate's monitor, the
+                                       portal order, slots, focus and kept bodies.
+  layout scene set <part> <json>       Change one part (gate, belt, slots or focus), such as
+                                       focus '{"open":"hover"}'; a value out of bounds is
+                                       refused and nothing is saved.
   layout keep | unkeep <portal>        Keep a portal's body open beside the console, or let it
-                                       go (the console style only; four at most).
+                                       go (four at most).
   alerts list                          Each alert: on or off, its options, and how many are active.
   alerts on|off <name>                 Switch an alert on or off; it applies at once.
   alerts set <name> <option>=<value>...
@@ -309,36 +293,8 @@ async function run(args: readonly string[]): Promise<number> {
 
   if (command === 'layout' && sub === 'list' && rest.length === 0) {
     const widgets = await listLayout(config)
-    if (widgets.length === 0) console.log('No layout saved yet.')
-    for (const w of widgets) {
-      console.log(`${w.widget}  ${w.locked ? 'locked' : 'unlocked'}  ${w.cluster}`)
-      for (const p of w.positions) {
-        console.log(`  ${p.setup}  ${p.monitor}  ${String(p.x)}, ${String(p.y)}  (${p.updatedAt})`)
-      }
-    }
-    const compact = await listCompact(config)
-    const overrides = Object.entries(compact.widgets).map(([w, v]) => `${w} ${v}`)
-    console.log(
-      `Compact: ${compact.default} by default` +
-        (overrides.length > 0 ? `; ${overrides.join(', ')}` : '; no widget overrides it'),
-    )
-    return 0
-  }
-
-  if (command === 'layout' && sub === 'tidy' && rest.length === 0) {
-    const result = await tidyLayout(config).catch((err: unknown) => {
-      if (err instanceof NoMonitorsError) return undefined
-      throw err
-    })
-    if (result === undefined) {
-      console.error('No monitors reported yet: start the shell once on this home.')
-      return 1
-    }
-    if (result.places.length === 0) console.log('Nothing to tidy: no widget has reported a size.')
-    for (const p of result.places) {
-      console.log(`${p.widget}  ${result.monitor}  ${String(p.x)}, ${String(p.y)}`)
-    }
-    if (result.skipped.length > 0) console.log(`Left where they are: ${result.skipped.join(', ')}`)
+    if (widgets.length === 0) console.log('No portal with a widget is on.')
+    for (const w of widgets) console.log(`${w.widget}  ${w.cluster}`)
     return 0
   }
 
@@ -356,24 +312,11 @@ async function run(args: readonly string[]): Promise<number> {
     try {
       body = JSON.parse(rest[2] ?? '')
     } catch {
-      console.error('The value is not JSON, such as \'{"idleSize":640}\'.')
+      console.error('The value is not JSON, such as \'{"open":"hover"}\'.')
       return 1
     }
     const saved = await setScene(config, part.data, body)
     console.log(JSON.stringify({ [part.data]: saved }, null, 2))
-    return 0
-  }
-  if (command === 'layout' && sub === 'mode' && rest.length === 1) {
-    const mode = SceneMode.safeParse(rest[0])
-    if (!mode.success) {
-      console.error('Use "layout mode windows" or "layout mode scene".')
-      return 1
-    }
-    await setScene(config, 'mode', { mode: mode.data })
-    console.log(
-      `Desktop mode: ${mode.data}. A running core restarts by itself in a few seconds, and the ` +
-        'widgets come back in the new mode. A stopped one applies it when it next starts.',
-    )
     return 0
   }
   if (command === 'layout' && (sub === 'keep' || sub === 'unkeep') && rest.length === 1) {

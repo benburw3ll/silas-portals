@@ -1,10 +1,12 @@
+import { spawn } from 'node:child_process'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { openDatabase, type Db } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { SCENE } from '../src/auth/scopes.ts'
 import { startCore } from '../src/core.ts'
-import { settings } from '../src/db/schema/core.ts'
+import { layoutLocks, layoutPositions, settings } from '../src/db/schema/core.ts'
 import { SCENE_CHANGED } from '../src/events/core-events.ts'
 import { DEFAULT_SCENE } from '../src/layout/settings.ts'
 import { LayoutError, LayoutStore, setScenePart } from '../src/layout/store.ts'
@@ -16,134 +18,6 @@ async function freshStore(): Promise<{ db: Db; store: LayoutStore }> {
   await migrate(db.sqlite, [CORE_MIGRATIONS])
   return { db, store: new LayoutStore(db) }
 }
-
-const at = (iso: string) => new Date(iso)
-
-describe('LayoutStore', () => {
-  it('starts empty, and a widget is locked until unlocked', async () => {
-    const { store } = await freshStore()
-    expect(await store.list()).toEqual([])
-    await store.savePosition('usage', { setup: 's1', monitor: 'm1', x: 10, y: 20 })
-    expect(await store.list()).toEqual([expect.objectContaining({ widget: 'usage', locked: true })])
-    expect(await store.lock('usage')).toBeUndefined()
-  })
-
-  it('keeps one place per setup, newest first, and replaces a setup’s place', async () => {
-    const { store } = await freshStore()
-    await store.savePosition(
-      'usage',
-      { setup: 's1', monitor: 'm1', x: 1, y: 2 },
-      at('2026-11-03T10:00:00Z'),
-    )
-    await store.savePosition(
-      'usage',
-      { setup: 's2', monitor: 'm2', x: 3, y: 4 },
-      at('2026-11-03T11:00:00Z'),
-    )
-    await store.savePosition(
-      'usage',
-      { setup: 's1', monitor: 'm9', x: 5.5, y: -6 },
-      at('2026-11-03T12:00:00Z'),
-    )
-    await store.setLocked('usage', false)
-    await store.setLocked('hue', true)
-    expect(await store.list()).toEqual([
-      { widget: 'hue', locked: true, cluster: 'home', positions: [] },
-      {
-        widget: 'usage',
-        locked: false,
-        cluster: 'mind',
-        positions: [
-          { setup: 's1', monitor: 'm9', x: 5.5, y: -6, updatedAt: '2026-11-03T12:00:00.000Z' },
-          { setup: 's2', monitor: 'm2', x: 3, y: 4, updatedAt: '2026-11-03T11:00:00.000Z' },
-        ],
-      },
-    ])
-  })
-})
-
-describe('/v1/layout', () => {
-  it('is the shell’s alone: widget tokens get 403', async () => {
-    const t = await testApp()
-    const widget = t.tokens.createEphemeral('window:example', ['plugin:example'])
-    expect((await t.call('GET', '/v1/layout', { token: widget.token })).status).toBe(403)
-    const put = await t.call('PUT', '/v1/layout/example/lock', {
-      token: widget.token,
-      body: { locked: false },
-    })
-    expect(put.status).toBe(403)
-    expect((await t.call('GET', '/v1/layout')).status).toBe(401)
-  })
-
-  it('saves places and locks, and lists them', async () => {
-    const t = await testApp()
-    const saved = await t.call('PUT', '/v1/layout/usage/position', {
-      token: t.admin,
-      body: { setup: 'a1b2c3', monitor: 'd4e5f6', x: 12.5, y: 40 },
-    })
-    expect(saved.status).toBe(200)
-    expect(await saved.json()).toEqual({
-      position: {
-        setup: 'a1b2c3',
-        monitor: 'd4e5f6',
-        x: 12.5,
-        y: 40,
-        updatedAt: expect.any(String) as string,
-      },
-    })
-    const lock = await t.call('PUT', '/v1/layout/usage/lock', {
-      token: t.admin,
-      body: { locked: false },
-    })
-    expect(await lock.json()).toEqual({ locked: false })
-    const list = await t.call('GET', '/v1/layout', { token: t.admin })
-    expect(await list.json()).toEqual({
-      widgets: [
-        {
-          widget: 'usage',
-          locked: false,
-          cluster: 'mind',
-          positions: [expect.objectContaining({ setup: 'a1b2c3', x: 12.5 })],
-        },
-      ],
-      dock: { monitor: 'primary', edge: 'right', gap: 0 },
-      monitors: null,
-      defaultClusters: expect.objectContaining({ hue: 'home', usage: 'mind' }) as object,
-      compact: { default: 'on', widgets: {} },
-      scene: expect.objectContaining({ mode: 'windows' }) as object,
-      hotkeys: { bar: 'Super+Shift+Space', finding: 'Super+Shift+F' },
-      hotkeyStatus: { bar: null, toggle: null, finding: null, updatedAt: null },
-    })
-  })
-
-  it.each([
-    [
-      'a bad widget id',
-      '/v1/layout/Not_A_Plugin/position',
-      { setup: 's', monitor: 'm', x: 0, y: 0 },
-    ],
-    ['a far-off number', '/v1/layout/usage/position', { setup: 's', monitor: 'm', x: 1e9, y: 0 }],
-    [
-      'a key with spaces',
-      '/v1/layout/usage/position',
-      { setup: 'my setup', monitor: 'm', x: 0, y: 0 },
-    ],
-    [
-      'an unknown field',
-      '/v1/layout/usage/position',
-      { setup: 's', monitor: 'm', x: 0, y: 0, z: 1 },
-    ],
-    ['a missing field', '/v1/layout/usage/position', { setup: 's', x: 0, y: 0 }],
-    ['a lock that isn’t true or false', '/v1/layout/usage/lock', { locked: 'yes' }],
-  ])('refuses %s', async (_, path, body) => {
-    const t = await testApp()
-    const res = await t.call('PUT', path, { token: t.admin, body })
-    expect(res.status).toBe(400)
-    expect(await t.layout.list()).toEqual([])
-  })
-})
-
-// --- The desktop scene (#387, ADR-0030).
 
 const SYNTHETIC_REPORT = {
   setup: 'setup-a1',
@@ -158,34 +32,104 @@ async function writeRow(db: Db, key: string, value: unknown): Promise<void> {
     .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value, updatedAt } })
 }
 
+/** Every layout row, settings and widget windows' tables alike, to prove a read or a refusal left them. */
+async function allRows(db: Db): Promise<unknown> {
+  const rows = await db.orm.select().from(settings)
+  return {
+    settings: rows.filter((r) => r.owner === 'layout').sort((a, b) => a.key.localeCompare(b.key)),
+    positions: await db.orm.select().from(layoutPositions),
+    locks: await db.orm.select().from(layoutLocks),
+  }
+}
+
+/** What widget windows left in a home before ADR-0039 (#294, #295), all synthetic. */
+async function writeWindowsRows(db: Db): Promise<void> {
+  const updatedAt = '2026-11-08T00:00:00.000Z'
+  await db.orm
+    .insert(layoutPositions)
+    .values({ setup: 's1', widget: 'usage', monitor: 'm1', x: 1, y: 2, updatedAt })
+  await db.orm.insert(layoutLocks).values({ widget: 'usage', locked: false, updatedAt })
+  await writeRow(db, 'dock', { monitor: 'primary', edge: 'left', gap: 4 })
+  await writeRow(db, 'sizes', { usage: { w: 100, h: 50 } })
+  await writeRow(db, 'order', ['zorbulon', 'example'])
+  await writeRow(db, 'compact', { default: 'off', widgets: { usage: 'on' } })
+}
+
+// --- The desktop scene (#387, ADR-0030), the scene and the console only (ADR-0039).
+
 describe('LayoutStore scene', () => {
   it('reads the recorded defaults on a home that has never seen the scene', async () => {
     const { store } = await freshStore()
     expect(await store.scene([])).toEqual({
-      mode: 'windows',
-      gate: DEFAULT_SCENE.gate,
-      belt: { limit: 6, order: [] },
+      mode: 'scene',
+      gate: {
+        monitor: 'primary',
+        corner: 'bottom-left',
+        style: 'console',
+        doorScale: 1,
+        idleSize: 620,
+        entryScale: 1.11,
+      },
+      belt: { limit: 12, order: [] },
       slots: { count: 3, views: [null, null, null] },
+      focus: { open: 'click' },
+      kept: { ids: [] },
+    })
+    expect(DEFAULT_SCENE).toMatchObject({ mode: 'scene', gate: { style: 'console' } })
+  })
+
+  it.each(['door', 'classic'])(
+    'reads a home saved in windows mode, the %s, its sizes and a belt of 3 as the scene and the console, every row unchanged',
+    async (style) => {
+      const { db, store } = await freshStore()
+      await writeRow(db, 'scene.mode', 'windows')
+      await writeRow(db, 'scene.gate', { style, doorScale: 0.9, idleSize: 700, entryScale: 1.3 })
+      await writeRow(db, 'scene.belt', { limit: 3, order: ['weight', 'usage'] })
+      await writeWindowsRows(db)
+      const before = await allRows(db)
+      expect(await store.scene(['usage', 'zorbulon', 'hue', 'example', 'weight'])).toMatchObject({
+        mode: 'scene',
+        gate: DEFAULT_SCENE.gate,
+        // The saved order first, then the rest by cluster (hue is home) and name: never the last
+        // tidy's order (zorbulon before example), never cut to the saved limit.
+        belt: { limit: 12, order: ['weight', 'usage', 'hue', 'example', 'zorbulon'] },
+      })
+      expect(await allRows(db)).toEqual(before)
+    },
+  )
+
+  it('reads a junk row from an older build as its default, field by field', async () => {
+    const { db, store } = await freshStore()
+    await writeRow(db, 'scene.mode', { mode: 'tiles' })
+    await writeRow(db, 'scene.gate', { monitor: 42, style: 'round', idleSize: 'big' })
+    await writeRow(db, 'scene.belt', 'junk')
+    await writeRow(db, 'scene.slots', {
+      count: 2,
+      views: [{ portal: 'Bad Id' }, { portal: 'example', view: 'v1' }, null],
+    })
+    await writeRow(db, 'scene.focus', [1, 2])
+    expect(await store.scene(['example'])).toEqual({
+      mode: 'scene',
+      gate: DEFAULT_SCENE.gate,
+      belt: { limit: 12, order: ['example'] },
+      slots: { count: 2, views: [null, { portal: 'example', view: 'v1' }] },
       focus: { open: 'click' },
       kept: { ids: [] },
     })
   })
 
   it.each([
-    ['gate', { idleSize: 399 }],
-    ['gate', { idleSize: 901 }],
-    ['gate', { idleSize: 620.5 }],
-    ['gate', { entryScale: 0.99 }],
-    ['gate', { entryScale: 1.51 }],
-    ['gate', { corner: 'top-right' }],
+    ['gate', { style: 'console' }],
+    ['gate', { style: 'door' }],
+    ['gate', { doorScale: 1 }],
+    ['gate', { idleSize: 640 }],
+    ['gate', { entryScale: 1.2 }],
+    ['gate', { corner: 'bottom-left' }],
     ['gate', { monitor: 'Zorbulon Display 1' }],
     ['gate', { monitor: 'mon-zz' }],
-    ['gate', { idleSize: 640, extra: 1 }],
-    ['gate', { doorScale: 1.3 }],
-    ['gate', { doorScale: 0.75 }],
-    ['gate', { style: 'round' }],
-    ['belt', { limit: 0 }],
-    ['belt', { limit: 13 }],
+    ['belt', { limit: 3 }],
+    ['belt', { limit: 12, order: ['example'] }],
+    ['belt', {}],
     ['belt', { order: ['example', 'example'] }],
     ['belt', { order: ['Not_A_Portal'] }],
     ['slots', { count: -1 }],
@@ -193,80 +137,44 @@ describe('LayoutStore scene', () => {
     ['slots', { views: [null] }],
     ['slots', { count: 1, views: [{ portal: 'example', view: 'a view with spaces' }] }],
     ['focus', { open: 'double-click' }],
-    ['mode', { mode: 'tiles' }],
   ] as const)('refuses %s %j and saves nothing', async (part, body) => {
-    const { store } = await freshStore()
+    const { db, store } = await freshStore()
     await store.setMonitors(SYNTHETIC_REPORT)
-    const before = await store.scene(['example'])
+    await writeRow(db, 'scene.gate', { monitor: 'primary', style: 'door', doorScale: 0.9 })
+    await writeRow(db, 'scene.belt', { limit: 3, order: null })
+    const before = await allRows(db)
     await expect(setScenePart(store, part, body)).rejects.toBeInstanceOf(LayoutError)
-    expect(await store.scene(['example'])).toEqual(before)
+    expect(await allRows(db)).toEqual(before)
   })
 
-  it('accepts every bound, and a monitor key from the last report', async () => {
-    const { store } = await freshStore()
+  it('saves the monitor and the order, keeping what else the rows hold, unread', async () => {
+    const { db, store } = await freshStore()
     await store.setMonitors(SYNTHETIC_REPORT)
-    expect(await store.setGate({ idleSize: 400, entryScale: 1 })).toMatchObject({ idleSize: 400 })
-    expect(await store.setGate({ idleSize: 900, entryScale: 1.5, monitor: 'mon-a1' })).toEqual({
+    await writeRow(db, 'scene.gate', { monitor: 'primary', style: 'classic', idleSize: 700 })
+    await writeRow(db, 'scene.belt', { limit: 3, order: null })
+    expect(await store.setGate({ monitor: 'mon-a1' })).toEqual({
+      ...DEFAULT_SCENE.gate,
       monitor: 'mon-a1',
-      corner: 'bottom-left',
-      style: 'door',
-      doorScale: 1,
-      idleSize: 900,
-      entryScale: 1.5,
     })
-    expect(await store.setGate({ doorScale: 0.8 })).toMatchObject({ doorScale: 0.8 })
-    expect(await store.setGate({ doorScale: 1.2 })).toMatchObject({ doorScale: 1.2 })
-    expect(await store.setBelt({ limit: 1 })).toEqual({ limit: 1, order: null })
-    expect(await store.setBelt({ limit: 12 })).toEqual({ limit: 12, order: null })
-    expect(await store.setSlots({ count: 0 })).toEqual({ count: 0, views: [] })
-    expect((await store.setSlots({ count: 6 })).views).toHaveLength(6)
-    expect(await store.setFocus({ open: 'hover' })).toEqual({ open: 'hover' })
-    expect(await store.setMode('scene')).toBe('scene')
-  })
-
-  it('derives the belt from the clusters, then the last tidy, then by name, cut to the limit', async () => {
-    const { store } = await freshStore()
-    const portals = ['usage', 'zorbulon', 'hue', 'example', 'weight']
-    // Clusters: hue home; example, weight, zorbulon body (the default); usage mind.
-    expect((await store.scene(portals)).belt.order).toEqual([
-      'hue',
-      'example',
-      'weight',
-      'zorbulon',
-      'usage',
-    ])
-    // A tidy that puts zorbulon first makes it lead the body cluster.
-    await store.setMonitors(SYNTHETIC_REPORT)
-    await store.setSize('zorbulon', { w: 100, h: 100 })
-    await store.setSize('weight', { w: 100, h: 100 })
-    await store.setCluster('weight', 'mind')
-    await store.tidy(['zorbulon', 'weight'])
-    await store.setCluster('weight', 'body')
-    expect(await store.order()).toEqual(['zorbulon', 'weight'])
-    expect((await store.scene(portals)).belt.order).toEqual([
-      'hue',
-      'zorbulon',
-      'weight',
-      'example',
-      'usage',
-    ])
-    await store.setBelt({ limit: 2 })
-    expect((await store.scene(portals)).belt).toEqual({ limit: 2, order: ['hue', 'zorbulon'] })
-  })
-
-  it('keeps a saved order whole, shows only the portals on, and brings orbs back with the limit', async () => {
-    const { store } = await freshStore()
-    await store.setBelt({ limit: 2, order: ['usage', 'zorbulon', 'hue', 'weight'] })
-    // zorbulon is off here: it is skipped, never dropped from the saved row.
-    expect((await store.scene(['usage', 'hue', 'weight'])).belt.order).toEqual(['usage', 'hue'])
-    await store.setBelt({ limit: 12 })
-    expect((await store.scene(['usage', 'hue', 'weight'])).belt.order).toEqual([
+    expect(await store.setBelt({ order: ['usage', 'hue'] })).toEqual({
+      limit: 12,
+      order: ['usage', 'hue'],
+    })
+    const rows = (await allRows(db)) as { settings: { key: string; value: unknown }[] }
+    const row = (key: string) => rows.settings.find((r) => r.key === key)?.value
+    expect(row('scene.gate')).toEqual({ monitor: 'mon-a1', style: 'classic', idleSize: 700 })
+    expect(row('scene.belt')).toEqual({ limit: 3, order: ['usage', 'hue'] })
+    expect((await store.scene(['hue', 'usage', 'weight'])).belt.order).toEqual([
       'usage',
       'hue',
       'weight',
     ])
-    expect((await store.scene(['usage', 'zorbulon', 'hue', 'weight'])).belt.order).toHaveLength(4)
     expect(await store.setBelt({ order: null })).toEqual({ limit: 12, order: null })
+    expect((await store.scene(['hue', 'usage', 'weight'])).belt.order).toEqual([
+      'hue',
+      'weight',
+      'usage',
+    ])
   })
 
   it('pads or cuts the slots with the count, and keeps a view whose portal is off', async () => {
@@ -283,172 +191,119 @@ describe('LayoutStore scene', () => {
     expect(await store.setSlots({ count: 1 })).toEqual({ count: 1, views: [view] })
     expect((await store.scene([])).slots).toEqual({ count: 1, views: [view] })
   })
+})
 
-  it('reads a junk row from an older build as its default, field by field', async () => {
-    const { db, store } = await freshStore()
-    await writeRow(db, 'scene.mode', { mode: 'scene' })
-    await writeRow(db, 'scene.gate', { monitor: 42, idleSize: 640, entryScale: 'big' })
-    await writeRow(db, 'scene.belt', 'junk')
-    await writeRow(db, 'scene.slots', {
-      count: 2,
-      views: [{ portal: 'Bad Id' }, { portal: 'example', view: 'v1' }, null],
-    })
-    await writeRow(db, 'scene.focus', [1, 2])
-    expect(await store.scene(['example'])).toEqual({
-      mode: 'windows',
-      gate: { ...DEFAULT_SCENE.gate, idleSize: 640 },
-      belt: { limit: 6, order: ['example'] },
-      slots: { count: 2, views: [null, { portal: 'example', view: 'v1' }] },
-      focus: { open: 'click' },
-      kept: { ids: [] },
+describe('/v1/layout', () => {
+  it('answers every key it carried, the old settings fixed, reading none of widget windows’ rows', async () => {
+    const t = await testApp()
+    await writeWindowsRows(t.db)
+    await writeRow(t.db, 'scene.mode', 'windows')
+    await writeRow(t.db, 'scene.gate', { monitor: 'primary', style: 'door', doorScale: 0.9 })
+    const res = await t.call('GET', '/v1/layout', { token: t.admin })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      widgets: [{ widget: 'example', locked: true, cluster: 'body', positions: [] }],
+      dock: { monitor: 'primary', edge: 'right', gap: 0 },
+      monitors: null,
+      defaultClusters: expect.objectContaining({ hue: 'home', usage: 'mind' }) as object,
+      compact: { default: 'on', widgets: {} },
+      scene: {
+        mode: 'scene',
+        gate: DEFAULT_SCENE.gate,
+        belt: { limit: 12, order: ['example'] },
+        slots: { count: 3, views: [null, null, null] },
+        focus: { open: 'click' },
+        kept: { ids: [] },
+        cards: [false, false, false],
+      },
+      hotkeys: { bar: 'Super+Shift+Space', finding: 'Super+Shift+F' },
+      hotkeyStatus: { bar: null, toggle: null, finding: null, updatedAt: null },
     })
   })
 
-  it('reads a gate row saved before the style as the door, its classic numbers kept (#593)', async () => {
-    const { db, store } = await freshStore()
-    await writeRow(db, 'scene.gate', {
-      monitor: 'primary',
-      corner: 'bottom-left',
-      idleSize: 700,
-      entryScale: 1.2,
-    })
-    expect((await store.scene([])).gate).toEqual({
-      monitor: 'primary',
-      corner: 'bottom-left',
-      style: 'door',
-      doorScale: 1,
-      idleSize: 700,
-      entryScale: 1.2,
-    })
-  })
-
-  it('switches the style without touching the classic size, and back (#593)', async () => {
-    const { store } = await freshStore()
-    await store.setGate({ idleSize: 660, entryScale: 1.3 })
-    expect(await store.setGate({ style: 'classic' })).toMatchObject({
-      style: 'classic',
-      doorScale: 1,
-      idleSize: 660,
-      entryScale: 1.3,
-    })
-    await store.setGate({ style: 'door', doorScale: 0.9 })
-    expect((await store.scene([])).gate).toMatchObject({
-      style: 'door',
-      doorScale: 0.9,
-      idleSize: 660,
-      entryScale: 1.3,
-    })
-  })
-
-  it('leaves places, locks, dock, clusters, compact and tidy as they are, in both modes', async () => {
-    for (const mode of ['windows', 'scene'] as const) {
-      const { store } = await freshStore()
-      await store.setMode(mode)
-      await store.savePosition(
-        'usage',
-        { setup: 's1', monitor: 'm1', x: 1, y: 2 },
-        at('2026-11-03T10:00:00Z'),
-      )
-      await store.setLocked('usage', false)
-      await store.setDock({ monitor: 'primary', edge: 'left', gap: 4 })
-      await store.setCluster('usage', 'home')
-      await store.setCompact('usage', 'off')
-      await store.setMonitors(SYNTHETIC_REPORT)
-      await store.setSize('usage', { w: 100, h: 50 })
-      await store.setGate({ idleSize: 700 })
-      await store.setBelt({ limit: 3, order: ['usage'] })
-      expect(await store.list()).toEqual([
-        {
-          widget: 'usage',
-          locked: false,
-          cluster: 'home',
-          positions: [
-            { setup: 's1', monitor: 'm1', x: 1, y: 2, updatedAt: '2026-11-03T10:00:00.000Z' },
-          ],
-        },
-      ])
-      expect(await store.dock()).toEqual({ monitor: 'primary', edge: 'left', gap: 4 })
-      expect(await store.compact()).toEqual({ default: 'on', widgets: { usage: 'off' } })
-      expect((await store.tidy()).places).toEqual([{ widget: 'usage', x: 8, y: 8 }])
-      expect((await store.scene(['usage'])).mode).toBe(mode)
+  it('answers 404 to widget windows’ routes and the mode, and 400 to a style or a size, saving nothing', async () => {
+    const t = await testApp()
+    const seen: unknown[] = []
+    t.bus.subscribe([SCENE_CHANGED.topic], (e) => seen.push(e.payload))
+    const before = await allRows(t.db)
+    const gone: [string, string, unknown][] = [
+      ['PATCH', '/v1/layout/scene/mode', { mode: 'windows' }],
+      ['POST', '/v1/layout/tidy', {}],
+      ['PUT', '/v1/layout/example/position', { setup: 's', monitor: 'm', x: 0, y: 0 }],
+      ['PUT', '/v1/layout/example/lock', { locked: false }],
+      ['PUT', '/v1/layout/example/size', { w: 100, h: 100 }],
+      ['PUT', '/v1/layout/dock', { monitor: 'primary', edge: 'left', gap: 0 }],
+      ['PATCH', '/v1/layout/dock', { monitor: 'primary', edge: 'left', gap: 0 }],
+      ['PUT', '/v1/layout/compact', { default: 'off' }],
+      ['PATCH', '/v1/layout/compact', { default: 'off' }],
+      ['GET', '/v1/layout/example/compact', undefined],
+      ['PUT', '/v1/layout/example/compact', { compact: 'off' }],
+      ['PATCH', '/v1/layout/example/compact', { compact: 'off' }],
+    ]
+    for (const [method, path, body] of gone) {
+      const res = await t.call(method, path, { token: t.admin, body })
+      expect(res.status, `${method} ${path}`).toBe(404)
     }
+    const patch = (part: string, body: unknown) =>
+      t.call('PATCH', `/v1/layout/scene/${part}`, { token: t.admin, body })
+    for (const body of [
+      { style: 'console' },
+      { style: 'door' },
+      { doorScale: 1 },
+      { idleSize: 640 },
+    ]) {
+      expect((await patch('gate', body)).status, JSON.stringify(body)).toBe(400)
+    }
+    expect((await patch('belt', { limit: 3 })).status).toBe(400)
+    expect(await allRows(t.db)).toEqual(before)
+    expect(seen).toEqual([])
+  })
+
+  it('answers the scene, layout, hotkeys, monitors, kept and cluster routes as before, with the same scopes', async () => {
+    const t = await testApp()
+    const seen: unknown[] = []
+    t.bus.subscribe([SCENE_CHANGED.topic], (e) => seen.push(e.payload))
+    const scene = t.tokens.createEphemeral('window:scene', [SCENE]).token
+    const widget = t.tokens.createEphemeral('window:example', ['plugin:example']).token
+    const answers: Record<string, unknown> = {}
+    const routes: [string, string, unknown][] = [
+      ['GET', '/v1/layout/scene', undefined],
+      ['GET', '/v1/layout', undefined],
+      ['PATCH', '/v1/layout/scene/gate', { monitor: 'primary' }],
+      ['PATCH', '/v1/layout/scene/belt', { order: ['example'] }],
+      ['PATCH', '/v1/layout/scene/slots', { count: 2 }],
+      ['PATCH', '/v1/layout/scene/focus', { open: 'hover' }],
+      ['PATCH', '/v1/layout/hotkeys', { bar: 'Ctrl+Alt+K' }],
+      ['PUT', '/v1/layout/hotkeys/status', { bar: 'ok', toggle: 'ok' }],
+      ['PUT', '/v1/layout/monitors', SYNTHETIC_REPORT],
+      ['PUT', '/v1/layout/example/kept', { kept: true }],
+      ['PATCH', '/v1/layout/example/kept', { kept: false }],
+      ['PUT', '/v1/layout/example/cluster', { cluster: 'home' }],
+      ['PATCH', '/v1/layout/example/cluster', { cluster: 'mind' }],
+    ]
+    for (const [method, path, body] of routes) {
+      const key = `${method} ${path}`
+      // The scene's token reads its scene and nothing else; a widget's reaches none; none is 401.
+      expect((await t.call(method, path, { body })).status, key).toBe(401)
+      expect((await t.call(method, path, { token: widget, body })).status, key).toBe(403)
+      const asScene = (await t.call(method, path, { token: scene, body })).status
+      expect(asScene, key).toBe(key === 'GET /v1/layout/scene' ? 200 : 403)
+      const res = await t.call(method, path, { token: t.admin, body })
+      expect(res.status, key).toBe(200)
+      answers[key] = await res.json()
+    }
+    // The gate and the order answer whole, the old sizes and limit fixed, as the hub parses them.
+    expect(answers).toMatchObject({
+      'PATCH /v1/layout/scene/gate': { gate: DEFAULT_SCENE.gate },
+      'PATCH /v1/layout/scene/belt': { belt: { limit: 12, order: ['example'] } },
+    })
+    // Each change went out as the retained event (the gate and the order changed nothing).
+    expect(seen.at(-1)).toMatchObject({ slots: { count: 2 }, focus: { open: 'hover' } })
+    expect((await t.layout.clusters()).example).toBe('mind')
   })
 })
 
 describe('/v1/layout/scene', () => {
-  it('lets the scene token read it, and only that', async () => {
-    const t = await testApp()
-    const scene = t.tokens.createEphemeral('window:scene', [SCENE])
-    const widget = t.tokens.createEphemeral('window:example', ['plugin:example'])
-    const read = await t.call('GET', '/v1/layout/scene', { token: scene.token })
-    expect(read.status).toBe(200)
-    expect(await read.json()).toEqual({
-      scene: expect.objectContaining({ mode: 'windows' }) as object,
-    })
-    expect((await t.call('GET', '/v1/layout/scene', { token: widget.token })).status).toBe(403)
-    expect((await t.call('GET', '/v1/layout/scene')).status).toBe(401)
-    // The scene's token writes nothing and reads nothing else here.
-    expect((await t.call('GET', '/v1/layout', { token: scene.token })).status).toBe(403)
-    const compact = await t.call('GET', '/v1/layout/example/compact', { token: scene.token })
-    expect(compact.status).toBe(403)
-    const write = await t.call('PATCH', '/v1/layout/scene/gate', {
-      token: scene.token,
-      body: { idleSize: 640 },
-    })
-    expect(write.status).toBe(403)
-    expect((await t.layout.scene([])).gate.idleSize).toBe(620)
-  })
-
-  it('saves a part for admin, publishes the retained event, and refuses a bad value', async () => {
-    const t = await testApp()
-    const seen: unknown[] = []
-    t.bus.subscribe([SCENE_CHANGED.topic], (e) => seen.push(e.payload))
-    const patch = (part: string, body: unknown) =>
-      t.call('PATCH', `/v1/layout/scene/${part}`, { token: t.admin, body })
-    const res = await patch('gate', { idleSize: 640 })
-    expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ gate: { ...DEFAULT_SCENE.gate, idleSize: 640 } })
-    expect(seen).toEqual([
-      expect.objectContaining({
-        mode: 'windows',
-        gate: expect.objectContaining({ idleSize: 640 }) as object,
-        at: expect.any(String) as string,
-      }),
-    ])
-    expect(t.bus.retainedFor([SCENE_CHANGED.topic])).toHaveLength(1)
-    // The door's size (#593): answered and published like any other gate field.
-    const door = await patch('gate', { doorScale: 0.9 })
-    expect(await door.json()).toEqual({
-      gate: { ...DEFAULT_SCENE.gate, idleSize: 640, doorScale: 0.9 },
-    })
-    expect(seen.at(-1)).toMatchObject({ gate: { style: 'door', doorScale: 0.9 } })
-    expect((await patch('gate', { doorScale: 1.3 })).status).toBe(400)
-    expect(seen).toHaveLength(2)
-    // The console (#694): accepted, read back, its sizes kept; the default stays the door.
-    expect(DEFAULT_SCENE.gate.style).toBe('door')
-    expect((await patch('gate', { style: 'console' })).status).toBe(200)
-    const scene = (await (await t.call('GET', '/v1/layout/scene', { token: t.admin })).json()) as {
-      scene: { gate: unknown }
-    }
-    expect(scene.scene.gate).toEqual({
-      ...DEFAULT_SCENE.gate,
-      style: 'console',
-      idleSize: 640,
-      doorScale: 0.9,
-    })
-    expect((await patch('gate', { style: 'Zorbulon' })).status).toBe(400)
-    expect(seen).toHaveLength(3)
-    expect(await (await patch('mode', { mode: 'scene' })).json()).toEqual({ mode: 'scene' })
-    expect(seen).toHaveLength(4)
-    expect((await patch('belt', { limit: 99 })).status).toBe(400)
-    expect((await patch('zorbulon', {})).status).toBe(404)
-    expect(seen).toHaveLength(4)
-    const all = await t.call('GET', '/v1/layout', { token: t.admin })
-    expect(await all.json()).toMatchObject({
-      scene: { mode: 'scene', belt: { order: ['example'] } },
-    })
-  })
-
   it('names the slots that hold a card, for the shell, never storing it (ADR-0032)', async () => {
     const t = await testApp()
     const cards = async () =>
@@ -481,7 +336,7 @@ describe('/v1/layout/scene', () => {
 })
 
 describe('the scene on a dev home', () => {
-  it('switches the mode from the CLI, restarts a running core, and survives a restart', async () => {
+  it('keeps publishing the scene while a scene.mode row changes under a running core, never asking for a restart', async () => {
     const home = await tempHome()
     try {
       const config = testConfig(home.home, { devPlugins: true })
@@ -491,29 +346,64 @@ describe('the scene on a dev home', () => {
         onRestart: (reason) => restarts.push(reason),
         switchWatch: { everyMs: 20, settleMs: 10_000 },
       })
-      expect((await showScene(config)).mode).toBe('windows')
-      await setScene(config, 'mode', { mode: 'scene' })
-      await expect.poll(() => restarts, { timeout: 2_000 }).toEqual(['desktop mode switched'])
-      await core.stop('test')
-      // The core that starts next starts in scene mode, and does not restart again.
-      const again = await startCore(config, {
-        stdout: false,
-        onRestart: (reason) => restarts.push(reason),
-        switchWatch: { everyMs: 20, settleMs: 10_000 },
-      })
-      await new Promise((resolve) => setTimeout(resolve, 200))
-      await again.stop('test')
-      expect(restarts).toEqual(['desktop mode switched'])
+      const published = () => core.bus.retainedFor([SCENE_CHANGED.topic])[0]?.payload
+      try {
+        await expect.poll(published).toMatchObject({ mode: 'scene', focus: { open: 'click' } })
+        const first = published()
+        // What an older build's hub or `cli layout mode` wrote: ten looks at the scene later, it
+        // reads the same, so the published scene stands as it was and nothing restarts core.
+        await writeRow(core.db, 'scene.mode', 'windows')
+        await writeRow(core.db, 'scene.gate', { monitor: 'primary', style: 'classic' })
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        expect(published()).toEqual(first)
+        expect(restarts).toEqual([])
+        // A part that still counts goes out, with the mode and the style as they read.
+        await writeRow(core.db, 'scene.focus', { open: 'hover' })
+        await expect.poll(published).toMatchObject({
+          mode: 'scene',
+          gate: { style: 'console' },
+          focus: { open: 'hover' },
+        })
+        expect(restarts).toEqual([])
+      } finally {
+        await core.stop('test')
+      }
       expect((await showScene(config)).mode).toBe('scene')
-      await expect(setScene(config, 'gate', { idleSize: 2000 })).rejects.toThrow('Layout setting')
-      expect((await showScene(config)).gate.idleSize).toBe(620)
-      // `cli layout scene set gate '{"style":"classic"}'` (#593).
-      await setScene(config, 'gate', { style: 'classic' })
-      expect((await showScene(config)).gate).toMatchObject({ style: 'classic', idleSize: 620 })
+      await expect(setScene(config, 'gate', { style: 'classic' })).rejects.toThrow('Layout setting')
     } finally {
       await home.cleanup()
     }
   })
+})
+
+describe('cli layout', () => {
+  it('has no mode or tidy command, in its commands or its help', async () => {
+    const home = await tempHome()
+    try {
+      const cli = join(import.meta.dirname, '..', 'src', 'cli.ts')
+      const env = { ...process.env, SILAS_HOME: home.home, SILAS_KEY_PROVIDER: 'file' }
+      for (const args of [
+        ['layout', 'mode', 'windows'],
+        ['layout', 'tidy'],
+      ]) {
+        const run = spawn(process.execPath, [cli, ...args], {
+          env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        let out = ''
+        run.stdout.on('data', (d: Buffer) => (out += d.toString()))
+        run.stderr.on('data', (d: Buffer) => (out += d.toString()))
+        const code = await new Promise<number | null>((resolve) => run.once('exit', resolve))
+        // An unknown command: the help, and exit code 2.
+        expect(code, out).toBe(2)
+        expect(out).toContain('layout scene set <part> <json>')
+        expect(out).not.toMatch(/layout (mode|tidy)/)
+        expect(out).not.toMatch(/style|idleSize|doorScale/)
+      }
+    } finally {
+      await home.cleanup()
+    }
+  }, 30_000)
 })
 
 describe('/v1/layout/hotkeys (#504)', () => {
