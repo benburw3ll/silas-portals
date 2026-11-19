@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::layout::scene::GateStyle;
 use crate::layout::{Dock, Edge, Monitor, Saved};
 use crate::win::random;
 
@@ -265,23 +264,15 @@ pub struct Layout {
 }
 
 /// The desktop scene's settings (#387, apps/core/src/layout/settings.ts), as far as the shell
-/// places windows from them. An answer without them (an older core) reads as windows mode.
+/// places windows from them. An answer without them (an older core) reads as windows mode. The
+/// gate's style and sizes are not read: the console is the only desktop (ADR-0039), so a saved
+/// `door`, `classic` or any other style is the console.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneSettings {
     /// The layout mode is "scene" (else "windows").
     pub scene_mode: bool,
     /// The gate monitor's key; None for the primary.
     pub gate_monitor: Option<String>,
-    /// How the gate is drawn (#593); a style the shell does not know, or none, reads as the door.
-    pub style: GateStyle,
-    /// The door's size (doorScale), in core's bounds (0.8 to 1.2). The door style only.
-    pub door_scale: f64,
-    /// The classic gate's idle diameter and how much it grows on entry, in core's bounds.
-    pub idle_size: f64,
-    pub entry_scale: f64,
-    /// The belt's limit (the door's sockets, the empty ones too), at most 12; 0 from a core
-    /// that does not say, which places one socket per portal on the belt.
-    pub sockets: usize,
     pub slots: usize,
     /// The portal each slot's chosen view is of, in the slots' order (None: an empty slot), so the
     /// shell knows which portal a slot may open under it (#472).
@@ -290,7 +281,7 @@ pub struct SceneSettings {
     /// derives it from the manifests of the portals that are on: the shell opens a slot window for
     /// each, and never reads a manifest itself.
     pub slot_cards: Vec<Option<String>>,
-    /// The belt's portals in order, already cut to its limit by core.
+    /// The portal order (the belt's saved order, ADR-0039), as core sends it, at most 12.
     pub belt: Vec<String>,
     /// The portals whose bodies are kept open beside the console (#700), in the saved order,
     /// already filtered by core to the portals on with a widget; at most four.
@@ -311,18 +302,6 @@ fn scene(v: &Value) -> SceneSettings {
             .as_str()
             .filter(|k| *k != "primary")
             .map(String::from),
-        style: match gate["style"].as_str() {
-            Some("classic") => GateStyle::Classic,
-            Some("console") => GateStyle::Console,
-            _ => GateStyle::Door,
-        },
-        door_scale: gate["doorScale"].as_f64().unwrap_or(1.0).clamp(0.8, 1.2),
-        sockets: v["belt"]["limit"].as_u64().unwrap_or(0).min(12) as usize,
-        idle_size: gate["idleSize"]
-            .as_f64()
-            .unwrap_or(620.0)
-            .clamp(400.0, 900.0),
-        entry_scale: gate["entryScale"].as_f64().unwrap_or(1.11).clamp(1.0, 1.5),
         slots: v["slots"]["count"].as_u64().unwrap_or(3).min(6) as usize,
         slot_portals: v["slots"]["views"]
             .as_array()
@@ -764,36 +743,36 @@ mod tests {
             let s = core.layout().unwrap().scene;
             assert!(s.scene_mode);
             assert_eq!(s.gate_monitor.as_deref(), Some("zorbulon"));
-            assert_eq!((s.idle_size, s.entry_scale, s.slots), (900.0, 1.2, 2));
+            assert_eq!(s.slots, 2);
             assert_eq!(s.belt, ["example", "usage"]);
-            // No style from this core: the door, at its usual size.
-            assert_eq!(
-                (s.style, s.door_scale, s.sockets),
-                (GateStyle::Door, 1.0, 2)
-            );
             assert_eq!(s.slot_portals, [None, Some("example".to_string())]);
             assert_eq!(s.slot_cards, [None, None]);
         });
     }
 
     #[test]
-    fn reads_the_gate_style_and_the_doors_size_in_bounds() {
+    fn reads_a_saved_door_classic_or_unknown_style_as_the_console() {
         let read = |gate: &str| {
             scene(
-                &serde_json::from_str(&format!(r#"{{"gate":{gate},"belt":{{"limit":40}}}}"#))
-                    .unwrap(),
+                &serde_json::from_str(&format!(
+                    r#"{{"mode":"scene","gate":{gate},"belt":{{"limit":2,"order":["example"]}}}}"#
+                ))
+                .unwrap(),
             )
         };
-        let s = read(r#"{"style":"classic","doorScale":3}"#);
-        assert_eq!(
-            (s.style, s.door_scale, s.sockets),
-            (GateStyle::Classic, 1.2, 12)
-        );
-        let s = read(r#"{"style":"door","doorScale":0.1}"#);
-        assert_eq!((s.style, s.door_scale), (GateStyle::Door, 0.8));
-        assert_eq!(read(r#"{"style":"console"}"#).style, GateStyle::Console);
-        // A style this shell does not know reads as the door.
-        assert_eq!(read(r#"{"style":"zorbulon"}"#).style, GateStyle::Door);
+        // The console's own word, and no style at all, as a newer core sends them.
+        let console = read(r#"{"style":"console","monitor":"zorbulon"}"#);
+        assert_eq!(console, read(r#"{"monitor":"zorbulon"}"#));
+        assert_eq!(console.gate_monitor.as_deref(), Some("zorbulon"));
+        // A saved door or classic gate, with the sizes only they had, and a style no shell knows:
+        // each reads exactly as the console, nothing of theirs kept.
+        for gate in [
+            r#"{"style":"door","doorScale":1.2,"monitor":"zorbulon"}"#,
+            r#"{"style":"classic","idleSize":900,"entryScale":1.5,"monitor":"zorbulon"}"#,
+            r#"{"style":"zorbulon","monitor":"zorbulon"}"#,
+        ] {
+            assert_eq!(read(gate), console, "{gate}");
+        }
     }
 
     #[test]

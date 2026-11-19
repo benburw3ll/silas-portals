@@ -126,12 +126,14 @@ export function redLightPlugin() {
   const scoreOf = async (ctx: PluginContext, week?: string): Promise<Score> => {
     const today = ctx.dayOf()
     const rows = await ctx.db.select().from(runs)
+    // Whether a light is red now comes first: today's open run makes its bulb red only then (#685).
+    const now = await redNow(ctx)
     return {
-      ...weekOf(rows, mondayOf(week ?? today), today),
+      ...weekOf(rows, mondayOf(week ?? today), today, now.red !== null),
       cleanWeeks: cleanWeeksOf(rows, today),
       anyRuns: rows.length > 0,
       ...allTimeOf(rows),
-      ...(await redNow(ctx)),
+      ...now,
       at: ctx.now().toISOString(),
     }
   }

@@ -29,18 +29,19 @@ apps\desktop\dist\SilasPortals.exe                                              
 | Every widget's page came from core, through the shell's protocol (#204)                                                                                                                                                               | `servedFromCore`                                       |
 | While core is held, a widget that reloads and the hub opened then show the fallback page; with core back, both have core's pages again                                                                                                | `fallbackWhileDown`, `pagesBackWithCore` in `coreSwap` |
 | Scene mode: every scene window is a tool window below other apps and out of Alt+Tab (at start, with a focus view, after hide/show, activation, raising); the user's app keeps the focus; the region is set                            | `sceneOk` (`windowsOk`)                                |
-| Scene mode: the focus view is owned by the scene and above it, in the ring or focus rect; the same portal again changes nothing and an unknown one is refused; no two scene rects overlap and each is inside its work area            | `sceneOk` (`focusView`, `rects`)                       |
-| Scene mode: two focus requests in a row leave one focus window, inside the ring with its region (#436), clear of the slots, above the scene and below the user's app; Enter's view takes the keyboard and gives it back               | `sceneOk` (`focusOne`)                                 |
-| Scene mode (#436): a body wider than the ring's box goes to the focus rect with its region cleared; entering the hub closes an open body, and opening a body leaves the hub                                                           | `sceneOk` (`focusOne`: `widestToStage`, `hubOrBody`)   |
+| Scene mode: the focus view is owned by the scene and above it, in the pane or on the stage; the same portal again changes nothing and an unknown one is refused; no two scene rects overlap and each is inside its work area          | `sceneOk` (`focusView`, `rects`)                       |
+| Scene mode: two focus requests in a row leave one focus window, in the pane (or on the stage when wider), no region, clear of the tiles, above the scene, and below the user's app; Enter's view takes the keyboard and gives it back | `sceneOk` (`focusOne`)                                 |
+| Scene mode (#695): a body wider than the pane goes to the stage; entering the hub closes an open body, opening a body leaves the hub, and the console opens no collection                                                             | `sceneOk` (`focusOne`: `widestToStage`, `hubOrBody`)   |
 | Scene mode only, with two monitors: the gate monitor unplugged by code sends the scene whole to the primary, and replugged brings it back                                                                                             | `sceneOk` (`monitorUnplugged`)                         |
 | Scene mode: a killed core comes back with a new scene window (a new token), the focus view closed, the same checks passing                                                                                                            | `sceneKept`                                            |
-| Scene mode (ADR-0031): the scene's hub opens at the hub screen's rect, rectangular with no region, above the scene and below the owner's app, over no slot, the ring at idle; closes on leaving; the tray's Open hub is the plain hub | `hubScreen`                                            |
-| Scene mode: while core is held, the scene window shows the fallback page in the gate's rect with no region and the gate opens no hub; with core back, its page again and the scene's hub follows                                      | `sceneFallback`, `coreSwap`                            |
+| Scene mode (ADR-0031): the scene's hub opens at the hub screen's rect, rectangular with no region, above the scene and below the owner's app, over no tile; closes on leaving; the tray's Open hub is the plain hub                   | `hubScreen`                                            |
+| Scene mode: while core is held, the scene window shows the fallback page in the console panel's rect with no region and opens no hub; with core back, its page again and the scene's hub follows                                      | `sceneFallback`, `coreSwap`                            |
 | With core up but its answers held back, a reloaded widget shows the fallback page, which brings its page back by itself, with no restart                                                                                              | `fallbackOk`, `fallback` in its stage                  |
-| Scene mode (#395): the renderer ended as a crash ends it; the scene reloads core's page, stays the scene, and the gate opens the hub                                                                                                  | `rendererKilled`                                       |
-| Scene mode (#395): core's answers refused as a bad signature is; the fallback page shows, then core's page by its own retry, and the gate opens the hub                                                                               | `scenePageRefused`                                     |
+| Scene mode (#395): the renderer ended as a crash ends it; the scene reloads core's page, stays the scene, and opens the hub                                                                                                           | `rendererKilled`                                       |
+| Scene mode (#395): core's answers refused as a bad signature is; the fallback page shows, then core's page by its own retry, and the scene opens the hub                                                                              | `scenePageRefused`                                     |
 | Scene mode (#395), last: the renderer failing twice within a minute falls back to `windows` mode, the scene closed and the widgets open                                                                                               | `windowsFallback`                                      |
-| Scene mode: how many portals core listed and how many the belt shows (`--portals <n>` adds stand-ins); with none, the focus stages are skipped                                                                                        | `portals`, `belt`                                      |
+| Scene mode: how many portals core listed and how long the portal order is (`--portals <n>` adds stand-ins); with none, the focus stages are skipped                                                                                   | `portals`, `belt`                                      |
+| Scene mode (#695, ADR-0039): the console is placed whatever gate style the home has saved; its region open and closed, a body in its pane, the command bar refused without a click; bodies kept open beside it                        | `style`, `sceneOk` (`console`, `kept`)                 |
 
 ## By hand
 
@@ -70,52 +71,29 @@ apps\desktop\dist\SilasPortals.exe                                              
 15. **Compact widgets:** hover a compact widget: it grows under the same header and folds back when the mouse leaves.
 16. **Overlap on hover** (after a tidy): hover the lowest widget in the column. It grows away from the dock edge, stays fully on-screen and is drawn over the widgets it overlaps, never over another app's window, and nothing takes the focus. Move the mouse off: it goes back to its tidied place.
 
-### Scene mode by hand (ADR-0030)
+### Scene mode by hand (ADR-0030; the console, ADR-0039)
 
-Set it on the test home with `cli layout mode scene` before starting the shell (`windows` puts the widgets back).
+The scene is the only mode (ADR-0039): core reads every home as the scene in the console (#695), whatever mode and gate style it saved, so there is nothing to set first.
 
-1. **Hotkey:** Win+Shift+W hides the scene, the focus view and the scene's hub, and shows them again, without taking the focus. The self-test checks this through the command only, since the installed app holds the keys.
-2. **Alt+Tab, Win+Tab and the taskbar** show no scene window, focus view or scene hub.
-3. **Clicks:** a click on an orb swells the gate and opens its body inside the ring (#436); a body too wide for the ring opens beside the gate (above it on a portrait monitor). A click on the desktop next to the gate, between the slots or under the focus view's frame reaches the desktop. Escape closes the focus view, and in the gate leaves it.
-   **The focus view (#392):** it shows the body expanded with a close control and no pin; its buttons work as in the widget. Escape, the close control, the orb again or another orb closes it, and no two are ever open. Tab to an orb and press Enter: the view takes the keyboard on its heading, and Escape puts it back on that orb. With `cli layout scene set focus '{"open":"hover"}'`, resting on an orb opens it and leaving both the orb and the view closes it after about 0.6 s; at `click` it stays.
-4. **The gate (ADR-0031):** a click on "Open the hub" opens the hub on the hub screen beside the gate (above it on the portrait monitor), headed "Overlord Watchtower", the plain hub's pages on an opaque plate, with no taskbar button; the gate does not swell, and the orbs, slots and figure stay put. Every page works there, the Design page too, and a Settings field saves. Escape, the close control or the gate's control again leaves; a click elsewhere leaves too. Tab to "Open the hub" and press Enter: the keyboard lands on the hub's navigation, and Escape puts it back on that control. The tray's "Open hub" and a second launch open the plain hub; `cli layout mode windows` brings the widgets back on the next start.
-5. **Monitors:** with the gate on a second monitor (the hub's Desktop page), unplug it: the scene comes to the primary whole. Plug it back in: the scene returns.
-6. **Scaling:** at 100%, 125% and 150%, and with the taskbar on each side, the gate, the orbs, the slots and the focus view are all on-screen, and none overlaps another.
-7. **Tray:** it says "Mode: scene", and Arrange widgets and Tidy widgets are greyed.
-8. **The gate's style (#594):** the tower door is the default. It stands bottom left on its shelf, every plate under its orb, and the hub screen opens beside it (above it on the portrait monitor). A click on an orb opens the body inside the doorway, a plain rectangle, and the door does not grow; a body too wide for the doorway opens on the hub screen's stage. The desktop takes clicks everywhere but the crown, the jambs, the shelf, the slots and an open stage. The Gate section of the hub's Desktop page sets the door's size (0.8 to 1.2): the door and its plates follow on the next placement, and on a small work area the door shrinks before the hub screen does. `cli layout scene set gate '{"style":"classic"}'` brings back the classic ring exactly as before, and `'{"style":"door"}'` the door.
-9. **The console (#695), once core takes the style (#694):** `cli layout scene set gate '{"style":"console"}'`.
-   - **Closed:** the console starts closed: the strip alone, 24 px in from the bottom-left corner, with the slots as tiles in rows of three just above it. The desktop takes clicks everywhere but the tiles and the strip.
-   - **A body:** a click on a portal opens the console and the portal's body in the pane, right of the rail, filling it; a slot's control does the same. The hub screen and the stage do not move.
-   - **Wide bodies and the page:** a body too wide for the pane opens on the stage. "Open the full page" moves the body to the hub screen, and back returns it to the pane.
-   - **Closing:** the open/close control closes the body with the console, and no body window is left behind.
-   - **Command bar:** the strip's command bar control opens the bar, focused. A second click leaves it open, and the bar's keys still close it.
-   - **Scaling:** at 100%, 125% and 150%, and with the taskbar on each side, the strip, the tiles and the open body are on-screen, and none overlaps another.
-   - **Self-test:** its `console` stage checks this by placing the console itself, whatever the home's style.
+1. **Hotkey:** Win+Shift+W hides the scene, the focus view, the kept bodies and the scene's hub, and shows them again, without taking the focus. The self-test checks this through the command only, since the installed app holds the keys.
+2. **Alt+Tab, Win+Tab and the taskbar** show no scene window, focus view, kept body or scene hub.
+3. **Closed:** the console starts closed: the strip alone, 24 px in from the bottom-left corner, with the slots as tiles in rows of three just above it. The desktop takes clicks everywhere but the tiles and the strip.
+4. **A body:** a click on a portal opens the console and the portal's body in the pane, right of the rail, filling it; a tile's control does the same. The hub screen and the stage do not move. Another portal closes the open body first, and no two are ever open.
+5. **Wide bodies and the page:** a body too wide for the pane opens on the stage. "Open the full page" moves the body to the hub screen, and back returns it to the pane.
+6. **Closing:** the open/close control closes the body with the console, and no body window is left behind.
+7. **The hub screen (ADR-0031):** the hub opens on the hub screen beside the console (above it on the portrait monitor), the plain hub's pages on an opaque plate, with no taskbar button. Every page works there, and a Settings field saves. Escape, the close control or a click elsewhere leaves. The tray's "Open hub" and a second launch open the plain hub.
+8. **Command bar:** the strip's command bar control opens the bar, focused. A second click leaves it open, and the bar's keys still close it.
+9. **Monitors:** with the gate monitor set to a second monitor (the hub's Desktop page), unplug it: the scene comes to the primary whole. Plug it back in: the scene returns.
+10. **Scaling:** at 100%, 125% and 150%, and with the taskbar on each side, the strip, the tiles, the open body and the kept bodies are on-screen, and none overlaps another.
+11. **Tray:** it says "Mode: scene", and Arrange widgets and Tidy widgets are greyed.
 
 ## The scene (#395)
 
-The validation of [the scene](../design/desktop-scene.md) against its acceptance matrix (section 12), on dev homes with the dev home's ten portals (the nine plus `example`) and with twenty: ten synthetic stand-ins (`example-02` to `example-11`) on top. A stand-in is a listing, not a plugin: it shows on the belt, in the collection and in the slots, and its glance views answer invented values. Its widget window, in `windows` mode, says there is no widget of that name. Core refuses the stand-ins on the real data home.
+The scene was validated against [the scene design](../design/desktop-scene.md)'s acceptance matrix (section 12) in 2026-11, on the look the console replaced (ADR-0039); that record is under Results. On the console the checks are the self-test's scene stages and the list above, on dev homes with the dev home's ten portals (the nine plus `example`) and with twenty: ten synthetic stand-ins (`example-02` to `example-11`) on top. A stand-in is a listing, not a plugin: it shows on the rail and in the tiles, and its glance views answer invented values. Its widget window, in `windows` mode, says there is no widget of that name. Core refuses the stand-ins on the real data home.
 
 - **e2e:** `pnpm --filter @silas/ui e2e` runs the scene's cases, the slot case once with ten portals and once with twenty (`SILAS_SYNTHETIC_PORTALS` on its own core).
-- **Self-test:** set `SILAS_HOME` to a new throwaway folder in that terminal first, since the CLI's default is the real data home. Start core once from source so the home has a database, then run `SILAS_SELFTEST_MODES=scene,scene-classic pnpm desktop dev --selftest <report.json>` (it sets scene mode and each gate style itself, #594): the door's report is `<report>.scene.json` and the classic ring's `<report>.scene-classic.json`, each with its `style`; the door style is left set after. Run it again on new homes with `--portals 10`, and with every portal switched off (`cli plugins disable <every id>`, with the same `SILAS_HOME`).
+- **Self-test:** set `SILAS_HOME` to a new throwaway folder in that terminal first, since the CLI's default is the real data home. Start core once from source so the home has a database, then run `pnpm desktop dev --selftest <report.json>`: one run, the scene in the console, which fails when its report says another mode or a `style` other than `console`. Run it again on new homes with `--portals 10`, and with every portal switched off (`cli plugins disable <every id>`, with the same `SILAS_HOME`).
 - **Numbers:** `pnpm desktop dev` in scene mode on a throwaway home (add `SILAS_SYNTHETIC_PORTALS=10` for twenty), idle. Memory comes from `measure-tree.ps1 -RootPid <dev shell pid>`, never the default name, which also matches the installed app. CPU and GPU come from the #386 spike's sampling script (`apps/desktop/scripts/spike-sample.ps1` on `origin/spike/scene-windows`, run from a copy) over an hour. The bar is ADR-0030's: under 372 MB of private working set (ADR-0010's nine widgets), with ten portals (the nine plus the example) and then twenty. CPU and GPU are held to #163's numbers: 60 ms of work a second across all windows (6% of one core) and 5% GPU.
-
-### The matrix
-
-| Section 12 row                            | Automated check                                                                                     | By hand (below) |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------- | --------------- |
-| Idle desktop                              | Self-test `sceneOk` (`rects`, `windowsOk`); e2e "the scene page draws the gate and the orbs"        | 1               |
-| Hover an orb                              | None                                                                                                | 2               |
-| Open and switch focus                     | Self-test `sceneOk` (`focusOne`, `focusView`); e2e "an orb opens its body inside the ring"          |                 |
-| Add a 10th and a 20th portal              | e2e slot case with twenty (all 11 Example entries listed, belt exactly 6); self-test `--portals 10` | 3               |
-| Choose a slot's view                      | e2e slot case (survives a core restart), with ten and twenty                                        | 4               |
-| Enter the gate                            | Self-test `hubScreen`; e2e "the gate opens the hub on its own screen", slots kept after Escape      |                 |
-| Core offline, portal needs setup, failing | Self-test `sceneFallback`; core's glance tests (state words for needs setup and failing)            | 5               |
-| A doorbell event, a proposal              | None (needs the real Ring portal and a real proposal)                                               | Owner's list    |
-| Two monitors, 100% and 150%               | Self-test `monitorUnplugged`, `rects` (on two monitors at 100% and 150%)                            | 6, 7            |
-| Reduced motion, all day idle              | The numbers below                                                                                   | 8, 9            |
-| Scene unavailable                         | Self-test `windowsFallback`, `scenePageRefused`                                                     | 11              |
-| Keyboard                                  | e2e (Tab and Enter to the gate, into the hub's navigation); self-test `focusOne` (Enter's view)     | 12              |
 
 ### Recovery
 
@@ -124,42 +102,25 @@ Each case ends in a state of section 8, with a way into the hub.
 | Case                       | Section 8 state                                  | Check                                                   |
 | -------------------------- | ------------------------------------------------ | ------------------------------------------------------- |
 | Core killed                | Shell or core restart: focus closed, scene back  | Self-test `sceneKept`                                   |
-| The renderer killed        | Idle again; the gate opens the hub               | Self-test `rendererKilled`                              |
+| The renderer killed        | Idle again; the console opens the hub            | Self-test `rendererKilled`                              |
 | The scene page refused     | Core offline (the fallback page), then Idle      | Self-test `scenePageRefused` (`hubReachable`)           |
 | The gate monitor unplugged | Idle on the primary, then back                   | Self-test `monitorUnplugged`                            |
 | An empty home              | Empty home: boots healthy into the scene         | Each self-test run starts on a fresh home; by hand 13   |
-| Every portal off           | Empty home: the gate, an empty belt, hub reached | Self-test with every portal off (`belt` 0, `hubScreen`) |
+| Every portal off           | Empty home: the console, no portals, hub reached | Self-test with every portal off (`belt` 0, `hubScreen`) |
 | The renderer fails twice   | Scene unavailable: the widgets for this run      | Self-test `windowsFallback`                             |
-
-### By hand
-
-1. **Idle:** the gate is bottom left, the belt and the chosen slots beside it, nothing overlaps, and the desktop around them takes clicks.
-2. **Hover an orb:** that orb comes forward; nothing else moves.
-3. **Search:** with twenty portals, `/` opens the collection, and typing a stand-in's name ("Example 11") finds it. Nothing new opens on the desktop.
-4. **Slot after a shell restart:** choose a slot's view in the hub, quit from the tray, start again: the slot shows the same view.
-5. **States:** with core held (`core.hold` in the home), every orb and slot says "Offline" and shows no old value as current; a portal switched to needs setup says "Needs setup" with the way to the hub.
-6. **Two monitors, 100% and 150%:** with the gate on each monitor in turn, everything is on screen and sharp, and every click target works.
-7. **Unplug and replug** the gate's monitor: the scene comes to the primary whole, and goes back.
-8. **Reduced motion** (Settings, Accessibility, Visual effects, Animation effects off): no animation runs, and every state reads.
-9. **All-day idle:** leave the scene a working day; Task Manager's memory for the app's tree stays under the bar, and nothing has moved.
-10. **Alt+Tab, Win+Tab and the taskbar** show no scene window; **the hotkey** (Win+Shift+W, when no other app holds it) hides and shows the whole scene.
-11. **Scene unavailable:** after the self-test's `windowsFallback` (or two renderer crashes in a minute), the tray says the scene is unavailable, the hub shows the reason and the mode switch, and the tray's Open hub opens the hub.
-12. **Keyboard:** Tab to an orb and press Enter: its focus view opens; Escape returns to the orb. In the hub's Desktop card, change a slot's view with the keyboard alone.
-13. **Empty home:** on a new home with every portal off, the slots say how to add a portal, and the gate opens the hub.
 
 ### The owner's checklist (on the real machine, after the install)
 
 On the real data home, after installing the staged build:
 
-1. Two monitors: the scene on the chosen one, sharp at 100% and at 150%.
-2. The gate's size against the drawing: it looks like the gate you approved, not smaller.
-3. The orbs: the belt shows your equipped portals with their glyphs; hovering one brings it forward.
-4. The slots: each shows the view you chose, and keeps it after a restart.
-5. Entry: "Open the hub" opens the hub's pages inside the ring; Escape leaves to the same belt and slots.
-6. Alt+Tab and the taskbar show none of the scene.
-7. Win+Shift+W hides and shows the whole scene.
-8. A doorbell press changes only the doorbell's slot; a proposal waits in the hub's inbox.
-9. Used the scene for a few days.
+1. Two monitors: the console on the chosen one, sharp at 100% and at 150%.
+2. The tiles: each shows the view you chose, and keeps it after a restart.
+3. A body: a portal opens its body in the pane; a body kept open is back beside the console after a restart.
+4. The hub: it opens on the hub screen beside the console; Escape leaves to the same console.
+5. Alt+Tab and the taskbar show none of the scene.
+6. Win+Shift+W hides and shows the whole scene.
+7. A doorbell press changes only the doorbell's tile; a proposal waits in the hub's inbox.
+8. Used the console for a few days.
 
 ## Results
 

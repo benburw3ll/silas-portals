@@ -1,57 +1,76 @@
-// The console gate style (#697) on the scene page, with no shell: core's setting says `console`,
-// so the page places the console by the shell's rule and keeps its own open state. The style goes
-// back to what it was afterwards, for the other specs on this core.
+// The console (#697) on the scene page, with no shell: the only desktop (ADR-0039), whatever the
+// home saved, so the page places the console by the shell's rule and keeps its own open state.
 import { expect, test } from './fixtures.ts'
 
-test('the scene page draws the console in its style: strip, rail and summary, and Escape closes it', async ({
+test('the scene page draws the console: strip, rail and summary, and Escape closes it', async ({
   page,
-  baseURL,
 }) => {
-  const headers = {
-    authorization: `Bearer ${process.env.SILAS_E2E_TOKEN ?? ''}`,
-    'content-type': 'application/json',
-  }
-  const scene = await fetch(`${baseURL ?? ''}/v1/layout/scene`, { headers })
-  const was = ((await scene.json()) as { scene: { gate: { style: string } } }).scene.gate.style
-  const gate = (style: string) =>
-    fetch(`${baseURL ?? ''}/v1/layout/scene/gate`, {
-      method: 'PATCH',
-      headers,
-      body: JSON.stringify({ style }),
-    })
-  expect((await gate('console')).ok).toBe(true)
-  try {
-    await page.goto('/scene.html')
-    const strip = page.getByRole('region', { name: 'The console' })
-    await expect(strip).toBeVisible()
-    await expect(page.getByRole('region', { name: 'The gate' })).toHaveCount(0)
-    await expect(strip.getByRole('status')).toHaveText(/^(\d+ RED|\d+ WAITING|ALL CLEAR)$/)
-    await expect(page.locator('[data-wb-family="console"]')).toHaveCount(1)
-    // Closed, the strip alone; the hub's control is a labelled button in it.
-    const rail = page.getByRole('navigation', { name: 'Portals' })
-    await expect(rail).toHaveCount(0)
-    await expect(strip.getByRole('button', { name: 'Open the hub' })).toBeVisible()
+  await page.goto('/scene.html')
+  const strip = page.getByRole('region', { name: 'The console' })
+  await expect(strip).toBeVisible()
+  await expect(page.getByRole('region', { name: 'The gate' })).toHaveCount(0)
+  await expect(strip.getByRole('status')).toHaveText(/^(\d+ RED|\d+ WAITING|ALL CLEAR)$/)
+  await expect(page.locator('[data-wb-family="console"]')).toHaveCount(1)
+  // Closed, the strip alone; the hub's control is a labelled button in it.
+  const rail = page.getByRole('navigation', { name: 'Portals' })
+  await expect(rail).toHaveCount(0)
+  await expect(strip.getByRole('button', { name: 'Open the hub' })).toBeVisible()
 
-    await strip.getByRole('button', { name: 'Open the console' }).click()
-    await expect(rail.getByRole('button', { name: /^Example/ })).toBeVisible()
-    // The rows scroll; the foot (Overview) stays whole inside the rail.
-    const rows = rail.locator('[data-rows]')
-    expect(await rows.evaluate((el) => getComputedStyle(el).overflowY)).toBe('auto')
-    const foot = await rail.evaluate((nav) => {
-      const r = nav.getBoundingClientRect()
-      const f = nav.querySelector(':scope > button')?.getBoundingClientRect()
-      return f !== undefined && f.top >= r.top && f.bottom <= r.bottom && f.right <= r.right
-    })
-    expect(foot).toBe(true)
-    await expect(page.getByRole('region', { name: 'Overview' })).toContainText('Wants something')
-    // Up and Down move between the rows.
-    await rail.getByRole('button').first().focus()
-    await page.keyboard.press('ArrowDown')
-    await expect(rail.getByRole('button').nth(1)).toBeFocused()
+  await strip.getByRole('button', { name: 'Open the console' }).click()
+  await expect(rail.getByRole('button', { name: /^Example/ })).toBeVisible()
+  // The rows scroll; the foot (Overview) stays whole inside the rail.
+  const rows = rail.locator('[data-rows]')
+  expect(await rows.evaluate((el) => getComputedStyle(el).overflowY)).toBe('auto')
+  const foot = await rail.evaluate((nav) => {
+    const r = nav.getBoundingClientRect()
+    const f = nav.querySelector(':scope > button')?.getBoundingClientRect()
+    return f !== undefined && f.top >= r.top && f.bottom <= r.bottom && f.right <= r.right
+  })
+  expect(foot).toBe(true)
+  await expect(page.getByRole('region', { name: 'Overview' })).toContainText('Wants something')
+  // Up and Down move between the rows.
+  await rail.getByRole('button').first().focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(rail.getByRole('button').nth(1)).toBeFocused()
 
-    await page.keyboard.press('Escape')
-    await expect(rail).toHaveCount(0)
-  } finally {
-    await gate(was)
+  await page.keyboard.press('Escape')
+  await expect(rail).toHaveCount(0)
+})
+
+test('the console opens the hub on its own screen, every page works, and Escape or the close control leaves (ADR-0031)', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/scene.html')
+  const strip = page.getByRole('region', { name: 'The console' })
+  await expect(strip).toBeVisible()
+  // The hub screen's window gets the same boot the fixture gave this one.
+  const boot = await page.evaluate(() => (window as { __WB__?: unknown }).__WB__)
+  await context.addInitScript((b) => {
+    ;(window as { __WB__?: unknown }).__WB__ = b
+  }, boot)
+  // Outside the app the scene opens the hub screen's page in a window of its own.
+  const open = strip.getByRole('button', { name: 'Open the hub' })
+  const [hub] = await Promise.all([context.waitForEvent('page'), open.click()])
+  expect(new URL(hub.url()).hash).toBe('#/portals?scene=1')
+  const nav = hub.getByRole('navigation', { name: 'Hub pages' })
+  const pages = ['Desktop', /^Automations/, 'Silas', 'Usage', 'Settings', 'System', 'Portals']
+  for (const label of pages) {
+    const link = nav.getByRole('link', { name: label })
+    await link.click()
+    await expect(link).toHaveAttribute('aria-current', 'page')
+    expect(new URL(hub.url()).hash).toMatch(/\?scene=1$/)
   }
+  // Escape leaves: the hub's window closes, and the console is as it was.
+  await nav.getByRole('link', { name: 'Settings' }).focus()
+  const closed = hub.waitForEvent('close')
+  await hub.keyboard.press('Escape').catch(() => undefined)
+  await closed
+  await expect(strip).toBeVisible()
+  // Opened again by its control, the close control leaves too.
+  const [again] = await Promise.all([context.waitForEvent('page'), open.click()])
+  const shut = again.waitForEvent('close')
+  await again.getByRole('button', { name: 'Leave the hub' }).click()
+  await shut
+  await expect(strip).toBeVisible()
 })

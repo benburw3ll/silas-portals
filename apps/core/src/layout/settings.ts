@@ -1,17 +1,14 @@
-// The layout's settings (#294): the dock, each widget's cluster, and what the shell last reported
-// about the monitors and the widgets' sizes. Each is one `settings` row (owner "layout"), read
-// field by field the way the voice setting is: a row that doesn't fit reads as its default.
-// Keys are the shell's hashes: nothing else about a monitor (no device path, no name) is kept.
+// The layout's settings (#294): each portal's cluster, what the shell last reported about the
+// monitors, and the desktop scene. Each is one `settings` row (owner "layout"), read field by
+// field the way the voice setting is: a row that doesn't fit reads as its default. Keys are the
+// shell's hashes: nothing else about a monitor (no device path, no name) is kept.
+// The console in the scene is the only desktop (ADR-0039): the rows only widget windows used
+// (places, locks, sizes, compact, the dock, the last tidy's order) stay in the database unread.
 import { PLUGIN_ID } from '@silas/sdk'
 import { z } from 'zod'
 
-/**
- * Setup and monitor keys are the shell's: short hashes, or "legacy" for the v0.1 places imported
- * at each widget's cutover, which the shell still reads (apps/desktop/src-tauri/src/layout.rs).
- */
+/** Setup and monitor keys are the shell's: short hashes. */
 export const Key = z.string().regex(/^[A-Za-z0-9._:-]{1,64}$/)
-/** Well past any desktop, so a bad number is refused rather than saved. */
-export const Coordinate = z.number().min(-100_000).max(100_000)
 
 export const WidgetId = z.string().max(64).regex(PLUGIN_ID)
 
@@ -19,20 +16,15 @@ export const WidgetId = z.string().max(64).regex(PLUGIN_ID)
 export const MAX_MONITORS = 16
 export const MAX_WIDGETS = 200
 
-/** The margin from the work area's edges, in logical pixels; the shell uses the same. */
-export const EDGE = 8
-
-export const Edge = z.enum(['left', 'right'])
-export type Edge = z.infer<typeof Edge>
-
-export const Dock = z.strictObject({
-  monitor: z.union([z.literal('primary'), Key]),
-  edge: Edge,
-  /** The space between widgets and between columns; the frames carry their own shadow room. */
-  gap: z.number().int().min(0).max(64),
-})
-export type Dock = z.infer<typeof Dock>
-
+/**
+ * The dock and the compact choice as `GET /v1/layout` still answers them, fixed (ADR-0039): a hub
+ * or shell built before it parses the answer unchanged. Neither is a setting any more.
+ */
+export interface Dock {
+  monitor: 'primary'
+  edge: 'right'
+  gap: 0
+}
 export const DEFAULT_DOCK: Dock = { monitor: 'primary', edge: 'right', gap: 0 }
 
 export const Cluster = z.enum(['home', 'body', 'mind'])
@@ -79,78 +71,55 @@ export type MonitorsReport = z.infer<typeof MonitorsReport>
 export const Monitors = MonitorsReport.extend({ updatedAt: z.string() })
 export type Monitors = z.infer<typeof Monitors>
 
-/** A widget's size as the shell fitted it, in logical pixels (widget_fit's 40 to 2000). */
-export const Size = z.strictObject({
-  w: z.number().min(40).max(2000),
-  h: z.number().min(40).max(2000),
-})
-export type Size = z.infer<typeof Size>
-
-export const Sizes = z.record(WidgetId, Size)
-export type Sizes = z.infer<typeof Sizes>
-
-/** The last tidy's order, so the next keeps it. */
-export const Order = z.array(WidgetId).max(MAX_WIDGETS)
-
-/**
- * Compact widgets (#295): one line until the mouse is over them. Core keeps two values, the
- * default and each widget's override; the UI decides which widgets declare a compact view.
- */
-export const CompactValue = z.enum(['on', 'off'])
-export type CompactValue = z.infer<typeof CompactValue>
-
-export const Compact = z.strictObject({
-  default: CompactValue,
-  /** A widget missing here follows the default. */
-  widgets: z.record(WidgetId, CompactValue),
-})
-export type Compact = z.infer<typeof Compact>
-
+/** See `Dock`: answered fixed, never read or written. */
+export interface Compact {
+  default: 'on'
+  widgets: Record<string, never>
+}
 export const DEFAULT_COMPACT: Compact = { default: 'on', widgets: {} }
 
 /**
- * The desktop scene (#387, ADR-0030): the mode, the gate, the belt, the glance slots and how a
- * focus view opens. One `settings` row each, like the dock's. Ids, numbers and enums only: the
- * monitor is the shell's hashed key or "primary", never a name.
+ * The desktop scene (#387, ADR-0030): the gate's monitor, the portal order, the glance slots and
+ * how a focus view opens. One `settings` row each. Ids and enums only: the monitor is the shell's
+ * hashed key or "primary", never a name. Since ADR-0039 the scene is the only mode and the console
+ * the only look: whatever a `scene.mode` or `scene.gate` row holds reads as these, and the door's
+ * and classic gate's sizes and the belt's limit are answered fixed (below) and never written.
  */
-export const SceneMode = z.enum(['windows', 'scene'])
+export const SceneMode = z.enum(['scene'])
 export type SceneMode = z.infer<typeof SceneMode>
 
+/** The belt's old limit, answered fixed so an older reader parses it: the order is never cut. */
 export const MAX_BELT = 12
-export const MAX_SLOTS = 6
+/** The most portals at a glance (ADR-0040): four rows of three tiles. */
+export const MAX_SLOTS = 12
 
-/**
- * How the gate is drawn (#593, docs/design/desktop-scene.md section 15): the tower door, or the
- * classic ring as it was before 2026-11-16, or the console (#694, ADR-0038): a status strip, a
- * rail of portals and a pane, with no size of its own. The default stays the door.
- */
-export const GateStyle = z.enum(['door', 'classic', 'console'])
+/** The console (#694, ADR-0038, ADR-0039): a status strip, a rail of portals and a pane. */
+export const GateStyle = z.enum(['console'])
 export type GateStyle = z.infer<typeof GateStyle>
 
+/**
+ * The gate as a reader gets it. Only the monitor is a setting; `doorScale`, `idleSize` and
+ * `entryScale` are the old looks' sizes, answered with these fixed values so the hub, the shell
+ * and the scene page built before ADR-0039 parse it unchanged.
+ */
 export const Gate = z.strictObject({
   monitor: z.union([z.literal('primary'), Key]),
   corner: z.literal('bottom-left'),
   style: GateStyle,
-  /** The door's size, as a share of its 760 by 1000 logical px. The door style only. */
-  doorScale: z.number().min(0.8).max(1.2),
-  /** Logical pixels. The classic style only. */
-  idleSize: z.number().int().min(400).max(900),
-  /** How much the gate grows when entered, about its bottom-left anchor. Classic only. */
-  entryScale: z.number().min(1).max(1.5),
+  doorScale: z.literal(1),
+  idleSize: z.literal(620),
+  entryScale: z.literal(1.11),
 })
 export type Gate = z.infer<typeof Gate>
 
-/** The order the owner saved, or null while it derives from the clusters and the last tidy. */
+/**
+ * The portal order the owner saved (the belt's, ADR-0039 decision 4), or null while it derives
+ * from the clusters and the names. A portal is in it once.
+ */
 export const BeltOrder = z
   .array(WidgetId)
   .max(MAX_WIDGETS)
   .refine((ids) => new Set(ids).size === ids.length, 'a portal is in the belt once')
-
-export const BeltRow = z.strictObject({
-  limit: z.number().int().min(1).max(MAX_BELT),
-  order: BeltOrder.nullable(),
-})
-export type BeltRow = z.infer<typeof BeltRow>
 
 /** A view id as the portal declares it (#388): a short id, never text. */
 export const ViewId = Key
@@ -158,9 +127,23 @@ export const ViewId = Key
 export const SlotView = z.strictObject({ portal: WidgetId, view: ViewId })
 export type SlotView = z.infer<typeof SlotView>
 
+/**
+ * The portals at a glance (ADR-0040), as the `scene.slots` row holds them: an ordered list of
+ * `{ portal, view }`, no empty entry, a portal once, twelve at most. A row from before it,
+ * `{ count, views }`, reads as its first `count` views (store.ts `readSlotList`).
+ */
+export const SlotList = z
+  .array(SlotView)
+  .max(MAX_SLOTS)
+  .refine((l) => new Set(l.map((e) => e.portal)).size === l.length, 'a portal is at a glance once')
+
+/**
+ * The glance tiles as a reader gets them, in the shape every reader parses: `views` are the
+ * entries of portals on and not kept, in the portal order, never null; `count` is their number.
+ */
 export const Slots = z.strictObject({
   count: z.number().int().min(0).max(MAX_SLOTS),
-  views: z.array(SlotView.nullable()).max(MAX_SLOTS),
+  views: z.array(SlotView).max(MAX_SLOTS),
 })
 export type Slots = z.infer<typeof Slots>
 
@@ -169,12 +152,12 @@ export const Focus = z.strictObject({ open: FocusOpen })
 export type Focus = z.infer<typeof Focus>
 
 /**
- * Bodies kept open beside the console (#700, ADR-0038 decision 6): the owner's ordered list of
- * portals, each once, at most four. It changes one portal at a time through
- * `PUT /v1/layout/<portal>/kept` (store.ts `setKept`), never by replacing the part, so a keep from
+ * Bodies kept open beside the console (#700, ADR-0038 decision 6, ADR-0040): the portals at Full,
+ * each once, at most six. It changes one portal at a time through `PUT /v1/layout/<portal>/kept`
+ * or `/desktop` (store.ts `setKept`, `setDesktop`), never by replacing the part, so a keep from
  * the hub and one from a body never undo each other.
  */
-export const MAX_KEPT = 4
+export const MAX_KEPT = 6
 export const KeptIds = z
   .array(WidgetId)
   .max(MAX_KEPT)
@@ -183,8 +166,17 @@ export const Kept = z.strictObject({ ids: KeptIds })
 export type Kept = z.infer<typeof Kept>
 
 /**
- * What a reader gets: the belt's order derived, filtered to the portals on, and cut to the limit;
- * the kept ids filtered to the portals on, in the saved order (the saved row keeps the others).
+ * Where one portal sits on the desktop (ADR-0040): `off` is in neither list, `glance` is in the
+ * slots and not kept, `full` is kept (its slots entry left as it was).
+ */
+export const DesktopShow = z.enum(['off', 'glance', 'full'])
+export type DesktopShow = z.infer<typeof DesktopShow>
+
+/**
+ * What a reader gets: the mode and the style fixed; the portal order as every portal on, the saved
+ * order first, never cut (`limit` is answered fixed, MAX_BELT); the glance tiles and the kept ids
+ * of the portals on, in the portal order, a kept portal's tile left out (ADR-0040; the saved rows
+ * keep the others).
  */
 export interface Scene {
   mode: SceneMode
@@ -195,35 +187,38 @@ export interface Scene {
   kept: Kept
 }
 
-// Proposed by #385, confirmed in the design page (docs/design/desktop-scene.md, sections 4 and 13).
+// Proposed by #385 (docs/design/desktop-scene.md, sections 4 and 13); the scene and the console
+// only since ADR-0039.
 export const DEFAULT_SCENE = {
-  mode: 'windows',
+  mode: 'scene',
   gate: {
     monitor: 'primary',
     corner: 'bottom-left',
-    style: 'door',
+    style: 'console',
     doorScale: 1,
     idleSize: 620,
     entryScale: 1.11,
   },
-  belt: { limit: 6, order: null },
-  slots: { count: 3, views: [null, null, null] },
+  belt: { limit: MAX_BELT, order: null },
+  // Nothing at a glance until the owner picks it (ADR-0040).
+  slots: { count: 0, views: [] },
   focus: { open: 'click' },
   kept: { ids: [] },
 } as const satisfies {
   mode: SceneMode
   gate: Gate
-  belt: BeltRow
+  belt: { limit: number; order: null }
   slots: Slots
   focus: Focus
   kept: Kept
 }
 
 /**
- * The part a `PATCH /v1/layout/scene/<part>` or `cli layout scene set <part>` names. `kept` is
- * not one: it changes one portal at a time (`PUT /v1/layout/<portal>/kept`, `cli layout keep`).
+ * The part a `PATCH /v1/layout/scene/<part>` or `cli layout scene set <part>` names. The mode is
+ * not one since ADR-0039, and `kept` is not one: it changes one portal at a time
+ * (`PUT /v1/layout/<portal>/kept`, `cli layout keep`).
  */
-export const ScenePart = z.enum(['mode', 'gate', 'belt', 'slots', 'focus'])
+export const ScenePart = z.enum(['gate', 'belt', 'slots', 'focus'])
 export type ScenePart = z.infer<typeof ScenePart>
 
 // --- Hotkeys (#504): one row, `hotkeys`, an object a later key joins with its own default (the

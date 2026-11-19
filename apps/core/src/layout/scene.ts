@@ -1,12 +1,12 @@
 // The desktop scene's event and its watch (#387, ADR-0030). A change publishes the retained
 // `core.sceneChanged` with the whole scene, so the scene window follows a change made in the hub
-// without a restart. The mode is different: switching it restarts core (ADR-0030, decision 9),
-// the way a portal switch does, so the shell closes the old mode's windows and opens the new.
+// without a restart. Nothing here restarts core: the scene is the only mode (ADR-0039), so a
+// `scene.mode` row, whatever it holds, changes nothing.
 import type { PluginDef } from '@silas/sdk'
 import type { EventBus } from '../events/bus.ts'
 import { SCENE_CHANGED } from '../events/core-events.ts'
 import type { Logger } from '../log.ts'
-import type { Scene, SceneMode } from './settings.ts'
+import type { Scene } from './settings.ts'
 import type { LayoutStore } from './store.ts'
 
 /** The portals the belt may show: the ones this core runs that have a widget, by id. */
@@ -39,19 +39,15 @@ export function publishScene(bus: EventBus, scene: Scene, at: Date): void {
 
 /**
  * Publishes the scene once at start, then looks at it every `everyMs`: a change made outside
- * this core's routes (`cli layout scene set` while core runs) is published too, and a mode that
- * differs from `mode`, the one this core started in, runs `onModeChange` once. Returns the stop.
+ * this core's routes (`cli layout scene set` while core runs) is published too. Returns the stop.
  */
 export function watchScene(opts: {
   store: LayoutStore
   bus: EventBus
   portals: () => readonly string[]
-  /** The mode this core started in. */
-  mode: SceneMode
   everyMs: number
   now: () => Date
   log: Logger
-  onModeChange: () => void
 }): () => void {
   let stopped = false
   let busy = false
@@ -59,10 +55,6 @@ export function watchScene(opts: {
     const scene = await opts.store.scene(opts.portals())
     if (stopped) return
     publishScene(opts.bus, scene, opts.now())
-    if (scene.mode !== opts.mode) {
-      stop()
-      opts.onModeChange()
-    }
   }
   const run = () => {
     if (busy || stopped) return

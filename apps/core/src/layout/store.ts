@@ -1,26 +1,22 @@
-// Widget layout (M2.5, #294): where each widget window sits, whether it's locked, and the layout's
-// settings (the dock, each widget's cluster). The shell measures and moves: it owns the geometry
-// (which monitors exist, what a setup is, what to do when one goes) and reports the monitors and
-// each widget's size here. Core decides and remembers: it keeps what it's given, so the
-// arrangement survives restarts, and computes a tidy column from it (tidy.ts).
-import { and, desc, eq } from 'drizzle-orm'
+// The desktop's layout (M2.5 #294, #387): each portal's cluster, the monitors the shell reports,
+// the desktop scene's settings and the hotkeys. The shell measures and places: it owns the
+// geometry (which monitors exist, what to do when one goes) and reports the monitors here. Core
+// decides and remembers, so the arrangement survives restarts.
+// The console in the scene is the only desktop (ADR-0039): the rows widget windows used (places
+// and locks in their tables; the `dock`, `sizes`, `order` and `compact` settings) and the
+// `scene.mode` row stay in the database, untouched and unread. Nothing is migrated or deleted.
+import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Db } from '../db/client.ts'
-import { layoutLocks, layoutPositions, settings } from '../db/schema/core.ts'
+import { settings } from '../db/schema/core.ts'
 import {
   BeltOrder,
-  BeltRow,
   Cluster,
   type Clusters,
   clusterOf,
-  type Compact,
-  CompactValue,
-  Coordinate,
-  DEFAULT_COMPACT,
-  DEFAULT_DOCK,
   DEFAULT_HOTKEYS,
   DEFAULT_SCENE,
-  Dock,
+  type DesktopShow,
   Focus,
   FocusOpen,
   Gate,
@@ -32,54 +28,41 @@ import {
   HotkeyState,
   type HotkeyStatus,
   Kept,
-  Key,
   TOGGLE_KEYS,
+  MAX_BELT,
   MAX_KEPT,
+  MAX_SLOTS,
   MAX_WIDGETS,
   Monitors,
   MonitorsReport,
-  Order,
   type Scene,
   type ScenePart,
-  SceneMode,
-  Size,
-  type Sizes,
+  SlotList,
   SlotView,
-  Slots,
+  type Slots,
   WidgetId,
 } from './settings.ts'
-import { tidy, tidyOrder, type TidyResult } from './tidy.ts'
+import { tidyOrder } from './tidy.ts'
 
 export { WidgetId } from './settings.ts'
 
-export const Position = z.strictObject({ setup: Key, monitor: Key, x: Coordinate, y: Coordinate })
-export type Position = z.infer<typeof Position>
-
-export interface SavedPosition extends Position {
-  updatedAt: string
-}
-
+/**
+ * A portal in `GET /v1/layout`'s `widgets`: its cluster. `locked` and `positions` are what widget
+ * windows used, answered fixed (locked, no places) so a hub or shell built before ADR-0039
+ * parses it unchanged.
+ */
 export interface WidgetLayout {
   widget: string
-  locked: boolean
+  locked: true
   /** Its cluster: the saved one, else core's default (settings.ts). */
   cluster: Cluster
-  /** One per setup it has been placed in, newest first. */
-  positions: SavedPosition[]
+  positions: []
 }
-
-/** A widget is locked until it's unlocked, as in v0.1 (shared/lock-lib.ps1). */
-export const LOCKED_BY_DEFAULT = true
 
 const OWNER = 'layout'
 type SettingKey =
-  | 'dock'
   | 'clusters'
   | 'monitors'
-  | 'sizes'
-  | 'order'
-  | 'compact'
-  | 'scene.mode'
   | 'scene.gate'
   | 'scene.belt'
   | 'scene.slots'
@@ -88,10 +71,17 @@ type SettingKey =
   | 'hotkeys'
   | 'hotkeys.status'
 
-/** A PATCH of a scene part: the fields given replace the saved ones, the rest stay. */
-export const GatePatch = Gate.partial()
-export const BeltPatch = BeltRow.partial()
-export const SlotsPatch = Slots.partial()
+/**
+ * A PATCH of a scene part: the fields given replace the saved ones, the rest stay. The gate takes
+ * its monitor only and the belt its order only (ADR-0039): a style or a size is refused.
+ */
+export const GatePatch = z.strictObject({ monitor: Gate.shape.monitor }).partial()
+export const BeltPatch = z.strictObject({ order: BeltOrder.nullable() })
+/** The glance list's write from a hub before ADR-0040: read like an old row (setSlots). */
+export const OldSlotsPatch = z.strictObject({
+  count: z.number().int().min(0).max(MAX_SLOTS).optional(),
+  views: z.array(SlotView.nullable()).max(MAX_SLOTS).optional(),
+})
 
 /** A value that doesn't fit the store: the message says why. */
 export class LayoutError extends Error {
@@ -100,7 +90,7 @@ export class LayoutError extends Error {
 
 /**
  * A keep the store refuses (#700): a portal that isn't on with a widget (`unknown_portal`), or a
- * fifth (`kept_full`). Nothing is written.
+ * seventh (`kept_full`). Nothing is written.
  */
 export class KeptError extends LayoutError {
   override name = 'KeptError'
@@ -112,6 +102,30 @@ export class KeptError extends LayoutError {
   }
 }
 
+export type DesktopErrorCode =
+  'unknown_portal' | 'kept_full' | 'slots_full' | 'no_glance_view' | 'unknown_view'
+
+/**
+ * A desktop change the store refuses (ADR-0040): a portal that isn't on with a widget, a seventh
+ * kept, a thirteenth at a glance, a glance for a portal with no glance view, or a view it doesn't
+ * declare. Nothing is written.
+ */
+export class DesktopError extends LayoutError {
+  override name = 'DesktopError'
+  readonly code: DesktopErrorCode
+
+  constructor(code: DesktopErrorCode, message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+/** What a desktop change saved for its portal: where it sits, and its glance view if it has one. */
+export interface DesktopPlace {
+  show: DesktopShow
+  view: string | null
+}
+
 function check<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value)
   if (!parsed.success) {
@@ -121,11 +135,11 @@ function check<T>(schema: z.ZodType<T>, value: unknown): T {
   return parsed.data
 }
 
-/** Hundredths, as the shell's from_physical rounds, so sums of sizes stay exact enough to compare. */
+/** Hundredths, as the shell's from_physical rounds. */
 const round = (n: number) => Math.round(n * 100) / 100
 
 /**
- * A map row read entry by entry: an entry that doesn't fit (a stale widget id, a size past a
+ * A map row read entry by entry: an entry that doesn't fit (a stale widget id, a value past a
  * bound changed later) is dropped alone, so it never takes the owner's other choices with it.
  */
 function readMap<T>(entry: z.ZodType<T>, raw: unknown): Record<string, T> {
@@ -157,27 +171,9 @@ function writeSync(tx: Tx, key: SettingKey, value: unknown, updatedAt: string): 
     .run()
 }
 
-const readDock = (raw: unknown): Dock => {
-  const parsed = Dock.safeParse(raw)
-  return parsed.success ? parsed.data : { ...DEFAULT_DOCK }
-}
 const readMonitors = (raw: unknown): Monitors | null => {
   const parsed = Monitors.safeParse(raw)
   return parsed.success ? parsed.data : null
-}
-/** Field by field: a bad default reads as on, a bad widget entry is dropped alone. */
-const readCompact = (raw: unknown): Compact => {
-  const row: { default?: unknown; widgets?: unknown } =
-    typeof raw === 'object' && raw !== null ? raw : {}
-  const parsed = CompactValue.safeParse(row.default)
-  return {
-    default: parsed.success ? parsed.data : DEFAULT_COMPACT.default,
-    widgets: readMap(CompactValue, row.widgets),
-  }
-}
-const readOrder = (raw: unknown): string[] => {
-  const parsed = Order.safeParse(raw)
-  return parsed.success ? parsed.data : []
 }
 
 // --- The scene's rows (#387), each read field by field: a field that doesn't fit (a row from an
@@ -193,48 +189,51 @@ function field<T>(schema: z.ZodType<T>, value: unknown, fallback: T): T {
   return parsed.success ? parsed.data : fallback
 }
 
-const readMode = (raw: unknown): SceneMode => field(SceneMode, raw, DEFAULT_SCENE.mode)
+/**
+ * The gate: only its monitor is read. A saved `door` or `classic` style and the old sizes
+ * (`doorScale`, `idleSize`, `entryScale`) stay in the row and read as the console's fixed values
+ * (ADR-0039), so no saved row can make the answer leave the new shape.
+ */
+const readGate = (raw: unknown): Gate => ({
+  ...DEFAULT_SCENE.gate,
+  monitor: field(Gate.shape.monitor, fields(raw).monitor, DEFAULT_SCENE.gate.monitor),
+})
 
-const readGate = (raw: unknown): Gate => {
-  const row = fields(raw)
-  const d = DEFAULT_SCENE.gate
-  return {
-    monitor: field(Gate.shape.monitor, row.monitor, d.monitor),
-    corner: d.corner,
-    // A row from before #593 has no style: it reads as the door, every home's default.
-    style: field(Gate.shape.style, row.style, d.style),
-    doorScale: field(Gate.shape.doorScale, row.doorScale, d.doorScale),
-    idleSize: field(Gate.shape.idleSize, row.idleSize, d.idleSize),
-    entryScale: field(Gate.shape.entryScale, row.entryScale, d.entryScale),
+/** The saved portal order, or null; a saved `limit` stays in the row, unread (ADR-0039). */
+const readBeltOrder = (raw: unknown): string[] | null =>
+  field(BeltOrder.nullable(), fields(raw).order, null)
+
+/** Entries one by one: an empty or bad one, or a later one of the same portal, is dropped alone. */
+const listOf = (entries: readonly unknown[]): SlotView[] => {
+  const out: SlotView[] = []
+  for (const entry of entries) {
+    if (out.length >= MAX_SLOTS) break
+    const parsed = SlotView.safeParse(entry)
+    if (parsed.success && !out.some((e) => e.portal === parsed.data.portal)) out.push(parsed.data)
   }
+  return out
 }
 
-const readBelt = (raw: unknown): BeltRow => {
+/**
+ * The glance list (ADR-0040). A row from before it, `{ count, views }`, reads as its first
+ * `count` views (all of them when the count doesn't fit); nothing is migrated, the list is
+ * written at the next change.
+ */
+const readSlotList = (raw: unknown): SlotView[] => {
+  if (Array.isArray(raw)) return listOf(raw)
   const row = fields(raw)
-  return {
-    limit: field(BeltRow.shape.limit, row.limit, DEFAULT_SCENE.belt.limit),
-    order: field(BeltOrder.nullable(), row.order, null),
-  }
+  const views = Array.isArray(row.views) ? row.views : []
+  return listOf(views.slice(0, field(z.number().int().min(0), row.count, views.length)))
 }
 
-/** Exactly `count` entries: the saved ones in place, padded with empty slots or cut. */
-const fitViews = (views: readonly (SlotView | null)[], count: number): (SlotView | null)[] =>
-  Array.from({ length: count }, (_, i) => views[i] ?? null)
-
-const readSlots = (raw: unknown): Slots => {
-  const row = fields(raw)
-  const count = field(Slots.shape.count, row.count, DEFAULT_SCENE.slots.count)
-  const saved = Array.isArray(row.views) ? row.views : []
-  // An entry that doesn't fit reads as an empty slot; the others keep their place.
-  const views = saved.slice(0, count).map((v) => field(SlotView.nullable(), v, null))
-  return { count, views: fitViews(views, count) }
-}
+const sameStrings = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((w, i) => w === b[i])
 
 const readFocus = (raw: unknown): Focus => ({
   open: field(FocusOpen, fields(raw).open, DEFAULT_SCENE.focus.open),
 })
 
-/** The kept ids (#700) read one by one: a stale id or a repeat is dropped alone; four at most. */
+/** The kept ids (#700) read one by one: a stale id or a repeat is dropped alone; six at most. */
 const readKept = (raw: unknown): string[] => {
   const saved = fields(raw).ids
   const out: string[] = []
@@ -270,75 +269,22 @@ export class LayoutStore {
     this.#db = db
   }
 
-  /** Every widget with a saved position, lock, cluster or reported size, by id. */
-  async list(): Promise<WidgetLayout[]> {
-    const positions = await this.#db.orm
-      .select()
-      .from(layoutPositions)
-      .orderBy(desc(layoutPositions.updatedAt))
-    const locks = await this.#db.orm.select().from(layoutLocks)
+  /**
+   * Each portal given (the ones on with a widget) and each with a saved cluster, by id, with its
+   * cluster. Reads the clusters row only: never the places, locks or sizes widget windows left.
+   */
+  async list(portals: readonly string[]): Promise<WidgetLayout[]> {
     const clusters = await this.clusters()
-    const sizes = await this.sizes()
-    const byWidget = new Map<string, WidgetLayout>()
     const entry = (widget: string): WidgetLayout => {
-      let e = byWidget.get(widget)
-      if (e === undefined) {
-        e = {
-          widget,
-          locked: LOCKED_BY_DEFAULT,
-          cluster: clusterOf(widget, clusters),
-          positions: [],
-        }
-        byWidget.set(widget, e)
-      }
-      return e
+      return { widget, locked: true, cluster: clusterOf(widget, clusters), positions: [] }
     }
-    for (const { widget, ...p } of positions) entry(widget).positions.push(p)
-    for (const l of locks) entry(l.widget).locked = l.locked
-    for (const widget of [...Object.keys(clusters), ...Object.keys(sizes)]) entry(widget)
-    return [...byWidget.values()].sort((a, b) => a.widget.localeCompare(b.widget))
-  }
-
-  async positions(widget: string): Promise<SavedPosition[]> {
-    const rows = await this.#db.orm
-      .select()
-      .from(layoutPositions)
-      .where(eq(layoutPositions.widget, widget))
-    return rows.map(({ setup, monitor, x, y, updatedAt }) => ({ setup, monitor, x, y, updatedAt }))
-  }
-
-  async savePosition(widget: string, p: Position, at = new Date()): Promise<SavedPosition> {
-    const saved = { ...p, updatedAt: at.toISOString() }
-    await this.#db.orm
-      .insert(layoutPositions)
-      .values({ widget, ...saved })
-      .onConflictDoUpdate({
-        target: [layoutPositions.setup, layoutPositions.widget],
-        set: { monitor: saved.monitor, x: saved.x, y: saved.y, updatedAt: saved.updatedAt },
-      })
-    return saved
-  }
-
-  /** The saved lock; undefined when the widget has never been locked or unlocked. */
-  async lock(widget: string): Promise<boolean | undefined> {
-    const [row] = await this.#db.orm
-      .select()
-      .from(layoutLocks)
-      .where(eq(layoutLocks.widget, widget))
-    return row?.locked
-  }
-
-  async setLocked(widget: string, locked: boolean, at = new Date()): Promise<void> {
-    const updatedAt = at.toISOString()
-    await this.#db.orm
-      .insert(layoutLocks)
-      .values({ widget, locked, updatedAt })
-      .onConflictDoUpdate({ target: layoutLocks.widget, set: { locked, updatedAt } })
+    const ids = [...new Set([...portals, ...Object.keys(clusters)])]
+    return ids.sort((a, b) => a.localeCompare(b)).map(entry)
   }
 
   // --- Settings: one JSON row each. Reads are forgiving (what doesn't fit reads as its default);
   // writes are checked before anything is written. Each runs in one synchronous transaction, so
-  // two at once (the shell reports every widget's size together) can't undo each other.
+  // two at once can't undo each other.
 
   /** Runs `body` (synchronous: no promise inside) in one transaction; a throw rejects. */
   #run<T>(body: (tx: Tx) => T): Promise<T> {
@@ -354,7 +300,7 @@ export class LayoutStore {
     })
   }
 
-  #patchMap<T>(key: 'clusters' | 'sizes', entry: z.ZodType<T>, widget: string, value: T, at: Date) {
+  #patchMap<T>(key: 'clusters', entry: z.ZodType<T>, widget: string, value: T, at: Date) {
     return this.#run((tx) => {
       const map = readMap(entry, readSync(tx, key))
       if (!(widget in map) && Object.keys(map).length >= MAX_WIDGETS) {
@@ -362,18 +308,6 @@ export class LayoutStore {
       }
       map[widget] = value
       writeSync(tx, key, map, at.toISOString())
-      return value
-    })
-  }
-
-  dock(): Promise<Dock> {
-    return this.#run((tx) => readDock(readSync(tx, 'dock')))
-  }
-
-  setDock(dock: unknown, at = new Date()): Promise<Dock> {
-    return this.#run((tx) => {
-      const value = check(Dock, dock)
-      writeSync(tx, 'dock', value, at.toISOString())
       return value
     })
   }
@@ -410,85 +344,123 @@ export class LayoutStore {
     })
   }
 
-  sizes(): Promise<Sizes> {
-    return this.#run((tx) => readMap(Size, readSync(tx, 'sizes')))
-  }
-
-  /** Rejects with a LayoutError, writing nothing, when the widget or size doesn't fit. */
-  setSize(widget: string, size: unknown, at = new Date()): Promise<Size> {
-    return this.#run(() => [check(WidgetId, widget), check(Size, size)] as const).then(([id, s]) =>
-      this.#patchMap('sizes', Size, id, { w: round(s.w), h: round(s.h) }, at),
-    )
-  }
-
-  /** The compact default and each widget's override (#295); `{ default: 'on', widgets: {} }` at first. */
-  compact(): Promise<Compact> {
-    return this.#run((tx) => readCompact(readSync(tx, 'compact')))
-  }
-
-  /** Sets the default every widget without an override follows; the overrides stay. */
-  setCompactDefault(value: unknown, at = new Date()): Promise<Compact> {
-    return this.#run((tx) => {
-      const next = { ...readCompact(readSync(tx, 'compact')), default: check(CompactValue, value) }
-      writeSync(tx, 'compact', next, at.toISOString())
-      return next
-    })
-  }
-
-  /**
-   * Sets one widget's override, or clears it with null so the widget follows the default again.
-   * The other widgets' entries stay. Rejects with a LayoutError, writing nothing, on a bad value.
-   */
-  setCompact(widget: string, value: unknown, at = new Date()): Promise<Compact> {
-    return this.#run((tx) => {
-      const id = check(WidgetId, widget)
-      const v = value === null ? null : check(CompactValue, value)
-      const current = readCompact(readSync(tx, 'compact'))
-      const widgets = Object.fromEntries(Object.entries(current.widgets).filter(([w]) => w !== id))
-      if (v !== null) {
-        if (Object.keys(widgets).length >= MAX_WIDGETS) {
-          throw new LayoutError(`Layout setting: more than ${String(MAX_WIDGETS)} widgets.`)
-        }
-        widgets[id] = v
-      }
-      const next: Compact = { default: current.default, widgets }
-      writeSync(tx, 'compact', next, at.toISOString())
-      return next
-    })
-  }
-
-  order(): Promise<string[]> {
-    return this.#run((tx) => readOrder(readSync(tx, 'order')))
-  }
-
-  // --- The desktop scene (#387, ADR-0030). None of it touches the places, locks, dock, clusters,
-  // compact or tidy rows, so `windows` mode reads and writes exactly as before in either mode.
+  // --- The desktop scene (#387, ADR-0030, ADR-0039). It never touches the clusters, or the rows
+  // widget windows left.
 
   /**
    * The scene as a reader gets it. `portals` are the portals on in this core that have a widget:
-   * only they appear in the belt, in the saved order, else the order tidy uses (cluster, the last
-   * tidy, name), cut to the limit. The saved order itself is kept whole, so raising the limit
-   * brings orbs back.
+   * the portal order is every one of them, the saved order first, then the rest by cluster and
+   * name, never cut. The saved order itself is kept whole, so a portal switched off comes back in
+   * its place. The mode reads as the scene and the gate as the console whatever is saved
+   * (`scene.mode` isn't read at all). The one rule for what sits on the desktop (ADR-0040): the
+   * kept ids and the glance tiles are those of portals on, in the portal order, and a kept
+   * portal's tile is left out; the saved rows keep the rest.
    */
   scene(portals: readonly string[]): Promise<Scene> {
     return this.#run((tx) => {
-      const belt = readBelt(readSync(tx, 'scene.belt'))
       const on = new Set(portals)
-      const order =
-        belt.order ??
-        tidyOrder(
-          portals,
-          readMap(Cluster, readSync(tx, 'clusters')),
-          readOrder(readSync(tx, 'order')),
-        )
+      const saved = (readBeltOrder(readSync(tx, 'scene.belt')) ?? []).filter((w) => on.has(w))
+      const rest = tidyOrder(
+        portals.filter((w) => !saved.includes(w)),
+        readMap(Cluster, readSync(tx, 'clusters')),
+      )
+      const order = [...saved, ...rest]
+      const rank = (w: string) => order.indexOf(w)
+      const kept = readKept(readSync(tx, 'scene.kept'))
+        .filter((w) => on.has(w))
+        .sort((a, b) => rank(a) - rank(b))
+      const views = readSlotList(readSync(tx, 'scene.slots'))
+        .filter((e) => on.has(e.portal) && !kept.includes(e.portal))
+        .sort((a, b) => rank(a.portal) - rank(b.portal))
       return {
-        mode: readMode(readSync(tx, 'scene.mode')),
+        mode: DEFAULT_SCENE.mode,
         gate: readGate(readSync(tx, 'scene.gate')),
-        belt: { limit: belt.limit, order: order.filter((w) => on.has(w)).slice(0, belt.limit) },
-        slots: readSlots(readSync(tx, 'scene.slots')),
+        belt: { limit: MAX_BELT, order },
+        slots: { count: views.length, views },
         focus: readFocus(readSync(tx, 'scene.focus')),
-        kept: { ids: readKept(readSync(tx, 'scene.kept')).filter((w) => on.has(w)) },
+        kept: { ids: kept },
       }
+    })
+  }
+
+  /**
+   * Puts one portal on the desktop or takes it off (ADR-0040), in one transaction over both rows,
+   * so a change from the hub and one from a body (the kept route) never undo each other. `off`
+   * removes it from both lists; `glance` adds or updates its entry (the `view` given, else the
+   * entry's own while the portal still declares it, else its first glance view) and lets go of
+   * its body; `full` keeps its body and leaves its entry as it was. `known` are the portals on
+   * with a widget; `off` for a portal already saved works whatever it is. `glanceViews` are a
+   * portal's declared glance view ids. Each refusal writes nothing, and asking for what is already
+   * so writes nothing.
+   */
+  setDesktop(
+    widget: string,
+    show: DesktopShow,
+    view: string | undefined,
+    known: readonly string[],
+    glanceViews: (portal: string) => readonly string[],
+    at = new Date(),
+  ): Promise<DesktopPlace> {
+    return this.#run((tx) => {
+      const id = check(WidgetId, widget)
+      if (view !== undefined && show !== 'glance') {
+        throw new LayoutError('Layout setting: a view goes with glance only.')
+      }
+      const list = readSlotList(readSync(tx, 'scene.slots'))
+      const kept = readKept(readSync(tx, 'scene.kept'))
+      const entry = list.find((e) => e.portal === id)
+      const isKept = kept.includes(id)
+      if (!known.includes(id) && !(show === 'off' && (entry !== undefined || isKept))) {
+        throw new DesktopError('unknown_portal', `Not a portal on with a widget: ${id}.`)
+      }
+      let nextList = list.filter((e) => e.portal !== id)
+      let nextKept = kept.filter((w) => w !== id)
+      let place: DesktopPlace = { show: 'off', view: null }
+      if (show === 'glance') {
+        const declared = glanceViews(id)
+        const first = declared[0]
+        if (first === undefined) {
+          throw new DesktopError('no_glance_view', `${id} has no glance view.`)
+        }
+        if (view !== undefined && !declared.includes(view)) {
+          throw new DesktopError('unknown_view', `${id} has no glance view called ${view}.`)
+        }
+        if (entry === undefined && list.length >= MAX_SLOTS) {
+          const names = list.map((e) => e.portal).join(', ')
+          throw new DesktopError(
+            'slots_full',
+            `${String(MAX_SLOTS)} portals are already at a glance: ${names}.`,
+          )
+        }
+        const chosen =
+          view ?? (entry !== undefined && declared.includes(entry.view) ? entry.view : first)
+        // In its place when it had one, else last.
+        nextList =
+          entry === undefined
+            ? [...list, { portal: id, view: chosen }]
+            : list.map((e) => (e.portal === id ? { portal: id, view: chosen } : e))
+        place = { show: 'glance', view: chosen }
+      } else if (show === 'full') {
+        if (!isKept && kept.length >= MAX_KEPT) {
+          // The saved ids, a portal that is off among them, so the owner sees which to let go.
+          throw new DesktopError(
+            'kept_full',
+            `${String(MAX_KEPT)} portals are already kept open: ${kept.join(', ')}.`,
+          )
+        }
+        nextList = list
+        nextKept = isKept ? kept : [...kept, id]
+        place = { show: 'full', view: entry?.view ?? null }
+      }
+      const stamp = at.toISOString()
+      const keys = (l: readonly SlotView[]) => l.map((e) => `${e.portal}:${e.view}`)
+      if (!sameStrings(keys(nextList), keys(list))) {
+        writeSync(tx, 'scene.slots', check(SlotList, nextList), stamp)
+      }
+      if (!sameStrings(nextKept, kept)) {
+        writeSync(tx, 'scene.kept', check(Kept, { ids: nextKept }), stamp)
+      }
+      return place
     })
   }
 
@@ -496,7 +468,7 @@ export class LayoutStore {
    * Keeps a portal's body open beside the console, or lets it go (#700). It reads, changes this
    * one id and writes in one transaction, so a keep from the hub and one from a body, in either
    * order, leave both. `known` are the portals that may be kept: on, with a widget. A keep refuses
-   * a portal not known and a fifth; a let-go of a saved id always works, so a portal that is off
+   * a portal not known and a seventh; a let-go of a saved id always works, so a portal that is off
    * can be let go. Asking for what is already so writes nothing. Returns the saved row, whole.
    */
   setKept(
@@ -526,18 +498,10 @@ export class LayoutStore {
     })
   }
 
-  /** `windows` or `scene`; a running core restarts to apply it (layout/scene.ts). */
-  setMode(mode: unknown, at = new Date()): Promise<SceneMode> {
-    return this.#run((tx) => {
-      const value = check(SceneMode, mode)
-      writeSync(tx, 'scene.mode', value, at.toISOString())
-      return value
-    })
-  }
-
   /**
-   * Merges the fields given into the saved gate. A monitor is "primary" or a key from the shell's
-   * last report (never a name); any other key is refused, writing nothing.
+   * Sets the gate's monitor: "primary" or a key from the shell's last report (never a name). A
+   * style or a size is refused, as is any other key, writing nothing. The saved row's other
+   * fields (an old style or size) stay as they were, unread. Returns the gate as read.
    */
   setGate(patch: unknown, at = new Date()): Promise<Gate> {
     return this.#run((tx) => {
@@ -548,39 +512,53 @@ export class LayoutStore {
           throw new LayoutError('Layout setting: not a monitor the shell last reported.')
         }
       }
-      const value = check(Gate, { ...readGate(readSync(tx, 'scene.gate')), ...p })
-      writeSync(tx, 'scene.gate', value, at.toISOString())
-      return value
-    })
-  }
-
-  /** Merges the limit or the order given; an order of null goes back to the derived one. */
-  setBelt(patch: unknown, at = new Date()): Promise<BeltRow> {
-    return this.#run((tx) => {
-      const value = check(BeltRow, {
-        ...readBelt(readSync(tx, 'scene.belt')),
-        ...check(BeltPatch, patch),
-      })
-      writeSync(tx, 'scene.belt', value, at.toISOString())
-      return value
+      const row = { ...fields(readSync(tx, 'scene.gate')), ...p }
+      writeSync(tx, 'scene.gate', row, at.toISOString())
+      return readGate(row)
     })
   }
 
   /**
-   * A new count alone pads the saved views with empty slots or cuts them; views given must be
-   * exactly the count. A view whose portal is off is kept (the scene shows it as off).
+   * Saves the portal order; null goes back to the derived one. A limit is refused, writing
+   * nothing; a saved one stays in the row, unread. Answers `{ limit, order }` with the limit
+   * fixed, as the hub built before ADR-0039 parses it.
    */
-  setSlots(patch: unknown, at = new Date()): Promise<Slots> {
+  setBelt(patch: unknown, at = new Date()): Promise<{ limit: number; order: string[] | null }> {
     return this.#run((tx) => {
-      const p = check(SlotsPatch, patch)
-      const current = readSlots(readSync(tx, 'scene.slots'))
-      const count = p.count ?? current.count
-      if (p.views !== undefined && p.views.length !== count) {
-        throw new LayoutError(`Layout setting: ${String(count)} slots need ${String(count)} views.`)
+      const { order } = check(BeltPatch, patch)
+      const row = { ...fields(readSync(tx, 'scene.belt')), order }
+      writeSync(tx, 'scene.belt', row, at.toISOString())
+      return { limit: MAX_BELT, order }
+    })
+  }
+
+  /**
+   * Replaces the glance list whole (ADR-0040): the list itself, checked (a portal once, twelve at
+   * most), or a `{ count, views }` body from a hub built before it, read like an old row (its
+   * first `count` views, the empty ones and a portal's repeat dropped; a count alone cuts the
+   * shown entries). Such a hub saw only the answer's tiles, so with `known` (the portals on with a
+   * widget) the saved entries it couldn't see, a kept or off portal's, stay: "Let go" still
+   * returns a portal to its glance. A list body replaces every entry. Answers the saved list in
+   * the `{ count, views }` shape such a hub parses.
+   */
+  setSlots(patch: unknown, at = new Date(), known?: readonly string[]): Promise<Slots> {
+    return this.#run((tx) => {
+      let list: SlotView[]
+      if (Array.isArray(patch)) list = check(SlotList, patch)
+      else {
+        const p = check(OldSlotsPatch, patch)
+        const saved = readSlotList(readSync(tx, 'scene.slots'))
+        const kept = readKept(readSync(tx, 'scene.kept'))
+        const hidden =
+          known === undefined
+            ? []
+            : saved.filter((e) => kept.includes(e.portal) || !known.includes(e.portal))
+        const shown = p.views ?? saved.filter((e) => !hidden.includes(e))
+        // The caller's entries first, so one of a hidden portal's wins over its saved one.
+        list = listOf([...shown.slice(0, p.count ?? shown.length), ...hidden])
       }
-      const value = check(Slots, { count, views: p.views ?? fitViews(current.views, count) })
-      writeSync(tx, 'scene.slots', value, at.toISOString())
-      return value
+      writeSync(tx, 'scene.slots', list, at.toISOString())
+      return { count: list.length, views: list }
     })
   }
 
@@ -645,72 +623,28 @@ export class LayoutStore {
       return value
     })
   }
-
-  /**
-   * Tidies the given widgets (default: every widget with a reported size) for the setup the shell
-   * last reported, and saves every place and the order. It reads and writes in one transaction, so
-   * a monitor report can't land in between, and a failure part-way saves none of it; a missing
-   * monitor report throws NoMonitorsError before any write. Locks are not touched.
-   */
-  tidy(widgets?: readonly string[], at = new Date()): Promise<TidyResult> {
-    return this.#run((tx) => {
-      const sizes = readMap(Size, readSync(tx, 'sizes'))
-      const previous = readOrder(readSync(tx, 'order'))
-      const result = tidy({
-        dock: readDock(readSync(tx, 'dock')),
-        monitors: readMonitors(readSync(tx, 'monitors')),
-        sizes,
-        clusters: readMap(Cluster, readSync(tx, 'clusters')),
-        order: previous,
-        widgets: widgets ?? Object.keys(sizes),
-      })
-      const updatedAt = at.toISOString()
-      for (const p of result.places) {
-        const place = check(Position, {
-          setup: result.setup,
-          monitor: result.monitor,
-          x: p.x,
-          y: p.y,
-        })
-        tx.insert(layoutPositions)
-          .values({ widget: p.widget, ...place, updatedAt })
-          .onConflictDoUpdate({
-            target: [layoutPositions.setup, layoutPositions.widget],
-            set: { monitor: place.monitor, x: place.x, y: place.y, updatedAt },
-          })
-          .run()
-      }
-      // This tidy's order first, then the rest of the last one, so a widget left out keeps its turn.
-      const placed = result.places.map((p) => p.widget)
-      const order = [...placed, ...previous.filter((w) => !placed.includes(w))]
-      writeSync(tx, 'order', order.slice(0, MAX_WIDGETS), updatedAt)
-      return result
-    })
-  }
 }
-
-const ModeBody = z.strictObject({ mode: SceneMode })
 
 /**
  * One scene part from a PATCH body or `cli layout scene set <part> <json>`: the same schemas
- * either way, so neither can save what the other refuses. The mode's body is `{ mode }`.
- * Rejects with a LayoutError, writing nothing, on a value that doesn't fit.
+ * either way, so neither can save what the other refuses. Rejects with a LayoutError, writing
+ * nothing, on a value that doesn't fit.
  */
 export function setScenePart(
   store: LayoutStore,
   part: ScenePart,
   body: unknown,
   at = new Date(),
+  /** The portals on with a widget, for an old slots body (LayoutStore.setSlots). */
+  known?: readonly string[],
 ): Promise<unknown> {
   switch (part) {
-    case 'mode':
-      return Promise.resolve().then(() => store.setMode(check(ModeBody, body).mode, at))
     case 'gate':
       return store.setGate(body, at)
     case 'belt':
       return store.setBelt(body, at)
     case 'slots':
-      return store.setSlots(body, at)
+      return store.setSlots(body, at, known)
     case 'focus':
       return store.setFocus(body, at)
   }

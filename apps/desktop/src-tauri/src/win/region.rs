@@ -1,11 +1,11 @@
 // Window regions for the desktop scene (ADR-0030, decision 1): on these windows a transparent
-// pixel never passes a click through, so the scene window and a body in the ring take only the
-// shapes layout.rs computes, and the desktop under the rest keeps its clicks. Regions are in
+// pixel never passes a click through, so the scene window takes only the rectangles layout.rs
+// computes, and the desktop under the rest keeps its clicks. Regions are in
 // physical pixels from the window's top-left. Call from the thread that owns the window.
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
-    CombineRgn, CreateEllipticRgn, CreateRectRgn, DeleteObject, GetWindowRgn, GetWindowRgnBox,
-    HRGN, PtInRegion, RGN_ERROR, RGN_OR, SetWindowRgn,
+    CombineRgn, CreateRectRgn, DeleteObject, GetWindowRgn, GetWindowRgnBox, HRGN, PtInRegion,
+    RGN_ERROR, RGN_OR, SetWindowRgn,
 };
 
 use super::{Hwnd, h};
@@ -20,10 +20,8 @@ pub fn set(hwnd: Hwnd, shapes: &[Shape]) -> bool {
             return false;
         }
         for shape in shapes {
-            let part = match shape {
-                Shape::Ellipse(r) => CreateEllipticRgn(r.x, r.y, r.x + r.width, r.y + r.height),
-                Shape::Rect(r) => CreateRectRgn(r.x, r.y, r.x + r.width, r.y + r.height),
-            };
+            let Shape::Rect(r) = shape;
+            let part = CreateRectRgn(r.x, r.y, r.x + r.width, r.y + r.height);
             if !part.is_null() {
                 CombineRgn(union, union, part, RGN_OR);
                 DeleteObject(part);
@@ -57,7 +55,7 @@ pub fn has(hwnd: Hwnd) -> bool {
 }
 
 /// Whether the window's region holds a point, in physical pixels from its top-left (the
-/// self-test: the ring at idle while the hub screen is open, ADR-0031).
+/// self-test: the console's region open and closed, #695).
 pub fn contains(hwnd: Hwnd, x: i32, y: i32) -> bool {
     // SAFETY: a copy of the window's region into one this function owns and frees.
     unsafe {

@@ -15,7 +15,7 @@ import { keepPortal, showScene } from '../src/ops/layout.ts'
 import { standIns } from '../src/plugins/stand-ins.ts'
 import { silentLogger, tempHome, testApp, testConfig } from './helpers.ts'
 
-const PORTALS = ['zorbulon', 'quibble', 'frobnitz', 'wibbet', 'snorkel'] as const
+const PORTALS = ['zorbulon', 'quibble', 'frobnitz', 'wibbet', 'snorkel', 'plonk', 'glib'] as const
 
 async function freshStore(): Promise<{ db: Db; store: LayoutStore }> {
   const db = openDatabase(':memory:')
@@ -41,20 +41,21 @@ describe('LayoutStore kept', () => {
     expect(await savedRow(db)).toEqual({ ids: ['zorbulon'] })
   })
 
-  it('refuses a fifth and an unknown portal, writing nothing', async () => {
+  it('refuses a seventh and an unknown portal, writing nothing', async () => {
     const { db, store } = await freshStore()
-    for (const p of PORTALS.slice(0, 4)) await store.setKept(p, true, PORTALS)
+    for (const p of PORTALS.slice(0, 6)) await store.setKept(p, true, PORTALS)
     // The refusal names the saved ids, so a portal that is off and still counted can be let go.
-    await expect(store.setKept('snorkel', true, PORTALS)).rejects.toMatchObject({
+    await expect(store.setKept('glib', true, PORTALS)).rejects.toMatchObject({
       code: 'kept_full',
-      message: '4 portals are already kept open: zorbulon, quibble, frobnitz, wibbet.',
+      message:
+        '6 portals are already kept open: zorbulon, quibble, frobnitz, wibbet, snorkel, plonk.',
     })
     await expect(store.setKept('glorp', true, PORTALS)).rejects.toBeInstanceOf(KeptError)
     await expect(store.setKept('glorp', false, PORTALS)).rejects.toMatchObject({
       code: 'unknown_portal',
     })
     await expect(store.setKept('Not A Portal', true, PORTALS)).rejects.toThrow('Layout setting')
-    expect(await savedRow(db)).toEqual({ ids: ['zorbulon', 'quibble', 'frobnitz', 'wibbet'] })
+    expect(await savedRow(db)).toEqual({ ids: PORTALS.slice(0, 6) })
   })
 
   it('leaves a portal that is off out of the answer, keeps it saved, and lets it go', async () => {
@@ -64,15 +65,27 @@ describe('LayoutStore kept', () => {
     const on = ['quibble']
     expect((await store.scene(on)).kept).toEqual({ ids: ['quibble'] })
     expect(await savedRow(db)).toEqual({ ids: ['zorbulon', 'quibble'] })
-    // Back on, it is back in its place; while off, the owner can still let it go.
-    expect((await store.scene(PORTALS)).kept).toEqual({ ids: ['zorbulon', 'quibble'] })
+    // Back on, it is back, in the portal order (here by name, ADR-0040); while off, the owner can
+    // still let it go.
+    expect((await store.scene(PORTALS)).kept).toEqual({ ids: ['quibble', 'zorbulon'] })
     expect(await store.setKept('zorbulon', false, on)).toEqual(['quibble'])
   })
 
-  it('reads a junk row entry by entry: a bad id or a repeat goes, four at most', async () => {
+  it('reads a junk row entry by entry: a bad id or a repeat goes, six at most', async () => {
     const { db, store } = await freshStore()
     const junk = {
-      ids: ['zorbulon', 'Bad Id', 7, 'zorbulon', 'quibble', 'frobnitz', 'wibbet', 'x'],
+      ids: [
+        'zorbulon',
+        'Bad Id',
+        7,
+        'zorbulon',
+        'quibble',
+        'frobnitz',
+        'wibbet',
+        'plonk',
+        'x',
+        'y',
+      ],
     }
     await db.orm.insert(settings).values({
       owner: 'layout',
@@ -80,11 +93,14 @@ describe('LayoutStore kept', () => {
       value: junk,
       updatedAt: '2026-11-08T00:00:00.000Z',
     })
-    expect((await store.scene([...PORTALS, 'x'])).kept.ids).toEqual([
-      'zorbulon',
-      'quibble',
+    // The first six that fit, answered in the portal order (by name here).
+    expect((await store.scene([...PORTALS, 'x', 'y'])).kept.ids).toEqual([
       'frobnitz',
+      'plonk',
+      'quibble',
       'wibbet',
+      'x',
+      'zorbulon',
     ])
   })
 
@@ -93,16 +109,16 @@ describe('LayoutStore kept', () => {
       ['zorbulon', 'quibble'],
       ['quibble', 'zorbulon'],
     ] as const) {
-      const { store } = await freshStore()
+      const { db, store } = await freshStore()
       await Promise.all(order.map((p) => store.setKept(p, true, PORTALS)))
-      expect((await store.scene(PORTALS)).kept.ids).toEqual(order)
+      expect(await savedRow(db)).toEqual({ ids: order })
     }
   })
 })
 
 describe('PUT /v1/layout/<portal>/kept', () => {
-  // example and five synthetic stand-ins of it (example-02 to example-06), each with a widget.
-  const app = () => testApp({ standIns: standIns(5, new Set(['example'])) })
+  // example and six synthetic stand-ins of it (example-02 to example-07), each with a widget.
+  const app = () => testApp({ standIns: standIns(6, new Set(['example'])) })
   const put = (t: Awaited<ReturnType<typeof app>>, portal: string, body: unknown, token?: string) =>
     t.call('PUT', `/v1/layout/${portal}/kept`, { token: token ?? t.admin, body })
 
@@ -118,10 +134,10 @@ describe('PUT /v1/layout/<portal>/kept', () => {
     // The same keep again is no change, so nothing new is published.
     expect((await put(t, 'example', { kept: true })).status).toBe(200)
     expect(seen).toHaveLength(1)
-    for (const p of ['example-02', 'example-03', 'example-04']) {
+    for (const p of ['example-02', 'example-03', 'example-04', 'example-05', 'example-06']) {
       expect((await put(t, p, { kept: true })).status).toBe(200)
     }
-    const full = await put(t, 'example-05', { kept: true })
+    const full = await put(t, 'example-07', { kept: true })
     expect(full.status).toBe(409)
     expect(await full.json()).toMatchObject({ error: 'kept_full' })
     const unknown = await put(t, 'zorbulon', { kept: true })
@@ -129,10 +145,11 @@ describe('PUT /v1/layout/<portal>/kept', () => {
     expect(await unknown.json()).toMatchObject({ error: 'unknown_portal' })
     expect((await put(t, 'example', { kept: 'yes' })).status).toBe(400)
     expect((await put(t, 'Not_A_Portal', { kept: true })).status).toBe(400)
-    expect(seen).toHaveLength(4)
+    expect(seen).toHaveLength(6)
     const gone = await put(t, 'example-02', { kept: false })
-    expect(await gone.json()).toEqual({ kept: { ids: ['example', 'example-03', 'example-04'] } })
-    expect(seen.at(-1)?.kept).toEqual({ ids: ['example', 'example-03', 'example-04'] })
+    const left = { ids: ['example', 'example-03', 'example-04', 'example-05', 'example-06'] }
+    expect(await gone.json()).toEqual({ kept: left })
+    expect(seen.at(-1)?.kept).toEqual(left)
   })
 
   it('needs admin: a body, the scene and no token are refused, and the part is not a PATCH', async () => {
@@ -188,20 +205,16 @@ describe('PUT /v1/layout/<portal>/kept', () => {
 })
 
 describe('a kept change', () => {
-  it('is published by the watch and never restarts core', async () => {
+  it('is published by the watch', async () => {
     const { store } = await freshStore()
-    await store.setMode('scene')
     const bus = new EventBus(silentLogger())
-    const restarts: string[] = []
     const stop = watchScene({
       store,
       bus,
       portals: () => PORTALS,
-      mode: 'scene',
       everyMs: 10,
       now: () => new Date('2026-11-08T00:00:00.000Z'),
       log: silentLogger(),
-      onModeChange: () => restarts.push('mode'),
     })
     try {
       await store.setKept('zorbulon', true, PORTALS)
@@ -212,7 +225,6 @@ describe('a kept change', () => {
       await expect
         .poll(() => bus.retainedFor([SCENE_CHANGED.topic])[0]?.payload)
         .toMatchObject({ kept: { ids: [] } })
-      expect(restarts).toEqual([])
     } finally {
       stop()
     }
