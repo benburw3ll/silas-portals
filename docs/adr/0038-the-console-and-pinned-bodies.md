@@ -3,7 +3,7 @@
 - Status: Accepted for building (2026-11-18: the owner approved the direction from the mockup, asked for the build and for a body that stays open, and left the remaining calls to the run; decision 6's commands and the default in decision 1 wait for the owner's use)
 - Date: 2026-11-18
 - Deciders: Benny (owner: found the door, its shelf and the round body dated after using them, approved the console mockup, and asked that a body such as Weight can stay open); drafted by Claude from that conversation and `docs/design/desktop-console.md`
-- Amends: [0030](0030-the-scene-window-model.md) (decision 2, one focus window; decision 5, the scene's capability file), for the `console` style only
+- Amends: [0030](0030-the-desktop-scene.md) (decision 2, one focus window; decision 5, the scene's capability file), for the `console` style only
 
 ## Context
 
