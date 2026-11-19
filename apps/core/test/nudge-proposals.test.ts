@@ -43,6 +43,8 @@ async function setup() {
       quietHours: () => Promise.resolve(world.quiet),
       rooms: () => Promise.resolve(world.rooms),
       lights: () => Promise.resolve(world.lights),
+      // A bulb's rule reads the lock as ready here; the Ask step is in nudge-owner-actions.
+      lock: () => Promise.resolve({ action: 'zorblights.lock', why: null }),
       lockMay: () =>
         Promise.resolve({ action: 'zorblights.lock', portal: 'Zorblights', may: world.may }),
     }),

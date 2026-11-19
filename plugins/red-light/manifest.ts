@@ -19,6 +19,7 @@ export const manifest = defineManifest({
     'nudges.switchOff',
     'nudges.clearLight',
     'nudges.setLight',
+    'nudges.allowLock',
   ],
   noNamedEvents:
     'It keeps the score of other portals’ nudges, so nothing happens in it that another portal would wait for.',

@@ -27,11 +27,56 @@ export interface RuleNudge {
   nextStart: string | null
 }
 
-/** Core's lock action and its `may` now: a rule turns a bulb red only at Auto (ADR-0033). */
+/**
+ * Whether core's lock could run now, and why not (#673): its action asks first, is set to Never,
+ * or the lights portal is off or can't lock. A rule turns a bulb red only when it is ready.
+ */
 export interface RuleLock {
-  action: string
-  portal: string
-  may: 'auto' | 'ask' | 'never'
+  ready: boolean
+  why: 'ask' | 'never' | 'missing' | null
+}
+
+/** The line above the rules when the lock can't run (#673); Ask has an Allow button beside it. */
+const LOCK_LINE: Record<'ask' | 'never' | 'missing', string> = {
+  ask: 'The lights can’t be held red yet: the lights portal’s lock still asks first.',
+  never:
+    'The lights portal’s lock is set to Never on its page in the hub, so no rule can hold a light red.',
+  missing: 'The lights portal is off or can’t lock a light.',
+}
+
+/** The lock line, with Allow for Ask: `nudges.allowLock` from the click only, then a reload. */
+function LockLine({ why, changed }: { why: 'ask' | 'never' | 'missing'; changed: () => void }) {
+  const { error, run } = useOwnerAction(changed)
+  return (
+    <p
+      role="status"
+      data-lock-blocked={why}
+      style={{
+        ...muted,
+        color: 'var(--wb-tone-warn)',
+        borderLeft: '2px solid var(--wb-tone-warn)',
+        paddingLeft: 8,
+        overflowWrap: 'anywhere',
+      }}
+    >
+      {LOCK_LINE[why]}
+      {why === 'ask' && (
+        <>
+          {' '}
+          <Button
+            style={quiet}
+            onClick={() => {
+              // Allowing twice writes nothing more: a ready lock answers without a write.
+              run('nudges.allowLock', {}, () => undefined)
+            }}
+          >
+            Allow
+          </Button>
+        </>
+      )}
+      <Alert error={error} />
+    </p>
+  )
 }
 
 const muted: CSSProperties = { color: 'var(--wb-text-muted)', margin: 0, fontSize: 12 }
@@ -448,11 +493,14 @@ function RoomRuleRow({ n, room, changed }: { n: RuleNudge; room: string; changed
 function RuleBox({
   bulb,
   goals,
+  asks,
   close,
   changed,
 }: {
   bulb: Light
   goals: readonly RuleNudge[]
+  /** Whether the lock still asks first: then Set rule also allows it (#673), and says so. */
+  asks: boolean
   close: () => void
   /** Reads core's list and the bulbs again, after a rule is set. */
   changed: () => void
@@ -558,6 +606,11 @@ function RuleBox({
               This moves {moves} other {moves === 1 ? 'bulb' : 'bulbs'} to {understood.time} too.
             </p>
           )}
+          {asks && (
+            <p style={muted} data-allows-lock="">
+              Setting it also lets the lights portal lock a light without asking.
+            </p>
+          )}
           <span style={line}>
             <Button variant="primary" disabled={setting} onClick={set}>
               {setting ? 'Setting…' : 'Set rule'}
@@ -608,7 +661,7 @@ export function Rules({
   wide,
 }: {
   nudges: readonly RuleNudge[] | null
-  /** Core's lock action and its `may`; null from an older core (then a rule shows as armed). */
+  /** Whether core's lock can run now; null from an older core (then a rule shows as armed). */
   lock?: RuleLock | null
   changed: () => void
   /** Changes when Red Light's score is read again (on `red-light.updated`), to read the bulbs. */
@@ -636,8 +689,8 @@ export function Rules({
   for (const n of goals) for (const id of n.lights) ruleOf.set(id, n)
 
   const redMinutes = redSince === null ? null : duration(elapsedMinutes(redSince, now))
-  // A lock runs only while core's lock action is Auto: below it, no rule is armed.
-  const blocked = lock !== null && lock.may !== 'auto'
+  // A lock runs only when core says it can (#673): otherwise no rule is armed.
+  const blocked = lock !== null && !lock.ready
   const groups = goals
     .filter((n) => n.lights.length > 0)
     .map((n) => {
@@ -680,21 +733,8 @@ export function Rules({
       <h3 style={heading}>
         Rules <span style={muted}>{ruled}</span>
       </h3>
-      {blocked && (ruled > 0 || roomRules.length > 0) && (
-        <p
-          role="status"
-          data-lock-blocked=""
-          style={{
-            ...muted,
-            color: 'var(--wb-tone-warn)',
-            borderLeft: '2px solid var(--wb-tone-warn)',
-            paddingLeft: 8,
-            overflowWrap: 'anywhere',
-          }}
-        >
-          No bulb turns red while <code>{lock.action}</code> is{' '}
-          {lock.may === 'ask' ? 'Ask' : 'Never'}: make it Auto on {lock.portal}’s page in the hub.
-        </p>
+      {lock !== null && lock.why !== null && (ruled > 0 || roomRules.length > 0) && (
+        <LockLine why={lock.why} changed={reload} />
       )}
       {groups.length === 0 && (
         <p style={muted}>No bulb has a rule yet: pick a free bulb to make one.</p>
@@ -799,6 +839,7 @@ export function Rules({
                 <RuleBox
                   bulb={pickedBulb}
                   goals={goals}
+                  asks={lock?.why === 'ask'}
                   close={() => {
                     setPicked(null)
                   }}

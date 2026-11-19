@@ -11,6 +11,7 @@ import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { nudgeViews } from '../src/http/routes/nudges.ts'
 import { MasterStore } from '../src/masters/masters.ts'
+import type { LockWhy } from '../src/nudges/settings.ts'
 import { nudgeKind, ruleKind } from '../src/proposals/appliers.ts'
 import { ProposalService } from '../src/proposals/service.ts'
 import { ProposalStore } from '../src/proposals/store.ts'
@@ -31,7 +32,9 @@ async function setup() {
       { id: '12', kind: 'ambiance', label: 'Example White', room: null },
       { id: '13', kind: 'color', label: 'Example Desk', room: 'Example Room' },
     ] as ListedLight[] | null,
+    lockWhy: null as LockWhy | null,
   }
+  const lock = () => Promise.resolve({ action: 'zorblights.lock', why: world.lockWhy })
   const quietHours = () => Promise.resolve({ start: '22:00', end: '07:00' })
   const lights = () => Promise.resolve(world.lights)
   const proposals = new ProposalService({
@@ -49,6 +52,7 @@ async function setup() {
       quietHours,
       rooms: () => Promise.resolve([]),
       lights,
+      lock,
       lockMay: () => Promise.resolve({ action: 'zorblights.lock', portal: 'Zorb', may: 'auto' }),
     }),
   )
@@ -62,6 +66,7 @@ async function setup() {
       plugins: () => world.plugins,
       quietHours,
       lights,
+      lock,
       nudges: () =>
         nudgeViews({
           db,
@@ -168,9 +173,22 @@ describe("Silas's light-rule tools", () => {
       expect(err, code).toMatchObject({ name: 'ActionError', code, status })
       expect((err as Error).message, code).toMatch(/\w/)
     }
+    // A lock set to Never, or none to run, refuses before anything is filed (#673).
+    for (const why of ['never', 'missing'] as const) {
+      t.world.lockWhy = why
+      const err = await t.run('assistant.lightRule', ok).catch((e: unknown) => e)
+      expect(err, why).toMatchObject({ name: 'ActionError', code: 'lock_not_allowed' })
+    }
     expect(await t.proposals.pending()).toEqual([])
     await t.masters.refresh()
     expect(t.masters.values('zorbgoal')).toEqual(EMPTY)
+    // A lock that asks first: the proposal says in code's words that approving allows it.
+    t.world.lockWhy = 'ask'
+    await t.run('assistant.lightRule', ok)
+    const [row] = await t.proposals.pending()
+    expect(row?.why).toBe(
+      'The owner asked Silas for this rule. Approving also lets the lights portal lock a light without asking.',
+    )
     t.db.close()
   })
 

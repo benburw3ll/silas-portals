@@ -8,7 +8,7 @@ import { AutomationError } from '../automations/checks.ts'
 import type { AutomationEngine } from '../automations/engine.ts'
 import { CheckinPayload } from '../coach/quiet.ts'
 import type { MasterStore } from '../masters/masters.ts'
-import { applyLightRule } from '../nudges/light-rule.ts'
+import { applyLightRule, type LockState } from '../nudges/light-rule.ts'
 import { findLockNudge, timeProblem } from '../nudges/lock-rules.ts'
 import { onCoreAllowList } from '../plugins/registry.ts'
 import { neverReason, MAY_FROM, type TrustChecks } from '../coach/trust.ts'
@@ -34,11 +34,14 @@ export function nudgeKind(deps: {
   rooms: () => Promise<readonly string[] | null>
   /** The lights portal's lights now, each with what it can show, or null when it can't list them. */
   lights: () => Promise<readonly { id: string; kind: string }[] | null>
+  /** The lock action and why it can't run now: a bulb's rule moves Ask to Auto (#673). */
+  lock: LockState
   /** The lock action, its portal's name and its `may` now: a lock runs only at `auto`. */
   lockMay: () => Promise<{ action: string; portal: string; may: May }>
 }): ProposalKindDef {
-  // Approving a rule never raises a `may` (ADR-0033 decision 4: `hue.lock` at auto lets an
-  // automation call it too), so the approval says when the rule can't turn anything red yet. It
+  // Approving a room's rule never raises a `may` (ADR-0033 decision 4: `hue.lock` at auto lets an
+  // automation call it too), so the approval says when the rule can't turn anything red yet; a
+  // bulb's rule moves Ask to Auto itself (ADR-0037 decision 6, #673), so it has no note then. It
   // runs after the write: a `may` that can't be read leaves no note, never a failed approval.
   const note = async (what: string): Promise<string | null> => {
     const read = await deps.lockMay().catch(() => null)

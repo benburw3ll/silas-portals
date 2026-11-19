@@ -15,7 +15,7 @@ import {
 import { and, eq, gte, isNotNull, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 import { draftRule, score, updated, type Score } from '../contract.ts'
-import { draft } from './draft.ts'
+import { draft, Lights } from './draft.ts'
 import { scoreLine } from '../line.ts'
 import { manifest } from '../manifest.ts'
 import { runs } from './schema.ts'
@@ -23,6 +23,8 @@ import { allTimeOf, cleanWeeksOf, dailyLineOf, mondayOf, weekOf } from './score.
 
 /** A run longer than a nudge's longest window is no longer open, so a lost end can't hang on. */
 const OPEN_FOR_MS = 86_400_000
+/** How long the lights portal's "a light is held" answer is kept before it is read again. */
+const HELD_FOR_MS = 60_000
 
 // Core's nudge events and the lights portal's lock event, parsed with Red Light's own schemas.
 const Nudge = z.object({
@@ -46,6 +48,8 @@ export function redLightPlugin() {
   let seenLock = false
   /** Whether a rule is being drafted now. */
   let drafting = false
+  /** The lights portal's last answer to "is a light held", and when it was read (#673). */
+  let held: { at: number; value: boolean | null } | null = null
 
   const touched = (ctx: PluginContext) => {
     ctx.emit(updated, { at: ctx.now().toISOString() })
@@ -60,16 +64,45 @@ export function redLightPlugin() {
       .where(and(isNull(runs.outcome), isNotNull(runs.startedAt), gte(runs.startedAt, cutoff)))
   }
 
-  const redNow = async (ctx: PluginContext): Promise<Score['red']> => {
+  /**
+   * Whether the lights portal holds a light now (`hue.lights`' `locked`), or null when it can't
+   * be read (then the open runs and the lock events stand in, as before #673).
+   */
+  const heldNow = async (ctx: PluginContext): Promise<boolean | null> => {
+    const at = ctx.now().getTime()
+    // Kept a minute, so the scene's glance and the widget don't each ask the bridge.
+    if (held !== null && at - held.at >= 0 && at - held.at < HELD_FOR_MS) return held.value
+    let value: boolean | null
+    try {
+      value = (await ctx.call('hue.lights', {}, { output: Lights })).choices.some((l) => l.locked)
+    } catch {
+      value = null
+    }
+    held = { at, value }
+    return value
+  }
+
+  /**
+   * Red is only what a lock holds (#673): an open run with no light held is a goal overdue, never
+   * a red light (a lock step that didn't run, say). Read from the lights portal only when the open
+   * runs or the lock events would say red.
+   */
+  const redNow = async (ctx: PluginContext): Promise<Pick<Score, 'red' | 'overdue'>> => {
     const open = await openRuns(ctx)
+    const nudges = [...new Set(open.map((r) => r.nudge))]
     // A lock older than a day is a lost "back" event, like a lost end: it no longer counts.
     const cutoff = new Date(ctx.now().getTime() - OPEN_FOR_MS).toISOString()
+    const runStarts = open.map((r) => r.startedAt ?? '').sort()
     const starts = seenLock
-      ? [...locked.values()].filter((since) => since >= cutoff)
-      : open.map((r) => r.startedAt ?? '')
-    const since = starts.sort()[0]
-    if (since === undefined) return null
-    return { since, open: open.length > 0, nudges: [...new Set(open.map((r) => r.nudge))] }
+      ? [...locked.values()].filter((since) => since >= cutoff).sort()
+      : runStarts
+    const since = starts[0] ?? runStarts[0]
+    if (since === undefined) return { red: null, overdue: [] }
+    // The lights portal's word wins; without it, the lock events (or the open runs) stand in.
+    const red = (await heldNow(ctx)) ?? starts.length > 0
+    return red
+      ? { red: { since, open: open.length > 0, nudges }, overdue: [] }
+      : { red: null, overdue: nudges }
   }
 
   const scoreOf = async (ctx: PluginContext, week?: string): Promise<Score> => {
@@ -80,7 +113,7 @@ export function redLightPlugin() {
       cleanWeeks: cleanWeeksOf(rows, today),
       anyRuns: rows.length > 0,
       ...allTimeOf(rows),
-      red: await redNow(ctx),
+      ...(await redNow(ctx)),
       at: ctx.now().toISOString(),
     }
   }
@@ -89,7 +122,9 @@ export function redLightPlugin() {
   const glance: GlanceHook = async (viewId, ctx) => {
     if (viewId !== 'line') return null
     const s = await scoreOf(ctx)
-    return s.anyRuns || s.red !== null ? { ...scoreLine(s, ctx.now()), state: '' } : null
+    return s.anyRuns || s.red !== null || s.overdue.length > 0
+      ? { ...scoreLine(s, ctx.now()), state: '' }
+      : null
   }
 
   return definePlugin({
@@ -197,6 +232,8 @@ export function redLightPlugin() {
           seenLock = true
           if (!e.locked) locked.delete(e.roomId)
           else if (!locked.has(e.roomId)) locked.set(e.roomId, e.at)
+          // A lock changed: the next score asks the lights portal again.
+          held = null
           touched(ctx)
         },
       }),

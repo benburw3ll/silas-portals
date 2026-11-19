@@ -13,10 +13,11 @@ const B = 'example-portal.goalB'
 /** Thursday of the week from Monday 2026-11-16, at noon UTC. */
 const THU = new Date('2026-11-19T12:00:00.000Z')
 
-function setup() {
+function setup(calls?: Record<string, () => unknown>) {
   const plugin = redLightPlugin()
   const db = testDb(plugin.migrations)
-  const at = (now: Date) => fakeContext({ now, db, owner: { timeZone: 'UTC' } })
+  const at = (now: Date) =>
+    fakeContext({ now, db, owner: { timeZone: 'UTC' }, ...(calls === undefined ? {} : { calls }) })
   const send = async (topic: string, payload: object, now = THU) => {
     const listener = plugin.listeners.find((l) => l.topic === topic)
     if (listener === undefined) throw new Error(`no listener for ${topic}`)
@@ -243,6 +244,23 @@ describe('red-light on the server', () => {
     expect((await t.scoreAt(new Date('2026-11-20T12:00:00.000Z'))).red).toBeNull()
     await t.send('hue.lockChanged', { ...room, locked: false, at: '2026-11-19T11:59:00.000Z' })
     expect((await t.scoreAt()).red).toBeNull()
+  })
+
+  it('is red only while the lights portal holds a light; an open run alone is overdue (#673)', async () => {
+    const bulb = { id: '11', label: 'Example Lamp', room: null, kind: 'color', reachable: true }
+    let locked = false
+    const t = setup({ 'hue.lights': () => ({ choices: [{ ...bulb, locked }] }) })
+    await t.start(B, '2026-11-19', '11:40:00')
+    expect(await t.scoreAt()).toMatchObject({ red: null, overdue: [B] })
+    const { ctx } = t.at(THU)
+    expect(await t.plugin.glance?.('line', ctx)).toMatchObject({ value: 'Overdue' })
+    locked = true
+    // Kept a minute: the same answer within it, the lights portal's new one after.
+    expect((await t.scoreAt()).red).toBeNull()
+    expect(await t.scoreAt(new Date(THU.getTime() + 61_000))).toMatchObject({
+      red: { since: '2026-11-19T11:40:00.000Z', open: true, nudges: [B] },
+      overdue: [],
+    })
   })
 
   it('opens a run older than a day no more', async () => {

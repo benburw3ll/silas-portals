@@ -1,7 +1,9 @@
-// The owner's four actions on lock rules from a portal's window (ADR-0037 decision 2): change the
+// The owner's five actions on lock rules from a portal's window (ADR-0037 decision 2): change the
 // time a lock nudge starts at, delete its room rule, delete one light's rule (`clearLight`, which
-// reaches a stored master whose portal is off too), or set one light's rule (`setLight`, the
-// checks and write a light proposal's approval runs, from one function). Core's own, served beside the assistant's
+// reaches a stored master whose portal is off too), set one light's rule (`setLight`, the
+// checks and write a light proposal's approval runs, from one function), or let the lights
+// portal's lock run without asking (`allowLock`, #673: Ask to Auto and nothing else, never over
+// Never). Core's own, served beside the assistant's
 // through the plugin host. The host refuses them to every caller but the `http` door with an
 // allow-listed portal's scope or the admin token, before reading the input, and audits every
 // call (plugins/host.ts); they are no tool and no automation's. Each acts on a running portal's
@@ -21,13 +23,20 @@ import type { QuietHours } from '../alerts/delivery.ts'
 import type { Logger } from '../log.ts'
 import { LightId, MasterSettingError, type MasterStore } from '../masters/masters.ts'
 import type { ActionSource } from '../plugins/host.ts'
-import { applyLightRule, LightRuleError } from './light-rule.ts'
+import {
+  allowLock as allowLockWrite,
+  applyLightRule,
+  LightRuleError,
+  lockRefusal,
+  type LockState,
+} from './light-rule.ts'
 import { findLockNudge, HHMM, timeProblem, type LockNudge } from './lock-rules.ts'
 
 export const SET_TIME = 'nudges.setTime'
 export const SWITCH_OFF = 'nudges.switchOff'
 export const CLEAR_LIGHT = 'nudges.clearLight'
 export const SET_LIGHT = 'nudges.setLight'
+export const ALLOW_LOCK = 'nudges.allowLock'
 
 const NudgeName = z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH)
 
@@ -79,6 +88,18 @@ const setLight = defineAction({
   automatable: false,
 })
 
+const allowLock = defineAction({
+  name: ALLOW_LOCK,
+  label: "Let the lights portal's lock run",
+  description:
+    "Moves the lights portal's lock action from Ask to Auto, so a rule can hold a bulb red; nothing else. Refused when the owner set it to Never.",
+  input: z.strictObject({}),
+  output: z.object({ allowed: z.literal(true) }),
+  mutates: true,
+  tool: false,
+  automatable: false,
+})
+
 export class NudgeOwnerActions implements ActionSource {
   readonly actions: readonly ActionImpl[]
 
@@ -90,6 +111,8 @@ export class NudgeOwnerActions implements ActionSource {
     quietHours: () => Promise<QuietHours | null>
     /** The lights portal's lights now, each with what it can show, or null when it can't list them. */
     lights: () => Promise<readonly { id: string; kind: string }[] | null>
+    /** The settings' lock action and why it can't run now (null when it can). */
+    lock: LockState
     log: Logger
   }) {
     const log = deps.log.child({ component: 'nudges' })
@@ -137,6 +160,7 @@ export class NudgeOwnerActions implements ActionSource {
           await applyLightRule(deps, { nudge, time, light })
         } catch (err) {
           if (err instanceof LightRuleError) {
+            if (err.what === 'lock') throw new ActionError('lock_not_allowed', err.message, 409)
             if (err.what === 'time') throw new ActionError('bad_time', err.message, 422)
             if (err.what === 'nudge') throw new ActionError('not_a_lock_nudge', err.message, 409)
             throw new ActionError('bad_light', err.message, 409)
@@ -149,6 +173,22 @@ export class NudgeOwnerActions implements ActionSource {
         }
         log.info({ nudge }, "a light's lock rule set")
         return { nudge, time, light }
+      }),
+      implement(allowLock, async () => {
+        const { action, why } = await deps.lock()
+        if (why === null) return { allowed: true as const }
+        const refused = lockRefusal(why)
+        if (refused !== null) throw new ActionError('lock_not_allowed', refused, 409)
+        try {
+          await allowLockWrite(deps, action)
+        } catch (err) {
+          if (err instanceof LightRuleError || err instanceof MasterSettingError) {
+            throw new ActionError('lock_not_allowed', err.message, 409)
+          }
+          throw err
+        }
+        log.info("the lights portal's lock allowed")
+        return { allowed: true as const }
       }),
     ]
   }

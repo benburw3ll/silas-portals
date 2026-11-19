@@ -55,6 +55,11 @@ export const Score = z.object({
       nudges: z.array(EventId),
     })
     .nullable(),
+  /**
+   * The open runs' nudge names while no light is held (#673): goals whose time passed with no
+   * lock holding a light, shown as overdue, never as a red light. [] while a light is red.
+   */
+  overdue: z.array(EventId),
   at: z.iso.datetime(),
 })
 export type Score = z.infer<typeof Score>
