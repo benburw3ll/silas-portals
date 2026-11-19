@@ -79,7 +79,11 @@ function fakeCore({ hold = Promise.resolve() } = {}) {
       return json({ plugins, restarting: false })
     }
     if (path === '/v1/plugins') {
-      const running = PORTALS.filter((p) => p.on ?? true)
+      // A dev home's synthetic stand-in (#395) as well: it runs with a widget and has no switch.
+      const running = [
+        ...PORTALS.filter((p) => p.on ?? true),
+        { id: 'zorb-01', name: 'Example 01', views: ['Stand-in now'] },
+      ]
       return json({
         plugins: running.map((p) => ({
           ...{ id: p.id, name: p.name, widget: p.widget ?? true },
@@ -177,8 +181,10 @@ describe('the Desktop page’s table (ADR-0040)', () => {
       'Example Jar',
       'Example Scale',
       'Example Bare',
+      'Example 01',
       'Example Off',
     ])
+    expect(row('Example 01').hasAttribute('data-off')).toBe(false)
     expect(pressed('Example Note')).toEqual(['Full'])
     expect(pressed('Example Lamp')).toEqual(['Glance'])
     expect(pressed('Example Jar')).toEqual(['Off'])

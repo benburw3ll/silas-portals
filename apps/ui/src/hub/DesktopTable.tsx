@@ -62,7 +62,15 @@ export function deskRows(
   plugins: Plugins | undefined,
   states: PortalStates | undefined,
 ): DeskRow[] {
-  const widgets = switches.plugins.filter((p) => p.widget)
+  const switched = switches.plugins.filter((p) => p.widget)
+  // A dev home's synthetic stand-ins (#395) run with a widget but have no switch: on, as core runs them.
+  const standIns = (plugins?.plugins ?? [])
+    .filter((p) => p.widget && !switched.some((s) => s.id === p.id))
+    .map((p) => ({
+      ...{ id: p.id, name: p.name, glyph: p.scene?.glyph ?? 'generic' },
+      ...{ on: true, running: true },
+    }))
+  const widgets = [...switched, ...standIns]
   const known = new Set(widgets.map((p) => p.id))
   const order = (layout.scene?.belt?.order ?? []).filter((id) => known.has(id))
   const glance = new Map(

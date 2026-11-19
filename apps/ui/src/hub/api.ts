@@ -63,9 +63,12 @@ export const Plugins = z.object({
       widget: z.boolean(),
       /** One sentence on why it may break without notice (an unofficial API). */
       experimental: z.string().optional(),
-      /** Its glance views (#388), the first the default; an older core sends none. */
+      /** Its glyph and glance views (#388), the first view the default; an older core sends none. */
       scene: z
-        .object({ glance: z.array(z.object({ id: z.string(), label: z.string() })) })
+        .object({
+          glyph: z.string().optional(),
+          glance: z.array(z.object({ id: z.string(), label: z.string() })),
+        })
         .optional(),
     }),
   ),
@@ -647,19 +650,10 @@ export const ChoicesOutput = z.object({
 })
 
 const GlanceShape = z.enum(GLANCE_SHAPES)
-/** GET /v1/portals/<id>/glance (#388): a portal's glance views, for the slots' picker (#391). */
-export const GlanceViews = z.object({
-  portal: z.string(),
-  glance: z.array(z.object({ id: z.string(), label: z.string(), shape: GlanceShape })),
-})
-export type GlanceViews = z.infer<typeof GlanceViews>
-/** GET /v1/portals/<id>/glance/<view>: one view's answer, for the picker's preview. */
+/** GET /v1/portals/<id>/glance/<view>: one view's answer, for the Portals page's values. */
 export const GlanceAnswer = z.object({
   shape: GlanceShape,
   state: z.string(),
   updatedAt: z.string(),
   payload: z.unknown(),
 })
-/** What PATCH /v1/layout/scene/slots answers. */
-export const SlotsSaved = z.object({ slots: Scene.shape.slots })
-export type SlotsSaved = z.infer<typeof SlotsSaved>

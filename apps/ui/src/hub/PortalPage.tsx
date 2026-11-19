@@ -2,7 +2,7 @@
 // `#/portals/<id>`. From 1,100 px the list of every portal beside it, by cluster, the current one
 // framed; under it a "Portals" back link. The head has the glyph, the name, the description and
 // notes, the state word and the switch, and a band with the setup step or the failure; then the
-// section list and the six sections, each reading its own list.
+// section list and the five sections, each reading its own list.
 import { Toggle } from '@silas/ui'
 import { useEffect } from 'react'
 import { Layout, PortalStates, type PortalStatus, PortalSwitches, useCoreGet } from './api.ts'
@@ -17,7 +17,6 @@ import {
   NudgesSection,
   SECTIONS,
   type SectionProps,
-  SlotViewsSection,
 } from './PortalSections.tsx'
 import { PortalsPage, SWITCHES, SwitchLines, usePortalSwitch } from './PortalsPage.tsx'
 import { portalHref } from './route.ts'
@@ -175,7 +174,6 @@ function Detail(props: {
         <NudgesSection {...section} />
         <AutomationsSection {...section} />
         <MaySection {...section} />
-        <SlotViewsSection {...section} />
         <DesktopSection {...section} />
       </div>
     </>

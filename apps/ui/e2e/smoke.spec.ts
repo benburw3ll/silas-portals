@@ -5,6 +5,7 @@ import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EXAMPLE_PICTURE } from '../../../plugins/example/server/glance.ts'
+import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures.ts'
 
 /**
@@ -67,20 +68,28 @@ async function ownCore(
 }
 
 /** The example at a glance (ADR-0040): a new home has none, and the hub's card adds none. */
-async function atAGlance(url: string, token: string) {
-  const res = await fetch(`${url}/v1/layout/example/desktop`, {
-    method: 'PUT',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ show: 'glance' }),
+/**
+ * Puts a portal at a glance with this view through the Desktop page's table (#730, ADR-0040), and
+ * waits until core has it: the control is enabled again once the layout is read back.
+ */
+async function atAGlance(page: Page, name: string, view: string) {
+  const header = page.getByRole('rowheader', { name, exact: true })
+  const row = page.getByRole('row').filter({ has: header })
+  const show = row.getByRole('group', { name: `${name} on the desktop` })
+  await show.getByRole('button', { name: 'Glance' }).click()
+  const choice = row.getByRole('group', { name: `${name}'s glance` }).getByRole('button', {
+    name: view,
   })
-  expect(res.status).toBe(200)
+  await choice.click()
+  await expect(choice).toHaveAttribute('aria-pressed', 'true')
+  await expect(choice).toBeEnabled()
 }
 
 // The dev home's ten portals, then twenty with ten synthetic stand-ins (#395): the console's
 // rail lists them all, and a chosen slot survives a restart.
-for (const [synthetic, portal] of [
-  [0, 'example'],
-  [10, 'example-05'],
+for (const [synthetic, name] of [
+  [0, 'Example'],
+  [10, 'Example 05'],
 ] as const) {
   test(`a glance slot picked in the hub shows on the scene page and survives a core restart (${String(synthetic)} stand-ins)`, async ({
     page,
@@ -114,18 +123,8 @@ for (const [synthetic, portal] of [
       return slot
     }
     try {
-      await atAGlance(core.url, token)
       await page.goto(`${core.url}/hub.html#/desktop`)
-      const card = page.getByRole('region', { name: 'Glance slots' })
-      const slot1 = card.getByRole('listitem', { name: 'Slot 1' })
-      await slot1.getByRole('button', { name: 'Change' }).click()
-      await card.getByRole('combobox', { name: 'Portal' }).selectOption(portal)
-      await card.getByRole('combobox', { name: 'View' }).selectOption('next')
-      await expect(card.getByRole('region', { name: /: Ready$/ })).toContainText(
-        'Polish the Zorbulon',
-      )
-      await card.getByRole('button', { name: 'Apply' }).click()
-      await expect(slot1).toContainText(/Example( 05)? · Next chore/)
+      await atAGlance(page, name, 'Next chore')
 
       let first = await scene()
       await expect(first).toContainText('Polish the Zorbulon')
@@ -174,15 +173,8 @@ test('a still in a glance slot draws its image under the served policy', async (
       },
       { coreUrl: core.url, token, apiVersion: 1 },
     )
-    await atAGlance(core.url, token)
     await page.goto(`${core.url}/hub.html#/desktop`)
-    const card = page.getByRole('region', { name: 'Glance slots' })
-    const slot1 = card.getByRole('listitem', { name: 'Slot 1' })
-    await slot1.getByRole('button', { name: 'Change' }).click()
-    await card.getByRole('combobox', { name: 'Portal' }).selectOption('example')
-    await card.getByRole('combobox', { name: 'View' }).selectOption('picture')
-    await card.getByRole('button', { name: 'Apply' }).click()
-    await expect(slot1).toContainText('An invented picture')
+    await atAGlance(page, 'Example', 'An invented picture')
 
     const res = await page.goto(`${core.url}/scene.html`)
     expect(res?.headers()['content-security-policy']).toContain('img-src')
