@@ -352,15 +352,24 @@ describe('the console family’s numbers (#693)', () => {
         .matchAll(/([^{}]+)\{([^}]*)\}/g),
     ].map((m) => ({ selectors: (m[1] ?? '').split(',').map((s) => s.trim()), body: m[2] ?? '' }))
 
-  /** The value a property ends on for a class in a family: the plain rule, then the family's. */
+  /**
+   * The value a property computes to for a class in a family. A family rule outranks the plain
+   * class whatever the file order (its selector is more specific); within each, the last wins.
+   */
   const computed = (file: string, cls: string, family: Family, prop: string) => {
-    let value: string | undefined
+    let plain: string | undefined
+    let own: string | undefined
+    const declared = (body: string) =>
+      new RegExp(`(?:^|;|\\s)${prop}:\\s*([^;]+);`).exec(body)?.[1]?.trim()
     for (const { selectors, body } of rules(file)) {
-      if (!selectors.some((s) => s === cls || s === `[data-wb-family='${family}'] ${cls}`)) continue
-      value = new RegExp(`(?:^|;|\\s)${prop}:\\s*([^;]+);`).exec(body)?.[1]?.trim() ?? value
+      if (selectors.includes(cls)) plain = declared(body) ?? plain
+      if (selectors.includes(`[data-wb-family='${family}'] ${cls}`)) own = declared(body) ?? own
     }
     const vars = cssVariables(family)
-    return value?.replace(/^var\((--wb-[\w-]+)\)$/, (_, name: string) => vars[name] ?? name)
+    return (own ?? plain)?.replace(
+      /^var\((--wb-[\w-]+)\)$/,
+      (_, name: string) => vars[name] ?? name,
+    )
   }
 
   it.each([
@@ -372,16 +381,12 @@ describe('the console family’s numbers (#693)', () => {
     expect(computed(file, cls, 'console', 'font-variant-numeric')).toBe('tabular-nums')
   })
 
-  it('renders a Stat inside a console frame', () => {
-    render(
-      <WidgetFamilyOverride value="console">
-        <WidgetFrame family="glass" title="Zorbulon">
-          <Stat label="Example" value="42" />
-        </WidgetFrame>
-      </WidgetFamilyOverride>,
+  it('leaves glass’s Stat value in glass’s own face, without tabular figures', () => {
+    expect(computed('./Stat.module.css', '.value', 'glass', 'font-family')).toBe(
+      tokens.glass.font.number,
     )
-    expect(screen.getByText('42').closest('[data-wb-family]')?.getAttribute('data-wb-family')).toBe(
-      'console',
+    expect(computed('../charts/Charts.module.css', '.axis', 'glass', 'font-variant-numeric')).toBe(
+      undefined,
     )
   })
 })
