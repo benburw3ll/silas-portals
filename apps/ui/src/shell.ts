@@ -77,6 +77,18 @@ export function moveToPage(on: boolean): boolean {
   return true
 }
 
+/**
+ * The body's "Keep open" control (#700): asks the shell to keep this window's own portal open
+ * beside the console, or to let it go. The shell refuses outside the console, from a plain widget
+ * and at four (core holds the cap); the refusal is logged. Outside the app there is no shell.
+ */
+export function keepOpen(kept: boolean): void {
+  if (!isTauri()) return
+  invoke('widget_keep', { kept }).catch((err: unknown) => {
+    console.error('The shell could not keep this body open', err)
+  })
+}
+
 /** Keeps the widget window the size of `el`, in CSS pixels. Returns a function that stops. */
 export function fitWindowTo(el: HTMLElement): () => void {
   if (!isTauri()) {

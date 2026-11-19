@@ -5,6 +5,7 @@ import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
+import { KEEP_LINE } from './PortalSections.tsx'
 import { PortalPage } from './PortalPage.tsx'
 
 const portal = (id: string, name: string) => ({
@@ -66,7 +67,7 @@ const automation = (id: string, owner: string, title: string) => ({
   choicesFrom: {},
 })
 
-function fakeCore(failing: string | null = null) {
+function fakeCore(failing: string | null = null, kept?: string[]) {
   const calls: { method: string; path: string; body: unknown }[] = []
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -86,6 +87,8 @@ function fakeCore(failing: string | null = null) {
       monitors: null,
       defaultClusters: { 'zorb-jar': 'mind' },
       compact: { default: 'off', widgets: {} },
+      // #700: the scene with its kept bodies, when a test keeps some.
+      ...(kept === undefined ? {} : { scene: keptScene(kept) }),
     },
     '/v1/portals/status': {
       portals: [
@@ -141,6 +144,13 @@ function fakeCore(failing: string | null = null) {
     if (method === 'PATCH' && path.startsWith('/v1/masters/')) {
       return Promise.resolve(json(master('zorb-lamp', 'Example Lamp')))
     }
+    if (method === 'PATCH' && path === '/v1/layout/zorb-lamp/kept' && kept !== undefined) {
+      const on = (body as { kept: boolean }).kept
+      const ids = on ? [...kept, 'zorb-lamp'] : kept.filter((k) => k !== 'zorb-lamp')
+      kept.splice(0, kept.length, ...ids)
+      routes['/v1/layout'] = { ...(routes['/v1/layout'] as object), scene: keptScene(kept) }
+      return Promise.resolve(json({ kept: { ids } }))
+    }
     if (method === 'PATCH' && path.startsWith('/v1/layout/zorb-lamp/')) {
       const compact = { default: 'off', widgets: {} }
       return Promise.resolve(json(path.endsWith('/cluster') ? { cluster: 'body' } : { compact }))
@@ -151,8 +161,24 @@ function fakeCore(failing: string | null = null) {
   return { client: new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch }), calls }
 }
 
-function show(id = 'zorb-lamp', failing: string | null = null) {
-  const core = fakeCore(failing)
+/** A scene in the console style with these portals kept open (#700); synthetic ids only. */
+const keptScene = (ids: string[]) => ({
+  mode: 'scene',
+  gate: {
+    monitor: 'primary',
+    corner: 'bottom-left',
+    style: 'console',
+    idleSize: 620,
+    entryScale: 1.11,
+  },
+  belt: { limit: 6, order: [] },
+  slots: { count: 0, views: [] },
+  focus: { open: 'click' },
+  kept: { ids: [...ids] },
+})
+
+function show(id = 'zorb-lamp', failing: string | null = null, kept?: string[]) {
+  const core = fakeCore(failing, kept)
   render(
     <CoreProvider client={core.client}>
       <PortalPage id={id} />
@@ -258,6 +284,34 @@ describe('a portal’s page', () => {
         { method: 'PATCH', path: '/v1/layout/zorb-lamp/compact', body: { compact: 'off' } },
       ])
     })
+  })
+
+  it('keeps the body open on the desktop and lets it go, one id at a time (#700)', async () => {
+    const core = show('zorb-lamp', null, ['zorb-jar'])
+    const desk = within(await screen.findByRole('region', { name: 'On the desktop' }))
+    const keep = await desk.findByRole('switch', { name: 'Keep open on the desktop' })
+    expect(desk.getByText(KEEP_LINE)).toBeTruthy()
+    expect(keep.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(keep)
+    await waitFor(() => {
+      expect(keep.getAttribute('aria-checked')).toBe('true')
+    })
+    fireEvent.click(keep)
+    await waitFor(() => {
+      expect(keep.getAttribute('aria-checked')).toBe('false')
+    })
+    expect(core.calls.filter((c) => c.path.endsWith('/kept'))).toEqual([
+      { method: 'PATCH', path: '/v1/layout/zorb-lamp/kept', body: { kept: true } },
+      { method: 'PATCH', path: '/v1/layout/zorb-lamp/kept', body: { kept: false } },
+    ])
+  })
+
+  it('says when four are already kept, and keeps the switch from a fifth (#700)', async () => {
+    show('zorb-lamp', null, ['zorb-a', 'zorb-b', 'zorb-c', 'zorb-d'])
+    const desk = within(await screen.findByRole('region', { name: 'On the desktop' }))
+    const keep = await desk.findByRole('switch', { name: 'Keep open on the desktop' })
+    expect(desk.getByText(/Four are already kept open/)).toBeTruthy()
+    expect((keep as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('keeps a failing list to its own section while the others render', async () => {

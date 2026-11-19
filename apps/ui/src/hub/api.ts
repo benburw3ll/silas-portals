@@ -170,8 +170,15 @@ export const Scene = z.object({
     views: z.array(z.object({ portal: z.string(), view: z.string() }).nullable()),
   }),
   focus: z.object({ open: z.enum(['hover', 'click']) }),
+  // The portals whose bodies are kept open beside the console (#700); none from an older core.
+  kept: z.object({ ids: z.array(z.string()) }).optional(),
 })
 export type Scene = z.infer<typeof Scene>
+/** What PATCH /v1/layout/<portal>/kept answers (#700): the kept ids after the change. */
+export const KeptSaved = z.object({ kept: z.object({ ids: z.array(z.string()) }) })
+export type KeptSaved = z.infer<typeof KeptSaved>
+/** The most bodies kept open beside the console; core refuses a fifth. */
+export const MAX_KEPT = 4
 /** What PATCH /v1/layout/scene/<part> answers, for the parts the hub saves here. */
 export const SceneSaved = z.union([
   z.object({ mode: SceneMode }),

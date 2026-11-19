@@ -164,6 +164,24 @@ describe('the console (#697)', () => {
     expect(asked).toBeLessThan(nth(closed.shell.focus.mock.invocationCallOrder, 0))
   })
 
+  it('marks a kept portal’s row, whose click asks for nothing (#700)', async () => {
+    const open = renderConsole({ kept: ['portal-b'] })
+    await waitFor(() => {
+      expect(rows()).toHaveLength(21)
+    })
+    const kept = nth(rows(), 1)
+    expect(kept.getAttribute('data-kept')).toBe('true')
+    expect(within(kept).getByRole('img', { name: 'Kept open' })).toBeTruthy()
+    expect(nth(rows(), 0).querySelector('[data-kept]')).toBeNull()
+    expect(nth(rows(), 0).hasAttribute('data-kept')).toBe(false)
+    fireEvent.click(kept)
+    fireEvent.click(nth(rows(), 2))
+    await waitFor(() => {
+      expect(open.shell.focus).toHaveBeenCalledWith('portal-c')
+    })
+    expect(open.shell.focus).not.toHaveBeenCalledWith('portal-b')
+  })
+
   it('says OFFLINE on the chip and every row, and the hub’s control still works', async () => {
     const { mock, shell } = renderConsole()
     await waitFor(() => {

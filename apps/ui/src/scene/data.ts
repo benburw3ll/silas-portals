@@ -48,6 +48,8 @@ const SceneAnswer = z.object({
       count: z.number(),
       views: z.array(z.object({ portal: z.string(), view: z.string() }).nullable()),
     }),
+    // The portals whose bodies are kept open beside the console (#700); none from an older core.
+    kept: z.object({ ids: z.array(z.string()) }).optional(),
   }),
 })
 export type Slots = z.infer<typeof SceneAnswer>['scene']['slots']
@@ -118,6 +120,8 @@ export interface SceneData {
   slots: Slots
   /** The gate's style as core says it (#697), for the page with no shell; undefined until read. */
   style?: string | undefined
+  /** The portals kept open beside the console (#700), by id. */
+  kept: string[]
   online: boolean
   error: string | null
 }
@@ -194,5 +198,6 @@ export function useSceneData(): SceneData {
   const error = plugins.error ?? scene.error
   const slots = scene.data?.scene.slots ?? { count: 0, views: [] }
   const style = scene.data?.scene.gate?.style
-  return { portals, belt, limit, slots, style, online, error: error?.message ?? null }
+  const kept = scene.data?.scene.kept?.ids ?? []
+  return { portals, belt, limit, slots, style, kept, online, error: error?.message ?? null }
 }

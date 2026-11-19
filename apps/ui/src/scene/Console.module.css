@@ -263,6 +263,18 @@ button.ticker {
   white-space: nowrap;
 }
 
+.kept {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  color: var(--wb-text-muted);
+}
+
+/* A kept portal's row (#700): its body is on the desktop already, so the row opens nothing. */
+.row[data-kept] {
+  cursor: default;
+}
+
 .value {
   max-width: 50%;
   overflow: hidden;
