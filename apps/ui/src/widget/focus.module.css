@@ -257,6 +257,47 @@
   text-overflow: ellipsis;
 }
 
+/* Kept open beside the console (#700, desktop-console.md section 9): a window of its own at the
+   body's own size, which the shell caps at 656 by 632; the console family's frame is the plate,
+   square to the window's edges, and a taller body scrolls inside it under the same thin bar. */
+.place[data-place='kept'] {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.place[data-place='kept'] > .box {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.place[data-place='kept'] .measure {
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 656px;
+}
+
+.place[data-place='kept'] [data-wb-family] {
+  --wb-window-radius: 0;
+
+  display: block;
+  padding: 0;
+}
+
+/* The pane's thin bar (below), for a kept body taller than 632. */
+.place[data-place='kept'] > .box::-webkit-scrollbar {
+  width: 6px;
+}
+
+.place[data-place='kept'] > .box::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.16);
+}
+
 /* One thin bar, no arrows, in the console's colours (console-concept.html, .pane). */
 .place[data-place='pane'] > .box::-webkit-scrollbar {
   width: 6px;

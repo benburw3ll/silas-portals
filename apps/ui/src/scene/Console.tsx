@@ -4,6 +4,7 @@
 // the summary. Where each part goes is the shell's (`console` in its rects, #695); with no shell
 // the page places it by the same rule and keeps its own open state. It reads only what the scene
 // page reads, writes nothing, calls no portal and reads no art slot.
+import { KeepGlyph } from '@silas/ui'
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import styles from './Console.module.css'
 import { consoleRects } from './console.ts'
@@ -227,22 +228,40 @@ export function Console({
             {rail.length === 0 && (
               <p className={styles.empty}>No portals yet. Switch one on in the hub.</p>
             )}
-            {rail.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className={styles.row}
-                data-row={p.id}
-                aria-current={rects.focusOpen === p.id || undefined}
-                onClick={() => void openRow(p.id)}
-              >
-                <GlyphIcon name={p.glyph} size={16} />
-                <span className={styles.name}>{p.name}</span>
-                <span className={styles.value} data-tone={p.state.tone}>
-                  {rowValue(p)}
-                </span>
-              </button>
-            ))}
+            {rail.map((p) => {
+              // Kept open beside the console (#700): marked, and its click asks for nothing.
+              const kept = data.kept.includes(p.id)
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={styles.row}
+                  data-row={p.id}
+                  data-kept={kept || undefined}
+                  aria-disabled={kept || undefined}
+                  aria-current={rects.focusOpen === p.id || undefined}
+                  onClick={() => {
+                    if (!kept) void openRow(p.id)
+                  }}
+                >
+                  <GlyphIcon name={p.glyph} size={16} />
+                  <span className={styles.name}>{p.name}</span>
+                  {kept && (
+                    <span
+                      className={styles.kept}
+                      role="img"
+                      aria-label="Kept open"
+                      title="Kept open"
+                    >
+                      <KeepGlyph size={11} />
+                    </span>
+                  )}
+                  <span className={styles.value} data-tone={p.state.tone}>
+                    {rowValue(p)}
+                  </span>
+                </button>
+              )
+            })}
           </div>
           <button
             type="button"

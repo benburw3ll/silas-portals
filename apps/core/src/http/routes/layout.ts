@@ -218,7 +218,8 @@ export function layoutRoutes(
   // is never written whole (it isn't a ScenePart), and a change never restarts core: only the
   // mode does (layout/scene.ts). Should the publish fail after the write, the scene's watch
   // publishes the saved list within a second.
-  r.put('/:widget/kept', async (c) => {
+  // PATCH too: the hub's client sends PATCH, not PUT (@silas/sdk/client).
+  r.on(['PUT', 'PATCH'], '/:widget/kept', async (c) => {
     const widget = WidgetId.safeParse(c.req.param('widget'))
     const body = KeptBody.safeParse(await c.req.json().catch(() => null))
     if (!widget.success || !body.success) {

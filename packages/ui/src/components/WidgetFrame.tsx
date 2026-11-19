@@ -68,6 +68,37 @@ export interface WidgetPage {
 
 export const WidgetPageContext = createContext<WidgetPage>({ page: false })
 
+/**
+ * The "Keep open" control (#700, docs/design/desktop-console.md section 9): the page that shows
+ * a body in the console's pane supplies it (not pressed), and a body kept open beside the console
+ * (pressed, to let it go). Its own glyph, never the lock's pin; none anywhere else.
+ */
+export interface WidgetKeep {
+  kept: boolean
+  onToggle: () => void
+}
+
+export const WidgetKeepContext = createContext<WidgetKeep | null>(null)
+
+/** The kept mark (#700): a small window resting on a line. Its own glyph, not the lock's pin. */
+export function KeepGlyph({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+      <rect
+        x="2.5"
+        y="1.5"
+        width="7"
+        height="6.5"
+        rx="1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+      />
+      <path d="M1 10.5h10" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 /** Whether this body is on the portal's page, and the moves the frame's controls make. */
 export function useWidgetPage(): WidgetPage {
   return useContext(WidgetPageContext)
@@ -114,6 +145,7 @@ export function WidgetFrame({
   const given = useContext(WidgetCloseContext)
   const close = onClose ?? given
   const onPage = useWidgetPage()
+  const keep = useContext(WidgetKeepContext)
   // The focus view's move (#468): out to the portal's page, or back in, when it supplies one.
   const moveTo = onPage.page ? onPage.popIn : onPage.popOut
   const move =
@@ -199,6 +231,18 @@ export function WidgetFrame({
                   {subtitle !== undefined && <p className={styles.subtitle}>{subtitle}</p>}
                 </div>
                 {actions !== undefined && <div className={styles.actions}>{actions}</div>}
+                {keep !== null && (
+                  <button
+                    type="button"
+                    className={cx(styles.close, styles.keep)}
+                    aria-pressed={keep.kept}
+                    aria-label={keep.kept ? 'Let go' : 'Keep open'}
+                    title={keep.kept ? 'Let go' : 'Keep open'}
+                    onClick={keep.onToggle}
+                  >
+                    <KeepGlyph />
+                  </button>
+                )}
                 {move !== undefined && (
                   <button
                     type="button"

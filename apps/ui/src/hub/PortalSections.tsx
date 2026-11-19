@@ -16,7 +16,9 @@ import {
   type CompactValue,
   coreKey,
   GlanceViews,
+  KeptSaved,
   Layout,
+  MAX_KEPT,
   MastersView,
   MasterView,
   NudgesView,
@@ -385,6 +387,9 @@ const COMPACT_CHOICES: readonly { value: CompactValue | null; label: string }[] 
  * On the desktop: the widget's cluster and compact choice (PATCH /v1/layout/<id>/cluster and
  * /compact, as the Desktop page sent them) and whether it is on the belt (the belt's { order }).
  */
+/** The fixed line under "Keep open on the desktop" (#700): the shell says nothing back to the hub. */
+export const KEEP_LINE = 'Applies in the console. A body that finds no room beside it is not shown.'
+
 export function DesktopSection(p: SectionProps) {
   const client = useCore()
   const queryClient = useQueryClient()
@@ -411,6 +416,12 @@ export function DesktopSection(p: SectionProps) {
       client.request('PATCH', `${LAYOUT}/scene/belt`, SceneSaved, { body: { order } }),
     onSuccess: done,
   })
+  // #700: one id at a time, as the body's own control does, so neither undoes the other.
+  const keep = useMutation<KeptSaved, CoreError, boolean>({
+    mutationFn: (kept) =>
+      client.request('PATCH', `${LAYOUT}/${widget}/kept`, KeptSaved, { body: { kept } }),
+    onSuccess: done,
+  })
   if (!p.widget) {
     return (
       <Panel title="On the desktop" id="desktop" empty="No widget: it works in the background">
@@ -425,7 +436,10 @@ export function DesktopSection(p: SectionProps) {
   const order = data?.scene?.belt.order ?? []
   const limit = data?.scene?.belt.limit ?? 0
   const at = order.indexOf(p.id)
-  const saving = cluster.isPending || compact.isPending || belt.isPending
+  const keptIds = data?.scene?.kept?.ids ?? []
+  const kept = keptIds.includes(p.id)
+  const full = !kept && keptIds.length >= MAX_KEPT
+  const saving = cluster.isPending || compact.isPending || belt.isPending || keep.isPending
   return (
     <Panel title="On the desktop" id="desktop">
       <ListState pending={layout.isPending} error={layout.error} />
@@ -499,9 +513,28 @@ export function DesktopSection(p: SectionProps) {
               />
             </div>
           )}
+          {data.scene !== undefined && (
+            <div className={page.row}>
+              <span>
+                Keep open on the desktop{' '}
+                <span className={styles.muted}>
+                  {full && 'Four are already kept open. '}
+                  {KEEP_LINE}
+                </span>
+              </span>
+              <SkinSwitch
+                checked={kept}
+                label="Keep open on the desktop"
+                disabled={saving || (!kept && (!p.running || full))}
+                onChange={(on) => {
+                  keep.mutate(on)
+                }}
+              />
+            </div>
+          )}
         </>
       )}
-      <SaveError error={cluster.error ?? compact.error ?? belt.error} />
+      <SaveError error={cluster.error ?? compact.error ?? belt.error ?? keep.error} />
     </Panel>
   )
 }

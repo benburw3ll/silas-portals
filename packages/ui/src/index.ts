@@ -75,14 +75,17 @@ export {
 export {
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
+  KeepGlyph,
   useWidgetFamily,
   useWidgetPage,
   WidgetCloseContext,
   WidgetFamilyOverride,
   WidgetFrame,
+  WidgetKeepContext,
   WidgetPageContext,
   type CompactLine,
   type WidgetFrameProps,
+  type WidgetKeep,
   type WidgetPage,
 } from './components/WidgetFrame.tsx'
 export {

@@ -3,7 +3,8 @@
 // places inside the gate's ring (`&place=ring`, #436), for a body too wide for it at the focus
 // rect beside the gate, on the hub screen as the portal's page (`&place=page`, #468), under
 // the glance slot it was opened from (`&place=slot`, #472), or in the console's pane
-// (`&place=pane`, #699, docs/design/desktop-console.md section 8). The body shows expanded with
+// (`&place=pane`, #699, docs/design/desktop-console.md section 8), or kept open beside the console
+// (`&place=kept`, #700, section 9). The body shows expanded with
 // a close control and the pop-out (or back) control in the frame's header; there is no compact
 // line, no pin and no drag, and nothing here writes a setting.
 import { GLANCE_VIEW_ID } from '@silas/sdk'
@@ -11,14 +12,16 @@ import {
   WidgetCloseContext,
   WidgetCompactContext,
   WidgetFamilyOverride,
+  WidgetKeepContext,
   WidgetPageContext,
   type WidgetCompact,
+  type WidgetKeep,
   type WidgetPage,
 } from '@silas/ui'
 import { isTauri } from '@tauri-apps/api/core'
 import { createElement, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import plate from '../screen.module.css'
-import { fitWindowTo, moveToPage } from '../shell.ts'
+import { fitWindowTo, keepOpen, moveToPage } from '../shell.ts'
 import styles from './focus.module.css'
 
 /**
@@ -59,12 +62,12 @@ export const PLACE_EVENT = 'wb:focus-place'
 /**
  * Where the focus view is: inside the ring (#436), in the outside stage, on the hub screen as the
  * portal's page (#468), under the glance slot it was opened from (#472), or in the console's
- * pane (#699).
+ * pane (#699); or kept open beside the console (#700), a window of its own.
  */
-export type FocusPlace = 'ring' | 'stage' | 'page' | 'slot' | 'pane'
+export type FocusPlace = 'ring' | 'stage' | 'page' | 'slot' | 'pane' | 'kept'
 
 const isPlace = (v: unknown): v is FocusPlace =>
-  v === 'ring' || v === 'stage' || v === 'page' || v === 'slot' || v === 'pane'
+  v === 'ring' || v === 'stage' || v === 'page' || v === 'slot' || v === 'pane' || v === 'kept'
 
 /** The console's pane at full width, in logical px (desktop-console.md section 5). */
 export const PANE_WIDTH = 656
@@ -184,15 +187,34 @@ export function FocusChrome({
         }
       : { page: false, popOut: move(true) }
   }, [place, before, setPlace])
+  // A kept body has no close: the "Let go" control is its way out (#700).
+  const kept = place === 'kept'
   const close = useMemo(
-    () => () => {
-      closeFocus(plugin)
-    },
-    [plugin],
+    () =>
+      kept
+        ? null
+        : () => {
+            closeFocus(plugin)
+          },
+    [plugin, kept],
+  )
+  // Keep open (#700): in the pane, to keep this body open beside the console; kept, to let it go.
+  const keep = useMemo<WidgetKeep | null>(
+    () =>
+      place === 'pane' || kept
+        ? {
+            kept,
+            onToggle: () => {
+              keepOpen(!kept)
+            },
+          }
+        : null,
+    [place, kept],
   )
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // A body that uses Escape itself (a draft's cancel, a field) keeps it, as in the widget.
+      if (close === null) return
       if (e.key === 'Escape' && !e.defaultPrevented && !editing(e.target)) {
         e.preventDefault()
         close()
@@ -223,30 +245,36 @@ export function FocusChrome({
   const page = place === 'page'
   // Under a slot the window is the plate too (#472): opaque, the body scrolling under its header.
   const plated = page || place === 'slot'
+  // A kept body has no page to move to: the shell refuses it (windows.rs, widget_page).
+  const moves = kept ? { page: false } : pageMoves
   return createElement(
     WidgetCloseContext.Provider,
     { value: close },
     createElement(
       WidgetPageContext.Provider,
-      { value: pageMoves },
+      { value: moves },
       createElement(
-        'div',
-        {
-          className: plated ? `${styles.place} ${plate.plate}` : styles.place,
-          'data-place': place,
-        },
+        WidgetKeepContext.Provider,
+        { value: keep },
         createElement(
           'div',
-          { className: plated ? `${styles.box} ${plate.scroll}` : styles.box },
+          {
+            className: plated ? `${styles.place} ${plate.plate}` : styles.place,
+            'data-place': place,
+          },
           createElement(
             'div',
-            { className: styles.measure, ref: setMeasure },
-            // In the pane every frame takes the console's family (#693); elsewhere its own. The
-            // provider stays in every place, so a move keeps the body's state.
+            { className: plated ? `${styles.box} ${plate.scroll}` : styles.box },
             createElement(
-              WidgetFamilyOverride,
-              { value: place === 'pane' ? 'console' : null },
-              createElement(WidgetCompactContext.Provider, { value: OPEN }, children),
+              'div',
+              { className: styles.measure, ref: setMeasure },
+              // In the pane and kept open every frame takes the console's family (#693, #700);
+              // elsewhere its own. The provider stays in every place, so a move keeps its state.
+              createElement(
+                WidgetFamilyOverride,
+                { value: place === 'pane' || kept ? 'console' : null },
+                createElement(WidgetCompactContext.Provider, { value: OPEN }, children),
+              ),
             ),
           ),
         ),

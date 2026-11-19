@@ -141,6 +141,17 @@ describe('PUT /v1/layout/<portal>/kept', () => {
     const scene = t.tokens.createEphemeral('window:scene', [SCENE])
     expect((await put(t, 'example', { kept: true }, widget.token)).status).toBe(403)
     expect((await put(t, 'example', { kept: true }, scene.token)).status).toBe(403)
+    // PATCH too (the hub sends it), behind the same admin gate.
+    const patchKept = (token?: string) =>
+      t.call('PATCH', '/v1/layout/example/kept', {
+        ...(token === undefined ? {} : { token }),
+        body: { kept: true },
+      })
+    expect((await patchKept(widget.token)).status).toBe(403)
+    expect((await patchKept()).status).toBe(401)
+    expect((await patchKept(t.admin)).status).toBe(200)
+    expect((await t.layout.scene(['example'])).kept.ids).toEqual(['example'])
+    expect((await put(t, 'example', { kept: false })).status).toBe(200)
     expect((await t.call('PUT', '/v1/layout/example/kept', { body: { kept: true } })).status).toBe(
       401,
     )

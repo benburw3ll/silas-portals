@@ -95,6 +95,15 @@
   background: var(--wb-control-hover-bg);
 }
 
+/* Keep open (#700): pressed, the near-white fill of the console's on-switch; never gold, which
+   is the one primary action's. */
+.keep[aria-pressed='true'],
+[data-wb-family='console'] .keep[aria-pressed='true'] {
+  border-color: transparent;
+  background: rgb(255 255 255 / 0.95);
+  color: #2a2a30;
+}
+
 /* On the window's corner, like v0.1's pin. */
 .pin {
   position: absolute;

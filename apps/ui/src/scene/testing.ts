@@ -30,6 +30,8 @@ export interface SceneCoreOptions {
   setup?: string[]
   /** A `due` view per portal, by id: declared as "next" and answered ready. */
   dues?: Record<string, { title: string; at: string | null }>
+  /** Portals kept open beside the console (#700). */
+  kept?: string[]
 }
 
 /** The client, the mock behind it, and every request it made as "METHOD /path". */
@@ -71,6 +73,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
             ...(style === undefined ? {} : { gate: { style } }),
             belt: { limit, order: IDS.slice(0, Math.min(belt, count)) },
             slots: { count: slots, views: Array.from({ length: slots }, () => null) },
+            ...(opts.kept === undefined ? {} : { kept: { ids: opts.kept } }),
           },
         }),
       )
