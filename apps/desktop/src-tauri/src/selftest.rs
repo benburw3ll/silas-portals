@@ -813,6 +813,10 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         || json!({ "ok": none, "skipped": "no portal" }),
         |p| console_check(app, p),
     );
+    let kept = portal.as_deref().map_or_else(
+        || json!({ "ok": none, "skipped": "no portal" }),
+        |p| kept_check(app, p),
+    );
     let focus_one = if none {
         json!({ "ok": true, "skipped": "no portal" })
     } else {
@@ -869,6 +873,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         && slot_open["ok"] == true
         && slot_card["ok"] == true
         && console["ok"] == true
+        && kept["ok"] == true
         && rects["ok"] == true
         && moved["ok"] == true;
 
@@ -940,6 +945,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         "slotOpen": slot_open,
         "slotCard": slot_card,
         "console": console,
+        "kept": kept,
         "rects": rects,
         "monitorUnplugged": moved,
         "msToSceneShown": shown_ms,
@@ -1521,6 +1527,126 @@ fn console_check(app: &AppHandle, portal: &str) -> Value {
         "opensAndClosesAgain": reopened && shut_again,
         "barRefusedWithoutAClick": bar_refused,
         "styleRestored": restored,
+    })
+}
+
+/// Waits until the portal's kept body is open and fitted, or closed (`open` false).
+fn wait_kept(app: &AppHandle, portal: &str, open: bool) -> bool {
+    let label = format!("{WIDGET_PREFIX}{portal}");
+    let t = Instant::now();
+    let done = |a: &AppHandle| {
+        let is = scene::kept_open(a).iter().any(|p| p == portal) && windows::is_fitted(a, &label);
+        if open {
+            is
+        } else {
+            !is && a.get_webview_window(&label).is_none()
+        }
+    };
+    while !done(app) && t.elapsed() < Duration::from_secs(10) {
+        sleep(Duration::from_millis(20));
+    }
+    sleep(Duration::from_millis(500));
+    done(app)
+}
+
+/// Bodies kept open (#700), in the console placed by the self-test's stand-in style: a portal kept
+/// through core's route opens one window, owned by the scene, with `place=kept` in its address, at
+/// most 656 by 632, inside the work area and clear of the console's panel and tiles, with no
+/// region; it has no lock and no drag; its row asks for nothing (no focus view, no second window);
+/// the scene opened again brings it back kept, with a fresh window; let go, it closes; and in
+/// another style none is open. The throwaway home's list is left empty.
+fn kept_check(app: &AppHandle, portal: &str) -> Value {
+    let label = format!("{WIDGET_PREFIX}{portal}");
+    let _ = scene::request_focus(app, None, false);
+    scene::use_style(app, Some(geo::GateStyle::Console));
+    sleep(Duration::from_millis(300));
+    let save = |kept: bool| {
+        let saved = windows::core(app).is_some_and(|c| c.save_kept(portal, kept).is_ok());
+        scene::read_settings(app);
+        scene::apply(app);
+        saved
+    };
+    let opened = save(true) && wait_kept(app, portal, true);
+    // A body asking for more than the pane gets 656 by 632 at most.
+    let _ = windows::refit(app, &label, 2000.0, 2000.0);
+    sleep(Duration::from_millis(500));
+    let w = app.get_webview_window(&label);
+    let h = w.as_ref().map_or(0, hwnd);
+    let address = w
+        .as_ref()
+        .and_then(|w| w.url().ok())
+        .is_some_and(|u| u.as_str().ends_with("place=kept"));
+    let placed = scene::placed(app);
+    let (inside, clear, capped) = match (rect_of(h), placed.as_ref()) {
+        (Some(g), Some((m, plan))) => {
+            let work = m.work;
+            // The console's zone: its open panel with its tiles, open or closed.
+            let console = [scene_physical(m, &plan.zone)];
+            let overlaps = |a: &Rect, b: &Rect| {
+                a.x < b.x + b.width
+                    && b.x < a.x + a.width
+                    && a.y < b.y + b.height
+                    && b.y < a.y + a.height
+            };
+            (
+                within(g, work),
+                !console.iter().any(|r| overlaps(&g, r)),
+                f64::from(g.width) <= 656.0 * m.scale + 1.0
+                    && f64::from(g.height) <= 632.0 * m.scale + 1.0,
+            )
+        }
+        _ => (false, false, false),
+    };
+    let no_region = h != 0 && !region::has(h);
+    let (no_lock, no_drag) = w.as_ref().map_or((false, false), |w| {
+        (
+            windows::widget_lock(app.clone(), w.clone(), false).is_err(),
+            windows::widget_drag(app.clone(), w.clone()).is_err(),
+        )
+    });
+    // Its row and its slot's control ask for nothing: no focus view, the same one window.
+    let row_quiet = scene::request_focus(app, Some(portal), false).is_ok()
+        && scene::focus_plugin(app).is_none()
+        && app
+            .get_webview_window(&label)
+            .is_some_and(|x| hwnd(&x) == h);
+
+    // The scene opened again (as after a restart): the body comes back kept, in a new window.
+    scene::reopen(app);
+    let back = wait_kept(app, portal, true)
+        && app
+            .get_webview_window(&label)
+            .is_some_and(|x| hwnd(&x) != h)
+        && app
+            .get_webview_window(&label)
+            .and_then(|x| x.url().ok())
+            .is_some_and(|u| u.as_str().ends_with("place=kept"));
+
+    // Another style: no kept window, the list still saved; back in the console, it opens again.
+    scene::use_style(app, Some(geo::GateStyle::Classic));
+    let away = wait_kept(app, portal, false);
+    scene::use_style(app, Some(geo::GateStyle::Console));
+    let again = wait_kept(app, portal, true);
+
+    // Let go: it closes.
+    let let_go = save(false) && wait_kept(app, portal, false);
+    scene::use_style(app, None);
+    sleep(Duration::from_millis(300));
+    json!({
+        "ok": opened && address && inside && clear && capped && no_region && no_lock && no_drag
+            && row_quiet && back && away && again && let_go,
+        "opened": opened,
+        "addressSaysKept": address,
+        "insideWorkArea": inside,
+        "clearOfTheConsole": clear,
+        "atMost656By632": capped,
+        "noRegion": no_region,
+        "noLockNoDrag": no_lock && no_drag,
+        "rowAsksForNothing": row_quiet,
+        "backAfterReopen": back,
+        "noneInAnotherStyle": away,
+        "backInTheConsole": again,
+        "letGoCloses": let_go,
     })
 }
 
