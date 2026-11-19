@@ -20,7 +20,9 @@ export interface SceneCoreOptions {
   views?: boolean
   /** Portals switched off (#617), listed under `off`. */
   off?: { id: string; name: string; glyph: string }[]
-  /** The gate style core answers (#697), and how many glance slots, all empty. */
+  /** How many of the twenty portals core runs (all), the gate style core answers (#697), and how
+   * many glance slots, all empty. */
+  count?: number
   style?: string
   slots?: number
   /** Portals whose line view says failing, and those that need setup (C). */
@@ -37,7 +39,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
   mock: MockCore
 } {
   const { limit = 6, belt = IDS.length, names = {}, views = false, off = [], dues = {} } = opts
-  const { style, slots = 0, failing = [], setup = ['portal-c'] } = opts
+  const { count = IDS.length, style, slots = 0, failing = [], setup = ['portal-c'] } = opts
   const mock = new MockCore()
   const calls: string[] = []
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -46,7 +48,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
     if (url.pathname === '/v1/plugins') {
       return Promise.resolve(
         Response.json({
-          plugins: IDS.map((id) => ({
+          plugins: IDS.slice(0, count).map((id) => ({
             id,
             name: names[id] ?? nameOf(id),
             widget: true,
@@ -67,7 +69,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
         Response.json({
           scene: {
             ...(style === undefined ? {} : { gate: { style } }),
-            belt: { limit, order: IDS.slice(0, belt) },
+            belt: { limit, order: IDS.slice(0, Math.min(belt, count)) },
             slots: { count: slots, views: Array.from({ length: slots }, () => null) },
           },
         }),

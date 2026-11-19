@@ -24,7 +24,7 @@ function rectsFor(open: boolean): Rects {
   return { style: 'console', console: c, ...gate, focusOpen: null, hubOpen: false }
 }
 
-function renderConsole(opts: SceneCoreOptions & { rects?: Rects; reduced?: boolean } = {}) {
+function renderConsole(opts: SceneCoreOptions & { rects?: Rects | null; reduced?: boolean } = {}) {
   vi.stubGlobal('matchMedia', () => ({
     matches: opts.reduced ?? false,
     addEventListener: () => undefined,
@@ -37,7 +37,7 @@ function renderConsole(opts: SceneCoreOptions & { rects?: Rects; reduced?: boole
     console: vi.fn(() => Promise.resolve()),
     bar: vi.fn(),
   }
-  const rects = opts.rects ?? rectsFor(true)
+  const rects = opts.rects === undefined ? rectsFor(true) : opts.rects
   render(
     <CoreProvider client={core.client} queryClient={createQueryClient()}>
       <Scene
@@ -102,9 +102,9 @@ describe('the console (#697)', () => {
     })
   })
 
-  it('lists the belt first, then by name, says "Set up" for a value, and keeps its rectangle with 20 portals', async () => {
+  it('lists the belt first, then by name, and says "Set up" in place of a value', async () => {
     const names = { 'portal-a': 'Zorbulon', 'portal-t': 'Aardvark Example' }
-    const { rects } = renderConsole({ limit: 2, names, views: true })
+    renderConsole({ limit: 2, names, views: true })
     await waitFor(() => {
       expect(rows()).toHaveLength(21)
     })
@@ -120,13 +120,23 @@ describe('the console (#697)', () => {
       expect(nth(list, 3).textContent).toBe('Portal CSet up')
     })
     expect(nameOf(nth(list, 20))).toBe('Overview')
-    // Twenty rows scroll inside the rail: the panel and the rail stay at the shell's rects.
-    const box = rects.console?.panel
-    const panel = document.querySelector<HTMLElement>('[data-open]')
-    expect(panel?.style.top).toBe(`${String(box?.y)}px`)
-    expect(panel?.style.height).toBe(`${String(box?.height)}px`)
-    const rail = screen.getByRole('navigation', { name: 'Portals' })
-    expect(rail.style.height).toBe(`${String(rects.console?.rail.height)}px`)
+  })
+
+  it('keeps the console’s rectangle with 20 portals as with 2, opened by the page with no shell', async () => {
+    const boxes = async (count: number) => {
+      renderConsole({ count, style: 'console', rects: null })
+      fireEvent.click(await screen.findByRole('button', { name: 'Open the console' }))
+      await waitFor(() => {
+        expect(rows()).toHaveLength(count + 1)
+      })
+      const rail = screen.getByRole('navigation', { name: 'Portals' }).getAttribute('style')
+      const panel = document.querySelector('[data-open="true"]')?.getAttribute('style')
+      cleanup()
+      return { panel, rail }
+    }
+    const twenty = await boxes(20)
+    expect(twenty.panel).toContain('height')
+    expect(twenty).toEqual(await boxes(2))
   })
 
   it('a row asks for its body; closed, the ticker asks the shell to open the console first', async () => {
@@ -170,7 +180,7 @@ describe('the console (#697)', () => {
     expect(shell.enter).toHaveBeenCalledWith('portals', false)
   })
 
-  it('pulses the red dot only with motion, and stills the page under reduced motion', async () => {
+  it('pulses the red dot only with motion, and marks the page still under reduced motion', async () => {
     const pulse = () => chip().querySelector('[data-pulse]')?.getAttribute('data-pulse')
     renderConsole({ failing: ['portal-e'] })
     await waitFor(() => {

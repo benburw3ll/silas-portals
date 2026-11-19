@@ -1,19 +1,22 @@
 // The console gate style (#697) on the scene page, with no shell: core's setting says `console`,
 // so the page places the console by the shell's rule and keeps its own open state. The style goes
-// back to the door afterwards, for the other specs on this core.
+// back to what it was afterwards, for the other specs on this core.
 import { expect, test } from './fixtures.ts'
 
 test('the scene page draws the console in its style: strip, rail and summary, and Escape closes it', async ({
   page,
   baseURL,
 }) => {
+  const headers = {
+    authorization: `Bearer ${process.env.SILAS_E2E_TOKEN ?? ''}`,
+    'content-type': 'application/json',
+  }
+  const scene = await fetch(`${baseURL ?? ''}/v1/layout/scene`, { headers })
+  const was = ((await scene.json()) as { scene: { gate: { style: string } } }).scene.gate.style
   const gate = (style: string) =>
     fetch(`${baseURL ?? ''}/v1/layout/scene/gate`, {
       method: 'PATCH',
-      headers: {
-        authorization: `Bearer ${process.env.SILAS_E2E_TOKEN ?? ''}`,
-        'content-type': 'application/json',
-      },
+      headers,
       body: JSON.stringify({ style }),
     })
   expect((await gate('console')).ok).toBe(true)
@@ -41,6 +44,6 @@ test('the scene page draws the console in its style: strip, rail and summary, an
     await page.keyboard.press('Escape')
     await expect(rail).toHaveCount(0)
   } finally {
-    await gate('door')
+    await gate(was)
   }
 })
