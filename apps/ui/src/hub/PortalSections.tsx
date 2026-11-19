@@ -5,7 +5,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { Button, Lever } from '@silas/ui'
+import { Button } from '@silas/ui'
 import { useState } from 'react'
 import {
   AutomationsView,
@@ -28,10 +28,12 @@ import { AUTOMATIONS } from './AutomationParts.tsx'
 import { AutomationRow } from './AutomationsPage.tsx'
 import autos from './AutomationsPage.module.css'
 import own from './DesktopPage.module.css'
+import sk from './HubSkin.module.css'
 import styles from './Hub.module.css'
 import { NudgeRows } from './NudgesCard.tsx'
-import { Panel } from './PortalParts.tsx'
+import { Panel, SkinSwitch } from './PortalParts.tsx'
 import page from './PortalPage.module.css'
+import { cx, useHubSkin } from './skin.ts'
 
 const MASTERS = '/v1/masters'
 const LAYOUT = '/v1/layout'
@@ -79,6 +81,10 @@ const offLine = (name: string, what: string, on = false) =>
     ? `${name} is on after the restart: ${what} can be set then.`
     : `${name} is off: switch it on to set ${what}.`
 
+/** A section's one line in the console skin when it holds nothing: its words, or the off line. */
+const fold = (none: boolean, p: SectionProps, words: string, what: string) =>
+  none ? (p.running ? words : offLine(p.name, what, p.on)) : undefined
+
 /** This portal's master, and its fields' PATCH /v1/masters/<id> (the Silas page's masters card's until #616). */
 function useMaster(id: string) {
   const client = useCore()
@@ -95,8 +101,9 @@ function useMaster(id: string) {
 /** Goals and times: the master's wants, saved on blur; a switch among them stays a switch. */
 export function GoalsSection(p: SectionProps) {
   const { masters, master, save } = useMaster(p.id)
+  const none = masters.data !== undefined && (master === undefined || master.wants.length === 0)
   return (
-    <Panel title="Goals and times" id="goals">
+    <Panel title="Goals and times" id="goals" empty={fold(none, p, 'No goals', 'its goals')}>
       <p className={styles.muted}>
         What this portal’s master works toward. Its nudges start at these times.
       </p>
@@ -112,7 +119,7 @@ export function GoalsSection(p: SectionProps) {
           w.kind === 'switch' ? (
             <div key={w.field} className={page.row}>
               <span>{w.describe}</span>
-              <Lever
+              <SkinSwitch
                 checked={w.value === true}
                 label={w.describe}
                 disabled={save.isPending}
@@ -150,15 +157,24 @@ export function GoalsSection(p: SectionProps) {
  * among them, each a switch sending { nudges: { <name>: { on } } }.
  */
 export function NudgesSection(p: SectionProps) {
-  const { master, save } = useMaster(p.id)
+  const { masters, master, save } = useMaster(p.id)
   const nudges = useCoreGet('/v1/nudges', NudgesView)
   // A failed /v1/nudges read: its error line shows above, and every check-in from /v1/masters
   // stays a switch here, as the masters card had them.
   const rows = new Set((nudges.data?.nudges ?? []).map((n) => n.name))
   const checkIns = (master?.nudges ?? []).filter((n) => !rows.has(n.name))
   const read = nudges.data !== undefined || nudges.error !== null
+  // Nothing in it: no nudge row of this portal's and no check-in, both lists read.
+  const none =
+    nudges.data?.nudges.some((n) => n.portal === p.id) === false &&
+    masters.data !== undefined &&
+    checkIns.length === 0
   return (
-    <Panel title="Nudges" id="nudges">
+    <Panel
+      title="Nudges"
+      id="nudges"
+      empty={fold(!p.running || none, p, 'No nudges', 'its nudges')}
+    >
       {p.running ? (
         <NudgeRows portal={p.id} />
       ) : (
@@ -169,7 +185,7 @@ export function NudgesSection(p: SectionProps) {
         checkIns.map((n) => (
           <div key={n.name} className={page.row}>
             <span>{n.title}</span>
-            <Lever
+            <SkinSwitch
               checked={n.on}
               label={n.title}
               disabled={save.isPending}
@@ -194,6 +210,12 @@ export function AutomationsSection(p: SectionProps) {
       title="Automations"
       id="automations"
       aside={<a href={`#/automations${p.query}`}>All automations</a>}
+      empty={fold(
+        list.data !== undefined && mine.length === 0,
+        p,
+        'No automations',
+        'its automations',
+      )}
     >
       <ListState pending={list.isPending} error={list.error} />
       {list.data !== undefined && mine.length === 0 && (
@@ -222,8 +244,13 @@ export function AutomationsSection(p: SectionProps) {
 /** What Silas may do: Auto, Ask or Never per action, and the memory switch. */
 export function MaySection(p: SectionProps) {
   const { masters, master, save } = useMaster(p.id)
+  const none = masters.data !== undefined && master === undefined
   return (
-    <Panel title="What Silas may do" id="may">
+    <Panel
+      title="What Silas may do"
+      id="may"
+      empty={fold(none, p, 'Nothing Silas may do', 'what Silas may do')}
+    >
       <p className={styles.muted}>
         Auto runs. Ask waits for your OK when Silas starts it. Never is never offered. You can set
         any action back to Ask here at any time; after you approve one several times in a row, Silas
@@ -256,7 +283,7 @@ export function MaySection(p: SectionProps) {
       {master !== undefined && (
         <div className={page.row}>
           <span>Remember things about {master.name}</span>
-          <Lever
+          <SkinSwitch
             checked={master.memory}
             label={`Remember things about ${master.name}`}
             disabled={save.isPending}
@@ -302,14 +329,16 @@ export function SlotViewsSection(p: SectionProps) {
     save.mutate(next)
   }
   if (!p.running) {
+    const off = offLine(p.name, 'its slot views', p.on)
     return (
-      <Panel title="Slot views" id="views">
-        <p className={styles.muted}>{offLine(p.name, 'its slot views', p.on)}</p>
+      <Panel title="Slot views" id="views" empty={off}>
+        <p className={styles.muted}>{off}</p>
       </Panel>
     )
   }
+  const none = views.data?.glance.length === 0 && layout.error === null
   return (
-    <Panel title="Slot views" id="views">
+    <Panel title="Slot views" id="views" empty={fold(none, p, 'No glance views', 'its slot views')}>
       <p className={styles.muted}>The glances this portal offers, and the slot that shows each.</p>
       <ListState pending={views.isPending} error={views.error} />
       <ListState pending={layout.isPending} error={layout.error} />
@@ -360,6 +389,7 @@ export function DesktopSection(p: SectionProps) {
   const client = useCore()
   const queryClient = useQueryClient()
   const layout = useCoreGet(LAYOUT, Layout)
+  const skin = useHubSkin()
   const done = () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) })
   const widget = encodeURIComponent(p.id)
   const cluster = useMutation<ClusterSaved, CoreError, Cluster>({
@@ -383,7 +413,7 @@ export function DesktopSection(p: SectionProps) {
   })
   if (!p.widget) {
     return (
-      <Panel title="On the desktop" id="desktop">
+      <Panel title="On the desktop" id="desktop" empty="No widget: it works in the background">
         <p className={styles.muted}>This portal has no widget: it works in the background.</p>
       </Panel>
     )
@@ -426,11 +456,15 @@ export function DesktopSection(p: SectionProps) {
                 Compact widget{' '}
                 <span className={styles.muted}>Default follows the Desktop page</span>
               </span>
-              <span role="group" aria-label={`Compact for ${p.name}`} className={own.choices}>
+              <span
+                role="group"
+                aria-label={`Compact for ${p.name}`}
+                className={cx(own.choices, skin && sk.seg)}
+              >
                 {COMPACT_CHOICES.map((c) => (
                   <Button
                     key={c.label}
-                    variant={choice === c.value ? 'primary' : 'default'}
+                    variant={choice === c.value && !skin ? 'primary' : 'default'}
                     aria-pressed={choice === c.value}
                     disabled={saving}
                     onClick={() => {
@@ -455,7 +489,7 @@ export function DesktopSection(p: SectionProps) {
                       : 'In the collection only'}
                 </span>
               </span>
-              <Lever
+              <SkinSwitch
                 checked={at >= 0}
                 label="On the belt"
                 disabled={saving || (at < 0 && (!p.running || order.length >= limit))}

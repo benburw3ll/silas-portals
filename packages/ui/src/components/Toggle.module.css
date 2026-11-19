@@ -83,7 +83,8 @@
   background: #ffffff;
 }
 
-/* Console: a flat switch from the tokens, small corners, no glow; on is the primary's gold. */
+/* Console: a flat switch from the tokens, small corners, no glow; on is the fill with a dark knob
+   (gold is only the one primary action: docs/design/desktop-console.md, section 3, decision 2). */
 [data-wb-family='console'] .toggle {
   width: 30px;
   height: 16px;
@@ -107,8 +108,8 @@
 }
 
 [data-wb-family='console'] .toggle[aria-checked='true'] {
-  border-color: var(--wb-control-primary);
-  background: var(--wb-control-primary);
+  border-color: var(--wb-fill);
+  background: var(--wb-fill);
 }
 
 [data-wb-family='console'] .toggle[aria-checked='true'] .knob {
