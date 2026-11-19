@@ -63,6 +63,11 @@ function ScreenCard() {
       {saved !== undefined && monitors.length === 0 && (
         <p className={styles.muted}>The shell reports monitors when it runs.</p>
       )}
+      {save.isSuccess && (
+        <p className={styles.ok} role="status">
+          Saved
+        </p>
+      )}
       {save.error !== null && (
         <p className={styles.error} role="alert">
           Not saved: {save.error.message}

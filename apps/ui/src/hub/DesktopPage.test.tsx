@@ -12,7 +12,7 @@ import { DesktopPage } from './DesktopPage.tsx'
  * A fake core that answers the layout as a core from before ADR-0039 does (the mode, the door, its
  * sizes, the belt, the dock, compact); it keeps the monitor it is sent, or refuses it.
  */
-function fakeCore({ refuse = false } = {}) {
+function fakeCore({ refuse = false, hold = Promise.resolve() } = {}) {
   const scene = {
     mode: 'windows',
     gate: {
@@ -50,9 +50,12 @@ function fakeCore({ refuse = false } = {}) {
       )
     }
     if (path === '/v1/layout/scene/gate' && method === 'PATCH') {
-      if (refuse) return Promise.resolve(json({ error: 'busy', message: 'Zorbulon says no.' }, 409))
-      scene.gate = { ...scene.gate, ...(body as { monitor: string }) }
-      return Promise.resolve(json({ gate: scene.gate }))
+      // Core answers once `hold` settles, so a test can look at the page while it saves.
+      return hold.then(() => {
+        if (refuse) return json({ error: 'busy', message: 'Zorbulon says no.' }, 409)
+        scene.gate = { ...scene.gate, ...(body as { monitor: string }) }
+        return json({ gate: scene.gate })
+      })
     }
     return Promise.resolve(json({ error: 'not_found' }, 404))
   }
@@ -77,7 +80,11 @@ afterEach(() => {
 
 describe('the Desktop page (ADR-0039)', () => {
   it('has the Screen line and the glance slots, and no mode, style, size, belt, widget-windows or dock control', async () => {
-    const core = fakeCore()
+    let answer: (() => void) | undefined
+    const hold = new Promise<void>((r) => {
+      answer = r
+    })
+    const core = fakeCore({ hold })
     show(core)
     const screenCard = within(await screen.findByRole('region', { name: 'Screen' }))
     const monitor = await screenCard.findByRole('combobox', { name: 'Monitor' })
@@ -98,14 +105,20 @@ describe('the Desktop page (ADR-0039)', () => {
     expect(screen.queryByRole('button', { name: /^Equip|One socket/ })).toBeNull()
     expect(screen.queryByText(/belt|gate|dock|widget windows/i)).toBeNull()
 
-    // A monitor is saved as soon as it is chosen, with nothing but the monitor.
+    // A monitor is saved as soon as it is chosen, with nothing but the monitor; while core has not
+    // answered, the select shows the choice and waits.
     fireEvent.change(monitor, { target: { value: 'mon-b2' } })
     await waitFor(() => {
       expect(patches(core.calls)).toEqual([['/v1/layout/scene/gate', { monitor: 'mon-b2' }]])
     })
     await waitFor(() => {
-      expect((monitor as HTMLSelectElement).value).toBe('mon-b2')
+      expect((monitor as HTMLSelectElement).disabled).toBe(true)
     })
+    expect((monitor as HTMLSelectElement).value).toBe('mon-b2')
+    answer?.()
+    expect((await screen.findByRole('status')).textContent).toBe('Saved')
+    expect((monitor as HTMLSelectElement).disabled).toBe(false)
+    expect((monitor as HTMLSelectElement).value).toBe('mon-b2')
   })
 
   it('shows the monitor core still holds when it refuses the change', async () => {
