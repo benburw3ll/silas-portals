@@ -1,12 +1,20 @@
 // The Portals page's shared parts (docs/design/v1-screens.md, section 7, "Shared parts and
 // rules"): the socketed orb, and a portal's row, which is the compact rows' row here and the master
 // list's row on a portal's page (#616).
-import { Lever, OrbGlyph, SCENE_LAYERS } from '@silas/ui'
+import { Lever, type LeverProps, OrbGlyph, SCENE_LAYERS, Toggle } from '@silas/ui'
 import { type CSSProperties, type ReactNode, useId } from 'react'
 import sk from './HubSkin.module.css'
 import styles from './PortalParts.module.css'
 import { useHubSkin } from './skin.ts'
 import type { PortalState } from './wall.ts'
+
+/**
+ * A switch: the door's Lever; in the console skin, the family's flat switch (`Toggle`: a square
+ * knob, the fill when on), with the same role, name and behaviour.
+ */
+export function SkinSwitch(props: LeverProps) {
+  return useHubSkin() ? <Toggle {...props} /> : <Lever {...props} />
+}
 
 /**
  * A portal's orb in its brass socket: the ring in the state's tone; unlit while it is off. In the
@@ -95,7 +103,7 @@ export function PortalRow({
           {word && <span style={{ color: wordColour(state, skin) }}>{state.word}</span>}
         </span>
       </a>
-      <Lever label={portal.name} checked={portal.on} disabled={disabled} onChange={onSwitch} />
+      <SkinSwitch label={portal.name} checked={portal.on} disabled={disabled} onChange={onSwitch} />
     </li>
   )
 }

@@ -250,3 +250,34 @@
 .root .sections {
   background: var(--wb-window-bg);
 }
+
+/* A choice of a few (the concept's segmented control): the chosen one white at 0.1 in the text
+   colour, never the primary's gold. */
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-control-radius);
+  background: var(--wb-card-bg);
+}
+
+.root .seg button {
+  min-height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--wb-text-muted);
+  font: 500 12px/1 var(--wb-font-ui);
+  cursor: pointer;
+}
+
+.root .seg button[aria-pressed='true'] {
+  background: var(--wb-track);
+  color: var(--wb-text);
+}
+
+.root .seg button:focus-visible {
+  outline: 2px solid var(--wb-tone-info);
+  outline-offset: 1px;
+}

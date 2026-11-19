@@ -5,7 +5,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { Button, Lever } from '@silas/ui'
+import { Button } from '@silas/ui'
 import { useState } from 'react'
 import {
   AutomationsView,
@@ -28,10 +28,12 @@ import { AUTOMATIONS } from './AutomationParts.tsx'
 import { AutomationRow } from './AutomationsPage.tsx'
 import autos from './AutomationsPage.module.css'
 import own from './DesktopPage.module.css'
+import sk from './HubSkin.module.css'
 import styles from './Hub.module.css'
 import { NudgeRows } from './NudgesCard.tsx'
-import { Panel } from './PortalParts.tsx'
+import { Panel, SkinSwitch } from './PortalParts.tsx'
 import page from './PortalPage.module.css'
+import { cx, useHubSkin } from './skin.ts'
 
 const MASTERS = '/v1/masters'
 const LAYOUT = '/v1/layout'
@@ -117,7 +119,7 @@ export function GoalsSection(p: SectionProps) {
           w.kind === 'switch' ? (
             <div key={w.field} className={page.row}>
               <span>{w.describe}</span>
-              <Lever
+              <SkinSwitch
                 checked={w.value === true}
                 label={w.describe}
                 disabled={save.isPending}
@@ -183,7 +185,7 @@ export function NudgesSection(p: SectionProps) {
         checkIns.map((n) => (
           <div key={n.name} className={page.row}>
             <span>{n.title}</span>
-            <Lever
+            <SkinSwitch
               checked={n.on}
               label={n.title}
               disabled={save.isPending}
@@ -281,7 +283,7 @@ export function MaySection(p: SectionProps) {
       {master !== undefined && (
         <div className={page.row}>
           <span>Remember things about {master.name}</span>
-          <Lever
+          <SkinSwitch
             checked={master.memory}
             label={`Remember things about ${master.name}`}
             disabled={save.isPending}
@@ -387,6 +389,7 @@ export function DesktopSection(p: SectionProps) {
   const client = useCore()
   const queryClient = useQueryClient()
   const layout = useCoreGet(LAYOUT, Layout)
+  const skin = useHubSkin()
   const done = () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) })
   const widget = encodeURIComponent(p.id)
   const cluster = useMutation<ClusterSaved, CoreError, Cluster>({
@@ -453,11 +456,15 @@ export function DesktopSection(p: SectionProps) {
                 Compact widget{' '}
                 <span className={styles.muted}>Default follows the Desktop page</span>
               </span>
-              <span role="group" aria-label={`Compact for ${p.name}`} className={own.choices}>
+              <span
+                role="group"
+                aria-label={`Compact for ${p.name}`}
+                className={cx(own.choices, skin && sk.seg)}
+              >
                 {COMPACT_CHOICES.map((c) => (
                   <Button
                     key={c.label}
-                    variant={choice === c.value ? 'primary' : 'default'}
+                    variant={choice === c.value && !skin ? 'primary' : 'default'}
                     aria-pressed={choice === c.value}
                     disabled={saving}
                     onClick={() => {
@@ -482,7 +489,7 @@ export function DesktopSection(p: SectionProps) {
                       : 'In the collection only'}
                 </span>
               </span>
-              <Lever
+              <SkinSwitch
                 checked={at >= 0}
                 label="On the belt"
                 disabled={saving || (at < 0 && (!p.running || order.length >= limit))}

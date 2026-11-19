@@ -4,11 +4,10 @@
 // notes, the state word and the lever, and a band with the setup step or the failure; then the
 // section list and the six sections, each reading its own list.
 import { useEffect } from 'react'
-import { Lever } from '@silas/ui'
 import { Layout, PortalStates, type PortalStatus, PortalSwitches, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
 import sk from './HubSkin.module.css'
-import { PortalOrb, PortalRow, skinWord, wordColour } from './PortalParts.tsx'
+import { PortalOrb, PortalRow, SkinSwitch, skinWord, wordColour } from './PortalParts.tsx'
 import own from './PortalPage.module.css'
 import {
   AutomationsSection,
@@ -140,7 +139,7 @@ function Detail(props: {
           <span className={own.word} style={{ color: wordColour(state, skin) }}>
             {skin ? skinWord(state.word) : state.word}
           </span>
-          <Lever
+          <SkinSwitch
             label={`${p.name} portal`}
             checked={p.on}
             disabled={props.saving}
