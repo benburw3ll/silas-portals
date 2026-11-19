@@ -334,7 +334,6 @@ pub(crate) fn revoke_on_close(w: &WebviewWindow, core: &Core, token_id: String) 
 /// where it opens (the console's pane too, #695).
 fn focus_address(place: Option<scene::FocusPlace>) -> &'static str {
     match place {
-        Some(scene::FocusPlace::Ring) => "?view=focus&place=ring",
         Some(scene::FocusPlace::Screen) => "?view=focus&place=page",
         Some(scene::FocusPlace::Slot(_)) => "?view=focus&place=slot",
         Some(scene::FocusPlace::Pane) => "?view=focus&place=pane",
@@ -345,8 +344,8 @@ fn focus_address(place: Option<scene::FocusPlace>) -> &'static str {
 
 /// A widget window for a plugin. With an `owner` it is the scene's focus window (ADR-0030,
 /// decision 2): the same window, token and capability, owned by the scene window so Win32 keeps
-/// it above the scene, and placed inside the ring or at the focus rect (scene.rs, #436) instead
-/// of a saved place.
+/// it above the scene, and placed in the console's pane or on the stage (scene.rs, #695)
+/// instead of a saved place.
 pub(crate) fn open_widget(
     app: &AppHandle,
     core: &Core,
@@ -354,7 +353,7 @@ pub(crate) fn open_widget(
     owner: Option<&WebviewWindow>,
 ) -> Result<(), String> {
     // The focus view is the same page in its focus view: expanded, a close control, no pin (#392),
-    // laid out for the ring's inside when it opens there (#436), or as the portal's page on the
+    // laid out for the console's pane when it opens there (#695), or as the portal's page on the
     // hub screen (#468).
     let view = focus_address(owner.map(|_| scene::opening_place(app)));
     open_widget_at(app, core, plugin, owner, view).map(|_| ())
@@ -447,7 +446,7 @@ pub fn widget_fit(
 }
 
 /// The focus view's pop-out (#468, apps/ui/src/shell.ts): `on` moves the calling window from the
-/// ring (or the stage) onto the hub screen as the portal's page, off moves it back. Only the open
+/// pane (or the stage) onto the hub screen as the portal's page, off moves it back. Only the open
 /// focus view's own window may, and it moves only itself.
 #[tauri::command]
 pub fn widget_page(app: AppHandle, window: WebviewWindow, on: bool) -> Result<(), String> {
@@ -523,11 +522,15 @@ fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Resu
         }
         return Ok(());
     }
-    // A body in the ring (#436): the window is the ring's inside, whatever the body measures; one
-    // wider than the ring's box moves to the outside stage (off this thread: it waits on it).
-    if let Some(room) = scene::ring_box(app, label) {
-        if size.width > room + 0.5 {
+    // A body in the console's pane (#695): the window is the pane, whatever the body measures; one
+    // wider than the pane moves to the stage (off this thread: it waits on it).
+    if let Some(room) = scene::pane_room(app, label) {
+        if scene::wider_than_pane(size.width, room) {
             if scene::claim_stage(app, label) {
+                info!(
+                    "{label} measured {} px, wider than the pane ({room} px)",
+                    size.width
+                );
                 let (a, l) = (app.clone(), label.to_string());
                 thread::spawn(move || scene::to_stage(&a, &l));
             }
@@ -818,8 +821,8 @@ fn move_to_place(app: &AppHandle, w: &WebviewWindow) {
     }
 }
 
-/// Puts a widget in its place (a focus view in the ring or at the focus rect) and shows it, unless widgets are
-/// hidden.
+/// Puts a widget in its place (a focus view in the pane or on the stage) and shows it, unless
+/// widgets are hidden.
 fn place(app: &AppHandle, w: &WebviewWindow) {
     state(app).fitted.insert(w.label().to_string());
     // A kept body (#700) that never asked to be fitted: at the size it has, where the shell puts
@@ -1353,6 +1356,23 @@ fn reopen(app: &AppHandle, label: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_focus_view_is_addressed_to_its_place_and_never_to_a_ring() {
+        use scene::FocusPlace::{Pane, Screen, Slot, Stage};
+        let all = [Pane, Stage, Screen, Slot(0)].map(|p| focus_address(Some(p)));
+        assert_eq!(
+            all,
+            [
+                "?view=focus&place=pane",
+                "?view=focus",
+                "?view=focus&place=page",
+                "?view=focus&place=slot",
+            ]
+        );
+        assert!(all.iter().all(|a| !a.contains("ring")));
+        assert_eq!(focus_address(None), "");
+    }
 
     const WORK: Rect = Rect {
         x: 0,

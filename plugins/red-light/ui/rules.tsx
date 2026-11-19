@@ -767,10 +767,12 @@ function lampLook(state: LampState): { tile: CSSProperties; lens: CSSProperties 
   const tile: CSSProperties = {
     display: 'flex',
     alignItems: 'center',
+    // A free lamp is the shared Button, which centres its content: every lamp starts at its lens.
+    justifyContent: 'flex-start',
     gap: 10,
     minHeight: 40,
     minWidth: 0,
-    padding: '0 10px',
+    padding: '6px 10px',
     borderRadius: 6,
     border: '1px solid var(--wb-control-border)',
     background: 'transparent',
@@ -811,9 +813,11 @@ function LampText({ label, sub, red }: { label: string; sub: string; red: boolea
       <span style={{ ...ellipsis, fontSize: 12.5, fontWeight: 500, color: 'var(--wb-text)' }}>
         {label}
       </span>
+      {/* The rule's goal and time wrap rather than cut its time short (#685). */}
       <span
         style={{
-          ...ellipsis,
+          whiteSpace: 'normal',
+          overflowWrap: 'anywhere',
           fontFamily: 'var(--wb-font-number)',
           fontSize: 10,
           letterSpacing: '0.05em',
@@ -1072,7 +1076,7 @@ export function Rules({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(118px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))',
                     gap: 6,
                   }}
                 >
