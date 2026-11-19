@@ -422,11 +422,25 @@ describe('/v1/layout/scene', () => {
     expect(seen.at(-1)).toMatchObject({ gate: { style: 'door', doorScale: 0.9 } })
     expect((await patch('gate', { doorScale: 1.3 })).status).toBe(400)
     expect(seen).toHaveLength(2)
-    expect(await (await patch('mode', { mode: 'scene' })).json()).toEqual({ mode: 'scene' })
+    // The console (#694): accepted, read back, its sizes kept; the default stays the door.
+    expect(DEFAULT_SCENE.gate.style).toBe('door')
+    expect((await patch('gate', { style: 'console' })).status).toBe(200)
+    const scene = (await (await t.call('GET', '/v1/layout/scene', { token: t.admin })).json()) as {
+      scene: { gate: unknown }
+    }
+    expect(scene.scene.gate).toEqual({
+      ...DEFAULT_SCENE.gate,
+      style: 'console',
+      idleSize: 640,
+      doorScale: 0.9,
+    })
+    expect((await patch('gate', { style: 'Zorbulon' })).status).toBe(400)
     expect(seen).toHaveLength(3)
+    expect(await (await patch('mode', { mode: 'scene' })).json()).toEqual({ mode: 'scene' })
+    expect(seen).toHaveLength(4)
     expect((await patch('belt', { limit: 99 })).status).toBe(400)
     expect((await patch('zorbulon', {})).status).toBe(404)
-    expect(seen).toHaveLength(3)
+    expect(seen).toHaveLength(4)
     const all = await t.call('GET', '/v1/layout', { token: t.admin })
     expect(await all.json()).toMatchObject({
       scene: { mode: 'scene', belt: { order: ['example'] } },

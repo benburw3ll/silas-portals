@@ -217,11 +217,13 @@ function BeltCard() {
 const GATE_STYLE_CHOICES: readonly { value: GateStyle; label: string }[] = [
   { value: 'door', label: 'Tower door' },
   { value: 'classic', label: 'Classic' },
+  { value: 'console', label: 'Console' },
 ]
 
 /**
  * The gate (#593): its monitor, its style and its size. The size slider follows the style: the
- * door's share of its full size, or the classic ring's diameter. "Save gate" sends only the
+ * door's share of its full size, or the classic ring's diameter; the console (#694) has no size,
+ * so no slider, and a size moved before switching to it is not sent. "Save gate" sends only the
  * fields that changed, in one PATCH.
  */
 function GateForm({
@@ -242,11 +244,12 @@ function GateForm({
   const [idleSize, setIdleSize] = useState(gate.idleSize)
   // A gate monitor that isn't connected now still shows, so the choice isn't lost unseen.
   const known = saved === 'primary' || monitors.some((m) => m.key === saved)
+  const sized = style !== 'console'
   const patch: GatePatch = {
     ...(monitor === saved ? {} : { monitor }),
     ...(style === gate.style ? {} : { style }),
-    ...(doorScale === gate.doorScale ? {} : { doorScale }),
-    ...(idleSize === gate.idleSize ? {} : { idleSize }),
+    ...(!sized || doorScale === gate.doorScale ? {} : { doorScale }),
+    ...(!sized || idleSize === gate.idleSize ? {} : { idleSize }),
   }
   const door = style === 'door'
   return (
@@ -293,24 +296,31 @@ function GateForm({
           ))}
         </select>
       </label>
-      <label className={styles.field}>
-        Gate size{' '}
-        <span className={styles.muted}>
-          {door ? `${String(Math.round(doorScale * 100))}%` : `${String(idleSize)} px`}
-        </span>
-        <input
-          type="range"
-          min={door ? 0.8 : 400}
-          max={door ? 1.2 : 900}
-          step={door ? 0.05 : 10}
-          value={door ? doorScale : idleSize}
-          onChange={(e) => {
-            const v = Number(e.currentTarget.value)
-            if (door) setDoorScale(Math.round(v * 100) / 100)
-            else setIdleSize(Math.round(v))
-          }}
-        />
-      </label>
+      {!sized && (
+        <p className={styles.muted}>
+          A status strip, a rail with a row per portal and a pane. The door&apos;s art is not drawn.
+        </p>
+      )}
+      {sized && (
+        <label className={styles.field}>
+          Gate size{' '}
+          <span className={styles.muted}>
+            {door ? `${String(Math.round(doorScale * 100))}%` : `${String(idleSize)} px`}
+          </span>
+          <input
+            type="range"
+            min={door ? 0.8 : 400}
+            max={door ? 1.2 : 900}
+            step={door ? 0.05 : 10}
+            value={door ? doorScale : idleSize}
+            onChange={(e) => {
+              const v = Number(e.currentTarget.value)
+              if (door) setDoorScale(Math.round(v * 100) / 100)
+              else setIdleSize(Math.round(v))
+            }}
+          />
+        </label>
+      )}
       <div>
         <Button
           type="submit"
