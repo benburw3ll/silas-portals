@@ -659,6 +659,7 @@ describe('a photo from a door (#211, #677)', () => {
       const ai = c.ctx.ai
       const other = s.make()
       let meanwhile: { text: string } | undefined
+      let widget = ''
       const slow = {
         ...c.ctx,
         ai: {
@@ -666,14 +667,22 @@ describe('a photo from a door (#211, #677)', () => {
           askJson: (async (schema, request) => {
             await s.send('physique')
             meanwhile = await s.typed('judge 0', other.ctx)
+            widget = await s.call('physique.judge', { index: 0 }).then(
+              () => 'ran',
+              (e: unknown) => (e instanceof ActionError ? e.code : 'thrown'),
+            )
             return await ai.askJson(schema, request)
           }) as typeof ai.askJson,
         },
       }
       expect((await s.typed('judge 0', slow)).text).toMatch(/judged\./)
-      expect(meanwhile?.text).toBe('This check-in is being judged now: its scores come soon.')
+      expect(meanwhile?.text).toBe(
+        'This check-in is being judged now: its scores come with the first press.',
+      )
       expect(c.asked).toHaveLength(1)
       expect(other.asked).toEqual([])
+      // The widget's Judge me meanwhile is refused too: one paid call per check-in at a time.
+      expect(widget).toBe('judging')
       const d = (await s.dash()).checkins
       expect(d).toHaveLength(1)
       expect(d[0]).toMatchObject({ status: 'reviewed', photos: [{}, {}] })

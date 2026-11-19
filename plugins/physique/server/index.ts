@@ -104,6 +104,7 @@ const JUDGE_ARG = /^judge(?:\s+(\d{1,6}))?$/i
 const SAVE_ATTEMPTS = 3
 const CONSENT_FIRST = 'Give your OK in the Physique portal in the hub first.'
 const DECLINED = '⚠️ Claude declined to judge these photos. Nothing was saved.'
+const JUDGING_NOW = 'This check-in is being judged now: its scores come with the first press.'
 const NOTHING_TO_JUDGE = `Nothing to judge yet: send a photo captioned **${PHOTO_KEYWORD}** first.`
 
 const ZWSP = String.fromCharCode(0x200b)
@@ -408,13 +409,33 @@ export function physiquePlugin() {
     return { index: saved.index, photo: 1, joined: false, full }
   }
 
+  /** Check-ins being judged now, from the widget or a message (#679). */
+  const judging = new Set<number>()
+
   /**
    * Judges check-in `index`: the widget's "Judge me" and a press or `/physique judge` by message
-   * (#679), so consent, the caps, the photo limits and the 5 MB rule are one code path. The scores
-   * are set onto the row as it is after the AI call, only if it is still as read, so a photo that
-   * joined during the call stays in the check-in. If the save fails, the check-in stays as it was.
+   * (#679), so consent, the caps, the photo limits and the 5 MB rule are one code path. One
+   * judgement of a check-in runs at a time: another press meanwhile answers at once, with no AI call.
    */
   async function judgeCheckin(
+    ctx: PluginContext,
+    index: number,
+  ): Promise<{ judged: Entry; result: JudgeResult }> {
+    if (judging.has(index)) throw new ActionError('judging', JUDGING_NOW, 409)
+    judging.add(index)
+    try {
+      return await judgeOnce(ctx, index)
+    } finally {
+      judging.delete(index)
+    }
+  }
+
+  /**
+   * The judgement itself. The scores are set onto the row as it is after the AI call, only if it
+   * is still as read, so a photo that joined during the call stays in the check-in. If the save
+   * fails, the check-in stays as it was.
+   */
+  async function judgeOnce(
     ctx: PluginContext,
     index: number,
   ): Promise<{ judged: Entry; result: JudgeResult }> {
@@ -494,7 +515,11 @@ export function physiquePlugin() {
       if (done.length > 0) judged = next
     }
     if (judged === undefined) {
-      throw new ActionError('busy', 'The check-in kept changing while it was judged.', 409)
+      throw new ActionError(
+        'busy',
+        'The check-in kept changing while it was judged. Nothing was saved.',
+        409,
+      )
     }
     ctx.log.info(
       { photos: photos.length, refs: result.advice.refs_used, usd: result.usd },
@@ -504,9 +529,6 @@ export function physiquePlugin() {
     changed(ctx)
     return { judged, result }
   }
-
-  /** Check-ins being judged from a message now: a second press waits for the first (#679). */
-  const judging = new Set<number>()
 
   /**
    * `/physique judge [index]` and the "Judge this check-in" button (#679): today's newest
@@ -525,25 +547,25 @@ export function physiquePlugin() {
     const entry = all[index]
     if (entry === undefined || photosOf(entry).length === 0) return { text: NOTHING_TO_JUDGE }
     const shown = toCheckin(ctx, new Map(), entry, index)
-    if (shown.scores !== null && shown.scores !== undefined) {
+    if (shown.scores !== null) {
       ctx.log.info({ state: 'already judged' }, 'judge by message')
       return { text: scoresText(shown, false) }
     }
-    if (judging.has(index))
-      return { text: 'This check-in is being judged now: its scores come soon.' }
-    judging.add(index)
     try {
       const { judged } = await judgeCheckin(ctx, index)
       return { text: scoresText(toCheckin(ctx, new Map(), judged, index), true) }
     } catch (err) {
-      if (!(err instanceof ActionError)) throw err
+      if (!(err instanceof ActionError)) {
+        // Not rethrown: a database error's message carries the query's values (the entry).
+        ctx.log.warn({ state: 'failed' }, 'judge by message')
+        return { text: '⚠️ Judging this check-in failed. Press the button again to retry.' }
+      }
       ctx.log.info({ state: err.code }, 'judge by message')
       if (err.code === 'consent_required') return { text: CONSENT_FIRST }
       if (err.code === 'ai_declined') return { text: DECLINED }
       if (err.code === 'no_photos') return { text: NOTHING_TO_JUDGE }
+      if (err.code === 'judging') return { text: JUDGING_NOW }
       return { text: `⚠️ ${err.message}` }
-    } finally {
-      judging.delete(index)
     }
   }
 
