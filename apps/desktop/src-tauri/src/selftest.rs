@@ -55,6 +55,11 @@ use crate::ui::{self, Served};
 use crate::win::{Hwnd, capture, focus, monitors, probe, region};
 use crate::windows::{self, HUB, WIDGET_PREFIX, hwnd, on_main, widget_windows};
 
+/// How long core may take to come back after a crash (the desktop checklist's bar).
+const RESTART_BAR: Duration = Duration::from_secs(5);
+/// How long the hold keeps core down, as an install does while it swaps core.
+const SWAP_HOLD: Duration = Duration::from_secs(2);
+
 pub fn run(app: AppHandle, report: PathBuf, user_app: Hwnd, started: Instant) {
     std::thread::spawn(move || {
         let result = checks(&app, user_app, started);
@@ -100,7 +105,7 @@ fn wait_served(label: &str, page: Served) -> bool {
 
 /// finding (#505), the finding hotkey's way from the shell's side. The box opens after its capture,
 /// which is the gate monitor's work area in size (found here from Win32's own rects: the scene
-/// window's monitor, else the one holding most widgets) and shows the shell's windows; a second
+/// window's monitor) and shows the shell's windows; a second
 /// capture taken while the box shows is the same inside the box's rectangle, so the box is never
 /// in one. The box's own save (another window's is refused) carries the capture to core (the
 /// self-test's own finding, deleted after), closes the box and drops the capture; a second box
@@ -224,8 +229,7 @@ fn capture_dropped() -> bool {
     finding::pending_shot().is_none()
 }
 
-/// The gate monitor's work area from Win32's own rects: the scene window's monitor, else the one
-/// holding the centres of most widget windows.
+/// The gate monitor's work area from Win32's own rects: the scene window's monitor.
 fn expected_area(app: &AppHandle) -> Option<Rect> {
     let ms = monitors::all();
     let holds = |m: &Monitor, r: Rect| {
@@ -241,15 +245,7 @@ fn expected_area(app: &AppHandle) -> Option<Rect> {
     {
         return ms.iter().find(|m| holds(m, scene)).map(|m| m.work);
     }
-    let rects: Vec<Rect> = widget_windows(app)
-        .iter()
-        .filter_map(|w| rect_of(hwnd(w)))
-        .collect();
-    ms.iter()
-        .map(|m| (rects.iter().filter(|r| holds(m, **r)).count(), m))
-        .filter(|&(n, _)| n > 0)
-        .max_by_key(|&(n, m)| (n, m.primary))
-        .map(|(_, m)| m.work)
+    None
 }
 
 /// A PNG's pixels as RGBA, for the finding check; None when it isn't an 8-bit RGBA PNG.
@@ -323,7 +319,7 @@ fn scene_hwnd(app: &AppHandle) -> Hwnd {
 fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     if wait_for_scene(app, 0, Duration::from_secs(60)).is_none() {
         let why = if scene::fell_back(app) {
-            "the scene fell back to the widgets"
+            "the scene fell back to the hub"
         } else {
             "the scene never showed"
         };
@@ -452,12 +448,19 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     let (generation, _) = windows::generation(app);
     let instance = scene::instance(app);
     let killed = core_proc::kill(app);
+    // Core itself is back within the checklist's bar, then the scene with it.
+    let t = Instant::now();
+    while windows::generation(app).0 == generation && t.elapsed() < Duration::from_secs(30) {
+        sleep(Duration::from_millis(20));
+    }
+    let core_back = (windows::generation(app).0 > generation).then(|| t.elapsed());
     let back = wait_for_scene(app, generation, Duration::from_secs(30));
     sleep(Duration::from_secs(1));
     let mut s = scene_snapshot("after core crashed and came back", app);
     let focus_closed = scene::focus_plugin(app).is_none() && widget_windows(app).is_empty();
     let kept_rects = scene_rects_check(app);
     let scene_kept = killed
+        && core_back.is_some_and(|d| d <= RESTART_BAR)
         && back.is_some()
         && scene::instance(app) > instance
         && focus_closed
@@ -468,6 +471,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         && s["regionSet"] == true
         && ui::served(SCENE) == Some(Served::Core);
     s["coreKilled"] = json!(killed);
+    s["msToCoreBack"] = json!(core_back.map(|d| d.as_millis()));
     s["msToSceneBack"] = json!(back.map(|d| d.as_millis()));
     s["focusClosed"] = json!(focus_closed);
     s["rects"] = kept_rects;
@@ -640,6 +644,8 @@ fn page_refused(app: &AppHandle) -> Value {
 /// opens, and core holds no scene token.
 fn fall_back_check(app: &AppHandle, user_app: Hwnd) -> Value {
     ui::forget(SCENE);
+    // The hub's page is read again below: a mark from an earlier stage proves nothing.
+    ui::forget(HUB);
     let mut ended = kill_renderers();
     let _ = wait_core_page(SCENE, Duration::from_secs(10));
     if !scene::fell_back(app) {
@@ -1455,6 +1461,13 @@ fn scene_fallback(app: &AppHandle) -> Value {
         sleep(Duration::from_millis(20));
     }
     let stopped = pid() == 0;
+    // Held: nothing may start core meanwhile, as an install holds it while it swaps core.
+    let t = Instant::now();
+    let mut stayed_down = stopped;
+    while t.elapsed() < SWAP_HOLD {
+        stayed_down &= pid() == 0 && windows::generation(app).0 == generation;
+        sleep(Duration::from_millis(50));
+    }
     let shown = wait_served(SCENE, Served::Fallback);
     sleep(Duration::from_millis(500));
     let h = scene_hwnd(app);
@@ -1476,11 +1489,12 @@ fn scene_fallback(app: &AppHandle) -> Value {
         && wait_served(HUB, Served::Core);
     scene::leave(app);
     json!({
-        "ok": stopped && shown && visible && no_region && at_gate && page_back
+        "ok": stopped && stayed_down && shown && visible && no_region && at_gate && page_back
             && no_hub_while_held && hub_follows,
         "noHubWhileHeld": no_hub_while_held,
         "hubFollowsCore": hub_follows,
         "coreStopped": stopped,
+        "stayedDownWhileHeld": stayed_down,
         "fallbackWhileHeld": shown,
         "visibleWhileHeld": visible,
         "inTheGatesRect": at_gate,

@@ -668,8 +668,17 @@ fn open_now(app: &AppHandle, core: &Core, settings: SceneSettings) -> Result<(),
         .always_on_bottom(true)
         .focused(false)
         .visible(false)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .build();
+    let w = match w {
+        Ok(w) => w,
+        Err(e) => {
+            // No window holds the scene token: it goes now, not with core (#479).
+            if let Err(r) = core.revoke(&minted.id) {
+                warn!("scene: could not revoke the unused scene token: {r}");
+            }
+            return Err(e.to_string());
+        }
+    };
     windows::revoke_on_close(&w, core, minted.id);
     let h = hwnd(&w);
     if on_main(app, move || win::subclass::pin_to_desktop(h)) != Some(true) {
@@ -2210,6 +2219,7 @@ mod tests {
 
     #[test]
     fn each_fall_back_opens_the_hub_with_its_code_and_no_widget_window() {
+        // The scene is still marked on here, so only the fall back keeps the bodies and cards shut.
         let at = |why: FallBack| why.hub_address();
         assert_eq!(at(FallBack::Window), "hub.html#/?desktop=window");
         assert_eq!(at(FallBack::Ready), "hub.html#/?desktop=ready");
@@ -2219,15 +2229,25 @@ mod tests {
         for why in [FallBack::Window, FallBack::Ready, FallBack::Renderer] {
             assert!(at(why).starts_with("hub.html#/") && !at(why).contains("widget"));
             let s = State {
-                on: false,
+                on: true,
                 fell_back: Some(why),
                 settings: SceneSettings {
                     kept: vec!["example".into()],
+                    slot_portals: vec![Some("example".into())],
+                    slot_cards: vec![Some("tally".into())],
                     ..SceneSettings::default()
                 },
                 ..State::default()
             };
             assert_eq!(s.fell_back.map(FallBack::hub_address), Some(at(why)));
+            // The same scene not fallen back wants both.
+            let up = State {
+                fell_back: None,
+                settings: s.settings.clone(),
+                on: true,
+                ..State::default()
+            };
+            assert!(!wanted_kept(&up).is_empty() && wanted_cards(&up, 1)[0].is_some());
             assert!(wanted_kept(&s).is_empty() && wanted_cards(&s, 3).iter().all(Option::is_none));
         }
     }

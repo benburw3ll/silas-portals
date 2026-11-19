@@ -2,7 +2,7 @@
 // and below every other window. Tauri's own flags (skip_taskbar, always_on_bottom) don't stick on
 // Windows, so a window subclass enforces both on every change, whoever makes it. The self-test
 // (selftest.rs) is this module's check; rerun it after any change here or a Windows update.
-// It also tells the shell when a drag ends and when the monitors change (Event).
+// It also tells the shell when the monitors change (Event).
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;

@@ -118,7 +118,7 @@ pub fn is_fitted(app: &AppHandle, label: &str) -> bool {
     state(app).fitted.contains(label)
 }
 
-/// How many times core has come up, and how many widget windows the latest core gets.
+/// How many times core has come up, and how many windows the latest core opens at its start.
 pub fn generation(app: &AppHandle) -> (u64, usize) {
     let s = state(app);
     (s.generation, s.expected)
@@ -173,7 +173,9 @@ pub fn core_ready(app: &AppHandle, core: Core) {
     {
         scene::fall_back(app, scene::FallBack::Window, &e);
     }
+    // Not when the fall back above opened it already.
     if hub_was_open
+        && app.get_webview_window(HUB).is_none()
         && let Err(e) = open_hub_window(app, Some(&core), false, scene::fall_back_address(app))
     {
         error!("could not reopen the hub: {e}");
@@ -274,10 +276,9 @@ fn focus_address(place: Option<scene::FocusPlace>) -> &'static str {
     }
 }
 
-/// A widget window for a plugin. With an `owner` it is the scene's focus window (ADR-0030,
-/// decision 2): the same window, token and capability, owned by the scene window so Win32 keeps
-/// it above the scene, and placed in the console's pane or on the stage (scene.rs, #695)
-/// instead of a saved place.
+/// A widget window for a plugin: with an `owner`, the scene's focus window (ADR-0030, decision
+/// 2), owned by the scene window so Win32 keeps it above the scene, and placed in the console's
+/// pane or on the stage (scene.rs, #695).
 pub(crate) fn open_widget(
     app: &AppHandle,
     core: &Core,
@@ -412,11 +413,8 @@ pub fn refit(app: &AppHandle, label: &str, width: f64, height: f64) -> Result<()
         .unwrap_or_else(|| Err("the main thread did not answer".into()))
 }
 
-/// Sizes a widget's window to its page. Runs on the main thread. A page swaps between its compact
-/// line and its full body many times a session (#295), so once the widget has its place, every
-/// refit that changes the size keeps the window's side that faces the dock edge, grows away from
-/// it and down, pulls the window fully onto its work area, and raises it above the other widgets
-/// (never above other apps). A refit to the same size moves nothing.
+/// Sizes a scene body's window to its page. Runs on the main thread. Each place has its rule
+/// below; the first fit places the window and shows it.
 fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Result<(), String> {
     let label = window.label();
     if !width.is_finite() || !height.is_finite() {
@@ -603,8 +601,10 @@ pub fn toggle_widgets(app: &AppHandle) {
         s.hidden
     };
     for w in widget_windows(app) {
-        // A kept body (#700) shows with the scene's windows below, and only where it has room.
-        if !is_fitted(app, w.label()) || scene::is_kept(app, w.label()) {
+        // A kept body (#700) shows with the scene's windows below, and only where it has room; a
+        // window the scene has no place for never shows.
+        let placed = scene::focus_rect(app, w.label()).is_some();
+        if !is_fitted(app, w.label()) || scene::is_kept(app, w.label()) || !placed {
             continue; // it shows itself once fitted, if widgets are showing by then
         }
         if hidden {
@@ -686,14 +686,25 @@ fn open_hub_window(
     let minted = core.map(|c| c.mint("window:hub", &["admin"])).transpose()?;
     let token = core.zip(minted.as_ref().map(|m| m.token.as_str()));
     let url = WebviewUrl::App(address.unwrap_or_else(|| "hub.html".into()).into());
-    let w = builder(app, HUB, url, token)
+    let built = builder(app, HUB, url, token)
         .title("Silas Portals")
         .inner_size(1100.0, 760.0)
         .min_inner_size(720.0, 480.0)
         .center()
         .focused(focus)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .build();
+    let w = match built {
+        Ok(w) => w,
+        Err(e) => {
+            // No window holds the admin token: it goes now, not with core (as for a body).
+            if let (Some(core), Some(minted)) = (core, minted.as_ref())
+                && let Err(r) = core.revoke(&minted.id)
+            {
+                warn!("hub: could not revoke the unused hub token: {r}");
+            }
+            return Err(e.to_string());
+        }
+    };
     state(app).hub_on_fallback = core.is_none();
     if let (Some(core), Some(minted)) = (core, minted) {
         revoke_on_close(&w, core, minted.id);
@@ -744,7 +755,7 @@ pub(crate) fn reload_on_crash(w: &WebviewWindow) {
                         "{label}: its renderer process failed ({}); reloading",
                         kind.0
                     );
-                    // A scene that fails twice in a minute falls back to the widgets instead.
+                    // A scene that fails twice in a minute falls back to the hub instead.
                     if label == scene::SCENE && scene::renderer_failed(&app) {
                         return Ok(());
                     }

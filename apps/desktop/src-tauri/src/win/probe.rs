@@ -1,6 +1,5 @@
 // Read-only probes for the self-test (selftest.rs), plus the two things a misbehaving caller
-// might do to a widget, so the test can check the subclass undoes them, and a stand-in for the
-// end of a drag.
+// might do to a scene window, so the test can check the subclass undoes them.
 use std::ffi::c_void;
 
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, RECT};
