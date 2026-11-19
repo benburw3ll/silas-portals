@@ -51,7 +51,14 @@ import { backfillDaily, parseBackfillArgs } from './ops/daily.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { installCommand } from './ops/install-run.ts'
 import { NoMonitorsError } from './layout/tidy.ts'
-import { listCompact, listLayout, setScene, showScene, tidyLayout } from './ops/layout.ts'
+import {
+  keepPortal,
+  listCompact,
+  listLayout,
+  setScene,
+  showScene,
+  tidyLayout,
+} from './ops/layout.ts'
 import { SceneMode, ScenePart } from './layout/settings.ts'
 import {
   adoptLegacyHome,
@@ -114,6 +121,8 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        and nothing is saved.
   layout mode windows | scene          Switch the desktop between today's widget windows and the
                                        scene. A running core restarts by itself to apply it.
+  layout keep | unkeep <portal>        Keep a portal's body open beside the console, or let it
+                                       go (the console style only; four at most).
   alerts list                          Each alert: on or off, its options, and how many are active.
   alerts on|off <name>                 Switch an alert on or off; it applies at once.
   alerts set <name> <option>=<value>...
@@ -365,6 +374,11 @@ async function run(args: readonly string[]): Promise<number> {
       `Desktop mode: ${mode.data}. A running core restarts by itself in a few seconds, and the ` +
         'widgets come back in the new mode. A stopped one applies it when it next starts.',
     )
+    return 0
+  }
+  if (command === 'layout' && (sub === 'keep' || sub === 'unkeep') && rest.length === 1) {
+    const ids = await keepPortal(config, rest[0] ?? '', sub === 'keep')
+    console.log(`Kept open beside the console: ${ids.length > 0 ? ids.join(', ') : 'none'}.`)
     return 0
   }
 

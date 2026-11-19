@@ -167,6 +167,7 @@ describe('LayoutStore scene', () => {
       belt: { limit: 6, order: [] },
       slots: { count: 3, views: [null, null, null] },
       focus: { open: 'click' },
+      kept: { ids: [] },
     })
   })
 
@@ -299,6 +300,7 @@ describe('LayoutStore scene', () => {
       belt: { limit: 6, order: ['example'] },
       slots: { count: 2, views: [null, { portal: 'example', view: 'v1' }] },
       focus: { open: 'click' },
+      kept: { ids: [] },
     })
   })
 

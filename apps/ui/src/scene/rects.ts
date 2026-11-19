@@ -26,11 +26,28 @@ export const DoorAnswer = z.object({
 })
 export type DoorRects = z.infer<typeof DoorAnswer>
 
+/**
+ * The console's own rects (#695, scene.rs `console_rects`): `panel` and `tiles` where they are
+ * now; `strip`, `body`, `rail` and `pane` always the open state's; `open` which one it is.
+ */
+export const ConsoleAnswer = z.object({
+  panel: Box,
+  strip: Box,
+  body: Box,
+  rail: Box,
+  pane: Box,
+  tiles: z.array(Box),
+  open: z.boolean(),
+})
+export type ConsoleRects = z.infer<typeof ConsoleAnswer>
+
 export const RectsAnswer = z.object({
   /** The gate's style; any other word, or none, is the classic gate. */
   style: z.string().optional(),
   /** A door the page cannot read is dropped, never the whole answer: the classic gate is drawn. */
   door: DoorAnswer.optional().catch(undefined),
+  /** The console's parts (#697), sent with its style; parts it cannot read are dropped. */
+  console: ConsoleAnswer.optional().catch(undefined),
   gate: Box,
   entered: Box,
   orbs: z.array(Box),
