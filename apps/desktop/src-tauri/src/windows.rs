@@ -510,7 +510,8 @@ fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Resu
     if scene::is_kept(app, label) {
         scene::kept_fitted(app, label, (size.width, size.height));
         state(app).fitted.insert(label.to_string());
-        scene::flow_kept(app);
+        let a = app.clone();
+        thread::spawn(move || scene::flow_kept(&a));
         return Ok(());
     }
     // A portal's page on the hub screen (#468): the window is the screen's rect, whatever the
@@ -1173,6 +1174,9 @@ pub fn toggle_widgets(app: &AppHandle) {
             win::subclass::hide_now(hwnd(&w));
         } else {
             win::subclass::show_no_activate(hwnd(&w));
+            if scene::is_kept(app, w.label()) {
+                let _ = w.eval(format!("dispatchEvent(new Event('{SHOWN_EVENT}'))"));
+            }
         }
     }
     info!("widgets {}", if hidden { "hidden" } else { "shown" });
@@ -1327,6 +1331,12 @@ fn reopen(app: &AppHandle, label: &str) {
             return;
         }
         close_and_wait(&app, app.get_webview_window(&label).into_iter().collect());
+        // In scene mode a widget window is the scene's (a kept body raced by the scene's own
+        // reopen): never a plain widget here; the apply opens what the scene wants.
+        if scene::on(&app) && label.starts_with(WIDGET_PREFIX) {
+            scene::apply(&app);
+            return;
+        }
         let core = state(&app).core.clone();
         let result = match (label.strip_prefix(WIDGET_PREFIX), &core) {
             (Some(plugin), Some(core)) => open_widget(&app, core, plugin, None),

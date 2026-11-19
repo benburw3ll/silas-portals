@@ -297,9 +297,13 @@ pub fn forget_windows(app: &AppHandle) {
     s.collection = false;
     s.console_open = false;
     drop(s);
-    // After any reconcile in flight, which would write its list back over this one.
+    // After any reconcile in flight, which would write its list back over this one; the kept
+    // bodies stay listed until their windows are gone (reconcile_kept drops them), so a fit
+    // landing while core_ready closes them is still a kept body's.
     let _cards = cards_lock();
     state(app).cards.clear();
+    drop(_cards);
+    let _kept = kept_lock();
 }
 
 /// The scene window and the scene's hub (the hotkey shows and hides them with the widgets; the
@@ -1017,6 +1021,10 @@ pub fn open_focus(
         let owner = app.get_webview_window(SCENE).ok_or("no scene window")?;
         let place = {
             let mut s = state(app);
+            // The hub may have kept it since the check above (#700): one window per label.
+            if kept_portal(&s, &plugin) {
+                return Ok(());
+            }
             let fits = ring_holds_a_body(&s);
             let home = if fits {
                 FocusPlace::Ring
@@ -1743,6 +1751,8 @@ const MAX_KEPT: usize = 4;
 
 /// Opening and closing the kept windows, one at a time (as CARDS for the slot windows).
 static KEPT: Mutex<()> = Mutex::new(());
+/// Placing the kept bodies (flow_kept), one at a time. Never taken on the main thread.
+static FLOW: Mutex<()> = Mutex::new(());
 
 fn kept_lock() -> MutexGuard<'static, ()> {
     KEPT.lock().unwrap_or_else(|e| e.into_inner())
@@ -1876,44 +1886,52 @@ fn reconcile_kept(app: &AppHandle) {
         let s = state(app);
         (wanted_kept(&s), s.kept.clone())
     };
-    let mut now: Vec<OpenKept> = Vec::new();
-    let mut stuck: Vec<OpenKept> = Vec::new();
-    for k in have {
+    // Entries change in place, never from this snapshot: a size fitted meanwhile is kept.
+    let mut gone: Vec<String> = Vec::new();
+    for k in &have {
         let label = kept_label(&k.plugin);
         // A window gone (core_ready closed it, or a crash) is forgotten; reopened below if wanted.
         let Some(w) = app.get_webview_window(&label) else {
+            gone.push(k.plugin.clone());
             continue;
         };
         if want.contains(&k.plugin) {
-            now.push(k);
             continue;
         }
         windows::close_and_wait(app, vec![w]);
         if app.get_webview_window(&label).is_some() {
-            stuck_kept(app, &label, &k);
-            stuck.push(OpenKept { shown: false, ..k });
+            stuck_kept(app, &label, k);
         } else {
+            gone.push(k.plugin.clone());
             info!("scene: the kept {} body closed", k.plugin);
         }
     }
-    state(app).kept = now.iter().chain(&stuck).cloned().collect();
+    state(app).kept.retain(|k| !gone.contains(&k.plugin));
+    let now: Vec<String> = state(app).kept.iter().map(|k| k.plugin.clone()).collect();
     let core = windows::core(app);
     let owner = app.get_webview_window(SCENE);
     for plugin in &want {
         let label = kept_label(plugin);
-        if now.iter().any(|k| &k.plugin == plugin) || app.get_webview_window(&label).is_some() {
+        if now.contains(plugin) || app.get_webview_window(&label).is_some() {
             continue;
         }
         let (Some(core), Some(owner)) = (core.as_ref(), owner.as_ref()) else {
             break;
         };
-        // Kept before the window exists, so its first fit is a kept body's, never a widget's.
-        state(app).kept.push(OpenKept {
-            plugin: plugin.clone(),
-            size: None,
-            shown: false,
-            token: None,
-        });
+        {
+            // Kept before the window exists, so its first fit is a kept body's, never a widget's;
+            // in the same lock as the focus check, so a focus view opening now keeps its label.
+            let mut s = state(app);
+            if s.focus.as_deref() == Some(plugin.as_str()) {
+                continue;
+            }
+            s.kept.push(OpenKept {
+                plugin: plugin.clone(),
+                size: None,
+                shown: false,
+                token: None,
+            });
+        }
         match windows::open_widget_at(app, core, plugin, Some(owner), windows::KEPT_ADDRESS) {
             Ok(token) => {
                 if let Some(w) = app.get_webview_window(&label) {
@@ -1946,6 +1964,9 @@ fn reconcile_kept(app: &AppHandle) {
 /// wanted, is hidden. Again on every apply (a display change, a new gate monitor, the list) and
 /// whenever a kept body's size changes. Any thread.
 pub fn flow_kept(app: &AppHandle) {
+    // One flow at a time, each from the latest sizes, so an older one never hides a body a newer
+    // one showed. Never on the main thread: the window calls below wait on it.
+    let _flow = FLOW.lock().unwrap_or_else(|e| e.into_inner());
     let (placed, items, want) = {
         let s = state(app);
         (s.placed.clone(), s.kept.clone(), wanted_kept(&s))
@@ -2025,7 +2046,13 @@ fn close_kept(app: &AppHandle) {
 /// kept body any more, so a plain widget with the same label gets its drag, lock and place.
 pub fn forget_kept(app: &AppHandle) {
     let _kept = kept_lock();
-    state(app).kept.clear();
+    let kept = state(app).kept.clone();
+    // One that never closed stays a kept body (its token is revoked): no lock, drag or place.
+    let left: Vec<OpenKept> = kept
+        .into_iter()
+        .filter(|k| app.get_webview_window(&kept_label(&k.plugin)).is_some())
+        .collect();
+    state(app).kept = left;
 }
 
 /// A kept window whose browser process went (windows.rs, reopen, with the window `crashed` was
@@ -2038,9 +2065,11 @@ pub fn reopen_kept(app: &AppHandle, label: &str, crashed: Hwnd) {
             return;
         };
         windows::close_and_wait(app, vec![w]);
+        let plugin = label.trim_start_matches(WIDGET_PREFIX);
         if app.get_webview_window(label).is_none() {
-            let plugin = label.trim_start_matches(WIDGET_PREFIX);
             state(app).kept.retain(|k| k.plugin != plugin);
+        } else if let Some(k) = state(app).kept.iter().find(|k| k.plugin == plugin).cloned() {
+            stuck_kept(app, label, &k);
         }
     }
     apply(app);

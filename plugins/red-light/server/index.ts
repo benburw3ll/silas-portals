@@ -48,8 +48,11 @@ export function redLightPlugin() {
   let seenLock = false
   /** Whether a rule is being drafted now. */
   let drafting = false
-  /** The lights portal's last answer to "is a light held", and when it was read (#673). */
-  let held: { at: number; value: boolean | null } | null = null
+  /**
+   * The lights portal's last answer to "is a light held", when it was read (#673), and the names
+   * of the lights it held then, for the due view's title (#701).
+   */
+  let held: { at: number; value: boolean | null; names: readonly string[] } | null = null
 
   const touched = (ctx: PluginContext) => {
     ctx.emit(updated, { at: ctx.now().toISOString() })
@@ -73,13 +76,28 @@ export function redLightPlugin() {
     // Kept a minute, so the scene's glance and the widget don't each ask the bridge.
     if (held !== null && at - held.at >= 0 && at - held.at < HELD_FOR_MS) return held.value
     let value: boolean | null
+    let names: string[] = []
     try {
-      value = (await ctx.call('hue.lights', {}, { output: Lights })).choices.some((l) => l.locked)
+      const lit = (await ctx.call('hue.lights', {}, { output: Lights })).choices.filter(
+        (l) => l.locked,
+      )
+      value = lit.length > 0
+      names = lit.map((l) => l.label)
     } catch {
       value = null
     }
-    held = { at, value }
+    held = { at, value, names }
     return value
+  }
+
+  /**
+   * The due view's title while a light is red (#701), in plain words from what the lights portal
+   * said last: "<bulb> is red", "<n> lights are red", or "A light is red" when it named none.
+   */
+  const redTitle = (): string => {
+    const names = held?.names ?? []
+    if (names.length === 1) return `${names[0] ?? ''} is red`
+    return names.length > 1 ? `${String(names.length)} lights are red` : 'A light is red'
   }
 
   /**
@@ -118,10 +136,18 @@ export function redLightPlugin() {
     }
   }
 
-  /** Nothing until a lock nudge has counted once or a light is red: it ships with nothing on. */
+  /**
+   * The line: nothing until a lock nudge has counted once or a light is red, as it ships with
+   * nothing on. The due view `next` (#701): while a light is red, what is red, since when (the
+   * strip counts T+ from it) and "Red"; nothing otherwise. A rule's next deadline isn't here: core
+   * gives a portal's server no read of its nudges' times.
+   */
   const glance: GlanceHook = async (viewId, ctx) => {
-    if (viewId !== 'line') return null
+    if (viewId !== 'line' && viewId !== 'next') return null
     const s = await scoreOf(ctx)
+    if (viewId === 'next') {
+      return s.red === null ? null : { title: redTitle(), at: s.red.since, state: 'Red' }
+    }
     return s.anyRuns || s.red !== null || s.overdue.length > 0
       ? { ...scoreLine(s, ctx.now()), state: '' }
       : null
