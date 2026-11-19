@@ -1037,6 +1037,10 @@ pub fn open_focus(
                 s.focus = None;
                 s.focus_keys = false;
                 s.place = FocusPlace::default();
+                // The console opened for this body only: no empty pane is left open.
+                if opens_console {
+                    s.console_open = false;
+                }
             }
             apply(app);
             return Err(e);
@@ -1115,11 +1119,16 @@ pub fn set_console(app: &AppHandle, open: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The owner's last input is at most this old when the scene asks for the command bar.
+const BAR_AFTER_INPUT_MS: u64 = 1000;
+
 /// Whether the scene may show the command bar now: only right after the owner clicked the scene,
-/// so it is the foreground window. The bar opens focused and on top, so a page asking at any
-/// other time would take the keyboard from the owner's app.
-fn bar_allowed(scene_has_foreground: bool) -> Result<(), String> {
-    if scene_has_foreground {
+/// so it is the foreground window and the owner's last input (`idle_ms`) was just now. The bar
+/// opens focused and on top, so a page asking at any other time would take the keyboard from the
+/// owner's app. An input time Windows cannot give refuses.
+fn bar_allowed(scene_has_foreground: bool, idle_ms: Option<u64>) -> Result<(), String> {
+    let just_now = idle_ms.is_some_and(|ms| ms <= BAR_AFTER_INPUT_MS);
+    if scene_has_foreground && just_now {
         Ok(())
     } else {
         Err("the command bar opens only from a click on the scene".into())
@@ -1127,9 +1136,12 @@ fn bar_allowed(scene_has_foreground: bool) -> Result<(), String> {
 }
 
 /// The strip's command bar control (#695): shows the command bar as its keys do (#504), but
-/// never closes it, and only while the scene window is the foreground window.
+/// never closes it, and only while the scene window is the foreground window right after an input.
 pub fn show_bar(app: &AppHandle) -> Result<(), String> {
-    bar_allowed(has_foreground(app.get_webview_window(SCENE)))?;
+    bar_allowed(
+        has_foreground(app.get_webview_window(SCENE)),
+        win::activity::idle_millis(),
+    )?;
     bar::show(app);
     Ok(())
 }
@@ -1418,14 +1430,20 @@ pub fn to_stage(app: &AppHandle, label: &str) {
     if ring_box(app, label).is_none() || !std::mem::take(&mut state(app).staging) {
         return;
     }
-    {
+    let from = {
         let mut s = state(app);
+        let from = s.place;
         s.place = FocusPlace::Stage;
         s.back = FocusPlace::Stage;
-    }
+        from
+    };
     let (Some(w), Some((m, plan))) = (app.get_webview_window(label), placed(app)) else {
         return;
     };
+    if from == FocusPlace::Pane {
+        // Out of the console's pane (#695): see-through again round the stage's frame.
+        let _ = AsRef::<tauri::Webview>::as_ref(&w).set_background_color(Some(CLEAR));
+    }
     let r = geo::scene_physical(&m, &plan.focus);
     let size = w.outer_size().ok();
     let fit = |have: Option<u32>, room: i32| have.map_or(room, |v| (v as i32).min(room));
@@ -2319,8 +2337,11 @@ mod tests {
 
     #[test]
     fn the_command_bar_opens_only_while_the_scene_has_the_foreground() {
-        assert!(bar_allowed(true).is_ok());
-        assert!(bar_allowed(false).is_err());
+        assert!(bar_allowed(true, Some(40)).is_ok());
+        // Another app has the foreground, the last input was long ago, or Windows cannot say.
+        assert!(bar_allowed(false, Some(40)).is_err());
+        assert!(bar_allowed(true, Some(5000)).is_err());
+        assert!(bar_allowed(true, None).is_err());
     }
 
     #[test]

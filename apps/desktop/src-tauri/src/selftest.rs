@@ -1500,6 +1500,7 @@ fn console_check(app: &AppHandle, portal: &str) -> Value {
         && scene::show_bar(app).is_err()
         && app.get_webview_window(crate::bar::BAR).is_none();
 
+    let _ = scene::request_focus(app, None, false);
     scene::use_style(app, None);
     sleep(Duration::from_millis(300));
     let restored = scene::console(app).is_none();
@@ -1681,12 +1682,15 @@ fn scene_rects_check(app: &AppHandle) -> Value {
     };
     // The door's zone is the box round the door and its shelf, which runs past the door's right
     // jamb under the hub screen: the door and the shelf are checked each on its own (#594).
-    let mut rects = match scene::door(app) {
-        Some(d) => vec![
+    // The console's zone holds its tiles (#695): the panel is checked on its own, the tiles as
+    // the slots below.
+    let mut rects = match (scene::door(app), scene::console(app)) {
+        (Some(d), _) => vec![
             ("door".to_string(), scene_physical(&m, &plan.gate)),
             ("shelf".to_string(), scene_physical(&m, &d.parts.shelf)),
         ],
-        None => vec![("zone".to_string(), scene_physical(&m, &plan.zone))],
+        (None, Some(c)) => vec![("console".to_string(), scene_physical(&m, &c.panel))],
+        (None, None) => vec![("zone".to_string(), scene_physical(&m, &plan.zone))],
     };
     rects.push(("focus".into(), scene_physical(&m, &plan.focus)));
     for (i, r) in plan.slots.iter().enumerate() {

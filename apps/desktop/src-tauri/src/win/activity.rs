@@ -105,16 +105,22 @@ pub fn session_locked() -> bool {
 
 /// Seconds since the last keyboard or mouse input in this session: the time alone, never what.
 pub fn idle_seconds() -> u64 {
+    idle_millis().unwrap_or(0) / 1000
+}
+
+/// Milliseconds since the last keyboard or mouse input in this session; None when Windows
+/// cannot say.
+pub fn idle_millis() -> Option<u64> {
     unsafe {
         let mut info = LASTINPUTINFO {
             cbSize: size_of::<LASTINPUTINFO>() as u32,
             dwTime: 0,
         };
         if GetLastInputInfo(&mut info) == 0 {
-            return 0;
+            return None;
         }
         // Both tick counts wrap every 49.7 days; the difference doesn't.
-        u64::from(GetTickCount().wrapping_sub(info.dwTime)) / 1000
+        Some(u64::from(GetTickCount().wrapping_sub(info.dwTime)))
     }
 }
 
