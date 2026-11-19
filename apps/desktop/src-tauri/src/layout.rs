@@ -1179,9 +1179,10 @@ pub mod scene {
             LRect, SCENE_PAD, ScenePlan, Shape, bounding, door, scene_physical, screen_rect,
         };
 
-        /// The panel's width, and the least it keeps on a narrow work area while that fits.
+        /// The panel's width. On a work area narrower than 928 it is the width less 48: the
+        /// design's least of 640 holds on every work area at least 688 wide, and below that the
+        /// work area wins.
         pub const PANEL_W: f64 = 880.0;
-        pub const PANEL_MIN_W: f64 = 640.0;
         /// The strip: the panel's top line, and the whole panel while closed.
         pub const STRIP_H: f64 = 44.0;
         /// The body under the strip while open, and the least it shrinks to on a short work area.
@@ -1253,10 +1254,7 @@ pub mod scene {
         /// The whole placement rule for the `console` style.
         pub fn place_console(input: &ConsoleInput) -> ConsolePlan {
             let work = &input.work;
-            // 880 wide, less on a narrow work area (never under 640 while 640 and the margins
-            // fit; the work area wins below that).
-            let room_w = (work.width - 2.0 * SCENE_PAD).max(0.0);
-            let width = PANEL_W.min(room_w).max(PANEL_MIN_W.min(room_w));
+            let width = PANEL_W.min(work.width - 2.0 * SCENE_PAD).max(0.0);
             // The body takes 632, or what a short work area leaves under the tile rows; while
             // that is under 360, the top row of tiles goes.
             let wanted = input.slots.min(MAX_TILES);
@@ -2667,6 +2665,12 @@ mod tests {
         assert_eq!(s.console.tiles.len(), 3);
         assert_eq!(s.console.body.height, 600.0 - 48.0 - 44.0 - 88.0);
         assert_eq!(s.plan.switched, 4);
+        // The bottom row is the one kept, 8 px above the panel.
+        let top = s.console.panel.y;
+        assert!(s.console.tiles.iter().all(|t| t.y == top - 88.0));
+        // More than six slots: six tiles, the last a switcher over the rest.
+        let many = console_at(wa(2560.0, 1392.0), 9, true);
+        assert_eq!((many.console.tiles.len(), many.plan.switched), (6, 4));
         let s = console_at(wa(1280.0, 400.0), 3, true);
         assert!(s.console.tiles.is_empty());
         assert_eq!(s.console.body.height, 400.0 - 48.0 - 44.0);
