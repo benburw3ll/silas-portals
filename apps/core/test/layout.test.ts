@@ -336,7 +336,7 @@ describe('/v1/layout/scene', () => {
 })
 
 describe('the scene on a dev home', () => {
-  it('publishes a changed scene.mode row’s scene while core runs and never asks for a restart', async () => {
+  it('keeps publishing the scene while a scene.mode row changes under a running core, never asking for a restart', async () => {
     const home = await tempHome()
     try {
       const config = testConfig(home.home, { devPlugins: true })
@@ -349,17 +349,21 @@ describe('the scene on a dev home', () => {
       const published = () => core.bus.retainedFor([SCENE_CHANGED.topic])[0]?.payload
       try {
         await expect.poll(published).toMatchObject({ mode: 'scene', focus: { open: 'click' } })
-        // What an older build's hub or `cli layout mode` wrote, beside a part that still counts.
+        const first = published()
+        // What an older build's hub or `cli layout mode` wrote: ten looks at the scene later, it
+        // reads the same, so the published scene stands as it was and nothing restarts core.
         await writeRow(core.db, 'scene.mode', 'windows')
         await writeRow(core.db, 'scene.gate', { monitor: 'primary', style: 'classic' })
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        expect(published()).toEqual(first)
+        expect(restarts).toEqual([])
+        // A part that still counts goes out, with the mode and the style as they read.
         await writeRow(core.db, 'scene.focus', { open: 'hover' })
         await expect.poll(published).toMatchObject({
           mode: 'scene',
           gate: { style: 'console' },
           focus: { open: 'hover' },
         })
-        // Ten more looks at the scene: none of them restarts core.
-        await new Promise((resolve) => setTimeout(resolve, 200))
         expect(restarts).toEqual([])
       } finally {
         await core.stop('test')
