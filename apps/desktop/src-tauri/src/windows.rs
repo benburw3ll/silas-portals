@@ -228,6 +228,8 @@ pub fn core_ready(app: &AppHandle, core: Core) {
 /// Opens a window for each widget against this core (windows mode, and the scene's fall back).
 /// With `bump`, this is a new core's set: the generation goes up with the count, in one step.
 pub(crate) fn open_widgets(app: &AppHandle, core: &Core, bump: bool) {
+    // No window is a kept body in windows mode (#700): each widget gets its drag, lock and place.
+    scene::forget_kept(app);
     let result = core.plugins();
     {
         // Counted before the windows open, so a waiter knows how many this core gets.
@@ -351,12 +353,27 @@ pub(crate) fn open_widget(
     plugin: &str,
     owner: Option<&WebviewWindow>,
 ) -> Result<(), String> {
-    let label = format!("{WIDGET_PREFIX}{plugin}");
-    let minted = core.mint(&format!("window:{plugin}"), &[&format!("plugin:{plugin}")])?;
     // The focus view is the same page in its focus view: expanded, a close control, no pin (#392),
     // laid out for the ring's inside when it opens there (#436), or as the portal's page on the
     // hub screen (#468).
     let view = focus_address(owner.map(|_| scene::opening_place(app)));
+    open_widget_at(app, core, plugin, owner, view).map(|_| ())
+}
+
+/// A body kept open beside the console (#700): its page in the place `kept`.
+pub const KEPT_ADDRESS: &str = "?view=focus&place=kept";
+
+/// open_widget with the page's address given: a kept body (#700) opens with KEPT_ADDRESS, owned
+/// by the scene window, under the same single-scope token as any widget window.
+pub(crate) fn open_widget_at(
+    app: &AppHandle,
+    core: &Core,
+    plugin: &str,
+    owner: Option<&WebviewWindow>,
+    view: &str,
+) -> Result<String, String> {
+    let label = format!("{WIDGET_PREFIX}{plugin}");
+    let minted = core.mint(&format!("window:{plugin}"), &[&format!("plugin:{plugin}")])?;
     let url = WebviewUrl::App(format!("widget.html#/{plugin}{view}").into());
     let built = (|| {
         let mut b = builder(app, &label, url, Some((core, &minted.token)));
@@ -385,7 +402,7 @@ pub(crate) fn open_widget(
             return Err(e.to_string());
         }
     };
-    revoke_on_close(&w, core, minted.id);
+    revoke_on_close(&w, core, minted.id.clone());
     let h = hwnd(&w);
     if on_main(app, move || win::subclass::pin_to_desktop(h)) != Some(true) {
         warn!("{label}: could not pin it to the desktop");
@@ -403,7 +420,7 @@ pub(crate) fn open_widget(
             place(&app, &w);
         }
     });
-    Ok(())
+    Ok(minted.id)
 }
 
 /// Only widget windows may call the widget_* commands (capabilities/widget.json); this makes
@@ -478,6 +495,14 @@ fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Resu
         width.clamp(MIN_SIDE, MAX_SIDE),
         height.clamp(MIN_SIDE, MAX_SIDE),
     );
+    // A body kept open (#700): its own size, never past 656 by 632, and never saved (core never
+    // hears it); the shell places every kept body again, since one's size moves the others.
+    if scene::is_kept(app, label) {
+        scene::kept_fitted(app, label, (size.width, size.height));
+        state(app).fitted.insert(label.to_string());
+        scene::flow_kept(app);
+        return Ok(());
+    }
     // A portal's page on the hub screen (#468): the window is the screen's rect, whatever the
     // body measures; never moved or resized from here.
     if scene::on_screen(app, label) {
@@ -666,6 +691,9 @@ pub fn widget_lock(app: AppHandle, window: WebviewWindow, locked: bool) -> Resul
     if scene::focus_rect(&app, label).is_some() {
         return Err("the focus view has no lock".into());
     }
+    if scene::is_kept(&app, label) {
+        return Err("a kept body has no lock".into());
+    }
     let plugin = label.trim_start_matches(WIDGET_PREFIX).to_string();
     let core = {
         let mut s = state(&app);
@@ -697,6 +725,9 @@ pub fn widget_drag(app: AppHandle, window: WebviewWindow) -> Result<(), String> 
     let label = widget_label(&window)?;
     if scene::focus_rect(&app, label).is_some() {
         return Err("the focus view stays where the scene puts it".into());
+    }
+    if scene::is_kept(&app, label) {
+        return Err("a kept body stays where the shell puts it".into());
     }
     {
         let s = state(&app);
@@ -780,6 +811,16 @@ fn move_to_place(app: &AppHandle, w: &WebviewWindow) {
 /// hidden.
 fn place(app: &AppHandle, w: &WebviewWindow) {
     state(app).fitted.insert(w.label().to_string());
+    // A kept body (#700) that never asked to be fitted: at the size it has, where the shell puts
+    // kept bodies, never at a saved place.
+    if scene::is_kept(app, w.label()) {
+        let scale = w.scale_factor().unwrap_or(1.0);
+        if let Ok(size) = w.outer_size().map(|s| s.to_logical::<f64>(scale)) {
+            scene::kept_fitted(app, w.label(), (size.width, size.height));
+        }
+        scene::flow_kept(app);
+        return;
+    }
     // Under a slot, by the window's own width from the slot's left edge (#585).
     let width = w.outer_size().map_or(0, |s| s.width as i32);
     match scene::focus_at(app, w.label(), width) {
@@ -850,8 +891,8 @@ fn save_drag(app: &AppHandle, h: Hwnd) {
         return;
     };
     let label = w.label().to_string();
-    // The focus view's place is the scene's, never a widget's saved place.
-    if scene::focus_rect(app, &label).is_some() {
+    // The focus view's place is the scene's, never a widget's saved place; a kept body's too.
+    if scene::focus_rect(app, &label).is_some() || scene::is_kept(app, &label) {
         return;
     }
     let plugin = label.trim_start_matches(WIDGET_PREFIX).to_string();
@@ -1104,7 +1145,8 @@ pub fn toggle_widgets(app: &AppHandle) {
         s.hidden
     };
     for w in widget_windows(app) {
-        if !is_fitted(app, w.label()) {
+        // A kept body (#700) shows with the scene's windows below, and only where it has room.
+        if !is_fitted(app, w.label()) || scene::is_kept(app, w.label()) {
             continue; // it shows itself once fitted, if widgets are showing by then
         }
         if hidden {
@@ -1267,6 +1309,11 @@ fn reopen(app: &AppHandle, label: &str) {
         }
         if scene::focus_rect(&app, &label).is_some() {
             scene::close_focus_view(&app);
+            return;
+        }
+        // A kept body comes back kept, with a fresh token, never as a plain widget (#700).
+        if scene::is_kept(&app, &label) {
+            scene::reopen_kept(&app, &label, crashed);
             return;
         }
         close_and_wait(&app, app.get_webview_window(&label).into_iter().collect());
