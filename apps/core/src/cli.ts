@@ -106,7 +106,7 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        focus '{"open":"hover"}'; a value out of bounds is
                                        refused and nothing is saved.
   layout keep | unkeep <portal>        Keep a portal's body open beside the console, or let it
-                                       go (four at most).
+                                       go (six at most).
   alerts list                          Each alert: on or off, its options, and how many are active.
   alerts on|off <name>                 Switch an alert on or off; it applies at once.
   alerts set <name> <option>=<value>...

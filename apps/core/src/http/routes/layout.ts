@@ -9,15 +9,24 @@ import {
   DEFAULT_CLUSTERS,
   DEFAULT_COMPACT,
   DEFAULT_DOCK,
+  DesktopShow,
   HotkeysReport,
   MonitorsReport,
   ScenePart,
+  ViewId,
   WidgetId,
 } from '../../layout/settings.ts'
-import { KeptError, LayoutError, setScenePart, type LayoutStore } from '../../layout/store.ts'
+import {
+  DesktopError,
+  KeptError,
+  LayoutError,
+  setScenePart,
+  type LayoutStore,
+} from '../../layout/store.ts'
 import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 
 const KeptBody = z.strictObject({ kept: z.boolean() })
+const DesktopBody = z.strictObject({ show: DesktopShow, view: ViewId.optional() })
 const ClusterBody = z.strictObject({ cluster: Cluster })
 
 /**
@@ -103,7 +112,7 @@ export function layoutRoutes(
   })
 
   /**
-   * The scene plus `cards`: per slot on the rail, whether its chosen view is a `card` a portal
+   * The scene plus `cards`: per glance tile in the answer, whether its chosen view is a `card` a portal
    * that is on declares, so the shell opens a slot window there without reading manifests. Derived
    * on every read, never stored: a portal switched off, or a view it no longer declares, is false.
    */
@@ -111,14 +120,11 @@ export function layoutRoutes(
     const on = portals()
     const scene = await store.scene(on)
     const running = new Set(on)
-    const cards = scene.slots.views
-      .slice(0, scene.slots.count)
-      .map(
-        (v) =>
-          v !== null &&
-          running.has(v.portal) &&
-          (views?.(v.portal)?.some((g) => g.id === v.view && g.shape === 'card') ?? false),
-      )
+    const cards = scene.slots.views.map(
+      (v) =>
+        running.has(v.portal) &&
+        (views?.(v.portal)?.some((g) => g.id === v.view && g.shape === 'card') ?? false),
+    )
     return { ...scene, cards }
   }
 
@@ -128,9 +134,37 @@ export function layoutRoutes(
     return c.json({ monitors: await store.setMonitors(body.data) })
   })
 
+  // ADR-0040: one portal Off, at a Glance or Full, changed in both lists in one transaction
+  // (store.ts setDesktop), so the hub's table never writes a whole list and can't undo a keep made
+  // from a body. Admin only, like the kept route; PATCH too (the hub's client sends PATCH).
+  r.on(['PUT', 'PATCH'], '/:widget/desktop', async (c) => {
+    const widget = WidgetId.safeParse(c.req.param('widget'))
+    const body = DesktopBody.safeParse(await c.req.json().catch(() => null))
+    if (!widget.success || !body.success) {
+      const issues = [...(widget.error?.issues ?? []), ...(body.error?.issues ?? [])]
+      return c.json({ error: 'invalid_request', issues }, 400)
+    }
+    const glanceViews = (p: string) => (views?.(p) ?? []).map((v) => v.id)
+    try {
+      const { show, view } = body.data
+      const desktop = await store.setDesktop(widget.data, show, view, portals(), glanceViews)
+      publishScene(bus, await store.scene(portals()), new Date())
+      return c.json({ desktop })
+    } catch (err) {
+      if (err instanceof DesktopError) {
+        const status = err.code === 'unknown_portal' ? 404 : err.code.endsWith('_full') ? 409 : 400
+        return c.json({ error: err.code, issues: [{ message: err.message }] }, status)
+      }
+      if (err instanceof LayoutError) {
+        return c.json({ error: 'invalid_request', issues: [{ message: err.message }] }, 400)
+      }
+      throw err
+    }
+  })
+
   // #700: keep one portal's body open beside the console, or let it go. The hub and the shell's
   // `widget_keep` both come here; the store changes this one id in one transaction and holds the
-  // cap, so neither undoes the other and a stale copy in the shell can't save a fifth. The list
+  // cap, so neither undoes the other and a stale copy in the shell can't save a seventh. The list
   // is never written whole (it isn't a ScenePart), and a change never restarts core. Should the
   // publish fail after the write, the scene's watch publishes the saved list within a second.
   // PATCH too: the hub's client sends PATCH, not PUT (@silas/sdk/client).

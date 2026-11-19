@@ -43,7 +43,7 @@ export function setScene(config: Config, part: ScenePart, body: unknown): Promis
 /**
  * `cli layout keep|unkeep <portal>` (#700): keeps one portal's body open beside the console, or
  * lets it go, through the store's one-id step, as `PUT /v1/layout/<portal>/kept` does: a portal
- * that isn't on with a widget, or a fifth, is refused and nothing is saved. A running core
+ * that isn't on with a widget, or a seventh, is refused and nothing is saved. A running core
  * publishes the change within a second.
  */
 export async function keepPortal(config: Config, portal: string, kept: boolean): Promise<string[]> {
