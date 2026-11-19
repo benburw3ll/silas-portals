@@ -9,7 +9,8 @@
   white-space: nowrap;
 }
 
-[data-wb-family='panel'] .badge {
+[data-wb-family='panel'] .badge,
+[data-wb-family='console'] .badge {
   padding: 1px 6px;
   border-radius: 2px;
   font-size: 9px;

@@ -4,12 +4,13 @@ The design system: v0.1's look, measured from its WPF widgets and made into toke
 
 ## Families
 
-| Family  | Look                                                                                                 | v0.1 widgets                                |
-| ------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `glass` | Translucent dark card (87% opaque, radius 20), soft white text, iOS-style accents, Segoe UI Variable | usage, hue, meal, gratitude, physique, ring |
-| `panel` | Opaque dashboard (#111217 window, #181B1F tiles, radius 6 and 3), Cascadia Mono numbers              | weight, whoop                               |
+| Family    | Look                                                                                                 | v0.1 widgets                                |
+| --------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `glass`   | Translucent dark card (87% opaque, radius 20), soft white text, iOS-style accents, Segoe UI Variable | usage, hue, meal, gratitude, physique, ring |
+| `panel`   | Opaque dashboard (#111217 window, #181B1F tiles, radius 6 and 3), Cascadia Mono numbers              | weight, whoop                               |
+| `console` | Near-black instrument (94% opaque, hairlines, radius 10 and 8), flat tones, Cascadia Mono numbers    | none: the page sets it (O22's console)      |
 
-`WidgetFrame` sets the family. Every component inside reads only `--wb-*` CSS variables, so the same `Stat` or `ProgressBar` takes on whichever family it sits in.
+`WidgetFrame` sets the family. Every component inside reads only `--wb-*` CSS variables, so the same `Stat` or `ProgressBar` takes on whichever family it sits in. A plugin picks `glass` or `panel`; a page that shows a body can wrap it in `<WidgetFamilyOverride value="console">`, and every frame under it takes that family instead (`useWidgetFamily(family)` reads it).
 
 ## Use
 
@@ -42,4 +43,4 @@ Without the context (the gallery, a browser, tests) there is no pin and nothing 
 
 ## Gallery
 
-`pnpm --filter @silas/ui gallery` serves http://127.0.0.1:5180. It shows v0.1's widgets rebuilt with made-up data, every component in both families, and the tokens, over a choice of backdrops for judging the glass. The hub will mount the same `Gallery` at `/gallery` (`@silas/ui/gallery`).
+`pnpm --filter @silas/ui gallery` serves http://127.0.0.1:5180. It shows v0.1's widgets rebuilt with made-up data, three of them again inside the console override, every component in each family, and the tokens, over a choice of backdrops for judging the glass. The hub will mount the same `Gallery` at `/gallery` (`@silas/ui/gallery`).

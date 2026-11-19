@@ -45,11 +45,14 @@
   filter: brightness(1.08);
 }
 
-[data-wb-family='panel'] .button {
+/* Panel and console: compact, and the primary edged in its own colour (no white rim). */
+[data-wb-family='panel'] .button,
+[data-wb-family='console'] .button {
   padding: 5px 12px;
   font-size: 12px;
 }
 
-[data-wb-family='panel'] .primary {
+[data-wb-family='panel'] .primary,
+[data-wb-family='console'] .primary {
   border-color: var(--wb-control-primary);
 }

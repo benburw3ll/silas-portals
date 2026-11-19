@@ -36,3 +36,11 @@
   background: var(--wb-control-bg);
   font-size: 10px;
 }
+
+/* Console: a hairline from the tokens, a small corner, no pill. */
+[data-wb-family='console'] .chip {
+  border-color: var(--wb-control-border);
+  border-radius: 4px;
+  background: var(--wb-control-bg);
+  font-size: 10.5px;
+}

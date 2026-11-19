@@ -2,7 +2,9 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { Gallery } from '../gallery/Gallery.tsx'
+import { cssVariables, tokens, type Family } from '../tokens.ts'
 import { Button } from './Button.tsx'
 import { Dial } from './Dial.tsx'
 import { LockPin } from './LockPin.tsx'
@@ -18,7 +20,7 @@ import {
   type WidgetChrome,
   type WidgetCompact,
 } from './WidgetChrome.tsx'
-import { WidgetFrame } from './WidgetFrame.tsx'
+import { WidgetFamilyOverride, WidgetFrame } from './WidgetFrame.tsx'
 
 afterEach(cleanup)
 
@@ -303,8 +305,88 @@ describe('LockPin and Button', () => {
 describe('Gallery', () => {
   it('renders every section with made-up data', () => {
     render(<Gallery />)
-    for (const name of ['Usage', 'Lights', 'WHOOP', 'Weight', 'Glass family', 'Panel family']) {
+    for (const name of ['Weight', 'Glass family', 'Panel family', 'Console family']) {
       expect(screen.getByRole('region', { name })).toBeTruthy()
     }
+    // Usage, Lights and WHOOP show twice: as their plugin draws them, and in the console.
+    for (const name of ['Usage', 'Lights', 'WHOOP']) {
+      const families = screen
+        .getAllByRole('region', { name })
+        .map((r) => r.closest('[data-wb-family]')?.getAttribute('data-wb-family'))
+      expect(families).toContain('console')
+    }
+  })
+})
+
+describe('WidgetFamilyOverride (#693)', () => {
+  const familyOf = (name: string) =>
+    screen.getByRole('region', { name }).closest('[data-wb-family]')?.getAttribute('data-wb-family')
+
+  it('gives a frame the page’s family over its own', () => {
+    render(
+      <WidgetFamilyOverride value="console">
+        <WidgetFrame family="glass" title="Zorbulon">
+          x
+        </WidgetFrame>
+      </WidgetFamilyOverride>,
+    )
+    expect(familyOf('Zorbulon')).toBe('console')
+  })
+
+  it('leaves the frame’s own family when no page sets one', () => {
+    render(
+      <WidgetFrame family="glass" title="Zorbulon">
+        x
+      </WidgetFrame>,
+    )
+    expect(familyOf('Zorbulon')).toBe('glass')
+  })
+})
+
+describe('the console family’s numbers (#693)', () => {
+  /** Every rule of a stylesheet, comments dropped, as its selectors and declarations. */
+  const rules = (file: string) =>
+    [
+      ...readFileSync(new URL(file, import.meta.url), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .matchAll(/([^{}]+)\{([^}]*)\}/g),
+    ].map((m) => ({ selectors: (m[1] ?? '').split(',').map((s) => s.trim()), body: m[2] ?? '' }))
+
+  /**
+   * The value a property computes to for a class in a family. A family rule outranks the plain
+   * class whatever the file order (its selector is more specific); within each, the last wins.
+   */
+  const computed = (file: string, cls: string, family: Family, prop: string) => {
+    let plain: string | undefined
+    let own: string | undefined
+    const declared = (body: string) =>
+      new RegExp(`(?:^|;|\\s)${prop}:\\s*([^;]+);`).exec(body)?.[1]?.trim()
+    for (const { selectors, body } of rules(file)) {
+      if (selectors.includes(cls)) plain = declared(body) ?? plain
+      if (selectors.includes(`[data-wb-family='${family}'] ${cls}`)) own = declared(body) ?? own
+    }
+    const vars = cssVariables(family)
+    return (own ?? plain)?.replace(
+      /^var\((--wb-[\w-]+)\)$/,
+      (_, name: string) => vars[name] ?? name,
+    )
+  }
+
+  it.each([
+    ['a Stat value', './Stat.module.css', '.value'],
+    ['a progress value', './ProgressBar.module.css', '.value'],
+    ['a chart axis label', '../charts/Charts.module.css', '.axis'],
+  ])('sets %s in the number face with tabular figures', (_, file, cls) => {
+    expect(computed(file, cls, 'console', 'font-family')).toBe(tokens.console.font.number)
+    expect(computed(file, cls, 'console', 'font-variant-numeric')).toBe('tabular-nums')
+  })
+
+  it('leaves glass’s Stat value in glass’s own face, without tabular figures', () => {
+    expect(computed('./Stat.module.css', '.value', 'glass', 'font-family')).toBe(
+      tokens.glass.font.number,
+    )
+    expect(computed('../charts/Charts.module.css', '.axis', 'glass', 'font-variant-numeric')).toBe(
+      undefined,
+    )
   })
 })

@@ -1,10 +1,16 @@
 // The design tokens: v0.1's look, measured from its WPF widgets and turned into a system.
-// Two families: "glass" (translucent dark cards with iOS-style accents: usage, hue, meal,
-// gratitude, physique, ring) and "panel" (opaque dashboard tiles with mono numbers: weight,
-// whoop). Dark only for now. styles/tokens.css holds the same values as CSS variables; a test
-// keeps the two in step, so change both together.
+// Three families: "glass" (translucent dark cards with iOS-style accents: usage, hue, meal,
+// gratitude, physique, ring), "panel" (opaque dashboard tiles with mono numbers: weight,
+// whoop) and "console" (the desktop console's near-black instrument: hairlines, small radii,
+// mono numbers, flat tones; docs/design/desktop-console.md section 4). A plugin picks glass or
+// panel; console is set by the page that shows a body, through WidgetFamilyOverride. Dark only
+// for now. styles/tokens.css holds the same values as CSS variables; a test keeps the two in
+// step, so change both together.
 
-export type Family = 'glass' | 'panel'
+export type Family = 'glass' | 'panel' | 'console'
+
+/** Every family, in the gallery's order. */
+export const FAMILIES: readonly Family[] = ['glass', 'panel', 'console']
 
 /** Semantic colours a component can be told to use. */
 export type Tone = 'good' | 'warn' | 'bad' | 'info' | 'neutral'
@@ -121,6 +127,56 @@ export const tokens: Readonly<Record<Family, FamilyTokens>> = {
       empty: '#22252b',
       fillAlpha: 0.13,
       series: ['#73bf69', '#fade2a', '#5794f2', '#ff9830'],
+    },
+  },
+  // The desktop console (O22): one instrument; every tone is flat (both ends the same colour).
+  console: {
+    font: {
+      ui: "'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif",
+      number: "'Cascadia Mono', 'Cascadia Code', Consolas, ui-monospace, monospace",
+    },
+    window: {
+      background: 'rgb(13 13 17 / 0.94)',
+      border: 'rgb(255 255 255 / 0.09)',
+      radius: 10,
+      padding: '14px 18px 18px',
+      shadow: '0 8px 32px rgb(0 0 0 / 0.5)',
+    },
+    card: {
+      background: 'rgb(255 255 255 / 0.03)',
+      border: 'rgb(255 255 255 / 0.09)',
+      radius: 8,
+      padding: '10px 12px 12px',
+    },
+    text: {
+      primary: '#ececf1',
+      secondary: 'rgb(236 236 241 / 0.78)',
+      muted: 'rgb(236 236 241 / 0.62)',
+      faint: 'rgb(236 236 241 / 0.5)',
+    },
+    tone: {
+      good: ['#3ddc84', '#3ddc84'],
+      warn: ['#ffb020', '#ffb020'],
+      bad: ['#ff453a', '#ff453a'],
+      info: ['#9d7bff', '#9d7bff'],
+      neutral: ['rgb(236 236 241 / 0.62)', 'rgb(236 236 241 / 0.62)'],
+    },
+    control: {
+      radius: 6,
+      background: 'rgb(255 255 255 / 0.06)',
+      border: 'rgb(255 255 255 / 0.1)',
+      hoverBackground: 'rgb(255 255 255 / 0.11)',
+      primary: '#ffd27a',
+      primaryText: '#17130a',
+      track: 'rgb(255 255 255 / 0.1)',
+      trackBorder: 'rgb(255 255 255 / 0.06)',
+      fill: '#ececf1',
+    },
+    chart: {
+      grid: 'rgb(255 255 255 / 0.06)',
+      empty: 'rgb(255 255 255 / 0.12)',
+      fillAlpha: 0.1,
+      series: ['#9d7bff', '#ffd27a', '#5b8cff', '#ffb020'],
     },
   },
 }
