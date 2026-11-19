@@ -21,7 +21,7 @@ import { PROPOSAL_KINDS } from '../proposals/kinds.ts'
 import { PROPOSAL_TTL_MS, ProposalError, type ProposalService } from '../proposals/service.ts'
 import type { ProposalRow } from '../proposals/store.ts'
 import { changeLine } from '../proposals/words.ts'
-import { PROPOSE_ACTION } from '../assistant/prompt.ts'
+import { LIGHT_RULE_ACTION, PROPOSE_ACTION } from '../assistant/prompt.ts'
 import { toolName } from '../plugins/tools.ts'
 import type { TelegramClient } from './client.ts'
 import { esc, sendReply, type Reply } from './format.ts'
@@ -180,12 +180,17 @@ export class ProposalTelegram {
     if (p?.state !== 'pending') return null
     this.#log.info({ id: p.id, kind: p.kind }, 'an edit goes to Silas')
     const payload = JSON.parse(p.payload) as unknown
+    // A light's rule (#671) is filed only through the checked tool, never assistant.propose.
+    const resend =
+      p.kind === 'nudge' && p.from === 'silas'
+        ? `The owner pressed Edit on it. File the rule they ask for instead with ${toolName(LIGHT_RULE_ACTION)}, and tell them to decline this one.`
+        : `The owner pressed Edit on it. Make the change they ask for and send it with ${toolName(PROPOSE_ACTION)}, kind "${p.kind}" and replaces ${String(p.id)}.`
     return [
       `Proposal #${String(p.id)} (${p.kind}): ${p.title}`,
       `Why: ${p.why}`,
       `Change: ${changeLine(p.kind, payload)}`,
       `Payload: ${p.payload}`,
-      `The owner pressed Edit on it. Make the change they ask for and send it with ${toolName(PROPOSE_ACTION)}, kind "${p.kind}" and replaces ${String(p.id)}.`,
+      resend,
     ].join('\n')
   }
 

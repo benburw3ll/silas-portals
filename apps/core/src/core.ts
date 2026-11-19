@@ -373,6 +373,7 @@ async function startLocked(
                 },
                 timeZone,
               }),
+            pending: () => proposals.pending(),
           },
         }),
         // The owner's lock-rule actions from a portal's window (ADR-0037 decision 2).
@@ -431,14 +432,15 @@ async function startLocked(
       if ((await plugins.mayFor(name)) === 'never') return null
       const out = await plugins.call(name, {}, { via: 'automation' })
       if (!out.ok) return null
-      const { choices } = out.output as { choices?: { id: string; kind?: unknown }[] }
+      const { choices } = out.output as {
+        choices?: { id: string; kind?: unknown; label?: unknown; room?: unknown }[]
+      }
       return Array.isArray(choices) ? choices : null
     }
     // Its lights (`hue.lights`), each with what it can show (ADR-0037 decision 8), the same way,
     // with its name and room for Silas's light-rule tools (#671).
     const lightKinds = async (): Promise<ListedLight[] | null> => {
-      const choices = (await lightsRead('lights')) as
-        { id: string; kind?: unknown; label?: unknown; room?: unknown }[] | null
+      const choices = await lightsRead('lights')
       return (
         choices?.flatMap((c) =>
           typeof c.kind === 'string'

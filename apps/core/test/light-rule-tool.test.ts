@@ -11,7 +11,7 @@ import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { nudgeViews } from '../src/http/routes/nudges.ts'
 import { MasterStore } from '../src/masters/masters.ts'
-import { nudgeKind } from '../src/proposals/appliers.ts'
+import { nudgeKind, ruleKind } from '../src/proposals/appliers.ts'
 import { ProposalService } from '../src/proposals/service.ts'
 import { ProposalStore } from '../src/proposals/store.ts'
 import { goal, LOCK_NUDGE, OTHER_NUDGE, otherGoal } from './lock-fixture.ts'
@@ -40,6 +40,7 @@ async function setup() {
     timeZone: () => 'UTC',
     now: () => NOW,
   })
+  proposals.register('rule', ruleKind({ addRule: () => Promise.reject(new Error('not used')) }))
   proposals.register(
     'nudge',
     nudgeKind({
@@ -69,6 +70,7 @@ async function setup() {
           timeZone: () => 'UTC',
           now: () => NOW,
         }),
+      pending: () => proposals.pending(),
     },
   })
   const run = async (name: string, input: object) => {
@@ -186,6 +188,22 @@ describe("Silas's light-rule tools", () => {
     await expect(
       t.proposals.propose({ ...input, from: 'portal:zorbulon', portal: 'zorbulon' }, 'portal'),
     ).rejects.toMatchObject({ code: 'invalid_proposal' })
+    t.db.close()
+  })
+
+  it("lets 3 wait at once, outside Silas's 3 a day of its own ideas", async () => {
+    const t = await setup()
+    const file = (time: string) =>
+      t.run('assistant.lightRule', { nudge: LOCK_NUDGE, time, light: '11' })
+    const first = await file('10:00')
+    await file('10:01')
+    await file('10:02')
+    await expect(file('10:03')).rejects.toMatchObject({ code: 'too_many_pending' })
+    await t.proposals.reject(first.id as number, 'telegram')
+    await file('10:03')
+    // Four filed today, and Silas's own idea is still taken.
+    const own = { kind: 'rule', from: 'silas', title: 'An example rule', why: 'An example.' }
+    await t.proposals.propose({ ...own, payload: { text: 'Be brief.' } }, 'silas')
     t.db.close()
   })
 })

@@ -20,6 +20,7 @@ import { LightId } from '../masters/masters.ts'
 import { checkLightRule, LightRuleError } from '../nudges/light-rule.ts'
 import { HHMM } from '../nudges/lock-rules.ts'
 import type { ActionSource } from '../plugins/host.ts'
+import type { ProposalRow } from '../proposals/store.ts'
 import { toolName } from '../plugins/tools.ts'
 import type { Assistant } from './assistant.ts'
 import { TURN_STOPS } from './loop.ts'
@@ -270,7 +271,12 @@ export interface LightRuleReads {
   lights: () => Promise<readonly ListedLight[] | null>
   /** Every running portal's nudges with the owner's values (`nudgeViews`, as GET /v1/nudges). */
   nudges: () => Promise<readonly NudgeView[]>
+  /** The inbox's pending proposals, for the cap on Silas's waiting light rules. */
+  pending: () => Promise<readonly ProposalRow[]>
 }
+
+/** Light rules from Silas waiting at once (#671): one injected turn can't fill the inbox. */
+export const MAX_PENDING_LIGHT_RULES = 3
 
 function lightRuleActions(
   lr: LightRuleReads,
@@ -320,6 +326,14 @@ function lightRuleActions(
     if ((await lr.nudges()).some((v) => v.lock.lights.includes(light))) {
       throw new ActionError('refused', 'that light already has a rule', 409)
     }
+    const waiting = (await lr.pending()).filter((p) => p.kind === 'nudge' && p.from === 'silas')
+    if (waiting.length >= MAX_PENDING_LIGHT_RULES) {
+      throw new ActionError(
+        'too_many_pending',
+        `${String(MAX_PENDING_LIGHT_RULES)} light rules already wait for the owner's button`,
+        409,
+      )
+    }
     // Built here from the manifest's goal title and the bridge's light name, never Silas's words.
     const bulb = short(checked.light.label, 40) || 'the light'
     const line = `${short(checked.found.nudge.title, 40)} by ${time}, or ${bulb} turns red`
@@ -341,7 +355,7 @@ function lightRuleActions(
       throw err
     }
   })
-  return [read as ActionImpl, write as ActionImpl]
+  return [read, write]
 }
 
 /** The hub's "Try it" box is one chat on the hub channel. */
@@ -421,10 +435,7 @@ export class AssistantActions implements ActionSource {
     const lr = deps.lightRules
     const light = lr === undefined ? [] : lightRuleActions(lr, proposals)
     this.#actions = new Map<string, ActionImpl>(
-      [rules, propose, ask, reset, ...stats, ...light].map((a) => [
-        a.contract.name,
-        a as ActionImpl,
-      ]),
+      [rules, propose, ask, reset, ...stats, ...light].map((a) => [a.contract.name, a]),
     )
   }
 
