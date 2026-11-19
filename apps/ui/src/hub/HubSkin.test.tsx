@@ -1,0 +1,113 @@
+// @vitest-environment jsdom
+// The hub's console skin (#702): on only with the `console` gate style, and a portal's empty
+// section folded to one line, on a fake core with invented portals.
+import { CoreClient } from '@silas/sdk/client'
+import { CoreProvider } from '@silas/sdk/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { Hub } from './Hub.tsx'
+import { PortalPage } from './PortalPage.tsx'
+import { HubSkin } from './skin.ts'
+
+const portal = (id: string, name: string, on = true) => ({
+  ...{ id, name, description: `${name}, invented.`, devOnly: false, widget: true, glyph: 'lamp' },
+  ...{ on, running: on },
+})
+
+const layout = (style: string) => ({
+  widgets: [{ widget: 'zorb-lamp', cluster: 'home' }],
+  dock: { monitor: 'primary', edge: 'right', gap: 0 },
+  monitors: null,
+  defaultClusters: {},
+  scene: {
+    mode: 'scene',
+    gate: { monitor: 'primary', corner: 'bottom-left', style, idleSize: 120, entryScale: 1 },
+    belt: { limit: 6, order: [] },
+    slots: { count: 0, views: [] },
+    focus: { open: 'click' },
+  },
+})
+
+/** Core answers `routes` by path; every other read is a 404. */
+function client(routes: Record<string, unknown>) {
+  const fetch: typeof globalThis.fetch = (input) => {
+    const path = new URL(input instanceof Request ? input.url : String(input)).pathname
+    const body = routes[path]
+    const status = body === undefined ? 404 : 200
+    return Promise.resolve(
+      new Response(JSON.stringify(body ?? { error: 'not_found' }), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
+  }
+  return new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
+}
+
+const ROUTES = {
+  '/v1/plugins/switches': {
+    plugins: [
+      portal('zorb-lamp', 'Example Lamp'),
+      portal('zorb-scale', 'Example Scale'),
+      portal('zorb-jar', 'Example Jar', false),
+    ],
+    restarting: false,
+  },
+  '/v1/portals/status': {
+    portals: [
+      { id: 'zorb-lamp', name: 'Example Lamp', status: { state: 'ready' } },
+      { id: 'zorb-scale', name: 'Example Scale', status: { state: 'needs-setup', step: 'Pair.' } },
+    ],
+  },
+}
+
+const show = (routes: Record<string, unknown>, ui: ReactNode) =>
+  render(<CoreProvider client={client(routes)}>{ui}</CoreProvider>)
+
+afterEach(() => {
+  cleanup()
+  location.hash = ''
+})
+
+describe('the hub in the console skin', () => {
+  it('is on only with the console gate style: the family and the mark on the root', async () => {
+    const door = show({ ...ROUTES, '/v1/layout': layout('door') }, <Hub />)
+    // The Home shelf comes from the layout read, so the gate style has been seen by then.
+    await screen.findByRole('heading', { name: 'Home' })
+    const root = door.container.firstElementChild
+    expect(root?.hasAttribute('data-hub-skin')).toBe(false)
+    expect(root?.hasAttribute('data-wb-family')).toBe(false)
+    expect(screen.getByRole('main').getAttribute('data-wb-family')).toBe('glass')
+    cleanup()
+
+    const skin = show({ ...ROUTES, '/v1/layout': layout('console') }, <Hub />)
+    const on = skin.container.firstElementChild
+    await waitFor(() => {
+      expect(on?.getAttribute('data-hub-skin')).toBe('console')
+    })
+    expect(on?.getAttribute('data-wb-family')).toBe('console')
+    expect(screen.getByRole('main').getAttribute('data-wb-family')).toBe('console')
+  })
+
+  it('folds a portal page’s empty section to one line', async () => {
+    const master = {
+      ...{ id: 'zorb-lamp', name: 'Example Lamp', wants: [], nudges: [], memory: false },
+      ...{ may: [{ action: 'zorb-lamp.poke', may: 'ask', mutates: true }], catalog: [] },
+    }
+    show(
+      { ...ROUTES, '/v1/masters': { masters: [master] } },
+      <HubSkin.Provider value>
+        <PortalPage id="zorb-lamp" />
+      </HubSkin.Provider>,
+    )
+    const line = await screen.findByText('No goals')
+    const goals = line.closest('section')
+    expect(goals?.id).toBe('goals')
+    expect(goals?.hasAttribute('data-folded')).toBe(true)
+    expect(goals?.textContent).toBe('Goals and timesNo goals')
+    const may = screen.getByRole('region', { name: 'What Silas may do' })
+    expect(may.hasAttribute('data-folded')).toBe(false)
+    expect(within(may).getByText('zorb-lamp.poke')).toBeTruthy()
+  })
+})

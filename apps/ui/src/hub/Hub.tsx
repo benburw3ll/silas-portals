@@ -9,12 +9,14 @@ import { AutomationsPage } from './AutomationsPage.tsx'
 import { DesktopPage } from './DesktopPage.tsx'
 import plate from '../screen.module.css'
 import styles from './Hub.module.css'
+import sk from './HubSkin.module.css'
 import { INBOX } from './Inbox.tsx'
 import { PageIcon } from './PageIcon.tsx'
 import { PortalPage } from './PortalPage.tsx'
 import { PortalsPage } from './PortalsPage.tsx'
 import { hubRoute, type OwnerPageId, type PageId } from './route.ts'
 import { SettingsPage } from './SettingsPage.tsx'
+import { cx, HubSkin, useConsoleGate, useHubSkin } from './skin.ts'
 import { SystemPage } from './SystemPage.tsx'
 import { UsagePage } from './UsagePage.tsx'
 
@@ -53,12 +55,13 @@ const PAGE_IDS = Object.keys(PAGES)
 /** Which build core runs, for bug reports: its commit, or "dev" from source (#191). */
 function Build() {
   const health = useCoreGet('/v1/health', Health)
+  const skin = useHubSkin()
   if (health.data?.build === undefined) return null
   const { version, build } = health.data
   const committed =
     build.commitTime === null ? '' : `, committed ${new Date(build.commitTime).toLocaleString()}`
   return (
-    <span className={styles.build} title={`Silas Portals ${version}${committed}`}>
+    <span className={skin ? sk.build : styles.build} title={`Silas Portals ${version}${committed}`}>
       build {build.id}
     </span>
   )
@@ -66,14 +69,15 @@ function Build() {
 
 /**
  * How many proposals wait for the owner's yes (#148): a gold stud on the Automations link, whose
- * page has the inbox at its top; none waiting, no stud.
+ * page has the inbox at its top (in the console skin, the number in amber); none waiting, none.
  */
 function WaitingCount() {
   const inbox = useCoreGet(INBOX, ProposalsView, { refetchMs: 60_000 })
+  const skin = useHubSkin()
   const n = inbox.data?.pending.length ?? 0
   if (n === 0) return null
   return (
-    <span className={styles.stud} title={`${String(n)} waiting in the inbox`}>
+    <span className={skin ? sk.count : styles.stud} title={`${String(n)} waiting in the inbox`}>
       {n}
       <span className={styles.hidden}> waiting</span>
     </span>
@@ -165,17 +169,22 @@ export function Hub({ scene = false }: { scene?: boolean }) {
     }
   }, [scene])
   const { Page } = PAGES[page] ?? OWNER_PAGES.portals
-  return (
+  // The console skin (#702): the root carries the console family and the mark, and the rail's parts
+  // take the skin's classes in place of the door's; off, every class and attribute is as before.
+  const skin = useConsoleGate()
+  const hub = (
     <div
-      className={scene ? `${styles.hub} ${plate.plate}` : styles.hub}
+      className={cx(styles.hub, skin && sk.root, scene && (skin ? sk.plate : plate.plate))}
       data-scene={scene ? '' : undefined}
+      data-wb-family={skin ? 'console' : undefined}
+      data-hub-skin={skin ? 'console' : undefined}
     >
-      <header className={styles.rail}>
-        <div className={styles.brand}>
+      <header className={skin ? sk.side : styles.rail}>
+        <div className={skin ? sk.brand : styles.brand}>
           <i aria-hidden="true" />
           {scene ? <h1>{SCENE_HEADING}</h1> : <span>Silas Portals</span>}
         </div>
-        <nav ref={nav} className={styles.nav} aria-label="Hub pages">
+        <nav ref={nav} className={skin ? sk.nav : styles.nav} aria-label="Hub pages">
           {Object.entries(PAGES).map(([id, { label }]) => (
             <a
               key={id}
@@ -183,7 +192,7 @@ export function Hub({ scene = false }: { scene?: boolean }) {
               title={label}
               aria-current={id === page ? 'page' : undefined}
             >
-              <span className={styles.socket}>
+              <span className={skin ? sk.glyph : styles.socket}>
                 <PageIcon page={id as PageId} />
               </span>
               <span className={styles.navLabel}>{label}</span>
@@ -196,7 +205,7 @@ export function Hub({ scene = false }: { scene?: boolean }) {
           {scene && (
             <button
               type="button"
-              className={styles.leave}
+              className={skin ? sk.leave : styles.leave}
               onClick={leave}
               aria-label="Leave the hub"
             >
@@ -207,7 +216,10 @@ export function Hub({ scene = false }: { scene?: boolean }) {
       </header>
       <div className={scene ? `${styles.wall} ${plate.scroll}` : styles.wall}>
         <TelegramNotice />
-        <main className={page === 'gallery' ? undefined : styles.main} data-wb-family="glass">
+        <main
+          className={page === 'gallery' ? undefined : styles.main}
+          data-wb-family={skin ? 'console' : 'glass'}
+        >
           <Suspense fallback={null}>
             {portal === null ? <Page /> : <PortalPage key={portal} id={portal} />}
           </Suspense>
@@ -215,4 +227,5 @@ export function Hub({ scene = false }: { scene?: boolean }) {
       </div>
     </div>
   )
+  return <HubSkin.Provider value={skin}>{hub}</HubSkin.Provider>
 }
