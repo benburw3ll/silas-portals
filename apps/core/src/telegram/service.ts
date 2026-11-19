@@ -46,12 +46,12 @@ import {
   type TelegramClient,
   type TgUpdate,
 } from './client.ts'
-import type { Rerun, TelegramDispatch } from './dispatch.ts'
+import type { AlbumClaim, Rerun, TelegramDispatch } from './dispatch.ts'
 import type { TelegramJournal, Unfinished } from './journal.ts'
 import { keptLine, ownLocationOf, type TelegramLocations } from './location.ts'
 import { deliver, esc, type Reply } from './format.ts'
 import { EDITED_LINE, FAILED_LINE, kindOf, quotedOf, unreadLine, wordsOf } from './kinds.ts'
-import { ALBUM_LINE, sentPhotoOf } from './photos.ts'
+import { ALBUM_LINE, ALBUM_LOST_LINE, sentPhotoOf, type SentPhoto } from './photos.ts'
 import { sentVoiceOf } from './voice.ts'
 import { SEND_BUDGET_MS } from './send.ts'
 import type { TelegramMode, TelegramStore } from './store.ts'
@@ -81,8 +81,21 @@ export const TURN_GRACE_MS = SEND_BUDGET_MS
  */
 export const STOP_FINISH_MS = 2_000
 export const STOP_TELL_MS = 1_000
-/** How many albums core remembers, to answer only the first photo of each (#211). */
+/** How many albums core remembers (#211, #678), and how many it remembers it forgot. */
 const ALBUMS_KEPT = 50
+
+/** An album seen lately (#678), in memory only. */
+interface Album {
+  /** What became of its first photo: undefined until it ran, null when no portal claimed it. */
+  claim: AlbumClaim | null | undefined
+  /** Its photos waiting in the turn lane: while any are, a claimed photo's reply is held. */
+  queued: number
+  /** The reply held for the album's one reply, and how many of its photos couldn't be read. */
+  held: Reply | null
+  missed: number
+  /** Whether the owner got ALBUM_LINE (an album no portal claimed). */
+  told: boolean
+}
 /** How often done journal rows are pruned while core runs. */
 const PRUNE_EVERY_MS = 60 * 60_000
 /**
@@ -247,8 +260,10 @@ export class TelegramService {
   #lastOk: number | null = null
   /** The next poll takes only what is waiting, and its presses are late (#86). */
   #catchingUp = true
-  /** Albums seen lately (#211), and whether the owner was told only the first photo is read. */
-  readonly #albums = new Map<string, boolean>()
+  /** Albums seen lately (#211, #678), oldest first. */
+  readonly #albums = new Map<string, Album>()
+  /** Albums core let go of (past ALBUMS_KEPT, or lost in a restart): their photos aren't read. */
+  readonly #forgotten = new Set<string>()
   /** The live pairing code (#297): in this process's memory only, never stored or logged. */
   #pairing: { code: string; expires: Date; refusals: number } | null = null
   /** Refusals while no code was live, for the log's count. */
@@ -582,23 +597,54 @@ export class TelegramService {
     if (m !== undefined) {
       const photo = sentPhotoOf(m)
       if (photo !== undefined) {
-        // An album comes as one message per photo; the first is answered, and the rest get one
-        // line between them, so an album is never a turn per photo.
-        const album = m.media_group_id
-        if (album !== undefined) {
-          const told = this.#albums.get(album)
-          if (told === true) return false
-          this.#albums.set(album, told === false)
-          if (this.#albums.size > ALBUMS_KEPT) {
-            const oldest = this.#albums.keys().next().value
-            if (oldest !== undefined) this.#albums.delete(oldest)
-          }
-          if (told === false) {
-            // Done at once in the journal: after a crash it is neither answered again nor
-            // fetched as a first photo, since the albums seen before are gone with the memory.
-            this.#line(chat, kind, { text: ALBUM_LINE })
+        // An album comes as one message per photo, each its own task in the turn lane (#678).
+        const group = m.media_group_id
+        if (group !== undefined) {
+          const album = this.#albums.get(group)
+          if (album === undefined && (recovered || this.#forgotten.has(group))) {
+            // Its first photo's outcome went with the memory: not fetched as a first photo, and
+            // done at once in the journal. Its later photos, new or taken in again, are the same.
+            this.#forget(group)
+            this.#log.info('a photo of an album core no longer knows')
+            this.#line(chat, kind, { text: ALBUM_LOST_LINE })
             return false
           }
+          if (album !== undefined) {
+            album.queued++
+            const later = (signal: AbortSignal) => this.#albumPhoto(chat, photo, album, signal)
+            this.#enqueue('turn', chat, kind, later, 0, id)
+            return true
+          }
+          const first: Album = { claim: undefined, queued: 1, held: null, missed: 0, told: false }
+          this.#albums.set(group, first)
+          if (this.#albums.size > ALBUMS_KEPT) {
+            const oldest = this.#albums.keys().next().value
+            if (oldest !== undefined) this.#forget(oldest)
+          }
+          // It may run a turn, so it waits its turn, and late is decided when it gets there.
+          this.#enqueue(
+            'turn',
+            chat,
+            kind,
+            (signal) => {
+              first.queued--
+              return this.#dispatch.photo(chat, photo, signal, this.#lateOf(m.date), {
+                // A first that outlived its turn, once ALBUM_LINE went out, claims nothing more.
+                outcome: (claim) => {
+                  first.claim = first.told ? null : claim
+                },
+                // Never held once core stops: the photos behind it won't start to send it.
+                hold: (reply) => {
+                  if (first.queued === 0 || first.told || this.#closing) return false
+                  first.held = reply
+                  return true
+                },
+              })
+            },
+            0,
+            id,
+          )
+          return true
         }
         // It may run a turn, so it waits its turn, and late is decided when it gets there.
         this.#enqueue(
@@ -709,6 +755,48 @@ export class TelegramService {
       return true
     }
     return false
+  }
+
+  /**
+   * A later photo of an album (#678), in its turn. Its first claimed: fetched and run on the same
+   * command and argument, and its reply held while another photo of the album waits behind it;
+   * the last sends the album's one reply. Otherwise not fetched: ALBUM_LINE, once per album.
+   */
+  async #albumPhoto(
+    chat: number,
+    photo: SentPhoto,
+    album: Album,
+    signal: AbortSignal,
+  ): Promise<void> {
+    album.queued--
+    const claim = album.claim
+    // Unknown still means its first outlived its deadline: no portal is sure, so none is assumed.
+    if (claim === undefined || claim === null) {
+      if (album.told) return
+      album.told = true
+      await deliver(this.#client, chat, { text: ALBUM_LINE }, this.#log)
+      return
+    }
+    const reply = await this.#dispatch.albumPhoto(photo, claim, signal)
+    if (reply === null) album.missed++
+    else album.held = reply
+    if (album.queued > 0 && !this.#closing) return
+    const { held, missed } = album
+    album.held = null
+    album.missed = 0
+    this.#log.info({ missed }, 'answered a Telegram album')
+    await this.#dispatch.albumReply(chat, held, missed)
+  }
+
+  /** Lets an album go: a photo of it that comes later isn't read. */
+  #forget(group: string): void {
+    this.#albums.delete(group)
+    this.#forgotten.delete(group)
+    this.#forgotten.add(group)
+    if (this.#forgotten.size > ALBUMS_KEPT) {
+      const oldest = this.#forgotten.values().next().value
+      if (oldest !== undefined) this.#forgotten.delete(oldest)
+    }
   }
 
   /** Whether a message sent at `date` (Unix seconds) is late now; one with no date isn't. */
@@ -848,6 +936,9 @@ export class TelegramService {
         continue
       }
       cut++
+      // Its album's outcome went with the memory: the rest of it, new or not, isn't read (#678).
+      const group = u.message?.media_group_id
+      if (group !== undefined) this.#forget(group)
       this.#enqueue(
         'turn',
         chat,
@@ -923,9 +1014,14 @@ const chatOf = (u: TgUpdate): number | undefined =>
  */
 function rerunOf(u: TgUpdate): Rerun | null {
   const m = u.message
-  // A photo is run again from Telegram's copy: core never kept the bytes (#211).
+  // A photo is run again from Telegram's copy: core never kept the bytes (#211). An album's
+  // isn't, by itself (#678).
   const photo = m === undefined ? undefined : sentPhotoOf(m)
-  if (photo !== undefined) return { sentPhoto: photo }
+  if (photo !== undefined) {
+    return m?.media_group_id === undefined
+      ? { sentPhoto: photo }
+      : { sentPhoto: photo, album: true }
+  }
   // A voice note is never transcribed or run again by itself (#212), caption or not.
   if (m?.voice !== undefined) return { voice: true }
   const words = m === undefined ? undefined : wordsOf(m)

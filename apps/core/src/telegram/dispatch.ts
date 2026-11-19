@@ -32,6 +32,7 @@ import { CONFIRM_CALLBACK, type ConfirmService } from '../confirm/service.ts'
 import type { DailySummary } from '../daily/summary.ts'
 import { findingText, MAX_FINDING_CHARS, type FindingsStore } from '../findings/store.ts'
 import type { Logger } from '../log.ts'
+import type { PluginCommand } from '../plugins/registry.ts'
 import { addDays, ago, dayName, isDayKey } from '../time.ts'
 import type { TelegramClient, TgMessage, TgUpdate, TgVoice } from './client.ts'
 import { automationsReply, type AutomationsDoor } from './automations.ts'
@@ -174,8 +175,9 @@ const PHOTO_KIND = 'photo'
 /** Questions about an update a stop or a crash cut off (#202). */
 const RERUN_KIND = 'rerun'
 const RerunPayload = z.union([
-  // First: the text variant would read a photo's payload as a message with no words.
-  z.object({ sentPhoto: SentPhoto }),
+  // First: the text variant would read a photo's payload as a message with no words. A photo of
+  // an album (#678) is never run again alone: its portal was its first photo's caption's.
+  z.object({ sentPhoto: SentPhoto, album: z.literal(true).optional() }),
   // A voice note (#212): core keeps neither its audio nor its text, so it is never run again.
   z.object({ voice: z.literal(true) }),
   z.object({ text: z.string(), quoted: z.string().optional() }),
@@ -213,6 +215,24 @@ const clip = (s: string): string => (s.length > SHOWN_CHARS ? `${s.slice(0, SHOW
 
 /** An error's name for the log, never its message. */
 const errorName = (err: unknown): string => (err instanceof Error ? err.name : typeof err)
+
+/** The portal command that claimed an album's first photo, and its argument (#678). */
+export interface AlbumClaim {
+  command: PluginCommand
+  arg: string
+}
+
+/** An album's first photo (#678): what became of it, and whether a claimed one's reply waits. */
+export interface AlbumFirst {
+  /** Its portal's claim, or null when none took it (Silas, a finding, too big, failed, late). */
+  outcome(claim: AlbumClaim | null): void
+  /** A claimed photo's reply: true when the album keeps it for its one reply, unsent here. */
+  hold(reply: Reply): boolean
+}
+
+/** The line an album's one reply ends with when some of its photos couldn't be read (#678). */
+export const albumMissedLine = (n: number): string =>
+  `${String(n)} photo${n === 1 ? '' : 's'} of that album couldn't be read.`
 
 /** How a late message or press is introduced. */
 const lateLead = (late: Late): string =>
@@ -343,9 +363,15 @@ export class TelegramDispatch {
     const wrote = ran.filter((r) => r.writes && r.outcome !== 'failed').length
     this.#log.info({ ran: ran.length, wrote }, 'told the owner about a cut-off update')
     const claimed = 'data' in what && what.data.startsWith(CONFIRM_CALLBACK)
-    // A voice note has nothing to run again with: core kept neither its audio nor its text.
-    if (this.#confirms === null || claimed || 'voice' in what) {
-      const again = claimed ? 'Ask me again if you still want it.' : 'Send it again to run it.'
+    // A voice note has nothing to run again with: core kept neither its audio nor its text. An
+    // album's photo (#678) would go by its own caption alone, not its album's.
+    const album = 'sentPhoto' in what && what.album === true
+    if (this.#confirms === null || claimed || 'voice' in what || album) {
+      const again = claimed
+        ? 'Ask me again if you still want it.'
+        : album
+          ? "Send it again with the album's caption to run it."
+          : 'Send it again to run it.'
       await deliver(this.#client, chat, { text: `${text}\n${again}` }, this.#log)
       return
     }
@@ -467,31 +493,39 @@ export class TelegramDispatch {
    * and otherwise goes to Silas as an image, its cost reserved against the caps like any call.
    * It is held in memory only: a portal that claims it may keep it with ctx.blobs; chat memory
    * keeps "[photo] <caption>". A late one (#86) isn't fetched: the owner is asked first.
+   * `album`: it is an album's first photo (#678), told what became of it; a claimed one's reply
+   * may wait for the album's one reply.
    */
   async photo(
     chat: number,
     sent: SentPhoto,
     signal: AbortSignal,
     late: Late | null = null,
+    album?: AlbumFirst,
   ): Promise<void> {
     const t0 = performance.now()
     const name: LogName = { command: 'photo', via: 'photo' }
     const after: Reply[] = []
-    const got = { bytes: 0 }
+    const got: { bytes: number; claim: AlbumClaim | null } = { bytes: 0, claim: null }
     let reply: Reply
     try {
       reply = await this.#photo(chat, sent, signal, name, late, after, got)
     } catch (err) {
+      // A claim stands though its run failed: the album's other photos still go to its portal.
+      album?.outcome(got.claim)
       await this.#failed(chat, name, err, t0, signal)
       return
     }
-    const landed = await this.#send(chat, reply)
+    album?.outcome(got.claim)
+    const held = got.claim !== null && album?.hold(reply) === true
+    const landed = held ? false : await this.#send(chat, reply)
     for (const next of after) await deliver(this.#client, chat, next, this.#log)
     this.#log.info(
       {
         ...name,
         ok: true,
         sent: landed,
+        ...(held ? { held } : {}),
         ms: Math.round(performance.now() - t0),
         bytes: got.bytes,
         inChars: sent.caption.length,
@@ -501,6 +535,49 @@ export class TelegramDispatch {
     )
   }
 
+  /**
+   * A later photo of an album whose first a portal claimed (#678): fetched under the size cap and
+   * run on the same command with the first's argument, with no claim of its own and no AI. Its
+   * own caption goes with it as is. Nothing is sent: the album's one reply is the caller's. Null
+   * when it couldn't be read or its run failed. Never throws.
+   */
+  async albumPhoto(sent: SentPhoto, claim: AlbumClaim, signal: AbortSignal): Promise<Reply | null> {
+    const t0 = performance.now()
+    const name = { command: `/${claim.command.def.command}`, via: 'album' }
+    const commands = this.#commands
+    try {
+      const fetched = await fetchPhoto(this.#client, sent.sizes, signal)
+      if (!fetched.ok) {
+        const error = fetched.why === 'failed' ? errorName(fetched.error) : undefined
+        this.#log.info({ ...name, ok: false, why: fetched.why, error }, 'telegram photo declined')
+        return null
+      }
+      if (commands === null) return null
+      const photo = { ...fetched.photo, caption: sent.caption }
+      const reply = await commands.runPhoto(claim.command, claim.arg, photo, signal)
+      const ms = Math.round(performance.now() - t0)
+      this.#log.info({ ...name, ok: true, ms, bytes: photo.data.length }, 'telegram photo')
+      return reply
+    } catch (err) {
+      // Its name and code only: a portal's error may carry a row's data.
+      const code = err instanceof ActionError ? err.code : undefined
+      const ms = Math.round(performance.now() - t0)
+      this.#log.info({ ...name, ok: false, error: errorName(err), code, ms }, 'telegram photo')
+      return null
+    }
+  }
+
+  /**
+   * An album's one reply (#678): the last reply its portal gave, with one line when some of its
+   * photos couldn't be read; the line alone when none could.
+   */
+  async albumReply(chat: number, reply: Reply | null, missed: number): Promise<void> {
+    if (reply === null && missed === 0) return
+    const line = missed === 0 ? null : albumMissedLine(missed)
+    const text = [reply?.text ?? '', line ?? ''].filter((s) => s !== '').join('\n')
+    await this.#send(chat, { ...(reply ?? {}), text })
+  }
+
   async #photo(
     chat: number,
     sent: SentPhoto,
@@ -508,7 +585,7 @@ export class TelegramDispatch {
     name: LogName,
     late: Late | null,
     after: Reply[],
-    got: { bytes: number },
+    got: { bytes: number; claim: AlbumClaim | null },
   ): Promise<Reply> {
     // A finding in the caption (#505) is saved as typed words, before anything is fetched: the
     // photo isn't kept, and no claim or Silas sees it.
@@ -540,6 +617,7 @@ export class TelegramDispatch {
     if (commands !== null && claimed !== null) {
       name.command = `/${claimed.command.def.command}`
       name.via = 'claim'
+      got.claim = claimed
       return await commands.runPhoto(claimed.command, claimed.arg, photo, signal)
     }
     // The caption may still be a portal's keyword or a command, as it was before photos were
