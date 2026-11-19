@@ -1,0 +1,1 @@
+ALTER TABLE `hue_locks` ADD `back_after` text;

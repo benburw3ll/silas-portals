@@ -604,3 +604,99 @@ describe('neighbours of a lock (#489)', () => {
     }
   })
 })
+
+describe('back after (#672)', () => {
+  const to = (s: ReturnType<typeof setup>, id: string) =>
+    s.puts().filter((c) => c.path === `/lights/${id}/state`).length
+
+  it('turns at once the first time, then sets a changed light back only after its minutes', async () => {
+    const s = setup()
+    const backAfter = { '21': 5, '22': 5, '23': 0 }
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 4, backAfter })
+    // The first turn is never delayed: 21 at once, 22 when due at 2 minutes.
+    expect(s.state('21').xy).toEqual(RED)
+    await s.poll(at(1))
+    // During the fade a light that showed red and is switched off is set back at once.
+    s.state('21').on = false
+    await s.poll(at(2))
+    expect(s.state('21').on).toBe(true)
+    expect(s.state('22')).toMatchObject({ on: true, xy: RED })
+    await s.poll(at(4))
+    expect((await s.db.select().from(locks))[0]?.backAfter).toEqual(backAfter)
+    // Held. Switched off: 21 waits five minutes from the poll that first saw it; 23 (0) at once.
+    s.state('21').on = false
+    s.state('23').bri = 120
+    const before = to(s, '21')
+    await s.poll(at(5))
+    expect([s.state('21').on, s.state('23').bri]).toEqual([false, 1])
+    await s.poll(at(9.9))
+    expect(to(s, '21')).toBe(before)
+    await s.poll(at(10))
+    expect(s.state('21')).toMatchObject({ on: true, xy: RED })
+    // Set back, the wait is forgotten: the next change waits its five minutes afresh.
+    s.state('21').on = false
+    await s.poll(at(11))
+    await s.poll(at(15.9))
+    expect(s.state('21').on).toBe(false)
+    await s.poll(at(16))
+    expect(s.state('21').on).toBe(true)
+  })
+
+  it('with null leaves a changed light until the lock ends, then puts it back to its original', async () => {
+    const s = setup()
+    await s.run('hue.lock', {
+      lights: ['21'],
+      key: KEY_A,
+      fadeMinutes: 0,
+      backAfter: { '21': null },
+    })
+    await s.poll(at(1))
+    s.state('21').on = false
+    const before = to(s, '21')
+    for (const m of [2, 30, 120]) await s.poll(at(m))
+    expect(to(s, '21')).toBe(before)
+    expect(s.state('21').on).toBe(false)
+    await s.run('hue.unlock', { key: KEY_A }, at(121))
+    expect(s.state('21')).toMatchObject({ on: true, bri: 200, colormode: 'ct', ct: 300 })
+  })
+
+  it('writes nothing to a light after its lock ended, whatever was waiting', async () => {
+    const s = setup()
+    await s.run('hue.lock', { lights: ['21'], key: KEY_A, fadeMinutes: 0, backAfter: { '21': 5 } })
+    await s.poll(at(1))
+    s.state('21').on = false
+    await s.poll(at(2))
+    expect(s.state('21').on).toBe(false)
+    await s.run('hue.unlock', { key: KEY_A }, at(3))
+    await s.poll(at(3.1))
+    expect(await s.db.select().from(locks)).toEqual([])
+    // The owner switches it off after the restore: the five minutes pass, and nothing writes it.
+    s.state('21').on = false
+    const n = s.puts().length
+    for (const m of [7, 8, 30]) await s.poll(at(m))
+    expect(s.puts()).toHaveLength(n)
+    expect(s.state('21').on).toBe(false)
+  })
+
+  it('takes whole minutes up to 120 for bridge light ids, at most 50', () => {
+    const ok = { room: '7', key: KEY_A }
+    expect(lock.input.safeParse({ ...ok, backAfter: { '21': 120, '22': null } }).success).toBe(true)
+    const many = Object.fromEntries(Array.from({ length: 51 }, (_, i) => [String(i + 1), 1]))
+    for (const backAfter of [{ '21': 121 }, { '21': 1.5 }, { '21': -1 }, { lamp: 1 }, many]) {
+      expect(lock.input.safeParse({ ...ok, backAfter }).success).toBe(false)
+    }
+  })
+})
+
+describe('back after with two holders (#672)', () => {
+  it('waits the shortest any holder gives: a lock that does not name the light gives 0', async () => {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0, backAfter: { '21': null } })
+    await s.run('hue.lock', { lights: ['21'], key: KEY_B, fadeMinutes: 0 })
+    await s.poll(at(1))
+    await s.poll(at(2))
+    s.state('21').on = false
+    await s.poll(at(3))
+    expect(s.state('21').on).toBe(true)
+  })
+})

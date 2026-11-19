@@ -12,6 +12,10 @@
 //   in the colour with no row for a later poll to end it.
 // - Every step that reads and writes these tables runs one at a time (`serial`), so a lock, an
 //   unlock and the poll never interleave between a read and the write that depends on it.
+// Back after (#672): a lock's `backAfter` gives a light minutes to wait, once it has shown the
+// lock's state and is then found changed, before the keep step sets it back. The wait is only a
+// skip inside the keep step of an active lock: nothing is scheduled, so nothing can land after
+// the lock ends, and the restore is untouched.
 // Logs and events carry room ids, light counts and times only: never names, keys or snapshots.
 import { createHash } from 'node:crypto'
 import { ActionError, type PluginContext } from '@silas/sdk'
@@ -84,6 +88,26 @@ function snapshotOf(row: RoomRow): Record<string, SnapLight> {
   for (const [id, value] of Object.entries(raw)) {
     const parsed = SnapLightSchema.safeParse(value)
     if (LIGHT_ID.test(id) && parsed.success) out[id] = snapOf(parsed.data)
+  }
+  return out
+}
+
+/** The highest wait `hue.lock` takes, in minutes. */
+const MAX_BACK_AFTER = 120
+
+/**
+ * A lock's waits as stored: per light id, minutes or null (never). A light the record doesn't
+ * name, or an entry that doesn't read, is left out: that light is set back at once, as before.
+ */
+function backAfterOf(row: Lock): Record<string, number | null> {
+  const out: Record<string, number | null> = {}
+  const raw: unknown = row.backAfter
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return out
+  for (const [id, v] of Object.entries(raw)) {
+    if (!LIGHT_ID.test(id)) continue
+    if (v === null || (Number.isInteger(v) && v >= 0 && v <= MAX_BACK_AFTER)) {
+      out[id] = v as number | null
+    }
   }
   return out
 }
@@ -206,6 +230,11 @@ function holdingOf(roomRows: readonly RoomRow[], rows: readonly Lock[]) {
       first.set(r.room, r)
     }
   }
+  // Each active scope's lock rows' waits (#672).
+  const waits = new Map<string, Record<string, number | null>[]>()
+  for (const r of rows) {
+    if (r.state !== 'restoring') waits.set(r.room, [...(waits.get(r.room) ?? []), backAfterOf(r)])
+  }
   const holders = new Map<string, string[]>()
   for (const rr of roomRows) {
     if (!first.has(rr.room)) continue
@@ -231,6 +260,24 @@ function holdingOf(roomRows: readonly RoomRow[], rows: readonly Lock[]) {
     heldElsewhere: (scope: string, id: string) => (holders.get(id) ?? []).some((s) => s !== scope),
     /** Every light an active lock holds now. */
     held: () => new Set(holders.keys()),
+    /**
+     * How many minutes a changed light waits before it is set back: the shortest any active lock
+     * holding it gives (one that doesn't name it gives 0); null when every one says never.
+     */
+    waitOf: (id: string): number | null => {
+      let min = Number.POSITIVE_INFINITY
+      let any = false
+      for (const scope of holders.get(id) ?? []) {
+        for (const w of waits.get(scope) ?? []) {
+          any = true
+          const v = Object.hasOwn(w, id) ? w[id] : 0
+          // Null is never.
+          min = Math.min(min, v ?? Number.POSITIVE_INFINITY)
+        }
+      }
+      if (!any) return 0
+      return min === Number.POSITIVE_INFINITY ? null : min
+    },
   }
 }
 
@@ -261,6 +308,15 @@ export interface LockInput {
   key: string
   fadeMinutes: number
   colour: string
+  /** Per light id, the minutes a changed light waits before it is set back (#672). */
+  backAfter?: Readonly<Record<string, number | null>> | undefined
+}
+
+/** What every keep step in one pass shares. */
+interface Shared {
+  colourOf: (id: string) => string | undefined
+  waitOf: (id: string) => number | null
+  writtenNow: Set<string>
 }
 
 export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge>) {
@@ -285,12 +341,34 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
    * every light that isn't back.
    */
   const restores = new Map<string, { failed: Set<string>; passes: number }>()
+  /**
+   * Back after (#672), in memory only (a restart starts the waits again):
+   * - `shown`: lights a keep step found showing their lock's state since that lock started here;
+   * - `changedAt`: when a keep step first found a shown light reachable and changed;
+   * - `watched`: scopes this process saw start or in their `locking` phase. A scope it never
+   *   saw so (a restart while held) counts each light as shown, so a changed one waits.
+   */
+  const shown = new Set<string>()
+  const changedAt = new Map<string, number>()
+  const watched = new Set<string>()
+
+  /** A new lock on these lights: what was seen of them before counts no more. */
+  function startFresh(scope: string, ids: readonly string[]) {
+    for (const id of ids) {
+      misses.delete(id)
+      shown.delete(id)
+      changedAt.delete(id)
+    }
+    watched.add(scope)
+  }
 
   /**
    * Each due light that doesn't show the lock's colour (or dim) is set to it. A light another
    * active lock holds too shows the oldest holder's colour (`colourOf`), and one already written
    * in this step (`writtenNow`: the readings are taken once a step) isn't written again.
-   * Answers the writes.
+   * Once the lock is held, a light that has shown its state and is found changed waits its
+   * minutes (`waitOf`, #672) from when this step first saw it so; a waiting light gets no write,
+   * so it adds no miss. Answers the writes.
    */
   async function keepRoom(
     ctx: PluginContext,
@@ -300,14 +378,18 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
     rows: readonly Lock[],
     groups: Groups,
     lights: Lights,
-    shared: { colourOf: (id: string) => string | undefined; writtenNow: Set<string> },
+    shared: Shared,
   ): Promise<number> {
     const now = ctx.now().getTime()
     const order = orderOf(snapshot, groups, room)
     const { colour } = oldest(rows)
+    // The first turn is never delayed: no wait while every lock on the scope is still locking.
+    const settled = rows.some((r) => r.state === 'held')
+    if (!settled) watched.add(room)
     let set = 0
     let failed = 0
     let unreachable = 0
+    let waiting = 0
     for (const [i, id] of order.entries()) {
       const light = lights[id]
       const snap = snapshot[id]
@@ -318,12 +400,27 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
       if (t.kind === 'none') continue
       if (shows(light.state, t)) {
         misses.delete(id)
+        shown.add(id)
+        changedAt.delete(id)
         continue
       }
       // An unreachable light is tried again each poll.
       if (light.state.reachable === false) {
         unreachable++
         continue
+      }
+      // Changed after it showed the state: it waits its minutes, counted from the first step
+      // that saw it reachable and changed; null waits until the lock ends.
+      if (settled && (shown.has(id) || !watched.has(room))) {
+        const wait = shared.waitOf(id)
+        if (wait !== 0) {
+          const since = changedAt.get(id) ?? now
+          changedAt.set(id, since)
+          if (wait === null || now - since < wait * 60_000) {
+            waiting++
+            continue
+          }
+        }
       }
       const st = light.state
       const reading = JSON.stringify([st.on, st.colormode, st.xy, st.bri])
@@ -333,13 +430,15 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
       if (await put(bridge, id, t.body)) {
         set++
         shared.writtenNow.add(id)
+        // Set back: a change seen after this write waits its minutes afresh.
+        changedAt.delete(id)
         misses.set(id, { reading, count: count + 1 })
         if (count + 1 === STUCK_AFTER) ctx.log.info({ room }, 'a light does not take the lock')
       } else failed++
     }
     if (set > 0) ctx.log.info({ room, set, failed }, 'lock kept')
-    else if (failed > 0 || unreachable > 0)
-      ctx.log.debug({ room, failed, unreachable }, 'lock waits')
+    else if (failed > 0 || unreachable > 0 || waiting > 0)
+      ctx.log.debug({ room, failed, unreachable, waiting }, 'lock waits')
     return set
   }
 
@@ -392,6 +491,7 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
       ctx.db.delete(lockRooms).where(eq(lockRooms.room, room)).returning({ room: lockRooms.room }),
     ])
     restores.delete(room)
+    watched.delete(room)
     if (!Array.isArray(gone) || gone.length === 0) return
     if (gaveUp) ctx.log.warn({ room }, 'lock ended: the room was not all put back in time')
     else ctx.log.info({ room }, 'lock ended: the room is back')
@@ -447,12 +547,12 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
   }
 
   /** What a keep step outside the poll needs, from the rows as they are now. */
-  async function sharedNow(ctx: PluginContext) {
+  async function sharedNow(ctx: PluginContext): Promise<Shared> {
     const holding = holdingOf(
       await ctx.db.select().from(lockRooms),
       await ctx.db.select().from(locks),
     )
-    return { colourOf: holding.colourOf, writtenNow: new Set<string>() }
+    return { colourOf: holding.colourOf, waitOf: holding.waitOf, writtenNow: new Set<string>() }
   }
 
   /** Which rooms or zones a lock holds a light of, as a test on a group's id and lights. */
@@ -541,6 +641,8 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
           colour,
           state: 'locking',
           restoreUntil: null,
+          // Kept on the row, so a restart keeps the choice (#672); the contract checked it.
+          backAfter: input.backAfter === undefined ? null : { ...input.backAfter },
         }
         const mine = roomRows.find((r) => r.room === scope)
         if (mine !== undefined) {
@@ -559,6 +661,7 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
             ctx.db.insert(locks).values(row),
           ])
           restores.delete(scope)
+          startFresh(scope, Object.keys(snapshot))
           ctx.log.info(
             { room: scope, lights: Object.keys(snapshot).length },
             'room locked while being put back',
@@ -590,7 +693,7 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
           ctx.db.insert(lockRooms).values({ room: scope, snapshot, takenAt: now.toISOString() }),
           ctx.db.insert(locks).values(row),
         ])
-        for (const id of Object.keys(snapshot)) misses.delete(id)
+        startFresh(scope, Object.keys(snapshot))
         ctx.emit(lockChanged, { roomId: scope, locked: true, at: now.toISOString() })
         ctx.log.info({ room: scope, lights: count, fadeMinutes }, 'room locked')
         // A light an older lock holds too shows that lock's colour.
@@ -650,7 +753,11 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
         // What colour each shared light shows, which lights this step wrote, and which lights a
         // restore leaves to another lock.
         const holding = holdingOf(roomRows, rows)
-        const shared = { colourOf: holding.colourOf, writtenNow: new Set<string>() }
+        const shared: Shared = {
+          colourOf: holding.colourOf,
+          waitOf: holding.waitOf,
+          writtenNow: new Set<string>(),
+        }
         const sentNow = new Set<string>()
         let changed = false
         for (const rr of roomRows) {

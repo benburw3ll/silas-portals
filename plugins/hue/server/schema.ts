@@ -63,6 +63,11 @@ export const locks = sqliteTable('hue_locks', {
   state: text('state', { enum: ['locking', 'held', 'restoring'] }).notNull(),
   /** UTC; null until restoring. */
   restoreUntil: text('restore_until'),
+  /**
+   * Per light id, the minutes a changed light waits before the lock sets it back (#672): 0 at
+   * once, null never while the lock holds. Null (or a light not named): at once.
+   */
+  backAfter: text('back_after', { mode: 'json' }).$type<Record<string, number | null>>(),
 })
 
 /**

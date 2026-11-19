@@ -324,7 +324,7 @@ export const lights = defineAction({
 export const lock = defineAction({
   name: 'hue.lock',
   description:
-    "Locks a room or zone, or single lights, in a colour, for the nudge engine: the lights turn to the colour one by one over fadeMinutes, and each poll sets back any that are changed or switched off, until hue.unlock puts every light back as it was. A light that shows only whites is dimmed instead. A lock given lights is a set of its own (with the room's lights when a room is given too) and puts back only its own lights; where another lock holds one of them, the older lock keeps it and it goes back when both have ended. Locking again with the same key changes nothing; a room sharing a light with another locked room or zone is refused.",
+    "Locks a room or zone, or single lights, in a colour, for the nudge engine: the lights turn to the colour one by one over fadeMinutes, and each poll sets back any that are changed or switched off (after backAfter's minutes for a light it names), until hue.unlock puts every light back as it was. A light that shows only whites is dimmed instead. A lock given lights is a set of its own (with the room's lights when a room is given too) and puts back only its own lights; where another lock holds one of them, the older lock keeps it and it goes back when both have ended. Locking again with the same key changes nothing; a room sharing a light with another locked room or zone is refused.",
   input: z
     .object({
       room: RoomId.optional().describe(
@@ -351,6 +351,13 @@ export const lock = defineAction({
         .regex(/^#(?!000000$)[0-9a-fA-F]{6}$/)
         .default('#ff0000')
         .describe('The colour, as #rrggbb (not black, which a light shows as white)'),
+      backAfter: z
+        .record(LightId, z.int().min(0).max(120).nullable())
+        .refine((r) => Object.keys(r).length <= 50, 'At most 50 lights.')
+        .optional()
+        .describe(
+          'Per light id: once it has shown the colour and is changed, the minutes before it is set back (0: at once; null: not while the lock holds). A light not named is set back at once.',
+        ),
     })
     .refine((i) => i.room !== undefined || i.lights !== undefined, 'Name a room or some lights.'),
   output: z.object({
