@@ -105,6 +105,8 @@ fn main() {
             scene::scene_pointer,
             scene::scene_collection,
             scene::scene_enter,
+            scene::scene_console,
+            scene::scene_bar,
             scene::hub_leave,
             scene::slot_expand,
             shortcuts::hotkeys_changed,

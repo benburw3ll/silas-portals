@@ -1346,8 +1346,6 @@ pub mod scene {
         /// The console's window region: rectangles only, each tile and the panel (the strip
         /// alone while closed), and the stage while a body is open on it. A body window has
         /// none. In physical px from the window's top-left.
-        // scene.rs sets it from #695's second part on.
-        #[allow(dead_code)]
         pub fn console_region(
             m: &Monitor,
             parts: &ConsoleParts,

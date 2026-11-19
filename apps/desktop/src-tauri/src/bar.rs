@@ -57,7 +57,26 @@ pub fn toggle(app: &AppHandle) {
         let _ = w.destroy();
         return;
     }
+    start_open(app);
+}
+
+/// The console's command bar control (scene.rs, scene_bar, #695): opens the bar as the hotkey
+/// does, but never closes it. Open already, or opening: nothing.
+pub fn show(app: &AppHandle) {
+    if OPENING.load(Ordering::SeqCst) || app.get_webview_window(BAR).is_some() {
+        return;
+    }
+    start_open(app);
+}
+
+/// Opens the bar off the caller's thread, unless an open is on its way already or the bar is
+/// open by the time this one claims the open.
+fn start_open(app: &AppHandle) {
     if OPENING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if app.get_webview_window(BAR).is_some() {
+        OPENING.store(false, Ordering::SeqCst);
         return;
     }
     let app = app.clone();
