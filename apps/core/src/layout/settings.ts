@@ -168,13 +168,31 @@ export const FocusOpen = z.enum(['hover', 'click'])
 export const Focus = z.strictObject({ open: FocusOpen })
 export type Focus = z.infer<typeof Focus>
 
-/** What a reader gets: the belt's order derived, filtered to the portals on, and cut to the limit. */
+/**
+ * Bodies kept open beside the console (#700, ADR-0038 decision 6): the owner's ordered list of
+ * portals, each once, at most four. It changes one portal at a time through
+ * `PUT /v1/layout/<portal>/kept` (store.ts `setKept`), never by replacing the part, so a keep from
+ * the hub and one from a body never undo each other.
+ */
+export const MAX_KEPT = 4
+export const KeptIds = z
+  .array(WidgetId)
+  .max(MAX_KEPT)
+  .refine((ids) => new Set(ids).size === ids.length, 'a portal is kept once')
+export const Kept = z.strictObject({ ids: KeptIds })
+export type Kept = z.infer<typeof Kept>
+
+/**
+ * What a reader gets: the belt's order derived, filtered to the portals on, and cut to the limit;
+ * the kept ids filtered to the portals on, in the saved order (the saved row keeps the others).
+ */
 export interface Scene {
   mode: SceneMode
   gate: Gate
   belt: { limit: number; order: string[] }
   slots: Slots
   focus: Focus
+  kept: Kept
 }
 
 // Proposed by #385, confirmed in the design page (docs/design/desktop-scene.md, sections 4 and 13).
@@ -191,15 +209,20 @@ export const DEFAULT_SCENE = {
   belt: { limit: 6, order: null },
   slots: { count: 3, views: [null, null, null] },
   focus: { open: 'click' },
+  kept: { ids: [] },
 } as const satisfies {
   mode: SceneMode
   gate: Gate
   belt: BeltRow
   slots: Slots
   focus: Focus
+  kept: Kept
 }
 
-/** The part a `PATCH /v1/layout/scene/<part>` or `cli layout scene set <part>` names. */
+/**
+ * The part a `PATCH /v1/layout/scene/<part>` or `cli layout scene set <part>` names. `kept` is
+ * not one: it changes one portal at a time (`PUT /v1/layout/<portal>/kept`, `cli layout keep`).
+ */
 export const ScenePart = z.enum(['mode', 'gate', 'belt', 'slots', 'focus'])
 export type ScenePart = z.infer<typeof ScenePart>
 
