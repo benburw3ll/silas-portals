@@ -1369,8 +1369,9 @@ pub mod scene {
         // The shell opens the kept windows from these in #700's next PR; until then the tests
         // are their only callers.
 
-        /// A kept body's largest size: the pane's (docs/design/desktop-console.md section 9).
-        /// A body that wants more scrolls inside.
+        /// A kept body's largest size, the pane's as the design page gives it (section 9; the
+        /// pane itself is a pixel less each way inside the panel's border). A body that wants
+        /// more scrolls inside.
         #[cfg_attr(not(test), allow(dead_code))]
         pub const KEPT_MAX_W: f64 = 656.0;
         #[cfg_attr(not(test), allow(dead_code))]
@@ -1383,11 +1384,12 @@ pub mod scene {
         /// the saved order: a first row right of the console, bottom-aligned with it, left to
         /// right 16 px apart; then rows across the work area above the console, its tiles and
         /// every row below, each bottom-aligned 16 px above the highest thing under it. A body
-        /// that doesn't fit the row it reaches starts the next; one that fits no fresh row
-        /// either is `None` (not shown), and the bodies after it carry on. `zone` is the
-        /// console's open panel with its tiles (`ScenePlan::zone`), the same open or closed, so
-        /// opening the console never moves them. Each size is capped at the pane's. The hub
-        /// screen may cover them while it is open.
+        /// that doesn't fit the row it reaches starts the next. One that fits no fresh row
+        /// either takes the room left at the end of an earlier row, under the row above it; one
+        /// that fits nowhere, or has no size yet, is `None` (not shown), and the bodies after it
+        /// carry on. `zone` is the console's open panel with its tiles (`ScenePlan::zone`), the
+        /// same open or closed, so opening the console never moves them. Each size is capped at
+        /// KEPT_MAX_W by KEPT_MAX_H. The hub screen may cover them while it is open.
         #[cfg_attr(not(test), allow(dead_code))]
         pub fn place_kept(work: &LRect, zone: &LRect, sizes: &[(f64, f64)]) -> Vec<Option<LRect>> {
             let (left, right, top) = (
@@ -1398,16 +1400,33 @@ pub mod scene {
             // The row being filled: where the next body starts, its bottom line, and the top
             // of everything at or under it (the console and its tiles for the first).
             let (mut x, mut bottom, mut under) = (zone.right() + KEPT_GAP, zone.bottom(), zone.y);
+            // Each earlier row: where its next body would start, its bottom, and the highest a
+            // body there may reach (its top when the row above opened, 16 px under that row).
+            let mut earlier: Vec<(f64, f64, f64)> = Vec::new();
             sizes
                 .iter()
                 .map(|&(w, h)| {
-                    let (w, h) = (w.clamp(0.0, KEPT_MAX_W), h.clamp(0.0, KEPT_MAX_H));
-                    let fits = |x: f64, bottom: f64| x + w <= right && bottom - h >= top;
-                    if !fits(x, bottom) {
+                    // Not a positive size (none reported yet, or NaN): nothing to show.
+                    if !(w > 0.0 && h > 0.0) {
+                        return None;
+                    }
+                    let (w, h) = (w.min(KEPT_MAX_W), h.min(KEPT_MAX_H));
+                    let fits =
+                        |x: f64, bottom: f64, ceiling: f64| x + w <= right && bottom - h >= ceiling;
+                    if !fits(x, bottom, top) {
                         let next = under - KEPT_GAP;
-                        if !fits(left, next) {
-                            return None;
+                        if !fits(left, next, top) {
+                            let row = earlier.iter_mut().find(|(x, b, c)| fits(*x, *b, *c))?;
+                            let r = LRect {
+                                x: row.0,
+                                y: row.1 - h,
+                                width: w,
+                                height: h,
+                            };
+                            row.0 = r.right() + KEPT_GAP;
+                            return Some(r);
                         }
+                        earlier.push((x, bottom, under));
                         (x, bottom, under) = (left, next, next);
                     }
                     let r = LRect {
@@ -2811,7 +2830,7 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_body_is_never_larger_than_the_pane() {
+    fn a_kept_body_is_never_larger_than_656_by_632() {
         let (_, at) = kept_at(portrait(), 3, &[(2000.0, 2000.0), (700.0, 100.0)]);
         let sizes: Vec<(f64, f64)> = at
             .iter()
@@ -2828,6 +2847,33 @@ mod tests {
         assert_eq!(zone.y, 24.0);
         assert_eq!(at[0], None);
         assert_eq!(xywh(&at[1].expect("shown")), [920.0, 448.0, 300.0, 200.0]);
+        // A body with no size yet is not shown either, and takes no room.
+        let (_, at) = kept_at(wa, 3, &[(0.0, 200.0), (f64::NAN, 1.0), (300.0, 200.0)]);
+        assert_eq!((at[0], at[1]), (None, None));
+        assert_eq!(xywh(&at[2].expect("shown")), [920.0, 448.0, 300.0, 200.0]);
+    }
+
+    #[test]
+    fn a_kept_body_too_tall_for_the_rows_above_takes_the_room_left_in_an_earlier_row() {
+        let sizes = [
+            (656.0, 100.0),
+            (656.0, 100.0),
+            (600.0, 100.0),
+            (250.0, 600.0),
+        ];
+        let (_, at) = kept_at(landscape(), 3, &sizes);
+        let at: Vec<[f64; 4]> = at.iter().map(|r| xywh(&r.expect("shown"))).collect();
+        assert_eq!(
+            at,
+            [
+                [920.0, 1268.0, 656.0, 100.0],
+                [1592.0, 1268.0, 656.0, 100.0],
+                // Too wide for the first row: the row above the console's tiles.
+                [24.0, 488.0, 600.0, 100.0],
+                // Too tall for that row or a third: the end of the first, under the tiles' top.
+                [2264.0, 768.0, 250.0, 600.0],
+            ]
+        );
     }
 
     #[test]
