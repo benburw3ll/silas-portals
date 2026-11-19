@@ -16,8 +16,8 @@ import { AutomationPayload, MayPayload, NudgePayload, RulePayload } from './kind
 import type { ProposalButton, ProposalKindDef } from './service.ts'
 
 /**
- * A lock rule (ADR-0037 decision 1, conditions 6 and 7): taken only from a portal on the
- * allow-list. On Approve it checks everything again as things are then (the nudge is a running
+ * A lock rule (ADR-0037 decision 1, conditions 6, 7 and 17): taken only from a portal on the
+ * allow-list and from Silas's checked tool. On Approve it checks everything again as things are then (the nudge is a running
  * portal's, with a lock step and a time want; the room is still one of the lights portal's, or
  * the light still is and shows colour; the time is still one that can fire), then writes the
  * goal's time, the nudge's switch and its lock's switch and room, or adds the one light, in one
@@ -50,7 +50,12 @@ export function nudgeKind(deps: {
   }
   return {
     schema: NudgePayload,
-    takesFrom: (from) => from.startsWith('portal:') && onCoreAllowList(from.slice(7)),
+    // Silas files one only through `assistant.lightRule` (condition 17): `assistant.propose`
+    // takes no `nudge`, and a portal always files as `portal:<id>` (plugins/host.ts).
+    takesFrom: (from) =>
+      from === 'silas' || (from.startsWith('portal:') && onCoreAllowList(from.slice(7))),
+    // A rule the owner asked Silas for isn't one of Silas's own ideas: not in its daily count.
+    uncounted: true,
     apply: async (payload) => {
       const p = payload as NudgePayload
       if ('light' in p) {

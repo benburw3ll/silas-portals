@@ -3,13 +3,28 @@
 // admin tokens hold. assistant.rules is v0.1's bot_rules tool: the owner teaches the assistant
 // standing rules in a chat ("from now on ..."). assistant.ask and assistant.reset are the hub's
 // "Try it" box; they are not tools, so the assistant can't call itself.
-import { ActionError, AI_MODELS, defineAction, implement, type ActionImpl } from '@silas/sdk'
+import {
+  ActionError,
+  AI_MODELS,
+  defineAction,
+  implement,
+  MAX_NAME_LENGTH,
+  QUALIFIED_NAME,
+  type ActionImpl,
+  type PluginDef,
+} from '@silas/sdk'
 import { z } from 'zod'
+import type { QuietHours } from '../alerts/delivery.ts'
+import type { NudgeView } from '../http/routes/nudges.ts'
+import { LightId } from '../masters/masters.ts'
+import { checkLightRule, LightRuleError } from '../nudges/light-rule.ts'
+import { HHMM } from '../nudges/lock-rules.ts'
 import type { ActionSource } from '../plugins/host.ts'
+import { toolName } from '../plugins/tools.ts'
 import type { Assistant } from './assistant.ts'
 import { TURN_STOPS } from './loop.ts'
 import { ProposalError, type ProposalService } from '../proposals/service.ts'
-import { PROPOSE_ACTION, RULES_ACTION } from './prompt.ts'
+import { LIGHT_RULE_ACTION, LIGHT_RULES_ACTION, PROPOSE_ACTION, RULES_ACTION } from './prompt.ts'
 import { ROUTE_REASONS } from './route.ts'
 import { SELECT_REASONS } from './select.ts'
 import { RULE_SOURCES } from './settings.ts'
@@ -107,6 +122,91 @@ export const nudgeStatsAction = defineAction({
   output: NudgeStats,
 })
 
+/** At most this many goals and bulbs in `assistant.lightRules`. */
+const MAX_GOALS = 20
+const MAX_BULBS = 200
+
+/**
+ * What a light's lock rule can use (#671, ADR-0037 condition 17): the lock nudges of the running
+ * portals and the lights portal's bulbs, each with the rule that holds it. Names, kinds, times and
+ * which bulb has which rule, nothing else. No AI.
+ */
+export const lightRulesAction = defineAction({
+  name: LIGHT_RULES_ACTION,
+  label: 'See the light rules',
+  description:
+    "What a light's lock rule can use: the goals with a lock nudge (`nudge` is the name to pass, " +
+    '`time` the goal time or null, `lights` the bulb ids it holds) and the bulbs (`id` to pass, ' +
+    '`kind` "color" for one that can turn red, `rule` the nudge that holds it or null). `note` ' +
+    "says when the lights can't be listed. Read it before " +
+    `${toolName(LIGHT_RULE_ACTION)}.`,
+  input: z.object({}),
+  output: z.object({
+    goals: z
+      .array(
+        z.object({
+          nudge: z.string(),
+          portal: z.string(),
+          goal: z.string(),
+          time: z.string().nullable(),
+          on: z.boolean(),
+          lights: z.array(z.string()),
+        }),
+      )
+      .max(MAX_GOALS),
+    bulbs: z
+      .array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          room: z.string().nullable(),
+          kind: z.string(),
+          rule: z.string().nullable(),
+        }),
+      )
+      .max(MAX_BULBS),
+    note: z.string().nullable(),
+  }),
+  automatable: false,
+})
+
+/**
+ * A light's lock rule the owner asked Silas for (#671, ADR-0037 condition 17): checked as the
+ * apply step checks it, then filed as ONE `nudge` proposal with a title built here. It never
+ * writes a master: only the owner's Approve does.
+ */
+export const lightRuleAction = defineAction({
+  name: LIGHT_RULE_ACTION,
+  label: "Propose a light's lock rule",
+  description:
+    'For a lock rule on one bulb that the owner asked for: the bulb turns red when the goal ' +
+    `isn't done by \`time\` (HH:MM). Call ${toolName(LIGHT_RULES_ACTION)} first for the nudge ` +
+    'names and the bulb ids. It files a proposal the owner approves with the button, and applies ' +
+    'nothing itself; a refusal says why in one plain line.',
+  input: z.object({
+    nudge: z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH).describe('The goal’s nudge'),
+    time: z.string().regex(HHMM).describe('The goal time, HH:MM'),
+    light: LightId.describe('The bulb’s id'),
+  }),
+  output: z.object({ id: z.int(), state: z.string(), expires: z.string(), line: z.string() }),
+  mutates: true,
+  automatable: false,
+})
+
+/** One line of 1 to `max` characters, cut with an ellipsis, as Red Light's draft cuts them. */
+const short = (s: string, max: number): string => {
+  const one = s.replace(/\s+/g, ' ').trim()
+  return one.length <= max ? one : `${one.slice(0, max - 1)}…`
+}
+
+/** A light as the lights portal lists it, with its name and room. */
+export interface ListedLight {
+  id: string
+  kind: string
+  label: string
+  room: string | null
+}
+
 export const askAction = defineAction({
   name: 'assistant.ask',
   description:
@@ -157,6 +257,93 @@ function parseJson(text: string): unknown {
   }
 }
 
+/**
+ * What the light-rule tools read, never write (#671): no master store here, so no path from them
+ * reaches a master but the owner's Approve of the proposal they file.
+ */
+export interface LightRuleReads {
+  /** The portals running now. */
+  plugins: () => readonly PluginDef[]
+  /** The owner's quiet hours for nudges now. */
+  quietHours: () => Promise<QuietHours | null>
+  /** The lights portal's lights now, or null when it can't list them. */
+  lights: () => Promise<readonly ListedLight[] | null>
+  /** Every running portal's nudges with the owner's values (`nudgeViews`, as GET /v1/nudges). */
+  nudges: () => Promise<readonly NudgeView[]>
+}
+
+function lightRuleActions(
+  lr: LightRuleReads,
+  proposals: Pick<ProposalService, 'propose'>,
+): ActionImpl[] {
+  const read = implement(lightRulesAction, async () => {
+    const views = await lr.nudges()
+    const names = new Map(lr.plugins().map((p) => [p.manifest.id, p.manifest.name]))
+    const ruleOf = new Map<string, string>()
+    for (const v of views) for (const l of v.lock.lights) ruleOf.set(l, v.name)
+    const goals = views
+      .filter((v) => v.lockStep)
+      .slice(0, MAX_GOALS)
+      .map((v) => ({
+        nudge: v.name,
+        portal: names.get(v.portal) ?? v.portal,
+        goal: v.title,
+        time: v.next?.time ?? null,
+        on: v.on,
+        lights: v.lock.lights,
+      }))
+    const lights = await lr.lights()
+    const bulbs = (lights ?? []).slice(0, MAX_BULBS).map((l) => ({
+      id: l.id,
+      name: l.label,
+      room: l.room,
+      kind: l.kind,
+      rule: ruleOf.get(l.id) ?? null,
+    }))
+    const note = lights === null ? "The lights portal can't list its lights right now." : null
+    return { goals, bulbs, note }
+  })
+  const write = implement(lightRuleAction, async ({ nudge, time, light }) => {
+    let checked: Awaited<ReturnType<typeof checkLightRule<ListedLight>>>
+    try {
+      checked = await checkLightRule(lr, { nudge, time, light })
+    } catch (err) {
+      // The plain reasons and codes `nudges.setLight` answers.
+      if (err instanceof LightRuleError) {
+        if (err.what === 'time') throw new ActionError('bad_time', err.message, 422)
+        if (err.what === 'nudge') throw new ActionError('not_a_lock_nudge', err.message, 409)
+        throw new ActionError('bad_light', err.message, 409)
+      }
+      throw err
+    }
+    // The store refuses this at write time; Silas hears it now, before anything is filed.
+    if ((await lr.nudges()).some((v) => v.lock.lights.includes(light))) {
+      throw new ActionError('refused', 'that light already has a rule', 409)
+    }
+    // Built here from the manifest's goal title and the bridge's light name, never Silas's words.
+    const bulb = short(checked.light.label, 40) || 'the light'
+    const line = `${short(checked.found.nudge.title, 40)} by ${time}, or ${bulb} turns red`
+    try {
+      const row = await proposals.propose(
+        {
+          kind: 'nudge',
+          title: line,
+          why: 'The owner asked Silas for this rule.',
+          payload: { nudge, time, light },
+          portal: checked.found.plugin.manifest.id,
+          from: 'silas',
+        },
+        'silas',
+      )
+      return { id: row.id, state: row.state, expires: row.expires, line }
+    } catch (err) {
+      if (err instanceof ProposalError) throw new ActionError(err.code, err.message, 409)
+      throw err
+    }
+  })
+  return [read as ActionImpl, write as ActionImpl]
+}
+
 /** The hub's "Try it" box is one chat on the hub channel. */
 const HUB_CHAT = 'hub'
 
@@ -173,6 +360,8 @@ export class AssistantActions implements ActionSource {
     ruleChanges?: { confirms: ConfirmService; log: Logger }
     /** The tracked nudges' stats (#146): with it, Silas has its read tool. */
     nudgeStats?: Pick<NudgeStatsReader, 'lastDays'>
+    /** What a light's lock rule reads (#671): with it, Silas has its two light-rule tools. */
+    lightRules?: LightRuleReads
   }) {
     const { store, assistant, proposals } = deps
     const rules = implement(rulesAction, async ({ action, text, id }) => {
@@ -229,8 +418,13 @@ export class AssistantActions implements ActionSource {
       reader === undefined
         ? []
         : [implement(nudgeStatsAction, ({ nudge, days }) => reader.lastDays(days ?? 30, nudge))]
+    const lr = deps.lightRules
+    const light = lr === undefined ? [] : lightRuleActions(lr, proposals)
     this.#actions = new Map<string, ActionImpl>(
-      [rules, propose, ask, reset, ...stats].map((a) => [a.contract.name, a as ActionImpl]),
+      [rules, propose, ask, reset, ...stats, ...light].map((a) => [
+        a.contract.name,
+        a as ActionImpl,
+      ]),
     )
   }
 

@@ -1,0 +1,191 @@
+// Silas's light-rule tools (#671, ADR-0037 condition 17): `assistant.lightRules` reads the goals and
+// bulbs; `assistant.lightRule` checks a rule as the apply step does and files ONE `nudge`
+// proposal with a title built by code, writing no master until the owner's Approve. Synthetic
+// portals and lamps only.
+import type { ActionContext, PluginDef } from '@silas/sdk'
+import { describe, expect, it } from 'vitest'
+import { AssistantActions, proposeAction, type ListedLight } from '../src/assistant/actions.ts'
+import type { AssistantStore } from '../src/assistant/store.ts'
+import { openDatabase } from '../src/db/client.ts'
+import { migrate } from '../src/db/migrate.ts'
+import { CORE_MIGRATIONS } from '../src/db/sources.ts'
+import { nudgeViews } from '../src/http/routes/nudges.ts'
+import { MasterStore } from '../src/masters/masters.ts'
+import { nudgeKind } from '../src/proposals/appliers.ts'
+import { ProposalService } from '../src/proposals/service.ts'
+import { ProposalStore } from '../src/proposals/store.ts'
+import { goal, LOCK_NUDGE, OTHER_NUDGE, otherGoal } from './lock-fixture.ts'
+import { silentLogger } from './helpers.ts'
+
+const NOW = new Date('2030-01-02T08:00:00.000Z')
+const EMPTY = { wants: {}, may: {}, nudges: {}, memory: null }
+
+async function setup() {
+  const db = openDatabase(':memory:')
+  await migrate(db.sqlite, [CORE_MIGRATIONS])
+  const masters = await MasterStore.open(db)
+  const world = {
+    plugins: [goal, otherGoal] as PluginDef[],
+    lights: [
+      { id: '11', kind: 'color', label: 'Example Lamp', room: 'Example Room' },
+      { id: '12', kind: 'ambiance', label: 'Example White', room: null },
+      { id: '13', kind: 'color', label: 'Example Desk', room: 'Example Room' },
+    ] as ListedLight[] | null,
+  }
+  const quietHours = () => Promise.resolve({ start: '22:00', end: '07:00' })
+  const lights = () => Promise.resolve(world.lights)
+  const proposals = new ProposalService({
+    store: new ProposalStore(db),
+    log: silentLogger(),
+    timeZone: () => 'UTC',
+    now: () => NOW,
+  })
+  proposals.register(
+    'nudge',
+    nudgeKind({
+      plugins: () => world.plugins,
+      masters,
+      quietHours,
+      rooms: () => Promise.resolve([]),
+      lights,
+      lockMay: () => Promise.resolve({ action: 'zorblights.lock', portal: 'Zorb', may: 'auto' }),
+    }),
+  )
+  const actions = new AssistantActions({
+    store: {} as AssistantStore,
+    assistant: () => {
+      throw new Error('not used')
+    },
+    proposals,
+    lightRules: {
+      plugins: () => world.plugins,
+      quietHours,
+      lights,
+      nudges: () =>
+        nudgeViews({
+          db,
+          plugins: () => world.plugins,
+          masters,
+          timeZone: () => 'UTC',
+          now: () => NOW,
+        }),
+    },
+  })
+  const run = async (name: string, input: object) => {
+    const a = actions.action(name)
+    if (a === undefined) throw new Error(`no ${name}`)
+    return a.contract.output.parse(
+      await a.run(a.contract.input.parse(input), {} as ActionContext),
+    ) as Record<string, unknown>
+  }
+  // "Example Other" already holds the desk lamp.
+  await masters.update(otherGoal, {
+    wants: { by: '09:00' },
+    nudges: { [OTHER_NUDGE]: { on: true, lock: { on: true, addLight: '13' } } },
+  })
+  return { db, masters, world, proposals, run }
+}
+
+describe("Silas's light-rule tools", () => {
+  it('reads the goals and the bulbs, each bulb with its rule, and says when lights can’t be listed', async () => {
+    const t = await setup()
+    const out = await t.run('assistant.lightRules', {})
+    expect(out.goals).toEqual([
+      {
+        nudge: LOCK_NUDGE,
+        portal: 'Example Goal',
+        goal: 'Example Goal',
+        time: null,
+        on: false,
+        lights: [],
+      },
+      {
+        nudge: OTHER_NUDGE,
+        portal: 'zorbother',
+        goal: 'Example Other',
+        time: '09:00',
+        on: true,
+        lights: ['13'],
+      },
+    ])
+    expect(out.bulbs).toEqual([
+      { id: '11', name: 'Example Lamp', room: 'Example Room', kind: 'color', rule: null },
+      { id: '12', name: 'Example White', room: null, kind: 'ambiance', rule: null },
+      { id: '13', name: 'Example Desk', room: 'Example Room', kind: 'color', rule: OTHER_NUDGE },
+    ])
+    expect(out.note).toBeNull()
+    t.world.lights = null
+    const none = await t.run('assistant.lightRules', {})
+    expect(none.bulbs).toEqual([])
+    expect(none.note).toMatch(/can't list its lights/)
+    t.db.close()
+  })
+
+  it('files one proposal with a code-built title, writes no master, and Approve sets the rule', async () => {
+    const t = await setup()
+    const out = await t.run('assistant.lightRule', {
+      nudge: LOCK_NUDGE,
+      time: '10:00',
+      light: '11',
+    })
+    expect(out).toMatchObject({
+      state: 'pending',
+      line: 'Example Goal by 10:00, or Example Lamp turns red',
+    })
+    const [row] = await t.proposals.pending()
+    expect(row).toMatchObject({
+      kind: 'nudge',
+      from: 'silas',
+      portal: 'zorbgoal',
+      title: 'Example Goal by 10:00, or Example Lamp turns red',
+      payload: JSON.stringify({ light: '11', nudge: LOCK_NUDGE, time: '10:00' }),
+    })
+    await t.masters.refresh()
+    expect(t.masters.values('zorbgoal')).toEqual(EMPTY)
+    expect((await t.proposals.approve(out.id as number, 'telegram')).state).toBe('approved')
+    await t.masters.refresh()
+    expect(t.masters.values('zorbgoal')).toMatchObject({
+      wants: { doneBy: '10:00' },
+      nudges: { [LOCK_NUDGE]: { on: true, lock: { on: true, lights: ['11'] } } },
+    })
+    t.db.close()
+  })
+
+  it('refuses an unknown nudge, a quiet-hours time, a missing, white or ruled light, filing nothing', async () => {
+    const t = await setup()
+    const ok = { nudge: LOCK_NUDGE, time: '10:00', light: '11' }
+    const cases: [object, string, number][] = [
+      [{ ...ok, nudge: 'zorbgoal.nope' }, 'not_a_lock_nudge', 409],
+      [{ ...ok, time: '23:30' }, 'bad_time', 422],
+      [{ ...ok, light: '99' }, 'bad_light', 409],
+      [{ ...ok, light: '12' }, 'bad_light', 409],
+      [{ ...ok, light: '13' }, 'refused', 409],
+    ]
+    for (const [input, code, status] of cases) {
+      const err = await t.run('assistant.lightRule', input).catch((e: unknown) => e)
+      expect(err, code).toMatchObject({ name: 'ActionError', code, status })
+      expect((err as Error).message, code).toMatch(/\w/)
+    }
+    expect(await t.proposals.pending()).toEqual([])
+    await t.masters.refresh()
+    expect(t.masters.values('zorbgoal')).toEqual(EMPTY)
+    t.db.close()
+  })
+
+  it('keeps nudge out of assistant.propose, and still refuses a portal off the allow-list', async () => {
+    const t = await setup()
+    expect(
+      proposeAction.input.safeParse({ kind: 'nudge', title: 'x', why: 'y', payload: '{}' }).success,
+    ).toBe(false)
+    const input = {
+      kind: 'nudge',
+      title: 'Example Goal by 10:00, or Example Lamp turns red',
+      why: 'An example.',
+      payload: { nudge: LOCK_NUDGE, time: '10:00', light: '11' },
+    }
+    await expect(
+      t.proposals.propose({ ...input, from: 'portal:zorbulon', portal: 'zorbulon' }, 'portal'),
+    ).rejects.toMatchObject({ code: 'invalid_proposal' })
+    t.db.close()
+  })
+})
