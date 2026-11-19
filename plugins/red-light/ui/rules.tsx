@@ -162,16 +162,9 @@ const cap: CSSProperties = {
   letterSpacing: '0.09em',
   textTransform: 'uppercase',
 }
-/**
- * Delete shows on hover and keyboard focus, and always where there is no hover. A style element
- * because a hover can't be an inline style; it touches only this body's own marked elements.
- */
-export const HOVER_CSS =
-  '@media (hover: hover) { [data-rl-row] [data-rl-del] { opacity: 0 } ' +
-  '[data-rl-row]:hover [data-rl-del], [data-rl-row]:focus-within [data-rl-del] { opacity: 1 } ' +
-  // In the gate's 32 px rows a bulb's come-back line shows with Delete only (#674).
-  // (over the line's own inline display, hence !important).
-  '[data-rl-row]:not(:hover):not(:focus-within) [data-rl-back] { display: none !important } }'
+// No <style> element: core's content security policy allows only the page's own style blocks by
+// their hashes, so one rendered here was refused and never applied (#701). Delete and the
+// come-back line always show.
 const ellipsis: CSSProperties = {
   overflow: 'hidden',
   textOverflow: 'ellipsis',
@@ -1148,7 +1141,6 @@ export function Rules({
   )
   return (
     <>
-      <style>{HOVER_CSS}</style>
       {chips}
       {rulesPart}
       {lampsPart}

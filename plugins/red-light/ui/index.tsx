@@ -164,7 +164,7 @@ const DAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
 /** A day of the last 14: red, dodged (warm), nothing; never green, a dodged day is plain light. */
 const DAY_FILL: Record<Bulb, string> = {
   red: 'var(--wb-tone-bad)',
-  warm: 'var(--wb-text-muted)',
+  warm: 'color-mix(in srgb, var(--wb-text) 24%, transparent)',
   grey: 'var(--wb-track)',
 }
 const MEASURE_WORD = { dodged: 'Dodged', fixed: 'Turned off' } as const
