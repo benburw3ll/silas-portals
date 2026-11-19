@@ -13,11 +13,15 @@ export const duration = (minutes: number): string =>
     ? `${String(minutes)} min`
     : `${String(Math.floor(minutes / 60))} h ${String(minutes % 60).padStart(2, '0')} min`
 
-/** "Red light · 12 min" while a light is red, else "3 dodged · 14 red min". */
+/**
+ * "Red light · 12 min" while a light is red, "Overdue" while a goal's time passed with no light
+ * held (#673), else "3 dodged · 14 red min".
+ */
 export function scoreLine(s: Score, now: Date): { value: string; tone: GlanceTone } {
   if (s.red !== null) {
     return { value: `Red light · ${duration(elapsedMinutes(s.red.since, now))}`, tone: 'warn' }
   }
+  if (s.overdue.length > 0) return { value: 'Overdue', tone: 'neutral' }
   return {
     value: `${String(s.dodged)} dodged · ${String(s.redMinutes)} red min`,
     tone: 'neutral',

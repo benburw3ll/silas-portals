@@ -3,6 +3,7 @@
 import { defineManifest, definePlugin, SDK_API_VERSION } from '@silas/sdk'
 import { afterEach, describe, expect, it } from 'vitest'
 import { startCore } from '../src/core.ts'
+import { stepActionFits } from '../src/nudges/settings.ts'
 import { formatNudge, listNudges, switchNudge } from '../src/ops/nudges.ts'
 import { examplePlugin, tempHome, testApp, testConfig } from './helpers.ts'
 
@@ -51,11 +52,34 @@ describe('/v1/nudges', () => {
       ],
       // No lights portal runs here: the lock action reads as Never, by its owner's id.
       lockAction: { action: 'hue.lock', portal: 'hue', may: 'never' },
+      lock: { ready: false, why: 'missing' },
     })
     const other = await token('example')
     expect((await t.call('GET', '/v1/nudges', { token: other })).status).toBe(403)
     const settings = { token: await token('zorbscore'), body: { daily: 1 } }
     expect((await t.call('PATCH', '/v1/nudges/settings', settings)).status).toBe(403)
+  })
+
+  it('says whether a lock could run now, and why not: Ask, Never or ready at Auto (#673)', async () => {
+    const t = await testApp({ plugins: [examplePlugin, scorer], nudges: true, now: () => clock })
+    await t.nudgeSettings?.update(
+      { lockAction: 'example.fakeLock', unlockAction: 'example.fakeUnlock' },
+      stepActionFits(t.host),
+      clock,
+    )
+    const token = (await t.tokens.create('widget:zorbscore', ['plugin:zorbscore'])).token
+    const lock = async (admin = false) =>
+      (
+        (await (await t.call('GET', '/v1/nudges', { token: admin ? t.admin : token })).json()) as {
+          lock: unknown
+        }
+      ).lock
+    expect(await lock()).toEqual({ ready: false, why: 'ask' })
+    await t.masters.update(examplePlugin, { may: { 'example.fakeLock': 'never' } })
+    expect(await lock()).toEqual({ ready: false, why: 'never' })
+    await t.masters.update(examplePlugin, { may: { 'example.fakeLock': 'auto' } })
+    expect(await lock()).toEqual({ ready: true, why: null })
+    expect(await lock(true)).toEqual({ ready: true, why: null })
   })
 
   it('lists each nudge with its switch, lock, room and next start, for admins only', async () => {

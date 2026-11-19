@@ -17,7 +17,7 @@ import { z } from 'zod'
 import type { QuietHours } from '../alerts/delivery.ts'
 import type { NudgeView } from '../http/routes/nudges.ts'
 import { LightId } from '../masters/masters.ts'
-import { checkLightRule, LightRuleError } from '../nudges/light-rule.ts'
+import { checkLightRule, LightRuleError, type LockState } from '../nudges/light-rule.ts'
 import { HHMM } from '../nudges/lock-rules.ts'
 import type { ActionSource } from '../plugins/host.ts'
 import type { ProposalRow } from '../proposals/store.ts'
@@ -269,6 +269,8 @@ export interface LightRuleReads {
   quietHours: () => Promise<QuietHours | null>
   /** The lights portal's lights now, or null when it can't list them. */
   lights: () => Promise<readonly ListedLight[] | null>
+  /** The lock action and why it can't run now (#673): a read, never the write. */
+  lock: LockState
   /** Every running portal's nudges with the owner's values (`nudgeViews`, as GET /v1/nudges). */
   nudges: () => Promise<readonly NudgeView[]>
   /** The inbox's pending proposals, for the cap on Silas's waiting light rules. */
@@ -316,6 +318,7 @@ function lightRuleActions(
     } catch (err) {
       // The plain reasons and codes `nudges.setLight` answers.
       if (err instanceof LightRuleError) {
+        if (err.what === 'lock') throw new ActionError('lock_not_allowed', err.message, 409)
         if (err.what === 'time') throw new ActionError('bad_time', err.message, 422)
         if (err.what === 'nudge') throw new ActionError('not_a_lock_nudge', err.message, 409)
         throw new ActionError('bad_light', err.message, 409)
@@ -342,7 +345,12 @@ function lightRuleActions(
         {
           kind: 'nudge',
           title: line,
-          why: 'The owner asked Silas for this rule.',
+          // Built by code (#673): approving a bulb's rule also moves the lock from Ask to Auto.
+          why:
+            'The owner asked Silas for this rule.' +
+            (checked.lock.why === 'ask'
+              ? ' Approving also lets the lights portal lock a light without asking.'
+              : ''),
           payload: { nudge, time, light },
           portal: checked.found.plugin.manifest.id,
           from: 'silas',

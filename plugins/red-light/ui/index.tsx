@@ -40,23 +40,23 @@ const NudgeList = z.object({
       lights: z.array(z.string()).default([]),
     }),
   ),
-  // Whether a lock may run now: only at Auto (ADR-0033 decision 4); left out by an older core.
-  lockAction: z
-    .object({ action: z.string(), portal: z.string(), may: z.enum(['auto', 'ask', 'never']) })
+  // Whether a lock could run now, and why not (#673); left out by an older core.
+  lock: z
+    .object({ ready: z.boolean(), why: z.enum(['ask', 'never', 'missing']).nullable() })
     .nullable()
     .default(null),
 })
 export type Nudge = z.infer<typeof NudgeList>['nudges'][number]
-export type LockAction = NonNullable<z.infer<typeof NudgeList>['lockAction']>
+export type LockReady = NonNullable<z.infer<typeof NudgeList>['lock']>
 
 /** How often core's nudge list is read again while the body is open. */
 export const NUDGES_REFRESH_MS = 30_000
 
 /** Core's nudges, or null while core has no list for this widget (404, offline), and its lock. */
-function useNudges(): [readonly Nudge[] | null, () => void, LockAction | null] {
+function useNudges(): [readonly Nudge[] | null, () => void, LockReady | null] {
   const client = useCore()
   const [list, setList] = useState<readonly Nudge[] | null>(null)
-  const [lock, setLock] = useState<LockAction | null>(null)
+  const [lock, setLock] = useState<LockReady | null>(null)
   // Bumped after a rule changes, to read the list again.
   const [round, setRound] = useState(0)
   useEffect(() => {
@@ -66,7 +66,7 @@ function useNudges(): [readonly Nudge[] | null, () => void, LockAction | null] {
         (v) => {
           if (!live) return
           setList(v.nudges)
-          setLock(v.lockAction)
+          setLock(v.lock)
         },
         (err: unknown) => {
           // No list for this widget (no route yet, or refused): the timer only. A blip keeps the
@@ -132,19 +132,17 @@ const fastest = (seconds: number | null) =>
 
 const muted: CSSProperties = { color: 'var(--wb-text-muted)', margin: 0, fontSize: 12 }
 const row: CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }
-/** The timer, and each goal that turned the light red by its portal's glyph, name and goal. */
-function RedCard({
-  red,
-  now,
+/** Each goal named by its portal's glyph, name and goal. */
+function GoalLines({
+  names,
   nudges,
 }: {
-  red: NonNullable<Score['red']>
-  now: Date
+  names: readonly string[]
   nudges: readonly Nudge[] | null
 }) {
-  const goals = (nudges ?? []).filter((n) => red.nudges.includes(n.name))
+  const goals = (nudges ?? []).filter((n) => names.includes(n.name))
   return (
-    <Card title="A light is red" accent="bad" aside={duration(elapsedMinutes(red.since, now))}>
+    <>
       {goals.map((n) => (
         <p key={n.name} style={{ ...row, flexWrap: 'nowrap', margin: 0 }} data-goal="">
           <span style={{ color: 'var(--wb-text-secondary)', display: 'inline-flex', flex: 'none' }}>
@@ -155,6 +153,38 @@ function RedCard({
           </span>
         </p>
       ))}
+    </>
+  )
+}
+
+/** The timer, and each goal that turned the light red. */
+function RedCard({
+  red,
+  now,
+  nudges,
+}: {
+  red: NonNullable<Score['red']>
+  now: Date
+  nudges: readonly Nudge[] | null
+}) {
+  return (
+    <Card title="A light is red" accent="bad" aside={duration(elapsedMinutes(red.since, now))}>
+      <GoalLines names={red.nudges} nudges={nudges} />
+    </Card>
+  )
+}
+
+/** Goals whose time passed with no light held (#673): quieter than red, and never called red. */
+function OverdueCard({
+  names,
+  nudges,
+}: {
+  names: readonly string[]
+  nudges: readonly Nudge[] | null
+}) {
+  return (
+    <Card title="A goal is overdue">
+      <GoalLines names={names} nudges={nudges} />
     </Card>
   )
 }
@@ -257,7 +287,7 @@ export default function Widget() {
   // Off the page the score is one strip; its control opens the six panels.
   const [scoreOpen, setScoreOpen] = useState(false)
   const s = q.data
-  const empty = s !== undefined && !s.anyRuns && s.red === null
+  const empty = s !== undefined && !s.anyRuns && s.red === null && s.overdue.length === 0
   const line = s === undefined ? null : scoreLine(s, now)
   const compact: CompactLine = offline
     ? { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
@@ -299,6 +329,9 @@ export default function Widget() {
       {s !== undefined && (
         <div style={{ display: 'grid', gap: 12 }}>
           {s.red !== null && <RedCard red={s.red} now={now} nudges={nudges} />}
+          {s.red === null && s.overdue.length > 0 && (
+            <OverdueCard names={s.overdue} nudges={nudges} />
+          )}
           {!empty && !page && s.red === null && (
             <ScoreStrip
               s={s}

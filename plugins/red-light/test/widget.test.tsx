@@ -32,6 +32,7 @@ const base = (over: Partial<Score> = {}): Score => ({
   fastestFixEverSeconds: 45,
   recordWeek: { week: '2026-11-09', measure: 'dodged', count: 5 },
   red: null,
+  overdue: [],
   at: NOW.toISOString(),
   ...over,
 })
@@ -107,6 +108,19 @@ describe('the Red Light widget', () => {
     expect(view.container.querySelector('[data-candidate]')).toBeNull()
     // No hint, and nothing that ends a lock: no button at all with no rule on.
     expect(screen.queryAllByRole('button')).toEqual([])
+  })
+
+  it('shows a goal overdue with no light held as quieter than red, never as a red light (#673)', async () => {
+    const { view } = show(() => base({ overdue: ['example-portal.goalA'] }), TWO)
+    await screen.findByText('A goal is overdue')
+    await screen.findByText('Example Portal · Zorb the widget')
+    expect(screen.queryByText('A light is red')).toBeNull()
+    // The portal's own name aside, nothing calls it red.
+    expect(view.container.textContent?.replace('Red Light', '')).not.toMatch(/red light|is red/i)
+    cleanup()
+    client?.close()
+    show(() => base({ overdue: ['example-portal.goalA'] }), undefined, true)
+    await screen.findByText('Overdue')
   })
 
   it('shows the score as one strip that opens the panels, the week’s bulbs without sparks, then the rules and the bulbs', async () => {
@@ -214,7 +228,7 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     nudges: object[],
     lights: object[] | null = LIGHTS,
     draft?: () => unknown,
-    lockAction?: object,
+    lock?: object,
   ) {
     const posts: { name: string; body: unknown }[] = []
     // A plain line core's owner actions refuse with, while set.
@@ -224,7 +238,7 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input))
       const name = /^\/v1\/actions\/(hue\.\w+|nudges\.\w+)$/.exec(url.pathname)?.[1]
-      if (url.pathname === '/v1/nudges') return Response.json({ nudges, lockAction })
+      if (url.pathname === '/v1/nudges') return Response.json({ nudges, lock })
       if (name !== undefined) {
         posts.push({
           name,
@@ -298,8 +312,8 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     expect(t.posts.map((p) => p.name)).toEqual(['hue.lights'])
   })
 
-  it('says no bulb turns red while the lock action isn’t Auto, instead of showing it armed', async () => {
-    const ask = { action: 'zorblights.lock', portal: 'Zorblights', may: 'ask' }
+  it('says why no bulb turns red while the lock can’t run, with Allow for Ask on the click only (#673)', async () => {
+    const ask = { ready: false, why: 'ask' }
     const t = showRules([lock('Example Goal', ['1', '2'])], LIGHTS, undefined, ask)
     await screen.findByText('Example Lamp')
     // A bulb already red stays red; the others won't turn red.
@@ -308,16 +322,33 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
       'red: Shelf StripWorkshopRed now · 12 minDelete',
     ])
     expect(screen.getByRole('status').textContent).toBe(
-      'No bulb turns red while zorblights.lock is Ask: make it Auto on Zorblights’s page in the hub.',
+      'The lights can’t be held red yet: the lights portal’s lock still asks first. Allow',
     )
+    // Mounting called no owner action; Allow calls nudges.allowLock once.
+    expect(t.core()).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    await waitFor(() => {
+      expect(t.core()).toEqual([{ name: 'nudges.allowLock', body: {} }])
+    })
     cleanup()
-    const auto = showRules([lock('Example Goal', ['1'])], LIGHTS, undefined, {
-      ...ask,
-      may: 'auto',
+    const never = showRules([lock('Example Goal', ['1'])], LIGHTS, undefined, {
+      ready: false,
+      why: 'never',
     })
     await screen.findByText('Example Lamp')
-    expect(rows(auto.view)).toEqual(['armed: Example LampWorkshopArmedDelete'])
-    expect(auto.view.container.querySelector('[data-lock-blocked]')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe(
+      'The lights portal’s lock is set to Never on its page in the hub, so no rule can hold a light red.',
+    )
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull()
+    expect(never.core()).toEqual([])
+    cleanup()
+    const ready = showRules([lock('Example Goal', ['1'])], LIGHTS, undefined, {
+      ready: true,
+      why: null,
+    })
+    await screen.findByText('Example Lamp')
+    expect(rows(ready.view)).toEqual(['armed: Example LampWorkshopArmedDelete'])
+    expect(ready.view.container.querySelector('[data-lock-blocked]')).toBeNull()
   })
 
   it('deletes a bulb’s rule with nudges.clearLight only after the second ask, and changes the goal’s time', async () => {

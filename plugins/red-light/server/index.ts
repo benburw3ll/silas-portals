@@ -15,7 +15,7 @@ import {
 import { and, eq, gte, isNotNull, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 import { draftRule, score, updated, type Score } from '../contract.ts'
-import { draft } from './draft.ts'
+import { draft, Lights } from './draft.ts'
 import { scoreLine } from '../line.ts'
 import { manifest } from '../manifest.ts'
 import { runs } from './schema.ts'
@@ -60,16 +60,39 @@ export function redLightPlugin() {
       .where(and(isNull(runs.outcome), isNotNull(runs.startedAt), gte(runs.startedAt, cutoff)))
   }
 
-  const redNow = async (ctx: PluginContext): Promise<Score['red']> => {
+  /**
+   * Whether the lights portal holds a light now (`hue.lights`' `locked`), or null when it can't
+   * be read (then the open runs and the lock events stand in, as before #673).
+   */
+  const heldNow = async (ctx: PluginContext): Promise<boolean | null> => {
+    try {
+      return (await ctx.call('hue.lights', {}, { output: Lights })).choices.some((l) => l.locked)
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Red is only what a lock holds (#673): an open run with no light held is a goal overdue, never
+   * a red light (a lock step that didn't run, say). Read from the lights portal only when the open
+   * runs or the lock events would say red.
+   */
+  const redNow = async (ctx: PluginContext): Promise<Pick<Score, 'red' | 'overdue'>> => {
     const open = await openRuns(ctx)
+    const nudges = [...new Set(open.map((r) => r.nudge))]
     // A lock older than a day is a lost "back" event, like a lost end: it no longer counts.
     const cutoff = new Date(ctx.now().getTime() - OPEN_FOR_MS).toISOString()
+    const runStarts = open.map((r) => r.startedAt ?? '').sort()
     const starts = seenLock
-      ? [...locked.values()].filter((since) => since >= cutoff)
-      : open.map((r) => r.startedAt ?? '')
-    const since = starts.sort()[0]
-    if (since === undefined) return null
-    return { since, open: open.length > 0, nudges: [...new Set(open.map((r) => r.nudge))] }
+      ? [...locked.values()].filter((since) => since >= cutoff).sort()
+      : runStarts
+    const since = starts[0] ?? runStarts[0]
+    if (since === undefined) return { red: null, overdue: [] }
+    // The lights portal's word wins; without it, the lock events (or the open runs) stand in.
+    const red = (await heldNow(ctx)) ?? starts.length > 0
+    return red
+      ? { red: { since, open: open.length > 0, nudges }, overdue: [] }
+      : { red: null, overdue: nudges }
   }
 
   const scoreOf = async (ctx: PluginContext, week?: string): Promise<Score> => {
@@ -80,7 +103,7 @@ export function redLightPlugin() {
       cleanWeeks: cleanWeeksOf(rows, today),
       anyRuns: rows.length > 0,
       ...allTimeOf(rows),
-      red: await redNow(ctx),
+      ...(await redNow(ctx)),
       at: ctx.now().toISOString(),
     }
   }
@@ -89,7 +112,9 @@ export function redLightPlugin() {
   const glance: GlanceHook = async (viewId, ctx) => {
     if (viewId !== 'line') return null
     const s = await scoreOf(ctx)
-    return s.anyRuns || s.red !== null ? { ...scoreLine(s, ctx.now()), state: '' } : null
+    return s.anyRuns || s.red !== null || s.overdue.length > 0
+      ? { ...scoreLine(s, ctx.now()), state: '' }
+      : null
   }
 
   return definePlugin({

@@ -12,7 +12,13 @@ import type { AlertService } from '../alerts/service.ts'
 import type { Logger } from '../log.ts'
 import type { NudgeValues } from '../masters/masters.ts'
 import type { PluginHost } from '../plugins/host.ts'
-import { sayActionFits, STEP_INPUTS, stepActionFits, type NudgeSettings } from './settings.ts'
+import {
+  lockReadiness,
+  sayActionFits,
+  STEP_INPUTS,
+  stepActionFits,
+  type NudgeSettings,
+} from './settings.ts'
 
 /** The buttons under every nudge's message. */
 export const NUDGE_BUTTONS: AlertButton[][] = [
@@ -150,7 +156,9 @@ export class NudgeSteps {
     if (!locks || !values.lock.on) return 'lock off'
     if (values.lock.room === null && values.lock.lights.length === 0) return 'no target'
     if (!this.#fits(s.unlockAction, STEP_INPUTS.unlockAction)) return 'no unlock action'
-    return await this.#refusal(s.lockAction, 'lockAction')
+    // The one answer the view, a rule's write and `nudges.allowLock` read too (#673).
+    const { why } = await lockReadiness(this.#host, s)
+    return why === null ? null : why === 'missing' ? 'no action' : 'not auto'
   }
 
   /**
@@ -171,8 +179,8 @@ export class NudgeSteps {
     return room === null && kept.length === 0 ? null : { room, lights: kept }
   }
 
-  /** Why a cue or lock action can't run as a nudge's step, or null. */
-  async #refusal(name: string, step: 'cueAction' | 'lockAction'): Promise<string | null> {
+  /** Why a cue action can't run as a nudge's step, or null. */
+  async #refusal(name: string, step: 'cueAction'): Promise<string | null> {
     if (!this.#fits(name, STEP_INPUTS[step])) return 'no action'
     return (await this.#host.mayFor(name)) === 'auto' ? null : 'not auto'
   }

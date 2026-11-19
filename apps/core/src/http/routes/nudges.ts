@@ -8,8 +8,10 @@ import { NUDGE_STARTED } from '../../events/core-events.ts'
 import { hasVoiceStep, nudgeOff, wantsOf, type MasterStore } from '../../masters/masters.ts'
 import { declaredNudges } from '../../nudges/engine.ts'
 import {
+  lockReadiness,
   NudgeSettingError,
   releaseActionFits,
+  type LockReadiness,
   sayActionFits,
   stepActionFits,
   type NudgeSettings,
@@ -177,7 +179,8 @@ export function nudgeRoutes(
     const { scopes } = c.get('auth')
     if (hasScope(scopes, ADMIN)) {
       const settings: NudgeSettings = await deps.settings.get()
-      return c.json({ nudges: await nudgeViews(deps), settings })
+      const lock = await lockReadiness(deps.host, settings)
+      return c.json({ nudges: await nudgeViews(deps), settings, lock })
     }
     const plugins = deps.plugins()
     const listening = plugins.some(
@@ -200,14 +203,17 @@ export function nudgeRoutes(
       room: v.lockStep ? v.lock.room : null,
       lights: v.lockStep ? v.lock.lights : [],
     }))
-    const { lockAction } = await deps.settings.get()
+    const settings = await deps.settings.get()
+    const { lockAction } = settings
     const owner = ownerOf(lockAction)
-    const lock: LockGlance = {
+    const glanceLock: LockGlance = {
       action: lockAction,
       portal: byId.get(owner)?.name ?? owner,
       may: await deps.host.mayFor(lockAction),
     }
-    return c.json({ nudges: glance, lockAction: lock })
+    // Whether a lock could run now, and why not (#673): the one answer the lock step reads.
+    const lock: LockReadiness = await lockReadiness(deps.host, settings)
+    return c.json({ nudges: glance, lockAction: glanceLock, lock })
   })
 
   r.get('/stats', requireScope(ADMIN), async (c) => {

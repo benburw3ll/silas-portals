@@ -207,6 +207,36 @@ export const stepActionFits =
     )
   }
 
+/** Why a lock can't run now (#673): its action asks first, is set to Never, or doesn't fit. */
+export type LockWhy = 'ask' | 'never' | 'missing'
+
+/** Whether a lock could run now, and if not, why (the reduced nudges view's `lock`). */
+export interface LockReadiness {
+  ready: boolean
+  why: LockWhy | null
+}
+
+/**
+ * The one answer to "can a lock run now" (#673), for the engine's lock step, the nudges view, a
+ * rule's write and `nudges.allowLock`: `missing` when the settings' lock or unlock action isn't a
+ * running portal's write that takes its step's input; else the lock action's `may` now (`never`,
+ * `ask`), or ready at `auto`.
+ */
+export async function lockReadiness(
+  host: Pick<PluginHost, 'action' | 'mayFor'>,
+  s: Pick<NudgeSettings, 'lockAction' | 'unlockAction'>,
+): Promise<LockReadiness> {
+  const fits = stepActionFits(host)
+  if (
+    !fits(s.lockAction, STEP_INPUTS.lockAction) ||
+    !fits(s.unlockAction, STEP_INPUTS.unlockAction)
+  ) {
+    return { ready: false, why: 'missing' }
+  }
+  const may = await host.mayFor(s.lockAction)
+  return may === 'auto' ? { ready: true, why: null } : { ready: false, why: may }
+}
+
 /**
  * Whether a setting may name this action as the kill switch (#490): a running portal's write,
  * never core's own, whose input is an object with no fields and whose output is an object with

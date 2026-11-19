@@ -13,7 +13,7 @@ import { QuietCheck, QuietSwitch } from './coach/quiet.ts'
 import { NudgeEngine, nudgeAlerts } from './nudges/engine.ts'
 import { NudgeOwnerActions } from './nudges/owner-actions.ts'
 import { NudgeStatsReader } from './nudges/stats.ts'
-import { NudgeSettingsStore } from './nudges/settings.ts'
+import { lockReadiness, NudgeSettingsStore } from './nudges/settings.ts'
 import { MayTrust, type TrustChecks } from './coach/trust.ts'
 import { automationKind, checkinKind, mayKind, nudgeKind, ruleKind } from './proposals/appliers.ts'
 import { ProposalService } from './proposals/service.ts'
@@ -202,6 +202,12 @@ async function startLocked(
   let automations: AutomationEngine
   let nudgeEngine: NudgeEngine
   const nudgeSettings = new NudgeSettingsStore(db)
+  // The settings' lock action and why it can't run now (#673), read at call time, once the host is
+  // made: for a rule's write, `nudges.allowLock` and Silas's light-rule tool.
+  const lockState = async () => {
+    const s = await nudgeSettings.get()
+    return { action: s.lockAction, why: (await lockReadiness(plugins, s)).why }
+  }
   let proposals: ProposalService
   let findings: FindingsStore
   let confirms: ConfirmService
@@ -363,6 +369,7 @@ async function startLocked(
             quietHours: async () => (await nudgeSettings.get()).quietHours,
             // Read at call time, after `lightKinds` below exists.
             lights: () => lightKinds(),
+            lock: lockState,
             nudges: () =>
               nudgeViews({
                 db,
@@ -386,6 +393,7 @@ async function startLocked(
           quietHours: async () => (await nudgeSettings.get()).quietHours,
           // Read at call time, after `lightKinds` below exists: the same read the approval makes.
           lights: () => lightKinds(),
+          lock: lockState,
           log,
         }),
       ],
@@ -475,6 +483,7 @@ async function startLocked(
           return choices?.map((c) => c.id) ?? null
         },
         lights: () => lightKinds(),
+        lock: lockState,
         lockMay: async () => {
           const action = (await nudgeSettings.get()).lockAction
           const owner = ownerOf(action)

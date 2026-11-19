@@ -2,8 +2,18 @@
 // 5 and 9): only the `http` door with an allow-listed portal's exact scope or the admin token,
 // lock nudges only, a time that can fire, and an audit row for every call, refusals included,
 // never with the input. Synthetic portals only.
-import { defineManifest, definePlugin, SDK_API_VERSION, type PluginDef } from '@silas/sdk'
+import {
+  defineAction,
+  defineManifest,
+  defineMaster,
+  definePlugin,
+  implement,
+  SDK_API_VERSION,
+  type PluginDef,
+} from '@silas/sdk'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import type { LockWhy } from '../src/nudges/settings.ts'
 import { startCore } from '../src/core.ts'
 import { openDatabase } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
@@ -40,7 +50,35 @@ const LIGHTS = [
   { id: '13', kind: 'white' },
 ]
 
-async function setup(lights: () => Promise<typeof LIGHTS | null> = () => Promise.resolve(LIGHTS)) {
+/** "Zorblamp": a lights portal with a master and a lock write, whose `may` a rule can move. */
+const lamp = definePlugin({
+  manifest: defineManifest({
+    id: 'zorblamp',
+    name: 'Zorblamp',
+    version: '0.0.0',
+    description: 'A synthetic lights portal.',
+    apiVersion: SDK_API_VERSION,
+    master: defineMaster({}),
+  }),
+  actions: [
+    implement(
+      defineAction({
+        name: 'zorblamp.lock',
+        description: 'test',
+        input: z.object({ key: z.string() }),
+        output: z.object({ locked: z.boolean() }),
+        mutates: true,
+        tool: false,
+      }),
+      () => ({ locked: true }),
+    ),
+  ],
+})
+
+async function setup(
+  lights: () => Promise<typeof LIGHTS | null> = () => Promise.resolve(LIGHTS),
+  lock: { why: LockWhy | null } = { why: null },
+) {
   const db = openDatabase(':memory:')
   await migrate(db.sqlite, [CORE_MIGRATIONS])
   const masters = await MasterStore.open(db)
@@ -51,7 +89,7 @@ async function setup(lights: () => Promise<typeof LIGHTS | null> = () => Promise
       return Promise.resolve()
     },
   } as unknown as CallAudit
-  const registry = new PluginRegistry([goal, scorePortal()])
+  const registry = new PluginRegistry([goal, scorePortal(), lamp])
   const host = new PluginHost(registry, {
     bus: new EventBus(silentLogger()),
     log: silentLogger(),
@@ -64,6 +102,8 @@ async function setup(lights: () => Promise<typeof LIGHTS | null> = () => Promise
         masters,
         quietHours: () => Promise.resolve({ start: '22:00', end: '07:00' }),
         lights,
+        // The lock's state as the test sets it; the write itself is the real one.
+        lock: () => Promise.resolve({ action: 'zorblamp.lock', why: lock.why }),
         log: silentLogger(),
       }),
     ],
@@ -95,6 +135,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
       'nudges.switchOff',
       'nudges.clearLight',
       'nudges.setLight',
+      'nudges.allowLock',
     ]) {
       for (const caller of callers) {
         let read = false
@@ -117,11 +158,12 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
         expect(read).toBe(false)
       }
     }
-    expect(t.rows).toHaveLength(44)
+    expect(t.rows).toHaveLength(55)
     expect(t.rows.every((r) => r.outcome === 'not_allowed')).toBe(true)
     expect(t.rows[1]).toMatchObject({ callerKind: 'plugin', callerId: 'red-light' })
     await t.masters.refresh()
     expect(t.masters.values('zorbgoal').wants).toEqual({})
+    expect(t.masters.values('zorblamp').may).toEqual({})
     t.db.close()
   })
 
@@ -233,6 +275,61 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
     t.db.close()
   })
 
+  it('setLight on an Ask lock moves it to Auto then sets the rule; Never or none refuses, writing nothing (#673)', async () => {
+    const lock: { why: LockWhy | null } = { why: 'ask' }
+    const t = await setup(undefined, lock)
+    const input = { nudge: LOCK_NUDGE, time: '10:00', light: '11' }
+    expect(await t.host.call('nudges.setLight', input, { caller: door })).toMatchObject({
+      ok: true,
+    })
+    await t.masters.refresh()
+    expect(t.masters.values('zorblamp').may).toEqual({ 'zorblamp.lock': 'auto' })
+    expect(t.masters.values('zorbgoal').nudges[LOCK_NUDGE]?.lock.lights).toEqual(['11'])
+    // Never, or no lock to run: refused with the plain line, nothing written.
+    for (const why of ['never', 'missing'] as const) {
+      lock.why = why
+      const out = await t.host.call('nudges.setLight', { ...input, light: '12' }, { caller: door })
+      expect(out).toMatchObject({ ok: false, error: 'lock_not_allowed' })
+    }
+    // An Ask read before the owner's Never landed: the write reads it again and keeps Never.
+    await t.masters.update(lamp, { may: { 'zorblamp.lock': 'never' } })
+    lock.why = 'ask'
+    const late = await t.host.call('nudges.setLight', { ...input, light: '12' }, { caller: door })
+    expect(late).toMatchObject({ ok: false, error: 'lock_not_allowed' })
+    await t.masters.refresh()
+    expect(t.masters.values('zorblamp').may).toEqual({ 'zorblamp.lock': 'never' })
+    expect(t.masters.values('zorbgoal').nudges[LOCK_NUDGE]?.lock.lights).toEqual(['11'])
+    t.db.close()
+  })
+
+  it('allowLock moves Ask to Auto alone, answers a ready lock without a write, and refuses Never (#673)', async () => {
+    const lock: { why: LockWhy | null } = { why: 'ask' }
+    const t = await setup(undefined, lock)
+    const allow = () => t.host.call('nudges.allowLock', {}, { caller: door })
+    expect(await allow()).toEqual({ ok: true, output: { allowed: true } })
+    await t.masters.refresh()
+    expect(t.masters.values('zorblamp')).toEqual({
+      wants: {},
+      may: { 'zorblamp.lock': 'auto' },
+      nudges: {},
+      memory: null,
+    })
+    expect(t.masters.values('zorbgoal')).toEqual({ wants: {}, may: {}, nudges: {}, memory: null })
+    lock.why = null
+    expect(await allow()).toEqual({ ok: true, output: { allowed: true } })
+    for (const why of ['never', 'missing'] as const) {
+      lock.why = why
+      expect(await allow()).toMatchObject({ ok: false, error: 'lock_not_allowed' })
+    }
+    expect(t.rows.map((r) => [r.callerKind, r.callerId, r.action, r.outcome])).toEqual([
+      ['http', 'red-light', 'nudges.allowLock', 'ok'],
+      ['http', 'red-light', 'nudges.allowLock', 'ok'],
+      ['http', 'red-light', 'nudges.allowLock', 'lock_not_allowed'],
+      ['http', 'red-light', 'nudges.allowLock', 'lock_not_allowed'],
+    ])
+    t.db.close()
+  })
+
   it('refuses setLight for an unknown nudge, a quiet time, a gone, white or ruled light', async () => {
     const t = await setup()
     // Light 12 already has a rule in another master; the store refuses a second one.
@@ -282,12 +379,13 @@ describe('the allow-list', () => {
       }),
     })
 
-  it('is these four pairs, and grows only with an ADR', () => {
+  it('is these five pairs, and grows only with an ADR', () => {
     expect([...PORTAL_CORE_ACTIONS].map(([n, p]) => [n, [...p]])).toEqual([
       ['nudges.setTime', ['red-light']],
       ['nudges.switchOff', ['red-light']],
       ['nudges.clearLight', ['red-light']],
       ['nudges.setLight', ['red-light']],
+      ['nudges.allowLock', ['red-light']],
     ])
   })
 
