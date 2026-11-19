@@ -308,10 +308,10 @@ fn scene(v: &Value) -> SceneSettings {
             .as_str()
             .filter(|k| *k != "primary")
             .map(String::from),
-        style: if gate["style"] == "classic" {
-            GateStyle::Classic
-        } else {
-            GateStyle::Door
+        style: match gate["style"].as_str() {
+            Some("classic") => GateStyle::Classic,
+            Some("console") => GateStyle::Console,
+            _ => GateStyle::Door,
         },
         door_scale: gate["doorScale"].as_f64().unwrap_or(1.0).clamp(0.8, 1.2),
         sockets: v["belt"]["limit"].as_u64().unwrap_or(0).min(12) as usize,
@@ -768,6 +768,7 @@ mod tests {
         );
         let s = read(r#"{"style":"door","doorScale":0.1}"#);
         assert_eq!((s.style, s.door_scale), (GateStyle::Door, 0.8));
+        assert_eq!(read(r#"{"style":"console"}"#).style, GateStyle::Console);
         // A style this shell does not know reads as the door.
         assert_eq!(read(r#"{"style":"zorbulon"}"#).style, GateStyle::Door);
     }

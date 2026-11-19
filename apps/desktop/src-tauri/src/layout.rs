@@ -358,13 +358,15 @@ pub mod scene {
         }
     }
 
-    /// How the gate is drawn (#593): the tower door, or the classic ring as it was before
-    /// 2026-11-16. Core's default is the door, and a style the shell does not know reads as it.
+    /// How the gate is drawn (#593): the tower door, the classic ring as it was before
+    /// 2026-11-16, or the console (#695, docs/design/desktop-console.md). Core's default is the
+    /// door, and a style the shell does not know reads as it.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub enum GateStyle {
         #[default]
         Door,
         Classic,
+        Console,
     }
 
     /// What the scene is placed from: the work area and the scene's settings (GET /v1/layout).
@@ -752,9 +754,19 @@ pub mod scene {
 
     /// The placement rule for the gate's style: the classic ring's `place_scene`, or the door's
     /// `place_door` with its own parts. `style`, `door_scale` and `sockets` are the door's only.
+    /// The console's plan here is the closed one; scene.rs places the console with
+    /// `console::place_console` itself, since its parts and its open state are its own.
     pub fn place_gate(input: &SceneInput) -> (ScenePlan, Option<door::Door>) {
         match input.style {
             GateStyle::Classic => (place_scene(input), None),
+            GateStyle::Console => {
+                let c = console::place_console(&console::ConsoleInput {
+                    work: input.work,
+                    slots: input.slots,
+                    open: false,
+                });
+                (c.plan, None)
+            }
             GateStyle::Door => {
                 let d = door::place_door(&door::DoorInput {
                     work: input.work,
@@ -1103,7 +1115,7 @@ pub mod scene {
         /// The stage for a body wider than the door's `body`, and the collection's place: the
         /// outside stage's shape at the hub screen's bottom left, inside it. Neither is ever
         /// open with the hub (one thing on the screen, section 7).
-        fn stage_rect(work: &LRect, screen: &LRect) -> LRect {
+        pub(super) fn stage_rect(work: &LRect, screen: &LRect) -> LRect {
             let (w, h) = shapes(work).focus;
             let (width, height) = (w.min(screen.width), h.min(screen.height));
             LRect {
@@ -1151,6 +1163,207 @@ pub mod scene {
             if stage_open {
                 shapes.push(Shape::Rect(local(&plan.focus)));
             }
+            shapes.retain(|(Shape::Ellipse(r) | Shape::Rect(r))| r.width > 0 && r.height > 0);
+            shapes
+        }
+    }
+
+    /// The console (#695, docs/design/desktop-console.md section 5): a panel at the bottom left
+    /// whose top line is the strip and whose body, while open, holds the rail and the pane a
+    /// portal's body opens in; the glance slots as tiles in rows of three above it. Its rectangle
+    /// never changes with the number of portals. scene.rs sends the parts to the page and sets the
+    /// window region from `console_region`.
+    pub mod console {
+        use super::super::{Monitor, Rect};
+        use super::{
+            LRect, SCENE_PAD, ScenePlan, Shape, bounding, door, scene_physical, screen_rect,
+        };
+
+        /// The panel's width. On a work area narrower than 928 it is the width less 48: the
+        /// design's least of 640 holds on every work area at least 688 wide, and below that the
+        /// work area wins.
+        pub const PANEL_W: f64 = 880.0;
+        /// The strip: the panel's top line, and the whole panel while closed.
+        pub const STRIP_H: f64 = 44.0;
+        /// The body under the strip while open, and the least it shrinks to on a short work area.
+        pub const BODY_H: f64 = 632.0;
+        pub const BODY_MIN_H: f64 = 360.0;
+        /// The rail: the body's left part, listing every portal.
+        pub const RAIL_W: f64 = 224.0;
+        /// The pane stays inside the panel's border on its right and bottom.
+        pub const BORDER: f64 = 1.0;
+        /// A tile: 80 tall, three to a row, 8 px from each other and from the panel.
+        pub const TILE_H: f64 = 80.0;
+        pub const TILE_GAP: f64 = 8.0;
+        pub const PER_ROW: usize = 3;
+        /// The most tiles: two rows.
+        pub const MAX_TILES: usize = 2 * PER_ROW;
+
+        /// What the console is placed from.
+        #[derive(Clone, Copy, Debug)]
+        pub struct ConsoleInput {
+            pub work: LRect,
+            /// The glance slots: a tile each, up to MAX_TILES.
+            pub slots: usize,
+            /// Whether the body is open (the shell's state, `scene_console`).
+            pub open: bool,
+        }
+
+        /// The console's own rects: what `rects()` sends as `console`. `panel` and `tiles` are
+        /// where they are now; `strip`, `body`, `rail` and `pane` are always the open state's, so
+        /// the page can lay out before it opens.
+        #[derive(Clone, Debug, PartialEq)]
+        pub struct ConsoleParts {
+            pub panel: LRect,
+            pub strip: LRect,
+            pub body: LRect,
+            pub rail: LRect,
+            pub pane: LRect,
+            pub tiles: Vec<LRect>,
+            pub open: bool,
+        }
+
+        /// The console's placement: the scene's usual plan, with `gate` the panel now and
+        /// `entered` the open panel, `interior` and each slot's body the pane, `slots` the tiles,
+        /// `zone` the open panel with its tiles (also while closed, so the hub screen and the
+        /// stage never move when it opens), `focus` and `collection` the stage on the hub screen,
+        /// no orbs and no labels; and the console's own parts.
+        #[derive(Clone, Debug, PartialEq)]
+        pub struct ConsolePlan {
+            pub plan: ScenePlan,
+            pub console: ConsoleParts,
+        }
+
+        /// The tiles over a panel whose top is `top`: rows of three from the left, the first row
+        /// 8 px above the panel, each further row 8 px above the last.
+        fn tiles(panel_x: f64, panel_w: f64, top: f64, n: usize) -> Vec<LRect> {
+            let w = (panel_w - 2.0 * TILE_GAP) / PER_ROW as f64;
+            (0..n)
+                .map(|i| {
+                    let (row, col) = ((i / PER_ROW) as f64, (i % PER_ROW) as f64);
+                    LRect {
+                        x: panel_x + col * (w + TILE_GAP),
+                        y: top - (row + 1.0) * (TILE_H + TILE_GAP),
+                        width: w,
+                        height: TILE_H,
+                    }
+                })
+                .collect()
+        }
+
+        /// The whole placement rule for the `console` style.
+        pub fn place_console(input: &ConsoleInput) -> ConsolePlan {
+            let work = &input.work;
+            let width = PANEL_W.min(work.width - 2.0 * SCENE_PAD).max(0.0);
+            // The body takes 632, or what a short work area leaves under the tile rows; while
+            // that is under 360, the top row of tiles goes.
+            let wanted = input.slots.min(MAX_TILES);
+            let mut rows = wanted.div_ceil(PER_ROW);
+            let room_h = |rows: usize| {
+                work.height - 2.0 * SCENE_PAD - STRIP_H - rows as f64 * (TILE_H + TILE_GAP)
+            };
+            while rows > 0 && room_h(rows) < BODY_MIN_H {
+                rows -= 1;
+            }
+            let shown = wanted.min(rows * PER_ROW);
+            let body_h = BODY_H.min(room_h(rows)).max(0.0);
+
+            let x = work.x + SCENE_PAD;
+            let bottom = work.bottom() - SCENE_PAD;
+            let open_panel = LRect {
+                x,
+                y: bottom - STRIP_H - body_h,
+                width,
+                height: STRIP_H + body_h,
+            };
+            let strip = LRect {
+                height: STRIP_H,
+                ..open_panel
+            };
+            let body = LRect {
+                y: strip.bottom(),
+                height: body_h,
+                ..open_panel
+            };
+            let rail = LRect {
+                width: RAIL_W.min(width),
+                ..body
+            };
+            let pane = LRect {
+                x: rail.right(),
+                y: body.y,
+                width: (body.right() - BORDER - rail.right()).max(0.0),
+                height: (body_h - BORDER).max(0.0),
+            };
+            let closed_panel = LRect {
+                y: bottom - STRIP_H,
+                height: STRIP_H,
+                ..open_panel
+            };
+            let panel = if input.open { open_panel } else { closed_panel };
+            let open_tiles = tiles(x, width, open_panel.y, shown);
+            let now_tiles = tiles(x, width, panel.y, shown);
+
+            let mut all = vec![open_panel];
+            all.extend(open_tiles.iter().copied());
+            let zone = bounding(&all);
+            // No slot rail along the top: the hub screen may start 24 px under the work area's top.
+            let screen = screen_rect(work, &zone, work.y);
+            let stage = door::stage_rect(work, &screen);
+            ConsolePlan {
+                plan: ScenePlan {
+                    gate: panel,
+                    entered: open_panel,
+                    interior: pane,
+                    orbs: Vec::new(),
+                    labels: Vec::new(),
+                    zone,
+                    slot_bodies: vec![pane; shown],
+                    slots: now_tiles.clone(),
+                    // As on the slot rail: the last tile is a switcher over the rest.
+                    switched: if input.slots > shown && shown > 0 {
+                        input.slots - shown + 1
+                    } else {
+                        0
+                    },
+                    focus: stage,
+                    focus_right: stage.x >= open_panel.right(),
+                    collection: stage,
+                    screen,
+                },
+                console: ConsoleParts {
+                    panel,
+                    strip,
+                    body,
+                    rail,
+                    pane,
+                    tiles: now_tiles,
+                    open: input.open,
+                },
+            }
+        }
+
+        /// The console's window region: rectangles only, each tile and the panel (the strip
+        /// alone while closed), and the stage while a body is open on it. A body window has
+        /// none. In physical px from the window's top-left.
+        // scene.rs sets it from #695's second part on.
+        #[allow(dead_code)]
+        pub fn console_region(
+            m: &Monitor,
+            parts: &ConsoleParts,
+            stage: Option<&LRect>,
+        ) -> Vec<Shape> {
+            let local = |r: &LRect| {
+                let p = scene_physical(m, r);
+                Shape::Rect(Rect {
+                    x: p.x - m.work.x,
+                    y: p.y - m.work.y,
+                    ..p
+                })
+            };
+            let mut shapes: Vec<Shape> = parts.tiles.iter().map(local).collect();
+            shapes.push(local(&parts.panel));
+            shapes.extend(stage.map(local));
             shapes.retain(|(Shape::Ellipse(r) | Shape::Rect(r))| r.width > 0 && r.height > 0);
             shapes
         }
@@ -2335,6 +2548,183 @@ mod tests {
             assert_eq!(plan, d.plan);
             let got = got.unwrap();
             assert_eq!((got.scale, got.parts), (d.scale, d.door));
+        }
+    }
+
+    // The console (#695): docs/design/desktop-console.md section 5.
+
+    fn console_at(work: LRect, slots: usize, open: bool) -> console::ConsolePlan {
+        console::place_console(&console::ConsoleInput { work, slots, open })
+    }
+
+    #[test]
+    fn the_console_has_the_design_pages_numbers_on_both_monitors() {
+        let open = console_at(landscape(), 3, true);
+        let c = &open.console;
+        assert_eq!(xywh(&c.panel), [24.0, 692.0, 880.0, 676.0]);
+        assert_eq!(xywh(&c.strip), [24.0, 692.0, 880.0, 44.0]);
+        assert_eq!(xywh(&c.body), [24.0, 736.0, 880.0, 632.0]);
+        assert_eq!(xywh(&c.rail), [24.0, 736.0, 224.0, 632.0]);
+        // The rest of the body, inside the panel's 1 px border on the right and bottom.
+        assert_eq!(xywh(&c.pane), [248.0, 736.0, 655.0, 631.0]);
+        let tiles: Vec<_> = c.tiles.iter().map(xywh).collect();
+        assert_eq!(
+            tiles,
+            [
+                [24.0, 604.0, 288.0, 80.0],
+                [320.0, 604.0, 288.0, 80.0],
+                [616.0, 604.0, 288.0, 80.0]
+            ]
+        );
+        assert!(c.open);
+        assert_eq!(open.plan.interior, c.pane);
+        assert!(open.plan.orbs.is_empty() && open.plan.labels.is_empty());
+
+        // Closed: the strip alone on the same bottom, the tiles moving with its top; the open
+        // state's parts unchanged.
+        let shut = console_at(landscape(), 3, false);
+        let s = &shut.console;
+        assert_eq!(xywh(&s.panel), [24.0, 1324.0, 880.0, 44.0]);
+        assert!(s.tiles.iter().all(|t| t.y == 1236.0));
+        assert_eq!(
+            (s.strip, s.body, s.rail, s.pane),
+            (c.strip, c.body, c.rail, c.pane)
+        );
+        assert!(!s.open);
+        // The zone, the hub screen and the stage do not move when it opens.
+        let p = |x: &console::ConsolePlan| (x.plan.zone, x.plan.screen, x.plan.focus);
+        assert_eq!(p(&shut), p(&open));
+        assert_eq!(xywh(&open.plan.screen), [928.0, 408.0, 1440.0, 960.0]);
+
+        let tall = console_at(portrait(), 3, true);
+        assert_eq!(xywh(&tall.console.panel), [24.0, 1812.0, 880.0, 676.0]);
+        // Six slots make a second row 8 px above the first.
+        let six = console_at(portrait(), 6, true);
+        assert_eq!(six.console.tiles.len(), 6);
+        assert_eq!(six.console.tiles[0].y, 1724.0);
+        assert_eq!(xywh(&six.console.tiles[3]), [24.0, 1636.0, 288.0, 80.0]);
+        assert_eq!(xywh(&six.plan.screen), [24.0, 652.0, 1392.0, 960.0]);
+    }
+
+    #[test]
+    fn every_console_rect_fits_at_each_scale_with_the_taskbar_on_any_side_and_none_overlaps() {
+        for (w, h, _) in [LANDSCAPE_PX, PORTRAIT_PX, SHORT_PX] {
+            for scale in [1.0, 1.25, 1.5] {
+                for bar in [Bar::Bottom, Bar::Top, Bar::Left, Bar::Right] {
+                    let wa = work_area((w, h), scale, bar);
+                    for slots in [0, 3, 6] {
+                        for open in [false, true] {
+                            let s = console_at(wa, slots, open);
+                            let (p, c) = (&s.plan, &s.console);
+                            let case = format!("{wa:?} {slots} slots, open {open}");
+                            let parts = [c.panel, c.strip, c.body, c.rail, c.pane, p.screen];
+                            for r in parts.iter().chain(&c.tiles).chain([&p.focus]) {
+                                assert!(r.inside(&wa), "{case}: {r:?} leaves the work area");
+                            }
+                            // The tiles, the strip, the rail and the pane: none over another.
+                            let mut cells = c.tiles.clone();
+                            cells.extend([c.panel]);
+                            if open {
+                                cells.pop();
+                                cells.extend([c.strip, c.rail, c.pane]);
+                            }
+                            for (i, a) in cells.iter().enumerate() {
+                                for b in &cells[i + 1..] {
+                                    assert!(!a.intersects(b), "{case}: {a:?} and {b:?}");
+                                }
+                            }
+                            assert!(c.pane.inside(&c.body) && c.rail.inside(&c.body));
+                            assert_eq!(c.tiles.len(), slots, "{case}");
+                            assert!(c.body.height >= 360.0, "{case}");
+                            assert!(p.screen.width >= 960.0 && p.screen.height >= 600.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_narrow_or_short_work_area_shrinks_the_console_then_drops_the_top_tile_row() {
+        let wa = |width: f64, height: f64| LRect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        };
+        // Narrow: the work area's width less 48.
+        let n = console_at(wa(800.0, 1200.0), 3, true).console;
+        assert_eq!(n.panel.width, 752.0);
+        assert!((n.tiles[0].width - 736.0 / 3.0).abs() < 1e-9);
+        assert_eq!(n.rail.width, 224.0);
+        // Short: the body takes what is left, then the top row goes while it is under 360.
+        let s = console_at(wa(1280.0, 700.0), 6, true);
+        assert_eq!(s.console.tiles.len(), 6);
+        assert_eq!(s.console.body.height, 700.0 - 48.0 - 44.0 - 176.0);
+        let s = console_at(wa(1280.0, 600.0), 6, true);
+        assert_eq!(s.console.tiles.len(), 3);
+        assert_eq!(s.console.body.height, 600.0 - 48.0 - 44.0 - 88.0);
+        assert_eq!(s.plan.switched, 4);
+        // The bottom row is the one kept, 8 px above the panel.
+        let top = s.console.panel.y;
+        assert!(s.console.tiles.iter().all(|t| t.y == top - 88.0));
+        // More than six slots: six tiles, the last a switcher over the rest.
+        let many = console_at(wa(2560.0, 1392.0), 9, true);
+        assert_eq!((many.console.tiles.len(), many.plan.switched), (6, 4));
+        let s = console_at(wa(1280.0, 400.0), 3, true);
+        assert!(s.console.tiles.is_empty());
+        assert_eq!(s.console.body.height, 400.0 - 48.0 - 44.0);
+        for r in [s.console.panel, s.console.pane] {
+            assert!(r.inside(&wa(1280.0, 400.0)));
+        }
+    }
+
+    #[test]
+    fn the_consoles_region_is_rectangles_only_the_strip_alone_while_closed() {
+        for (px, scale) in [((2560, 1440), 1.0), ((2160, 3840), 1.5)] {
+            for bar in [Bar::Bottom, Bar::Left] {
+                let m = monitor("side", false, 2560, px, scale, bar);
+                let local = |r: &LRect| {
+                    let p = scene_physical(&m, r);
+                    Rect {
+                        x: p.x - m.work.x,
+                        y: p.y - m.work.y,
+                        ..p
+                    }
+                };
+                for slots in [3, 6] {
+                    let shut = console_at(scene_work(&m), slots, false);
+                    let shapes = console::console_region(&m, &shut.console, None);
+                    assert!(shapes.iter().all(|s| matches!(s, Shape::Rect(_))));
+                    assert_eq!(shapes.len(), slots + 1);
+                    // The panel while closed is the strip alone: 44 tall, on the open one's bottom.
+                    let panel = shut.console.panel;
+                    assert_eq!(panel.height, shut.console.strip.height);
+                    assert_eq!(panel.bottom(), shut.console.body.bottom());
+                    assert_eq!(shapes[slots], Shape::Rect(local(&panel)));
+                    let open = console_at(scene_work(&m), slots, true);
+                    let shapes = console::console_region(&m, &open.console, Some(&open.plan.focus));
+                    assert!(shapes.iter().all(|s| matches!(s, Shape::Rect(_))));
+                    assert_eq!(shapes.len(), slots + 2);
+                    assert_eq!(shapes[slots], Shape::Rect(local(&open.console.panel)));
+                    assert_eq!(shapes[slots + 1], Shape::Rect(local(&open.plan.focus)));
+                    for r in shapes.iter().map(|(Shape::Ellipse(r) | Shape::Rect(r))| r) {
+                        assert!(r.x >= 0 && r.y >= 0);
+                        assert!(r.x + r.width <= m.work.width && r.y + r.height <= m.work.height);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_gate_places_the_console_closed() {
+        for wa in [landscape(), portrait()] {
+            let input = SceneInput {
+                style: GateStyle::Console,
+                ..classic(wa, 3, 9)
+            };
+            assert_eq!(place_gate(&input), (console_at(wa, 3, false).plan, None));
         }
     }
 }
