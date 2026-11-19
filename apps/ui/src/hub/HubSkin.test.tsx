@@ -46,10 +46,17 @@ function client(routes: Record<string, unknown>) {
   return new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
 }
 
+/** A ready portal's line view with this value. */
+const line = (value: string) => ({
+  ...{ shape: 'line', state: 'ready', updatedAt: '2026-01-01T00:00:00.000Z' },
+  payload: { value, state: '', tone: 'neutral' },
+})
+
 const ROUTES = {
   '/v1/plugins/switches': {
     plugins: [
       portal('zorb-lamp', 'Example Lamp'),
+      portal('zorb-note', 'Example Note'),
       portal('zorb-scale', 'Example Scale'),
       portal('zorb-jar', 'Example Jar', false),
     ],
@@ -58,15 +65,12 @@ const ROUTES = {
   '/v1/portals/status': {
     portals: [
       { id: 'zorb-lamp', name: 'Example Lamp', status: { state: 'ready' } },
+      { id: 'zorb-note', name: 'Example Note', status: { state: 'ready' } },
       { id: 'zorb-scale', name: 'Example Scale', status: { state: 'needs-setup', step: 'Pair.' } },
     ],
   },
-  '/v1/portals/zorb-lamp/glance/line': {
-    shape: 'line',
-    state: 'ready',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-    payload: { value: '42 zorbs', state: '', tone: 'neutral' },
-  },
+  '/v1/portals/zorb-lamp/glance/line': line('42 zorbs'),
+  '/v1/portals/zorb-note/glance/line': line('Nothing noted yet.'),
 }
 
 const show = (routes: Record<string, unknown>, ui: ReactNode) =>
@@ -105,9 +109,14 @@ describe('the hub in the console skin', () => {
       </HubSkin.Provider>,
     )
     await screen.findByText('42 zorbs')
+    await screen.findByText('Nothing noted yet.')
     const rows = screen.getAllByRole('row')
-    expect(rows).toHaveLength(3)
-    for (const row of rows) expect(within(row).getByRole('switch')).toBeTruthy()
+    expect(rows).toHaveLength(4)
+    // Each switch is the family's flat one, with no lever's word beside it.
+    for (const row of rows) expect(within(row).getByRole('switch').textContent).toBe('')
+    // A number in the number face, words in the UI face.
+    expect(screen.getByText('42 zorbs').hasAttribute('data-number')).toBe(true)
+    expect(screen.getByText('Nothing noted yet.').hasAttribute('data-number')).toBe(false)
     // A row's word cell (glyph, name, word, value, switch): its text and its colour.
     const word = (name: string) => {
       const cell = screen.getByRole('rowheader', { name }).closest('tr')?.cells[2]
@@ -139,5 +148,9 @@ describe('the hub in the console skin', () => {
     const may = screen.getByRole('region', { name: 'What Silas may do' })
     expect(may.hasAttribute('data-folded')).toBe(false)
     expect(within(may).getByText('zorb-lamp.poke')).toBeTruthy()
+    // The memory switch is the family's flat switch, with no lever's word beside it.
+    expect(
+      within(may).getByRole('switch', { name: 'Remember things about Example Lamp' }).textContent,
+    ).toBe('')
   })
 })

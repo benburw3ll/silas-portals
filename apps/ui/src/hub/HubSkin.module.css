@@ -256,6 +256,38 @@
   background: var(--wb-window-bg);
 }
 
+/* A choice of a few (the concept's segmented control): the chosen one white at 0.1 in the text
+   colour, never the primary's gold. */
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-control-radius);
+  background: var(--wb-card-bg);
+}
+
+.root .seg button {
+  min-height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--wb-text-muted);
+  font: 500 12px/1 var(--wb-font-ui);
+  cursor: pointer;
+}
+
+.root .seg button[aria-pressed='true'],
+.root .seg button[aria-checked='true'] {
+  background: var(--wb-track);
+  color: var(--wb-text);
+}
+
+.root .seg button:focus-visible {
+  outline: 2px solid var(--wb-tone-info);
+  outline-offset: 1px;
+}
+
 /* The Portals page's table: a group per cluster; glyph, name, word, value and switch a row. */
 .groups,
 .groups section {
@@ -316,10 +348,14 @@
   width: 20%;
 }
 
-/* The switch with its word, whole. */
+/* The switch, at the row's right edge. */
 .table td:last-child {
-  width: 92px;
-  overflow: visible;
+  width: 56px;
+  text-align: right;
+}
+
+.table td:last-child button {
+  vertical-align: middle;
 }
 
 .table tr[data-off] th a,
@@ -327,8 +363,19 @@
   color: var(--wb-text-faint);
 }
 
+/* A line's value: a number, a time or an id in the number face; words in the UI face, muted. */
 .table .value {
+  color: var(--wb-text-muted);
+  font-size: 12px;
+}
+
+.table .value[data-number] {
   color: var(--wb-text-secondary);
-  font: 12px var(--wb-font-number);
+  font-family: var(--wb-font-number);
   font-variant-numeric: tabular-nums;
+}
+
+.root .seg button b {
+  margin-left: 4px;
+  font: 11px var(--wb-font-number);
 }

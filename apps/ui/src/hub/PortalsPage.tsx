@@ -6,7 +6,7 @@
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { Lever, OrbGlyph } from '@silas/ui'
+import { Lever, OrbGlyph, Toggle } from '@silas/ui'
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import { coreKey, GlanceAnswer, Layout, PortalStates, PortalSwitches, useCoreGet } from './api.ts'
@@ -92,6 +92,19 @@ export function SwitchLines(props: { restarting: boolean; error: CoreError | nul
 
 /** A line view's value (`line`'s payload), as the console skin's table shows it. */
 const LineValue = z.object({ value: z.string() })
+
+/** A value that reads as a number, a time or an id ("82.4 kg", "07:30", "#3", "--"). */
+const NUMBER = /^([+\-−#]?\d|-+$)/
+
+/** A line view's value: in the number face when it is a number, else words in the UI face. */
+function Value({ value }: { value: string | undefined }) {
+  const number = value !== undefined && NUMBER.test(value)
+  return (
+    <td className={sk.value} data-number={number || undefined}>
+      {value}
+    </td>
+  )
+}
 
 /**
  * Each portal's line view's value (GET /v1/portals/<id>/glance/line, the scene's read), for the
@@ -179,7 +192,7 @@ export function PortalsPage() {
           <span
             role="radiogroup"
             aria-label="Show"
-            className={own.filter}
+            className={skin ? sk.seg : own.filter}
             onKeyDown={(e) => {
               // A radio group: one Tab stop, the arrows move the choice and the focus.
               const step = Object.hasOwn(ARROW_STEP, e.key) ? ARROW_STEP[e.key] : undefined
@@ -363,9 +376,9 @@ function PortalTable(props: {
                       <a href={props.href(p.id)}>{p.name}</a>
                     </th>
                     <td style={{ color: wordColour(state, true) }}>{skinWord(state.word)}</td>
-                    <td className={sk.value}>{props.values.get(p.id)}</td>
+                    <Value value={props.values.get(p.id)} />
                     <td>
-                      <Lever
+                      <Toggle
                         label={p.name}
                         checked={p.on}
                         disabled={props.saving}
