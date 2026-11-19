@@ -4,14 +4,14 @@ import { cleanup, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { STATE_WORDS, stateOf, useSceneData } from './data.ts'
-import { IDS, sceneCore } from './testing.ts'
+import { IDS, OLD_LIMIT, sceneCore } from './testing.ts'
 
 afterEach(() => {
   cleanup()
 })
 
 describe('the scene’s reads (#390)', () => {
-  it('lists every portal, keeps the belt to its limit, and reads nothing else', async () => {
+  it('lists every portal, takes the portal order whole past a belt limit, and reads nothing else', async () => {
     const { client, calls } = sceneCore()
     const wrapper = ({ children }: { children: ReactNode }) => (
       <CoreProvider client={client} queryClient={createQueryClient()}>
@@ -23,8 +23,11 @@ describe('the scene’s reads (#390)', () => {
       expect(result.current.portals.map((p) => p.state.word)).toContain(STATE_WORDS.needsSetup)
     })
     expect(result.current.portals).toHaveLength(20)
-    expect(result.current.limit).toBe(6)
-    expect(result.current.belt.map((p) => p.id)).toEqual(IDS.slice(0, 6))
+    // Core still sends a limit of OLD_LIMIT; the order is read whole (ADR-0039).
+    expect(OLD_LIMIT).toBeLessThan(IDS.length)
+    expect(result.current.belt.map((p) => p.id)).toEqual(IDS)
+    expect(result.current).not.toHaveProperty('limit')
+    expect(result.current).not.toHaveProperty('style')
     expect(result.current.portals.find((p) => p.id === 'portal-a')?.glyph).toBe('lamp')
     expect(result.current.portals.find((p) => p.id === 'portal-c')?.state).toEqual({
       word: 'Set up in the hub',

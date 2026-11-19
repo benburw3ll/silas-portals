@@ -178,16 +178,9 @@ test('a still in a glance slot draws its image under the served policy', async (
 
     const res = await page.goto(`${core.url}/scene.html`)
     expect(res?.headers()['content-security-policy']).toContain('img-src')
+    // With no shell the console places itself, its glance tiles above its strip.
     const slot = page.locator('[data-slot="1"]')
-    const rects = [0, 1, 2].map((i) => ({ x: 24 + i * 380, y: 24, width: 356, height: 120 }))
-    await expect(async () => {
-      await page.evaluate((slots) => {
-        const gate = { x: 0, y: 200, width: 620, height: 620 }
-        const detail = { gate, entered: gate, orbs: [], slots, focusOpen: null, hubOpen: false }
-        window.dispatchEvent(new CustomEvent('wb:scene', { detail }))
-      }, rects)
-      await expect(slot).toBeVisible({ timeout: 500 })
-    }).toPass({ timeout: 15_000 })
+    await expect(slot).toBeVisible({ timeout: 15_000 })
     await expect(slot).toContainText('A Zorbulon, invented')
     // A refused or broken image has no natural size; a drawn one does.
     const img = slot.getByRole('img', { name: 'A Zorbulon, invented' })
@@ -296,11 +289,13 @@ test('settings save the owner profile in core', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('timeZone')
 })
 
-test('a widget window runs its plugin’s UI: an action, then its live event', async ({ page }) => {
+test('a widget page runs its plugin’s UI: an action, then its live event', async ({ page }) => {
   await page.goto('/widget.html#/example')
   const widget = page.getByRole('region', { name: 'Example' })
-  // The example is compact (#295), so its body shows while the mouse is over it.
-  await widget.hover()
+  // A plain body (#727, ADR-0039): whole, with no compact line, pin or drag, and nothing hovered.
+  await expect(widget.getByLabel('Text to echo')).toBeVisible()
+  await expect(page.locator('[data-wb-compact], [data-wb-drag-handle]')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Pinned|Unlocked/ })).toHaveCount(0)
   await widget.getByLabel('Text to echo').fill('smoke')
   await widget.getByRole('button', { name: 'Echo' }).click()
   await expect(widget).toContainText('smoke smoke')

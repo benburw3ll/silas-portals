@@ -1,68 +1,9 @@
-/* The focus view's place (#436, focus.ts): in the stage the wrappers lay nothing out; in the ring
-   (a circle) the body sits in a box of 0.7 of its side, one column, the header on top, scrolling.
-   One solid sheet (#471): an opaque disc, the header inside the circle, one thin scroll bar beside
-   the box, and a long body that fades out towards the circle's lower edge. */
+/* The focus view's place (#436, focus.ts): on the stage the wrappers lay nothing out; the
+   other places lay the body out for their window below. */
 .place[data-place='stage'],
 .place[data-place='stage'] > .box,
 .place[data-place='stage'] .measure {
   display: contents;
-}
-
-.place[data-place='ring'] {
-  /* The glass family's window colour (packages/ui tokens.css, --wb-window-bg), opaque: the
-     disc is the window, so neither the scene's art nor another window shows through the body. */
-  --ring-sheet: rgb(22 22 26);
-  /* The thin scroll bar's width; a gutter this wide sits on each side of the box. */
-  --ring-bar: 6px;
-  /* How far the scrolling area runs below the box, under the fade. */
-  --ring-tail: 7vmin;
-  /* The box's side (RING_BOX of the inside) and the fade's reach above the box's lower edge. */
-  --ring-box: 70vmin;
-  --ring-fade: 4vmin;
-
-  position: fixed;
-  inset: 0;
-  display: grid;
-  place-items: start center;
-  overflow: hidden;
-  border-radius: 50%;
-  background: var(--ring-sheet);
-}
-
-/* The box the shell sizes the body for (RING_BOX, 70vmin), as the scrolling area: a gutter for
-   the bar on each side keeps the body centred and its width whole, and it runs a tail below the
-   box, where the fade ends a long body. */
-.place[data-place='ring'] > .box {
-  box-sizing: border-box;
-  width: calc(var(--ring-box) + 2 * var(--ring-bar));
-  height: calc(var(--ring-box) + var(--ring-tail));
-  margin-top: calc((100vmin - var(--ring-box)) / 2);
-  /* Scrolled to its end, the body's last line sits clear above the fade. */
-  padding-bottom: calc(var(--ring-tail) + var(--ring-fade));
-  overflow: hidden auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable both-edges;
-}
-
-/* One thin bar in the family's style, no arrows; its track starts under the header and ends at
-   the box's lower edge, so it never meets the close control or the circle. (WebView2 draws the
-   system's light bar for scrollbar-width alone, arrows and all; these rules replace it.) */
-.place[data-place='ring'] > .box::-webkit-scrollbar {
-  width: var(--ring-bar);
-}
-
-.place[data-place='ring'] > .box::-webkit-scrollbar-track {
-  margin: 56px 0 calc(var(--ring-tail) + var(--ring-fade));
-  background: transparent;
-}
-
-.place[data-place='ring'] > .box::-webkit-scrollbar-thumb {
-  border-radius: 3px;
-  background: rgb(255 255 255 / 0.22);
-}
-
-.place[data-place='ring'] > .box::-webkit-scrollbar-thumb:hover {
-  background: rgb(255 255 255 / 0.36);
 }
 
 /* On the hub screen, as the portal's page (#468): the window is the screen's rectangle, and the
@@ -200,7 +141,7 @@
 }
 
 /* The pane's width, or a body's narrowest when it cannot be narrower: the shell hears this width
-   and moves a body wider than the pane to the outside stage (scene.rs, ring_box). */
+   and moves a body wider than the pane to the outside stage (scene.rs, wider_than_pane). */
 .place[data-place='pane'] .measure {
   box-sizing: border-box;
   width: 100%;
@@ -320,55 +261,4 @@
    a control: no focus ring across the header in any place; real controls keep theirs. */
 .place h1[tabindex='-1']:focus {
   outline: none;
-}
-
-/* The fade over the tail: a long body thins out into the disc instead of ending on a line. */
-.place[data-place='ring']::after {
-  content: '';
-  position: absolute;
-  top: calc((100vmin + var(--ring-box)) / 2 - var(--ring-fade));
-  left: calc(50% - var(--ring-box) / 2);
-  width: var(--ring-box);
-  height: calc(var(--ring-tail) + var(--ring-fade));
-  background: linear-gradient(to bottom, rgb(22 22 26 / 0), var(--ring-sheet) 85%);
-  pointer-events: none;
-}
-
-/* The disc is the window: the frame inside it draws no second one. */
-.place[data-place='ring'] [data-wb-family] > section {
-  padding: 0;
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
-}
-
-/* As wide as the body wants: the shell hears this size and moves a wider body to the stage. */
-.place[data-place='ring'] .measure {
-  width: max-content;
-}
-
-.place[data-place='ring'] [data-wb-family] {
-  display: block;
-  padding: 0;
-}
-
-/* The header stays on top as the body scrolls under it, in the disc's own colour, held down and
-   in from the box's top corners, where the circle is nearest. */
-.place[data-place='ring'] section > div > header {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  margin: 0 0 6px;
-  padding: 10px 4px 6px 2px;
-  background: var(--ring-sheet);
-}
-
-/* The body passes under the header through a short fade, not a hard edge. */
-.place[data-place='ring'] section > div > header::after {
-  content: '';
-  position: absolute;
-  inset: 100% 0 auto;
-  height: 10px;
-  background: linear-gradient(to bottom, var(--ring-sheet), rgb(22 22 26 / 0));
-  pointer-events: none;
 }

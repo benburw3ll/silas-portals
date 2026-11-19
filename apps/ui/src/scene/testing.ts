@@ -1,18 +1,20 @@
 // A core for the scene's tests (#390): MockCore answers only the profile and actions, so the
 // scene's three GET routes are stubbed here, with twenty invented portals, "Portal A" to
-// "Portal T" (C needs setup), and a belt of limit 6 whose order lists all twenty: the page itself
-// must keep to the limit. The door's tests (#595) set another limit, rename a portal and give
-// each portal a line view of its own. The console's (#697) set the gate style, the slots, failing
-// portals and `due` views.
+// "Portal T" (C needs setup), and a portal order that lists all twenty under a belt limit of 6,
+// which the page must not read (ADR-0039). The console's tests (#697) shorten the order, rename a
+// portal, give each portal a line view of its own, and set the gate style core answers, the
+// slots, failing portals and `due` views.
 import { CoreClient } from '@silas/sdk/client'
 import { MockCore } from '@silas/sdk/testing'
 
 export const IDS = Array.from({ length: 20 }, (_, i) => `portal-${String.fromCharCode(97 + i)}`)
 export const nameOf = (id: string) => `Portal ${id.slice(-1).toUpperCase()}`
 
+/** The belt limit an older core sends; the page reads only the order. */
+export const OLD_LIMIT = 6
+
 export interface SceneCoreOptions {
-  /** The belt's limit (6), and how many portals its order lists (all twenty). */
-  limit?: number
+  /** How many portals the portal order lists (all twenty). */
   belt?: number
   /** Names in place of "Portal X", by id. */
   names?: Record<string, string>
@@ -20,8 +22,8 @@ export interface SceneCoreOptions {
   views?: boolean
   /** Portals switched off (#617), listed under `off`. */
   off?: { id: string; name: string; glyph: string }[]
-  /** How many of the twenty portals core runs (all), the gate style core answers (#697), and how
-   * many glance slots, all empty. */
+  /** How many of the twenty portals core runs (all), the gate style core answers (none; any is
+   * drawn as the console), and how many glance slots, all empty. */
   count?: number
   style?: string
   slots?: number
@@ -40,7 +42,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
   calls: string[]
   mock: MockCore
 } {
-  const { limit = 6, belt = IDS.length, names = {}, views = false, off = [], dues = {} } = opts
+  const { belt = IDS.length, names = {}, views = false, off = [], dues = {} } = opts
   const { count = IDS.length, style, slots = 0, failing = [], setup = ['portal-c'] } = opts
   const mock = new MockCore()
   const calls: string[] = []
@@ -71,7 +73,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
         Response.json({
           scene: {
             ...(style === undefined ? {} : { gate: { style } }),
-            belt: { limit, order: IDS.slice(0, Math.min(belt, count)) },
+            belt: { limit: OLD_LIMIT, order: IDS.slice(0, Math.min(belt, count)) },
             slots: { count: slots, views: Array.from({ length: slots }, () => null) },
             ...(opts.kept === undefined ? {} : { kept: { ids: opts.kept } }),
           },
