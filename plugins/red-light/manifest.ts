@@ -24,7 +24,14 @@ export const manifest = defineManifest({
   ],
   noNamedEvents:
     'It keeps the score of other portals’ nudges, so nothing happens in it that another portal would wait for.',
-  scene: { glyph: 'bulb', glance: [{ id: 'line', label: 'Red lights', shape: 'line' }] },
+  // The due view (#701): what is red and since when, for the console's strip and pane.
+  scene: {
+    glyph: 'bulb',
+    glance: [
+      { id: 'line', label: 'Red lights', shape: 'line' },
+      { id: 'next', label: 'Red since', shape: 'due' },
+    ],
+  },
   // The portal master (ADR-0025): a daily line from its own table; no wants. The owner's `may`
   // for core's actions lives here too (core ships them at auto; Never stops them), set in
   // the hub: a manifest can't ship a `may` for another's action.

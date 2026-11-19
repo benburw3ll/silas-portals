@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The hub's console skin (#702): on only with the `console` gate style, and a portal's empty
-// section folded to one line, on a fake core with invented portals.
+// The hub's console skin (#702): on only with the `console` gate style, the Portals page's table,
+// and a portal's empty section folded to one line, on a fake core with invented portals.
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
@@ -8,6 +8,7 @@ import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Hub } from './Hub.tsx'
 import { PortalPage } from './PortalPage.tsx'
+import { PortalsPage } from './PortalsPage.tsx'
 import { HubSkin } from './skin.ts'
 
 const portal = (id: string, name: string, on = true) => ({
@@ -45,10 +46,17 @@ function client(routes: Record<string, unknown>) {
   return new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
 }
 
+/** A ready portal's line view with this value. */
+const line = (value: string) => ({
+  ...{ shape: 'line', state: 'ready', updatedAt: '2026-01-01T00:00:00.000Z' },
+  payload: { value, state: '', tone: 'neutral' },
+})
+
 const ROUTES = {
   '/v1/plugins/switches': {
     plugins: [
       portal('zorb-lamp', 'Example Lamp'),
+      portal('zorb-note', 'Example Note'),
       portal('zorb-scale', 'Example Scale'),
       portal('zorb-jar', 'Example Jar', false),
     ],
@@ -57,9 +65,12 @@ const ROUTES = {
   '/v1/portals/status': {
     portals: [
       { id: 'zorb-lamp', name: 'Example Lamp', status: { state: 'ready' } },
+      { id: 'zorb-note', name: 'Example Note', status: { state: 'ready' } },
       { id: 'zorb-scale', name: 'Example Scale', status: { state: 'needs-setup', step: 'Pair.' } },
     ],
   },
+  '/v1/portals/zorb-lamp/glance/line': line('42 zorbs'),
+  '/v1/portals/zorb-note/glance/line': line('Nothing noted yet.'),
 }
 
 const show = (routes: Record<string, unknown>, ui: ReactNode) =>
@@ -88,6 +99,34 @@ describe('the hub in the console skin', () => {
     })
     expect(on?.getAttribute('data-wb-family')).toBe('console')
     expect(screen.getByRole('main').getAttribute('data-wb-family')).toBe('console')
+  })
+
+  it('lists every portal as a row with its switch; a ready one says nothing, set up is amber', async () => {
+    show(
+      { ...ROUTES, '/v1/layout': layout('console') },
+      <HubSkin.Provider value>
+        <PortalsPage />
+      </HubSkin.Provider>,
+    )
+    await screen.findByText('42 zorbs')
+    await screen.findByText('Nothing noted yet.')
+    const rows = screen.getAllByRole('row')
+    expect(rows).toHaveLength(4)
+    // Each switch is the family's flat one, with no lever's word beside it.
+    for (const row of rows) expect(within(row).getByRole('switch').textContent).toBe('')
+    // A number in the number face, words in the UI face.
+    expect(screen.getByText('42 zorbs').hasAttribute('data-number')).toBe(true)
+    expect(screen.getByText('Nothing noted yet.').hasAttribute('data-number')).toBe(false)
+    // A row's word cell (glyph, name, word, value, switch): its text and its colour.
+    const word = (name: string) => {
+      const cell = screen.getByRole('rowheader', { name }).closest('tr')?.cells[2]
+      return [cell?.textContent, cell?.style.color]
+    }
+    await screen.findByText('Set up in the hub')
+    expect(word('Example Lamp')).toEqual(['', 'var(--wb-text-muted)'])
+    expect(word('Example Scale')).toEqual(['Set up in the hub', 'var(--wb-tone-warn)'])
+    expect(word('Example Jar')).toEqual(['', 'var(--wb-text-muted)'])
+    expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy()
   })
 
   it('folds a portal page’s empty section to one line', async () => {
