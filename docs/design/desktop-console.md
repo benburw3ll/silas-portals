@@ -11,15 +11,15 @@ What the desktop looks like in the third gate style, `console` (O22): one quiet 
 
 ## 2. Terms
 
-| Term            | Meaning                                                                                                                                                             |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Console**     | The scene's composition in the `console` gate style: the strip, the tiles and, while open, the rail and the pane. Anchored bottom left of the gate monitor.         |
-| **Strip**       | The one line that is always shown: the mark, the status chip, the ticker, the clock, the command bar's control, the hub's control and the open/close control.       |
-| **Rail**        | One row per portal with a widget: glyph, name, its line view's value, and its state when it is not ready. It is the belt and the collection in one, and it scrolls. |
-| **Pane**        | The rectangle beside the rail. Empty, it shows the summary; a portal's body opens in it as the one focus view.                                                      |
-| **Tile**        | A glance slot in the console's look, in a row above the strip. Same slots, same views, same rules as `desktop-scene.md` section 5.                                  |
-| **Pinned body** | A portal's body the owner keeps open on the desktop, in a window of its own beside the console, back after a restart.                                               |
-| **Family**      | A set of design tokens in `packages/ui`: `glass`, `panel`, and now `console`.                                                                                       |
+| Term          | Meaning                                                                                                                                                             |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Console**   | The scene's composition in the `console` gate style: the strip, the tiles and, while open, the rail and the pane. Anchored bottom left of the gate monitor.         |
+| **Strip**     | The one line that is always shown: the mark, the status chip, the ticker, the clock, the command bar's control, the hub's control and the open/close control.       |
+| **Rail**      | One row per portal with a widget: glyph, name, its line view's value, and its state when it is not ready. It is the belt and the collection in one, and it scrolls. |
+| **Pane**      | The rectangle beside the rail. Empty, it shows the summary; a portal's body opens in it as the one focus view.                                                      |
+| **Tile**      | A glance slot in the console's look, in a row above the strip. Same slots, same views, same rules as `desktop-scene.md` section 5.                                  |
+| **Kept body** | A portal's body the owner keeps open on the desktop, in a window of its own beside the console, back after a restart.                                               |
+| **Family**    | A set of design tokens in `packages/ui`: `glass`, `panel`, and now `console`.                                                                                       |
 
 ## 3. The owner's decisions
 
@@ -30,7 +30,7 @@ Fixed on 2026-11-18. An issue that finds one of these impossible parks with the 
 3. **Numbers, times and ids are in the number face**, tabular, everywhere in the console and in a body shown in it.
 4. **A rail, not a belt.** Every portal with a widget has a row; the count never changes the console's size.
 5. **A body is a rectangle.** No disc, no ellipse, no clipping by the frame.
-6. **A body can be kept open** (the owner, 2026-11-18: "if it's out, it's because I always want to look at it"). The owner pins a body and it stays on the desktop, at its own size, across restarts, with others beside it. The pane stays the place for a look at any other portal.
+6. **A body can be kept open** (the owner, 2026-11-18: "if it's out, it's because I always want to look at it"). The owner keeps a body open and it stays on the desktop, at its own size, across restarts, with others beside it. The pane stays the place for a look at any other portal.
 7. **Nothing is replaced silently.** `console` is a setting; `door` and `classic` stay as they are, and `door` stays the default until the owner has used the console on the real machine and says so.
 
 ## 4. The `console` family
@@ -52,7 +52,7 @@ A third family in `packages/ui/src/tokens.ts` and `styles/tokens.css`, shown in 
 | `tone` good, warn, bad, info, neutral (flat, no gradient) | `#3ddc84`, `#ffb020`, `#ff453a`, `#9d7bff`, the text colour at `0.62`            |
 
 - **Type scale:** 10.5 px capitals with 0.09em tracking for labels, 12 and 13 px for text, 15 px for a title, 19 px for a headline, 24 to 44 px in the number face for a value.
-- **A body's family can be set by the page that shows it.** Every plugin passes `family="glass"` to `WidgetFrame` today. The widget page provides an override that the frame reads first, and sets it to `console` when the body is in the pane or pinned. No plugin changes for this.
+- **A body's family can be set by the page that shows it.** Every plugin passes `family="glass"` to `WidgetFrame` today. The widget page provides an override that the frame reads first, and sets it to `console` when the body is in the pane or kept open. No plugin changes for this.
 - **Contrast:** text on a console surface is at least 4.5 to 1; the faint step is for labels of 10.5 px capitals and up, never for a value.
 
 ## 5. The surfaces and their geometry
@@ -66,7 +66,7 @@ Logical pixels. The shell computes every rectangle (ADR-0030, decision 6) in one
 | Body    | Under the strip while open: 632 tall, or less when the work area is short (never under 360). The rail is its left 224; the pane is the rest (656 at full width).                                       |
 | Tiles   | One row of up to three above the panel, 8 px clear of it and of each other, each a third of the console's width and 80 tall; a fourth to sixth slot make a second row above. They move with the panel. |
 | Pane    | The focus window's rectangle: the body's area right of the rail, inside the panel's border.                                                                                                            |
-| Pinned  | Section 9.                                                                                                                                                                                             |
+| Kept    | Section 9.                                                                                                                                                                                             |
 | Hub     | `hub_screen` as today, with the console and its tiles as the zone: beside it when at least 960 by 600 is free, else above it, else over it.                                                            |
 
 - **The window region** is rectangles only: each tile, and the panel (the strip alone while closed). A body window has no region, as on the stage today.
@@ -84,7 +84,7 @@ Left to right: the mark (a violet diamond and the assistant's name in capitals),
 - The red chip's dot pulses once every two seconds; under reduced motion it is still. Nothing else in the strip moves but the clock and the `T` time.
 - **The ticker is a button** when it names a portal: it opens the console and that portal's body.
 - **The clock** is the weekday, day, month and time in the number face, from the page's clock.
-- **The command bar's control** asks the shell to show the command bar (`scene_bar`, a new scene command; the bar keeps its own window, token and keys, #504) and shows the configured keys when the page can read them.
+- **The command bar's control** asks the shell to show the command bar (`scene_bar`, a new scene command; the bar keeps its own window, token and keys, #504; the shell shows it only while the scene has the foreground, which the owner's click gives it) and shows the configured keys when the page can read them.
 - **"Open the hub"** is `scene_enter` as today. Offline, the chip reads `OFFLINE` in the neutral tone and the hub's control still works.
 
 ## 7. The rail
@@ -92,8 +92,8 @@ Left to right: the mark (a violet diamond and the assistant's name in capitals),
 - One row per portal that is on and has a widget, 30 px tall: its glyph (the set of `desktop-scene.md` section 6, drawn at 16 px as a one-colour stroke), its name, and at the right its line view's `value` in the number face.
 - A portal that is not ready shows its state word in place of the value, in its tone ("Set up", "Offline", "Not responding", "No data yet", "Waiting for your OK"). A value is tinted only for `warn` and `bad`.
 - **Order:** the belt's saved order first, then the rest by name. Where the page can read each portal's cluster it groups the rows under the cluster's name; otherwise it is one list. The belt's limit does not apply.
-- The row of the body in the pane is selected (a lighter surface and a 2 px violet edge). A pinned portal's row carries a small pin.
-- Click or Enter opens the console when it is closed and opens that portal's body in the pane. A pinned portal's row does not open a second copy.
+- The row of the body in the pane is selected (a lighter surface and a 2 px violet edge). A kept portal's row carries a small mark.
+- Click or Enter opens the console when it is closed and opens that portal's body in the pane. A kept portal's row does not open a second copy.
 - Under the rows, at the rail's foot: the summary's way back (a row named "Overview" that empties the pane).
 - Keyboard: Up and Down move between rows once the scene has the keyboard; `/` and the command bar's keys are the bar's.
 
@@ -101,32 +101,35 @@ Left to right: the mark (a violet diamond and the assistant's name in capitals),
 
 - **Empty,** the pane shows the summary the door's board shows today: how many portals, the count per state, the portals that want something, and the next due item. Drawn by the scene page from what it already reads.
 - **A body in the pane** is the focus window with a new place, `pane`: the widget page's wrapper for it has no plate of its own (the frame's window background, border, shadow and radius are cleared there, so the body sits on the console's surface), fills the pane's width, scrolls inside the pane with a thin scrollbar in the console's colours, and uses the `console` family.
-- **Its header** is the frame's title and subtitle with three controls: **Pin** (section 9), "Open the full page" and close. Escape closes it once it has the keyboard.
+- **Its header** is the frame's title and subtitle with three controls: **Keep open** (section 9), "Open the full page" and close. Escape closes it once it has the keyboard.
 - One body at a time in the pane, as today.
 
-## 9. Pinned bodies
+## 9. Bodies kept open
 
-- **Pinning** is the owner's action in one of two places: the pin control in a body's header, or the portal's page in the hub ("On the desktop": "Keep open on the desktop"). Unpinning is the same control.
-- **What is saved:** an ordered list of portal ids in core, a new scene part `pinned` (at most 6, no duplicates). The hub writes it as it writes the other parts. The body's control asks the shell (`widget_pin`, for its own window only), and the shell saves it, as `widget_lock` saves a lock today. Nothing Silas suggests pins a body without the owner's OK.
-- **What the owner sees:** each pinned body in a window of its own, place `pin`: a plate in the `console` family at the body's own size, with its title and the pin control (pressed) in its header. It is the portal's own page under its own token, so its buttons work as in the widget.
-- **Where they sit** is computed by the shell, never dragged: a first row to the right of the console, bottom-aligned with it, left to right in the saved order, 16 px apart; then rows above the console and its tiles across the work area, each bottom-aligned 16 px above the row below. A body that fits nowhere is not shown, and the hub's page says so. The hub screen may cover pinned bodies while it is open.
-- **Pinned and focused:** a pinned portal has one window. Opening its row does nothing but keep its row marked; unpinning closes its window.
-- **Styles:** `console` only. The list is kept while another style is on and comes back with the console.
-- **Cost:** one renderer per pinned body, as for a widget window (ADR-0010) or a card slot (ADR-0032); the cap of 6 bounds it.
+- **Keeping a body open** is the owner's action in one of two places: the "Keep open" control in a body's header, or the portal's page in the hub ("On the desktop": "Keep open on the desktop"). The same control lets it go.
+- **What is saved:** an ordered list of portal ids in core, a new scene part `kept` (at most four, no duplicates). It changes one portal at a time through one route, `PUT /v1/layout/<portal>/kept`, which adds or removes that id, refuses a fifth and an unknown portal, and announces `core.sceneChanged`. The hub and the shell both use it, so neither can overwrite the other's change. Reading the list leaves out a portal that is off or has no widget and keeps it saved for when it is back. Nothing Silas suggests keeps a body open without the owner's OK.
+- **The body's control** asks the shell (`widget_keep`, for its own window only). The shell refuses it unless the scene is on, the style is `console`, and the caller is the body in the pane or a kept body; then it saves through the route above.
+- **What the owner sees:** each kept body in a window of its own, place `kept`: a plate in the `console` family at the body's own size, never larger than the pane (656 by 632, scrolling inside past that), with its title and the control (pressed) in its header. It is the portal's own page under its own token, so its buttons work as in the widget. It cannot be dragged or locked, and its size and place are never saved.
+- **Where they sit** is computed by the shell: a first row to the right of the console, bottom-aligned with it, left to right in the saved order, 16 px apart; then rows above the console and its tiles across the work area, each bottom-aligned 16 px above the row below. A body that fits nowhere is not shown, and the hub's page says so. They re-flow on a display change and move with the console to another gate monitor. The hub screen may cover them while it is open.
+- **One window per portal.** A kept portal is never also opened in the pane or under a slot: its row is marked and its click does nothing more. Keeping open the body that is in the pane closes it there first.
+- **With the scene's windows:** kept bodies belong to the scene window, hide and show with it, close when core goes and come back when it returns, like every other window of the scene. A kept window that crashes comes back as a kept body.
+- **Styles:** `console` only. The list stays saved while another style or the `windows` mode is on, and no kept window is open then.
+- **Cost:** one renderer per kept body, about a widget window's (ADR-0010). ADR-0030's memory bar is for the scene with nothing kept open; each kept body adds to it by the owner's choice, and the cap of four bounds it.
+- **The word** is "kept open", never "pinned": a widget's pin is its lock (`LockPin`).
 
 ## 10. States
 
-| State              | What the owner sees                                                                                                                              |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| All clear, closed  | The tiles and the strip: `ALL CLEAR`, the next due item if any, the clock. The rest of the desktop is the owner's.                               |
-| Something overdue  | The chip red with its count, the ticker with the portal, its words and the time since. The tiles and pinned bodies do not move.                  |
-| Waits on the owner | The chip amber with its count; the row of each such portal carries its state word in amber.                                                      |
-| Open, no body      | The rail and the summary in the pane.                                                                                                            |
-| A body in the pane | The portal's body in the rectangle, its row selected.                                                                                            |
-| Pinned             | The body beside the console, back after a shell or core restart.                                                                                 |
-| Core offline       | `OFFLINE` on the chip, every row "Offline", tiles as `desktop-scene.md` section 8 says, the hub's fallback reachable, pinned bodies say offline. |
-| Empty home         | The strip with `ALL CLEAR`, an empty rail that says how to switch a portal on, the hub reachable.                                                |
-| Reduced motion     | No pulse and no slide; every state readable.                                                                                                     |
+| State              | What the owner sees                                                                                                                                         |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| All clear, closed  | The tiles and the strip: `ALL CLEAR`, the next due item if any, the clock. The rest of the desktop is the owner's.                                          |
+| Something overdue  | The chip red with its count, the ticker with the portal, its words and the time since. The tiles and kept bodies do not move.                               |
+| Waits on the owner | The chip amber with its count; the row of each such portal carries its state word in amber.                                                                 |
+| Open, no body      | The rail and the summary in the pane.                                                                                                                       |
+| A body in the pane | The portal's body in the rectangle, its row selected.                                                                                                       |
+| Kept               | The body beside the console, back after a shell or core restart.                                                                                            |
+| Core offline       | `OFFLINE` on the chip, every row "Offline", tiles as `desktop-scene.md` section 8 says, the hub's fallback reachable, kept bodies close until core is back. |
+| Empty home         | The strip with `ALL CLEAR`, an empty rail that says how to switch a portal on, the hub reachable.                                                           |
+| Reduced motion     | No pulse and no slide; every state readable.                                                                                                                |
 
 ## 11. Plain where it matters
 
@@ -140,23 +143,23 @@ Left to right: the mark (a violet diamond and the assistant's name in capitals),
 | Open, pick a portal                   | Its body in the pane as a rectangle, numbers in the number face, no clipping; picking another replaces it.                                  |
 | 9, 12 and 20 portals                  | The console's rectangle is the same; the rail scrolls; nothing is cut.                                                                      |
 | Something overdue                     | The chip and ticker say what and for how long within a few seconds of the portal's own state; clearing it returns the strip to `ALL CLEAR`. |
-| Pin Weight, restart the shell         | Weight's body is open beside the console at its own size, and its log box works.                                                            |
-| Pin three, unpin one                  | The rest re-flow; none overlaps the console, a tile or another body; all are inside the work area.                                          |
+| Keep Weight open, restart the shell   | Weight's body is open beside the console at its own size, and its log box works.                                                            |
+| Keep three open, let one go           | The rest re-flow; none overlaps the console, a tile or another body; all are inside the work area.                                          |
 | Landscape and portrait, 100% and 150% | Everything on screen and sharp; the hub screen opens by its rule.                                                                           |
 | Core offline, needs setup, failing    | Plain state words, no stale value shown as current.                                                                                         |
 | Keyboard                              | The strip's controls, the rail and a body are reachable without a mouse.                                                                    |
 
 ## 13. Where each decision lands
 
-| Story                                               | What it takes from this page         |
-| --------------------------------------------------- | ------------------------------------ |
-| The `console` family in the design system           | section 4                            |
-| `console` as a gate style in core and the hub       | sections 1 and 3 (decision 7)        |
-| The shell places the console                        | sections 5 and 6 (the two commands)  |
-| The scene page draws the console                    | sections 6, 7, 8 (empty pane) and 10 |
-| A portal's body in the pane                         | sections 4 (the override) and 8      |
-| A body kept open on the desktop                     | section 9 and ADR-0038, decision 6   |
-| Red Light's body laid out for the console           | sections 3 and 6 (its `due` view)    |
-| The hub's pages in the console's look               | section 4                            |
-| The console checked end to end, and a build staged  | section 12                           |
-| `console` becomes the default (waits for the owner) | section 3, decision 7                |
+| Issue | What it takes from this page                                                     |
+| ----- | -------------------------------------------------------------------------------- |
+| #693  | section 4: the `console` family and the override                                 |
+| #694  | sections 1 and 3 (decision 7): `console` as a gate style in core and the hub     |
+| #695  | sections 5 and 6 (the two commands): the shell places the console                |
+| #697  | sections 6, 7, 8 (the empty pane) and 10: the scene page                         |
+| #699  | sections 4 (the override) and 8: a body in the pane                              |
+| #700  | section 9 and ADR-0038, decision 6: bodies kept open                             |
+| #701  | sections 3 and 6: Red Light's body and its `due` view                            |
+| #702  | section 4: the hub's pages in the console's look                                 |
+| #703  | section 12: the console checked end to end, and a build staged                   |
+| #704  | section 3, decision 7: `console` becomes the default, once the owner has used it |
