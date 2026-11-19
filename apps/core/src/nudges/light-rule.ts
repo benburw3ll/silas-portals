@@ -9,7 +9,7 @@
 import type { QuietHours } from '../alerts/delivery.ts'
 import type { MasterStore } from '../masters/masters.ts'
 import type { PluginDef } from '@silas/sdk'
-import { findLockNudge, timeProblem } from './lock-rules.ts'
+import { findLockNudge, timeProblem, type LockNudge } from './lock-rules.ts'
 
 /** A refusal with a plain reason; `what` says which check refused it. */
 export class LightRuleError extends Error {
@@ -31,11 +31,19 @@ export interface LightRuleDeps {
   lights: () => Promise<readonly { id: string; kind: string }[] | null>
 }
 
-/** Sets `light`'s rule on `nudge` at `time`, after every check, in one write. */
-export async function applyLightRule(
-  deps: LightRuleDeps,
+/**
+ * The checks alone (#671): what the write needs (the lock nudge and the light as the lights portal
+ * lists it), or a `LightRuleError`. It writes nothing; Silas's `assistant.lightRule` runs it before
+ * filing a proposal, and `applyLightRule` before its write.
+ */
+export async function checkLightRule<L extends { id: string; kind: string }>(
+  deps: {
+    plugins: LightRuleDeps['plugins']
+    quietHours: LightRuleDeps['quietHours']
+    lights: () => Promise<readonly L[] | null>
+  },
   rule: { nudge: string; time: string; light: string },
-): Promise<void> {
+): Promise<{ found: LockNudge; light: L }> {
   const found = findLockNudge(deps.plugins(), rule.nudge)
   if (typeof found === 'string') throw new LightRuleError('nudge', found)
   const late = timeProblem(rule.time, found, await deps.quietHours())
@@ -47,6 +55,15 @@ export async function applyLightRule(
   if (light === undefined)
     throw new LightRuleError('light', "the light is no longer one of the lights portal's")
   if (light.kind !== 'color') throw new LightRuleError('light', "the light can't show a colour")
+  return { found, light }
+}
+
+/** Sets `light`'s rule on `nudge` at `time`, after every check, in one write. */
+export async function applyLightRule(
+  deps: LightRuleDeps,
+  rule: { nudge: string; time: string; light: string },
+): Promise<void> {
+  const { found } = await checkLightRule(deps, rule)
   // `want` is set: timeProblem refuses a nudge without one.
   await deps.masters.update(found.plugin, {
     wants: { [found.want ?? '']: rule.time },

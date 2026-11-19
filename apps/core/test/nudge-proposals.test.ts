@@ -101,9 +101,10 @@ describe('a nudge proposal', () => {
     t.db.close()
   })
 
-  it('is taken only from a portal on the allow-list, never from Silas or another portal', async () => {
+  it('is taken from a portal on the allow-list and Silas (its checked tool), never another portal', async () => {
     const t = await setup()
-    for (const from of ['silas', 'portal:zorbulon', 'portal:red-lightx']) {
+    expect((await t.propose(rule, 'silas')).state).toBe('pending')
+    for (const from of ['portal:zorbulon', 'portal:red-lightx']) {
       await expect(t.propose(rule, from)).rejects.toMatchObject({ code: 'invalid_proposal' })
     }
     // A strict payload: nothing more than the three values.

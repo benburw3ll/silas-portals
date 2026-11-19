@@ -3,7 +3,20 @@
 // racing a click in the hub, can't both win, and nothing applies twice. A new proposal is
 // checked against the limits and written, with its event and the supersede of the one it
 // replaces, in one immediate transaction: a failure leaves nothing half-written.
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  notInArray,
+} from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { proposalEvents, proposals, PROPOSAL_STATES } from '../db/schema/core.ts'
 
@@ -34,9 +47,15 @@ export interface ProposalTx {
   countPending(from?: string): number
   /**
    * The `created` times of one source's proposals made at or after `since`: new ones, or with
-   * `revisions` the revisions the source made itself (not the owner's edits).
+   * `revisions` the revisions the source made itself (not the owner's edits); none of the kinds
+   * in `except`.
    */
-  createdSince(from: string, since: string, revisions: boolean): string[]
+  createdSince(
+    from: string,
+    since: string,
+    revisions: boolean,
+    except?: readonly string[],
+  ): string[]
   pendingDuplicate(kind: string, payload: string): boolean
   get(id: number): ProposalRow | undefined
 }
@@ -68,7 +87,7 @@ export class ProposalStore {
                 ),
               )
               .all().length,
-          createdSince: (from, since, revisions) =>
+          createdSince: (from, since, revisions, except = []) =>
             tx
               .select({ created: proposals.created })
               .from(proposals)
@@ -86,6 +105,7 @@ export class ProposalStore {
                         inArray(proposalEvents.where, ['silas', 'portal']),
                       )
                     : isNull(proposals.replaces),
+                  except.length === 0 ? undefined : notInArray(proposals.kind, [...except]),
                 ),
               )
               .all()

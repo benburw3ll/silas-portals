@@ -93,6 +93,11 @@ export interface ProposalKindDef {
   buttons?: readonly ProposalButton[]
   /** Only core files it (a job of its own), never Silas's tools or a portal (#513). */
   coreOnly?: boolean
+  /**
+   * Left out of Silas's daily count (#671): a kind Silas files only for what the owner asked,
+   * through a checked tool. The pending limits still hold.
+   */
+  uncounted?: boolean
 }
 
 export interface ProposeInput {
@@ -165,7 +170,8 @@ export class ProposalService {
 
   /**
    * Stores a new pending proposal after its checks: the kind's schema, at most 20 pending, at
-   * most 3 a day from Silas (the owner's day; a revision with `replaces` doesn't count), no
+   * most 3 a day from Silas (the owner's day; a revision with `replaces` or an `uncounted` kind
+   * doesn't count), no
    * pending duplicate, and `replaces` naming a pending one, which it supersedes.
    */
   async propose(input: ProposeInput, where: EventWhere): Promise<ProposalRow> {
@@ -194,6 +200,7 @@ export class ProposalService {
     const tz = this.#timeZone()
     const today = dayKey(now, tz)
     const replaces = input.replaces ?? null
+    const uncounted = [...this.#kinds].filter(([, d]) => d.uncounted === true).map(([k]) => k)
     const row = this.#store.create(
       {
         kind: input.kind,
@@ -229,14 +236,15 @@ export class ProposalService {
         }
         // The owner's day, never UTC's: any of today's lies within the last two days.
         const since = new Date(now.getTime() - 2 * DAY_MS).toISOString()
-        const todays = (revisions: boolean) =>
+        const todays = (revisions: boolean, except: readonly string[] = []) =>
           tx
-            .createdSince(input.from, since, revisions)
+            .createdSince(input.from, since, revisions, except)
             .filter((c) => dayKey(new Date(c), tz) === today).length
         if (
           input.from === 'silas' &&
           replaces === null &&
-          todays(false) >= MAX_FROM_SILAS_PER_DAY
+          !uncounted.includes(input.kind) &&
+          todays(false, uncounted) >= MAX_FROM_SILAS_PER_DAY
         ) {
           throw new ProposalError('daily_limit')
         }
