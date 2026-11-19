@@ -8,7 +8,7 @@
 import { CoreError, type CoreClient } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { Button } from '@silas/ui'
-import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { z } from 'zod'
 import { draftRule } from '../contract.ts'
 import { duration, elapsedMinutes } from '../line.ts'
@@ -104,8 +104,6 @@ const Light = z.object({
 })
 type Light = z.infer<typeof Light>
 const Lights = z.object({ output: z.object({ choices: z.array(Light) }) })
-/** How often core's list is read again while a drafted rule waits for the owner's OK. */
-export const WAITING_REFRESH_MS = 4_000
 
 const Rooms = z.object({
   output: z.object({ choices: z.array(z.object({ id: z.string(), label: z.string() })) }),
@@ -442,22 +440,55 @@ function RoomRuleRow({ n, room, changed }: { n: RuleNudge; room: string; changed
   )
 }
 
-/** The box for a picked bulb: the typed line goes to Red Light's own draft, on the click only. */
+/**
+ * The box for a picked bulb, three states: typing (the line goes to Red Light's own draft, on the
+ * click only), understood (the drafted line, Set rule, Change) and setting (Set rule calls core's
+ * `nudges.setLight` from the click only; core checks every value again).
+ */
 function RuleBox({
   bulb,
   goals,
   close,
-  drafted,
+  changed,
 }: {
   bulb: Light
   goals: readonly RuleNudge[]
   close: () => void
-  drafted: (line: string) => void
+  /** Reads core's list and the bulbs again, after a rule is set. */
+  changed: () => void
 }) {
   const client = useCore()
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
+  const [understood, setUnderstood] = useState<{
+    nudge: string
+    time: string
+    line: string
+  } | null>(null)
+  const [setting, setSetting] = useState(false)
+  // The goal's other bulbs move with it when the drafted time differs from the goal's own.
+  const goal = understood === null ? undefined : goals.find((g) => g.name === understood.nudge)
+  const moves =
+    goal !== undefined && understood !== null && goal.time !== understood.time
+      ? goal.lights.length
+      : 0
+  const set = () => {
+    if (understood === null || setting) return
+    setSetting(true)
+    setFailed(null)
+    const { nudge, time } = understood
+    callUsed(client, 'nudges.setLight', { nudge, time, light: bulb.id }, Done).then(
+      () => {
+        close()
+        changed()
+      },
+      (err: unknown) => {
+        setFailed(plain(err))
+        setSetting(false)
+      },
+    )
+  }
   const submit = () => {
     if (busy || typed.trim() === '' || goals.length === 0) return
     setBusy(true)
@@ -472,8 +503,8 @@ function RuleBox({
       .call(draftRule, input)
       .then(
         (out) => {
-          if (out.proposed) drafted(out.line)
-          else setFailed(out.line)
+          if (out.rule === null) setFailed(out.line)
+          else setUnderstood({ ...out.rule, line: out.line })
         },
         (err: unknown) => {
           setFailed(plain(err))
@@ -500,22 +531,50 @@ function RuleBox({
           Cancel
         </Button>
       </span>
-      <span style={line}>
-        <input
-          type="text"
-          aria-label={`A rule for ${bulb.label}`}
-          placeholder="What must be done, and by when?"
-          maxLength={200}
-          value={typed}
-          onChange={(e) => {
-            setTyped(e.target.value)
-          }}
-          style={{ ...field, flex: 1 }}
-        />
-        <Button variant="primary" disabled={busy || goals.length === 0} onClick={submit}>
-          {busy ? 'Drafting…' : 'Draft'}
-        </Button>
-      </span>
+      {understood === null ? (
+        <span style={line}>
+          <input
+            type="text"
+            aria-label={`A rule for ${bulb.label}`}
+            placeholder="What must be done, and by when?"
+            maxLength={200}
+            value={typed}
+            onChange={(e) => {
+              setTyped(e.target.value)
+            }}
+            style={{ ...field, flex: 1 }}
+          />
+          <Button variant="primary" disabled={busy || goals.length === 0} onClick={submit}>
+            {busy ? 'Drafting…' : 'Draft'}
+          </Button>
+        </span>
+      ) : (
+        <>
+          <p data-draft="understood" style={{ margin: 0, fontSize: 13, overflowWrap: 'anywhere' }}>
+            {understood.line}
+          </p>
+          {moves > 0 && (
+            <p style={muted}>
+              This moves {moves} other {moves === 1 ? 'bulb' : 'bulbs'} to {understood.time} too.
+            </p>
+          )}
+          <span style={line}>
+            <Button variant="primary" disabled={setting} onClick={set}>
+              {setting ? 'Setting…' : 'Set rule'}
+            </Button>
+            <Button
+              style={quiet}
+              disabled={setting}
+              onClick={() => {
+                setUnderstood(null)
+                setFailed(null)
+              }}
+            >
+              Change
+            </Button>
+          </span>
+        </>
+      )}
       {goals.length === 0 && (
         <p style={muted}>
           No goal ships a lock nudge yet, so there is nothing to make a rule with.
@@ -565,7 +624,6 @@ export function Rules({
   const roomRules = goals.filter((n) => n.lock && n.room !== null)
   const rooms = useRead(roomRules.length > 0 ? 'hue.rooms' : null, Rooms, '')
   const [picked, setPicked] = useState<string | null>(null)
-  const [waiting, setWaiting] = useState<ReadonlyMap<string, string>>(new Map())
   const [filter, setFilter] = useState('')
   const [quietOpen, setQuietOpen] = useState(false)
   const reload = () => {
@@ -576,26 +634,6 @@ export function Rules({
   const byId = new Map(lights.map((l) => [l.id, l]))
   const ruleOf = new Map<string, RuleNudge>()
   for (const n of goals) for (const id of n.lights) ruleOf.set(id, n)
-  // A drafted bulb waits until its rule shows in core's list, then stops waiting for good (a
-  // later Delete must not bring the line back): state adjusted while rendering, not in an effect.
-  const waits = [...waiting].filter(([id]) => !ruleOf.has(id))
-  if (waits.length < waiting.size) setWaiting(new Map(waits))
-  // While a draft waits for the owner's OK (given in the hub or on Telegram), core's list is read
-  // again every few seconds, so the rule shows here as soon as it is approved.
-  const waitingCount = waits.length
-  const again = useRef(changed)
-  useEffect(() => {
-    again.current = changed
-  })
-  useEffect(() => {
-    if (waitingCount === 0) return
-    const timer = setInterval(() => {
-      again.current()
-    }, WAITING_REFRESH_MS)
-    return () => {
-      clearInterval(timer)
-    }
-  }, [waitingCount])
 
   const redMinutes = redSince === null ? null : duration(elapsedMinutes(redSince, now))
   // A lock runs only while core's lock action is Auto: below it, no rule is armed.
@@ -630,7 +668,6 @@ export function Rules({
   const free = colour.filter(
     (l) =>
       !ruleOf.has(l.id) &&
-      !waits.some(([id]) => id === l.id) &&
       (needle === '' || `${l.label} ${l.room ?? ''}`.toLowerCase().includes(needle)),
   )
   const roomsOfFree = [...new Set(free.map((l) => l.room))].sort((a, b) =>
@@ -643,7 +680,7 @@ export function Rules({
       <h3 style={heading}>
         Rules <span style={muted}>{ruled}</span>
       </h3>
-      {blocked && (ruled > 0 || roomRules.length > 0 || waits.length > 0) && (
+      {blocked && (ruled > 0 || roomRules.length > 0) && (
         <p
           role="status"
           data-lock-blocked=""
@@ -659,22 +696,7 @@ export function Rules({
           {lock.may === 'ask' ? 'Ask' : 'Never'}: make it Auto on {lock.portal}’s page in the hub.
         </p>
       )}
-      {waits.map(([id, drafted]) => (
-        <div
-          key={id}
-          data-waiting=""
-          style={{
-            ...muted,
-            borderLeft: '2px dashed var(--wb-tone-warn)',
-            paddingLeft: 8,
-            overflowWrap: 'anywhere',
-          }}
-        >
-          <strong>{byId.get(id)?.label ?? `Light ${id}`}</strong>: Waiting for your OK in the hub's
-          inbox or on Telegram: {drafted}
-        </div>
-      ))}
-      {groups.length === 0 && waits.length === 0 && (
+      {groups.length === 0 && (
         <p style={muted}>No bulb has a rule yet: pick a free bulb to make one.</p>
       )}
       {groups.map((g) => (
@@ -780,11 +802,7 @@ export function Rules({
                   close={() => {
                     setPicked(null)
                   }}
-                  drafted={(drafted) => {
-                    const id = pickedBulb.id
-                    setWaiting((was) => new Map([...was, [id, drafted]]))
-                    setPicked(null)
-                  }}
+                  changed={reload}
                 />
               )}
             </div>

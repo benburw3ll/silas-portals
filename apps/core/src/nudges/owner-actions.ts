@@ -1,6 +1,7 @@
-// The owner's three actions on lock rules from a portal's window (ADR-0037 decision 2): change the
-// time a lock nudge starts at, delete its room rule, or delete one light's rule (`clearLight`,
-// which reaches a stored master whose portal is off too). Core's own, served beside the assistant's
+// The owner's four actions on lock rules from a portal's window (ADR-0037 decision 2): change the
+// time a lock nudge starts at, delete its room rule, delete one light's rule (`clearLight`, which
+// reaches a stored master whose portal is off too), or set one light's rule (`setLight`, the
+// checks and write a light proposal's approval runs, from one function). Core's own, served beside the assistant's
 // through the plugin host. The host refuses them to every caller but the `http` door with an
 // allow-listed portal's scope or the admin token, before reading the input, and audits every
 // call (plugins/host.ts); they are no tool and no automation's. Each acts on a running portal's
@@ -18,13 +19,15 @@ import {
 import { z } from 'zod'
 import type { QuietHours } from '../alerts/delivery.ts'
 import type { Logger } from '../log.ts'
-import { LightId, type MasterStore } from '../masters/masters.ts'
+import { LightId, MasterSettingError, type MasterStore } from '../masters/masters.ts'
 import type { ActionSource } from '../plugins/host.ts'
+import { applyLightRule, LightRuleError } from './light-rule.ts'
 import { findLockNudge, HHMM, timeProblem, type LockNudge } from './lock-rules.ts'
 
 export const SET_TIME = 'nudges.setTime'
 export const SWITCH_OFF = 'nudges.switchOff'
 export const CLEAR_LIGHT = 'nudges.clearLight'
+export const SET_LIGHT = 'nudges.setLight'
 
 const NudgeName = z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH)
 
@@ -64,6 +67,18 @@ const clearLight = defineAction({
   automatable: false,
 })
 
+const setLight = defineAction({
+  name: SET_LIGHT,
+  label: "Set a light's lock rule",
+  description:
+    'Makes one colour light turn red when a lock nudge fires: sets the goal time, switches the nudge and its lock on, and adds the light, after checking each value again.',
+  input: z.strictObject({ nudge: NudgeName, time: z.string().regex(HHMM), light: LightId }),
+  output: z.object({ nudge: z.string(), time: z.string(), light: z.string() }),
+  mutates: true,
+  tool: false,
+  automatable: false,
+})
+
 export class NudgeOwnerActions implements ActionSource {
   readonly actions: readonly ActionImpl[]
 
@@ -73,6 +88,8 @@ export class NudgeOwnerActions implements ActionSource {
     masters: Pick<MasterStore, 'update' | 'clearLight'>
     /** The owner's quiet hours for nudges now. */
     quietHours: () => Promise<QuietHours | null>
+    /** The lights portal's lights now, each with what it can show, or null when it can't list them. */
+    lights: () => Promise<readonly { id: string; kind: string }[] | null>
     log: Logger
   }) {
     const log = deps.log.child({ component: 'nudges' })
@@ -114,6 +131,24 @@ export class NudgeOwnerActions implements ActionSource {
         }
         log.info({ nudge: found.nudge }, "a light's lock rule deleted")
         return { light, cleared: true }
+      }),
+      implement(setLight, async ({ nudge, time, light }) => {
+        try {
+          await applyLightRule(deps, { nudge, time, light })
+        } catch (err) {
+          if (err instanceof LightRuleError) {
+            if (err.what === 'time') throw new ActionError('bad_time', err.message, 422)
+            if (err.what === 'nudge') throw new ActionError('not_a_lock_nudge', err.message, 409)
+            throw new ActionError('bad_light', err.message, 409)
+          }
+          // The store's refusals (a light that has a rule, a full lock) are plain lines too.
+          if (err instanceof MasterSettingError) {
+            throw new ActionError('refused', err.message, 409)
+          }
+          throw err
+        }
+        log.info({ nudge }, "a light's lock rule set")
+        return { nudge, time, light }
       }),
     ]
   }

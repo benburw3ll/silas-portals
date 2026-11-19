@@ -217,6 +217,8 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     lockAction?: object,
   ) {
     const posts: { name: string; body: unknown }[] = []
+    // A plain line core's owner actions refuse with, while set.
+    let refusal: string | null = null
     const mock = new MockCore().handle(score, () => base({ red: RED }))
     if (draft !== undefined) mock.handle(draftRule, draft as never)
     const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -228,6 +230,9 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
           name,
           body: JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as unknown,
         })
+        if (name.startsWith('nudges.') && refusal !== null) {
+          return Response.json({ error: 'bad_light', message: refusal }, { status: 409 })
+        }
         if (name === 'hue.lights' && lights === null) {
           return Response.json(
             { error: { code: 'unknown_action', message: 'no' } },
@@ -253,7 +258,10 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     })
     const view = render(createElement(CoreProvider, { client, children: createElement(Widget) }))
     const core = () => posts.filter((p) => p.name.startsWith('nudges.'))
-    return { view, posts, core, mock }
+    const refuse = (line: string | null) => {
+      refusal = line
+    }
+    return { view, posts, core, mock, refuse }
   }
   const rows = (view: ReturnType<typeof render>) =>
     [...view.container.querySelectorAll('[data-bulb-rule]')].map(
@@ -336,41 +344,67 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     })
   })
 
-  it('drafts a rule for a picked bulb and shows it waiting, or the plain line', async () => {
+  it('drafts a rule for a picked bulb, sets it with Set rule, and shows a refusal in the box', async () => {
     let answer: () => unknown = () => ({
-      proposed: true,
-      line: 'Example Goal by 10:00, or Spare Bulb turns red',
+      rule: { nudge: 'example-portal.goalA', time: '10:30' },
+      line: 'Example Goal by 10:30, or Spare Bulb turns red',
     })
-    const t = showRules([lock('Example Goal', [])], LIGHTS, () => answer())
+    const goal = lock('Example Goal', ['1'])
+    const t = showRules([goal], LIGHTS, () => answer())
     fireEvent.click(await screen.findByRole('button', { name: 'Spare Bulb' }))
     screen.getByText('Rule for Spare Bulb')
     // No goal buttons: the owner types the line.
     expect(screen.queryByRole('button', { name: /Example Goal/ })).toBeNull()
     fireEvent.change(screen.getByLabelText('A rule for Spare Bulb'), {
-      target: { value: 'Example Goal by 10:00' },
+      target: { value: 'Example Goal by 10:30' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Draft' }))
-    await screen.findByText(/Waiting for your OK in the hub's inbox or on Telegram: Example Goal/)
+    await screen.findByText('Example Goal by 10:30, or Spare Bulb turns red')
+    screen.getByText('This moves 1 other bulb to 10:30 too.')
     expect(t.mock.calls.at(-1)).toEqual({
       action: 'red-light.draftRule',
       input: {
-        text: 'Example Goal by 10:00',
+        text: 'Example Goal by 10:30',
         light: '4',
         goals: [{ nudge: 'example-portal.goalA', goal: 'Example Goal' }],
       },
     })
-    // The waiting bulb has left the free chips.
-    expect(screen.queryByRole('button', { name: 'Spare Bulb' })).toBeNull()
+    // Drafting set nothing; Change goes back to the typed line.
+    expect(t.core()).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+    expect(screen.getByLabelText<HTMLInputElement>('A rule for Spare Bulb').value).toBe(
+      'Example Goal by 10:30',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Draft' }))
+    // A refusal shows core's line in the box, which stays understood.
+    t.refuse("the light can't show a colour")
+    fireEvent.click(await screen.findByRole('button', { name: 'Set rule' }))
+    await screen.findByText("the light can't show a colour")
+    screen.getByRole('button', { name: 'Set rule' })
+    // Set rule makes it: core's list then holds the bulb under its goal.
+    t.refuse(null)
+    goal.lights.push('4')
+    fireEvent.click(screen.getByRole('button', { name: 'Set rule' }))
+    await waitFor(() => {
+      expect(rows(t.view)).toContain('armed: Spare BulbArmedDelete')
+    })
+    const set = {
+      name: 'nudges.setLight',
+      body: { nudge: 'example-portal.goalA', time: '10:30', light: '4' },
+    }
+    expect(t.core()).toEqual([set, set])
+    expect(screen.queryByText('Rule for Spare Bulb')).toBeNull()
+    // Nothing understood: the plain line, and nothing set.
     answer = () => {
       throw new MockActionError('ai_cap_reached', "Silas can't draft a rule right now.", 409)
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Example Lamp' }))
-    fireEvent.change(screen.getByLabelText('A rule for Example Lamp'), {
+    fireEvent.click(screen.getByRole('button', { name: 'Desk Glow' }))
+    fireEvent.change(screen.getByLabelText('A rule for Desk Glow'), {
       target: { value: 'Example Goal by 11:00' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Draft' }))
     await screen.findByText("Silas can't draft a rule right now.")
-    expect(t.core()).toEqual([])
+    expect(t.core()).toHaveLength(2)
   })
 
   it('shows an old room rule as one row with its Delete', async () => {

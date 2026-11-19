@@ -2,9 +2,10 @@
 // conditions 6, 8 and 15). The bulb is fixed by the pick and checked against `hue.lights` before
 // anything else: it must be there and show colour. The typed line is data under a fixed
 // instruction: one capped AI call answers a goal and a time, each of which must be on the lists
-// sent with it, or nothing. No light's or room's name or id is in that call. The proposal's title
-// is built here from those values and the bulb's name, never from the AI's words. The typed line
-// is never stored, proposed or logged.
+// sent with it, or nothing. No light's or room's name or id is in that call. The line the box
+// shows is built here from those values and the bulb's name, never from the AI's words. Nothing
+// is written or proposed: the owner's Set rule click calls core's `nudges.setLight`, which checks
+// every value again. The typed line is never stored or logged.
 import { ActionError, type AiRequest, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 import type { RuleGoal } from '../contract.ts'
@@ -73,15 +74,15 @@ const short = (s: string, max: number) => {
 const none = (goals: readonly z.infer<typeof RuleGoal>[]) =>
   `That line didn't name a goal and a time. A rule can use: ${goals.map((g) => short(g.goal, 40)).join(', ')}.`
 
-/** The draft's outcome: a proposal made, or a plain reason. */
+/** The draft's outcome: what was understood with its line, or null and a plain reason. */
 export async function draft(
   ctx: PluginContext,
   text: string,
   goals: readonly z.infer<typeof RuleGoal>[],
   lightId: string,
-): Promise<{ proposed: boolean; line: string }> {
+): Promise<{ rule: { nudge: string; time: string } | null; line: string }> {
   if (goals.length === 0) {
-    return { proposed: false, line: 'No goal can use a rule today: none ships a lock nudge.' }
+    return { rule: null, line: 'No goal can use a rule today: none ships a lock nudge.' }
   }
   let lights: Light[]
   try {
@@ -92,29 +93,23 @@ export async function draft(
   // The bulb is the owner's pick, never the AI's: checked before any AI call.
   const light = lights.find((l) => l.id === lightId)
   if (light === undefined) {
-    return { proposed: false, line: 'That bulb is no longer in the lights app.' }
+    return { rule: null, line: 'That bulb is no longer in the lights app.' }
   }
-  if (light.kind !== 'color') return { proposed: false, line: "That bulb can't show red." }
+  if (light.kind !== 'color') return { rule: null, line: "That bulb can't show red." }
   let answer: z.infer<typeof Answer>
   try {
     answer = (await ctx.ai.askJson(Answer, draftRequest(text, goals))).output
   } catch (err) {
     // A cap, no key, a chain with no AI, Claude down or an answer of the wrong shape: one plain
-    // line, nothing proposed.
+    // line, nothing understood.
     const [code, why] =
       err instanceof ActionError ? [err.code, ` ${err.message}`] : ['ai_failed', '']
     throw new ActionError(code, `Silas can't draft a rule right now.${why}`, 409)
   }
   const goal = goals.find((g) => g.nudge === answer.nudge)
   const time = answer.time !== null && HHMM.test(answer.time) ? answer.time : undefined
-  if (goal === undefined || time === undefined) return { proposed: false, line: none(goals) }
-  const title = `${short(goal.goal, 40)} by ${time}, or ${short(light.label, 40)} turns red`
-  await ctx.proposals.propose({
-    kind: 'nudge',
-    title,
-    why: 'The owner typed this rule in Red Light.',
-    payload: { nudge: goal.nudge, time, light: light.id },
-  })
-  ctx.log.info({ nudge: goal.nudge }, 'a lock rule proposed')
-  return { proposed: true, line: title }
+  if (goal === undefined || time === undefined) return { rule: null, line: none(goals) }
+  const line = `${short(goal.goal, 40)} by ${time}, or ${short(light.label, 40)} turns red`
+  ctx.log.info({ nudge: goal.nudge }, 'a lock rule drafted')
+  return { rule: { nudge: goal.nudge, time }, line }
 }

@@ -12,7 +12,14 @@ export const manifest = defineManifest({
   // ADR-0037 decision 5: the lights portal's rooms (a read, for an old room rule's name) and
   // bulbs (a read, for the list and a rule's bulb), and core's owner actions on lock rules,
   // which only its widget calls, on the owner's click. It never locks, unlocks or starts a nudge.
-  uses: ['hue.rooms', 'hue.lights', 'nudges.setTime', 'nudges.switchOff', 'nudges.clearLight'],
+  uses: [
+    'hue.rooms',
+    'hue.lights',
+    'nudges.setTime',
+    'nudges.switchOff',
+    'nudges.clearLight',
+    'nudges.setLight',
+  ],
   noNamedEvents:
     'It keeps the score of other portals’ nudges, so nothing happens in it that another portal would wait for.',
   scene: { glyph: 'bulb', glance: [{ id: 'line', label: 'Red lights', shape: 'line' }] },

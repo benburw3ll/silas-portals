@@ -44,19 +44,14 @@ function setup(json: () => unknown) {
 const VALID = { nudge: 'example-portal.goalA', time: '10:00' }
 
 describe('red-light.draftRule', () => {
-  it('proposes exactly { nudge, time, light } for the picked bulb, its title built by code', async () => {
+  it('answers the understood rule for the picked bulb, its line built by code, proposing nothing', async () => {
     const t = setup(() => ({ ...VALID, light: '9', title: 'Zorbulon rules' }))
     const out = await t.run()
-    const title = 'Example Goal by 10:00, or Example Lamp turns red'
-    expect(out).toEqual({ proposed: true, line: title })
-    expect(t.fake.proposed).toEqual([
-      {
-        kind: 'nudge',
-        title,
-        why: 'The owner typed this rule in Red Light.',
-        payload: { nudge: 'example-portal.goalA', time: '10:00', light: '7' },
-      },
-    ])
+    expect(out).toEqual({
+      rule: { nudge: 'example-portal.goalA', time: '10:00' },
+      line: 'Example Goal by 10:00, or Example Lamp turns red',
+    })
+    expect(t.fake.proposed).toEqual([])
     // One small call to a fixed model, about nothing of the owner's, the line sent as data, and
     // no bulb's or room's name or id in it.
     const [asked] = t.fake.asked
@@ -74,9 +69,8 @@ describe('red-light.draftRule', () => {
     for (const name of ['Example Lamp', 'Quorble Spot', 'Plinkle Strip', 'Workshop', '"7"']) {
       expect(sent).not.toContain(name)
     }
-    // The typed line is never logged or proposed.
+    // The typed line is never logged.
     expect(t.lines.join('\n')).not.toContain('Zorbulon')
-    expect(JSON.stringify(t.fake.proposed)).not.toContain('Zorbulon')
   })
 
   it('refuses, with no AI call, a bulb that is not in the lights app or cannot show colour', async () => {
@@ -86,7 +80,7 @@ describe('red-light.draftRule', () => {
       ['10', "That bulb can't show red."],
     ] as const) {
       const t = setup(() => VALID)
-      expect(await t.run(light)).toEqual({ proposed: false, line })
+      expect(await t.run(light)).toEqual({ rule: null, line })
       expect(t.fake.asked).toEqual([])
       expect(t.fake.proposed).toEqual([])
     }
@@ -94,7 +88,7 @@ describe('red-light.draftRule', () => {
     expect(draftRule.input.safeParse({ text: 'x', goals: GOALS, light: 'all' }).success).toBe(false)
   })
 
-  it('answers "none" and proposes nothing for an answer off the lists', async () => {
+  it('answers no rule and proposes nothing for an answer off the lists', async () => {
     for (const answer of [
       { nudge: 'example-portal.goalB', time: '10:00' },
       { nudge: 'example-portal.goalA', time: '25:00' },
@@ -102,8 +96,8 @@ describe('red-light.draftRule', () => {
       { nudge: null, time: null },
     ]) {
       const t = setup(() => answer)
-      const out = (await t.run()) as { proposed: boolean; line: string }
-      expect(out.proposed, JSON.stringify(answer)).toBe(false)
+      const out = (await t.run()) as { rule: unknown; line: string }
+      expect(out.rule, JSON.stringify(answer)).toBeNull()
       expect(out.line).toMatch(/didn't name a goal/)
       expect(t.fake.proposed).toEqual([])
     }
@@ -152,8 +146,7 @@ describe('red-light.draftRule', () => {
     const first = action?.run(input, fake.ctx)
     await expect(action?.run(input, fake.ctx)).rejects.toMatchObject({ code: 'busy', status: 409 })
     release()
-    await expect(first).resolves.toMatchObject({ proposed: true })
-    expect(fake.proposed).toHaveLength(1)
+    await expect(first).resolves.toMatchObject({ rule: VALID })
   })
 })
 
