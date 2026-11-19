@@ -58,14 +58,6 @@ pub fn served(label: &str) -> Option<Served> {
         .copied()
 }
 
-/// For the self-test: answers as if core were down while on, with core still running, so the
-/// fallback page's own retry can be seen to bring the page back.
-static OFFLINE: AtomicBool = AtomicBool::new(false);
-
-pub fn set_offline(on: bool) {
-    OFFLINE.store(on, Ordering::SeqCst);
-}
-
 /// For the self-test (#395): every answer from core is refused as if its signature were wrong,
 /// the path a tampered or foreign page takes, with core still running.
 static REFUSE: AtomicBool = AtomicBool::new(false);
@@ -93,7 +85,7 @@ fn answer(app: &AppHandle, label: &str, request: &Request<Vec<u8>>) -> Response<
     let path = request.uri().path();
     let page = path.ends_with(".html");
     // None while core is down: then there is nothing to ask.
-    let core = windows::core(app).filter(|_| !OFFLINE.load(Ordering::SeqCst));
+    let core = windows::core(app);
     let from_core = core.map(|core| {
         if REFUSE.load(Ordering::SeqCst) {
             Err("the answer's signature is wrong (self-test)".to_string())

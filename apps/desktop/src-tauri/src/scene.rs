@@ -1,5 +1,5 @@
-// The desktop scene's windows (#389, ADR-0030). In the layout's scene mode core_ready opens these
-// instead of one window per widget (windows.rs):
+// The desktop scene's windows (#389, ADR-0030), the only desktop (ADR-0039): core_ready opens these
+// (windows.rs), and a scene that can't start opens the hub with the reason instead:
 // - the scene window (label `scene`): its monitor's whole work area, transparent, a tool window
 //   pinned below everything (win/subclass.rs), shown without activation, loading scene.html under
 //   a token with the single scope `scene`. Only its window region takes clicks (win/region.rs):
@@ -39,13 +39,10 @@ use crate::layout::scene::console::{
 use crate::layout::scene::{self as geo, LRect, ScenePlan};
 use crate::layout::{self, Monitor, Rect};
 use crate::log::{error, info, warn};
-use crate::tray;
 use crate::win::{self, Hwnd, region};
 use crate::windows::{self, HUB, WIDGET_PREFIX, hwnd, on_main};
 
 pub const SCENE: &str = "scene";
-/// The tray's line when the scene could not run (ADR-0030, decision 9): the saved mode stays.
-pub const FELL_BACK_LINE: &str = "Scene unavailable: showing widgets";
 /// A scene page that hasn't called scene_ready by then, twice in a row, falls back.
 const READY_WITHIN: Duration = Duration::from_secs(10);
 /// Two renderer failures within this fall back.
@@ -72,10 +69,11 @@ pub struct Scene(Mutex<State>);
 struct State {
     /// The scene's settings from core's GET /v1/layout (#387).
     settings: SceneSettings,
-    /// The scene's windows are this run's (scene mode, and it has not fallen back).
+    /// The scene's windows are this run's (it has not fallen back).
     on: bool,
-    /// The scene failed this run: the widgets show until the shell starts again.
-    fell_back: bool,
+    /// The scene failed this run, and why: the hub says so, and nothing else opens until the
+    /// shell starts again (ADR-0039, decision 5).
+    fell_back: Option<FallBack>,
     /// The self-test's stand-in for an unplugged monitor: the monitors to place on.
     monitors: Option<Vec<Monitor>>,
     /// The self-test's stand-in for the slots' chosen portals (#472); None: the setting's.
@@ -273,17 +271,18 @@ fn state(app: &AppHandle) -> MutexGuard<'_, State> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether core_ready opens the scene: the mode is scene, and it has not failed this run.
-pub fn wanted(app: &AppHandle, settings: &SceneSettings) -> bool {
-    settings.scene_mode && !state(app).fell_back
-}
-
 pub fn set_settings(app: &AppHandle, settings: SceneSettings) {
     state(app).settings = settings;
 }
 
+/// Whether the scene fell back this run.
 pub fn fell_back(app: &AppHandle) -> bool {
-    state(app).fell_back
+    state(app).fell_back.is_some()
+}
+
+/// The hub's address after a fall back this run, so a hub reopened meanwhile still says why.
+pub fn fall_back_address(app: &AppHandle) -> Option<String> {
+    state(app).fell_back.map(FallBack::hub_address)
 }
 
 /// The scene's windows are this run's.
@@ -706,7 +705,11 @@ fn watch_ready(app: &AppHandle, instance: u64) {
             s.misses
         };
         if misses >= 2 {
-            fall_back(&app, "the scene page did not say it was ready, twice");
+            fall_back(
+                &app,
+                FallBack::Ready,
+                "the scene page did not say it was ready, twice",
+            );
         } else {
             warn!("the scene page did not say it was ready; opening it again");
             reopen(&app);
@@ -757,7 +760,8 @@ pub fn reopen(app: &AppHandle) {
     if let Err(e) = open_now(app, &core, settings) {
         fall_back_now(
             app,
-            &format!("the scene window could not be opened again: {e}"),
+            FallBack::Window,
+            &format!("it could not be opened again: {e}"),
         );
     }
 }
@@ -772,34 +776,62 @@ pub fn close_focus_view(app: &AppHandle) {
     apply(app);
 }
 
-/// The scene cannot run this time: its windows close and the widgets open, the tray says so, and
-/// the saved mode stays as it is (ADR-0030, decision 9). Not on the main thread.
-pub fn fall_back(app: &AppHandle, reason: &str) {
-    let _life = life();
-    fall_back_now(app, reason);
+/// Why the scene could not start (ADR-0039, decision 5), one per trigger: its window was not
+/// created, its page never said it was ready (twice), or its renderer failed twice in a minute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FallBack {
+    Window,
+    Ready,
+    Renderer,
 }
 
-fn fall_back_now(app: &AppHandle, reason: &str) {
+impl FallBack {
+    /// The code the hub draws its line from (#724, apps/ui/src/hub/Hub.tsx).
+    pub fn code(self) -> &'static str {
+        match self {
+            FallBack::Window => "window",
+            FallBack::Ready => "ready",
+            FallBack::Renderer => "renderer",
+        }
+    }
+
+    /// The plain hub's address for it: its home page, with the code in the hash query. A hub
+    /// page, never a widget's.
+    pub fn hub_address(self) -> String {
+        format!("hub.html#/?desktop={}", self.code())
+    }
+}
+
+/// The scene cannot run this time (ADR-0039, decision 5): its windows close, the reason is
+/// logged, and the plain hub opens with the reason's code; nothing else opens, and the scene tries
+/// again at the shell's next start. Once a run: a second trigger changes nothing. Not on the main
+/// thread.
+pub fn fall_back(app: &AppHandle, why: FallBack, detail: &str) {
+    let _life = life();
+    fall_back_now(app, why, detail);
+}
+
+fn fall_back_now(app: &AppHandle, why: FallBack, detail: &str) {
     if fell_back(app) {
         return;
     }
-    error!("the scene is unavailable ({reason}); showing the widgets for this run");
+    error!(
+        "the desktop couldn't start ({}: {detail}); the hub opens with the reason",
+        why.code()
+    );
     close_all(app);
     {
         let mut s = state(app);
-        s.fell_back = true;
+        s.fell_back = Some(why);
         s.on = false;
         s.placed = None;
         s.console = None;
     }
     // An apply that raced the close above opens no card or kept body now (the scene is off): any
-    // it did goes, before the widgets open with the same labels.
+    // it did goes.
     close_cards(app);
     close_kept(app);
-    tray::set_mode(app, false, Some(FELL_BACK_LINE));
-    if let Some(core) = windows::core(app) {
-        windows::open_widgets(app, &core, false);
-    }
+    windows::open_hub_at(app, why.hub_address());
 }
 
 /// The scene's renderer failed (windows.rs, reload_on_crash, on the main thread): twice within a
@@ -815,7 +847,13 @@ pub fn renderer_failed(app: &AppHandle) -> bool {
     };
     if twice {
         let app = app.clone();
-        thread::spawn(move || fall_back(&app, "its renderer failed twice within a minute"));
+        thread::spawn(move || {
+            fall_back(
+                &app,
+                FallBack::Renderer,
+                "its renderer failed twice within a minute",
+            );
+        });
     }
     twice
 }
@@ -851,9 +889,9 @@ fn focus_label(app: &AppHandle) -> Option<String> {
         .map(|p| format!("{WIDGET_PREFIX}{p}"))
 }
 
-/// Closes the focus view. Its window stays the focus view (fit capped, no drag, lock or saved
-/// size) until it is gone, so a fit or a drag landing during the close saves nothing; a window
-/// still there after the wait is an error, so no second one opens beside it.
+/// Closes the focus view. Its window stays the focus view (fit capped) until it is gone, so a
+/// fit landing during the close places nothing; a window still there after the wait is an
+/// error, so no second one opens beside it.
 fn close_focus(app: &AppHandle) -> Result<(), String> {
     let Some(label) = focus_label(app) else {
         return Ok(());
@@ -1435,7 +1473,7 @@ fn cards_lock() -> MutexGuard<'static, ()> {
 fn wanted_cards(s: &State, slots: usize) -> Vec<Option<(String, String)>> {
     (0..slots)
         .map(|i| {
-            if !s.on || s.fell_back {
+            if !s.on || s.fell_back.is_some() {
                 return None;
             }
             let view = s.settings.slot_cards.get(i)?.as_ref()?;
@@ -1650,7 +1688,7 @@ fn kept_lock() -> MutexGuard<'static, ()> {
 /// scene is on and has not fallen back; none otherwise (the list stays saved). The portal open
 /// in the pane waits until it closes: one window per label.
 fn wanted_kept(s: &State) -> Vec<String> {
-    if !s.on || s.fell_back {
+    if !s.on || s.fell_back.is_some() {
         return Vec::new();
     }
     s.settings
@@ -1673,7 +1711,7 @@ fn kept_label(plugin: &str) -> String {
 }
 
 /// Whether a widget window is a kept body (windows.rs): its fit is its own size, capped and
-/// never saved; it has no drag and no lock; a crash brings it back kept.
+/// never saved; a crash brings it back kept.
 pub fn is_kept(app: &AppHandle, label: &str) -> bool {
     label
         .strip_prefix(WIDGET_PREFIX)
@@ -1710,7 +1748,7 @@ pub fn kept_fitted(app: &AppHandle, label: &str, size: (f64, f64)) {
 /// scene on, and the caller the body in the pane or a kept body; never a plain widget window.
 /// Answers whether the caller is the body in the pane.
 fn keep_allowed(s: &State, plugin: &str) -> Result<bool, String> {
-    if !s.on || s.fell_back {
+    if !s.on || s.fell_back.is_some() {
         return Err("the scene is not open".into());
     }
     let in_pane = s.focus.as_deref() == Some(plugin) && s.place == FocusPlace::Pane;
@@ -1922,19 +1960,6 @@ fn close_kept(app: &AppHandle) {
     state(app).kept = left;
 }
 
-/// The widget windows of `windows` mode are opening (windows.rs, open_widgets): no window is a
-/// kept body any more, so a plain widget with the same label gets its drag, lock and place.
-pub fn forget_kept(app: &AppHandle) {
-    let _kept = kept_lock();
-    let kept = state(app).kept.clone();
-    // One that never closed stays a kept body (its token is revoked): no lock, drag or place.
-    let left: Vec<OpenKept> = kept
-        .into_iter()
-        .filter(|k| app.get_webview_window(&kept_label(&k.plugin)).is_some())
-        .collect();
-    state(app).kept = left;
-}
-
 /// A kept window whose browser process went (windows.rs, reopen, with the window `crashed` was
 /// then): it closes, and the apply after opens it again as a kept body with a fresh token, never
 /// as a plain widget. Not on the main thread.
@@ -1993,11 +2018,6 @@ pub fn collection_open(app: &AppHandle) -> bool {
 pub fn ready(app: &AppHandle) -> bool {
     let s = state(app);
     s.on && s.instance > 0 && s.ready == s.instance
-}
-
-/// This run is in scene mode, as core said at its last start.
-pub fn scene_mode(app: &AppHandle) -> bool {
-    state(app).settings.scene_mode
 }
 
 pub fn instance(app: &AppHandle) -> u64 {
@@ -2060,17 +2080,12 @@ pub async fn scene_rects(app: AppHandle, window: WebviewWindow) -> Result<Value,
 }
 
 /// Reads the scene's settings from core again (scene_rects, and the self-test after it saves the
-/// slots). The mode stays this run's: a new one restarts core, which opens the new mode's windows.
+/// slots).
 pub fn read_settings(app: &AppHandle) {
     if let Some(core) = windows::core(app)
         && let Ok(read) = core.layout()
     {
-        let mut s = state(app);
-        let mode = s.settings.scene_mode;
-        s.settings = SceneSettings {
-            scene_mode: mode,
-            ..read.scene
-        };
+        state(app).settings = read.scene;
     }
 }
 
@@ -2192,6 +2207,30 @@ pub fn hub_leave(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_fall_back_opens_the_hub_with_its_code_and_no_widget_window() {
+        let at = |why: FallBack| why.hub_address();
+        assert_eq!(at(FallBack::Window), "hub.html#/?desktop=window");
+        assert_eq!(at(FallBack::Ready), "hub.html#/?desktop=ready");
+        assert_eq!(at(FallBack::Renderer), "hub.html#/?desktop=renderer");
+        // Each address is the hub's page, never a widget's; the run that fell back keeps its
+        // address for a hub reopened later, and wants no kept body or card.
+        for why in [FallBack::Window, FallBack::Ready, FallBack::Renderer] {
+            assert!(at(why).starts_with("hub.html#/") && !at(why).contains("widget"));
+            let s = State {
+                on: false,
+                fell_back: Some(why),
+                settings: SceneSettings {
+                    kept: vec!["example".into()],
+                    ..SceneSettings::default()
+                },
+                ..State::default()
+            };
+            assert_eq!(s.fell_back.map(FallBack::hub_address), Some(at(why)));
+            assert!(wanted_kept(&s).is_empty() && wanted_cards(&s, 3).iter().all(Option::is_none));
+        }
+    }
 
     #[test]
     fn enter_takes_a_page_word_or_a_portals_page_and_refuses_anything_else() {
@@ -2500,14 +2539,14 @@ mod tests {
     fn the_saved_list_is_kept_open_in_the_console_only_while_the_scene_is_on() {
         let s = console_scene(&["zorbulon", "example"]);
         assert_eq!(wanted_kept(&s), ["zorbulon", "example"]);
-        // A scene that is off or fell back to windows mode: none, the list saved.
+        // A scene that is off or fell back: none, the list saved.
         for s in [
             State {
                 on: false,
                 ..console_scene(&["zorbulon"])
             },
             State {
-                fell_back: true,
+                fell_back: Some(FallBack::Renderer),
                 ..console_scene(&["zorbulon"])
             },
         ] {
@@ -2568,7 +2607,7 @@ mod tests {
         };
         assert!(keep_allowed(&off, "zorbulon").is_err());
         let fell = State {
-            fell_back: true,
+            fell_back: Some(FallBack::Renderer),
             kept: vec![open_kept("zorbulon")],
             ..console_scene(&["zorbulon"])
         };

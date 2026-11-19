@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::layout::{Dock, Edge, Monitor, Saved};
+use crate::layout::Monitor;
 use crate::win::random;
 
 /// The most an answer may weigh; core's largest UI file is well under 1 MB.
@@ -57,23 +57,6 @@ pub struct UiFile {
 pub struct Plugin {
     pub id: String,
     pub widget: bool,
-}
-
-#[derive(Clone)]
-pub struct WidgetLayout {
-    pub widget: String,
-    pub locked: bool,
-    pub positions: Vec<Saved>,
-}
-
-fn saved(v: &Value) -> Option<Saved> {
-    Some(Saved {
-        setup: v["setup"].as_str()?.to_string(),
-        monitor: v["monitor"].as_str()?.to_string(),
-        x: v["x"].as_f64()?,
-        y: v["y"].as_f64()?,
-        updated_at: v["updatedAt"].as_str()?.to_string(),
-    })
 }
 
 impl Core {
@@ -140,13 +123,11 @@ impl Core {
             .map(|_| ())
     }
 
-    /// Each widget's lock and saved places, and the dock (apps/core/src/http/routes/layout.ts).
+    /// The scene's settings and the hotkeys (apps/core/src/http/routes/layout.ts).
     pub fn layout(&self) -> Result<Layout, String> {
         let v = self.call("GET", "/v1/layout", None, 200)?;
         Ok(Layout {
-            widgets: widgets(&v)?,
-            dock: dock(&v["dock"]),
-            scene: scene(&v["scene"]),
+            scene: read_scene(&v["scene"]),
             bar_keys: v["hotkeys"]["bar"].as_str().map(String::from),
             finding_keys: v["hotkeys"]["finding"].as_str().map(String::from),
         })
@@ -190,7 +171,7 @@ impl Core {
     }
 
     /// Tells core the monitors there are now (logical pixels; keys are hashes, nothing else
-    /// about a monitor goes), so it can tidy and the hub can list them. Moves nothing.
+    /// about a monitor goes), so the hub can list them. Moves nothing.
     pub fn save_monitors(&self, setup: &str, monitors: &[Monitor]) -> Result<(), String> {
         let list: Vec<Value> = monitors
             .iter()
@@ -208,54 +189,10 @@ impl Core {
         self.call("PUT", "/v1/layout/monitors", Some(&body), 200)
             .map(|_| ())
     }
-
-    /// Tells core a widget's fitted size, in logical pixels. Moves nothing.
-    pub fn save_size(&self, widget: &str, w: f64, h: f64) -> Result<(), String> {
-        let path = format!("/v1/layout/{widget}/size");
-        self.call("PUT", &path, Some(&json!({ "w": w, "h": h })), 200)
-            .map(|_| ())
-    }
-
-    /// Core stacks these widgets down the dock edge for the setup last reported and saves each
-    /// place; each widget left out (no size, no room) stays where it is.
-    pub fn tidy(&self, widgets: &[String]) -> Result<Tidied, String> {
-        let v = self.call(
-            "POST",
-            "/v1/layout/tidy",
-            Some(&json!({ "widgets": widgets })),
-            200,
-        )?;
-        let places = v["places"]
-            .as_array()
-            .ok_or("POST /v1/layout/tidy: no places")?
-            .iter()
-            .filter_map(|p| {
-                Some((
-                    p["widget"].as_str()?.to_string(),
-                    p["x"].as_f64()?,
-                    p["y"].as_f64()?,
-                ))
-            })
-            .collect();
-        Ok(Tidied {
-            setup: v["setup"].as_str().unwrap_or_default().to_string(),
-            monitor: v["monitor"].as_str().unwrap_or_default().to_string(),
-            places,
-        })
-    }
-}
-
-/// What a tidy did: the setup and monitor its places are for, and each (widget, x, y).
-pub struct Tidied {
-    pub setup: String,
-    pub monitor: String,
-    pub places: Vec<(String, f64, f64)>,
 }
 
 /// GET /v1/layout's answer.
 pub struct Layout {
-    pub widgets: Vec<WidgetLayout>,
-    pub dock: Dock,
     pub scene: SceneSettings,
     /// The command bar's keys (#504), as the global shortcut parses them; None from an older core.
     pub bar_keys: Option<String>,
@@ -264,13 +201,10 @@ pub struct Layout {
 }
 
 /// The desktop scene's settings (#387, apps/core/src/layout/settings.ts), as far as the shell
-/// places windows from them. An answer without them (an older core) reads as windows mode. The
-/// gate's style and sizes are not read: the console is the only desktop (ADR-0039), so a saved
-/// `door`, `classic` or any other style is the console.
+/// places windows from them. The mode, the gate's style and its sizes are not read: the scene in
+/// the console is the only desktop (ADR-0039), whatever mode and style core has saved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneSettings {
-    /// The layout mode is "scene" (else "windows").
-    pub scene_mode: bool,
     /// The gate monitor's key; None for the primary.
     pub gate_monitor: Option<String>,
     pub slots: usize,
@@ -290,14 +224,14 @@ pub struct SceneSettings {
 
 impl Default for SceneSettings {
     fn default() -> SceneSettings {
-        scene(&Value::Null)
+        read_scene(&Value::Null)
     }
 }
 
-fn scene(v: &Value) -> SceneSettings {
+/// The scene part of GET /v1/layout's answer, as the shell reads it.
+pub(crate) fn read_scene(v: &Value) -> SceneSettings {
     let gate = &v["gate"];
     SceneSettings {
-        scene_mode: v["mode"] == "scene",
         gate_monitor: gate["monitor"]
             .as_str()
             .filter(|k| *k != "primary")
@@ -353,57 +287,7 @@ fn scene(v: &Value) -> SceneSettings {
     }
 }
 
-/// Core's dock, or the default when its answer has none (an older core).
-fn dock(v: &Value) -> Dock {
-    Dock {
-        monitor: v["monitor"]
-            .as_str()
-            .filter(|k| *k != "primary")
-            .map(String::from),
-        edge: if v["edge"] == "left" {
-            Edge::Left
-        } else {
-            Edge::Right
-        },
-        gap: v["gap"].as_f64().unwrap_or(0.0).clamp(0.0, 64.0),
-    }
-}
-
-fn widgets(v: &Value) -> Result<Vec<WidgetLayout>, String> {
-    let list = v["widgets"]
-        .as_array()
-        .ok_or("GET /v1/layout: no widget list")?;
-    Ok(list
-        .iter()
-        .filter_map(|w| {
-            Some(WidgetLayout {
-                widget: w["widget"].as_str()?.to_string(),
-                locked: w["locked"].as_bool()?,
-                positions: w["positions"]
-                    .as_array()?
-                    .iter()
-                    .filter_map(saved)
-                    .collect(),
-            })
-        })
-        .collect())
-}
-
 impl Core {
-    pub fn save_position(
-        &self,
-        widget: &str,
-        setup: &str,
-        monitor: &str,
-        x: f64,
-        y: f64,
-    ) -> Result<Saved, String> {
-        let body = json!({ "setup": setup, "monitor": monitor, "x": x, "y": y });
-        let path = format!("/v1/layout/{widget}/position");
-        let v = self.call("PUT", &path, Some(&body), 200)?;
-        saved(&v["position"]).ok_or_else(|| format!("PUT {path}: no position in the answer"))
-    }
-
     /// The slots' chosen views (PATCH /v1/layout/scene/slots), for the self-test's slotCard stage on
     /// its throwaway home only: the owner chooses a slot's view in the hub.
     pub fn save_slot_views(&self, views: &Value) -> Result<(), String> {
@@ -421,13 +305,7 @@ impl Core {
     pub fn save_kept(&self, widget: &str, kept: bool) -> Result<Vec<String>, String> {
         let path = format!("/v1/layout/{widget}/kept");
         let v = self.call("PUT", &path, Some(&json!({ "kept": kept })), 200)?;
-        Ok(scene(&json!({ "kept": v["kept"] })).kept)
-    }
-
-    pub fn save_lock(&self, widget: &str, locked: bool) -> Result<(), String> {
-        let path = format!("/v1/layout/{widget}/lock");
-        self.call("PUT", &path, Some(&json!({ "locked": locked })), 200)
-            .map(|_| ())
+        Ok(read_scene(&json!({ "kept": v["kept"] })).kept)
     }
 
     /// A file of the UI by its path ("/widget.html"), checked to come from this core: the request
@@ -702,29 +580,18 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_layout_and_skips_what_it_cant_read() {
+    fn reads_the_layout_and_ignores_the_widget_windows_rows() {
+        // The widget windows' rows core still sends for older readers (ADR-0039) are not read,
+        // and an answer without a scene reads as the defaults.
         let answer = concat!(
             "HTTP/1.1 200 OK\r\n\r\n",
-            r#"{"widgets":[{"widget":"usage","locked":false,"positions":["#,
-            r#"{"setup":"s1","monitor":"m1","x":10.5,"y":-4,"updatedAt":"2026-11-03T10:00:00.000Z"},"#,
-            r#"{"setup":"s2","monitor":"m2","x":"far"}]},{"widget":"hue"}]}"#
+            r#"{"widgets":[{"widget":"example","locked":false,"positions":[]}],"#,
+            r#""dock":{"edge":"left"},"hotkeys":{"bar":"Super+Shift+Space"}}"#
         );
         let sent = round_trip(answer, |core| {
             let read = core.layout().unwrap();
-            // An answer without a dock or a scene (an older core) reads as the defaults.
-            assert_eq!(read.dock, Dock::default());
             assert_eq!(read.scene, SceneSettings::default());
-            assert!(!read.scene.scene_mode);
-            let layout = read.widgets;
-            assert_eq!(layout.len(), 1);
-            let usage = &layout[0];
-            assert_eq!((usage.widget.as_str(), usage.locked), ("usage", false));
-            assert_eq!(usage.positions.len(), 1);
-            let p = &usage.positions[0];
-            assert_eq!(
-                (p.setup.as_str(), p.monitor.as_str(), p.x, p.y),
-                ("s1", "m1", 10.5, -4.0)
-            );
+            assert_eq!(read.bar_keys.as_deref(), Some("Super+Shift+Space"));
         });
         assert!(sent.starts_with("GET /v1/layout HTTP/1.0\r\n"));
     }
@@ -741,7 +608,6 @@ mod tests {
         );
         round_trip(answer, |core| {
             let s = core.layout().unwrap().scene;
-            assert!(s.scene_mode);
             assert_eq!(s.gate_monitor.as_deref(), Some("zorbulon"));
             assert_eq!(s.slots, 2);
             assert_eq!(s.belt, ["example", "usage"]);
@@ -753,7 +619,7 @@ mod tests {
     #[test]
     fn reads_a_saved_door_classic_or_unknown_style_as_the_console() {
         let read = |gate: &str| {
-            scene(
+            read_scene(
                 &serde_json::from_str(&format!(
                     r#"{{"mode":"scene","gate":{gate},"belt":{{"limit":2,"order":["example"]}}}}"#
                 ))
@@ -791,37 +657,6 @@ mod tests {
     }
 
     #[test]
-    fn saves_a_place() {
-        let answer = concat!(
-            "HTTP/1.1 200 OK\r\n\r\n",
-            r#"{"position":{"setup":"s1","monitor":"m1","x":1,"y":2,"updatedAt":"2026-11-03T10:00:00.000Z"}}"#
-        );
-        let sent = round_trip(answer, |core| {
-            let p = core.save_position("usage", "s1", "m1", 1.0, 2.0).unwrap();
-            assert_eq!(p.updated_at, "2026-11-03T10:00:00.000Z");
-        });
-        assert!(sent.starts_with("PUT /v1/layout/usage/position HTTP/1.0\r\n"));
-        assert!(sent.ends_with(r#"{"monitor":"m1","setup":"s1","x":1.0,"y":2.0}"#));
-    }
-
-    #[test]
-    fn reads_the_dock() {
-        let d = dock(&json!({ "monitor": "abc123", "edge": "left", "gap": 6 }));
-        assert_eq!(
-            d,
-            Dock {
-                monitor: Some("abc123".into()),
-                edge: Edge::Left,
-                gap: 6.0
-            }
-        );
-        assert_eq!(
-            dock(&json!({ "monitor": "primary", "edge": "right", "gap": 0 })),
-            Dock::default()
-        );
-    }
-
-    #[test]
     fn reports_monitors_in_logical_pixels_and_only_their_keys() {
         let m = Monitor {
             key: "k1".into(),
@@ -847,21 +682,6 @@ mod tests {
         assert!(sent.ends_with(
             r#"{"monitors":[{"key":"k1","primary":true,"scale":1.5,"work":{"h":1283.33,"w":2000.0}}],"setup":"s1"}"#
         ));
-    }
-
-    #[test]
-    fn reads_a_tidy() {
-        let answer = concat!(
-            "HTTP/1.1 200 OK\r\n\r\n",
-            r#"{"setup":"s1","monitor":"m1","places":[{"widget":"zorb","x":8,"y":8.5}],"skipped":["yolt"]}"#
-        );
-        let sent = round_trip(answer, |core| {
-            let t = core.tidy(&["zorb".into(), "yolt".into()]).unwrap();
-            assert_eq!((t.setup.as_str(), t.monitor.as_str()), ("s1", "m1"));
-            assert_eq!(t.places, vec![("zorb".to_string(), 8.0, 8.5)]);
-        });
-        assert!(sent.starts_with("POST /v1/layout/tidy HTTP/1.0\r\n"));
-        assert!(sent.ends_with(r#"{"widgets":["zorb","yolt"]}"#));
     }
 
     #[test]
@@ -956,10 +776,10 @@ mod tests {
 
     #[test]
     fn reads_the_kept_bodies_in_order_once_each_four_at_most() {
-        let s = scene(&json!({ "kept": { "ids": ["a", "b", "a", 7, "c", "d", "e"] } }));
+        let s = read_scene(&json!({ "kept": { "ids": ["a", "b", "a", 7, "c", "d", "e"] } }));
         assert_eq!(s.kept, ["a", "b", "c", "d"]);
         // A core from before #700 keeps nothing open.
-        assert!(scene(&json!({})).kept.is_empty());
+        assert!(read_scene(&json!({})).kept.is_empty());
     }
 
     #[test]
