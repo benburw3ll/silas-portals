@@ -1708,7 +1708,8 @@ fn kept_lock() -> MutexGuard<'static, ()> {
     KEPT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The portals whose bodies the shell keeps open now: the saved list, in its order, while the
+/// The portals whose bodies the shell keeps open now: core's list, in its order (the portal
+/// order, ADR-0040), at most MAX_KEPT, while the
 /// scene is on and has not fallen back; none otherwise (the list stays saved). The portal open
 /// in the pane waits until it closes: one window per label.
 fn wanted_kept(s: &State) -> Vec<String> {
@@ -1725,9 +1726,14 @@ fn wanted_kept(s: &State) -> Vec<String> {
 }
 
 /// The open kept bodies in core's answer's order (`want`, wanted_kept: the portal order), whatever
-/// order their windows opened in, so place_kept places them in that order (#729).
+/// order their windows opened in, and one the answer no longer wants (a stuck window) last:
+/// reconcile_kept keeps the list so, and flow_kept places them in it (#729).
 fn in_answer_order(mut items: Vec<OpenKept>, want: &[String]) -> Vec<OpenKept> {
-    items.sort_by_key(|k| want.iter().position(|p| *p == k.plugin));
+    items.sort_by_key(|k| {
+        want.iter()
+            .position(|p| *p == k.plugin)
+            .unwrap_or(usize::MAX)
+    });
     items
 }
 
@@ -1899,13 +1905,10 @@ fn reconcile_kept(app: &AppHandle) {
             }
         }
     }
-    // In the saved order, the stuck ones last.
+    // In core's order, the stuck ones last: flow_kept places them in this order.
     let mut s = state(app);
-    s.kept.sort_by_key(|k| {
-        want.iter()
-            .position(|p| *p == k.plugin)
-            .unwrap_or(usize::MAX)
-    });
+    let kept = std::mem::take(&mut s.kept);
+    s.kept = in_answer_order(kept, &want);
 }
 
 /// Places every kept body where the shell's rule puts it (console_geo::place_kept) on the gate
@@ -1933,7 +1936,6 @@ pub fn flow_kept(app: &AppHandle) {
             keep
         })
         .collect();
-    let items = in_answer_order(items, &want);
     let sizes: Vec<(f64, f64)> = items.iter().map(|k| k.size.unwrap_or((0.0, 0.0))).collect();
     let at = console_geo::place_kept(&geo::scene_work(&m), &plan.zone, &sizes);
     let show = on(app) && !windows::hidden(app);
@@ -2098,13 +2100,13 @@ pub fn tiles_drawn(app: &AppHandle) -> (usize, usize, usize) {
 /// the order flow_kept placed them (the self-test, #729).
 pub fn kept_drawn(app: &AppHandle) -> (Vec<String>, Vec<String>) {
     let s = state(app);
-    let want = wanted_kept(&s);
-    let placed = in_answer_order(s.kept.clone(), &want)
-        .into_iter()
-        .filter(|k| k.shown && want.contains(&k.plugin))
-        .map(|k| k.plugin)
+    let placed = s
+        .kept
+        .iter()
+        .filter(|k| k.shown)
+        .map(|k| k.plugin.clone())
         .collect();
-    (want, placed)
+    (wanted_kept(&s), placed)
 }
 
 /// Reads the slots as if they showed these portals (None: the setting's), so the self-test can
@@ -2680,8 +2682,9 @@ mod tests {
         s.settings.kept = ids.map(String::from).to_vec();
         let want = wanted_kept(&s);
         assert_eq!(want, ids[..6]);
-        // The windows opened in another order: placed in the answer's.
-        let open: Vec<OpenKept> = [3, 0, 5, 1, 4, 2]
+        // The windows opened in another order, the seventh's stuck from before: the list is kept
+        // in the answer's order, the stuck one last, and flow_kept places the six in it.
+        let open: Vec<OpenKept> = [6, 3, 0, 5, 1, 4, 2]
             .iter()
             .map(|&i| OpenKept {
                 plugin: ids[i].into(),
@@ -2690,9 +2693,10 @@ mod tests {
                 token: None,
             })
             .collect();
-        let items = in_answer_order(open, &want);
+        let mut items = in_answer_order(open, &want);
         let order: Vec<&str> = items.iter().map(|k| k.plugin.as_str()).collect();
-        assert_eq!(order, ids[..6]);
+        assert_eq!(order, ids);
+        items.retain(|k| want.contains(&k.plugin));
         let (m, plan) = s.placed.as_ref().unwrap();
         let work = geo::scene_work(m);
         let wanted: Vec<(f64, f64)> = items.iter().map(|k| k.size.unwrap()).collect();

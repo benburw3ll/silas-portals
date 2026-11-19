@@ -456,7 +456,7 @@ pub mod scene {
         pub const MAX_KEPT: usize = 6;
 
         /// Where each body kept open sits (#700, docs/design/desktop-console.md section 9), in
-        /// the saved order: a first row right of the console, bottom-aligned with it, left to
+        /// core's order (the portal order): a first row right of the console, bottom-aligned with it, left to
         /// right 16 px apart; then rows across the work area above the console, its tiles and
         /// every row below, each bottom-aligned 16 px above the highest thing under it. A body
         /// that doesn't fit the row it reaches starts the next. One that fits no fresh row

@@ -1108,28 +1108,42 @@ fn tiles_shown(app: &AppHandle) -> Value {
 }
 
 /// tilesShown with every portal at a glance, as the hub's Desktop page sets it (ADR-0040), on the
-/// throwaway home: core answers a tile per portal it took, twelve at most, and the console draws
-/// each or switches over the rest. Every portal set goes back off after.
+/// self-test's home: core answers a tile per portal at a glance, twelve at most, and the console
+/// draws each or switches over the rest. Only portals that were off are set, and they go back off
+/// after.
 fn glance_tiles(app: &AppHandle, widgets: &[String]) -> Value {
     let core = windows::core(app);
     let set = |w: &str, show: &str| {
         core.as_ref()
             .is_some_and(|c| c.save_desktop(w, show).is_ok())
     };
-    let glanced: Vec<&String> = widgets.iter().filter(|w| set(w, "glance")).collect();
+    // Only the portals off now are set, and only they go back off: a portal already at a glance
+    // or kept keeps its choice on a dev home.
+    let Some(before) = core.as_ref().and_then(|c| c.layout().ok()).map(|l| l.scene) else {
+        return json!({ "ok": false, "error": "core's layout could not be read" });
+    };
+    let glancing = before.slot_portals.iter().flatten().count();
+    let off_now = |w: &&String| {
+        !before.kept.contains(w) && !before.slot_portals.iter().flatten().any(|p| p == *w)
+    };
+    let glanced: Vec<&String> = widgets
+        .iter()
+        .filter(off_now)
+        .filter(|w| set(w, "glance"))
+        .collect();
     scene::read_settings(app);
     scene::apply(app);
     sleep(Duration::from_millis(500));
     let mut v = tiles_shown(app);
+    // Core took every one it did not refuse (the thirteenth is `slots_full`).
     let answer = v["answer"].as_u64().unwrap_or(0) as usize;
-    let took = answer == glanced.len().min(geo::console::MAX_TILES);
-    v["ok"] = json!(v["ok"] == true && took);
+    v["ok"] = json!(v["ok"] == true && answer == glancing + glanced.len());
     v["glanced"] = json!(glanced.len());
     let off = glanced.iter().all(|w| set(w, "off"));
     scene::read_settings(app);
     scene::apply(app);
     v["offAfter"] = json!(off);
-    v["ok"] = json!(v["ok"] == true && off && !glanced.is_empty());
+    v["ok"] = json!(v["ok"] == true && off && answer > 0);
     v
 }
 
