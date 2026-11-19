@@ -38,7 +38,7 @@ export const SCENES: Readonly<
   'physique': {"glyph":"frame","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'presence': {"glyph":"door","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'quit-that': {"glyph":"chain","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
-  'red-light': {"glyph":"bulb","glance":[{"id":"line","label":"Red lights","shape":"line"}]},
+  'red-light': {"glyph":"bulb","glance":[{"id":"line","label":"Red lights","shape":"line"},{"id":"next","label":"Red since","shape":"due"}]},
   'ring': {"glyph":"door","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"still","label":"Latest still","shape":"still"}]},
   'usage': {"glyph":"hourglass","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'weight': {"glyph":"scale","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"trend","label":"30-day trend","shape":"graph"}]},
