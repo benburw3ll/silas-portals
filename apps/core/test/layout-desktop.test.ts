@@ -127,7 +127,11 @@ describe('PUT /v1/layout/<portal>/desktop', () => {
     const other = { portal: 'example-05', view: 'week' }
     await t.layout.setSlots([other])
     await t.layout.setKept('example-03', true, on)
-    const answer = async (portal: string, body: { show: string }, view: string | null) => {
+    const answer = async (
+      portal: string,
+      body: { show: string; view?: string },
+      view: string | null,
+    ) => {
       const res = await put(t, portal, body)
       expect(res.status, JSON.stringify(body)).toBe(200)
       expect(await res.json()).toEqual({ desktop: { show: body.show, view } })
