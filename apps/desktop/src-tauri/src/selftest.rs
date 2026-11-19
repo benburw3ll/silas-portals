@@ -1567,21 +1567,21 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
         saved
     };
     let opened = save(true) && wait_kept(app, portal, true);
+    // A body asking for more than the pane gets 656 by 632 at most.
+    let _ = windows::refit(app, &label, 2000.0, 2000.0);
+    sleep(Duration::from_millis(500));
     let w = app.get_webview_window(&label);
     let h = w.as_ref().map_or(0, hwnd);
     let address = w
         .as_ref()
         .and_then(|w| w.url().ok())
         .is_some_and(|u| u.as_str().ends_with("place=kept"));
-    let placed = scene::console(app).zip(scene::placed(app));
+    let placed = scene::placed(app);
     let (inside, clear, capped) = match (rect_of(h), placed.as_ref()) {
-        (Some(g), Some((c, (m, _)))) => {
+        (Some(g), Some((m, plan))) => {
             let work = m.work;
-            let console = [c.panel]
-                .iter()
-                .chain(&c.tiles)
-                .map(|r| scene_physical(m, r))
-                .collect::<Vec<_>>();
+            // The console's zone: its open panel with its tiles, open or closed.
+            let console = [scene_physical(m, &plan.zone)];
             let overlaps = |a: &Rect, b: &Rect| {
                 a.x < b.x + b.width
                     && b.x < a.x + a.width
