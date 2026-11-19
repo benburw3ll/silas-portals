@@ -30,11 +30,15 @@ const LAYOUT = '/v1/layout'
 
 const SHOW_LABEL: Record<DesktopShow, string> = { off: 'Off', glance: 'Glance', full: 'Full' }
 
-/** A refused change's one red line: the caps in words, else core's own message. */
+/**
+ * A refused change's one red line: the caps in words, else core's own message, which the layout
+ * routes send as `{ error, issues: [{ message }] }`.
+ */
 export function refusalLine(err: CoreError): string {
   if (err.code === 'slots_full') return 'Twelve are at a glance already'
   if (err.code === 'kept_full') return 'Six are kept open already'
-  return err.message
+  const said = err.issues?.[0]?.message
+  return typeof said === 'string' && said !== '' ? said : err.message
 }
 
 /** What a row knows of its portal. */
@@ -153,6 +157,11 @@ export function DesktopTable() {
           ))}
         </tbody>
       </table>
+      {plugins.error !== null && (
+        <p className={styles.error}>
+          The portals&apos; glance views didn&apos;t load, so Glance waits: {plugins.error.message}
+        </p>
+      )}
       <p className={own.foot}>
         <span>
           <b>{glance}</b> at a glance · <b>{full}</b> full

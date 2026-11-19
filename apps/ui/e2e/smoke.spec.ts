@@ -67,7 +67,6 @@ async function ownCore(
   }
 }
 
-/** The example at a glance (ADR-0040): a new home has none, and the hub's card adds none. */
 /**
  * Puts a portal at a glance with this view through the Desktop page's table (#730, ADR-0040), and
  * waits until core has it: the control is enabled again once the layout is read back.

@@ -105,7 +105,12 @@ function fakeCore({ hold = Promise.resolve() } = {}) {
     const desk = /^\/v1\/layout\/([a-z-]+)\/desktop$/.exec(path)
     if (desk !== null && method === 'PATCH') {
       await hold
-      if (state.refuse !== null) return json({ error: state.refuse.code, ...state.refuse }, 409)
+      // Refused as core's layout routes refuse: the code, and its words in `issues`.
+      if (state.refuse !== null) {
+        const { code, message } = state.refuse
+        const status = code.endsWith('_full') ? 409 : 400
+        return json({ error: code, issues: [{ message }] }, status)
+      }
       const id = desk[1] ?? ''
       const { show, view } = body as { show: string; view?: string }
       if (show === 'off') {
@@ -217,7 +222,7 @@ describe('the Desktop page’s table (ADR-0040)', () => {
     const refusals: [string, string, string][] = [
       ['slots_full', 'Glance', 'Twelve are at a glance already'],
       ['kept_full', 'Full', 'Six are kept open already'],
-      ['zorb_busy', 'Glance', 'Zorbulon is busy.'],
+      ['unknown_view', 'Glance', 'Zorbulon is busy.'],
     ]
     for (const [code, button, words] of refusals) {
       core.state.refuse = { code, message: 'Zorbulon is busy.' }
