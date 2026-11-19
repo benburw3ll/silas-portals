@@ -1,14 +1,29 @@
 // The workshop wall's stand-in data (#582, direction B): invented portals, rooms, times and
 // rules. Dev only; nothing here is anyone's data, and nothing is read from core.
-// The packing and density rules are the hub's own (hub/wall.ts, #614), shared here.
-export {
-  columnsFor,
-  compactRows,
-  ROWS_PAST_COUNT,
-  ROWS_UNDER_HEIGHT,
-  shelfSpan,
-  TILE_GAP,
-} from '../../hub/wall.ts'
+// The packing and density rules were the hub's own (hub/wall.ts, #614); the hub's Portals page is a
+// table now (ADR-0039), so they live here with the only page that still draws tiles.
+
+/** The gap between two tiles, and between two shelves side by side. */
+export const TILE_GAP = 12
+
+/** How many tiles fit across a wall this wide: 150 px tiles or wider, 132 px on a narrow wall. */
+export function columnsFor(width: number): number {
+  const min = width < 800 ? 132 : 150
+  return Math.max(1, Math.floor((width + TILE_GAP) / (min + TILE_GAP)))
+}
+
+/** A shelf is as long as its portals, at least two tiles (its name must fit), at most the wall. */
+export const shelfSpan = (count: number, columns: number): number =>
+  Math.max(1, Math.min(Math.max(count, 2), columns))
+
+/** Under this window height the page shows compact rows instead of shelves of tiles. */
+export const ROWS_UNDER_HEIGHT = 700
+/** Past this many portals the page shows compact rows instead of shelves of tiles. */
+export const ROWS_PAST_COUNT = 21
+
+/** Compact rows when the window is too short for a shelf of tall tiles, or too many portals. */
+export const compactRows = (height: number, count: number): boolean =>
+  height < ROWS_UNDER_HEIGHT || count > ROWS_PAST_COUNT
 
 export type Tone = 'good' | 'warn' | 'bad' | 'neutral'
 export type Cluster = 'home' | 'body' | 'mind' | 'none'

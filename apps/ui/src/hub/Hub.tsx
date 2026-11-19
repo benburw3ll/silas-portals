@@ -1,6 +1,7 @@
 // The hub window: one page per hash route, so the shell opens hub.html and links work without
 // a server-side router. The pages' rail down the left, the page on the wall beside it
-// (docs/design/v1-screens.md, section 7, "The rail and the seven pages").
+// (docs/design/v1-screens.md, section 7, "The rail and the seven pages"). The hub draws in the
+// console's skin always (#702, ADR-0039): the console is the desktop's only look.
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Health, ProposalsView, useCoreGet } from './api.ts'
@@ -16,7 +17,6 @@ import { PortalPage } from './PortalPage.tsx'
 import { PortalsPage } from './PortalsPage.tsx'
 import { hubRoute, type OwnerPageId, type PageId } from './route.ts'
 import { SettingsPage } from './SettingsPage.tsx'
-import { cx, HubSkin, useConsoleGate, useHubSkin } from './skin.ts'
 import { SystemPage } from './SystemPage.tsx'
 import { UsagePage } from './UsagePage.tsx'
 
@@ -55,29 +55,27 @@ const PAGE_IDS = Object.keys(PAGES)
 /** Which build core runs, for bug reports: its commit, or "dev" from source (#191). */
 function Build() {
   const health = useCoreGet('/v1/health', Health)
-  const skin = useHubSkin()
   if (health.data?.build === undefined) return null
   const { version, build } = health.data
   const committed =
     build.commitTime === null ? '' : `, committed ${new Date(build.commitTime).toLocaleString()}`
   return (
-    <span className={skin ? sk.build : styles.build} title={`Silas Portals ${version}${committed}`}>
+    <span className={sk.build} title={`Silas Portals ${version}${committed}`}>
       build {build.id}
     </span>
   )
 }
 
 /**
- * How many proposals wait for the owner's yes (#148): a gold stud on the Automations link, whose
- * page has the inbox at its top (in the console skin, the number in amber); none waiting, none.
+ * How many proposals wait for the owner's yes (#148): the number in amber on the Automations link,
+ * whose page has the inbox at its top; none waiting, none.
  */
 function WaitingCount() {
   const inbox = useCoreGet(INBOX, ProposalsView, { refetchMs: 60_000 })
-  const skin = useHubSkin()
   const n = inbox.data?.pending.length ?? 0
   if (n === 0) return null
   return (
-    <span className={skin ? sk.count : styles.stud} title={`${String(n)} waiting in the inbox`}>
+    <span className={sk.count} title={`${String(n)} waiting in the inbox`}>
       {n}
       <span className={styles.hidden}> waiting</span>
     </span>
@@ -115,6 +113,25 @@ export const SCENE_HEADING = 'Overlord Watchtower'
 /** `hub.html#/<page>?scene=1`: the hub opened from the gate on the hub screen (ADR-0031). */
 export const sceneFromHash = (hash: string): boolean =>
   new URLSearchParams(hash.replace(/^[^?]*\??/, '')).get('scene') === '1'
+
+/** Why the desktop couldn't start, by the code the shell's fall back puts in the address (#726). */
+const DESKTOP_FAULTS: Readonly<Record<string, string>> = {
+  window: 'its window could not be made',
+  ready: 'its page never got ready',
+  renderer: 'its renderer failed twice in a minute',
+}
+
+/**
+ * `hub.html#/<page>?desktop=<code>`: the hub the shell opened because the desktop couldn't start
+ * (ADR-0039, decision 5), the line it shows; null for any other code, or none.
+ */
+export function desktopFault(hash: string): string | null {
+  const code = new URLSearchParams(hash.replace(/^[^?]*\??/, '')).get('desktop') ?? ''
+  const why = Object.hasOwn(DESKTOP_FAULTS, code) ? DESKTOP_FAULTS[code] : undefined
+  return why === undefined
+    ? null
+    : `The desktop couldn't start (${why}). It tries again at the next start.`
+}
 
 /** Leaves the hub screen: the shell closes the scene's hub; outside the app, this window. */
 function leave() {
@@ -169,22 +186,22 @@ export function Hub({ scene = false }: { scene?: boolean }) {
     }
   }, [scene])
   const { Page } = PAGES[page] ?? OWNER_PAGES.portals
-  // The console skin (#702): the root carries the console family and the mark, and the rail's parts
-  // take the skin's classes in place of the door's; off, every class and attribute is as before.
-  const skin = useConsoleGate()
-  const hub = (
+  const fault = desktopFault(hash)
+  // The console skin (#702): the root carries the console family and the mark, whatever gate
+  // style core answers.
+  return (
     <div
-      className={cx(styles.hub, skin && sk.root, scene && (skin ? sk.plate : plate.plate))}
+      className={scene ? `${styles.hub} ${sk.root} ${sk.plate}` : `${styles.hub} ${sk.root}`}
       data-scene={scene ? '' : undefined}
-      data-wb-family={skin ? 'console' : undefined}
-      data-hub-skin={skin ? 'console' : undefined}
+      data-wb-family="console"
+      data-hub-skin="console"
     >
-      <header className={skin ? sk.side : styles.rail}>
-        <div className={skin ? sk.brand : styles.brand}>
+      <header className={sk.side}>
+        <div className={sk.brand}>
           <i aria-hidden="true" />
           {scene ? <h1>{SCENE_HEADING}</h1> : <span>Silas Portals</span>}
         </div>
-        <nav ref={nav} className={skin ? sk.nav : styles.nav} aria-label="Hub pages">
+        <nav ref={nav} className={sk.nav} aria-label="Hub pages">
           {Object.entries(PAGES).map(([id, { label }]) => (
             <a
               key={id}
@@ -192,7 +209,7 @@ export function Hub({ scene = false }: { scene?: boolean }) {
               title={label}
               aria-current={id === page ? 'page' : undefined}
             >
-              <span className={skin ? sk.glyph : styles.socket}>
+              <span className={sk.glyph}>
                 <PageIcon page={id as PageId} />
               </span>
               <span className={styles.navLabel}>{label}</span>
@@ -203,23 +220,20 @@ export function Hub({ scene = false }: { scene?: boolean }) {
         <div className={styles.foot}>
           <Build />
           {scene && (
-            <button
-              type="button"
-              className={skin ? sk.leave : styles.leave}
-              onClick={leave}
-              aria-label="Leave the hub"
-            >
+            <button type="button" className={sk.leave} onClick={leave} aria-label="Leave the hub">
               ×
             </button>
           )}
         </div>
       </header>
       <div className={scene ? `${styles.wall} ${plate.scroll}` : styles.wall}>
+        {fault !== null && (
+          <p className={sk.fault} role="status">
+            {fault}
+          </p>
+        )}
         <TelegramNotice />
-        <main
-          className={page === 'gallery' ? undefined : styles.main}
-          data-wb-family={skin ? 'console' : 'glass'}
-        >
+        <main className={page === 'gallery' ? undefined : styles.main} data-wb-family="console">
           <Suspense fallback={null}>
             {portal === null ? <Page /> : <PortalPage key={portal} id={portal} />}
           </Suspense>
@@ -227,5 +241,4 @@ export function Hub({ scene = false }: { scene?: boolean }) {
       </div>
     </div>
   )
-  return <HubSkin.Provider value={skin}>{hub}</HubSkin.Provider>
 }
