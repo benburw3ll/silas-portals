@@ -16,11 +16,18 @@ import {
   Size,
   WidgetId,
 } from '../../layout/settings.ts'
-import { LayoutError, Position, setScenePart, type LayoutStore } from '../../layout/store.ts'
+import {
+  KeptError,
+  LayoutError,
+  Position,
+  setScenePart,
+  type LayoutStore,
+} from '../../layout/store.ts'
 import { NoMonitorsError } from '../../layout/tidy.ts'
 import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 
 const Lock = z.strictObject({ locked: z.boolean() })
+const KeptBody = z.strictObject({ kept: z.boolean() })
 const ClusterBody = z.strictObject({ cluster: Cluster })
 const CompactDefaultBody = z.strictObject({ default: CompactValue })
 /** null clears the widget's override, so it follows the default again. */
@@ -203,6 +210,36 @@ export function layoutRoutes(
     }
     await store.setLocked(widget.data, body.data.locked)
     return c.json({ locked: body.data.locked })
+  })
+
+  // #700: keep one portal's body open beside the console, or let it go. The hub and the shell's
+  // `widget_keep` both come here; the store changes this one id in one transaction and holds the
+  // cap, so neither undoes the other and a stale copy in the shell can't save a fifth. The list
+  // is never written whole (it isn't a ScenePart), and a change never restarts core: only the
+  // mode does (layout/scene.ts). Should the publish fail after the write, the scene's watch
+  // publishes the saved list within a second.
+  r.put('/:widget/kept', async (c) => {
+    const widget = WidgetId.safeParse(c.req.param('widget'))
+    const body = KeptBody.safeParse(await c.req.json().catch(() => null))
+    if (!widget.success || !body.success) {
+      const issues = [...(widget.error?.issues ?? []), ...(body.error?.issues ?? [])]
+      return c.json({ error: 'invalid_request', issues }, 400)
+    }
+    try {
+      await store.setKept(widget.data, body.data.kept, portals())
+      const scene = await store.scene(portals())
+      publishScene(bus, scene, new Date())
+      return c.json({ kept: scene.kept })
+    } catch (err) {
+      if (err instanceof KeptError) {
+        const issues = [{ message: err.message }]
+        return c.json({ error: err.code, issues }, err.code === 'kept_full' ? 409 : 404)
+      }
+      if (err instanceof LayoutError) {
+        return c.json({ error: 'invalid_request', issues: [{ message: err.message }] }, 400)
+      }
+      throw err
+    }
   })
 
   r.put('/:widget/size', async (c) => {

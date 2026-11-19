@@ -1,5 +1,5 @@
-// `cli layout list`, `cli layout tidy` and `cli layout scene|mode`: the saved widget layout, a
-// tidy without the tray, and the desktop scene's settings (#387).
+// `cli layout list`, `cli layout tidy`, `cli layout scene|mode` and `cli layout keep|unkeep`: the
+// saved widget layout, a tidy without the tray, and the desktop scene's settings (#387, #700).
 import type { Config } from '../config.ts'
 import type { Compact, Scene, ScenePart } from '../layout/settings.ts'
 import { LayoutError, LayoutStore, setScenePart, type WidgetLayout } from '../layout/store.ts'
@@ -47,5 +47,25 @@ export function setScene(config: Config, part: ScenePart, body: unknown): Promis
       if (err instanceof LayoutError) throw new CliError(err.message)
       throw err
     }
+  })
+}
+
+/**
+ * `cli layout keep|unkeep <portal>` (#700): keeps one portal's body open beside the console, or
+ * lets it go, through the store's one-id step, as `PUT /v1/layout/<portal>/kept` does: a portal
+ * that isn't on with a widget, or a fifth, is refused and nothing is saved. A running core
+ * publishes the change within a second; it applies in the console style only.
+ */
+export async function keepPortal(config: Config, portal: string, kept: boolean): Promise<string[]> {
+  const portals = await onPortals(config)
+  return withDatabase(config, async (db) => {
+    const store = new LayoutStore(db)
+    try {
+      await store.setKept(portal, kept, portals)
+    } catch (err) {
+      if (err instanceof LayoutError) throw new CliError(err.message)
+      throw err
+    }
+    return (await store.scene(portals)).kept.ids
   })
 }

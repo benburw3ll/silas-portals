@@ -41,6 +41,8 @@ export interface SlotRailProps {
    * shell's scene_focus; by default the shell is asked straight.
    */
   onExpand?: (portal: string | null, slot: number) => void
+  /** The console's tiles (#697): the family's surface and a label in capitals, no expand control. */
+  variant?: 'console' | undefined
 }
 
 /** The window's own core, booted once: a client and the still's bytes under the same token. One
@@ -100,6 +102,7 @@ function Slot({
   data,
   expanded,
   onExpand,
+  tile,
 }: {
   rect: Rect
   index: number
@@ -107,8 +110,10 @@ function Slot({
   data: SlotData | null
   expanded: boolean
   onExpand: (portal: string | null, slot: number) => void
+  tile: boolean
 }) {
   const place = { left: rect.x, top: rect.y, width: rect.width, height: rect.height }
+  const variant = tile ? 'console' : undefined
   if (view === null || data?.kind !== 'view') {
     return (
       <section
@@ -116,6 +121,7 @@ function Slot({
         style={place}
         aria-label={`Slot ${String(index + 1)}`}
         data-slot={index + 1}
+        data-variant={variant}
       >
         {data === null ? (
           <>
@@ -135,7 +141,13 @@ function Slot({
     // A card (ADR-0032): in the app the portal's own page draws it in a slot window the shell
     // keeps above this rect, so the scene draws nothing there; outside the app, a plain stand-in.
     return (
-      <div className={styles.place} style={place} data-slot={index + 1} data-card={view.view}>
+      <div
+        className={styles.place}
+        style={place}
+        data-slot={index + 1}
+        data-card={view.view}
+        data-variant={variant}
+      >
         {!inApp() && (
           <Glance
             shape="card"
@@ -150,7 +162,7 @@ function Slot({
     )
   }
   return (
-    <div className={styles.place} style={place} data-slot={index + 1}>
+    <div className={styles.place} style={place} data-slot={index + 1} data-variant={variant}>
       <Glance
         shape={data.shape}
         state={data.state}
@@ -164,9 +176,10 @@ function Slot({
         }}
       />
       {/* The scene page's control over the card, inside the slot's rect: the glance keeps its
-          footprint. */}
+          footprint. A console tile has none: its portal's row in the rail opens the body. */}
       <button
         type="button"
+        hidden={tile}
         className={styles.expand}
         aria-label={`Open ${data.name} below`}
         aria-expanded={expanded}
@@ -183,7 +196,14 @@ function Slot({
 }
 
 /** The slots at their rects: `count` of them, as many as the shell gave rects for. */
-export function SlotRail({ rects, slots, core, open, onExpand = expandUnder }: SlotRailProps) {
+export function SlotRail({
+  rects,
+  slots,
+  core,
+  open,
+  onExpand = expandUnder,
+  variant,
+}: SlotRailProps) {
   const own = useOwnCore(core)
   const n = Math.min(slots.count, rects.length)
   const views = Array.from({ length: n }, (_, i) => slots.views[i] ?? null)
@@ -202,6 +222,7 @@ export function SlotRail({ rects, slots, core, open, onExpand = expandUnder }: S
             data={data[i] ?? null}
             expanded={view !== null && open?.slot === i && open.portal === view.portal}
             onExpand={onExpand}
+            tile={variant === 'console'}
           />
         )
       })}

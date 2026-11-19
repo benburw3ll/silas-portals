@@ -16,12 +16,20 @@ import {
 } from 'react'
 import { useArrivals } from './arrival.ts'
 import { Collection } from './Collection.tsx'
-import { GLANCE_CHANGED, type Portal, SCENE_CHANGED, STATE_WORDS, useSceneData } from './data.ts'
+import { Console } from './Console.tsx'
+import {
+  GLANCE_CHANGED,
+  type Portal,
+  SCENE_CHANGED,
+  type SceneData,
+  STATE_WORDS,
+  useSceneData,
+} from './data.ts'
 import { type FocusShell, useFocusView } from './focus.ts'
 import { useEntry } from './entry.ts'
 import { GlyphIcon } from './glyphs.tsx'
 import { NamePlate } from './Plate.tsx'
-import type { DoorRects } from './rects.ts'
+import type { ConsoleRects, DoorRects } from './rects.ts'
 import { Door } from './Door.tsx'
 import { doorRects } from './door.ts'
 import { SlotRail, useOwnCore, type Rect } from './slots/SlotRail.tsx'
@@ -36,6 +44,8 @@ export interface Rects {
   style?: string | undefined
   /** The door's own rects, sent with the door style (#594). */
   door?: DoorRects | undefined
+  /** The console's own rects, sent with the console style (#695, #697). */
+  console?: ConsoleRects | undefined
   gate: Rect
   entered: Rect
   orbs: Rect[]
@@ -67,6 +77,10 @@ export interface SceneShell extends FocusShell {
   collection?(open: boolean): unknown
   /** Opens a portal's body under slot `slot` (#472), or closes the open body (null). */
   slotFocus?(plugin: string | null, slot: number): unknown
+  /** Opens or closes the console's body (#695, `scene_console`); closing closes a body in it. */
+  console?(open: boolean): unknown
+  /** Shows the command bar (#695, `scene_bar`), while the owner's click gives the scene the keys. */
+  bar?(): unknown
 }
 
 /** The collection's panel at most: the outside stage's shape on a landscape monitor. */
@@ -333,21 +347,44 @@ function Orb({
   )
 }
 
-/**
- * The scene at the shell's rects, or placed by itself when there is no shell (`rects` null): the
- * tower door then (#595), as the shell's default style. `core` is for tests; the page boots the
- * window's own for the glance reads (the slots and the door's board).
- */
-export function Scene({
-  rects: given,
-  shell,
-  core: givenCore,
-}: {
+interface SceneProps {
   rects: Rects | null
   shell: SceneShell
   core?: SlotCore | undefined
-}) {
+  /** The console's clock (#697), for tests; the time now otherwise. */
+  clock?: (() => Date) | undefined
+}
+
+const systemClock = () => new Date()
+
+/**
+ * The scene at the shell's rects, or placed by itself when there is no shell (`rects` null): the
+ * console when core's setting says so (#697), else the tower door (#595), as the shell's default
+ * style. `core` is for tests; the page boots the window's own for the glance reads (the slots, the
+ * door's board and the console).
+ */
+export function Scene(props: SceneProps) {
   const data = useSceneData()
+  const given = props.rects
+  if ((given === null ? data.style : given.style) !== 'console') {
+    return <Gate {...props} data={data} />
+  }
+  return (
+    <Console
+      rects={{
+        focusOpen: given?.focusOpen ?? null,
+        hubOpen: given?.hubOpen ?? false,
+        console: given?.console ?? null,
+      }}
+      data={data}
+      shell={props.shell}
+      core={props.core}
+      clock={props.clock ?? systemClock}
+    />
+  )
+}
+
+function Gate({ rects: given, shell, core: givenCore, data }: SceneProps & { data: SceneData }) {
   const rects = useMemo(
     () => given ?? doorRects(innerWidth, innerHeight, data.belt.length, data.limit),
     [given, data.belt.length, data.limit],

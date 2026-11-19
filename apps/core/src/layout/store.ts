@@ -31,8 +31,10 @@ import {
   HotkeysReport,
   HotkeyState,
   type HotkeyStatus,
+  Kept,
   Key,
   TOGGLE_KEYS,
+  MAX_KEPT,
   MAX_WIDGETS,
   Monitors,
   MonitorsReport,
@@ -82,6 +84,7 @@ type SettingKey =
   | 'scene.belt'
   | 'scene.slots'
   | 'scene.focus'
+  | 'scene.kept'
   | 'hotkeys'
   | 'hotkeys.status'
 
@@ -93,6 +96,20 @@ export const SlotsPatch = Slots.partial()
 /** A value that doesn't fit the store: the message says why. */
 export class LayoutError extends Error {
   override name = 'LayoutError'
+}
+
+/**
+ * A keep the store refuses (#700): a portal that isn't on with a widget (`unknown_portal`), or a
+ * fifth (`kept_full`). Nothing is written.
+ */
+export class KeptError extends LayoutError {
+  override name = 'KeptError'
+  readonly code: 'unknown_portal' | 'kept_full'
+
+  constructor(code: 'unknown_portal' | 'kept_full', message: string) {
+    super(message)
+    this.code = code
+  }
 }
 
 function check<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -216,6 +233,19 @@ const readSlots = (raw: unknown): Slots => {
 const readFocus = (raw: unknown): Focus => ({
   open: field(FocusOpen, fields(raw).open, DEFAULT_SCENE.focus.open),
 })
+
+/** The kept ids (#700) read one by one: a stale id or a repeat is dropped alone; four at most. */
+const readKept = (raw: unknown): string[] => {
+  const saved = fields(raw).ids
+  const out: string[] = []
+  if (!Array.isArray(saved)) return out
+  for (const id of saved) {
+    if (out.length >= MAX_KEPT) break
+    const parsed = WidgetId.safeParse(id)
+    if (parsed.success && !out.includes(parsed.data)) out.push(parsed.data)
+  }
+  return out
+}
 
 // The hotkeys (#504), field by field too: a key a later build adds reads as its default here.
 const readHotkeys = (raw: unknown): Hotkeys => ({
@@ -457,7 +487,42 @@ export class LayoutStore {
         belt: { limit: belt.limit, order: order.filter((w) => on.has(w)).slice(0, belt.limit) },
         slots: readSlots(readSync(tx, 'scene.slots')),
         focus: readFocus(readSync(tx, 'scene.focus')),
+        kept: { ids: readKept(readSync(tx, 'scene.kept')).filter((w) => on.has(w)) },
       }
+    })
+  }
+
+  /**
+   * Keeps a portal's body open beside the console, or lets it go (#700). It reads, changes this
+   * one id and writes in one transaction, so a keep from the hub and one from a body, in either
+   * order, leave both. `known` are the portals that may be kept: on, with a widget. A keep refuses
+   * a portal not known and a fifth; a let-go of a saved id always works, so a portal that is off
+   * can be let go. Asking for what is already so writes nothing. Returns the saved row, whole.
+   */
+  setKept(
+    widget: string,
+    kept: boolean,
+    known: readonly string[],
+    at = new Date(),
+  ): Promise<string[]> {
+    return this.#run((tx) => {
+      const id = check(WidgetId, widget)
+      const ids = readKept(readSync(tx, 'scene.kept'))
+      const saved = ids.includes(id)
+      if (!saved && !known.includes(id)) {
+        throw new KeptError('unknown_portal', `Not a portal on with a widget: ${id}.`)
+      }
+      if (kept === saved) return ids
+      if (kept && ids.length >= MAX_KEPT) {
+        // The saved ids, a portal that is off among them, so the owner sees which to let go.
+        throw new KeptError(
+          'kept_full',
+          `${String(MAX_KEPT)} portals are already kept open: ${ids.join(', ')}.`,
+        )
+      }
+      const next = kept ? [...ids, id] : ids.filter((w) => w !== id)
+      writeSync(tx, 'scene.kept', check(Kept, { ids: next }), at.toISOString())
+      return next
     })
   }
 
