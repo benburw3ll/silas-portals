@@ -80,7 +80,7 @@ export const PortalSwitches = z.object({
       devOnly: z.boolean(),
       experimental: z.string().optional(),
       widget: z.boolean(),
-      /** The orb's glyph (#614); an older core sends none. */
+      /** The portal's glyph (#614); an older core sends none. */
       glyph: z.string().default('generic'),
       on: z.boolean(),
       running: z.boolean(),
@@ -120,56 +120,21 @@ export const CLUSTERS = ['home', 'body', 'mind'] as const
 export const Cluster = z.enum(CLUSTERS)
 export type Cluster = z.infer<typeof Cluster>
 
-/** The dock (#294): which monitor and edge the widgets stack down, and the gap between them. */
-export const Dock = z.object({
-  monitor: z.string(),
-  edge: z.enum(['left', 'right']),
-  gap: z.number(),
-})
-export type Dock = z.infer<typeof Dock>
-
-/** Compact widgets (#295): the default, and each widget's override (missing: the default). */
-export const CompactValue = z.enum(['on', 'off'])
-export type CompactValue = z.infer<typeof CompactValue>
-export const Compact = z.object({
-  default: CompactValue,
-  widgets: z.record(z.string(), CompactValue),
-})
-export type Compact = z.infer<typeof Compact>
-
 /**
- * The desktop scene (#387, ADR-0030; core's apps/core/src/layout/settings.ts): the mode and the
- * gate here; the belt, the slots and the focus get their controls in their own issues.
+ * The desktop scene (#387; core's apps/core/src/layout/settings.ts), the parts the hub shows: the
+ * console's monitor, the glance slots and the kept bodies. The console is the only desktop
+ * (ADR-0039), so the rest core may still answer (`mode`, the gate's corner, style and sizes, the
+ * belt with its limit, `focus`) is optional and unused: a zod object drops a key it does not name,
+ * so the scene parses with them or without them.
  */
-export const SCENE_MODES = ['windows', 'scene'] as const
-export const SceneMode = z.enum(SCENE_MODES)
-export type SceneMode = z.infer<typeof SceneMode>
-/**
- * The gate's style (#593): the tower door, the classic ring, or the console (#694); a core from
- * before #593 has none.
- */
-export const GATE_STYLES = ['door', 'classic', 'console'] as const
-export type GateStyle = (typeof GATE_STYLES)[number]
-export const Gate = z.object({
-  monitor: z.string(),
-  corner: z.literal('bottom-left'),
-  style: z.enum(GATE_STYLES).default('door'),
-  doorScale: z.number().default(1),
-  idleSize: z.number(),
-  entryScale: z.number(),
-})
+export const Gate = z.object({ monitor: z.string() })
 export type Gate = z.infer<typeof Gate>
-/** What the hub sends to PATCH /v1/layout/scene/gate: only the fields that changed. */
-export type GatePatch = Partial<Pick<Gate, 'monitor' | 'style' | 'doorScale' | 'idleSize'>>
 export const Scene = z.object({
-  mode: SceneMode,
   gate: Gate,
-  belt: z.object({ limit: z.number(), order: z.array(z.string()) }),
   slots: z.object({
     count: z.number(),
     views: z.array(z.object({ portal: z.string(), view: z.string() }).nullable()),
   }),
-  focus: z.object({ open: z.enum(['hover', 'click']) }),
   // The portals whose bodies are kept open beside the console (#700); none from an older core.
   kept: z.object({ ids: z.array(z.string()) }).optional(),
 })
@@ -179,15 +144,9 @@ export const KeptSaved = z.object({ kept: z.object({ ids: z.array(z.string()) })
 export type KeptSaved = z.infer<typeof KeptSaved>
 /** The most bodies kept open beside the console; core refuses a fifth. */
 export const MAX_KEPT = 4
-/** What PATCH /v1/layout/scene/<part> answers, for the parts the hub saves here. */
-export const SceneSaved = z.union([
-  z.object({ mode: SceneMode }),
-  z.object({ gate: Gate }),
-  z.object({ belt: z.object({ limit: z.number(), order: z.array(z.string()).nullable() }) }),
-])
-/** What the hub sends to PATCH /v1/layout/scene/belt (#390): a new limit or a new order. */
-export type BeltPatch = { limit: number } | { order: string[] }
-export type SceneSaved = z.infer<typeof SceneSaved>
+/** What PATCH /v1/layout/scene/gate answers: the gate, of which the hub reads the monitor. */
+export const GateSaved = z.object({ gate: Gate })
+export type GateSaved = z.infer<typeof GateSaved>
 
 /**
  * The command bar's keys (#504) and the finding box's (#505; optional so a core from before it
@@ -197,10 +156,12 @@ export const Hotkeys = z.object({ bar: z.string(), finding: z.string().optional(
 /** What the shell reported for a hotkey: registered, or another app holds it. */
 export const HotkeyState = z.enum(['ok', 'taken'])
 
-/** GET /v1/layout, the parts the hub shows: clusters, the dock and the shell's monitors. */
+/**
+ * GET /v1/layout, the parts the hub shows: clusters, the shell's monitors and the scene. The dock
+ * and the compact widgets went with the widget windows (ADR-0039): unused, so not named.
+ */
 export const Layout = z.object({
   widgets: z.array(z.object({ widget: z.string(), cluster: Cluster })),
-  dock: Dock,
   monitors: z
     .object({
       monitors: z.array(
@@ -213,8 +174,6 @@ export const Layout = z.object({
     })
     .nullable(),
   defaultClusters: z.record(z.string(), Cluster),
-  /** #295; optional so a core from before it still parses. */
-  compact: Compact.optional(),
   /** #387; optional so a core from before it still parses. */
   scene: Scene.optional(),
   /** #504: the command bar's keys, and whether the shell could register each hotkey. */
@@ -229,12 +188,8 @@ export const Layout = z.object({
 })
 export type Layout = z.infer<typeof Layout>
 
-export const DockSaved = z.object({ dock: Dock })
-export type DockSaved = z.infer<typeof DockSaved>
 export const ClusterSaved = z.object({ cluster: Cluster })
 export type ClusterSaved = z.infer<typeof ClusterSaved>
-export const CompactSaved = z.object({ compact: Compact })
-export type CompactSaved = z.infer<typeof CompactSaved>
 
 export const coreKey = (path: string) => ['wb-core', path] as const
 

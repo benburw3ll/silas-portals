@@ -269,19 +269,23 @@ describe('a portal’s page', () => {
     })
   })
 
-  it('sets the widget’s cluster and compact choice with today’s layout PATCHes', async () => {
-    const core = show()
-    const desk = within(await screen.findByRole('region', { name: 'On the desktop' }))
-    fireEvent.change(await desk.findByRole('combobox'), { target: { value: 'mind' } })
-    await waitFor(() => {
-      expect(core.calls.filter((c) => c.method === 'PATCH')).toHaveLength(1)
-    })
-    const group = desk.getByRole('group', { name: 'Compact for Example Lamp' })
-    fireEvent.click(within(group).getByRole('button', { name: 'Off' }))
+  it('keeps the cluster and "Keep open on the desktop", with no belt or compact choice (ADR-0039)', async () => {
+    // The scene as a core from before ADR-0039 answers it: a belt, and compact at the top.
+    const core = show('zorb-lamp', null, [])
+    const region = await screen.findByRole('region', { name: 'On the desktop' })
+    const desk = within(region)
+    expect(await desk.findByRole('switch', { name: 'Keep open on the desktop' })).toBeTruthy()
+    expect(desk.queryByRole('switch', { name: 'On the belt' })).toBeNull()
+    expect(desk.queryByRole('group', { name: /^Compact/ })).toBeNull()
+    expect(region.textContent).not.toMatch(/belt|compact|tidy/i)
+    // Only the cluster and the switch: no other control in the section.
+    expect(desk.getAllByRole('combobox')).toHaveLength(1)
+    expect(desk.getAllByRole('switch')).toHaveLength(1)
+    expect(desk.queryAllByRole('button')).toEqual([])
+    fireEvent.change(desk.getByRole('combobox'), { target: { value: 'mind' } })
     await waitFor(() => {
       expect(core.calls.filter((c) => c.method === 'PATCH')).toEqual([
         { method: 'PATCH', path: '/v1/layout/zorb-lamp/cluster', body: { cluster: 'mind' } },
-        { method: 'PATCH', path: '/v1/layout/zorb-lamp/compact', body: { compact: 'off' } },
       ])
     })
   })
@@ -347,7 +351,9 @@ describe('a portal’s page', () => {
     ).toBeTruthy()
     expect(screen.getByText('Example Off is off: switch it on to set its nudges.')).toBeTruthy()
     expect(screen.getByText('Example Off is off: switch it on to set its slot views.')).toBeTruthy()
-    expect(screen.getByRole('switch', { name: 'Example Off portal' }).textContent).toBe('Off')
+    expect(
+      screen.getByRole('switch', { name: 'Example Off portal' }).getAttribute('aria-checked'),
+    ).toBe('false')
   })
 
   it('says a portal switched on is on after the restart, not off', async () => {

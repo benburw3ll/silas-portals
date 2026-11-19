@@ -245,7 +245,7 @@ test('the hub lists what core loaded', async ({ page }) => {
   // Core runs from source here, so its build is "dev"; a staged build shows its commit.
   await expect(page.getByRole('banner')).toContainText('build dev')
   await page.goto('/hub.html#/desktop')
-  await expect(page.getByRole('heading', { name: 'Dock' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Screen' })).toBeVisible()
 })
 
 test('a portal switches off and back on in the hub', async ({ page }) => {
