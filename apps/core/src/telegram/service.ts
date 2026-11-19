@@ -629,11 +629,13 @@ export class TelegramService {
             (signal) => {
               first.queued--
               return this.#dispatch.photo(chat, photo, signal, this.#lateOf(m.date), {
+                // A first that outlived its turn, once ALBUM_LINE went out, claims nothing more.
                 outcome: (claim) => {
-                  first.claim = claim
+                  first.claim = first.told ? null : claim
                 },
+                // Never held once core stops: the photos behind it won't start to send it.
                 hold: (reply) => {
-                  if (first.queued === 0) return false
+                  if (first.queued === 0 || first.told || this.#closing) return false
                   first.held = reply
                   return true
                 },
@@ -778,7 +780,7 @@ export class TelegramService {
     const reply = await this.#dispatch.albumPhoto(photo, claim, signal)
     if (reply === null) album.missed++
     else album.held = reply
-    if (album.queued > 0) return
+    if (album.queued > 0 && !this.#closing) return
     const { held, missed } = album
     album.held = null
     album.missed = 0
@@ -934,6 +936,9 @@ export class TelegramService {
         continue
       }
       cut++
+      // Its album's outcome went with the memory: the rest of it, new or not, isn't read (#678).
+      const group = u.message?.media_group_id
+      if (group !== undefined) this.#forget(group)
       this.#enqueue(
         'turn',
         chat,

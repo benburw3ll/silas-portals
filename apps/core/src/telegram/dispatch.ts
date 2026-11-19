@@ -370,7 +370,7 @@ export class TelegramDispatch {
       const again = claimed
         ? 'Ask me again if you still want it.'
         : album
-          ? 'Send it again with its caption to run it.'
+          ? "Send it again with the album's caption to run it."
           : 'Send it again to run it.'
       await deliver(this.#client, chat, { text: `${text}\n${again}` }, this.#log)
       return
