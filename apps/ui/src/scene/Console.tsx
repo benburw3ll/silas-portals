@@ -238,6 +238,7 @@ export function Console({
                   className={styles.row}
                   data-row={p.id}
                   data-kept={kept || undefined}
+                  aria-disabled={kept || undefined}
                   aria-current={rects.focusOpen === p.id || undefined}
                   onClick={() => {
                     if (!kept) void openRow(p.id)

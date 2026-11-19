@@ -4,11 +4,12 @@
 import { WidgetFrame } from '@silas/ui'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type * as Shell from '../shell.ts'
 import { FocusChrome, viewOf, type FocusPlace } from './focus.ts'
 
 const { keepOpen } = vi.hoisted(() => ({ keepOpen: vi.fn() }))
 vi.mock('../shell.ts', async (load) => ({
-  ...(await load<typeof import('../shell.ts')>()),
+  ...(await load<typeof Shell>()),
   keepOpen,
 }))
 

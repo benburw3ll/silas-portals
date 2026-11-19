@@ -271,7 +271,7 @@
 .place[data-place='kept'] > .box {
   flex: 1;
   min-height: 0;
-  overflow: hidden auto;
+  overflow: auto;
   overscroll-behavior: contain;
 }
 
