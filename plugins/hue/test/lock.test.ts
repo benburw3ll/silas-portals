@@ -615,7 +615,11 @@ describe('back after (#672)', () => {
     await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 4, backAfter })
     // The first turn is never delayed: 21 at once, 22 when due at 2 minutes.
     expect(s.state('21').xy).toEqual(RED)
+    await s.poll(at(1))
+    // During the fade a light that showed red and is switched off is set back at once.
+    s.state('21').on = false
     await s.poll(at(2))
+    expect(s.state('21').on).toBe(true)
     expect(s.state('22')).toMatchObject({ on: true, xy: RED })
     await s.poll(at(4))
     expect((await s.db.select().from(locks))[0]?.backAfter).toEqual(backAfter)
@@ -681,5 +685,18 @@ describe('back after (#672)', () => {
     for (const backAfter of [{ '21': 121 }, { '21': 1.5 }, { '21': -1 }, { lamp: 1 }, many]) {
       expect(lock.input.safeParse({ ...ok, backAfter }).success).toBe(false)
     }
+  })
+})
+
+describe('back after with two holders (#672)', () => {
+  it('waits the shortest any holder gives: a lock that does not name the light gives 0', async () => {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0, backAfter: { '21': null } })
+    await s.run('hue.lock', { lights: ['21'], key: KEY_B, fadeMinutes: 0 })
+    await s.poll(at(1))
+    await s.poll(at(2))
+    s.state('21').on = false
+    await s.poll(at(3))
+    expect(s.state('21').on).toBe(true)
   })
 })

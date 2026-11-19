@@ -271,7 +271,8 @@ function holdingOf(roomRows: readonly RoomRow[], rows: readonly Lock[]) {
         for (const w of waits.get(scope) ?? []) {
           any = true
           const v = Object.hasOwn(w, id) ? w[id] : 0
-          min = Math.min(min, v === null || v === undefined ? Number.POSITIVE_INFINITY : v)
+          // Null is never.
+          min = Math.min(min, v ?? Number.POSITIVE_INFINITY)
         }
       }
       if (!any) return 0
