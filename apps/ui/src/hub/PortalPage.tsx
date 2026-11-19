@@ -1,13 +1,13 @@
 // A portal's own page (#616; docs/design/v1-screens.md, section 7, "A portal's page"):
 // `#/portals/<id>`. From 1,100 px the list of every portal beside it, by cluster, the current one
-// framed; under it a "Portals" back link. The head has the orb, the name, the description and
-// notes, the state word and the lever, and a band with the setup step or the failure; then the
+// framed; under it a "Portals" back link. The head has the glyph, the name, the description and
+// notes, the state word and the switch, and a band with the setup step or the failure; then the
 // section list and the six sections, each reading its own list.
+import { Toggle } from '@silas/ui'
 import { useEffect } from 'react'
 import { Layout, PortalStates, type PortalStatus, PortalSwitches, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
-import sk from './HubSkin.module.css'
-import { PortalOrb, PortalRow, SkinSwitch, skinWord, wordColour } from './PortalParts.tsx'
+import { PortalMark, PortalRow, stateWord, wordColour } from './PortalParts.tsx'
 import own from './PortalPage.module.css'
 import {
   AutomationsSection,
@@ -21,7 +21,6 @@ import {
 } from './PortalSections.tsx'
 import { PortalsPage, SWITCHES, SwitchLines, usePortalSwitch } from './PortalsPage.tsx'
 import { portalHref } from './route.ts'
-import { cx, useHubSkin } from './skin.ts'
 import { portalState, type Shelf, SHELVES } from './wall.ts'
 
 type Switch = PortalSwitches['plugins'][number]
@@ -34,7 +33,6 @@ export function PortalPage({ id }: { id: string }) {
   const layout = useCoreGet('/v1/layout', Layout)
   const status = useCoreGet('/v1/portals/status', PortalStates, { refetchMs: 30_000 })
   const save = usePortalSwitch()
-  const skin = useHubSkin()
   const portals = switches.data?.plugins ?? []
   const p = portals.find((x) => x.id === id)
   const query = sceneQuery(location.hash)
@@ -52,7 +50,7 @@ export function PortalPage({ id }: { id: string }) {
     save.mutate({ id: x, on })
   }
   return (
-    <div className={cx(own.masterDetail, skin && sk.portal)}>
+    <div className={own.masterDetail}>
       <nav className={own.list} aria-label="All portals">
         <a className={own.back} href={`#/portals${query}`}>
           <span aria-hidden="true">‹</span> All portals
@@ -114,7 +112,6 @@ function Detail(props: {
 }) {
   const { p, status } = props
   const state = portalState(p, status)
-  const skin = useHubSkin()
   const section: SectionProps = {
     id: p.id,
     name: p.name,
@@ -126,7 +123,7 @@ function Detail(props: {
   return (
     <>
       <header className={own.head}>
-        <PortalOrb glyph={p.glyph} state={state} size={88} />
+        <PortalMark glyph={p.glyph} state={state} large />
         <div className={own.about}>
           <h1 id="portal-name">{p.name}</h1>
           <p>{p.description}</p>
@@ -136,10 +133,10 @@ function Detail(props: {
           )}
         </div>
         <div className={own.state}>
-          <span className={own.word} style={{ color: wordColour(state, skin) }}>
-            {skin ? skinWord(state.word) : state.word}
+          <span className={own.word} style={{ color: wordColour(state) }}>
+            {stateWord(state.word)}
           </span>
-          <SkinSwitch
+          <Toggle
             label={`${p.name} portal`}
             checked={p.on}
             disabled={props.saving}
@@ -159,7 +156,7 @@ function Detail(props: {
           <span>{status.cause}</span>
         </div>
       )}
-      <nav className={cx(own.sections, skin && sk.sections)} aria-label="On this page">
+      <nav className={own.sections} aria-label="On this page">
         {SECTIONS.map(([key, label]) => (
           <a
             key={key}
