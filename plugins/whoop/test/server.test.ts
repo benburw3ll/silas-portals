@@ -6,7 +6,7 @@ import type { ActionImpl } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Dashboard, Snapshot } from '../contract.ts'
 import { API, TOKEN_URL, type Fetch } from '../server/api.ts'
 import { CONNECT_STEP, whoopPlugin } from '../server/index.ts'
@@ -375,6 +375,50 @@ describe('signing in (whoop.connect)', () => {
       access_token: fake('access2'),
       refresh_token: fake('refresh2'),
     })
+    expect(await s.call('whoop.dashboard')).toMatchObject({
+      connected: true,
+      snapshot: { status: 'ok' },
+    })
+  })
+
+  it('fetches with the new sign-in when a scheduled fetch with the old one is still running', async () => {
+    const soon = JSON.stringify({
+      ...JSON.parse(farTokens()),
+      expires_at: '2026-03-10T15:04:00.000Z',
+    })
+    const whoop = fakeWhoop(golden('typical.api.json') as ApiScenario, {
+      token: () => tokenReply(),
+    })
+    // The old sign-in's refresh hangs until the new sign-in is stored, then WHOOP refuses it.
+    const refresh: { refuse: (() => void) | null } = { refuse: null }
+    const http: Fetch = (input, init) => {
+      const body = typeof init?.body === 'string' ? init.body : ''
+      if (input === TOKEN_URL && body.includes('grant_type=refresh_token')) {
+        return new Promise((resolve) => {
+          refresh.refuse = () => {
+            resolve(Response.json({ error: 'invalid_grant' }, { status: 400 }))
+          }
+        })
+      }
+      return whoop.http(input, init)
+    }
+    const s = setup(http, {
+      seed: { tokens: soon, client: CLIENT },
+      loopback: () => ({ code: 'code-123' }),
+    })
+    const scheduled = s.job('whoop.fetch')
+    await vi.waitFor(() => {
+      expect(refresh.refuse).not.toBeNull()
+    })
+    const connecting = s.call('whoop.connect')
+    await vi.waitFor(() => {
+      expect(JSON.parse(s.secrets.get('tokens') ?? '{}')).toMatchObject({
+        refresh_token: fake('refresh2'),
+      })
+    })
+    refresh.refuse?.()
+    await scheduled
+    expect(await connecting).toMatchObject({ connected: true })
     expect(await s.call('whoop.dashboard')).toMatchObject({
       connected: true,
       snapshot: { status: 'ok' },
