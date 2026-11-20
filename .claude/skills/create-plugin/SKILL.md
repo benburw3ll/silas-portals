@@ -5,7 +5,7 @@ description: How to build a Silas Portals plugin (plugins/<id>/ with a contract,
 
 # Create a plugin
 
-A plugin is one folder, `plugins/<id>/`, holding everything for one area: its contract, its server code (actions, events, jobs), its widget and its tests. Core compiles plugins in, so there is no runtime loading. The pieces are explained in `apps/core/README.md` ("Plugins", "AI", "Owner profile"), `packages/sdk/README.md` and `packages/ui/README.md`. `plugins/usage` is a complete real example, and `plugins/example` exercises every SDK feature.
+A plugin is one folder, `plugins/<id>/`, holding everything for one area: its contract, its server code (actions, events, jobs), its widget and its tests. Core compiles plugins in, so there is no runtime loading. The pieces are explained in `apps/core/README.md` ("Plugins", "AI", "Owner profile"), `packages/sdk/README.md` and `packages/ui/README.md`. `plugins/weight` is a complete real example, and `plugins/example` exercises every SDK feature.
 
 Read `AGENTS.md` first. Its hard rules apply in full:
 - no personal data in code or fixtures;

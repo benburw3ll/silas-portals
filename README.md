@@ -43,7 +43,8 @@ It runs on a PC in my house that never sleeps. I text it on Telegram like a frie
 - **Screen time** (PC activity): what the PC is used for, as events. Off until switched on.
 - **Echo**: "Alexa, turn on Focus mode" lands in the hub as a switch, and the hub can make the Echo speak. Off until switched on.
 - **Red light**: the score of every goal that turned the lights red, and how fast it was fixed.
-- **AI budget** (Usage): what is left of the Claude plan and the monthly cap.
+- **To-do**: one task at a time on a timer, rotating across today's few areas; a photo of a space turned into a short list.
+- **Amazon**: orders from the export, and a basket that becomes an Amazon cart link.
 
 There is no last portal.
 
