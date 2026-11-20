@@ -1,9 +1,34 @@
 // Hunts and offers in the tables (server lane): queueing, reading and saving what a hunt found.
+// An offer's landed price is kept as the hunt worked it out; its unit price and savings are
+// worked out again on every read, against its hunt's baseline, with money.ts.
+import { randomUUIDv7 } from 'node:crypto'
 import type { PluginContext } from '@silas/sdk'
-import type { AskedVia, Baseline, Depth, Hunt, HuntStatus, Offer } from '../contract.ts'
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, lt, lte, or, sql } from 'drizzle-orm'
+import {
+  updated,
+  type AskedVia,
+  type Baseline,
+  type Depth,
+  type Hunt,
+  type HuntStatus,
+  type Item,
+  type Offer,
+  type OfferKind,
+  type Quality,
+} from '../contract.ts'
+import { hostOf } from './links.ts'
+import { bestOffer, landed, savings, unitPrice } from './money.ts'
+import { hunts, offers, purchases } from './schema.ts'
+import { itemCounts } from './staples.ts'
 
-const later = <T>(what: string): Promise<T> =>
-  Promise.reject(new Error(`deals: ${what} is not built yet`))
+export type HuntRow = typeof hunts.$inferSelect
+type OfferRow = typeof offers.$inferSelect
+
+/** A hunt that fails this many times stays failed. */
+export const MAX_TRIES = 2
+
+/** Statuses of a hunt that has not ended. */
+const OPEN: HuntStatus[] = ['queued', 'running', 'waiting']
 
 /** What a new hunt needs. */
 export interface QueueInput {
@@ -15,20 +40,464 @@ export interface QueueInput {
   itemId?: string | null
 }
 
+const iso = (ctx: PluginContext) => ctx.now().toISOString()
+
+/** The baseline a hunt row holds. */
+export function baselineOf(row: HuntRow): Baseline {
+  return {
+    price:
+      row.baselinePriceMinor === null || row.currency === null
+        ? null
+        : { minor: row.baselinePriceMinor, currency: row.currency },
+    store: row.baselineStore,
+    size: row.baselineSize,
+  }
+}
+
+function toOffer(row: OfferRow, baseline: Baseline): Offer {
+  const price = { minor: row.priceMinor, currency: row.currency }
+  const shipping =
+    row.shippingMinor === null ? null : { minor: row.shippingMinor, currency: row.currency }
+  const end =
+    row.landedMinor === null
+      ? landed({
+          kind: row.kind as OfferKind,
+          title: row.title,
+          store: row.store,
+          url: row.url,
+          price,
+          shipping,
+          coupon: row.coupon,
+          couponMinor: null,
+          size: row.size,
+          quality: row.quality as Quality,
+          why: row.why,
+          confidence: row.confidence,
+        })
+      : { minor: row.landedMinor, currency: row.currency }
+  const saved = savings(baseline, end, row.size)
+  return {
+    id: row.id,
+    huntId: row.huntId,
+    kind: row.kind as OfferKind,
+    title: row.title,
+    store: row.store,
+    url: row.url,
+    price,
+    shipping,
+    coupon: row.coupon,
+    size: row.size,
+    landed: end,
+    unitPrice: unitPrice(end, row.size),
+    savings: saved?.savings ?? null,
+    savingsPct: saved?.pct ?? null,
+    quality: row.quality as Quality,
+    why: row.why,
+    confidence: row.confidence,
+    seenAt: row.seenAt,
+  }
+}
+
+function toHunt(row: HuntRow, offerRows: readonly OfferRow[]): Hunt {
+  const baseline = baselineOf(row)
+  const list = [...offerRows].sort((a, b) => a.rank - b.rank).map((o) => toOffer(o, baseline))
+  return {
+    id: row.id,
+    query: row.query,
+    itemId: row.itemId,
+    depth: row.depth as Depth,
+    generics: row.generics,
+    status: row.status as HuntStatus,
+    askedVia: row.askedVia as AskedVia,
+    baseline,
+    summary: row.summary,
+    offers: list,
+    best: list.length === 0 ? null : bestOffer(list),
+    searches: row.searches,
+    costUsd: Math.max(0, row.costUsd),
+    error: row.error,
+    createdAt: row.createdAt,
+    finishedAt: row.finishedAt,
+  }
+}
+
+/** The hunts of these rows with their offers, in the rows' order. */
+async function withOffers(rows: readonly HuntRow[], ctx: PluginContext): Promise<Hunt[]> {
+  if (rows.length === 0) return []
+  const found = await ctx.db
+    .select()
+    .from(offers)
+    .where(
+      inArray(
+        offers.huntId,
+        rows.map((r) => r.id),
+      ),
+    )
+  return rows.map((r) =>
+    toHunt(
+      r,
+      found.filter((o) => o.huntId === r.id),
+    ),
+  )
+}
+
 /** Queues a hunt for the hunts job; answers it as stored. */
-export const queueHunt = (_input: QueueInput, _ctx: PluginContext): Promise<Hunt> =>
-  later('queueHunt')
+export async function queueHunt(input: QueueInput, ctx: PluginContext): Promise<Hunt> {
+  const at = iso(ctx)
+  const [row] = await ctx.db
+    .insert(hunts)
+    .values({
+      id: randomUUIDv7(),
+      query: input.query.trim(),
+      itemId: input.itemId ?? null,
+      depth: input.depth,
+      generics: input.generics,
+      status: 'queued',
+      askedVia: input.askedVia,
+      baselinePriceMinor: input.baseline.price?.minor ?? null,
+      currency: input.baseline.price?.currency ?? null,
+      baselineStore: input.baseline.store,
+      baselineSize: input.baseline.size,
+      createdAt: at,
+      updatedAt: at,
+    })
+    .returning()
+  if (row === undefined) throw new Error('the hunt insert returned no row')
+  return toHunt(row, [])
+}
+
+/** One hunt row, or the latest when id is undefined. */
+export async function huntRow(id: string | undefined, ctx: PluginContext): Promise<HuntRow | null> {
+  const [row] =
+    id === undefined
+      ? await ctx.db.select().from(hunts).orderBy(desc(hunts.createdAt), desc(hunts.id)).limit(1)
+      : await ctx.db.select().from(hunts).where(eq(hunts.id, id)).limit(1)
+  return row ?? null
+}
 
 /** One hunt with its offers, or the latest when id is undefined; null when there is none. */
-export const getHunt = (_id: string | undefined, _ctx: PluginContext): Promise<Hunt | null> =>
-  later('getHunt')
+export async function getHunt(id: string | undefined, ctx: PluginContext): Promise<Hunt | null> {
+  const row = await huntRow(id, ctx)
+  return row === null ? null : ((await withOffers([row], ctx))[0] ?? null)
+}
+
+/** `like` with the pattern's own % and _ taken literally. */
+const contains = (word: string) =>
+  sql`${hunts.query} like ${`%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`} escape '\\'`
 
 /** Hunts, newest first, filtered. */
-export const listHunts = (
-  _q: { query?: string | undefined; status?: HuntStatus | undefined; limit: number },
-  _ctx: PluginContext,
-): Promise<Hunt[]> => later('listHunts')
+export async function listHunts(
+  q: { query?: string | undefined; status?: HuntStatus | undefined; limit: number },
+  ctx: PluginContext,
+): Promise<Hunt[]> {
+  const words = (q.query ?? '').split(/\s+/).filter((w) => w !== '')
+  const where = and(
+    ...words.map(contains),
+    q.status === undefined ? undefined : eq(hunts.status, q.status),
+  )
+  const rows = await ctx.db
+    .select()
+    .from(hunts)
+    .where(where)
+    .orderBy(desc(hunts.createdAt), desc(hunts.id))
+    .limit(q.limit)
+  return withOffers(rows, ctx)
+}
 
 /** One offer by id, or null. */
-export const getOffer = (_id: string, _ctx: PluginContext): Promise<Offer | null> =>
-  later('getOffer')
+export async function getOffer(id: string, ctx: PluginContext): Promise<Offer | null> {
+  const [row] = await ctx.db.select().from(offers).where(eq(offers.id, id)).limit(1)
+  if (row === undefined) return null
+  const hunt = await huntRow(row.huntId, ctx)
+  return hunt === null ? null : toOffer(row, baselineOf(hunt))
+}
+
+/** What the hunts job may run next: the oldest queued hunt, else the oldest waiting ones. */
+export async function runnable(ctx: PluginContext, waitingLimit = 5): Promise<HuntRow[]> {
+  const queued = await ctx.db
+    .select()
+    .from(hunts)
+    .where(eq(hunts.status, 'queued'))
+    .orderBy(asc(hunts.createdAt), asc(hunts.id))
+    .limit(1)
+  if (queued.length > 0) return queued
+  return ctx.db
+    .select()
+    .from(hunts)
+    .where(eq(hunts.status, 'waiting'))
+    .orderBy(asc(hunts.createdAt), asc(hunts.id))
+    .limit(waitingLimit)
+}
+
+/** Hunts left 'running' longer than `ms`: the job that ran them died. */
+export function stuckHunts(ms: number, ctx: PluginContext): Promise<HuntRow[]> {
+  const cutoff = new Date(ctx.now().getTime() - ms).toISOString()
+  return ctx.db
+    .select()
+    .from(hunts)
+    .where(
+      and(
+        eq(hunts.status, 'running'),
+        or(lt(hunts.startedAt, cutoff), sql`${hunts.startedAt} is null`),
+      ),
+    )
+}
+
+/** Marks a queued or waiting hunt running; false when another run took it first. */
+export async function startHunt(id: string, ctx: PluginContext): Promise<boolean> {
+  const at = iso(ctx)
+  const rows = await ctx.db
+    .update(hunts)
+    .set({ status: 'running', startedAt: at, updatedAt: at })
+    .where(and(eq(hunts.id, id), inArray(hunts.status, ['queued', 'waiting'])))
+    .returning({ id: hunts.id })
+  return rows.length > 0
+}
+
+/** Saves what a hunt found, ranked, and marks it done. */
+export async function saveHunt(
+  id: string,
+  found: { summary: string; searches: number; costUsd: number; offers: readonly Offer[] },
+  ctx: PluginContext,
+): Promise<void> {
+  const at = iso(ctx)
+  const inserts = found.offers.map((o, rank) =>
+    ctx.db.insert(offers).values({
+      id: o.id,
+      huntId: id,
+      kind: o.kind,
+      title: o.title,
+      store: o.store,
+      url: o.url,
+      priceMinor: o.price.minor,
+      currency: o.price.currency,
+      shippingMinor: o.shipping?.minor ?? null,
+      coupon: o.coupon,
+      landedMinor: o.landed.minor,
+      size: o.size,
+      quality: o.quality,
+      why: o.why,
+      confidence: o.confidence,
+      rank,
+      seenAt: o.seenAt,
+      createdAt: at,
+      updatedAt: at,
+    }),
+  )
+  await ctx.db.batch([
+    ctx.db.delete(offers).where(eq(offers.huntId, id)),
+    ...inserts,
+    ctx.db
+      .update(hunts)
+      .set({
+        status: 'done',
+        summary: found.summary,
+        searches: Math.max(0, Math.round(found.searches)),
+        costUsd: Math.max(0, found.costUsd),
+        error: null,
+        finishedAt: at,
+        updatedAt: at,
+      })
+      .where(eq(hunts.id, id)),
+  ])
+}
+
+/** A failed try: back in the queue, or failed for good after MAX_TRIES. */
+export async function retryOrFail(
+  row: HuntRow,
+  error: string,
+  ctx: PluginContext,
+): Promise<'queued' | 'failed'> {
+  const at = iso(ctx)
+  const tries = row.tries + 1
+  const status = tries >= MAX_TRIES ? 'failed' : 'queued'
+  await ctx.db
+    .update(hunts)
+    .set({ status, tries, error, finishedAt: status === 'failed' ? at : null, updatedAt: at })
+    .where(eq(hunts.id, row.id))
+  return status
+}
+
+/** Holds a hunt for the AI budget, with the reason. */
+export async function holdHunt(id: string, reason: string, ctx: PluginContext): Promise<void> {
+  await ctx.db
+    .update(hunts)
+    .set({ status: 'waiting', error: reason, updatedAt: iso(ctx) })
+    .where(eq(hunts.id, id))
+}
+
+/** Cancels a hunt that is queued or waiting; false when it is not. */
+export async function cancelHunt(id: string, ctx: PluginContext): Promise<boolean> {
+  const at = iso(ctx)
+  const rows = await ctx.db
+    .update(hunts)
+    .set({ status: 'cancelled', finishedAt: at, updatedAt: at })
+    .where(and(eq(hunts.id, id), inArray(hunts.status, ['queued', 'waiting'])))
+    .returning({ id: hunts.id })
+  return rows.length > 0
+}
+
+/** Ties a hunt to the item it was for. */
+export async function linkItem(huntId: string, itemId: string, ctx: PluginContext): Promise<void> {
+  await ctx.db
+    .update(hunts)
+    .set({ itemId, updatedAt: iso(ctx) })
+    .where(eq(hunts.id, huntId))
+}
+
+/** A hunt for the same words that has not ended, or null: asking twice queues one. */
+export async function openHuntFor(query: string, ctx: PluginContext): Promise<Hunt | null> {
+  const [row] = await ctx.db
+    .select()
+    .from(hunts)
+    .where(
+      and(sql`lower(${hunts.query}) = ${query.trim().toLowerCase()}`, inArray(hunts.status, OPEN)),
+    )
+    .orderBy(desc(hunts.createdAt))
+    .limit(1)
+  return row === undefined ? null : ((await withOffers([row], ctx))[0] ?? null)
+}
+
+/** Unties a forgotten item from its hunts, and cancels the sweep's hunts for it not yet run. */
+export async function unlinkItem(itemId: string, ctx: PluginContext): Promise<void> {
+  const at = iso(ctx)
+  await ctx.db.batch([
+    ctx.db
+      .update(hunts)
+      .set({ status: 'cancelled', finishedAt: at, updatedAt: at })
+      .where(
+        and(
+          eq(hunts.itemId, itemId),
+          eq(hunts.askedVia, 'sweep'),
+          inArray(hunts.status, ['queued', 'waiting']),
+        ),
+      ),
+    ctx.db.update(hunts).set({ itemId: null, updatedAt: at }).where(eq(hunts.itemId, itemId)),
+  ])
+}
+
+/** Whether an item has a hunt that has not ended. */
+export async function hasOpenHunt(itemId: string, ctx: PluginContext): Promise<boolean> {
+  const [row] = await ctx.db
+    .select({ id: hunts.id })
+    .from(hunts)
+    .where(and(eq(hunts.itemId, itemId), inArray(hunts.status, OPEN)))
+    .limit(1)
+  return row !== undefined
+}
+
+/** How many hunts wait to run: queued or held for the budget. */
+export async function queuedCount(ctx: PluginContext): Promise<number> {
+  const [row] = await ctx.db
+    .select({ n: count() })
+    .from(hunts)
+    .where(inArray(hunts.status, ['queued', 'waiting']))
+  return row?.n ?? 0
+}
+
+/** The counts the widget shows. */
+export async function counts(
+  ctx: PluginContext,
+): Promise<{ items: number; watching: number; queued: number }> {
+  const [known, queued] = await Promise.all([itemCounts(ctx), queuedCount(ctx)])
+  return { ...known, queued }
+}
+
+/** Tells the widget that hunts, items or offers changed. */
+export async function emitUpdated(ctx: PluginContext): Promise<void> {
+  ctx.emit(updated, { ...(await counts(ctx)), at: iso(ctx) })
+}
+
+/** Each item's best offer from its latest finished hunt. */
+export async function withBest(list: readonly Item[], ctx: PluginContext): Promise<Item[]> {
+  if (list.length === 0) return []
+  const rows = await ctx.db
+    .select()
+    .from(hunts)
+    .where(
+      and(
+        inArray(
+          hunts.itemId,
+          list.map((i) => i.id),
+        ),
+        eq(hunts.status, 'done'),
+      ),
+    )
+    .orderBy(desc(hunts.finishedAt), desc(hunts.id))
+  const latest = new Map<string, HuntRow>()
+  for (const r of rows) if (r.itemId !== null && !latest.has(r.itemId)) latest.set(r.itemId, r)
+  const found = await withOffers([...latest.values()], ctx)
+  const best = new Map(found.map((h) => [h.itemId, h.best]))
+  return list.map((i) => ({ ...i, best: best.get(i.id) ?? i.best }))
+}
+
+/** What the owner marked wrong: hosts and stores never to offer again, and "store: title". */
+export async function avoidLists(
+  ctx: PluginContext,
+): Promise<{ avoid: string[]; wrong: string[] }> {
+  const rows = await ctx.db
+    .select({ store: offers.store, title: offers.title, url: offers.url })
+    .from(offers)
+    .where(eq(offers.verdict, 'wrong'))
+    .orderBy(desc(offers.updatedAt))
+    .limit(50)
+  const avoid = new Set<string>()
+  const wrong = new Set<string>()
+  for (const r of rows) {
+    const host = r.url === null ? null : hostOf(r.url)
+    avoid.add(host ?? r.store)
+    wrong.add(`${r.store}: ${r.title}`)
+  }
+  return { avoid: [...avoid], wrong: [...wrong] }
+}
+
+/** Keeps the owner's verdict on an offer; answers it, or null when there is no such offer. */
+export async function rateOffer(
+  id: string,
+  verdict: 'good' | 'wrong',
+  why: string | null,
+  ctx: PluginContext,
+): Promise<Offer | null> {
+  const rows = await ctx.db
+    .update(offers)
+    .set({ verdict, verdictWhy: why, updatedAt: iso(ctx) })
+    .where(eq(offers.id, id))
+    .returning({ id: offers.id })
+  return rows.length === 0 ? null : getOffer(id, ctx)
+}
+
+/** The currency the owner used last, in a purchase or a hunt, or null. */
+export async function lastCurrency(ctx: PluginContext): Promise<string | null> {
+  const [bought] = await ctx.db
+    .select({ currency: purchases.currency, at: purchases.createdAt })
+    .from(purchases)
+    .where(isNotNull(purchases.currency))
+    .orderBy(desc(purchases.createdAt))
+    .limit(1)
+  const [hunted] = await ctx.db
+    .select({ currency: hunts.currency, at: hunts.createdAt })
+    .from(hunts)
+    .where(isNotNull(hunts.currency))
+    .orderBy(desc(hunts.createdAt))
+    .limit(1)
+  const last = [bought, hunted]
+    .filter((r) => r !== undefined)
+    .sort((a, b) => b.at.localeCompare(a.at))[0]
+  return last?.currency ?? null
+}
+
+/** The hunts that finished on `day` (the owner's day), with their offers. */
+export async function huntsDoneOn(day: string, ctx: PluginContext): Promise<Hunt[]> {
+  // A day in any time zone lies within a day either side of the same UTC date.
+  const start = new Date(`${day}T00:00:00.000Z`)
+  const from = new Date(start.getTime() - 86_400_000).toISOString()
+  const to = new Date(start.getTime() + 2 * 86_400_000).toISOString()
+  const rows = await ctx.db
+    .select()
+    .from(hunts)
+    .where(and(eq(hunts.status, 'done'), gte(hunts.finishedAt, from), lte(hunts.finishedAt, to)))
+  const onDay = rows.filter(
+    (r) => r.finishedAt !== null && ctx.dayOf(new Date(r.finishedAt)) === day,
+  )
+  return withOffers(onDay, ctx)
+}

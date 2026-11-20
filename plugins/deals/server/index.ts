@@ -1,13 +1,257 @@
-// Deals on the server (server lane): its actions, jobs, alerts and commands, wired to the modules.
-import { definePlugin, READY } from '@silas/sdk'
-import { cheaperFound, huntDone, purchaseNoted, updated } from '../contract.ts'
+// Deals on the server: its actions, jobs, alerts and commands, wired to the modules. Hunting
+// calls Claude, so it runs only in the deals.runHunts job; deals.find just queues a hunt.
+import {
+  ActionError,
+  definePlugin,
+  implement,
+  READY,
+  type PluginContext,
+  type PluginDef,
+} from '@silas/sdk'
+import {
+  bought,
+  cancel,
+  cheaperFound,
+  find,
+  forget,
+  huntDone,
+  hunts,
+  items,
+  overview,
+  purchaseNoted,
+  rate,
+  readReceipt,
+  results,
+  updated,
+  watch,
+  type Budget,
+  type Hunt,
+  type Money,
+} from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { cheaper, found } from './alerts.ts'
+import { budgetOf, fits, huntCeilingUsd } from './budget.ts'
+import { runHunt } from './hunt.ts'
+import { commands } from './intake.ts'
+import { huntJobs, type HuntDeps } from './jobs.ts'
+import { toMinor } from './money.ts'
+import { readAndNote } from './receipts.ts'
+import { forgetItem, listItems, notePurchase, setWatch } from './staples.ts'
+import {
+  cancelHunt,
+  counts,
+  emitUpdated,
+  getHunt,
+  huntsDoneOn,
+  lastCurrency,
+  linkItem,
+  listHunts,
+  openHuntFor,
+  queueHunt,
+  rateOffer,
+  unlinkItem,
+  withBest,
+} from './store.ts'
 
-export default definePlugin({
-  manifest,
-  knows: { dailyLine: () => Promise.resolve(null) },
-  status: () => READY,
-  actions: [],
-  events: [updated, huntDone, cheaperFound, purchaseNoted],
-  migrations: new URL('../migrations/', import.meta.url),
-})
+/** Most words from the owner's items that mean this portal (#140). */
+const MAX_TERMS = 40
+
+/** What the portal runs on; tests pass fakes. */
+export type DealsDeps = Partial<HuntDeps>
+
+/** The hunt fits when the home's caps leave room for its most expensive run. */
+const fitsByCaps: HuntDeps['fitsHunt'] = async (hunt, ctx) =>
+  fits(await ctx.ai.usage(), huntCeilingUsd(hunt.depth, hunt.generics), { sweep: hunt.sweep })
+
+/** What the owner pays, in minor units: their currency, else the one used last, else USD. */
+async function paidOf(
+  input: { paid?: number | undefined; currency?: string | undefined },
+  ctx: PluginContext,
+): Promise<Money | null> {
+  if (input.paid === undefined) return null
+  const currency = (input.currency ?? (await lastCurrency(ctx)) ?? 'USD').toUpperCase()
+  return { minor: toMinor(input.paid, currency), currency }
+}
+
+const text = (s: string | undefined) => (s === undefined || s.trim() === '' ? null : s.trim())
+
+/** What happens after deals.find, in words Silas can pass on. */
+function findNote(hunt: Hunt, budget: Budget, again: boolean, watching: boolean): string {
+  const lines = [
+    again
+      ? 'A hunt for this is already on its way: the results come by message.'
+      : 'The hunt is queued: the results come by message within a few minutes, and in deals.results.',
+  ]
+  if (hunt.status === 'waiting' || budget.quickHuntsLeft === 0) {
+    lines.push("Today's AI budget is spent, so it waits and runs by itself when there is room.")
+  } else {
+    const n = budget.quickHuntsLeft
+    lines.push(`About ${String(n)} quick ${n === 1 ? 'hunt fits' : 'hunts fit'} in today's budget.`)
+  }
+  if (watching) lines.push('It is watched too: it is hunted again by itself.')
+  return lines.join(' ')
+}
+
+/** An instant on `day` in the owner's time zone: noon, nudged until it lands on that day. */
+function instantOn(day: string, ctx: PluginContext): string {
+  if (day === ctx.dayOf()) return ctx.now().toISOString()
+  const noon = new Date(`${day}T12:00:00.000Z`).getTime()
+  for (const hours of [0, -6, 6, -11, 11]) {
+    const at = new Date(noon + hours * 3_600_000)
+    if (ctx.dayOf(at) === day) return at.toISOString()
+  }
+  return new Date(noon).toISOString()
+}
+
+/** The day line (ADR-0025): the day's finished hunts, and the best they found. */
+async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
+  const done = await huntsDoneOn(day, ctx)
+  if (done.length === 0) return null
+  const n = done.length
+  const head = `${String(n)} ${n === 1 ? 'hunt' : 'hunts'} done`
+  const wins = done.filter((h) => h.best !== null)
+  if (wins.length === 0) return `${head}; nothing cheaper found.`
+  const top = Math.max(...wins.map((h) => h.best?.savingsPct ?? 0))
+  return `${head}; ${String(wins.length)} found it cheaper, the best ${String(Math.round(top))}% less.`
+}
+
+export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
+  const hunting: HuntDeps = {
+    runHunt: deps.runHunt ?? runHunt,
+    fitsHunt: deps.fitsHunt ?? fitsByCaps,
+  }
+
+  return definePlugin({
+    manifest,
+    knows: { dailyLine },
+    // Nothing to connect: hunting uses core's AI service, under the home's caps.
+    status: () => READY,
+    terms: async (ctx) => {
+      const [watched, most] = await Promise.all([
+        listItems({ watching: true, limit: MAX_TERMS }, ctx),
+        listItems({ limit: MAX_TERMS }, ctx),
+      ])
+      return [...new Set([...watched, ...most].map((i) => i.name))].slice(0, MAX_TERMS)
+    },
+    actions: [
+      implement(overview, async (_input, ctx) => {
+        const [known, recent, usage] = await Promise.all([
+          counts(ctx),
+          listHunts({ limit: 5 }, ctx),
+          ctx.ai.usage(),
+        ])
+        return { ...known, recent, budget: budgetOf(usage) }
+      }),
+      implement(find, async (input, ctx) => {
+        const price = await paidOf(input, ctx)
+        const baseline = { price, store: text(input.store), size: text(input.size) }
+        const item = input.watch
+          ? await setWatch(input.query, { ...baseline, watch: true }, ctx)
+          : null
+        const open = await openHuntFor(input.query, ctx)
+        if (open !== null && item !== null && open.itemId === null) {
+          await linkItem(open.id, item.id, ctx)
+          open.itemId = item.id
+        }
+        const hunt =
+          open ??
+          (await queueHunt(
+            {
+              query: input.query,
+              baseline,
+              depth: input.depth,
+              generics: input.generics,
+              askedVia: 'silas',
+              itemId: item?.id ?? null,
+            },
+            ctx,
+          ))
+        await emitUpdated(ctx)
+        const budget = budgetOf(await ctx.ai.usage())
+        return { hunt, note: findNote(hunt, budget, open !== null, item !== null) }
+      }),
+      implement(results, async ({ huntId }, ctx) => ({ hunt: await getHunt(huntId, ctx) })),
+      implement(hunts, async (input, ctx) => ({ hunts: await listHunts(input, ctx) })),
+      implement(cancel, async ({ huntId }, ctx) => {
+        const hunt = await getHunt(huntId, ctx)
+        if (hunt === null) throw new ActionError('not_found', 'There is no such hunt.', 404)
+        if (!(await cancelHunt(hunt.id, ctx))) {
+          throw new ActionError(
+            'not_cancellable',
+            `That hunt is ${hunt.status}: only a queued or waiting hunt can be cancelled.`,
+            409,
+          )
+        }
+        // A notice that it waits for the budget may be open: it is over.
+        await ctx.alerts.resolve(found, hunt.id)
+        await emitUpdated(ctx)
+        return { hunt: (await getHunt(hunt.id, ctx)) ?? { ...hunt, status: 'cancelled' } }
+      }),
+      implement(items, async (input, ctx) => ({
+        items: await withBest(await listItems(input, ctx), ctx),
+      })),
+      implement(watch, async (input, ctx) => {
+        const item = await setWatch(
+          input.name,
+          {
+            price: await paidOf(input, ctx),
+            store: text(input.store),
+            size: text(input.size),
+            watch: input.watch,
+          },
+          ctx,
+        )
+        await emitUpdated(ctx)
+        return { item: (await withBest([item], ctx))[0] ?? item }
+      }),
+      implement(bought, async (input, ctx) => {
+        const item = await notePurchase(
+          {
+            name: input.name,
+            price: await paidOf(input, ctx),
+            store: text(input.store),
+            size: text(input.size),
+            quantity: input.quantity,
+            boughtAt: input.day === undefined ? ctx.now().toISOString() : instantOn(input.day, ctx),
+            source: 'chat',
+          },
+          ctx,
+        )
+        ctx.emit(purchaseNoted, { itemId: item.id, at: ctx.now().toISOString() })
+        await emitUpdated(ctx)
+        return { item: (await withBest([item], ctx))[0] ?? item }
+      }),
+      implement(forget, async ({ itemId }, ctx) => {
+        const forgotten = await forgetItem(itemId, ctx)
+        if (forgotten) {
+          await unlinkItem(itemId, ctx)
+          await emitUpdated(ctx)
+        }
+        return { forgotten }
+      }),
+      implement(rate, async ({ offerId, verdict, why }, ctx) => {
+        const offer = await rateOffer(offerId, verdict, text(why), ctx)
+        if (offer === null) throw new ActionError('not_found', 'There is no such offer.', 404)
+        await emitUpdated(ctx)
+        return { offer }
+      }),
+      implement(readReceipt, async ({ data, mediaType }, ctx) => {
+        const bytes = new Uint8Array(Buffer.from(data, 'base64'))
+        const read = await readAndNote({ mediaType, data: bytes }, ctx)
+        const at = ctx.now().toISOString()
+        for (const id of new Set(read.items.map((i) => i.id))) {
+          ctx.emit(purchaseNoted, { itemId: id, at })
+        }
+        await emitUpdated(ctx)
+        return { ...read, items: await withBest(read.items, ctx) }
+      }),
+    ],
+    alerts: [found, cheaper],
+    jobs: huntJobs(hunting),
+    commands,
+    events: [updated, huntDone, cheaperFound, purchaseNoted],
+    migrations: new URL('../migrations/', import.meta.url),
+  })
+}
+
+export default dealsPlugin()
