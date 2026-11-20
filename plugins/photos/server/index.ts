@@ -116,7 +116,12 @@ export async function keep(photo: IncomingPhoto, ctx: PluginContext): Promise<bo
     })
     .onConflictDoNothing({ target: items.blobId })
     .returning({ id: items.id })
-  if (added.length === 0) return false
+  if (added.length === 0) {
+    // The same photo arrived twice at once and the other arrival's row won: its file is the
+    // kept one, so this file would be one no row points to.
+    await ctx.exports.remove(fileName)
+    return false
+  }
   ctx.log.info({ bytes: blob.bytes, inFolder }, 'photo kept')
   ctx.emit(updated, { total: await totalOf(ctx), at })
   ctx.emit(kept, { id, at })
