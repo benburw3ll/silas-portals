@@ -11,7 +11,7 @@ The board can be in perfect order and still wrong about reality: forty features 
 
 1. **The numbers:** `node .claude/skills/assayer/scripts/pulse.mjs` (`--json` for the raw figures). Velocity over 7 and 14 days, each outcome's open and closed counts with a projection at the current rate, what is buildable now (every dependency closed), what waits on the owner, what merged since the last staged build, and the open PRs.
 2. **Consistency:** `node .claude/skills/scribe/scripts/audit.mjs --json`. Count its Decide and Write items; don't repeat them, say how many and how long they have waited.
-3. **The aim:** `AGENTS.md` ("What's next") and `docs/ARCHITECTURE.md` ("Roadmap"): Silas becomes a coach for focus, routines and habits; the lane, then O2 → O3 → O4 → O5 → O6, O7 beside, then O8, O9, O10.
+3. **The aim:** `docs/ARCHITECTURE.md` ("Roadmap": "The aim" and the table's order): Silas becomes a coach for focus, routines and habits, and the outcomes are built in the table's order.
 4. **The owner's facts**: which build is installed, what has been used, what broke. Which build is installed and whether it is healthy: `node "$HOME/.claude/skills/whats-live/scripts/live.mjs" --no-board` reads it when that skill is installed. What has been used and what broke no script knows: take them from the owner's words or the session's memory notes; never assume them. Say what you assumed.
 
 ## Judgement
