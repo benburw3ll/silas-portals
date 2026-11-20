@@ -56,11 +56,12 @@ impl Sink {
     }
 
     fn write(&mut self, line: &str) {
-        if let Some(file) = self.file.as_mut()
-            && file.write_all(line.as_bytes()).is_ok()
-        {
-            self.len += line.len() as u64;
+        if let Some(file) = self.file.as_mut() {
+            let _ = file.write_all(line.as_bytes());
         }
+        // Counted even with no file, so a log that failed to reopen is tried again a
+        // megabyte later rather than never.
+        self.len += line.len() as u64;
         if self.len > self.limit {
             self.reopen();
         }
