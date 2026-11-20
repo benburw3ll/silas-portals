@@ -518,6 +518,26 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     expect(t.core()).toHaveLength(2)
   })
 
+  it('starts a new box when another bulb of the same room is picked', async () => {
+    const pair = [bulb('8', 'Bulb A', 'Loft'), bulb('9', 'Bulb B', 'Loft')]
+    const t = showRules([lock('Example Goal', [])], pair, () => ({
+      rule: { nudge: 'example-portal.goalA', time: '10:30' },
+      line: 'Example Goal by 10:30, or Bulb A turns red',
+    }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Bulb A' }))
+    fireEvent.change(screen.getByLabelText('A rule for Bulb A'), {
+      target: { value: 'Example Goal by 10:30' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Draft' }))
+    await screen.findByRole('button', { name: 'Set rule' })
+    // Bulb B's box holds nothing of Bulb A's: no typed line, no drafted line, no Set rule.
+    fireEvent.click(screen.getByRole('button', { name: 'Bulb B' }))
+    expect(screen.getByLabelText<HTMLInputElement>('A rule for Bulb B').value).toBe('')
+    expect(screen.queryByText('Example Goal by 10:30, or Bulb A turns red')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Set rule' })).toBeNull()
+    expect(t.core()).toEqual([])
+  })
+
   it('shows an old room rule as one row with its Delete', async () => {
     const t = showRules([lock('Example Goal', [], { room: '7' })])
     await screen.findByText('Old room rule · Example Goal by 10:00, or the Example Room turns red')

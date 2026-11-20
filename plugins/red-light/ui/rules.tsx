@@ -1107,6 +1107,9 @@ export function Rules({
                 </div>
                 {pickedBulb?.room === room && (
                   <RuleBox
+                    // A box per bulb: picking another bulb of the room starts empty, with the
+                    // cursor in its field, and never keeps the first bulb's drafted line.
+                    key={pickedBulb.id}
                     bulb={pickedBulb}
                     goals={goals}
                     asks={lock?.why === 'ask'}
