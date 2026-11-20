@@ -10,6 +10,7 @@ import {
   Chip,
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
+  Num,
   ProgressBar,
   StaleBadge,
   useWidgetPage,
@@ -160,7 +161,9 @@ export default function Widget() {
         <>
           {data !== undefined && (
             <span title="Perfect days in a row (everything checked, optional items skipped)">
-              <Chip tone={data.streak > 0 ? 'good' : 'neutral'}>{days(data.streak)}</Chip>
+              <Chip tone={data.streak > 0 ? 'good' : 'neutral'}>
+                <Num>{data.streak}</Num> {data.streak === 1 ? 'day' : 'days'}
+              </Chip>
             </span>
           )}
           <StaleBadge
@@ -186,12 +189,11 @@ const FOLDS: { id: Fold; text: string }[] = [
 ]
 
 // The page's section headings, and its grid: two columns (about 5 to 7) from 900 px, one under it
-// with the checklist first. The counts take the number font there.
+// with the checklist first.
 const heading: CSSProperties = { ...label, fontSize: 12, fontWeight: 600, margin: '0 2px 8px' }
 const PAGE_CSS = `
 .meal-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
 .meal-page-col { min-width: 0; }
-.meal-page [data-count] { font-family: var(--wb-font-number); }
 @media (min-width: 900px) {
   .meal-page { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
 }
@@ -275,10 +277,17 @@ function Body({ data }: { data: Dashboard }) {
         ))}
       </div>
     )
+  // One sentence, read out as the meter's name and shown with its counts in the number face.
+  const onDay = day === data.cur ? '' : ` on ${day}`
   const bar = (
     <ProgressBar
       value={pct}
-      label={`${String(mealsDone)} of ${String(food.length)} meals${day === data.cur ? '' : ` on ${day}`}`}
+      label={`${String(mealsDone)} of ${String(food.length)} meals${onDay}`}
+      caption={
+        <>
+          <Num>{mealsDone}</Num> of <Num>{food.length}</Num> meals{onDay}
+        </>
+      }
       valueText={pct === null ? '--' : `${String(pct)}%`}
       tone="good"
     />
@@ -437,8 +446,8 @@ function MealRow(props: {
           >
             {meal.name}
           </span>
-          <span data-count="" style={{ ...muted, fontSize: 12, flex: 'none' }}>
-            {meal.done} of {meal.due}
+          <span style={{ ...muted, fontSize: 12, flex: 'none' }}>
+            <Num>{meal.done}</Num> of <Num>{meal.due}</Num>
           </span>
         </button>
       </div>
@@ -815,7 +824,9 @@ function Tile({ name, value }: { name: string; value: string }) {
   return (
     <div style={{ ...card, marginTop: 0, padding: '8px 10px' }}>
       <div style={label}>{name}</div>
-      <div style={{ fontSize: 18, fontWeight: 600 }}>{value}</div>
+      <div style={{ fontSize: 18, fontWeight: 600 }}>
+        <Num>{value}</Num>
+      </div>
     </div>
   )
 }

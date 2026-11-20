@@ -1,5 +1,7 @@
 # The v1 screens
 
+> **Partly history.** Since [ADR-0039](../adr/0039-the-console-is-the-only-desktop.md) (2026-11-19) the console is the only desktop, designed in [`desktop-console.md`](desktop-console.md). Where this page names `windows` mode, the dock, compact widgets and their compact line, the gate and its ring, the door, the belt, orbs and sockets, it describes removed parts and is kept for history; the widgets' bodies, Automations and Proposals stay current.
+
 What the desktop widgets, the Automations page and the Proposals inbox look like in v1, decided so that the issues that build them (#294, #295, #159, #148, #293, #290) need no guessing. The owner approved three mockups on 2026-11-07 (kept with the owner's files; they carry sample data, so they stay out of the repo), and this page turns them into decisions on the design system the repo has. Where it departs from a mockup, it says so and why.
 
 Everything here is built on `packages/ui` as it is: the `glass` family, its tokens and its components. The purple lab backdrop, the circuit lines and the "Lab console" title in the mockups are theme work, which is O8 (#89); v1 keeps the glass surfaces and takes the lab only in words.
