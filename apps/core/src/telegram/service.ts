@@ -35,6 +35,7 @@
 // the next start. Nothing waiting starts once core is stopping.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomInt, timingSafeEqual } from 'node:crypto'
+import { sleep } from '../abort.ts'
 import type { CallEnd, CallWatcher, WatchedCall } from '../plugins/host.ts'
 import { LIMITS } from '../assistant/settings.ts'
 import type { Logger } from '../log.ts'
@@ -202,19 +203,6 @@ export interface TelegramServiceDeps {
   stopMs?: { finish: number; tell: number }
 }
 
-const realSleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms)
-    signal.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer)
-        resolve()
-      },
-      { once: true },
-    )
-  })
-
 export class TelegramService {
   readonly #bot: TelegramBot
   readonly #client: TelegramClient
@@ -276,7 +264,9 @@ export class TelegramService {
     this.#dispatch = deps.dispatch
     this.#log = deps.log.child({ component: 'telegram' })
     this.#now = deps.now ?? (() => new Date())
-    this.#sleep = deps.sleep ?? realSleep
+    // A failed poll's wait leaves no listener on the poller's signal (#193's backoff runs for
+    // as long as the cause lasts).
+    this.#sleep = deps.sleep ?? sleep
     this.#turnMs = deps.turnMs ?? (() => this.#dispatch.turnMs())
     this.#graceMs = deps.graceMs ?? TURN_GRACE_MS
     this.#journal = deps.journal
