@@ -57,9 +57,18 @@ const LEVELS: readonly (readonly [number, number])[] = [
   [10, 2],
 ]
 
+/**
+ * The first `n` UTF-16 units of `s`, one fewer when the cut would split an emoji in two: a lone
+ * half isn't valid JSON to the API, which refuses the whole request.
+ */
+function head(s: string, n: number): string {
+  const last = n > 0 ? s.charCodeAt(n - 1) : 0
+  return s.slice(0, last >= 0xd800 && last <= 0xdbff ? n - 1 : n)
+}
+
 /** `value` with every text cut to `text` characters and every list to `items` items. */
 function shrink(value: unknown, text: number, items: number): unknown {
-  if (typeof value === 'string') return value.length > text ? `${value.slice(0, text)}…` : value
+  if (typeof value === 'string') return value.length > text ? `${head(value, text)}…` : value
   if (Array.isArray(value)) {
     const kept = value.slice(0, items).map((v) => shrink(v, text, items))
     return value.length > items ? [...kept, `…${String(value.length - items)} more`] : kept
@@ -90,7 +99,7 @@ export function resultText(value: unknown, max = MAX_RESULT_CHARS): string {
   const trimmed = `${size}; this is the start of its JSON, cut off.`
   let keep = max
   for (;;) {
-    const out = JSON.stringify({ trimmed, start: full.slice(0, keep) })
+    const out = JSON.stringify({ trimmed, start: head(full, keep) })
     if (out.length <= max || keep === 0) return out
     keep = Math.max(0, keep - (out.length - max))
   }
