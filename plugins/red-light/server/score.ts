@@ -6,7 +6,7 @@ import type { Bulb, RecordMeasure, Score } from '../contract.ts'
 export interface Run {
   day: string
   startedAt: string | null
-  outcome: 'dodged' | 'fixed' | 'gave_up' | null
+  outcome: 'dodged' | 'fixed' | 'gave_up' | 'unlit' | null
   seconds: number | null
 }
 

@@ -110,6 +110,39 @@ describe('red-light on the server', () => {
     })
   })
 
+  it('counts red from when the lock held, and a run no lock held as unlit (#685)', async () => {
+    const t = setup()
+    await twoWeeks(t)
+    const before = await t.scoreAt()
+    const ended = (nudge: string, day: string, outcome: string, lockedSeconds: number) =>
+      t.send('core.nudgeEnded', {
+        nudge,
+        portal: PORTAL,
+        day,
+        lock: true,
+        outcome,
+        by: 'event',
+        seconds: 3600,
+        lockedSeconds,
+        at: `${day}T10:00:00.000Z`,
+      })
+    // A lock step skipped: 60 minutes open, no light held.
+    await ended(B, '2026-11-16', 'acted', 0)
+    const unlit = await t.scoreAt()
+    expect(unlit).toMatchObject({
+      fixed: before.fixed,
+      gaveUp: before.gaveUp,
+      fastestFixSeconds: before.fastestFixSeconds,
+      redMinutes: before.redMinutes,
+      longRed: before.longRed,
+      fastestFixEverSeconds: before.fastestFixEverSeconds,
+    })
+    expect(unlit.bulbs[0]?.bulb).toBe('warm')
+    // A lock that held from 09:05 to 09:20 in a run that started at 09:00: 15 red minutes.
+    await ended(B, '2026-11-18', 'acted', 900)
+    expect((await t.scoreAt()).redMinutes).toBe(before.redMinutes + 15)
+  })
+
   it('changes nothing for events whose lock is off', async () => {
     const t = setup()
     await twoWeeks(t, false)
