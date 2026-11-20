@@ -1,8 +1,10 @@
 # 0009. Tooling, quality gates and the branch/PR workflow
 
-- Status: Accepted
+- Status: Accepted; "One PR per step" superseded by [0042](0042-one-pr-per-batch.md)
 - Date: 2026-11-01
 - Deciders: Benny
+
+> **Since ADR-0042 (2026-11-19):** one PR carries a batch of issues, with one commit per issue and no size line. The rest of the workflow stands.
 
 > **Since M8 (2026-11-05):** v0.1 is deleted, so its separate npm installs, its lint and format exclusions, its Windows syntax job in CI and its verify-from-the-main-checkout rule no longer apply. The rest stands.
 

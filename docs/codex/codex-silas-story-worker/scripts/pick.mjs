@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// Picks the one issue Codex should take next on Silas Portals, and says why every other
-// candidate was skipped. REST only (`gh api`), so GitHub's GraphQL rate limit cannot stall it.
+// Picks the batch Codex should take next on Silas Portals, and says why every other candidate
+// was skipped. The batch is the top pick plus every other free issue with its label (`codex` or
+// `codex-safe`) in its milestone: one branch and one pull request for all of them (ADR-0042).
+// REST only (`gh api`), so GitHub's GraphQL rate limit cannot stall it.
 //
-//   node pick.mjs             the pick, then the skipped candidates with reasons
+//   node pick.mjs             the pick and its batch, then the skipped candidates with reasons
 //   node pick.mjs --issue 301 is this one issue free for Codex? (the owner named it)
 //   node pick.mjs --json      the same, as JSON
 //
@@ -146,9 +148,12 @@ const judged = issues
   .sort(rank)
 const free = judged.filter((j) => j.skip.length === 0)
 const pick = free[0] ?? null
+const batch = pick ? free.filter((j) => j.lane === pick.lane && j.milestone === pick.milestone) : []
 
 if (asJson) {
-  console.log(JSON.stringify({ pick, others: judged.filter((j) => j !== pick) }, null, 2))
+  console.log(
+    JSON.stringify({ pick, batch, others: judged.filter((j) => !batch.includes(j)) }, null, 2),
+  )
 } else {
   if (pick) {
     const why = [
@@ -163,13 +168,20 @@ if (asJson) {
     console.log(
       `Lane: ${pick.lane}. For Codex section: ${pick.forCodex ? 'yes' : 'no (build to the issue body)'}`,
     )
+    console.log(
+      `\nBATCH (${batch.length}, one branch and one pull request, in this order): ${batch.map((j) => `#${j.number}`).join(', ')}`,
+    )
+    for (const j of batch)
+      console.log(
+        `- #${j.number} ${j.title} (For Codex section: ${j.forCodex ? 'yes' : 'no'})\n  ${j.url}`,
+      )
   } else console.log('NO PICK: no codex or codex-safe issue is free. Stop and report that.')
-  const rest = judged.filter((j) => j !== pick)
+  const rest = judged.filter((j) => !batch.includes(j))
   if (rest.length) {
     console.log('\nOther candidates:')
     for (const j of rest)
       console.log(
-        `- #${j.number} ${j.title}: ${j.skip.length ? j.skip.join('; ') : 'free, ranked lower'}`,
+        `- #${j.number} ${j.title}: ${j.skip.length ? j.skip.join('; ') : 'free, another milestone or label: a later batch'}`,
       )
   }
 }

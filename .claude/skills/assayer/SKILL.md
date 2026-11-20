@@ -22,7 +22,7 @@ Write the assessment from the numbers, not from the mood. Answer these, each in 
 - **Is it being used?** Merged since the last build the owner installed, against what the owner has tried. An outcome is done when used, not when its PRs merged (the 2026-11-06 review). Building far ahead of use is the main risk: say so when it is happening, with the count.
 - **Is the order right?** The buildable frontier against the build order. If the next outcome's issues all wait on the owner, the plan is blocked, not slow, and the owner's list is the critical path.
 - **Does the next work serve the aim?** Name what doesn't (big chains that make Silas no better a coach), and what would.
-- **How fast, honestly?** The 14-day rate against the open count of the next outcomes, as days, with the caveat that rates of merged PRs say nothing about use.
+- **How fast, honestly?** The 14-day rate against the open count of the next outcomes, as days, with the caveat that rates of merged PRs say nothing about use. Count issues closed, not PRs merged: since 2026-11-19 one PR carries a batch of issues (ADR-0042), so the PR count drops without the pace changing.
 - **What is waiting on the owner,** and how much it blocks.
 
 ## Output

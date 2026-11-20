@@ -14,7 +14,7 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0006](0006-build-time-plugins.md)                    | Plugins are compiled in at build time                                     | Accepted; v0.1 parts ended at M8; permissions filled by 0026               |
 | [0007](0007-data-home-and-legacy-root.md)             | Data home, app identity, legacy root                                      | Accepted; v0.1 parts ended at M8; names superseded by 0018                 |
 | [0008](0008-ai-ledger-bridge.md)                      | One AI cost ledger shared with v0.1 during the migration                  | Accepted; v0.1 parts ended at M8; cap amounts superseded by 0023           |
-| [0009](0009-tooling-and-workflow.md)                  | Tooling, quality gates and the branch/PR workflow                         | Accepted; v0.1 parts ended at M8                                           |
+| [0009](0009-tooling-and-workflow.md)                  | Tooling, quality gates and the branch/PR workflow                         | Accepted; v0.1 parts ended at M8; one PR per step superseded by 0042       |
 | [0010](0010-shell-spike-results.md)                   | Shell spike results (memory, windows, z-order)                            | Accepted; windows mode removed by 0039                                     |
 | [0011](0011-assistant-and-telegram-in-core.md)        | The assistant and Telegram in core                                        | Accepted; v0.1 parts ended at M8; amended by 0022, 0023 and 0024           |
 | [0012](0012-plugin-data-modes-exports.md)             | Plugin data: tables, modes and exports                                    | Accepted; export defaults superseded by 0013; v0.1 parts ended at M8       |
@@ -47,3 +47,4 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0039](0039-the-console-is-the-only-desktop.md)       | The console is the only desktop                                           | Accepted 2026-11-19; supersedes 0010 as the owner-facing mode, amends 0038 |
 | [0040](0040-one-list-for-what-sits-on-the-desktop.md) | One list for what sits on the desktop                                     | Accepted for building; amends 0032 and 0038                                |
 | [0041](0041-photos-keeps-every-door-photo.md)         | Photos keeps every door photo, with a copy in a folder of its own         | Accepted 2026-11-19; narrows 0013 (a folder per portal) and #746           |
+| [0042](0042-one-pr-per-batch.md)                      | One PR per batch of issues, with no size line                             | Accepted 2026-11-19; supersedes 0009's one PR per step                     |
