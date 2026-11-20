@@ -106,18 +106,24 @@ export function joinedNote(note: string, added: string): string {
   return note === '' ? more : `${note}\n${more}`
 }
 
+/** The words that mark a photo as a check-in (#766): "physique", "check in", "check-in", "checkin". */
+const CHECKIN_WORDS = /\b(?:physique|check[\s-]?in)\b/i
+
 /**
- * A photo's caption as a check-in's note: the words after the keyword, which must come first
- * ("physique" or "physique after the gym"), or "" for a photo with no caption (#746): Physique is
- * the door's only photo portal, and a progress photo is sent bare. Null for any other caption: an
- * exact keyword, never a sentence about physique, so a photo with words still reaches Silas.
+ * A photo's caption as a check-in's note, or null when the photo isn't one (#766). The owner says
+ * so in words: a caption with "physique" or "check in" ("check-in", "checkin") in it, as "my weekly
+ * check in" or "physique after the gym". The note is the words after a leading "physique", or else
+ * the whole caption, on one line. Null with no caption (a bare photo is Photos', ADR-0041) and for
+ * a question ("how is my physique?"), which goes to Silas.
  */
 export function checkinNote(caption: string): string | null {
   const trimmed = caption.trim()
-  if (trimmed === '') return ''
-  const [first = '', ...rest] = trimmed.split(/\s+/)
+  if (trimmed === '' || trimmed.endsWith('?')) return null
+  const words = trimmed.split(/\s+/)
+  const [first = '', ...rest] = words
   // "/physique" too, as the command's own name.
-  return first.toLowerCase().replace(/^\//, '') === PHOTO_KEYWORD ? rest.join(' ') : null
+  if (first.toLowerCase().replace(/^\//, '') === PHOTO_KEYWORD) return rest.join(' ')
+  return CHECKIN_WORDS.test(trimmed) ? words.join(' ') : null
 }
 
 /** `/physique judge` or `/physique judge 3`: the argument that judges by message (#679). */
@@ -978,7 +984,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
       defineCommand({
         command: 'physique',
         description:
-          'Your last check-in, "judge" to score today\'s, or "look" for the appearance check. Send a photo with no caption (or captioned "physique") to save one',
+          'Your last check-in, "judge" to score today\'s, or "look" for the appearance check. Send a photo captioned "physique" or "check in" to save one',
         // As physique.judge's, so the AI call fits (#679).
         timeoutMs: 200_000,
         run: async (arg, ctx) => {
@@ -988,24 +994,24 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
           if (look !== null) return await lookByMessage(ctx, look[1] !== undefined)
           const all = await list(ctx, checkins)
           const last = [...all].sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1)
-          const how = `Send a photo with no caption to save a check-in, or with the caption **${PHOTO_KEYWORD}** and a note after it.`
+          const how = `Send a photo with **${PHOTO_KEYWORD}** or **check in** in its caption to save a check-in, such as "weekly check in".`
           if (last === undefined) return { text: `No check-ins yet. ${how}` }
           return {
             text: `Last check-in: **${String(last.date)}**, ${String(photosOf(last).length)} photo(s). ${how}`,
           }
         },
-        // A photo with no caption (#746) or captioned "physique" (#211) goes into today's check-in
-        // from messages (#677), at no AI cost: the words after the keyword are its note. A photo
-        // with other words goes to Silas. Kept in Physique's blobs, like the widget's uploads, but as the original only:
-        // core has no image resizing (ADR-0016), so there is no view or thumb. The reply's button
-        // judges the check-in it was shown under, on the owner's press only (#679).
-        // While an appearance check's ask is open (#686), any photo but one captioned "physique"
-        // is its answer, decided by that open ask, with no AI (ADR-0014).
+        // A photo whose caption says it is a check-in (#766: "physique", "check in") goes into
+        // today's check-in from messages (#677), at no AI cost, with checkinNote() as its note. A
+        // bare photo is Photos' (ADR-0041) and other words go to Silas. Kept in Physique's blobs,
+        // like the widget's uploads, but as the original only: core has no image resizing
+        // (ADR-0016), so there is no view or thumb. The reply's button judges the check-in it was
+        // shown under, on the owner's press only (#679).
+        // While an appearance check's ask is open (#686), any photo but a check-in one is its
+        // answer, decided by that open ask, with no AI (ADR-0014).
         photo: {
           claim: async (photo, ctx) => {
             const note = checkinNote(photo.caption)
-            const keyword = note !== null && photo.caption.trim() !== ''
-            if (!keyword) {
+            if (note === null) {
               const open = await check.openAsk(ctx)
               if (open !== null) return `${APPEARANCE_ARG}${String(open.id)}`
             }

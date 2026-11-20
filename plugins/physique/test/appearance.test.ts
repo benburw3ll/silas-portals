@@ -230,8 +230,9 @@ describe('the appearance check (#686)', () => {
     expect(kept.map((f) => f.path)).toContain(row?.photo)
     expect(h.resolved).toEqual(['appearance:2026-W48:1'])
 
-    // The ask is over: a bare photo is a check-in photo again (#746).
-    expect((await h.send('', at(day(3), '16:07'))).arg).toBe('')
+    // The ask is over: a bare photo is Photos' again (ADR-0041), a check-in only by its words.
+    expect((await h.send('', at(day(3), '16:07'))).arg).toBeNull()
+    expect((await h.send('check in', at(day(3), '16:07'))).arg).toBe('check in')
     expect((await h.send('what is this?', at(day(3), '16:08'))).arg).toBeNull()
   })
 
@@ -259,8 +260,8 @@ describe('the appearance check (#686)', () => {
       resolve: true,
     })
     expect((await h.rows()).map((r) => r.state)).toEqual(['missed', 'missed'])
-    // A photo now is no answer: a bare one is a check-in photo.
-    expect((await h.send('', new Date(due.getTime() + 60_000))).arg).toBe('')
+    // A photo now is no answer: a bare one is left to Photos (ADR-0041).
+    expect((await h.send('', new Date(due.getTime() + 60_000))).arg).toBeNull()
   })
 
   it('draws again when its day went by unasked, and a week that runs out is not asked', async () => {
