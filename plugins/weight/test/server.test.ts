@@ -122,8 +122,8 @@ describe('the weight plugin', () => {
 
 describe('localIso', () => {
   it("writes the owner's local time with its offset, as v0.1's hub does", () => {
-    expect(localIso(new Date('2026-07-01T12:34:56.789Z'), 'America/Chicago')).toBe(
-      '2026-07-01T07:34:56.789-05:00',
+    expect(localIso(new Date('2026-07-01T12:34:56.789Z'), 'Europe/Madrid')).toBe(
+      '2026-07-01T14:34:56.789+02:00',
     )
     expect(localIso(new Date('2026-01-01T00:00:00.000Z'), 'Asia/Kolkata')).toBe(
       '2026-01-01T05:30:00.000+05:30',
