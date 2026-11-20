@@ -134,9 +134,9 @@ describe('the hub in the console skin', () => {
       const cell = screen.getByRole('rowheader', { name }).closest('tr')?.cells[2]
       return [cell?.textContent, cell?.style.color]
     }
-    await screen.findByText('Set up in the hub')
+    await screen.findByText('Needs setup')
     expect(word('Example Lamp')).toEqual(['', 'var(--wb-text-muted)'])
-    expect(word('Example Scale')).toEqual(['Set up in the hub', 'var(--wb-tone-warn)'])
+    expect(word('Example Scale')).toEqual(['Needs setup', 'var(--wb-tone-warn)'])
     expect(word('Example Jar')).toEqual(['', 'var(--wb-text-muted)'])
     expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy()
   })

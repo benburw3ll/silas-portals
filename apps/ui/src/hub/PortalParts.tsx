@@ -1,6 +1,7 @@
 // The Portals page's shared parts (docs/design/v1-screens.md, section 7, "Shared parts and
 // rules"), in the console skin (#702): a portal's glyph, and a portal's row, which is the master
 // list's row on a portal's page (#616).
+import { COMPACT_STATE_TEXT } from '@silas/sdk'
 import { OrbGlyph, Toggle } from '@silas/ui'
 import { type ReactNode, useId } from 'react'
 import sk from './HubSkin.module.css'
@@ -32,11 +33,17 @@ export function PortalMark({
 /** The words that say no more than the switch does. */
 const QUIET = new Set(['Ready', 'Off', 'On'])
 
+/** The hub's own word where the console's compact word sends the owner to the hub itself. */
+const IN_THE_HUB: Readonly<Record<string, string>> = {
+  [COMPACT_STATE_TEXT.needsSetup]: 'Needs setup',
+}
+
 /**
  * A state's word, only where it says more than the switch: none for Ready, On (its state not read
- * yet) or Off.
+ * yet) or Off; "Needs setup" for the console's "Set up in the hub".
  */
-export const stateWord = (word: string): string => (QUIET.has(word) ? '' : word)
+export const stateWord = (word: string): string =>
+  QUIET.has(word) ? '' : (IN_THE_HUB[word] ?? word)
 
 /**
  * A portal's row: its glyph, the name (the link to its page), its state word only when it needs
@@ -57,14 +64,14 @@ export function PortalRow({
   disabled?: boolean
   current?: boolean
 }) {
-  const word = !QUIET.has(state.word)
+  const word = stateWord(state.word)
   return (
     <li className={sk.row} data-off={!state.lit || undefined}>
       <a href={href} aria-current={current ? 'page' : undefined}>
         <PortalMark glyph={portal.glyph} state={state} />
         <span className={styles.text}>
           <strong>{portal.name}</strong>
-          {word && <span style={{ color: wordColour(state) }}>{state.word}</span>}
+          {word !== '' && <span style={{ color: wordColour(state) }}>{word}</span>}
         </span>
       </a>
       <Toggle label={portal.name} checked={portal.on} disabled={disabled} onChange={onSwitch} />
