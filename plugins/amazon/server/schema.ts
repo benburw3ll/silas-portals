@@ -27,6 +27,28 @@ export const lines = sqliteTable(
   (t) => [primaryKey({ columns: [t.orderId, t.asin] })],
 )
 
+/**
+ * The Gmail messages already read (ADR-0045), so none is fetched twice: its id, when Gmail got
+ * it and how many order lines it named. Rows older than the search window are pruned. No
+ * subject, sender or words of the email are kept.
+ */
+export const mailSeen = sqliteTable('amazon_mail_seen', {
+  messageId: text('message_id').primaryKey(),
+  receivedAt: text('received_at').notNull(),
+  lines: integer('lines').notNull(),
+  seenAt: text('seen_at').notNull(),
+})
+
+/** The last Gmail check, one row (id 1): when, what it added, and what went wrong. */
+export const mailCheck = sqliteTable('amazon_mail_check', {
+  id: integer('id').primaryKey(),
+  checkedAt: text('checked_at').notNull(),
+  added: integer('added').notNull(),
+  error: text('error'),
+  /** Google refused the stored sign-in: only a new one fixes it. */
+  reauth: integer('reauth', { mode: 'boolean' }).notNull(),
+})
+
 /** The basket: one row per product waiting for Amazon's cart. */
 export const basket = sqliteTable('amazon_basket', {
   asin: text('asin').primaryKey(),

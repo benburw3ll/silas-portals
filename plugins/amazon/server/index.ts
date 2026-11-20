@@ -1,11 +1,15 @@
-// Amazon on the server: the imported order lines, the products the owner usually buys, and the
-// basket that becomes Amazon's add-to-cart link. Everything comes from ctx: ctx.now(),
-// ctx.dayOf(), ctx.emit() and ctx.db. It never signs in to Amazon, never fetches a page and never
-// buys: the owner imports Amazon's own export, and confirms the cart on Amazon's own page.
+// Amazon on the server: the order lines, the products the owner usually buys, and the basket
+// that becomes Amazon's add-to-cart link. Everything comes from ctx: ctx.now(), ctx.dayOf(),
+// ctx.emit(), ctx.db and ctx.secrets. It never signs in to Amazon, never fetches an Amazon page
+// and never buys: the order lines come from Amazon's own export, which the owner imports, and,
+// once the owner connects Gmail, from Amazon's order emails (ADR-0045); the owner confirms the
+// cart on Amazon's own page.
 import {
   ActionError,
   defineCommand,
+  defineJob,
   definePlugin,
+  failing,
   implement,
   needsSetup,
   NotSetUpError,
@@ -14,8 +18,23 @@ import {
   type PluginContext,
   type PortalStatus,
 } from '@silas/sdk'
-import { and, asc, count, countDistinct, desc, eq, gte, lt, max, min, sql, sum } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  count,
+  countDistinct,
+  desc,
+  eq,
+  gt,
+  gte,
+  lt,
+  max,
+  min,
+  sql,
+  sum,
+} from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
+import { z } from 'zod'
 import {
   Asin,
   basket,
@@ -25,26 +44,59 @@ import {
   basketSet,
   imported,
   importOrders,
+  mail,
+  mailCheck,
+  mailConnect,
+  mailDisconnect,
   orders,
   overview,
   updated,
   usual,
   type Basket,
   type BasketLine,
+  type MailState,
   type OrderLine,
   type Usual,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { amazonHost, cartUrl, productUrl } from './cart.ts'
-import { parseOrderCsv, type ParseResult } from './csv.ts'
+import { amazonHost, cartUrl, productUrl, STORES } from './cart.ts'
+import { parseOrderCsv, type ParsedLine, type ParseResult } from './csv.ts'
+import {
+  CALLBACK_PORT,
+  exchangeCode,
+  gmail,
+  GmailError,
+  pkce,
+  readClient,
+  readTokens,
+  SCOPE,
+  signInUrl,
+  TOKENS_SECRET,
+  type Fetch,
+} from './gmail.ts'
+import { amazonSender, authenticated, mailQuery, parseOrderEmail } from './mail.ts'
 import { productTerms, rankUsual, type Product } from './match.ts'
-import { basket as basketRows, lines } from './schema.ts'
+import { basket as basketRows, lines, mailCheck as checkRow, mailSeen } from './schema.ts'
 
 type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
 
 /** The one step that sets the portal up: the same words in its status, its errors and /amazon. */
 export const SET_UP_STEP =
-  "Import your orders: in the Amazon portal choose Import and pick Retail.OrderHistory.1.csv from Amazon's Request-your-data export."
+  "Import Amazon's Your Orders export in the Amazon portal, or connect Gmail there to read Amazon's order emails."
+
+/** The steps before Gmail can be read (ADR-0045), and the cause when Google refuses it. */
+export const STORE_CLIENT_STEP =
+  'Store your Google OAuth desktop client with `cli secrets set amazon.gmail-client`.'
+export const CONNECT_STEP = 'Open Amazon in the console and press Connect Gmail to sign in.'
+export const RECONNECT_CAUSE =
+  'Google refused the Gmail sign-in. Open Amazon in the console and press Connect Gmail again.'
+
+/** How far back Gmail is searched: older orders come from the export. */
+export const MAIL_DAYS = 90
+/** The most messages one check lists, and reads: the rest wait for the next check. */
+const MAIL_LIST_MAX = 1000
+const MAIL_READ_MAX = 150
+const DAY_MS = 86_400_000
 
 /** The most of one product in the basket, as the contract allows. */
 const MAX_QUANTITY = 99
@@ -247,10 +299,6 @@ const hasOrders = async (ctx: PluginContext): Promise<boolean> =>
       .limit(1)
   ).length > 0
 
-/** The portal's state (#206): needs setup until the first import, from its own table only. */
-const portalStatus = async (ctx: PluginContext): Promise<PortalStatus> =>
-  (await hasOrders(ctx)) ? READY : needsSetup(SET_UP_STEP)
-
 /** The portal master's daily line (ADR-0025): what was ordered that day, cancelled lines left out. */
 const dailyLine = async (day: string, ctx: PluginContext): Promise<string | null> => {
   const [r] = await ctx.db
@@ -277,6 +325,122 @@ const toOrderLine = (r: typeof lines.$inferSelect): OrderLine => ({
   unitPrice: price(r.unitPriceMinor, r.currency),
   status: r.status,
 })
+
+// --- Writing order lines --------------------------------------------------------------------
+
+/** How strong a status from an email is: a later email may move a line up, never down. */
+const RANK: Record<string, number> = { Ordered: 1, Shipped: 2, Cancelled: 3 }
+const stronger = (a: string | null, b: string | null): string | null =>
+  (RANK[b ?? ''] ?? 0) > (RANK[a ?? ''] ?? 0) ? b : a
+
+/**
+ * The writes that store parsed order lines, one row per (order id, ASIN), and how many are new.
+ * A line the contract couldn't show back is skipped, not stored.
+ * - `export`: the export is the full record, so it overwrites every field of a line it names.
+ * - `mail`: an email never overwrites: a product already stored keeps its stored name (an
+ *   email's may be cut short), an order already stored keeps its time, and a stored line only
+ *   moves up from Ordered to Shipped, or to Cancelled.
+ */
+const lineWrites = async (
+  ctx: PluginContext,
+  parsed: readonly ParsedLine[],
+  policy: 'export' | 'mail',
+) => {
+  if (parsed.length === 0) return { writes: [], added: 0, stored: 0, skipped: 0 }
+  const at = ctx.now().toISOString()
+  let skipped = 0
+  const fresh = new Map<string, typeof lines.$inferInsert>()
+  for (const l of parsed) {
+    const when = new Date(l.orderedAt)
+    if (
+      !Asin.safeParse(l.asin).success ||
+      l.orderId === '' ||
+      !Number.isInteger(l.quantity) ||
+      l.quantity < 1 ||
+      Number.isNaN(when.getTime())
+    ) {
+      skipped += 1
+      continue
+    }
+    const key = `${l.orderId}\u0000${l.asin}`
+    const prev = fresh.get(key)
+    if (policy === 'mail' && prev !== undefined) {
+      // The same line in two emails of one check: the first one's facts, the strongest status.
+      prev.status = stronger(prev.status ?? null, l.status)
+      if (prev.name === prev.asin && l.name.trim() !== '') prev.name = l.name.trim()
+      continue
+    }
+    const hasPrice = l.unitPriceMinor !== null && Number.isInteger(l.unitPriceMinor)
+    fresh.set(key, {
+      orderId: l.orderId,
+      asin: l.asin,
+      name: l.name.trim() === '' ? l.asin : l.name.trim(),
+      quantity: l.quantity,
+      unitPriceMinor: hasPrice ? l.unitPriceMinor : null,
+      currency: hasPrice ? l.currency : null,
+      status: l.status,
+      website: l.website,
+      orderedAt: when.toISOString(),
+      day: ctx.dayOf(when),
+      createdAt: at,
+      updatedAt: at,
+    })
+  }
+  const known = await ctx.db
+    .select({
+      orderId: lines.orderId,
+      asin: lines.asin,
+      name: lines.name,
+      orderedAt: lines.orderedAt,
+      day: lines.day,
+    })
+    .from(lines)
+  const had = new Set(known.map((k) => `${k.orderId}\u0000${k.asin}`))
+  if (policy === 'mail') {
+    const named = new Map<string, { name: string; at: string }>()
+    const placed = new Map<string, { orderedAt: string; day: string }>()
+    for (const k of known) {
+      const n = named.get(k.asin)
+      if (n === undefined || k.orderedAt > n.at)
+        named.set(k.asin, { name: k.name, at: k.orderedAt })
+      if (!placed.has(k.orderId)) placed.set(k.orderId, { orderedAt: k.orderedAt, day: k.day })
+    }
+    for (const row of fresh.values()) {
+      row.name = named.get(row.asin)?.name ?? row.name
+      const order = placed.get(row.orderId)
+      if (order !== undefined) Object.assign(row, order)
+    }
+  }
+  const added = [...fresh.keys()].filter((k) => !had.has(k)).length
+  const rows = [...fresh.values()]
+  const writes: BatchItem<'sqlite'>[] = []
+  for (let i = 0; i < rows.length; i += IMPORT_CHUNK) {
+    const insert = ctx.db.insert(lines).values(rows.slice(i, i + IMPORT_CHUNK))
+    writes.push(
+      policy === 'export'
+        ? insert.onConflictDoUpdate({
+            target: [lines.orderId, lines.asin],
+            set: {
+              name: sql`excluded.name`,
+              quantity: sql`excluded.quantity`,
+              unitPriceMinor: sql`excluded.unit_price_minor`,
+              currency: sql`excluded.currency`,
+              status: sql`excluded.status`,
+              website: sql`excluded.website`,
+              orderedAt: sql`excluded.ordered_at`,
+              day: sql`excluded.day`,
+              updatedAt: sql`excluded.updated_at`,
+            },
+          })
+        : insert.onConflictDoUpdate({
+            target: [lines.orderId, lines.asin],
+            set: { status: sql`excluded.status`, updatedAt: sql`excluded.updated_at` },
+            setWhere: sql`(excluded.status = 'Cancelled' and lower(coalesce(${lines.status}, '')) not in ('cancelled', 'canceled')) or (excluded.status = 'Shipped' and ${lines.status} = 'Ordered')`,
+          }),
+    )
+  }
+  return { writes, added, stored: rows.length, skipped }
+}
 
 // --- /amazon --------------------------------------------------------------------------------
 
@@ -308,235 +472,379 @@ const commandReply = async (arg: string, ctx: PluginContext): Promise<CommandRep
   }
 }
 
-export default definePlugin({
-  manifest,
-  knows: { dailyLine },
-  status: portalStatus,
-  // A message with one of the owner's product words ("broccoli") gets this portal's tools (#140).
-  terms: async (ctx) =>
-    productTerms(
-      (await loadShop(ctx)).products.map((p) => p.name),
-      300,
-    ),
-  actions: [
-    implement(overview, async (_input, ctx) => {
-      const shop = await loadShop(ctx)
-      const c = await counts(ctx)
-      return {
-        orders: c.orders,
-        lines: c.lines,
-        firstAt: c.firstAt,
-        lastAt: c.lastAt,
-        importedAt: c.importedAt,
-        top: mostBought(shop.products)
-          .slice(0, OVERVIEW_TOP)
-          .map((p) => toUsual(shop.host, p)),
-        basket: await basketView(ctx, shop),
-      }
-    }),
+// --- Gmail (ADR-0045) ----------------------------------------------------------------------
 
-    implement(orders, async ({ query, since, before, limit }, ctx) => {
-      const words = (query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
-      const where = and(
-        ...words.map((w) => sql`${lines.name} LIKE ${`%${escapeLike(w)}%`} ESCAPE '\\'`),
-        since === undefined ? undefined : gte(lines.day, since),
-        before === undefined ? undefined : lt(lines.day, before),
+/** The step before Gmail can be read, or null when it is signed in. Reads secrets only. */
+const mailStep = async (ctx: PluginContext): Promise<string | null> => {
+  if ((await readTokens(ctx))?.refresh_token != null) return null
+  return (await readClient(ctx)) === null ? STORE_CLIENT_STEP : CONNECT_STEP
+}
+
+const lastCheck = async (ctx: PluginContext) =>
+  (await ctx.db.select().from(checkRow).where(eq(checkRow.id, 1)))[0] ?? null
+
+const mailState = async (ctx: PluginContext): Promise<MailState> => {
+  const step = await mailStep(ctx)
+  const check = await lastCheck(ctx)
+  const [read] = await ctx.db.select({ n: count() }).from(mailSeen).where(gt(mailSeen.lines, 0))
+  return {
+    connected: step === null,
+    client: step !== STORE_CLIENT_STEP,
+    step,
+    checkedAt: check?.checkedAt ?? null,
+    added: check?.added ?? 0,
+    error: check?.error ?? null,
+    emails: read?.n ?? 0,
+  }
+}
+
+const recordCheck = (ctx: PluginContext, row: Omit<typeof checkRow.$inferInsert, 'id'>) =>
+  ctx.db
+    .insert(checkRow)
+    .values({ id: 1, ...row })
+    .onConflictDoUpdate({ target: checkRow.id, set: row })
+
+/** One Gmail message that couldn't be read is marked read and passed over, not retried forever. */
+const unreadable = (err: unknown): boolean =>
+  err instanceof z.ZodError || (err instanceof GmailError && err.status === 404)
+
+/** The portal's state (#206): needs setup until it has orders; failing while Google refuses Gmail. */
+const portalStatus = async (ctx: PluginContext): Promise<PortalStatus> => {
+  if (!(await hasOrders(ctx))) return needsSetup(SET_UP_STEP)
+  if ((await lastCheck(ctx))?.reauth === true && (await ctx.secrets.has(TOKENS_SECRET))) {
+    return failing(RECONNECT_CAUSE)
+  }
+  return READY
+}
+
+export function amazonPlugin(opts: { fetch?: Fetch } = {}) {
+  const http: Fetch = opts.fetch ?? ((input, init) => fetch(input, init))
+  /** One Gmail check at a time. */
+  let inflight: Promise<void> | null = null
+
+  /**
+   * Reads the Amazon emails of the last MAIL_DAYS days that aren't read yet, oldest first, and
+   * stores their lines with the messages marked read, in one batch. Only an email Gmail vouches
+   * for (`authenticated`) is parsed. A failure is recorded for the widget and the status, and
+   * the next check tries again.
+   */
+  async function checkOnce(ctx: PluginContext): Promise<void> {
+    const tokens = await readTokens(ctx)
+    if (tokens?.refresh_token == null) return
+    const at = ctx.now().toISOString()
+    try {
+      const api = gmail(ctx, http, tokens)
+      const ids = await api.search(mailQuery([...STORES], MAIL_DAYS), MAIL_LIST_MAX)
+      const seen = new Set(
+        (await ctx.db.select({ id: mailSeen.messageId }).from(mailSeen)).map((r) => r.id),
       )
-      const [total] = await ctx.db.select({ n: count() }).from(lines).where(where)
-      const rows = await ctx.db
-        .select()
-        .from(lines)
-        .where(where)
-        .orderBy(desc(lines.orderedAt), asc(lines.orderId), asc(lines.asin))
-        .limit(limit)
-      return { lines: rows.map(toOrderLine), total: total?.n ?? 0 }
-    }),
-
-    implement(usual, async ({ query, limit }, ctx) => {
-      const shop = await loadShop(ctx)
-      if (shop.rows.length === 0) throw new NotSetUpError(SET_UP_STEP)
-      const words = query.trim()
-      const found = words === '' ? [] : rankUsual(words, shop.products, limit)
-      return { products: found.map((p) => toUsual(shop.host, p)) }
-    }),
-
-    implement(basket, async (_input, ctx) => basketView(ctx, await loadShop(ctx))),
-
-    implement(basketAdd, async ({ items }, ctx) => {
-      const shop = await loadShop(ctx)
-      if (shop.rows.length === 0) throw new NotSetUpError(SET_UP_STEP)
-      const matched: BasketLine[] = []
-      const unmatched: string[] = []
-      const adds = new Map<string, { name: string; quantity: number; query: string | null }>()
-      for (const want of items) {
-        const words = want.query.trim()
-        const asin = words.toUpperCase()
-        // An ASIN the owner has bought is taken as it is; anything else goes through the ranking.
-        const exact = Asin.safeParse(asin).success ? shop.bought.get(asin) : undefined
-        const product = exact ?? (words === '' ? undefined : rankUsual(words, shop.products, 1)[0])
-        if (product === undefined) {
-          unmatched.push(want.query)
-          continue
+      const todo = ids
+        .filter((id) => !seen.has(id))
+        .slice(0, MAIL_READ_MAX)
+        .reverse()
+      const parsed: ParsedLine[] = []
+      const read: (typeof mailSeen.$inferInsert)[] = []
+      let refused = 0
+      for (const id of todo) {
+        let got: ParsedLine[] = []
+        let receivedAt = at
+        try {
+          const msg = await api.message(id)
+          receivedAt = msg.receivedAt.toISOString()
+          const sender = amazonSender(msg.from)
+          if (sender !== null && authenticated(msg.authResults, sender.store)) {
+            got = parseOrderEmail(msg).lines
+          } else {
+            refused += 1
+          }
+        } catch (err) {
+          if (!unreadable(err)) throw err
         }
-        const query = exact === undefined ? words : null
-        matched.push({ ...toUsual(shop.host, product), quantity: want.quantity, query })
-        const prev = adds.get(product.asin)
-        adds.set(product.asin, {
-          name: product.name,
-          quantity: Math.min(MAX_QUANTITY, (prev?.quantity ?? 0) + want.quantity),
-          query: query ?? prev?.query ?? null,
-        })
+        parsed.push(...got)
+        read.push({ messageId: id, receivedAt, lines: got.length, seenAt: at })
       }
-      if (adds.size === 0) return { lines: matched, unmatched, basket: await basketView(ctx, shop) }
-      const at = ctx.now().toISOString()
-      // One upsert per product: a product already in the basket adds to its amount, up to 99,
-      // and keeps the words it came from unless these are newer words.
-      const writes: BatchItem<'sqlite'>[] = [...adds].map(([asin, a]) =>
-        ctx.db
-          .insert(basketRows)
-          .values({
-            asin,
-            name: a.name,
-            quantity: a.quantity,
-            query: a.query,
-            createdAt: at,
-            updatedAt: at,
-          })
-          .onConflictDoUpdate({
-            target: basketRows.asin,
-            set: {
-              name: a.name,
-              quantity: sql`min(${MAX_QUANTITY}, ${basketRows.quantity} + excluded.quantity)`,
-              query: sql`coalesce(excluded.query, ${basketRows.query})`,
-              updatedAt: at,
-            },
-          }),
+      const { writes, added } = await lineWrites(ctx, parsed, 'mail')
+      const cutoff = new Date(ctx.now().getTime() - (MAIL_DAYS + 7) * DAY_MS).toISOString()
+      await ctx.db.batch([
+        ...writes,
+        ...(read.length > 0 ? [ctx.db.insert(mailSeen).values(read).onConflictDoNothing()] : []),
+        ctx.db.delete(mailSeen).where(lt(mailSeen.receivedAt, cutoff)),
+        recordCheck(ctx, { checkedAt: at, added, error: null, reauth: false }),
+      ])
+      ctx.log.info({ emails: todo.length, lines: parsed.length, added, refused }, 'Gmail checked')
+      const c = await emitUpdated(ctx)
+      if (added > 0) ctx.emit(imported, { added, orders: c.orders, at })
+    } catch (err) {
+      if (ctx.signal.aborted) throw err
+      const g = err instanceof GmailError ? err : null
+      const reauth = g?.reauth ?? false
+      const message = reauth
+        ? RECONNECT_CAUSE
+        : (g?.message ??
+          (err instanceof z.ZodError
+            ? 'Gmail sent data in an unexpected shape'
+            : "Couldn't reach Gmail"))
+      await recordCheck(ctx, { checkedAt: at, added: 0, error: message, reauth })
+      ctx.log.warn(
+        { http: g?.status ?? null, reauth, kind: (err as Error).name },
+        'Gmail check failed',
       )
-      await ctx.db.batch(writes as Batch)
-      return { lines: matched, unmatched, basket: await basketWritten(ctx, shop) }
-    }),
+      await emitUpdated(ctx)
+    }
+  }
 
-    implement(basketSet, async ({ asin, quantity }, ctx) => {
-      const shop = await loadShop(ctx)
-      const [held] = await ctx.db
-        .select({ asin: basketRows.asin })
-        .from(basketRows)
-        .where(eq(basketRows.asin, asin))
-      const product = shop.bought.get(asin)
-      if (held === undefined && product === undefined) {
-        throw new ActionError(
-          'unknown_product',
-          `${asin} isn't in the basket or in any order imported so far.`,
-          404,
+  const checkNow = (ctx: PluginContext): Promise<void> => {
+    inflight ??= checkOnce(ctx).finally(() => {
+      inflight = null
+    })
+    return inflight
+  }
+
+  return definePlugin({
+    manifest,
+    knows: { dailyLine },
+    status: portalStatus,
+    // A message with one of the owner's product words ("broccoli") gets this portal's tools (#140).
+    terms: async (ctx) =>
+      productTerms(
+        (await loadShop(ctx)).products.map((p) => p.name),
+        300,
+      ),
+    actions: [
+      implement(overview, async (_input, ctx) => {
+        const shop = await loadShop(ctx)
+        const c = await counts(ctx)
+        return {
+          orders: c.orders,
+          lines: c.lines,
+          firstAt: c.firstAt,
+          lastAt: c.lastAt,
+          importedAt: c.importedAt,
+          top: mostBought(shop.products)
+            .slice(0, OVERVIEW_TOP)
+            .map((p) => toUsual(shop.host, p)),
+          basket: await basketView(ctx, shop),
+        }
+      }),
+
+      implement(orders, async ({ query, since, before, limit }, ctx) => {
+        const words = (query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+        const where = and(
+          ...words.map((w) => sql`${lines.name} LIKE ${`%${escapeLike(w)}%`} ESCAPE '\\'`),
+          since === undefined ? undefined : gte(lines.day, since),
+          before === undefined ? undefined : lt(lines.day, before),
         )
-      }
-      const at = ctx.now().toISOString()
-      if (quantity === 0) {
-        await ctx.db.delete(basketRows).where(eq(basketRows.asin, asin))
-      } else if (held !== undefined) {
-        await ctx.db
-          .update(basketRows)
-          .set({ quantity, updatedAt: at })
-          .where(eq(basketRows.asin, asin))
-      } else if (product !== undefined) {
-        await ctx.db
-          .insert(basketRows)
-          .values({
-            asin,
+        const [total] = await ctx.db.select({ n: count() }).from(lines).where(where)
+        const rows = await ctx.db
+          .select()
+          .from(lines)
+          .where(where)
+          .orderBy(desc(lines.orderedAt), asc(lines.orderId), asc(lines.asin))
+          .limit(limit)
+        return { lines: rows.map(toOrderLine), total: total?.n ?? 0 }
+      }),
+
+      implement(usual, async ({ query, limit }, ctx) => {
+        const shop = await loadShop(ctx)
+        if (shop.rows.length === 0) throw new NotSetUpError(SET_UP_STEP)
+        const words = query.trim()
+        const found = words === '' ? [] : rankUsual(words, shop.products, limit)
+        return { products: found.map((p) => toUsual(shop.host, p)) }
+      }),
+
+      implement(basket, async (_input, ctx) => basketView(ctx, await loadShop(ctx))),
+
+      implement(basketAdd, async ({ items }, ctx) => {
+        const shop = await loadShop(ctx)
+        if (shop.rows.length === 0) throw new NotSetUpError(SET_UP_STEP)
+        const matched: BasketLine[] = []
+        const unmatched: string[] = []
+        const adds = new Map<string, { name: string; quantity: number; query: string | null }>()
+        for (const want of items) {
+          const words = want.query.trim()
+          const asin = words.toUpperCase()
+          // An ASIN the owner has bought is taken as it is; anything else goes through the ranking.
+          const exact = Asin.safeParse(asin).success ? shop.bought.get(asin) : undefined
+          const product =
+            exact ?? (words === '' ? undefined : rankUsual(words, shop.products, 1)[0])
+          if (product === undefined) {
+            unmatched.push(want.query)
+            continue
+          }
+          const query = exact === undefined ? words : null
+          matched.push({ ...toUsual(shop.host, product), quantity: want.quantity, query })
+          const prev = adds.get(product.asin)
+          adds.set(product.asin, {
             name: product.name,
-            quantity,
-            query: null,
-            createdAt: at,
-            updatedAt: at,
+            quantity: Math.min(MAX_QUANTITY, (prev?.quantity ?? 0) + want.quantity),
+            query: query ?? prev?.query ?? null,
           })
-          .onConflictDoUpdate({ target: basketRows.asin, set: { quantity, updatedAt: at } })
-      }
-      return basketWritten(ctx, shop)
-    }),
-
-    implement(basketClear, async (_input, ctx) => clearBasket(ctx, await loadShop(ctx))),
-
-    implement(importOrders, async ({ csv }, ctx) => {
-      let parsed: ParseResult
-      try {
-        parsed = parseOrderCsv(csv)
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'This is not an Amazon orders CSV.'
-        throw new ActionError('bad_file', message, 400)
-      }
-      const at = ctx.now().toISOString()
-      let skipped = parsed.skipped
-      // One row per (order, ASIN); a line the contract couldn't show back is skipped, not stored.
-      const fresh = new Map<string, typeof lines.$inferInsert>()
-      for (const l of parsed.lines) {
-        const when = new Date(l.orderedAt)
-        if (
-          !Asin.safeParse(l.asin).success ||
-          l.orderId === '' ||
-          !Number.isInteger(l.quantity) ||
-          l.quantity < 1 ||
-          Number.isNaN(when.getTime())
-        ) {
-          skipped += 1
-          continue
         }
-        const hasPrice = l.unitPriceMinor !== null && Number.isInteger(l.unitPriceMinor)
-        fresh.set(`${l.orderId}\u0000${l.asin}`, {
-          orderId: l.orderId,
-          asin: l.asin,
-          name: l.name.trim() === '' ? l.asin : l.name.trim(),
-          quantity: l.quantity,
-          unitPriceMinor: hasPrice ? l.unitPriceMinor : null,
-          currency: hasPrice ? l.currency : null,
-          status: l.status,
-          website: l.website,
-          orderedAt: when.toISOString(),
-          day: ctx.dayOf(when),
-          createdAt: at,
-          updatedAt: at,
-        })
-      }
-      const known = await ctx.db.select({ orderId: lines.orderId, asin: lines.asin }).from(lines)
-      const had = new Set(known.map((k) => `${k.orderId}\u0000${k.asin}`))
-      const added = [...fresh.keys()].filter((k) => !had.has(k)).length
-      const rows = [...fresh.values()]
-      const writes: BatchItem<'sqlite'>[] = []
-      for (let i = 0; i < rows.length; i += IMPORT_CHUNK) {
-        writes.push(
+        if (adds.size === 0)
+          return { lines: matched, unmatched, basket: await basketView(ctx, shop) }
+        const at = ctx.now().toISOString()
+        // One upsert per product: a product already in the basket adds to its amount, up to 99,
+        // and keeps the words it came from unless these are newer words.
+        const writes: BatchItem<'sqlite'>[] = [...adds].map(([asin, a]) =>
           ctx.db
-            .insert(lines)
-            .values(rows.slice(i, i + IMPORT_CHUNK))
+            .insert(basketRows)
+            .values({
+              asin,
+              name: a.name,
+              quantity: a.quantity,
+              query: a.query,
+              createdAt: at,
+              updatedAt: at,
+            })
             .onConflictDoUpdate({
-              target: [lines.orderId, lines.asin],
+              target: basketRows.asin,
               set: {
-                name: sql`excluded.name`,
-                quantity: sql`excluded.quantity`,
-                unitPriceMinor: sql`excluded.unit_price_minor`,
-                currency: sql`excluded.currency`,
-                status: sql`excluded.status`,
-                website: sql`excluded.website`,
-                orderedAt: sql`excluded.ordered_at`,
-                day: sql`excluded.day`,
-                updatedAt: sql`excluded.updated_at`,
+                name: a.name,
+                quantity: sql`min(${MAX_QUANTITY}, ${basketRows.quantity} + excluded.quantity)`,
+                query: sql`coalesce(excluded.query, ${basketRows.query})`,
+                updatedAt: at,
               },
             }),
         )
-      }
-      // The whole file lands, or none of it.
-      if (writes.length > 0) await ctx.db.batch(writes as Batch)
-      ctx.log.info({ added, updated: rows.length - added, skipped }, 'orders imported')
-      const c = await emitUpdated(ctx)
-      ctx.emit(imported, { added, orders: c.orders, at })
-      return { added, updated: rows.length - added, skipped, orders: c.orders }
-    }),
-  ],
-  events: [updated, imported, basketChanged],
-  commands: [
-    defineCommand({
-      command: 'amazon',
-      description: 'The Amazon basket and its add-to-cart link; "/amazon clear" empties it.',
-      run: commandReply,
-    }),
-  ],
-  migrations: new URL('../migrations/', import.meta.url),
-})
+        await ctx.db.batch(writes as Batch)
+        return { lines: matched, unmatched, basket: await basketWritten(ctx, shop) }
+      }),
+
+      implement(basketSet, async ({ asin, quantity }, ctx) => {
+        const shop = await loadShop(ctx)
+        const [held] = await ctx.db
+          .select({ asin: basketRows.asin })
+          .from(basketRows)
+          .where(eq(basketRows.asin, asin))
+        const product = shop.bought.get(asin)
+        if (held === undefined && product === undefined) {
+          throw new ActionError(
+            'unknown_product',
+            `${asin} isn't in the basket or in any order imported so far.`,
+            404,
+          )
+        }
+        const at = ctx.now().toISOString()
+        if (quantity === 0) {
+          await ctx.db.delete(basketRows).where(eq(basketRows.asin, asin))
+        } else if (held !== undefined) {
+          await ctx.db
+            .update(basketRows)
+            .set({ quantity, updatedAt: at })
+            .where(eq(basketRows.asin, asin))
+        } else if (product !== undefined) {
+          await ctx.db
+            .insert(basketRows)
+            .values({
+              asin,
+              name: product.name,
+              quantity,
+              query: null,
+              createdAt: at,
+              updatedAt: at,
+            })
+            .onConflictDoUpdate({ target: basketRows.asin, set: { quantity, updatedAt: at } })
+        }
+        return basketWritten(ctx, shop)
+      }),
+
+      implement(basketClear, async (_input, ctx) => clearBasket(ctx, await loadShop(ctx))),
+
+      implement(importOrders, async ({ csv }, ctx) => {
+        let parsed: ParseResult
+        try {
+          parsed = parseOrderCsv(csv)
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'This is not an Amazon orders CSV.'
+          throw new ActionError('bad_file', message, 400)
+        }
+        const at = ctx.now().toISOString()
+        const { writes, added, stored, skipped } = await lineWrites(ctx, parsed.lines, 'export')
+        // The whole file lands, or none of it.
+        if (writes.length > 0) await ctx.db.batch(writes as Batch)
+        const counted = { added, updated: stored - added, skipped: skipped + parsed.skipped }
+        ctx.log.info(counted, 'orders imported')
+        const c = await emitUpdated(ctx)
+        ctx.emit(imported, { added, orders: c.orders, at })
+        return { ...counted, orders: c.orders }
+      }),
+
+      implement(mail, async (_input, ctx) => mailState(ctx)),
+
+      implement(mailConnect, async (_input, ctx) => {
+        const client = await readClient(ctx)
+        if (client === null) throw new NotSetUpError(STORE_CLIENT_STEP)
+        const { verifier, challenge } = pkce()
+        const result = await ctx.loopback.receive({
+          port: CALLBACK_PORT,
+          path: '/',
+          url: (state) => signInUrl(client, state, challenge),
+          handle: async (query) => {
+            const error = query.get('error')
+            if (error !== null) return { ok: false, message: `Google said: ${error}` }
+            const code = query.get('code')
+            if (code === null || code === '') {
+              return { ok: false, message: 'Google sent no sign-in code. Try again.' }
+            }
+            // Google lets the owner untick a scope on its page: without Gmail there is nothing to read.
+            const granted = query.get('scope')
+            if (granted !== null && !granted.split(' ').includes(SCOPE)) {
+              return {
+                ok: false,
+                message: 'Gmail read access was not allowed. Connect again and tick it.',
+              }
+            }
+            try {
+              await exchangeCode(ctx, http, client, code, verifier)
+            } catch (err) {
+              if (err instanceof GmailError) return { ok: false, message: err.message }
+              throw err
+            }
+            return {
+              ok: true,
+              message:
+                'Gmail is connected. You can close this tab: Amazon reads your order emails now.',
+            }
+          },
+        })
+        if (result.ok) await checkNow(ctx)
+        return { connected: result.ok, message: result.message }
+      }),
+
+      implement(mailCheck, async (_input, ctx) => {
+        await checkNow(ctx)
+        return mailState(ctx)
+      }),
+
+      implement(mailDisconnect, async (_input, ctx) => {
+        await ctx.secrets.delete(TOKENS_SECRET)
+        await ctx.db.delete(checkRow)
+        ctx.log.info({}, 'Gmail sign-in forgotten')
+        await emitUpdated(ctx)
+        return mailState(ctx)
+      }),
+    ],
+    events: [updated, imported, basketChanged],
+    jobs: [
+      defineJob({
+        name: 'amazon.readMail',
+        description:
+          'Reads new Amazon order emails in Gmail, when Gmail is connected, and adds their order lines.',
+        schedule: '23 * * * *',
+        catchUp: true,
+        timeoutMs: 5 * 60_000,
+        run: checkNow,
+      }),
+    ],
+    commands: [
+      defineCommand({
+        command: 'amazon',
+        description: 'The Amazon basket and its add-to-cart link; "/amazon clear" empties it.',
+        run: commandReply,
+      }),
+    ],
+    migrations: new URL('../migrations/', import.meta.url),
+  })
+}
+
+export default amazonPlugin()

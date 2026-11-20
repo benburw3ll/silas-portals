@@ -6,7 +6,7 @@
 const DEFAULT_HOST = 'www.amazon.com'
 
 /** Amazon's stores, by the export's Website value without "www." (lowercase). */
-const STORES = new Set([
+export const STORES: ReadonlySet<string> = new Set([
   'amazon.com',
   'amazon.co.uk',
   'amazon.ca',
@@ -30,7 +30,7 @@ const STORES = new Set([
 ])
 
 /** The allowed host for a Website value or host ("Amazon.co.uk", "www.amazon.de"), or null. */
-const storeHost = (value: string | null): string | null => {
+export const storeHost = (value: string | null): string | null => {
   if (value === null) return null
   const v = value
     .trim()
