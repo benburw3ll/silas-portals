@@ -137,10 +137,12 @@ export async function nudgeViews(deps: NudgesDeps): Promise<NudgeView[]> {
         : wantsOf(plugin.manifest.master, values)[nudge.startAt.want]
     let next: NudgeView['next'] = null
     if (typeof want === 'string') {
+      // Today's timed run only (its key is its day), as the engine's #startDue asks: a run a
+      // portal or an automation started (#525) never keeps the timed one from starting.
       const [seen] = await deps.db.orm
         .select({ id: nudges.id })
         .from(nudges)
-        .where(and(eq(nudges.name, nudge.name), eq(nudges.day, today)))
+        .where(and(eq(nudges.name, nudge.name), eq(nudges.key, today), eq(nudges.day, today)))
       // Today until its start window closes, as the engine starts it (engine.ts #inStartWindow);
       // once it has run today, or its window has closed, tomorrow.
       const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5))
