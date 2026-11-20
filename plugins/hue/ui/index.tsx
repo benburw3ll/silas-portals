@@ -32,6 +32,7 @@ import {
 import type { z } from 'zod'
 import { ctRgb, hsRgb } from '../colour.ts'
 import { apply, dashboard, mood, updated, type Light, type Room } from '../contract.ts'
+import { isSetupStep } from '../steps.ts'
 
 type ApplyInput = z.input<(typeof apply)['input']>
 
@@ -228,8 +229,15 @@ function compactLine(
       ? { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
       : { value: '--' }
   }
-  // The dashboard carries the bridge's failure as words, not a code, so "not set up" and "not
-  // answering" look the same here; both say "Not responding", the safer of the two.
+  // The dashboard carries the bridge's failure as words, not a code: a setup step is "not set
+  // up" (#845), anything else "not answering".
+  if (isSetupStep(data.error)) {
+    return {
+      value: '--',
+      state: COMPACT_STATE_TEXT.needsSetup,
+      tone: COMPACT_STATE_TONE.needsSetup,
+    }
+  }
   if (data.error !== null) {
     return { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
   }
@@ -253,6 +261,7 @@ function compactLine(
  */
 function statusLine(data: z.output<typeof dashboard.output> | undefined): ReactNode {
   if (data === undefined) return 'Hue · Connecting…'
+  if (isSetupStep(data.error)) return `Hue · ${COMPACT_STATE_TEXT.needsSetup}`
   // No rooms come with a failing bridge, so "All off" would be wrong: say what the line says.
   if (data.error !== null) return `Hue · ${COMPACT_STATE_TEXT.failing}`
   const rooms = data.rooms.filter((r) => r.type === 'Room')
@@ -261,6 +270,23 @@ function statusLine(data: z.output<typeof dashboard.output> | undefined): ReactN
   return (
     <>
       Hue · <Num>{on}</Num> of <Num>{rooms.length}</Num> rooms on
+    </>
+  )
+}
+
+/** A line whose `backticked` parts are commands: each set as code, without the marks. */
+function StepText({ text }: { text: string }) {
+  return (
+    <>
+      {text.split('`').map((part, i) =>
+        i % 2 === 1 ? (
+          <code key={i} style={{ fontFamily: 'var(--wb-font-number)', color: 'var(--wb-text)' }}>
+            {part}
+          </code>
+        ) : (
+          part
+        ),
+      )}
     </>
   )
 }
@@ -283,6 +309,8 @@ export default function Widget() {
     change.mutate(input)
   }
   const anyOn = data?.rooms.some((r) => r.anyOn) ?? false
+  // Never set up: the step is the whole body, with nothing to switch (#845).
+  const setup = isSetupStep(data?.error)
   return (
     <WidgetFrame
       family="glass"
@@ -293,8 +321,8 @@ export default function Widget() {
     >
       {query.error !== null && <p role="alert">{query.error.message}</p>}
       {data?.error != null && (
-        <p role="alert" style={warn}>
-          {data.error}
+        <p role="alert" style={{ ...warn, ...(setup ? { fontSize: 12, margin: 0 } : {}) }}>
+          <StepText text={data.error} />
         </p>
       )}
       {/* One line for one cause: a switch that failed for the reason above says nothing more. */}
@@ -326,7 +354,7 @@ export default function Widget() {
           ))}
         </div>
       )}
-      {data !== undefined && (
+      {data !== undefined && !setup && (
         <div style={{ marginTop: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 30 }}>
             <button
