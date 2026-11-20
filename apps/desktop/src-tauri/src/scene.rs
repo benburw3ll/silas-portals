@@ -49,9 +49,10 @@ const READY_WITHIN: Duration = Duration::from_secs(10);
 /// Two renderer failures within this fall back.
 const CRASHES_WITHIN: Duration = Duration::from_secs(60);
 /// A slot window or a kept body whose browser process went reopens at most this many times
-/// within REOPENS_WITHIN; past that it stays closed until the scene opens again (#757).
-const REOPENS_MAX: usize = 3;
-const REOPENS_WITHIN: Duration = Duration::from_secs(60);
+/// within REOPENS_WITHIN; past that it stays closed until the scene opens again (#757). The plain
+/// hub too, until the owner opens it (windows.rs, hub_may_open, #857).
+pub(crate) const REOPENS_MAX: usize = 3;
+pub(crate) const REOPENS_WITHIN: Duration = Duration::from_secs(60);
 /// The scene's hub shows once its page has loaded, or after this anyway.
 const HUB_SHOW_AFTER: Duration = Duration::from_millis(300);
 /// The hub screen's window colour before its page paints: the panel's iron, `--scene-iron` in
@@ -171,7 +172,12 @@ impl State {
 
 /// Whether a window that crashed at `now` may reopen (#757): at most `limit` reopens within
 /// `within`, counted in `history`, which keeps only that span. A refused one is not counted.
-fn may_reopen(history: &mut Vec<Instant>, now: Instant, limit: usize, within: Duration) -> bool {
+pub(crate) fn may_reopen(
+    history: &mut Vec<Instant>,
+    now: Instant,
+    limit: usize,
+    within: Duration,
+) -> bool {
     history.retain(|t| now.saturating_duration_since(*t) < within);
     if history.len() >= limit {
         return false;
@@ -850,7 +856,8 @@ pub fn close_focus_view(app: &AppHandle) {
 }
 
 /// Why the scene could not start (ADR-0039, decision 5), one per trigger: its window was not
-/// created, its page never said it was ready (twice), or its renderer failed twice in a minute.
+/// created, its page never said it was ready (twice), or its renderer or browser process failed
+/// twice in a minute.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FallBack {
     Window,
