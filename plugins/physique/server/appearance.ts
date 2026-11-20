@@ -167,8 +167,6 @@ const keyRow = /^appearance:(\d{4}-W\d{2}):([12])$/
 export interface AppearanceDeps {
   /** In [0, 1): Math.random unless a test passes a seeded one. */
   random: () => number
-  /** Whether the owner gave the current consent. */
-  consented: (ctx: PluginContext) => Promise<boolean>
   /** Physique changed: physique.updated. */
   changed: (ctx: PluginContext) => void
 }
@@ -246,8 +244,8 @@ export function appearanceCheck(deps: AppearanceDeps) {
     await ctx.alerts.resolve(ask, askKey(row))
     if (row.attempt !== 1) return true
     const w = windowOf(await ctx.wants())
-    // Still this week, still on, and still consented: else the week ends at its miss.
-    if (w === null || row.week !== isoWeek(ctx.dayOf(ctx.now())) || !(await deps.consented(ctx))) {
+    // Still this week and still on: else the week ends at its miss.
+    if (w === null || row.week !== isoWeek(ctx.dayOf(ctx.now()))) {
       return true
     }
     const notBefore = new Date(ctx.now().getTime() + REDRAW_GAP_MINUTES * MINUTE)
@@ -303,8 +301,8 @@ export function appearanceCheck(deps: AppearanceDeps) {
   /**
    * The job, every minute: closes an ask past its minutes, retires a past week's drawn row, draws
    * this week's moment, sends a due ask, and draws again when the moment's day window went by
-   * unasked (the hub was off). Nothing is drawn or asked while the check is off, its window
-   * unset, or the consent missing.
+   * unasked (the hub was off). Nothing is drawn or asked while the check is off or its window
+   * unset.
    */
   async function tick(ctx: PluginContext): Promise<void> {
     const now = ctx.now()
@@ -328,7 +326,7 @@ export function appearanceCheck(deps: AppearanceDeps) {
     }
 
     const w = windowOf(wants)
-    if (w === null || !(await deps.consented(ctx))) return
+    if (w === null) return
     const rows = await ctx.db
       .select()
       .from(appearance)

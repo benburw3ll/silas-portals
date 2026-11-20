@@ -1,7 +1,7 @@
 // The appearance check's judgement (#687): the one photo the owner sent to an ask, judged on
 // appearance and grooming as seen right then (not physique progress), with a short list of what
 // to do next and, from the second check on, whether last time's items were done. One call
-// through ctx.ai as "core:physique", so the caps count it; the consent is checked before this.
+// through ctx.ai as "core:physique", so the caps count it.
 // Logs carry the cost and counts only, never a score, a note or an item.
 import type { PluginContext } from '@silas/sdk'
 import { z } from 'zod'

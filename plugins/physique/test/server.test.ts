@@ -1,12 +1,12 @@
 // The Physique plugin on the server: the tool in v0.1's shape, check-ins and inspiration, the
-// export, and "Judge me" with its consent and its retry without references. Synthetic data only:
+// export, and "Judge me" with its retry without references. Synthetic data only:
 // every "photo" is a few random bytes behind an image header, made here.
 import { ActionError, type ActionImpl, type AiRequest, type PluginDb } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { createHash, randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { CONSENT_VERSION, Dashboard } from '../contract.ts'
+import { Dashboard } from '../contract.ts'
 import { joinedNote, physiquePlugin } from '../server/index.ts'
 import { checkins, files, inspiration, settings } from '../server/schema.ts'
 
@@ -180,7 +180,6 @@ describe('the dashboard', () => {
     expect(d.defaultFocus).toEqual(['Focus A', 'Focus B'])
     expect(d.prompt).toBe('A synthetic judge prompt.')
     expect(d.compare).toBe(true)
-    expect(d.consent).toEqual({ given: false, version: CONSENT_VERSION, at: null })
   })
 })
 
@@ -334,21 +333,11 @@ describe('Judge me', () => {
     (r?.messages[0]?.content as { type: string }[] | undefined)?.filter((p) => p.type === 'image')
       .length
 
-  async function ready(json: (r: AiRequest) => unknown, opts: { consent?: boolean } = {}) {
+  async function ready(json: (r: AiRequest) => unknown) {
     const s = setup({ json })
     await s.seed()
-    if (opts.consent !== false) await s.call('physique.consent', { given: true })
     return s
   }
-
-  it('refuses until the owner has agreed to send photos', async () => {
-    const s = await ready(() => reply({}), { consent: false })
-    await expect(s.call('physique.judge', { index: 1 })).rejects.toMatchObject({
-      code: 'consent_required',
-      status: 409,
-    })
-    expect(s.asked()).toEqual([])
-  })
 
   it('sends the photos and the newest references, then saves the scores, focus and advice', async () => {
     const s = await ready(() => reply({ overall: 10.5, chest: 6.25 }))
@@ -397,15 +386,6 @@ describe('Judge me', () => {
     expect(images(c.asked[0])).toBe(1)
     await expect(s.call('physique.judge', { index: 0 })).rejects.toMatchObject({
       code: 'no_photos',
-    })
-  })
-
-  it('can be withdrawn', async () => {
-    const s = await ready(() => reply({}))
-    await s.call('physique.consent', { given: false })
-    expect((await s.dash()).consent.given).toBe(false)
-    await expect(s.call('physique.judge', { index: 1 })).rejects.toMatchObject({
-      code: 'consent_required',
     })
   })
 
@@ -520,7 +500,6 @@ describe('a photo from a door (#211, #677)', () => {
     expect(nextDay.text).toMatch(/^Photo 1 of a new check-in for today/)
     expect(nextDay.emitted.map((e) => e.topic)).toContain('physique.checkedIn')
 
-    await s.call('physique.consent', { given: true })
     await s.call('physique.judge', { index: 1 })
     const afterJudge = await s.send('physique')
     expect(afterJudge.text).toMatch(/^Photo 1 of a new check-in for today/)
@@ -575,7 +554,6 @@ describe('a photo from a door (#211, #677)', () => {
 
     it('judges a door photo’s check-in once from its button, then answers the saved scores', async () => {
       const s = door({ json: () => reply({ overall: 7.5 }) })
-      await s.call('physique.consent', { given: true })
       const first = await s.send('physique')
       await s.send('physique')
       const button = first.buttons?.[0]?.[0]
@@ -612,7 +590,6 @@ describe('a photo from a door (#211, #677)', () => {
 
     it('judges today’s newest check-in with photos when /physique judge is typed', async () => {
       const s = door({ json: () => reply({}) })
-      await s.call('physique.consent', { given: true })
       await s.send('physique', new Date(NOW.getTime() - 24 * 60 * MINUTE))
       await s.send('physique', NOW)
       await s.call('physique.addCheckin', { weight: 180, note: '' })
@@ -625,19 +602,14 @@ describe('a photo from a door (#211, #677)', () => {
       ])
     })
 
-    it('answers one line with no AI call without consent or anything to judge', async () => {
+    it('answers one line with no AI call when there is nothing to judge', async () => {
       const s = door({ json: () => reply({}) })
       const nothing = s.make()
       expect((await s.typed('judge', nothing.ctx)).text).toBe(
         'Nothing to judge yet: send a progress photo first.',
       )
       expect((await s.typed('judge 7', nothing.ctx)).text).toMatch(/^Nothing to judge yet/)
-      await s.send('physique')
-      const noConsent = s.make()
-      expect((await s.typed('judge 0', noConsent.ctx)).text).toBe(
-        'Give your OK in the Physique portal in the hub first.',
-      )
-      expect([...nothing.asked, ...noConsent.asked]).toEqual([])
+      expect(nothing.asked).toEqual([])
     })
 
     it('answers a cap or a refusal in its line and saves nothing on the check-in', async () => {
@@ -647,7 +619,6 @@ describe('a photo from a door (#211, #677)', () => {
           throw refusal
         },
       })
-      await s.call('physique.consent', { given: true })
       await s.send('physique')
       expect((await s.typed('judge 0')).text).toBe(
         '⚠️ Claude declined to judge these photos. Nothing was saved.',
@@ -664,7 +635,6 @@ describe('a photo from a door (#211, #677)', () => {
 
     it('keeps a photo that joins during the AI call, and makes no second call for a second press', async () => {
       const s = door({ json: () => reply({}) })
-      await s.call('physique.consent', { given: true })
       await s.send('physique')
       const c = s.make()
       const ai = c.ctx.ai

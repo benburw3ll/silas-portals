@@ -2,7 +2,8 @@
 // tables, in v0.1's own JSON shape, and every image in the plugin's blobs (ADR-0016) by a
 // v0.1-style file name; the database and blobs are the only copy (ADR-0013). Only if the owner
 // set export folders is Physique also written there in v0.1's layout.
-// "Judge me" sends photos to Claude only after the owner's consent, recorded with its version.
+// Photos go to Claude only on the owner's own press, or for an appearance check the owner switched
+// on: no consent step, since the owner is the portal's only user (#756).
 // Logs carry counts, states and costs, never notes, prompts, scores or photos.
 import {
   ActionError,
@@ -29,8 +30,6 @@ import {
   CATEGORIES,
   checkedIn,
   checkins as checkinsAction,
-  consent,
-  CONSENT_VERSION,
   dashboard,
   judge,
   judgeAppearance,
@@ -127,7 +126,6 @@ const JUDGE_ARG = /^judge(?:\s+(\d{1,6}))?$/i
 const LOOK_ARG = /^look(\s+again)?$/i
 /** How often the scores are set onto a row that keeps changing before the judge gives up. */
 const SAVE_ATTEMPTS = 3
-const CONSENT_FIRST = 'Give your OK in the Physique portal in the hub first.'
 const DECLINED = '⚠️ Claude declined to judge these photos. Nothing was saved.'
 const JUDGING_NOW = 'This check-in is being judged now: its scores come with the first press.'
 const NOTHING_TO_JUDGE = 'Nothing to judge yet: send a progress photo first.'
@@ -433,11 +431,8 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
   const defaultPromptOf = async (ctx: PluginContext) =>
     (await settingsRow(ctx))?.defaultPrompt ?? DEFAULT_PROMPT
 
-  const consented = async (ctx: PluginContext) =>
-    (await settingsRow(ctx))?.consentVersion === CONSENT_VERSION
-
   /** The weekly appearance check (#686): its job, its alert, the open ask and its answer. */
-  const check = appearanceCheck({ random, consented, changed })
+  const check = appearanceCheck({ random, changed })
 
   /** A photo taken as an open ask's answer, kept as the original only, as a door photo is. */
   async function answerAppearance(
@@ -464,8 +459,8 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
   const judgingChecks = new Set<number>()
 
   /**
-   * Judges an answered appearance check's photo (#687): one AI call, with the consent and the
-   * caps, and last time's items as data. The scores are saved on the row. Logs carry the cost and
+   * Judges an answered appearance check's photo (#687): one AI call, within the caps, with
+   * last time's items as data. The scores are saved on the row. Logs carry the cost and
    * counts only.
    */
   async function judgeCheck(
@@ -475,13 +470,6 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     const [row] = await ctx.db.select().from(appearance).where(eq(appearance.id, id))
     if (row?.state !== 'answered' || row.photo === null) {
       throw new ActionError('not_answered', 'That appearance check has no photo to judge.', 409)
-    }
-    if (!(await consented(ctx))) {
-      throw new ActionError(
-        'consent_required',
-        'Agree to send photos to Claude first: the widget asks before the first "Judge me".',
-        409,
-      )
     }
     if (judgingChecks.has(id)) {
       throw new ActionError('judging', 'This appearance check is being judged now.', 409)
@@ -542,9 +530,6 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         return { text: '⚠️ Judging this photo failed. The photo is kept.', ...again }
       }
       ctx.log.info({ state: err.code }, 'appearance judge')
-      if (err.code === 'consent_required') {
-        return { text: 'Saved. Agree in Physique’s widget to have it judged.', ...again }
-      }
       if (err.code === 'ai_declined')
         return { text: 'Claude declined to judge this photo.', ...again }
       if (err.code === 'not_answered') return { text: NO_APPEARANCE }
@@ -679,7 +664,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
 
   /**
    * Judges check-in `index`: the widget's "Judge me" and a press or `/physique judge` by message
-   * (#679), so consent, the caps, the photo limits and the 5 MB rule are one code path. One
+   * (#679), so the caps, the photo limits and the 5 MB rule are one code path. One
    * judgement of a check-in runs at a time: another press meanwhile answers at once, with no AI call.
    */
   async function judgeCheckin(
@@ -704,13 +689,6 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     ctx: PluginContext,
     index: number,
   ): Promise<{ judged: Entry; result: JudgeResult }> {
-    if (!(await consented(ctx))) {
-      throw new ActionError(
-        'consent_required',
-        'Agree to send photos to Claude first: the widget asks before the first "Judge me".',
-        409,
-      )
-    }
     const all = await list(ctx, checkins)
     const entry = all[index]
     if (entry === undefined) throw new ActionError('not_found', 'That check-in isn’t there.', 404)
@@ -826,7 +804,6 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         return { text: '⚠️ Judging this check-in failed. Press the button again to retry.' }
       }
       ctx.log.info({ state: err.code }, 'judge by message')
-      if (err.code === 'consent_required') return { text: CONSENT_FIRST }
       if (err.code === 'ai_declined') return { text: DECLINED }
       if (err.code === 'no_photos') return { text: NOTHING_TO_JUDGE }
       if (err.code === 'judging') return { text: JUDGING_NOW }
@@ -886,11 +863,6 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
           compare: s?.compare ?? true,
           prompt: s?.prompt ?? defaultPrompt,
           defaultPrompt,
-          consent: {
-            given: s?.consentVersion === CONSENT_VERSION,
-            version: CONSENT_VERSION,
-            at: s?.consentVersion === CONSENT_VERSION ? (s.consentAt ?? null) : null,
-          },
         }
       }),
 
@@ -988,18 +960,6 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         await exportAll(ctx)
         changed(ctx)
         return { saved: true }
-      }),
-
-      implement(consent, async (input, ctx) => {
-        await saveSettings(
-          ctx,
-          input.given
-            ? { consentVersion: CONSENT_VERSION, consentAt: ctx.now().toISOString() }
-            : { consentVersion: null, consentAt: null },
-        )
-        ctx.log.info({ given: input.given, version: CONSENT_VERSION }, 'photo consent')
-        changed(ctx)
-        return { given: input.given, version: CONSENT_VERSION }
       }),
 
       implement(judge, async ({ index }, ctx) => {

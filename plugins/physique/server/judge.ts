@@ -1,6 +1,6 @@
 // "Judge me" (v0.1's physique-ai.ps1): the check-in's photos, and with Compare on the newest
 // inspiration images, sent to Claude through ctx.ai, which prices and caps the call as
-// "core:physique". The owner's consent is checked before this is reached. If Claude declines
+// "core:physique", on the owner's own press. If Claude declines
 // with the references, it is asked again without them, and the result says so, as in v0.1.
 import { ActionError, type AiContent, type AiImageType, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
