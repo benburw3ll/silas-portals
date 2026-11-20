@@ -33,6 +33,7 @@ import {
   type ProgressT,
   type ProgressWeekT,
 } from '../contract.ts'
+import { signed, signedPerWeek } from '../format.ts'
 import { ChartBox, count, Fold, inZone, muted, row, Thumb } from './pieces.tsx'
 
 type Checkin = z.output<typeof CheckinSchema>
@@ -54,13 +55,6 @@ const TREND: Record<ProgressReadT['regions'][number]['trend'], [string, Tone]> =
   worse: ['worse', 'bad'],
   same: ['same', 'neutral'],
   unclear: ['unclear', 'neutral'],
-}
-
-/** A signed number in a fixed number of decimals: "+1.2", "-0.4", "0.0". */
-export function signed(v: number, digits = 1): string {
-  const r = Number(v.toFixed(digits))
-  if (r === 0) return (0).toFixed(digits)
-  return `${r > 0 ? '+' : '-'}${Math.abs(r).toFixed(digits)}`
 }
 
 /** A score's change: up is good, down bad, under a twentieth either way the same. */
@@ -434,7 +428,7 @@ function Changes({
             {c.weight === null ? (
               '--'
             ) : (
-              <Num>{`${signed(c.weight)} ${unit}${c.weightPerWeek === null ? '' : ` · ${signed(c.weightPerWeek, 2)}/wk`}`}</Num>
+              <Num>{`${signed(c.weight)} ${unit}${c.weightPerWeek === null ? '' : ` · ${signedPerWeek(c.weightPerWeek)}/wk`}`}</Num>
             )}
           </Chip>
         </li>

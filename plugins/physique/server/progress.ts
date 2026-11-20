@@ -14,6 +14,7 @@ import {
   type ProgressT,
   type ProgressWeekT,
 } from '../contract.ts'
+import { signed, signedPerWeek } from '../format.ts'
 import { photosOf, type Entry } from './files.ts'
 import { checkins, progressReads, settings } from './schema.ts'
 
@@ -179,12 +180,6 @@ export function changesOf(weeks: readonly ProgressWeekT[]): ProgressChangeT[] {
   return out
 }
 
-/** A signed number with one decimal and a real minus sign: "+0.4", "−1.8", "±0.0". */
-const signed = (v: number): string => {
-  const abs = Math.abs(v).toFixed(1)
-  if (abs === '0.0') return '±0.0'
-  return v > 0 ? `+${abs}` : `−${abs}`
-}
 const weeksText = (n: number) => (n === 1 ? '1 week' : `${String(n)} weeks`)
 
 /** The order the trend line prefers a weight change in: a month, a quarter, a week, then since the first. */
@@ -207,7 +202,7 @@ export function trendLine(
   if (change !== undefined && change.weight !== null) {
     const perWeek =
       change.weeks > 1 && change.weightPerWeek !== null
-        ? ` (${signed(change.weightPerWeek)}/week)`
+        ? ` (${signedPerWeek(change.weightPerWeek)}/week)`
         : ''
     parts.push(`Weight ${signed(change.weight)} ${unit} over ${weeksText(change.weeks)}${perWeek}`)
   } else {

@@ -146,12 +146,12 @@ describe('the Progress section', () => {
     s.getByRole('img', { name: 'Weekly average weight in kg and Overall score, 4 weeks' })
     // Four weeks is picked first: the weight in neutral, the scores up good and down bad.
     const changes = s.getByRole('list', { name: 'Change over 4 weeks' })
-    expect(changes.textContent).toContain('Weight -1.4 kg · -0.35/wk')
-    expect(within(changes).getByText('-0.5').closest('li')?.dataset.tone).toBe('bad')
+    expect(changes.textContent).toContain('Weight −1.4 kg · −0.3/wk')
+    expect(within(changes).getByText('−0.5').closest('li')?.dataset.tone).toBe('bad')
     expect(within(changes).getByText('+1.0').closest('li')?.dataset.tone).toBe('good')
-    expect(within(changes).getByText('0.0').closest('li')?.dataset.tone).toBe('neutral')
+    expect(within(changes).getByText('±0.0').closest('li')?.dataset.tone).toBe('neutral')
     await userEvent.click(s.getByRole('button', { name: 'Since 2/9' }))
-    expect(s.getByRole('list', { name: 'Change over Since 2/9' }).textContent).toContain('-0.47/wk')
+    expect(s.getByRole('list', { name: 'Change over Since 2/9' }).textContent).toContain('−0.5/wk')
     // The newest read, with its regions in state colours; the earlier read waits in a fold.
     s.getByText('A synthetic read of the newest week.')
     const regions = s.getAllByRole('list', { name: 'Regions' })[0]
