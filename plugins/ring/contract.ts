@@ -73,6 +73,7 @@ export type Dashboard = z.infer<typeof Dashboard>
 
 export const events = defineAction({
   name: 'ring.events',
+  label: 'List recent events',
   description:
     'Ring doorbell camera: recent doorbell rings and motion events with times. Use for "did anyone come by", "any motion at the door".',
   input: z.object({
@@ -106,6 +107,7 @@ export const events = defineAction({
 
 export const snapshot = defineAction({
   name: 'ring.snapshot',
+  label: 'Send a snapshot',
   description:
     'Ring doorbell camera: take a snapshot and send the photo to this chat ("show me the front door").',
   input: z.object({
@@ -128,6 +130,7 @@ export const snapshot = defineAction({
 
 export const dashboard = defineAction({
   name: 'ring.dashboard',
+  label: 'Show the cameras',
   description:
     "The Ring widget's data: cameras, their latest snapshots, recent events and the connection.",
   input: z.object({}),
@@ -137,6 +140,7 @@ export const dashboard = defineAction({
 
 export const image = defineAction({
   name: 'ring.image',
+  label: 'Show a snapshot',
   description: 'One of the plugin’s snapshots, as base64, for the widget to show.',
   input: z.object({ id: BlobId }),
   output: z.object({ type: z.string(), data: z.base64() }),
@@ -145,6 +149,7 @@ export const image = defineAction({
 
 export const takeSnapshot = defineAction({
   name: 'ring.takeSnapshot',
+  label: 'Take a snapshot',
   description:
     'Wakes the camera for a new snapshot now (the widget’s Refresh), and answers with it.',
   input: z.object({ cameraId: RingId.optional() }),
@@ -155,6 +160,7 @@ export const takeSnapshot = defineAction({
 
 export const clip = defineAction({
   name: 'ring.clip',
+  label: 'Play a clip',
   description:
     'The recorded clip of one event, as base64 MP4, for the widget to play. Fetched from Ring once, then kept.',
   input: z.object({ eventId: RingId }),
@@ -165,6 +171,7 @@ export const clip = defineAction({
 
 export const liveStart = defineAction({
   name: 'ring.liveStart',
+  label: 'Start live view',
   description:
     'Starts live view: takes the widget’s WebRTC offer (with its ICE candidates, no trickle) and answers with Ring’s.',
   input: z.object({
@@ -180,6 +187,7 @@ export const liveStart = defineAction({
 
 export const liveEnd = defineAction({
   name: 'ring.liveEnd',
+  label: 'End live view',
   description: 'Ends a live view session.',
   input: z.object({ session: z.string().min(1).max(100) }),
   output: z.object({ ok: z.literal(true) }),
@@ -190,6 +198,7 @@ export const liveEnd = defineAction({
 
 export const signIn = defineAction({
   name: 'ring.signIn',
+  label: 'Sign in to Ring',
   description:
     'Signs in to Ring when the token was refused: the email and password first, then the 2FA code Ring sends. Nothing but the new token is kept.',
   input: z.object({

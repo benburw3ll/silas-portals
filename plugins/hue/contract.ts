@@ -13,6 +13,7 @@ export const LightKind = z.enum(['color', 'ambiance', 'dimmable'])
 
 export const status = defineAction({
   name: 'hue.status',
+  label: 'Show the lights',
   description:
     'Smart lights: which rooms and lights are on, brightness, reachability, what each light can show (kind: color, ambiance for whites only, dimmable for brightness only), and scene names. Use it for questions about the lights.',
   input: z.object({}),
@@ -42,6 +43,7 @@ export const status = defineAction({
 
 export const set = defineAction({
   name: 'hue.set',
+  label: 'Turn lights on or off',
   description:
     'Smart lights: turn a room, zone or single light on/off, set brightness in percent, or apply a named scene. Use for "turn off the lights", "bedroom to 30%", "kitchen on". Use target "all" when no room is named. For colours, white warmth or a mood ("cozy", "make it blue"), use hue_paint instead. Returns the state re-read from the bridge.',
   input: z.object({
@@ -76,6 +78,7 @@ export const set = defineAction({
 
 export const paint = defineAction({
   name: 'hue.paint',
+  label: 'Set colours',
   description:
     'Smart lights: set single lights to a colour, a white warmth and a brightness, for colours and moods ("cozy movie night", "make the den blue", "warm and dim"). Pick the lights from hue_status: its kind says what each can show (color: colours and whites; ambiance: whites only; dimmable: brightness only). Give a colour as #rrggbb or a white as kelvin (2200 warm, 2700 soft, 4000 neutral, 6500 daylight), not both. Unreachable lights are skipped. Returns each light re-read from the bridge.',
   input: z.object({
@@ -128,6 +131,7 @@ export const paint = defineAction({
 
 export const mood = defineAction({
   name: 'hue.mood',
+  label: 'Set a mood',
   description:
     "Smart lights: Claude picks colours from a free description, for the widget's mood box. Silas uses hue_paint.",
   input: z.object({
@@ -208,6 +212,7 @@ export type Dashboard = z.output<typeof Dashboard>
 
 export const dashboard = defineAction({
   name: 'hue.dashboard',
+  label: 'Show the rooms',
   description:
     'Everything the Hue widget shows: rooms, their lights and scenes, colours and on-for times.',
   input: z.object({}),
@@ -217,6 +222,7 @@ export const dashboard = defineAction({
 
 export const apply = defineAction({
   name: 'hue.apply',
+  label: 'Change a room or light',
   description:
     'Changes one room or light from the widget: on/off, brightness, colour, white or a scene.',
   input: z.object({
@@ -240,6 +246,7 @@ const RoomId = z.string().regex(/^\d{1,4}$/)
 
 export const lightFor = defineAction({
   name: 'hue.lightFor',
+  label: 'Light a room for a while',
   description:
     'Turns a room or zone on for some minutes, then off, for automations. A room with any light already on is left alone, so a light someone turned on is never turned off by it.',
   input: z.object({
@@ -266,6 +273,7 @@ export const lightFor = defineAction({
 
 export const rooms = defineAction({
   name: 'hue.rooms',
+  label: 'List the rooms',
   description: "The bridge's rooms and zones, as choices for an automation's room setting.",
   input: z.object({}),
   output: z.object({
@@ -279,6 +287,7 @@ const SensorId = z.string().regex(/^\d{1,4}$/)
 
 export const sensors = defineAction({
   name: 'hue.sensors',
+  label: 'List the sensors',
   description:
     "The bridge's motion sensors and buttons, as choices for an automation's sensor setting; `kind` keeps one of the two.",
   input: z.object({
@@ -298,6 +307,7 @@ const LightId = z.string().regex(/^\d{1,4}$/)
 
 export const lights = defineAction({
   name: 'hue.lights',
+  label: 'List the lights',
   description:
     "Every light the bridge knows, as choices: its id, name, its room's name, what it can show (kind), whether it is reachable, and whether an active lock holds it now.",
   input: z.object({}),
@@ -323,6 +333,7 @@ export const lights = defineAction({
 
 export const lock = defineAction({
   name: 'hue.lock',
+  label: 'Lock lights in a colour',
   description:
     "Locks a room or zone, or single lights, in a colour, for the nudge engine: the lights turn to the colour one by one over fadeMinutes, and each poll sets back any that are changed or switched off (after backAfter's minutes for a light it names), until hue.unlock puts every light back as it was. A light that shows only whites is dimmed instead. A lock given lights is a set of its own (with the room's lights when a room is given too) and puts back only its own lights; where another lock holds one of them, the older lock keeps it and it goes back when both have ended. Locking again with the same key changes nothing; a room sharing a light with another locked room or zone is refused.",
   input: z
@@ -375,6 +386,7 @@ export const lock = defineAction({
 
 export const unlock = defineAction({
   name: 'hue.unlock',
+  label: 'End a lock',
   description:
     "Ends one lock by its key. When it was the room's last lock, every light is put back as it was before the lock; the poll retries any that didn't take. An unknown key changes nothing.",
   input: z.object({ key: LockKey.describe('The key hue.lock was given') }),
@@ -390,6 +402,7 @@ export const unlock = defineAction({
 
 export const unlockAll = defineAction({
   name: 'hue.unlockAll',
+  label: 'End every lock',
   description:
     'Ends every lock and puts every locked room back as it was: the kill switch for the hub and cli.',
   input: z.object({}),
@@ -400,6 +413,7 @@ export const unlockAll = defineAction({
 
 export const cue = defineAction({
   name: 'hue.cue',
+  label: 'Make a room breathe',
   description:
     "Makes a room's lights breathe, without changing them: once (short) or for 15 seconds (long). A room under a lock isn't cued.",
   input: z.object({
