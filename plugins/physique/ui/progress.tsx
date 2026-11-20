@@ -201,7 +201,7 @@ function Body({ p, checkins }: { p: ProgressT; checkins: readonly Checkin[] }) {
 const H = 140
 const LEFT = 34
 const RIGHT = 28
-const TOP = 14
+const TOP = 18
 const AXIS = 16
 
 /** Runs of consecutive weeks with a value, so an empty week leaves a gap in the line. */
@@ -263,10 +263,10 @@ export function WeeksChart(props: {
         aria-label={label}
         style={{ display: 'block', overflow: 'visible' }}
       >
-        <text x={0} y={8} style={axisText}>
+        <text x={0} y={6} style={axisText}>
           {unit}
         </text>
-        <text x={width} y={8} textAnchor="end" style={axisText}>
+        <text x={width} y={6} textAnchor="end" style={axisText}>
           /10
         </text>
         {[0, 0.5, 1].map((f) => {
@@ -494,6 +494,8 @@ const pair: CSSProperties = {
   display: 'grid',
   gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
   gap: 6,
+  // Two tiles at most 200 px wide each, so the wide hub page doesn't blow them up.
+  maxWidth: 406,
   marginTop: 8,
 }
 
