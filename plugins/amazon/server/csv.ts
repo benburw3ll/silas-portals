@@ -152,8 +152,10 @@ const toIso = (raw: string): string | null => {
 const minorDigits = (currency: string | null): number => {
   if (currency === null) return 2
   try {
-    return new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions()
-      .maximumFractionDigits
+    return (
+      new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions()
+        .maximumFractionDigits ?? 2
+    )
   } catch {
     return 2
   }
