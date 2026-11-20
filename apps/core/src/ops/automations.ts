@@ -125,20 +125,21 @@ export function formatDryRun(d: DryRun): string[] {
         : `, payload (${t.payload.from}) ${t.payload.matches ? 'matches' : "doesn't match"}`) +
       (t.next === undefined ? '' : `, next ${t.next ?? 'never'}`),
     `  today: ${sun}`,
+    // Numbered from 1, as the verdict above names them ("condition 1 is false").
     ...d.conditions.map(
-      (c) =>
-        `  ${c.at}: ${c.holds ? 'true' : 'false'}, read ${show(c.value)}` +
+      (c, i) =>
+        `  condition ${String(i + 1)}: ${c.holds ? 'true' : 'false'}, read ${show(c.value)}` +
         (c.ageSeconds === undefined ? '' : `, ${String(c.ageSeconds)} s old`) +
         (c.why === undefined ? '' : ` (${c.why})`),
     ),
     `  limits: cooldown ${String(d.limits.cooldownLeftSeconds)} s left of ${String(d.limits.cooldownSeconds)}, ` +
       `${String(d.limits.runsThisHour)} of ${String(d.limits.maxRunsPerHour)} runs this hour`,
-    ...d.actions.map((a) =>
+    ...d.actions.map((a, i) =>
       'alert' in a
-        ? `  ${a.at}: alert`
+        ? `  action ${String(i + 1)}: alert`
         : 'nudge' in a
-          ? `  ${a.at}: nudge ${a.nudge}, ${!a.known ? 'not declared here' : a.on ? 'on' : 'off'}`
-          : `  ${a.at}: ${a.call} ${show(a.input)}; ${a.fits ? 'fits' : `doesn't fit (${a.issues.join('; ')})`}, ` +
+          ? `  action ${String(i + 1)}: nudge ${a.nudge}, ${!a.known ? 'not declared here' : a.on ? 'on' : 'off'}`
+          : `  action ${String(i + 1)}: ${a.call} ${show(a.input)}; ${a.fits ? 'fits' : `doesn't fit (${a.issues.join('; ')})`}, ` +
             `${a.loaded ? 'loaded' : 'not loaded'}, ${a.automatable ? 'may be automated' : 'may not be automated'}`,
     ),
   ]

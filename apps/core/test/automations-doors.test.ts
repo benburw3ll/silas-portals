@@ -167,7 +167,7 @@ describe('an automation in GET /v1/automations (#159)', () => {
       ...{ cooldownSeconds: 0, maxRunsPerHour: 60 },
     }
     const rest =
-      'if bell id is front and lamps on in the latest "zorbulon updated" is above 0: dim all'
+      'if bell id is front and lamps on in the latest "zorbulon updated" is above 0: zorbulon dim all'
     expect(summarize(spec, targets(false))).toBe(`When "zorbulon bell pressed" comes, ${rest}`)
     expect(summarize(spec, targets(true))).toBe(`On each press of a synthetic bell, ${rest}`)
   })

@@ -48,11 +48,12 @@ export function nameWords(name: string): string {
 export const fieldWords = (path: string): string => path.split('.').map(words).join(' ')
 
 /**
- * An action as the owner reads it, mid-sentence: its contract's label, else its name without the
- * portal as words ("hue.lightFor" is "light for").
+ * An action as the owner reads it, mid-sentence: its contract's label, else its name as words,
+ * its portal first, so two portals' actions never read the same ("gratitude.add" is "gratitude
+ * add", "meal.today" is "meal today").
  */
 export const actionName = (name: string, label: string | undefined): string =>
-  label === undefined ? words(name.slice(name.indexOf('.') + 1)) : lower(label)
+  label === undefined ? nameWords(name) : lower(label)
 
 /** A `{ param }` is named by its label; anything else is the spec's own constant. */
 function shown(v: unknown, spec: AutomationSpec): string {
