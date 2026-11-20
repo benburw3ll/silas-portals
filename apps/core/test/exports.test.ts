@@ -62,6 +62,32 @@ describe('ExportService', () => {
     await expect(stat(join(a, 'Notes', 'log', 'notes.csv.tmp'))).rejects.toThrow()
   })
 
+  it('makes a name Windows refuses into a safe folder, the same for write, read and remove', async () => {
+    const own = join(tmp, 'own')
+    await mkdir(own)
+    const ex = new ExportService({
+      folders: () => [a],
+      portalFolder: (id) => Promise.resolve(id === 'zorb' ? own : null),
+      log: silentLogger(),
+    }).forPlugin('zorb', 'Zorb: Notes?.')
+    // Its own folder is reached too, beside the export folder.
+    expect(await ex.write('one.csv', 'x')).toEqual([
+      { folder: 0, status: 'written' },
+      { folder: OWN_FOLDER, status: 'written' },
+    ])
+    expect(await readdir(a)).toEqual(['Zorb- Notes-'])
+    expect(await text(join(a, 'Zorb- Notes-', 'one.csv'))).toBe('x')
+    expect(new TextDecoder().decode((await ex.read('one.csv')) ?? undefined)).toBe('x')
+    // remove() throws only for a path that isn't relative (the SDK's word): this one deletes.
+    await ex.remove('one.csv')
+    expect(await readdir(join(a, 'Zorb- Notes-'))).toEqual([])
+    expect(await readdir(own)).toEqual([])
+    // A reserved device name gets a folder of its own, never the device.
+    const con = service([a]).forPlugin('con', 'CON')
+    expect(await con.write('two.csv', 'y')).toEqual([{ folder: 0, status: 'written' }])
+    expect(await text(join(a, 'CON-', 'two.csv'))).toBe('y')
+  })
+
   it('reads from the first folder only', async () => {
     const ex = service([a, b]).forPlugin('notes', 'Notes')
     await ex.write('x.txt', 'hi')
