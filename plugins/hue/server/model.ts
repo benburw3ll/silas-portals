@@ -3,7 +3,7 @@
 // what the widget shows.
 import type { z } from 'zod'
 import { stateHex } from '../colour.ts'
-import type { Dashboard, Light, Room, status } from '../contract.ts'
+import type { Dashboard, Light, Room, RunningEffect, status } from '../contract.ts'
 import type { BridgeGroup, BridgeLight, BridgeScene } from './bridge.ts'
 
 export type Groups = Record<string, BridgeGroup>
@@ -189,6 +189,8 @@ export interface DashboardInput {
   onSince: ReadonlyMap<string, string>
   updatedAt: string | null
   error: string | null
+  /** The animations running now (#938). */
+  effects?: readonly RunningEffect[]
 }
 
 /** What the widget shows, as v0.1's widget lays it out (Build and Apply in hue-widget.ps1). */
@@ -237,6 +239,7 @@ export function dashboardOf(input: DashboardInput): Dashboard {
     lightsTotal,
     error: input.error,
     updatedAt: input.updatedAt,
+    effects: [...(input.effects ?? [])],
   }
 }
 

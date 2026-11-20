@@ -272,7 +272,7 @@ describe('the running core', () => {
       example: ['example.heartbeat'],
       gratitude: ['gratitude.export', 'gratitude.prompts'],
       // With no bridge secret, Hue's poll only records why; Ring and WHOOP without a token too.
-      hue: ['hue.poll'],
+      hue: ['hue.poll', 'hue.effects'],
       meal: ['meal.turn_day', 'meal.export'],
       physique: ['physique.export', 'physique.appearance'],
       'quit-that': ['quit-that.cues'],

@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { AlertsPage } from './AlertsPage.tsx'
 import { Health, ProposalsView, useCoreGet } from './api.ts'
 import { SilasPage } from './AssistantPage.tsx'
 import { AutomationsPage } from './AutomationsPage.tsx'
@@ -39,6 +40,7 @@ interface HubPage {
 /** The owner's pages, in the rail's order (route.ts, `OWNER_PAGE_IDS`). */
 const OWNER_PAGES: Record<OwnerPageId, HubPage> = {
   portals: { label: 'Portals', Page: PortalsPage },
+  alerts: { label: 'Alerts', Page: AlertsPage },
   desktop: { label: 'Desktop', Page: DesktopPage },
   automations: { label: 'Automations', Page: AutomationsPage },
   silas: { label: 'Silas', Page: SilasPage },

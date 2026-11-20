@@ -1,0 +1,168 @@
+/* The Alerts page (#937; docs/design/v1-screens.md, section 7). The rows are the Automations page's
+   (AutomationsPage.module.css); this file holds the delivery strip, the row's controls and the
+   removed fold. Colour carries state only: amber for what waits on the owner, red for an error. */
+
+/* Delivery: one hairline panel, Telegram's state, then the fields in one wrapping line. */
+.strip {
+  display: grid;
+  gap: 10px;
+  padding: var(--wb-card-padding);
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-card-radius);
+  background: var(--wb-card-bg);
+}
+
+.telegram {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: end;
+}
+
+.time input {
+  width: 112px;
+}
+
+.number input {
+  width: 84px;
+}
+
+/* A field with its unit after it: "30 min". */
+.unit {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--wb-text-muted);
+}
+
+.section {
+  display: grid;
+  gap: 8px;
+}
+
+/* A section's small capitals with a control at the right, on the same rule. */
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: end;
+}
+
+.sectionHead > h2 {
+  flex: 1;
+  margin-bottom: 9px;
+}
+
+.quiet select {
+  min-width: 180px;
+}
+
+/* One line of what an alert says, until it is opened. */
+.clamp {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.controls {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+}
+
+/* The ×: quiet until pointed at, the focus ring on the keyboard. */
+.remove {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  place-items: center;
+  border: none;
+  border-radius: var(--wb-control-radius);
+  background: none;
+  color: var(--wb-text-faint);
+  font: 16px/1 var(--wb-font-ui);
+  cursor: pointer;
+}
+
+.remove:hover:not(:disabled) {
+  background: var(--wb-control-hover-bg);
+  color: var(--wb-text);
+}
+
+.remove:focus-visible {
+  box-shadow: var(--wb-focus);
+  outline: none;
+}
+
+.remove:disabled {
+  cursor: default;
+}
+
+/* An open row's options and its quiet hours, in one wrapping line. */
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: end;
+  margin-top: 10px;
+}
+
+/* "Removed “…”." with Undo: plain words, no tone. */
+.undo {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  color: var(--wb-text-secondary);
+  font-size: 13px;
+}
+
+/* The removed alerts, folded at the foot. */
+.removed > summary {
+  color: var(--wb-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.removed > summary:focus-visible {
+  border-radius: 4px;
+  box-shadow: var(--wb-focus);
+  outline: none;
+}
+
+.removed > ul {
+  margin-top: 8px;
+}
+
+.gone {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.goneText {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  min-width: 0;
+  color: var(--wb-text-secondary);
+  font-size: 13px;
+}
+
+.goneText b {
+  font-weight: 600;
+}
+
+.goneText > span {
+  margin: 0;
+}

@@ -5,6 +5,7 @@
 /** The owner's pages, in the rail's order. */
 export const OWNER_PAGE_IDS = [
   'portals',
+  'alerts',
   'desktop',
   'automations',
   'silas',
@@ -13,7 +14,7 @@ export const OWNER_PAGE_IDS = [
   'system',
 ] as const
 export type OwnerPageId = (typeof OWNER_PAGE_IDS)[number]
-/** The design system's gallery is a dev hub's eighth page (#587). */
+/** The design system's gallery is a dev hub's last page (#587). */
 export type PageId = OwnerPageId | 'gallery'
 
 /** The pages of the old tab row and where they went (#613). */

@@ -12,6 +12,12 @@ const ICONS: Record<PageId, ReactNode> = {
       <circle cx="17" cy="17" r="3.2" />
     </>
   ),
+  alerts: (
+    <>
+      <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2.5h-15Z" />
+      <path d="M12 3v2M10.3 20.5a2 2 0 0 0 3.4 0" />
+    </>
+  ),
   desktop: (
     <>
       <rect x="3" y="4.5" width="18" height="12" rx="1.5" />

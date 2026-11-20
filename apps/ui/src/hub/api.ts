@@ -343,6 +343,8 @@ export const AlertView = z.object({
   active: z.number(),
   /** What it does when raised in quiet hours (#209). */
   quiet: z.enum(QUIET_MODES),
+  /** The owner took it off the Alerts page (#937): it never sends until restored. */
+  removed: z.boolean().catch(false),
 })
 export type AlertView = z.output<typeof AlertView>
 

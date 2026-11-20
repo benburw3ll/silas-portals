@@ -113,6 +113,8 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        go (six at most).
   alerts list                          Each alert: on or off, its options, and how many are active.
   alerts on|off <name>                 Switch an alert on or off; it applies at once.
+  alerts remove|restore <name>         Take a portal's alert off the hub's Alerts page, so it
+                                       never sends, or bring it back as it was.
   alerts set <name> <option>=<value>...
                                        Change an alert's options, such as hours=3, and what it
                                        does in quiet hours: quiet=send|hold|drop (hold).
@@ -377,6 +379,16 @@ async function run(args: readonly string[]): Promise<number> {
     settings.length === 0
   ) {
     console.log(formatAlert(await setAlert(config, alertName, { on: sub === 'on' })).join('\n'))
+    return 0
+  }
+  if (
+    command === 'alerts' &&
+    (sub === 'remove' || sub === 'restore') &&
+    alertName !== undefined &&
+    settings.length === 0
+  ) {
+    const patch = { removed: sub === 'remove' }
+    console.log(formatAlert(await setAlert(config, alertName, patch)).join('\n'))
     return 0
   }
   if (command === 'alerts' && sub === 'set' && alertName !== undefined && settings.length > 0) {

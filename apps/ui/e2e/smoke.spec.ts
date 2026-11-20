@@ -330,9 +330,6 @@ test('the Silas page shows the exact prompt, and “Try it” answers through co
   await expect(page.getByRole('region', { name: 'Telegram' })).toContainText(
     'Switched with cli telegram enable and disable.',
   )
-  // The Alerts card read core's delivery settings (#209), so its fields are there.
-  await expect(page.getByRole('switch', { name: 'Quiet hours' })).toBeVisible()
-  await expect(page.getByLabel('Most alerts an hour')).toBeVisible()
   // The dev core answers with the fake AI client, so nothing is spent.
   await page.getByLabel('Message to the assistant').fill('Hello?')
   await page.getByRole('button', { name: 'Ask' }).click()
@@ -345,6 +342,22 @@ test('the Silas page shows the exact prompt, and “Try it” answers through co
   await expect(page.getByRole('region', { name: 'Waiting for your yes' })).toContainText(
     'No experiments waiting for your yes.',
   )
+})
+
+test('the Alerts page reads core’s delivery settings and lists the alerts by portal', async ({
+  page,
+}) => {
+  await page.goto('/hub.html#/alerts')
+  const nav = page.getByRole('navigation', { name: 'Hub pages' })
+  await expect(nav.getByRole('link', { name: 'Alerts' })).toHaveAttribute('aria-current', 'page')
+  // The delivery strip read core's settings (#209), so its fields are there.
+  await expect(page.getByRole('switch', { name: 'Quiet hours' })).toBeVisible()
+  await expect(page.getByLabel('Most alerts an hour')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'From portals' })).toBeVisible()
+  // The Silas page has no Alerts card any more (#937).
+  await nav.getByRole('link', { name: 'Silas' }).click()
+  await expect(page.getByLabel('System prompt')).toBeVisible()
+  await expect(page.getByLabel('Most alerts an hour')).toHaveCount(0)
 })
 
 test('core serves the pages, never cached and under a strict policy', async ({ page }) => {
