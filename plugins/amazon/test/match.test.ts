@@ -47,6 +47,32 @@ describe('rankUsual', () => {
     expect(asins('cereal')).toEqual([])
   })
 
+  it('allows no edit on short words, and edits only when nothing matches as written', () => {
+    const shelf = [
+      product('B000000011', 'Example Tomato Paste, 6 oz', 3),
+      product('B000000012', 'Example Floor Cleaner Spray, 32 fl oz', 3),
+      product('B000000013', 'Example Vanilla Wafer Cookies, 11 oz', 3),
+      product('B000000014', 'Example Salted Butter, 1 lb', 1),
+      product('B000000015', 'Example Pancake Batter Mix, 2 lb', 9),
+      FLORETS,
+    ]
+    const on = (q: string): string[] => rankUsual(q, shelf, 10).map((p) => p.asin)
+    for (const q of ['pasta', 'flour', 'water']) expect(on(q)).toEqual([])
+    expect(on('brocolli')).toEqual([FLORETS.asin])
+    expect(on('butter')).toEqual(['B000000014'])
+  })
+
+  it('prefers the product named for the word: milk is the milk, not the milk chocolate', () => {
+    const shelf = [
+      product('B000000021', 'Example Milk Chocolate Bar, 3.5 oz', 9),
+      product('B000000022', 'Example Whole Milk, 1 gal', 3),
+      OAT_MILK,
+    ]
+    const on = (q: string): string[] => rankUsual(q, shelf, 10).map((p) => p.asin)
+    expect(on('milk')).toEqual(['B000000022', OAT_MILK.asin, 'B000000021'])
+    expect(on('oat milk')).toEqual([OAT_MILK.asin])
+  })
+
   it('puts the product with that ASIN first', () => {
     expect(asins('b000000006')).toEqual([TOMATOES.asin])
   })

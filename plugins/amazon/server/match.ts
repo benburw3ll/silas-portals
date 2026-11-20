@@ -163,31 +163,62 @@ const FOLD = 3
 const PREFIX = 2
 const FUZZY = 1
 
-/** How well one query word matches one name word: 0 for not at all. */
-const quality = (q: string, n: string): number => {
+/**
+ * How well one query word matches one name word: 0 for not at all. An edit counts only when
+ * `fuzzy`, and only on words of six letters or more (two edits from eight): five-letter words are
+ * too close to each other ("pasta" and "paste", "flour" and "floor", "water" and "wafer").
+ */
+const quality = (q: string, n: string, fuzzy: boolean): number => {
   if (q === n) return EXACT
   const qf = forms(q)
   if (forms(n).some((f) => qf.includes(f))) return FOLD
   if (q.length >= 4 && n.startsWith(q)) return PREFIX
+  if (!fuzzy) return 0
   const qs = singular(q)
-  const max = qs.length >= 8 ? 2 : qs.length >= 5 ? 1 : 0
+  const max = qs.length >= 8 ? 2 : qs.length >= 6 ? 1 : 0
   if (max > 0 && distance(qs, singular(n), max) <= max) return FUZZY
   return 0
 }
 
 /** The query's score for one product name, or null when a word that must match doesn't. */
-const score = (query: readonly string[], name: readonly string[]): number | null => {
+const score = (
+  query: readonly string[],
+  name: readonly string[],
+  fuzzy: boolean,
+): number | null => {
   const needed = query.filter((w) => !WEAK.has(w))
   // Weak words alone ("organic") never make a match.
   if (needed.length === 0) return null
   let total = 0
   for (const q of query) {
     let best = 0
-    for (const n of name) best = Math.max(best, quality(q, n))
+    for (const n of name) best = Math.max(best, quality(q, n, fuzzy))
     if (best === 0 && !WEAK.has(q)) return null
     total += best
   }
   return total
+}
+
+/** Where a product name's parts split: "Oat Milk, Original", "Peanut Butter (Creamy)". */
+const PARTS = /[,;:()[\]|/]| - /
+
+/**
+ * The word a product name is about: the last strong word of its first part, sizes gone
+ * ("Example Whole Milk, 1 gal" is milk; "Example Milk Chocolate Bar, 3.5 oz" is a bar).
+ */
+const headOf = (name: string): string | undefined => {
+  for (const part of name.split(PARTS)) {
+    const ws = tokens(part).filter((w) => !WEAK.has(w))
+    if (ws.length > 0) return ws[ws.length - 1]
+  }
+  return undefined
+}
+
+/** Whether the query's last word is the name's head: exactly, as a plural, or (fuzzy) an edit. */
+const isHead = (last: string, head: string | undefined, fuzzy: boolean): boolean => {
+  if (head === undefined) return false
+  const m = quality(last, head, fuzzy)
+  return m === EXACT || m === FOLD || m === FUZZY
 }
 
 const byUsage = (a: Product, b: Product): number =>
@@ -196,16 +227,27 @@ const byUsage = (a: Product, b: Product): number =>
   (b.lastAt < a.lastAt ? -1 : b.lastAt > a.lastAt ? 1 : 0) ||
   (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
 
+/** One product that matched, whether it is named for the query's last word, and how well. */
+interface Match {
+  product: Product
+  head: boolean
+  score: number
+}
+
 /**
  * The products that match `query` ("broccoli", "oat milk", an ASIN, a misspelling such as
  * "brocolli"), best match first, then most orders, then most recent; at most `limit`. A query
  * that matches nothing gives [].
  *
  * Every word of the query must match a word of the name (but "organic" and its like are
- * optional): exactly, as a plural ("tomato" for "tomatoes"), as the start of a word of four
- * letters or more ("choc"), or within one edit (five letters or more) or two (eight or more).
- * Better matches rank first, then the product bought in the most orders, the most units, the
- * most recently.
+ * optional): exactly, as a plural ("tomato" for "tomatoes") or as the start of a word of four
+ * letters or more ("choc"). Only when no product matches so may a misspelling: within one edit
+ * (six letters or more) or two (eight or more), so "brocolli" is broccoli but "pasta" is never
+ * tomato paste.
+ *
+ * A product named for the query's last word ranks first: "milk" is "Whole Milk" before "Milk
+ * Chocolate Bar", however much more chocolate was bought. Then better matches, then the product
+ * bought in the most orders, the most units, the most recently.
  */
 export const rankUsual = (
   query: string,
@@ -218,15 +260,25 @@ export const rankUsual = (
     ? products.find((p) => p.asin.toUpperCase() === q.toUpperCase())
     : undefined
   const wanted = tokens(q)
-  const scored: { product: Product; score: number }[] = []
-  if (wanted.length > 0) {
+  const strong = wanted.filter((w) => !WEAK.has(w))
+  const last = strong[strong.length - 1]
+  const match = (fuzzy: boolean): Match[] => {
+    const out: Match[] = []
+    if (last === undefined) return out
     for (const product of products) {
       if (product === byAsin) continue
-      const s = score(wanted, tokens(product.name))
-      if (s !== null) scored.push({ product, score: s })
+      const s = score(wanted, tokens(product.name), fuzzy)
+      if (s !== null)
+        out.push({ product, head: isHead(last, headOf(product.name), fuzzy), score: s })
     }
+    return out
   }
-  scored.sort((a, b) => b.score - a.score || byUsage(a.product, b.product))
+  // Misspellings only when nothing matches as written: an edit never adds a near-miss product.
+  let scored = match(false)
+  if (scored.length === 0 && byAsin === undefined) scored = match(true)
+  scored.sort(
+    (a, b) => Number(b.head) - Number(a.head) || b.score - a.score || byUsage(a.product, b.product),
+  )
   const ranked = scored.map((s) => s.product)
   return (byAsin === undefined ? ranked : [byAsin, ...ranked]).slice(0, limit)
 }
@@ -253,7 +305,7 @@ export const productTerms = (names: readonly string[], max: number): string[] =>
   for (const name of names) {
     const found = new Set<string>()
     // A pair never spans a comma or a bracket: "Oat Milk, Original" gives "oat milk" only.
-    for (const part of name.split(/[,;:()[\]|/]| - /)) {
+    for (const part of name.split(PARTS)) {
       const ws = words(part)
       ws.forEach((w, i) => {
         if (usable(w, 4)) found.add(w)
