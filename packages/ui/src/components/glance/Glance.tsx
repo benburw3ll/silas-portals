@@ -20,6 +20,7 @@ import {
   URGENT_LINK,
   type GlanceState,
 } from './state.ts'
+import { isFigure, LineText } from './text.tsx'
 
 /** A slot's size in logical pixels; the renderer fills it exactly. */
 export interface GlanceRect {
@@ -152,19 +153,36 @@ function StateCard({
   )
 }
 
-/** `line`: the compact line's anatomy, a tone dot, one value and a short state text. */
+/**
+ * `line`: the compact line's anatomy, a tone dot, one value and a short state text. A figure
+ * ("182.4 lb") sits in the number face with its state beside it; a sentence (a portal's daily
+ * line, #749) sits in the UI face on up to two lines, cut between words, the whole on hover.
+ */
 export function GlanceLine({ payload, ...base }: GlanceLineProps) {
+  const figure = payload !== null && isFigure(payload.value)
   return (
     <Frame shape="line" base={base}>
       {base.state === 'ready' && payload !== null ? (
-        <p className={styles.line}>
+        <p className={styles.line} data-text={figure ? 'figure' : 'sentence'}>
           <span
             className={styles.dot}
             style={{ background: `var(--wb-tone-${payload.tone})` }}
             aria-hidden
           />
-          <span className={styles.value}>{payload.value}</span>
-          <span className={styles.detail}>{payload.state}</span>
+          {figure ? (
+            <>
+              <span className={styles.value}>{payload.value}</span>
+              <span className={styles.lineState}>{payload.state}</span>
+            </>
+          ) : (
+            <span
+              className={styles.sentence}
+              title={payload.state === '' ? payload.value : `${payload.value} · ${payload.state}`}
+            >
+              <LineText text={payload.value} />
+              {payload.state !== '' && <span className={styles.tail}> {payload.state}</span>}
+            </span>
+          )}
         </p>
       ) : (
         <StateCard shape="line" base={base} />

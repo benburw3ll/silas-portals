@@ -44,6 +44,22 @@ for (const plugin of ['example', 'weight']) {
     expect(look?.sideways).toBeLessThanOrEqual(0)
     expect(look?.scrolls).toBe('auto')
     expect(look?.room).toBe(40)
+    if (plugin === 'weight') {
+      // #750: the chart follows the pane. The sparkline's box is the figure's less the axis
+      // column (40 px), so its last point ends above its last date at the right edge.
+      const spark = pane.locator('figure svg')
+      await expect
+        .poll(async () =>
+          spark.evaluate((svg) => {
+            const figure = svg.closest('figure')
+            if (figure === null) return null
+            const box = svg.getBoundingClientRect().width
+            return figure.getBoundingClientRect().width - box
+          }),
+        )
+        .toBeLessThanOrEqual(41)
+      expect(await spark.evaluate((svg) => svg.getBoundingClientRect().width)).toBeGreaterThan(500)
+    }
     // A long subtitle ends in an ellipsis: the body measures no wider than the pane, so the shell
     // keeps it there (the shell moves a body measured wider to the outside stage).
     const long = await pane.evaluate((el) => {

@@ -26,8 +26,7 @@
 
 .num,
 .clock,
-.kbd,
-.value {
+.kbd {
   font-family: var(--wb-font-number);
   font-variant-numeric: tabular-nums;
 }
@@ -232,13 +231,16 @@ button.ticker {
   scrollbar-width: thin;
 }
 
+/* A row (#749): its value sits at the right when it fits beside the name, else on the row's next
+   line, so the row grows and the name is never cut. */
 .row {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 0 10px;
   width: 100%;
-  height: var(--row-h);
+  min-height: var(--row-h);
   padding: 0 8px;
   border: 0;
   border-radius: var(--wb-control-radius);
@@ -255,11 +257,9 @@ button.ticker {
   color: var(--wb-text);
 }
 
+/* The portal's name, whole: it takes its own width, and the kept mark sits after it. */
 .name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: none;
   white-space: nowrap;
 }
 
@@ -275,11 +275,14 @@ button.ticker {
   cursor: default;
 }
 
+/* The value, already cut between words to one row's width (RAIL_VALUE_CHARS); a figure adds .num. */
 .value {
-  max-width: 50%;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   font-size: 11.5px;
   color: var(--wb-text-muted);
+  text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

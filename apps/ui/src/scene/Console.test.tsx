@@ -4,6 +4,8 @@
 // testing.ts and a fake clock at noon on an invented day.
 import { CoreProvider, createQueryClient } from '@silas/sdk/react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { consoleRects } from './console.ts'
 import { Scene, type Rects } from './Scene.tsx'
@@ -138,6 +140,48 @@ describe('the console (#697)', () => {
       expect(nth(list, 3).textContent).toBe('Portal CSet up')
     })
     expect(nameOf(nth(list, 20))).toBe('Overview')
+  })
+
+  it('shows a value whole or cut between words with the whole on hover, numbers in the number face, and never cuts a name (#749)', async () => {
+    const sentence = 'Polished 2 of 5 Zorbulons since breakfast, as last seen.'
+    const values = { 'portal-a': sentence, 'portal-b': '182.4 lb' }
+    const names = { 'portal-a': 'Zorbulon Workshop' }
+    renderConsole({ views: true, values, names, kept: ['portal-a'] })
+    await waitFor(() => {
+      expect(rows()).toHaveLength(21)
+    })
+    const valueOf = (row: HTMLElement) => row.querySelector('[data-text]')
+    const [a, b] = [nth(rows(), 0), nth(rows(), 1)]
+    // A sentence: the UI face, cut between words to one row's width, the whole as its title,
+    // and only the numbers inside it in the number face.
+    expect(valueOf(a)?.getAttribute('data-text')).toBe('sentence')
+    expect(valueOf(a)?.textContent).toBe('Polished 2 of 5 Zorbulons…')
+    expect(valueOf(a)?.getAttribute('title')).toBe(sentence)
+    expect([...(valueOf(a)?.querySelectorAll('span') ?? [])].map((s) => s.textContent)).toEqual([
+      '2',
+      '5',
+    ])
+    // A figure: whole, in the number face, no title.
+    expect(valueOf(b)?.getAttribute('data-text')).toBe('figure')
+    expect(valueOf(b)?.textContent).toBe('182.4 lb')
+    expect(valueOf(b)?.hasAttribute('title')).toBe(false)
+    // The name is whole, with the kept mark after it.
+    expect(nameOf(a)).toBe('Zorbulon Workshop')
+    expect(a.querySelector('span + [role="img"]')).not.toBeNull()
+    // The sheet (jsdom lays nothing out): the name is never cut, the value sits at the right or
+    // takes the row's next line, and no rule sets a fixed width on the row's parts.
+    const css = await readFile(join(import.meta.dirname, 'Console.module.css'), 'utf8')
+    const rule = (selector: string) =>
+      css
+        .split('}')
+        .find((block) => block.includes(`\n${selector} {`))
+        ?.split('{')[1] ?? ''
+    expect(rule('.name')).not.toMatch(/text-overflow|overflow|max-width|width/)
+    expect(rule('.row')).toMatch(/flex-wrap: wrap/)
+    expect(rule('.row')).toMatch(/min-height: var\(--row-h\)/)
+    expect(rule('.row')).not.toMatch(/\n\s+height:/)
+    expect(rule('.value')).toMatch(/text-align: right/)
+    expect(rule('.value')).not.toMatch(/max-width/)
   })
 
   it('keeps the console’s rectangle with 20 portals as with 2, opened by the page with no shell', async () => {

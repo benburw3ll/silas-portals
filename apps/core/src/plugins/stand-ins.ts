@@ -63,10 +63,22 @@ export function standIns(
 /** A stand-in's glyph and views, as GlanceService.views answers; it always has a widget. */
 export const standInViews = (s: StandIn) => sceneOf(s.scene, true)
 
+/**
+ * A sentence-length line (#749), as a portal without a line view of its own shows its daily line:
+ * every third stand-in has it, so a dev home shows how the tiles and the rail hold one.
+ */
+export const STAND_IN_SENTENCE = 'Polished 2 of 5 Zorbulons since breakfast, as last seen.'
+
+/** The stand-in's number, from its id. */
+const numberOf = (s: StandIn) => Number(s.id.slice(STAND_IN_OF.length + 1))
+
 /** Invented payloads, one per shape, made in memory and checked against the shape. */
 function payload(shape: GlanceShape, s: StandIn, now: Date): unknown {
   const raw = {
-    line: { value: s.name, state: 'Ready', tone: 'neutral' },
+    line:
+      numberOf(s) % 3 === 0
+        ? { value: STAND_IN_SENTENCE, state: '', tone: 'neutral' }
+        : { value: s.name, state: 'Ready', tone: 'neutral' },
     still: { blob: null, caption: 'A Zorbulon, invented', state: 'Still' },
     graph: {
       points: Array.from({ length: 7 }, (_, i) => ({

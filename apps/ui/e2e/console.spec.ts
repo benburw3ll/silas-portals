@@ -27,6 +27,19 @@ test('the scene page draws the console: strip, rail and summary, and Escape clos
     return f !== undefined && f.top >= r.top && f.bottom <= r.bottom && f.right <= r.right
   })
   expect(foot).toBe(true)
+  // #749: no row and none of its parts scrolls sideways: the name is whole, the value fits.
+  const cut = await rail.evaluate((nav) =>
+    [...nav.querySelectorAll<HTMLElement>('button')]
+      .filter(
+        (row) =>
+          row.scrollWidth > row.clientWidth ||
+          [...row.querySelectorAll<HTMLElement>(':scope > span')].some(
+            (part) => part.scrollWidth > part.clientWidth,
+          ),
+      )
+      .map((row) => row.textContent),
+  )
+  expect(cut).toEqual([])
   await expect(page.getByRole('region', { name: 'Overview' })).toContainText('Wants something')
   // Up and Down move between the rows.
   await rail.getByRole('button').first().focus()
