@@ -121,14 +121,36 @@ export function GoalsSection(p: SectionProps) {
                 }}
               />
             </div>
+          ) : w.kind === 'enum' ? (
+            // A choice is a select: "No goal" clears it.
+            <label key={w.field} className={styles.field}>
+              {w.describe}
+              <select
+                value={typeof w.value === 'string' ? w.value : ''}
+                disabled={save.isPending}
+                onChange={(e) => {
+                  const raw = e.currentTarget.value
+                  save.mutate({ wants: { [w.field]: raw === '' ? null : raw } })
+                }}
+              >
+                <option value="">No goal</option>
+                {(w.options ?? []).map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+            </label>
           ) : (
+            // A time is the browser's time field, which gives HH:MM; a number is a number field.
             <label key={w.field} className={styles.field}>
               {w.describe}
               <input
+                type={w.kind === 'time' ? 'time' : 'number'}
                 defaultValue={
                   typeof w.value === 'number' || typeof w.value === 'string' ? String(w.value) : ''
                 }
-                placeholder={w.options?.join(' / ') ?? 'no goal'}
+                placeholder="No goal"
                 disabled={save.isPending}
                 onBlur={(e) => {
                   const raw = e.currentTarget.value.trim()
