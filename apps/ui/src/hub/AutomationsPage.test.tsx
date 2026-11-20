@@ -357,14 +357,19 @@ describe('the Automations page', () => {
           spec: {
             trigger: { event: 'zorbulon.rang' },
             conditions: [],
-            params: { level: { type: 'number', label: 'Level', min: 0, max: 10 } },
+            params: {
+              level: { type: 'number', label: 'Level', min: 0, max: 10 },
+              at: { type: 'time', label: 'Start at' },
+            },
           },
-          values: { level: 4 },
+          values: { level: 4, at: '07:30' },
         }),
       ],
       { refuse: true },
     )
     await open('Zorbulon glow')
+    // A time typed but not yet saved: the refusal of the level leaves it as it is.
+    fireEvent.change(await screen.findByLabelText('Start at'), { target: { value: '08:15' } })
     const box = await screen.findByLabelText('Level value')
     fireEvent.change(box, { target: { value: '9' } })
     fireEvent.keyDown(box, { key: 'Enter' })
@@ -372,6 +377,7 @@ describe('the Automations page', () => {
     await waitFor(() => {
       expect(screen.getByLabelText<HTMLInputElement>('Level value').value).toBe('4')
     })
+    expect(screen.getByLabelText<HTMLInputElement>('Start at').value).toBe('08:15')
   })
 
   it('puts a cleared time back to the saved one and sends nothing', async () => {

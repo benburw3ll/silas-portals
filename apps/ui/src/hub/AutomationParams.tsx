@@ -10,21 +10,23 @@ import { type AutomationParamDef, type AutomationView, ChoicesOutput, coreKey } 
 import { at, AUTOMATIONS, Ok } from './AutomationParts.tsx'
 import own from './AutomationsPage.module.css'
 import styles from './Hub.module.css'
+import { useRefusals } from './refusals.ts'
 
 /** The params block; `onSaved` runs after each save. Nothing when the spec has none. */
 export function AutomationParams({ a, onSaved }: { a: AutomationView; onSaved: () => void }) {
   const client = useCore()
   const queryClient = useQueryClient()
-  // Bumped when a save fails, so each control starts over from the saved value.
-  const [failures, setFailures] = useState(0)
+  // Each refused param starts over from the saved value, and only that one (refusals.ts): another
+  // param the owner is still editing keeps its text.
+  const { tries, refused } = useRefusals()
   const save = useMutation<unknown, CoreError, Record<string, unknown>>({
     mutationFn: (params) => client.request('PATCH', at(a.id), Ok, { body: { params } }),
     onSuccess: () => {
       onSaved()
       return queryClient.invalidateQueries({ queryKey: coreKey(AUTOMATIONS) })
     },
-    onError: () => {
-      setFailures((n) => n + 1)
+    onError: (_err, params) => {
+      refused(...Object.keys(params))
     },
   })
   const params = Object.entries(a.spec?.params ?? {})
@@ -37,7 +39,7 @@ export function AutomationParams({ a, onSaved }: { a: AutomationView; onSaved: (
       <div className={styles.form}>
         {params.map(([name, def]) => (
           <Param
-            key={`${name}:${String(a.values[name])}:${String(failures)}`}
+            key={`${name}:${String(a.values[name])}:${tries(name)}`}
             name={name}
             def={def}
             value={a.values[name]}
