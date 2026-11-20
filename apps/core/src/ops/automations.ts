@@ -14,6 +14,7 @@ import {
   type AutomationView,
   type DryRun,
 } from '../automations/engine.ts'
+import { problemReason } from '../automations/summary.ts'
 import type { Config } from '../config.ts'
 import type { Db } from '../db/client.ts'
 import { EventBus } from '../events/bus.ts'
@@ -176,6 +177,12 @@ export function formatAutomation(a: AutomationView): string[] {
     `${a.id}  ${state}  ${a.source}  last run ${a.lastFiredAt ?? 'never'}`,
     `  ${a.title}${a.description === '' ? '' : `: ${a.description}`}`,
     ...(values === '' ? [] : [`  ${values}`]),
+    // Why it can't run, as the hub and /automations say it (#159), such as no location for the sun;
+    // left out when it only points at the first problem, which the "!" lines below spell out.
+    ...(a.reason === null ||
+    (a.problems[0] !== undefined && a.reason === problemReason(a.problems[0]))
+      ? []
+      : [`  can't run: ${a.reason}`]),
     ...(a.lastSkipAt === null
       ? []
       : [

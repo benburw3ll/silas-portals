@@ -10,9 +10,9 @@ import type { Day } from '../contract.ts'
 import { readPlan } from './plan.ts'
 import { checks, history, state } from './schema.ts'
 import {
-  DAY_TURNS_AT_HOUR,
   dayDate,
   dueOn,
+  mealDayAt,
   mondayOf,
   optionalForPerfect,
   weekdayOf,
@@ -95,7 +95,7 @@ type DayState = { ended: true } | { ended: false; due: Entry[]; done: Set<string
  */
 function mealDayOf(ctx: PluginContext, day: string): string {
   if (day !== ctx.dayOf()) return day
-  return ctx.dayOf(new Date(ctx.now().getTime() - DAY_TURNS_AT_HOUR * 3_600_000))
+  return mealDayAt(ctx.now(), ctx.owner().timeZone)
 }
 
 /**

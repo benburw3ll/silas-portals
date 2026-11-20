@@ -3,7 +3,7 @@
 // with its range buttons, the weekly averages, the logging heatmap and the streak are folded
 // under "More", closed by default.
 import type { CoreError } from '@silas/sdk/client'
-import { useAction, useConnection, useQuery } from '@silas/sdk/react'
+import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   addDays,
   BarChart,
@@ -147,6 +147,8 @@ function compactLine(data: Data | undefined, failed: boolean, offline: boolean):
  * weigh-ins yet, the one next step instead of the nudge for a missed day (#832).
  */
 function TodayLine({ data }: { data: Data }) {
+  // The time on the owner's clock, as "today" is the owner's day, not this screen's.
+  const timeZone = useOwner()?.timeZone
   const entry = data.todayEntry
   if (data.current === null) return <span>Log your first weigh-in below</span>
   if (entry === null) return <span style={tone('warn')}>No weigh-in today</span>
@@ -154,6 +156,7 @@ function TodayLine({ data }: { data: Data }) {
   const at = new Date(entry.loggedAt).toLocaleTimeString('en-US', {
     hour: 'numeric',
     minute: '2-digit',
+    ...(timeZone === undefined ? {} : { timeZone }),
   })
   return <span>Weighed today at {at}</span>
 }

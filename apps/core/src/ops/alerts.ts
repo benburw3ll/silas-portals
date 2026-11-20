@@ -13,6 +13,7 @@ import {
   type Delivery,
   type QuietMode,
 } from '../alerts/delivery.ts'
+import { CORE_ALERTS } from '../alerts/core-alerts.ts'
 import { AlertService, type AlertView, type AlertsView } from '../alerts/service.ts'
 import { AlertSettingError, type AlertPatch } from '../alerts/settings.ts'
 import type { Config } from '../config.ts'
@@ -27,10 +28,15 @@ import type { Db } from '../db/client.ts'
 const loaded = (db: Db, config: Config, plugins: readonly PluginDef[]) =>
   new PortalSwitches(db, plugins, config.devPlugins).on()
 
-/** The alert service over the data home, for reading and changing settings; it sends nothing. */
+/**
+ * The alert service over the data home, for reading and changing settings; it sends nothing. Its
+ * alerts are the ones the hub lists: the running portals', then core's own (CORE_ALERTS), so
+ * `downtimeMinutes` of core.back is set here too, and a remove of one of core's is refused in
+ * words rather than as an unknown alert.
+ */
 function service(db: Db, plugins: readonly PluginDef[]): AlertService {
   return new AlertService({
-    defs: plugins.flatMap((p) => p.alerts),
+    defs: [...plugins.flatMap((p) => p.alerts), ...CORE_ALERTS],
     db,
     telegram: new TelegramStore(db),
     client: new FakeTelegramClient(),

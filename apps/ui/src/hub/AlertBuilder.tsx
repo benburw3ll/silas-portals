@@ -53,8 +53,9 @@ export function AlertBuilder({
   const sender = named === '' ? 'Silas' : named
   const [form, setForm] = useState(initial)
   const [refused, setRefused] = useState<string[]>([])
-  const set = (patch: Partial<AlertForm>) => {
-    setForm((f) => ({ ...f, ...patch }))
+  /** A change to the form, or one worked out from the form as it is then (a day's toggle). */
+  const set: Patch = (patch) => {
+    setForm((f) => ({ ...f, ...(typeof patch === 'function' ? patch(f) : patch) }))
   }
   const save = useMutation<unknown, CoreError, AlertForm>({
     mutationFn: (f) => {
@@ -187,7 +188,7 @@ export function AlertBuilder({
   )
 }
 
-type Patch = (patch: Partial<AlertForm>) => void
+type Patch = (patch: Partial<AlertForm> | ((form: AlertForm) => Partial<AlertForm>)) => void
 
 /** Something happens: the portal, its event, and the optional "only if" on its payload. */
 function EventFields({
@@ -388,8 +389,11 @@ function TimeFields({ form, set }: { form: AlertForm; set: Patch }) {
               type="button"
               className={mine.day}
               aria-pressed={on}
+              // From the days as they are then, so two quick presses both land.
               onClick={() => {
-                set({ days: on ? form.days.filter((x) => x !== d) : [...form.days, d] })
+                set((f) => ({
+                  days: f.days.includes(d) ? f.days.filter((x) => x !== d) : [...f.days, d],
+                }))
               }}
             >
               {DAY_WORDS[d]}

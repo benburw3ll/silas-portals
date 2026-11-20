@@ -188,6 +188,16 @@ describe('the Physique widget', () => {
     expect(screen.getByRole('dialog', { name: 'Pose B.jpg' })).toBeTruthy()
   })
 
+  it('says when the advice was judged on the owner’s clock', async () => {
+    const mock = new MockCore().handle(dashboard, () => judged())
+    mock.owner = { ...mock.owner, timeZone: 'Asia/Tokyo' }
+    show(mock)
+    const when = new Date('2026-02-20T08:00:00.000+01:00').toLocaleString(undefined, {
+      timeZone: 'Asia/Tokyo',
+    })
+    await screen.findByText(`Advice  (${when})`, { normalizer: (s) => s })
+  })
+
   it('a check-in without photos shows one "No photos" tile', async () => {
     const d = judged()
     show(

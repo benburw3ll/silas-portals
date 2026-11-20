@@ -6,6 +6,7 @@ import { WebSocketServer } from 'ws'
 import { CapsStore } from './ai/caps.ts'
 import type { AiService } from './ai/service.ts'
 import { createAiService } from './ai/setup.ts'
+import { CORE_ALERTS } from './alerts/core-alerts.ts'
 import { AlertService, alertsJob } from './alerts/service.ts'
 import { AUTOMATION_ALERT, AUTOMATION_STOPPED, AutomationEngine } from './automations/engine.ts'
 import { MasterStore, wantsOf } from './masters/masters.ts'
@@ -318,7 +319,7 @@ async function startLocked(
       () => nudgeEngine,
     )
     alerts = new AlertService({
-      defs: [...registry.alerts, ...nudgeDefs, BACK_ALERT, AUTOMATION_ALERT, AUTOMATION_STOPPED],
+      defs: [...registry.alerts, ...nudgeDefs, ...CORE_ALERTS],
       hidden: nudgeDefs.map((d) => d.name),
       db,
       telegram: telegramStore,

@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { AutomationView } from '../src/automations/engine.ts'
 import { availability, summarize } from '../src/automations/summary.ts'
+import { formatAutomation } from '../src/ops/automations.ts'
 import { automationsReply, MAX_LISTED, type AutomationsDoor } from '../src/telegram/automations.ts'
 import type { SendMessage, TgUpdate } from '../src/telegram/client.ts'
 import { testApp, type TestApp } from './helpers.ts'
@@ -171,6 +172,21 @@ describe('an automation in GET /v1/automations (#159)', () => {
     expect(summarize(spec, targets(false))).toBe(`When "zorbulon bell pressed" comes, ${rest}`)
     expect(summarize(spec, targets(true))).toBe(`On each press of a synthetic bell, ${rest}`)
   })
+
+  it('counts a sun trigger’s offset in minutes, one minute in the singular', () => {
+    const none = { event: () => undefined, action: () => undefined, alert: () => undefined }
+    const targets = { ...none, nudge: () => undefined }
+    const at = (offsetMinutes: number): AutomationSpec => ({
+      trigger: { sun: 'sunset', offsetMinutes },
+      conditions: [],
+      actions: [{ call: 'zorbulon.dim_all', input: {} }],
+      params: {},
+      ...{ cooldownSeconds: 0, maxRunsPerHour: 60 },
+    })
+    expect(summarize(at(-1), targets)).toBe('1 minute before sunset: zorbulon dim all')
+    expect(summarize(at(1), targets)).toBe('1 minute after sunset: zorbulon dim all')
+    expect(summarize(at(-15), targets)).toBe('15 minutes before sunset: zorbulon dim all')
+  })
 })
 
 describe('availability (#159)', () => {
@@ -284,5 +300,37 @@ describe('/automations in Telegram (#159)', () => {
     expect(reply.buttons).toHaveLength(MAX_LISTED)
     expect(reply.text).toContain('· last run Mar 20, 2026, 9:00 PM, failed')
     expect(reply.text).toContain('…and 3 more in the hub.')
+  })
+})
+
+describe('cli automations list (#159)', () => {
+  it("says why one can't run, in core's words, and nothing once it can", async () => {
+    const t = await app()
+    expect(formatAutomation(await view(t))).toContain(`  can't run: "Lamp" needs a value.`)
+    await t.call('PATCH', '/v1/automations/zorbulon.bellGlow', {
+      token: t.admin,
+      body: { params: { lamp: 'lampA' } },
+    })
+    const ok = await view(t)
+    expect(formatAutomation(ok).join('\n')).not.toContain("can't run")
+
+    // As core would answer it: the reason from availability(), over the same problems.
+    const as = (spec: AutomationSpec, problems: string[], hasLocation: boolean) => {
+      const loaded = new Set(['zorbulon'])
+      const why = { spec, owner: ok.owner, gone: false, missing: [], problems, loaded, hasLocation }
+      return formatAutomation({ ...ok, spec, problems, ...availability(why) })
+    }
+    if (ok.spec === null) throw new Error('no spec')
+    // No location for a sun trigger: no problem line says it, so the reason does.
+    const sunset = { ...ok.spec, trigger: { sun: 'sunset' as const } }
+    expect(as(sunset, [], false)).toContain(
+      "  can't run: It uses the sun, and no location is set: set one in Settings.",
+    )
+    // A problem core found: its own line says it, once, with no "can't run" pointing at it.
+    const lines = as(ok.spec, ['actions.0.input.lamp: Zorbulon-7 is wrong'], true)
+    expect(lines.filter((l) => l.includes('actions.0.input.lamp'))).toEqual([
+      '  ! actions.0.input.lamp: Zorbulon-7 is wrong',
+    ])
+    expect(lines.join('\n')).not.toContain("can't run")
   })
 })

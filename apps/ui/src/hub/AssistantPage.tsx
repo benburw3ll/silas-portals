@@ -71,6 +71,25 @@ export function SilasPage() {
     },
   })
 
+  /**
+   * After a "Try it" answer. A message may add a rule ("from now on …") with no question, so the
+   * settings are read again and the rule shows. Edits in progress are a copy taken before it, so a
+   * rule core has now that it didn't have before the answer joins them too, and Save keeps it; a
+   * rule the edits removed stays removed.
+   */
+  const answered = () => {
+    const before = new Set((view.data?.settings.rules ?? []).map((r) => r.id))
+    void view.refetch().then(({ data }) => {
+      const added = (data?.settings.rules ?? []).filter((r) => !before.has(r.id))
+      if (added.length === 0) return
+      setDraft((d) => {
+        if (d === null) return d
+        const have = new Set(d.rules.map((r) => r.id))
+        return { ...d, rules: [...d.rules, ...added.filter((r) => !have.has(r.id))] }
+      })
+    })
+  }
+
   return (
     <>
       <h1>Silas</h1>
@@ -88,7 +107,7 @@ export function SilasPage() {
           <QuietCheckCard />
           <DaysCard />
           <PromptCard view={view.data} dirty={dirty} />
-          <TryCard />
+          <TryCard onAnswered={answered} />
         </div>
       )}
       {dirty && (
@@ -710,7 +729,8 @@ function portalLine(out: z.output<typeof AskOutput>['output']): string | null {
   return `Portals: ${which} (${PORTAL_REASON_TEXT[why] ?? why})`
 }
 
-function TryCard() {
+/** `onAnswered`: after each answer, which may have changed the rules. */
+function TryCard({ onAnswered }: { onAnswered: () => void }) {
   const client = useCore()
   const [text, setText] = useState('')
   /** A model picked for the message, or '' to let routing pick. */
@@ -722,6 +742,8 @@ function TryCard() {
   >({
     mutationFn: async (body) =>
       (await client.request('POST', '/v1/actions/assistant.ask', AskOutput, { body })).output,
+    // The answer shows without waiting for the page to read its settings again.
+    onSuccess: onAnswered,
   })
   const reset = useMutation<unknown, CoreError>({
     mutationFn: () => client.request('POST', '/v1/actions/assistant.reset', Cleared, { body: {} }),

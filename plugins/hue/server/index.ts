@@ -384,16 +384,21 @@ export function huePlugin(opts: HueOptions = {}) {
     let groups: Groups | null = null
     try {
       const bridge = await bridgeFor(ctx)
+      // When the lights were asked for: an animation's first step sent while the answer was on
+      // its way isn't in it, so it can't tell the animation the room was switched off (#938).
+      let readAt = ctx.now().getTime()
       let [g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
       if (await endHolds(ctx, bridge, g, lights)) {
+        readAt = ctx.now().getTime()
         ;[g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
       }
       // Locked rooms (#489): each due light set back to the lock's colour, ended locks put back.
       if (await roomLocks.step(ctx, bridge, g, lights)) {
+        readAt = ctx.now().getTime()
         ;[g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
       }
       groups = g
-      animations.observe(lights, ctx.now().getTime())
+      animations.observe(lights, readAt)
       const sceneList = await readScenes(ctx, bridge, opts.scenes === true)
       await track(ctx, g)
       next = dashboardOf({

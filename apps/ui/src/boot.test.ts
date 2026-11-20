@@ -22,11 +22,14 @@ describe('readBoot', () => {
     await expect(readBoot()).rejects.toThrow(BootError)
   })
 
-  it('asks the dev server when nothing was injected', async () => {
+  it('asks the dev server when nothing was injected, naming the page (#851)', async () => {
     const fetch = vi.fn(() => Promise.resolve(Response.json(boot)))
     vi.stubGlobal('fetch', fetch)
+    window.history.replaceState(null, '', '/widget.html#/example?view=focus')
     expect(await readBoot()).toEqual(boot)
-    expect(fetch).toHaveBeenCalledWith('/__wb/boot')
+    expect(fetch).toHaveBeenCalledWith(
+      `/__wb/boot?page=${encodeURIComponent('/widget.html#/example?view=focus')}`,
+    )
   })
 
   it('passes on the dev server’s reason when it has no core', async () => {

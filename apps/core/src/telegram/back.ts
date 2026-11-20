@@ -14,6 +14,7 @@
 import { defineAlert, type AlertStatus, type PluginAlerts } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
+import { sleep } from '../abort.ts'
 import type { BuildStart } from '../build-start.ts'
 import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
@@ -146,19 +147,6 @@ export interface BackDeps {
   giveUpMs?: number
 }
 
-const pause = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms)
-    signal.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer)
-        resolve()
-      },
-      { once: true },
-    )
-  })
-
 /**
  * Says Silas is back, when this start calls for it, once the poller is up. Never throws, never
  * blocks the start (core calls it without waiting) and sends at most one message. What it did is
@@ -213,7 +201,7 @@ export async function pollerUp(deps: PollerWait): Promise<boolean> {
     if (s.lastPollAt !== null) return true
     const since = s.stateSince === null ? Date.now() : Date.parse(s.stateSince)
     if (s.state === 'polling' && s.failures === 0 && Date.now() - since >= settle) return true
-    await pause(tick, deps.signal)
+    await sleep(tick, deps.signal)
   }
   return false
 }

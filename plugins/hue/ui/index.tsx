@@ -156,7 +156,13 @@ export default function Widget() {
           </p>
         )}
         {studio ? (
-          <Studio data={data} width={box.width} set={set} />
+          <Studio
+            data={data}
+            readAt={query.dataUpdatedAt}
+            pending={change.isPending}
+            width={box.width}
+            set={set}
+          />
         ) : (
           <>
             {data !== undefined && data.rooms.length > 0 && !setup && (
@@ -620,7 +626,7 @@ export function RoomsCard() {
         }}
       >
         {shown.map((r) => (
-          <RoomSwitch key={r.id} room={r} onFailed={setFailed} />
+          <RoomSwitch key={r.id} room={r} readAt={query.dataUpdatedAt} onFailed={setFailed} />
         ))}
         {more && (
           <button
@@ -653,16 +659,23 @@ export function RoomsCard() {
 
 /**
  * One room on the card: its name and a switch through hue.apply. Its own action, so a click on
- * another room never loses this one's answer; the switch shows the asked state until the next
- * dashboard arrives, or goes back at once when the call fails.
+ * another room never loses this one's answer; the switch shows the asked state while the call is
+ * out and until a dashboard read after it arrives, or goes back at once when the call fails.
  */
-function RoomSwitch(props: { room: Room; onFailed: (message: string | null) => void }) {
+function RoomSwitch(props: {
+  room: Room
+  /** When the dashboard was last read (the query's own time): it moves on every read. */
+  readAt: number
+  onFailed: (message: string | null) => void
+}) {
   const { room: r, onFailed } = props
   const change = useAction(apply, { invalidates: [dashboard] })
-  // What was asked, against the room as it was then: a new dashboard (after the call, or
-  // hue.updated) brings a new room, which is the truth again.
-  const [asked, setAsked] = useState<{ on: boolean; of: Room } | null>(null)
-  const on = asked?.of === r ? asked.on : r.anyOn
+  // What was asked, and the dashboard read it was asked against. Not kept against the room
+  // object: a read that finds the room unchanged keeps the same object (the query keeps equal
+  // data as it was), so a switch the bridge took but didn't carry out (its lights cut at the
+  // wall) would have shown the asked state for good.
+  const [asked, setAsked] = useState<{ on: boolean; at: number } | null>(null)
+  const on = asked !== null && (change.isPending || asked.at === props.readAt) ? asked.on : r.anyOn
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
       <span
@@ -683,7 +696,7 @@ function RoomSwitch(props: { room: Room; onFailed: (message: string | null) => v
         checked={on}
         label={`${r.name} on`}
         onChange={(next) => {
-          setAsked({ on: next, of: r })
+          setAsked({ on: next, at: props.readAt })
           change.mutate(
             { kind: 'room', id: r.id, on: next },
             {

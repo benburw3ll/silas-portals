@@ -51,7 +51,7 @@ function setup(bridge: FakeBridge = roomBridge()) {
     await plugin.jobs.find((j) => j.name === 'hue.effects')?.run(make(at(seconds)).job)
   }
   const puts = () => bridge.calls.filter((c) => c.method === 'PUT')
-  return { bridge, db, run, tick, puts }
+  return { bridge, db, plugin, make, run, tick, puts }
 }
 
 describe('hue.startEffect and the hue.effects job (#938)', () => {
@@ -148,5 +148,67 @@ describe('hue.startEffect and the hue.effects job (#938)', () => {
     await expect(s.run('hue.applyTheme', { room: '1', theme: 'relax' })).rejects.toMatchObject({
       code: 'locked',
     })
+  })
+
+  it('keeps a newer reading of the lights when an older one comes back after it', async () => {
+    // Studio (2), all off before the start. A poll asked for the lights at 11.5 s, and its answer,
+    // with them still off, is the last to come back: after the tick's own reading at 12 s.
+    const bridge = fakeBridge()
+    bridge.light('3').state.on = false
+    const before = JSON.stringify(bridge.state.lights)
+    let older: string | null = null
+    const s = setup({
+      ...bridge,
+      fetch: (url, init) => {
+        if (older !== null && (init.method ?? 'GET') === 'GET' && url.endsWith('/lights')) {
+          const body = older
+          older = null
+          return Promise.resolve(new Response(body))
+        }
+        return bridge.fetch(url, init)
+      },
+    })
+    await s.run('hue.startEffect', { room: '2', effect: 'party' })
+    await s.tick(0)
+    expect(bridge.light('3').state.on && bridge.light('5').state.on).toBe(true)
+    await s.tick(12)
+    older = before
+    await s.plugin.jobs.find((j) => j.name === 'hue.poll')?.run(s.make(at(11.5)).job)
+    expect(older).toBeNull()
+
+    await s.tick(13)
+    expect(await s.db.select().from(effects)).toHaveLength(1)
+  })
+
+  it('keeps running when a reading asked for before its first step comes back after it', async () => {
+    // Studio (2), all off. The start's own re-read of the lights is on its way back, with them
+    // still off, while the first tick turns them on: that reading says nothing of a switch-off.
+    const bridge = fakeBridge()
+    bridge.light('3').state.on = false
+    let clock = T0.getTime()
+    let lightReads = 0
+    let midRead: (() => Promise<void>) | null = null
+    const s = setup({
+      ...bridge,
+      fetch: async (url, init) => {
+        const res = await bridge.fetch(url, init)
+        if ((init.method ?? 'GET') === 'GET' && url.endsWith('/lights') && ++lightReads === 2) {
+          await midRead?.()
+        }
+        return res
+      },
+    })
+    midRead = async () => {
+      await s.tick(1)
+      clock = T0.getTime() + 1_100
+    }
+    const start = s.plugin.actions.find((a) => a.contract.name === 'hue.startEffect')
+    const ctx = { ...s.make().ctx, now: () => new Date(clock) }
+    await start?.run(start.contract.input.parse({ room: '2', effect: 'party' }), ctx)
+    expect(bridge.light('3').state.on && bridge.light('5').state.on).toBe(true)
+
+    await s.tick(2)
+    expect(await s.db.select().from(effects)).toHaveLength(1)
+    expect(bridge.light('3').state.on && bridge.light('5').state.on).toBe(true)
   })
 })

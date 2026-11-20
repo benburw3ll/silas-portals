@@ -30,8 +30,13 @@ const alert = (name: string, title: string, over: object = {}) => ({
 function fakeCore(removed: string[] = []) {
   const alerts = [
     alert('lights.onTooLong', 'Lights on too long', {
-      options: { hours: 3 },
-      schema: { properties: { hours: { type: 'number', minimum: 0, maximum: 24 } } },
+      options: { hours: 3, dim: 50 },
+      schema: {
+        properties: {
+          hours: { type: 'number', minimum: 0, maximum: 24 },
+          dim: { type: 'integer', minimum: 0, maximum: 100 },
+        },
+      },
     }),
     alert('lights.offline', 'Lights offline'),
     alert('core.automation', 'Automation', { options: {} }),
@@ -40,6 +45,8 @@ function fakeCore(removed: string[] = []) {
   let delivery: Record<string, unknown> = { quietHours: null, perHour: null, expiryMinutes: 30 }
   const alertPatches: { name: string; body: unknown }[] = []
   const deliveryPatches: unknown[] = []
+  /** While set, a refusal waits until the test lets it go. */
+  let hold: Promise<void> | null = null
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -60,6 +67,13 @@ function fakeCore(removed: string[] = []) {
       return Promise.resolve(json(delivery))
     }
     const a = alerts.find((x) => url.pathname === `/v1/alerts/${x.name}`)
+    const hours = (body as { options?: { hours?: number } } | undefined)?.options?.hours
+    if (a !== undefined && method === 'PATCH' && hours !== undefined && hours > 24) {
+      // As core's AlertSettingError answers an option out of its schema's range.
+      const message = 'hours: Too big: expected number to be <=24'
+      const refused = json({ error: 'invalid_option', message }, 400)
+      return hold === null ? Promise.resolve(refused) : hold.then(() => refused)
+    }
     if (a !== undefined && method === 'PATCH') {
       alertPatches.push({ name: a.name, body })
       const { options, ...rest } = body as { options?: Record<string, number> }
@@ -69,7 +83,15 @@ function fakeCore(removed: string[] = []) {
     return Promise.resolve(json({ error: 'not_found' }, 404))
   }
   const client = new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
-  return { client, alertPatches, deliveryPatches }
+  /** Holds the next refusals until the returned function is called. */
+  const holdRefusals = () => {
+    let release: () => void = () => undefined
+    hold = new Promise((resolve) => {
+      release = resolve
+    })
+    return release
+  }
+  return { client, alertPatches, deliveryPatches, holdRefusals }
 }
 
 afterEach(() => {
@@ -148,6 +170,55 @@ describe('the Alerts page', () => {
     expect(core.alertPatches.slice(1)).toEqual([
       { name: 'lights.offline', body: { quiet: 'drop' } },
     ])
+  })
+
+  it('puts a refused option back to the saved value and says it was not saved', async () => {
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Lights on too long' }))
+    const hours = row('Lights on too long').getByLabelText<HTMLInputElement>('hours')
+    fireEvent.change(hours, { target: { value: '30' } })
+    fireEvent.keyDown(hours, { key: 'Enter' })
+    expect(await screen.findByText(/^Not saved: hours/)).toBeTruthy()
+    await waitFor(() => {
+      expect(row('Lights on too long').getByLabelText<HTMLInputElement>('hours').value).toBe('3')
+    })
+  })
+
+  it('starts over only the refused field: the one being typed in keeps its text and focus', async () => {
+    const core = show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Lights on too long' }))
+    const release = core.holdRefusals()
+    const hours = row('Lights on too long').getByLabelText<HTMLInputElement>('hours')
+    fireEvent.change(hours, { target: { value: '30' } })
+    fireEvent.blur(hours)
+    // The owner moves on to the next field and types while core answers the first.
+    const dim = row('Lights on too long').getByLabelText<HTMLInputElement>('dim')
+    dim.focus()
+    fireEvent.change(dim, { target: { value: '7' } })
+    release()
+    expect(await screen.findByText(/^Not saved: hours/)).toBeTruthy()
+    await waitFor(() => {
+      expect(row('Lights on too long').getByLabelText<HTMLInputElement>('hours').value).toBe('3')
+    })
+    expect(row('Lights on too long').getByLabelText('dim')).toBe(dim)
+    expect(dim.value).toBe('7')
+    expect(document.activeElement).toBe(dim)
+  })
+
+  it('drops the "Not saved" line once a later change saves, the delivery’s too', async () => {
+    const core = show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Lights on too long' }))
+    const hours = row('Lights on too long').getByLabelText('hours')
+    fireEvent.change(hours, { target: { value: '30' } })
+    fireEvent.keyDown(hours, { key: 'Enter' })
+    expect(await screen.findByText(/^Not saved: hours/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('switch', { name: 'Quiet hours' }))
+    await waitFor(() => {
+      expect(core.deliveryPatches).toHaveLength(1)
+    })
+    await waitFor(() => {
+      expect(screen.queryByText(/^Not saved/)).toBeNull()
+    })
   })
 
   it('removes an alert with its ×, folds it under Removed, and undoes it', async () => {

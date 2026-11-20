@@ -50,9 +50,10 @@ export function recentOf(input: {
     return { date, day, state, done: r.doneCount, due: r.dueCount } as const
   })
   const stats = historyStats(input.records, first, addDays(today, -1))
-  const counted = stats.items.filter((i) => i.optional !== true)
-  const due = counted.reduce((n, i) => n + i.due, 0)
-  const done = counted.reduce((n, i) => n + i.done, 0)
+  // From the weekdays' counts, which hold every day's non-optional items: `items` is cut at 60
+  // and to the tool result's size, so a long plan's oldest items would drop out of the share.
+  const due = stats.weekdays.reduce((n, w) => n + w.due, 0)
+  const done = stats.weekdays.reduce((n, w) => n + w.done, 0)
   return {
     today,
     days,

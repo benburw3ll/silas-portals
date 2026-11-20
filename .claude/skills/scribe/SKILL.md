@@ -78,7 +78,7 @@ The owner has used the app and hands over what they saw: `references/findings-ru
 
 ## The lore boundary, as it reaches the board
 
-Plain titles; one `**Lore:**` line per issue under the milestone line, flavour only; the spec in AGENTS.md's terms; Design (Area Design or the label `lore`) is where the story is the subject. The dictionary and the five rules are the lorekeeper's `references/lore-map.md`; `audit.mjs` and `file.mjs` read its Scan column. Anything about the story itself, new lore, or mapping a story idea into work is the lorekeeper's job.
+Plain titles; one `**Lore:**` line per issue under the milestone line, flavour only; the spec in AGENTS.md's terms; Design (Area Design or the label `lore`) is where the story is the subject. The dictionary and the five rules are the lorekeeper's `references/lore-map.md`; `audit.mjs` and `file.mjs` read its Scan column; a word in code (backticks or a fenced block) or in a path (next to a `/` or `\`) names a file, not the story, and isn't counted, so an issue can name this skill's own folder. Anything about the story itself, new lore, or mapping a story idea into work is the lorekeeper's job.
 
 ## Codex one-offs
 

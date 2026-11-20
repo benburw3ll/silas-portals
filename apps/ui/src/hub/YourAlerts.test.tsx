@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { alertSlug, blankForm, formToSpec, specToForm } from './alertRule.ts'
 import type { AutomationView } from './api.ts'
@@ -145,6 +145,22 @@ describe('your alerts', () => {
     })
     // A successful save closes the builder.
     expect(await screen.findByRole('button', { name: 'New alert' })).toBeTruthy()
+  })
+
+  it('keeps both of two day presses that land before the form draws again', async () => {
+    show([])
+    fireEvent.click(await screen.findByRole('button', { name: 'New alert' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'At a time' }))
+    const mon = screen.getByRole('button', { name: 'Mon' })
+    const tue = screen.getByRole('button', { name: 'Tue' })
+    // Both presses in one batch: the second must not start from the days before the first.
+    act(() => {
+      mon.click()
+      tue.click()
+    })
+    expect(screen.getByLabelText('Preview').textContent).toBe(
+      'On Wed, Thu, Fri, Sat and Sun at 08:00, Silas sends: “…”',
+    )
   })
 
   it('asks before deleting, then sends DELETE', async () => {

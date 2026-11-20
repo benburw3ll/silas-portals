@@ -49,13 +49,15 @@ afterEach(() => {
   client?.close()
 })
 
-function show(answer: Dash, refuse = false) {
+function show(answer: Dash, refuse = false, ignore = false) {
   let state = answer
   const mock = new MockCore()
     .handle(dashboard, () => state)
     .handle(apply, (input) => {
       if (refuse)
         throw new MockActionError('bridge_unreachable', "The Hue bridge didn't answer.", 503)
+      // A bridge that takes the switch but whose lights don't follow (cut at the wall).
+      if (ignore) return state
       state = {
         ...state,
         rooms: state.rooms.map((r) => (r.id === input.id ? { ...r, anyOn: input.on === true } : r)),
@@ -135,6 +137,19 @@ describe('the Lights card', () => {
     await waitFor(() => {
       expect(switchOf('Example Room B').getAttribute('aria-checked')).toBe('false')
     })
+  })
+
+  it('shows the room as it is when the bridge took the switch but nothing changed', async () => {
+    const { mock } = show(dash(2), false, true)
+    await screen.findByText('Example Room B')
+    fireEvent.click(switchOf('Example Room B'))
+    await waitFor(() => {
+      expect(mock.calls.filter((c) => c.action === 'hue.dashboard').length).toBeGreaterThan(1)
+    })
+    await waitFor(() => {
+      expect(switchOf('Example Room B').getAttribute('aria-checked')).toBe('false')
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it("says the widget's words when the bridge isn't answering", async () => {

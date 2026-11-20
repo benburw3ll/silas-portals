@@ -3,7 +3,7 @@
 // saved one can be rewritten, which saves a correction) and the primary Reflect button. The
 // tracker's other counts, a day from the past and the countdown fold under "More".
 import type { CoreError } from '@silas/sdk/client'
-import { useAction, useConnection, useQuery } from '@silas/sdk/react'
+import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
   Card,
@@ -327,12 +327,15 @@ function ReflectionView({
   onClose: () => void
 }) {
   const r = saved.reflection
+  // On the owner's clock, as the journal's days are the owner's, not this screen's.
+  const timeZone = useOwner()?.timeZone
   const at = new Date(saved.savedAt).toLocaleString('en-US', {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
+    ...(timeZone === undefined ? {} : { timeZone }),
   })
   return (
     <section aria-label="Your reflection" style={{ marginTop: 10 }}>

@@ -100,7 +100,8 @@ function trigger(spec: AutomationSpec, targets: Targets): string {
     const o = t.offsetMinutes
     if (o === undefined || o === 0) return `At ${t.sun}`
     if (typeof o === 'number') {
-      return `${String(Math.abs(o))} minutes ${o < 0 ? 'before' : 'after'} ${t.sun}`
+      const n = Math.abs(o)
+      return `${String(n)} minute${n === 1 ? '' : 's'} ${o < 0 ? 'before' : 'after'} ${t.sun}`
     }
     return `At ${t.sun}, moved by ${shown(o, spec)}`
   }
@@ -196,8 +197,14 @@ export function availability(input: {
   if (needsLocation(spec) && !input.hasLocation) {
     return no('It uses the sun, and no location is set: set one in Settings.')
   }
-  // Only the problem's field, never its text: a check's message could hold a value.
-  const other = input.problems[0]?.split(':')[0]
-  if (other !== undefined) return no(`It can't run here: check ${other}.`)
+  const other = input.problems[0]
+  if (other !== undefined) return no(problemReason(other))
   return { available: true, reason: null }
 }
+
+/**
+ * The reason for any other problem core found: only the problem's field, never its text, since a
+ * check's message could hold a value. A door that lists the problems themselves needn't repeat it.
+ */
+export const problemReason = (problem: string): string =>
+  `It can't run here: check ${problem.split(':')[0] ?? problem}.`

@@ -28,8 +28,10 @@ import styles from './Hub.module.css'
 import { NudgeRows } from './NudgesCard.tsx'
 import { actionWords, Panel } from './PortalParts.tsx'
 import page from './PortalPage.module.css'
+import { useRefusals } from './refusals.ts'
 
 const MASTERS = '/v1/masters'
+const NUDGES = '/v1/nudges'
 const LAYOUT = '/v1/layout'
 
 /** The page's sections, in order: their anchors and their names in the section list. */
@@ -86,7 +88,13 @@ function useMaster(id: string) {
   const save = useMutation<MasterView, CoreError, object>({
     mutationFn: (body) =>
       client.request('PATCH', `${MASTERS}/${encodeURIComponent(id)}`, MasterView, { body }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(MASTERS) }),
+    // A nudge starts at its want's time and /v1/nudges says when: a saved goal moves the nudge
+    // rows' "Starts at" too, so both lists are read again.
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: coreKey(MASTERS) }),
+        queryClient.invalidateQueries({ queryKey: coreKey(NUDGES) }),
+      ]),
   })
   return { masters, master: masters.data?.masters.find((m) => m.id === id), save }
 }
@@ -94,6 +102,8 @@ function useMaster(id: string) {
 /** Goals and times: the master's wants, saved on blur; a switch among them stays a switch. */
 export function GoalsSection(p: SectionProps) {
   const { masters, master, save } = useMaster(p.id)
+  // A refused goal starts over from the saved value, and only that one (refusals.ts).
+  const { tries, refused } = useRefusals()
   const none = masters.data !== undefined && (master === undefined || master.wants.length === 0)
   return (
     <Panel title="Goals and times" id="goals" empty={fold(none, p, 'No goals', 'its goals')}>
@@ -142,23 +152,21 @@ export function GoalsSection(p: SectionProps) {
               </select>
             </label>
           ) : (
-            // A time is the browser's time field, which gives HH:MM; a number is a number field.
-            <label key={w.field} className={styles.field}>
-              {w.describe}
-              <input
-                type={w.kind === 'time' ? 'time' : 'number'}
-                defaultValue={
-                  typeof w.value === 'number' || typeof w.value === 'string' ? String(w.value) : ''
-                }
-                placeholder="No goal"
-                disabled={save.isPending}
-                onBlur={(e) => {
-                  const raw = e.currentTarget.value.trim()
-                  const value = raw === '' ? null : w.kind === 'number' ? Number(raw) : raw
-                  if (value !== w.value) save.mutate({ wants: { [w.field]: value } })
-                }}
-              />
-            </label>
+            <GoalInput
+              key={`${w.field}:${tries(w.field)}`}
+              want={w}
+              disabled={save.isPending}
+              onSave={(value) => {
+                save.mutate(
+                  { wants: { [w.field]: value } },
+                  {
+                    onError: () => {
+                      refused(w.field)
+                    },
+                  },
+                )
+              }}
+            />
           ),
         )}
       </div>
@@ -168,12 +176,48 @@ export function GoalsSection(p: SectionProps) {
 }
 
 /**
+ * A number or time goal, saved when it loses focus; emptied, it clears the goal ("No goal"). A
+ * time is the browser's time field, which gives HH:MM; a number is a number field. What the
+ * browser can't read (a lone "-", a half-typed time) also reads as empty, with `badInput` set:
+ * that is never sent, and the field shows the saved goal again.
+ */
+function GoalInput(props: {
+  want: MasterView['wants'][number]
+  disabled: boolean
+  onSave: (value: string | number | null) => void
+}) {
+  const w = props.want
+  const saved = typeof w.value === 'number' || typeof w.value === 'string' ? String(w.value) : ''
+  return (
+    <label className={styles.field}>
+      {w.describe}
+      <input
+        type={w.kind === 'time' ? 'time' : 'number'}
+        defaultValue={saved}
+        placeholder="No goal"
+        disabled={props.disabled}
+        onBlur={(e) => {
+          const input = e.currentTarget
+          const raw = input.value.trim()
+          const value = raw === '' ? null : w.kind === 'number' ? Number(raw) : raw
+          if (input.validity.badInput || (typeof value === 'number' && !Number.isFinite(value))) {
+            input.value = saved
+          } else if (value !== w.value) {
+            props.onSave(value)
+          }
+        }}
+      />
+    </label>
+  )
+}
+
+/**
  * Nudges: the portal's nudge rows (NudgesCard's), then the master's own check-ins that are not
  * among them, each a switch sending { nudges: { <name>: { on } } }.
  */
 export function NudgesSection(p: SectionProps) {
   const { masters, master, save } = useMaster(p.id)
-  const nudges = useCoreGet('/v1/nudges', NudgesView)
+  const nudges = useCoreGet(NUDGES, NudgesView)
   // A failed /v1/nudges read: its error line shows above, and every check-in from /v1/masters
   // stays a switch here, as the masters card had them.
   const rows = new Set((nudges.data?.nudges ?? []).map((n) => n.name))

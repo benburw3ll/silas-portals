@@ -1,10 +1,12 @@
 // What the scene page reads (#390, ADR-0030), under the window's read-only `scene` token, and
 // nothing else: GET /v1/plugins (each portal's name, widget and glyph), GET /v1/layout/scene (the
-// portal order, the slots and the kept bodies) and each portal's free line view, GET /v1/portals/<id>/glance/line (its state). The
+// portal order, the slots and the kept bodies) and each portal's line view (its state): the free
+// one, GET /v1/portals/<id>/glance/line, or the portal's own line view in its place (#703). The
 // retained core.sceneChanged and core.glanceChanged say when to read again. No action is called
 // and no portal code runs here.
 import {
   COMPACT_STATE_TEXT,
+  FREE_LINE_VIEW,
   GLANCE_SHAPES,
   GLANCE_TONES,
   type GlanceShape,
@@ -19,7 +21,16 @@ import { z } from 'zod'
 export const SCENE_CHANGED = 'core.sceneChanged'
 export const GLANCE_CHANGED = 'core.glanceChanged'
 const SCENE_PATH = '/v1/layout/scene'
-export const linePath = (id: string) => `/v1/portals/${encodeURIComponent(id)}/glance/line`
+export const linePath = (id: string, view: string = FREE_LINE_VIEW) =>
+  `/v1/portals/${encodeURIComponent(id)}/glance/${encodeURIComponent(view)}`
+
+/**
+ * A portal's line view (#703): its first view of the line shape. Core lists the free line only
+ * for a portal with no line view of its own, so `line` is a 404 for one that has one (the
+ * example's `today`), and its row would never leave loading or say "Set up".
+ */
+export const lineViewOf = (views: readonly { id: string; shape: GlanceShape }[] | undefined) =>
+  views?.find((v) => v.shape === 'line')?.id ?? FREE_LINE_VIEW
 
 const Plugins = z.object({
   plugins: z.array(
@@ -145,18 +156,23 @@ export function useSceneData(): SceneData {
   })
   const list = (plugins.data?.plugins ?? []).filter((p) => p.widget)
   const lines = useQueries({
-    queries: list.map((p) => ({
-      queryKey: ['scene', linePath(p.id)],
-      queryFn: () => client.request('GET', linePath(p.id), LineAnswer),
-    })),
+    queries: list.map((p) => {
+      const path = linePath(p.id, lineViewOf(p.scene?.glance))
+      return {
+        queryKey: ['scene', path],
+        queryFn: () => client.request('GET', path, LineAnswer),
+      }
+    }),
   })
   const [onScene] = useState(() => () => {
     void queryClient.invalidateQueries({ queryKey: ['scene', SCENE_PATH] })
   })
+  // A changed view is read again if it is a portal's line view: only those are queries here.
   const [onGlance] = useState(() => (message: EventMessage) => {
     const changed = GlanceChanged.safeParse(message.payload)
-    if (changed.success && changed.data.view === 'line') {
-      void queryClient.invalidateQueries({ queryKey: ['scene', linePath(changed.data.portal)] })
+    if (changed.success) {
+      const path = linePath(changed.data.portal, changed.data.view)
+      void queryClient.invalidateQueries({ queryKey: ['scene', path], exact: true })
     }
   })
   useTopic(client, SCENE_CHANGED, onScene)

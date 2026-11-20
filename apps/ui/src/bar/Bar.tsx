@@ -99,6 +99,7 @@ export function Bar({ shell }: { shell: BarShell }) {
     }
   }, [picked, matches])
   const open = matches.length > 0 || shown !== null || busy
+  const listed = !busy && shown === null && matches.length > 0
   useEffect(() => {
     shell.grow(open)
   }, [shell, open])
@@ -143,7 +144,9 @@ export function Bar({ shell }: { shell: BarShell }) {
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     // The Enter that ends an input method's composition is the composition's, not the bar's.
     if (e.nativeEvent.isComposing) return
-    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && matches.length > 0) {
+    // The arrows move the pick only while the list shows it: under a reply, a pick moved out of
+    // sight would make Enter run another command than the line shown.
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && listed) {
       e.preventDefault()
       const step = e.key === 'ArrowDown' ? 1 : matches.length - 1
       setPicked((p) => (Math.min(p, matches.length - 1) + step) % matches.length)
@@ -185,7 +188,7 @@ export function Bar({ shell }: { shell: BarShell }) {
         onKeyDown={onKey}
       />
       {busy && <p className={styles.note}>Working…</p>}
-      {!busy && shown === null && matches.length > 0 && (
+      {listed && (
         <ul className={styles.list} aria-label="Matching commands" ref={rows}>
           {matches.map((c, i) => (
             <li

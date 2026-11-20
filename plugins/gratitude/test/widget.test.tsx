@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The Gratitude widget against a mock core, with synthetic entries (#363's body).
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
@@ -174,9 +174,15 @@ describe('the Gratitude widget', () => {
           items: [{ date: '2025-12-31', number: 1, text: 'An invented quiet evening' }],
         },
       }))
+    mock.owner = { ...mock.owner, timeZone: 'Asia/Tokyo' }
     show(mock)
     await userEvent.click(await screen.findByRole('button', { name: 'Your reflection is ready' }))
-    expect(screen.getByRole('region', { name: 'Your reflection' }).textContent).toContain('Steady.')
+    const reflection = screen.getByRole('region', { name: 'Your reflection' })
+    expect(reflection.textContent).toContain('Steady.')
+    // When it was saved, on the owner's clock: 22:00 UTC is the next morning there.
+    await waitFor(() => {
+      expect(reflection.textContent).toMatch(/Saved Sat, Jan 3, 7:00\sAM/)
+    })
     const more = screen.getByText('More').closest('details')
     expect(more?.open).toBe(false)
     expect(more?.textContent).toMatch(/3 days · 4 entries · 0 full days/)

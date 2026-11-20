@@ -28,6 +28,7 @@ import {
 } from './api.ts'
 import styles from './Hub.module.css'
 import { actionWords } from './PortalParts.tsx'
+import { useRefusals } from './refusals.ts'
 import { portalHref } from './route.ts'
 
 const NUDGES = '/v1/nudges'
@@ -155,6 +156,8 @@ export function NudgeRows({ portal: only }: { portal?: string }) {
     portal,
     switches,
   } = useNudges()
+  // Each refused field starts over from the saved value, and only that one (refusals.ts).
+  const { tries, refused } = useRefusals()
   const nudges = (view.data?.nudges ?? []).filter((n) => only === undefined || n.portal === only)
   return (
     <>
@@ -178,8 +181,16 @@ export function NudgeRows({ portal: only }: { portal?: string }) {
           rooms={rooms.data?.output.choices ?? []}
           voice={voice}
           disabled={saveNudge.isPending}
+          tries={tries}
           onSave={(change) => {
-            saveNudge.mutate({ n, change })
+            saveNudge.mutate(
+              { n, change },
+              {
+                onError: () => {
+                  refused(...Object.keys(change).map((field) => `${n.name}.${field}`))
+                },
+              },
+            )
           }}
         />
       ))}
@@ -335,6 +346,8 @@ function NudgeRow(props: {
   rooms: readonly Choice[]
   voice: Voice
   disabled: boolean
+  /** A field's refusals (refusals.ts), by `<nudge>.<field>`: a new count starts it over. */
+  tries: (field: string) => string
   onSave: (change: object) => void
 }) {
   const { n, rooms, voice, onSave } = props
@@ -360,7 +373,7 @@ function NudgeRow(props: {
           Nudge me
         </label>
         <Field
-          key={String(n.share)}
+          key={`${String(n.share)}:${props.tries(`${n.name}.share`)}`}
           label="Budget share (%)"
           type="number"
           value={n.share === null ? '' : String(Math.round(n.share * 100))}
@@ -465,8 +478,12 @@ const ACTIONS = [
  */
 function SettingsFields(props: { settings: NudgeSettings; disabled: boolean; onSave: Save }) {
   const { settings: s, disabled } = props
+  // Each refused field starts over from the saved value, and only that one (refusals.ts).
+  const { tries, refused } = useRefusals()
   const onSave = (body: Partial<NudgeSettings>) => {
-    void props.onSave(body)
+    void props.onSave(body).then((ok) => {
+      if (!ok) refused(...Object.keys(body))
+    })
   }
   const q = s.quietHours
   const [names, setNames] = useState<Partial<Record<(typeof ACTIONS)[number][0], string>>>({})
@@ -493,7 +510,7 @@ function SettingsFields(props: { settings: NudgeSettings; disabled: boolean; onS
         {q !== null &&
           (['start', 'end'] as const).map((end) => (
             <Field
-              key={`${end}${q[end]}`}
+              key={`${end}${q[end]}:${tries('quietHours')}`}
               label={end === 'start' ? 'From' : 'To'}
               type="time"
               value={q[end]}
@@ -506,7 +523,7 @@ function SettingsFields(props: { settings: NudgeSettings; disabled: boolean; onS
           ))}
         {NUMBERS.map(([field, label, min, max]) => (
           <Field
-            key={`${field}${String(s[field])}`}
+            key={`${field}${String(s[field])}:${tries(field)}`}
             label={label}
             type="number"
             value={String(s[field])}
@@ -518,7 +535,7 @@ function SettingsFields(props: { settings: NudgeSettings; disabled: boolean; onS
           />
         ))}
         <Field
-          key={s.colour}
+          key={`${s.colour}:${tries('colour')}`}
           label="Lock colour"
           type="color"
           value={s.colour}

@@ -562,6 +562,20 @@ describe('writing', () => {
     expect(allCells(d).some((c) => c.done)).toBe(false)
   })
 
+  it('turns the day at 04:00 on the owner’s clock on the morning the clocks go forward', async () => {
+    const s = await setup()
+    // Sunday 2026-03-08 in New York: 02:00 skips to 03:00, so 04:30 local is 08:30 UTC and only
+    // three and a half hours after midnight. It is Sunday's meal day all the same.
+    const owner = { timeZone: 'America/New_York' }
+    expect(await s.dash({ now: new Date('2026-03-08T07:30:00.000Z'), owner })).toMatchObject({
+      cur: 'Sat',
+    })
+    expect(await s.dash({ now: new Date('2026-03-08T08:30:00.000Z'), owner })).toMatchObject({
+      week: '2026-03-02',
+      cur: 'Sun',
+    })
+  })
+
   it('clears the week’s ticks without touching history', async () => {
     const s = await setup()
     expect(await s.run('meal.clear_week')).toEqual({

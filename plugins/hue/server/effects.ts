@@ -372,7 +372,10 @@ interface Memory {
   wake: Set<string>
   /** breathe: the fresh run's first group step turns the room on. */
   groupWake: boolean
-  /** When the last of those went (ms): a reading older than it can't tell the room is off. */
+  /**
+   * When the bridge answered the last of those (ms): a reading asked for before then may not
+   * show it, so it can't tell the room is off.
+   */
   wokeAt: number
 }
 
@@ -447,8 +450,17 @@ export function createEffects(deps: {
   ): Promise<{ at: number; lights: Lights }> {
     const now = ctx.now().getTime()
     if (view !== null && now >= view.at && now - view.at < VIEW_MS) return view
-    view = { at: now, lights: await bridge.lights() }
-    return view
+    const read = { at: now, lights: await bridge.lights() }
+    keepView(read.at, read.lights)
+    return read
+  }
+
+  /**
+   * Keeps a reading for the next ticks unless the one held was asked for later: a poll's reading
+   * that took longer to come back than a tick's own never puts the older lights back in its place.
+   */
+  function keepView(at: number, lights: Lights): void {
+    if (view === null || at >= view.at) view = { at, lights }
   }
 
   /** One tick: ends what is due to end, then steps the lights that are due, within the budget. */
@@ -526,7 +538,7 @@ export function createEffects(deps: {
       await send(s.put)
       if (m.groupWake) {
         m.groupWake = false
-        m.wokeAt = now
+        m.wokeAt = ctx.now().getTime()
       }
       m.groupNext = now + s.next
     }
@@ -557,7 +569,7 @@ export function createEffects(deps: {
       }
       const wake = m.wake.delete(d.id)
       await send(lightPut(d.id, wake ? { on: true, ...s.body } : s.body))
-      if (wake) m.wokeAt = now
+      if (wake) m.wokeAt = ctx.now().getTime()
       budget--
       if (s.next === null) m.done.add(d.id)
       else m.next.set(d.id, now + s.next)
@@ -578,9 +590,13 @@ export function createEffects(deps: {
   }
 
   return {
-    /** The poll's reading of the lights, for the next ticks. */
+    /**
+     * The poll's reading of the lights, for the next ticks; `at` is when it was asked for, so a
+     * step sent while it was on its way isn't taken as shown in it. One older than the reading
+     * held is left out.
+     */
     observe: (lights: Lights, at: number) => {
-      view = { at, lights }
+      keepView(at, lights)
     },
 
     /** The animations running now, for the dashboard: not those ending. */

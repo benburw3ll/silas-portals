@@ -53,6 +53,10 @@ const runningOn = (effects: readonly RunningEffect[], room: string) =>
 
 export function Studio(props: {
   data: Dashboard
+  /** When the dashboard was last read (the query's own time): it moves on every read. */
+  readAt: number
+  /** Whether a change sent through `set` is still out. */
+  pending: boolean
   width: number
   set: (input: ApplyInput) => void
 }) {
@@ -95,6 +99,8 @@ export function Studio(props: {
           key={room.id}
           room={room}
           data={data}
+          readAt={props.readAt}
+          pending={props.pending}
           split={props.width >= SPLIT_FROM}
           set={act}
           tab={tab}
@@ -236,6 +242,8 @@ function stageStyle(r: Room): CSSProperties {
 function Stage(props: {
   room: Room
   data: Dashboard
+  readAt: number
+  pending: boolean
   split: boolean
   set: (input: ApplyInput) => void
   tab: Tab
@@ -249,9 +257,15 @@ function Stage(props: {
   const heading = useId()
   // The light whose controls are open under the tiles, or "room" for the room's colour.
   const [picked, setPicked] = useState<string | null>(null)
-  // While the slider moves, its own level; a new dashboard brings the room's again.
-  const [moving, setMoving] = useState<{ v: number; of: Room } | null>(null)
-  const bri = moving?.of === r ? moving.v : (r.bri ?? 254)
+  // The slider's own level: while it moves, until a new room comes; once let go, while the
+  // change is out and until a dashboard read after it arrives. Not until a new room only: a read
+  // that finds the room unchanged keeps the same object (the query keeps equal data as it was),
+  // so a level the bridge took but didn't carry out would have shown for good.
+  const [moving, setMoving] = useState<{ v: number; of: Room; at: number | null } | null>(null)
+  const held =
+    moving !== null &&
+    (moving.at === null ? moving.of === r : props.pending || moving.at === props.readAt)
+  const bri = held ? moving.v : (r.bri ?? 254)
   const running = runningOn(props.data.effects, r.id)
   const light = r.lights.find((l) => l.id === picked)
   // The bulb the room's picker starts from: its first colour bulb that is on, else its first.
@@ -293,9 +307,10 @@ function Stage(props: {
             max={254}
             value={bri}
             onChange={(v) => {
-              setMoving({ v, of: r })
+              setMoving({ v, of: r, at: null })
             }}
             onCommit={(v) => {
+              setMoving({ v, of: r, at: props.readAt })
               set({ kind: 'room', id: r.id, on: true, bri: v })
             }}
           />

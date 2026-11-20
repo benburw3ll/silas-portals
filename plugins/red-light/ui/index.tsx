@@ -77,6 +77,8 @@ function useNudges(): [readonly Nudge[] | null, () => void, LockReady | null] {
           if (live && err instanceof CoreError && err.status >= 400 && err.status < 500) {
             setList(null)
           }
+          // A list in another shape (an admin's, #851) says so instead of nothing.
+          if (err instanceof CoreError && err.code === 'invalid_output') console.error(err)
         },
       )
     }

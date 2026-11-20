@@ -325,12 +325,17 @@ export function loreTerms() {
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** The lore words found in a text, as the text spells them (plurals included). */
+/**
+ * The lore words found in a text, as the text spells them (plurals included). A word in code (a
+ * fenced block or between backticks) or in a path (next to a / or \) names a file or a symbol, not
+ * the story, so an issue about the board skill's own scripts can name their folder (#776).
+ */
 export function findLore(text, terms) {
+  const prose = text.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, ' ').replace(/(`+)[^\n]*?\1/g, ' ')
   const found = new Set()
   for (const t of terms) {
-    const re = new RegExp(`(?<![\\p{L}-])${escapeRe(t).replace(/\s+/g, '\\s+')}(?:e?s)?(?![\\p{L}-])`, 'iu')
-    const m = re.exec(text)
+    const re = new RegExp(`(?<![\\p{L}/\\\\-])${escapeRe(t).replace(/\s+/g, '\\s+')}(?:e?s)?(?![\\p{L}/\\\\-])`, 'iu')
+    const m = re.exec(prose)
     if (m) found.add(m[0])
   }
   return [...found]

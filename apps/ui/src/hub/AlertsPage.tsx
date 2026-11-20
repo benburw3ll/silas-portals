@@ -21,6 +21,7 @@ import {
 import own from './AlertsPage.module.css'
 import rows from './AutomationsPage.module.css'
 import styles from './Hub.module.css'
+import { useRefusals } from './refusals.ts'
 import { YourAlerts } from './YourAlerts.tsx'
 
 const ALERTS = '/v1/alerts'
@@ -74,11 +75,20 @@ export function AlertsPage() {
     }
   }, [undo])
   const refresh = () => queryClient.invalidateQueries({ queryKey: coreKey(ALERTS) })
+  // Each refused field starts over from the saved value, and only that one (refusals.ts).
+  const { tries, refused } = useRefusals()
+  // The last refusal of either save, shown until a later save of either goes through.
+  const [refusal, setRefusal] = useState<CoreError | null>(null)
   const save = useMutation<AlertView, CoreError, { name: string; body: AlertPatch }>({
+    onError: (err, { name, body }) => {
+      setRefusal(err)
+      refused(...Object.keys(body.options ?? {}).map((field) => `${name}.${field}`))
+    },
     mutationFn: ({ name, body }) =>
       client.request('PATCH', `${ALERTS}/${encodeURIComponent(name)}`, AlertView, { body }),
     // Core's answer is the alert as it now is: the row moves at once, then the list is read again.
     onSuccess: (view) => {
+      setRefusal(null)
       queryClient.setQueryData<Alerts>(coreKey(ALERTS), (old) =>
         old === undefined
           ? old
@@ -89,7 +99,14 @@ export function AlertsPage() {
   })
   const saveDelivery = useMutation<AlertDelivery, CoreError, object>({
     mutationFn: (body) => client.request('PATCH', ALERTS, AlertDelivery, { body }),
-    onSuccess: refresh,
+    onSuccess: () => {
+      setRefusal(null)
+      return refresh()
+    },
+    onError: (err, body) => {
+      setRefusal(err)
+      refused(...Object.keys(body))
+    },
   })
   /** One alert's change; any change but a removal ends the last one's Undo. */
   const change = (a: AlertView, body: AlertPatch) => {
@@ -107,7 +124,6 @@ export function AlertsPage() {
     )
   }
   const pending = save.isPending || saveDelivery.isPending
-  const failed = save.error ?? saveDelivery.error
   const data = alerts.data
   const names = new Map((plugins.data?.plugins ?? []).map((p) => [p.id, p.name]))
   // Core's own alerts are Silas's; every other owner is a portal, by its name.
@@ -132,6 +148,7 @@ export function AlertsPage() {
         <DeliveryFields
           telegram={data.telegram}
           delivery={data.delivery}
+          tries={tries}
           disabled={pending}
           onSave={(body) => {
             setUndo(null)
@@ -139,9 +156,9 @@ export function AlertsPage() {
           }}
         />
       )}
-      {failed !== null && (
+      {refusal !== null && (
         <p className={styles.error} role="alert">
-          Not saved: {failed.message}
+          Not saved: {refusal.message}
         </p>
       )}
       {undo !== null && (
@@ -211,6 +228,7 @@ export function AlertsPage() {
                       key={a.name}
                       a={a}
                       open={open === a.name}
+                      tries={tries}
                       disabled={pending}
                       onToggle={() => {
                         setOpen((x) => (x === a.name ? null : a.name))
@@ -290,6 +308,8 @@ function QuietSelect(props: {
 function AlertRow(props: {
   a: AlertView
   open: boolean
+  /** A field's refusals (refusals.ts), by `<alert>.<option>`: a new count starts it over. */
+  tries: (field: string) => string
   disabled: boolean
   onToggle: () => void
   onChange: (body: AlertPatch) => void
@@ -371,7 +391,7 @@ function AlertRow(props: {
               </label>
             ) : (
               <AlertNumber
-                key={`${field}:${String(value)}`}
+                key={`${field}:${String(value)}:${props.tries(`${a.name}.${field}`)}`}
                 label={label}
                 value={typeof value === 'number' ? value : 0}
                 min={prop.minimum}
@@ -404,6 +424,8 @@ function AlertRow(props: {
 function DeliveryFields(props: {
   telegram: Alerts['telegram']
   delivery: AlertDelivery
+  /** A field's refusals (refusals.ts), by its key in the PATCH: a new count starts it over. */
+  tries: (field: string) => string
   disabled: boolean
   onSave: (body: object) => void
 }) {
@@ -439,7 +461,7 @@ function DeliveryFields(props: {
         </label>
         {quietHours !== null && (
           <QuietHoursFields
-            key={`${quietHours.start}-${quietHours.end}`}
+            key={`${quietHours.start}-${quietHours.end}:${props.tries('quietHours')}`}
             value={quietHours}
             disabled={props.disabled}
             onSave={(q) => {
@@ -448,7 +470,7 @@ function DeliveryFields(props: {
           />
         )}
         <PerHourField
-          key={String(perHour)}
+          key={`${String(perHour)}:${props.tries('perHour')}`}
           value={perHour}
           disabled={props.disabled}
           onSave={(n) => {
@@ -456,7 +478,7 @@ function DeliveryFields(props: {
           }}
         />
         <ExpiryField
-          key={String(expiryMinutes)}
+          key={`${String(expiryMinutes)}:${props.tries('expiryMinutes')}`}
           value={expiryMinutes}
           disabled={props.disabled}
           onSave={(n) => {
