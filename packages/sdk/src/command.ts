@@ -73,8 +73,9 @@ export interface IncomingPhoto {
 
 /**
  * How a command takes a photo away from Silas, at no AI cost. `claim` follows the rules of a text
- * claim: decide by the caption, on an exact keyword, never a sentence, and answer fast (2 seconds
- * at most; a slow or failing claim counts as none, and the photo goes to Silas).
+ * claim: decide by the caption, on an exact keyword, never a sentence, or by the portal's own open
+ * request (an ask it sent that is still open, #686), and answer fast (2 seconds at most, no AI; a
+ * slow or failing claim counts as none, and the photo goes to Silas).
  */
 export interface PhotoClaim {
   /** The argument to run with, or null to leave the photo alone. */

@@ -14,14 +14,17 @@ export const CATEGORIES = [
   'Overall',
 ] as const
 
-/** Bumped when what the consent screen says changes, so the owner is asked again. */
-export const CONSENT_VERSION = 1
+/** Bumped when what the consent screen says changes, so the owner is asked again (2: #686). */
+export const CONSENT_VERSION = 2
 
 /** Each image sent to Claude is at most this many pixels on its long side, as in v0.1. */
 export const AI_IMAGE_EDGE = 1024
 /** What "Judge me" sends at most: the check-in's first photos, then the newest references. */
 export const MAX_JUDGE_PHOTOS = 6
 export const MAX_JUDGE_REFERENCES = 3
+
+/** Minutes the owner has to answer an appearance check when the want is unset (#686). */
+export const APPEARANCE_ANSWER_MINUTES = 30
 
 const Unit = z.enum(['kg', 'lb'])
 
@@ -224,6 +227,26 @@ export const checkedIn = defineEvent({
     day: z.iso.date(),
     photos: z.number().int().min(0),
     withWeight: z.boolean(),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})
+
+/** An appearance check's states (#686): drawn is never shown before it fires. */
+export const APPEARANCE_STATES = ['drawn', 'asked', 'answered', 'missed', 'not_asked'] as const
+export type AppearanceState = (typeof APPEARANCE_STATES)[number]
+
+export const appearanceChecked = defineEvent({
+  topic: 'physique.appearanceChecked',
+  description:
+    'Sent when a weekly appearance check is asked, answered, missed or not asked: its week (the Monday that starts it), attempt, state and times. Carries no score, note or photo, and never the moment before it is asked.',
+  payload: z.object({
+    /** The Monday that starts the check's week, in the owner's zone. */
+    weekOf: z.iso.date(),
+    attempt: z.number().int().min(1).max(2),
+    state: z.enum(['asked', 'answered', 'missed', 'not_asked']),
+    askedAt: z.iso.datetime().nullable(),
+    answeredAt: z.iso.datetime().nullable(),
     at: z.iso.datetime(),
   }),
   retain: false,

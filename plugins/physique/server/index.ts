@@ -22,6 +22,7 @@ import type { z } from 'zod'
 import {
   addCheckin,
   addInspiration,
+  appearanceChecked,
   archiveInspiration,
   CATEGORIES,
   checkedIn,
@@ -39,6 +40,7 @@ import {
   type Checkin,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { APPEARANCE, appearanceCheck } from './appearance.ts'
 import { dailyLine } from './daily.ts'
 import { judgePhotos, type JudgeImage, type JudgeReference, type JudgeResult } from './judge.ts'
 import {
@@ -142,7 +144,14 @@ export function scoresText(c: z.input<typeof Checkin>, fresh: boolean): string {
   return lines.join('\n')
 }
 
-export function physiquePlugin() {
+/**
+ * The command's argument for a photo taken as an appearance check's answer (#686): a new line
+ * first, which a check-in's note never has (checkinNote joins words with single spaces).
+ */
+export const APPEARANCE_ARG = '\nappearance '
+
+export function physiquePlugin(opts: { random?: () => number } = {}) {
+  const random = opts.random ?? Math.random
   const list = async (
     ctx: PluginContext,
     table: typeof checkins | typeof inspiration,
@@ -303,6 +312,30 @@ export function physiquePlugin() {
 
   const consented = async (ctx: PluginContext) =>
     (await settingsRow(ctx))?.consentVersion === CONSENT_VERSION
+
+  /** The weekly appearance check (#686): its job, its alert, the open ask and its answer. */
+  const check = appearanceCheck({ random, consented, changed })
+
+  /** A photo taken as an open ask's answer, kept as the original only, as a door photo is. */
+  async function answerAppearance(
+    ctx: PluginContext,
+    id: number,
+    original: string,
+  ): Promise<CommandReply> {
+    const kept = await check.answer(ctx, id, async () => {
+      const name = await storeUpload(ctx, APPEARANCE, stamp(ctx.now(), ctx.owner().timeZone), {
+        original,
+      })
+      await exportAll(ctx)
+      return name
+    })
+    if (kept === null) {
+      return {
+        text: `That appearance check had already closed or has its photo, so this one wasn't kept. Send it with the caption **${PHOTO_KEYWORD}** to save it as a check-in.`,
+      }
+    }
+    return { text: 'Saved for this week’s appearance check.' }
+  }
 
   /**
    * Saves a new check-in: from the widget (physique.addCheckin), or the first photo of a day's
@@ -731,7 +764,8 @@ export function physiquePlugin() {
         }
       }),
     ],
-    events: [updated, checkedIn],
+    events: [updated, checkedIn, appearanceChecked],
+    alerts: [check.ask],
     commands: [
       defineCommand({
         command: 'physique',
@@ -755,10 +789,27 @@ export function physiquePlugin() {
         // with other words goes to Silas. Kept in Physique's blobs, like the widget's uploads, but as the original only:
         // core has no image resizing (ADR-0016), so there is no view or thumb. The reply's button
         // judges the check-in it was shown under, on the owner's press only (#679).
+        // While an appearance check's ask is open (#686), any photo but one captioned "physique"
+        // is its answer, decided by that open ask, with no AI (ADR-0014).
         photo: {
-          claim: (photo) => checkinNote(photo.caption),
+          claim: async (photo, ctx) => {
+            const note = checkinNote(photo.caption)
+            const keyword = note !== null && photo.caption.trim() !== ''
+            if (!keyword) {
+              const open = await check.openAsk(ctx)
+              if (open !== null) return `${APPEARANCE_ARG}${String(open.id)}`
+            }
+            return note
+          },
           run: async (note, photo, ctx) => {
             const original = Buffer.from(photo.data).toString('base64')
+            if (note.startsWith(APPEARANCE_ARG)) {
+              return await answerAppearance(
+                ctx,
+                Number(note.slice(APPEARANCE_ARG.length)),
+                original,
+              )
+            }
             const saved = await saveDoorPhoto(ctx, note, { original })
             const open = 'Open Physique in the hub to see it.'
             const judged = `(up to ${String(MAX_JUDGE_PHOTOS)} are judged)`
@@ -788,6 +839,15 @@ export function physiquePlugin() {
         description: "Writes Physique in v0.1's layout to the owner's export folders, if any.",
         schedule: '50 3 * * *',
         run: exportAll,
+      }),
+      defineJob({
+        name: 'physique.appearance',
+        description:
+          'The weekly appearance check (#686): draws its moment, sends a due ask and closes an unanswered one. Does nothing while it is off.',
+        schedule: '* * * * *',
+        catchUp: false,
+        quiet: true,
+        run: check.tick,
       }),
     ],
     migrations: new URL('../migrations/', import.meta.url),

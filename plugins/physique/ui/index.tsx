@@ -707,6 +707,10 @@ function ConsentCard(props: {
         <li>your judge prompt.</li>
       </ul>
       <p>
+        With the weekly appearance check on, the photo you send it is sent to Claude too, to judge
+        your grooming and appearance. It may show your surroundings and other people.
+      </p>
+      <p>
         They go to Anthropic’s API under its data policy, only when you press Judge me. A judgement
         costs about 3–6¢ and counts toward the AI caps. Nothing else is sent, and you can withdraw
         this at the bottom of this widget.

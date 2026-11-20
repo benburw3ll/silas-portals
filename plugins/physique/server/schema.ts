@@ -49,3 +49,30 @@ export const settings = sqliteTable('physique_settings', {
   /** Unused since v0.1's retirement; kept because dropping a column needs a migration. */
   legacyHash: text('legacy_hash'),
 })
+
+/**
+ * The appearance check (#686): one row per ask, a week's first and, after a miss, its second.
+ * `due_at` is the drawn moment, never shown before it fires. The judgement's columns (#687) stay
+ * null until it is judged; JSON where they hold a list or the scores.
+ */
+export const appearance = sqliteTable('physique_appearance', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  /** The owner's ISO week, as "2026-W47". */
+  week: text('week').notNull(),
+  /** 1, or 2 after the first was missed. */
+  attempt: integer('attempt').notNull(),
+  /** The drawn moment, in UTC; null for a week that had no moment left to draw. */
+  dueAt: text('due_at'),
+  askedAt: text('asked_at'),
+  answeredAt: text('answered_at'),
+  /** drawn, asked, answered, missed or not_asked. */
+  state: text('state').notNull(),
+  /** A physique_files path, "appearance/<yyyyMMdd-HHmmss>.<ext>". */
+  photo: text('photo'),
+  scores: text('scores'),
+  notes: text('notes'),
+  doNext: text('do_next'),
+  previous: text('previous'),
+  judgedAt: text('judged_at'),
+  model: text('model'),
+})
