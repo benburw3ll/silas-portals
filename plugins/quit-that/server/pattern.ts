@@ -119,10 +119,13 @@ export function habitStatus(args: {
   } else {
     verdict = 'moderation'
     const avg = avg7 === null ? '' : `, averaging ${perDay(avg7)} a day`
+    // Not down, so up or the same: say which, as the averages read (#902).
     const flat =
-      avg7 !== null && prevAvg7 !== null
-        ? ` That's not down from ${perDay(prevAvg7)} the week before.`
-        : ''
+      avg7 === null || prevAvg7 === null
+        ? ''
+        : perDay(avg7) === perDay(prevAvg7)
+          ? " That's the same as the week before."
+          : ` That's up from ${perDay(prevAvg7)} the week before.`
     reason = `${perDay(total)} of ${String(limit)}${unit} today${avg}.${flat}`
   }
 

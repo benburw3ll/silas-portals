@@ -55,7 +55,6 @@ import {
   duration,
   easingLine,
   lastLine,
-  limitLine,
   minutesSince,
   ordinal,
   pacingLine,
@@ -695,7 +694,7 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
         {habit.easingLine && s.easing !== null && (
           <p style={{ margin: '2px 0' }}>{easingLine(s.easing, { unit: unitOf(s) })}</p>
         )}
-        <p style={muted}>{limitLine(s)}</p>
+        {/* The card above already shows today against the limit and the plan's next step (#902). */}
         {s.waited > 0 && <p style={muted}>Urges waited out today: {s.waited}</p>}
         {fresh.data?.text != null ? (
           <p style={{ margin: '6px 0', whiteSpace: 'pre-line' }}>✨ {fresh.data.text}</p>
