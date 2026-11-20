@@ -22,6 +22,7 @@ import {
 import {
   Fragment,
   useEffect,
+  useId,
   useRef,
   useState,
   type CSSProperties,
@@ -410,6 +411,8 @@ function RoomRow(props: {
   const now = useNow()
   const [picking, setPicking] = useState<Target | null>(null)
   const ring = useFocusRing()
+  // The state under the name is the button's description: its label is the name alone.
+  const stateId = useId()
   const pickLight =
     picking?.kind === 'light' ? r.lights.find((l) => l.id === picking.id) : undefined
   return (
@@ -427,6 +430,7 @@ function RoomRow(props: {
             type="button"
             aria-expanded={open}
             aria-label={r.type === 'Zone' ? `${r.name} (zone)` : r.name}
+            aria-describedby={stateId}
             title={open ? `Fold ${r.name}` : `Open ${r.name}`}
             onClick={props.onOpen}
             {...ring.focus}
@@ -455,7 +459,7 @@ function RoomRow(props: {
               {r.name}
               {r.type === 'Zone' && <span style={{ ...muted, marginLeft: 6 }}>ZONE</span>}
             </span>
-            <span style={{ ...muted, ...cut, display: 'block' }}>
+            <span id={stateId} style={{ ...muted, ...cut, display: 'block' }}>
               {stateLine(r, onFor(r.onSince, now, owner?.timeZone))}
             </span>
             <span
@@ -775,7 +779,10 @@ const hexOf = (c: readonly number[]) =>
 /** One arrow press on the colour pad: a 36th of the hues, or a 20th of the saturation. */
 const HUE_STEP = 1820
 const SAT_STEP = 13
-type HueSat = { hue: number; sat: number }
+interface HueSat {
+  hue: number
+  sat: number
+}
 /** What a key does to the pad's colour, or null for a key it leaves alone. */
 function padStep(key: string, at: HueSat): HueSat | null {
   const hue = (by: number) => ({ ...at, hue: Math.max(0, Math.min(65535, at.hue + by)) })
