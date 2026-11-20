@@ -126,7 +126,11 @@ describe('the Echo widget', () => {
         label: 'Switch C',
       })
     })
+    // Remove asks once more in the row's place (#852): nothing goes on the first click.
     fireEvent.click(screen.getByRole('button', { name: 'Remove Switch A' }))
+    expect(screen.getByRole('group', { name: 'Remove Switch A?' })).toBeTruthy()
+    expect(core.calls.some((c) => c.action === removeSwitch.name)).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, remove' }))
     await waitFor(() => {
       expect(core.calls.find((c) => c.action === removeSwitch.name)?.input).toEqual({
         switchId: 'sw-aaaaaaaa',
@@ -246,6 +250,7 @@ describe('the Echo widget', () => {
       })
     })
     fireEvent.click(screen.getByRole('button', { name: 'Remove Saying B' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, remove' }))
     await waitFor(() => {
       expect(core.calls.find((c) => c.action === removeSaying.name)?.input).toEqual({
         sayingId: 'sy-bbbbbbbb',
