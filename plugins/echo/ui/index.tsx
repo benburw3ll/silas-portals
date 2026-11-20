@@ -89,9 +89,8 @@ function ConfirmRemove(props: {
 }) {
   return (
     <li role="group" aria-label={`Remove ${props.label}?`} style={{ ...row, marginBottom: 6 }}>
-      <span style={name} title={props.label}>
-        Remove {props.label}?
-      </span>
+      {/* The question wraps: what is being removed is never cut. */}
+      <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>Remove {props.label}?</span>
       <Button disabled={props.disabled} onClick={props.onYes}>
         Yes, remove
       </Button>
