@@ -89,8 +89,14 @@ export function compareSet(p: ProgressT, checkins: readonly Checkin[]): Checkin[
     picked = p.read.compared.map((d) => withPhotos.filter((c) => c.date.slice(0, 10) === d).at(-1))
   } else {
     const weeks = p.weeks.filter((w) => w.checkin !== null && w.photos > 0)
+    // A week's `checkin` is its newest, photos or not: take the week's newest one with photos.
     const at = (w: ProgressWeekT | undefined) =>
-      w === undefined ? undefined : withPhotos.find((c) => c.index === w.checkin)
+      w === undefined
+        ? undefined
+        : withPhotos.findLast((c) => {
+            const d = daysBetween(w.weekOf, c.date.slice(0, 10))
+            return d >= 0 && d <= 6
+          })
     const newest = weeks[0]
     const month =
       newest === undefined
