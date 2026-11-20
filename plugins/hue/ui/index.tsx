@@ -24,6 +24,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type FocusEvent,
   type PointerEvent,
   type ReactNode,
 } from 'react'
@@ -42,6 +43,36 @@ const plain: CSSProperties = {
 }
 const rgb = (c: readonly number[]) =>
   `rgb(${c.map((v) => String(Math.max(0, Math.min(255, Math.round(v))))).join(',')})`
+/** One line, cut with an ellipsis. */
+const cut: CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+
+/**
+ * A bare button's focus ring (#846): `plain` clears the browser's own, and an inline style can't
+ * say :focus-visible, so the ring is state, on for keyboard focus only. Spread `ring` last.
+ */
+function useFocusRing(): {
+  ring: CSSProperties
+  focus: { onFocus: (e: FocusEvent<HTMLElement>) => void; onBlur: () => void }
+} {
+  const [on, setOn] = useState(false)
+  return {
+    ring: on ? { boxShadow: 'var(--wb-focus)' } : {},
+    focus: {
+      onFocus: (e) => {
+        let keyboard = true
+        try {
+          keyboard = e.currentTarget.matches(':focus-visible')
+        } catch {
+          // A DOM that doesn't know :focus-visible: show the ring.
+        }
+        setOn(keyboard)
+      },
+      onBlur: () => {
+        setOn(false)
+      },
+    },
+  }
+}
 
 /** The time now, again every 30 seconds, so on-for times move on their own. */
 function useNow(everyMs = 30_000): Date {
@@ -246,6 +277,7 @@ export default function Widget() {
   // Only one room open at a time.
   const [openId, setOpenId] = useState<string | null>(null)
   const [moodOpen, setMoodOpen] = useState(false)
+  const moodRing = useFocusRing()
   const set = (input: ApplyInput) => {
     change.mutate(input)
   }
@@ -299,7 +331,16 @@ export default function Widget() {
             <button
               type="button"
               aria-expanded={moodOpen}
-              style={{ ...plain, ...muted, flex: 1, minWidth: 0, fontWeight: 600 }}
+              {...moodRing.focus}
+              style={{
+                ...plain,
+                ...muted,
+                flex: 1,
+                minWidth: 0,
+                fontWeight: 600,
+                borderRadius: 6,
+                ...moodRing.ring,
+              }}
               onClick={() => {
                 setMoodOpen(!moodOpen)
               }}
@@ -339,6 +380,7 @@ function RoomRow(props: {
   const owner = useOwner()
   const now = useNow()
   const [picking, setPicking] = useState<Target | null>(null)
+  const ring = useFocusRing()
   const pickLight =
     picking?.kind === 'light' ? r.lights.find((l) => l.id === picking.id) : undefined
   return (
@@ -358,31 +400,39 @@ function RoomRow(props: {
             aria-label={r.type === 'Zone' ? `${r.name} (zone)` : r.name}
             title={open ? `Fold ${r.name}` : `Open ${r.name}`}
             onClick={props.onOpen}
+            {...ring.focus}
+            // The name and the state under it are one target as wide as the row, with a
+            // chevron at its end that says it opens (#846).
             style={{
               ...plain,
+              ...cut,
               display: 'block',
-              maxWidth: '100%',
-              fontSize: 14,
-              fontWeight: 600,
-              color: 'var(--wb-text)',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
+              position: 'relative',
+              width: '100%',
+              paddingRight: 18,
+              borderRadius: 6,
+              ...ring.ring,
             }}
           >
-            {r.name}
-            {r.type === 'Zone' && <span style={{ ...muted, marginLeft: 6 }}>ZONE</span>}
+            <span
+              style={{
+                ...cut,
+                display: 'block',
+                fontSize: 14,
+                fontWeight: 600,
+                color: 'var(--wb-text)',
+              }}
+            >
+              {r.name}
+              {r.type === 'Zone' && <span style={{ ...muted, marginLeft: 6 }}>ZONE</span>}
+            </span>
+            <span style={{ ...muted, ...cut, display: 'block' }}>
+              {stateLine(r, onFor(r.onSince, now, owner?.timeZone))}
+            </span>
+            <span aria-hidden style={{ ...muted, position: 'absolute', right: 2, top: 2 }}>
+              {open ? '▾' : '▸'}
+            </span>
           </button>
-          <div
-            style={{
-              ...muted,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {stateLine(r, onFor(r.onSince, now, owner?.timeZone))}
-          </div>
           <BrightnessBar
             label={`${r.name} brightness`}
             value={r.bri ?? 254}
@@ -598,35 +648,52 @@ function BrightnessBar(props: {
 
 function LightRow(props: { light: Light; onPick: () => void; set: (input: ApplyInput) => void }) {
   const { light: l } = props
+  const ring = useFocusRing()
   return (
     <div
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: 10,
-        padding: '6px 10px',
+        gap: 6,
+        padding: '3px 10px 3px 6px',
         marginTop: 3,
         borderRadius: 10,
         background: 'var(--wb-track)',
       }}
     >
+      {/* The swatch opens the picker: a 28 px target around a 16 px dot (#846). */}
       <button
         type="button"
         title="Colour"
         aria-label={`${l.name} colour`}
         disabled={!l.reachable}
         onClick={props.onPick}
+        {...ring.focus}
         style={{
           ...plain,
-          width: 14,
-          height: 14,
-          borderRadius: 7,
+          display: 'grid',
+          placeItems: 'center',
+          width: 28,
+          height: 28,
+          borderRadius: 14,
           flex: 'none',
-          border: '1px solid var(--wb-control-border)',
-          background: l.color ?? 'var(--wb-chart-empty)',
-          opacity: l.reachable ? 1 : 0.45,
+          cursor: l.reachable ? 'pointer' : 'default',
+          ...ring.ring,
         }}
-      />
+      >
+        <span
+          aria-hidden
+          style={{
+            width: 16,
+            height: 16,
+            borderRadius: 8,
+            boxSizing: 'border-box',
+            border: '1px solid var(--wb-control-border)',
+            background: l.color ?? 'var(--wb-chart-empty)',
+            opacity: l.reachable ? 1 : 0.45,
+          }}
+        />
+      </button>
       <span style={{ flex: 1, minWidth: 0, fontSize: 12 }}>
         <span style={{ opacity: l.reachable ? 1 : 0.6 }}>{l.name}</span>
         {!l.reachable && <span style={{ ...warn, marginLeft: 6 }}>Not reachable</span>}
