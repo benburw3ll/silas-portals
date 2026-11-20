@@ -5,7 +5,7 @@ import { CoreClient, CoreError } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { HotkeysCard, profileRefusal } from './SettingsPage.tsx'
+import { HotkeysCard, knownTimeZone, profileRefusal } from './SettingsPage.tsx'
 
 type State = 'ok' | 'taken' | null
 
@@ -137,5 +137,14 @@ describe('a refused profile save (#819)', () => {
       'An invented refusal.',
     )
     expect(profileRefusal(refused([]))).toBe('An invented request line.')
+  })
+})
+
+describe('a time zone (#903)', () => {
+  it('is known by its name, an alias or UTC, and not otherwise', () => {
+    expect(knownTimeZone('Asia/Tokyo')).toBe(true)
+    expect(knownTimeZone('UTC')).toBe(true)
+    expect(knownTimeZone('Nowhere/Special')).toBe(false)
+    expect(knownTimeZone('')).toBe(false)
   })
 })

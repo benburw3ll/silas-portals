@@ -11,6 +11,15 @@ import styles from './Hub.module.css'
 import { LoadLine } from './LoadLine.tsx'
 
 const TIME_ZONES = Intl.supportedValuesOf('timeZone')
+
+/** Whether this computer knows the zone: the list's names, and the aliases and UTC it leaves out. */
+export function knownTimeZone(timeZone: string): boolean {
+  try {
+    return Intl.DateTimeFormat('en', { timeZone }).resolvedOptions().timeZone !== ''
+  } catch {
+    return false
+  }
+}
 const HotkeysSaved = z.object({ hotkeys: Hotkeys })
 
 export function SettingsPage() {
@@ -257,6 +266,15 @@ function ProfileForm({
             </datalist>
           </label>
         </div>
+        <p className={styles.hint}>
+          Silas uses your name. The time zone sets when a day starts and ends.
+        </p>
+        {/* Said at once, not after Save (#903); core still has the last word. */}
+        {!knownTimeZone(form.timeZone) && (
+          <p className={styles.setup} role="status">
+            Not a time zone this computer knows: pick one from the list.
+          </p>
+        )}
         <div className={styles.row}>
           <UnitSelect
             label="Weight"
