@@ -388,6 +388,36 @@ describe('the Ring plugin', () => {
     expect(next.emitted.filter((e) => e.topic === 'ring.ding')).toHaveLength(1)
   })
 
+  it('keeps its cameras when Ring lists none, and sends no camera change for it', async () => {
+    let listed: SourceCamera[] = [
+      { id: CAMERA_ID, name: CAMERA_NAME, model: null, battery: null, onBattery: false },
+    ]
+    const source: RingSource = {
+      cameras: () => Promise.resolve(listed),
+      history: () => Promise.resolve([]),
+      snapshot: () => Promise.resolve(null),
+      clip: () => Promise.resolve(null),
+    }
+    const plugin = ringPlugin({ source })
+    const db = testDb(plugin.migrations)
+    const [poll] = plugin.jobs
+    const cameraChanges = (c: ReturnType<typeof fakeContext>) =>
+      c.emitted.filter(
+        (e) => e.topic === 'ring.updated' && (e.payload as { what: string }).what === 'cameras',
+      )
+    const first = fakeContext({ now: T0, db })
+    await poll?.run(first.job)
+    expect(cameraChanges(first)).toHaveLength(1)
+
+    listed = []
+    for (let i = 0; i < 2; i++) {
+      const next = fakeContext({ now: T0, db })
+      await poll?.run(next.job)
+      expect(cameraChanges(next)).toEqual([])
+    }
+    expect(await db.select().from(t.cameras)).toHaveLength(1)
+  })
+
   it('asks a home that never had Ring to connect, with no alert; a sign-in lost later alerts', async () => {
     const s = setup()
     s.secrets.delete('token')

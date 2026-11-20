@@ -211,16 +211,18 @@ export function ringPlugin(opts: RingOptions = {}) {
     const key = (c: Omit<CameraRow, 'updatedAt'>) =>
       JSON.stringify([c.id, c.position, c.name, c.model, c.battery, c.onBattery])
     const next = cams.map((c, position) => ({ ...c, position }))
+    // An empty list never removes the cameras, so it changes nothing and sends no update.
+    if (next.length === 0) return false
     const changed =
       before.length !== next.length || before.some((b, i) => key(b) !== key(next[i] ?? b))
     if (!changed) return false
     for (const c of cams) core.names.add(c.name)
-    // A camera Ring no longer lists goes, with its snapshot (never on an empty list).
+    // A camera Ring no longer lists goes, with its snapshot.
     const ids = next.map((c) => c.id)
-    const gone =
-      next.length === 0
-        ? []
-        : await ctx.db.select().from(t.snapshots).where(notInArray(t.snapshots.cameraId, ids))
+    const gone = await ctx.db
+      .select()
+      .from(t.snapshots)
+      .where(notInArray(t.snapshots.cameraId, ids))
     await ctx.db.batch([
       ...next.map((c) => {
         const row = { ...c, updatedAt: now }
@@ -229,12 +231,8 @@ export function ringPlugin(opts: RingOptions = {}) {
           .values(row)
           .onConflictDoUpdate({ target: t.cameras.id, set: row })
       }),
-      ...(next.length > 0
-        ? [
-            ctx.db.delete(t.cameras).where(notInArray(t.cameras.id, ids)),
-            ctx.db.delete(t.snapshots).where(notInArray(t.snapshots.cameraId, ids)),
-          ]
-        : []),
+      ctx.db.delete(t.cameras).where(notInArray(t.cameras.id, ids)),
+      ctx.db.delete(t.snapshots).where(notInArray(t.snapshots.cameraId, ids)),
     ])
     for (const s of gone) {
       if (s.blobId !== null && !(await blobInUse(ctx, s.blobId, s.cameraId)))
