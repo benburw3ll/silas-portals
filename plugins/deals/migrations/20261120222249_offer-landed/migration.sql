@@ -1,1 +1,0 @@
-ALTER TABLE `deals_offers` ADD `landed_minor` integer;

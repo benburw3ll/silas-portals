@@ -23,6 +23,9 @@ export const manifest = defineManifest({
     'save money',
   ],
   scene: { glyph: 'scale' },
+  // What the owner buys on Amazon, read through core (ADR-0026): the orders, after each import.
+  uses: ['amazon.orders'],
+  listens: ['amazon.imported'],
   // The portal master (ADR-0025). Hunting spends AI money, so starting one asks; nothing is ever
   // bought here: a deal is a link the owner opens.
   master: defineMaster({

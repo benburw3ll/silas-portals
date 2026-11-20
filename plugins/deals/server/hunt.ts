@@ -5,14 +5,9 @@ import { ActionError, type AiReply, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 import { OfferKind, Quality, type Money } from '../contract.ts'
 import { cleanUrl, hostOf } from './links.ts'
+import { toMinor } from './money.ts'
 import { anglesFor, PLANS, type Angle } from './plan.ts'
-import {
-  currencyDigits,
-  SEARCH_SYSTEM,
-  searchPrompt,
-  STRUCTURE_SYSTEM,
-  structurePrompt,
-} from './prompts.ts'
+import { SEARCH_SYSTEM, searchPrompt, STRUCTURE_SYSTEM, structurePrompt } from './prompts.ts'
 import type { HuntOutcome, HuntRequest, OfferDraft } from './types.ts'
 
 /** The most offers a hunt keeps. */
@@ -85,9 +80,6 @@ const avoidHosts = (avoid: readonly string[]): string[] => [
 
 /** Whether `host` is `site` or one of its subdomains. */
 const within = (host: string, site: string): boolean => host === site || host.endsWith(`.${site}`)
-
-const toMinor = (amount: number, currency: string): number =>
-  Math.round(amount * 10 ** currencyDigits(currency))
 
 interface Rules {
   generics: boolean

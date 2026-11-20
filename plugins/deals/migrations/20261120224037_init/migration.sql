@@ -53,6 +53,7 @@ CREATE TABLE `deals_offers` (
 	`currency` text NOT NULL,
 	`shipping_minor` integer,
 	`coupon` text,
+	`landed_minor` integer,
 	`size` text,
 	`quality` text NOT NULL,
 	`why` text NOT NULL,

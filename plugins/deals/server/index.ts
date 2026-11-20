@@ -2,6 +2,7 @@
 // calls Claude, so it runs only in the deals.runHunts job; deals.find just queues a hunt.
 import {
   ActionError,
+  defineListener,
   definePlugin,
   implement,
   READY,
@@ -30,6 +31,7 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { cheaper, found } from './alerts.ts'
+import { syncAmazon } from './amazon.ts'
 import { budgetOf, fits, huntCeilingUsd } from './budget.ts'
 import { runHunt } from './hunt.ts'
 import { commands } from './intake.ts'
@@ -247,6 +249,15 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
       }),
     ],
     alerts: [found, cheaper],
+    listeners: [
+      defineListener({
+        topic: 'amazon.imported',
+        description: 'Notes the new Amazon order lines as purchases after each Amazon import.',
+        run: async (_event, ctx) => {
+          if ((await syncAmazon(ctx)).added > 0) await emitUpdated(ctx)
+        },
+      }),
+    ],
     jobs: huntJobs(hunting),
     commands,
     events: [updated, huntDone, cheaperFound, purchaseNoted],
