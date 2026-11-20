@@ -5,6 +5,8 @@
 export function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (signal.aborted) {
+      // The promise is still running: a later rejection of it must not go unhandled.
+      promise.catch(() => undefined)
       reject(signal.reason as Error)
       return
     }
