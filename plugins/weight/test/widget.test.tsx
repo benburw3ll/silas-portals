@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 // The Weight widget against a mock core, with synthetic data.
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { WidgetCompactContext } from '@silas/ui'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { Dashboard, dashboard, log } from '../contract.ts'
 import { weightTrend } from '../glance.ts'
@@ -16,7 +16,36 @@ let client: CoreClient | undefined
 afterEach(() => {
   cleanup()
   client?.close()
+  vi.unstubAllGlobals()
 })
+
+/** jsdom lays nothing out: a ResizeObserver that reports one width for every box it watches. */
+function boxesMeasure(width: number) {
+  class Measuring {
+    readonly #report: ResizeObserverCallback
+    constructor(report: ResizeObserverCallback) {
+      this.#report = report
+    }
+    observe(target: Element) {
+      const entry = { target, contentRect: { width } } as ResizeObserverEntry
+      queueMicrotask(() => {
+        this.#report([entry], this as unknown as ResizeObserver)
+      })
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+  vi.stubGlobal('ResizeObserver', Measuring)
+}
+
+/** Every width an element under `root` sets itself, as an attribute or an inline style. */
+function setWidths(root: HTMLElement): number[] {
+  return [...root.querySelectorAll<HTMLElement | SVGElement>('*')].flatMap((el) => {
+    const own = el.getAttribute('width')
+    const styled = /(?:^|;)\s*width:\s*(\d+)px/.exec(el.getAttribute('style') ?? '')?.[1]
+    return [own, styled].filter((w): w is string => w !== null && w !== undefined).map(Number)
+  })
+}
 
 const TODAY = '2026-03-05'
 function data(overrides: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Dashboard> {
@@ -132,13 +161,31 @@ describe('the Weight widget', () => {
     const { container } = show(new MockCore().handle(dashboard, () => data()))
     await screen.findByText('No weigh-in today')
     // jsdom has no layout, so the check is on the widths the widget sets itself.
-    const widths = [...container.querySelectorAll<HTMLElement | SVGElement>('*')].flatMap((el) => {
-      const own = el.getAttribute('width')
-      const styled = /(?:^|;)\s*width:\s*(\d+)px/.exec(el.getAttribute('style') ?? '')?.[1]
-      return [own, styled].filter((w): w is string => w !== null && w !== undefined).map(Number)
-    })
+    const widths = setWidths(container)
     expect(widths.length).toBeGreaterThan(0)
     expect(Math.max(...widths)).toBeLessThanOrEqual(340)
+  })
+
+  it("draws its charts as wide as the body's box: the console's pane, a kept window, the page (#750)", async () => {
+    // The pane at full width: 655 less the wrapper's 20 px padding each side.
+    boxesMeasure(615)
+    const { container } = show(new MockCore().handle(dashboard, () => data()))
+    await screen.findByText('No weigh-in today')
+    const spark = screen.getByRole('img', { name: /^Weight, last 30 days/ })
+    await waitFor(() => {
+      expect(spark.getAttribute('width')).toBe('575')
+    })
+    // The sparkline takes the box less the axis column; the folded charts the box less the card.
+    expect(spark.getAttribute('viewBox')).toBe('0 0 575 56')
+    const daily = screen.getByRole('img', { name: 'Daily weight over 90d', hidden: true })
+    expect(daily.getAttribute('width')).toBe('585')
+    const weekly = screen.getByRole('img', { name: 'Weekly averages over 12 weeks', hidden: true })
+    expect(weekly.getAttribute('width')).toBe('585')
+    // Nothing is set wider than the box, and the frame keeps the column's width for its window.
+    expect(Math.max(...setWidths(container))).toBeLessThanOrEqual(615)
+    expect(
+      container.querySelector('[data-wb-family="glass"] > * > [style="width: 340px;"]'),
+    ).not.toBeNull()
   })
 
   it("folds to today's weight and the 7-day change, with no chart", async () => {

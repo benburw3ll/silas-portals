@@ -24,7 +24,7 @@ import {
   type CompactLine,
   type Tone,
 } from '@silas/ui'
-import { useState, type CSSProperties, type SyntheticEvent } from 'react'
+import { useCallback, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react'
 import type { z } from 'zod'
 import { dashboard, log, updated, type Dashboard } from '../contract.ts'
 import { TREND_DAYS, weightTrend } from '../glance.ts'
@@ -38,14 +38,38 @@ const RANGE_DAYS: Record<Exclude<Range, 'All'>, number> = { '30d': 30, '90d': 90
 /** v0.1's limits, in lbs; kg owners get the same limits in kg. */
 const LIMITS = { lb: [50, 700], kg: [22.7, 317.5] } as const
 
-/** The column's width, as most glass widgets use. */
+/** The column's width, as most glass widgets use: the frame's, in the widget window and kept open. */
 const WIDTH = 340
-/** A full-width card's inside: the glass card's 14 px padding and 1 px border on each side. */
-const INNER_W = WIDTH - 30
+/** The narrowest body the charts are drawn for, whatever the box measures. */
+const MIN_WIDTH = 200
+/** A full-width card's chrome: the glass card's 14 px padding and 1 px border on each side. */
+const CARD_SIDES = 30
 /** The high and low values' column, left of the sparkline, and the gap after it. */
 const AXIS_W = 36
 const AXIS_GAP = 4
-const SPARK_W = WIDTH - AXIS_W - AXIS_GAP
+
+/**
+ * The body's width from its own box (#750): the frame's in the widget window and kept open, the
+ * pane's in the console, the column's on the hub page. The charts take it, so the line ends above
+ * its last date everywhere. WIDTH until measured, and where nothing measures (tests).
+ */
+function useBodyWidth(): [number, (el: HTMLDivElement | null) => void] {
+  const [width, setWidth] = useState(WIDTH)
+  const observer = useRef<ResizeObserver | null>(null)
+  // One function for the body's life, so the observer isn't made again on every render.
+  const watch = useCallback((el: HTMLDivElement | null) => {
+    observer.current?.disconnect()
+    observer.current = null
+    if (el === null || typeof ResizeObserver === 'undefined') return
+    const o = new ResizeObserver(([entry]) => {
+      const measured = Math.floor(entry?.contentRect.width ?? 0)
+      if (measured > 0) setWidth(Math.max(MIN_WIDTH, measured))
+    })
+    o.observe(el)
+    observer.current = o
+  }, [])
+  return [width, watch]
+}
 
 const f1 = (v: number) => v.toFixed(1)
 /** Two rows of two. Each tile sits in its own cell, so the cards' stacking margin never applies. */
@@ -134,8 +158,9 @@ function TodayLine({ data }: { data: Data }) {
 function Body({ data }: { data: Data }) {
   const unit = unitWord(data.unit)
   const none = data.current === null
+  const [width, watch] = useBodyWidth()
   return (
-    <>
+    <div ref={watch}>
       <div style={TILES}>
         <div>
           <Card title="Current">
@@ -169,15 +194,15 @@ function Body({ data }: { data: Data }) {
           empty={none ? 'no data yet' : 'need 2+ entries'}
         />
       </div>
-      <Trend data={data} />
+      <Trend data={data} width={width} />
       <LogBox data={data} />
-      <More data={data} />
-    </>
+      <More data={data} width={width} />
+    </div>
   )
 }
 
 /** The last 30 days as one sparkline: the high and low at its left, the first and last days under it. */
-function Trend({ data }: { data: Data }) {
+function Trend({ data, width }: { data: Data; width: number }) {
   // The points the scene's trend view shows too (#388).
   const from = addDays(data.today, -(TREND_DAYS - 1))
   const shown = weightTrend(data).points
@@ -213,7 +238,7 @@ function Trend({ data }: { data: Data }) {
               : `Weight, last 30 days, from ${f1(start)} to ${f1(end)} ${unitWord(data.unit)}`
           }
           area
-          width={SPARK_W}
+          width={width - AXIS_W - AXIS_GAP}
           height={56}
         />
       </div>
@@ -236,9 +261,10 @@ function Trend({ data }: { data: Data }) {
  * Everything the old panel showed that the resting body doesn't, under one closed line: the daily
  * chart with its range picker, the twelve weekly averages, the heatmap and the streak.
  */
-function More({ data }: { data: Data }) {
+function More({ data, width }: { data: Data; width: number }) {
   const [range, setRange] = useState<Range>('90d')
   const unit = unitWord(data.unit)
+  const inner = width - CARD_SIDES
   const first = data.series[0]?.date ?? data.today
   const from = range === 'All' ? first : addDays(data.today, -RANGE_DAYS[range] + 1)
   const shown = data.series.filter((p) => p.date >= from && p.date <= data.today)
@@ -264,7 +290,7 @@ function More({ data }: { data: Data }) {
                 : 'No weigh-ins yet. Log your first one above and your trend starts here.'
             }
             singleText="One weigh-in so far - the trend line appears after a few more days."
-            width={INNER_W}
+            width={inner}
             height={120}
           />
         </Card>
@@ -282,7 +308,7 @@ function More({ data }: { data: Data }) {
             label="Weekly averages over 12 weeks"
             emptyText="Weekly averages appear once you start logging."
             {...(lastWeek?.avg == null ? {} : { valueText: f1(lastWeek.avg) })}
-            width={INNER_W}
+            width={inner}
             height={104}
           />
         </Card>
