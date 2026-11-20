@@ -361,7 +361,7 @@ function NudgeRow(props: {
       {props.last14 !== null && <p className={styles.muted}>{last14Line(props.last14)}</p>}
       <p className={styles.muted}>
         {n.next === null
-          ? 'No time set: set it under Goals and times.'
+          ? `No time set: set it under Goals and times${props.portalName === null ? '' : ' on its page'}.`
           : `Starts at ${n.next.time}${n.on ? `, next on ${n.next.day}` : ''}; the time is set under Goals and times.`}
       </p>
       {n.lockStep && (
