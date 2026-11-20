@@ -1859,6 +1859,16 @@ pub fn kept_open(app: &AppHandle) -> Vec<String> {
     state(app).kept.iter().map(|k| k.plugin.clone()).collect()
 }
 
+/// The size a kept body's page last fitted, as the shell keeps it (kept_fitted), in logical
+/// pixels; None before its first fit (the self-test, #742).
+pub fn kept_size_of(app: &AppHandle, plugin: &str) -> Option<(f64, f64)> {
+    state(app)
+        .kept
+        .iter()
+        .find(|k| k.plugin == plugin)
+        .and_then(|k| k.size)
+}
+
 /// The kept windows there are now; with `shown`, only the ones placed and showing (the hotkey
 /// hides and shows those with the scene).
 fn kept_windows(app: &AppHandle, shown: bool) -> Vec<WebviewWindow> {
@@ -3043,7 +3053,7 @@ mod tests {
     }
 
     #[test]
-    fn core_gone_and_back_a_fall_back_and_a_portal_off_close_every_kept_window_and_open_none() {
+    fn core_back_opens_the_kept_bodies_fresh_and_a_fall_back_or_a_portal_off_closes_them() {
         let have = vec![open_kept("zorbulon"), open_kept("example")];
         let both = vec!["zorbulon".to_string(), "example".to_string()];
         let all_there = |_: &str| true;

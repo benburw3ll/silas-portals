@@ -1243,25 +1243,29 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
             .get_webview_window(&label)
             .and_then(|x| x.url().ok())
             .is_some_and(|u| u.as_str().ends_with("place=kept"));
-    // Beside the console at its own size (#742): where place_kept puts a body of the size it
-    // has, which is some size, at most 656 by 632; right of the console wherever that fits
-    // (reported, not required: a narrow work area puts the first row above the console).
+    // Beside the console at its own size (#742): the window is the size its page fitted after
+    // the reopen (the shell's record of it, at most 656 by 632), where place_kept puts a body
+    // of that size; right of the console wherever that fits (reported, not required: a narrow
+    // work area puts the first row above the console).
     let (beside, right_of_console) = match (
         app.get_webview_window(&label)
             .map(|x| hwnd(&x))
             .and_then(rect_of),
         scene::placed(app),
+        scene::kept_size_of(app, portal),
     ) {
-        (Some(g), Some((m, plan))) => {
-            let own = (f64::from(g.width) / m.scale, f64::from(g.height) / m.scale);
+        (Some(g), Some((m, plan)), Some(own)) => {
             let rule = geo::console::place_kept(&geo::scene_work(&m), &plan.zone, &[own])[0]
                 .map(|r| scene_physical(&m, &r));
             let zone = scene_physical(&m, &plan.zone);
+            let window = (f64::from(g.width) / m.scale, f64::from(g.height) / m.scale);
             (
-                g.width > 0
-                    && g.height > 0
-                    && own.0 <= 656.0 + 1.0
-                    && own.1 <= 632.0 + 1.0
+                own.0 > 0.0
+                    && own.1 > 0.0
+                    && own.0 <= 656.0
+                    && own.1 <= 632.0
+                    && (window.0 - own.0).abs() <= 1.0
+                    && (window.1 - own.1).abs() <= 1.0
                     && rule.is_some_and(|r| near(g, r)),
                 (g.x - (zone.x + zone.width + (16.0 * m.scale).round() as i32)).abs() <= 1
                     && ((g.y + g.height) - (zone.y + zone.height)).abs() <= 1,
