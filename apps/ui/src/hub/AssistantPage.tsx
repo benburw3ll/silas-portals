@@ -146,46 +146,48 @@ const TONE_TEXT: Record<CoachTone, string> = {
 function NameCard({ draft, setDraft }: DraftProps) {
   return (
     <Card title="Name, tone and voice" accent="gold">
-      {/* One per line: a tone's whole sentence fits (#907). */}
-      <label className={styles.field}>
-        Name
-        <input
-          maxLength={64}
-          value={draft.name}
-          onChange={(e) => {
-            setDraft({ ...draft, name: e.currentTarget.value })
-          }}
-        />
-      </label>
-      <label className={styles.field}>
-        Tone
-        <select
-          value={draft.coach.tone}
-          onChange={(e) => {
-            const value = e.currentTarget.value
-            const tone = COACH_TONES.find((t) => t === value) ?? draft.coach.tone
-            setDraft({ ...draft, coach: { ...draft.coach, tone } })
-          }}
-        >
-          {COACH_TONES.map((tone) => (
-            <option key={tone} value={tone}>
-              {TONE_TEXT[tone]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className={styles.field}>
-        Voice (optional): how it sounds, in your words
-        <textarea
-          rows={2}
-          maxLength={500}
-          placeholder="Warm and brief, with a dry sense of humour."
-          value={draft.voice}
-          onChange={(e) => {
-            setDraft({ ...draft, voice: e.currentTarget.value.replace(/\s*\n\s*/g, ' ') })
-          }}
-        />
-      </label>
+      {/* One per line, a step apart: a tone's whole sentence fits (#907). */}
+      <div className={styles.stack}>
+        <label className={styles.field}>
+          Name
+          <input
+            maxLength={64}
+            value={draft.name}
+            onChange={(e) => {
+              setDraft({ ...draft, name: e.currentTarget.value })
+            }}
+          />
+        </label>
+        <label className={styles.field}>
+          Tone
+          <select
+            value={draft.coach.tone}
+            onChange={(e) => {
+              const value = e.currentTarget.value
+              const tone = COACH_TONES.find((t) => t === value) ?? draft.coach.tone
+              setDraft({ ...draft, coach: { ...draft.coach, tone } })
+            }}
+          >
+            {COACH_TONES.map((tone) => (
+              <option key={tone} value={tone}>
+                {TONE_TEXT[tone]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className={styles.field}>
+          Voice (optional): how it sounds, in your words
+          <textarea
+            rows={2}
+            maxLength={500}
+            placeholder="Warm and brief, with a dry sense of humour."
+            value={draft.voice}
+            onChange={(e) => {
+              setDraft({ ...draft, voice: e.currentTarget.value.replace(/\s*\n\s*/g, ' ') })
+            }}
+          />
+        </label>
+      </div>
       <p className={styles.muted}>
         The name opens its prompt and its Telegram replies. To show a new name in Telegram’s bot
         profile too, run <code>cli telegram profile</code> once it’s saved. Every tone keeps the
