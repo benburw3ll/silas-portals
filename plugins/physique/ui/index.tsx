@@ -342,7 +342,7 @@ function Main(props: {
                   props.onSelect(c.index)
                 }}
               >
-                {`${c.date}   ${c.weight === null ? '' : `${String(c.weight)} ${unitWord(data.unit)}   `}${count(c.photos.length, 'photo')}${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
+                {`${c.date}   ${c.weight === null ? '' : `${String(c.weight)} ${unitWord(data.unit)}   `}${count(c.photos.length, 'photo')}   ${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
               </Button>
             ))}
           </Fold>
