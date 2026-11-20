@@ -13,7 +13,7 @@ The widget is in the glass family, the column's width (340 px), as `docs/design/
   - sleep performance, with the hours slept ("7h 42m");
 - **Recovery, last 7 days:** a bar a day in its zone's tone, the value above it and the weekday's first letter below; a day with no cycle is an empty slot. Strain is in its dial, so there is no strain line;
 - **More,** folded: resting heart rate, SpO2 and skin temperature, and Refresh now;
-- **the compact line** (#295): the recovery ("78%") in its tone, then strain and sleep ("12.4 · 7h 42m"); "--" with "Set up in the hub" while WHOOP isn't connected.
+- **the status line (the `line` glance):** the recovery ("78%") in its tone, then strain and sleep ("12.4 · 7h 42m"); "--" with "Set up in the hub" while WHOOP isn't connected.
 
 Without a sign-in, Connect WHOOP takes the body's place. There's no stress dial: WHOOP's API v2 has no stress data (#39), and the snapshot's `stress` entry says so for the assistant. No AI.
 

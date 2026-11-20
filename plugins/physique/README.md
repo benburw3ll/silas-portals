@@ -12,7 +12,7 @@ It uses the Glass family, at the dock column's width (340 px).
 - **Buttons:** + Add check-in, Judge me, + Add inspiration, and the Compare to inspiration switch.
 - **Appearance check** (#688): a fold, open on the portal's page and first under More on the desktop. The latest check's photo (a click enlarges it), its overall big in its tone with the categories as chips, "Do next", and "Last time" with each item's state; "Not judged yet" with a Judge again button while it has no scores. Then one row per week for the last 8: the week's Monday, the overall or "--", and "answered", "missed" or "not asked". Off, or with no hours: "Switch it on and set its hours in the hub: Portals, Physique, Goals.", and no form. A drawn check never shows.
 - **More** (closed by default): the appearance check on the desktop; the check-in's date, weight and status; the top 3 focus; the last 5 weights; its fourth to sixth photos, when it has them; the advice; the history (click a row to show that check-in); the inspiration board; and the judge prompt.
-- **Compact line:** the latest Overall score, as "7.8", and "Check-in #14 · Sunday" ("--" and "· scores pending" while it waits to be judged); "--" and "No data yet" before the first check-in. It never shows a photo.
+- **Status line (the `line` glance):** the latest Overall score, as "7.8", and "Check-in #14 · Sunday" ("--" and "· scores pending" while it waits to be judged); "--" and "No data yet" before the first check-in. It never shows a photo.
 
 ## Data and exports
 

@@ -25,7 +25,7 @@ A block per account and one for the AI caps, in the glass family's surface and t
 
 - **Codex** and **Claude:** a heading row with a dot in the tone of the lower of the two windows (good from 50% left, a warning below 50, bad below 20), then two bars, "5-hour window" and "Weekly", each with "N% left" on the right and a reset line under it: "Resets at 11:30 PM" (or "Resets Mon 9:00 AM" on another day), "Locked, unlocks in 2h 05m 03s" while a used-up window waits, "Unlocked" once its reset has passed. When the Claude limits file is stale, the Claude block's heading carries a "Stale" chip.
 - **AI budget:** one bar of what is left under the home's caps, with today's and this month's spend against them, the warning past the warn percentage and the cap reached. The caps are always in the body.
-- **Compact line** (#295): Claude's 5-hour window left, such as "34%", with the dot in the bar's tone, and "Resets 10:15 PM"; "--" and "No data yet" without that window, "--" and "Offline" without core.
+- **Status line (the `line` glance):** Claude's 5-hour window left, such as "34%", with the dot in the bar's tone, and "Resets 10:15 PM"; "--" and "No data yet" without that window, "--" and "Offline" without core.
 
 ## The Claude limits writer
 

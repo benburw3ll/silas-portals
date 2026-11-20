@@ -40,7 +40,7 @@ One body from a 340 px widget to the console's 656 px pane (#701; `docs/design/v
 ## Events, views and the daily line
 
 - `red-light.updated` (retained), sent when a run is recorded or a light turns red or back: `{ at }`, for the widget. No named events: nothing happens in it that another portal would wait for.
-- Glance `line` and the compact line: "Red light · 12 min" (tone `bad`: a red light is a goal overdue) while a light is red, "Overdue" (tone `neutral`) while a goal is overdue with no light held, else "3 dodged · 14 red min".
+- Glance `line` (the status line): "Red light · 12 min" (tone `bad`: a red light is a goal overdue) while a light is red, "Overdue" (tone `neutral`) while a goal is overdue with no light held, else "3 dodged · 14 red min".
 - Glance `next` (shape `due`, #701): while a light is red, what is red ("Example Lamp is red", "2 lights are red", or "A light is red" when the lights portal can't say), since when, and "Red"; no item otherwise. A rule's next deadline isn't offered: core gives a portal's server no read of its nudges' times.
 - Daily line: "Red lights: 2 dodged, 1 fixed, 14 minutes red.", and nothing for a day with no runs.
 
