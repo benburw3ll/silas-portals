@@ -1,10 +1,11 @@
 // Plugins' one-way exports (ADR-0012, ADR-0013): readable copies in the owner's export folders,
 // which are none until the owner sets some: the database is the only copy by default. Under
-// "<folder>\<plugin name>\". Each write is atomic (a .tmp beside the file, then a rename), keeps
+// "<folder>\<plugin name>\", and straight into the portal's own folder when the owner set one
+// (ADR-0041); a portal removes its copies with remove(). Each write is atomic (a .tmp beside the file, then a rename), keeps
 // the previous copy as .bak, and is skipped when the bytes haven't changed. A missing or failing
 // folder is reported and logged by its index, never its path, and doesn't stop the others.
-import { exportPathSegments, type ExportResult, type PluginExports } from '@silas/sdk'
-import { copyFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { exportPathSegments, OWN_FOLDER, type ExportResult, type PluginExports } from '@silas/sdk'
+import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Logger } from '../log.ts'
 
@@ -33,10 +34,17 @@ const same = (a: Uint8Array, b: Uint8Array) =>
 
 export class ExportService {
   readonly #folders: () => readonly string[]
+  readonly #portalFolder: (id: string) => Promise<string | null>
   readonly #log: Logger
 
-  constructor(opts: { folders: () => readonly string[]; log: Logger }) {
+  constructor(opts: {
+    folders: () => readonly string[]
+    /** The portal's own folder (ADR-0041), read at each write: the owner may set it any time. */
+    portalFolder?: (id: string) => Promise<string | null>
+    log: Logger
+  }) {
     this.#folders = opts.folders
+    this.#portalFolder = opts.portalFolder ?? (() => Promise.resolve(null))
     this.#log = opts.log
   }
 
@@ -59,7 +67,28 @@ export class ExportService {
         for (const [folder, root] of this.#folders().entries()) {
           results.push(await this.#writeOne(folder, root, target(root, path), bytes, log))
         }
+        const own = await this.#portalFolder(id)
+        if (own !== null) {
+          const file = join(own, ...exportPathSegments(path))
+          results.push(await this.#writeOne(OWN_FOLDER, own, file, bytes, log))
+        }
         return results
+      },
+      remove: async (path) => {
+        exportPathSegments(path)
+        const files = this.#folders().map((root, folder) => ({ folder, file: target(root, path) }))
+        const own = await this.#portalFolder(id)
+        if (own !== null) {
+          files.push({ folder: OWN_FOLDER, file: join(own, ...exportPathSegments(path)) })
+        }
+        for (const { folder, file } of files) {
+          try {
+            await rm(file, { force: true })
+            await rm(`${file}.bak`, { force: true })
+          } catch (err) {
+            log.warn({ folder, error: codeOf(err) }, 'export removal failed')
+          }
+        }
       },
       read: async (path) => {
         const root = this.#folders()[0]

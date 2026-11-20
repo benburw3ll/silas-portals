@@ -130,6 +130,10 @@ function fakeExports(files: Map<string, Uint8Array>): PluginExports {
       return Promise.resolve([{ folder: 0, status: 'written' }])
     },
     read: (path) => Promise.resolve(files.get(key(path)) ?? null),
+    remove: (path) => {
+      files.delete(key(path))
+      return Promise.resolve()
+    },
   }
 }
 

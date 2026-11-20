@@ -25,6 +25,8 @@ export interface CopyCheck {
 export const LOCAL_SETTINGS: readonly { owner: string; key: string }[] = [
   { owner: 'core', key: 'backup.folder' },
   { owner: 'core', key: 'backup.status' },
+  // A portal's own folder (ADR-0041): a place on this machine, as the backup folder is.
+  { owner: 'core', key: 'portal.folders' },
 ]
 
 /** Written by core on its own, often: a change in them alone isn't a reason for a backup. */

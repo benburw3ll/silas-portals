@@ -115,7 +115,7 @@ The app is for one owner now. A second person later should mean packaging, not a
   - `recovery-key export|check|import` shows the home's recovery key (on a terminal only, the one command that prints a secret), checks a copy, or puts it back in the keyring; never run `export` from a session;
   - `ai caps` shows the home's AI caps; `ai caps set` changes them, and is the owner's command (hard rule 3);
   - `ai import-ledger <file>...` adds v0.1's AI cost logs to the ledger once; it skips `core:` lines and is safe to run again;
-  - `plugins list|enable|disable` shows and switches the portals for the home (a running core restarts itself to apply it);
+  - `plugins list|enable|disable` shows and switches the portals for the home (a running core restarts itself to apply it); `plugins folder <id> [<folder> | --clear]` sets a portal's own folder for its plain copies, the owner's command (ADR-0041);
   - `alerts ...` and `layout list` show and change the rest;
   - `pnpm bundle:core` builds the runnable `apps/core/dist/`.
 - **Hooks** (`lefthook.yml`, installed by `pnpm install`, shared by every worktree; run `pnpm install` once in each checkout so they find lefthook):

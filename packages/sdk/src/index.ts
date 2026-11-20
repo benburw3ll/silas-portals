@@ -124,7 +124,7 @@ export {
   type EventContract,
   type PayloadCheck,
 } from './event.ts'
-export { exportPathSegments, type ExportResult, type PluginExports } from './exports.ts'
+export { exportPathSegments, OWN_FOLDER, type ExportResult, type PluginExports } from './exports.ts'
 export { DEFAULT_JOB_TIMEOUT_MS, defineJob, type JobDef } from './job.ts'
 export {
   MAX_LOOPBACK_WAIT_MS,
