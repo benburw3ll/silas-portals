@@ -334,11 +334,15 @@ export default function Widget() {
       )}
       {data !== undefined && data.rooms.length > 0 && !setup && (
         <div
+          // The bridge isn't answering: the rooms kept from its last answer are dimmed, so the
+          // rows agree with the error line that these are old values.
+          data-stale={data.error !== null ? '' : undefined}
           style={{
             background: 'var(--wb-card-bg)',
             border: '1px solid var(--wb-card-border)',
             borderRadius: 'var(--wb-card-radius)',
             padding: '2px 12px',
+            opacity: data.error !== null ? 0.55 : undefined,
           }}
         >
           {data.rooms.map((r, i) => (
@@ -415,6 +419,9 @@ function RoomRow(props: {
   const stateId = useId()
   const pickLight =
     picking?.kind === 'light' ? r.lights.find((l) => l.id === picking.id) : undefined
+  // The bulb the room's picker starts from.
+  const colour = r.lights.filter((l) => l.kind === 'color' && l.reachable)
+  const lead = colour.find((l) => l.on) ?? colour[0]
   return (
     <section
       aria-label={r.name}
@@ -575,7 +582,13 @@ function RoomRow(props: {
               name={r.name}
               kind="color"
               ct={{ min: 153, max: 500 }}
-              start={{ hue: 8000, sat: 140, ct: 366, bri: r.bri ?? 254 }}
+              // From the room's own colour: its first colour bulb that is on, else its first.
+              start={{
+                hue: lead?.hue ?? 8000,
+                sat: lead?.sat ?? 140,
+                ct: lead?.ctNow ?? 366,
+                bri: r.bri ?? 254,
+              }}
               onApply={(state) => {
                 set({ kind: 'room', id: r.id, ...state })
               }}
