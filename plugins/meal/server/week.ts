@@ -6,6 +6,12 @@ import type { Plan, PlanPin } from './plan.ts'
 
 const DAY_MS = 86_400_000
 
+/**
+ * The meal day turns over at this local hour, not at midnight, so a late snack still counts for
+ * the day before.
+ */
+export const DAY_TURNS_AT_HOUR = 4
+
 export const addDays = (date: string, n: number): string =>
   new Date(Date.parse(`${date}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10)
 
