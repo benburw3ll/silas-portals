@@ -1,0 +1,323 @@
+// Timed blocks: start, break, stop, more time, done for today, and the todo.tick job that says
+// when time is up. Everything lives in todo_sessions, so a timer survives a restart: no state in
+// memory. One block runs at most: starting another ends the running one as switched.
+//
+// Alerts: inside an alert's onButton, core holds its alert queue for the press, so a raise or a
+// resolve awaited there would wait on itself. Calls made for a button press pass `defer`, and
+// their alert calls run once the press is answered.
+import { ActionError, type PluginContext } from '@silas/sdk'
+import { and, eq, isNull } from 'drizzle-orm'
+import { randomUUIDv7 } from 'node:crypto'
+import {
+  MAX_BLOCK_MINUTES,
+  timerEnded,
+  timerStarted,
+  timeUp,
+  type SessionOutcome,
+} from '../contract.ts'
+import { nextUpAlert, overMessage, timeUpAlert, timeUpMessage } from './alerts.ts'
+import { blockOf, firstPick } from './board.ts'
+import { dailyLine } from './daily.ts'
+import { getSettings } from './settings.ts'
+import { sessions } from './schema.ts'
+import {
+  addTask,
+  allAreas,
+  changed,
+  completeTask,
+  dayRow,
+  lastEnded,
+  mustTask,
+  openTaskByTitle,
+  putDay,
+  runningRow,
+  type SessionRow,
+  type TaskRow,
+  type TaskSource,
+} from './store.ts'
+import { addMinutes, minutesBetween } from './time.ts'
+
+/** The nudge a time-up starts: a breath of light, when the owner has it on. */
+export const TIME_UP_CUE = 'todo.timeUpCue'
+/** Ten minutes past the plan, one kind check-in. */
+export const OVER_MINUTES = 10
+/** A block ends by itself, as ranLong, this far past its plan: twice the plan, an hour at most. */
+export const MAX_OVER_MINUTES = 60
+
+export interface Defer {
+  /** Inside an alert's onButton: run the alert calls after the press is answered. */
+  defer?: boolean
+}
+
+/** The alert key of a block's overtime check-in. */
+export const overKey = (id: string) => `${id}/over`
+
+/** Runs alert calls now, or after the press when deferred; a failure is logged, never thrown. */
+export async function alertCalls(
+  ctx: PluginContext,
+  opts: Defer,
+  work: () => Promise<unknown>,
+): Promise<void> {
+  const run = async () => {
+    try {
+      await work()
+    } catch (err) {
+      ctx.log.warn({ error: err instanceof Error ? err.name : 'unknown' }, 'alert call failed')
+    }
+  }
+  if (opts.defer === true) void run()
+  else await run()
+}
+
+const resolveTimeUp = (ctx: PluginContext, id: string) => async () => {
+  await ctx.alerts.resolve(timeUpAlert, id)
+  await ctx.alerts.resolve(timeUpAlert, overKey(id))
+}
+
+/** Ends a block, once: null when it had already ended. */
+export async function endSession(
+  ctx: PluginContext,
+  row: SessionRow,
+  outcome: SessionOutcome,
+  opts: Defer = {},
+): Promise<SessionRow | null> {
+  const at = ctx.now().toISOString()
+  const [ended] = await ctx.db
+    .update(sessions)
+    .set({ endedAt: at, outcome })
+    .where(and(eq(sessions.id, row.id), isNull(sessions.endedAt)))
+    .returning()
+  if (ended === undefined) return null
+  const kind = ended.kind === 'break' ? 'break' : 'work'
+  const minutes = minutesBetween(ended.startedAt, at)
+  ctx.emit(timerEnded, { sessionId: ended.id, kind, outcome, minutes, at })
+  ctx.log.info({ session: ended.id, kind, outcome, minutes }, 'block ended')
+  await alertCalls(ctx, opts, resolveTimeUp(ctx, ended.id))
+  changed(ctx)
+  return ended
+}
+
+interface NewBlock {
+  kind: 'work' | 'break'
+  taskId: string | null
+  areaId: string | null
+  title: string
+  minutes: number
+}
+
+/** Starts a block, ending a running one first as switched; a closed day opens again. */
+async function begin(ctx: PluginContext, b: NewBlock, opts: Defer): Promise<SessionRow> {
+  // The block that ended last may have left a "next up" alert: this start answers it.
+  const before = await lastEnded(ctx)
+  const running = await runningRow(ctx)
+  if (running !== undefined) await endSession(ctx, running, 'switched', opts)
+  const now = ctx.now()
+  const at = now.toISOString()
+  const today = ctx.dayOf(now)
+  const minutes = Math.min(Math.max(Math.round(b.minutes), 1), MAX_BLOCK_MINUTES)
+  const [row] = await ctx.db
+    .insert(sessions)
+    .values({
+      id: randomUUIDv7(),
+      kind: b.kind,
+      taskId: b.taskId,
+      areaId: b.areaId,
+      title: b.title,
+      day: today,
+      startedAt: at,
+      plannedMinutes: minutes,
+      endsAt: addMinutes(now, minutes),
+      endedAt: null,
+      outcome: null,
+      timeUpAt: null,
+      overAt: null,
+    })
+    .returning()
+  if (row === undefined) throw new Error('the insert returned no row')
+  if ((await dayRow(ctx, today))?.closedAt != null) await putDay(ctx, today, { closedAt: null })
+  ctx.emit(timerStarted, { sessionId: row.id, kind: b.kind, minutes, endsAt: row.endsAt })
+  ctx.log.info({ session: row.id, kind: b.kind, minutes, task: b.taskId }, 'block started')
+  if (before !== undefined) {
+    const id = before.id
+    await alertCalls(ctx, opts, async () => ctx.alerts.resolve(nextUpAlert, id))
+  }
+  changed(ctx)
+  return row
+}
+
+export interface StartInput {
+  id?: string | undefined
+  title?: string | undefined
+  area?: string | undefined
+  minutes?: number | undefined
+  /** Where a task added by its title came from. */
+  source: TaskSource
+}
+
+/**
+ * Starts a work block: on a task by id; on an open task by its title, or a new one with that
+ * title; else on the rotation's first pick. Nothing queued is an ActionError.
+ */
+export async function startBlock(
+  ctx: PluginContext,
+  input: StartInput,
+  opts: Defer = {},
+): Promise<SessionRow> {
+  let task: TaskRow | undefined
+  if (input.id !== undefined) {
+    task = await mustTask(ctx, input.id)
+    if (task.status !== 'open') {
+      throw new ActionError('task_done', 'That task is done. Reopen it first.', 409)
+    }
+  } else if (input.title !== undefined && input.title.trim() !== '') {
+    task =
+      (await openTaskByTitle(ctx, input.title)) ??
+      (await addTask(
+        ctx,
+        { title: input.title, area: input.area ?? null, minutes: input.minutes ?? null },
+        input.source,
+      ))
+  } else {
+    task = await firstPick(ctx, { reopening: true })
+    if (task === undefined) {
+      throw new ActionError('nothing_queued', 'Nothing is queued. Add a task first.', 409)
+    }
+  }
+  const minutes = input.minutes ?? blockOf(task, await allAreas(ctx), await getSettings(ctx))
+  return await begin(
+    ctx,
+    { kind: 'work', taskId: task.id, areaId: task.areaId, title: task.title, minutes },
+    opts,
+  )
+}
+
+/** Starts a break, the owner's length unless given. */
+export async function takeBreak(
+  ctx: PluginContext,
+  minutes: number | undefined,
+  opts: Defer = {},
+): Promise<SessionRow> {
+  const length = minutes ?? (await getSettings(ctx)).breakMinutes
+  return await begin(
+    ctx,
+    { kind: 'break', taskId: null, areaId: null, title: 'Break', minutes: length },
+    opts,
+  )
+}
+
+/** Ends the running block; "done" marks its task done too. Answers the block and the next pick. */
+export async function stopBlock(
+  ctx: PluginContext,
+  outcome: SessionOutcome,
+  opts: Defer = {},
+): Promise<{ ended: SessionRow | null; next: TaskRow | undefined }> {
+  const running = await runningRow(ctx)
+  if (running === undefined) return { ended: null, next: await firstPick(ctx) }
+  const ended = await endSession(ctx, running, outcome, opts)
+  if (outcome === 'done' && running.kind === 'work' && running.taskId !== null) {
+    try {
+      await completeTask(ctx, running.taskId)
+    } catch (err) {
+      // Deleted while its block ran: the block still ends as done.
+      if (!(err instanceof ActionError)) throw err
+    }
+  }
+  return { ended, next: await firstPick(ctx) }
+}
+
+/** Marks a task done, ending its block first when it is the one running. */
+export async function finishTask(ctx: PluginContext, id: string, opts: Defer = {}) {
+  const running = await runningRow(ctx)
+  if (running?.taskId === id) await endSession(ctx, running, 'done', opts)
+  return await completeTask(ctx, id)
+}
+
+/** More time on the running block; time already up counts on from now. */
+export async function extendBlock(
+  ctx: PluginContext,
+  minutes: number,
+  opts: Defer = {},
+): Promise<SessionRow> {
+  const running = await runningRow(ctx)
+  if (running === undefined) throw new ActionError('no_timer', 'No timer is running.', 409)
+  const now = ctx.now()
+  const from = Math.max(Date.parse(running.endsAt), now.getTime())
+  const [row] = await ctx.db
+    .update(sessions)
+    .set({ endsAt: addMinutes(new Date(from), minutes), timeUpAt: null, overAt: null })
+    .where(and(eq(sessions.id, running.id), isNull(sessions.endedAt)))
+    .returning()
+  if (row === undefined) throw new ActionError('no_timer', 'That timer just ended.', 409)
+  ctx.log.info({ session: row.id, minutes }, 'block extended')
+  // The time-up is over, so the next one sends afresh.
+  await alertCalls(ctx, opts, resolveTimeUp(ctx, row.id))
+  changed(ctx)
+  return row
+}
+
+/** The line closeDay answers on a day with nothing timed or done. */
+export const QUIET_DAY = 'Nothing timed today, and that is fine.'
+
+/** "Done for today": ends a running block, closes the day and answers its line. */
+export async function closeDay(ctx: PluginContext, opts: Defer = {}): Promise<{ line: string }> {
+  const running = await runningRow(ctx)
+  if (running !== undefined) await endSession(ctx, running, 'stopped', opts)
+  const today = ctx.dayOf()
+  await putDay(ctx, today, { closedAt: ctx.now().toISOString() })
+  ctx.log.info({}, 'day closed')
+  changed(ctx)
+  return { line: (await dailyLine(today, ctx)) ?? QUIET_DAY }
+}
+
+/**
+ * The todo.tick job, every 30 seconds: a running block past its end gets its time-up (the alert,
+ * and the light cue when the owner has it on), ten minutes later one check-in, and past twice its
+ * plan (an hour over at most) it ends by itself as ranLong. Each step is marked on the row first,
+ * so a second tick, or a restart, sends nothing twice.
+ */
+export async function tick(ctx: PluginContext): Promise<void> {
+  const row = await runningRow(ctx)
+  if (row === undefined) return
+  const now = ctx.now()
+  const t = now.getTime()
+  const ends = Date.parse(row.endsAt)
+  if (t < ends) return
+  if (t >= ends + Math.min(row.plannedMinutes, MAX_OVER_MINUTES) * 60_000) {
+    await endSession(ctx, row, 'ranLong')
+    return
+  }
+  const at = now.toISOString()
+  const over = t >= ends + OVER_MINUTES * 60_000
+  if (row.timeUpAt === null) {
+    // Late (core was down): the time-up stands for the check-in too.
+    const [marked] = await ctx.db
+      .update(sessions)
+      .set({ timeUpAt: at, ...(over ? { overAt: at } : {}) })
+      .where(and(eq(sessions.id, row.id), isNull(sessions.timeUpAt), isNull(sessions.endedAt)))
+      .returning()
+    if (marked === undefined) return
+    const kind = marked.kind === 'break' ? 'break' : 'work'
+    ctx.emit(timeUp, { sessionId: marked.id, kind, at })
+    changed(ctx)
+    const status = await ctx.alerts.raise(timeUpAlert, marked.id, await timeUpMessage(ctx, marked))
+    let cue = 'failed'
+    try {
+      const answer = await ctx.nudges.start(TIME_UP_CUE, marked.id)
+      cue = answer.started ? 'started' : answer.reason
+    } catch (err) {
+      ctx.log.warn({ error: err instanceof Error ? err.name : 'unknown' }, 'cue failed')
+    }
+    ctx.log.info({ session: marked.id, kind, alert: status, cue }, "time's up")
+    return
+  }
+  if (row.kind === 'work' && row.overAt === null && over) {
+    const [marked] = await ctx.db
+      .update(sessions)
+      .set({ overAt: at })
+      .where(and(eq(sessions.id, row.id), isNull(sessions.overAt), isNull(sessions.endedAt)))
+      .returning()
+    if (marked === undefined) return
+    const status = await ctx.alerts.raise(timeUpAlert, overKey(marked.id), overMessage(marked))
+    ctx.log.info({ session: marked.id, alert: status }, 'overtime check-in')
+  }
+}
