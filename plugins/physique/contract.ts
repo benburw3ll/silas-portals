@@ -91,8 +91,49 @@ export const Inspiration = z.object({
   photo: Photo,
 })
 
+/** A last-time item of an appearance check, with what the photo showed (#687). */
+export const AppearancePrevious = z.object({
+  item: z.string(),
+  state: z.enum(['done', 'not_done', 'cant_tell']),
+})
+
+/** The newest appearance check past its ask (#688): never a drawn one, never its moment. */
+export const AppearanceLatest = z.object({
+  id: z.number().int(),
+  /** The Monday that starts its week. */
+  weekOf: z.iso.date(),
+  state: z.enum(['asked', 'answered', 'missed', 'not_asked']),
+  askedAt: z.string().nullable(),
+  answeredAt: z.string().nullable(),
+  photo: Photo.nullable(),
+  /** hair, facial_hair, skin, clothes_fit, posture and overall, 1–10; null until judged. */
+  scores: z.record(z.string(), z.number()).nullable(),
+  notes: z.array(z.string()),
+  doNext: z.array(z.string()),
+  previous: z.array(AppearancePrevious),
+  judgedAt: z.string().nullable(),
+})
+
+export const Appearance = z.object({
+  /** The check is switched on, and its hours make a window. */
+  on: z.boolean(),
+  windowSet: z.boolean(),
+  latest: AppearanceLatest.nullable(),
+  /** The last 8 weeks past their ask, newest first. */
+  history: z.array(
+    z.object({
+      id: z.number().int(),
+      weekOf: z.iso.date(),
+      state: z.enum(['asked', 'answered', 'missed', 'not_asked']),
+      askedAt: z.string().nullable(),
+      overall: z.number().nullable(),
+    }),
+  ),
+})
+
 export const Dashboard = z.object({
   unit: Unit,
+  appearance: Appearance,
   checkins: z.array(Checkin),
   /** The focus list shown before any judgement (v0.1's default, or the owner's). */
   defaultFocus: z.array(z.string()),

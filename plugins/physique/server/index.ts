@@ -23,6 +23,8 @@ import {
   addCheckin,
   addInspiration,
   appearanceChecked,
+  AppearancePrevious,
+  APPEARANCE_STATES,
   archiveInspiration,
   CATEGORIES,
   checkedIn,
@@ -39,10 +41,18 @@ import {
   setCompare,
   setPrompt,
   updated,
+  type AppearanceState,
   type Checkin,
+  type Dashboard,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { APPEARANCE, appearanceCheck, type AppearanceRow } from './appearance.ts'
+import {
+  APPEARANCE,
+  appearanceCheck,
+  mondayOf,
+  windowOf,
+  type AppearanceRow,
+} from './appearance.ts'
 import {
   APPEARANCE_CATEGORIES,
   DEFAULT_APPEARANCE_PROMPT,
@@ -306,6 +316,66 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
           view: row.view,
           thumb: row.thumb,
         }
+  }
+
+  /** How many weeks the widget's history of appearance checks shows (#688). */
+  const APPEARANCE_WEEKS = 8
+
+  /**
+   * The appearance check as the widget shows it (#688): the switch and window, the newest check
+   * past its ask, and the last weeks. A drawn row is left out, so its moment never shows.
+   */
+  async function appearanceOf(
+    ctx: PluginContext,
+    byPath: ReadonlyMap<string, FileRow>,
+  ): Promise<z.output<typeof Dashboard>['appearance']> {
+    const wants = await ctx.wants()
+    const rows = (await ctx.db.select().from(appearance).orderBy(desc(appearance.id))).filter(
+      (r): r is AppearanceRow & { state: Exclude<AppearanceState, 'drawn'> } =>
+        r.state !== 'drawn' && (APPEARANCE_STATES as readonly string[]).includes(r.state),
+    )
+    const scoresOf = (r: AppearanceRow) => {
+      const v = parseJson(r.scores)
+      return v !== null && typeof v === 'object' && !Array.isArray(v)
+        ? (Object.fromEntries(
+            Object.entries(v).filter((e): e is [string, number] => typeof e[1] === 'number'),
+          ) as Record<string, number>)
+        : null
+    }
+    const latest = rows[0]
+    const previous = parseJson(latest?.previous ?? null)
+    return {
+      on: wants.appearanceCheck === true,
+      windowSet: windowOf({ ...wants, appearanceCheck: true }) !== null,
+      latest:
+        latest === undefined
+          ? null
+          : {
+              id: latest.id,
+              weekOf: mondayOf(latest.week),
+              state: latest.state,
+              askedAt: latest.askedAt,
+              answeredAt: latest.answeredAt,
+              photo: latest.photo === null ? null : photoOf(byPath, latest.photo),
+              scores: scoresOf(latest),
+              notes: strings(parseJson(latest.notes)),
+              doNext: strings(parseJson(latest.doNext)),
+              previous: Array.isArray(previous)
+                ? (previous as unknown[]).flatMap((p) => {
+                    const parsed = AppearancePrevious.safeParse(p)
+                    return parsed.success ? [parsed.data] : []
+                  })
+                : [],
+              judgedAt: latest.judgedAt,
+            },
+      history: rows.slice(0, APPEARANCE_WEEKS).map((r) => ({
+        id: r.id,
+        weekOf: mondayOf(r.week),
+        state: r.state,
+        askedAt: r.askedAt,
+        overall: scoresOf(r)?.overall ?? null,
+      })),
+    }
   }
 
   const strings = (v: unknown): string[] =>
@@ -786,6 +856,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
       implement(dashboard, async (_input, ctx) => {
         const s = await settingsRow(ctx)
         const byPath = await fileRows(ctx)
+        const appearanceView = await appearanceOf(ctx, byPath)
         const checkinList = await list(ctx, checkins)
         const inspirationList = await list(ctx, inspiration)
         const defaultPrompt = s?.defaultPrompt ?? DEFAULT_PROMPT
@@ -795,6 +866,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
             : (JSON.parse(s.defaultFocus) as string[] | null)
         return {
           unit: ctx.owner().units.weight,
+          appearance: appearanceView,
           checkins: checkinList.map((e, i) => toCheckin(ctx, byPath, e, i)),
           defaultFocus: focus ?? DEFAULT_FOCUS,
           inspiration: inspirationList.flatMap((e) => {

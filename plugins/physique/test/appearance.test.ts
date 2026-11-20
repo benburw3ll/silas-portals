@@ -189,6 +189,13 @@ describe('the appearance check (#686)', () => {
     // Nothing names it before it fires: not the dashboard, not a log line.
     const hidden = [due.toISOString(), drawn?.dueAt ?? '-', '16:00']
     const before = await h.dash(at(day(3), '15:59'))
+    // A drawn check is in neither the latest nor the history (#688).
+    expect((JSON.parse(before) as { appearance: unknown }).appearance).toEqual({
+      on: true,
+      windowSet: true,
+      latest: null,
+      history: [],
+    })
     await h.tick(at(day(3), '15:59'))
     for (const s of hidden) {
       expect(before).not.toContain(s)
