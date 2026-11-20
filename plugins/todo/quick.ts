@@ -1,5 +1,5 @@
 // Quick add in one line, shared by the widget's input and the bot's "/todo add ...":
-// "clean bathroom 20m #home" is the task "clean bathroom", a 20-minute block, in the area "home".
+// "sort the mail 15m #home" is the task "sort the mail", a 15-minute block, in the area "home".
 // Nothing here blocks: no minutes takes the default, no tag leaves it in no area, and an unknown
 // tag makes the area (the server's job). No Node imports: the widget uses it too.
 import { MAX_BLOCK_MINUTES, MAX_TITLE_CHARS } from './contract.ts'

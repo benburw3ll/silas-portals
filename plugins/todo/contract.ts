@@ -262,9 +262,7 @@ const minutes = z
   .int()
   .min(1)
   .max(MAX_BLOCK_MINUTES)
-  .describe(
-    'How many minutes a block on it takes, such as 20 for "clean the bathroom for 20 minutes".',
-  )
+  .describe('How many minutes a block on it takes, such as 15 for "sort the mail for 15 minutes".')
 const taskId = z.string().min(1).max(64).describe('The task id, from todo_board or todo_next.')
 
 // ---------------------------------------------------------------------------------------------
@@ -515,7 +513,7 @@ export const start = defineAction({
   name: 'todo.start',
   label: 'Start a timer',
   description:
-    'Starts a timed block: on a task by id, on a task by its title (one is added if no open task has it, such as "clean the bathroom for 20 minutes"), or on the rotation\'s next pick when neither is given. A running block ends first, as switched. Returns the block.',
+    'Starts a timed block: on a task by id, on a task by its title (one is added if no open task has it, such as "sort the mail for 15 minutes"), or on the rotation\'s next pick when neither is given. A running block ends first, as switched. Returns the block.',
   input: z.object({
     id: taskId.optional(),
     title: z
