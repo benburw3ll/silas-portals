@@ -4,8 +4,9 @@
 // "masters", key = the plugin id), read leniently so a hand edit never stops the assistant, and
 // changed only through the hub or `cli masters` (admins), or by an approved `nudge` proposal
 // (ADR-0037: a lock nudge's goal time, switch and lock), or by the owner's `nudges.*` actions
-// from a portal's window. A plugin, Silas or a proposal never changes `may`. Every write goes
-// through MasterStore.update, which keeps "one light, one rule" across all masters.
+// from a portal's window. A plugin or Silas never changes `may`, and the one proposal that does
+// is core's own `may` proposal (#515, coach/trust.ts), applied only on the owner's Approve. Every
+// write goes through MasterStore.update, which keeps "one light, one rule" across all masters.
 import {
   defaultMay,
   describedAs,
