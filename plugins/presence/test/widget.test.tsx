@@ -133,7 +133,10 @@ describe('the Presence widget', () => {
         <Widget />
       </CoreProvider>,
     )
-    expect((await screen.findByTestId('presence-places')).textContent).toContain('Place A · home')
+    // The name on its own line, the radius and "home" under it (#854).
+    expect((await screen.findByTestId('presence-places')).textContent).toMatch(
+      /^Place A\d+ m · home/,
+    )
     await waitFor(() => {
       expect(screen.getByTestId('presence-recent').textContent).toMatch(/^At Place A /)
     })
@@ -154,7 +157,10 @@ describe('the Presence widget', () => {
         home: false,
       })
     })
+    // Delete asks once more in the row's place: nothing goes on the first click.
     fireEvent.click(screen.getByRole('button', { name: 'Delete Place A' }))
+    expect(core.calls.some((c) => c.action === deletePlace.name)).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, delete' }))
     await waitFor(() => {
       expect(core.calls.find((c) => c.action === deletePlace.name)?.input).toEqual({
         id: 'place-a',

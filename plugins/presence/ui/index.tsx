@@ -91,11 +91,25 @@ export default function PresenceWidget() {
       timeZone,
     })
   const data = now.data
+  // The header's status line: the state in a word, so home or away reads without the cards.
+  const headline =
+    data === undefined
+      ? undefined
+      : data.setup !== null
+        ? COMPACT_STATE_TEXT.needsSetup
+        : data.paused
+          ? 'Paused'
+          : data.since === null
+            ? 'Not seen yet'
+            : data.home
+              ? 'Home'
+              : 'Away'
 
   return (
     <WidgetFrame
       family="glass"
       title={manifest.name}
+      subtitle={headline}
       compact={compactOf(data, offline, time)}
       width={300}
       actions={
