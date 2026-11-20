@@ -282,6 +282,22 @@ describe('the console (#697)', () => {
     }
   })
 
+  it('gives the ticker its whole line as a tooltip, and the clock a date a narrow strip can drop (#878)', async () => {
+    renderConsole({
+      failing: ['portal-e'],
+      dues: { 'portal-e': { title: 'Check', at: minutes(-1) } },
+    })
+    // The whole line, the count at its end included: the part a narrow strip cuts first.
+    await waitFor(() => {
+      expect(within(strip()).getByRole('button', { name: /^Portal E/ }).title).toBe(
+        'Portal E · Not responding · T+ 00:01:00',
+      )
+    })
+    // The date is an element of its own (the sheet hides it under 800 px); the time is not in it.
+    const date = within(strip()).getByText('SAT 1 JAN')
+    expect(date.parentElement?.textContent).toBe('SAT 1 JAN 12:00:00')
+  })
+
   it('pulses the red dot only with motion, and marks the page still under reduced motion', async () => {
     const pulse = () => chip().querySelector('[data-pulse]')?.getAttribute('data-pulse')
     renderConsole({ failing: ['portal-e'] })
