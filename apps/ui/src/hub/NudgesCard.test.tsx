@@ -83,6 +83,15 @@ function fakeCore(lights = true, voice?: { on: boolean; may: 'ask' | 'auto' }) {
       const held = { quiet: 1, budget: 0, off: 0, 'no-telegram': 0 }
       return Promise.resolve(json({ nudges: [{ name: 'weight.weighIn', outcomes, held }] }))
     }
+    // Core refuses these two values (synthetic), for the refusal tests.
+    if (path === '/v1/nudges/settings' && (body as { daily?: number }).daily === 40) {
+      const message = 'Nudge setting "daily": too many'
+      return Promise.resolve(json({ error: 'invalid_setting', message }, 400))
+    }
+    const shares = Object.values((body as { nudges?: object } | undefined)?.nudges ?? {})
+    if (method === 'PATCH' && shares.some((n) => (n as { share?: number }).share === 0.9)) {
+      return Promise.resolve(json({ error: 'invalid_input', message: 'share: too big' }, 400))
+    }
     if (path === '/v1/nudges/settings') {
       settings = { ...settings, ...(body as object) }
       return Promise.resolve(json(settings))
@@ -292,6 +301,24 @@ describe('the Nudges card', () => {
       ])
     })
     expect(core.writes('/v1/masters/')).toEqual([])
+  })
+
+  it('puts a refused setting and a refused share back to the saved values', async () => {
+    show()
+    const daily = await screen.findByLabelText<HTMLInputElement>('Most nudges a day')
+    fireEvent.change(daily, { target: { value: '40' } })
+    fireEvent.blur(daily)
+    expect(await screen.findByText(/^Not saved: Nudge setting/)).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('Most nudges a day').value).toBe('5')
+    })
+    const row = within(await screen.findByRole('group', { name: 'Weigh-in' }))
+    fireEvent.change(row.getByLabelText('Budget share (%)'), { target: { value: '90' } })
+    fireEvent.blur(row.getByLabelText('Budget share (%)'))
+    expect(await screen.findByText('Not saved: share: too big')).toBeTruthy()
+    await waitFor(() => {
+      expect(row.getByLabelText<HTMLInputElement>('Budget share (%)').value).toBe('')
+    })
   })
 
   it('asks, then releases every lock through the settings’ action and shows the count', async () => {

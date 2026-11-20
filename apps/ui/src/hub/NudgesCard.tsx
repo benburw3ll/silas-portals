@@ -155,6 +155,8 @@ export function NudgeRows({ portal: only }: { portal?: string }) {
     portal,
     switches,
   } = useNudges()
+  // Bumped when a row's save fails, so its fields start over from the saved values.
+  const [failures, setFailures] = useState(0)
   const nudges = (view.data?.nudges ?? []).filter((n) => only === undefined || n.portal === only)
   return (
     <>
@@ -178,8 +180,16 @@ export function NudgeRows({ portal: only }: { portal?: string }) {
           rooms={rooms.data?.output.choices ?? []}
           voice={voice}
           disabled={saveNudge.isPending}
+          failures={failures}
           onSave={(change) => {
-            saveNudge.mutate({ n, change })
+            saveNudge.mutate(
+              { n, change },
+              {
+                onError: () => {
+                  setFailures((k) => k + 1)
+                },
+              },
+            )
           }}
         />
       ))}
@@ -335,6 +345,8 @@ function NudgeRow(props: {
   rooms: readonly Choice[]
   voice: Voice
   disabled: boolean
+  /** The rows' failed saves: a new count starts the fields over from the saved values. */
+  failures: number
   onSave: (change: object) => void
 }) {
   const { n, rooms, voice, onSave } = props
@@ -360,7 +372,7 @@ function NudgeRow(props: {
           Nudge me
         </label>
         <Field
-          key={String(n.share)}
+          key={`${String(n.share)}:${String(props.failures)}`}
           label="Budget share (%)"
           type="number"
           value={n.share === null ? '' : String(Math.round(n.share * 100))}
@@ -465,8 +477,13 @@ const ACTIONS = [
  */
 function SettingsFields(props: { settings: NudgeSettings; disabled: boolean; onSave: Save }) {
   const { settings: s, disabled } = props
+  // Bumped when core refuses a change, so each field starts over from the saved value.
+  const [failures, setFailures] = useState(0)
+  const tries = String(failures)
   const onSave = (body: Partial<NudgeSettings>) => {
-    void props.onSave(body)
+    void props.onSave(body).then((ok) => {
+      if (!ok) setFailures((n) => n + 1)
+    })
   }
   const q = s.quietHours
   const [names, setNames] = useState<Partial<Record<(typeof ACTIONS)[number][0], string>>>({})
@@ -493,7 +510,7 @@ function SettingsFields(props: { settings: NudgeSettings; disabled: boolean; onS
         {q !== null &&
           (['start', 'end'] as const).map((end) => (
             <Field
-              key={`${end}${q[end]}`}
+              key={`${end}${q[end]}:${tries}`}
               label={end === 'start' ? 'From' : 'To'}
               type="time"
               value={q[end]}
@@ -506,7 +523,7 @@ function SettingsFields(props: { settings: NudgeSettings; disabled: boolean; onS
           ))}
         {NUMBERS.map(([field, label, min, max]) => (
           <Field
-            key={`${field}${String(s[field])}`}
+            key={`${field}${String(s[field])}:${tries}`}
             label={label}
             type="number"
             value={String(s[field])}
@@ -518,7 +535,7 @@ function SettingsFields(props: { settings: NudgeSettings; disabled: boolean; onS
           />
         ))}
         <Field
-          key={s.colour}
+          key={`${s.colour}:${tries}`}
           label="Lock colour"
           type="color"
           value={s.colour}
