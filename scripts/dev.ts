@@ -2,7 +2,7 @@
 // with a file master key, dev plugins and the fake AI client; the UI gets core's address from
 // its core.json and a token made fresh for this run, so no token is ever written down.
 // Stop with Ctrl+C: core follows when this process goes (its stdin lifeline closes).
-//   SILAS_HOME             data home (default <repo>/.dev-home)
+//   SILAS_HOME             data home (default <repo>/.dev-home); never the real one
 //   SILAS_UI_PORT          UI port (default 5173)
 //   SILAS_AI_CLIENT        "anthropic" for real AI calls (default "fake")
 //   SILAS_TELEGRAM_CLIENT  "telegram" to reach Telegram, with SILAS_TELEGRAM_KEY=dev for the
@@ -22,9 +22,20 @@ import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, createServer } from 'vite'
+import { assertDevHome } from '../apps/core/src/ops/dev-door.ts'
+import { CliError } from '../apps/core/src/ops/database.ts'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const home = process.env.SILAS_HOME ?? join(repo, '.dev-home')
+// Before anything is read or removed: SILAS_DEV_FRESH empties the home, and core refuses the
+// real one only once it starts, after that.
+try {
+  assertDevHome(home, process.env.LOCALAPPDATA ?? null)
+} catch (err) {
+  if (!(err instanceof CliError)) throw err
+  console.error(err.message)
+  process.exit(1)
+}
 const served = process.env.SILAS_DEV_UI === 'served'
 const corePort = process.env.SILAS_PORT
 if (served && (corePort === undefined || corePort === '')) {
