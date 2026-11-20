@@ -1,6 +1,6 @@
 ---
 name: assayer
-description: The reality check on the Silas Portals plan: what has really merged, what the owner has really used, how fast work moves, what is buildable now, and whether the next step is realistic. Use whenever the owner asks whether the work is on a realistic track, where things stand, what is actually next, whether too much is being built at once or ahead of use, what fits this week, or how a run went, and at the start of a planning session before anything new is filed, even if they don't name the skill. It measures and judges; it never edits the board (scribe) or the lore (lorekeeper).
+description: The reality check on the Silas Portals plan: what has really merged, what the owner has really used, how fast work moves, what is buildable now, and whether the next step is realistic. Use whenever the owner asks whether the work is on a realistic track, where the plan stands, what is actually next, whether too much is being built at once or ahead of use, what fits this week, or how a run went, and at the start of a planning session before anything new is filed, even if they don't name the skill. It measures and judges; it never edits the board (scribe) or the lore (lorekeeper). Not for a quick here-and-now status (which build is installed and healthy, what merged since it, how much usage is left): that is the owner's whats-live skill, when it is installed.
 ---
 
 # Assayer
@@ -12,7 +12,7 @@ The board can be in perfect order and still wrong about reality: forty features 
 1. **The numbers:** `node .claude/skills/assayer/scripts/pulse.mjs` (`--json` for the raw figures). Velocity over 7 and 14 days, each outcome's open and closed counts with a projection at the current rate, what is buildable now (every dependency closed), what waits on the owner, what merged since the last staged build, and the open PRs.
 2. **Consistency:** `node .claude/skills/scribe/scripts/audit.mjs --json`. Count its Decide and Write items; don't repeat them, say how many and how long they have waited.
 3. **The aim:** `AGENTS.md` ("What's next") and `docs/ARCHITECTURE.md` ("Roadmap"): Silas becomes a coach for focus, routines and habits; the lane, then O2 → O3 → O4 → O5 → O6, O7 beside, then O8, O9, O10.
-4. **The owner's facts**, which no script knows: which build is installed, what has been used, what broke. Take them from the owner's words or the session's memory notes; never assume them. Say what you assumed.
+4. **The owner's facts**: which build is installed, what has been used, what broke. Which build is installed and whether it is healthy: `node "$HOME/.claude/skills/whats-live/scripts/live.mjs" --no-board` reads it when that skill is installed. What has been used and what broke no script knows: take them from the owner's words or the session's memory notes; never assume them. Say what you assumed.
 
 ## Judgement
 
@@ -39,7 +39,7 @@ One page, plain, in this shape:
 ## Rules that always hold
 
 - Never edit an issue, the Project, a milestone or a doc. Hand changes to the scribe (board) or the lorekeeper (story), or to the owner.
-- Numbers come from the scripts; facts about the real machine come from the owner. Nothing from memory alone.
+- Numbers come from the scripts; facts about the real machine come from the live script or the owner. Nothing from memory alone.
 - Say what you could not know and what you assumed.
 - Don't nag: a decision the audit has listed before is "still open since <date>", once.
 - Plain words, no lore: this is the one place the owner reads to find out whether things are actually fine.
