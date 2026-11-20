@@ -3,9 +3,11 @@
 // app holds the bar's keys, and a change saves through PATCH /v1/layout/hotkeys.
 import { CoreClient, CoreError } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
+import { QueryClient } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { chordOf, HotkeysCard, profileRefusal } from './SettingsPage.tsx'
+import { coreKey } from './api.ts'
+import { chordOf, HotkeysCard, profileRefusal, SettingsPage } from './SettingsPage.tsx'
 
 type State = 'ok' | 'taken' | null
 
@@ -179,5 +181,47 @@ describe('a hotkey pressed in its field (#868)', () => {
     await waitFor(() => {
       expect(core.patches).toEqual([{ bar: 'Ctrl+Alt+K' }])
     })
+  })
+})
+
+describe('the Settings page profile', () => {
+  it('reads again what the profile changes once it saves: automations, nudges and Silas', async () => {
+    const units = { weight: 'kg', length: 'cm', temperature: 'c' }
+    let profile = { name: 'Zorb', timeZone: 'UTC', units, aboutMe: '', location: null }
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      const path = new URL(input instanceof Request ? input.url : String(input)).pathname
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
+      if (path === '/v1/profile' && init?.method === 'PATCH' && typeof init.body === 'string') {
+        profile = { ...profile, ...(JSON.parse(init.body) as object) }
+        return Promise.resolve(json({ profile, updatedAt: '2030-01-01T00:00:00.000Z' }))
+      }
+      if (path === '/v1/profile') return Promise.resolve(json({ profile, updatedAt: null }))
+      return Promise.resolve(json({ widgets: [], monitors: null, defaultClusters: {} }))
+    }
+    const queryClient = new QueryClient()
+    // What other pages read and keep: a sun automation's "needs a location", a nudge's next start
+    // in the owner's time zone, Silas's prompt with the owner's name.
+    const reads = ['/v1/automations', '/v1/nudges', '/v1/assistant']
+    for (const path of reads) queryClient.setQueryData(coreKey(path), { cached: true })
+    render(
+      <CoreProvider
+        client={new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })}
+        queryClient={queryClient}
+      >
+        <SettingsPage />
+      </CoreProvider>,
+    )
+    fireEvent.change(await screen.findByLabelText('Latitude (optional)'), {
+      target: { value: '51.5' },
+    })
+    fireEvent.change(screen.getByLabelText('Longitude (optional)'), { target: { value: '0.1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Saved.')).toBeTruthy()
+    expect(reads.map((path) => queryClient.getQueryState(coreKey(path))?.isInvalidated)).toEqual([
+      true,
+      true,
+      true,
+    ])
   })
 })

@@ -240,6 +240,13 @@ const parseLocation = (lat: string, lon: string): OwnerProfile['location'] =>
     ? null
     : { lat: Number(lat.trim() === '' ? NaN : lat), lon: Number(lon.trim() === '' ? NaN : lon) }
 
+/**
+ * What core answers from the profile, read again after a save so no page keeps the old answer:
+ * a sun automation's "needs a location", a nudge's next start in the owner's time zone, and
+ * Silas's prompt with the owner's name.
+ */
+const PROFILE_READS = ['/v1/automations', '/v1/nudges', '/v1/assistant'] as const
+
 function ProfileForm({
   initial,
   foldersInUse,
@@ -257,6 +264,9 @@ function ProfileForm({
     mutationFn: (body) => client.request('PATCH', '/v1/profile', Profile, { body }),
     onSuccess: (saved) => {
       queryClient.setQueryData(coreKey('/v1/profile'), saved)
+      for (const path of PROFILE_READS) {
+        void queryClient.invalidateQueries({ queryKey: coreKey(path) })
+      }
     },
   })
   /** An edit: "Saved." and a refusal were about the form as it was sent (#819). */
