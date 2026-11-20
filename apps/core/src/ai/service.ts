@@ -506,7 +506,6 @@ export class AiService {
     signal: AbortSignal,
     opts: CallOptions,
   ): Promise<AiReply> {
-    const model = first.model as AiModel
     const limits: WebLimits = { searches: web.maxSearches, fetches: web.maxFetches ?? 0 }
     let params = { ...first, tools: webTools(limits, web) }
     let called = await this.#call(pluginId, params, signal, { ...opts, web: limits })
