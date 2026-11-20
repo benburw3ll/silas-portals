@@ -33,6 +33,8 @@
 // the box it opens is never in a capture, only the box's save is taken and it carries the capture
 // to core (the self-test's own finding, deleted after) and closes the box, and the hotkey again
 // closes a box and drops its capture.
+// Bodies the home keeps open stay beside the console through every stage, and the focus stages
+// count only the focus views (#703).
 // `pnpm desktop dev --selftest <report.json>` runs it once (scripts/desktop.ts).
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
@@ -458,7 +460,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     let back = wait_for_scene(app, generation, Duration::from_secs(30));
     sleep(Duration::from_secs(1));
     let mut s = scene_snapshot("after core crashed and came back", app);
-    let focus_closed = scene::focus_plugin(app).is_none() && widget_windows(app).is_empty();
+    let focus_closed = scene::focus_plugin(app).is_none() && focus_windows(app).is_empty();
     let kept_rects = scene_rects_check(app);
     let scene_kept = killed
         && core_back.is_some_and(|d| d <= RESTART_BAR)
@@ -695,6 +697,17 @@ fn fall_back_check(app: &AppHandle, user_app: Hwnd) -> Value {
     })
 }
 
+/// The widget windows open now that are not kept bodies: the focus views. A home with bodies
+/// kept open (#700) has them beside the console through every stage, and back after a core
+/// crash, so the focus stages count only the others (#703).
+fn focus_windows(app: &AppHandle) -> Vec<String> {
+    widget_windows(app)
+        .iter()
+        .map(|w| w.label().to_string())
+        .filter(|label| !scene::is_kept(app, label))
+        .collect()
+}
+
 /// Waits until a window's page has fitted it, then a moment more.
 fn wait_fitted(app: &AppHandle, label: &str) -> bool {
     let t = Instant::now();
@@ -723,10 +736,7 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
         .and_then(|()| scene::request_focus(app, Some(second), false));
     let fitted = wait_fitted(app, &label);
     let app_kept_keys = user_app != 0 && focus::foreground() == user_app;
-    let open: Vec<String> = widget_windows(app)
-        .iter()
-        .map(|w| w.label().to_string())
-        .collect();
+    let open = focus_windows(app);
     let one = open == [label.clone()];
     let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
     let scene_h = scene_hwnd(app);
@@ -845,7 +855,7 @@ fn hub_or_body(app: &AppHandle, portal: &str) -> Value {
     let hub_closed_body = entered
         && scene::hub_open(app)
         && scene::focus_plugin(app).is_none()
-        && widget_windows(app).is_empty();
+        && focus_windows(app).is_empty();
     let reopened =
         scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
     let body_left_hub = reopened && !scene::hub_open(app) && app.get_webview_window(HUB).is_none();
@@ -895,7 +905,7 @@ fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
     let on_screen = wait_place(app, &label, Screen);
     let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
     let same_window = h != 0 && h == before && ui::served(&label).is_none();
-    let one = widget_windows(app).len() == 1;
+    let one = focus_windows(app).len() == 1;
     let at_screen = scene::placed(app)
         .zip(rect_of(h))
         .is_some_and(|((m, p), g)| near(g, scene_physical(&m, &p.screen)));
@@ -919,7 +929,7 @@ fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
     let hub_closed_page = entered
         && scene::hub_open(app)
         && scene::focus_plugin(app).is_none()
-        && widget_windows(app).is_empty();
+        && focus_windows(app).is_empty();
     let straight = scene::open_focus(app, Some(portal), false, true, None).is_ok()
         && wait_fitted(app, &label)
         && scene::place_of(app, &label) == Some(Screen);
@@ -970,7 +980,7 @@ fn slot_open_check(app: &AppHandle, portal: &str) -> Value {
         scene::place_of(app, &label),
         Some(scene::FocusPlace::Pane | scene::FocusPlace::Stage)
     );
-    let one = widget_windows(app).len() == 1;
+    let one = focus_windows(app).len() == 1;
     let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
     let at_rect = scene::focus_rect(app, &label)
         .zip(rect_of(h))
@@ -989,7 +999,7 @@ fn slot_open_check(app: &AppHandle, portal: &str) -> Value {
     let no_region = h != 0 && !region::has(h);
     let _ = scene::request_focus(app, None, false);
     sleep(Duration::from_millis(300));
-    let closed = scene::focus_plugin(app).is_none() && widget_windows(app).is_empty();
+    let closed = scene::focus_plugin(app).is_none() && focus_windows(app).is_empty();
     scene::show_in_slots(app, None);
     json!({
         "ok": refused && opened && in_pane && one && at_rect && clear && no_region && closed,
@@ -1061,7 +1071,7 @@ fn console_check(app: &AppHandle, portal: &str, widgets: &[String]) -> Value {
     // rectangles each time.
     let closes = scene::set_console(app, false).is_ok();
     sleep(Duration::from_millis(300));
-    let body_closed = scene::focus_plugin(app).is_none() && widget_windows(app).is_empty();
+    let body_closed = scene::focus_plugin(app).is_none() && focus_windows(app).is_empty();
     let reopened =
         scene::set_console(app, true).is_ok() && scene::console(app).is_some_and(|c| c.open);
     let shut_again =
