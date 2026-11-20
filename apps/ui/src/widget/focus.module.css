@@ -66,14 +66,14 @@
   z-index: 1;
   margin: 0 0 10px;
   padding: 16px 0 10px;
-  background: var(--scene-iron);
+  background: var(--screen-surface);
 }
 
 /* Under a glance slot (#472): the window is an opaque plate (../screen.module.css) the body's own
    size, which the shell caps at the slot body's rect (at most 560 px tall), the header on top and
    a taller body scrolling under it with the plate's thin bar. The measure is what the page fits
-   the window to, so it keeps the body's natural size; the brass edge is an outline, drawn over
-   the sticky header. */
+   the window to, so it keeps the body's natural size; the edge is an outline, drawn over the
+   sticky header. */
 .place[data-place='slot'] {
   position: fixed;
   inset: 0;
@@ -81,7 +81,7 @@
   flex-direction: column;
   overflow: hidden;
   border: 0;
-  outline: 1px solid var(--scene-brass);
+  outline: 1px solid var(--screen-edge);
   outline-offset: -1px;
 }
 
@@ -117,7 +117,7 @@
   z-index: 1;
   margin: 0 0 8px;
   padding: 12px 0 8px;
-  background: var(--scene-iron);
+  background: var(--screen-surface);
 }
 
 /* In the console's pane (#699, docs/design/desktop-console.md section 8): the window is the pane's

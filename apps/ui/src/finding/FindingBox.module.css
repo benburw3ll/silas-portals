@@ -33,6 +33,12 @@
   box-shadow: var(--wb-focus);
 }
 
+.note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--wb-text-muted);
+}
+
 /* Not saved (#833): the failing tone, on one line the 96 px window can hold; the whole reason is
    the line's title. */
 .error {

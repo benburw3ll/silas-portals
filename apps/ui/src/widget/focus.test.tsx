@@ -330,7 +330,10 @@ describe('the focus view (#392)', () => {
     )
     expect(css).toMatch(/\.measure:has\(\[data-wb-page='wide'\]\)/)
     const shared = await readFile(join(import.meta.dirname, '..', 'screen.module.css'), 'utf8')
-    expect(shared).toMatch(/\.plate \{[^}]*background: var\(--scene-iron\)/)
+    expect(shared).toMatch(/\.plate \{[^}]*background: var\(--screen-surface\)/)
+    // The hub screen's own frame (#879): the console's surface and hairline, no iron and no brass.
+    expect(shared).toMatch(/--screen-surface: #0d0d11;/)
+    expect(`${shared}${css}`).not.toMatch(/brass|iron/i)
     expect(shared).toMatch(/\.scroll::-webkit-scrollbar \{/)
     expect(shared).not.toMatch(/scrollbar-(width|color):/)
   })

@@ -46,6 +46,15 @@
   gap: var(--strip-gap);
   padding: 0 8px 0 14px;
   white-space: nowrap;
+  container-type: inline-size;
+}
+
+/* On a narrow console (#878) the clock gives way before the ticker: under 800 px of strip it
+   keeps the time and drops the weekday and date. */
+@container (max-width: 800px) {
+  .date {
+    display: none;
+  }
 }
 
 .mark {

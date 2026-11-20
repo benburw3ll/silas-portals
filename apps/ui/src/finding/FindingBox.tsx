@@ -58,6 +58,8 @@ export function FindingBox({ shell }: { shell: FindingShell }) {
         }}
         onKeyDown={onKey}
       />
+      {/* Between Enter and the shell closing the box (#882): a sign that it took the line. */}
+      {busy && error === null && <p className={styles.note}>Saving…</p>}
       {error !== null && (
         <p className={styles.error} role="alert" title={`Not saved: ${error}`}>
           Not saved: {error}

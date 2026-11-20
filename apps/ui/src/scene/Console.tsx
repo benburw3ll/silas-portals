@@ -26,9 +26,11 @@ const OFFLINE_LINE = 'Core is not answering. Trying again.'
 const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
 const MONTHS = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ')
 const pad = (n: number) => String(n).padStart(2, '0')
-/** "WED 18 NOV 21:26:05", in this machine's zone. */
-const clockText = (d: Date) =>
-  `${DAYS[d.getDay()] ?? ''} ${String(d.getDate())} ${MONTHS[d.getMonth()] ?? ''} ${clockTime(d)}:${pad(d.getSeconds())}`
+/** "WED 18 NOV", in this machine's zone: the part of the clock a narrow strip drops (#878). */
+const dateText = (d: Date) =>
+  `${DAYS[d.getDay()] ?? ''} ${String(d.getDate())} ${MONTHS[d.getMonth()] ?? ''}`
+/** "21:26:05", in this machine's zone. */
+const timeText = (d: Date) => `${clockTime(d)}:${pad(d.getSeconds())}`
 
 /** A row's value: the line's value while ready, else its state word ("Set up" for setup). */
 const rowValue = (p: Portal) =>
@@ -171,6 +173,11 @@ export function Console({
     rows[to]?.focus()
   }
   const { count } = status
+  /** "T+ 00:01:30" since an overdue time, "T− 01:30:00" to the next; '' with nothing to count. */
+  const counted =
+    count === null
+      ? ''
+      : `T${count.sign} ${count.sign === '+' ? span(count.at, now) : span(now, count.at)}`
   const ticker = status.name !== '' && (
     <>
       {status.level === 'clear' && 'Next: '}
@@ -182,16 +189,25 @@ export function Console({
           <span className={styles.num}>{clockTime(status.time)}</span>
         </>
       )}
-      {count !== null && (
+      {counted !== '' && (
         <>
           {' · '}
-          <span className={styles.num}>
-            T{count.sign} {count.sign === '+' ? span(count.at, now) : span(now, count.at)}
-          </span>
+          <span className={styles.num}>{counted}</span>
         </>
       )}
     </>
   )
+  // The ticker's words as one line (#878), the count at its end included: its tooltip, for a
+  // strip too narrow to show them all. A ticker that draws nothing has none.
+  const tickerTitle =
+    status.level === 'offline'
+      ? OFFLINE_LINE
+      : status.name === ''
+        ? undefined
+        : `${status.level === 'clear' ? 'Next: ' : ''}${status.name}` +
+          (status.words === '' ? '' : ` · ${status.words}`) +
+          (status.time === null ? '' : ` by ${clockTime(status.time)}`) +
+          (counted === '' ? '' : ` · ${counted}`)
   const { parts } = beltSummary(rail)
   // While core is away every tone is neutral, so nothing is listed as wanting the owner.
   const wants = wanting(rail)
@@ -214,13 +230,14 @@ export function Console({
           {status.chip}
         </span>
         {status.portal === null ? (
-          <span className={styles.ticker}>
+          <span className={styles.ticker} title={tickerTitle}>
             {status.level === 'offline' ? OFFLINE_LINE : ticker}
           </span>
         ) : (
           <button
             type="button"
             className={styles.ticker}
+            title={tickerTitle}
             onClick={() => {
               if (status.portal !== null) void openRow(status.portal.id)
             }}
@@ -228,7 +245,10 @@ export function Console({
             {ticker}
           </button>
         )}
-        <span className={styles.clock}>{clockText(now)}</span>
+        <span className={styles.clock}>
+          <span className={styles.date}>{`${dateText(now)} `}</span>
+          {timeText(now)}
+        </span>
         <button
           type="button"
           className={styles.kbd}
