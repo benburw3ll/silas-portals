@@ -124,7 +124,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
 4. If the hub or app pages changed, also run `pnpm --filter @silas/app e2e`.
 5. Write the plugin's `README.md`: what it shows, its actions, events (each named event with its payload) and jobs, and where its data comes from.
 6. Open one PR for the plugin (branch, Conventional Commit title). Never commit to `main`.
-7. **Hand the owner the install line** once it has merged: build with `pnpm desktop build`, then give them `& "<stage>\install.cmd"`, with `<stage>` the folder it staged (`docs/install.md`). Their terminal has no pnpm, so never hand them a `pnpm` command.
+7. **Install it** once it has merged: build with `pnpm desktop build`, then run `& "<stage>\install.cmd"` in a tab of the owner's Terminal panel and read it to "Healthy", with `<stage>` the folder it staged (AGENTS.md, "Install it yourself"; `docs/install.md`). Tell the owner which build is installed. Their terminal has no pnpm, so never run a `pnpm` command there.
 
 ## What a portal declares (ADR-0025, ADR-0026)
 What other portals, automations and Silas can rely on, one line each; the steps above say how to build them, and core's registry checks them at load and in `pnpm check`.
