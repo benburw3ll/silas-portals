@@ -494,6 +494,20 @@ describe('signing in (whoop.connect)', () => {
     expect(s.secrets.has('tokens')).toBe(false)
   })
 
+  it('says so when WHOOP answers the sign-in with something that isn’t JSON', async () => {
+    const s = setup(
+      fakeWhoop(golden('empty.api.json') as ApiScenario, {
+        token: () => new Response('<html>busy</html>', { status: 200 }),
+      }).http,
+      { seed: { client: CLIENT }, loopback: () => ({ code: 'code-123' }) },
+    )
+    expect(await s.call('whoop.connect')).toEqual({
+      connected: false,
+      message: 'WHOOP sent a token reply without an access token',
+    })
+    expect(s.secrets.has('tokens')).toBe(false)
+  })
+
   it('needs the client settings first', async () => {
     const s = setup(fakeWhoop(golden('empty.api.json') as ApiScenario).http, {
       seed: {},

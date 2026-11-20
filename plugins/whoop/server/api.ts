@@ -110,7 +110,15 @@ async function tokenRequest(
       { status: res.status, reauth: grant || res.status === 400 },
     )
   }
-  const reply = TokenReply.safeParse(JSON.parse(body))
+  // A 200 that isn't JSON (a proxy's page, say) is a reply without a token, never a SyntaxError
+  // that carries the body.
+  let json: unknown = null
+  try {
+    json = JSON.parse(body)
+  } catch {
+    // Read as no reply below.
+  }
+  const reply = TokenReply.safeParse(json)
   if (!reply.success) throw new WhoopError('WHOOP sent a token reply without an access token')
   return reply.data
 }
