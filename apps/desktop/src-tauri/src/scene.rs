@@ -792,14 +792,16 @@ fn close_all(app: &AppHandle) {
     if hub {
         ws.extend(app.get_webview_window(HUB));
     }
+    // Their tokens as they are now, and the scene window's: a window opened after with one of
+    // these labels keeps its own.
+    let mut labels: Vec<String> = ws.iter().map(|w| w.label().to_string()).collect();
+    labels.push(SCENE.to_string());
+    let ids = windows::token_ids(app, &labels);
     // The slot windows and the kept bodies first: they are owned by the scene window, which
     // takes them with it.
     close_cards(app);
     close_kept(app);
     ws.extend(app.get_webview_window(SCENE));
-    // Their tokens as they are now: a window opened after with one of these labels keeps its own.
-    let labels: Vec<String> = ws.iter().map(|w| w.label().to_string()).collect();
-    let ids = windows::token_ids(app, &labels);
     windows::close_and_wait(app, ws);
     let stuck = windows::revoke_early(app, &ids);
     if !stuck.is_empty() {
@@ -1302,6 +1304,8 @@ pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), 
             return Err(fail(e.to_string()));
         }
     };
+    // On record before it is the scene's hub, so a close_all from then on revokes its token too.
+    windows::revoke_on_close(&w, &core, minted.id);
     let instance = {
         let mut s = state(app);
         s.hub = true;
@@ -1310,7 +1314,6 @@ pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), 
         s.hub_instance += 1;
         s.hub_instance
     };
-    windows::revoke_on_close(&w, &core, minted.id);
     let h = hwnd(&w);
     // Pinned like the scene's other windows, which go below it while it is open (#748).
     let pinned = on_main(app, move || {
