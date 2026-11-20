@@ -746,11 +746,7 @@ function RuleBox({
           </span>
         </>
       )}
-      {goals.length === 0 && (
-        <p style={muted}>
-          No goal can turn a light red yet: no portal that has one is switched on.
-        </p>
-      )}
+      {goals.length === 0 && <p style={muted}>No goal can turn a light red yet.</p>}
       {failed !== null && (
         <p role="alert" style={muted} data-draft="none">
           {failed}
