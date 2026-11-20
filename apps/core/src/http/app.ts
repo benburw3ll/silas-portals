@@ -176,6 +176,8 @@ export function createApp(deps: AppDeps): Hono {
         ...(deps.standIns ?? []).map((s) => s.id),
       ],
       views: (portal) => glance.views(portal)?.glance,
+      keptSize: (portal) =>
+        deps.host.registry.plugins.find((p) => p.manifest.id === portal)?.manifest.kept,
     }),
   )
   v1.route('/assistant', assistantRoutes(deps.assistant))

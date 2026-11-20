@@ -28,6 +28,8 @@ import {
   HotkeyState,
   type HotkeyStatus,
   Kept,
+  KeptPlace,
+  type KeptPlaces,
   TOGGLE_KEYS,
   MAX_BELT,
   MAX_KEPT,
@@ -68,6 +70,7 @@ type SettingKey =
   | 'scene.slots'
   | 'scene.focus'
   | 'scene.kept'
+  | 'scene.keptPlaces'
   | 'hotkeys'
   | 'hotkeys.status'
 
@@ -88,15 +91,18 @@ export class LayoutError extends Error {
   override name = 'LayoutError'
 }
 
+export type KeptErrorCode = 'unknown_portal' | 'kept_full' | 'not_kept'
+
 /**
  * A keep the store refuses (#700): a portal that isn't on with a widget (`unknown_portal`), or a
- * seventh (`kept_full`). Nothing is written.
+ * seventh (`kept_full`); or a place for a portal that isn't kept (`not_kept`, ADR-0045). Nothing
+ * is written.
  */
 export class KeptError extends LayoutError {
   override name = 'KeptError'
-  readonly code: 'unknown_portal' | 'kept_full'
+  readonly code: KeptErrorCode
 
-  constructor(code: 'unknown_portal' | 'kept_full', message: string) {
+  constructor(code: KeptErrorCode, message: string) {
     super(message)
     this.code = code
   }
@@ -244,6 +250,20 @@ const readKept = (raw: unknown): string[] => {
     if (parsed.success && !out.includes(parsed.data)) out.push(parsed.data)
   }
   return out
+}
+
+/** The kept bodies' places (ADR-0045), entry by entry: a bad id or a place past a bound goes. */
+const readKeptPlaces = (raw: unknown): KeptPlaces => readMap(KeptPlace, raw)
+
+/**
+ * Forgets a body's place as it is let go, in the caller's transaction (ADR-0045), so a body kept
+ * again opens where the shell puts a new one. Writes only when there was one.
+ */
+function dropPlace(tx: Tx, id: string, stamp: string): void {
+  const places = readKeptPlaces(readSync(tx, 'scene.keptPlaces'))
+  if (!(id in places)) return
+  const rest = Object.fromEntries(Object.entries(places).filter(([w]) => w !== id))
+  writeSync(tx, 'scene.keptPlaces', rest, stamp)
 }
 
 // The hotkeys (#504), field by field too: a key a later build adds reads as its default here.
@@ -460,6 +480,8 @@ export class LayoutStore {
       if (!sameStrings(nextKept, kept)) {
         writeSync(tx, 'scene.kept', check(Kept, { ids: nextKept }), stamp)
       }
+      // Off or at a glance lets its body go, and with it its place (ADR-0045).
+      if (show !== 'full') dropPlace(tx, id, stamp)
       return place
     })
   }
@@ -469,7 +491,8 @@ export class LayoutStore {
    * one id and writes in one transaction, so a keep from the hub and one from a body, in either
    * order, leave both. `known` are the portals that may be kept: on, with a widget. A keep refuses
    * a portal not known and a seventh; a let-go of a saved id always works, so a portal that is off
-   * can be let go. Asking for what is already so writes nothing. Returns the saved row, whole.
+   * can be let go, and a let-go forgets its place (ADR-0045) in the same transaction. Asking for
+   * what is already so writes nothing. Returns the saved row, whole.
    */
   setKept(
     widget: string,
@@ -493,7 +516,53 @@ export class LayoutStore {
         )
       }
       const next = kept ? [...ids, id] : ids.filter((w) => w !== id)
-      writeSync(tx, 'scene.kept', check(Kept, { ids: next }), at.toISOString())
+      const stamp = at.toISOString()
+      writeSync(tx, 'scene.kept', check(Kept, { ids: next }), stamp)
+      if (!kept) dropPlace(tx, id, stamp)
+      return next
+    })
+  }
+
+  /**
+   * The saved places of the kept portals among `ids` (ADR-0045), read entry by entry: one that
+   * doesn't fit is left out, as is a portal not in `ids`.
+   */
+  keptPlaces(ids: readonly string[]): Promise<KeptPlaces> {
+    return this.#run((tx) => {
+      const saved = readKeptPlaces(readSync(tx, 'scene.keptPlaces'))
+      return Object.fromEntries(Object.entries(saved).filter(([w]) => ids.includes(w)))
+    })
+  }
+
+  /**
+   * Saves where the owner locked a kept body, or forgets it (null), in one transaction with the
+   * kept ids it checks (ADR-0045). A portal that isn't kept is refused (`not_kept`, or
+   * `unknown_portal` when it isn't on with a widget either), writing nothing; a portal kept and
+   * since switched off still takes one. The saved row holds places of kept portals only: a stale
+   * entry goes at the next write. Returns the saved places.
+   */
+  setKeptPlace(
+    widget: string,
+    place: KeptPlace | null,
+    known: readonly string[],
+    at = new Date(),
+  ): Promise<KeptPlaces> {
+    return this.#run((tx) => {
+      const id = check(WidgetId, widget)
+      const value = check(KeptPlace.nullable(), place)
+      const ids = readKept(readSync(tx, 'scene.kept'))
+      if (!ids.includes(id)) {
+        if (!known.includes(id)) {
+          throw new KeptError('unknown_portal', `Not a portal on with a widget: ${id}.`)
+        }
+        throw new KeptError('not_kept', `${id} isn't kept open, so it has no place to save.`)
+      }
+      const saved = readKeptPlaces(readSync(tx, 'scene.keptPlaces'))
+      const next: KeptPlaces = Object.fromEntries(
+        Object.entries(saved).filter(([w]) => w !== id && ids.includes(w)),
+      )
+      if (value !== null) next[id] = value
+      writeSync(tx, 'scene.keptPlaces', next, at.toISOString())
       return next
     })
   }
