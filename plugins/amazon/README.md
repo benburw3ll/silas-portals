@@ -20,7 +20,7 @@ Only the order id, the date, the ASIN, the product name, the quantity, the price
 
 ## Matching
 
-`amazon.basketAdd` and `amazon.usual` match the owner's words against the names of the products they have ordered (`server/match.ts`): every word has to match a word of the name, exactly, as a plural, as a prefix or through a typo or two ("brocolli"). Among the matches, the one ordered in the most separate orders wins, then the most units, then the most recent. An ASIN matches its product. Cancelled lines don't count. A wish that matches nothing comes back as `unmatched`, and Silas says so.
+`amazon.basketAdd` and `amazon.usual` match the owner's words against the names of the products they have ordered (`server/match.ts`): every word has to match a word of the name, exactly, as a plural or as a prefix; only when nothing does, a typo is allowed on a word of 6 letters or more ("brocolli"), so "pasta" never becomes "Tomato Paste". A product whose head noun is the last word asked for comes first ("milk" is Whole Milk before Milk Chocolate), then the one ordered in the most separate orders, then the most units, then the most recent. An ASIN matches its product. Cancelled lines don't count. A wish that matches nothing comes back as `unmatched`, and Silas says so.
 
 The add-to-cart link is Amazon's add-to-cart form, `https://<store>/gp/aws/cart/add.html?ASIN.1=…&Quantity.1=…`, on the Amazon store most of the owner's orders came from (`server/cart.ts`, an allow-list of Amazon's own hosts). Grocery products from Amazon Fresh or Whole Foods may not go into the standard cart through it; each product also links to its own page.
 
