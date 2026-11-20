@@ -32,6 +32,9 @@ const LAYOUT = '/v1/layout'
 
 const SHOW_LABEL: Record<DesktopShow, string> = { off: 'Off', glance: 'Glance', full: 'Full' }
 
+/** A row's line for a portal that waits for its connection. */
+const NEEDS_SETUP = 'Needs setup'
+
 /**
  * A refused change's one red line: the caps in words, else core's own message, which the layout
  * routes send as `{ error, issues: [{ message }] }`.
@@ -91,11 +94,15 @@ export function deskRows(
   const ordered = order.flatMap((id) => widgets.filter((p) => p.id === id))
   return [...ordered, ...rest].map((p) => {
     const state = portalState(p, statuses.get(p.id))
+    // Inside the hub a portal waiting for its connection "needs setup", as its own page says
+    // (#808, #901); the compact line's "Set up in the hub" is the console's word.
     const why = !p.on
       ? 'Switch the portal on first'
-      : p.on !== p.running || statuses.get(p.id)?.state === 'needs-setup'
+      : p.on !== p.running
         ? state.word
-        : null
+        : statuses.get(p.id)?.state === 'needs-setup'
+          ? NEEDS_SETUP
+          : null
     const at = order.indexOf(p.id)
     return {
       ...{ id: p.id, name: p.name, glyph: p.glyph },
@@ -260,6 +267,7 @@ function Row(props: {
         <button
           type="button"
           aria-label={`Move ${row.name} up`}
+          title={`Move ${row.name} up`}
           disabled={props.moving || row.at === null || props.first}
           onClick={() => {
             props.onMove(-1)
@@ -270,6 +278,7 @@ function Row(props: {
         <button
           type="button"
           aria-label={`Move ${row.name} down`}
+          title={`Move ${row.name} down`}
           disabled={props.moving || row.at === null || props.last}
           onClick={() => {
             props.onMove(1)

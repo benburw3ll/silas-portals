@@ -250,7 +250,7 @@ describe('the Desktop page’s table (ADR-0040)', () => {
     const off = within(row('Example Off')).getByRole('link', { name: 'Switch the portal on first' })
     expect(off.getAttribute('href')).toBe('#/portals/zorb-off')
     const setup = await within(row('Example Scale')).findByRole('link', {
-      name: 'Set up in the hub',
+      name: 'Needs setup',
     })
     expect(setup.getAttribute('href')).toBe('#/portals/zorb-scale')
     expect(row('Example Scale').hasAttribute('data-off')).toBe(true)
