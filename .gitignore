@@ -14,7 +14,7 @@ profile.local.json
 *.png
 *.jpg
 *.pdf
-# except the README's mockups (docs/readme/src) and screenshots, all with made-up data
+# except the README's pictures (docs/readme, docs/readme/shots), all with made-up data
 !/docs/readme/*.png
 !/docs/readme/shots/*.png
 

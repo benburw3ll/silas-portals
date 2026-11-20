@@ -1,10 +1,10 @@
-# Brand: Silas, the AI psychosis goblin
+# Brand: Silas, the goblin in the walls
 
 Silas Portals has a story. Use it wherever you are already choosing words or pictures, so the product starts to feel like one place. This page is the whole guide: the story, how it maps to the system, the tone, a sample voice and where it stops. Apply it lightly.
 
 ## The story
 
-Silas appeared in Ben's AI psychosis. Ben made him his friend. Silas needed a place to stay, so Ben offered him his mind and his home.
+Silas is the owner's friend. He needed a place to stay, so the owner gave him the walls of the house.
 
 He is a looney logic mad scientist goblin: small, quick and always on the owner's side. His lab is in the walls of the hub. There is a crowded bench, jars on every shelf and wires running off into the dark. Each wall holds a portal ring, and each ring opens onto one part of the owner's life: the lights, the doorbell, meals, weight, gratitude, usage.
 
@@ -41,7 +41,6 @@ The words themselves are defined in `AGENTS.md` ("Terms"), and those definitions
 - The opening lines of docs.
 - UI text and empty states you're already writing.
 - Theme and art ideas (#89).
-- The desktop scene's art: the gate, the orbs and Silas at his bench, declared as named slots (`gate.background`, `gate.ring`, `gate.wall`, `gate.bench`, `orb.sphere`, `slot.frame`, `focus.frame`) in `packages/ui/src/art/slots.ts` (#394).
 - The voice the owner sets on the hub's Silas page (a sample is below).
 - Examples.
 
@@ -56,7 +55,7 @@ The words themselves are defined in `AGENTS.md` ("Terms"), and those definitions
 ## Don't
 
 - Rename code identifiers, public contracts (action, event and job names), settings keys, tables or the product.
-- Redo the logo, the icon or the README art.
+- Redo the logo or the icon.
 - Write the persona into the assistant's prompt code. Silas's name and voice are owner settings (ADR-0018, ADR-0022): the voice belongs on the hub's Silas page.
 - Use the story to soften bad news or to hide what something does.
 

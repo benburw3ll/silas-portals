@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 560" width="440" height="560" role="img" aria-label="An illustrated Telegram chat: Silas asks whether to turn off the basement lights, on for five hours with nobody there; the owner says please; Silas says done; then the owner sends /day and Silas answers with one line per portal">
+  <title>Silas on Telegram: an illustrated sample conversation</title>
+  <!-- Hand-written in the console palette (docs/design/desktop-console.md sections 3 and 4). No brand
+       chrome, no status bar. The Hue question is the real one (plugins/hue/README.md); /day is the bot's
+       real command ("How a day went: a line from each portal"); the numbers are made up, in the number
+       face. -->
+  <style>
+    .t { font-family: 'Segoe UI', system-ui, sans-serif; fill: #ececf1; font-size: 13px; }
+    .mute { fill-opacity: 0.62; }
+    .faint { fill-opacity: 0.4; }
+    .cap { font-family: 'Segoe UI', system-ui, sans-serif; fill: #ececf1; fill-opacity: 0.5; font-size: 10.5px; letter-spacing: 0.09em; font-weight: 600; }
+    .num { font-family: 'Cascadia Mono', Consolas, ui-monospace, monospace; }
+    .phone { fill: #0d0d11; stroke: #ffffff; stroke-opacity: 0.12; }
+    .silas { fill: #ffffff; fill-opacity: 0.06; stroke: #ffffff; stroke-opacity: 0.09; }
+    .me { fill: #9d7bff; fill-opacity: 0.18; stroke: #9d7bff; stroke-opacity: 0.3; }
+    .bar { fill: #ffffff; fill-opacity: 0.04; stroke: #ffffff; stroke-opacity: 0.09; }
+    .hair { stroke: #ffffff; stroke-opacity: 0.09; }
+  </style>
+
+  <rect width="440" height="560" rx="12" fill="#0a0a0d"/>
+  <rect class="phone" x="20" y="20" width="400" height="520" rx="28"/>
+
+  <!-- Header -->
+  <rect x="39.5" y="43.5" width="9" height="9" fill="#9d7bff" transform="rotate(45 44 48)"/>
+  <text class="t" x="60" y="53" style="font-size:15px; font-weight:600">Silas</text>
+  <text class="cap" x="60" y="68">A BOT · ONLY MINE</text>
+  <line class="hair" x1="20" y1="80" x2="420" y2="80"/>
+
+  <!-- Silas asks -->
+  <rect class="silas" x="36" y="96" width="296" height="80" rx="14"/>
+  <text class="t" x="50" y="120">The basement lights have been on for</text>
+  <text class="t" x="50" y="139">five hours and nobody's down there.</text>
+  <text class="t" x="50" y="158">Turn them off?</text>
+  <text class="cap num" x="36" y="192">21:40</text>
+
+  <!-- The owner answers -->
+  <rect class="me" x="326" y="204" width="78" height="38" rx="14"/>
+  <text class="t" x="365" y="228" style="text-anchor:middle">Please.</text>
+
+  <!-- Done -->
+  <rect class="silas" x="36" y="256" width="206" height="38" rx="14"/>
+  <text class="t" x="50" y="280">Done. Back to the bench.</text>
+  <text class="cap num" x="36" y="310">21:41</text>
+
+  <!-- A command -->
+  <rect class="me" x="334" y="322" width="70" height="38" rx="14"/>
+  <text class="t num" x="369" y="346" style="text-anchor:middle">/day</text>
+
+  <!-- A line from each portal -->
+  <rect class="silas" x="36" y="374" width="312" height="118" rx="14"/>
+  <text class="t mute" x="50" y="398">Today, a line from each portal:</text>
+  <text class="t" x="50" y="420">Scale · <tspan class="num">81.9 kg</tspan>, down <tspan class="num">0.4</tspan> this week</text>
+  <text class="t" x="50" y="439">Meals · <tspan class="num">5 of 6</tspan> checked, one to go</text>
+  <text class="t" x="50" y="458">Habits · <tspan class="num">1</tspan> slip, under today's limit</text>
+  <text class="t" x="50" y="477">Gratitude · <tspan class="num">3 of 3</tspan>, the jar is full</text>
+
+  <!-- The message bar -->
+  <rect class="bar" x="36" y="504" width="368" height="24" rx="12"/>
+  <text class="t faint" x="50" y="520" style="font-size:12px">Message</text>
+  <path d="M388 510 l-10 6 10 6 -2 -6z" fill="#ececf1" fill-opacity="0.4" transform="rotate(180 383 516)"/>
+</svg>
