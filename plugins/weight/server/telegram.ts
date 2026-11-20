@@ -15,14 +15,19 @@ const NUMBER = /^\d{1,4}(?:[.,]\d{1,2})?$/
 const CLAIM = /^\s*weight\s+(\d{1,4}(?:[.,]\d{1,2})?)\s*$/i
 
 const one = (v: number) => v.toFixed(1)
-const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '-' : ''}${one(Math.abs(v))}`
+/** The sign from the rounded value, so -0.04 reads "0.0". */
+const signed = (v: number) => {
+  const r = one(Math.abs(v))
+  return `${Number(r) === 0 ? '' : v > 0 ? '+' : '-'}${r}`
+}
 
 function usage(ctx: PluginContext): string {
   return `Send /weight and today's weigh-in in ${unitOf(ctx)}, like /weight 80.0.`
 }
 
-async function changeLine(ctx: PluginContext): Promise<string> {
-  const d = await dashboardOf(ctx)
+type Dash = Awaited<ReturnType<typeof dashboardOf>>
+
+function changeLine(d: Dash): string {
   return d.change7 === null
     ? 'no weigh-in 7 days back'
     : `7-day change ${signed(d.change7.delta)} ${d.unit} (since ${d.change7.from.date})`
@@ -32,7 +37,7 @@ async function changeLine(ctx: PluginContext): Promise<string> {
 async function today(ctx: PluginContext): Promise<string> {
   const d = await dashboardOf(ctx)
   if (d.todayEntry !== null) {
-    return `Today's weigh-in: ${one(d.todayEntry.weight)} ${d.unit}, ${await changeLine(ctx)}.`
+    return `Today's weigh-in: ${one(d.todayEntry.weight)} ${d.unit}, ${changeLine(d)}.`
   }
   return d.current === null
     ? 'No weigh-in yet today, and none before it.'
@@ -48,14 +53,21 @@ export function weightCommand() {
       const typed = arg.trim()
       if (typed === '') return { text: await today(ctx) }
       if (!NUMBER.test(typed)) return { text: usage(ctx) }
+      let done: Awaited<ReturnType<typeof saveWeighIn>>
       try {
-        const done = await saveWeighIn(ctx, { weight: Number(typed.replace(',', '.')) })
-        const was = done.replaced === undefined ? '' : `, replacing ${one(done.replaced)}`
-        const saved = `Saved ${one(done.saved.weight)} ${done.unit} for ${done.saved.date}${was}`
-        return { text: `${saved}; ${await changeLine(ctx)}.` }
+        done = await saveWeighIn(ctx, { weight: Number(typed.replace(',', '.')) })
       } catch (err) {
         if (err instanceof ActionError && err.code === 'out_of_range') return { text: err.message }
         throw err
+      }
+      const was = done.replaced === undefined ? '' : `, replacing ${one(done.replaced)}`
+      const saved = `Saved ${one(done.saved.weight)} ${done.unit} for ${done.saved.date}${was}`
+      // Saved already: a failed read for the change still says so, so it isn't sent twice.
+      try {
+        return { text: `${saved}; ${changeLine(await dashboardOf(ctx))}.` }
+      } catch (err) {
+        ctx.log.warn({ err }, 'weigh-in saved, its 7-day change unread')
+        return { text: `${saved}.` }
       }
     },
   })

@@ -52,6 +52,7 @@ describe('/weight', () => {
     expect(await t.run('123,8')).toBe(
       'Saved 123.8 kg for 2026-03-05, replacing 123.4; no weigh-in 7 days back.',
     )
+    expect(await t.run('5')).toBe('Weight must be between 22.7 and 317.5 kg')
     expect(t.logged().map((e) => (e.payload as { replaced: boolean }).replaced)).toEqual([
       false,
       true,
