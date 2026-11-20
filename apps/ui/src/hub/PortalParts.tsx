@@ -46,10 +46,11 @@ export const stateWord = (word: string): string =>
   QUIET.has(word) ? '' : (IN_THE_HUB[word] ?? word)
 
 /**
- * An action's name in words, made from its id until core sends its label (#812): "hue.lightFor"
- * is "Light for", "meal.edit_plan" is "Edit plan".
+ * An action's name in words: its label from /v1/masters (#812) when core sends one, else made
+ * from its id: "hue.lightFor" is "Light for", "meal.edit_plan" is "Edit plan".
  */
-export function actionWords(action: string): string {
+export function actionWords(action: string, label?: string): string {
+  if (label !== undefined && label !== '') return label
   const words = action
     .slice(action.indexOf('.') + 1)
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')

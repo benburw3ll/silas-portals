@@ -16,6 +16,7 @@ import type {
   ProposalRow,
   ProposalStore,
 } from './store.ts'
+import { changeLine, type ActionLabel } from './words.ts'
 
 export const PROPOSAL_TTL_MS = 7 * 24 * 60 * 60_000
 export const MAX_PENDING = 20
@@ -124,21 +125,30 @@ export class ProposalService {
   readonly #timeZone: () => string
   readonly #kinds = new Map<string, ProposalKindDef>()
   readonly #listeners: Record<Topic, Listener[]> = { created: [], expired: [], decided: [] }
+  readonly #actionLabel: ActionLabel
 
   constructor(deps: {
     store: ProposalStore
     log: Logger
     now?: () => Date
     timeZone: () => string
+    /** A running portal's action label (#812), for the change line; none when not given. */
+    actionLabel?: ActionLabel
   }) {
     this.#store = deps.store
     this.#log = deps.log.child({ component: 'proposals' })
     this.#now = deps.now ?? (() => new Date())
     this.#timeZone = deps.timeZone
+    this.#actionLabel = deps.actionLabel ?? (() => undefined)
   }
 
   get store(): ProposalStore {
     return this.#store
+  }
+
+  /** The one line both doors show for a proposal's change (#148), actions by their labels. */
+  changeLine(p: Pick<ProposalRow, 'kind' | 'payload'>): string {
+    return changeLine(p.kind, JSON.parse(p.payload) as unknown, this.#actionLabel)
   }
 
   /** Registers a kind's payload schema and applier, once. */

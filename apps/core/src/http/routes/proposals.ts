@@ -50,16 +50,19 @@ export function proposalRoutes(proposals: ProposalService): Hono<{ Variables: Au
     return c.json({ error: err.code }, STATUS[err.code])
   }
 
+  // The change line names actions by their labels (#812), as the Telegram door's does.
+  const view = (row: Parameters<typeof proposalView>[0]) =>
+    proposalView(row, (p) => proposals.changeLine(p))
   // A kind's own buttons (#513) go with each pending one, so the hub shows them.
   const withButtons = (row: Parameters<typeof proposalView>[0]) => {
     const buttons = proposals.buttonsOf(row.kind)
-    return { ...proposalView(row), ...(buttons === null ? {} : { buttons }) }
+    return { ...view(row), ...(buttons === null ? {} : { buttons }) }
   }
 
   r.get('/', async (c) =>
     c.json({
       pending: (await proposals.pending()).map(withButtons),
-      history: (await proposals.history()).map(proposalView),
+      history: (await proposals.history()).map(view),
     }),
   )
 
@@ -68,7 +71,7 @@ export function proposalRoutes(proposals: ProposalService): Hono<{ Variables: Au
     const row = id === null ? undefined : await proposals.get(id)
     if (id === null || row === undefined) return c.json({ error: 'unknown_proposal' }, 404)
     return c.json({
-      proposal: proposalView(row),
+      proposal: view(row),
       events: (await proposals.events(id)).map(eventView),
     })
   })
@@ -95,7 +98,7 @@ export function proposalRoutes(proposals: ProposalService): Hono<{ Variables: Au
         },
         'hub',
       )
-      return c.json({ proposal: proposalView(row) })
+      return c.json({ proposal: view(row) })
     } catch (err) {
       return failed(c, err)
     }
@@ -128,7 +131,7 @@ export function proposalRoutes(proposals: ProposalService): Hono<{ Variables: Au
           decision === 'approve'
             ? await proposals.approve(id, 'hub', choice)
             : await proposals.reject(id, 'hub')
-        return c.json({ proposal: proposalView(row) })
+        return c.json({ proposal: view(row) })
       } catch (err) {
         return failed(c, err)
       }

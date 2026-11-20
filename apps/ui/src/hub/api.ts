@@ -369,7 +369,13 @@ export const MasterView = z.object({
     }),
   ),
   may: z.array(
-    z.object({ action: z.string(), may: z.enum(['auto', 'ask', 'never']), mutates: z.boolean() }),
+    z.object({
+      action: z.string(),
+      may: z.enum(['auto', 'ask', 'never']),
+      mutates: z.boolean(),
+      /** The action's own few words (#812); a core from before it sends none. */
+      label: z.string().optional(),
+    }),
   ),
   nudges: z.array(
     z.object({

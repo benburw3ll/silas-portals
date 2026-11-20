@@ -145,7 +145,10 @@ describe('the hub in the console skin', () => {
   it('folds a portal page’s empty section to one line', async () => {
     const master = {
       ...{ id: 'zorb-lamp', name: 'Example Lamp', wants: [], nudges: [], memory: false },
-      ...{ may: [{ action: 'zorb-lamp.poke', may: 'ask', mutates: true }], catalog: [] },
+      ...{
+        may: [{ action: 'zorb-lamp.poke', may: 'ask', mutates: true, label: 'Poke the lamp' }],
+        catalog: [],
+      },
     }
     show({ ...ROUTES, '/v1/masters': { masters: [master] } }, <PortalPage id="zorb-lamp" />)
     const line = await screen.findByText('No goals')
@@ -155,7 +158,8 @@ describe('the hub in the console skin', () => {
     expect(goals?.textContent).toBe('Goals and timesNo goals')
     const may = screen.getByRole('region', { name: 'What Silas may do' })
     expect(may.hasAttribute('data-folded')).toBe(false)
-    expect(within(may).getByTitle('zorb-lamp.poke')).toBeTruthy()
+    // Core's label when it sends one (#812); else words from the id (PortalPage.test.tsx).
+    expect(within(may).getByTitle('zorb-lamp.poke').textContent).toBe('Poke the lamp')
     // The memory switch is the family's flat switch, with no lever's word beside it.
     await waitFor(() => {
       expect(

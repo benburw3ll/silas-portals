@@ -122,24 +122,32 @@ export interface Reading {
   /** Undefined when there was nothing to read. */
   value?: unknown
   ageSeconds?: number
-  /** Why it is false when there was nothing to compare: "no event yet", "no location set". */
+  /**
+   * Why it is false when there was nothing to compare, in the owner's words (#812): "no such
+   * event yet", "no location set".
+   */
   why?: string
 }
 
+/** A condition's event that hasn't come: no trigger payload, or no latest of its topic. */
+export const NO_EVENT_YET = 'no such event yet'
+
 export function readCondition(c: AutomationCondition, s: Situation): Reading {
   if ('payload' in c) {
-    if (s.payload === undefined) return { holds: false, why: 'no payload' }
+    if (s.payload === undefined) return { holds: false, why: NO_EVENT_YET }
     const value = at(s.payload, c.payload)
     return { holds: compare(c.op, value, resolve(c.value, s.values)), value }
   }
   if ('latest' in c) {
     const latest = s.latest(c.latest)
-    if (latest === undefined) return { holds: false, why: 'no event yet since core started' }
+    if (latest === undefined) return { holds: false, why: NO_EVENT_YET }
     const age = s.now.getTime() - latest.at
     const value = at(latest.payload, c.path)
     const ageSeconds = Math.round(age / 1000)
     if (c.maxAgeMinutes !== undefined && age > c.maxAgeMinutes * 60_000) {
-      return { holds: false, value, ageSeconds, why: 'too old' }
+      const n = c.maxAgeMinutes
+      const why = `the latest is over ${String(n)} minute${n === 1 ? '' : 's'} old`
+      return { holds: false, value, ageSeconds, why }
     }
     return { holds: compare(c.op, value, resolve(c.value, s.values)), value, ageSeconds }
   }

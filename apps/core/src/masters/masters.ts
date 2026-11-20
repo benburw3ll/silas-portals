@@ -266,7 +266,8 @@ export interface MasterView {
     kind: 'number' | 'switch' | 'time' | 'enum'
     options?: string[]
   }[]
-  may: { action: string; may: May; mutates: boolean }[]
+  /** `label`: the action's own few words (#812), when its contract has them. */
+  may: { action: string; may: May; mutates: boolean; label?: string }[]
   nudges: {
     name: string
     title: string
@@ -335,6 +336,7 @@ export class MasterStore {
       may: [
         ...plugin.actions.filter(hasMay).map(({ contract: c }) => ({
           action: c.name,
+          ...(c.label === undefined ? {} : { label: c.label }),
           mutates: c.mutates,
           may: mayOf({
             mutates: c.mutates,

@@ -34,6 +34,12 @@ const NUDGES = '/v1/nudges'
 /** The tracked runs of the last 14 days, today included, per nudge. */
 const LAST_14 = '/v1/nudges/stats?days=14'
 const MASTERS = '/v1/masters'
+/** An action's label from /v1/masters (#812), so this card names it as its may row does. */
+const labelOf = (
+  masters: { masters: readonly MasterView[] } | undefined,
+  action: string,
+): string | undefined =>
+  masters?.masters.flatMap((m) => m.may).find((a) => a.action === action)?.label
 /** The room choice: the lights portal's rooms and zones, by bridge id; only the id is saved. */
 const ROOMS = 'hue.rooms'
 /** The quiet hours a switch turns on, until the owner sets their own. */
@@ -90,6 +96,7 @@ function useNudges() {
     may: masters.data?.masters
       .find((m) => m.id === sayId)
       ?.may.find((a) => a.action === settings?.sayAction)?.may,
+    label: labelOf(masters.data, settings?.sayAction ?? ''),
     choices: sayings.data?.output.choices ?? [],
   }
   const refresh = () => queryClient.invalidateQueries({ queryKey: coreKey(NUDGES) })
@@ -218,6 +225,7 @@ function PageLink({ id, name }: { id: string; name: string }) {
 
 export function NudgesCard() {
   const { masters, settings, refresh, saveSettings, may, portal, lightsId, lights } = useNudges()
+  const named = (action: string) => actionWords(action, labelOf(masters.data, action))
   return (
     <Card title="Nudges, for every portal">
       <p className={styles.muted}>
@@ -236,7 +244,7 @@ export function NudgesCard() {
             </>
           ) : (
             <>
-              A lock runs only while “{actionWords(settings.lockAction)}” is Auto on{' '}
+              A lock runs only while “{named(settings.lockAction)}” is Auto on{' '}
               <PageLink id={lightsId ?? ''} name={lights?.name ?? lightsId ?? ''} />: it is{' '}
               {MAY_TEXT[may]} now.
             </>
@@ -278,6 +286,8 @@ interface Voice {
   action: string
   portal: { name: string; on: boolean } | null
   may: keyof typeof MAY_TEXT | undefined
+  /** The action's label (#812), as its may row shows it. */
+  label: string | undefined
   choices: readonly Choice[]
 }
 
@@ -295,7 +305,7 @@ function VoiceLine(props: { voice: Voice; saying: string | null }) {
   if (voice.may !== 'auto') {
     return (
       <p className={styles.setup}>
-        Voice off: make “{actionWords(voice.action)}” Auto on{' '}
+        Voice off: make “{actionWords(voice.action, voice.label)}” Auto on{' '}
         <PageLink id={ownerOf(voice.action)} name={voice.portal.name} />.
       </p>
     )

@@ -28,6 +28,7 @@ import { testApp, type TestApp } from './helpers.ts'
 
 const glow = defineAction({
   name: 'zorbulon.glow',
+  label: 'Read a lamp',
   description: 'Reads a synthetic lamp.',
   input: z.object({ lamp: z.string() }),
   output: z.object({ ok: z.boolean() }),
@@ -136,7 +137,8 @@ describe('/v1/proposals (#148)', () => {
     expect(list.pending[1]).toMatchObject({
       kind: 'automation',
       from: 'silas',
-      change: 'Zorbulon\'s hall light: When at 19:00: zorbulon.glow (lamp "hall")',
+      // The action by its contract's label (#812).
+      change: 'Zorbulon\'s hall light: When at 19:00: read a lamp (lamp "hall")',
       state: 'pending',
       decidedAt: null,
       reason: null,

@@ -339,6 +339,7 @@ export async function testApp(
     log,
     timeZone,
     ...(opts.now === undefined ? {} : { now: opts.now }),
+    actionLabel: (name) => registry.action(name)?.contract.label,
   })
   const host = new PluginHost(registry, {
     bus,

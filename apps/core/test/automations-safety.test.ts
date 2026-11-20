@@ -292,7 +292,7 @@ describe('the dry run (#158)', () => {
     ])
 
     const low = await dry({ spec, params: { lamp: 'hall' }, payload: { level: 3 } })
-    expect(low.verdict).toMatchObject({ fires: false, reason: 'conditions.0 is false' })
+    expect(low.verdict).toMatchObject({ fires: false, reason: 'condition 1 is false' })
     expect(low.conditions[0]).toMatchObject({ holds: false, value: 3 })
 
     const saved = await create(t, {
