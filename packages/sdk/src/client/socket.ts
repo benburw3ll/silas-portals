@@ -53,6 +53,12 @@ export class EventSocket {
   readonly #retry: RetryOptions
   readonly #listeners = new Map<string, Set<Listener>>()
   readonly #statusListeners = new Set<(status: ConnectionStatus) => void>()
+  /**
+   * The last value of each topic core retains, as this socket last heard it. Core replays retained
+   * values only for patterns new to the socket, so a listener that joins a pattern already
+   * subscribed gets them from here.
+   */
+  readonly #retained = new Map<string, EventMessage>()
   #socket: WebSocketLike | null = null
   #status: ConnectionStatus = 'idle'
   #attempt = 0
@@ -84,6 +90,9 @@ export class EventSocket {
       set = new Set()
       this.#listeners.set(pattern, set)
       this.#send({ type: 'subscribe', topics: [pattern] })
+    } else if (this.#socket?.readyState === OPEN) {
+      // While not open, the subscribe onopen sends brings core's replay to every listener.
+      this.#replay(pattern, listener)
     }
     set.add(listener)
     if (this.#socket === null && !this.#closed && this.#timer === undefined) this.#connect()
@@ -94,6 +103,11 @@ export class EventSocket {
       if (current.size === 0) {
         this.#listeners.delete(pattern)
         this.#send({ type: 'unsubscribe', topics: [pattern] })
+        // A topic no pattern matches any more is no longer heard, so its value would go stale.
+        const patterns = [...this.#listeners.keys()]
+        for (const topic of [...this.#retained.keys()]) {
+          if (!patterns.some((p) => topicMatches(p, topic))) this.#retained.delete(topic)
+        }
       }
     }
   }
@@ -135,6 +149,8 @@ export class EventSocket {
     socket.onclose = () => {
       if (this.#socket !== socket) return
       this.#socket = null
+      // The next socket's subscribe brings core's replay afresh.
+      this.#retained.clear()
       if (!this.#closed) this.#scheduleReconnect()
     }
   }
@@ -170,10 +186,24 @@ export class EventSocket {
       at: new Date(msg.at),
       retained: msg.retained === true,
     }
+    if (event.retained || this.#retained.has(event.topic)) this.#retained.set(event.topic, event)
     for (const [pattern, listeners] of this.#listeners) {
       if (!topicMatches(pattern, event.topic)) continue
       for (const listener of listeners) listener(event)
     }
+  }
+
+  /** Gives a listener that joined `pattern` late the retained values core won't replay to it. */
+  #replay(pattern: string, listener: Listener): void {
+    const events = [...this.#retained.values()].filter((e) => topicMatches(pattern, e.topic))
+    if (events.length === 0) return
+    // Later, as core's replay would arrive, and only while the listener is still there.
+    queueMicrotask(() => {
+      for (const event of events) {
+        if (this.#listeners.get(pattern)?.has(listener) !== true) return
+        listener({ ...event, retained: true })
+      }
+    })
   }
 
   #setStatus(status: ConnectionStatus): void {
