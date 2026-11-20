@@ -346,8 +346,9 @@ function Components({ family }: { family: Family }) {
       </Card>
       <Card title="Chips" accent="gold">
         <div className={styles.buttons}>
-          <Chip tone="good">3 waiting</Chip>
-          <Chip tone="warn">6 days left</Chip>
+          {/* Colour carries state (#931): amber waits on the owner, red is overdue. */}
+          <Chip tone="warn">3 waiting</Chip>
+          <Chip tone="bad">1 overdue</Chip>
           <Chip tone="neutral">Draft</Chip>
         </div>
       </Card>
