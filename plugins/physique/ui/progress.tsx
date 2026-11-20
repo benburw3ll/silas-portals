@@ -44,7 +44,7 @@ export const PROGRESS_EMPTY_LINE =
 
 /** What Read now says when there was nothing to read (readProgress's `reason`). */
 export const READ_REASON: Record<'no-photos' | 'no-earlier', string> = {
-  'no-photos': 'No photos this week to read. Add a check-in with photos, then read again.',
+  'no-photos': 'No check-in photos to read yet. Add a check-in with photos, then read again.',
   'no-earlier':
     'Nothing earlier to compare with yet: the read needs an earlier check-in with photos.',
 }
@@ -134,7 +134,7 @@ function Body({ p, checkins }: { p: ProgressT; checkins: readonly Checkin[] }) {
   const [note, setNote] = useState<Note>(null)
 
   const readNow = () => {
-    setNote({ text: 'Reading this week’s photos against earlier ones…', tone: 'neutral' })
+    setNote({ text: 'Reading the newest check-in’s photos against earlier ones…', tone: 'neutral' })
     read.mutate(
       {},
       {

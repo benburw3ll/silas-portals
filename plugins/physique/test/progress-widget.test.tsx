@@ -190,7 +190,7 @@ describe('the Progress section', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Read now' }))
     const busy = await screen.findByRole('button', { name: 'Reading…' })
     expect(busy).toHaveProperty('disabled', true)
-    expect(screen.getByRole('status').textContent).toContain('Reading this week')
+    expect(screen.getByRole('status').textContent).toContain('Reading the newest check-in')
     answer({ read: null, reason: 'no-earlier', usd: 0 })
     await screen.findByText(READ_REASON['no-earlier'])
     expect(screen.getByRole('button', { name: 'Read now' })).toHaveProperty('disabled', false)
