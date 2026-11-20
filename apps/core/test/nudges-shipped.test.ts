@@ -1,12 +1,14 @@
-// The lock nudges the portals ship (#490): the weigh-in nudge on core's engine with a fake clock
-// and the example's stand-in lights (never the lights portal), the kill switch's setting, and
-// `cli nudges release`. Synthetic portals, rooms, weights and an invented time only.
+// The nudges the portals ship: the weigh-in lock nudge (#490) and the meal reminder (#782) on
+// core's engine with a fake clock and the example's stand-in lights (never the lights portal),
+// the kill switch's setting, and `cli nudges release`. Synthetic portals, rooms, weights, foods
+// and an invented time only.
 import { defineAction, defineManifest, definePlugin, implement, SDK_API_VERSION } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { fakeLights } from '../../../plugins/example/server/lights.ts'
 import { cue, lock, unlock, unlockAll } from '../../../plugins/hue/contract.ts'
+import { mealPlugin } from '../../../plugins/meal/server/index.ts'
 import { weightPlugin } from '../../../plugins/weight/server/index.ts'
 import { startCore } from '../src/core.ts'
 import { nudges } from '../src/db/schema/core.ts'
@@ -115,6 +117,113 @@ describe('the weigh-in nudge', () => {
       action: 'unlock',
       input: { key: `weight.weighIn:${DAY}` },
     })
+  })
+})
+
+describe('the meal reminder', () => {
+  const FOODS = ['oats (80 g)', 'eggs (3)', 'rice (200 g)', 'chicken (150 g)']
+  const setup = async (opts: { quiet?: { start: string; end: string } } = {}) => {
+    const meal = mealPlugin()
+    const t = await testApp({ plugins: [examplePlugin, meal], nudges: true, now: () => clock })
+    await t.telegramStore.update({ mode: 'on', chatId: 7 })
+    if (opts.quiet !== undefined) {
+      await t.nudgeSettings?.update({ quietHours: opts.quiet }, stepActionFits(t.host), clock)
+    }
+    await t.masters.update(meal, {
+      wants: { remindAt: '20:00' },
+      nudges: { 'meal.unticked': { on: true } },
+    })
+    // A synthetic plan: four foods in two meals and a pin due every day.
+    const made = await t.host.call('meal.change_plan', {
+      changes: [
+        { op: 'add_group', group: 'Meal 1' },
+        { op: 'add_item', group: 'Meal 1', text: FOODS[0] },
+        { op: 'add_item', group: 'Meal 1', text: FOODS[1] },
+        { op: 'add_group', group: 'Meal 2' },
+        { op: 'add_item', group: 'Meal 2', text: FOODS[2] },
+        { op: 'add_item', group: 'Meal 2', text: FOODS[3] },
+        { op: 'add_pin', text: 'fish oil (2 caps)', everyDays: 1 },
+      ],
+    })
+    expect(made.ok).toBe(true)
+    const check = async (item: string) => {
+      expect((await t.host.call('meal.check', { item })).ok).toBe(true)
+    }
+    const row = async () =>
+      (await t.db.orm.select().from(nudges).where(eq(nudges.name, 'meal.unticked')))[0]
+    const sent = () => t.fakeTelegram.delivered
+    return { t, check, row, sent }
+  }
+
+  it('names what is still unticked at the time set, and ends acted when the day completes', async () => {
+    const { t, check, row, sent } = await setup()
+    await check('oats')
+    await check('eggs')
+    at('19:59')
+    await t.nudges?.tick()
+    expect(await row()).toBeUndefined()
+    at('20:00')
+    await t.nudges?.tick()
+    expect(await row()).toMatchObject({ day: DAY, state: 'open', step: 1 })
+    expect(sent()).toHaveLength(1)
+    const text = sent()[0]?.text ?? ''
+    expect(text).toContain('3 of 5 left')
+    expect(text).toContain('rice (200 g)')
+    expect(text).toContain('chicken (150 g)')
+    expect(text).toContain('Supplements: fish oil (2 caps)')
+    expect(text).not.toContain('oats')
+    expect(JSON.stringify(sent()[0])).toMatch(/Done.*Snooze.*Not today/)
+    at('20:10')
+    await check('rice')
+    await check('chicken')
+    await vi.waitFor(async () => {
+      expect(await row()).toMatchObject({ state: 'open' })
+    })
+    await check('fish oil')
+    await vi.waitFor(async () => {
+      expect(await row()).toMatchObject({ state: 'ended', outcome: 'acted', endedBy: 'event' })
+    })
+  })
+
+  it('is dodged on a complete day, and the repeat is skipped once the day was ended', async () => {
+    const complete = await setup()
+    for (const food of [...FOODS, 'fish oil']) await complete.check(food)
+    at('20:00')
+    await complete.t.nudges?.tick()
+    expect(await complete.row()).toMatchObject({ state: 'ended', outcome: 'dodged' })
+    expect(complete.sent()).toEqual([])
+
+    at('07:00')
+    const { t, check, row, sent } = await setup()
+    await check('oats')
+    await check('eggs')
+    at('20:00')
+    await t.nudges?.tick()
+    expect(sent()).toHaveLength(1)
+    at('20:30')
+    expect((await t.host.call('meal.end_day', {})).ok).toBe(true)
+    at('21:30')
+    await t.nudges?.tick()
+    expect(sent()).toHaveLength(1)
+    expect(await row()).toMatchObject({ state: 'open', step: 2 })
+    at('22:00')
+    await t.nudges?.tick()
+    expect(await row()).toMatchObject({ state: 'ended', outcome: 'expired', endedBy: 'window' })
+    expect(sent()).toHaveLength(1)
+  })
+
+  it('holds the message through quiet hours', async () => {
+    const { t, check, sent } = await setup({ quiet: { start: '20:00', end: '20:30' } })
+    await check('oats')
+    at('20:00')
+    await t.nudges?.tick()
+    at('20:15')
+    await t.nudges?.tick()
+    expect(sent()).toEqual([])
+    at('20:30')
+    await t.nudges?.tick()
+    expect(sent()).toHaveLength(1)
+    expect(sent()[0]?.text).toContain('4 of 5 left')
   })
 })
 

@@ -105,6 +105,18 @@ export interface PortalKnows {
    * notice a portal used most days that has gone quiet.
    */
   active?: (day: string, ctx: PluginContext) => Promise<boolean> | boolean
+  /**
+   * The text of one of the master's nudges at the moment its message step is sent (#780): a
+   * string to send it (light Markdown; core cuts a longer one than MAX_NUDGE_TEXT_CHARS at a line
+   * end), `''` when there is nothing to say now (the step is skipped and the ladder goes on), or
+   * null for the nudge's declared `text`. `run` names the nudge, its key and its day. A hook that
+   * is late or fails sends the declared text. Deterministic, from the portal's own tables, never
+   * AI (core refuses it), and never a value that names the owner.
+   */
+  nudgeText?: (
+    run: { nudge: string; key: string; day: string },
+    ctx: PluginContext,
+  ) => Promise<string | null> | string | null
 }
 
 /**
