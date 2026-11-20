@@ -311,6 +311,26 @@ describe('cli automations list (#159)', () => {
       token: t.admin,
       body: { params: { lamp: 'lampA' } },
     })
-    expect(formatAutomation(await view(t)).join('\n')).not.toContain("can't run")
+    const ok = await view(t)
+    expect(formatAutomation(ok).join('\n')).not.toContain("can't run")
+
+    // As core would answer it: the reason from availability(), over the same problems.
+    const as = (spec: AutomationSpec, problems: string[], hasLocation: boolean) => {
+      const loaded = new Set(['zorbulon'])
+      const why = { spec, owner: ok.owner, gone: false, missing: [], problems, loaded, hasLocation }
+      return formatAutomation({ ...ok, spec, problems, ...availability(why) })
+    }
+    if (ok.spec === null) throw new Error('no spec')
+    // No location for a sun trigger: no problem line says it, so the reason does.
+    const sunset = { ...ok.spec, trigger: { sun: 'sunset' as const } }
+    expect(as(sunset, [], false)).toContain(
+      "  can't run: It uses the sun, and no location is set: set one in Settings.",
+    )
+    // A problem core found: its own line says it, once, with no "can't run" pointing at it.
+    const lines = as(ok.spec, ['actions.0.input.lamp: Zorbulon-7 is wrong'], true)
+    expect(lines.filter((l) => l.includes('actions.0.input.lamp'))).toEqual([
+      '  ! actions.0.input.lamp: Zorbulon-7 is wrong',
+    ])
+    expect(lines.join('\n')).not.toContain("can't run")
   })
 })

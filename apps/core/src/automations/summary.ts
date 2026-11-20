@@ -197,8 +197,14 @@ export function availability(input: {
   if (needsLocation(spec) && !input.hasLocation) {
     return no('It uses the sun, and no location is set: set one in Settings.')
   }
-  // Only the problem's field, never its text: a check's message could hold a value.
-  const other = input.problems[0]?.split(':')[0]
-  if (other !== undefined) return no(`It can't run here: check ${other}.`)
+  const other = input.problems[0]
+  if (other !== undefined) return no(problemReason(other))
   return { available: true, reason: null }
 }
+
+/**
+ * The reason for any other problem core found: only the problem's field, never its text, since a
+ * check's message could hold a value. A door that lists the problems themselves needn't repeat it.
+ */
+export const problemReason = (problem: string): string =>
+  `It can't run here: check ${problem.split(':')[0] ?? problem}.`
