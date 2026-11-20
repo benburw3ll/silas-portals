@@ -113,6 +113,9 @@ export const offers = sqliteTable(
     currency: text('currency').notNull(),
     shippingMinor: integer('shipping_minor'),
     coupon: text('coupon'),
+    /** What it costs in the end, as money.ts worked it out when the hunt saved it (the coupon's
+     * amount is not kept, so it can't be worked out again from the columns above). */
+    landedMinor: integer('landed_minor'),
     size: text('size'),
     quality: text('quality').notNull(),
     why: text('why').notNull(),
