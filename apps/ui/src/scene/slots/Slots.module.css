@@ -69,7 +69,8 @@
 }
 
 /* A console tile (#697): no art frame, the family's surface and a solid hairline, the portal's
-   name as a label in capitals, nothing past the tile's rect; a ready view shows no chip. */
+   name as a label in capitals, nothing past the tile's rect; a ready view shows no chip, and
+   neither does an empty one, whose headline already says "No data yet" (#829). */
 .slot[data-variant='console'] {
   border-style: solid;
   border-radius: var(--wb-window-radius);
@@ -90,7 +91,8 @@
   color: var(--wb-text-faint);
 }
 
-.place[data-variant='console'] > section[data-glance-state='ready'] > header > :last-child {
+.place[data-variant='console'] > section[data-glance-state='ready'] > header > :last-child,
+.place[data-variant='console'] > section[data-glance-state='empty'] > header > :last-child {
   display: none;
 }
 
