@@ -36,6 +36,9 @@ export interface SceneCoreOptions {
   dues?: Record<string, { title: string; at: string | null }>
   /** Portals kept open beside the console (#700). */
   kept?: string[]
+  /** A line view of the portal's own under another id, by portal (#703): core lists no free
+   * `line` for it and answers that path 404, as for the example's `today`. */
+  lineViews?: Record<string, string>
 }
 
 /** The client, the mock behind it, and every request it made as "METHOD /path". */
@@ -46,6 +49,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
 } {
   const { belt = IDS.length, names = {}, views = false, values = {}, off = [], dues = {} } = opts
   const { count = IDS.length, style, slots = 0, failing = [], setup = ['portal-c'] } = opts
+  const { lineViews = {} } = opts
   const mock = new MockCore()
   const calls: string[] = []
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -61,7 +65,11 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
             scene: {
               glyph: id === 'portal-a' ? 'lamp' : 'generic',
               glance: [
-                ...(views ? [{ id: 'line', shape: 'line' }] : []),
+                ...(lineViews[id] !== undefined
+                  ? [{ id: lineViews[id], shape: 'line' }]
+                  : views
+                    ? [{ id: 'line', shape: 'line' }]
+                    : []),
                 ...(dues[id] === undefined ? [] : [{ id: 'next', shape: 'due' }]),
               ],
             },
@@ -82,13 +90,13 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
         }),
       )
     }
-    const line = /^\/v1\/portals\/([^/]+)\/glance\/line$/.exec(url.pathname)?.[1]
-    if (line !== undefined) {
+    const [, line, view] = /^\/v1\/portals\/([^/]+)\/glance\/([^/]+)$/.exec(url.pathname) ?? []
+    if (line !== undefined && view === (lineViews[line] ?? 'line')) {
       return Promise.resolve(
         Response.json({
           shape: 'line',
           portal: line,
-          view: 'line',
+          view,
           state: failing.includes(line)
             ? 'failing'
             : setup.includes(line)

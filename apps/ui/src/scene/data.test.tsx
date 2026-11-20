@@ -39,6 +39,27 @@ describe('the scene’s reads (#390)', () => {
     )
   })
 
+  it('reads a portal’s own line view in place of the free one, for its value and its setup word (#703)', async () => {
+    const lineViews = { 'portal-a': 'today', 'portal-c': 'today' }
+    const { client, calls } = sceneCore({ count: 3, views: true, lineViews })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <CoreProvider client={client} queryClient={createQueryClient()}>
+        {children}
+      </CoreProvider>
+    )
+    const { result } = renderHook(() => useSceneData(), { wrapper })
+    await waitFor(() => {
+      expect(result.current.portals.map((p) => [p.id, p.value ?? p.state.word])).toEqual([
+        ['portal-a', 'portal-a reading'],
+        ['portal-b', 'portal-b reading'],
+        ['portal-c', 'Set up in the hub'],
+      ])
+    })
+    expect(calls).toContain('GET /v1/portals/portal-a/glance/today')
+    expect(calls).not.toContain('GET /v1/portals/portal-a/glance/line')
+    expect(calls).toContain('GET /v1/portals/portal-b/glance/line')
+  })
+
   it('says Offline for every portal while core is down, and Not responding when failing', () => {
     const line = { state: 'failing', payload: null }
     expect(stateOf(line, false).word).toBe('Offline')
