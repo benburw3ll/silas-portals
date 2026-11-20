@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { AutomationView } from '../src/automations/engine.ts'
 import { availability, summarize } from '../src/automations/summary.ts'
+import { formatAutomation } from '../src/ops/automations.ts'
 import { automationsReply, MAX_LISTED, type AutomationsDoor } from '../src/telegram/automations.ts'
 import type { SendMessage, TgUpdate } from '../src/telegram/client.ts'
 import { testApp, type TestApp } from './helpers.ts'
@@ -299,5 +300,17 @@ describe('/automations in Telegram (#159)', () => {
     expect(reply.buttons).toHaveLength(MAX_LISTED)
     expect(reply.text).toContain('· last run Mar 20, 2026, 9:00 PM, failed')
     expect(reply.text).toContain('…and 3 more in the hub.')
+  })
+})
+
+describe('cli automations list (#159)', () => {
+  it("says why one can't run, in core's words, and nothing once it can", async () => {
+    const t = await app()
+    expect(formatAutomation(await view(t))).toContain(`  can't run: "Lamp" needs a value.`)
+    await t.call('PATCH', '/v1/automations/zorbulon.bellGlow', {
+      token: t.admin,
+      body: { params: { lamp: 'lampA' } },
+    })
+    expect(formatAutomation(await view(t)).join('\n')).not.toContain("can't run")
   })
 })
