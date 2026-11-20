@@ -82,8 +82,8 @@ export function HotkeysCard() {
     <Card title="Hotkeys">
       <div className={styles.form}>
         <p className={styles.hint}>
-          Super is the Windows key. Use Super, Ctrl or Alt, then a key, such as{' '}
-          <code>Super+Shift+Space</code>.
+          Click a field and press the keys, or type them. Super is the Windows key: use Super, Ctrl
+          or Alt, then a key, such as <code>Super+Shift+Space</code>.
         </p>
         <HotkeyForm
           which="bar"
@@ -106,6 +106,42 @@ export function HotkeysCard() {
       </div>
     </Card>
   )
+}
+
+/** The keys a hotkey may end in, by `KeyboardEvent.code`, in the words core accepts. */
+function keyOf(code: string): string | null {
+  const letter = /^Key([A-Z])$/.exec(code)
+  if (letter !== null) return letter[1] ?? null
+  const digit = /^Digit([0-9])$/.exec(code)
+  if (digit !== null) return digit[1] ?? null
+  if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code
+  const named = ['Space', 'Backquote', 'Minus', 'Equal', 'Comma', 'Period', 'Slash', 'Semicolon']
+  return named.includes(code) || code === 'Quote' ? code : null
+}
+
+/**
+ * The chord a key press names, as core's `HotkeyKeys` reads it ("Super+Shift+F"), or null when
+ * the press isn't one to record (#868). Only what a hotkey for the whole desktop would be: Super
+ * or Alt held, or Ctrl with Shift. Ctrl with one key stays the field's own (copy, paste, select
+ * all), and a key alone types.
+ */
+export function chordOf(e: {
+  code: string
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+  metaKey: boolean
+}): string | null {
+  if (!(e.metaKey || e.altKey || (e.ctrlKey && e.shiftKey))) return null
+  const key = keyOf(e.code)
+  if (key === null) return null
+  const held = [
+    e.metaKey ? 'Super' : '',
+    e.ctrlKey ? 'Ctrl' : '',
+    e.altKey ? 'Alt' : '',
+    e.shiftKey ? 'Shift' : '',
+  ].filter(Boolean)
+  return [...held, key].join('+')
 }
 
 function HotkeyForm({
@@ -150,6 +186,14 @@ function HotkeyForm({
             // flight keeps its button busy.
             if (!save.isPending) save.reset()
             setKeys(e.currentTarget.value)
+          }}
+          // Pressing a chord writes it (#868); anything else types as before.
+          onKeyDown={(e) => {
+            const chord = chordOf(e)
+            if (chord === null) return
+            e.preventDefault()
+            if (!save.isPending) save.reset()
+            setKeys(chord)
           }}
         />
       </label>

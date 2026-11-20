@@ -5,7 +5,7 @@ import { CoreClient, CoreError } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { HotkeysCard, knownTimeZone, profileRefusal } from './SettingsPage.tsx'
+import { chordOf, HotkeysCard, knownTimeZone, profileRefusal } from './SettingsPage.tsx'
 
 type State = 'ok' | 'taken' | null
 
@@ -146,5 +146,45 @@ describe('a time zone (#903)', () => {
     expect(knownTimeZone('UTC')).toBe(true)
     expect(knownTimeZone('Nowhere/Special')).toBe(false)
     expect(knownTimeZone('')).toBe(false)
+  })
+})
+
+describe('a hotkey pressed in its field (#868)', () => {
+  const press = (code: string, held: string[]) => ({
+    code,
+    ctrlKey: held.includes('ctrl'),
+    altKey: held.includes('alt'),
+    shiftKey: held.includes('shift'),
+    metaKey: held.includes('meta'),
+  })
+
+  it("writes the chord in core's words: a letter, a digit, Space and a function key", () => {
+    expect(chordOf(press('KeyK', ['ctrl', 'alt']))).toBe('Ctrl+Alt+K')
+    expect(chordOf(press('Digit1', ['meta', 'shift']))).toBe('Super+Shift+1')
+    expect(chordOf(press('Space', ['meta', 'shift']))).toBe('Super+Shift+Space')
+    expect(chordOf(press('F9', ['alt']))).toBe('Alt+F9')
+  })
+
+  it('leaves the field its own keys: typing, Ctrl with one key, Tab and a modifier alone', () => {
+    expect(chordOf(press('KeyK', []))).toBeNull()
+    expect(chordOf(press('KeyV', ['ctrl']))).toBeNull()
+    expect(chordOf(press('Tab', ['alt']))).toBeNull()
+    expect(chordOf(press('ShiftLeft', ['ctrl', 'shift']))).toBeNull()
+  })
+
+  it('fills the field, and the save sends it', async () => {
+    const core = fakeCore({ bar: 'ok', toggle: 'ok' })
+    render(
+      <CoreProvider client={core.client}>
+        <HotkeysCard />
+      </CoreProvider>,
+    )
+    const field = await screen.findByRole('textbox', { name: /Command bar/ })
+    fireEvent.keyDown(field, { code: 'KeyK', key: 'k', ctrlKey: true, altKey: true })
+    expect((field as HTMLInputElement).value).toBe('Ctrl+Alt+K')
+    fireEvent.click(screen.getByRole('button', { name: 'Use these keys' }))
+    await waitFor(() => {
+      expect(core.patches).toEqual([{ bar: 'Ctrl+Alt+K' }])
+    })
   })
 })
