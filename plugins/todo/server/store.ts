@@ -48,7 +48,6 @@ export function toTask(row: TaskRow, today: string): Task {
     notBefore: row.notBefore,
     status: row.status === 'done' ? 'done' : 'open',
     notNowToday: row.notNowOn === today,
-    skipDays: row.skipDays,
     stuck: row.stuck !== 0,
     source: row.source as TaskSource,
     createdAt: row.createdAt,
@@ -89,6 +88,8 @@ export const rotationTask = (row: TaskRow) => ({ ...row, stuck: row.stuck !== 0 
 // ---------------------------------------------------------------------------------------------
 // Areas
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 /** Area names compare by areaKey: "#home" finds "Home", "home-office" finds "Home Office". */
 const sameName = (a: string, b: string) => areaKey(a) === areaKey(b)
 /** Titles compare in any case, with their spaces trimmed and collapsed. */
@@ -124,6 +125,8 @@ export async function resolveArea(
   if (found !== undefined) return found
   const name = ref.trim()
   if (name === '') throw new ActionError('blank_area', 'An area needs a name.')
+  // An id that names no area (deleted since) never becomes an area called by that id.
+  if (UUID.test(name)) throw new ActionError('unknown_area', 'That area no longer exists.', 404)
   if (list.length >= MAX_AREAS) {
     throw new ActionError('too_many_areas', `At most ${String(MAX_AREAS)} areas.`, 409)
   }

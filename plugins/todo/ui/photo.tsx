@@ -116,7 +116,7 @@ export function PhotoPanel({ areas, onDone }: { areas: Area[]; onDone: () => voi
       const { added } = await addAll.mutateAsync({
         tasks: picked.map((t) => ({
           title: t.title,
-          ...(t.areaId === null ? {} : { area: t.areaId }),
+          ...(t.areaId === null || !areas.some((a) => a.id === t.areaId) ? {} : { area: t.areaId }),
           ...(t.minutes === null ? {} : { minutes: t.minutes }),
         })),
         suggestion: advice.id,

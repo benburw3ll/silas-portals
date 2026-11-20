@@ -47,7 +47,6 @@ const task = (id: string, title: string, over: Partial<Task> = {}): Task => ({
   notBefore: null,
   status: 'open',
   notNowToday: false,
-  skipDays: 0,
   stuck: false,
   source: 'widget',
   createdAt: AT,
@@ -138,7 +137,7 @@ describe('the finding card', () => {
     taskId: 't1',
     value: null,
   }
-  const shed = task('t1', 'Sort the shed', { stuck: true, skipDays: 3 })
+  const shed = task('t1', 'Sort the shed', { stuck: true })
   const card = (mock: MockCore) =>
     show(mock, <FindingCard finding={stuck} areas={[home]} tasks={[shed]} day="2026-03-02" />)
 

@@ -76,8 +76,6 @@ export const Task = z.object({
   status: z.enum(TASK_STATUSES),
   /** "Not now" today: the rotation puts it last for the rest of the day. */
   notNowToday: z.boolean(),
-  /** On how many different days it was put off with "Not now". Never shown as a count. */
-  skipDays: z.int().min(0),
   /** Put off on three or more days: it sits on the Stuck shelf, out of the rotation, until shrunk, parked or dropped. */
   stuck: z.boolean(),
   source: z.enum(TASK_SOURCES),
@@ -669,7 +667,7 @@ export const forget = defineAction({
 
 export const PHOTO_TYPES = AI_IMAGE_TYPES
 /** The most a widget photo may be, before base64: it downsizes first, so this is generous. */
-export const MAX_PHOTO_BYTES = 5 * 1024 * 1024
+export const MAX_PHOTO_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4)
 
 export const fromPhoto = defineAction({
   name: 'todo.fromPhoto',

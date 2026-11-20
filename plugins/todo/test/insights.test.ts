@@ -19,7 +19,6 @@ const STUCK: Task = {
   notBefore: null,
   status: 'open',
   notNowToday: false,
-  skipDays: 3,
   stuck: true,
   source: 'widget',
   createdAt: NOW.toISOString(),

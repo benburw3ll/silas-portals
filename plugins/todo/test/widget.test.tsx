@@ -32,7 +32,6 @@ function task(id: string, title: string, areaId: string | null): Task {
     notBefore: null,
     status: 'open',
     notNowToday: false,
-    skipDays: 0,
     stuck: false,
     source: 'widget',
     createdAt: iso(NOW - 86_400_000),

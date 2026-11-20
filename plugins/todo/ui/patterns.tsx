@@ -330,8 +330,14 @@ export function PatternsPanel({ areas }: { areas: Area[] }): ReactElement {
   const q = useQuery(patterns, { days: DAYS }, { refreshOn: [updated] })
   const b = useQuery(board, {}, { refreshOn: [updated] })
   const p = q.data
-  const findings = (p?.findings ?? []).filter((f) => f.kind !== 'bestHours').slice(0, 3)
-  const best = p?.findings.find((f) => f.kind === 'bestHours')
+  // "Not useful" mutes a kind for 30 days here too, not only on the body's one card.
+  const today = b.data?.day ?? ''
+  const mutedKinds = new Set(
+    (b.data?.settings.muted ?? []).filter((m) => m.until >= today).map((m) => m.kind),
+  )
+  const shown = (p?.findings ?? []).filter((f) => !mutedKinds.has(f.kind))
+  const findings = shown.filter((f) => f.kind !== 'bestHours').slice(0, 3)
+  const best = shown.find((f) => f.kind === 'bestHours')
   const byArea = [...(p?.byArea ?? [])]
     .filter((a) => a.minutes > 0)
     .sort((x, y) => y.minutes - x.minutes)

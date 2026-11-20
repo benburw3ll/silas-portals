@@ -135,10 +135,17 @@ function AreaRow(props: {
   const trigger = useRef<HTMLButtonElement>(null)
   const renameField = useRef<HTMLInputElement>(null)
   const ring = useFocusRing()
-  // The owner pressed Rename: the next thing typed is the new name.
+  const item = useRef<HTMLLIElement>(null)
+  const wasOpen = useRef(false)
+  // The owner pressed Rename: the next thing typed is the new name. When the rename or the
+  // delete question closes, focus goes back to the row's Rename, not to the top of the pane.
   useEffect(() => {
     if (renaming) renameField.current?.focus()
-  }, [renaming])
+    else if (wasOpen.current && !confirming) {
+      item.current?.querySelector<HTMLButtonElement>('[data-focus-back]')?.focus()
+    }
+    wasOpen.current = renaming || confirming
+  }, [renaming, confirming])
   const closePicker = () => {
     onPick(false)
     trigger.current?.focus()
@@ -163,7 +170,7 @@ function AreaRow(props: {
   presets.sort((a, b) => a - b)
   const error = save.error ?? drop.error
   return (
-    <li style={{ minWidth: 0 }}>
+    <li ref={item} style={{ minWidth: 0 }}>
       <div style={{ ...row, flexWrap: 'nowrap' }}>
         {/* The colour opens the picker: a 28 px target around the area's 8 px square. */}
         <button
@@ -271,6 +278,7 @@ function AreaRow(props: {
             </select>
             <Button
               style={quiet}
+              data-focus-back=""
               onClick={() => {
                 setTyped(area.name)
                 setRenaming(true)
