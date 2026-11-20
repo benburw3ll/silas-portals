@@ -416,6 +416,8 @@ describe('Telegram commands', () => {
     expect(commandName('/plan swap rice for quinoa')).toBe('/plan')
     expect(commandName('/Hue@WidgetBot off')).toBe('/hue')
     expect(commandName('lights off')).toBe('ask')
+    // A digit is allowed in a command's name (the SDK's COMMAND_NAME), so its limit is found.
+    expect(commandName('/top3 today')).toBe('/top3')
   })
 })
 

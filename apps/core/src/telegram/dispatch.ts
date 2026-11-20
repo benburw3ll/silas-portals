@@ -153,7 +153,7 @@ Commands:
 export const commandName = (text: string): string =>
   !text.startsWith('/')
     ? 'ask'
-    : '/' + (/^\/([a-z_]{1,32})(?:@\S*)?(?:\s|$)/i.exec(text)?.[1]?.toLowerCase() ?? '?')
+    : '/' + (/^\/([a-z0-9_]{1,32})(?:@\S*)?(?:\s|$)/i.exec(text)?.[1]?.toLowerCase() ?? '?')
 
 /**
  * Why a message or press is late (#86): a message sent `ageMs` before it was handled, or a press
