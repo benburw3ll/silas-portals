@@ -42,6 +42,8 @@ export {
   type AiMessage,
   type AiModel,
   type AiReply,
+  type AiSource,
+  type AiWebTools,
   type AiRequest,
   type AiUsage,
   type AiUsageStatus,

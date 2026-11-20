@@ -1,0 +1,135 @@
+// What the owner buys: matching, cadence, imports and the hunt queue's order, on a fake clock with
+// invented products only.
+import type { PluginDb } from '@silas/sdk'
+import { fakeContext } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
+import { eq } from 'drizzle-orm'
+import { describe, expect, it } from 'vitest'
+import { Item } from '../contract.ts'
+import plugin from '../server/index.ts'
+import { hunts, purchases } from '../server/schema.ts'
+import {
+  cadence,
+  dueForHunt,
+  forgetItem,
+  itemCounts,
+  itemKey,
+  markHunted,
+  notePurchase,
+  setWatch,
+} from '../server/staples.ts'
+
+const T0 = new Date('2026-03-02T12:00:00.000Z')
+const day = (n: number) => new Date(T0.getTime() + n * 86_400_000)
+const ctxAt = (db: PluginDb, n = 0) => fakeContext({ now: day(n), db }).ctx
+
+describe('learning what the owner buys', () => {
+  it('folds sizes, punctuation and plurals into one key', () => {
+    expect(itemKey('Oat milk 64 fl oz')).toBe('oat milk')
+    expect(itemKey('oat milks')).toBe('oat milk')
+    expect(itemKey('Paper Towels, 6 x 120 sheets (2-pack)')).toBe('paper towel')
+    expect(itemKey('Berries')).toBe(itemKey('berry'))
+    expect(cadence(['2026-03-01T09:00:00Z'])).toBeNull()
+    // Same-day buys count once; the median of 7, 7 and 10 is 7.
+    expect(
+      cadence([
+        '2026-03-01T09:00:00Z',
+        '2026-03-01T18:00:00Z',
+        '2026-03-08T09:00:00Z',
+        '2026-03-15T09:00:00Z',
+        '2026-03-25T09:00:00Z',
+      ]),
+    ).toBe(7)
+  })
+
+  it('finds the same item across names, learns a cadence and skips a repeated ref', async () => {
+    const db = testDb(plugin.migrations)
+    const money = { minor: 399, currency: 'USD' }
+    const first = await notePurchase(
+      { name: 'Oat milk 64 fl oz', store: 'Shop A', price: money, source: 'receipt', ref: 'r1' },
+      ctxAt(db, 0),
+    )
+    const second = await notePurchase(
+      {
+        name: 'oat milks',
+        store: 'Shop A',
+        price: { minor: 429, currency: 'USD' },
+        source: 'chat',
+      },
+      ctxAt(db, 6),
+    )
+    const third = await notePurchase(
+      { name: 'Oat Milk Unsweetened', store: 'Shop B', source: 'chat' },
+      ctxAt(db, 12),
+    )
+    expect(second.id).toBe(first.id)
+    expect(third.id).toBe(first.id)
+    expect(Item.parse(third)).toMatchObject({
+      bought: 3,
+      everyDays: 6,
+      store: 'Shop A',
+      lastPrice: { minor: 429, currency: 'USD' },
+      lastBoughtAt: day(12).toISOString(),
+      nextAt: day(18).toISOString(),
+      best: null,
+    })
+
+    // A re-import of the same receipt line adds nothing.
+    const again = await notePurchase(
+      { name: 'Oat milk 64 fl oz', price: money, source: 'receipt', ref: 'r1' },
+      ctxAt(db, 13),
+    )
+    expect(again.bought).toBe(3)
+    expect(await db.select().from(purchases)).toHaveLength(3)
+  })
+
+  it('queues watched items by when they are next bought, then by the oldest hunt', async () => {
+    const db = testDb(plugin.migrations)
+    const ctx = ctxAt(db, 0)
+    // Bought every 10 days: next due at day 20.
+    await notePurchase({ name: 'Dish soap', boughtAt: day(0).toISOString(), source: 'chat' }, ctx)
+    await notePurchase({ name: 'Dish soap', boughtAt: day(10).toISOString(), source: 'chat' }, ctx)
+    // Bought every 3 days: next due at day 13.
+    await notePurchase({ name: 'Rye bread', boughtAt: day(7).toISOString(), source: 'chat' }, ctx)
+    await notePurchase({ name: 'Rye bread', boughtAt: day(10).toISOString(), source: 'chat' }, ctx)
+    const none = { price: null, store: null, size: null, watch: true }
+    const soap = await setWatch('dish soaps', none, ctx)
+    const bread = await setWatch('rye bread', none, ctx)
+    const pens = await setWatch('Gel pens', none, ctx)
+    const tape = await setWatch('Packing tape', none, ctx)
+    expect(soap.source).toBe('chat')
+    expect(pens.source).toBe('manual')
+    await markHunted(tape.id, null, ctxAt(db, 10))
+    await markHunted(pens.id, null, ctxAt(db, 2))
+
+    const due = await dueForHunt(10, ctxAt(db, 14))
+    // Tape was hunted 4 days ago: not due. Pens (never known to be bought) come after the
+    // items with a next day, and soonest is first.
+    expect(due.map((i) => i.id)).toEqual([bread.id, soap.id, pens.id])
+    expect(await dueForHunt(1, ctxAt(db, 14))).toHaveLength(1)
+    expect(await itemCounts(ctx)).toEqual({ items: 4, watching: 4 })
+  })
+
+  it('forgets an item with its purchases and lets go of its hunts', async () => {
+    const db = testDb(plugin.migrations)
+    const ctx = ctxAt(db, 0)
+    const item = await notePurchase({ name: 'Coffee beans 2 lb', source: 'chat' }, ctx)
+    const at = day(0).toISOString()
+    await db.insert(hunts).values({
+      id: 'hunt-1',
+      query: 'coffee beans',
+      itemId: item.id,
+      depth: 'quick',
+      status: 'done',
+      askedVia: 'widget',
+      createdAt: at,
+      updatedAt: at,
+    })
+    expect(await forgetItem(item.id, ctx)).toBe(true)
+    expect(await forgetItem(item.id, ctx)).toBe(false)
+    expect(await db.select().from(purchases)).toHaveLength(0)
+    const [hunt] = await db.select().from(hunts).where(eq(hunts.id, 'hunt-1'))
+    expect(hunt?.itemId).toBeNull()
+    expect(await itemCounts(ctx)).toEqual({ items: 0, watching: 0 })
+  })
+})

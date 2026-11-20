@@ -15,7 +15,23 @@ export interface FakeReply {
   model?: string
   /** Defaults to the counted prompt as plain input and the reply's length / 4 as output. */
   usage?: Partial<AiUsage>
+  /** The web searches and page fetches the reply reports it ran; none by default. */
+  web?: { searches?: number; fetches?: number }
 }
+
+/** Whether a request offers Claude the web tools. */
+const hasWebTools = (p: Anthropic.MessageCreateParamsNonStreaming): boolean =>
+  (p.tools ?? []).some((t) => 'name' in t && (t.name === 'web_search' || t.name === 'web_fetch'))
+
+/**
+ * What the fake answers when given no responder: a fixed reply, and for a request with the web
+ * tools one that says it searched nothing (no searches, no sources), so dev runs need no key.
+ */
+const fakeDefault: FakeResponder = (params) => ({
+  text: hasWebTools(params)
+    ? 'This is a fake reply: the dev client searches nothing on the web.'
+    : 'This is a fake reply.',
+})
 
 /**
  * Answers one request. A responder that waits should end with `signal`: rejecting with its
@@ -139,7 +155,7 @@ export class FakeAiClient implements AiClient {
   readonly counted: Anthropic.MessageCountTokensParams[] = []
   readonly #respond: FakeResponder
 
-  constructor(respond: FakeResponder = () => ({ text: 'This is a fake reply.' })) {
+  constructor(respond: FakeResponder = fakeDefault) {
     this.#respond = respond
   }
 
@@ -188,7 +204,13 @@ export class FakeAiClient implements AiClient {
         output_tokens: u.outputTokens,
         output_tokens_details: null,
         inference_geo: null,
-        server_tool_use: null,
+        server_tool_use:
+          reply.web === undefined
+            ? null
+            : {
+                web_search_requests: reply.web.searches ?? 0,
+                web_fetch_requests: reply.web.fetches ?? 0,
+              },
         service_tier: 'standard',
         speed: null,
       },

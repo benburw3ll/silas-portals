@@ -1,0 +1,113 @@
+import { ActionError, type AiReply, type AiRequest } from '@silas/sdk'
+import { fakeContext } from '@silas/sdk/testing'
+import { describe, expect, it } from 'vitest'
+import { runHunt } from '../server/hunt.ts'
+import type { HuntRequest } from '../server/types.ts'
+
+const request = (over: Partial<HuntRequest> = {}): HuntRequest => ({
+  id: 'h1',
+  query: 'Example Oats 24 oz',
+  depth: 'quick',
+  generics: true,
+  baseline: { price: { minor: 599, currency: 'USD' }, store: 'Shop A', size: '24 oz' },
+  avoid: [],
+  wrong: [],
+  ...over,
+})
+
+const searched = (): Partial<AiReply> => ({
+  text: 'FIND | same | Shop B | Example Oats 24 oz | 4.99 USD | 24 oz | free | none | https://shop-b.example/p/oats | same product',
+  usd: 0.02,
+  web: {
+    searches: 3,
+    fetches: 0,
+    sources: [{ url: 'https://www.shop-b.example/p/oats', title: 'Oats' }],
+  },
+})
+
+const found = (over: Record<string, unknown> = {}) => ({
+  kind: 'same',
+  title: 'Example Oats 24 oz',
+  store: 'Shop B',
+  url: 'https://shop-b.example/p/oats?utm_source=feed',
+  currency: 'usd',
+  price: 4.99,
+  shipping: 0,
+  coupon: null,
+  couponOff: null,
+  couponPct: null,
+  size: '24 oz',
+  quality: 'same',
+  why: 'The same oats for less.',
+  confidence: 90,
+  ...over,
+})
+
+const structured = (offers: unknown[]) => () => ({
+  summary: 'Shop B has it for 4.99.',
+  product: { name: 'Example Oats', brand: 'Example', size: '24 oz' },
+  offers,
+})
+
+describe('runHunt', () => {
+  it('runs one search per angle, then turns the notes into offers with their links', async () => {
+    const f = fakeContext({
+      reply: searched,
+      json: structured([
+        found(),
+        found({ store: 'Shop C', title: 'Store Oats', kind: 'generic', quality: 'comparable' }),
+      ]),
+    })
+    const out = await runHunt(request(), f.ctx)
+
+    const searches = f.asked.filter((r: AiRequest) => r.web !== undefined)
+    expect(searches).toHaveLength(2)
+    expect(searches[0]?.web?.maxSearches).toBe(3)
+    expect(out.searches).toBe(6)
+    expect(out.costUsd).toBeCloseTo(0.04)
+    expect(out.offers[0]).toMatchObject({
+      store: 'Shop B',
+      url: 'https://shop-b.example/p/oats',
+      price: { minor: 499, currency: 'USD' },
+      shipping: { minor: 0, currency: 'USD' },
+      confidence: 90,
+    })
+    expect(out.product?.brand).toBe('Example')
+  })
+
+  it('drops a link the searches never returned, and caps its confidence', async () => {
+    const f = fakeContext({
+      reply: searched,
+      json: structured([found({ url: 'https://elsewhere.example/p/oats' })]),
+    })
+    const out = await runHunt(request(), f.ctx)
+    expect(out.offers[0]).toMatchObject({ url: null, confidence: 40 })
+  })
+
+  it('drops avoided stores and finds the owner marked wrong', async () => {
+    const f = fakeContext({
+      reply: searched,
+      json: structured([
+        found(),
+        found({ store: 'Shop C', title: 'Oats Tub', url: null }),
+        found({ store: 'Shop D', title: 'Oats Bag', url: null }),
+      ]),
+    })
+    const out = await runHunt(
+      request({ avoid: ['shop-b.example'], wrong: ['shop c: oats tub'] }),
+      f.ctx,
+    )
+    expect(out.offers.map((o) => o.store)).toEqual(['Shop D'])
+    expect(f.asked[0]?.web?.blockedDomains).toEqual(['shop-b.example'])
+  })
+
+  it('fails when the first search hits the AI cap', async () => {
+    const f = fakeContext({
+      reply: () => {
+        throw new ActionError('ai_cap', 'The daily AI cap is reached.', 429)
+      },
+      json: structured([]),
+    })
+    await expect(runHunt(request(), f.ctx)).rejects.toThrow('cap')
+  })
+})

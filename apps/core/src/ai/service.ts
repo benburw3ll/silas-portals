@@ -1,7 +1,7 @@
 // Claude for plugins (ask, askJson) and for core's assistant (converse, with tools). Each call
 // is checked, its prompt counted, its worst-case cost reserved against the caps, then made and
-// recorded at its real cost. Only ids, token counts, costs and durations are logged, never
-// prompts or replies.
+// recorded at its real cost, web search fees included. Only ids, token counts, costs and
+// durations are logged, never prompts or replies.
 import Anthropic from '@anthropic-ai/sdk'
 import {
   ActionError,
@@ -15,6 +15,7 @@ import {
   type AiModel,
   type AiReply,
   type AiRequest,
+  type AiSource,
   type AiUsage,
   type OwnerProfile,
   type PluginAi,
@@ -27,7 +28,14 @@ import { Semaphore } from '../semaphore.ts'
 import type { Budget } from './budget.ts'
 import { AiResponseError, type AiClient, type AiStreamListener } from './client.ts'
 import { coreSource } from './ledger.ts'
-import { costUsd, isPricedModel, worstCaseUsage } from './pricing.ts'
+import {
+  costUsd,
+  isPricedModel,
+  WEB_FETCH_MAX_TOKENS,
+  webFeeUsd,
+  worstCaseUsage,
+  worstCaseWebUsage,
+} from './pricing.ts'
 import {
   DEFAULT_VOICE,
   MAX_VOICE_BYTES,
@@ -68,6 +76,33 @@ const Content = z.discriminatedUnion('type', [
   }),
 ])
 
+/** The most web searches and pages one call may ask for (AiWebTools). */
+export const MAX_WEB_SEARCHES = 20
+export const MAX_WEB_FETCHES = 10
+/**
+ * How many times a call goes on after the API paused it (`pause_turn`: its loop of tool runs
+ * reached its own limit). Each go is a call of its own, reserved and recorded like the first.
+ */
+export const MAX_WEB_CONTINUATIONS = 3
+
+/** A site for the web tools: a bare domain such as example.com, with an optional path. */
+const Domain = z
+  .string()
+  .regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i, 'a bare domain such as example.com')
+
+const Web = z
+  .object({
+    maxSearches: z.int().min(1).max(MAX_WEB_SEARCHES),
+    maxFetches: z.int().min(0).max(MAX_WEB_FETCHES).optional(),
+    allowedDomains: z.array(Domain).min(1).optional(),
+    blockedDomains: z.array(Domain).min(1).optional(),
+  })
+  .refine(
+    (w) => w.allowedDomains === undefined || w.blockedDomains === undefined,
+    'allowedDomains and blockedDomains can’t be used together',
+  )
+type Web = z.output<typeof Web>
+
 const Request = z
   .object({
     model: z.enum(AI_MODELS).optional(),
@@ -85,6 +120,7 @@ const Request = z
     effort: z.enum(AI_EFFORTS).optional(),
     cache: z.boolean().optional(),
     aboutOwner: z.boolean().optional(),
+    web: Web.optional(),
   })
   .refine(
     (r) => r.cache !== true || r.system !== undefined || r.aboutOwner === true,
@@ -156,8 +192,27 @@ const NO_AI: Partial<Record<CallVia, string>> = {
 /** One call made and recorded: the API's message and what it cost. */
 interface Called {
   message: Anthropic.Message
+  /** Tokens and web search fees. */
   usd: number
   usage: AiUsage
+  /** The web searches and page fetches the API reports it ran. */
+  searches: number
+  fetches: number
+}
+
+/** The most searches and pages a call's web tools may still use. */
+interface WebLimits {
+  searches: number
+  fetches: number
+}
+
+interface CallOptions {
+  cache: boolean
+  /** What the call is for, kept on its ledger row. */
+  feature?: string | undefined
+  onStream?: AiStreamListener | undefined
+  /** Set when the call has the web tools: their limits widen the worst case. */
+  web?: WebLimits | undefined
 }
 
 export interface AiServiceOptions {
@@ -367,14 +422,10 @@ export class AiService {
       // The conversation's tail is cached too, so each round reads the rounds before it.
       ...(cache ? { cache_control: { type: 'ephemeral' } } : {}),
     }
-    const { message, usd, usage } = await this.#call(
-      caller,
-      params,
+    const { message, usd, usage } = await this.#call(caller, params, signal, {
       cache,
-      signal,
-      undefined,
-      onStream === undefined ? undefined : this.#guarded(onStream),
-    )
+      onStream: onStream === undefined ? undefined : this.#guarded(onStream),
+    })
     return {
       content: message.content,
       stopReason: message.stop_reason ?? 'unknown',
@@ -393,6 +444,11 @@ export class AiService {
     /** What the call is for, kept on its ledger row (#140, #137). */
     feature?: string,
   ): Promise<AiJsonReply<z.output<S>>> {
+    if (request.web !== undefined) {
+      // Structured outputs refuse the citations every web search answer carries. A bug in the
+      // caller, so a plain error: ask with web, then askJson on what it found.
+      throw new Error(`askJson can't use the web tools (asked by ${pluginId}): use ask with web`)
+    }
     // Claude writes what the schema accepts as input; parsing then applies defaults.
     const format: Format = {
       type: 'json_schema',
@@ -429,15 +485,70 @@ export class AiService {
     const model = req.model ?? this.#defaultModel
     const system = this.#system(req.system, req.aboutOwner)
     const params = toParams(model, req, system, format)
-    const { message, usd, usage } = await this.#call(
-      pluginId,
-      params,
-      req.cache === true,
-      signal,
-      feature,
-    )
+    const opts = { cache: req.cache === true, feature }
+    if (req.web !== undefined) return await this.#askWeb(pluginId, params, req.web, signal, opts)
+    const { message, usd, usage } = await this.#call(pluginId, params, signal, opts)
     const stopReason = message.stop_reason ?? 'unknown'
     return { text: textOf(message), stopReason, model: message.model, usd, usage }
+  }
+
+  /**
+   * A call with the web tools. When the API pauses the turn (`pause_turn`), the turn goes on with
+   * what Claude wrote so far sent back, at most MAX_WEB_CONTINUATIONS times, each a call reserved
+   * and recorded on its own with the searches and pages still left. The turn ends where it paused
+   * when a tool has none left or the caps can't cover the next call; its stop reason then stays
+   * "pause_turn". The reply joins every call's text, costs, usage and sources.
+   */
+  async #askWeb(
+    pluginId: string,
+    first: Anthropic.MessageCreateParamsNonStreaming,
+    web: Web,
+    signal: AbortSignal,
+    opts: CallOptions,
+  ): Promise<AiReply> {
+    const limits: WebLimits = { searches: web.maxSearches, fetches: web.maxFetches ?? 0 }
+    let params = { ...first, tools: webTools(limits, web) }
+    let called = await this.#call(pluginId, params, signal, { ...opts, web: limits })
+    const calls = [called]
+    while (called.message.stop_reason === 'pause_turn' && calls.length <= MAX_WEB_CONTINUATIONS) {
+      // The API counts a direct tool's earlier uses in the turn against max_uses too, which only
+      // makes the limit stricter; uses from inside its code (the filtering tools) it doesn't.
+      const left: WebLimits = {
+        searches: limits.searches - sum(calls, (c) => c.searches),
+        fetches: limits.fetches - sum(calls, (c) => c.fetches),
+      }
+      if (left.searches < 1 || (limits.fetches > 0 && left.fetches < 1)) break
+      params = {
+        ...params,
+        messages: [...params.messages, { role: 'assistant', content: called.message.content }],
+        tools: webTools(left, web),
+      }
+      try {
+        called = await this.#call(pluginId, params, signal, { ...opts, web: left })
+      } catch (err) {
+        if (err instanceof ActionError && err.code === 'ai_cap_reached') break
+        throw err
+      }
+      calls.push(called)
+    }
+    const messages = calls.map((c) => c.message)
+    return {
+      text: messages.map(textOf).join(''),
+      stopReason: called.message.stop_reason ?? 'unknown',
+      model: called.message.model,
+      usd: sum(calls, (c) => c.usd),
+      usage: {
+        inputTokens: sum(calls, (c) => c.usage.inputTokens),
+        cacheReadTokens: sum(calls, (c) => c.usage.cacheReadTokens),
+        cacheWriteTokens: sum(calls, (c) => c.usage.cacheWriteTokens),
+        outputTokens: sum(calls, (c) => c.usage.outputTokens),
+      },
+      web: {
+        searches: sum(calls, (c) => c.searches),
+        fetches: sum(calls, (c) => c.fetches),
+        sources: sourcesOf(messages.flatMap((m) => m.content)),
+      },
+    }
   }
 
   /** The system prompt, with the owner's profile added when the request asks for it. */
@@ -466,10 +577,8 @@ export class AiService {
   async #call(
     caller: string,
     params: Anthropic.MessageCreateParamsNonStreaming,
-    cache: boolean,
     signal: AbortSignal,
-    feature?: string,
-    onStream?: AiStreamListener,
+    { cache, feature, onStream, web }: CallOptions,
   ): Promise<Called> {
     const model = params.model as AiModel
     const source = coreSource(caller)
@@ -485,8 +594,12 @@ export class AiService {
     }
     // On top of the count: an image's share of it is an estimate, and never trusted alone.
     prompt += imagesIn(params.messages) * IMAGE_RESERVE_TOKENS
-    const worst = worstCaseUsage(prompt, params.max_tokens, cache)
-    const worstUsd = costUsd(model, worst)
+    // With the web tools, the results Claude reads and every search's fee count too.
+    const worst =
+      web === undefined
+        ? worstCaseUsage(prompt, params.max_tokens, cache)
+        : worstCaseWebUsage(prompt, params.max_tokens, cache, web.searches, web.fetches)
+    const worstUsd = costUsd(model, worst) + webFeeUsd(web?.searches ?? 0)
     const reservation = await this.#budget.reserve(source, worstUsd)
 
     try {
@@ -495,7 +608,10 @@ export class AiService {
         signal,
       )
       const usage = usageOf(message.usage)
-      const usd = costUsd(isPricedModel(message.model) ? message.model : model, usage)
+      const searches = message.usage.server_tool_use?.web_search_requests ?? 0
+      const fetches = message.usage.server_tool_use?.web_fetch_requests ?? 0
+      const usd =
+        costUsd(isPricedModel(message.model) ? message.model : model, usage) + webFeeUsd(searches)
       const stopReason = message.stop_reason ?? 'unknown'
       await this.#budget.settle(reservation, {
         at: this.#now(),
@@ -508,11 +624,12 @@ export class AiService {
         ...(feature === undefined ? {} : { feature }),
       })
       const ms = Math.round(performance.now() - started)
+      const webUse = web === undefined && searches + fetches === 0 ? {} : { searches, fetches }
       this.#log.info(
-        { source, feature, model: message.model, usd, ...usage, stopReason, ms },
+        { source, feature, model: message.model, usd, ...usage, ...webUse, stopReason, ms },
         'AI call',
       )
-      return { message, usd, usage }
+      return { message, usd, usage, searches, fetches }
     } catch (err) {
       // Once Claude began answering, a call that broke off may still be billed: charge the most
       // it could have cost.
@@ -633,6 +750,62 @@ const usageOf = (u: Anthropic.Usage): AiUsage => ({
 
 const textOf = (m: Anthropic.Message): string =>
   m.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
+
+const sum = <T>(items: readonly T[], of: (item: T) => number): number =>
+  items.reduce((total, item) => total + of(item), 0)
+
+/**
+ * Anthropic's web search, and web fetch when pages are allowed, within `left`. Each page's text
+ * is cut at WEB_FETCH_MAX_TOKENS, the size the reservation counts on.
+ */
+function webTools(left: WebLimits, web: Web): Anthropic.ToolUnion[] {
+  const domains = {
+    ...(web.allowedDomains === undefined ? {} : { allowed_domains: web.allowedDomains }),
+    ...(web.blockedDomains === undefined ? {} : { blocked_domains: web.blockedDomains }),
+  }
+  // Only the basic tools, for every model: the newer filtering ones (`_20260209`) run code
+  // between searches, and each code step re-reads the whole prompt, which the worst case above
+  // doesn't bound. Bring them back only with that step count in the reservation.
+  const search = { name: 'web_search', max_uses: left.searches, ...domains } as const
+  const tools: Anthropic.ToolUnion[] = [{ type: 'web_search_20250305', ...search }]
+  if (left.fetches > 0) {
+    const fetch = {
+      name: 'web_fetch',
+      max_uses: left.fetches,
+      max_content_tokens: WEB_FETCH_MAX_TOKENS,
+      ...domains,
+    } as const
+    tools.push({ type: 'web_fetch_20250910', ...fetch })
+  }
+  return tools
+}
+
+/**
+ * The pages the web tools found or opened and the ones Claude cited, once each in the order
+ * they first came, with the first title any of them gave.
+ */
+function sourcesOf(content: readonly Anthropic.ContentBlock[]): AiSource[] {
+  const found = new Map<string, string | null>()
+  const add = (url: string, title: string | null) => {
+    const named = title === '' ? null : title
+    if (!found.has(url) || (found.get(url) === null && named !== null)) found.set(url, named)
+  }
+  for (const block of content) {
+    if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) {
+      for (const result of block.content) add(result.url, result.title)
+    } else if (
+      block.type === 'web_fetch_tool_result' &&
+      block.content.type === 'web_fetch_result'
+    ) {
+      add(block.content.url, block.content.content.title)
+    } else if (block.type === 'text') {
+      for (const cite of block.citations ?? []) {
+        if (cite.type === 'web_search_result_location') add(cite.url, cite.title)
+      }
+    }
+  }
+  return [...found].map(([url, title]) => ({ url, title }))
+}
 
 function parseJson(text: string): unknown {
   try {
