@@ -682,6 +682,16 @@ const without = <T>(r: Record<string, T>, key: string): Record<string, T> =>
 const show = (v: unknown): string => (typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v))
 
 /**
+ * The first `n` UTF-16 units of `text` and an ellipsis, never ending on the first half of a
+ * character that takes two (an emoji): a lone half isn't text the hub or the AI request can carry.
+ */
+function cutWithEllipsis(text: string, n: number): string {
+  const head = text.slice(0, Math.max(n, 0))
+  const last = head.charCodeAt(head.length - 1)
+  return (last >= 0xd800 && last <= 0xdbff ? head.slice(0, -1) : head) + '…'
+}
+
+/**
  * One master's text for the system prompt, from its charter and the owner's values only: no
  * plugin text beyond its descriptions, nothing that depends on the time or the message. Wants
  * with no goal are left out, and of `may` only the `ask` tools are named. Empty when there is
@@ -747,7 +757,7 @@ export function fit(
     }
     const head = text.slice(0, each)
     const end = head.lastIndexOf('\n')
-    return end > 0 ? head.slice(0, end) : head.slice(0, Math.max(each - 1, 0)) + '…'
+    return end > 0 ? head.slice(0, end) : cutWithEllipsis(head, each - 1)
   })
 }
 
@@ -784,7 +794,7 @@ export function cleanLine(line: unknown, id: string, log: Logger): string {
   const text = typeof line === 'string' ? line.replace(/\s+/g, ' ').trim() : ''
   if (text.length <= MAX_DAILY_LINE_CHARS) return text
   log.warn({ plugin: id }, 'daily line cut to its limit')
-  return text.slice(0, MAX_DAILY_LINE_CHARS - 1) + '…'
+  return cutWithEllipsis(text, MAX_DAILY_LINE_CHARS - 1)
 }
 
 /**

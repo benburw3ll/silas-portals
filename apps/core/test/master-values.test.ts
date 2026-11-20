@@ -1,12 +1,14 @@
 // The owner's master values (ADR-0025): a change's `null` takes the owner's value back out, for
-// every kind of want. Synthetic portals only.
-import { defineManifest, defineMaster, definePlugin } from '@silas/sdk'
+// every kind of want. And a daily line cut to its limit stays whole characters (#108). Synthetic
+// portals only.
+import { defineManifest, defineMaster, definePlugin, MAX_DAILY_LINE_CHARS } from '@silas/sdk'
+import { pino } from 'pino'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { openDatabase } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
-import { MasterSettingError, MasterStore } from '../src/masters/masters.ts'
+import { cleanLine, fit, MasterSettingError, MasterStore } from '../src/masters/masters.ts'
 
 const zorbwant = definePlugin({
   manifest: defineManifest({
@@ -55,5 +57,27 @@ describe('a want taken back out', () => {
       ).rejects.toThrow(new MasterSettingError(`"${field}" isn't one of its wants`))
     }
     expect(masters.values('zorbwant').wants).toEqual({})
+  })
+})
+
+describe('a line cut to its limit', () => {
+  it('never ends on half of an emoji, in a daily line or a fitted part', () => {
+    const log = pino({ level: 'silent' })
+    // The emoji's two UTF-16 halves straddle the cut.
+    const line = `${'a'.repeat(MAX_DAILY_LINE_CHARS - 2)}\u{1F3CB}${'b'.repeat(20)}`
+    const cut = cleanLine(line, 'zorbwant', log)
+    expect(cut.isWellFormed()).toBe(true)
+    expect(cut.endsWith('…')).toBe(true)
+    expect(cut.length).toBeLessThanOrEqual(MAX_DAILY_LINE_CHARS)
+
+    const [part = ''] = fit(
+      [{ id: 'zorbwant', text: `${'a'.repeat(48)}\u{1F3CB}tail` }],
+      { one: 50, total: 100 },
+      log,
+      'test',
+    )
+    expect(part.isWellFormed()).toBe(true)
+    expect(part.endsWith('…')).toBe(true)
+    expect(part.length).toBeLessThanOrEqual(50)
   })
 })
