@@ -39,7 +39,7 @@ import {
   warn,
   type ApplyInput,
   type Dashboard,
-} from './parts.tsx'
+} from './shared.tsx'
 import { Studio, STUDIO_FROM } from './studio.tsx'
 import { ThemeChips } from './themes.tsx'
 

@@ -30,7 +30,7 @@ import {
   warn,
   type ApplyInput,
   type Dashboard,
-} from './parts.tsx'
+} from './shared.tsx'
 import { ThemesPanel, type Target } from './themes.tsx'
 
 /** From this wide (the widget's own box) the body is the studio. */

@@ -31,7 +31,7 @@ import {
   useFocusRing,
   useReducedMotion,
   warn,
-} from './parts.tsx'
+} from './shared.tsx'
 import { useThemes, type Target } from './themes.tsx'
 
 type Speed = RunningEffect['speed']

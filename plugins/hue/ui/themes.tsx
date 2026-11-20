@@ -26,7 +26,7 @@ import {
   useFocusRing,
   warn,
   WHITE_NAMES,
-} from './parts.tsx'
+} from './shared.tsx'
 
 /** Where a theme or an animation goes: the selected room, or every light (room "0"). */
 export interface Target {
