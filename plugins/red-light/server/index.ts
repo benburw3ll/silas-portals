@@ -37,6 +37,11 @@ const Nudge = z.object({
 const Ended = Nudge.extend({
   outcome: z.enum(['acted', 'dismissed', 'expired']),
   seconds: z.int().min(0),
+  /**
+   * How long a lock held a light in the run (#685): 0 when none did. Absent from an older core,
+   * whose run then counts its whole length, as before.
+   */
+  lockedSeconds: z.int().min(0).optional(),
 })
 const LockChanged = z.object({ roomId: EventId, locked: z.boolean(), at: z.iso.datetime() })
 
@@ -224,13 +229,17 @@ export function redLightPlugin() {
       }),
       defineListener({
         topic: 'core.nudgeEnded',
-        description: 'Closes a lock nudge run as fixed or given up, with its red seconds.',
+        description: 'Closes a lock nudge run as fixed, given up or unlit, with its red seconds.',
         run: async (event, ctx) => {
           const e = Ended.parse(event.payload)
           if (!e.lock) return
           const now = ctx.now().toISOString()
-          const outcome = e.outcome === 'acted' ? 'fixed' : 'gave_up'
-          const closed = { outcome, endedAt: e.at, seconds: e.seconds, updatedAt: now } as const
+          // A run whose lock never held a light was never red (#685): `unlit`, 0 red seconds.
+          // Red counts from when the lock held; an older core's end counts the whole run.
+          const red = e.lockedSeconds ?? e.seconds
+          const outcome =
+            e.lockedSeconds === 0 ? 'unlit' : e.outcome === 'acted' ? 'fixed' : 'gave_up'
+          const closed = { outcome, endedAt: e.at, seconds: red, updatedAt: now } as const
           // An end with no open row (Red Light was off when it started) inserts a closed one; a
           // repeated end leaves a closed row as it is.
           const startedAt = new Date(Date.parse(e.at) - e.seconds * 1000).toISOString()
