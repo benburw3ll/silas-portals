@@ -13,7 +13,11 @@ import { notePurchase } from '../server/staples.ts'
 import { queueHunt } from '../server/store.ts'
 import type { PurchaseInput } from '../server/types.ts'
 
-vi.mock('../server/store.ts', () => ({ queueHunt: vi.fn(), listHunts: vi.fn() }))
+vi.mock('../server/store.ts', () => ({
+  queueHunt: vi.fn(),
+  listHunts: vi.fn(),
+  emitUpdated: vi.fn(() => Promise.resolve()),
+}))
 vi.mock('../server/staples.ts', () => ({ notePurchase: vi.fn() }))
 vi.mock('../server/budget.ts', () => ({
   fits: vi.fn(),
@@ -71,7 +75,7 @@ const hunt = (over: Partial<Hunt>): Hunt => ({
 })
 
 const item = (p: PurchaseInput): Item => ({
-  id: `item-${p.name.toLowerCase()}`,
+  id: `item-${p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
   name: p.name,
   brand: p.brand ?? null,
   size: p.size ?? null,

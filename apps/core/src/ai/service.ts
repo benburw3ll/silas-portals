@@ -84,11 +84,6 @@ export const MAX_WEB_FETCHES = 10
  * reached its own limit). Each go is a call of its own, reserved and recorded like the first.
  */
 export const MAX_WEB_CONTINUATIONS = 3
-/**
- * The models given the web tools that filter results with code before Claude reads them
- * (`_20260209`); the others get the basic tools. From the Claude API's server tool reference.
- */
-const FILTERING_WEB: ReadonlySet<AiModel> = new Set(['claude-opus-5-5', 'claude-sonnet-5-5'])
 
 /** A site for the web tools: a bare domain such as example.com, with an optional path. */
 const Domain = z
@@ -513,7 +508,7 @@ export class AiService {
   ): Promise<AiReply> {
     const model = first.model as AiModel
     const limits: WebLimits = { searches: web.maxSearches, fetches: web.maxFetches ?? 0 }
-    let params = { ...first, tools: webTools(model, limits, web) }
+    let params = { ...first, tools: webTools(limits, web) }
     let called = await this.#call(pluginId, params, signal, { ...opts, web: limits })
     const calls = [called]
     while (called.message.stop_reason === 'pause_turn' && calls.length <= MAX_WEB_CONTINUATIONS) {
@@ -527,7 +522,7 @@ export class AiService {
       params = {
         ...params,
         messages: [...params.messages, { role: 'assistant', content: called.message.content }],
-        tools: webTools(model, left, web),
+        tools: webTools(left, web),
       }
       try {
         called = await this.#call(pluginId, params, signal, { ...opts, web: left })
@@ -764,18 +759,16 @@ const sum = <T>(items: readonly T[], of: (item: T) => number): number =>
  * Anthropic's web search, and web fetch when pages are allowed, within `left`. Each page's text
  * is cut at WEB_FETCH_MAX_TOKENS, the size the reservation counts on.
  */
-function webTools(model: AiModel, left: WebLimits, web: Web): Anthropic.ToolUnion[] {
+function webTools(left: WebLimits, web: Web): Anthropic.ToolUnion[] {
   const domains = {
     ...(web.allowedDomains === undefined ? {} : { allowed_domains: web.allowedDomains }),
     ...(web.blockedDomains === undefined ? {} : { blocked_domains: web.blockedDomains }),
   }
-  const filtering = FILTERING_WEB.has(model)
+  // Only the basic tools, for every model: the newer filtering ones (`_20260209`) run code
+  // between searches, and each code step re-reads the whole prompt, which the worst case above
+  // doesn't bound. Bring them back only with that step count in the reservation.
   const search = { name: 'web_search', max_uses: left.searches, ...domains } as const
-  const tools: Anthropic.ToolUnion[] = [
-    filtering
-      ? { type: 'web_search_20260209', ...search }
-      : { type: 'web_search_20250305', ...search },
-  ]
+  const tools: Anthropic.ToolUnion[] = [{ type: 'web_search_20250305', ...search }]
   if (left.fetches > 0) {
     const fetch = {
       name: 'web_fetch',
@@ -783,11 +776,7 @@ function webTools(model: AiModel, left: WebLimits, web: Web): Anthropic.ToolUnio
       max_content_tokens: WEB_FETCH_MAX_TOKENS,
       ...domains,
     } as const
-    tools.push(
-      filtering
-        ? { type: 'web_fetch_20260209', ...fetch }
-        : { type: 'web_fetch_20250910', ...fetch },
-    )
+    tools.push({ type: 'web_fetch_20250910', ...fetch })
   }
   return tools
 }

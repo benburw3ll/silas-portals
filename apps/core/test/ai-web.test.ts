@@ -67,13 +67,13 @@ describe('AiService with the web tools', () => {
     )
     expect(fake.requests[0]?.tools).toEqual([
       {
-        type: 'web_search_20260209',
+        type: 'web_search_20250305',
         name: 'web_search',
         max_uses: 3,
         allowed_domains: ['example.com'],
       },
       {
-        type: 'web_fetch_20260209',
+        type: 'web_fetch_20250910',
         name: 'web_fetch',
         max_uses: 2,
         max_content_tokens: WEB_FETCH_MAX_TOKENS,

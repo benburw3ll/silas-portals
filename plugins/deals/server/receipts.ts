@@ -3,7 +3,7 @@
 import { randomUUIDv7 } from 'node:crypto'
 import { ActionError, MAX_AI_DOCUMENT_BYTES, type AiContent, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
-import type { Item, Money, RECEIPT_TYPES } from '../contract.ts'
+import { purchaseNoted, type Item, type Money, type RECEIPT_TYPES } from '../contract.ts'
 import { fits, RECEIPT_CEILING_USD } from './budget.ts'
 import { MAX_PHOTO_BYTES } from './identify.ts'
 import { receipts } from './schema.ts'
@@ -177,6 +177,7 @@ export async function readAndNote(
     )
     items.set(item.id, item)
   }
+  for (const itemId of items.keys()) ctx.emit(purchaseNoted, { itemId, at })
   ctx.log.info({ lines: read.lines.length, items: items.size }, 'receipt noted')
   return { store: read.store, day: read.day, lines: read.lines.length, items: [...items.values()] }
 }

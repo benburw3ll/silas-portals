@@ -75,7 +75,7 @@ function toOffer(row: OfferRow, baseline: Baseline): Offer {
           confidence: row.confidence,
         })
       : { minor: row.landedMinor, currency: row.currency }
-  const saved = savings(baseline, end, row.size)
+  const saved = savings(baseline, end, row.size, row.kind as OfferKind)
   return {
     id: row.id,
     huntId: row.huntId,
@@ -441,14 +441,17 @@ export async function avoidLists(
     .where(eq(offers.verdict, 'wrong'))
     .orderBy(desc(offers.updatedAt))
     .limit(50)
-  const avoid = new Set<string>()
+  // One wrong find skips that find; a store is avoided only once two of its finds were wrong,
+  // so a wrong product on a big store doesn't ban the store.
+  const misses = new Map<string, number>()
   const wrong = new Set<string>()
   for (const r of rows) {
-    const host = r.url === null ? null : hostOf(r.url)
-    avoid.add(host ?? r.store)
+    const site = (r.url === null ? null : hostOf(r.url)) ?? r.store
+    misses.set(site, (misses.get(site) ?? 0) + 1)
     wrong.add(`${r.store}: ${r.title}`)
   }
-  return { avoid: [...avoid], wrong: [...wrong] }
+  const avoid = [...misses].filter(([, n]) => n >= 2).map(([site]) => site)
+  return { avoid, wrong: [...wrong] }
 }
 
 /** Keeps the owner's verdict on an offer; answers it, or null when there is no such offer. */

@@ -59,6 +59,18 @@ const text = (s: string | null): string | null => {
 }
 const isHost = (s: string): boolean => /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(s)
 
+/**
+ * Text from the structuring call with every link taken out: it read page text, and Telegram turns
+ * a bare url or a site with a path into a link no check has seen. An offer's only link is its
+ * checked `url`.
+ */
+export const noLinks = (s: string): string =>
+  s
+    .replace(/\b(?:https?:\/\/|www\.)\S+/gi, '')
+    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+
 /** "Walmart", "walmart.com" and "www.walmart.com" all to "walmart", for matching stores. */
 const storeKey = (s: string): string => {
   const t = norm(s)
@@ -92,8 +104,13 @@ interface Rules {
 
 /** One find as an offer draft, or null when it can't be trusted or the owner ruled it out. */
 const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
-  const title = f.title.trim()
-  const store = f.store.trim()
+  // A store written as a site must be one the searches returned: page text could name any.
+  const storeSite = norm(f.store)
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+  if (isHost(storeSite) && !rules.seen.some((s) => within(storeSite, s))) return null
+  const title = noLinks(f.title)
+  const store = noLinks(f.store) || storeSite
   const currency = f.currency.trim().toUpperCase()
   if (title === '' || store === '' || !/^[A-Z]{3}$/.test(currency)) return null
   if (!Number.isFinite(f.price) || f.price <= 0) return null
@@ -124,11 +141,11 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
     url: linked ? url : null,
     price,
     shipping,
-    coupon: text(f.coupon),
+    coupon: text(f.coupon === null ? null : noLinks(f.coupon)),
     couponMinor: off === null || !Number.isFinite(off) ? null : Math.min(off, price.minor),
     size: text(f.size),
     quality: f.quality,
-    why: f.why.trim(),
+    why: noLinks(f.why),
     confidence,
   }
 }
@@ -213,7 +230,7 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
   const p = reply.output.product
   const name = p?.name.trim() ?? ''
   return {
-    summary: `${reply.output.summary.trim()}${stopped}`.trim(),
+    summary: `${noLinks(reply.output.summary)}${stopped}`.trim(),
     offers,
     product: p === null || name === '' ? null : { name, brand: text(p.brand), size: text(p.size) },
     searches,

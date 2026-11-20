@@ -160,7 +160,8 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       await emitUpdated(ctx)
     } else {
       ctx.log.error(
-        { huntId: row.id, error: err instanceof Error ? err.message : String(err) },
+        // The error's name only: a query error's message carries its bound values (titles, prices).
+        { huntId: row.id, name: err instanceof Error ? err.name : typeof err },
         'a hunt broke',
       )
       await failTry(row, 'Something went wrong while hunting.', ctx)

@@ -14,7 +14,7 @@ import { fits, IDENTIFY_CEILING_USD } from './budget.ts'
 import { identifyPhoto } from './identify.ts'
 import { formatMoney } from './money.ts'
 import { readAndNote } from './receipts.ts'
-import { listHunts, queueHunt } from './store.ts'
+import { emitUpdated, listHunts, queueHunt } from './store.ts'
 
 export const INTAKE_TIMEOUT_MS = 60_000
 
@@ -166,6 +166,7 @@ async function receiptPhoto(photo: IncomingPhoto, ctx: PluginContext): Promise<C
   }
   try {
     const read = await readAndNote({ mediaType: photo.mediaType, data: photo.data }, ctx)
+    await emitUpdated(ctx)
     const from = read.store ?? 'the receipt'
     return {
       text: `Read ${plural(read.lines, 'line')} from ${from}; noted on ${plural(read.items.length, 'item')}.`,

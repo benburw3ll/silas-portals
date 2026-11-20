@@ -224,11 +224,11 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
         return { item: (await withBest([item], ctx))[0] ?? item }
       }),
       implement(forget, async ({ itemId }, ctx) => {
+        // Unlink first: forgetItem clears the hunts' item id, after which its sweep hunts can't
+        // be found to cancel.
+        await unlinkItem(itemId, ctx)
         const forgotten = await forgetItem(itemId, ctx)
-        if (forgotten) {
-          await unlinkItem(itemId, ctx)
-          await emitUpdated(ctx)
-        }
+        if (forgotten) await emitUpdated(ctx)
         return { forgotten }
       }),
       implement(rate, async ({ offerId, verdict, why }, ctx) => {
@@ -240,10 +240,6 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
       implement(readReceipt, async ({ data, mediaType }, ctx) => {
         const bytes = new Uint8Array(Buffer.from(data, 'base64'))
         const read = await readAndNote({ mediaType, data: bytes }, ctx)
-        const at = ctx.now().toISOString()
-        for (const id of new Set(read.items.map((i) => i.id))) {
-          ctx.emit(purchaseNoted, { itemId: id, at })
-        }
         await emitUpdated(ctx)
         return { ...read, items: await withBest(read.items, ctx) }
       }),

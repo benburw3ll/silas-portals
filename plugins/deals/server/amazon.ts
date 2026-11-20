@@ -5,6 +5,7 @@
 import type { PluginContext } from '@silas/sdk'
 import { eq, max } from 'drizzle-orm'
 import { z } from 'zod'
+import { purchaseNoted } from '../contract.ts'
 import { purchases } from './schema.ts'
 import { knownRefs, notePurchase } from './staples.ts'
 
@@ -22,8 +23,11 @@ const OrderLine = z.object({
     .object({ minor: z.int(), currency: z.string().length(3) })
     .nullable()
     .catch(null),
-  status: z.string(),
+  // Null when the export has no status column.
+  status: z.string().nullable().catch(null),
 })
+/** Both spellings, as the Amazon portal reads them. */
+const CANCELLED: ReadonlySet<string> = new Set(['cancelled', 'canceled'])
 const Orders = z.object({ lines: z.array(z.unknown()) })
 
 /**
@@ -69,7 +73,7 @@ export const syncAmazon = async (
     if (line.success) lines.push(line.data)
     else unreadable++
   }
-  const live = lines.filter((l) => l.status.trim().toLowerCase() !== 'cancelled')
+  const live = lines.filter((l) => !CANCELLED.has((l.status ?? '').trim().toLowerCase()))
   const refOf = (l: z.infer<typeof OrderLine>): string => `${l.orderId}:${l.asin}`
   const known = await knownRefs(live.map(refOf), ctx)
 
@@ -78,7 +82,7 @@ export const syncAmazon = async (
     const ref = refOf(line)
     if (known.has(ref)) continue
     known.add(ref)
-    await notePurchase(
+    const item = await notePurchase(
       {
         name: line.name,
         asin: line.asin,
@@ -91,6 +95,7 @@ export const syncAmazon = async (
       },
       ctx,
     )
+    ctx.emit(purchaseNoted, { itemId: item.id, at: ctx.now().toISOString() })
     added++
   }
   ctx.log.info(
