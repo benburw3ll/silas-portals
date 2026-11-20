@@ -4,7 +4,8 @@
 // can't tell: the linker writes the time into every link. So the id is a hash of what the exe is
 // built from: every file under apps/desktop/src-tauri that git doesn't ignore (the sources,
 // Cargo.lock, tauri.conf.json, the icons, the pinned toolchain and the one page the exe embeds,
-// fallback/) and the Rust compiler's version. The UI isn't in it: core serves the UI from core// (#204), so a change to the UI is a change in core only. When git can't be read, the stamp is
+// fallback/) and the Rust compiler's version. The UI isn't in it: core serves the UI from core\
+// (#204), so a change to the UI is a change in core only. When git can't be read, the stamp is
 // one no other build has, so the install is a full one.
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
