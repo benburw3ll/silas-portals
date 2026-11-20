@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { isNamedEvent } from '../../packages/sdk/src/event.ts'
 import { sceneProblems } from '../../packages/sdk/src/glance.ts'
 import { ACTION_RISKS, namesDeletion } from '../../packages/sdk/src/action.ts'
+import { PHOTO_KEEPERS } from '../../packages/sdk/src/plugin.ts'
 import { mayRunService } from '../../packages/sdk/src/service.ts'
 
 const PLUGIN_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
@@ -315,6 +316,7 @@ export interface LoadedPlugin {
   status?: unknown
   glance?: unknown
   service?: unknown
+  keepPhoto?: unknown
   events?: readonly { topic?: unknown }[]
   migrations?: URL | null
   actions?: readonly {
@@ -514,6 +516,19 @@ export function serviceProblems(def: LoadedPlugin): string[] {
 }
 
 /**
+ * A portal that keeps every door photo (ADR-0041) is on PHOTO_KEEPERS: it sees every photo the
+ * owner sends, so a new one needs its own ADR first.
+ */
+export function keepPhotoProblems(def: LoadedPlugin): string[] {
+  if (def.keepPhoto === undefined || def.keepPhoto === null) return []
+  const id = String(def.manifest?.id)
+  if (PHOTO_KEEPERS.includes(id)) return []
+  return [
+    `definePlugin() has a \`keepPhoto\`, but "${id}" is not on PHOTO_KEEPERS (packages/sdk/src/plugin.ts): a keeper sees every photo the owner sends, so a new one needs its own ADR first (ADR-0041)`,
+  ]
+}
+
+/**
  * An action whose name says it deletes carries `risk: 'delete'`, so Silas never offers to let it
  * run without asking (#515); a `risk` is one of ACTION_RISKS.
  */
@@ -557,6 +572,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(...namedEventPresenceProblems(def))
   problems.push(...scenePresenceProblems(def))
   problems.push(...serviceProblems(def))
+  problems.push(...keepPhotoProblems(def))
   problems.push(...riskProblems(def))
   if (def.migrations instanceof URL && !(await exists(def.migrations))) {
     problems.push('the migrations folder it names does not exist')

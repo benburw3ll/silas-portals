@@ -1,10 +1,11 @@
 // Plugins' Telegram commands (ADR-0014): which plugin answers a slash command, which one claims a
 // whole plain message or a photo (#211) before the assistant sees it, and their replies as
-// Telegram messages.
+// Telegram messages. Also the portals that keep every photo a door fetched (ADR-0041).
 // Commands of a plugin in shadow mode don't answer: v0.1 still owns them until the cutover.
 // Logs name the command, never the message, its argument or the reply.
 import {
   ActionError,
+  KEEP_PHOTO_TIMEOUT_MS,
   MAX_BUTTON_DATA_BYTES,
   type CommandReply,
   type IncomingPhoto,
@@ -115,7 +116,11 @@ export class PluginCommands {
     photo: IncomingPhoto,
     signal: AbortSignal,
   ): Promise<{ command: PluginCommand; arg: string } | null> {
-    for (const command of this.#active()) {
+    // A fallback claim (ADR-0041) is asked after every other one.
+    const active = this.#active()
+    const fallback = (c: PluginCommand) => c.def.photo?.fallback === true
+    const ordered = [...active.filter((c) => !fallback(c)), ...active.filter(fallback)]
+    for (const command of ordered) {
       const { def, pluginId } = command
       if (def.photo === undefined) continue
       const limited = AbortSignal.any([AbortSignal.timeout(CLAIM_TIMEOUT_MS), signal])
@@ -134,6 +139,34 @@ export class PluginCommands {
       }
     }
     return null
+  }
+
+  /** Whether any portal keeps photos (ADR-0041): without one, a photo nobody reads isn't fetched. */
+  keepsPhotos(): boolean {
+    return this.#host.registry.plugins.some((p) => p.keepPhoto !== null)
+  }
+
+  /**
+   * Hands a photo a door fetched to every portal that keeps photos (ADR-0041), one at a time,
+   * before any claim. One that fails or is slow is logged with its id and the error's name, and
+   * changes nothing else. Throws only an abort.
+   */
+  async keepPhoto(photo: IncomingPhoto, signal: AbortSignal): Promise<void> {
+    for (const plugin of this.#host.registry.plugins) {
+      const keep = plugin.keepPhoto
+      if (keep === null) continue
+      const pluginId = plugin.manifest.id
+      const limited = AbortSignal.any([AbortSignal.timeout(KEEP_PHOTO_TIMEOUT_MS), signal])
+      const t0 = performance.now()
+      try {
+        await abortable(keep(photo, this.#host.context(pluginId, limited)), limited)
+      } catch (err) {
+        if (signal.aborted) throw err
+        const error = timedOut(limited) ? 'timeout' : err instanceof Error ? err.name : typeof err
+        const ms = Math.round(performance.now() - t0)
+        this.#log.warn({ plugin: pluginId, error, ms }, 'a portal failed to keep a photo')
+      }
+    }
   }
 
   /** Runs a command under its time limit; its reply as a Telegram message. */

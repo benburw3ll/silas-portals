@@ -82,6 +82,11 @@ export interface PhotoClaim {
   claim(photo: IncomingPhoto, ctx: PluginContext): Promise<string | null>
   /** Answers a claimed photo, under the command's time limit. */
   run(arg: string, photo: IncomingPhoto, ctx: PluginContext): Promise<CommandReply>
+  /**
+   * Asked after every other portal's claim (ADR-0041): for a portal that takes what no other
+   * wants, such as Photos with a photo that has no caption.
+   */
+  readonly fallback: boolean
 }
 
 export function defineCommand(def: {
@@ -92,6 +97,7 @@ export function defineCommand(def: {
   claim?: (text: string, ctx: PluginContext) => string | null | Promise<string | null>
   photo?: {
     claim: (photo: IncomingPhoto, ctx: PluginContext) => string | null | Promise<string | null>
+    fallback?: boolean
     run: (
       arg: string,
       photo: IncomingPhoto,
@@ -117,6 +123,7 @@ export function defineCommand(def: {
           photo: {
             claim: async (p, ctx) => await photo.claim(p, ctx),
             run: async (arg, p, ctx) => await photo.run(arg, p, ctx),
+            fallback: photo.fallback ?? false,
           },
         }),
   }

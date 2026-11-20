@@ -760,7 +760,8 @@ export class TelegramService {
   /**
    * A later photo of an album (#678), in its turn. Its first claimed: fetched and run on the same
    * command and argument, and its reply held while another photo of the album waits behind it;
-   * the last sends the album's one reply. Otherwise not fetched: ALBUM_LINE, once per album.
+   * the last sends the album's one reply. Otherwise only the portals that keep photos get it
+   * (ADR-0041), and ALBUM_LINE goes once per album.
    */
   async #albumPhoto(
     chat: number,
@@ -772,6 +773,7 @@ export class TelegramService {
     const claim = album.claim
     // Unknown still means its first outlived its deadline: no portal is sure, so none is assumed.
     if (claim === undefined || claim === null) {
+      await this.#dispatch.keepOnly(photo, signal)
       if (album.told) return
       album.told = true
       await deliver(this.#client, chat, { text: ALBUM_LINE }, this.#log)

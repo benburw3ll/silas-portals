@@ -11,6 +11,7 @@ import {
   experimentalProblems,
   importsOf,
   internalUses,
+  keepPhotoProblems,
   MIN_TOOL_DESCRIPTION_WORDS,
   namedEventPresenceProblems,
   placeholderDescription,
@@ -263,6 +264,17 @@ describe('riskProblems (#515)', () => {
     expect(riskProblems({ actions: [act('zorbulon.deleteX', 'delete')] })).toEqual([])
     expect(riskProblems({ actions: [act('zorbulon.glow')] })).toEqual([])
     expect(riskProblems({ actions: [act('zorbulon.glow', 'maybe')] })).toHaveLength(1)
+  })
+})
+
+describe('keepPhotoProblems', () => {
+  it('takes a keepPhoto only in a portal on PHOTO_KEEPERS (ADR-0041)', () => {
+    const keepPhoto = () => Promise.resolve()
+    expect(keepPhotoProblems({ manifest: { id: 'photos' }, keepPhoto })).toEqual([])
+    expect(keepPhotoProblems({ manifest: { id: 'zorbulon' }, keepPhoto: null })).toEqual([])
+    expect(keepPhotoProblems({ manifest: { id: 'zorbulon' }, keepPhoto })).toEqual([
+      expect.stringMatching(/^definePlugin\(\) has a `keepPhoto`, but "zorbulon"/),
+    ])
   })
 })
 

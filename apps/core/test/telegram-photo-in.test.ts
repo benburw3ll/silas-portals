@@ -41,9 +41,14 @@ const signal = () => new AbortController().signal
 /** What the synthetic portal's photo claim was given, and whether it should throw. */
 let took: { arg: string; photo: IncomingPhoto }[] = []
 let claimThrows = false
+/** What the synthetic shelf kept (ADR-0041), and whether it should fail. */
+let kept: IncomingPhoto[] = []
+let keepThrows = false
 beforeEach(() => {
   took = []
   claimThrows = false
+  kept = []
+  keepThrows = false
 })
 
 /** A synthetic portal that keeps photos captioned "snap", the rest of the caption as a label. */
@@ -76,6 +81,34 @@ const snaps = definePlugin({
   ],
 })
 
+/** A synthetic portal that keeps every photo and takes a bare one as a fallback (ADR-0041). */
+const shelf = definePlugin({
+  manifest: defineManifest({
+    id: 'shelf',
+    name: 'Shelf',
+    version: '0.1.0',
+    description: 'A test photo shelf.',
+    apiVersion: SDK_API_VERSION,
+  }),
+  keepPhoto: (photo) => {
+    if (keepThrows) return Promise.reject(new Error('the shelf broke'))
+    kept.push(photo)
+    return Promise.resolve()
+  },
+  commands: [
+    defineCommand({
+      command: 'shelf',
+      description: 'A test photo shelf.',
+      run: () => ({ text: 'A shelf.' }),
+      photo: {
+        fallback: true,
+        claim: (p) => (p.caption === '' ? '' : null),
+        run: () => ({ text: 'On the shelf.' }),
+      },
+    }),
+  ],
+})
+
 /** A size of a photo the fake holds; its reported size is its length unless given. */
 function size(
   client: FakeTelegramClient,
@@ -93,8 +126,8 @@ function size(
   }
 }
 
-async function setup() {
-  const t = await testApp({ plugins: [snaps], respond: () => ({ text: 'A synthetic answer.' }) })
+async function setup(plugins = [snaps]) {
+  const t = await testApp({ plugins, respond: () => ({ text: 'A synthetic answer.' }) })
   const client = new FakeTelegramClient()
   const dispatch = new TelegramDispatch({
     client,
@@ -234,6 +267,32 @@ describe('a photo from the owner (#211)', () => {
   })
 })
 
+describe('a portal that keeps every photo (ADR-0041)', () => {
+  it('gets each photo before a claim: one a portal claims, a bare one, one for Silas', async () => {
+    // The shelf comes first, but its fallback claim is asked after the others.
+    const { t, client, send } = await setup([shelf, snaps])
+    await send('snap porch', [size(client, 'a', jpeg(), 800)])
+    await send('', [size(client, 'b', jpeg(), 800)])
+    await send('what is this', [size(client, 'c', jpeg(), 800)])
+    expect(kept.map((p) => p.caption)).toEqual(['snap porch', '', 'what is this'])
+    expect(took.map((x) => x.arg)).toEqual(['porch'])
+    expect(client.delivered.map((m) => m.text)).toEqual([
+      'Kept <b>porch</b>',
+      'On the shelf.',
+      'A synthetic answer.',
+    ])
+    expect(t.fakeAi.requests).toHaveLength(1)
+  })
+
+  it('changes nothing else when it fails', async () => {
+    keepThrows = true
+    const { client, send } = await setup([shelf, snaps])
+    await send('snap porch', [size(client, 'a', jpeg(), 800)])
+    expect(took.map((x) => x.arg)).toEqual(['porch'])
+    expect(client.delivered.map((m) => m.text)).toEqual(['Kept <b>porch</b>'])
+  })
+})
+
 describe('the real client fetches a file (#211)', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -307,8 +366,11 @@ describe('a photo and the journal (#86, #202)', () => {
   })
 
   /** One data home, and a core's Telegram door on it, as many times as the test boots one. */
-  async function home(respond: () => Promise<{ text: string }> | { text: string }) {
-    const t = await testApp({ plugins: [snaps], respond })
+  async function home(
+    respond: () => Promise<{ text: string }> | { text: string },
+    plugins = [snaps],
+  ) {
+    const t = await testApp({ plugins, respond })
     const store = new TelegramStore(t.db)
     await store.update({ mode: 'on', chatId: CHAT })
     const log = silentLogger()
@@ -373,6 +435,18 @@ describe('a photo and the journal (#86, #202)', () => {
     })
     expect(fileCalls(second).filter((c) => c.method === 'downloadFile')).toHaveLength(1)
     expect(h.t.fakeAi.requests).toHaveLength(2)
+  })
+
+  it('keeps a late photo at once, and still asks before it is claimed (ADR-0041)', async () => {
+    const h = await home(() => ({ text: 'A synthetic answer.' }), [shelf, snaps])
+    const client = await h.boot()
+    client.push(photoUpdate('snap old porch', 3600))
+    await vi.waitFor(() => {
+      expect(client.delivered).toHaveLength(1)
+    })
+    expect(kept.map((p) => p.caption)).toEqual(['snap old porch'])
+    expect(took).toEqual([])
+    expect(client.delivered[0]?.text).toContain('Run it now?')
   })
 
   it('asks before a late photo is fetched or claimed, and Run claims it', async () => {
@@ -490,6 +564,22 @@ describe('a photo and the journal (#86, #202)', () => {
       expect(client.delivered.map((m) => m.text)).toEqual(['A synthetic answer.', ALBUM_LINE])
       expect(fileCalls(client).filter((c) => c.method === 'getFile')).toHaveLength(1)
       expect(took).toEqual([])
+    })
+
+    it('whose first goes to Silas still has every photo kept (ADR-0041)', async () => {
+      const h = await home(() => ({ text: 'A synthetic answer.' }), [shelf, snaps])
+      const client = await h.boot()
+      for (const id of ['k1', 'k2', 'k3']) client.files.set(id, { data: jpeg() })
+      for (const [file, caption] of [['k1', 'what is this'], ['k2'], ['k3']] as const) {
+        client.push(albumPhoto('zorb-k', file, caption))
+      }
+      await vi.waitFor(() => {
+        expect(client.delivered).toHaveLength(2)
+      })
+      await settled()
+      expect(kept).toHaveLength(3)
+      expect(h.t.fakeAi.requests).toHaveLength(1)
+      expect(client.delivered.map((m) => m.text)).toEqual(['A synthetic answer.', ALBUM_LINE])
     })
 
     it('does not fetch a photo taken in again after a restart, and finishes it', async () => {
