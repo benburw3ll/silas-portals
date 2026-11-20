@@ -169,6 +169,10 @@ describe("a portal's own folder (ADR-0041)", () => {
       /isn't a folder/,
     )
     await expect(pluginFolder(config, 'example', home, plugins)).rejects.toThrow(/data home/)
+    // A folder inside the home whose name starts with two dots is still inside it.
+    const dotted = join(home, '..copies')
+    await mkdir(dotted)
+    await expect(pluginFolder(config, 'example', dotted, plugins)).rejects.toThrow(/data home/)
     await expect(pluginFolder(config, 'zorbulon', own, plugins)).rejects.toThrow(/No portal/)
     expect(await pluginFolder(config, 'example', '--clear', plugins)).toBeNull()
     expect(await pluginFolder(config, 'example', undefined, plugins)).toBeNull()
