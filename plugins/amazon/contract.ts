@@ -185,6 +185,7 @@ export const basketClear = defineAction({
   input: z.object({}),
   output: Basket,
   mutates: true,
+  risk: 'delete',
 })
 
 export const importOrders = defineAction({
