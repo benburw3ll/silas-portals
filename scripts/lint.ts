@@ -35,7 +35,9 @@ const runs: string[][] = []
 if (args.some(isPath)) runs.push(args)
 else {
   const plugins = readdirSync(join(repo, 'plugins'), { withFileTypes: true })
-    .filter((e) => e.isDirectory())
+    // A retired plugin's folder can outlive it with only its ignored node_modules (a CI
+    // runner's workspace after #939): ESLint refuses a path whose files are all ignored.
+    .filter((e) => e.isDirectory() && existsSync(join(repo, 'plugins', e.name, 'package.json')))
     .map((e) => `plugins/${e.name}`)
     .sort()
   runs.push([...args, '--ignore-pattern', 'plugins/**', '.'])
