@@ -174,11 +174,29 @@ function Enlarged(props: {
         </Button>
         {confirming ? (
           <>
-            <Button onClick={() => props.onDelete(it.id)}>Yes, delete it</Button>
-            <Button onClick={() => setConfirming(false)}>Keep it</Button>
+            <Button
+              onClick={() => {
+                props.onDelete(it.id)
+              }}
+            >
+              Yes, delete it
+            </Button>
+            <Button
+              onClick={() => {
+                setConfirming(false)
+              }}
+            >
+              Keep it
+            </Button>
           </>
         ) : (
-          <Button onClick={() => setConfirming(true)}>Delete</Button>
+          <Button
+            onClick={() => {
+              setConfirming(true)
+            }}
+          >
+            Delete
+          </Button>
         )}
         <Button onClick={props.onClose}>Back</Button>
       </div>
@@ -248,8 +266,12 @@ export default function Widget() {
         <Enlarged
           item={openItem}
           timeZone={timeZone}
-          onClose={() => setOpen(null)}
-          onDelete={(id) => deleteIds([id])}
+          onClose={() => {
+            setOpen(null)
+          }}
+          onDelete={(id) => {
+            deleteIds([id])
+          }}
         />
       ) : data.total === 0 ? (
         <p>No photos yet. Send the bot a photo with no caption and it lands here.</p>
@@ -260,17 +282,38 @@ export default function Widget() {
               {String(data.total)} photo{data.total === 1 ? '' : 's'}
             </span>
             {!selecting ? (
-              <Button onClick={() => setSelecting(true)}>Select</Button>
+              <Button
+                onClick={() => {
+                  setSelecting(true)
+                }}
+              >
+                Select
+              </Button>
             ) : confirming ? (
               <>
-                <Button onClick={() => deleteIds([...selected])}>
+                <Button
+                  onClick={() => {
+                    deleteIds([...selected])
+                  }}
+                >
                   Yes, delete {String(selected.size)}
                 </Button>
-                <Button onClick={() => setConfirming(false)}>Keep them</Button>
+                <Button
+                  onClick={() => {
+                    setConfirming(false)
+                  }}
+                >
+                  Keep them
+                </Button>
               </>
             ) : (
               <>
-                <Button disabled={selected.size === 0} onClick={() => setConfirming(true)}>
+                <Button
+                  disabled={selected.size === 0}
+                  onClick={() => {
+                    setConfirming(true)
+                  }}
+                >
                   Delete {String(selected.size)}
                 </Button>
                 <Button onClick={stopSelecting}>Done</Button>
@@ -290,13 +333,23 @@ export default function Widget() {
                 item={item}
                 selecting={selecting}
                 selected={selected.has(item.id)}
-                onOpen={() => setOpen(item.id)}
-                onToggle={() => toggle(item.id)}
+                onOpen={() => {
+                  setOpen(item.id)
+                }}
+                onToggle={() => {
+                  toggle(item.id)
+                }}
               />
             ))}
           </div>
           {shown.length < data.total ? (
-            <Button onClick={() => setLimit(Math.min(MAX_LIST, limit + PAGE))}>Show more</Button>
+            <Button
+              onClick={() => {
+                setLimit(Math.min(MAX_LIST, limit + PAGE))
+              }}
+            >
+              Show more
+            </Button>
           ) : null}
           {del.isError ? <p style={{ margin: 0 }}>Couldn't delete: {del.error.message}</p> : null}
         </div>
