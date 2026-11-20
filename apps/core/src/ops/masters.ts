@@ -132,8 +132,11 @@ export function parseMasterArgs(args: readonly string[]): MasterPatch {
     const [, part, key = '', raw = '', memory, memoryRaw = ''] = m
     if (memory !== undefined) patch.memory = value(memoryRaw)
     else if (part === 'want') patch.wants = { ...patch.wants, [key]: value(raw) }
-    else if (part === 'may') patch.may = { ...patch.may, [key]: raw === 'default' ? null : raw }
-    else {
+    else if (part === 'may') {
+      // "null" takes the value back out as "default" does, as the doc above says.
+      const may = raw === 'default' || raw === 'null' ? null : raw
+      patch.may = { ...patch.may, [key]: may }
+    } else {
       const { name, field } = nudgeKey(key)
       const was = patch.nudges?.[name] ?? {}
       const change: NudgeChange =

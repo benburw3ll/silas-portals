@@ -9,6 +9,7 @@ import { openDatabase } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { cleanLine, fit, MasterSettingError, MasterStore } from '../src/masters/masters.ts'
+import { parseMasterArgs } from '../src/ops/masters.ts'
 
 const zorbwant = definePlugin({
   manifest: defineManifest({
@@ -47,6 +48,13 @@ describe('a want taken back out', () => {
     await expect(masters.update(zorbwant, { wants: { short: 3 } })).rejects.toThrow(
       MasterSettingError,
     )
+  })
+
+  it('takes a may back out with "null" as with "default" (cli masters set)', () => {
+    expect(parseMasterArgs(['may.zorbwant.go=null', 'may.zorbwant.stop=default'])).toEqual({
+      may: { 'zorbwant.go': null, 'zorbwant.stop': null },
+    })
+    expect(parseMasterArgs(['may.zorbwant.go=ask'])).toEqual({ may: { 'zorbwant.go': 'ask' } })
   })
 
   it('refuses a want named like an object’s own property as it refuses any other unknown one', async () => {
