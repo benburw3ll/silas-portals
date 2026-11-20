@@ -8,6 +8,7 @@ import { useState, type SyntheticEvent } from 'react'
 import { z } from 'zod'
 import { coreKey, Hotkeys, Layout, Profile, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
+import { LoadLine } from './LoadLine.tsx'
 
 const TIME_ZONES = Intl.supportedValuesOf('timeZone')
 const HotkeysSaved = z.object({ hotkeys: Hotkeys })
@@ -18,7 +19,7 @@ export function SettingsPage() {
     <>
       <h1>Settings</h1>
       <p className={styles.lead}>Who you are, and the keys that open things.</p>
-      {profile.error !== null && <p className={styles.error}>{profile.error.message}</p>}
+      <LoadLine read={profile} />
       <div className={styles.cards}>
         {/* The form starts from the first profile loaded and keeps its own edits from there. */}
         {profile.data !== undefined && (
@@ -59,7 +60,14 @@ const TAKEN = 'Taken by another app'
 export function HotkeysCard() {
   const layout = useCoreGet('/v1/layout', Layout)
   const hotkeys = layout.data?.hotkeys
-  if (hotkeys === undefined) return null
+  // On its way, or failed: the card says so in its place rather than going missing (#899).
+  if (hotkeys === undefined) {
+    return (
+      <Card title="Hotkeys">
+        <LoadLine read={layout} />
+      </Card>
+    )
+  }
   const status = layout.data?.hotkeyStatus
   return (
     <Card title="Hotkeys">

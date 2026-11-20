@@ -5,6 +5,7 @@ import { Button, Card, ProgressBar, Stat, type Tone } from '@silas/ui'
 import { useState, type SyntheticEvent } from 'react'
 import { AiCaps, AiUsage, coreKey, Plugins, useCoreGet, usd } from './api.ts'
 import styles from './Hub.module.css'
+import { LoadLine } from './LoadLine.tsx'
 
 const USAGE = '/v1/ai/usage'
 const CAPS = '/v1/ai/caps'
@@ -54,7 +55,7 @@ export function UsagePage() {
     <>
       <h1>Usage</h1>
       <p className={styles.lead}>Claude spend against your caps.</p>
-      {usage.error !== null && <p className={styles.error}>{usage.error.message}</p>}
+      <LoadLine read={usage} />
       {u !== undefined && (
         <div className={styles.cards}>
           <Card title="AI caps">

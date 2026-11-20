@@ -23,6 +23,7 @@ import {
 import own from './DesktopPage.module.css'
 import styles from './Hub.module.css'
 import sk from './HubSkin.module.css'
+import { LoadLine } from './LoadLine.tsx'
 import { SWITCHES } from './PortalsPage.tsx'
 import { portalHref } from './route.ts'
 import { portalState } from './wall.ts'
@@ -119,11 +120,10 @@ export function DesktopTable() {
       client.request('PATCH', `${LAYOUT}/scene/belt`, OrderSaved, { body: { order } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) }),
   })
-  const error = switches.error ?? layout.error
-  if (error !== null) return <p className={styles.error}>{error.message}</p>
-  if (switches.data === undefined || layout.data === undefined) {
-    return <p className={styles.muted}>Loading…</p>
-  }
+  // The table needs both reads: one still on its way says Loading, a failed one says so with
+  // "Try again" (#899).
+  if (switches.data === undefined) return <LoadLine read={switches} />
+  if (layout.data === undefined) return <LoadLine read={layout} />
   const rows = deskRows(switches.data, layout.data, plugins.data, states.data)
   const order = rows.flatMap((r) => (r.at === null ? [] : [r.id]))
   const saved = layout.data.scene?.belt?.order ?? []
