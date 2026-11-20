@@ -52,3 +52,17 @@ describe('a body with no view=focus (#727)', () => {
     vi.unstubAllGlobals()
   })
 })
+
+// Last: it needs no core, and the body test above needs the modules as first loaded.
+describe('an id no portal has (#835)', () => {
+  it('says so in the screens’ own word, portal', async () => {
+    location.hash = '#/zorbulon-that-is-not-there'
+    const root = document.createElement('div')
+    root.id = 'root'
+    document.body.append(root)
+    await import('./main.tsx')
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'No portal called “zorbulon-that-is-not-there”.',
+    )
+  })
+})

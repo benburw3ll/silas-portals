@@ -204,6 +204,12 @@ button.ticker {
   color: var(--wb-text);
 }
 
+/* A kept row opens nothing (#700), so it does not answer the mouse like a row that does (#835). */
+.row[data-kept]:not([aria-current='true']):hover {
+  background: none;
+  color: var(--wb-text-secondary);
+}
+
 /* Inside the control, so nothing is drawn past the region. */
 .strip button:focus-visible,
 .row:focus-visible {
