@@ -9,8 +9,8 @@ The Silas Portals web UI. Core serves its build (`apps/core/src/http/ui.ts`) and
   - `#/automations`: the inbox of proposals, then every automation by cluster and portal and the owner's own, with its switch, params, dry run and run history (#159);
   - `#/silas`: Silas (ADR-0011): its rules, limits and model, Telegram's state, alerts, the nudge settings for every portal, a portal gone quiet, the days, the exact prompt and a "Try it" box (real AI calls through core);
   - `#/usage`: AI spend against the caps;
-  - `#/settings`: the owner profile and the hotkeys, with Connections still a stub;
-  - `#/system`: the plugins and scheduled jobs core has loaded, and findings;
+  - `#/settings`: the owner profile and the hotkeys;
+  - `#/system`: what core has loaded (portals by name), its scheduled jobs, and findings;
   - `#/gallery`: the design system, in a dev build only.
 
   The old `#/widgets` and `#/assistant` land on Portals and Silas.
