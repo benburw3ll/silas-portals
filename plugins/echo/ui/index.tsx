@@ -1,9 +1,10 @@
 // The Echo widget (ADR-0034, #493). Before pairing: a "Pair" button, then the QR (drawn as SVG
 // from the modules the server's matter.js encoder made) and the manual code with one line of
-// steps, while the owner's 15-minute window is open. Once paired: the paired controllers, the
-// switches with their toggles, add and remove, and "Forget pairing" behind a confirmation. Always:
-// the network adapter the bridge is pinned to, or every adapter (ADR-0034 decision 9), and the
-// sayings (#494) with add, remove and "Say it now", which shows "Wait N s" while the 30 seconds run.
+// steps, while the owner's 15-minute window is open. Once paired: the switches with their toggles
+// and the sayings first (#853), then the paired controllers and "Forget pairing" behind a
+// confirmation. Always: the network adapter the bridge is pinned to, or every adapter (ADR-0034
+// decision 9), and the sayings (#494) with add, remove (it asks once more, #852) and "Say it
+// now", which shows "Wait N s" while the 30 seconds run.
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
@@ -59,6 +60,13 @@ const name: CSSProperties = {
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
+}
+
+/** The makers of the controllers an owner is likely to pair, by Matter vendor id. */
+const VENDORS: Readonly<Record<number, string>> = {
+  4631: 'Amazon',
+  4937: 'Apple',
+  24582: 'Google',
 }
 
 /** A quiet control (the shared Button, drawn plain): a row's Remove. */
@@ -281,7 +289,10 @@ export default function EchoWidget() {
             {data.paired.map((c, i) => (
               <li key={`${String(i)}-${c.label}`} style={row}>
                 <span style={name}>{c.label === '' ? 'A controller' : c.label}</span>
-                <span style={muted}>vendor {String(c.vendorId)}</span>
+                {/* Its maker by name when the id is a known one; never the bare number (#853). */}
+                {VENDORS[c.vendorId] !== undefined && (
+                  <span style={muted}>{VENDORS[c.vendorId]}</span>
+                )}
               </li>
             ))}
           </ul>
@@ -475,11 +486,13 @@ export default function EchoWidget() {
   )
   const sayingsCard = (
     <Card title="Sayings">
-      <p style={line}>
-        Each saying is a sensor in the Echo&apos;s app: a routine there speaks your words when it
-        opens or closes. The words stay in the routine.
-      </p>
-      {lineChoices.length === 0 ? <p style={line}>No sayings yet.</p> : null}
+      {/* How a saying works is said while there is none yet, not above the list for ever (#853). */}
+      {lineChoices.length === 0 ? (
+        <p style={line}>
+          No sayings yet. Each saying is a sensor in the Echo&apos;s app: a routine there speaks
+          your words when it opens or closes. The words stay in the routine.
+        </p>
+      ) : null}
       <ul data-testid="echo-sayings" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
         {lineChoices.map((c) => {
           const until = untilOf(c.id)
@@ -598,11 +611,24 @@ export default function EchoWidget() {
         />
       }
     >
-      {bridgeCard}
-      {networkCard}
-      {failedLine}
-      {switchesCard}
-      {sayingsCard}
+      {/* Paired, the part used every day leads and the setup cards follow (#853). */}
+      {data?.state === 'ready' ? (
+        <>
+          {failedLine}
+          {switchesCard}
+          {sayingsCard}
+          {bridgeCard}
+          {networkCard}
+        </>
+      ) : (
+        <>
+          {bridgeCard}
+          {networkCard}
+          {failedLine}
+          {switchesCard}
+          {sayingsCard}
+        </>
+      )}
     </WidgetFrame>
   )
 }
