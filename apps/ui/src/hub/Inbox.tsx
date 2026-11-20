@@ -109,13 +109,18 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
     onMutate: () => {
       setNote(null)
     },
+    // The note names its proposal: it sits above the next one's card (#897).
     onSuccess: ({ proposal: p }) => {
+      const it = `“${p.title}”`
       if (p.state === 'failed') {
-        setNote({ ok: false, text: `Not applied: ${p.reason ?? 'core gave no reason'}` })
+        setNote({ ok: false, text: `${it} not applied: ${p.reason ?? 'core gave no reason'}` })
       } else if (p.state === 'approved') {
-        setNote({ ok: true, text: p.reason === null ? 'Approved.' : `Approved: ${p.reason}` })
+        setNote({
+          ok: true,
+          text: p.reason === null ? `${it} approved.` : `${it} approved: ${p.reason}`,
+        })
       } else {
-        setNote({ ok: true, text: 'Declined.' })
+        setNote({ ok: true, text: `${it} declined.` })
       }
     },
     // The note sits outside the selected card: after a refusal the list is re-read and the
@@ -178,7 +183,8 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
         <p className={styles.muted}>No experiments waiting for your yes.</p>
       )}
       {data !== undefined && (pending.length > 0 || data.history.length > 0) && (
-        <div className={styles.inbox}>
+        // With no history yet, two columns: Waiting has the room (#897).
+        <div className={styles.inbox} data-history={data.history.length > 0 || undefined}>
           <div>
             <h3 className={styles.section}>Waiting</h3>
             {pending.length === 0 ? (
@@ -300,34 +306,32 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
               </div>
             )}
           </div>
-          <div>
-            {data.history.length > 0 && (
-              <>
-                <h3 className={styles.section}>History</h3>
-                <ul className={styles.history}>
-                  {data.history.map((p) => {
-                    const o = OUTCOME[p.state]
-                    return (
-                      <li key={p.id}>
-                        <span className={styles.historyHead}>
-                          <Chip tone={o.tone}>{o.word}</Chip>
-                          <span className={styles.muted}>
-                            {new Date(p.decidedAt ?? p.created).toLocaleDateString()}
-                          </span>
+          {data.history.length > 0 && (
+            <div>
+              <h3 className={styles.section}>History</h3>
+              <ul className={styles.history}>
+                {data.history.map((p) => {
+                  const o = OUTCOME[p.state]
+                  return (
+                    <li key={p.id}>
+                      <span className={styles.historyHead}>
+                        <Chip tone={o.tone}>{o.word}</Chip>
+                        <span className={styles.muted}>
+                          {new Date(p.decidedAt ?? p.created).toLocaleDateString()}
                         </span>
-                        <span>{p.change}</span>
-                        {p.reason !== null && (
-                          <span className={p.state === 'failed' ? styles.error : styles.muted}>
-                            {p.reason}
-                          </span>
-                        )}
-                      </li>
-                    )
-                  })}
-                </ul>
-              </>
-            )}
-          </div>
+                      </span>
+                      <span>{p.change}</span>
+                      {p.reason !== null && (
+                        <span className={p.state === 'failed' ? styles.error : styles.muted}>
+                          {p.reason}
+                        </span>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
         </div>
       )}
     </Card>

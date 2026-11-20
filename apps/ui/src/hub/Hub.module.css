@@ -454,6 +454,13 @@
   align-items: start;
 }
 
+@media (min-width: 900px) {
+  /* No history yet: Waiting and the selected one share the width (#897). */
+  .inbox:not([data-history]) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  }
+}
+
 @media (max-width: 899.98px) {
   .inbox {
     grid-template-columns: minmax(0, 1fr);
