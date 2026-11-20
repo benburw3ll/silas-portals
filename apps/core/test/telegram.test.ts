@@ -464,6 +464,10 @@ describe('Plugin commands (ADR-0014)', () => {
     })
     expect((await tap('wb:/echo ping'))?.text).toBe('<b>Echo:</b> ping')
     expect((await say('/echo'))?.text).toBe('Usage: /echo &lt;text&gt;')
+    // The text after the command goes as typed: its line breaks too.
+    expect((await say('/echo first line\nsecond  line '))?.text).toBe(
+      '<b>Echo:</b> first line\nsecond  line',
+    )
     expect(t.fakeAi.requests).toEqual([])
   })
 

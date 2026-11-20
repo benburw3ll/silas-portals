@@ -914,9 +914,10 @@ export class TelegramDispatch {
       }
       return await this.#ask(chat, trimmed, signal, quoted, false, late, after)
     }
-    const [first = '', ...rest] = trimmed.split(/\s+/)
+    const first = /^\S+/.exec(trimmed)?.[0] ?? ''
     const cmd = first.toLowerCase().replace(/@.*$/, '')
-    const arg = rest.join(' ')
+    // The text after the command as typed, line breaks and all: a multi-line /plan or /ask.
+    const arg = trimmed.slice(first.length).trim()
     switch (cmd) {
       case '/start':
       case '/help': {
