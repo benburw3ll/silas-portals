@@ -1,7 +1,9 @@
 name: Publish public watchtower
 
-# The private source repo can read its own issues with GITHUB_TOKEN. A deploy key
-# scoped only to the public profile repo publishes the rendered, sanitized board.
+# This repo reads its own milestones and issues with GITHUB_TOKEN. A deploy key scoped
+# only to the profile repo publishes the rendered board there (README.md, outcomes/,
+# assets/). The source repo being public changes nothing here: the board stays a
+# rendering, never a copy of the issues.
 on:
   schedule:
     - cron: '17 */3 * * *'
@@ -40,7 +42,11 @@ jobs:
       - name: Publish the public artifacts
         working-directory: public-profile
         run: |
-          git add README.md outcomes/operations.svg assets/private-banner.svg assets/silas-world.svg
+          # Only the paths the profile repo has: a missing one (the private banner went with the
+          # switch to public) made `git add` exit 128 and failed every run from 2026-11-19.
+          for path in README.md outcomes assets; do
+            if [ -e "$path" ]; then git add -- "$path"; fi
+          done
           if git diff --cached --quiet; then echo "No change"; exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

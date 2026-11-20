@@ -75,7 +75,7 @@ The self-test ran 19 times with the subclass and twice without, with 3 or 9 wind
 - **DPI:** a 340×230 logical window became 510×345 physical at 150% (144 DPI) and stayed at 340×230 at 100%. The text was sharp on both monitors.
 - **Speed:** from process start, 3 pages loaded in 0.35–0.47 s and 9 in 0.66–0.88 s. Showing all 9 windows took under 1.5 ms.
 - **Killing the shell:** its WebView2 processes exited with it, and none were left behind.
-- **Hand check:** Benny looked at 9 live widgets on both monitors and reported them fine overall, with one exception. The spike's fixed 340×230 window was too small for the usage widget, which showed scrollbars.
+- **Hand check:** the owner looked at 9 live widgets on both monitors and reported them fine overall, with one exception. The spike's fixed 340×230 window was too small for the usage widget, which showed scrollbars.
 - **Not covered:**
   - memory over hours (leaks);
   - sleep and resume;
@@ -85,7 +85,7 @@ The self-test ran 19 times with the subclass and twice without, with 3 or 9 wind
 
 ## Decision
 
-**Go with Tauri 2** for the shell (M2.4). Benny accepted the memory result: 9 windows come in under 600 MB on both private metrics and below v0.1 on every metric, but not on summed working set. The shell must meet these requirements.
+**Go with Tauri 2** for the shell (M2.4). The owner accepted the memory result: 9 windows come in under 600 MB on both private metrics and below v0.1 on every metric, but not on summed working set. The shell must meet these requirements.
 
 1. **Win32 subclass on every widget window**, as the spike's `win.rs` has it. It does three things:
    - on `WM_STYLECHANGING` for the extended style, it adds `WS_EX_TOOLWINDOW` and removes `WS_EX_APPWINDOW`;

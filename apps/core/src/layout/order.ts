@@ -4,7 +4,7 @@
 import { CLUSTER_ORDER, clusterOf, type Clusters } from './settings.ts'
 
 /** Cluster (home, body, mind), then name; each widget once. */
-export function tidyOrder(widgets: readonly string[], clusters: Clusters): string[] {
+export function defaultOrder(widgets: readonly string[], clusters: Clusters): string[] {
   const rank = (w: string) => CLUSTER_ORDER.indexOf(clusterOf(w, clusters))
   return [...new Set(widgets)].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
 }

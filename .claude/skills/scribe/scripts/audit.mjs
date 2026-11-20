@@ -204,7 +204,7 @@ for (const row of road.rows) {
     if (ms.closed > 0 && openNow > 0 && !/started/.test(st)) write.push(`${ms.title}: the roadmap says ${row.status} but ${ms.closed} of ${ms.closed + ms.open} issues are closed. Say Started in the table.`)
     if (openNow === 0 && ms.closed > 0) write.push(`${ms.title}: the roadmap says ${row.status} but every issue is closed${tail}.`)
   }
-  if (ms.state === 'CLOSED' && !st.startsWith('done')) write.push(`${ms.title}: the milestone is closed but the roadmap says ${row.status}.`)
+  if (ms.state === 'CLOSED' && !/^(done|dropped)/.test(st)) write.push(`${ms.title}: the milestone is closed but the roadmap says ${row.status}.`)
   if (milestoneVersion(row.name) !== milestoneVersion(ms.title)) write.push(`${ms.title}: the milestone title says ${milestoneVersion(ms.title)} but the Roadmap row says ${milestoneVersion(row.name)}. The title is the source; fix the table.`)
 }
 for (const ms of milestones) {

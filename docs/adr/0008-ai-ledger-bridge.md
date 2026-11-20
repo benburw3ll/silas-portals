@@ -10,7 +10,7 @@
 
 ## Context
 
-Benny's AI spending caps are **$1/day, $5/month and $5 total**, plus caps per caller. They must not be raised or bypassed without his OK.
+The owner's AI spending caps are **$1/day, $5/month and $5 total**, plus caps per caller. They must not be raised or bypassed without the owner's OK.
 
 The legacy gateway (`hub/ai/gateway.mjs`) appends one line per call to `data/ai-usage.jsonl`. Each line records tokens only. `spend()` re-reads that file and the Grok-era `data/xai-usage.jsonl` on every call and prices them from `hub/ai-config.json`. Legacy widgets will keep calling that gateway until each is ported, so for months two systems will be spending against the same caps.
 
@@ -48,7 +48,7 @@ The legacy gateway (`hub/ai/gateway.mjs`) appends one line per call to `data/ai-
 ## Alternatives considered
 
 - **Route core's AI calls through the legacy gateway:** that couples core to legacy and to its OpenAI-shaped API.
-- **Separate caps per system:** effectively doubles Benny's budget without his OK.
+- **Separate caps per system:** effectively doubles the owner's budget without the owner's OK.
 
 ## Implementation notes (M1.6, 2026-11-02)
 

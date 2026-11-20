@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockActionError, MockCore } from '@silas/sdk/testing'
-import { Button, WidgetCompactContext } from '@silas/ui'
+import { Button } from '@silas/ui'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { draftRule, score, type Score } from '../contract.ts'
@@ -66,7 +66,7 @@ afterEach(() => {
 })
 
 /** The widget on MockCore; `nudges` answers GET /v1/nudges, or it 404s. */
-function show(s: () => Score, nudges?: object[], compact = false) {
+function show(s: () => Score, nudges?: object[]) {
   const mock = new MockCore().handle(score, s)
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
@@ -85,13 +85,7 @@ function show(s: () => Score, nudges?: object[], compact = false) {
     fetch,
     WebSocket: mock.WebSocket,
   })
-  const widget = compact
-    ? createElement(
-        WidgetCompactContext.Provider,
-        { value: { setting: 'on', defaultOn: true, expanded: false, reducedMotion: true } },
-        createElement(Widget),
-      )
-    : createElement(Widget)
+  const widget = createElement(Widget)
   const view = render(createElement(CoreProvider, { client, children: widget }))
   return { mock, view }
 }
@@ -133,7 +127,7 @@ describe('the Red Light widget', () => {
     expect(view.container.textContent.replace('Red Light', '')).not.toMatch(/red light|is red/i)
     cleanup()
     client?.close()
-    show(() => base({ overdue: ['example-portal.goalA'] }), undefined, true)
+    show(() => base({ overdue: ['example-portal.goalA'] }))
     await screen.findByText('Overdue')
   })
 
@@ -189,21 +183,9 @@ describe('the Red Light widget', () => {
     expect(screen.queryByText('Dodged this week')).toBeNull()
   })
 
-  it('reads "Red light · 12 min" in bad while locked, else the dodged and red minutes', async () => {
-    const locked = show(() => base({ red: RED }), undefined, true)
-    await screen.findByText('Red light · 12 min')
-    const dot = locked.view.container.querySelector('[data-wb-compact] span')
-    expect(dot?.getAttribute('style')).toContain('--wb-tone-bad')
-    expect(locked.view.container.querySelector('svg')).toBeNull()
-    cleanup()
-    client?.close()
-    show(() => base(), undefined, true)
-    await screen.findByText('3 dodged · 14 red min')
-  })
-
   it('shows nothing to count before any lock nudge has run', async () => {
-    show(() => base({ anyRuns: false, dodged: 0, fixed: 0, gaveUp: 0 }), undefined, true)
-    await screen.findByText('No data yet')
+    show(() => base({ anyRuns: false, dodged: 0, fixed: 0, gaveUp: 0 }))
+    await screen.findByText('Nothing to count yet')
   })
 
   it('uses tokens, never inline colour values, and sets no width above the frame', () => {

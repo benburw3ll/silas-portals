@@ -23,7 +23,7 @@ function setup(opts: { unit?: 'kg' | 'lb' } = {}) {
       db,
       files,
       owner: {
-        timeZone: 'America/Chicago',
+        timeZone: 'Europe/Madrid',
         units: { weight: opts.unit ?? 'lb', length: 'cm', temperature: 'c' },
       },
     })
@@ -55,8 +55,8 @@ describe('the weight plugin', () => {
     expect(text(t.files.get(FILE))).toBe(
       [
         'date,weight_lbs,logged_at',
-        '2026-03-02,179.6,2026-03-05T08:00:00.000-06:00',
-        '2026-03-05,178.8,2026-03-05T08:00:00.000-06:00',
+        '2026-03-02,179.6,2026-03-05T15:00:00.000+01:00',
+        '2026-03-05,178.8,2026-03-05T15:00:00.000+01:00',
         '',
       ].join('\n'),
     )

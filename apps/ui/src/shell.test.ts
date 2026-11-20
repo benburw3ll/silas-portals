@@ -62,10 +62,10 @@ describe('fitWindowTo', () => {
 })
 
 describe('the window commands (ADR-0039)', () => {
-  it('keep the fit and the focus view’s moves, and never lock, drag or watch the layout', async () => {
+  it('keep the fit and the focus view’s moves, and never lock, drag, fold or watch the layout', async () => {
     const shell: Record<string, unknown> = await import('./shell.ts')
     expect(Object.keys(shell)).not.toEqual(
-      expect.arrayContaining([expect.stringMatching(/layout|lock|drag/i)]),
+      expect.arrayContaining([expect.stringMatching(/layout|lock|drag|compact|fold/i)]),
     )
     const source = readFileSync(join(import.meta.dirname, 'shell.ts'), 'utf8')
     expect(new Set(source.match(/'widget_[a-z]+'/g))).toEqual(

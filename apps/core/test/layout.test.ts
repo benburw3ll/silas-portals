@@ -90,8 +90,8 @@ describe('LayoutStore scene', () => {
       expect(await store.scene(['usage', 'zorbulon', 'hue', 'example', 'weight'])).toMatchObject({
         mode: 'scene',
         gate: DEFAULT_SCENE.gate,
-        // The saved order first, then the rest by cluster (hue is home) and name: never the last
-        // tidy's order (zorbulon before example), never cut to the saved limit.
+        // The saved order first, then the rest in the default order, cluster (hue is home) then name:
+        // never the last tidy's order (zorbulon before example), never cut to the saved limit.
         belt: { limit: 12, order: ['weight', 'usage', 'hue', 'example', 'zorbulon'] },
       })
       expect(await allRows(db)).toEqual(before)

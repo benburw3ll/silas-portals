@@ -5,7 +5,6 @@ import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
-import { WidgetCompactContext } from '@silas/ui'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import { add, pastDay, reflect, today } from '../contract.ts'
@@ -48,18 +47,13 @@ function data(overrides: Partial<Today> = {}): Today {
   }
 }
 
-function show(mock: MockCore, compact = false) {
+function show(mock: MockCore) {
   client = mock.client({ plugin: 'gratitude' })
-  const widget = compact ? (
-    <WidgetCompactContext.Provider
-      value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
-    >
+  return render(
+    <CoreProvider client={client}>
       <Widget />
-    </WidgetCompactContext.Provider>
-  ) : (
-    <Widget />
+    </CoreProvider>,
   )
-  return render(<CoreProvider client={client}>{widget}</CoreProvider>)
 }
 
 describe('the Gratitude widget', () => {
@@ -142,27 +136,6 @@ describe('the Gratitude widget', () => {
     expect(mock.calls.filter((c) => c.action === 'gratitude.add')).toEqual([
       { action: 'gratitude.add', input: { text: 'Zorbulon fixed the kettle again', number: 1 } },
     ])
-  })
-
-  it('renders the compact line as "1 of 3" with the streak', async () => {
-    const { container } = show(
-      new MockCore().handle(today, () => data()),
-      true,
-    )
-    await screen.findByText('1 of 3')
-    expect(screen.getByText('23-day streak')).toBeTruthy()
-    expect(container.querySelector('[data-wb-body]')).toBeNull()
-  })
-
-  it('says "--" and "No data yet" in the compact line before the first day', async () => {
-    show(
-      new MockCore().handle(today, () =>
-        data({ slots: [null, null, null], tracker: { lists: 0, things: 0, full: 0, streak: 0 } }),
-      ),
-      true,
-    )
-    await screen.findByText('No data yet')
-    expect(screen.getByText('--')).toBeTruthy()
   })
 
   it('wraps long answers instead of widening the 340 px column', async () => {

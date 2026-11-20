@@ -9,7 +9,7 @@ import { gratitudePlugin } from '../server/index.ts'
 import { entries, prompts, reflections } from '../server/schema.ts'
 import { CSV, MD_2026, ROWS } from './fixtures.ts'
 
-const NOW = new Date('2026-01-02T22:00:00.000Z') // 16:00 in Chicago, on 2026-01-02
+const NOW = new Date('2026-01-02T22:00:00.000Z') // 23:00 in Madrid, on 2026-01-02
 const bytes = (s: string) => new TextEncoder().encode(s)
 const text = (b: Uint8Array | undefined) => new TextDecoder().decode(b)
 
@@ -60,7 +60,7 @@ async function setup(opts: { seed?: boolean; todaysPrompts?: boolean } = {}) {
       db,
       files,
       log,
-      owner: { timeZone: 'America/Chicago' },
+      owner: { timeZone: 'Europe/Madrid' },
       ...(json === undefined ? {} : { json }),
     })
   const action = (name: string): ActionImpl => {
@@ -87,7 +87,7 @@ describe('the gratitude plugin', () => {
       promptsForToday: true,
       tracker: { lists: 3, things: 4, full: 0, streak: 3 },
       reflection: { date: '2026-01-01', count: 3, reflection: { headline: 'A good start.' } },
-      nextDayAt: '2026-01-03T06:00:00.000Z',
+      nextDayAt: '2026-01-02T23:00:00.000Z',
     })
     expect(d.reflection?.reflection.note).toBeUndefined()
   })
@@ -108,9 +108,9 @@ describe('the gratitude plugin', () => {
     await expect(run({ text: ' \n ' })).rejects.toMatchObject({ code: 'empty_entry' })
 
     expect(text(t.files.get('gratitude-all.csv'))).toBe(
-      `${CSV}2026-01-02,1,"A long nap",2026-01-02T16:00:00.000-06:00\n` +
-        `2026-01-02,2,"Soup ""for once""",2026-01-02T16:00:00.000-06:00\n` +
-        `2026-01-02,1,"(correction) A longer nap",2026-01-02T16:00:00.000-06:00\n`,
+      `${CSV}2026-01-02,1,"A long nap",2026-01-02T23:00:00.000+01:00\n` +
+        `2026-01-02,2,"Soup ""for once""",2026-01-02T23:00:00.000+01:00\n` +
+        `2026-01-02,1,"(correction) A longer nap",2026-01-02T23:00:00.000+01:00\n`,
     )
     expect(text(t.files.get('gratitude-2026.md'))).toBe(
       `${MD_2026}1. A long nap\n2. Soup "for once"\n1. (correction) A longer nap\n`,
@@ -167,7 +167,7 @@ describe('the gratitude plugin', () => {
     expect(prompt).toContain('2026-01-01 #1: Coffee with an old friend')
     expect(prompt).not.toContain('Coffee with a friend, finally')
     expect(text(t.files.get('reflections/reflection-2026-01-02.md'))).toMatch(
-      /^earlier\n\n---\n\n# Reflection 2026-01-02\n\n_Saved 2026-01-02 4:00 PM · based on 4 entries · claude-sonnet-5-5_\n\n\*\*Steady\.\*\*\n\n## What/,
+      /^earlier\n\n---\n\n# Reflection 2026-01-02\n\n_Saved 2026-01-02 11:00 PM · based on 4 entries · claude-sonnet-5-5_\n\n\*\*Steady\.\*\*\n\n## What/,
     )
     const d = today.output.parse(await t.action('gratitude.today').run({}, f.ctx))
     expect(d.reflection?.reflection.headline).toBe('Steady.')

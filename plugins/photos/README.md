@@ -24,7 +24,7 @@ From then on each new photo is also written there as `2026-01-02 09.05.07-3fa1.j
 - A click enlarges one, with when it came, its size and caption, and **Copy** (to the clipboard, as PNG), **Save** (a download) and **Delete** (with a confirm). **Back** returns to the grid.
 - **Select** turns the grid into checkboxes; **Delete n** asks once and deletes them all.
 - Without a folder: one line saying the photos are only in the app, with the command to set one.
-- **Compact line:** how many photos are kept, and when the newest came; "--" before the first.
+- **One-line words** (`compact`, #295; nothing draws them since ADR-0039, when the rail's `line` glance took that place): how many photos are kept, and when the newest came; "--" before the first.
 
 ## Contract
 

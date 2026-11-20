@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 // The Presence widget (#508): home or away and since when, the pause switch, what is kept, and
-// "Delete everything" behind a confirmation; its compact line; the places (#509). Invented values
+// "Delete everything" behind a confirmation; the places (#509). Invented values
 // only: Place A at latitude 0, longitude 0.
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
-import { COMPACT_STATE_TEXT, WidgetCompactContext } from '@silas/ui'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -110,27 +109,6 @@ describe('the Presence widget', () => {
     await waitFor(() => {
       expect(core.calls.filter((c) => c.action === forget.name)).toHaveLength(1)
     })
-  })
-
-  it('folds to one line: home or away, or the state', async () => {
-    const compact = (n: ReactNode) => (
-      <WidgetCompactContext.Provider
-        value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
-      >
-        {n}
-      </WidgetCompactContext.Provider>
-    )
-    show(
-      new MockCore().handle(status, () => home).handle(kept, () => some),
-      compact,
-    )
-    await screen.findByText('Home')
-    cleanup()
-    show(
-      new MockCore().handle(status, () => ({ ...home, setup: 'Set up.' })).handle(kept, () => none),
-      compact,
-    )
-    await screen.findByText(COMPACT_STATE_TEXT.needsSetup)
   })
 
   it('lists the places, adds one from the form, and deletes one', async () => {

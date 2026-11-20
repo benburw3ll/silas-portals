@@ -32,3 +32,11 @@ Summons produced: none yet. The nothing-in-v1 rule holds: none of these is a req
 - The mood: blackened iron, aged brass, violet energy, ember-red branching circuits, relays and truth tables, and Silas small and busy at his AND/OR/IF-THEN bench inside the gate. Wicked, clever and playful; never horror, and never dark about the Patron's body, money or habits.
 
 Summons produced: the O12 milestone and #385 to #395. The plain spec is [docs/design/desktop-scene.md](../design/desktop-scene.md); this entry is its lore line.
+
+## 2026-11-20: The story keeps its goblin and drops its origin line
+
+- The Patron's call: the repo is public, so the public story stops saying how Silas appeared. The line that named it is out of the brand page and the README (#784), the agent instructions, the lore map and this bible's open question 6, which is answered "no".
+- What stays: Silas is the logic goblin, the mad scientist with a workshop in the walls, and keeps his voice. The art and the product's voice do not change. The Patron is "the owner" everywhere outside the myth.
+- The console's own story (what the Watchtower's face is now; what the strip, the rail, the tiles and a kept body are called) waits for the Patron's words; nothing here names it.
+
+Summons produced: #788 (this entry and the edits above). The nothing-in-v1 rule holds.

@@ -65,7 +65,7 @@ const sleep = (id: string, start: string, end: string, nap: boolean, light: numb
   updated_at: end,
   start,
   end,
-  timezone_offset: '-06:00',
+  timezone_offset: '-03:00',
   nap,
   score_state: 'SCORED',
   score: {
@@ -97,78 +97,78 @@ const page = <T>(records: T[], next: string | null = null) => ({ records, next_t
 // Typical: newest first, as WHOOP sends them.
 const cycles = [
   // Still being scored: no strain yet.
-  cycle({ id: 1009, start: '2026-03-10T04:40:00.000Z', end: null, offset: '-06:00', strain: null }),
+  cycle({ id: 1009, start: '2026-03-10T01:40:00.000Z', end: null, offset: '-03:00', strain: null }),
   cycle({
     id: 1008,
-    start: '2026-03-09T05:10:00.000Z',
-    end: '2026-03-10T04:40:00.000Z',
-    offset: '-06:00',
+    start: '2026-03-09T02:10:00.000Z',
+    end: '2026-03-10T01:40:00.000Z',
+    offset: '-03:00',
     strain: 12.25,
   }),
   // Starts the evening before (local 03-07 22:30), so its day is 03-07.
   cycle({
     id: 1007,
-    start: '2026-03-08T04:30:00.000Z',
-    end: '2026-03-09T05:10:00.000Z',
-    offset: '-06:00',
+    start: '2026-03-08T01:30:00.000Z',
+    end: '2026-03-09T02:10:00.000Z',
+    offset: '-03:00',
     strain: 10.75,
   }),
   // A second cycle on 03-07 (local): the later one wins.
   cycle({
     id: 1006,
-    start: '2026-03-07T15:00:00.000Z',
-    end: '2026-03-08T04:30:00.000Z',
-    offset: '-06:00',
+    start: '2026-03-07T12:00:00.000Z',
+    end: '2026-03-08T01:30:00.000Z',
+    offset: '-03:00',
     strain: 3.05,
   }),
   // Abroad: +05:30.
   cycle({
     id: 1005,
-    start: '2026-03-06T00:15:00.000Z',
-    end: '2026-03-07T15:00:00.000Z',
+    start: '2026-03-05T21:15:00.000Z',
+    end: '2026-03-07T12:00:00.000Z',
     offset: '+05:30',
     strain: 15.05,
   }),
   // No cycle on 03-05.
   cycle({
     id: 1004,
-    start: '2026-03-04T05:00:00.000Z',
-    end: '2026-03-06T00:15:00.000Z',
-    offset: '-06:00',
+    start: '2026-03-04T02:00:00.000Z',
+    end: '2026-03-05T21:15:00.000Z',
+    offset: '-03:00',
     strain: 9.45,
   }),
   cycle({
     id: 1003,
-    start: '2026-03-03T05:20:00.000Z',
-    end: '2026-03-04T05:00:00.000Z',
-    offset: '-06:00',
+    start: '2026-03-03T02:20:00.000Z',
+    end: '2026-03-04T02:00:00.000Z',
+    offset: '-03:00',
     strain: 7.95,
   }),
   cycle({
     id: 1002,
-    start: '2026-03-02T05:05:00.000Z',
-    end: '2026-03-03T05:20:00.000Z',
-    offset: '-06:00',
+    start: '2026-03-02T02:05:00.000Z',
+    end: '2026-03-03T02:20:00.000Z',
+    offset: '-03:00',
     strain: 18.65,
   }),
   cycle({
     id: 1001,
-    start: '2026-03-01T04:50:00.000Z',
-    end: '2026-03-02T05:05:00.000Z',
-    offset: '-06:00',
+    start: '2026-03-01T01:50:00.000Z',
+    end: '2026-03-02T02:05:00.000Z',
+    offset: '-03:00',
     strain: 11.35,
   }),
 ]
 const recoveries = [
-  recovery(1009, '2026-03-10T12:40:00.000Z', 67, 52, 61.75),
-  recovery(1008, '2026-03-09T12:10:00.000Z', 34, 58, 45.25),
-  recovery(1007, '2026-03-08T12:30:00.000Z', 33, 59, 38.05),
-  recovery(1006, '2026-03-07T20:00:00.000Z', 80, 50, 70.15),
+  recovery(1009, '2026-03-10T09:40:00.000Z', 67, 52, 61.75),
+  recovery(1008, '2026-03-09T09:10:00.000Z', 34, 58, 45.25),
+  recovery(1007, '2026-03-08T09:30:00.000Z', 33, 59, 38.05),
+  recovery(1006, '2026-03-07T17:00:00.000Z', 80, 50, 70.15),
   // 1005 has no recovery.
-  recovery(1004, '2026-03-04T12:00:00.000Z', 66, 54, 55.55),
-  recovery(1003, '2026-03-03T12:20:00.000Z', 91, 49, 80.45),
-  recovery(1002, '2026-03-02T12:05:00.000Z', 12, 63, 29.95),
-  recovery(1001, '2026-03-01T11:50:00.000Z', 50, 55, 50.5),
+  recovery(1004, '2026-03-04T09:00:00.000Z', 66, 54, 55.55),
+  recovery(1003, '2026-03-03T09:20:00.000Z', 91, 49, 80.45),
+  recovery(1002, '2026-03-02T09:05:00.000Z', 12, 63, 29.95),
+  recovery(1001, '2026-03-01T08:50:00.000Z', 50, 55, 50.5),
 ]
 
 const typical = {
@@ -177,16 +177,16 @@ const typical = {
   sleeps: page([
     sleep(
       '00000000-0000-4000-8000-00000000a002',
-      '2026-03-09T20:00:00.000Z',
-      '2026-03-09T20:40:00.000Z',
+      '2026-03-09T17:00:00.000Z',
+      '2026-03-09T17:40:00.000Z',
       true,
       0.5 * HOUR,
     ),
     // 7.125 h asleep: PowerShell rounds it to even, 7.12.
     sleep(
       '00000000-0000-4000-8000-00000000a001',
-      '2026-03-10T04:40:00.000Z',
-      '2026-03-10T12:40:00.000Z',
+      '2026-03-10T01:40:00.000Z',
+      '2026-03-10T09:40:00.000Z',
       false,
       3.875 * HOUR,
     ),
@@ -207,7 +207,7 @@ const empty = {
 
 // The latest recovery and cycle are still being scored, and the only sleep is a nap.
 const pendingRecovery = {
-  ...recovery(1101, '2026-04-02T12:00:00.000Z', 0, 0, 0),
+  ...recovery(1101, '2026-04-02T10:00:00.000Z', 0, 0, 0),
   score_state: 'PENDING_SCORE',
   score: null,
 }
@@ -216,17 +216,17 @@ const pending = {
   latestCycle: page([
     cycle({
       id: 1101,
-      start: '2026-04-02T04:00:00.000Z',
+      start: '2026-04-02T02:00:00.000Z',
       end: null,
-      offset: '-05:00',
+      offset: '-03:00',
       strain: null,
     }),
   ]),
   sleeps: page([
     sleep(
       '00000000-0000-4000-8000-00000000b001',
-      '2026-04-01T19:00:00.000Z',
-      '2026-04-01T19:30:00.000Z',
+      '2026-04-01T17:00:00.000Z',
+      '2026-04-01T17:30:00.000Z',
       true,
       0.4 * HOUR,
     ),
@@ -235,16 +235,16 @@ const pending = {
     page([
       cycle({
         id: 1101,
-        start: '2026-04-02T04:00:00.000Z',
+        start: '2026-04-02T02:00:00.000Z',
         end: null,
-        offset: '-05:00',
+        offset: '-03:00',
         strain: null,
       }),
       cycle({
         id: 1100,
-        start: '2026-04-01T04:10:00.000Z',
-        end: '2026-04-02T04:00:00.000Z',
-        offset: '-05:00',
+        start: '2026-04-01T02:10:00.000Z',
+        end: '2026-04-02T02:00:00.000Z',
+        offset: '-03:00',
         strain: 0.05,
       }),
     ]),

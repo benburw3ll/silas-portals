@@ -40,7 +40,7 @@ apps\desktop\dist\SilasPortals.exe                                              
 3. **Hotkey:** Win+Shift+W hides the scene's windows, and again shows them, without taking the focus.
    - **Command bar** (#504): its keys (the Settings page) open a small bar with the focus, centred on the monitor under the pointer and out of Alt+Tab and the taskbar; typing lists commands and Enter runs one; Escape, the keys again or a click elsewhere closes it. When another app holds the keys, the Settings page says "Taken by another app".
    - **Finding box** (#505): its keys (Super+Shift+F unless changed on the Settings page) open a one-line box with the focus, centred on the gate monitor; Enter saves and closes it, Escape or the keys again close it. The Settings page's Findings card lists it with a thumbnail that shows only the Silas Portals windows (no other app, not the hub, not the box), and `cli findings export <folder>` writes it to a folder you name.
-4. **Tray:** a left-click opens the hub; the menu shows "Core: running", and Open hub, Show/hide widgets and Quit work. Quit closes everything, and `shell.log` says core exited with code 0.
+4. **Tray:** a left-click opens the hub; the menu shows "Core: running", and Open hub, Show/hide the desktop and Quit work. Quit closes everything, and `shell.log` says core exited with code 0.
 5. **Second launch:** starting the exe again opens the hub (or brings it forward) with the focus, and the second process exits.
 6. **Killed shell:** end `SilasPortals.exe` in Task Manager. Its `node.exe` (core) and `msedgewebview2.exe` processes are gone within a second.
 7. **Crashed renderer:** end the `msedgewebview2.exe` renderer processes (`--type=renderer` on the command line). Every window reloads, and `shell.log` says so.
@@ -62,7 +62,7 @@ The scene is the only mode (ADR-0039): core reads every home as the scene in the
 8. **Command bar:** the strip's command bar control opens the bar, focused. A second click leaves it open, and the bar's keys still close it.
 9. **Monitors:** with the gate monitor set to a second monitor (the hub's Desktop page), unplug it: the scene comes to the primary whole. Plug it back in: the scene returns.
 10. **Scaling:** at 100%, 125% and 150%, and with the taskbar on each side, the strip, the tiles, the open body and the kept bodies are on-screen, and none overlaps another.
-11. **Tray:** core's status, Open hub, Show/hide widgets, Start with Windows, Restart core and Quit; no mode line, Arrange widgets or Tidy widgets.
+11. **Tray:** core's status, Open hub, Show/hide the desktop, Start with Windows, Restart core and Quit; no mode line, Arrange widgets or Tidy widgets.
 
 ## The scene (#395)
 

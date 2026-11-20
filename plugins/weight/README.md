@@ -4,9 +4,10 @@ Daily scale weigh-ins, ported from v0.1's weight widget. No AI.
 
 ## The widget
 
-The widget is in the Glass family at the dock column's width (340 px), as section 2 of the v1 screens design (`docs/design/v1-screens.md`) draws it:
+The body is shown in the console's pane, kept open beside the console, or on the hub screen as the portal's page (`docs/design/desktop-console.md`, sections 8 and 9). It passes `family="glass"` and takes the `console` family on where the page that shows it says so; its glance views are the free `line` (its state words and daily line, in the rail) and `trend`. Its parts, as section 2 of `docs/design/v1-screens.md` first drew them:
 
-- **Header:** the title, the status line ("Weighed today at 7:12 AM", or "No weigh-in today" in the warn tone) and the pin. Folded, it is the compact line: today's weight and the 7-day change, or "No weigh-in today".
+- **Header:** the title and the subtitle ("Weighed today at 7:12 AM", or "No weigh-in today" in the warn tone).
+- **One-line words** (`compact`, #295; nothing draws them since ADR-0039, when the rail's `line` glance took that place): today's weight and the 7-day change, or "No weigh-in today".
 - **Four stats in two rows of two:** Current (with the day it is from), Change 7d, Change 30d and Since start. A change is signed, in the good tone when the weight went down and the warn tone when it went up; with too little data a stat shows "--" and the reason ("no data yet", "need 7+ days" and so on).
 - **The sparkline:** the last 30 days of weigh-ins, with the high and low at its left and the first and last days under it. With fewer than two weigh-ins it is a flat empty line.
 - **The weigh-in box:** the field, the unit and the Log button. It asks before replacing today's weigh-in.
@@ -18,6 +19,15 @@ The widget is in the Glass family at the dock column's width (340 px), as sectio
 - **Want `weighInBy`:** "Weigh in by", a time of day; no goal by default. `met` is true for a day once that day has a weigh-in in `weight_entries`, for the day asked about, never today's state.
 - **Nudge `weight.weighIn`** (ADR-0033): at that time, if the day has no weigh-in, a room's lights lock in one colour; 45 minutes later a message names the weigh-in. It ends when `weight.logged` arrives and `met` is true for the nudge's day, on Not today, or when quiet hours start (`window: 'untilQuiet'`). It ships off, and so does its lock.
 - **Switching it on:** set "Weigh in by" under Portal masters on the hub's Silas page, then in the Nudges card switch the nudge on, its lock on, and choose the room. The lock runs only once the lights portal's lock action is Auto under Portal masters.
+
+## Telegram
+
+Answered by core without the assistant, so it costs no AI (ADR-0014, #680):
+
+- **`/weight 80.0`** saves today's weigh-in in the owner's unit, with the same checks, row, export and events as `weight.log`. A decimal comma works too. The reply gives the saved value and unit, the value it replaced if there was one, and the 7-day change (or "no weigh-in 7 days back"). Out of range, it answers with `weight.log`'s range line; anything that is not a number gets the usage line; neither saves.
+- **`/weight`** alone says where today stands: today's weigh-in and the 7-day change, or "No weigh-in yet today" with the last weigh-in's day.
+- **`weight 80.0` sent alone** (any case, spaces around) is claimed as `/weight 80.0`. A sentence, a unit after the number, two numbers or the keyword alone are left to Silas, and so is a bare number: it may answer Silas's own question.
+- Today only: another day goes through the widget or Silas. The weigh-in nudge's message names the command.
 
 ## Data and exports
 
