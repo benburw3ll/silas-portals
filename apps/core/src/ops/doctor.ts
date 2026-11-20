@@ -33,6 +33,7 @@ import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
 import { checkStatus } from '../plugins/status.ts'
 import { PortalSwitches } from '../plugins/switches.ts'
+import { readPortalFolders } from '../plugins/folders.ts'
 import { ProfileStore } from '../profile/store.ts'
 import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
@@ -391,6 +392,11 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
     } catch (err) {
       add('Export folders', 'fail', message(err))
     }
+    try {
+      await checkPortalFolders(db, add)
+    } catch (err) {
+      add('Portal folders', 'fail', message(err))
+    }
   }
   if (db !== null) {
     try {
@@ -454,6 +460,19 @@ async function checkExports(db: Db, add: Add, log: Logger): Promise<void> {
   if (missing.length === 0) add('Export folders', 'ok', folders.join(', '))
   else {
     add('Export folders', 'warn', `missing: ${missing.join(', ')}; exports there fail`)
+  }
+}
+
+/** The portals' own folders (ADR-0041), when the owner set any. Read-only. */
+async function checkPortalFolders(db: Db, add: Add): Promise<void> {
+  const folders = Object.entries(await readPortalFolders(db))
+  if (folders.length === 0) return
+  const missing = folders.filter(([, f]) => !existsSync(f))
+  const all = folders.map(([id, f]) => `${id}: ${f}`).join(', ')
+  if (missing.length === 0) add('Portal folders', 'ok', all)
+  else {
+    const names = missing.map(([id, f]) => `${id}: ${f}`).join(', ')
+    add('Portal folders', 'warn', `missing: ${names}; copies there fail`)
   }
 }
 

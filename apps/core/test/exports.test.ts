@@ -1,12 +1,14 @@
 // Plugins' one-way exports (ADR-0012): atomic writes into every export folder with a .bak, no
 // rewrite when nothing changed, and a failing folder that doesn't stop the others. Synthetic content only.
-import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { OWN_FOLDER } from '@silas/sdk'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { startCore } from '../src/core.ts'
+import { pluginFolder } from '../src/ops/plugins.ts'
 import { ExportService } from '../src/plugins/exports.ts'
-import { silentLogger, testApp, testConfig } from './helpers.ts'
+import { examplePlugin, silentLogger, testApp, testConfig } from './helpers.ts'
 
 let tmp: string
 let a: string
@@ -121,5 +123,54 @@ describe('GET /v1/profile and export folders', () => {
       profile: { exportFolders: null },
       exportFoldersInUse: [],
     })
+  })
+})
+
+describe("a portal's own folder (ADR-0041)", () => {
+  it('takes that portal’s copies straight in, and remove() deletes them everywhere', async () => {
+    const own = join(tmp, 'own')
+    await mkdir(own)
+    const ex = new ExportService({
+      folders: () => [a],
+      portalFolder: (id) => Promise.resolve(id === 'shelf' ? own : null),
+      log: silentLogger(),
+    })
+    const shelf = ex.forPlugin('shelf', 'Shelf')
+    expect(await shelf.write('one.jpg', 'x')).toEqual([
+      { folder: 0, status: 'written' },
+      { folder: OWN_FOLDER, status: 'written' },
+    ])
+    expect(await text(join(own, 'one.jpg'))).toBe('x')
+    expect(await text(join(a, 'Shelf', 'one.jpg'))).toBe('x')
+
+    // Another portal writes nothing there.
+    await ex.forPlugin('notes', 'Notes').write('two.csv', 'y')
+    expect(await readdir(own)).toEqual(['one.jpg'])
+
+    await shelf.remove('one.jpg')
+    await shelf.remove('one.jpg')
+    expect(await readdir(own)).toEqual([])
+    await expect(stat(join(a, 'Shelf', 'one.jpg'))).rejects.toThrow()
+  })
+
+  it('is set, shown and cleared only by the owner’s command, outside the data home', async () => {
+    const home = join(tmp, 'home')
+    const own = join(tmp, 'own')
+    await mkdir(own)
+    const config = testConfig(home)
+    // The command needs the home's database: a core makes it.
+    await (await startCore(config, { stdout: false })).stop('test')
+    const plugins = [examplePlugin]
+    expect(await pluginFolder(config, 'example', undefined, plugins)).toBeNull()
+    expect(await pluginFolder(config, 'example', own, plugins)).toBe(own)
+    expect(await pluginFolder(config, 'example', undefined, plugins)).toBe(own)
+    await expect(pluginFolder(config, 'example', 'relative', plugins)).rejects.toThrow(/full path/)
+    await expect(pluginFolder(config, 'example', join(tmp, 'nope'), plugins)).rejects.toThrow(
+      /isn't a folder/,
+    )
+    await expect(pluginFolder(config, 'example', home, plugins)).rejects.toThrow(/data home/)
+    await expect(pluginFolder(config, 'zorbulon', own, plugins)).rejects.toThrow(/No portal/)
+    expect(await pluginFolder(config, 'example', '--clear', plugins)).toBeNull()
+    expect(await pluginFolder(config, 'example', undefined, plugins)).toBeNull()
   })
 })

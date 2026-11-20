@@ -1,8 +1,15 @@
 // One-way exports (ADR-0012): readable copies of a plugin's data in the owner's export folders,
-// under "<folder>\<plugin name>\". Core writes them atomically, keeps a .bak of the previous
-// copy, and skips unchanged files.
+// under "<folder>\<plugin name>\", and straight into the portal's own folder when the owner set
+// one (ADR-0041). Core writes them atomically, keeps a .bak of the previous copy, and skips
+// unchanged files.
 
-/** What happened in one export folder, by its place in the owner's list (0 is the first). */
+/** An ExportResult's `folder` for the portal's own folder (ADR-0041). */
+export const OWN_FOLDER = -1
+
+/**
+ * What happened in one export folder, by its place in the owner's list (0 is the first), or in
+ * the portal's own folder (OWN_FOLDER).
+ */
 export interface ExportResult {
   folder: number
   status: 'written' | 'unchanged' | 'failed'
@@ -17,6 +24,12 @@ export interface PluginExports {
    * doesn't stop the others. Throws for a path that isn't relative.
    */
   write(path: string, data: string | Uint8Array): Promise<ExportResult[]>
+  /**
+   * Deletes `path` (and its .bak) wherever `write` puts it: every export folder and the portal's
+   * own folder. A file that isn't there is fine; one that can't be deleted is logged, not thrown.
+   * Throws only for a path that isn't relative.
+   */
+  remove(path: string): Promise<void>
   /** The file's bytes from the first export folder, or null when it isn't there (or none is set). */
   read(path: string): Promise<Uint8Array | null>
 }

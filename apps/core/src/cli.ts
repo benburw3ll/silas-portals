@@ -58,7 +58,7 @@ import {
   LegacyHomeError,
   legacyLines,
 } from './ops/legacy-home.ts'
-import { formatPlugin, listPlugins, switchPlugins } from './ops/plugins.ts'
+import { formatPlugin, listPlugins, pluginFolder, switchPlugins } from './ops/plugins.ts'
 import { listSecrets, setSecret } from './ops/secrets.ts'
 import {
   setTelegramMode,
@@ -99,6 +99,10 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   plugins enable | disable <id>...     Switch portals on or off for this home. Their data stays.
                                        A running core restarts by itself a few seconds later to
                                        apply it; core's own (assistant, telegram) stay on.
+  plugins folder <id> [<folder> | --clear]
+                                       Show, set or clear a portal's own folder (ADR-0041), a
+                                       full path outside the data home that must exist: the
+                                       portal writes plain copies there (Photos: each photo).
   layout list                          Each portal's cluster.
   layout scene show                    The desktop scene's settings: the gate's monitor, the
                                        portal order, slots, focus and kept bodies.
@@ -327,6 +331,16 @@ async function run(args: readonly string[]): Promise<number> {
 
   if (command === 'plugins' && sub === 'list' && rest.length === 0) {
     for (const p of await listPlugins(config)) console.log(formatPlugin(p).join('\n'))
+    return 0
+  }
+  if (command === 'plugins' && sub === 'folder' && (rest.length === 1 || rest.length === 2)) {
+    const id = rest[0] ?? ''
+    const folder = await pluginFolder(config, id, rest[1])
+    console.log(
+      folder === null
+        ? `No folder for ${id}: its copies stay in the data home.`
+        : `${id}'s folder: ${folder}`,
+    )
     return 0
   }
   if (command === 'plugins' && (sub === 'enable' || sub === 'disable') && rest.length > 0) {

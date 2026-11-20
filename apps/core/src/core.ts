@@ -62,6 +62,7 @@ import { adoptLegacyHome, adoptLegacyKey, legacyLines, type Keyring } from './op
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { BlobService } from './plugins/blobs.ts'
 import { ExportService } from './plugins/exports.ts'
+import { readPortalFolders } from './plugins/folders.ts'
 import { CallAudit } from './plugins/audit.ts'
 import { PluginHost } from './plugins/host.ts'
 import { LoopbackService, openInBrowser, type UrlOpener } from './plugins/loopback.ts'
@@ -348,7 +349,11 @@ async function startLocked(
       profile: () => profile.get(),
       home: config.home,
       db: db.plugins,
-      exports: new ExportService({ folders: () => profile.exportFolders(), log }),
+      exports: new ExportService({
+        folders: () => profile.exportFolders(),
+        portalFolder: async (id) => (await readPortalFolders(db))[id] ?? null,
+        log,
+      }),
       secrets,
       blobs: new BlobService({ dir: paths.blobs, log }),
       loopback: new LoopbackService({ log, open: opts.openUrl ?? openInBrowser }),
