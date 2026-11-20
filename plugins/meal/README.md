@@ -8,7 +8,7 @@ The coach's meal plan as a checklist for the meal day in progress: meals with th
 - **A check row per meal** due on the day: a circle, the meal's name and "2 of 3" (items done of due; optional items left out, unless the meal has nothing else). The circle ticks every item of the meal still open (on a finished meal it unticks them all); the name opens the meal's items, one meal at a time, each with its own tick and amount, and a food dragged onto another meal moves there. The pins are one more row at the end, "Supplements".
 - **The day's bar** under the rows: "3 of 4 meals" and the share of items done of due (optional items left out, as the streak counts them).
 - **In the desktop scene** (#388): the `dish` glyph and the glance view `next`, the first meal with items left and its "1 of 3", built by `nextMeal` in `glance.ts` from the rows the widget lists (`mealsOn`).
-- **Compact line:** the meals done today ("3 of 4"), the day and the streak.
+- **Status line (the `line` glance):** the meals done today ("3 of 4"), the day and the streak.
 - **Folded at the bottom:** This week (the week strip, where a tap shows or fixes another day; the training split; the last four weeks from `meal.recent`), Ask or change the plan (the AI box), and More (End day, the coach's PDF, Clear this week).
 - **On the portal's page** (the hub screen, #470): the same controls, nothing folded. The day's checklist on the left (the week strip that picks the day, the day's bar, then every meal open with its items; a meal's name still folds it away), and on the right, each under its heading, This week (the training split and the last four weeks), Ask or change the plan (the AI box, its reply under it) and More. Two columns from 900 px wide, one under it with the checklist first.
 - **No kilocalories.** The v1 mockup shows kilocalories per meal and for the day; the plan has none (items are text with an amount in brackets), so the rows and the bar count items. If the plan carries them later, the row's right side and the bar take them.
@@ -51,6 +51,17 @@ All three calls are Sonnet 5.5, charged to `core:meal` under the shared caps and
 - **Plan edits** (effort low, at most 8,000 tokens out): Claude sees the plan with its ids and keeps each kept or moved item's id. Ids it invents are replaced, and ticks for items it removed go (v0.1's Remap-Checks).
 - **The PDF** (effort medium, at most 8,000 tokens out) goes to Claude as a PDF, which it reads whole, text and pages, at up to 10 MB. v0.1 rendered up to 8 pages to images with Windows' PDF reader. Telegram can't send one, as in v0.1.
 - **Questions** (effort low, at most 2,000 tokens out) send what v0.1 sends: the plan, up to 120 history lines, the week's state and the question.
+
+## The reminder
+
+The portal master (ADR-0025) has two wants, both shipped as "no goal", and one nudge, shipped off (#782):
+
+- **`remindAt`** (a time of day, `HH:MM`): "Say what is still unticked at". **`remindOptional`** (a switch): "Include optional foods in the reminder".
+- **`meal.unticked`** ("Still unticked"): at the time set, a Telegram message with what is still unticked on the day's plan, and nothing on a complete or ended day. It is sent again 90 minutes later while something is still unticked, and the run ends after 120 minutes; it is held through quiet hours and counts against the nudge budget like every nudge (ADR-0033). A tick that completes the day ends it (`meal.checked`), and so does Done; Done ticks nothing.
+
+Switch it on with a time of your own, say 20:00: `cli masters set meal want.remindAt=20:00 nudge.meal.unticked=on`, or on the hub's portal page (Goals and times, Nudges). No time ships in code.
+
+What it says, built from the tables with no AI (`server/remind.ts`, through `knows.nudgeText`, #780): a heading with "3 of 8 left" (non-optional foods and due pins), one line per unticked food in the list's order, optional ones only with `remindOptional` on, then "Supplements:" with the unticked pins due, then the line naming `/check` and `/meal`. At most 600 characters: a long list is cut and says "… and N more". It stays silent (`met` is true, so the start is dodged or the repeat skipped) when the day was ended (End day or the 04:00 turn logged it) or every non-optional due entry is ticked. The run's day is the calendar's, so a time before 04:00 is about the meal day still in progress, the day before; on a day the portal isn't on (the stored day behind the calendar, nothing logged), the fallback text goes out. As with every alert, the text sent is kept as a note Silas sees on the owner's next message, so it knows what was said. Logs hold counts only, never a food.
 
 ## Events, jobs and commands
 

@@ -6,7 +6,10 @@ import styles from './ProgressBar.module.css'
 export interface ProgressBarProps {
   /** 0 to 100; null shows an empty bar ("no data yet"). */
   value: number | null
+  /** The bar's name, shown in the label row and read out for the meter. */
   label: string
+  /** The label row's text when it needs more than words (its numbers in `Num`, #751); else `label`. */
+  caption?: ReactNode
   /** The right of the label row, such as "64% left". */
   valueText?: ReactNode
   /** A line under the bar, such as "Resets Tue 9:00". */
@@ -17,13 +20,21 @@ export interface ProgressBarProps {
 }
 
 /** A labelled bar that fills smoothly, with a gradient in glass and a solid fill in panel. */
-export function ProgressBar({ value, label, valueText, meta, tone, className }: ProgressBarProps) {
+export function ProgressBar({
+  value,
+  label,
+  caption,
+  valueText,
+  meta,
+  tone,
+  className,
+}: ProgressBarProps) {
   const pct = value === null ? 0 : Math.min(100, Math.max(0, value))
   const t = tone ?? levelTone(pct)
   return (
     <div className={cx(styles.progress, className)}>
       <div className={styles.row}>
-        <span className={styles.label}>{label}</span>
+        <span className={styles.label}>{caption ?? label}</span>
         {valueText !== undefined && <span className={styles.value}>{valueText}</span>}
       </div>
       <div

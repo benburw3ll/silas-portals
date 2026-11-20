@@ -706,10 +706,20 @@ export class NudgeEngine {
     let went = false
     if (step.kind === 'message') {
       const first = ladder.findIndex((x) => x.kind === 'message') === i
-      const status = await this.#steps.message(row, this.#defs.get(row.name), d.nudge, step, first)
-      went = status === 'sent'
-      if (status === 'no-telegram')
-        this.#track('message', (tx) => this.#tracking.noTelegram(tx, row.id))
+      const text = await this.#nudgeText(d, row)
+      if (text === '') {
+        // Nothing to say now (#780): the step didn't go, and the ladder goes on.
+        this.#steps.skip(row, 'message', 'nothing to say')
+      } else if (text !== null && !(await this.#stillOpen(row))) {
+        // A press while the hook ran (up to a second) ended the run: nothing goes out after it.
+        this.#steps.skip(row, 'message', 'ended')
+      } else {
+        const def = this.#defs.get(row.name)
+        const status = await this.#steps.message(row, def, text ?? d.nudge.text, step, first)
+        went = status === 'sent'
+        if (status === 'no-telegram')
+          this.#track('message', (tx) => this.#tracking.noTelegram(tx, row.id))
+      }
     } else if (step.kind === 'cue') {
       went = await this.#steps.cue(row, step.strength, s)
     } else if (step.kind === 'voice') {
@@ -723,6 +733,33 @@ export class NudgeEngine {
     }
     if (went) this.#track('step', (tx) => this.#tracking.sent(tx, row.id, now))
     return written
+  }
+
+  /**
+   * The portal's text for a run's message step now (#780): a string to send, '' for nothing to
+   * say, or null for the declared text (no hook, or one that answered null, was late or failed:
+   * `hook()` logs the plugin's id and the error's name only). Logs the status, never the text.
+   */
+  async #nudgeText(d: Declared, row: Row): Promise<string | null> {
+    const nudgeText = d.plugin.knows?.nudgeText
+    if (nudgeText === undefined) return null
+    const run = { nudge: row.name, key: row.key, day: row.day }
+    const answer = await hook(this.#host, this.#log, d.plugin.manifest.id, 'nudgeText', (ctx) =>
+      nudgeText(run, ctx),
+    )
+    if (typeof answer === 'string') return answer
+    this.#log.info({ nudge: row.name, step: 'message', status: 'fallback' }, 'nudge text declared')
+    return null
+  }
+
+  /** Whether the run is still open now (a press may have ended it while a hook ran). */
+  async #stillOpen(row: Row): Promise<boolean> {
+    const [open] = await this.#db.orm
+      .select({ id: nudges.id })
+      .from(nudges)
+      .where(and(eq(nudges.id, row.id), eq(nudges.state, 'open')))
+      .limit(1)
+    return open !== undefined
   }
 
   /**
