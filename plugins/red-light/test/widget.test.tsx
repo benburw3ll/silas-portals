@@ -290,6 +290,9 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
       lock('Other Goal', [], { name: 'example-portal.goalB', lock: false }),
     ])
     await screen.findByText('Example Lamp')
+    // The count of rules in the number face, in its own span (desktop-console.md, section 3).
+    const count = screen.getByRole('region', { name: 'Rules' }).querySelector('h3 span span')
+    expect(count?.textContent).toBe('3')
     // One row a rule: the goal, when, the bulb and its room, its state as a chip, Delete.
     expect(rows(t.view)).toEqual([
       'armed: Example Goalby 10:00Example Lamp · WorkshopArmedDelete',

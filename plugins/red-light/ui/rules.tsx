@@ -8,7 +8,7 @@
 // name is rendered as text.
 import { CoreError, type CoreClient } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { Button, useWidgetPage } from '@silas/ui'
+import { Button, Num, useWidgetPage } from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { z } from 'zod'
 import { draftRule } from '../contract.ts'
@@ -955,7 +955,10 @@ export function Rules({
   const rulesPart = (
     <section aria-label="Rules" data-rules="" style={{ display: 'grid', gap: 8, minWidth: 0 }}>
       <h3 style={heading}>
-        Rules <span style={muted}>{ruled}</span>
+        Rules{' '}
+        <span style={muted}>
+          <Num>{ruled}</Num>
+        </span>
       </h3>
       {lock !== null && lock.why !== null && (ruled > 0 || roomRules.length > 0) && (
         <LockLine why={lock.why} changed={reload} />
