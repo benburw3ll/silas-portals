@@ -10,6 +10,9 @@ export const manifest = defineManifest({
   // Words besides the name that mean this portal; the owner's area names come from `terms`.
   // Never a word another portal owns (Presence has "home").
   keywords: ['list', 'task', 'chore', 'timer', 'do next', 'focus', 'todo', 'to-do'],
+  // The light automations (server/automations.ts, shipped off) set a room through the lights
+  // portal when a block or a break starts, and list its rooms for their room setting.
+  uses: ['hue.apply', 'hue.rooms'],
   // Its face in the desktop scene (#388): the console's strip reads the first `due` view, so
   // `now` (what is on now or next, ../glance.ts) comes first; `card` is the widget's own timer
   // card (ADR-0032), drawn by ui/index.tsx's `cards.card`.

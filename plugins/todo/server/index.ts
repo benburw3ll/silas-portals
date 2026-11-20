@@ -58,6 +58,7 @@ import {
 import { nowGlance, NOW_VIEW } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { nextUpAlert, timeUpAlert } from './alerts.ts'
+import { automations } from './automations.ts'
 import { loadBoard, pickedRows, rotationState } from './board.ts'
 import { dailyLine } from './daily.ts'
 import { askForInsights, latestInsights, shrinkSteps } from './insights.ts'
@@ -223,6 +224,7 @@ export default definePlugin({
   ],
   events: [updated, added, taskDone, timerStarted, timeUp, timerEnded],
   alerts: [timeUpAlert, nextUpAlert],
+  automations,
   jobs: [
     defineJob({
       name: 'todo.tick',
