@@ -40,4 +40,11 @@ describe('readBoot', () => {
     )
     await expect(readBoot()).rejects.toThrow('No core.json: start the dev core first.')
   })
+
+  it('says the dev server has no core when its error page isn’t JSON', async () => {
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve(new Response('<!doctype html><p>Internal error</p>', { status: 500 })),
+    )
+    await expect(readBoot()).rejects.toThrow(new BootError('The dev server has no core to offer.'))
+  })
 })
