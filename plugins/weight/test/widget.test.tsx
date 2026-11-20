@@ -134,10 +134,12 @@ describe('the Weight widget', () => {
     expect(days.map((el) => el.textContent)).toEqual(['2/4', '3/5'])
   })
 
-  it('says when today was weighed', async () => {
+  it('says when today was weighed, on the owner’s clock', async () => {
     const today = { weight: 123.4, loggedAt: '2026-03-05T13:10:00.000Z' }
-    show(new MockCore().handle(dashboard, () => data({ todayEntry: today })))
-    await screen.findByText(/^Weighed today at /)
+    const mock = new MockCore().handle(dashboard, () => data({ todayEntry: today }))
+    mock.owner = { ...mock.owner, timeZone: 'Asia/Tokyo' }
+    show(mock)
+    await screen.findByText('Weighed today at 10:10 PM')
   })
 
   it('sets no width wider than the column', async () => {
