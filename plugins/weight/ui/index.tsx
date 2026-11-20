@@ -511,7 +511,7 @@ function LogBox({ data }: { data: Data }) {
         inputMode="decimal"
         maxLength={6}
         // The latest weight shows the format and where the owner left off (#832).
-        placeholder={data.current === null ? unit : f1(data.current.weight)}
+        placeholder={data.current === null ? undefined : f1(data.current.weight)}
         value={text}
         style={box}
         onChange={(e) => {
