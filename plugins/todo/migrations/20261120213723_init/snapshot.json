@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "64451f50-e4da-47dd-8512-2e5d705ab5f7",
+  "id": "4a4be974-3f43-421c-b98f-353d52695020",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -199,6 +199,16 @@
       "entityType": "columns"
     },
     {
+      "table": "todo_insights",
+      "name": "updated_at",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "todo_notes",
       "name": "id",
       "type": "text",
@@ -231,6 +241,16 @@
     {
       "table": "todo_notes",
       "name": "created_at",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "todo_notes",
+      "name": "updated_at",
       "type": "text",
       "notNull": true,
       "autoincrement": false,
@@ -369,6 +389,26 @@
       "entityType": "columns"
     },
     {
+      "table": "todo_sessions",
+      "name": "created_at",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "todo_sessions",
+      "name": "updated_at",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "todo_settings",
       "name": "id",
       "type": "integer",
@@ -425,6 +465,16 @@
       "notNull": true,
       "autoincrement": false,
       "default": "'[]'",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "todo_settings",
+      "name": "created_at",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
       "generated": null,
       "entityType": "columns"
     },
@@ -491,6 +541,16 @@
     {
       "table": "todo_suggestions",
       "name": "created_at",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "todo_suggestions",
+      "name": "updated_at",
       "type": "text",
       "notNull": true,
       "autoincrement": false,

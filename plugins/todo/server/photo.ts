@@ -125,6 +125,7 @@ export async function adviseFromPhoto(ctx: PluginContext, input: PhotoInput): Pr
     tips: JSON.stringify(advice.tips),
     tasks: JSON.stringify(advice.tasks),
     createdAt: at,
+    updatedAt: at,
     addedAt: null,
   })
   ctx.log.info(
@@ -173,6 +174,6 @@ export async function suggestionById(
 export async function markSuggestionAdded(ctx: PluginContext, id: string): Promise<void> {
   await ctx.db
     .update(suggestions)
-    .set({ addedAt: ctx.now().toISOString() })
+    .set({ addedAt: ctx.now().toISOString(), updatedAt: ctx.now().toISOString() })
     .where(and(eq(suggestions.id, id), isNull(suggestions.addedAt)))
 }

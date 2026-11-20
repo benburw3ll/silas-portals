@@ -69,6 +69,8 @@ export const sessions = sqliteTable(
     timeUpAt: text('time_up_at'),
     /** When the overtime check-in went out. */
     overAt: text('over_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
   },
   (t) => [index('todo_sessions_day').on(t.day)],
 )
@@ -90,6 +92,7 @@ export const notes = sqliteTable('todo_notes', {
   /** 'widget' or 'silas'. */
   source: text('source').notNull(),
   createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
 })
 
 /** What Claude made of a photo: kept so a Telegram button can add its tasks later. Never the photo. */
@@ -102,6 +105,7 @@ export const suggestions = sqliteTable('todo_suggestions', {
   tips: text('tips').notNull(),
   tasks: text('tasks').notNull(),
   createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
   addedAt: text('added_at'),
 })
 
@@ -112,6 +116,7 @@ export const insights = sqliteTable('todo_insights', {
   body: text('body').notNull(),
   model: text('model').notNull(),
   createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
 })
 
 /** The owner's timer settings: one row, id 1. Missing until the owner changes one. */
@@ -124,5 +129,6 @@ export const settings = sqliteTable('todo_settings', {
   dayCap: integer('day_cap'),
   /** JSON array of { kind, until }. */
   muted: text('muted').notNull().default('[]'),
+  createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })

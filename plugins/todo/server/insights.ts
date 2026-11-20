@@ -152,7 +152,7 @@ export async function askForInsights(ctx: PluginContext): Promise<Insights> {
   const at = ctx.now().toISOString()
   await ctx.db
     .insert(insights)
-    .values({ id, body: JSON.stringify(body), model: reply.model, createdAt: at })
+    .values({ id, body: JSON.stringify(body), model: reply.model, createdAt: at, updatedAt: at })
   ctx.log.info(
     {
       insight: id,

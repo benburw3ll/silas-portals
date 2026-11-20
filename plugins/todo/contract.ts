@@ -262,7 +262,7 @@ const minutes = z
   .int()
   .min(1)
   .max(MAX_BLOCK_MINUTES)
-  .describe('How many minutes a block on it takes, such as 15 for "sort the mail for 15 minutes".')
+  .describe('The block length in minutes, such as 15.')
 const taskId = z.string().min(1).max(64).describe('The task id, from todo_board or todo_next.')
 
 // ---------------------------------------------------------------------------------------------
@@ -319,9 +319,10 @@ export const insights = defineAction({
   name: 'todo.insights',
   label: 'Last insights',
   description:
-    'The last "what am I missing" read-out the owner asked for in the widget: things missed, time savers and things to try. Null when there is none yet.',
+    'The last "what am I missing" read-out the owner asked for in the widget: things missed, time savers and things to try. Null when there is none yet. The widget only.',
   input: z.object({}),
   output: Insights.nullable(),
+  tool: false,
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -331,7 +332,7 @@ export const add = defineAction({
   name: 'todo.add',
   label: 'Add a task',
   description:
-    'Adds one task to the to-do list, with an optional area, block length, note, repeat and start day. Returns the task. Use it when the owner says to add or remember to do something.',
+    'Adds one task to the to-do list, with an optional area, block length, note, repeat and start day. Returns the task. Use it when the owner says to add or remember to do something. To start on it now with a timer, call todo_start instead.',
   input: z.object({
     title: z.string().min(1).max(MAX_TITLE_CHARS).describe('What to do, in a few words.'),
     area: areaRef.optional(),
@@ -374,7 +375,7 @@ export const addMany = defineAction({
       .string()
       .max(64)
       .optional()
-      .describe('The photo suggestion these came from, if any.'),
+      .describe('Set only by the widget and Telegram buttons; leave it out.'),
   }),
   output: z.object({ added: z.array(Task) }),
   mutates: true,
@@ -393,7 +394,10 @@ export const update = defineAction({
       .max(MAX_AREA_NAME_CHARS)
       .optional()
       .describe('The new area by name or id; an empty string takes it out of any area.'),
-    minutes: minutes.nullable().optional(),
+    minutes: minutes
+      .nullable()
+      .optional()
+      .describe("The new block length; null takes the area's or the owner's default."),
     note: z.string().max(MAX_NOTE_CHARS).optional().describe('The new note.'),
     repeatDays: z
       .int()
@@ -416,8 +420,16 @@ export const done = defineAction({
   name: 'todo.done',
   label: 'Mark done',
   description:
-    'Marks a task done (and ends its timer if one runs). A repeating chore comes back after its interval. Returns the task and, for a repeat, its next one.',
-  input: z.object({ id: taskId }),
+    'Marks a task done, by id or by its title (and ends its timer if one runs). A repeating chore comes back after its interval. Returns the task and, for a repeat, its next one.',
+  input: z.object({
+    id: taskId.optional(),
+    title: z
+      .string()
+      .min(1)
+      .max(MAX_TITLE_CHARS)
+      .optional()
+      .describe('The open task to mark done, by its title, when there is no id.'),
+  }),
   output: z.object({ task: Task, repeat: Task.nullable() }),
   mutates: true,
 })
@@ -500,7 +512,7 @@ export const removeArea = defineAction({
   label: 'Delete an area',
   description:
     'Deletes a to-do area. Its tasks stay on the list, in no area. Returns whether one was deleted.',
-  input: z.object({ area: areaRef }),
+  input: z.object({ area: areaRef.describe('The area to delete, by its name or id.') }),
   output: z.object({ removed: z.boolean() }),
   mutates: true,
   risk: 'delete',
@@ -552,7 +564,7 @@ export const stop = defineAction({
     'Ends the running block: "done" also marks its task done, "switched" moves on, "stopped" just stops. Returns the block and the next pick.',
   input: z.object({
     outcome: z
-      .enum(SESSION_OUTCOMES)
+      .enum(['done', 'switched', 'stopped'])
       .default('stopped')
       .describe('How it ended: done, switched or stopped.'),
   }),
@@ -578,7 +590,7 @@ export const setLanes = defineAction({
     "Sets today's lanes: the one to three areas the rotation draws from today, by name or id. An empty list hands the pick back to the rotation. Returns the lanes as area ids.",
   input: z.object({
     areas: z
-      .array(areaRef)
+      .array(areaRef.describe('An area for today, by its name or id.'))
       .max(MAX_LANES)
       .describe('The areas for today, at most three; empty lets the rotation pick.'),
   }),
@@ -634,7 +646,7 @@ export const remember = defineAction({
   name: 'todo.remember',
   label: 'Keep a note',
   description:
-    'Keeps a note about how the owner works or what they tend to forget, such as "the bins go out on Tuesday night". Patterns and the insights read them. Returns the note.',
+    'Keeps a note about how the owner works best, such as "admin goes better before noon"; patterns and the insights read them. Not for things to do: those are todo_add. Returns the note.',
   input: z.object({
     text: z.string().min(1).max(300).describe('The note, in one sentence.'),
   }),

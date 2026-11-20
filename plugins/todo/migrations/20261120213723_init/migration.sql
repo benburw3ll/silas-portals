@@ -20,14 +20,16 @@ CREATE TABLE `todo_insights` (
 	`id` text PRIMARY KEY,
 	`body` text NOT NULL,
 	`model` text NOT NULL,
-	`created_at` text NOT NULL
+	`created_at` text NOT NULL,
+	`updated_at` text NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE `todo_notes` (
 	`id` text PRIMARY KEY,
 	`text` text NOT NULL,
 	`source` text NOT NULL,
-	`created_at` text NOT NULL
+	`created_at` text NOT NULL,
+	`updated_at` text NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE `todo_sessions` (
@@ -43,7 +45,9 @@ CREATE TABLE `todo_sessions` (
 	`ended_at` text,
 	`outcome` text,
 	`time_up_at` text,
-	`over_at` text
+	`over_at` text,
+	`created_at` text NOT NULL,
+	`updated_at` text NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE `todo_settings` (
@@ -53,6 +57,7 @@ CREATE TABLE `todo_settings` (
 	`chime` integer NOT NULL,
 	`day_cap` integer,
 	`muted` text DEFAULT '[]' NOT NULL,
+	`created_at` text NOT NULL,
 	`updated_at` text NOT NULL
 );
 --> statement-breakpoint
@@ -63,6 +68,7 @@ CREATE TABLE `todo_suggestions` (
 	`tips` text NOT NULL,
 	`tasks` text NOT NULL,
 	`created_at` text NOT NULL,
+	`updated_at` text NOT NULL,
 	`added_at` text
 );
 --> statement-breakpoint

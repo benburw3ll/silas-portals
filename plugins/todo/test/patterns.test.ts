@@ -36,6 +36,8 @@ function block(
     endsAt: iso(day, hour, planned),
     endedAt: iso(day, hour, actual),
     outcome,
+    createdAt: iso(day, hour),
+    updatedAt: iso(day, hour, actual),
   }
 }
 
@@ -79,7 +81,7 @@ async function month() {
     ].map(([id = '', name = ''], sort) => ({
       id,
       name,
-      color: 'green',
+      color: 'sage',
       sort,
       createdAt: at,
       updatedAt: at,

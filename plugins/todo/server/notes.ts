@@ -41,12 +41,8 @@ export async function addNote(
       409,
     )
   }
-  const row: NoteRow = {
-    id: randomUUIDv7(),
-    text: clean,
-    source,
-    createdAt: ctx.now().toISOString(),
-  }
+  const at = ctx.now().toISOString()
+  const row: NoteRow = { id: randomUUIDv7(), text: clean, source, createdAt: at, updatedAt: at }
   await ctx.db.insert(notes).values(row)
   ctx.log.info({ note: row.id, source }, 'note kept')
   return toNote(row)
