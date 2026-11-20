@@ -523,6 +523,7 @@ export const deleteTheme = defineAction({
   input: z.object({ id: ThemeId }),
   output: z.object({ deleted: z.boolean() }),
   mutates: true,
+  risk: 'delete',
   tool: false,
 })
 

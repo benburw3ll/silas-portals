@@ -3,6 +3,7 @@
 // off. The bridge's group ids and names only. hue_holds: hue.lightFor's rooms (#160).
 // hue_locks and hue_lock_rooms: room and set locks with their snapshots (#489, #642).
 // hue_kept_lights: saved states a lock's restore gave up on, until put back or a week (#656).
+// hue_themes: the owner's own light themes; hue_effects: running animations (#938).
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 export const onSince = sqliteTable('hue_onsince', {
@@ -104,4 +105,58 @@ export const lockRooms = sqliteTable('hue_lock_rooms', {
   snapshot: text('snapshot', { mode: 'json' }).$type<Record<string, SnapLight>>().notNull(),
   /** UTC. */
   takenAt: text('taken_at').notNull(),
+})
+
+/**
+ * The owner's own light themes (#938): `own-<n>`, after the built-in ones in presets.ts. Colours
+ * as JSON `["#rrggbb", …]` (at most six), a white in kelvin and a brightness in percent.
+ */
+export const themes = sqliteTable('hue_themes', {
+  /** `own-<n>`. */
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  colors: text('colors', { mode: 'json' }).$type<string[]>().notNull(),
+  /** 2000–6500. */
+  kelvin: integer('kelvin').notNull(),
+  /** 1–100 %. */
+  brightness: integer('brightness').notNull(),
+  /** UTC. */
+  updatedAt: text('updated_at').notNull(),
+})
+
+/** What an animation keeps beside its snapshot (#938): its lights in turn and its palette. */
+export interface EffectState {
+  /** The lights it animates, in the bridge's order for the room. */
+  order: string[]
+  /** drift: the theme's colours, white and brightness (1–254), copied when it started. */
+  colors?: string[]
+  kelvin?: number
+  /** drift: the theme's brightness; breathe: the room's own level it swells and fades around. */
+  bri?: number
+  /** breathe: no light was on when it started, so it turns the room on. */
+  wake?: boolean
+}
+
+/**
+ * A room's running animation (#938): one row per room or zone ("0" is every light), until it is
+ * stopped or ends. `snapshot` is its lights as they were before the first animation of a run
+ * changed them (a new animation in its place keeps it), as JSON `{ "<light id>": SnapLight }`.
+ * The job steps every row, so an animation picks up again after a restart. Ids, times, numbers
+ * and the lights' own states only.
+ */
+export const effects = sqliteTable('hue_effects', {
+  /** The bridge's id for the room or zone, or "0". */
+  room: text('room').primaryKey(),
+  effect: text('effect', {
+    enum: ['drift', 'aurora', 'breathe', 'candle', 'party', 'colorloop', 'sunrise'],
+  }).notNull(),
+  /** drift's theme id; null for the others. */
+  theme: text('theme'),
+  speed: text('speed', { enum: ['slow', 'medium', 'fast'] }).notNull(),
+  /** UTC. */
+  startedAt: text('started_at').notNull(),
+  /** UTC: when it ends by itself (sunrise, or `minutes`); null while it runs until stopped. */
+  endsAt: text('ends_at'),
+  snapshot: text('snapshot', { mode: 'json' }).$type<Record<string, SnapLight>>().notNull(),
+  state: text('state', { mode: 'json' }).$type<EffectState>().notNull(),
 })

@@ -68,7 +68,7 @@ type Target =
   | { kind: 'dim'; body: Record<string, unknown> }
   | { kind: 'none' }
 
-const SnapLightSchema = z.object({
+export const SnapLightSchema = z.object({
   on: z.boolean(),
   bri: z.number().optional(),
   colormode: z.string().optional(),
@@ -137,7 +137,7 @@ const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(ma
 const has = (snapshot: Record<string, SnapLight>, id: string) => Object.hasOwn(snapshot, id)
 
 /** The fields a restore puts back, as a light reports them. */
-function snapOf(st: LightState): SnapLight {
+export function snapOf(st: LightState): SnapLight {
   const out: SnapLight = { on: st.on }
   if (st.bri !== undefined) out.bri = st.bri
   if (st.colormode !== undefined) out.colormode = st.colormode
@@ -210,7 +210,7 @@ function restored(st: LightState, s: SnapLight): boolean {
  * The write that puts a light back: its colour mode's own fields and brightness. An off light
  * gets them too as it turns off, so it comes on next time as it was, not in the lock's colour.
  */
-function restoreBody(s: SnapLight): Record<string, unknown> {
+export function restoreBody(s: SnapLight): Record<string, unknown> {
   const body: Record<string, unknown> = { on: s.on }
   if (s.bri !== undefined) body.bri = clamp(s.bri, 1, 254)
   const mode = modeOf(s)

@@ -6,6 +6,8 @@
 // - Room locks (#489) live in lock.ts: the poll keeps each locked room in its colour.
 // - Sensors (#511): the poll reads motion sensors and buttons after the lights, and sends
 //   hue.motion and hue.buttonPressed for what is new since the last poll.
+// - Themes and animations (#938) live in themes.ts and effects.ts: the job hue.effects steps the
+//   running animations every second, and any other change to their lights ends them first.
 // Logs carry counts, states and sensor ids only, never room, light or sensor names.
 import {
   ActionError,
@@ -25,9 +27,11 @@ import { z } from 'zod'
 import { stateHex } from '../colour.ts'
 import {
   apply,
+  applyTheme,
   buttonPressed,
   cue,
   dashboard,
+  deleteTheme,
   lightFor,
   lights as lightsList,
   lock,
@@ -37,9 +41,13 @@ import {
   paint,
   rooms,
   roomSwitched,
+  saveTheme,
   sensors,
   set,
+  startEffect,
   status,
+  stopEffect,
+  themes as themesList,
   unlock,
   unlockAll,
   updated,
@@ -48,6 +56,7 @@ import {
 import { manifest } from '../manifest.ts'
 import { automations } from './automations.ts'
 import { dailyLine } from './daily.ts'
+import { createEffects, TICK_SCHEDULE } from './effects.ts'
 import { createLocks } from './lock.ts'
 import { bridgeConfig, openBridge, type BridgeScene, type Fetch, type HueBridge } from './bridge.ts'
 import {
@@ -73,6 +82,8 @@ import {
 } from './model.ts'
 import { miredsFor, xyFor } from './paint.ts'
 import { holds, onSince } from './schema.ts'
+import { roomLightIds, sendPaced } from './send.ts'
+import { createThemes, themePuts } from './themes.ts'
 
 /** A sensor's bridge id, as the v1 API numbers them. */
 const SENSOR_ID = /^\d{1,4}$/
@@ -180,6 +191,8 @@ export function huePlugin(opts: HueOptions = {}) {
 
   const bridgeFor = (ctx: PluginContext) => openBridge(ctx, fetchFn)
   const roomLocks = createLocks(bridgeFor)
+  const themes = createThemes()
+  const animations = createEffects({ bridgeFor, locks: roomLocks, sleep, findTheme: themes.find })
 
   /**
    * The poll's sensor part (#511), after the lights and in its own try: a failed `/sensors` read
@@ -380,6 +393,7 @@ export function huePlugin(opts: HueOptions = {}) {
         ;[g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
       }
       groups = g
+      animations.observe(lights, ctx.now().getTime())
       const sceneList = await readScenes(ctx, bridge, opts.scenes === true)
       await track(ctx, g)
       next = dashboardOf({
@@ -389,6 +403,7 @@ export function huePlugin(opts: HueOptions = {}) {
         onSince: new Map((await roomRows(ctx)).map((r) => [r.room, r.since])),
         updatedAt: ctx.now().toISOString(),
         error: null,
+        effects: await animations.running(ctx),
       })
       lastFailure = null
     } catch (err) {
@@ -408,6 +423,7 @@ export function huePlugin(opts: HueOptions = {}) {
             }
           : { ...last }
       next.error = err.message
+      next.effects = await animations.running(ctx)
       lastFailure = err.code
     }
     last = next
@@ -451,6 +467,7 @@ export function huePlugin(opts: HueOptions = {}) {
       const name = await roomName(ctx, key)
       if (button === 'off') {
         const bridge = await bridgeFor(ctx)
+        await animations.release(ctx, bridge, { room: key })
         const error = await bridge.put(`/groups/${key}/action`, { on: false })
         if (error !== null)
           throw new ActionError('bridge_refused', `Couldn't turn off ${name}: ${error}`)
@@ -525,6 +542,14 @@ export function huePlugin(opts: HueOptions = {}) {
         }
         if (Object.keys(body).length === 0)
           throw new ActionError('nothing_to_change', 'Nothing to change')
+        // A running animation over these lights would undo the change: it ends first.
+        await animations.release(
+          ctx,
+          bridge,
+          hit.kind === 'group'
+            ? { room: hit.id, lights: groups[hit.id]?.lights ?? [] }
+            : { lights: [hit.id] },
+        )
         const path = hit.kind === 'group' ? `/groups/${hit.id}/action` : `/lights/${hit.id}/state`
         const error = await bridge.put(path, body)
         if (error !== null) throw new ActionError('bridge_refused', error, 422)
@@ -616,6 +641,9 @@ export function huePlugin(opts: HueOptions = {}) {
           else plans.push({ id, name, body: { ...body, transitiontime: 4 } })
         }
         const errors = new Map<string, string>()
+        if (plans.length > 0) {
+          await animations.release(ctx, bridge, { lights: plans.map((p) => p.id) })
+        }
         for (const p of plans) {
           // A light the bridge refuses, or that it couldn't be reached for, doesn't stop the rest.
           try {
@@ -679,6 +707,7 @@ export function huePlugin(opts: HueOptions = {}) {
         })
         let changed = 0
         let skipped = 0
+        await animations.release(ctx, bridge, { lights: reply.output.lights.map((x) => x.id) })
         for (const x of reply.output.lights) {
           const light = lights[x.id]
           if (light === undefined || light.state.reachable === false) {
@@ -731,6 +760,7 @@ export function huePlugin(opts: HueOptions = {}) {
           throw new ActionError('nothing_to_change', 'Nothing to change')
         // A colour or brightness turns the light on, as the bridge expects.
         if (body.on === undefined && body.scene === undefined) body.on = true
+        await animations.release(ctx, bridge, kind === 'room' ? { room: id } : { lights: [id] })
         const path = kind === 'room' ? `/groups/${id}/action` : `/lights/${id}/state`
         const error = await bridge.put(path, body)
         if (error !== null) throw new ActionError('bridge_refused', error, 422)
@@ -819,7 +849,45 @@ export function huePlugin(opts: HueOptions = {}) {
       implement(lock, (input, ctx) => roomLocks.lock(input, ctx)),
       implement(unlock, ({ key }, ctx) => roomLocks.unlock(key, ctx)),
       implement(unlockAll, (_input, ctx) => roomLocks.unlockAll(ctx)),
-      implement(cue, ({ room, strength }, ctx) => roomLocks.cue(room, strength, ctx)),
+      implement(cue, async ({ room, strength }, ctx) => {
+        await animations.release(ctx, await bridgeFor(ctx), { room })
+        return await roomLocks.cue(room, strength, ctx)
+      }),
+
+      // Light themes and animations (#938): themes.ts and effects.ts.
+      implement(themesList, (_input, ctx) => themes.list(ctx)),
+      implement(applyTheme, async ({ room, theme: id }, ctx) => {
+        const theme = await themes.find(ctx, id)
+        if (theme === null) throw new ActionError('unknown_theme', 'There is no such theme.', 404)
+        const bridge = await bridgeFor(ctx)
+        const [groups, lights] = await Promise.all([bridge.groups(), bridge.lights()])
+        const ids = roomLightIds(room, groups, lights)
+        if (ids === null) throw new ActionError('not_found', 'No such room or zone.', 404)
+        if ((await roomLocks.lockedTest(ctx))(room, ids)) {
+          throw new ActionError(
+            'locked',
+            'That room is under a lock: its lights stay as they are until the lock ends.',
+            409,
+          )
+        }
+        await animations.release(ctx, bridge, { room, lights: ids })
+        const puts = themePuts(theme, ids, lights)
+        const refused = await sendPaced(bridge, puts, sleep)
+        ctx.log.info({ room, lights: puts.length, refused }, 'theme applied')
+        return await refresh(ctx)
+      }),
+      implement(saveTheme, (input, ctx) => themes.save(input, ctx)),
+      implement(deleteTheme, ({ id }, ctx) => themes.remove(id, ctx)),
+      implement(startEffect, async (input, ctx) => {
+        const out = await animations.start(input, ctx)
+        if (out.started) await refresh(ctx)
+        return out
+      }),
+      implement(stopEffect, async ({ room, restore }, ctx) => {
+        const out = await animations.stop(room, restore, ctx)
+        if (out.stopped) await refresh(ctx)
+        return out
+      }),
 
       implement(rooms, async (_input, ctx) => {
         const groups = await (await bridgeFor(ctx)).groups()
@@ -897,6 +965,16 @@ export function huePlugin(opts: HueOptions = {}) {
           if (lastFailure === null) await readSensors(ctx)
         },
       }),
+      defineJob({
+        name: 'hue.effects',
+        description:
+          "Steps the running light animations every second, within the bridge's limits; does nothing while none runs.",
+        schedule: TICK_SCHEDULE,
+        catchUp: false,
+        quiet: true,
+        timeoutMs: 30_000,
+        run: (ctx) => animations.tick(ctx),
+      }),
     ],
     commands: [
       defineCommand({
@@ -921,6 +999,7 @@ export function huePlugin(opts: HueOptions = {}) {
             }
           }
           if (/^(on|off)$/i.test(a)) {
+            await animations.release(ctx, bridge, 'all')
             const error = await bridge.put('/groups/0/action', { on: /^on$/i.test(a) })
             await refresh(ctx)
             return { text: error === null ? `💡 Lights ${a.toLowerCase()}` : `Hue error: ${error}` }
@@ -928,6 +1007,7 @@ export function huePlugin(opts: HueOptions = {}) {
           const found = findSceneByName(await bridge.scenes(), a)
           if (found === null) return { text: `No scene matching "${a}"` }
           const [id, s] = found
+          await animations.release(ctx, bridge, { room: s.group ?? '0' })
           const error = await bridge.put(`/groups/${s.group ?? '0'}/action`, { scene: id })
           await refresh(ctx)
           return { text: error === null ? `💡 Scene "${s.name}" activated` : `Hue error: ${error}` }
