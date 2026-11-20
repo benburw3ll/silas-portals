@@ -1,7 +1,7 @@
 // The console's status rule (#697), on a fake clock: noon on an invented day, in this machine's zone.
 import { describe, expect, it } from 'vitest'
 import type { Portal, PortalState } from './data.ts'
-import { consoleStatus, span } from './status.ts'
+import { beltSummary, consoleStatus, span, wanting } from './status.ts'
 
 const NOW = new Date(2000, 0, 1, 12, 0, 0)
 const at = (h: number, m: number, s = 0) => new Date(2000, 0, 1, h, m, s)
@@ -58,5 +58,24 @@ describe('the console status rule (#697)', () => {
   it('says OFFLINE while core cannot be reached, whatever the portals said', () => {
     const s = consoleStatus([portal('b', 'bad')], [], false, NOW)
     expect(s).toMatchObject({ level: 'offline', chip: 'OFFLINE', name: '', count: null })
+  })
+})
+
+describe('the Overview’s summary (#823)', () => {
+  it('counts each state once, never as done, and lists only what the chip counts, red first', () => {
+    const portals = [
+      portal('a', 'good'),
+      portal('b', 'good', 'Ready'),
+      portal('c', 'warn', 'Set up in the hub'),
+      portal('d', 'neutral', 'No data yet'),
+      portal('e', 'bad', 'Not responding'),
+    ]
+    expect(beltSummary(portals).parts).toEqual([
+      '2 ready',
+      '1 to set up',
+      '1 no data yet',
+      '1 not responding',
+    ])
+    expect(wanting(portals).map((p) => p.id)).toEqual(['e', 'c'])
   })
 })

@@ -307,7 +307,7 @@ test('a widget page runs its plugin’s UI: an action, then its live event', asy
 
 test('an unknown widget says so', async ({ page }) => {
   await page.goto('/widget.html#/nope')
-  await expect(page.getByRole('alert')).toContainText('No widget called')
+  await expect(page.getByRole('alert')).toContainText('No portal called')
 })
 
 // The gallery is a developer's page (#587). scripts/dev.ts serves the e2e a production build

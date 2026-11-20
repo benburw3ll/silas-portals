@@ -33,7 +33,7 @@ if (card !== null) {
 if (load === undefined) {
   createRoot(root).render(
     <div className={styles.error} role="alert">
-      <strong>No widget called “{plugin}”.</strong>
+      <strong>No portal called “{plugin}”.</strong>
     </div>,
   )
 } else if (card !== null) {

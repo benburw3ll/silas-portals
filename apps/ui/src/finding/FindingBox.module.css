@@ -27,12 +27,19 @@
   outline: none;
 }
 
+/* The design system's focus ring, as Button draws it (--wb-focus is a shadow, not a colour). */
 .field:focus-visible {
-  border-color: var(--wb-focus);
+  border-color: transparent;
+  box-shadow: var(--wb-focus);
 }
 
+/* Not saved (#833): the failing tone, on one line the 96 px window can hold; the whole reason is
+   the line's title. */
 .error {
   margin: 0;
+  overflow: hidden;
   font-size: 12px;
-  color: var(--wb-text-muted);
+  color: var(--wb-tone-bad);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

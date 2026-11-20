@@ -2,7 +2,7 @@
 // The command bar (#504) against a mock core: invented portals and words only.
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Bar, matching, NO_MATCH, type BarShell, type Command } from './Bar.tsx'
 
@@ -67,6 +67,7 @@ describe('matching', () => {
     expect(matching(COMMANDS, '/glo').map((c) => c.command)).toEqual(['glow', 'aglow', 'zap'])
     expect(matching(COMMANDS, 'says hi').map((c) => c.command)).toEqual(['aglow'])
     expect(matching(COMMANDS, '  ')).toEqual([])
+    expect(matching(COMMANDS, '/')).toEqual(COMMANDS)
   })
 })
 
@@ -102,6 +103,21 @@ describe('the command bar', () => {
         body: { command: 'glow', arg: 'dim 2' },
       })
     })
+  })
+
+  it('lists every command on a bare slash, runs a clicked row and shows the line that ran (#831)', async () => {
+    const t = show()
+    // Enter on an empty field runs nothing and says nothing.
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    expect(screen.queryByText(NO_MATCH)).toBeNull()
+    type(t.field, '/')
+    const list = await screen.findByRole('list', { name: 'Matching commands' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(COMMANDS.length)
+    fireEvent.click(within(list).getByText('/zap'))
+    await waitFor(() => {
+      expect(t.calls).toEqual([{ path: '/v1/commands/run', body: { command: 'zap', arg: '' } }])
+    })
+    expect((t.field as HTMLInputElement).value).toBe('/zap')
   })
 
   it('asks Silas only on Ctrl+Enter, and Enter with no match says so', async () => {

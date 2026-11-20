@@ -1,6 +1,7 @@
 // The console's status rule (#697, docs/design/desktop-console.md section 6), and the summary that
 // the door's board and the console's pane both show (section 8). Pure: from what the scene page
 // already reads (each portal's state and line, its `due` views), with the time passed in.
+import { COMPACT_STATE_TEXT } from '@silas/sdk'
 import type { Portal } from './data.ts'
 import type { SlotData } from './slots/useSlotViews.ts'
 
@@ -24,20 +25,33 @@ export function dueOf(d: SlotData | null): Due | null {
   }
 }
 
-/** The portals in plain words: how many, and how many in each state. */
+/**
+ * A state word as the summary counts it (#823): no word is "ready", and the setup word is "to set
+ * up", since a count of "set up in the hub" reads as portals that are set up.
+ */
+const countedAs = (word: string) =>
+  word === '' ? 'ready' : word === COMPACT_STATE_TEXT.needsSetup ? 'to set up' : word.toLowerCase()
+
+/** The portals in plain words: how many, and how many in each state, each state once. */
 export function beltSummary(belt: Portal[]): { head: string; parts: string[] } {
   const count = new Map<string, number>()
-  for (const p of belt) count.set(p.state.word, (count.get(p.state.word) ?? 0) + 1)
-  const parts = [...count].map(([word, n]) =>
-    word === '' ? `${String(n)} ready` : `${String(n)} ${word.toLowerCase()}`,
-  )
+  for (const p of belt) {
+    const label = countedAs(p.state.word)
+    count.set(label, (count.get(label) ?? 0) + 1)
+  }
+  const parts = [...count].map(([label, n]) => `${String(n)} ${label}`)
   const head = `${String(belt.length)} ${belt.length === 1 ? 'portal' : 'portals'} on the belt`
   return { head, parts }
 }
 
-/** The portals that want something: each one whose state has words, in order, at most `n`. */
-export const wanting = (portals: Portal[], n: number) =>
-  portals.filter((p) => p.state.word !== '').slice(0, n)
+/**
+ * The portals that want the owner (#823): the ones the chip counts, a `bad` tone first, then
+ * `warn`, each in rail order. A portal that only says "No data yet" or "Offline" wants nothing.
+ */
+export function wanting(portals: Portal[]): Portal[] {
+  const on = portals.filter((p) => !p.state.off)
+  return [...on.filter((p) => p.state.tone === 'bad'), ...on.filter((p) => p.state.tone === 'warn')]
+}
 
 const pad = (n: number) => String(n).padStart(2, '0')
 /** "10:05", in this machine's zone. */

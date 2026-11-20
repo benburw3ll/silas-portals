@@ -59,7 +59,7 @@ export function FindingBox({ shell }: { shell: FindingShell }) {
         onKeyDown={onKey}
       />
       {error !== null && (
-        <p className={styles.error} role="alert">
+        <p className={styles.error} role="alert" title={`Not saved: ${error}`}>
           Not saved: {error}
         </p>
       )}
