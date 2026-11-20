@@ -60,6 +60,12 @@ function fakeCore(removed: string[] = []) {
       return Promise.resolve(json(delivery))
     }
     const a = alerts.find((x) => url.pathname === `/v1/alerts/${x.name}`)
+    const hours = (body as { options?: { hours?: number } } | undefined)?.options?.hours
+    if (a !== undefined && method === 'PATCH' && hours !== undefined && hours > 24) {
+      // As core's AlertSettingError answers an option out of its schema's range.
+      const message = 'hours: Too big: expected number to be <=24'
+      return Promise.resolve(json({ error: 'invalid_option', message }, 400))
+    }
     if (a !== undefined && method === 'PATCH') {
       alertPatches.push({ name: a.name, body })
       const { options, ...rest } = body as { options?: Record<string, number> }
@@ -148,6 +154,18 @@ describe('the Alerts page', () => {
     expect(core.alertPatches.slice(1)).toEqual([
       { name: 'lights.offline', body: { quiet: 'drop' } },
     ])
+  })
+
+  it('puts a refused option back to the saved value and says it was not saved', async () => {
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Lights on too long' }))
+    const hours = row('Lights on too long').getByLabelText<HTMLInputElement>('hours')
+    fireEvent.change(hours, { target: { value: '30' } })
+    fireEvent.keyDown(hours, { key: 'Enter' })
+    expect(await screen.findByText(/^Not saved: hours/)).toBeTruthy()
+    await waitFor(() => {
+      expect(row('Lights on too long').getByLabelText<HTMLInputElement>('hours').value).toBe('3')
+    })
   })
 
   it('removes an alert with its ×, folds it under Removed, and undoes it', async () => {
