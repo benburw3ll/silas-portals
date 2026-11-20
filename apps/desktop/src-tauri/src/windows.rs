@@ -534,7 +534,23 @@ pub(crate) fn open_widget_at(
     let minted = core.mint(&format!("window:{plugin}"), &[&format!("plugin:{plugin}")])?;
     let url = WebviewUrl::App(format!("widget.html#/{plugin}{view}").into());
     let built = (|| {
-        let mut b = builder(app, &label, url, Some((core, &minted.token)));
+        let (on_new, on_nav, a) = (label.clone(), label.clone(), app.clone());
+        let mut b = builder(app, &label, url, Some((core, &minted.token)))
+            // Its links open in the browser (#949): a new window never opens in the shell (this
+            // runs on the main thread after the webview's event), and no outside page ever
+            // replaces the body (own_page; opened after the event, never inside it).
+            .on_new_window(move |url, _| {
+                open_outside(&on_new, &url);
+                tauri::webview::NewWindowResponse::Deny
+            })
+            .on_navigation(move |url| {
+                if own_page(url) {
+                    return true;
+                }
+                let (l, u) = (on_nav.clone(), url.clone());
+                let _ = a.run_on_main_thread(move || open_outside(&l, &u));
+                false
+            });
         if let Some(owner) = owner {
             b = b.parent(owner)?;
         }
@@ -627,6 +643,81 @@ pub fn widget_page(app: AppHandle, window: WebviewWindow, on: bool) -> Result<()
 pub async fn widget_keep(app: AppHandle, window: WebviewWindow, kept: bool) -> Result<(), String> {
     let label = widget_label(&window)?.to_string();
     scene::keep(&app, &label, kept)
+}
+
+/// A kept body's lock control (#949): `locked: false` frees the calling kept body to be dragged
+/// anywhere on the gate monitor, and the flow leaves it where it is; `true` locks it again,
+/// saving its place in core if the owner moved it. Refused unless the caller is a kept body
+/// (scene::lock). Async, so it runs off the main thread and the page hears a refusal.
+#[tauri::command]
+pub async fn widget_lock(
+    app: AppHandle,
+    window: WebviewWindow,
+    locked: bool,
+) -> Result<(), String> {
+    let label = widget_label(&window)?.to_string();
+    scene::lock(&app, &label, locked)
+}
+
+/// The unlocked kept body's header, pressed (#949): the owner drags the calling window. Refused
+/// unless the caller is a kept body and unlocked (scene::drag). On the main thread, while the
+/// mouse button is still down.
+#[tauri::command]
+pub fn widget_drag(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let label = widget_label(&window)?;
+    scene::drag(&app, label)?;
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
+/// A kept body back in the flow (#949): core forgets the calling kept body's place, and the shell
+/// places it with the others again. Refused unless the caller is a kept body (scene::unplace).
+#[tauri::command]
+pub async fn widget_unplace(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let label = widget_label(&window)?.to_string();
+    scene::unplace(&app, &label)
+}
+
+/// What a widget window does with an address its page sends out of itself (#949): a new window
+/// (a link with target=_blank, window.open), or its own navigation away from the app's pages.
+#[derive(Debug, PartialEq)]
+enum OutsideLink {
+    /// An https page: the default browser opens it, never a window of the shell.
+    Browser,
+    /// Any other scheme: refused, and logged by its scheme alone.
+    Refused(String),
+}
+
+fn outside_link(url: &tauri::Url) -> OutsideLink {
+    match url.scheme() {
+        "https" => OutsideLink::Browser,
+        other => OutsideLink::Refused(other.to_string()),
+    }
+}
+
+/// Whether a widget window may navigate itself to `url`: only to the app's own pages
+/// (http://tauri.localhost, ui.rs) and about:blank. Its init script holds its token, so no
+/// outside page ever loads in it; such a link is an outside one (open_outside).
+fn own_page(url: &tauri::Url) -> bool {
+    match url.scheme() {
+        "http" | "https" => {
+            url.host_str().and_then(|h| h.strip_suffix(".localhost")) == Some(crate::ui::SCHEME)
+        }
+        "about" => url.as_str() == "about:blank",
+        _ => false,
+    }
+}
+
+/// Opens an outside link from the widget window `label` as outside_link says. Never logs the
+/// address, which may name the owner's things; only that it opened, or the scheme refused. On
+/// the main thread (ShellExecuteW wants its COM), never inside a webview's event.
+fn open_outside(label: &str, url: &tauri::Url) {
+    match outside_link(url) {
+        OutsideLink::Browser if win::open_in_browser(url.as_str()) => {
+            info!("{label}: a link opened in the browser");
+        }
+        OutsideLink::Browser => warn!("{label}: the browser did not open a link"),
+        OutsideLink::Refused(scheme) => warn!("{label}: a {scheme} link was refused"),
+    }
 }
 
 /// widget_fit from another thread (the self-test): the same steps, on the main thread.
@@ -1167,18 +1258,72 @@ mod tests {
     }
 
     #[test]
-    fn a_widget_window_may_fit_page_and_keep_itself_and_nothing_else() {
+    fn a_widget_window_may_fit_page_keep_and_move_itself_and_nothing_else() {
         let cap: Value = serde_json::from_str(include_str!("../capabilities/widget.json")).unwrap();
         assert_eq!(cap["windows"], json!(["w-*"]));
         assert_eq!(
             cap["permissions"],
-            json!(["allow-widget-fit", "allow-widget-page", "allow-widget-keep"])
+            json!([
+                "allow-widget-fit",
+                "allow-widget-page",
+                "allow-widget-keep",
+                "allow-widget-lock",
+                "allow-widget-drag",
+                "allow-widget-unplace"
+            ])
         );
-        // Not registered, and not made into permissions by the build script.
+        // Each of the hand-written ones names its one command (#949's three among them).
+        let perms = include_str!("../permissions/widget.toml");
+        for c in [
+            "widget_page",
+            "widget_keep",
+            "widget_lock",
+            "widget_drag",
+            "widget_unplace",
+        ] {
+            assert!(
+                perms.contains(&format!("commands.allow = [\"{c}\"]")),
+                "{c}"
+            );
+        }
+        // The old layout command is not registered, nor made into a permission by the build
+        // script.
         let main = include_str!("main.rs");
         let build = include_str!("../build.rs");
-        for gone in ["widget_layout", "widget_lock", "widget_drag"] {
-            assert!(!main.contains(gone) && !build.contains(gone), "{gone}");
+        assert!(!main.contains("widget_layout") && !build.contains("widget_layout"));
+    }
+
+    #[test]
+    fn a_body_opens_only_https_links_outside_and_never_leaves_the_apps_pages() {
+        let url = |s: &str| tauri::Url::parse(s).unwrap();
+        assert_eq!(
+            outside_link(&url("https://example.com/a/pull/1")),
+            OutsideLink::Browser
+        );
+        for (link, scheme) in [
+            ("http://example.com/", "http"),
+            ("file:///C:/x.txt", "file"),
+            ("javascript:alert(1)", "javascript"),
+            ("mailto:someone@example.com", "mailto"),
+        ] {
+            assert_eq!(
+                outside_link(&url(link)),
+                OutsideLink::Refused(scheme.into())
+            );
+        }
+        // Its own navigation stays on the app's pages; anything else goes out (or is refused).
+        assert!(own_page(&url(
+            "http://tauri.localhost/widget.html#/example?view=focus"
+        )));
+        assert!(own_page(&url("about:blank")));
+        for away in [
+            "https://example.com/",
+            "http://example.com/",
+            "http://tauri.localhost.example.com/",
+            "http://127.0.0.1:8080/",
+            "file:///C:/x.html",
+        ] {
+            assert!(!own_page(&url(away)), "{away}");
         }
     }
 

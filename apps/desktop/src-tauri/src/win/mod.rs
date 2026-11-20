@@ -13,8 +13,9 @@ pub mod subclass;
 
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, MB_ICONERROR, MB_OK, MessageBoxW, SM_CXSMICON,
+    GWL_EXSTYLE, GetWindowLongPtrW, MB_ICONERROR, MB_OK, MessageBoxW, SM_CXSMICON, SW_SHOWNORMAL,
     SetWindowLongPtrW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
@@ -39,6 +40,25 @@ pub fn error_box(title: &str, text: &str) {
             MB_OK | MB_ICONERROR,
         );
     }
+}
+
+/// Opens an https address in the default browser (a body's outside link, #949), through the
+/// shell's file associations. The caller has checked the scheme. On the main thread, which has
+/// COM, as ShellExecuteW wants. Whether Windows took it.
+pub fn open_in_browser(url: &str) -> bool {
+    let (verb, url) = (wide("open"), wide(url));
+    let done = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            url.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Above 32 is success (ShellExecuteW's documented answer).
+    done as isize > 32
 }
 
 /// Makes a window a tool window, out of the taskbar and Alt+Tab, once it is shown (the command
