@@ -554,6 +554,7 @@ export class TelegramDispatch {
       }
       if (commands === null) return null
       const photo = { ...fetched.photo, caption: sent.caption }
+      await commands.keepPhoto(photo, signal)
       const reply = await commands.runPhoto(claim.command, claim.arg, photo, signal)
       const ms = Math.round(performance.now() - t0)
       this.#log.info({ ...name, ok: true, ms, bytes: photo.data.length }, 'telegram photo')
@@ -568,6 +569,31 @@ export class TelegramDispatch {
   }
 
   /**
+   * A later photo of an album no portal claimed (#678): Silas reads only an album's first, but
+   * the portals that keep photos get every one (ADR-0041). Fetched under the size cap and kept;
+   * nothing is answered. Never throws.
+   */
+  async keepOnly(sent: SentPhoto, signal: AbortSignal): Promise<void> {
+    const commands = this.#commands
+    if (commands?.keepsPhotos() !== true) return
+    try {
+      const fetched = await fetchPhoto(this.#client, sent.sizes, signal)
+      if (!fetched.ok) {
+        const error = fetched.why === 'failed' ? errorName(fetched.error) : undefined
+        const name = { command: 'photo', via: 'album' }
+        this.#log.info({ ...name, ok: false, why: fetched.why, error }, 'telegram photo declined')
+        return
+      }
+      await commands.keepPhoto({ ...fetched.photo, caption: sent.caption }, signal)
+    } catch (err) {
+      this.#log.info(
+        { command: 'photo', via: 'album', ok: false, error: errorName(err) },
+        'telegram photo',
+      )
+    }
+  }
+
+  /**
    * An album's one reply (#678): the last reply its portal gave, with one line when some of its
    * photos couldn't be read; the line alone when none could.
    */
@@ -576,6 +602,14 @@ export class TelegramDispatch {
     const line = missed === 0 ? null : albumMissedLine(missed)
     const text = [reply?.text ?? '', line ?? ''].filter((s) => s !== '').join('\n')
     await this.#send(chat, { ...(reply ?? {}), text })
+  }
+
+  /** A late photo, kept by the portals that keep photos before the owner is asked (ADR-0041). */
+  async #keepLate(sent: SentPhoto, signal: AbortSignal): Promise<void> {
+    const commands = this.#commands
+    if (commands?.keepsPhotos() !== true) return
+    const fetched = await fetchPhoto(this.#client, sent.sizes, signal)
+    if (fetched.ok) await commands.keepPhoto({ ...fetched.photo, caption: sent.caption }, signal)
   }
 
   async #photo(
@@ -596,7 +630,9 @@ export class TelegramDispatch {
       return reply.text === SAVED ? { text: `${SAVED} The photo wasn't kept.` } : reply
     }
     if (late !== null) {
-      // Nothing old acts unasked, and nothing is fetched or paid for until the owner says so.
+      // Nothing old acts unasked, and nothing is paid for until the owner says so. The portals
+      // that keep photos get it at once (ADR-0041): keeping acts on nothing else.
+      await this.#keepLate(sent, signal)
       const what = `${lateLead(late)}: ${photoShown(sent)}.`
       if (this.#confirms === null) return { text: `${what} Send it again to run it.` }
       const buttons = await this.#confirms.ask(PHOTO_KIND, sent)
@@ -612,6 +648,8 @@ export class TelegramDispatch {
     got.bytes = fetched.photo.data.length
     const photo = { ...fetched.photo, caption: sent.caption }
     const commands = this.#commands
+    // Every photo is kept by the portals that keep photos, before any claim (ADR-0041).
+    await commands?.keepPhoto(photo, signal)
     // A portal that takes photos answers it, at no AI cost (ADR-0014).
     const claimed = commands === null ? null : await commands.claimPhoto(photo, signal)
     if (commands !== null && claimed !== null) {

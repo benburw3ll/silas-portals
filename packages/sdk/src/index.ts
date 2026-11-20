@@ -223,7 +223,15 @@ export {
   PLUGIN_ID,
   QUALIFIED_NAME,
 } from './names.ts'
-export { definePlugin, type PluginDef, type PortalKnows, type PortalTerms } from './plugin.ts'
+export {
+  definePlugin,
+  KEEP_PHOTO_TIMEOUT_MS,
+  PHOTO_KEEPERS,
+  type PhotoKeeper,
+  type PluginDef,
+  type PortalKnows,
+  type PortalTerms,
+} from './plugin.ts'
 export {
   canonicalTimeZone,
   ExportFolders,

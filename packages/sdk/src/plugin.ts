@@ -1,7 +1,7 @@
 import type { ActionImpl } from './action.ts'
 import type { AlertDef } from './alert.ts'
 import type { AutomationDef } from './automation.ts'
-import type { CommandDef } from './command.ts'
+import type { CommandDef, IncomingPhoto } from './command.ts'
 import type { PluginContext } from './context.ts'
 import type { EventContract } from './event.ts'
 import type { GlanceHook } from './glance.ts'
@@ -56,7 +56,27 @@ export interface PluginDef {
    * portal on SERVICE_PORTALS may have one (`pnpm check`).
    */
   readonly service: PortalService | null
+  /**
+   * Keeps a photo a door got (ADR-0041): core hands it every photo it fetched, before any claim,
+   * and its failure changes nothing else. Only a portal whose purpose is keeping photos has one.
+   */
+  readonly keepPhoto: PhotoKeeper | null
 }
+
+/**
+ * Keeps one photo from a door (ADR-0041), within KEEP_PHOTO_TIMEOUT_MS: store it with ctx.blobs
+ * and the portal's own tables. No AI, and nothing it returns reaches the owner.
+ */
+export type PhotoKeeper = (photo: IncomingPhoto, ctx: PluginContext) => Promise<void>
+
+/** How long a portal's keepPhoto may take with one photo. */
+export const KEEP_PHOTO_TIMEOUT_MS = 10_000
+
+/**
+ * The portals that may keep every door photo (ADR-0041): such a portal sees the owner's progress
+ * photos and every photo meant for Silas, so another one needs its own ADR first (`pnpm check`).
+ */
+export const PHOTO_KEEPERS: readonly string[] = Object.freeze(['photos'])
 
 /**
  * A portal master's hooks (ADR-0025). Each has MASTER_HOOK_TIMEOUT_MS: one that is late or fails
@@ -110,6 +130,7 @@ export function definePlugin(def: {
   status?: PortalStatusHook
   glance?: GlanceHook
   service?: PortalService
+  keepPhoto?: PhotoKeeper
 }): PluginDef {
   return {
     manifest: def.manifest,
@@ -126,5 +147,6 @@ export function definePlugin(def: {
     status: def.status ?? null,
     glance: def.glance ?? null,
     service: def.service ?? null,
+    keepPhoto: def.keepPhoto ?? null,
   }
 }
