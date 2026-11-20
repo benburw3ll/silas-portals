@@ -1,20 +1,32 @@
-// facts.mjs <plugin-id | path>...: the facts "What exists today" is written from, without reading
-// the files. For a plugin id: its manifest line, every action and event in contract.ts with the
-// first line of its description and the top-level keys of its output, the widget's frame (family,
-// title, width), what it imports from @silas/ui and @silas/sdk, its size, how many inline style
-// objects it has, its exported and top-level functions, and its test files. For a path: the file's
-// size, imports, exports and top-level functions. Text parsing only, no TypeScript compile, so it
-// is a map of the file, not a proof: open the file for the lines the scope depends on.
-import { existsSync, readdirSync, statSync } from 'node:fs'
+// scribe-facts.mjs <plugin-id | path>...: this repo's facts view for the user-level scribe, whose
+// facts.mjs runs it with the same arguments from the checkout. The facts "What exists today" is
+// written from, without reading the files. For a plugin id: its manifest line, every action and
+// event in contract.ts with the first line of its description and the top-level keys of its output,
+// the widget's frame (family, title, width), what it imports from @silas/ui and @silas/sdk, its
+// size, how many inline style objects it has, its exported and top-level functions, and its test
+// files. For a path: the file's size, imports, exports and top-level functions. Text parsing only,
+// no TypeScript compile, so it is a map of the file, not a proof: open the file for the lines the
+// scope depends on. Self-contained: no imports from the scribe's lib.mjs.
+import { execFileSync } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { docsRoot, log, parseArgs, readFile } from './lib.mjs'
 
-const { rest } = parseArgs(process.argv.slice(2), [])
+const log = (...parts) => console.error(...parts)
+function readFile(path) {
+  try {
+    const text = readFileSync(path, 'utf8')
+    return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+  } catch {
+    return null
+  }
+}
+
+const rest = process.argv.slice(2).filter((a) => !a.startsWith('--'))
 if (!rest.length) {
   log('usage: facts.mjs <plugin-id | path>...')
   process.exit(2)
 }
-const root = docsRoot()
+const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', windowsHide: true }).trim()
 
 for (const arg of rest) {
   const pluginDir = join(root, 'plugins', arg)
