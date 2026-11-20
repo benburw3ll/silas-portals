@@ -19,7 +19,7 @@ import {
   type ProgressRead,
 } from '../contract.ts'
 import Widget from '../ui/index.tsx'
-import { PROGRESS_EMPTY_LINE, READ_REASON } from '../ui/progress.tsx'
+import { compareSet, PROGRESS_EMPTY_LINE, READ_REASON } from '../ui/progress.tsx'
 
 let client: CoreClient | undefined
 afterEach(() => {
@@ -194,6 +194,21 @@ describe('the Progress section', () => {
     answer({ read: null, reason: 'no-earlier', usd: 0 })
     await screen.findByText(READ_REASON['no-earlier'])
     expect(screen.getByRole('button', { name: 'Read now' })).toHaveProperty('disabled', false)
+  })
+
+  it('compares against the first check-in with photos before any read, older than the weeks shown', () => {
+    // Two weeks shown, but the first check-in with photos is weeks before them.
+    const p = data({
+      weeks: [week('2026-03-02', 80.2, null, 2), week('2026-02-23', 81, null, 1)],
+      read: null,
+      reads: [],
+    })
+    const set = compareSet(p, [
+      checkin(0, '2026-01-05'),
+      checkin(1, '2026-02-24'),
+      checkin(2, '2026-03-02'),
+    ])
+    expect(set.map((c) => c.index)).toEqual([2, 0])
   })
 
   it('switches the automatic weekly read through its action', async () => {

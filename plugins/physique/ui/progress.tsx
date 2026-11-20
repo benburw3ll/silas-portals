@@ -102,7 +102,13 @@ export function compareSet(p: ProgressT, checkins: readonly Checkin[]): Checkin[
       newest === undefined
         ? undefined
         : weeks.find((w) => daysBetween(w.weekOf, newest.weekOf) >= 28)
-    picked = [at(newest), at(month), at(weeks.at(-1))]
+    // The first is the first check-in with photos, as the read takes it, even when it is older
+    // than the weeks shown (12 by default): the oldest week shown isn't "the first" (#942).
+    const first = withPhotos.reduce<Checkin | undefined>(
+      (a, c) => (a === undefined || c.date.slice(0, 10) < a.date.slice(0, 10) ? c : a),
+      undefined,
+    )
+    picked = [at(newest), at(month), first]
   }
   const seen = new Set<number>()
   return picked.filter((c): c is Checkin => {
