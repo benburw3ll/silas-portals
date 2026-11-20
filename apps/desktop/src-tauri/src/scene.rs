@@ -2218,8 +2218,12 @@ fn save_moved(app: &AppHandle, plugin: &str) -> Result<(), String> {
         }
         Ok(None) => Ok(()),
         Err(e) => {
-            // Still the owner's move: the next save, or the lock, tries again.
-            state(app).unsaved.insert(plugin.to_string());
+            // Still the owner's move: the next save, or the lock, tries again. Only while the
+            // body is still unlocked: one let go meanwhile (409) keeps no mark for later.
+            let mut s = state(app);
+            if s.unlocked.contains(plugin) {
+                s.unsaved.insert(plugin.to_string());
+            }
             Err(e)
         }
     }
