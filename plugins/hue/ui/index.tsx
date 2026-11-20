@@ -331,7 +331,7 @@ export default function Widget() {
           {change.error.message}
         </p>
       )}
-      {data !== undefined && data.rooms.length > 0 && (
+      {data !== undefined && data.rooms.length > 0 && !setup && (
         <div
           style={{
             background: 'var(--wb-card-bg)',
@@ -458,7 +458,16 @@ function RoomRow(props: {
             <span style={{ ...muted, ...cut, display: 'block' }}>
               {stateLine(r, onFor(r.onSince, now, owner?.timeZone))}
             </span>
-            <span aria-hidden style={{ ...muted, position: 'absolute', right: 2, top: 2 }}>
+            <span
+              aria-hidden
+              style={{
+                position: 'absolute',
+                right: 2,
+                top: 0,
+                fontSize: 14,
+                color: 'var(--wb-text-secondary)',
+              }}
+            >
               {open ? '▾' : '▸'}
             </span>
           </button>
