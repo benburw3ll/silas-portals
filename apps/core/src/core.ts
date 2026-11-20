@@ -8,7 +8,7 @@ import type { AiService } from './ai/service.ts'
 import { createAiService } from './ai/setup.ts'
 import { AlertService, alertsJob } from './alerts/service.ts'
 import { AUTOMATION_ALERT, AUTOMATION_STOPPED, AutomationEngine } from './automations/engine.ts'
-import { MasterStore } from './masters/masters.ts'
+import { MasterStore, wantsOf } from './masters/masters.ts'
 import { QuietCheck, QuietSwitch } from './coach/quiet.ts'
 import { NudgeEngine, nudgeAlerts } from './nudges/engine.ts'
 import { NudgeOwnerActions } from './nudges/owner-actions.ts'
@@ -404,6 +404,12 @@ async function startLocked(
       ownerMay: async (action, portal) => {
         await masters.refresh()
         return masters.values(portal ?? ownerOf(action)).may[action]
+      },
+      // A portal's own wants (#683), read afresh like `may`, so the hub's change shows next call.
+      ownerWants: async (portal) => {
+        await masters.refresh()
+        const master = registry.plugins.find((p) => p.manifest.id === portal)?.manifest.master
+        return wantsOf(master, masters.values(portal))
       },
     })
     daily = new DailySummary({ db, host: plugins, log, timeZone, bus })

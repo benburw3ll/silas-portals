@@ -299,3 +299,46 @@ describe('an action a portal no longer ships (#588)', () => {
     expect(changed.may.find((m) => m.action === 'zorblight.set')?.may).toBe('never')
   })
 })
+
+describe("a portal's own wants (#683)", () => {
+  let cleanup: (() => Promise<void>) | undefined
+  afterEach(async () => {
+    await cleanup?.()
+    cleanup = undefined
+  })
+
+  it('answers the owner’s values over "no goal", afresh, and never another portal’s', async () => {
+    const steps = portal('zorbstep', defineMaster({ wants: WANTS }))
+    const naps = portal(
+      'zorbnap',
+      defineMaster({
+        wants: z.object({
+          naps: z.int().min(0).nullable().default(null).describe('Naps a day'),
+        }),
+      }),
+    )
+    const bare = portal('zorbbare', defineMaster({}))
+    const plugins = [steps, naps, bare]
+    const home = await tempHome()
+    cleanup = home.cleanup
+    const config = testConfig(home.home)
+    await (await startCore(config, { stdout: false, plugins })).stop('test')
+    await setMaster(config, 'zorbnap', ['want.naps=2'], plugins)
+
+    const core = await startCore(config, { stdout: false, plugins })
+    try {
+      const signal = new AbortController().signal
+      const wants = (id: string) => core.plugins.context(id, signal).wants()
+      expect(await wants('zorbstep')).toEqual({ steps: null })
+      expect(await wants('zorbnap')).toEqual({ naps: 2 })
+      expect(await wants('zorbbare')).toEqual({})
+
+      // Changed while core runs, as the owner's command does: the next call has it.
+      await setMaster(config, 'zorbstep', ['want.steps=9000'], plugins)
+      expect(await wants('zorbstep')).toEqual({ steps: 9000 })
+      expect(await wants('zorbnap')).toEqual({ naps: 2 })
+    } finally {
+      await core.stop('test')
+    }
+  })
+})
