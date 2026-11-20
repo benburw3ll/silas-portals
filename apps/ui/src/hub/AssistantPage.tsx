@@ -712,6 +712,7 @@ function portalLine(out: z.output<typeof AskOutput>['output']): string | null {
 
 function TryCard() {
   const client = useCore()
+  const queryClient = useQueryClient()
   const [text, setText] = useState('')
   /** A model picked for the message, or '' to let routing pick. */
   const [model, setModel] = useState('')
@@ -722,6 +723,12 @@ function TryCard() {
   >({
     mutationFn: async (body) =>
       (await client.request('POST', '/v1/actions/assistant.ask', AskOutput, { body })).output,
+    // A message may add a rule or switch one ("from now on …") with no question: the page's
+    // settings are read again, so the rule shows and a later Save can't undo it. The answer
+    // shows without waiting for that read.
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: coreKey(VIEW) })
+    },
   })
   const reset = useMutation<unknown, CoreError>({
     mutationFn: () => client.request('POST', '/v1/actions/assistant.reset', Cleared, { body: {} }),

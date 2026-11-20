@@ -160,6 +160,19 @@ function fakeCore() {
     }
     if (url.pathname === '/v1/actions/assistant.ask') {
       asks.push(body)
+      if ((body as { text?: string }).text === 'From now on, answer in haiku.') {
+        // As the rules tool does from a chat: the rule is added at once, with no question.
+        const rule = { id: 'r2', text: 'Answer in haiku.', on: true, from: 'chat' as const }
+        settings = { ...settings, rules: [...settings.rules, { ...rule, added: '2026-11-03' }] }
+        return Promise.resolve(
+          json({
+            output: {
+              ...{ text: 'Noted.', tools: ['assistant_rules'], rounds: 2, usd: 0.001 },
+              ...{ stop: 'answered', model: null, reason: null },
+            },
+          }),
+        )
+      }
       if ((body as { text?: string }).text === 'Forget the haiku rule.') {
         return Promise.resolve(
           json({
@@ -341,6 +354,25 @@ describe('the Assistant tab', () => {
         { text: 'Kitchen?', model: 'claude-sonnet-5-5' },
       ])
     })
+  })
+
+  it('reads the settings again after “Try it”, so a rule it added shows and a later Save keeps it', async () => {
+    const core = show()
+    fireEvent.change(await screen.findByLabelText('Message to the assistant'), {
+      target: { value: 'From now on, answer in haiku.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    await screen.findByRole('region', { name: 'Answer' })
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLTextAreaElement>('Rule 2').value).toBe('Answer in haiku.')
+    })
+    fireEvent.click(screen.getByRole('switch', { name: 'Rule 1 on' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(core.patches).toHaveLength(1)
+    })
+    const sent = core.patches[0] as AssistantSettings
+    expect(sent.rules.map((r) => r.text)).toEqual(['Keep it short.', 'Answer in haiku.'])
   })
 
   it('shows a rule change the answer left, with Confirm and Cancel, and presses it (#290)', async () => {
