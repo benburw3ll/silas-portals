@@ -882,12 +882,25 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         asOf: addDays(week, 6),
         weeks: DEFAULT_PROGRESS_WEEKS,
       })
-      const result = await readBodyChange(ctx, {
-        weekOf: week,
-        now: now.index,
-        earlier: earlier.map((c) => c.index),
-        progress,
-      })
+      let result: Awaited<ReturnType<typeof readBodyChange>>
+      try {
+        result = await readBodyChange(ctx, {
+          weekOf: week,
+          now: now.index,
+          earlier: earlier.map((c) => c.index),
+          progress,
+        })
+      } catch (err) {
+        // The photos are counted by name here; readBodyChange knows which of them load and fit
+        // what Claude takes, and refuses with no AI call when too few do.
+        if (err instanceof ActionError && err.code === 'no_photos') {
+          return { read: null, reason: 'no-photos', usd: 0 }
+        }
+        if (err instanceof ActionError && err.code === 'no_earlier') {
+          return { read: null, reason: 'no-earlier', usd: 0 }
+        }
+        throw err
+      }
       const read: ProgressReadT = ProgressRead.parse({ ...result.read, weekOf: week })
       const row = { data: JSON.stringify(read), judgedAt: read.judgedAt, model: read.model }
       await ctx.db
