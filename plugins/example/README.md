@@ -1,6 +1,6 @@
 # example
 
-A fixture plugin that exercises every part of the plugin SDK. It is `devOnly`, so it is off in a home until switched on there, and on while `SILAS_DEV_PLUGINS=1` is set (dev runs and tests).
+A fixture plugin that exercises every part of the plugin SDK. It is `devOnly`, so it is off in a home until switched on there, and on while `SILAS_DEV_PLUGINS=1` is set (dev runs and tests) unless switched off there.
 
 - **Actions:**
   - `example.echo`: repeats text, refuses blank text with an `ActionError`, and emits `example.echoed`;
