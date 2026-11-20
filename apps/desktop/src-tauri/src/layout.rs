@@ -255,7 +255,8 @@ pub mod scene {
     pub mod console {
         use super::super::{Monitor, Rect};
         use super::{
-            LRect, SCENE_PAD, ScenePlan, Shape, bounding, scene_physical, screen_rect, stage_rect,
+            LRect, SCENE_PAD, ScenePlan, Shape, bounding, scene_physical, scene_work, screen_rect,
+            stage_rect,
         };
 
         /// The panel's width. On a work area narrower than 928 it is the width less 48: the
@@ -447,13 +448,108 @@ pub mod scene {
 
         /// A kept body's largest size, the pane's as the design page gives it (section 9; the
         /// pane itself is a pixel less each way inside the panel's border). A body that wants
-        /// more scrolls inside.
+        /// more scrolls inside. A portal whose manifest asks has its own (KeptSize::max).
         pub const KEPT_MAX_W: f64 = 656.0;
         pub const KEPT_MAX_H: f64 = 632.0;
+        /// The largest a portal's own kept size may be (#949): core answers 656..1280 by
+        /// 632..1000, and the shell reads nothing past it.
+        pub const KEPT_SIZE_MAX: (f64, f64) = (1280.0, 1000.0);
         /// Between kept bodies, and between them and the console.
         pub const KEPT_GAP: f64 = 16.0;
         /// The most bodies kept open (ADR-0040); core holds the same cap and refuses a seventh.
         pub const MAX_KEPT: usize = 6;
+
+        /// One kept body as the flow takes it: the size its page fitted ((0, 0) until it has),
+        /// and its portal's own largest size (core's `sizes`, #949; None: KEPT_MAX_W by
+        /// KEPT_MAX_H).
+        #[derive(Clone, Copy, Debug, Default, PartialEq)]
+        pub struct KeptSize {
+            pub size: (f64, f64),
+            pub max: Option<(f64, f64)>,
+        }
+
+        impl From<(f64, f64)> for KeptSize {
+            fn from(size: (f64, f64)) -> KeptSize {
+                KeptSize { size, max: None }
+            }
+        }
+
+        /// A kept body's largest size on `work`: its portal's own (`max`), else KEPT_MAX_W by
+        /// KEPT_MAX_H, and never past the work area less SCENE_PAD each side.
+        pub fn kept_cap(work: &LRect, max: Option<(f64, f64)>) -> (f64, f64) {
+            let (w, h) = max.unwrap_or((KEPT_MAX_W, KEPT_MAX_H));
+            (
+                w.min(work.width - 2.0 * SCENE_PAD).max(0.0),
+                h.min(work.height - 2.0 * SCENE_PAD).max(0.0),
+            )
+        }
+
+        /// A kept body's size as the shell shows it on `work`: its page's own, capped (kept_cap).
+        pub fn kept_size(work: &LRect, body: KeptSize) -> (f64, f64) {
+            let (w, h) = kept_cap(work, body.max);
+            (body.size.0.min(w), body.size.1.min(h))
+        }
+
+        /// Where a body the owner placed (#949) sits: at `place` (logical px from the work
+        /// area's top-left), moved so it is wholly inside the work area; one that can't fit is
+        /// at the work area's top-left.
+        pub fn clamp_place(work: &LRect, place: (f64, f64), size: (f64, f64)) -> LRect {
+            let (w, h) = size;
+            let (x, y) = if w <= work.width && h <= work.height {
+                (
+                    place.0.clamp(work.x, work.right() - w),
+                    place.1.clamp(work.y, work.bottom() - h),
+                )
+            } else {
+                (work.x, work.y)
+            };
+            LRect {
+                x,
+                y,
+                width: w,
+                height: h,
+            }
+        }
+
+        /// The place to save for a kept window the owner moved (#949): its top-left at `pos`
+        /// (physical px on the virtual screen), `size` physical px, on the gate monitor `m`, as
+        /// whole logical px from the work area's top-left, wholly inside it (clamp_place).
+        /// scene_physical's inverse.
+        pub fn window_place(m: &Monitor, pos: (i32, i32), size: (u32, u32)) -> (f64, f64) {
+            let logical = |v: i32, origin: i32| f64::from(v - origin) / m.scale;
+            let size = (f64::from(size.0) / m.scale, f64::from(size.1) / m.scale);
+            let at = (logical(pos.0, m.work.x), logical(pos.1, m.work.y));
+            let r = clamp_place(&scene_work(m), at, size);
+            // Down, so a body at the far edge stays inside.
+            (r.x.floor(), r.y.floor())
+        }
+
+        /// Where every kept body sits (#949): one with a saved place there (clamp_place), the
+        /// others where place_kept flows them, in their order, as if the placed ones were not
+        /// there (an overlap with a placed body is the owner's choice). One with no size yet is
+        /// `None`, placed or not.
+        pub fn arrange_kept(
+            work: &LRect,
+            zone: &LRect,
+            bodies: &[(KeptSize, Option<(f64, f64)>)],
+        ) -> Vec<Option<LRect>> {
+            let flowed: Vec<KeptSize> = bodies
+                .iter()
+                .filter(|(_, place)| place.is_none())
+                .map(|(b, _)| *b)
+                .collect();
+            let mut flow = place_kept(work, zone, &flowed).into_iter();
+            bodies
+                .iter()
+                .map(|(b, place)| match place {
+                    Some(at) => {
+                        let (w, h) = kept_size(work, *b);
+                        (w > 0.0 && h > 0.0).then(|| clamp_place(work, *at, (w, h)))
+                    }
+                    None => flow.next().flatten(),
+                })
+                .collect()
+        }
 
         /// Where each body kept open sits (#700, docs/design/desktop-console.md section 9), in
         /// core's order (the portal order): a first row right of the console, bottom-aligned with it, left to
@@ -463,9 +559,10 @@ pub mod scene {
         /// either takes the room left at the end of an earlier row, under the row above it; one
         /// that fits nowhere, or has no size yet, is `None` (not shown), and the bodies after it
         /// carry on. `zone` is the console's open panel with its tiles (`ScenePlan::zone`), the
-        /// same open or closed, so opening the console never moves them. Each size is capped at
-        /// KEPT_MAX_W by KEPT_MAX_H. The hub screen may cover them while it is open.
-        pub fn place_kept(work: &LRect, zone: &LRect, sizes: &[(f64, f64)]) -> Vec<Option<LRect>> {
+        /// same open or closed, so opening the console never moves them. Each size is capped by
+        /// kept_cap: its portal's own, else KEPT_MAX_W by KEPT_MAX_H, never past the work area.
+        /// The hub screen may cover them while it is open.
+        pub fn place_kept(work: &LRect, zone: &LRect, sizes: &[KeptSize]) -> Vec<Option<LRect>> {
             let (left, right, top) = (
                 work.x + SCENE_PAD,
                 work.right() - SCENE_PAD,
@@ -479,12 +576,16 @@ pub mod scene {
             let mut earlier: Vec<(f64, f64, f64)> = Vec::new();
             sizes
                 .iter()
-                .map(|&(w, h)| {
+                .map(|&body| {
+                    let (w, h) = body.size;
                     // Not a positive size (none reported yet, or NaN): nothing to show.
                     if !(w > 0.0 && h > 0.0) {
                         return None;
                     }
-                    let (w, h) = (w.min(KEPT_MAX_W), h.min(KEPT_MAX_H));
+                    let (w, h) = kept_size(work, body);
+                    if !(w > 0.0 && h > 0.0) {
+                        return None;
+                    }
                     let fits =
                         |x: f64, bottom: f64, ceiling: f64| x + w <= right && bottom - h >= ceiling;
                     if !fits(x, bottom, top) {
@@ -987,7 +1088,88 @@ mod tests {
 
     fn kept_at(work: LRect, slots: usize, sizes: &[(f64, f64)]) -> (LRect, Vec<Option<LRect>>) {
         let zone = console_at(work, slots, false).plan.zone;
-        (zone, console::place_kept(&work, &zone, sizes))
+        let sizes: Vec<console::KeptSize> = sizes.iter().map(|&s| s.into()).collect();
+        (zone, console::place_kept(&work, &zone, &sizes))
+    }
+
+    #[test]
+    fn a_portals_own_kept_size_caps_it_and_the_work_area_caps_every_size() {
+        let wa = landscape();
+        let zone = console_at(wa, 3, false).plan.zone;
+        let own = console::KeptSize {
+            size: (2000.0, 2000.0),
+            max: Some((1280.0, 1000.0)),
+        };
+        // Its own 1280 by 1000, right of the console; one without keeps the pane's 656 by 632.
+        let at = console::place_kept(&wa, &zone, &[own]);
+        assert_eq!(xywh(&at[0].expect("shown")), [920.0, 368.0, 1280.0, 1000.0]);
+        let at = console::place_kept(&wa, &zone, &[(2000.0, 2000.0).into()]);
+        assert_eq!(at[0].map(|r| (r.width, r.height)), Some((656.0, 632.0)));
+        // A work area smaller than its own size: never past it less 24 px each side.
+        let small = LRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 700.0,
+        };
+        assert_eq!(console::kept_size(&small, own), (952.0, 652.0));
+        assert_eq!(console::kept_cap(&small, None), (656.0, 632.0));
+    }
+
+    #[test]
+    fn a_placed_kept_body_stays_wholly_inside_the_work_area() {
+        let wa = landscape();
+        let r = |x, y| xywh(&console::clamp_place(&wa, (x, y), (400.0, 300.0)));
+        assert_eq!(r(100.0, 200.0), [100.0, 200.0, 400.0, 300.0]);
+        // Past an edge: moved back in, on that side only.
+        assert_eq!(r(2400.0, -50.0), [2160.0, 0.0, 400.0, 300.0]);
+        assert_eq!(r(-10.0, 1300.0), [0.0, 1092.0, 400.0, 300.0]);
+        // A work area that is not at 0, 0 (a taskbar on the left).
+        let left = work_area((LANDSCAPE_PX.0, LANDSCAPE_PX.1), 1.0, Bar::Left);
+        let at = console::clamp_place(&left, (0.0, 0.0), (400.0, 300.0));
+        assert_eq!((at.x, at.y), (48.0, 0.0));
+        // Larger than the work area: at its top-left.
+        let big = console::clamp_place(&wa, (500.0, 500.0), (3000.0, 300.0));
+        assert_eq!((big.x, big.y), (0.0, 0.0));
+        // A window the owner moved on the 150% side monitor: its place in logical px from that
+        // work area's top-left, which scene_physical puts back at the same pixels; dragged onto
+        // the other monitor, it is saved at the gate monitor's edge.
+        let side = &two_monitors()[1];
+        let at = console::window_place(side, (2560 + 150, 300), (600, 450));
+        assert_eq!(at, (100.0, 200.0));
+        let back = scene_physical(
+            side,
+            &console::clamp_place(&scene_work(side), at, (400.0, 300.0)),
+        );
+        assert_eq!((back.x, back.y), (2710, 300));
+        assert_eq!(
+            console::window_place(side, (0, 300), (600, 450)),
+            (0.0, 200.0)
+        );
+    }
+
+    #[test]
+    fn a_placed_kept_body_sits_at_its_place_and_the_others_flow_as_if_it_were_not_there() {
+        let wa = landscape();
+        let zone = console_at(wa, 3, false).plan.zone;
+        let b = |w, h| console::KeptSize::from((w, h));
+        let bodies = [
+            (b(400.0, 300.0), None),
+            (b(500.0, 400.0), Some((1000.0, 100.0))),
+            (b(400.0, 300.0), None),
+            // Placed, with no size yet: not shown.
+            (b(0.0, 0.0), Some((10.0, 10.0))),
+        ];
+        let at = console::arrange_kept(&wa, &zone, &bodies);
+        assert_eq!(xywh(&at[1].expect("placed")), [1000.0, 100.0, 500.0, 400.0]);
+        assert_eq!(at[3], None);
+        // The flowed two are where place_kept puts them with no placed body among them.
+        let alone = console::place_kept(&wa, &zone, &[b(400.0, 300.0), b(400.0, 300.0)]);
+        assert_eq!((at[0], at[2]), (alone[0], alone[1]));
+        assert_eq!(
+            xywh(&at[2].expect("flowed")),
+            [1336.0, 1068.0, 400.0, 300.0]
+        );
     }
 
     #[test]

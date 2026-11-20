@@ -75,6 +75,32 @@ export interface PluginManifest {
    * shape and a view id used twice.
    */
   scene?: SceneDeclaration
+  /**
+   * The largest size, in logical pixels, its body takes when kept open on the desktop (ADR-0046).
+   * Left out: the console's pane, KEPT_DEFAULT. Between KEPT_DEFAULT and KEPT_LARGEST, whole
+   * pixels; the shell also keeps it inside the screen. For a portal whose body is a wide list.
+   */
+  kept?: { width: number; height: number }
+}
+
+/** A kept body's largest size unless its manifest says more: the console's pane (ADR-0046). */
+export const KEPT_DEFAULT = { width: 656, height: 632 } as const
+/** The most a manifest's `kept` may ask for (ADR-0046). */
+export const KEPT_LARGEST = { width: 1280, height: 1000 } as const
+
+/** Problems with a manifest's `kept`: whole pixels between KEPT_DEFAULT and KEPT_LARGEST. */
+export function keptProblems(kept: PluginManifest['kept']): string[] {
+  if (kept === undefined) return []
+  const problems: string[] = []
+  for (const side of ['width', 'height'] as const) {
+    const v = kept[side]
+    if (!Number.isInteger(v) || v < KEPT_DEFAULT[side] || v > KEPT_LARGEST[side]) {
+      problems.push(
+        `kept.${side} must be a whole number from ${String(KEPT_DEFAULT[side])} to ${String(KEPT_LARGEST[side])}`,
+      )
+    }
+  }
+  return problems
 }
 
 /** Prefixes no `uses` may name: core's own actions and Silas's (ADR-0026). */
@@ -129,6 +155,7 @@ export function defineManifest(manifest: PluginManifest): PluginManifest {
     ...listensProblems(manifest.id, manifest.listens ?? []),
     ...usesProblems(manifest.id, manifest.uses ?? []),
     ...sceneProblems(manifest.scene),
+    ...keptProblems(manifest.kept),
   ]
   if (problems.length > 0) throw new Error(`Plugin "${manifest.id}": ${problems.join('; ')}`)
   return manifest

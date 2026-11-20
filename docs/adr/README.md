@@ -51,3 +51,4 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0043](0043-the-meal-plan-is-a-list-of-foods.md)      | The meal plan is a list of foods, with optional folders                   | Accepted 2026-11-20; narrows the Meals body of the v1 screens              |
 | [0044](0044-amazon-orders-by-export-cart-by-link.md)  | Amazon: orders from the export, the cart by a link                        | Accepted 2026-11-20                                                        |
 | [0045](0045-deals-hunts-with-capped-web-search.md)    | Deals hunts the web through core's capped AI service                      | Accepted 2026-11-20                                                        |
+| [0046](0046-a-kept-body-can-be-moved.md)              | A kept body can be moved, and a portal may ask for a larger one           | Accepted for building 2026-11-20; amends 0038                              |

@@ -11,6 +11,7 @@ import {
   DEFAULT_DOCK,
   DesktopShow,
   HotkeysReport,
+  KeptPlace,
   MonitorsReport,
   ScenePart,
   ViewId,
@@ -28,6 +29,13 @@ import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 const KeptBody = z.strictObject({ kept: z.boolean() })
 const DesktopBody = z.strictObject({ show: DesktopShow, view: ViewId.optional() })
 const ClusterBody = z.strictObject({ cluster: Cluster })
+const PlaceBody = z.strictObject({ place: KeptPlace.nullable() })
+
+/** A kept body's largest size in logical pixels, from its manifest's `kept` (ADR-0046). */
+export interface KeptSize {
+  width: number
+  height: number
+}
 
 /**
  * /v1/layout (admin only: the shell and the hub): each portal's cluster, the desktop scene, the
@@ -41,11 +49,14 @@ export function layoutRoutes(
     bus,
     portals,
     views,
+    keptSize,
   }: {
     bus: EventBus
     portals: () => readonly string[]
     /** A running portal's glance views (GlanceService.views), so the answer names card slots. */
     views?: (portal: string) => readonly GlanceView[] | undefined
+    /** A portal's manifest `kept`, when it declares one (ADR-0046). */
+    keptSize?: (portal: string) => KeptSize | undefined
   },
 ): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
@@ -115,6 +126,8 @@ export function layoutRoutes(
    * The scene plus `cards`: per glance tile in the answer, whether its chosen view is a `card` a portal
    * that is on declares, so the shell opens a slot window there without reading manifests. Derived
    * on every read, never stored: a portal switched off, or a view it no longer declares, is false.
+   * Its `kept` part adds, for the kept ids in the answer, each saved place and each size a manifest
+   * declares (ADR-0046), so the shell reads no manifest for those either.
    */
   async function sceneWithCards() {
     const on = portals()
@@ -125,7 +138,16 @@ export function layoutRoutes(
         running.has(v.portal) &&
         (views?.(v.portal)?.some((g) => g.id === v.view && g.shape === 'card') ?? false),
     )
-    return { ...scene, cards }
+    return { ...scene, kept: await keptWithPlaces(scene.kept.ids), cards }
+  }
+
+  async function keptWithPlaces(ids: string[]) {
+    const sizes: Record<string, KeptSize> = {}
+    for (const id of ids) {
+      const size = keptSize?.(id)
+      if (size !== undefined) sizes[id] = { width: size.width, height: size.height }
+    }
+    return { ids, places: await store.keptPlaces(ids), sizes }
   }
 
   r.put('/monitors', async (c) => {
@@ -184,6 +206,34 @@ export function layoutRoutes(
       if (err instanceof KeptError) {
         const issues = [{ message: err.message }]
         return c.json({ error: err.code, issues }, err.code === 'kept_full' ? 409 : 404)
+      }
+      if (err instanceof LayoutError) {
+        return c.json({ error: 'invalid_request', issues: [{ message: err.message }] }, 400)
+      }
+      throw err
+    }
+  })
+
+  // ADR-0046: where the owner locked a kept body, saved by the shell when the body's lock closes,
+  // or forgotten (null) when it is put back. Only a kept portal has one, and letting the body go
+  // forgets it (store.ts). Admin only, like the kept route; PATCH too. The place isn't in the
+  // scene's event, so the event is published whether or not the scene changed: its readers read
+  // GET /v1/layout again.
+  r.on(['PUT', 'PATCH'], '/:widget/kept/place', async (c) => {
+    const widget = WidgetId.safeParse(c.req.param('widget'))
+    const body = PlaceBody.safeParse(await c.req.json().catch(() => null))
+    if (!widget.success || !body.success) {
+      const issues = [...(widget.error?.issues ?? []), ...(body.error?.issues ?? [])]
+      return c.json({ error: 'invalid_request', issues }, 400)
+    }
+    try {
+      const places = await store.setKeptPlace(widget.data, body.data.place, portals())
+      publishScene(bus, await store.scene(portals()), new Date(), true)
+      return c.json({ places })
+    } catch (err) {
+      if (err instanceof KeptError) {
+        const issues = [{ message: err.message }]
+        return c.json({ error: err.code, issues }, err.code === 'not_kept' ? 409 : 404)
       }
       if (err instanceof LayoutError) {
         return c.json({ error: 'invalid_request', issues: [{ message: err.message }] }, 400)

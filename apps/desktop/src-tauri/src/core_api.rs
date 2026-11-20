@@ -1,6 +1,7 @@
 // Talking to core over loopback HTTP: its health, the plugin list, window tokens and the UI's
 // files. HTTP/1.0 with one request per connection, so a response is never chunked and ends when
 // the socket closes. Errors name the request, never the token.
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
@@ -9,7 +10,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::layout::Monitor;
-use crate::layout::scene::console::{MAX_KEPT, MAX_TILES};
+use crate::layout::scene::console::{KEPT_MAX_H, KEPT_MAX_W, KEPT_SIZE_MAX, MAX_KEPT, MAX_TILES};
 use crate::win::random;
 
 /// The most an answer may weigh; core's largest UI file is well under 1 MB.
@@ -228,6 +229,13 @@ pub struct SceneSettings {
     /// portal order, ADR-0040), already filtered by core to the portals on with a widget; at most
     /// MAX_KEPT.
     pub kept: Vec<String>,
+    /// Where the owner put a kept body (#949): its top-left in logical px from the gate
+    /// monitor's work area's top-left, for kept portals only. Empty from an older core.
+    pub places: BTreeMap<String, (f64, f64)>,
+    /// A kept portal's own largest size (#949), for those whose manifest asks, within
+    /// KEPT_MAX_W..KEPT_SIZE_MAX; the others keep KEPT_MAX_W by KEPT_MAX_H. Empty from an older
+    /// core.
+    pub sizes: BTreeMap<String, (f64, f64)>,
 }
 
 impl Default for SceneSettings {
@@ -236,10 +244,49 @@ impl Default for SceneSettings {
     }
 }
 
+/// A map of portal to two numbers (`{ "<portal>": { "<a>": n, "<b>": n } }`), for the `ids`
+/// given only, each pair both finite; anything else is left out.
+fn read_pairs(v: &Value, (a, b): (&str, &str), ids: &[String]) -> BTreeMap<String, (f64, f64)> {
+    let Some(map) = v.as_object() else {
+        return BTreeMap::new();
+    };
+    map.iter()
+        .filter(|(id, _)| ids.iter().any(|k| k == *id))
+        .filter_map(|(id, p)| {
+            let (x, y) = (p[a].as_f64()?, p[b].as_f64()?);
+            (x.is_finite() && y.is_finite()).then(|| (id.clone(), (x, y)))
+        })
+        .collect()
+}
+
+/// The places of a kept part (`kept.places`, or the place route's answer), for the `kept` ids.
+pub(crate) fn read_places(v: &Value, kept: &[String]) -> BTreeMap<String, (f64, f64)> {
+    read_pairs(v, ("x", "y"), kept)
+}
+
 /// The scene part of GET /v1/layout's answer, as the shell reads it.
 pub(crate) fn read_scene(v: &Value) -> SceneSettings {
     let gate = &v["gate"];
+    let kept: Vec<String> = v["kept"]["ids"]
+        .as_array()
+        .map(|ids| {
+            let mut kept: Vec<String> = Vec::new();
+            for id in ids.iter().filter_map(Value::as_str) {
+                if kept.len() < MAX_KEPT && !kept.iter().any(|k| k == id) {
+                    kept.push(id.to_string());
+                }
+            }
+            kept
+        })
+        .unwrap_or_default();
+    let (lo, hi) = ((KEPT_MAX_W, KEPT_MAX_H), KEPT_SIZE_MAX);
+    let sizes = read_pairs(&v["kept"]["sizes"], ("width", "height"), &kept)
+        .into_iter()
+        .map(|(id, (w, h))| (id, (w.clamp(lo.0, hi.0), h.clamp(lo.1, hi.1))))
+        .collect();
     SceneSettings {
+        places: read_places(&v["kept"]["places"], &kept),
+        sizes,
         gate_monitor: gate["monitor"]
             .as_str()
             .filter(|k| *k != "primary")
@@ -283,18 +330,7 @@ pub(crate) fn read_scene(v: &Value) -> SceneSettings {
                     .collect()
             })
             .unwrap_or_default(),
-        kept: v["kept"]["ids"]
-            .as_array()
-            .map(|ids| {
-                let mut kept: Vec<String> = Vec::new();
-                for id in ids.iter().filter_map(Value::as_str) {
-                    if kept.len() < MAX_KEPT && !kept.iter().any(|k| k == id) {
-                        kept.push(id.to_string());
-                    }
-                }
-                kept
-            })
-            .unwrap_or_default(),
+        kept,
     }
 }
 
@@ -326,6 +362,27 @@ impl Core {
         let path = format!("/v1/layout/{widget}/kept");
         let v = self.call("PUT", &path, Some(&json!({ "kept": kept })), 200)?;
         Ok(read_scene(&json!({ "kept": v["kept"] })).kept)
+    }
+
+    /// Saves where the owner put a kept body (#949), in whole logical px from the gate monitor's
+    /// work area's top-left, or forgets it (`None`: the flow places it again). Core refuses a
+    /// portal that is not kept (409) or unknown (404). Answers every place after, unfiltered.
+    pub fn save_place(
+        &self,
+        widget: &str,
+        place: Option<(f64, f64)>,
+    ) -> Result<BTreeMap<String, (f64, f64)>, String> {
+        let path = format!("/v1/layout/{widget}/kept/place");
+        let body = match place {
+            Some((x, y)) => json!({ "place": { "x": x.round() as i64, "y": y.round() as i64 } }),
+            None => json!({ "place": null }),
+        };
+        let v = self.call("PUT", &path, Some(&body), 200)?;
+        let ids: Vec<String> = v["places"]
+            .as_object()
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        Ok(read_places(&v["places"], &ids))
     }
 
     /// A file of the UI by its path ("/widget.html"), checked to come from this core: the request
@@ -818,6 +875,61 @@ mod tests {
         let s = read_scene(&json!({ "slots": { "count": 13, "views": views } }));
         assert_eq!((s.slots, s.slot_portals.len()), (12, 12));
         assert_eq!(s.slot_portals[11].as_deref(), Some("zorbulon-11"));
+    }
+
+    #[test]
+    fn reads_the_kept_bodies_places_and_own_sizes_for_kept_portals_only() {
+        let s = read_scene(&json!({ "kept": {
+            "ids": ["example", "zorbulon"],
+            "places": {
+                "example": { "x": 120, "y": 40 },
+                "zorbulon": { "x": "far", "y": 1 },
+                "quibble": { "x": 1, "y": 2 },
+            },
+            "sizes": {
+                "example": { "width": 1280, "height": 1000 },
+                "zorbulon": { "width": 9000, "height": 10 },
+                "quibble": { "width": 700, "height": 700 },
+            },
+        } }));
+        // Not a number, or not kept: left out. A size is read within 656..1280 by 632..1000.
+        assert_eq!(
+            s.places.into_iter().collect::<Vec<_>>(),
+            [("example".into(), (120.0, 40.0))]
+        );
+        assert_eq!(
+            s.sizes.into_iter().collect::<Vec<_>>(),
+            [
+                ("example".into(), (1280.0, 1000.0)),
+                ("zorbulon".into(), (1280.0, 632.0))
+            ]
+        );
+        // A core from before #949 sends neither: none placed, every body the pane's cap.
+        let old = read_scene(&json!({ "kept": { "ids": ["example"] } }));
+        assert!(old.places.is_empty() && old.sizes.is_empty());
+    }
+
+    #[test]
+    fn saves_and_forgets_a_kept_bodys_place() {
+        let answer = concat!(
+            "HTTP/1.1 200 OK\r\n\r\n",
+            r#"{"places":{"example":{"x":120,"y":40}}}"#
+        );
+        let sent = round_trip(answer, |core| {
+            let places = core.save_place("example", Some((119.6, 40.2))).unwrap();
+            assert_eq!(places.get("example"), Some(&(120.0, 40.0)));
+        });
+        assert!(sent.starts_with("PUT /v1/layout/example/kept/place HTTP/1.0\r\n"));
+        assert!(sent.ends_with(r#"{"place":{"x":120,"y":40}}"#), "{sent}");
+        let sent = round_trip("HTTP/1.1 200 OK\r\n\r\n{\"places\":{}}", |core| {
+            assert!(core.save_place("example", None).unwrap().is_empty());
+        });
+        assert!(sent.ends_with(r#"{"place":null}"#), "{sent}");
+        let refused = "HTTP/1.1 409 Conflict\r\n\r\n{\"error\":\"not_kept\"}";
+        round_trip(refused, |core| {
+            let e = core.save_place("example", None).unwrap_err();
+            assert!(e.contains("409") && e.contains("not_kept"), "{e}");
+        });
     }
 
     #[test]

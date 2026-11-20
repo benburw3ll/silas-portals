@@ -204,7 +204,8 @@ describe('/v1/layout', () => {
         belt: { limit: 12, order: ['example'] },
         slots: { count: 0, views: [] },
         focus: { open: 'click' },
-        kept: { ids: [] },
+        // ADR-0046: the kept bodies' saved places and their manifests' sizes, none here.
+        kept: { ids: [], places: {}, sizes: {} },
         cards: [],
       },
       hotkeys: { bar: 'Super+Shift+Space', finding: 'Super+Shift+F' },

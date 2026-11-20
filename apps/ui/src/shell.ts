@@ -1,7 +1,8 @@
 // The desktop shell's side of a window (apps/desktop). A body's window is sized to its body: the
 // page measures itself and asks the shell to fit the window to it (`widget_fit`), so a body never
-// scrolls sideways. Nothing here locks or drags a window (ADR-0039). Outside the app (dev in a
-// browser, tests) there is no shell, and these do nothing.
+// scrolls sideways. Only a kept body's window is ever unlocked and dragged (ADR-0046; ADR-0039
+// took that from every other window), and its saved place is the shell's to send to core. Outside
+// the app (dev in a browser, tests) there is no shell, and these do nothing.
 import { invoke, isTauri } from '@tauri-apps/api/core'
 
 /** Dispatched on window by the shell when it shows hidden windows again, so they refetch. */
@@ -29,6 +30,34 @@ export function keepOpen(kept: boolean): void {
   if (!isTauri()) return
   invoke('widget_keep', { kept }).catch((err: unknown) => {
     console.error('The shell could not keep this body open', err)
+  })
+}
+
+/**
+ * A kept body's lock (ADR-0046): unlocked (`false`), the shell lets its window be dragged; locked
+ * again (`true`), it saves where the window is in core, where it stays across restarts. The shell
+ * refuses it from any window but a kept body's; the refusal is logged.
+ */
+export function lockKept(locked: boolean): void {
+  if (!isTauri()) return
+  invoke('widget_lock', { locked }).catch((err: unknown) => {
+    console.error('The shell could not lock or unlock this body', err)
+  })
+}
+
+/** A press on an unlocked kept body's header: the shell drags its window with the pointer. */
+export function dragKept(): void {
+  if (!isTauri()) return
+  invoke('widget_drag').catch((err: unknown) => {
+    console.error('The shell could not move this body', err)
+  })
+}
+
+/** "Put back": the shell returns a kept body to its own place and forgets the saved one. */
+export function unplaceKept(): void {
+  if (!isTauri()) return
+  invoke('widget_unplace').catch((err: unknown) => {
+    console.error('The shell could not put this body back', err)
   })
 }
 

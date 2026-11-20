@@ -29,10 +29,14 @@ const same = (payload: unknown, scene: Scene): boolean =>
   payload !== null &&
   canonical({ ...payload, at: null }) === canonical({ ...scene, at: null })
 
-/** Publishes the scene as retained state, unless it is what was last published. */
-export function publishScene(bus: EventBus, scene: Scene, at: Date): void {
+/**
+ * Publishes the scene as retained state, unless it is what was last published. `always` publishes
+ * it anyway, with the new time: a kept body's saved place (ADR-0046) isn't in the payload, so its
+ * change still tells the readers to read the layout again.
+ */
+export function publishScene(bus: EventBus, scene: Scene, at: Date, always = false): void {
   const [last] = bus.retainedFor([SCENE_CHANGED.topic])
-  if (last !== undefined && same(last.payload, scene)) return
+  if (!always && last !== undefined && same(last.payload, scene)) return
   const payload = SCENE_CHANGED.payload.parse({ ...scene, at: at.toISOString() })
   bus.publish(SCENE_CHANGED.topic, payload, { retain: SCENE_CHANGED.retain })
 }

@@ -93,7 +93,7 @@ On the real data home, after installing the staged build:
 
 1. Two monitors: the console on the chosen one, sharp at 100% and at 150%.
 2. The tiles: each shows the view you chose, and keeps it after a restart.
-3. A body: a portal opens its body in the pane; a body kept open is back beside the console after a restart.
+3. A body: a portal opens its body in the pane; a body kept open is back beside the console after a restart. Unlocked with its padlock, dragged and locked, it is in the same place after a restart; Put back returns it to the row beside the console; a link in it opens in the browser (ADR-0046).
 4. The hub: it opens on the hub screen beside the console; Escape leaves to the same console.
 5. Alt+Tab and the taskbar show none of the scene.
 6. Win+Shift+W hides and shows the whole scene.

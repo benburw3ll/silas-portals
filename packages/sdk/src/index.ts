@@ -180,6 +180,9 @@ export {
 } from './glance.ts'
 export {
   defineManifest,
+  KEPT_DEFAULT,
+  KEPT_LARGEST,
+  keptProblems,
   listensProblems,
   SDK_API_VERSION,
   usesProblems,
