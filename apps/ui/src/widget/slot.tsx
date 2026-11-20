@@ -10,6 +10,7 @@ import { glanceStateOf, SlotCardContext, SlotCardFrame, type GlanceState } from 
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState, type ComponentType } from 'react'
 import { z } from 'zod'
+import tiles from '../scene/slots/Slots.module.css'
 import { expandSlot } from '../shell.ts'
 import type { WidgetModule } from '../widgets.gen.ts'
 
@@ -28,6 +29,8 @@ const Answer = z.object({
 })
 
 const SLOT = { expand: expandSlot }
+/** The tile's wrapper, edge to edge in the slot's window. */
+const FILL = { inset: 0 } as const
 
 /** The portal's name and the card's state, under the window's own token. */
 function useCardState(plugin: string, card: string): { name: string; state: GlanceState } {
@@ -83,8 +86,9 @@ export function SlotCard({
   const Card = found ?? null
   return (
     <SlotCardContext.Provider value={SLOT}>
-      {/* The glass family's tokens, as the scene's slots and every widget frame use. */}
-      <div data-wb-family="glass" style={{ width: '100%', height: '100%' }}>
+      {/* A console tile like the ones beside it (#880): the console family and the tile's own
+          rules (scene/slots/Slots.module.css), filling the window. */}
+      <div data-wb-family="console" data-variant="console" className={tiles.place} style={FILL}>
         <SlotCardFrame portalName={name} state={found === null ? 'ready' : state}>
           {found === undefined ? null : Card === null ? <p>{NO_CARD}</p> : <Card />}
         </SlotCardFrame>

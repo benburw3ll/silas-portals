@@ -29,6 +29,11 @@ describe('the slot card page', () => {
     const { container } = show('rooms')
     await screen.findByRole('button', { name: 'Zorbulon switch' })
     expect(container.querySelector('[data-glance-shape="card"]')).not.toBeNull()
+    // A console tile like the ones beside it (#880): the console family and the tile's rules.
+    const tile = container.querySelector('[data-wb-family]')
+    expect(tile?.getAttribute('data-wb-family')).toBe('console')
+    expect(tile?.getAttribute('data-variant')).toBe('console')
+    expect(tile?.firstElementChild?.tagName).toBe('SECTION')
   })
 
   it('says plainly when the module offers no card by that name', async () => {
