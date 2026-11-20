@@ -39,6 +39,12 @@ describe('shared wording', () => {
     expect(at('2026-03-04T06:00:00Z')).toBe('yesterday 6:00 AM')
     expect(at('2026-03-02T06:00:00Z')).toBe('Mon 6:00 AM')
     expect(at('2026-02-20T06:00:00Z')).toBe('Feb 20, 6:00 AM')
+    // A use a moment ahead of a clock that hasn't ticked past midnight is still today's.
+    expect(at('2026-03-05T02:30:30Z')).toBe('2:30 AM')
+    // Days are the owner's, not UTC's: across a DST change, 30 minutes after a local midnight
+    // that UTC hasn't reached, the use an hour before it was yesterday.
+    const zoned = new Date('2026-03-29T22:30:00Z')
+    expect(clockWithDay('2026-03-29T21:30:00Z', 'Europe/Berlin', zoned)).toBe('yesterday 11:30 PM')
   })
 
   it('splits benefits into earned and ahead', () => {

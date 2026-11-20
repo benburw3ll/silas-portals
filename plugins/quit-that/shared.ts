@@ -123,15 +123,17 @@ const dayIn = (at: Date, timeZone: string): string =>
 export function clockWithDay(iso: string, timeZone: string, now: Date): string {
   const time = clock(iso, timeZone)
   const at = new Date(iso)
-  const day = dayIn(at, timeZone)
-  const today = dayIn(now, timeZone)
-  if (day === today) return time
-  const days = Math.round((Date.parse(today) - Date.parse(day)) / 86_400_000)
+  // Both days parse as UTC midnights, so a DST change can't shift the count.
+  const days = Math.round(
+    (Date.parse(dayIn(now, timeZone)) - Date.parse(dayIn(at, timeZone))) / 86_400_000,
+  )
+  // Today's, or a time just ahead of a clock that hasn't ticked past midnight yet.
+  if (days <= 0) return time
   if (days === 1) return `yesterday ${time}`
   const opts: Intl.DateTimeFormatOptions =
-    days > 1 && days < 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' }
+    days < 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' }
   const date = new Intl.DateTimeFormat('en-US', { timeZone, ...opts }).format(at)
-  return days > 1 && days < 7 ? `${date} ${time}` : `${date}, ${time}`
+  return days < 7 ? `${date} ${time}` : `${date}, ${time}`
 }
 
 /** "Last: 1:12 PM (2h 31m ago) · usually 2h 05m apart", "Last: yesterday 6:00 AM (20h ago)". */
