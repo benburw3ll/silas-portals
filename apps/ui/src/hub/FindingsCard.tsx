@@ -99,9 +99,35 @@ function FindingRow({
 }) {
   const src = useCapture(finding, capture)
   const [open, setOpen] = useState(false)
+  // Delete asks once in place (#824): a finding and its capture can't be brought back.
+  const [asking, setAsking] = useState(false)
   const name = `finding ${String(finding.id)}`
   return (
     <li className={css.row}>
+      <div className={css.meta}>
+        <span className={styles.muted}>
+          {new Date(finding.createdAt).toLocaleString([], {
+            dateStyle: 'medium',
+            timeStyle: 'short',
+          })}{' '}
+          · {FROM[finding.source]}
+        </span>
+        {asking && (
+          <Button disabled={deleting} aria-label={`Yes, delete ${name}`} onClick={onDelete}>
+            Delete?
+          </Button>
+        )}
+        {/* The same button turns into Keep, so a second press on the same spot deletes nothing. */}
+        <Button
+          disabled={deleting}
+          aria-label={asking ? `Keep ${name}` : `Delete ${name}`}
+          onClick={() => {
+            setAsking(!asking)
+          }}
+        >
+          {asking ? 'Keep' : 'Delete'}
+        </Button>
+      </div>
       <div className={css.head}>
         {src !== null && src !== MISSING && (
           <button
@@ -116,16 +142,12 @@ function FindingRow({
             <img className={css.thumb} src={src} alt="" />
           </button>
         )}
+        {/* The thumbnail's place while its capture loads, so the note doesn't move when it lands. */}
+        {finding.hasCapture && src === null && <span className={css.thumbWait} aria-hidden />}
         <div className={css.body}>
-          <span className={styles.muted}>
-            {new Date(finding.createdAt).toLocaleString()} · {FROM[finding.source]}
-          </span>
           <p className={css.text}>{finding.text}</p>
           {src === MISSING && <span className={styles.muted}>Capture unavailable</span>}
         </div>
-        <Button disabled={deleting} aria-label={`Delete ${name}`} onClick={onDelete}>
-          Delete
-        </Button>
       </div>
       {open && src !== null && src !== MISSING && (
         <img className={css.full} src={src} alt={`The capture of ${name}`} />
