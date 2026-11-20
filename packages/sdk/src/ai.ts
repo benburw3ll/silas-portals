@@ -45,6 +45,30 @@ export interface AiRequest {
   cache?: boolean
   /** Add the owner's name and "about me" text from their profile to the system prompt. */
   aboutOwner?: boolean
+  /**
+   * Let Claude search the web and open pages during the call (Anthropic's server tools). Core
+   * prices every search and the pages' tokens, reserves the worst case against the caps before
+   * the call and records what it really cost. Only with ask: askJson refuses it.
+   */
+  web?: AiWebTools
+}
+
+/** The web tools of one call, and their limits. */
+export interface AiWebTools {
+  /** The most web searches Claude may run in the call, 1 to 20. Each one has a fee. */
+  maxSearches: number
+  /** The most pages Claude may open in the call (web fetch), 0 to 10; out for none. */
+  maxFetches?: number
+  /** Only these sites (hosts such as example.com), or out for any. */
+  allowedDomains?: readonly string[]
+  /** Never these sites. Not together with allowedDomains. */
+  blockedDomains?: readonly string[]
+}
+
+/** A page Claude found or opened with the web tools. */
+export interface AiSource {
+  url: string
+  title: string | null
 }
 
 export interface AiUsage {
@@ -62,9 +86,11 @@ export interface AiReply {
   /** Claude's stop reason: "end_turn", "max_tokens", "refusal" and so on. */
   stopReason: string
   model: string
-  /** What this call cost, in US dollars. */
+  /** What this call cost, in US dollars, web search fees included. */
   usd: number
   usage: AiUsage
+  /** What the web tools did, when the request had web. */
+  web?: { searches: number; fetches: number; sources: readonly AiSource[] }
 }
 
 export interface AiJsonReply<T> extends AiReply {
