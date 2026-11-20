@@ -6,7 +6,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { Budget, DEFAULT_CAPS, type Caps } from '../src/ai/budget.ts'
 import { AiResponseError, anthropicClient } from '../src/ai/client.ts'
-import { estimateTokens, type FakeReply, type FakeResponder } from '../src/ai/fake-client.ts'
+import {
+  devResponder,
+  estimateTokens,
+  type FakeReply,
+  type FakeResponder,
+} from '../src/ai/fake-client.ts'
 import { SqliteLedger, type Ledger, type UsageEntry } from '../src/ai/ledger.ts'
 import type { SecretStore } from '../src/secrets/store.ts'
 import { Semaphore } from '../src/semaphore.ts'
@@ -334,6 +339,37 @@ describe('AiService', () => {
     expect((wrong as Error).message).toMatch(
       /did not match the requested schema \(n: invalid_type\)/,
     )
+  })
+
+  it("answers a structured request in a dev run with a value the caller's schema parses", async () => {
+    const schema = z.object({
+      summary: z.string(),
+      trend: z.enum(['better', 'worse', 'same', 'unclear']),
+      regions: z.object({ chest: z.object({ note: z.string().min(2), score: z.int().min(1) }) }),
+      next: z.array(z.string()).min(1),
+      weight: z.number().positive().nullable(),
+      day: z.iso.date(),
+    })
+    const { ai } = fakeAi({ respond: devResponder })
+    const reply = await ai.askJson('example', schema, ask(), new AbortController().signal)
+    expect(reply.output).toEqual({
+      summary: '',
+      trend: 'better',
+      regions: { chest: { note: 'xx', score: 1 } },
+      next: [''],
+      weight: 1,
+      day: '2000-01-01',
+    })
+    // A plain request still gets the plain fake reply.
+    expect(
+      (
+        await fakeAi({ respond: devResponder }).ai.ask(
+          'example',
+          ask(),
+          new AbortController().signal,
+        )
+      ).text,
+    ).toBe('This is a fake reply.')
   })
 
   it('maps API failures to clear errors and charges nothing for a refused request', async () => {
