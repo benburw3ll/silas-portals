@@ -62,7 +62,7 @@ export function HotkeysCard() {
   if (hotkeys === undefined) return null
   const status = layout.data?.hotkeyStatus
   return (
-    <Card title="Hotkeys" accent="info">
+    <Card title="Hotkeys">
       <div className={styles.form}>
         <p className={styles.hint}>
           Super is the Windows key. Use Super, Ctrl or Alt, then a key, such as{' '}
@@ -219,7 +219,7 @@ function ProfileForm({
     })
   }
   return (
-    <Card title="Owner profile" accent="gold">
+    <Card title="Owner profile">
       <form className={styles.form} onSubmit={onSubmit}>
         <div className={styles.row}>
           <label className={styles.field}>

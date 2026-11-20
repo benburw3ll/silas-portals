@@ -51,7 +51,7 @@ export function FindingsCard({ capture = fetchCapture }: { capture?: CaptureFetc
   const all = list.data?.findings ?? []
   const findings = all.slice(0, SHOWN)
   return (
-    <Card title="Findings" accent="info">
+    <Card title="Findings">
       <p className={styles.muted}>
         What you noted about the app, from the finding hotkey or a Telegram message starting with
         “Clunky:”. To hand them to a findings run, export them to a folder you name:{' '}

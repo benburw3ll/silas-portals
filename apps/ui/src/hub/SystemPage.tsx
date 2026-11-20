@@ -39,7 +39,7 @@ export function SystemPage() {
         What core has loaded, when its jobs run next, and your findings.
       </p>
       <div className={styles.columns}>
-        <Card title="Loaded" accent="info">
+        <Card title="Loaded">
           {actions.isPending && <p className={styles.muted}>Loading…</p>}
           {actions.error !== null && <p className={styles.error}>{actions.error.message}</p>}
           <ul className={styles.list}>
@@ -70,7 +70,7 @@ export function SystemPage() {
             })}
           </ul>
         </Card>
-        <Card title="Scheduled jobs" accent="gold" aside="next run">
+        <Card title="Scheduled jobs" aside="next run">
           {jobs.isPending && <p className={styles.muted}>Loading…</p>}
           {jobs.error !== null && <p className={styles.error}>{jobs.error.message}</p>}
           <ul className={styles.list}>

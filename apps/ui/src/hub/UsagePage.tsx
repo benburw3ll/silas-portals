@@ -44,7 +44,7 @@ export function UsagePage() {
       {usage.error !== null && <p className={styles.error}>{usage.error.message}</p>}
       {u !== undefined && (
         <div className={styles.cards}>
-          <Card title="AI caps" accent="warn">
+          <Card title="AI caps">
             <div className={styles.stack}>
               <ProgressBar
                 label="Today"
@@ -70,7 +70,7 @@ export function UsagePage() {
               </p>
             </div>
           </Card>
-          <Card title="Today by caller" accent="info">
+          <Card title="Today by caller">
             <ul className={styles.list}>
               {Object.entries(u.spend.todayBySource).map(([source, spent]) => (
                 <li key={source}>
@@ -193,7 +193,7 @@ function CapsForm({ initial }: { initial: AiCaps }) {
     else save.mutate(patch)
   }
   return (
-    <Card title="Change caps" accent="gold">
+    <Card title="Change caps">
       <form className={styles.form} onSubmit={onSubmit}>
         <div className={styles.row}>
           {(Object.keys(LABELS) as (keyof CapsDraft)[]).map((field) => (
