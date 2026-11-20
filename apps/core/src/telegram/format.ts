@@ -48,11 +48,26 @@ export const plain = (html: string): string =>
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&')
 
+/**
+ * A line cut into pieces of at most PART_CHARS UTF-16 units, never between an emoji's two halves:
+ * a lone half isn't valid UTF-8, so Telegram would refuse the part.
+ */
+function cutLine(line: string): string[] {
+  const pieces: string[] = []
+  let rest = line
+  while (rest.length > PART_CHARS) {
+    const high = rest.charCodeAt(PART_CHARS - 1)
+    const at = high >= 0xd800 && high <= 0xdbff ? PART_CHARS - 1 : PART_CHARS
+    pieces.push(rest.slice(0, at))
+    rest = rest.slice(at)
+  }
+  pieces.push(rest)
+  return pieces
+}
+
 /** Splits on line breaks into parts of at most PART_CHARS, cutting longer lines. */
 export function split(text: string): string[] {
-  const lines = (text === '' ? '…' : text)
-    .split('\n')
-    .flatMap((line) => line.match(new RegExp(`[\\s\\S]{1,${String(PART_CHARS)}}`, 'g')) ?? [''])
+  const lines = (text === '' ? '…' : text).split('\n').flatMap(cutLine)
   const parts = ['']
   for (const line of lines) {
     const i = parts.length - 1

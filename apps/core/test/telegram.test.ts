@@ -570,6 +570,14 @@ describe('Telegram messages', () => {
     ])
   })
 
+  it('never cuts an emoji in half when a long line is split', () => {
+    // The cut falls between the emoji's two UTF-16 halves; a lone half isn't valid UTF-8.
+    const line = `${'x'.repeat(PART_CHARS - 1)}😀 and on`
+    const parts = split(line)
+    expect(parts.join('')).toBe(line)
+    expect(parts.every((p) => p.length <= PART_CHARS && p.isWellFormed())).toBe(true)
+  })
+
   it('a send that fails twice and then succeeds reaches the chat once (#194)', async () => {
     const client = new FakeTelegramClient()
     const waits: number[] = []
