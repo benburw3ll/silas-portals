@@ -860,6 +860,12 @@ pub(crate) fn reload_on_crash(w: &WebviewWindow) {
                         webview.Reload()?;
                     }
                 } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                    // It counts with the scene's renderer failures: the second within a minute
+                    // falls back to the hub instead of reopening the scene again (#757).
+                    if label == scene::SCENE && scene::renderer_failed(&app) {
+                        warn!("{label}: the WebView2 browser process exited; falling back");
+                        return Ok(());
+                    }
                     warn!("{label}: the WebView2 browser process exited; reopening");
                     reopen(&app, label);
                 }

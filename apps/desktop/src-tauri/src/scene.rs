@@ -21,6 +21,7 @@
 // scene lives on the gate monitor, else the primary (an unplugged gate monitor), and is placed
 // again on every display change, on the settings core holds.
 // Never hold the state lock while calling into Tauri (see windows.rs).
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -47,6 +48,10 @@ pub const SCENE: &str = "scene";
 const READY_WITHIN: Duration = Duration::from_secs(10);
 /// Two renderer failures within this fall back.
 const CRASHES_WITHIN: Duration = Duration::from_secs(60);
+/// A slot window or a kept body whose browser process went reopens at most this many times
+/// within REOPENS_WITHIN; past that it stays closed until the scene opens again (#757).
+const REOPENS_MAX: usize = 3;
+const REOPENS_WITHIN: Duration = Duration::from_secs(60);
 /// The scene's hub shows once its page has loaded, or after this anyway.
 const HUB_SHOW_AFTER: Duration = Duration::from_millis(300);
 /// The hub screen's window colour before its page paints: the panel's iron, `--scene-iron` in
@@ -122,6 +127,11 @@ struct State {
     misses: u32,
     /// When the scene's renderer failed lately.
     crashes: Vec<Instant>,
+    /// When each slot window and kept body, by label, reopened after a crash lately (#757).
+    reopens: HashMap<String, Vec<Instant>>,
+    /// The slot windows and kept bodies, by label, that crashed too often (crashed): none wants
+    /// them until the scene opens again (open_now) or the shell starts again.
+    given_up: HashSet<String>,
     /// The slot windows open now (ADR-0032), by slot. One that did not close when asked stays
     /// here, so no second opens beside it.
     cards: Vec<Option<OpenCard>>,
@@ -143,6 +153,30 @@ impl OpenCard {
     fn key(&self) -> (String, String) {
         (self.plugin.clone(), self.view.clone())
     }
+}
+
+impl State {
+    /// The window `label` (a slot window or a kept body) crashed at `now`: whether it reopens, or
+    /// has crashed too often and stays closed until the scene opens again (#757).
+    fn crashed(&mut self, label: &str, now: Instant) -> bool {
+        let history = self.reopens.entry(label.to_string()).or_default();
+        if may_reopen(history, now, REOPENS_MAX, REOPENS_WITHIN) {
+            return true;
+        }
+        self.given_up.insert(label.to_string());
+        false
+    }
+}
+
+/// Whether a window that crashed at `now` may reopen (#757): at most `limit` reopens within
+/// `within`, counted in `history`, which keeps only that span. A refused one is not counted.
+fn may_reopen(history: &mut Vec<Instant>, now: Instant, limit: usize, within: Duration) -> bool {
+    history.retain(|t| now.saturating_duration_since(*t) < within);
+    if history.len() >= limit {
+        return false;
+    }
+    history.push(now);
+    true
 }
 
 /// Where the one focus window is (#468): in the console's pane (#695), a plain opaque rectangle at
@@ -662,6 +696,8 @@ fn open_now(app: &AppHandle, core: &Core, settings: SceneSettings) -> Result<(),
         s.hub = false;
         // A new scene page starts with the console closed (#695), as with no focus.
         s.console_open = false;
+        // A card or kept body that crashed too often comes back with the scene (#757).
+        s.given_up.clear();
         s.instance += 1;
         s.instance
     };
@@ -861,8 +897,9 @@ fn fall_back_now(app: &AppHandle, why: FallBack, detail: &str) {
     windows::open_hub_at(app, why.hub_address());
 }
 
-/// The scene's renderer failed (windows.rs, reload_on_crash, on the main thread): twice within a
-/// minute falls back. Whether it did, so the window isn't reloaded.
+/// The scene's renderer failed, or its browser process went (windows.rs, reload_on_crash, on the
+/// main thread): twice within a minute falls back (#757). Whether it did, so the window isn't
+/// reloaded or reopened.
 pub fn renderer_failed(app: &AppHandle) -> bool {
     let now = Instant::now();
     let twice = {
@@ -1503,11 +1540,12 @@ fn cards_lock() -> MutexGuard<'static, ()> {
 
 /// The card each slot on the rail should run: the slot's portal and its card view, as core's
 /// settings say (`slot_cards`, derived by core from the manifests of the portals that are on), for
-/// the `slots` slots the plan placed. None everywhere while the scene is off or has fallen back.
+/// the `slots` slots the plan placed. None everywhere while the scene is off or has fallen back,
+/// and in a slot whose window crashed too often (#757).
 fn wanted_cards(s: &State, slots: usize) -> Vec<Option<(String, String)>> {
     (0..slots)
         .map(|i| {
-            if !s.on || s.fell_back.is_some() {
+            if !s.on || s.fell_back.is_some() || s.given_up.contains(&card_label(i)) {
                 return None;
             }
             let view = s.settings.slot_cards.get(i)?.as_ref()?;
@@ -1670,10 +1708,19 @@ fn close_cards(app: &AppHandle) {
     state(app).cards = left;
 }
 
+/// The one line for a window that crashed too often (#757): its label, nothing else.
+fn give_up(label: &str) {
+    error!(
+        "scene: {label} crashed more than {REOPENS_MAX} times within {} s; it stays closed until \
+         the scene opens again",
+        REOPENS_WITHIN.as_secs()
+    );
+}
+
 /// A slot window whose browser process went (windows.rs, reopen, with the window `crashed` was
 /// then): it closes, and the apply after opens it again as a slot window with a fresh token, never
-/// as anything else. A window opened since (the scene reopened meanwhile) is left alone. Not on
-/// the main thread.
+/// as anything else; past REOPENS_MAX within REOPENS_WITHIN it stays closed (#757). A window
+/// opened since (the scene reopened meanwhile) is left alone. Not on the main thread.
 pub fn reopen_card(app: &AppHandle, label: &str, crashed: Hwnd) {
     let Some(slot) = card_slot(label) else {
         return;
@@ -1683,6 +1730,10 @@ pub fn reopen_card(app: &AppHandle, label: &str, crashed: Hwnd) {
         let Some(w) = app.get_webview_window(label).filter(|w| hwnd(w) == crashed) else {
             return;
         };
+        // Past the limit the apply below wants no card in this slot: it stays closed (#757).
+        if !state(app).crashed(label, Instant::now()) {
+            give_up(label);
+        }
         windows::close_and_wait(app, vec![w]);
         if app.get_webview_window(label).is_none()
             && let Some(c) = state(app).cards.get_mut(slot)
@@ -1718,7 +1769,8 @@ fn kept_lock() -> MutexGuard<'static, ()> {
 /// The portals whose bodies the shell keeps open now: core's list, in its order (the portal
 /// order, ADR-0040), at most MAX_KEPT, while the
 /// scene is on and has not fallen back; none otherwise (the list stays saved). The portal open
-/// in the pane waits until it closes: one window per label.
+/// in the pane waits until it closes: one window per label. One that crashed too often waits for
+/// the scene to open again (#757).
 fn wanted_kept(s: &State) -> Vec<String> {
     if !s.on || s.fell_back.is_some() {
         return Vec::new();
@@ -1727,6 +1779,7 @@ fn wanted_kept(s: &State) -> Vec<String> {
         .kept
         .iter()
         .filter(|p| s.focus.as_deref() != Some(p.as_str()))
+        .filter(|p| !s.given_up.contains(&kept_label(p)))
         .take(MAX_KEPT)
         .cloned()
         .collect()
@@ -2003,13 +2056,18 @@ fn close_kept(app: &AppHandle) {
 
 /// A kept window whose browser process went (windows.rs, reopen, with the window `crashed` was
 /// then): it closes, and the apply after opens it again as a kept body with a fresh token, never
-/// as a plain widget. Not on the main thread.
+/// as a plain widget; past REOPENS_MAX within REOPENS_WITHIN it stays closed (#757). Not on the
+/// main thread.
 pub fn reopen_kept(app: &AppHandle, label: &str, crashed: Hwnd) {
     {
         let _kept = kept_lock();
         let Some(w) = app.get_webview_window(label).filter(|w| hwnd(w) == crashed) else {
             return;
         };
+        // Past the limit the list no longer wants it (wanted_kept): it stays closed (#757).
+        if !state(app).crashed(label, Instant::now()) {
+            give_up(label);
+        }
         windows::close_and_wait(app, vec![w]);
         let plugin = label.trim_start_matches(WIDGET_PREFIX);
         if app.get_webview_window(label).is_none() {
@@ -2753,5 +2811,52 @@ mod tests {
             ..console_scene(&["zorbulon"])
         };
         assert!(keep_allowed(&fell, "zorbulon").is_err());
+    }
+
+    // Crashes in a row (#757).
+
+    #[test]
+    fn a_fourth_crash_inside_a_minute_does_not_reopen_and_the_window_stays_closed() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut history = Vec::new();
+        let reopens: Vec<bool> = [0, 10, 20, 30]
+            .map(|s| may_reopen(&mut history, at(s), REOPENS_MAX, REOPENS_WITHIN))
+            .into();
+        assert_eq!(reopens, [true, true, true, false]);
+        // A slot window and a kept body that crash a fourth time: neither is wanted any more,
+        // the other slot and body still are, and both come back when the scene opens again.
+        let mut s = console_scene(&["zorbulon", "example"]);
+        s.settings.slot_portals = vec![Some("zorbulon".into()), Some("example".into())];
+        s.settings.slot_cards = vec![Some("tally".into()), Some("tally".into())];
+        for label in ["s-0", "w-zorbulon"] {
+            let crashes: Vec<bool> = [0, 10, 20, 30].map(|t| s.crashed(label, at(t))).into();
+            assert_eq!(crashes, [true, true, true, false], "{label}");
+        }
+        assert_eq!(
+            wanted_cards(&s, 2),
+            [None, Some(("example".into(), "tally".into()))]
+        );
+        assert_eq!(wanted_kept(&s), ["example"]);
+        s.given_up.clear();
+        assert!(wanted_cards(&s, 2).iter().all(Option::is_some));
+        assert_eq!(wanted_kept(&s), ["zorbulon", "example"]);
+    }
+
+    #[test]
+    fn crashes_spread_over_more_than_a_minute_still_reopen() {
+        let t0 = Instant::now();
+        let mut history = Vec::new();
+        // Every 25 s for two minutes, and 21 s apart (the fourth is 63 s after the first).
+        for gap in [25, 21] {
+            history.clear();
+            for n in 0..6 {
+                let now = t0 + Duration::from_secs(gap * n);
+                assert!(
+                    may_reopen(&mut history, now, REOPENS_MAX, REOPENS_WITHIN),
+                    "crash {n}, {gap} s apart"
+                );
+            }
+        }
     }
 }
