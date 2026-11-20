@@ -717,7 +717,11 @@ function AlertsCard() {
         </p>
       )}
       {data !== undefined && (!data.telegram.on || !data.telegram.chatSet) && (
-        <p className={styles.muted}>Core’s Telegram bot is off, so no alert can be sent yet.</p>
+        <p className={styles.muted}>
+          {data.telegram.on
+            ? 'No Telegram chat is paired yet, so no alert can be sent.'
+            : 'The Telegram bot is off, so no alert can be sent yet.'}
+        </p>
       )}
     </Card>
   )
