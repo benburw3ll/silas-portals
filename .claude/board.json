@@ -1,0 +1,41 @@
+{
+  "owner": "benburw3ll",
+  "repo": "benburw3ll/silas-portals",
+  "project": 1,
+  "projectUrl": "https://github.com/users/benburw3ll/projects/1",
+  "visibility": "public",
+  "roadmap": "docs/ARCHITECTURE.md",
+  "buildOrderFile": "AGENTS.md",
+  "checkBoxes": ["pnpm check"],
+  "pathPrefixes": ["apps", "packages", "plugins", "scripts", "docs", ".claude", ".github"],
+  "areas": {
+    "Design": [],
+    "Security": ["security"],
+    "Silas": [],
+    "Portals": [],
+    "Doors": ["area: relay"],
+    "Screens": ["area: desktop"],
+    "Operations": [],
+    "AI cost": [],
+    "CI and tooling": ["area: ci"],
+    "Docs and decisions": ["area: docs"]
+  },
+  "labels": [
+    "area: ci",
+    "area: core",
+    "area: desktop",
+    "area: docs",
+    "area: plugins",
+    "area: relay",
+    "area: ui",
+    "adr",
+    "security",
+    "later",
+    "parked",
+    "lore",
+    "bug",
+    "codex-safe"
+  ],
+  "loreMap": ".claude/skills/lorekeeper/references/lore-map.md",
+  "codex": true
+}
