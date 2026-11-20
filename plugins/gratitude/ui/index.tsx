@@ -25,6 +25,20 @@ const DOT = ' · '
 const muted: CSSProperties = { color: 'var(--wb-text-muted)', fontSize: 11 }
 // Long answers wrap inside the 340 px column instead of widening it.
 const wrap: CSSProperties = { overflowWrap: 'anywhere', whiteSpace: 'normal' }
+/**
+ * A button drawn as its text. Unlike `all: unset` it keeps the browser's focus ring, so Tab shows
+ * where it is (#834).
+ */
+const textButton: CSSProperties = {
+  display: 'block',
+  padding: 0,
+  border: 0,
+  background: 'none',
+  color: 'inherit',
+  font: 'inherit',
+  textAlign: 'left',
+  cursor: 'pointer',
+}
 const input: CSSProperties = {
   flex: 1,
   minWidth: 0,
@@ -183,11 +197,12 @@ function Prompt({ n, saved, prompt }: { n: number; saved: string | null; prompt:
         <button
           type="button"
           aria-label={`Entry ${String(n)}: ${saved}. Rewrite it`}
+          title="Rewrite this entry"
           onClick={() => {
             setText(saved)
             setEditing(true)
           }}
-          style={{ all: 'unset', cursor: 'text', display: 'block', ...wrap }}
+          style={{ ...textButton, width: '100%', ...wrap }}
         >
           {saved}
         </button>
@@ -367,7 +382,7 @@ function More({ data, onNewDay }: { data: Today; onNewDay: () => void }) {
       >
         <button
           type="button"
-          style={{ all: 'unset', cursor: 'pointer', color: 'var(--wb-text)', fontWeight: 600 }}
+          style={{ ...textButton, display: 'inline', color: 'var(--wb-text)', fontWeight: 600 }}
           onClick={() => {
             if (past !== null) setPast(null)
             else pick.mutate({}, { onSuccess: setPast })
