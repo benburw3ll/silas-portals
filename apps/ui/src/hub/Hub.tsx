@@ -3,9 +3,12 @@
 // (docs/design/v1-screens.md, section 7, "The rail and the seven pages"). The hub draws in the
 // console's skin always (#702, ADR-0039): the console is the desktop's only look.
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { Button } from '@silas/ui'
 import {
+  Component,
   type ComponentType,
   lazy,
+  type ReactNode,
   Suspense,
   useEffect,
   useLayoutEffect,
@@ -88,6 +91,38 @@ function WaitingCount() {
       <span className={styles.hidden}> waiting</span>
     </span>
   )
+}
+
+/**
+ * A page that throws while it draws (#816): one line and "Try again" in its place, and the rail
+ * stays. Keyed by the page, so picking another page starts clean.
+ */
+class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false }
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true }
+  }
+
+  override componentDidCatch(err: unknown) {
+    console.error('A hub page failed to draw', err)
+  }
+
+  override render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <div className={sk.broken} role="alert">
+        <p>This page couldn&apos;t be shown.</p>
+        <Button
+          onClick={() => {
+            this.setState({ failed: false })
+          }}
+        >
+          Try again
+        </Button>
+      </div>
+    )
+  }
 }
 
 /** How long the poller may be down before every hub page says so (#195). */
@@ -247,9 +282,11 @@ export function Hub({ scene = false }: { scene?: boolean }) {
         )}
         <TelegramNotice />
         <main className={page === 'gallery' ? undefined : styles.main} data-wb-family="console">
-          <Suspense fallback={null}>
-            {portal === null ? <Page /> : <PortalPage key={portal} id={portal} />}
-          </Suspense>
+          <PageBoundary key={portal === null ? page : `portals/${portal}`}>
+            <Suspense fallback={null}>
+              {portal === null ? <Page /> : <PortalPage key={portal} id={portal} />}
+            </Suspense>
+          </PageBoundary>
         </main>
       </div>
     </div>

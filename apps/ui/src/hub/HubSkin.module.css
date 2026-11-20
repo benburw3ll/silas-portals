@@ -26,6 +26,19 @@
   color: var(--wb-text);
 }
 
+/* A page that failed to draw (#816): its one line and "Try again", where the page would be. */
+.broken {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  color: var(--wb-text);
+}
+
+.broken p {
+  margin: 0;
+}
+
 /* The pages as plain rows down a hairline, under the mark: a violet diamond, the name in capitals. */
 .side {
   display: flex;

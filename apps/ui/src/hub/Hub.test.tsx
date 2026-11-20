@@ -167,6 +167,30 @@ describe('a page change', () => {
   })
 })
 
+describe('a page that throws while it draws (#816)', () => {
+  it('says so in its place, keeps the rail, and clears on another page', async () => {
+    vi.doMock('./UsagePage.tsx', () => ({
+      UsagePage: () => {
+        throw new Error('an invented failure')
+      },
+    }))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const nav = await renderHub('#/usage')
+      const alert = screen.getByRole('alert')
+      expect(alert.textContent).toContain("This page couldn't be shown.")
+      expect(within(alert).getByRole('button', { name: 'Try again' })).toBeTruthy()
+      expect(nav.getAllByRole('link')).toHaveLength(RAIL.length)
+      location.hash = '#/system'
+      await screen.findByRole('heading', { name: 'System' })
+      expect(screen.queryByRole('alert')).toBeNull()
+    } finally {
+      logged.mockRestore()
+      vi.doUnmock('./UsagePage.tsx')
+    }
+  })
+})
+
 describe('the hub pages', () => {
   it.each([
     ['#/portals', ['Portals']],
