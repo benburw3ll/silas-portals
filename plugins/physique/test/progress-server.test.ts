@@ -1,0 +1,181 @@
+// Body change over time on the server (#942): physique.progress with and without the Weight
+// portal, physique.readProgress's choice of photos, the Monday job and its switch, the daily
+// line on a read's day and physique.checkins in the owner's unit. The AI read itself is stubbed:
+// its own tests are the AI lane's. Synthetic check-ins only.
+import type { ActionImpl, PluginDb } from '@silas/sdk'
+import { fakeContext } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Progress, type ProgressReadT } from '../contract.ts'
+import { physiquePlugin } from '../server/index.ts'
+import { readBodyChange, type BodyReadArgs } from '../server/progress-read.ts'
+import { checkins } from '../server/schema.ts'
+
+vi.mock('../server/progress-read.ts', () => ({ readBodyChange: vi.fn() }))
+const read = vi.mocked(readBodyChange)
+
+/** A Monday. */
+const MONDAY = new Date('2026-02-09T12:00:00.000Z')
+
+const ENTRIES = [
+  { date: '2026-01-05', weight: 200, photos: ['a.jpg'], scores: { Overall: 6 } },
+  { date: '2026-01-12', weight: null, photos: ['b.jpg'], scores: null },
+  // Less than 21 days before the newest: never the "month back" photo.
+  { date: '2026-01-26', weight: null, photos: ['c.jpg'], scores: null },
+  { date: '2026-02-03', weight: 196, photos: ['d.jpg', 'e.jpg'], scores: null },
+  { date: '2026-02-05', weight: 195, photos: [], scores: null },
+]
+
+async function seed(db: PluginDb, entries: readonly object[] = ENTRIES) {
+  await db.insert(checkins).values(entries.map((e, ord) => ({ ord, data: JSON.stringify(e) })))
+}
+
+function setup(opts: { unit?: 'kg' | 'lb'; weight?: (input: unknown) => unknown } = {}) {
+  const plugin = physiquePlugin()
+  const db = testDb(plugin.migrations)
+  const make = (now: Date = MONDAY) =>
+    fakeContext({
+      now,
+      db,
+      owner: {
+        timeZone: 'UTC',
+        units: { weight: opts.unit ?? 'lb', length: 'cm', temperature: 'c' },
+      },
+      ...(opts.weight === undefined ? {} : { calls: { 'weight.history': opts.weight } }),
+    })
+  const action = (name: string): ActionImpl => {
+    const found = plugin.actions.find((a) => a.contract.name === name)
+    if (found === undefined) throw new Error(name)
+    return found
+  }
+  const call = async (name: string, input: unknown = {}, now?: Date) => {
+    const a = action(name)
+    const c = make(now)
+    const out: unknown = await a.run(a.contract.input.parse(input), c.ctx)
+    return { out: a.contract.output.parse(out) as Record<string, unknown>, c }
+  }
+  const job = async (now: Date) => {
+    const j = plugin.jobs.find((x) => x.name === 'physique.progress')
+    if (j === undefined) throw new Error('physique.progress')
+    const c = make(now)
+    await j.run(c.job)
+    return c
+  }
+  return { plugin, db, make, call, job }
+}
+
+beforeEach(() => {
+  read.mockReset()
+  read.mockImplementation((_ctx, args: BodyReadArgs) => {
+    const r: ProgressReadT = {
+      weekOf: args.weekOf,
+      summary: 'Synthetic read.',
+      regions: [{ region: 'Chest', trend: 'same', note: 'Synthetic note.' }],
+      withWeight: null,
+      confidence: 'low',
+      next: ['Synthetic focus'],
+      compared: [],
+      judgedAt: MONDAY.toISOString(),
+      model: 'fake-model',
+    }
+    return Promise.resolve({ read: r, usd: 0.01 })
+  })
+})
+
+describe('physique.readProgress', () => {
+  it('compares the week’s newest photos with a month back and the first, then saves the read', async () => {
+    const s = setup()
+    await seed(s.db)
+    const { out, c } = await s.call('physique.readProgress')
+    expect(out).toMatchObject({ read: { weekOf: '2026-02-02' }, reason: null, usd: 0.01 })
+    expect(read).toHaveBeenCalledOnce()
+    expect(read.mock.calls[0]?.[1]).toMatchObject({ weekOf: '2026-02-02', now: 3, earlier: [1, 0] })
+    expect(c.emitted.map((e) => e.topic)).toEqual(['physique.progressRead', 'physique.updated'])
+    expect(c.emitted[0]?.payload).toEqual({ weekOf: '2026-02-02', at: MONDAY.toISOString() })
+
+    const p = Progress.parse((await s.call('physique.progress')).out)
+    expect(p.read?.summary).toBe('Synthetic read.')
+    expect(p.auto).toBe(true)
+  })
+
+  it('answers why when there is nothing to read, with no AI call', async () => {
+    const s = setup()
+    await seed(s.db)
+    expect((await s.call('physique.readProgress', { weekOf: '2026-01-19' })).out).toEqual({
+      read: null,
+      reason: 'no-photos',
+      usd: 0,
+    })
+    const lone = setup()
+    await seed(lone.db, [ENTRIES[0] as object])
+    expect((await lone.call('physique.readProgress')).out.reason).toBe('no-earlier')
+    expect(read).not.toHaveBeenCalled()
+  })
+})
+
+describe('the Monday job', () => {
+  it('reads the week just ended once, skips a week without photos, and keeps to the switch', async () => {
+    const s = setup()
+    await seed(s.db)
+    // The week of 2026-01-19 had no check-in.
+    await s.job(new Date('2026-01-26T05:00:00.000Z'))
+    expect(read).not.toHaveBeenCalled()
+
+    await s.job(MONDAY)
+    await s.job(MONDAY)
+    expect(read).toHaveBeenCalledOnce()
+    expect(read.mock.calls[0]?.[1].weekOf).toBe('2026-02-02')
+
+    expect((await s.call('physique.setProgressAuto', { on: false })).out).toEqual({ auto: false })
+    await s.job(new Date('2026-02-02T05:00:00.000Z'))
+    expect(read).toHaveBeenCalledOnce()
+    expect(Progress.parse((await s.call('physique.progress')).out).auto).toBe(false)
+  })
+})
+
+describe('physique.progress', () => {
+  it("uses the Weight portal's weigh-ins, and the check-ins' when Weight is off", async () => {
+    const withWeight = setup({
+      weight: () => ({
+        unit: 'lb',
+        count: 2,
+        entries: [
+          { date: '2026-02-03', weight: 190 },
+          { date: '2026-02-04', weight: 191 },
+        ],
+      }),
+    })
+    await seed(withWeight.db)
+    const p = Progress.parse((await withWeight.call('physique.progress', { weeks: 3 })).out)
+    expect(p.weeks.map((w) => [w.weekOf, w.weight, w.weighIns])).toEqual([
+      ['2026-02-02', 190.5, 2],
+      ['2026-01-26', null, 0],
+    ])
+
+    const off = setup()
+    await seed(off.db)
+    const q = Progress.parse((await off.call('physique.progress', { weeks: 2 })).out)
+    expect(q.weeks[0]).toMatchObject({ weekOf: '2026-02-02', weight: 195.5, weighIns: 2 })
+    expect(q.line).toBe('Weight −4.5 lb over 4 weeks (−1.1/week) · Overall 6')
+  })
+
+  it('gives the trend as the daily line on the day a read lands', async () => {
+    const s = setup()
+    await seed(s.db)
+    await s.call('physique.readProgress')
+    const { ctx } = s.make()
+    expect(await s.plugin.knows?.dailyLine('2026-02-09', ctx)).toMatch(/^Weight −4\.5 lb/)
+    expect(await s.plugin.knows?.dailyLine('2026-02-08', ctx)).toBe('Last check-in on 2026-02-05.')
+  })
+})
+
+describe('physique.checkins', () => {
+  it('answers weights in the owner’s unit', async () => {
+    const s = setup({ unit: 'kg' })
+    await seed(s.db)
+    const out = (await s.call('physique.checkins', { limit: 5 })).out.checkins as {
+      weight: number | null
+    }[]
+    expect(out.map((c) => c.weight)).toEqual([90.7, null, null, 88.9, 88.5])
+  })
+})

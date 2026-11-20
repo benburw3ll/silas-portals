@@ -130,7 +130,7 @@ describe('the changes and the line', () => {
     })
     expect(none).toMatchObject({ weeks: [], changes: [], line: '', read: null, reads: [] })
     const one = progressOf({
-      checkins: [CHECKINS[0] as ProgressCheckin],
+      checkins: CHECKINS.slice(0, 1),
       weighIns: null,
       unit: 'lb',
       asOf: '2026-02-08',
