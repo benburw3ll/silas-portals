@@ -137,10 +137,27 @@ function HotkeyForm({
         </Button>
         {taken && <span className={styles.error}>{TAKEN}</span>}
         {save.isSuccess && <span className={styles.ok}>Saved.</span>}
-        {save.error !== null && <SaveError error={save.error} />}
+        {save.error !== null && (
+          <span className={styles.error} role="alert">
+            {hotkeyRefusal(save.error)}
+          </span>
+        )}
       </div>
     </form>
   )
+}
+
+/**
+ * Why core refused the keys, as a sentence (#814): the layout routes answer
+ * `{ error, issues: [{ message }] }` with no path, and the message leads with "Layout setting:".
+ */
+export function hotkeyRefusal(err: CoreError): string {
+  const said: unknown = err.issues?.[0]?.message
+  const text = (typeof said === 'string' && said !== '' ? said : err.message).replace(
+    /^Layout setting: /,
+    '',
+  )
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
 /** One folder per line; no lines means the default. */
@@ -312,8 +329,14 @@ function ProfileForm({
   )
 }
 
+/** An issue's path as core sent it; a route's own refusal may carry a message and no path. */
+const pathOf = (issue: unknown): string => {
+  const path = (issue as { path?: unknown }).path
+  return Array.isArray(path) ? path.join('.') : ''
+}
+
 function SaveError({ error }: { error: CoreError }) {
-  const fields = (error.issues ?? []).map((i) => i.path.join('.')).filter(Boolean)
+  const fields = (error.issues ?? []).map(pathOf).filter(Boolean)
   return (
     <span className={styles.error} role="alert">
       {fields.length > 0 ? `Check: ${fields.join(', ')}.` : error.message}

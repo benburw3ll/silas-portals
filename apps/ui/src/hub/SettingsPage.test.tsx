@@ -22,6 +22,16 @@ function fakeCore(
     if (path === '/v1/layout/hotkeys' && typeof init?.body === 'string') {
       const patch = JSON.parse(init.body) as typeof hotkeys
       patches.push(patch)
+      // As core's layout routes refuse: a message, and no path (#814).
+      if (Object.values(patch).some((keys) => !keys.includes('+'))) {
+        const message = 'Layout setting: modifiers and a key, such as Super+Shift+Space.'
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: 'invalid_request', issues: [{ message }] }), {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )
+      }
       hotkeys = { ...hotkeys, ...patch }
       return Promise.resolve(json({ hotkeys }))
     }
@@ -61,6 +71,21 @@ describe('the Settings page hotkeys', () => {
     // Read again after the save: the shell's report still says taken, and the page says so.
     expect(await screen.findByText('Saved.')).toBeTruthy()
     expect(screen.getAllByText('Taken by another app')).toHaveLength(1)
+  })
+
+  it('keeps the page and says why when core refuses the keys (#814)', async () => {
+    const core = fakeCore({ bar: 'ok', toggle: 'ok' })
+    render(
+      <CoreProvider client={core.client}>
+        <HotkeysCard />
+      </CoreProvider>,
+    )
+    const field = await screen.findByRole('textbox', { name: /Command bar/ })
+    fireEvent.change(field, { target: { value: 'F' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Use these keys' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Modifiers and a key, such as Super+Shift+Space.')
+    expect((field as HTMLInputElement).value).toBe('F')
   })
 
   it('says so for Win+Shift+W too', async () => {
