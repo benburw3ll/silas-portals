@@ -195,7 +195,7 @@ describe('the hub pages', () => {
   it.each([
     ['#/portals', ['Portals']],
     ['#/desktop', ['Screen']],
-    ['#/system', ['Plugins', 'Scheduled jobs', 'Findings']],
+    ['#/system', ['Loaded', 'Scheduled jobs', 'Findings']],
     ['#/automations', ['Waiting for your yes']],
   ])('%s has its cards', async (hash, cards) => {
     await renderHub(hash)
@@ -211,7 +211,7 @@ describe('the hub pages', () => {
     expect(screen.queryByRole('region', { name: 'Connections' })).toBeNull()
     cleanup()
     await renderHub('#/portals')
-    expect(screen.queryByRole('region', { name: 'Plugins' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Loaded' })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Screen' })).toBeNull()
   })
 })

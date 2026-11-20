@@ -81,6 +81,19 @@
   }
 }
 
+/* A page of a few long cards, each in its own column: a card keeps its place when another's list
+   arrives or grows, where `.cards` would balance the columns again (#821). */
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.hub .main .columns > * {
+  margin: 0;
+}
+
 @media (max-width: 1099.98px) {
   .main {
     padding-inline: 20px;
@@ -138,6 +151,26 @@
 
 .list li:first-child {
   border-top: none;
+}
+
+/* A row's value at its right (a count, a time): the number face, on one line (#821). */
+.count,
+.num,
+.id {
+  font-family: var(--wb-font-number);
+  font-variant-numeric: tabular-nums;
+}
+
+.count {
+  flex: none;
+  color: var(--wb-text-muted);
+  white-space: nowrap;
+}
+
+/* A portal's id after its name. */
+.id {
+  color: var(--wb-text-faint);
+  font-size: 11px;
 }
 
 .muted {

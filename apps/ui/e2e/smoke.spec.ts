@@ -235,7 +235,7 @@ test('the hub shows AI spend against the caps from core', async ({ page }) => {
 
 test('the hub lists what core loaded', async ({ page }) => {
   await page.goto('/hub.html#/system')
-  await expect(page.getByRole('region', { name: 'Plugins' })).toContainText('example')
+  await expect(page.getByRole('region', { name: 'Loaded' })).toContainText('example')
   await expect(page.getByRole('region', { name: 'Scheduled jobs' })).toContainText('core.backup')
   // Core runs from source here, so its build is "dev"; a staged build shows its commit.
   await expect(page.getByRole('banner')).toContainText('build dev')
