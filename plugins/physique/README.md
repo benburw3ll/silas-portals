@@ -29,12 +29,24 @@ Check-ins, inspiration and judgements are saved in the database and blobs only (
   - Without the consent: "Give your OK in the Physique portal in the hub first." Over an AI cap: "⚠️ " and the cap's line. A refusal: "⚠️ Claude declined to judge these photos. Nothing was saved." Nothing to judge: a line saying to send a progress photo first. None of these makes an AI call. One judgement of a check-in runs at a time: a second press, or the widget's Judge me, meanwhile answers at once that it is being judged, with no AI call, and the scores come in the first press's reply.
   - The scores are set onto the check-in as it is after the call, so a photo that joined meanwhile stays in it.
 
+## The appearance check (#686)
+
+Once a week Physique asks through the door for a photo taken right then, at a moment the owner can't predict but only inside hours they set. It ships off.
+
+- **Wants** (the hub: Portals, Physique, Goals; or `cli masters set physique want.<name>=<value>`): `appearanceCheck` (the switch, off), `appearanceFrom` and `appearanceUntil` (times of day, the window; unset, or an end not after its start, means no ask) and `appearanceAnswerMinutes` (5–120, 30 when unset). Nothing is drawn or asked while it is off, its window unset or the consent missing. The job reads them with `ctx.wants()` (#683).
+- **The draw:** a week runs Monday to Sunday in the owner's zone (ISO week). Its first job run with the check on draws one moment, uniformly, inside the window on a day from today to Sunday, never in the past, kept as a `drawn` row. Nothing names the moment before it fires: no action output, dashboard key, glance, daily line or log line.
+- **The ask:** job `physique.appearance` (every minute, quiet, no catch-up) raises alert `physique.appearanceAsk` once now is past the moment and still inside that day's window: "Appearance check: send a photo of yourself now, as you are. You have 30 minutes." with a **Not now** button. An ask held for quiet hours is taken back at once, so it never goes later. A moment whose day went by unasked (the hub was off) is drawn again in what is left of the week; a week that runs out is `not_asked`.
+- **The answer:** while an ask is open, the `physique` command's photo claim takes any photo as its answer, with or without a caption, except one captioned **physique**, which stays a check-in. The caption isn't kept. The photo is kept as `appearance/<yyyyMMdd-HHmmss>.<ext>` (the original only), the row becomes `answered` and the alert is resolved. After the minutes a bare photo is a check-in photo again.
+- **A miss:** no photo in the minutes, or Not now, resolves the alert and the row is `missed`. On the week's first attempt a second moment is drawn the same week, at least an hour later; with none left, the week is missed.
+- **Judged:** not yet; #687 adds the judgement and #688 the widget's section.
+
 ## Judge me, consent and cost
 
 - **Consent:** before photos first go to Claude, the widget shows a consent screen. It says what is sent, where it goes and what it costs:
   - the check-in's photos;
   - with Compare on, the newest inspiration images, which may show other people;
-  - the judge prompt.
+  - the judge prompt;
+  - with the appearance check on, the photo sent to it, which may show the owner's surroundings and other people (version 2, #686).
 
   The answer is stored with its version (`CONSENT_VERSION`), and **core refuses `physique.judge` without it** (409 `consent_required`). It can be withdrawn below the widget. A new consent text asks again.
 
@@ -49,20 +61,23 @@ Check-ins, inspiration and judgements are saved in the database and blobs only (
 
 ## Actions, events and jobs
 
-| Name                                              | What                                                                                                                                                                                                                 |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `physique.checkins { limit? }`                    | v0.1's `physique_checkins`: the newest check-ins by date (default 5, 1–20) with photo counts, never the photos. A Claude tool.                                                                                       |
-| `physique.dashboard {}`                           | Everything the widget shows. Not a tool.                                                                                                                                                                             |
-| `physique.photo { id }`                           | One image as base64, for the widget. Not a tool.                                                                                                                                                                     |
-| `physique.addCheckin { weight?, note, photos }`   | A check-in in v0.1's shape: today, its local `saved_at`, the weight in lbs (50–700, entered in the owner's unit), photos as `photos\<yyyyMMdd-HHmmss>-<n>.<ext>`.                                                    |
-| `physique.addInspiration { label, note, images }` | Inspiration entries in v0.1's shape (`id`, `file`, `label`, `note`, `original`, `added_at`).                                                                                                                         |
-| `physique.archiveInspiration { id }`              | Moves an image to `inspiration\archive\`, never deleting it, as v0.1 does.                                                                                                                                           |
-| `physique.setCompare`, `physique.setPrompt`       | v0.1's `settings.json` and `prompt.txt`.                                                                                                                                                                             |
-| `physique.consent { given }`                      | Records or withdraws the consent to send photos to Claude.                                                                                                                                                           |
-| `physique.judge { index }`                        | Judge me, as above.                                                                                                                                                                                                  |
-| `physique.updated`                                | Sent after any change. It carries a time only.                                                                                                                                                                       |
-| `physique.checkedIn`                              | Named event (ADR-0026), not retained: a new check-in was created. `{ index, day, photos, withWeight, at }`, never the weight, the note or a photo. A door photo that joins a check-in sends `physique.updated` only. |
-| `physique.export` (03:50, catches up)             | The export to the owner's export folders, if any.                                                                                                                                                                    |
+| Name                                              | What                                                                                                                                                                                                                                             |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `physique.checkins { limit? }`                    | v0.1's `physique_checkins`: the newest check-ins by date (default 5, 1–20) with photo counts, never the photos. A Claude tool.                                                                                                                   |
+| `physique.dashboard {}`                           | Everything the widget shows. Not a tool.                                                                                                                                                                                                         |
+| `physique.photo { id }`                           | One image as base64, for the widget. Not a tool.                                                                                                                                                                                                 |
+| `physique.addCheckin { weight?, note, photos }`   | A check-in in v0.1's shape: today, its local `saved_at`, the weight in lbs (50–700, entered in the owner's unit), photos as `photos\<yyyyMMdd-HHmmss>-<n>.<ext>`.                                                                                |
+| `physique.addInspiration { label, note, images }` | Inspiration entries in v0.1's shape (`id`, `file`, `label`, `note`, `original`, `added_at`).                                                                                                                                                     |
+| `physique.archiveInspiration { id }`              | Moves an image to `inspiration\archive\`, never deleting it, as v0.1 does.                                                                                                                                                                       |
+| `physique.setCompare`, `physique.setPrompt`       | v0.1's `settings.json` and `prompt.txt`.                                                                                                                                                                                                         |
+| `physique.consent { given }`                      | Records or withdraws the consent to send photos to Claude.                                                                                                                                                                                       |
+| `physique.judge { index }`                        | Judge me, as above.                                                                                                                                                                                                                              |
+| `physique.updated`                                | Sent after any change. It carries a time only.                                                                                                                                                                                                   |
+| `physique.checkedIn`                              | Named event (ADR-0026), not retained: a new check-in was created. `{ index, day, photos, withWeight, at }`, never the weight, the note or a photo. A door photo that joins a check-in sends `physique.updated` only.                             |
+| `physique.export` (03:50, catches up)             | The export to the owner's export folders, if any.                                                                                                                                                                                                |
+| `physique.appearance` (every minute)              | The appearance check's draw, ask and misses, as above. Quiet, no catch-up.                                                                                                                                                                       |
+| `physique.appearanceAsk`                          | Alert: the appearance check's ask, with Not now. Key `appearance:<week>:<attempt>`, ids only.                                                                                                                                                    |
+| `physique.appearanceChecked`                      | Named event, not retained: an appearance check was asked, answered, missed or not asked. `{ weekOf, attempt, state, askedAt, answeredAt, at }` (`weekOf` is the week's Monday), never a score, a note, a photo or the moment before it is asked. |
 
 Every action that changes something is `mutates` and `tool: false`.
 
@@ -71,6 +86,7 @@ Every action that changes something is `mutates` and `tool: false`.
 - **`physique_checkins` and `physique_inspiration`:** v0.1's entries as JSON, in its order.
 - **`physique_files`:** v0.1's path of each image (`photos/…`, `inspiration/…`, `inspiration/archive/…`) and its blobs: the original, the 1024 px copy and the thumbnail.
 - **`physique_settings`:** Compare, the prompt, v0.1's overrides and the consent.
+- **`physique_appearance`:** one row per appearance ask: `week`, `attempt` (1 or 2), `due_at` (the drawn moment, UTC), `asked_at`, `answered_at`, `state` (`drawn`, `asked`, `answered`, `missed`, `not_asked`), `photo` (a `physique_files` path), and the judgement's columns (#687).
 - **Images** live in `<data home>\blobs\physique\`. Core's nightly backup covers the database, not `blobs\`: set an export folder for a second copy.
 - **Logs** carry counts, states and costs, never notes, prompts, scores or images.
 

@@ -11,6 +11,8 @@
 > **Since #211 (2026-11-06):** a command may also claim a photo, by its caption and under the same rules (exact matches, 2 seconds, a failing claim is no claim): `defineCommand({ ..., photo: { claim(photo, ctx), run(arg, photo, ctx) } })`. Core fetches the photo first and holds it in memory only; the command keeps it with `ctx.blobs` if it wants it. An unclaimed photo goes to Silas as an image.
 >
 > **Since #746 (2026-11-19):** a photo with no caption is an exact match too. Physique, the only photo portal, claims it as a check-in photo, because a progress photo is sent bare. A photo with words still goes to Silas unless a keyword claims it.
+>
+> **Since #686 (2026-11-19):** a photo claim may also decide by the portal's own open request, an ask it sent that is still open, still within 2 seconds and with no AI: while Physique's appearance check waits for its photo, any photo but one captioned "physique" is the answer.
 
 ## Context
 
