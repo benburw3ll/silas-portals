@@ -1,9 +1,10 @@
 name: Publish public watchtower
 
-# This repo reads its own milestones and issues with GITHUB_TOKEN. A deploy key scoped
-# only to the profile repo publishes the rendered board there (README.md, outcomes/,
-# assets/). The source repo being public changes nothing here: the board stays a
-# rendering, never a copy of the issues.
+# The one publisher of the profile's board. The source (this repo) is private: only this
+# repo's own GITHUB_TOKEN can read its milestones and issues, so the profile repo no longer
+# refreshes the board itself. A deploy key scoped only to the profile repo publishes the
+# rendered board there (README.md, outcomes/, assets/). The board stays a rendering (titles,
+# counts and dates), never a copy of the issues.
 on:
   schedule:
     - cron: '17 */3 * * *'
@@ -13,6 +14,11 @@ permissions:
   contents: read
   issues: read
   pull-requests: read
+
+# A cron run and a dispatched run must not race each other's push to the profile repo.
+concurrency:
+  group: profile-watchtower
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -39,6 +45,8 @@ jobs:
         run: node scripts/update-outcomes.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          # The profile script reads a private source only with this switch and a token.
+          OUTCOMES_PRIVATE_OK: '1'
       - name: Publish the public artifacts
         working-directory: public-profile
         run: |

@@ -13,12 +13,13 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# Where the jobs run. With the repo variable CI_RUNNER unset they run on GitHub's runners. Set
-# to `silas` they run on the owner's own Windows runners (`silas-pc-1`…`6`), which cost no
-# Actions minutes: a private repo on the free plan has 2,000 a month, gone in about a day. Those
+# Where the jobs run, set by the repo variable CI_RUNNER (docs/ci-runners.md). While the repo is
+# private it is `silas`: the jobs run on the owner's own Windows runners (`silas-pc-N`), which cost
+# no Actions minutes (a private repo on the free plan has 2,000 a month, gone in about a day). Those
 # runners carry pnpm 12, gitleaks and cargo-deny on their PATH and set SILAS_E2E_PORT (one per runner)
-# and SILAS_E2E_CHANNEL=msedge for the UI smoke. Unset CI_RUNNER before the repo goes public:
-# a public repo's PRs must never run on the owner's machine.
+# and SILAS_E2E_CHANNEL=msedge for the UI smoke. While the repo is public it is unset and the jobs
+# run on GitHub's runners: unset it before the repo is ever public again, so a stranger's PR never
+# runs on the owner's machine.
 defaults:
   run:
     shell: bash
