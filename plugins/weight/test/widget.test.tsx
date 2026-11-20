@@ -6,7 +6,7 @@ import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { WidgetCompactContext } from '@silas/ui'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { Dashboard, dashboard, log } from '../contract.ts'
 import { weightTrend } from '../glance.ts'
@@ -16,6 +16,7 @@ let client: CoreClient | undefined
 afterEach(() => {
   cleanup()
   client?.close()
+  vi.unstubAllGlobals()
 })
 
 const TODAY = '2026-03-05'
@@ -71,6 +72,18 @@ describe('the Weight widget', () => {
     expect(screen.getByRole('region', { name: 'Change 30d' }).textContent).toContain(
       'need 30+ days',
     )
+    // The captions' dates and numbers are in the number face (#751), their words are not.
+    const nums = (name: string) =>
+      [...screen.getByRole('region', { name }).querySelectorAll('[class*="_num_"]')].map(
+        (n) => n.textContent,
+      )
+    expect(screen.getByRole('region', { name: 'Current' }).textContent).toContain('as of Wed 3/4')
+    expect(nums('Current')).toEqual(['3/4'])
+    expect(screen.getByRole('region', { name: 'Change 7d' }).textContent).toContain(
+      'vs 180.0 on 2/28',
+    )
+    expect(nums('Change 7d')).toEqual(['180.0', '2/28'])
+    expect(nums('Change 30d')).toEqual(['30+'])
     expect(screen.getAllByRole('img', { name: /^Weight, last 30 days/ })).toHaveLength(1)
     // The high over the low at the line's left, its first and last days under it.
     const axis = [...(container.querySelector('figure > div > div')?.children ?? [])]
@@ -139,6 +152,37 @@ describe('the Weight widget', () => {
     })
     expect(widths.length).toBeGreaterThan(0)
     expect(Math.max(...widths)).toBeLessThanOrEqual(340)
+  })
+
+  it('draws each chart at the width of its box, as wide as the console’s pane (#750)', async () => {
+    // jsdom has no layout: an observer that reports every box 600 px wide stands in for the pane.
+    class PaneWide {
+      readonly #report: ResizeObserverCallback
+      constructor(report: ResizeObserverCallback) {
+        this.#report = report
+      }
+      observe(target: Element) {
+        const entry = { target, contentRect: { width: 600 } } as unknown as ResizeObserverEntry
+        this.#report([entry], this)
+      }
+      unobserve() {
+        return undefined
+      }
+      disconnect() {
+        return undefined
+      }
+    }
+    vi.stubGlobal('ResizeObserver', PaneWide)
+    show(new MockCore().handle(dashboard, () => data()))
+    await screen.findByText('No weigh-in today')
+    const spark = screen.getByRole('img', { name: /^Weight, last 30 days/ })
+    expect(spark.getAttribute('width')).toBe('600')
+    expect(spark.getAttribute('viewBox')).toBe('0 0 600 56')
+    for (const name of ['Daily weight over 90d', 'Weekly averages over 12 weeks']) {
+      const chart = screen.getByRole('img', { name, hidden: true })
+      expect(chart.getAttribute('width')).toBe('600')
+      expect(chart.getAttribute('viewBox')).toMatch(/^0 0 600 /)
+    }
   })
 
   it("folds to today's weight and the 7-day change, with no chart", async () => {

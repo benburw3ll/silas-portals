@@ -121,8 +121,6 @@ describe('the focus view (#392)', () => {
           name: place === 'page' ? 'Open the full page' : /^Back to /,
         }),
       ).toBeNull()
-      // No way back names the ring (#727).
-      expect(screen.queryByRole('button', { name: /Back to the ring/ })).toBeNull()
       expect(document.querySelector('[data-wb-compact]')).toBeNull()
       expect(screen.queryByTitle(/^(Pinned|Unlocked) - /)).toBeNull()
       // The keyboard lands on the body's heading.

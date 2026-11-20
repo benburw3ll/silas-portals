@@ -1,5 +1,7 @@
 # The v1 screens
 
+> **Partly history.** Since [ADR-0039](../adr/0039-the-console-is-the-only-desktop.md) (2026-11-19) the console is the only desktop, designed in [`desktop-console.md`](desktop-console.md). Where this page names `windows` mode, the dock, compact widgets and their compact line, the gate and its ring, the door, the belt, orbs and sockets, it describes removed parts and is kept for history; the widgets' bodies, Automations and Proposals stay current.
+
 What the desktop widgets, the Automations page and the Proposals inbox look like in v1, decided so that the issues that build them (#294, #295, #159, #148, #293, #290) need no guessing. The owner approved three mockups on 2026-11-07 (kept with the owner's files; they carry sample data, so they stay out of the repo), and this page turns them into decisions on the design system the repo has. Where it departs from a mockup, it says so and why.
 
 Everything here is built on `packages/ui` as it is: the `glass` family, its tokens and its components. The purple lab backdrop, the circuit lines and the "Lab console" title in the mockups are theme work, which is O8 (#89); v1 keeps the glass surfaces and takes the lab only in words.
@@ -17,7 +19,7 @@ Everything here is built on `packages/ui` as it is: the `glass` family, its toke
 
 ## 2. Desktop widgets (#294 dock, #295 compact)
 
-> **Superseded by [ADR-0039](../adr/0039-the-console-is-the-only-desktop.md)** (2026-11-19): the dock, the pin and the fold are gone; the table below is the spec of the one-line words (a value, a state text, a tone) that a portal's own `line` glance view carries (`packages/sdk/src/glance.ts`). Today only Red Light declares one; every other portal's rail row and Glance tile show the free `line` view, its state words and daily line. The rest of this section is kept for history.
+Superseded by ADR-0039 (2026-11-19): the dock, the pin and the fold are gone, and this section is history. Its table below is still the spec of the one-line words (a value, a state text, a tone) that a portal's own `line` glance view carries (`packages/sdk/src/glance.ts`); today only Red Light declares one, and every other portal's rail row and Glance tile show the free `line` view, its state words and daily line.
 
 The mockup shows the nine widgets in three clusters, each with a heading: **Home** (Lights, Ring), **Body** (Meals, Weight, WHOOP, Physique, Quit That), **Mind & tools** (Gratitude, Usage). On the desktop each widget is its own window (ADR-0010), so the clusters are an order, not a frame:
 
