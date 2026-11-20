@@ -10,7 +10,8 @@ It uses the Glass family, at the dock column's width (340 px).
 - **Photos:** the check-in's first three photos as tall tiles, each named under it; a click enlarges one in place. A check-in without photos shows one "No photos" tile.
 - **The score:** Overall big, out of 10, in its tone (green from 8, blue from 6, orange from 5, red below), and the other categories (shoulders/arms, chest, back width, midsection, grooming) as chips in theirs; "pending" chips while the check-in is unjudged.
 - **Buttons:** + Add check-in, Judge me, + Add inspiration, and the Compare to inspiration switch.
-- **More** (closed by default): the check-in's date, weight and status; the top 3 focus; the last 5 weights; its fourth to sixth photos, when it has them; the advice; the history (click a row to show that check-in); the inspiration board; the judge prompt; and the consent with its Withdraw button.
+- **Appearance check** (#688): a fold, open on the portal's page and first under More on the desktop. The latest check's photo (a click enlarges it), its overall big in its tone with the categories as chips, "Do next", and "Last time" with each item's state; "Not judged yet" with a Judge again button while it has no scores. Then one row per week for the last 8: the week's Monday, the overall or "--", and "answered", "missed" or "not asked". Off, or with no hours: "Switch it on and set its hours in the hub: Portals, Physique, Goals.", and no form. A drawn check never shows.
+- **More** (closed by default): the appearance check on the desktop; the check-in's date, weight and status; the top 3 focus; the last 5 weights; its fourth to sixth photos, when it has them; the advice; the history (click a row to show that check-in); the inspiration board; the judge prompt; and the consent with its Withdraw button.
 - **Compact line:** the latest Overall score, as "7.8", and "Check-in #14 · Sunday" ("--" and "· scores pending" while it waits to be judged); "--" and "No data yet" before the first check-in. It never shows a photo.
 
 ## Data and exports
@@ -44,7 +45,7 @@ Once a week Physique asks through the door for a photo taken right then, at a mo
   - **When it can't judge,** the photo stays kept, the row has no scores, and the reply says why with a **Judge again** button (`/physique look again`): the cap's own line, "Claude declined to judge this photo.", or without the consent "Saved. Agree in Physique's widget to have it judged." Nothing retries on its own.
   - **By message:** `/physique look` shows the latest judged check (no AI); `/physique look again` judges the latest answered one again.
   - **Cost:** one image and up to 4,000 tokens: about 1–2¢ a check, a few cents a month at one or two checks a week. Logs carry the cost and counts only, never a score, a note or an item.
-- **The widget's section** is #688.
+- **The widget's section:** see "The widget" above (#688).
 
 ## Judge me, consent and cost
 

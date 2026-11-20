@@ -5,7 +5,7 @@ import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
-import { COMPACT_STATE_TEXT, WidgetCompactContext } from '@silas/ui'
+import { COMPACT_STATE_TEXT, WidgetCompactContext, WidgetPageContext } from '@silas/ui'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import {
@@ -18,7 +18,7 @@ import {
   photo,
   type Dashboard,
 } from '../contract.ts'
-import Widget, { focusFor, scoreTone } from '../ui/index.tsx'
+import Widget, { APPEARANCE_OFF_LINE, focusFor, scoreTone } from '../ui/index.tsx'
 
 let client: CoreClient | undefined
 afterEach(() => {
@@ -32,6 +32,7 @@ const pic = (name: string) => ({ name, original: ID, view: null, thumb: null })
 function data(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Dashboard> {
   return {
     unit: 'lb',
+    appearance: { on: false, windowSet: false, latest: null, history: [] },
     checkins: [
       {
         index: 0,
@@ -124,7 +125,7 @@ function judged(): z.input<typeof Dashboard> {
   }
 }
 
-function show(mock: MockCore, compact = false) {
+function show(mock: MockCore, compact = false, page = false) {
   mock.handle(photo, () => ({ type: 'image/png', data: PIXEL }))
   client = mock.client({ plugin: 'physique' })
   const widget = (
@@ -133,7 +134,9 @@ function show(mock: MockCore, compact = false) {
     </CoreProvider>
   )
   render(
-    compact ? (
+    page ? (
+      <WidgetPageContext.Provider value={{ page: true }}>{widget}</WidgetPageContext.Provider>
+    ) : compact ? (
       <WidgetCompactContext.Provider
         value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
       >
@@ -314,5 +317,91 @@ describe('helpers', () => {
     const d = data()
     const parsed = { ...d, checkins: d.checkins.map((c) => ({ ...c, focus: null })) }
     expect(focusFor(parsed as never, 1)).toEqual(['Focus A', 'Focus B', 'Focus C'])
+  })
+})
+
+describe('the appearance check section (#688)', () => {
+  const looks = (): z.input<typeof Dashboard> =>
+    data({
+      appearance: {
+        on: true,
+        windowSet: true,
+        latest: {
+          id: 3,
+          weekOf: '2026-11-30',
+          state: 'answered',
+          askedAt: '2026-12-03T15:00:00.000Z',
+          answeredAt: '2026-12-03T15:01:00.000Z',
+          photo: pic('20261203-160100.jpg'),
+          scores: { hair: 6, facial_hair: 8, skin: 7, clothes_fit: 5, posture: 4, overall: 7 },
+          notes: ['A synthetic note.'],
+          doNext: ['Synthetic item C'],
+          previous: [
+            { item: 'Synthetic item A', state: 'done' },
+            { item: 'Synthetic item B', state: 'not_done' },
+          ],
+          judgedAt: '2026-12-03T15:01:30.000Z',
+        },
+        history: [
+          { id: 3, weekOf: '2026-11-30', state: 'answered', askedAt: null, overall: 7 },
+          { id: 2, weekOf: '2026-11-23', state: 'missed', askedAt: null, overall: null },
+          { id: 1, weekOf: '2026-11-16', state: 'not_asked', askedAt: null, overall: null },
+        ],
+      },
+    })
+
+  it('on the portal page: open, with the photo, the scores, the items and the weeks', async () => {
+    show(
+      new MockCore().handle(dashboard, () => looks()),
+      false,
+      true,
+    )
+    const fold = (await screen.findByText('Appearance check')).closest('details')
+    expect(fold?.open).toBe(true)
+    expect(screen.getByLabelText('Appearance 7 out of 10').textContent).toBe('7/10')
+    const chips = within(screen.getByRole('list', { name: 'Appearance scores' })).getAllByRole(
+      'listitem',
+    )
+    expect(chips.map((c) => c.textContent)).toEqual([
+      'Hair 6',
+      'Facial hair 8',
+      'Skin 7',
+      'Clothes fit 5',
+      'Posture 4',
+    ])
+    expect(screen.getByText('Synthetic item C')).toBeTruthy()
+    const last = within(screen.getByRole('list', { name: 'Last time' })).getAllByRole('listitem')
+    expect(last.map((l) => l.textContent)).toEqual([
+      'Synthetic item A ✅ done',
+      'Synthetic item B ❌ not done',
+    ])
+    expect(await screen.findByRole('img', { name: 'Appearance check photo' })).toBeTruthy()
+    const weeks = within(screen.getByRole('list', { name: 'Appearance history' })).getAllByRole(
+      'listitem',
+    )
+    expect(weeks.map((w) => w.textContent.replace(/\s+/g, ' '))).toEqual([
+      '2026-11-30 7/10 answered',
+      '2026-11-23 -- missed',
+      '2026-11-16 -- not asked',
+    ])
+  })
+
+  it('on the desktop it waits in More; off, it points to the hub with no form', async () => {
+    show(new MockCore().handle(dashboard, () => looks()))
+    const fold = (await screen.findByText('Appearance check')).closest('details')
+    expect(fold?.open).toBe(false)
+    expect(fold?.parentElement?.closest('details')?.querySelector('summary')?.textContent).toBe(
+      'More',
+    )
+    cleanup()
+
+    show(
+      new MockCore().handle(dashboard, () => data()),
+      false,
+      true,
+    )
+    expect(await screen.findByText(APPEARANCE_OFF_LINE)).toBeTruthy()
+    const section = screen.getByText(APPEARANCE_OFF_LINE).closest('details')
+    expect(section?.querySelector('input, textarea, select')).toBeNull()
   })
 })

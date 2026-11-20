@@ -15,6 +15,7 @@ import {
   Sparkline,
   StaleBadge,
   Toggle,
+  useWidgetPage,
   WidgetFrame,
   type CompactLine,
   type Tone,
@@ -30,6 +31,7 @@ import {
   consent,
   dashboard,
   judge,
+  judgeAppearance,
   MAX_JUDGE_PHOTOS,
   MAX_JUDGE_REFERENCES,
   photo,
@@ -173,6 +175,7 @@ function Main(props: {
 }) {
   const { data, current, index, note, setNote } = props
   const [asking, setAsking] = useState(false)
+  const { page } = useWidgetPage()
   const run = useAction(judge, { invalidates: [dashboard] })
   const agree = useAction(consent, { invalidates: [dashboard] })
   const compare = useAction(setCompare, { invalidates: [dashboard] })
@@ -246,6 +249,12 @@ function Main(props: {
   }
 
   const weights = data.checkins.filter((c) => c.weight !== null).slice(-5)
+  // The weekly appearance check (#688): open on the portal's page, waiting in More on the desktop.
+  const looks = (
+    <Fold title="Appearance check" open={page}>
+      <AppearanceSection data={data} />
+    </Fold>
+  )
   return (
     <>
       <Photos key={current?.index ?? -1} checkin={current} />
@@ -294,7 +303,9 @@ function Main(props: {
           {note.text}
         </p>
       )}
+      {page && looks}
       <Fold title="More">
+        {!page && looks}
         {current !== undefined && (
           <p style={muted}>
             {`${current.date}${current.weight === null ? '' : `  •  ${String(current.weight)} ${unitWord(data.unit)}`}  •  ${current.status}`}
@@ -601,6 +612,183 @@ function Thumbs({ photos }: { photos: readonly Photo[] }) {
       </div>
       {big !== null && <Enlarged photo={big} onClose={setBig} />}
     </>
+  )
+}
+
+/** The appearance check's categories, in the reply's order (#687). */
+const LOOKS: [string, string][] = [
+  ['hair', 'Hair'],
+  ['facial_hair', 'Facial hair'],
+  ['skin', 'Skin'],
+  ['clothes_fit', 'Clothes fit'],
+  ['posture', 'Posture'],
+]
+const LAST_TIME: Record<string, [string, Tone]> = {
+  done: ['✅ done', 'good'],
+  not_done: ['❌ not done', 'bad'],
+  cant_tell: ['❔ can’t tell', 'neutral'],
+}
+const STATE_WORDS: Record<string, string> = {
+  asked: 'asked, waiting',
+  answered: 'answered',
+  missed: 'missed',
+  not_asked: 'not asked',
+}
+export const APPEARANCE_OFF_LINE =
+  'Switch it on and set its hours in the hub: Portals, Physique, Goals.'
+
+/**
+ * The weekly appearance check (#688): the latest check's photo, overall, categories, "Do next"
+ * and last time's items, then a row per week. Off, or with no hours: one line pointing to the
+ * hub's Goals, never a second settings form. A drawn check never reaches here (#686).
+ */
+export function AppearanceSection({ data }: { data: Data }) {
+  const [big, setBig] = useState<Photo | null>(null)
+  const again = useAction(judgeAppearance, { invalidates: [dashboard] })
+  const [error, setError] = useState<string | null>(null)
+  const a = data.appearance
+  const latest = a.latest
+  if (!a.on || !a.windowSet) {
+    return (
+      <>
+        <p style={muted}>{APPEARANCE_OFF_LINE}</p>
+        {a.history.length > 0 && <AppearanceHistory history={a.history} />}
+      </>
+    )
+  }
+  const overall = latest?.scores?.overall
+  return (
+    <>
+      {latest === null ? (
+        <p style={muted}>No check yet: the first ask comes at a random moment this week.</p>
+      ) : (
+        <Card title={`Week of ${latest.weekOf}  •  ${STATE_WORDS[latest.state] ?? latest.state}`}>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', minWidth: 0 }}>
+            {latest.photo !== null && (
+              <div style={{ width: 96, flex: 'none' }}>
+                <Thumb
+                  photo={latest.photo}
+                  size="tall"
+                  title="Appearance check photo"
+                  onClick={() => {
+                    setBig(latest.photo)
+                  }}
+                />
+              </div>
+            )}
+            <div style={{ minWidth: 0 }}>
+              <div
+                aria-label={`Appearance ${overall === undefined ? 'not judged' : `${String(overall)} out of 10`}`}
+                style={{
+                  fontFamily: 'var(--wb-font-number)',
+                  fontSize: 28,
+                  fontWeight: 700,
+                  lineHeight: 1,
+                  color:
+                    overall === undefined
+                      ? 'var(--wb-text-muted)'
+                      : `var(--wb-tone-${scoreTone(overall)}-to)`,
+                }}
+              >
+                {overall === undefined ? '--' : String(overall)}
+                <span style={{ fontSize: 11, color: 'var(--wb-text-muted)' }}>/10</span>
+              </div>
+              {latest.scores !== null && (
+                <ul
+                  aria-label="Appearance scores"
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 6,
+                    margin: '6px 0 0',
+                    padding: 0,
+                    listStyle: 'none',
+                  }}
+                >
+                  {LOOKS.map(([key, label]) => {
+                    const v = latest.scores?.[key]
+                    return (
+                      <li key={key}>
+                        <Chip tone={v === undefined ? 'neutral' : scoreTone(v)}>
+                          {`${label} ${v === undefined ? '--' : String(v)}`}
+                        </Chip>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+          {big !== null && <Enlarged photo={big} onClose={setBig} />}
+          {latest.state === 'answered' && latest.scores === null && (
+            <div style={row}>
+              <span style={muted}>Not judged yet</span>
+              <Button
+                disabled={again.isPending}
+                onClick={() => {
+                  setError(null)
+                  again.mutate(
+                    { id: latest.id },
+                    {
+                      onError: (err: CoreError) => {
+                        setError(err.message)
+                      },
+                    },
+                  )
+                }}
+              >
+                {again.isPending ? 'Judging...' : 'Judge again'}
+              </Button>
+            </div>
+          )}
+          {error !== null && (
+            <p style={tone('bad')} role="alert">
+              {error}
+            </p>
+          )}
+          {latest.doNext.length > 0 && (
+            <Card title="Do next" accent="good">
+              <ul style={{ margin: 0, paddingLeft: 16 }}>
+                {latest.doNext.map((d, i) => (
+                  <li key={i}>{d}</li>
+                ))}
+              </ul>
+            </Card>
+          )}
+          {latest.previous.length > 0 && (
+            <Card title="Last time" accent="info">
+              <ul aria-label="Last time" style={{ margin: 0, paddingLeft: 16 }}>
+                {latest.previous.map((p, i) => {
+                  const [words, t] = LAST_TIME[p.state] ?? ['❔', 'neutral']
+                  return (
+                    <li key={i}>
+                      {`${p.item} `}
+                      <span style={tone(t)}>{words}</span>
+                    </li>
+                  )
+                })}
+              </ul>
+            </Card>
+          )}
+        </Card>
+      )}
+      {a.history.length > 0 && <AppearanceHistory history={a.history} />}
+    </>
+  )
+}
+
+function AppearanceHistory({ history }: { history: Data['appearance']['history'] }) {
+  return (
+    <ul
+      aria-label="Appearance history"
+      style={{ margin: '6px 0 0', paddingLeft: 0, listStyle: 'none' }}
+    >
+      {history.map((h) => (
+        <li key={h.id} style={muted}>
+          {`${h.weekOf}   ${h.overall === null ? '--' : `${String(h.overall)}/10`}   ${STATE_WORDS[h.state] ?? h.state}`}
+        </li>
+      ))}
+    </ul>
   )
 }
 
