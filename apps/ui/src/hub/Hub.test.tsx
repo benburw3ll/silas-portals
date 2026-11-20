@@ -159,7 +159,8 @@ describe('the hub routes', () => {
 describe('a page change', () => {
   it('opens the new page at its top (#815)', async () => {
     await renderHub('#/silas')
-    const wall = screen.getByRole('main').parentElement!
+    const wall = screen.getByRole('main').parentElement
+    if (wall === null) throw new Error('the page has no wall around it')
     wall.scrollTop = 600
     expect(wall.scrollTop).toBe(600)
     location.hash = '#/system'

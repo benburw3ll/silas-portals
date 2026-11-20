@@ -22,6 +22,16 @@ export function nextRun(iso: string | null, now = new Date()): string {
   return `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`
 }
 
+/**
+ * What a job's last run left to say (#866), in red under its name: it failed, or it ran out of
+ * time. Nothing for a run that went well, one that was stopped, or a job that never ran.
+ */
+export function lastRunLine(status: string | null): string | null {
+  if (status === 'error') return 'failed last run'
+  if (status === 'timeout') return 'timed out last run'
+  return null
+}
+
 export function SystemPage() {
   const actions = useCoreGet('/v1/actions', Actions)
   const jobs = useCoreGet('/v1/jobs', Jobs)
@@ -76,8 +86,15 @@ export function SystemPage() {
           <ul className={styles.list}>
             {(jobs.data?.jobs ?? []).map((j) => (
               <li key={j.name} title={j.description}>
-                <span>{j.name}</span>
-                <span className={styles.count}>{nextRun(j.nextRunAt)}</span>
+                <span>
+                  {j.name}
+                  {lastRunLine(j.lastStatus) !== null && (
+                    <small className={styles.failed}>{lastRunLine(j.lastStatus)}</small>
+                  )}
+                </span>
+                <span className={styles.count}>
+                  {j.running ? 'running now' : nextRun(j.nextRunAt)}
+                </span>
               </li>
             ))}
           </ul>

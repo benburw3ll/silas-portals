@@ -385,6 +385,14 @@
   font-size: 12px;
 }
 
+/* A job whose last run failed (#866): red, under its name. */
+.failed {
+  display: block;
+  margin-top: 2px;
+  color: var(--wb-tone-bad-to);
+  font-size: 12px;
+}
+
 /* A portal that needs setup (#206): the one step to take, under its name. */
 .setup {
   display: block;
