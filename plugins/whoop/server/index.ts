@@ -108,12 +108,15 @@ function newlyScored(
 const isStale = (s: Stored | null, now: Date) =>
   s === null || now.getTime() - Date.parse(s.savedAt) >= STALE_MS
 
-/** The steps that set WHOOP up (#206), as its status and its tool say them. */
+/**
+ * The steps that set WHOOP up (#206), as its status and its tool say them: one plain line each
+ * (#813). The secret's JSON keys are in the README.
+ */
 export const STORE_CLIENT_STEP =
-  "Store WHOOP's client ID and secret with `cli secrets set whoop.client` (JSON with `client_id` and `client_secret`)."
-export const CONNECT_STEP = 'Press Connect in the WHOOP widget to sign in to WHOOP.'
+  "Store WHOOP's client ID and secret with `cli secrets set whoop.client`."
+export const CONNECT_STEP = 'Open WHOOP in the console and press Connect WHOOP to sign in.'
 export const RECONNECT_STEP =
-  'WHOOP refused its sign-in: press Connect in the WHOOP widget to sign in again.'
+  'WHOOP refused the stored sign-in. Open WHOOP in the console and press Connect WHOOP to sign in again.'
 
 /** The step to take before WHOOP can be read, or null when it is signed in. Reads secrets only. */
 async function setupStep(ctx: PluginContext): Promise<string | null> {
