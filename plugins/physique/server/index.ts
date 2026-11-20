@@ -165,7 +165,7 @@ export function appearanceText(row: Pick<AppearanceRow, 'scores' | 'doNext' | 'p
       '',
       '**Last time**',
       ...(previous as PreviousItem[]).map(
-        (p) => `- ${PREVIOUS_MARKS[p.state] ?? '❔'} ${plainText(String(p.item))}`,
+        (p) => `- ${PREVIOUS_MARKS[p.state] ?? '❔'} ${plainText(p.item)}`,
       ),
     )
   }
