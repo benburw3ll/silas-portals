@@ -62,7 +62,7 @@ describe('the Settings page hotkeys', () => {
     const field = await screen.findByRole('textbox', { name: /Command bar/ })
     expect((field as HTMLInputElement).value).toBe('Super+Shift+Space')
     expect(screen.getAllByText('Taken by another app')).toHaveLength(1)
-    expect(screen.getByText('Win+Shift+W')).toBeTruthy()
+    expect(screen.getByText('Super+Shift+W')).toBeTruthy()
     fireEvent.change(field, { target: { value: 'Ctrl+Alt+K' } })
     fireEvent.click(screen.getByRole('button', { name: 'Use these keys' }))
     await waitFor(() => {
@@ -88,14 +88,14 @@ describe('the Settings page hotkeys', () => {
     expect((field as HTMLInputElement).value).toBe('F')
   })
 
-  it('says so for Win+Shift+W too', async () => {
+  it("says so for the desktop's own keys too", async () => {
     const core = fakeCore({ bar: 'ok', toggle: 'taken' })
     render(
       <CoreProvider client={core.client}>
         <HotkeysCard />
       </CoreProvider>,
     )
-    const line = await screen.findByText('Win+Shift+W')
+    const line = await screen.findByText('Super+Shift+W')
     expect(line.parentElement?.textContent).toContain('Taken by another app')
   })
 

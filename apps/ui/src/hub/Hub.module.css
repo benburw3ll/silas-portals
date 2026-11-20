@@ -149,6 +149,18 @@
   gap: 12px;
 }
 
+/* One line of help under a title or a field: small, muted, and no paragraph margins of its own. */
+.hint {
+  margin: 0;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+}
+
+.hint code {
+  color: var(--wb-text-secondary);
+  font-family: var(--wb-font-number);
+}
+
 /* A field shrinks with its column: a long option never pushes a select out of its card. */
 .field {
   display: grid;

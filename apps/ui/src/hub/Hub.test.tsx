@@ -197,7 +197,6 @@ describe('the hub pages', () => {
     ['#/desktop', ['Screen']],
     ['#/system', ['Plugins', 'Scheduled jobs', 'Findings']],
     ['#/automations', ['Waiting for your yes']],
-    ['#/settings', ['Connections']],
   ])('%s has its cards', async (hash, cards) => {
     await renderHub(hash)
     const main = within(screen.getByRole('main'))
@@ -206,7 +205,10 @@ describe('the hub pages', () => {
 
   it('moved the cards off their old pages', async () => {
     await renderHub('#/settings')
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Findings' })).toBeNull()
+    // The placeholder for connections went once every portal had its own page (#820).
+    expect(screen.queryByRole('region', { name: 'Connections' })).toBeNull()
     cleanup()
     await renderHub('#/portals')
     expect(screen.queryByRole('region', { name: 'Plugins' })).toBeNull()

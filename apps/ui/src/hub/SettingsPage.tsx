@@ -17,9 +17,7 @@ export function SettingsPage() {
   return (
     <>
       <h1>Settings</h1>
-      <p className={styles.lead}>
-        Who you are, the same in every portal. Stored in core, never in code.
-      </p>
+      <p className={styles.lead}>Who you are, and the keys that open things.</p>
       {profile.error !== null && <p className={styles.error}>{profile.error.message}</p>}
       <div className={styles.cards}>
         {/* The form starts from the first profile loaded and keeps its own edits from there. */}
@@ -30,11 +28,6 @@ export function SettingsPage() {
           />
         )}
         <HotkeysCard />
-        <Card title="Connections" accent="info">
-          <p className={styles.muted}>
-            Claude, Telegram, Hue, Ring and WHOOP get set up here once their plugins move over.
-          </p>
-        </Card>
       </div>
     </>
   )
@@ -51,14 +44,17 @@ const shellSync = (): Promise<unknown> =>
       })
     : Promise.resolve()
 
-/** The widgets' hotkey: the shell's own, not a setting (apps/desktop shortcuts.rs). */
-const TOGGLE_KEYS = 'Win+Shift+W'
+/**
+ * The desktop's show-or-hide keys: the shell's own, not a setting (apps/desktop shortcuts.rs),
+ * written as the fields here write keys ("Super" for the Windows key).
+ */
+const TOGGLE_KEYS = 'Super+Shift+W'
 const TAKEN = 'Taken by another app'
 
 /**
  * The hotkeys (#504): the command bar's keys and the finding box's (#505), which the owner changes
- * here, and the widgets' Win+Shift+W, each with "Taken by another app" when the shell couldn't
- * register it.
+ * here, and the desktop's own show-or-hide keys, each with "Taken by another app" when the shell
+ * couldn't register it. The key rule is said once, over the fields (#820).
  */
 export function HotkeysCard() {
   const layout = useCoreGet('/v1/layout', Layout)
@@ -67,24 +63,30 @@ export function HotkeysCard() {
   const status = layout.data?.hotkeyStatus
   return (
     <Card title="Hotkeys" accent="info">
-      <HotkeyForm
-        which="bar"
-        label="Command bar"
-        initial={hotkeys.bar}
-        taken={status?.bar === 'taken'}
-      />
-      {hotkeys.finding !== undefined && (
+      <div className={styles.form}>
+        <p className={styles.hint}>
+          Super is the Windows key. Use Super, Ctrl or Alt, then a key, such as{' '}
+          <code>Super+Shift+Space</code>.
+        </p>
         <HotkeyForm
-          which="finding"
-          label="Save a finding"
-          initial={hotkeys.finding}
-          taken={status?.finding === 'taken'}
+          which="bar"
+          label="Command bar"
+          initial={hotkeys.bar}
+          taken={status?.bar === 'taken'}
         />
-      )}
-      <p>
-        Show or hide widgets: <code>{TOGGLE_KEYS}</code>
-        {status?.toggle === 'taken' && <span className={styles.error}> {TAKEN}</span>}
-      </p>
+        {hotkeys.finding !== undefined && (
+          <HotkeyForm
+            which="finding"
+            label="Save a finding"
+            initial={hotkeys.finding}
+            taken={status?.finding === 'taken'}
+          />
+        )}
+        <p className={styles.hint}>
+          Show or hide the desktop: <code>{TOGGLE_KEYS}</code> (fixed)
+          {status?.toggle === 'taken' && <span className={styles.error}> {TAKEN}</span>}
+        </p>
+      </div>
     </Card>
   )
 }
@@ -121,7 +123,7 @@ function HotkeyForm({
       }}
     >
       <label className={styles.field}>
-        {label} (Super is the Windows key; Super, Ctrl or Alt, then a key)
+        {label}
         <input
           value={keys}
           maxLength={64}
@@ -134,7 +136,8 @@ function HotkeyForm({
         />
       </label>
       <div className={styles.actions}>
-        <Button type="submit" variant="primary" disabled={save.isPending}>
+        {/* Plain: the page's one gold button is the profile's Save (#820). */}
+        <Button type="submit" disabled={save.isPending}>
           Use these keys
         </Button>
         {taken && <span className={styles.error}>{TAKEN}</span>}
@@ -282,11 +285,10 @@ function ProfileForm({
           />
         </label>
         <label className={styles.field}>
-          Export folders (optional), one per line. Everything is kept in the Silas Portals database;
-          a folder here also gets readable copies, under each plugin's name. Leave it empty to keep
-          the database as the only copy.
+          Export folders (optional), one per line
           <textarea
             value={folders}
+            aria-describedby="wb-export-folders-hint"
             placeholder={
               foldersInUse.length === 0 ? 'None: database only' : foldersInUse.join('\n')
             }
@@ -297,6 +299,10 @@ function ProfileForm({
             }}
           />
         </label>
+        <p id="wb-export-folders-hint" className={styles.hint}>
+          Everything is kept in the Silas Portals database. A folder here also gets readable copies,
+          under each portal&apos;s name. Leave it empty to keep the database as the only copy.
+        </p>
         <div className={styles.row}>
           <label className={styles.field}>
             Latitude (optional)
@@ -323,7 +329,7 @@ function ProfileForm({
             />
           </label>
         </div>
-        <p className={styles.muted}>
+        <p className={styles.hint}>
           The location is only for sunrise and sunset in automations, kept to one decimal place
           (about 11 km). Portals never see it. Leave both empty for none.
         </p>
