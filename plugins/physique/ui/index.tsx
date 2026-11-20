@@ -12,6 +12,7 @@ import {
   Chip,
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
+  dayLabel,
   Num,
   Sparkline,
   StaleBadge,
@@ -289,7 +290,7 @@ function Main(props: {
         {!page && looks}
         {current !== undefined && (
           <p style={muted}>
-            {`${current.date}${current.weight === null ? '' : `  •  ${String(current.weight)} ${unitWord(data.unit)}`}  •  ${current.status}`}
+            {`${dayLabel(current.date)}${current.weight === null ? '' : ` · ${String(current.weight)} ${unitWord(data.unit)}`} · ${current.status}`}
           </p>
         )}
         <Card title="Top 3 focus">
@@ -342,7 +343,7 @@ function Main(props: {
                   props.onSelect(c.index)
                 }}
               >
-                {`${c.date}   ${c.weight === null ? '' : `${String(c.weight)} ${unitWord(data.unit)}   `}${count(c.photos.length, 'photo')}   ${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
+                {`${dayLabel(c.date)} · ${c.weight === null ? '' : `${String(c.weight)} ${unitWord(data.unit)} · `}${count(c.photos.length, 'photo')} · ${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
               </Button>
             ))}
           </Fold>
@@ -642,7 +643,9 @@ export function AppearanceSection({ data }: { data: Data }) {
       {latest === null ? (
         <p style={muted}>No check yet: the first ask comes at a random moment this week.</p>
       ) : (
-        <Card title={`Week of ${latest.weekOf}  •  ${STATE_WORDS[latest.state] ?? latest.state}`}>
+        <Card
+          title={`Week of ${dayLabel(latest.weekOf)} · ${STATE_WORDS[latest.state] ?? latest.state}`}
+        >
           <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', minWidth: 0 }}>
             {latest.photo !== null && (
               <div style={{ width: 96, flex: 'none' }}>
