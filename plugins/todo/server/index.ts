@@ -77,6 +77,7 @@ import {
   deleteTask,
   findArea,
   mustTask,
+  openTaskByTitle,
   putDay,
   reopenTask,
   runningRow,
@@ -141,8 +142,8 @@ export default definePlugin({
     implement(update, async ({ id, ...patch }, ctx) =>
       toTask(await changeTask(ctx, id, patch), ctx.dayOf()),
     ),
-    implement(done, async ({ id }, ctx) => {
-      const { task, repeat } = await finishTask(ctx, id)
+    implement(done, async ({ id, title }, ctx) => {
+      const { task, repeat } = await finishTask(ctx, await taskIdOf(ctx, id, title))
       const today = ctx.dayOf()
       return { task: toTask(task, today), repeat: repeat === null ? null : toTask(repeat, today) }
     }),
@@ -239,6 +240,23 @@ export default definePlugin({
   terms: async (ctx) => (await allAreas(ctx)).map((a) => a.name),
   migrations: new URL('../migrations/', import.meta.url),
 })
+
+/** A task named by its id, or by the title of an open task. */
+async function taskIdOf(
+  ctx: PluginContext,
+  id: string | undefined,
+  title: string | undefined,
+): Promise<string> {
+  if (id !== undefined) return id
+  if (title === undefined) {
+    throw new ActionError('bad_request', 'Say which task: its id or its title.', 400)
+  }
+  const row = await openTaskByTitle(ctx, title)
+  if (row === undefined) {
+    throw new ActionError('not_found', `No open task called "${title.trim()}".`, 404)
+  }
+  return row.id
+}
 
 /**
  * "Shrink it": Claude's small steps (asked first, so a refusal writes nothing), added in the

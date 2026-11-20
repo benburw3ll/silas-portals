@@ -63,7 +63,7 @@ async function save(ctx: PluginContext, next: Settings): Promise<Settings> {
   }
   await ctx.db
     .insert(settings)
-    .values({ id: 1, ...values })
+    .values({ id: 1, ...values, createdAt: at })
     .onConflictDoUpdate({ target: settings.id, set: values })
   return next
 }

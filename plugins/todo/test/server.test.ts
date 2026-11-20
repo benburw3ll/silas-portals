@@ -84,14 +84,18 @@ describe('To-do on the server', () => {
     })
   })
 
-  it('brings a repeating chore back after its interval when done', async () => {
+  it('brings a repeating chore back after its interval when done, found by its title', async () => {
     const { ctx } = at(0)
     const chore = Task.parse(
       await action(add).run({ title: 'water the plants', repeatDays: 3 }, ctx),
     )
-    const out = await action(done).run({ id: chore.id }, ctx)
+    await expect(action(done).run({}, ctx)).rejects.toMatchObject({ code: 'bad_request' })
+    await expect(action(done).run({ title: 'feed the fish' }, ctx)).rejects.toMatchObject({
+      code: 'not_found',
+    })
+    const out = await action(done).run({ title: ' Water the  Plants' }, ctx)
     const { task, repeat } = out as { task: Task; repeat: Task | null }
-    expect(task.status).toBe('done')
+    expect(task).toMatchObject({ id: chore.id, status: 'done' })
     expect(repeat).toMatchObject({
       title: 'water the plants',
       status: 'open',

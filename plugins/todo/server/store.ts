@@ -15,6 +15,7 @@ import {
   type Session,
   type Task,
 } from '../contract.ts'
+import { areaKey } from '../quick.ts'
 import { notNow } from './rotation.ts'
 import { areas, days, sessions, tasks } from './schema.ts'
 import { addDays } from './time.ts'
@@ -88,7 +89,10 @@ export const rotationTask = (row: TaskRow) => ({ ...row, stuck: row.stuck !== 0 
 // ---------------------------------------------------------------------------------------------
 // Areas
 
-const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+/** Area names compare by areaKey: "#home" finds "Home", "home-office" finds "Home Office". */
+const sameName = (a: string, b: string) => areaKey(a) === areaKey(b)
+/** Titles compare in any case, with their spaces trimmed and collapsed. */
+const titleKey = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()
 
 export async function allAreas(ctx: PluginContext): Promise<AreaRow[]> {
   return await ctx.db.select().from(areas).orderBy(asc(areas.sort), asc(areas.name))
@@ -256,7 +260,7 @@ export async function openTaskByTitle(
   ctx: PluginContext,
   title: string,
 ): Promise<TaskRow | undefined> {
-  return (await openTasks(ctx)).find((t) => sameName(t.title, title))
+  return (await openTasks(ctx)).find((t) => titleKey(t.title) === titleKey(title))
 }
 
 export interface NewTask {

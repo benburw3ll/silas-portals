@@ -84,7 +84,7 @@ export async function endSession(
   const at = ctx.now().toISOString()
   const [ended] = await ctx.db
     .update(sessions)
-    .set({ endedAt: at, outcome })
+    .set({ endedAt: at, outcome, updatedAt: at })
     .where(and(eq(sessions.id, row.id), isNull(sessions.endedAt)))
     .returning()
   if (ended === undefined) return null
@@ -131,6 +131,8 @@ async function begin(ctx: PluginContext, b: NewBlock, opts: Defer): Promise<Sess
       outcome: null,
       timeUpAt: null,
       overAt: null,
+      createdAt: at,
+      updatedAt: at,
     })
     .returning()
   if (row === undefined) throw new Error('the insert returned no row')
@@ -244,7 +246,12 @@ export async function extendBlock(
   const from = Math.max(Date.parse(running.endsAt), now.getTime())
   const [row] = await ctx.db
     .update(sessions)
-    .set({ endsAt: addMinutes(new Date(from), minutes), timeUpAt: null, overAt: null })
+    .set({
+      endsAt: addMinutes(new Date(from), minutes),
+      timeUpAt: null,
+      overAt: null,
+      updatedAt: now.toISOString(),
+    })
     .where(and(eq(sessions.id, running.id), isNull(sessions.endedAt)))
     .returning()
   if (row === undefined) throw new ActionError('no_timer', 'That timer just ended.', 409)
@@ -292,7 +299,7 @@ export async function tick(ctx: PluginContext): Promise<void> {
     // Late (core was down): the time-up stands for the check-in too.
     const [marked] = await ctx.db
       .update(sessions)
-      .set({ timeUpAt: at, ...(over ? { overAt: at } : {}) })
+      .set({ timeUpAt: at, ...(over ? { overAt: at } : {}), updatedAt: at })
       .where(and(eq(sessions.id, row.id), isNull(sessions.timeUpAt), isNull(sessions.endedAt)))
       .returning()
     if (marked === undefined) return
@@ -313,7 +320,7 @@ export async function tick(ctx: PluginContext): Promise<void> {
   if (row.kind === 'work' && row.overAt === null && over) {
     const [marked] = await ctx.db
       .update(sessions)
-      .set({ overAt: at })
+      .set({ overAt: at, updatedAt: at })
       .where(and(eq(sessions.id, row.id), isNull(sessions.overAt), isNull(sessions.endedAt)))
       .returning()
     if (marked === undefined) return
