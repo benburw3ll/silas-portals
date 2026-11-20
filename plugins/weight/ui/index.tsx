@@ -456,6 +456,7 @@ function LogBox({ data }: { data: Data }) {
   const save = useAction(log, { invalidates: [dashboard] })
   const unit = unitWord(data.unit)
   const [lo, hi] = LIMITS[data.unit]
+  const asking = pending !== null && data.todayEntry !== null
 
   const send = (weight: number) => {
     setPending(null)
@@ -516,13 +517,20 @@ function LogBox({ data }: { data: Data }) {
         style={box}
         onChange={(e) => {
           setText(e.currentTarget.value)
+          // A new value starts fresh: the last answer no longer applies (#893).
+          setNote(null)
         }}
       />
       <span style={{ color: 'var(--wb-text-muted)', fontSize: 11 }}>{unit}</span>
-      <Button type="submit" variant="primary" disabled={save.isPending}>
+      {/* While the replace question is open, Replace is the one gold button (#893). */}
+      <Button
+        type="submit"
+        {...(asking ? {} : { variant: 'primary' as const })}
+        disabled={save.isPending}
+      >
         Log
       </Button>
-      {pending !== null && data.todayEntry !== null && (
+      {asking && (
         <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
           <span style={tone('warn')}>
             Replace today&apos;s {f1(data.todayEntry.weight)} with {f1(pending)}?
