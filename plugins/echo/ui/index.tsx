@@ -223,10 +223,11 @@ export default function EchoWidget() {
   const [removing, setRemoving] = useState<string | null>(null)
   // When each saying can be said again, by this screen's clock: from a say's answer.
   const [readyAt, setReadyAt] = useState<Record<string, number>>({})
-  // The last change that failed, in one line (core answers with words for the owner).
-  const failed = [pairNow, forget, add, remove, set, pin, addLine, removeLine, sayNow].find(
-    (m) => m.isError,
-  )?.error
+  // The latest change's failure only, in one line (core answers with words for the owner): a
+  // line from an earlier one goes once a later change, of any kind, has been made (#922).
+  const failed = [pairNow, forget, add, remove, set, pin, addLine, removeLine, sayNow].reduce(
+    (a, b) => (b.submittedAt > a.submittedAt ? b : a),
+  ).error
   const lineChoices = lines.data?.choices ?? []
   const waits = lines.data?.wait ?? {}
   /** The later of a say's answer and the list's wait, counted from when the list came. */

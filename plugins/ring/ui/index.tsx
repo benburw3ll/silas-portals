@@ -38,6 +38,8 @@ type Camera = Dashboard['cameras'][number]
 const WIDTH = 340
 /** The width while live view or a clip plays, if the owner keeps it large. */
 const WIDE = 640
+/** Under this battery level, in percent, the status line says a charge is due. */
+const LOW_BATTERY = 20
 /** Events shown before "View all". */
 const SHOWN = 3
 /** Events the widget lists at most (the dashboard's fifteen). */
@@ -119,7 +121,9 @@ export function statusLine(data: Dashboard | undefined): { text: string; tone: T
       }
       const battery =
         camera.battery === null ? '' : ` · Battery ${String(Math.round(camera.battery))}%`
-      return { text: `${camera.name}${battery}`, tone: 'neutral' }
+      // A low battery waits on the owner (a charge), so the line takes the amber for that.
+      const low = camera.battery !== null && camera.battery < LOW_BATTERY
+      return { text: `${camera.name}${battery}`, tone: low ? 'warn' : 'neutral' }
     }
     case 'down':
       return { text: 'Ring offline · retrying', tone: 'warn' }
