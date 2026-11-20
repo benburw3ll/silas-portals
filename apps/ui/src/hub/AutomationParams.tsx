@@ -172,8 +172,10 @@ function TimeParam(props: {
 }) {
   const { def, value, disabled, onSave } = props
   const [text, setText] = useState(value)
+  // A cleared field saves nothing, so it shows the saved time again, as a number does.
   const commit = () => {
     if (text !== '' && text !== value) onSave(text)
+    else setText(value)
   }
   return (
     <label className={styles.field}>

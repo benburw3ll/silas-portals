@@ -374,6 +374,25 @@ describe('the Automations page', () => {
     })
   })
 
+  it('puts a cleared time back to the saved one and sends nothing', async () => {
+    const core = show([
+      auto({
+        spec: {
+          trigger: { event: 'zorbulon.rang' },
+          conditions: [],
+          params: { at: { type: 'time', label: 'Start at' } },
+        },
+        values: { at: '07:30' },
+      }),
+    ])
+    await open('Zorbulon glow')
+    const time = await screen.findByLabelText<HTMLInputElement>('Start at')
+    fireEvent.change(time, { target: { value: '' } })
+    fireEvent.blur(time)
+    expect(time.value).toBe('07:30')
+    expect(core.sent('PATCH')).toEqual([])
+  })
+
   it('lists an automation approved in the inbox under Yours at once', async () => {
     show([auto({})], { proposal: true })
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
