@@ -24,7 +24,14 @@ import {
   type CompactLine,
   type Tone,
 } from '@silas/ui'
-import { useCallback, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react'
+import {
+  useCallback,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type SyntheticEvent,
+} from 'react'
 import type { z } from 'zod'
 import { dashboard, log, updated, type Dashboard } from '../contract.ts'
 import { TREND_DAYS, weightTrend } from '../glance.ts'
@@ -38,38 +45,15 @@ const RANGE_DAYS: Record<Exclude<Range, 'All'>, number> = { '30d': 30, '90d': 90
 /** v0.1's limits, in lbs; kg owners get the same limits in kg. */
 const LIMITS = { lb: [50, 700], kg: [22.7, 317.5] } as const
 
-/** The column's width, as most glass widgets use: the frame's, in the widget window and kept open. */
+/** The column's width, as most glass widgets use. */
 const WIDTH = 340
-/** The narrowest body the charts are drawn for, whatever the box measures. */
-const MIN_WIDTH = 200
-/** A full-width card's chrome: the glass card's 14 px padding and 1 px border on each side. */
-const CARD_SIDES = 30
+/** A full-width card's inside: the glass card's 14 px padding and 1 px border on each side. */
+const INNER_W = WIDTH - 30
 /** The high and low values' column, left of the sparkline, and the gap after it. */
 const AXIS_W = 36
 const AXIS_GAP = 4
-
-/**
- * The body's width from its own box (#750): the frame's in the widget window and kept open, the
- * pane's in the console, the column's on the hub page. The charts take it, so the line ends above
- * its last date everywhere. WIDTH until measured, and where nothing measures (tests).
- */
-function useBodyWidth(): [number, (el: HTMLDivElement | null) => void] {
-  const [width, setWidth] = useState(WIDTH)
-  const observer = useRef<ResizeObserver | null>(null)
-  // One function for the body's life, so the observer isn't made again on every render.
-  const watch = useCallback((el: HTMLDivElement | null) => {
-    observer.current?.disconnect()
-    observer.current = null
-    if (el === null || typeof ResizeObserver === 'undefined') return
-    const o = new ResizeObserver(([entry]) => {
-      const measured = Math.floor(entry?.contentRect.width ?? 0)
-      if (measured > 0) setWidth(Math.max(MIN_WIDTH, measured))
-    })
-    o.observe(el)
-    observer.current = o
-  }, [])
-  return [width, watch]
-}
+/** The charts' widths in the column, until their boxes are measured (`ChartBox`). */
+const SPARK_W = WIDTH - AXIS_W - AXIS_GAP
 
 const f1 = (v: number) => v.toFixed(1)
 /** Two rows of two. Each tile sits in its own cell, so the cards' stacking margin never applies. */
@@ -158,9 +142,8 @@ function TodayLine({ data }: { data: Data }) {
 function Body({ data }: { data: Data }) {
   const unit = unitWord(data.unit)
   const none = data.current === null
-  const [width, watch] = useBodyWidth()
   return (
-    <div ref={watch}>
+    <>
       <div style={TILES}>
         <div>
           <Card title="Current">
@@ -194,15 +177,15 @@ function Body({ data }: { data: Data }) {
           empty={none ? 'no data yet' : 'need 2+ entries'}
         />
       </div>
-      <Trend data={data} width={width} />
+      <Trend data={data} />
       <LogBox data={data} />
-      <More data={data} width={width} />
-    </div>
+      <More data={data} />
+    </>
   )
 }
 
 /** The last 30 days as one sparkline: the high and low at its left, the first and last days under it. */
-function Trend({ data, width }: { data: Data; width: number }) {
+function Trend({ data }: { data: Data }) {
   // The points the scene's trend view shows too (#388).
   const from = addDays(data.today, -(TREND_DAYS - 1))
   const shown = weightTrend(data).points
@@ -230,17 +213,21 @@ function Trend({ data, width }: { data: Data; width: number }) {
           <span>{hi === null ? '' : f1(hi)}</span>
           <span>{lo === null ? '' : f1(lo)}</span>
         </div>
-        <Sparkline
-          values={values}
-          label={
-            values.length < 2 || start === undefined || end === undefined
-              ? 'Weight, last 30 days: not enough weigh-ins for a line yet'
-              : `Weight, last 30 days, from ${f1(start)} to ${f1(end)} ${unitWord(data.unit)}`
-          }
-          area
-          width={width - AXIS_W - AXIS_GAP}
-          height={56}
-        />
+        <ChartBox fallback={SPARK_W} style={{ flex: 1 }}>
+          {(width) => (
+            <Sparkline
+              values={values}
+              label={
+                values.length < 2 || start === undefined || end === undefined
+                  ? 'Weight, last 30 days: not enough weigh-ins for a line yet'
+                  : `Weight, last 30 days, from ${f1(start)} to ${f1(end)} ${unitWord(data.unit)}`
+              }
+              area
+              width={width}
+              height={56}
+            />
+          )}
+        </ChartBox>
       </div>
       <figcaption
         style={{
@@ -258,13 +245,53 @@ function Trend({ data, width }: { data: Data; width: number }) {
 }
 
 /**
+ * A chart's box (#750): the chart draws at the width the box is laid out at, so it fills the
+ * widget's column, a kept window and the console's pane alike, at its own height and type size.
+ * `contain: inline-size` keeps the chart drawn in it from widening the box, or the body's
+ * narrowest width that the pane reports to the shell. `fallback` until it is measured (a closed
+ * "More", or a test without layout).
+ */
+function ChartBox({
+  fallback,
+  style,
+  children,
+}: {
+  fallback: number
+  style?: CSSProperties
+  children: (width: number) => ReactNode
+}) {
+  const [width, setWidth] = useState(fallback)
+  const observer = useRef<ResizeObserver | null>(null)
+  // One function for the box's life, so the observer isn't made again on every render.
+  const watch = useCallback((el: HTMLDivElement | null) => {
+    observer.current?.disconnect()
+    observer.current = null
+    if (el === null || typeof ResizeObserver === 'undefined') return
+    const fit = (w: number) => {
+      if (w > 0) setWidth(Math.floor(w))
+    }
+    // Measured once before the first paint, then on every change of the box.
+    fit(el.clientWidth)
+    const o = new ResizeObserver(([entry]) => {
+      fit(entry?.contentRect.width ?? 0)
+    })
+    o.observe(el)
+    observer.current = o
+  }, [])
+  return (
+    <div ref={watch} style={{ ...style, minWidth: 0, contain: 'inline-size' }}>
+      {children(width)}
+    </div>
+  )
+}
+
+/**
  * Everything the old panel showed that the resting body doesn't, under one closed line: the daily
  * chart with its range picker, the twelve weekly averages, the heatmap and the streak.
  */
-function More({ data, width }: { data: Data; width: number }) {
+function More({ data }: { data: Data }) {
   const [range, setRange] = useState<Range>('90d')
   const unit = unitWord(data.unit)
-  const inner = width - CARD_SIDES
   const first = data.series[0]?.date ?? data.today
   const from = range === 'All' ? first : addDays(data.today, -RANGE_DAYS[range] + 1)
   const shown = data.series.filter((p) => p.date >= from && p.date <= data.today)
@@ -278,39 +305,47 @@ function More({ data, width }: { data: Data; width: number }) {
           aside={<RangePicker options={RANGES} value={range} onChange={setRange} label="Range" />}
         >
           <Legend items={['daily', '7d avg']} />
-          <TimeSeries
-            points={shown.map((p) => ({ day: p.date, value: p.weight }))}
-            average={shown.map((p) => ({ day: p.date, value: p.avg7 }))}
-            from={from}
-            to={data.today}
-            label={`Daily weight over ${range === 'All' ? 'the whole log' : range}`}
-            emptyText={
-              data.series.length > 0
-                ? `No weigh-ins in the last ${range}.`
-                : 'No weigh-ins yet. Log your first one above and your trend starts here.'
-            }
-            singleText="One weigh-in so far - the trend line appears after a few more days."
-            width={inner}
-            height={120}
-          />
+          <ChartBox fallback={INNER_W}>
+            {(width) => (
+              <TimeSeries
+                points={shown.map((p) => ({ day: p.date, value: p.weight }))}
+                average={shown.map((p) => ({ day: p.date, value: p.avg7 }))}
+                from={from}
+                to={data.today}
+                label={`Daily weight over ${range === 'All' ? 'the whole log' : range}`}
+                emptyText={
+                  data.series.length > 0
+                    ? `No weigh-ins in the last ${range}.`
+                    : 'No weigh-ins yet. Log your first one above and your trend starts here.'
+                }
+                singleText="One weigh-in so far - the trend line appears after a few more days."
+                width={width}
+                height={120}
+              />
+            )}
+          </ChartBox>
         </Card>
         <Card title="Weekly average (12 wks)">
-          <BarChart
-            bars={data.weeks.map((w) => ({
-              label: shortDate(w.start),
-              value: w.avg,
-              ...(w.avg === null
-                ? {}
-                : {
-                    title: `Week of ${shortDate(w.start)}: ${f1(w.avg)} ${unit} (${String(w.n)} days)`,
-                  }),
-            }))}
-            label="Weekly averages over 12 weeks"
-            emptyText="Weekly averages appear once you start logging."
-            {...(lastWeek?.avg == null ? {} : { valueText: f1(lastWeek.avg) })}
-            width={inner}
-            height={104}
-          />
+          <ChartBox fallback={INNER_W}>
+            {(width) => (
+              <BarChart
+                bars={data.weeks.map((w) => ({
+                  label: shortDate(w.start),
+                  value: w.avg,
+                  ...(w.avg === null
+                    ? {}
+                    : {
+                        title: `Week of ${shortDate(w.start)}: ${f1(w.avg)} ${unit} (${String(w.n)} days)`,
+                      }),
+                }))}
+                label="Weekly averages over 12 weeks"
+                emptyText="Weekly averages appear once you start logging."
+                {...(lastWeek?.avg == null ? {} : { valueText: f1(lastWeek.avg) })}
+                width={width}
+                height={104}
+              />
+            )}
+          </ChartBox>
         </Card>
         <Card title="Logging consistency">
           <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
