@@ -11,15 +11,16 @@ import {
   Card,
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
-  dayLabel,
   Heatmap,
   Legend,
+  Num,
   RangePicker,
   shortDate,
   Sparkline,
   StaleBadge,
   Stat,
   TimeSeries,
+  weekdayIndex,
   WidgetFrame,
   type CompactLine,
   type Tone,
@@ -66,6 +67,21 @@ const TILES: CSSProperties = {
 const tone = (t: Tone): CSSProperties => ({ color: `var(--wb-tone-${t}-to)` })
 const muted: CSSProperties = { color: 'var(--wb-text-muted)', fontSize: 11 }
 const unitWord = (unit: Data['unit']) => (unit === 'lb' ? 'lbs' : 'kg')
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
+/** "Thu 11/19", as `dayLabel` writes it, with its date in the number face (#751). */
+function DayLabel({ day }: { day: string }) {
+  return (
+    <>
+      {WEEKDAYS[weekdayIndex(day)]} <Num>{shortDate(day)}</Num>
+    </>
+  )
+}
+/** "need 7+ days" under a change tile with too few weigh-ins, its count in the number face. */
+const need = (n: number, what: string) => (
+  <>
+    need <Num>{n}+</Num> {what}
+  </>
+)
 
 export default function Widget() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
@@ -153,7 +169,11 @@ function Body({ data }: { data: Data }) {
               <Stat
                 value={f1(data.current.weight)}
                 unit={unit}
-                sub={`as of ${dayLabel(data.current.date)}`}
+                sub={
+                  <>
+                    as of <DayLabel day={data.current.date} />
+                  </>
+                }
               />
             )}
           </Card>
@@ -162,19 +182,19 @@ function Body({ data }: { data: Data }) {
           title="Change 7d"
           delta={data.change7}
           unit={unit}
-          empty={none ? 'no data yet' : 'need 7+ days'}
+          empty={none ? 'no data yet' : need(7, 'days')}
         />
         <DeltaTile
           title="Change 30d"
           delta={data.change30}
           unit={unit}
-          empty={none ? 'no data yet' : 'need 30+ days'}
+          empty={none ? 'no data yet' : need(30, 'days')}
         />
         <DeltaTile
           title="Since start"
           delta={data.sinceStart}
           unit={unit}
-          empty={none ? 'no data yet' : 'need 2+ entries'}
+          empty={none ? 'no data yet' : need(2, 'entries')}
         />
       </div>
       <Trend data={data} />
@@ -237,8 +257,8 @@ function Trend({ data }: { data: Data }) {
           justifyContent: 'space-between',
         }}
       >
-        <span>{shortDate(firstDay)}</span>
-        <span>{shortDate(lastDay)}</span>
+        <Num>{shortDate(firstDay)}</Num>
+        <Num>{shortDate(lastDay)}</Num>
       </figcaption>
     </figure>
   )
@@ -361,9 +381,12 @@ function More({ data }: { data: Data }) {
                 <>
                   day streak
                   <br />
-                  {data.logged.days}/{data.logged.of} days
+                  <Num>
+                    {data.logged.days}/{data.logged.of}
+                  </Num>{' '}
+                  days
                   <br />
-                  logged, 12 wks
+                  logged, <Num>12</Num> wks
                 </>
               }
             />
@@ -384,7 +407,7 @@ function DeltaTile({
   title: string
   delta: Delta
   unit: string
-  empty: string
+  empty: ReactNode
 }) {
   if (delta === null) {
     return (
@@ -405,7 +428,11 @@ function DeltaTile({
           value={`${sign}${f1(Math.abs(d))}`}
           unit={unit}
           {...(t === undefined ? {} : { tone: t })}
-          sub={`vs ${f1(delta.from.weight)} on ${shortDate(delta.from.date)}`}
+          sub={
+            <>
+              vs <Num>{f1(delta.from.weight)}</Num> on <Num>{shortDate(delta.from.date)}</Num>
+            </>
+          }
         />
       </Card>
     </div>
