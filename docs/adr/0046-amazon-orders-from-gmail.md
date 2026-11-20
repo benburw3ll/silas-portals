@@ -1,4 +1,4 @@
-# 0045. Amazon: new orders from the order emails, through read-only Gmail
+# 0046. Amazon: new orders from the order emails, through read-only Gmail
 
 - Status: Accepted for building
 - Date: 2026-11-20

@@ -1,4 +1,4 @@
-// Gmail (ADR-0045): new orders from Amazon's order emails, read-only, so the orders stay fresh
+// Gmail (ADR-0046): new orders from Amazon's order emails, read-only, so the orders stay fresh
 // between exports. The card connects Gmail (a sign-in in the browser), checks it now, says when
 // it last checked and what it added, and disconnects it. It stays hidden until its state loads.
 import { useAction, useQuery } from '@silas/sdk/react'

@@ -1,4 +1,4 @@
-// Reads Amazon's order emails (ADR-0045): the order confirmation, the shipment and the
+// Reads Amazon's order emails (ADR-0046): the order confirmation, the shipment and the
 // cancellation, as Gmail hands them over. Pure: no ctx, no I/O. It yields the export's
 // ParsedLine shape, so the email lines land in the same table under the same key (order id and
 // ASIN). Amazon doesn't document these emails and changes their design, so the reading is

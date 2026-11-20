@@ -1,4 +1,4 @@
-// Amazon's order emails, read (ADR-0045): synthetic emails only, built the way Amazon's are
+// Amazon's order emails, read (ADR-0046): synthetic emails only, built the way Amazon's are
 // (click-tracking redirects around /dp/ links, an image link and a title link per product, a
 // total, then suggestions). Invented products and order ids.
 import { describe, expect, it } from 'vitest'

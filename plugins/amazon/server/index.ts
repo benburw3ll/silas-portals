@@ -2,7 +2,7 @@
 // that becomes Amazon's add-to-cart link. Everything comes from ctx: ctx.now(), ctx.dayOf(),
 // ctx.emit(), ctx.db and ctx.secrets. It never signs in to Amazon, never fetches an Amazon page
 // and never buys: the order lines come from Amazon's own export, which the owner imports, and,
-// once the owner connects Gmail, from Amazon's order emails (ADR-0045); the owner confirms the
+// once the owner connects Gmail, from Amazon's order emails (ADR-0046); the owner confirms the
 // cart on Amazon's own page.
 import {
   ActionError,
@@ -85,7 +85,7 @@ type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
 export const SET_UP_STEP =
   "Import Amazon's Your Orders export in the Amazon portal, or connect Gmail there to read Amazon's order emails."
 
-/** The steps before Gmail can be read (ADR-0045), and the cause when Google refuses it. */
+/** The steps before Gmail can be read (ADR-0046), and the cause when Google refuses it. */
 export const STORE_CLIENT_STEP =
   'Store your Google OAuth desktop client with `cli secrets set amazon.gmail-client`.'
 export const CONNECT_STEP = 'Open Amazon in the console and press Connect Gmail to sign in.'
@@ -473,7 +473,7 @@ const commandReply = async (arg: string, ctx: PluginContext): Promise<CommandRep
   }
 }
 
-// --- Gmail (ADR-0045) ----------------------------------------------------------------------
+// --- Gmail (ADR-0046) ----------------------------------------------------------------------
 
 /** The step before Gmail can be read, or null when it is signed in. Reads secrets only. */
 const mailStep = async (ctx: PluginContext): Promise<string | null> => {

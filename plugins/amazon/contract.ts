@@ -5,7 +5,7 @@
 //
 // Where the data comes from: Amazon has no API for a shopper's own orders, so the owner imports
 // the "Your Orders" CSV from Amazon's "Request your data" export (amazon.import) and, once they
-// connect Gmail, new orders come from Amazon's order emails (amazon.mail*, ADR-0045). The cart is
+// connect Gmail, new orders come from Amazon's order emails (amazon.mail*, ADR-0046). The cart is
 // never filled by the app: the basket becomes an Amazon add-to-cart link, and the owner confirms
 // on Amazon's own page. Nothing is ever bought here.
 import { defineAction, defineEvent } from '@silas/sdk'
@@ -218,7 +218,7 @@ export const importOrders = defineAction({
   timeoutMs: 120_000,
 })
 
-// Gmail (ADR-0045): new orders from Amazon's order emails, read-only, so the history stays fresh
+// Gmail (ADR-0046): new orders from Amazon's order emails, read-only, so the history stays fresh
 // between exports. All four are the widget's: a sign-in and a secret are the owner's alone.
 
 /** The Gmail connection, as the widget shows it. */
