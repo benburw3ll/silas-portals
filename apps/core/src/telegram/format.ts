@@ -8,6 +8,7 @@ import type { Logger } from '../log.ts'
 import type { Button, SendMessage, SendPhoto, TelegramClient } from './client.ts'
 import { TelegramError } from './client.ts'
 import { mayHaveLanded, sendFailure, trySend, type TryOptions } from './send.ts'
+import { head } from '../text.ts'
 
 /** Below Telegram's 4,096, as in v0.1, so escaping can't push a part over. */
 export const PART_CHARS = 3900
@@ -48,14 +49,7 @@ export const plain = (html: string): string =>
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&')
 
-/**
- * The first `n` UTF-16 units of `s`, one fewer when the cut would split an emoji in two: a lone
- * half isn't valid UTF-8, so Telegram would refuse the message it is in.
- */
-export function head(s: string, n: number): string {
-  const last = n > 0 ? s.charCodeAt(n - 1) : 0
-  return s.slice(0, last >= 0xd800 && last <= 0xdbff ? n - 1 : n)
-}
+export { head }
 
 /** A line cut into pieces of at most PART_CHARS UTF-16 units, never between an emoji's halves. */
 function cutLine(line: string): string[] {

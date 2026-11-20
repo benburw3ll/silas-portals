@@ -3,6 +3,7 @@
 // texts and lists are cut short and marked, and the result says it was trimmed.
 import { NOT_SET_UP } from '@silas/sdk'
 import type { ActionOutcome } from '../plugins/host.ts'
+import { head } from '../text.ts'
 
 /** The most of a tool's result Claude gets, as in v0.1. */
 export const MAX_RESULT_CHARS = 8000
@@ -56,15 +57,6 @@ const LEVELS: readonly (readonly [number, number])[] = [
   [40, 5],
   [10, 2],
 ]
-
-/**
- * The first `n` UTF-16 units of `s`, one fewer when the cut would split an emoji in two: a lone
- * half isn't valid JSON to the API, which refuses the whole request.
- */
-function head(s: string, n: number): string {
-  const last = n > 0 ? s.charCodeAt(n - 1) : 0
-  return s.slice(0, last >= 0xd800 && last <= 0xdbff ? n - 1 : n)
-}
 
 /** `value` with every text cut to `text` characters and every list to `items` items. */
 function shrink(value: unknown, text: number, items: number): unknown {
