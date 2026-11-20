@@ -28,9 +28,8 @@ export async function readPortalFolders(db: Db): Promise<Record<string, string>>
 
 /** Sets or clears one portal's folder. Only `cli plugins folder` calls this: the owner's command. */
 export async function writePortalFolder(db: Db, id: string, folder: string | null): Promise<void> {
-  const folders = await readPortalFolders(db)
-  if (folder === null) delete folders[id]
-  else folders[id] = folder
+  const others = Object.entries(await readPortalFolders(db)).filter(([k]) => k !== id)
+  const folders = Object.fromEntries(folder === null ? others : [...others, [id, folder]])
   const updatedAt = new Date().toISOString()
   await db.orm
     .insert(settings)
