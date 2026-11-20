@@ -746,8 +746,9 @@ function RuleBox({
           </span>
         </>
       )}
-      {/* The goals a rule can use, before a line is typed: no guess, no wasted draft. */}
-      {understood === null && goals.length > 0 && (
+      {/* The goals a rule can use, before a line is typed: no guess, no wasted draft. A failed
+          draft names them itself. */}
+      {understood === null && failed === null && goals.length > 0 && (
         <p style={{ ...muted, overflowWrap: 'anywhere' }} data-goals="">
           A rule can use:{' '}
           {goals
