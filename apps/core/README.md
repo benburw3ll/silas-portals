@@ -227,7 +227,7 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 - **Options:** `await ctx.alerts.options(alert)` gives the owner's values, defaults filled in.
 - **Buttons:** a press runs `onButton({ key, button }, ctx)` with the plugin's context, under `buttonTimeoutMs` (30 s). Its answer `{ text, snoozeMinutes?, mute?, resolve? }` replaces the message (or the photo's caption), and holds the key back or ends it. An `ActionError` or a failure is sent as its own message, so the buttons stay. A press on a row pruned after 30 days answers "That alert has expired."
 - **State:** the `alerts` table keeps one row per name and key (open, answered with its hold, or resolved), so a restart neither repeats an alert nor forgets a snooze.
-- **Settings:** each alert's switch, options and quiet-hours mode are `settings` rows (owner `alerts`), read on every use: `GET`/`PATCH /v1/alerts`, `cli alerts list|on|off|remove|restore|set|delivery`, and the Alerts card on the hub's Silas page (switches and options; quiet hours and the ceiling aren't on it yet).
+- **Settings:** each alert's switch, options and quiet-hours mode are `settings` rows (owner `alerts`), read on every use: `GET`/`PATCH /v1/alerts`, `cli alerts list|on|off|remove|restore|set|delivery`, and the hub's Alerts page (#937): switches, options, quiet-hours mode, remove and restore, and the delivery settings.
 - **Tests:** `fakeContext({ alertsOff, alertOptions })` keeps one alert open per key and records `raised` and `resolved`; call `alert.onButton` directly for presses.
 - **Logs** carry the alert's name, the status and timings, never the text or the key.
 

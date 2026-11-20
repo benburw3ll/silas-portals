@@ -269,8 +269,6 @@ export function formProblems(form: AlertForm): string[] {
     : checked.error.issues.map((i) => `${i.path.join('.') || 'spec'}: ${i.message}`)
 }
 
-/** Core's slug rule for `core.<slug>` (apps/core's automations). */
-export const SLUG = /^[a-z][a-zA-Z0-9_]{0,58}$/
 const SUFFIX_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789'
 
 /**

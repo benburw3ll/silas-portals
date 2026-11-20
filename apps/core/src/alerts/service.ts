@@ -601,6 +601,15 @@ export class AlertService implements AlertButtons {
     const chat = await this.#chat()
     if (chat === null) return
     const folded = this.#outbox.takeFolded()
+    // One switched off or removed (#937) since it was folded is left out: it never sends.
+    for (const name of [...folded.keys()]) {
+      const def = this.#defs.get(name)
+      if (def === undefined || !switchedOn(await this.#settings.get(def))) folded.delete(name)
+    }
+    if (folded.size === 0) {
+      await this.#outbox.save(now)
+      return
+    }
     const count = [...folded.values()].reduce((n, keys) => n + keys.size, 0)
     await this.#outbox.save(now)
     const summary = this.#summary(folded)
