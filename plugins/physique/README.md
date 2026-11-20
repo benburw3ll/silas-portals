@@ -11,7 +11,7 @@ It uses the Glass family, at the dock column's width (340 px).
 - **The score:** Overall big, out of 10, in its tone (green from 8, blue from 6, orange from 5, red below), and the other categories (shoulders/arms, chest, back width, midsection, grooming) as chips in theirs; "pending" chips while the check-in is unjudged.
 - **Buttons:** + Add check-in, Judge me, + Add inspiration, and the Compare to inspiration switch.
 - **Appearance check** (#688): a fold, open on the portal's page and first under More on the desktop. The latest check's photo (a click enlarges it), its overall big in its tone with the categories as chips, "Do next", and "Last time" with each item's state; "Not judged yet" with a Judge again button while it has no scores. Then one row per week for the last 8: the week's Monday, the overall or "--", and "answered", "missed" or "not asked". Off, or with no hours: "Switch it on and set its hours in the hub: Portals, Physique, Goals.", and no form. A drawn check never shows.
-- **More** (closed by default): the appearance check on the desktop; the check-in's date, weight and status; the top 3 focus; the last 5 weights; its fourth to sixth photos, when it has them; the advice; the history (click a row to show that check-in); the inspiration board; the judge prompt; and the consent with its Withdraw button.
+- **More** (closed by default): the appearance check on the desktop; the check-in's date, weight and status; the top 3 focus; the last 5 weights; its fourth to sixth photos, when it has them; the advice; the history (click a row to show that check-in); the inspiration board; and the judge prompt.
 - **Compact line:** the latest Overall score, as "7.8", and "Check-in #14 · Sunday" ("--" and "· scores pending" while it waits to be judged); "--" and "No data yet" before the first check-in. It never shows a photo.
 
 ## Data and exports
@@ -25,16 +25,16 @@ Check-ins, inspiration and judgements are saved in the database and blobs only (
 - **Notes:** a later caption's note goes on a new line of the check-in's note, unless the note already ends with that line.
 - **The reply** says where the photo went: "Photo 2 in today's check-in (up to 6 are judged)", or "Photo 1 of a new check-in for today", with the reason when the last one was full.
 - **Events:** `physique.checkedIn` is sent once, when the check-in is created; a photo that joins it sends `physique.updated` only. A check-in from a message has `"via": "message"` in its entry.
-- **Judge by message:** each reply carries a **Judge this check-in** button, which runs `/physique judge <index>` for the check-in it was shown under; `/physique judge` typed judges today's newest check-in with photos. Nothing is judged without the press or the typed command. It is the same code path as Judge me (consent, the AI caps, at most 6 photos, the 5 MB rule), and the reply gives Overall, the other categories on one line and the top 3 priorities, plus the note when the references were dropped.
+- **Judge by message:** each reply carries a **Judge this check-in** button, which runs `/physique judge <index>` for the check-in it was shown under; `/physique judge` typed judges today's newest check-in with photos. Nothing is judged without the press or the typed command. It is the same code path as Judge me (the AI caps, at most 6 photos, the 5 MB rule), and the reply gives Overall, the other categories on one line and the top 3 priorities, plus the note when the references were dropped.
   - A check-in already judged answers its saved scores with no AI call; a new judgement is the widget's Judge me.
-  - Without the consent: "Give your OK in the Physique portal in the hub first." Over an AI cap: "⚠️ " and the cap's line. A refusal: "⚠️ Claude declined to judge these photos. Nothing was saved." Nothing to judge: a line saying to send a progress photo first. None of these makes an AI call. One judgement of a check-in runs at a time: a second press, or the widget's Judge me, meanwhile answers at once that it is being judged, with no AI call, and the scores come in the first press's reply.
+  - Over an AI cap: "⚠️ " and the cap's line. A refusal: "⚠️ Claude declined to judge these photos. Nothing was saved." Nothing to judge: a line saying to send a progress photo first. None of these makes an AI call. One judgement of a check-in runs at a time: a second press, or the widget's Judge me, meanwhile answers at once that it is being judged, with no AI call, and the scores come in the first press's reply.
   - The scores are set onto the check-in as it is after the call, so a photo that joined meanwhile stays in it.
 
 ## The appearance check (#686)
 
 Once a week Physique asks through the door for a photo taken right then, at a moment the owner can't predict but only inside hours they set. It ships off.
 
-- **Wants** (the hub: Portals, Physique, Goals; or `cli masters set physique want.<name>=<value>`): `appearanceCheck` (the switch, off), `appearanceFrom` and `appearanceUntil` (times of day, the window; unset, or an end not after its start, means no ask) and `appearanceAnswerMinutes` (5–120, 30 when unset). Nothing is drawn or asked while it is off, its window unset or the consent missing. The job reads them with `ctx.wants()` (#683).
+- **Wants** (the hub: Portals, Physique, Goals; or `cli masters set physique want.<name>=<value>`): `appearanceCheck` (the switch, off), `appearanceFrom` and `appearanceUntil` (times of day, the window; unset, or an end not after its start, means no ask) and `appearanceAnswerMinutes` (5–120, 30 when unset). Nothing is drawn or asked while it is off or its window unset. The job reads them with `ctx.wants()` (#683).
 - **The draw:** a week runs Monday to Sunday in the owner's zone (ISO week). Its first job run with the check on draws one moment, uniformly, inside the window on a day from today to Sunday, never in the past, kept as a `drawn` row. Nothing names the moment before it fires: no action output, dashboard key, glance, daily line or log line.
 - **The ask:** job `physique.appearance` (every minute, quiet, no catch-up) raises alert `physique.appearanceAsk` once now is past the moment and still inside that day's window: "Appearance check: send a photo of yourself now, as you are. You have 30 minutes." with a **Not now** button. An ask held for quiet hours is taken back at once, so it never goes later. A moment whose day went by unasked (the hub was off) is drawn again in what is left of the week; a week that runs out is `not_asked`.
 - **The answer:** while an ask is open, the `physique` command's photo claim takes any photo as its answer, with or without a caption, except one captioned **physique**, which stays a check-in. The caption isn't kept. The photo is kept as `appearance/<yyyyMMdd-HHmmss>.<ext>` (the original only), the row becomes `answered` and the alert is resolved. After the minutes a bare photo is a check-in photo again.
@@ -42,20 +42,14 @@ Once a week Physique asks through the door for a photo taken right then, at a mo
 - **Judged (#687):** right after the answer is kept, one `ctx.ai.askJson` call (Sonnet 5.5, effort medium, `maxTokens` 4,000) judges the one photo on appearance and grooming as seen then, not physique progress: scores 1–10 for hair, facial hair, skin, clothes fit, posture and overall (clamped and rounded to whole numbers), at most 4 notes, 1 to 3 "do next" items, and, from the second check on, last time's items (sent as numbered data) each marked done, not done or can't tell. The result is saved on the row.
   - **The prompt:** `DEFAULT_APPEARANCE_PROMPT` (`server/appearance-judge.ts`): neutral, practical, never about the body's shape, no personal details. `physique.setAppearancePrompt { prompt }` saves the owner's own wording (`physique_settings.appearance_prompt`); `null` goes back to the default.
   - **The reply:** "Appearance check: **7/10**", the categories on one line, **Do next** and, when there were items, **Last time** with ✅, ❌ or ❔.
-  - **When it can't judge,** the photo stays kept, the row has no scores, and the reply says why with a **Judge again** button (`/physique look again`): the cap's own line, "Claude declined to judge this photo.", or without the consent "Saved. Agree in Physique's widget to have it judged." Nothing retries on its own.
+  - **When it can't judge,** the photo stays kept, the row has no scores, and the reply says why with a **Judge again** button (`/physique look again`): the cap's own line, or "Claude declined to judge this photo." Nothing retries on its own.
   - **By message:** `/physique look` shows the latest judged check (no AI); `/physique look again` judges the latest answered one again.
   - **Cost:** one image and up to 4,000 tokens: about 1–2¢ a check, a few cents a month at one or two checks a week. Logs carry the cost and counts only, never a score, a note or an item.
 - **The widget's section:** see "The widget" above (#688).
 
-## Judge me, consent and cost
+## Judge me and cost
 
-- **Consent:** before photos first go to Claude, the widget shows a consent screen. It says what is sent, where it goes and what it costs:
-  - the check-in's photos;
-  - with Compare on, the newest inspiration images, which may show other people;
-  - the judge prompt;
-  - with the appearance check on, the photo sent to it, which may show the owner's surroundings and other people (version 2, #686).
-
-  The answer is stored with its version (`CONSENT_VERSION`), and **core refuses `physique.judge` without it** (409 `consent_required`). It can be withdrawn below the widget. A new consent text asks again.
+- **No consent step (#756):** the owner is the portal's only user, so Judge me judges at once. Photos go to Claude only on the owner's own press (Judge me, Judge this check-in, `/physique judge`, Judge again) or for an appearance check the owner switched on, and always within the AI caps. The `consent_version` and `consent_at` columns are kept, unused.
 
 - **What's sent:**
   - at most 6 photos of the check-in;
@@ -77,7 +71,6 @@ Once a week Physique asks through the door for a photo taken right then, at a mo
 | `physique.addInspiration { label, note, images }` | Inspiration entries in v0.1's shape (`id`, `file`, `label`, `note`, `original`, `added_at`).                                                                                                                                                     |
 | `physique.archiveInspiration { id }`              | Moves an image to `inspiration\archive\`, never deleting it, as v0.1 does.                                                                                                                                                                       |
 | `physique.setCompare`, `physique.setPrompt`       | v0.1's `settings.json` and `prompt.txt`.                                                                                                                                                                                                         |
-| `physique.consent { given }`                      | Records or withdraws the consent to send photos to Claude.                                                                                                                                                                                       |
 | `physique.judge { index }`                        | Judge me, as above.                                                                                                                                                                                                                              |
 | `physique.judgeAppearance { id }`                 | Judges an answered appearance check again (#687), for the widget's Judge again. `{ overall, doNext, model, usd }`.                                                                                                                               |
 | `physique.setAppearancePrompt { prompt }`         | The appearance check's prompt; `null` for the built-in one.                                                                                                                                                                                      |
@@ -94,7 +87,7 @@ Every action that changes something is `mutates` and `tool: false`.
 
 - **`physique_checkins` and `physique_inspiration`:** v0.1's entries as JSON, in its order.
 - **`physique_files`:** v0.1's path of each image (`photos/…`, `inspiration/…`, `inspiration/archive/…`) and its blobs: the original, the 1024 px copy and the thumbnail.
-- **`physique_settings`:** Compare, the prompt, v0.1's overrides and the consent.
+- **`physique_settings`:** Compare, the prompts and v0.1's overrides (the old consent columns, unused since #756).
 - **`physique_appearance`:** one row per appearance ask: `week`, `attempt` (1 or 2), `due_at` (the drawn moment, UTC), `asked_at`, `answered_at`, `state` (`drawn`, `asked`, `answered`, `missed`, `not_asked`), `photo` (a `physique_files` path), and the judgement's columns (#687).
 - **Images** live in `<data home>\blobs\physique\`. Core's nightly backup covers the database, not `blobs\`: set an export folder for a second copy.
 - **Logs** carry counts, states and costs, never notes, prompts, scores or images.
@@ -106,5 +99,4 @@ Every action that changes something is `mutates` and `tool: false`.
 - **Pasting:** works inside the add panel (images and copied image files). Pasting an image _link_ is gone: core doesn't download arbitrary URLs. So is the main window's "inspiration or check-in?" paste question.
 - **Viewing a photo:** opens it larger inside the widget, instead of in another app.
 - **No seed check-in:** v0.1 wrote one with made-up scores into an empty folder; the plugin doesn't.
-- **The consent screen and its record** are new.
 - **Weights** are shown and entered in the profile's unit, and stored in lbs as v0.1's file has them.

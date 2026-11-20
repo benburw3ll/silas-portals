@@ -8,16 +8,7 @@ import { MockCore } from '@silas/sdk/testing'
 import { COMPACT_STATE_TEXT, WidgetCompactContext, WidgetPageContext } from '@silas/ui'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
-import {
-  addCheckin,
-  CATEGORIES,
-  consent,
-  CONSENT_VERSION,
-  dashboard,
-  judge,
-  photo,
-  type Dashboard,
-} from '../contract.ts'
+import { addCheckin, CATEGORIES, dashboard, judge, photo, type Dashboard } from '../contract.ts'
 import Widget, { APPEARANCE_OFF_LINE, focusFor, scoreTone } from '../ui/index.tsx'
 
 let client: CoreClient | undefined
@@ -89,7 +80,6 @@ function data(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Das
     compare: true,
     prompt: 'A synthetic prompt.',
     defaultPrompt: 'The default prompt.',
-    consent: { given: false, version: CONSENT_VERSION, at: null },
     ...over,
   }
 }
@@ -245,43 +235,19 @@ describe('the Physique widget', () => {
     expect(screen.getByText('--')).toBeTruthy()
   })
 
-  it('asks for consent before the first Judge me, then judges', async () => {
+  it('judges at once on Judge me, with no consent step (#756)', async () => {
     const calls: string[] = []
-    let given = false
     const mock = new MockCore()
-      .handle(dashboard, () => data({ consent: { given, version: CONSENT_VERSION, at: null } }))
-      .handle(consent, (input) => {
-        calls.push(`consent:${String(input.given)}`)
-        given = input.given
-        return { given: input.given, version: CONSENT_VERSION }
-      })
+      .handle(dashboard, () => data())
       .handle(judge, (input) => {
         calls.push(`judge:${String(input.index)}`)
         return { model: 'claude-sonnet-5-5', refsUsed: 1, refNote: null, usd: 0.04 }
       })
     show(mock)
     await userEvent.click(await screen.findByRole('button', { name: 'Judge me' }))
-    expect(screen.getByText('Send photos to Claude?')).toBeTruthy()
-    expect(screen.getByText(/this one has 2/)).toBeTruthy()
-    expect(calls).toEqual([])
-    await userEvent.click(screen.getByRole('button', { name: 'I agree, judge me' }))
     await screen.findByText('Judged by claude-sonnet-5-5 vs 1 inspiration photo(s).')
-    expect(calls).toEqual(['consent:true', 'judge:1'])
-  })
-
-  it('sends nothing when the owner says not now', async () => {
-    const calls: string[] = []
-    const mock = new MockCore()
-      .handle(dashboard, () => data())
-      .handle(judge, () => {
-        calls.push('judge')
-        return { model: 'm', refsUsed: 0, refNote: null, usd: 0 }
-      })
-    show(mock)
-    await userEvent.click(await screen.findByRole('button', { name: 'Judge me' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Not now' }))
-    expect(calls).toEqual([])
-    expect(screen.getByRole('button', { name: 'Judge me' })).toBeTruthy()
+    expect(calls).toEqual(['judge:1'])
+    expect(screen.queryByText('Send photos to Claude?')).toBeNull()
   })
 
   it('adds a check-in with a weight, and says what is missing first', async () => {

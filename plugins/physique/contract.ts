@@ -14,9 +14,6 @@ export const CATEGORIES = [
   'Overall',
 ] as const
 
-/** Bumped when what the consent screen says changes, so the owner is asked again (2: #686). */
-export const CONSENT_VERSION = 2
-
 /** Each image sent to Claude is at most this many pixels on its long side, as in v0.1. */
 export const AI_IMAGE_EDGE = 1024
 /** What "Judge me" sends at most: the check-in's first photos, then the newest references. */
@@ -141,7 +138,6 @@ export const Dashboard = z.object({
   compare: z.boolean(),
   prompt: z.string(),
   defaultPrompt: z.string(),
-  consent: z.object({ given: z.boolean(), version: z.number().int(), at: z.string().nullable() }),
 })
 
 export const dashboard = defineAction({
@@ -226,20 +222,10 @@ export const setPrompt = defineAction({
   tool: false,
 })
 
-export const consent = defineAction({
-  name: 'physique.consent',
-  description:
-    'Records (or withdraws) the owner’s consent to send check-in and inspiration photos to Claude.',
-  input: z.object({ given: z.boolean() }),
-  output: z.object({ given: z.boolean(), version: z.number().int() }),
-  mutates: true,
-  tool: false,
-})
-
 export const judge = defineAction({
   name: 'physique.judge',
   description:
-    "Sends a check-in's photos (and, with Compare on, the newest inspiration images) to Claude for scores and advice. Needs the owner's consent first.",
+    "Sends a check-in's photos (and, with Compare on, the newest inspiration images) to Claude for scores and advice.",
   input: z.object({ index: z.number().int().min(0) }),
   output: z.object({
     model: z.string(),
@@ -265,7 +251,7 @@ export const setAppearancePrompt = defineAction({
 export const judgeAppearance = defineAction({
   name: 'physique.judgeAppearance',
   description:
-    "Judges an answered appearance check's photo again: grooming and appearance, what to do next, and last time's items. Needs the owner's consent first.",
+    "Judges an answered appearance check's photo again: grooming and appearance, what to do next, and last time's items.",
   input: z.object({ id: z.number().int().min(1) }),
   output: z.object({
     overall: z.number().int().min(1).max(10),

@@ -32,7 +32,7 @@ export const files = sqliteTable('physique_files', {
   thumb: text('thumb'),
 })
 
-/** One row (id 1): v0.1's settings.json and prompt.txt, its overrides, and the AI consent. */
+/** One row (id 1): v0.1's settings.json and prompt.txt, and its overrides. */
 export const settings = sqliteTable('physique_settings', {
   id: integer('id').primaryKey(),
   /** settings.json's compare_inspiration; null while v0.1 never wrote one (it then means on). */
@@ -43,8 +43,9 @@ export const settings = sqliteTable('physique_settings', {
   defaultPrompt: text('default_prompt'),
   /** data\physique\default-focus.txt, one area per line, as JSON. */
   defaultFocus: text('default_focus'),
+  /** Unused since #756 (no consent step); kept because dropping a column needs a migration. */
   consentVersion: integer('consent_version'),
-  /** When consent was given, in UTC. */
+  /** Unused since #756. */
   consentAt: text('consent_at'),
   /** Unused since v0.1's retirement; kept because dropping a column needs a migration. */
   legacyHash: text('legacy_hash'),

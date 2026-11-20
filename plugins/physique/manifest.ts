@@ -20,7 +20,7 @@ export const manifest = defineManifest({
   keywords: ['progress photo', 'body', 'inspiration', 'pose'],
   // The portal master (ADR-0025): no nudges or automations shipped; reads are auto and writes
   // ask, until the owner says otherwise. The appearance check's wants (#686) ship off: it asks
-  // nothing until the owner switches it on, sets its hours and has given consent.
+  // nothing until the owner switches it on and sets its hours.
   master: defineMaster({
     wants: z.object({
       appearanceCheck: z

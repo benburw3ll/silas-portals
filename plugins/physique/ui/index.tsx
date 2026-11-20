@@ -2,8 +2,8 @@
 // by default) as its first three photos, the Overall score big and the other scores as chips,
 // then the buttons to add a check-in, judge it and add inspiration, and the Compare switch.
 // Everything else (the focus, the weights, the advice, the history, the inspiration board, the
-// judge prompt and the consent footer) waits under one "More" fold. Before photos first go to
-// Claude, a consent screen says what is sent and where.
+// judge prompt) waits under one "More" fold. Judge me sends the photos to Claude at once: the
+// owner is the portal's only user, so there is no consent step (#756).
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useQuery } from '@silas/sdk/react'
 import {
@@ -26,9 +26,7 @@ import {
   addCheckin,
   addInspiration,
   archiveInspiration,
-  AI_IMAGE_EDGE,
   CATEGORIES,
-  consent,
   dashboard,
   judge,
   judgeAppearance,
@@ -174,10 +172,8 @@ function Main(props: {
   onSelect: (i: number) => void
 }) {
   const { data, current, index, note, setNote } = props
-  const [asking, setAsking] = useState(false)
   const { page } = useWidgetPage()
   const run = useAction(judge, { invalidates: [dashboard] })
-  const agree = useAction(consent, { invalidates: [dashboard] })
   const compare = useAction(setCompare, { invalidates: [dashboard] })
 
   const start = (c: Checkin) => {
@@ -219,33 +215,7 @@ function Main(props: {
       })
       return
     }
-    if (!data.consent.given) {
-      setAsking(true)
-      return
-    }
     start(current)
-  }
-
-  if (asking && current !== undefined) {
-    return (
-      <ConsentCard
-        data={data}
-        current={current}
-        pending={agree.isPending}
-        onAnswer={(yes) => {
-          setAsking(false)
-          if (!yes) return
-          agree.mutate(
-            { given: true },
-            {
-              onSuccess: () => {
-                start(current)
-              },
-            },
-          )
-        }}
-      />
-    )
   }
 
   const weights = data.checkins.filter((c) => c.weight !== null).slice(-5)
@@ -372,7 +342,6 @@ function Main(props: {
         <Fold title="Judge prompt">
           <PromptEditor key={data.prompt} data={data} />
         </Fold>
-        <ConsentFooter data={data} />
       </Fold>
     </>
   )
@@ -869,80 +838,6 @@ function PromptEditor({ data }: { data: Data }) {
     </>
   )
 }
-
-/** The screen before photos first go to Claude: what is sent, where, and what it costs. */
-function ConsentCard(props: {
-  data: Data
-  current: Checkin
-  pending: boolean
-  onAnswer: (yes: boolean) => void
-}) {
-  const refs = props.data.compare
-    ? Math.min(MAX_JUDGE_REFERENCES, props.data.inspiration.length)
-    : 0
-  return (
-    <Card title="Send photos to Claude?" accent="warn">
-      <p>“Judge me” sends photos to Claude, Anthropic’s AI, for scores and advice:</p>
-      <ul style={{ paddingLeft: 18 }}>
-        <li>
-          {`up to ${String(MAX_JUDGE_PHOTOS)} photos of the check-in you’re judging (this one has ${String(props.current.photos.length)}), shrunk to ${String(AI_IMAGE_EDGE)} px;`}
-        </li>
-        <li>
-          {props.data.compare
-            ? `with Compare on, the newest ${String(MAX_JUDGE_REFERENCES)} inspiration images, which may show other people (now ${String(refs)});`
-            : 'no inspiration images while Compare is off;'}
-        </li>
-        <li>your judge prompt.</li>
-      </ul>
-      <p>
-        With the weekly appearance check on, the photo you send it is sent to Claude too, to judge
-        your grooming and appearance. It may show your surroundings and other people.
-      </p>
-      <p>
-        They go to Anthropic’s API under its data policy, only when you press Judge me. A judgement
-        costs about 3–6¢ and counts toward the AI caps. Nothing else is sent, and you can withdraw
-        this at the bottom of this widget.
-      </p>
-      <div style={row}>
-        <Button
-          variant="primary"
-          disabled={props.pending}
-          onClick={() => {
-            props.onAnswer(true)
-          }}
-        >
-          I agree, judge me
-        </Button>
-        <Button
-          onClick={() => {
-            props.onAnswer(false)
-          }}
-        >
-          Not now
-        </Button>
-      </div>
-    </Card>
-  )
-}
-
-function ConsentFooter({ data }: { data: Data }) {
-  const withdraw = useAction(consent, { invalidates: [dashboard] })
-  if (!data.consent.given) return null
-  return (
-    <p style={muted}>
-      {`You agreed to send photos to Claude${data.consent.at === null ? '' : ` on ${new Date(data.consent.at).toLocaleDateString()}`}. `}
-      <Button
-        disabled={withdraw.isPending}
-        onClick={() => {
-          withdraw.mutate({ given: false })
-        }}
-      >
-        Withdraw
-      </Button>
-    </p>
-  )
-}
-
 /** Adding a check-in or inspiration: choose or paste images, then a weight or a label, and a note. */
 function AddCard(props: {
   kind: 'checkin' | 'inspo'

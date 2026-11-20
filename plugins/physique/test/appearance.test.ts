@@ -101,10 +101,6 @@ function harness(
   const tick = async (now: Date) => {
     await job.run({ ...make(now), scheduledFor: now })
   }
-  const consent = async (now = at(MONDAY, '08:00'), given = true) => {
-    const a = plugin.actions.find((x) => x.contract.name === 'physique.consent')
-    await a?.run({ given }, make(now))
-  }
   const rows = async () => await db.select().from(appearance).orderBy(appearance.id)
   const photo = (caption: string) => ({
     mediaType: 'image/jpeg' as const,
@@ -145,7 +141,6 @@ function harness(
     resolved,
     emitted,
     tick,
-    consent,
     rows,
     send,
     dash,
@@ -161,15 +156,13 @@ const hours = Array.from(
 )
 
 describe('the appearance check (#686)', () => {
-  it('draws and asks nothing while off, without hours, or without consent', async () => {
-    for (const [wants, consent] of [
-      [{ ...ON, appearanceCheck: false }, true],
-      [{ ...ON, appearanceUntil: null }, true],
-      [{ ...ON, appearanceFrom: '22:00', appearanceUntil: '10:00' }, true],
-      [ON, false],
-    ] as const) {
+  it('draws and asks nothing while off or without hours', async () => {
+    for (const wants of [
+      { ...ON, appearanceCheck: false },
+      { ...ON, appearanceUntil: null },
+      { ...ON, appearanceFrom: '22:00', appearanceUntil: '10:00' },
+    ]) {
       const h = harness({ wants })
-      if (consent) await h.consent()
       for (const now of hours) await h.tick(now)
       expect(await h.rows()).toEqual([])
       expect(h.raised).toEqual([])
@@ -178,7 +171,6 @@ describe('the appearance check (#686)', () => {
 
   it('draws a moment inside the window, keeps it hidden, and asks at it', async () => {
     const h = harness()
-    await h.consent()
     await h.tick(at(MONDAY, '08:00'))
     const [drawn] = await h.rows()
     expect(drawn).toMatchObject({ week: isoWeek(MONDAY), attempt: 1, state: 'drawn' })
@@ -223,7 +215,6 @@ describe('the appearance check (#686)', () => {
 
   it('takes a bare photo during the ask as its answer; "physique" stays a check-in', async () => {
     const h = harness({ json: () => verdict() })
-    await h.consent()
     await h.tick(at(MONDAY, '08:00'))
     await h.tick(at(day(3), '16:00'))
 
@@ -246,7 +237,6 @@ describe('the appearance check (#686)', () => {
 
   it('misses an unanswered ask, asks once more, then misses the week; Not now counts', async () => {
     const h = harness()
-    await h.consent()
     await h.tick(at(MONDAY, '08:00'))
     await h.tick(at(day(3), '16:00'))
     // Past its 30 minutes: missed, and a second moment at least an hour on.
@@ -275,7 +265,6 @@ describe('the appearance check (#686)', () => {
 
   it('draws again when its day went by unasked, and a week that runs out is not asked', async () => {
     const h = harness({ random: () => 0 })
-    await h.consent()
     await h.tick(at(MONDAY, '08:00'))
     expect(new Date((await h.rows())[0]?.dueAt ?? '')).toEqual(at(MONDAY, '10:00'))
     // The hub was off all Monday: the next run draws in the days left.
@@ -293,7 +282,6 @@ describe('the appearance check (#686)', () => {
 
   it('takes a quiet-hours hold back at once and keeps the moment drawn', async () => {
     const h = harness({ status: 'snoozed' })
-    await h.consent()
     await h.tick(at(MONDAY, '08:00'))
     await h.tick(at(day(3), '16:00'))
     expect(h.resolved).toEqual(['appearance:2026-W48:1'])
@@ -302,11 +290,10 @@ describe('the appearance check (#686)', () => {
 })
 
 describe('the appearance check judged (#687)', () => {
-  /** Consent, the week's ask on Thursday 16:00, and its answer a minute later. */
+  /** The week's ask on Thursday 16:00, and its answer a minute later. */
   async function answered(h: ReturnType<typeof harness>, week = 0) {
     const monday = `2026-${week === 0 ? '11-23' : '11-30'}`
     const thursday = `2026-${week === 0 ? '11-26' : '12-03'}`
-    await h.consent(at(monday, '08:00'))
     await h.tick(at(monday, '08:00'))
     await h.tick(at(thursday, '16:00'))
     return await h.send('', at(thursday, '16:01'))
@@ -357,24 +344,28 @@ describe('the appearance check judged (#687)', () => {
     }
   })
 
-  it('makes no AI call without consent, keeps the photo, and Judge again judges it later', async () => {
-    const h = harness({ json: () => verdict() })
-    await h.consent()
+  it('judges a kept photo again on Judge again after a cap stopped it', async () => {
+    let capped = true
+    const h = harness({
+      json: () => {
+        if (capped) throw new ActionError('ai_cap_reached', 'Synthetic cap line.', 429)
+        return verdict()
+      },
+    })
     await h.tick(at(MONDAY, '08:00'))
     await h.tick(at(day(3), '16:00'))
-    await h.consent(at(day(3), '16:00'), false)
     const saved = await h.send('', at(day(3), '16:01'))
-    expect(saved.text).toBe('Saved. Agree in Physique’s widget to have it judged.')
+    expect(saved.text).toBe('⚠️ Synthetic cap line.')
     expect(saved.buttons).toEqual([[{ text: 'Judge again', command: '/physique look again' }]])
-    expect(h.requests).toEqual([])
     expect((await h.rows())[0]).toMatchObject({ state: 'answered', scores: null })
 
-    await h.consent(at(day(3), '16:02'))
+    capped = false
     const again = await h.typed('look again', at(day(3), '16:02'))
     expect(again?.text).toMatch(/^Appearance check: \*\*7\/10\*\*/)
-    expect(h.requests).toHaveLength(1)
+    // The capped try and the press: no call of its own on "look".
+    expect(h.requests).toHaveLength(2)
     expect((await h.typed('look', at(day(3), '16:03')))?.text).toBe(again?.text)
-    expect(h.requests).toHaveLength(1)
+    expect(h.requests).toHaveLength(2)
   })
 
   it('keeps the photo with no scores when a cap or a refusal stops the call', async () => {
