@@ -227,8 +227,10 @@ function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: str
                   setRule(i, { on })
                 }}
               />
-              <input
+              {/* A textarea that grows with its rule, so a long rule is read whole (#898). */}
+              <textarea
                 aria-label={`Rule ${String(i + 1)}`}
+                rows={1}
                 value={r.text}
                 maxLength={300}
                 className={r.on ? undefined : styles.off}
