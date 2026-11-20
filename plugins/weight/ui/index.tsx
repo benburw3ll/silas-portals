@@ -354,7 +354,7 @@ function More({ data }: { data: Data }) {
             )}
           </ChartBox>
         </Card>
-        <Card title="Weekly average (12 wks)">
+        <Card title="Weekly average, 12 weeks">
           <ChartBox fallback={INNER_W}>
             {(width) => (
               <BarChart
@@ -390,12 +390,9 @@ function More({ data }: { data: Data }) {
                 <>
                   day streak
                   <br />
-                  <Num>
-                    {data.logged.days}/{data.logged.of}
-                  </Num>{' '}
-                  days
-                  <br />
-                  logged, <Num>12</Num> wks
+                  {/* Whole words, as the charts' names say them (#910). */}
+                  <Num>{data.logged.days}</Num> of <Num>{data.logged.of}</Num> days logged in{' '}
+                  <Num>12</Num> weeks
                 </>
               }
             />
