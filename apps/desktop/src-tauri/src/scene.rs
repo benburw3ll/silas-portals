@@ -127,7 +127,8 @@ struct State {
     misses: u32,
     /// When the scene's renderer failed lately.
     crashes: Vec<Instant>,
-    /// When each slot window and kept body, by label, reopened after a crash lately (#757).
+    /// When each slot window and kept body, by label, reopened after a crash lately, and the scene
+    /// window after its browser process went (#757).
     reopens: HashMap<String, Vec<Instant>>,
     /// The slot windows and kept bodies, by label, that crashed too often (crashed): none wants
     /// them until the scene opens again (open_now) or the shell starts again.
@@ -796,12 +797,17 @@ fn close_all(app: &AppHandle) {
     close_cards(app);
     close_kept(app);
     ws.extend(app.get_webview_window(SCENE));
-    let dropped: Vec<(String, Hwnd)> = ws
-        .iter()
-        .map(|w| (w.label().to_string(), hwnd(w)))
-        .collect();
+    // Their tokens as they are now: a window opened after with one of these labels keeps its own.
+    let labels: Vec<String> = ws.iter().map(|w| w.label().to_string()).collect();
+    let ids = windows::token_ids(app, &labels);
     windows::close_and_wait(app, ws);
-    windows::revoke_stuck(app, &dropped);
+    let stuck = windows::revoke_early(app, &ids);
+    if !stuck.is_empty() {
+        error!(
+            "scene: {} did not close; dropped, with the token revoked",
+            stuck.join(", ")
+        );
+    }
     let mut s = state(app);
     s.focus = None;
     s.focus_keys = false;
@@ -897,9 +903,8 @@ fn fall_back_now(app: &AppHandle, why: FallBack, detail: &str) {
     windows::open_hub_at(app, why.hub_address());
 }
 
-/// The scene's renderer failed, or its browser process went (windows.rs, reload_on_crash, on the
-/// main thread): twice within a minute falls back (#757). Whether it did, so the window isn't
-/// reloaded or reopened.
+/// The scene's renderer failed (windows.rs, reload_on_crash, on the main thread): twice within a
+/// minute falls back. Whether it did, so the window isn't reloaded.
 pub fn renderer_failed(app: &AppHandle) -> bool {
     let now = Instant::now();
     let twice = {
@@ -920,6 +925,29 @@ pub fn renderer_failed(app: &AppHandle) -> bool {
         });
     }
     twice
+}
+
+/// The scene window's browser process went (windows.rs, reload_on_crash, on the main thread): the
+/// second time within a minute falls back as a failed renderer does (#757), counted apart from
+/// renderer failures, so one crash reported both ways never falls back. Whether it did, so the
+/// window isn't reopened.
+pub fn browser_exited(app: &AppHandle) -> bool {
+    let again = {
+        let mut s = state(app);
+        let history = s.reopens.entry(SCENE.to_string()).or_default();
+        !may_reopen(history, Instant::now(), 1, CRASHES_WITHIN)
+    };
+    if again {
+        let app = app.clone();
+        thread::spawn(move || {
+            fall_back(
+                &app,
+                FallBack::Renderer,
+                "its browser process exited twice within a minute",
+            );
+        });
+    }
+    again
 }
 
 /// Core is down (windows.rs, core_gone, on the core thread): the focus view and the scene's hub
@@ -1680,10 +1708,8 @@ fn open_card(
 /// slot, and its token is revoked now, so a page left behind can reach nothing (#479).
 fn stuck(app: &AppHandle, label: &str, card: Option<&OpenCard>) {
     error!("scene: the slot window {label} did not close; it stays tracked, its token revoked");
-    if let (Some(core), Some(card)) = (windows::core(app), card)
-        && let Err(e) = core.revoke(&card.token)
-    {
-        warn!("scene: could not revoke {label}'s token: {e}");
+    if let Some(card) = card {
+        windows::revoke_early(app, std::slice::from_ref(&card.token));
     }
 }
 
@@ -1743,9 +1769,11 @@ pub fn reopen_card(app: &AppHandle, label: &str, crashed: Hwnd) {
             give_up(label);
         }
         windows::close_and_wait(app, vec![w]);
-        if app.get_webview_window(label).is_none()
-            && let Some(c) = state(app).cards.get_mut(slot)
-        {
+        if app.get_webview_window(label).is_some() {
+            // It stays tracked, with its token revoked, as a kept body's does (#758).
+            let card = state(app).cards.get(slot).cloned().flatten();
+            stuck(app, label, card.as_ref());
+        } else if let Some(c) = state(app).cards.get_mut(slot) {
             *c = None;
         }
     }
@@ -2038,10 +2066,8 @@ pub fn flow_kept(app: &AppHandle) {
 /// its label, and its token is revoked now, so a page left behind can reach nothing.
 fn stuck_kept(app: &AppHandle, label: &str, k: &OpenKept) {
     error!("scene: the kept window {label} did not close; it stays tracked, its token revoked");
-    if let (Some(core), Some(token)) = (windows::core(app), k.token.as_ref())
-        && let Err(e) = core.revoke(token)
-    {
-        warn!("scene: could not revoke {label}'s token: {e}");
+    if let Some(token) = &k.token {
+        windows::revoke_early(app, std::slice::from_ref(token));
     }
 }
 
@@ -2832,6 +2858,13 @@ mod tests {
             .map(|s| may_reopen(&mut history, at(s), REOPENS_MAX, REOPENS_WITHIN))
             .into();
         assert_eq!(reopens, [true, true, true, false]);
+        // The scene window's browser process (browser_exited): it reopens after the first exit,
+        // and the second within a minute falls back to the hub instead.
+        let mut scene = Vec::new();
+        let exits: Vec<bool> = [0, 30, 45]
+            .map(|s| may_reopen(&mut scene, at(s), 1, CRASHES_WITHIN))
+            .into();
+        assert_eq!(exits, [true, false, false]);
         // A slot window and a kept body that crash a fourth time: neither is wanted any more,
         // the other slot and body still are, and both come back when the scene opens again.
         let mut s = console_scene(&["zorbulon", "example"]);
@@ -2865,6 +2898,15 @@ mod tests {
                     "crash {n}, {gap} s apart"
                 );
             }
+        }
+        // The scene window's browser process going once in a minute or less often: it reopens.
+        let mut scene = Vec::new();
+        for s in [0, 61, 122] {
+            let now = t0 + Duration::from_secs(s);
+            assert!(
+                may_reopen(&mut scene, now, 1, CRASHES_WITHIN),
+                "exit at {s} s"
+            );
         }
     }
 }

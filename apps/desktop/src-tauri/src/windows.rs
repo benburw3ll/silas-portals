@@ -79,41 +79,68 @@ struct State {
     tokens: Tokens,
 }
 
-/// The token ids of the open windows, by window handle (revoke_on_close), so one that would not
-/// close can lose its token before it goes (revoke_stuck, #758); and the ids revoked that way, so
-/// its close later revokes nothing twice. Each id is only ever its own window's.
+/// The token id of each open window, with its label (revoke_on_close), so a window that would not
+/// close can lose its token before it goes (revoke_early, #758). Whoever takes an id off the
+/// record revokes it, the window's close or revoke_early, so each is revoked once. A revoke that
+/// failed puts it back for the window's close; if the window closed during the call, it is tried
+/// once more at once.
 #[derive(Default)]
 struct Tokens {
-    open: HashMap<Hwnd, String>,
-    revoked: HashSet<String>,
+    open: HashMap<String, String>,
+    /// Taken off by revoke_early and being revoked: whether the window closed meanwhile.
+    revoking: HashMap<String, bool>,
 }
 
 impl Tokens {
-    /// A window opened with token `id`. One with no handle (never, once built) is not on record:
-    /// its token goes when it closes, as before.
-    fn opened(&mut self, h: Hwnd, id: String) {
-        if h != 0 {
-            self.open.insert(h, id);
-        }
+    fn opened(&mut self, label: &str, id: String) {
+        self.open.insert(id, label.to_string());
     }
 
-    /// The window `h`, opened with token `id`, is gone: whether its token is still to be revoked
-    /// (revoke_stuck has not). A newer window that took the same handle keeps its record.
-    fn closed(&mut self, h: Hwnd, id: &str) -> bool {
-        if self.open.get(&h).is_some_and(|o| o == id) {
-            self.open.remove(&h);
+    /// The window with token `id` is gone: whether its token is still to be revoked (nothing
+    /// took it off the record yet).
+    fn closed(&mut self, id: &str) -> bool {
+        if self.open.remove(id).is_some() {
+            return true;
         }
-        !self.revoked.remove(id)
+        if let Some(gone) = self.revoking.get_mut(id) {
+            *gone = true;
+        }
+        false
     }
 
-    /// The windows `still_open` did not close when asked: their tokens' ids, to revoke now.
-    fn take_stuck(&mut self, still_open: &[Hwnd]) -> Vec<String> {
-        let ids: Vec<String> = still_open
+    /// The ids on record now for windows labelled `labels`.
+    fn of(&self, labels: &[String]) -> Vec<String> {
+        self.open
             .iter()
-            .filter_map(|h| self.open.remove(h))
-            .collect();
-        self.revoked.extend(ids.iter().cloned());
-        ids
+            .filter(|(_, l)| labels.contains(l))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// Takes `ids` off the record to revoke now: those whose window has not closed, with its label.
+    fn take(&mut self, ids: &[String]) -> Vec<(String, String)> {
+        let mut taken = Vec::new();
+        for id in ids {
+            if let Some(label) = self.open.remove(id) {
+                self.revoking.insert(id.clone(), false);
+                taken.push((id.clone(), label));
+            }
+        }
+        taken
+    }
+
+    /// The revoke of a taken id ended (`ok`): a failed one goes back on the record for its
+    /// window's close. Whether to try once more now: it failed and the window closed meanwhile.
+    fn revoke_ended(&mut self, id: &str, label: &str, ok: bool) -> bool {
+        let gone = self.revoking.remove(id).unwrap_or(false);
+        if ok {
+            return false;
+        }
+        if gone {
+            return true;
+        }
+        self.opened(label, id.to_string());
+        false
     }
 }
 
@@ -288,68 +315,67 @@ pub(crate) fn builder<'a>(
 }
 
 /// When the window closes, its token goes too. Its id is on record until then, so a window that
-/// will not close can lose its token anyway (revoke_stuck).
+/// will not close can lose its token anyway (revoke_early). A window already gone by the time
+/// this runs (an owner closed meanwhile takes it along) has its token revoked here.
 pub(crate) fn revoke_on_close(w: &WebviewWindow, core: &Core, token_id: String) {
-    let core = core.clone();
     let label = w.label().to_string();
     let app = w.app_handle().clone();
-    let h = hwnd(w);
-    state(&app).tokens.opened(h, token_id.clone());
-    w.on_window_event(move |e| {
-        if let WindowEvent::Destroyed = e {
-            let due = {
-                let mut s = state(&app);
-                s.fitted.remove(&label);
-                s.tokens.closed(h, &token_id)
-            };
-            // Not due: revoke_stuck revoked it already.
-            if !due {
+    state(&app).tokens.opened(&label, token_id.clone());
+    let revoke = {
+        let (app, core, id) = (app.clone(), core.clone(), token_id);
+        move || {
+            // Not due: revoke_early, or this window's close, took it already.
+            if !state(&app).tokens.closed(&id) {
                 return;
             }
-            let (core, id) = (core.clone(), token_id.clone());
+            let (core, id) = (core.clone(), id.clone());
             // Fails when core already went (a restart), which is fine: so did the token.
             thread::spawn(move || {
                 let _ = core.revoke(&id);
             });
         }
+    };
+    let on_close = revoke.clone();
+    let (a, l) = (app.clone(), label.clone());
+    w.on_window_event(move |e| {
+        if let WindowEvent::Destroyed = e {
+            state(&a).fitted.remove(&l);
+            on_close();
+        }
     });
+    // Destroyed before the handler above was attached: it never fires.
+    if app.get_webview_window(&label).is_none() {
+        revoke();
+    }
 }
 
-/// After close_and_wait (scene.rs, close_all): each of the `dropped` windows (label and handle)
-/// still there did not close, so its token is revoked now and a page left behind reaches nothing
-/// (#758). One that closed revoked its own (revoke_on_close); a window opened since with the same
-/// label has another handle, and keeps its token. Not on the main thread.
-pub(crate) fn revoke_stuck(app: &AppHandle, dropped: &[(String, Hwnd)]) {
-    let still_open: Vec<(&str, Hwnd)> = dropped
-        .iter()
-        .filter(|(label, h)| {
-            app.get_webview_window(label)
-                .is_some_and(|w| hwnd(&w) == *h)
-        })
-        .map(|(label, h)| (label.as_str(), *h))
-        .collect();
-    if still_open.is_empty() {
-        return;
-    }
-    let handles: Vec<Hwnd> = still_open.iter().map(|(_, h)| *h).collect();
-    let (ids, core) = {
-        let mut s = state(app);
-        (s.tokens.take_stuck(&handles), s.core.clone())
-    };
-    let labels: Vec<&str> = still_open.iter().map(|(l, _)| *l).collect();
-    error!(
-        "{} did not close; their tokens are revoked",
-        labels.join(", ")
-    );
+/// The token ids on record now for the windows labelled `labels` (scene.rs, close_all, read
+/// before it closes them, so a window opened after with one of the labels is not among them).
+pub(crate) fn token_ids(app: &AppHandle, labels: &[String]) -> Vec<String> {
+    state(app).tokens.of(labels)
+}
+
+/// Revokes now each of the tokens `ids` whose window has not closed (it is still on record): a
+/// window that did not close when asked keeps nothing its page could reach core with (#758). Its
+/// close later revokes nothing twice; a revoke that fails goes back on the record for that close.
+/// Answers the labels of the windows whose tokens were taken. Not on the main thread.
+pub(crate) fn revoke_early(app: &AppHandle, ids: &[String]) -> Vec<String> {
     // With core down its tokens went with it.
-    let Some(core) = core else {
-        return;
+    let Some(core) = core(app) else {
+        return Vec::new();
     };
-    for id in ids {
-        if let Err(e) = core.revoke(&id) {
-            warn!("could not revoke a token of a window that did not close: {e}");
+    let taken = state(app).tokens.take(ids);
+    for (id, label) in &taken {
+        let revoked = core.revoke(id);
+        if let Err(e) = &revoked {
+            warn!("{label}: could not revoke its token: {e}");
+        }
+        // It failed and the window closed during the call, finding nothing to revoke: once more.
+        if state(app).tokens.revoke_ended(id, label, revoked.is_ok()) {
+            let _ = core.revoke(id);
         }
     }
+    taken.into_iter().map(|(_, label)| label).collect()
 }
 
 /// The end of a widget page's address: none for a plain widget, else its focus view laid out for
@@ -860,9 +886,9 @@ pub(crate) fn reload_on_crash(w: &WebviewWindow) {
                         webview.Reload()?;
                     }
                 } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
-                    // It counts with the scene's renderer failures: the second within a minute
-                    // falls back to the hub instead of reopening the scene again (#757).
-                    if label == scene::SCENE && scene::renderer_failed(&app) {
+                    // The scene's second within a minute falls back to the hub instead of
+                    // reopening it again (#757).
+                    if label == scene::SCENE && scene::browser_exited(&app) {
                         warn!("{label}: the WebView2 browser process exited; falling back");
                         return Ok(());
                     }
@@ -987,46 +1013,58 @@ mod tests {
 
     #[test]
     fn no_token_stays_live_for_a_window_close_all_dropped_even_one_that_would_not_close() {
-        // close_all drops the scene window (handle 1), the scene's hub (2) and the focus view (3),
-        // and the focus view does not close; a window opened meanwhile under another handle (4)
-        // is not one it dropped. `live` is core's tokens: each revoke takes one, and revoking one
-        // twice or one never minted fails.
+        // close_all drops the scene window, the scene's hub and the focus view. `live` is core's
+        // tokens: each revoke takes one, and revoking one twice fails.
         let mut t = Tokens::default();
         let mut live: HashSet<String> = HashSet::new();
         let opened = [
-            (1, "zorbulon-scene"),
-            (2, "zorbulon-hub"),
-            (3, "zorbulon-focus"),
-            (4, "zorbulon-next"),
+            ("scene", "zorbulon-scene"),
+            ("hub", "zorbulon-hub"),
+            ("w-example", "zorbulon-focus"),
         ];
-        for (h, id) in opened {
-            t.opened(h, id.into());
+        for (label, id) in opened {
+            t.opened(label, id.into());
             live.insert(id.into());
         }
         let mut revoke = |id: &str| assert!(live.remove(id), "{id} revoked twice");
-        // The two that closed revoke their own (revoke_on_close).
-        for (h, id) in &opened[..2] {
-            assert!(t.closed(*h, id));
+        // close_all reads their ids, then closes them: the scene and the hub close and revoke
+        // their own (revoke_on_close); the focus view does not close.
+        let labels = opened.map(|(label, _)| label.to_string());
+        let mut ids = t.of(&labels);
+        ids.sort();
+        assert_eq!(ids, ["zorbulon-focus", "zorbulon-hub", "zorbulon-scene"]);
+        for (_, id) in &opened[..2] {
+            assert!(t.closed(id));
             revoke(id);
         }
-        // After the wait the focus view is still there: revoke_stuck takes its token, only its.
-        let stuck = t.take_stuck(&[3]);
-        assert_eq!(stuck, ["zorbulon-focus"]);
-        for id in &stuck {
-            revoke(id);
-        }
+        // Meanwhile a focus view opens again with the same label: not one close_all read.
+        t.opened("w-example", "zorbulon-next".into());
+        live.insert("zorbulon-next".into());
+        // After the wait revoke_early takes the focus view's token, only its, and it is revoked.
+        let taken = t.take(&ids);
+        assert_eq!(
+            taken,
+            [("zorbulon-focus".to_string(), "w-example".to_string())]
+        );
+        assert!(!t.revoke_ended("zorbulon-focus", "w-example", true));
+        live.remove("zorbulon-focus");
         assert_eq!(live, HashSet::from(["zorbulon-next".to_string()]));
-        // When it does close at last, nothing is revoked twice; the newer window's token is still
-        // on record for its own close.
-        assert!(!t.closed(3, "zorbulon-focus"));
-        assert!(t.closed(4, "zorbulon-next"));
-        // A window that took a closed one's handle before that close landed: the old close revokes
-        // only its own token, and the new window's stays on record.
-        let mut t = Tokens::default();
-        t.opened(5, "zorbulon-old".into());
-        t.opened(5, "zorbulon-new".into());
-        assert!(t.closed(5, "zorbulon-old"));
-        assert_eq!(t.take_stuck(&[5]), ["zorbulon-new"]);
+        // When it does close at last, nothing is revoked twice; the new window's token is still on
+        // record for its own close.
+        assert!(!t.closed("zorbulon-focus"));
+        assert!(t.closed("zorbulon-next"));
+        // A revoke that failed goes back on the record, so the window's close revokes it; one
+        // that failed while the window closed is tried again at once.
+        for (id, closes_meanwhile) in [("zorbulon-later", false), ("zorbulon-again", true)] {
+            t.opened("s-0", id.into());
+            assert_eq!(t.take(&[id.to_string()]).len(), 1);
+            if closes_meanwhile {
+                assert!(!t.closed(id));
+            }
+            let again = t.revoke_ended(id, "s-0", false);
+            assert_eq!(again, closes_meanwhile, "{id}");
+            assert_eq!(t.closed(id), !closes_meanwhile, "{id}");
+        }
     }
 
     #[test]
