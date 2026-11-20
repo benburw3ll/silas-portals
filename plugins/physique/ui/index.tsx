@@ -66,6 +66,8 @@ const tone = (t: Tone): CSSProperties => ({ color: `var(--wb-tone-${t}-to)`, fon
 const unitWord = (u: Data['unit']) => (u === 'lb' ? 'lb' : 'kg')
 /** A score as the mockup writes it: one decimal, "8.0" rather than "8". */
 const score = (v: number) => v.toFixed(1)
+/** "1 photo", "3 photos": the word agrees with its number (#842). */
+const count = (n: number, one: string) => `${String(n)} ${one}${n === 1 ? '' : 's'}`
 /** The widget's width: the dock column's (docs/design/v1-screens.md section 2). */
 const WIDTH = 340
 
@@ -181,7 +183,7 @@ function Main(props: {
     const refs = data.compare ? Math.min(MAX_JUDGE_REFERENCES, data.inspiration.length) : 0
     const photos = Math.min(MAX_JUDGE_PHOTOS, c.photos.length)
     setNote({
-      text: `Sending ${String(photos)} photo(s)${refs > 0 ? ` + ${String(refs)} inspiration reference(s)` : ''} to Claude for judging...`,
+      text: `Sending ${count(photos, 'photo')}${refs > 0 ? ` + ${count(refs, 'inspiration reference')}` : ''} to Claude for judging…`,
       tone: 'neutral',
     })
     run.mutate(
@@ -195,7 +197,7 @@ function Main(props: {
                   tone: 'warn',
                 }
               : {
-                  text: `Judged by ${r.model}${r.refsUsed > 0 ? ` vs ${String(r.refsUsed)} inspiration photo(s).` : '.'}`,
+                  text: `Judged by ${r.model}${r.refsUsed > 0 ? ` vs ${count(r.refsUsed, 'inspiration photo')}.` : '.'}`,
                   tone: 'good',
                 },
           )
@@ -228,26 +230,34 @@ function Main(props: {
   )
   return (
     <>
-      <Photos key={current?.index ?? -1} checkin={current} />
-      {current !== undefined && current.note !== '' && (
-        <p style={{ ...muted, fontStyle: 'italic' }}>{`“${current.note}”`}</p>
+      {current === undefined ? (
+        // Before the first check-in: the one next step, not an empty tile and pending chips (#842).
+        <Card>
+          <p style={{ margin: 0 }}>Add a check-in: a few photos and, if you like, your weight.</p>
+        </Card>
+      ) : (
+        <>
+          <Photos key={current.index} checkin={current} />
+          {current.note !== '' && (
+            <p style={{ ...muted, fontStyle: 'italic' }}>{`“${current.note}”`}</p>
+          )}
+          <Scores checkin={current} />
+        </>
       )}
-      <Scores checkin={current} />
       <div style={row}>
         <Button
+          {...(current === undefined ? { variant: 'primary' as const } : {})}
           onClick={() => {
             props.onAdd('checkin')
           }}
         >
           + Add check-in
         </Button>
-        <Button
-          variant="primary"
-          disabled={run.isPending || current === undefined}
-          onClick={judgeClicked}
-        >
-          {run.isPending ? 'Judging...' : 'Judge me'}
-        </Button>
+        {current !== undefined && (
+          <Button variant="primary" disabled={run.isPending} onClick={judgeClicked}>
+            {run.isPending ? 'Judging…' : 'Judge me'}
+          </Button>
+        )}
         <Button
           onClick={() => {
             props.onAdd('inspo')
@@ -332,7 +342,7 @@ function Main(props: {
                   props.onSelect(c.index)
                 }}
               >
-                {`${c.date}   ${c.weight === null ? '' : `${String(c.weight)} ${unitWord(data.unit)}   `}${String(c.photos.length)} photo(s)   ${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
+                {`${c.date}   ${c.weight === null ? '' : `${String(c.weight)} ${unitWord(data.unit)}   `}${count(c.photos.length, 'photo')}${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
               </Button>
             ))}
           </Fold>
@@ -492,7 +502,7 @@ function AdviceCards({ advice }: { advice: NonNullable<Checkin['advice']> }) {
       {advice.ref_note !== null ? (
         <p style={tone('warn')}>{advice.ref_note}</p>
       ) : advice.refs_used > 0 ? (
-        <p style={muted}>{`Compared against ${String(advice.refs_used)} inspiration photo(s).`}</p>
+        <p style={muted}>{`Compared against ${count(advice.refs_used, 'inspiration photo')}.`}</p>
       ) : null}
       {ADVICE.map(([key, title, t]) => {
         const items = advice[key]
@@ -707,7 +717,7 @@ export function AppearanceSection({ data }: { data: Data }) {
                   )
                 }}
               >
-                {again.isPending ? 'Judging...' : 'Judge again'}
+                {again.isPending ? 'Judging…' : 'Judge again'}
               </Button>
             </div>
           )}
@@ -897,7 +907,7 @@ function AddCard(props: {
       const uploads = await Promise.all(queue.map(prepare))
       if (isInspo) {
         const r = await addI.mutateAsync({ label: first, note: second, images: uploads })
-        props.onDone(`Added ${String(r.added)} inspiration photo(s).`)
+        props.onDone(`Added ${count(r.added, 'inspiration photo')}.`)
       } else {
         const r = await addC.mutateAsync({
           ...(weight === undefined ? {} : { weight }),
@@ -905,7 +915,7 @@ function AddCard(props: {
           photos: uploads,
         })
         props.onDone(
-          r.photos > 0 ? `Check-in saved with ${String(r.photos)} photo(s).` : 'Check-in saved.',
+          r.photos > 0 ? `Check-in saved with ${count(r.photos, 'photo')}.` : 'Check-in saved.',
         )
       }
     } catch (err) {
