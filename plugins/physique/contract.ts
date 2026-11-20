@@ -211,6 +211,32 @@ export const judge = defineAction({
   timeoutMs: 200_000,
 })
 
+export const setAppearancePrompt = defineAction({
+  name: 'physique.setAppearancePrompt',
+  description:
+    'Saves the prompt the appearance check is judged with (#687); null goes back to the built-in one.',
+  input: z.object({ prompt: z.string().min(1).max(8000).nullable() }),
+  output: z.object({ saved: z.boolean() }),
+  mutates: true,
+  tool: false,
+})
+
+export const judgeAppearance = defineAction({
+  name: 'physique.judgeAppearance',
+  description:
+    "Judges an answered appearance check's photo again: grooming and appearance, what to do next, and last time's items. Needs the owner's consent first.",
+  input: z.object({ id: z.number().int().min(1) }),
+  output: z.object({
+    overall: z.number().int().min(1).max(10),
+    doNext: z.number().int().min(0),
+    model: z.string(),
+    usd: z.number(),
+  }),
+  mutates: true,
+  tool: false,
+  timeoutMs: 200_000,
+})
+
 export const updated = defineEvent({
   topic: 'physique.updated',
   description: 'Sent when check-ins, inspiration or settings change. It carries no content.',

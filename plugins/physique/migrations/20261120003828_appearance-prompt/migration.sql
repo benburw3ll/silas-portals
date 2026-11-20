@@ -1,0 +1,1 @@
+ALTER TABLE `physique_settings` ADD `appearance_prompt` text;

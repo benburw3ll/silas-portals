@@ -48,6 +48,8 @@ export const settings = sqliteTable('physique_settings', {
   consentAt: text('consent_at'),
   /** Unused since v0.1's retirement; kept because dropping a column needs a migration. */
   legacyHash: text('legacy_hash'),
+  /** The owner's prompt for the appearance check (#687); null for the built-in one. */
+  appearancePrompt: text('appearance_prompt'),
 })
 
 /**
