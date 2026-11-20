@@ -21,7 +21,6 @@ export const WIDGETS: Readonly<Record<string, () => Promise<WidgetModule>>> = {
   'quit-that': () => import('../../../plugins/quit-that/ui/index.tsx'),
   'red-light': () => import('../../../plugins/red-light/ui/index.tsx'),
   'ring': () => import('../../../plugins/ring/ui/index.tsx'),
-  'usage': () => import('../../../plugins/usage/ui/index.tsx'),
   'weight': () => import('../../../plugins/weight/ui/index.tsx'),
   'whoop': () => import('../../../plugins/whoop/ui/index.tsx'),
 }
@@ -42,7 +41,6 @@ export const SCENES: Readonly<
   'quit-that': {"glyph":"chain","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'red-light': {"glyph":"bulb","glance":[{"id":"line","label":"Red lights","shape":"line"},{"id":"next","label":"Red since","shape":"due"}]},
   'ring': {"glyph":"door","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"still","label":"Latest still","shape":"still"}]},
-  'usage': {"glyph":"hourglass","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'weight': {"glyph":"scale","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"trend","label":"30-day trend","shape":"graph"}]},
   'whoop': {"glyph":"band","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
 }

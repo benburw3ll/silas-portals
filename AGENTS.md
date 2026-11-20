@@ -10,7 +10,7 @@ Silas Portals is one personal hub on an always-on Windows PC with many portals. 
 - `apps/core`: the headless TypeScript core. It owns all behaviour and data, the AI service, the assistant and Telegram.
 - `apps/ui`: the React app for the hub, the console (the scene), the command bar, the finding box and every portal's body (a widget page).
 - `packages/sdk`, `packages/ui`, `packages/tsconfig`: the plugin SDK, the design system and shared configs.
-- `plugins/<id>`: one plugin per area (usage, weight, gratitude, hue, meal, whoop, physique, ring...).
+- `plugins/<id>`: one plugin per area (weight, gratitude, hue, meal, whoop, physique, ring...).
 
 Design: `docs/ARCHITECTURE.md`. Decisions: `docs/adr/`. The desktop (the console, ADR-0039): `docs/design/desktop-console.md`. The hub's menu, the Automations page and the Proposals inbox: `docs/design/v1-screens.md` (its section 2, the widget windows, is history). The rebuild from v0.1 (PowerShell widgets and a Node hub) finished at M8 on 2026-11-05: v0.1 is retired and deleted from the repo, and the tag `v0.1-final` keeps the last commit that had it. `docs/migration/` and `docs/legacy/` are history.
 
@@ -144,7 +144,7 @@ The app is for one owner now. A second person later should mean packaging, not a
   - **Install it yourself.** A staged build is a step for the session, not something the owner wants to look at: most changes go straight to the installed app. Ask first only for a change big enough that the owner should see it before living with it (a new desktop look, a migration that can't be undone, a portal that starts acting on its own). Otherwise, once a build staged from `main` is ready, the session that staged it runs that line in a tab of the owner's Terminal panel (Claude Code's `run_in_terminal`, never the session's own shell, whose writes to the real home don't land), reads the tab to `Healthy: build <sha> answers`, and tells the owner which build is installed. Check the staged sha against `origin/main` first. Never pass `--force` (it ends the running app) or `--rollback` without asking. If it reports a failure or swaps back, say so with its lines.
   - **Apply the owner's values yourself.** When the owner gives a value in chat for a `cli` command that is theirs to run (a want, a `may`, a nudge switch: `masters set`), run it the same way, with the installed app's own `node.exe` and `core\cli.mjs`. Never `ai caps set`, a secret or `recovery-key export`.
 - **The repo root's `data/`, `secrets/` and `archive/`** are gitignored and stay that way; they held v0.1's state and may still exist in the main checkout.
-- **Claude's plan limits:** `core\claude-statusline.mjs`, next to the shell's bundled core, is Claude Code's `statusLine` command, and `--save [json]` is its save mode for the desktop app's scheduled task. Both write `<data home>\claude-limits.json`, which the usage plugin reads through `ctx.dataHome` (`plugins/usage/README.md`).
+- **Claude's plan limits:** `core\claude-statusline.mjs`, next to the shell's bundled core, is Claude Code's `statusLine` command, and `--save [json]` is its save mode for the desktop app's scheduled task. Both write `<data home>\claude-limits.json`. Nothing in the app reads it since the usage portal was retired (2026-11-20); the status line itself is what the owner sees.
 
 ## Start and restart
 

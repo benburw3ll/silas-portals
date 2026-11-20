@@ -1,5 +1,0 @@
-{
-  "$schema": "https://json.schemastore.org/tsconfig",
-  "extends": "@silas/tsconfig/react.json",
-  "include": [".", "../contract.ts", "../manifest.ts"]
-}
