@@ -31,7 +31,7 @@ export const SCENES: Readonly<
   Record<string, { glyph: string; glance: readonly { id: string; label: string; shape: string }[] }>
 > = {
   'activity': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
-  'amazon': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'amazon': {"glyph":"jar","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'echo': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'example': {"glyph":"generic","glance":[{"id":"today","label":"Notes today","shape":"line"},{"id":"picture","label":"An invented picture","shape":"still"},{"id":"week","label":"Notes this week","shape":"graph"},{"id":"next","label":"Next chore","shape":"due"},{"id":"tally","label":"Tally","shape":"card"}]},
   'gratitude': {"glyph":"jar","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
