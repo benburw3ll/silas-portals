@@ -26,6 +26,13 @@ const field: CSSProperties = {
   color: 'inherit',
   font: 'inherit',
 }
+/** A quiet control (the shared Button, drawn plain): a row's Change and Delete. */
+const quiet: CSSProperties = {
+  background: 'transparent',
+  borderColor: 'transparent',
+  padding: '2px 6px',
+  color: 'var(--wb-text-secondary)',
+}
 const name: CSSProperties = {
   flex: 1,
   minWidth: 0,
@@ -81,6 +88,8 @@ export function PlacesCard({ offline }: { offline: boolean }) {
   const save = useAction(savePlace, refresh)
   const remove = useAction(deletePlace, refresh)
   const [draft, setDraft] = useState<Draft>(EMPTY)
+  // The place whose Delete is asking once more (#854); one at a time.
+  const [deleting, setDeleting] = useState<string | null>(null)
   const input = inputOf(draft)
   const failed = [save, remove].find((m) => m.isError)?.error
   const set = (patch: Partial<Draft>) => {
@@ -94,33 +103,77 @@ export function PlacesCard({ offline }: { offline: boolean }) {
         <p style={line}>No places yet. A location shared over Telegram is matched to these.</p>
       ) : (
         <ul data-testid="presence-places" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-          {named.map((p) => (
-            <li key={p.id} style={{ ...row, marginBottom: 6 }}>
-              <span style={name}>
-                {p.label}
-                {p.home ? ' · home' : ''}
-              </span>
-              <span style={{ color: 'var(--wb-text-muted)' }}>{String(p.radiusM)} m</span>
-              <Button
-                aria-label={`Change ${p.label}`}
-                disabled={offline}
-                onClick={() => {
-                  setDraft(draftOf(p))
-                }}
+          {named.map((p) =>
+            deleting === p.id ? (
+              // Delete asks once more, in the row's place (#854).
+              <li
+                key={p.id}
+                role="group"
+                aria-label={`Delete ${p.label}?`}
+                style={{ ...row, marginBottom: 6 }}
               >
-                Change
-              </Button>
-              <Button
-                aria-label={`Delete ${p.label}`}
-                disabled={offline || remove.isPending}
-                onClick={() => {
-                  remove.mutate({ id: p.id })
-                }}
-              >
-                Delete
-              </Button>
-            </li>
-          ))}
+                {/* The question wraps: what is being deleted is never cut. */}
+                <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+                  Delete {p.label}?
+                </span>
+                <Button
+                  disabled={offline || remove.isPending}
+                  onClick={() => {
+                    remove.mutate(
+                      { id: p.id },
+                      {
+                        onSettled: () => {
+                          setDeleting(null)
+                        },
+                      },
+                    )
+                  }}
+                >
+                  Yes, delete
+                </Button>
+                <Button
+                  autoFocus
+                  onClick={() => {
+                    setDeleting(null)
+                  }}
+                >
+                  Keep
+                </Button>
+              </li>
+            ) : (
+              // The name has its own line, so two places that start alike can be told apart.
+              <li key={p.id} style={{ ...row, marginBottom: 6 }}>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ ...name, display: 'block' }} title={p.label}>
+                    {p.label}
+                  </span>
+                  <span style={{ display: 'block', fontSize: 12, color: 'var(--wb-text-muted)' }}>
+                    {String(p.radiusM)} m{p.home ? ' · home' : ''}
+                  </span>
+                </span>
+                <Button
+                  style={quiet}
+                  aria-label={`Change ${p.label}`}
+                  disabled={offline}
+                  onClick={() => {
+                    setDraft(draftOf(p))
+                  }}
+                >
+                  Change
+                </Button>
+                <Button
+                  style={quiet}
+                  aria-label={`Delete ${p.label}`}
+                  disabled={offline}
+                  onClick={() => {
+                    setDeleting(p.id)
+                  }}
+                >
+                  Delete
+                </Button>
+              </li>
+            ),
+          )}
         </ul>
       )}
       <form
@@ -168,7 +221,8 @@ export function PlacesCard({ offline }: { offline: boolean }) {
             }}
           />
         </div>
-        <p style={{ ...row, margin: 0 }}>
+        <label style={{ ...row, margin: 0 }}>
+          <span style={{ flex: 1 }}>Radius</span>
           <input
             aria-label="Radius in metres"
             inputMode="numeric"
@@ -178,7 +232,10 @@ export function PlacesCard({ offline }: { offline: boolean }) {
               set({ radiusM: e.target.value })
             }}
           />
-          <span style={{ flex: 1 }}>m · counts as home</span>
+          <span>m</span>
+        </label>
+        <p style={{ ...row, margin: 0 }}>
+          <span style={{ flex: 1 }}>Counts as home</span>
           <Toggle
             checked={draft.home}
             label="Counts as home"

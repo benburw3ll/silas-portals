@@ -21,7 +21,7 @@ Every condition of `docs/security/echo-bridge.md` holds (#539). The portal is `o
 
 ## The widget
 
-Before pairing, **Pair** opens the window, then the widget shows the QR code (drawn as SVG) and the manual code with one line of steps until it closes. Once paired: the paired controllers (fabric label and vendor id), the switches with their toggles (`echo.setSwitch`), add and remove, and **Forget pairing**, which first says the Echo will have to pair again. Always: **Network**, the adapter the bridge is pinned to or every adapter, with **Try again** while the pinned one is missing, and **Sayings**: add, remove, and **Say it now** per saying, which shows "Wait N s" while its 30 seconds run. Folded, it shows how many switches are on.
+Before pairing, **Pair** opens the window, then the widget shows the QR code (drawn as SVG) and the manual code with one line of steps until it closes. Once paired: the switches with their toggles (`echo.setSwitch`), add and remove (it asks once more), the sayings, then the paired controllers (fabric label, and the maker when its vendor id is a known one) and **Forget pairing**, which first says the Echo will have to pair again. Always: **Network**, the adapter the bridge is pinned to or every adapter, with **Try again** while the pinned one is missing, and **Sayings**: add, remove, and **Say it now** per saying, which shows "Wait N s" while its 30 seconds run. Folded, it shows how many switches are on.
 
 ## Sayings
 

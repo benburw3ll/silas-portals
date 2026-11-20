@@ -596,7 +596,7 @@ function RoomRuleRow({ n, room, changed }: { n: RuleNudge; room: string; changed
 
 /**
  * The box for a picked bulb, three states: typing (the line goes to Red Light's own draft, on the
- * click only), understood (the drafted line, Set rule, Change) and setting (Set rule calls core's
+ * click of Draft or Enter in the field only), understood (the drafted line, Set rule, Change) and setting (Set rule calls core's
  * `nudges.setLight` from the click only; core checks every value again).
  */
 function RuleBox({
@@ -689,22 +689,31 @@ function RuleBox({
         </Button>
       </span>
       {understood === null ? (
-        <span style={line}>
+        // A form, so Enter in the field is the Draft button: one draft for one press (#850).
+        <form
+          style={{ ...line, margin: 0 }}
+          onSubmit={(e) => {
+            e.preventDefault()
+            submit()
+          }}
+        >
           <input
             type="text"
             aria-label={`A rule for ${bulb.label}`}
             placeholder="What must be done, and by when?"
             maxLength={200}
+            // The box opens on the owner's pick of a bulb: the next thing typed is its rule.
+            autoFocus
             value={typed}
             onChange={(e) => {
               setTyped(e.target.value)
             }}
             style={{ ...field, flex: 1 }}
           />
-          <Button variant="primary" disabled={busy || goals.length === 0} onClick={submit}>
+          <Button type="submit" variant="primary" disabled={busy || goals.length === 0}>
             {busy ? 'Drafting…' : 'Draft'}
           </Button>
-        </span>
+        </form>
       ) : (
         <>
           <p data-draft="understood" style={{ margin: 0, fontSize: 13, overflowWrap: 'anywhere' }}>
@@ -737,11 +746,7 @@ function RuleBox({
           </span>
         </>
       )}
-      {goals.length === 0 && (
-        <p style={muted}>
-          No goal ships a lock nudge yet, so there is nothing to make a rule with.
-        </p>
-      )}
+      {goals.length === 0 && <p style={muted}>No goal can turn a light red yet.</p>}
       {failed !== null && (
         <p role="alert" style={muted} data-draft="none">
           {failed}
@@ -810,7 +815,10 @@ function lampLook(state: LampState): { tile: CSSProperties; lens: CSSProperties 
 function LampText({ label, sub, red }: { label: string; sub: string; red: boolean }) {
   return (
     <span style={{ display: 'grid', minWidth: 0 }}>
-      <span style={{ ...ellipsis, fontSize: 12.5, fontWeight: 500, color: 'var(--wb-text)' }}>
+      <span
+        title={label}
+        style={{ ...ellipsis, fontSize: 12.5, fontWeight: 500, color: 'var(--wb-text)' }}
+      >
         {label}
       </span>
       {/* The rule's goal and time wrap rather than cut its time short (#685). */}

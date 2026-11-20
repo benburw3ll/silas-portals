@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { apply, dashboard, mood, updated } from '../contract.ts'
+import { SET_UP_STEP } from '../steps.ts'
 import Widget from '../ui/index.tsx'
 
 const NOW = new Date('2026-03-01T12:00:00.000Z')
@@ -176,6 +177,17 @@ describe('the Lights widget', () => {
     show(() => ({ ...data(), rooms: [], error: 'The bridge did not answer.' }))
     await screen.findByText('The bridge did not answer.')
     expect(screen.getByText('Hue · Not responding')).toBeTruthy()
+  })
+
+  it('says a bridge that was never stored needs setup, with the step alone (#845)', async () => {
+    show(() => ({ ...data(), rooms: [], error: SET_UP_STEP }))
+    const step = await screen.findByRole('alert')
+    // The command as code, without its backticks.
+    expect(step.textContent).toBe('Store the Hue bridge with cli secrets set hue.bridge.')
+    expect(step.querySelector('code')?.textContent).toBe('cli secrets set hue.bridge')
+    expect(screen.getByText('Hue · Set up in the hub')).toBeTruthy()
+    expect(screen.queryByRole('switch', { name: 'All lights' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Describe a mood/ })).toBeNull()
   })
 
   it('opens a room under its row on a click of the name, one at a time, and folds it again', async () => {

@@ -5,6 +5,7 @@
 // Why v1 and polling, not v2's event stream: see the README.
 import { ActionError, NotSetUpError, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
+import { BAD_ADDRESS_STEP, SET_UP_STEP, UNREADABLE_STEP } from '../steps.ts'
 
 /** v0.1's limit for one bridge call. */
 const TIMEOUT_MS = 6_000
@@ -140,13 +141,8 @@ export interface HueBridge {
   put(path: string, body: Record<string, unknown>): Promise<string | null>
 }
 
-/** The one step that sets Hue up (#206), as its status, its tools and its widget say it. */
-export const SET_UP_STEP =
-  'Store the Hue bridge with `cli secrets set hue.bridge` (JSON with `bridge` and `username`).'
-const UNREADABLE_STEP =
-  "Store the Hue bridge again with `cli secrets set hue.bridge`: the stored settings can't be read."
-const BAD_ADDRESS_STEP =
-  "Store the Hue bridge again with `cli secrets set hue.bridge`: the stored address isn't valid."
+// The steps that set Hue up (#206) live in ../steps.ts, which the widget reads too.
+export { SET_UP_STEP }
 
 /**
  * The bridge's address and key, from the plugin's secret; a NotSetUpError with the step to take

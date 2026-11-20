@@ -20,16 +20,20 @@ import {
   type CompactLine,
 } from '@silas/ui'
 import {
+  Fragment,
   useEffect,
+  useId,
   useRef,
   useState,
   type CSSProperties,
+  type FocusEvent,
   type PointerEvent,
   type ReactNode,
 } from 'react'
 import type { z } from 'zod'
 import { ctRgb, hsRgb } from '../colour.ts'
 import { apply, dashboard, mood, updated, type Light, type Room } from '../contract.ts'
+import { isSetupStep } from '../steps.ts'
 
 type ApplyInput = z.input<(typeof apply)['input']>
 
@@ -42,6 +46,36 @@ const plain: CSSProperties = {
 }
 const rgb = (c: readonly number[]) =>
   `rgb(${c.map((v) => String(Math.max(0, Math.min(255, Math.round(v))))).join(',')})`
+/** One line, cut with an ellipsis. */
+const cut: CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+
+/**
+ * A bare button's focus ring (#846): `plain` clears the browser's own, and an inline style can't
+ * say :focus-visible, so the ring is state, on for keyboard focus only. Spread `ring` last.
+ */
+function useFocusRing(): {
+  ring: CSSProperties
+  focus: { onFocus: (e: FocusEvent<HTMLElement>) => void; onBlur: () => void }
+} {
+  const [on, setOn] = useState(false)
+  return {
+    ring: on ? { boxShadow: 'var(--wb-focus)' } : {},
+    focus: {
+      onFocus: (e) => {
+        let keyboard = true
+        try {
+          keyboard = e.currentTarget.matches(':focus-visible')
+        } catch {
+          // A DOM that doesn't know :focus-visible: show the ring.
+        }
+        setOn(keyboard)
+      },
+      onBlur: () => {
+        setOn(false)
+      },
+    },
+  }
+}
 
 /** The time now, again every 30 seconds, so on-for times move on their own. */
 function useNow(everyMs = 30_000): Date {
@@ -58,8 +92,8 @@ function useNow(everyMs = 30_000): Date {
 }
 
 /**
- * v0.1's on-for text: " · on 2h 5m", or " · on since 7:42 PM" in its first minute; the time in
- * the number face (#751).
+ * The on-for text: " · on 2h 5m", " · on 5m" under an hour, or " · on since 7:42 PM" in its first
+ * minute; the time in the number face (#751).
  */
 function onFor(since: string | null, now: Date, timeZone: string | undefined): ReactNode {
   if (since === null) return ''
@@ -78,10 +112,11 @@ function onFor(since: string | null, now: Date, timeZone: string | undefined): R
       </>
     )
   }
+  const h = Math.floor(m / 60)
   return (
     <>
       {' · on '}
-      <Num>{`${String(Math.floor(m / 60))}h ${String(m % 60)}m`}</Num>
+      <Num>{h === 0 ? `${String(m)}m` : `${String(h)}h ${String(m % 60)}m`}</Num>
     </>
   )
 }
@@ -195,8 +230,15 @@ function compactLine(
       ? { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
       : { value: '--' }
   }
-  // The dashboard carries the bridge's failure as words, not a code, so "not set up" and "not
-  // answering" look the same here; both say "Not responding", the safer of the two.
+  // The dashboard carries the bridge's failure as words, not a code: a setup step is "not set
+  // up" (#845), anything else "not answering".
+  if (isSetupStep(data.error)) {
+    return {
+      value: '--',
+      state: COMPACT_STATE_TEXT.needsSetup,
+      tone: COMPACT_STATE_TONE.needsSetup,
+    }
+  }
   if (data.error !== null) {
     return { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
   }
@@ -220,6 +262,7 @@ function compactLine(
  */
 function statusLine(data: z.output<typeof dashboard.output> | undefined): ReactNode {
   if (data === undefined) return 'Hue · Connecting…'
+  if (isSetupStep(data.error)) return `Hue · ${COMPACT_STATE_TEXT.needsSetup}`
   // No rooms come with a failing bridge, so "All off" would be wrong: say what the line says.
   if (data.error !== null) return `Hue · ${COMPACT_STATE_TEXT.failing}`
   const rooms = data.rooms.filter((r) => r.type === 'Room')
@@ -228,6 +271,23 @@ function statusLine(data: z.output<typeof dashboard.output> | undefined): ReactN
   return (
     <>
       Hue · <Num>{on}</Num> of <Num>{rooms.length}</Num> rooms on
+    </>
+  )
+}
+
+/** A line whose `backticked` parts are commands: each set as code, without the marks. */
+function StepText({ text }: { text: string }) {
+  return (
+    <>
+      {text.split('`').map((part, i) =>
+        i % 2 === 1 ? (
+          <code key={i} style={{ fontFamily: 'var(--wb-font-number)', color: 'var(--wb-text)' }}>
+            {part}
+          </code>
+        ) : (
+          part
+        ),
+      )}
     </>
   )
 }
@@ -245,10 +305,13 @@ export default function Widget() {
   // Only one room open at a time.
   const [openId, setOpenId] = useState<string | null>(null)
   const [moodOpen, setMoodOpen] = useState(false)
+  const moodRing = useFocusRing()
   const set = (input: ApplyInput) => {
     change.mutate(input)
   }
   const anyOn = data?.rooms.some((r) => r.anyOn) ?? false
+  // Never set up: the step is the whole body, with nothing to switch (#845).
+  const setup = isSetupStep(data?.error)
   return (
     <WidgetFrame
       family="glass"
@@ -259,16 +322,17 @@ export default function Widget() {
     >
       {query.error !== null && <p role="alert">{query.error.message}</p>}
       {data?.error != null && (
-        <p role="alert" style={warn}>
-          {data.error}
+        <p role="alert" style={{ ...warn, ...(setup ? { fontSize: 12, margin: 0 } : {}) }}>
+          <StepText text={data.error} />
         </p>
       )}
-      {change.error !== null && (
+      {/* One line for one cause: a switch that failed for the reason above says nothing more. */}
+      {change.error !== null && change.error.message !== data?.error && (
         <p role="alert" style={warn}>
           {change.error.message}
         </p>
       )}
-      {data !== undefined && data.rooms.length > 0 && (
+      {data !== undefined && data.rooms.length > 0 && !setup && (
         <div
           style={{
             background: 'var(--wb-card-bg)',
@@ -291,13 +355,22 @@ export default function Widget() {
           ))}
         </div>
       )}
-      {data !== undefined && (
+      {data !== undefined && !setup && (
         <div style={{ marginTop: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 30 }}>
             <button
               type="button"
               aria-expanded={moodOpen}
-              style={{ ...plain, ...muted, flex: 1, minWidth: 0, fontWeight: 600 }}
+              {...moodRing.focus}
+              style={{
+                ...plain,
+                ...muted,
+                flex: 1,
+                minWidth: 0,
+                fontWeight: 600,
+                borderRadius: 6,
+                ...moodRing.ring,
+              }}
               onClick={() => {
                 setMoodOpen(!moodOpen)
               }}
@@ -337,6 +410,9 @@ function RoomRow(props: {
   const owner = useOwner()
   const now = useNow()
   const [picking, setPicking] = useState<Target | null>(null)
+  const ring = useFocusRing()
+  // The state under the name is the button's description: its label is the name alone.
+  const stateId = useId()
   const pickLight =
     picking?.kind === 'light' ? r.lights.find((l) => l.id === picking.id) : undefined
   return (
@@ -354,33 +430,51 @@ function RoomRow(props: {
             type="button"
             aria-expanded={open}
             aria-label={r.type === 'Zone' ? `${r.name} (zone)` : r.name}
+            aria-describedby={stateId}
             title={open ? `Fold ${r.name}` : `Open ${r.name}`}
             onClick={props.onOpen}
+            {...ring.focus}
+            // The name and the state under it are one target as wide as the row, with a
+            // chevron at its end that says it opens (#846).
             style={{
               ...plain,
+              ...cut,
               display: 'block',
-              maxWidth: '100%',
-              fontSize: 14,
-              fontWeight: 600,
-              color: 'var(--wb-text)',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
+              position: 'relative',
+              width: '100%',
+              paddingRight: 18,
+              borderRadius: 6,
+              ...ring.ring,
             }}
           >
-            {r.name}
-            {r.type === 'Zone' && <span style={{ ...muted, marginLeft: 6 }}>ZONE</span>}
+            <span
+              style={{
+                ...cut,
+                display: 'block',
+                fontSize: 14,
+                fontWeight: 600,
+                color: 'var(--wb-text)',
+              }}
+            >
+              {r.name}
+              {r.type === 'Zone' && <span style={{ ...muted, marginLeft: 6 }}>ZONE</span>}
+            </span>
+            <span id={stateId} style={{ ...muted, ...cut, display: 'block' }}>
+              {stateLine(r, onFor(r.onSince, now, owner?.timeZone))}
+            </span>
+            <span
+              aria-hidden
+              style={{
+                position: 'absolute',
+                right: 2,
+                top: 0,
+                fontSize: 14,
+                color: 'var(--wb-text-secondary)',
+              }}
+            >
+              {open ? '▾' : '▸'}
+            </span>
           </button>
-          <div
-            style={{
-              ...muted,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {stateLine(r, onFor(r.onSince, now, owner?.timeZone))}
-          </div>
           <BrightnessBar
             label={`${r.name} brightness`}
             value={r.bri ?? 254}
@@ -400,16 +494,41 @@ function RoomRow(props: {
       </div>
       {open && (
         <div role="group" aria-label={`${r.name} lights and scenes`} style={{ marginTop: 8 }}>
-          {r.lights.map((l) => (
-            <LightRow
-              key={l.id}
-              light={l}
-              onPick={() => {
-                setPicking({ kind: 'light', id: l.id })
-              }}
-              set={set}
-            />
-          ))}
+          {r.lights.map((l) => {
+            const picked = pickLight?.id === l.id
+            return (
+              <Fragment key={l.id}>
+                <LightRow
+                  light={l}
+                  picking={picked}
+                  onPick={() => {
+                    setPicking(picked ? null : { kind: 'light', id: l.id })
+                  }}
+                  set={set}
+                />
+                {/* A bulb's picker sits under its own row (#847). */}
+                {picked && (
+                  <Picker
+                    name={l.name}
+                    kind={l.kind}
+                    ct={l.ct}
+                    start={{
+                      hue: l.hue ?? 8000,
+                      sat: l.sat ?? 140,
+                      ct: l.ctNow ?? 366,
+                      bri: l.bri ?? 254,
+                    }}
+                    onApply={(state) => {
+                      set({ kind: 'light', id: l.id, ...state })
+                    }}
+                    onClose={() => {
+                      setPicking(null)
+                    }}
+                  />
+                )}
+              </Fragment>
+            )
+          })}
           {r.scenes.length > 0 && (
             <>
               <div style={{ ...muted, fontWeight: 600, margin: '10px 2px 4px' }}>SCENES</div>
@@ -459,25 +578,6 @@ function RoomRow(props: {
               start={{ hue: 8000, sat: 140, ct: 366, bri: r.bri ?? 254 }}
               onApply={(state) => {
                 set({ kind: 'room', id: r.id, ...state })
-              }}
-              onClose={() => {
-                setPicking(null)
-              }}
-            />
-          )}
-          {pickLight !== undefined && (
-            <Picker
-              name={pickLight.name}
-              kind={pickLight.kind}
-              ct={pickLight.ct}
-              start={{
-                hue: pickLight.hue ?? 8000,
-                sat: pickLight.sat ?? 140,
-                ct: pickLight.ctNow ?? 366,
-                bri: pickLight.bri ?? 254,
-              }}
-              onApply={(state) => {
-                set({ kind: 'light', id: pickLight.id, ...state })
               }}
               onClose={() => {
                 setPicking(null)
@@ -594,37 +694,62 @@ function BrightnessBar(props: {
   )
 }
 
-function LightRow(props: { light: Light; onPick: () => void; set: (input: ApplyInput) => void }) {
+function LightRow(props: {
+  light: Light
+  /** Its picker is open under it: the row is edged, and the swatch closes it. */
+  picking: boolean
+  onPick: () => void
+  set: (input: ApplyInput) => void
+}) {
   const { light: l } = props
+  const ring = useFocusRing()
   return (
     <div
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: 10,
-        padding: '6px 10px',
+        gap: 6,
+        padding: '2px 9px 2px 5px',
         marginTop: 3,
         borderRadius: 10,
         background: 'var(--wb-track)',
+        border: `1px solid ${props.picking ? 'var(--wb-control-border)' : 'transparent'}`,
       }}
     >
+      {/* The swatch opens the picker: a 28 px target around a 16 px dot (#846). */}
       <button
         type="button"
         title="Colour"
         aria-label={`${l.name} colour`}
+        aria-expanded={props.picking}
         disabled={!l.reachable}
         onClick={props.onPick}
+        {...ring.focus}
         style={{
           ...plain,
-          width: 14,
-          height: 14,
-          borderRadius: 7,
+          display: 'grid',
+          placeItems: 'center',
+          width: 28,
+          height: 28,
+          borderRadius: 14,
           flex: 'none',
-          border: '1px solid var(--wb-control-border)',
-          background: l.color ?? 'var(--wb-chart-empty)',
-          opacity: l.reachable ? 1 : 0.45,
+          cursor: l.reachable ? 'pointer' : 'default',
+          ...ring.ring,
         }}
-      />
+      >
+        <span
+          aria-hidden
+          style={{
+            width: 16,
+            height: 16,
+            borderRadius: 8,
+            boxSizing: 'border-box',
+            border: '1px solid var(--wb-control-border)',
+            background: l.color ?? 'var(--wb-chart-empty)',
+            opacity: l.reachable ? 1 : 0.45,
+          }}
+        />
+      </button>
       <span style={{ flex: 1, minWidth: 0, fontSize: 12 }}>
         <span style={{ opacity: l.reachable ? 1 : 0.6 }}>{l.name}</span>
         {!l.reachable && <span style={{ ...warn, marginLeft: 6 }}>Not reachable</span>}
@@ -640,6 +765,41 @@ function LightRow(props: { light: Light; onPick: () => void; set: (input: ApplyI
     </div>
   )
 }
+
+/** A colour as "#rrggbb", as `colourName` reads one. */
+const hexOf = (c: readonly number[]) =>
+  `#${c
+    .map((v) =>
+      Math.max(0, Math.min(255, Math.round(v)))
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`
+
+/** One arrow press on the colour pad: a 36th of the hues, or a 20th of the saturation. */
+const HUE_STEP = 1820
+const SAT_STEP = 13
+interface HueSat {
+  hue: number
+  sat: number
+}
+/** What a key does to the pad's colour, or null for a key it leaves alone. */
+function padStep(key: string, at: HueSat): HueSat | null {
+  const hue = (by: number) => ({ ...at, hue: Math.max(0, Math.min(65535, at.hue + by)) })
+  const sat = (by: number) => ({ ...at, sat: Math.max(0, Math.min(254, at.sat + by)) })
+  if (key === 'ArrowRight') return hue(HUE_STEP)
+  if (key === 'ArrowLeft') return hue(-HUE_STEP)
+  if (key === 'ArrowUp') return sat(SAT_STEP)
+  if (key === 'ArrowDown') return sat(-SAT_STEP)
+  return null
+}
+
+/** The picker's two tabs: the one showing is pressed, in the neutral look. */
+const pressed: CSSProperties = {
+  background: 'var(--wb-control-hover-bg)',
+  borderColor: 'var(--wb-text-secondary)',
+}
+const unpressed: CSSProperties = { color: 'var(--wb-text-secondary)' }
 
 const RAINBOW = [0, 10923, 21845, 32768, 43690, 54613, 65535].map((h) => rgb(hsRgb(h, 254)))
 /** Saturation 0: the top of the colour pad. */
@@ -661,6 +821,8 @@ function Picker(props: {
   const [hs, setHs] = useState({ hue: props.start.hue, sat: props.start.sat })
   const [ct, setCt] = useState(Math.max(range.min, Math.min(range.max, props.start.ct)))
   const [bri, setBri] = useState(props.start.bri)
+  // Whether a key moved the pad since the last colour was sent.
+  const keyed = useRef(false)
   const pick = (e: PointerEvent<HTMLDivElement>, done: boolean) => {
     if (!done && e.buttons !== 1) return
     const box = e.currentTarget.getBoundingClientRect()
@@ -676,7 +838,7 @@ function Picker(props: {
       role="group"
       aria-label={`Colour for ${props.name}`}
       style={{
-        marginTop: 10,
+        margin: '6px 0 8px',
         padding: 12,
         borderRadius: 14,
         background: 'var(--wb-track)',
@@ -700,31 +862,30 @@ function Picker(props: {
         </Button>
       </div>
       {hasColour && hasWhite && (
+        // Which of the two is showing is a pressed neutral button: gold is the main action's.
         <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
-          <Button
-            variant={tab === 'color' ? 'primary' : 'default'}
-            onClick={() => {
-              setTab('color')
-            }}
-          >
-            Colour
-          </Button>
-          <Button
-            variant={tab === 'white' ? 'primary' : 'default'}
-            onClick={() => {
-              setTab('white')
-            }}
-          >
-            White
-          </Button>
+          {(['color', 'white'] as const).map((t) => (
+            <Button
+              key={t}
+              aria-pressed={tab === t}
+              style={tab === t ? pressed : unpressed}
+              onClick={() => {
+                setTab(t)
+              }}
+            >
+              {t === 'color' ? 'Colour' : 'White'}
+            </Button>
+          ))}
         </div>
       )}
       {tab === 'color' && hasColour && (
         <div
           role="slider"
           aria-label="Colour"
-          aria-valuetext={`hue ${String(hs.hue)}, saturation ${String(hs.sat)}`}
+          aria-valuetext={`${colourName(hexOf(hsRgb(hs.hue, hs.sat)))}, ${String(Math.round((hs.sat / 254) * 100))}% saturation`}
           aria-valuenow={hs.hue}
+          aria-valuemin={0}
+          aria-valuemax={65535}
           tabIndex={0}
           onPointerDown={(e) => {
             pick(e, false)
@@ -734,6 +895,20 @@ function Picker(props: {
           }}
           onPointerUp={(e) => {
             pick(e, true)
+          }}
+          // The arrows move the pad, left and right the hue, up and down the saturation; the
+          // colour is sent once, when the key comes up, as the brightness bar does (#847).
+          onKeyDown={(e) => {
+            const next = padStep(e.key, hs)
+            if (next === null) return
+            e.preventDefault()
+            setHs(next)
+            keyed.current = true
+          }}
+          onKeyUp={() => {
+            if (!keyed.current) return
+            keyed.current = false
+            props.onApply({ ...hs, on: true })
           }}
           style={{
             position: 'relative',
@@ -778,7 +953,7 @@ function Picker(props: {
         </label>
       )}
       <label style={{ ...muted, display: 'block' }}>
-        Brightness
+        Brightness · <Num>{`${String(Math.max(1, Math.round((bri / 254) * 100)))}%`}</Num>
         <Slider
           label="Brightness"
           min={1}
@@ -792,6 +967,15 @@ function Picker(props: {
       </label>
     </div>
   )
+}
+
+/**
+ * Why a mood wasn't set: core's own words for a refusal it explains (a cap, no bridge, core
+ * away), plain ones for a failure it sends as a code only.
+ */
+function moodFailure(err: CoreError): string {
+  const told = err.status === 0 || err.status === 503 || (err.status >= 400 && err.status < 500)
+  return told ? err.message : 'That mood couldn’t be set. Try again in a moment.'
 }
 
 /** v0.1's AI box: a description becomes colours for every light. */
@@ -825,6 +1009,8 @@ function MoodBox() {
         <input
           aria-label="Describe a mood"
           placeholder="Describe a mood: cozy movie night…"
+          // The box opens on the owner's click: the next thing typed is the mood.
+          autoFocus
           value={text}
           maxLength={500}
           onChange={(e) => {
@@ -848,7 +1034,7 @@ function MoodBox() {
       {said !== null && <p style={{ ...muted, margin: '6px 4px 0' }}>{said}</p>}
       {error !== null && (
         <p role="alert" style={{ ...warn, margin: '6px 4px 0' }}>
-          {error.message}
+          {moodFailure(error)}
         </p>
       )}
     </div>

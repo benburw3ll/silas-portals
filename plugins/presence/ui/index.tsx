@@ -91,12 +91,24 @@ export default function PresenceWidget() {
       timeZone,
     })
   const data = now.data
+  // The header's status line, in the compact line's own words: "Home since Thu 9:45 PM",
+  // "Paused", or the shared words for offline, needs setup and no data yet (#854).
+  const glance = compactOf(data, offline, time)
+  const headline =
+    data === undefined && !offline ? undefined : glance.value === '--' ? (
+      glance.state
+    ) : (
+      <>
+        {glance.value} {glance.state}
+      </>
+    )
 
   return (
     <WidgetFrame
       family="glass"
       title={manifest.name}
-      compact={compactOf(data, offline, time)}
+      subtitle={headline}
+      compact={glance}
       width={300}
       actions={
         <StaleBadge
