@@ -159,7 +159,7 @@ function fakeCore(lights = true, voice?: { on: boolean; may: 'ask' | 'auto' }) {
     calls.filter((c) => c.path.startsWith(prefix)).map(({ path, body }) => ({ path, body }))
   /** Holds the next refusals until the returned function is called. */
   const holdRefusals = () => {
-    let release = () => {}
+    let release: () => void = () => undefined
     hold = new Promise((resolve) => {
       release = resolve
     })

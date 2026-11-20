@@ -85,7 +85,7 @@ function fakeCore(removed: string[] = []) {
   const client = new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
   /** Holds the next refusals until the returned function is called. */
   const holdRefusals = () => {
-    let release = () => {}
+    let release: () => void = () => undefined
     hold = new Promise((resolve) => {
       release = resolve
     })
