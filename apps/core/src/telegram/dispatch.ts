@@ -575,7 +575,7 @@ export class TelegramDispatch {
    */
   async keepOnly(sent: SentPhoto, signal: AbortSignal): Promise<void> {
     const commands = this.#commands
-    if (commands === null || !commands.keepsPhotos()) return
+    if (commands?.keepsPhotos() !== true) return
     try {
       const fetched = await fetchPhoto(this.#client, sent.sizes, signal)
       if (!fetched.ok) {
@@ -607,7 +607,7 @@ export class TelegramDispatch {
   /** A late photo, kept by the portals that keep photos before the owner is asked (ADR-0041). */
   async #keepLate(sent: SentPhoto, signal: AbortSignal): Promise<void> {
     const commands = this.#commands
-    if (commands === null || !commands.keepsPhotos()) return
+    if (commands?.keepsPhotos() !== true) return
     const fetched = await fetchPhoto(this.#client, sent.sizes, signal)
     if (fetched.ok) await commands.keepPhoto({ ...fetched.photo, caption: sent.caption }, signal)
   }
