@@ -130,6 +130,11 @@ export function AutomationDetails({ a }: { a: AutomationView }) {
   )
 }
 
+/** Core names a condition by its place in the spec ("conditions.0"); the owner counts from 1. */
+const words = (text: string) =>
+  text.replace(/\bconditions\.(\d+)/g, (_m, n: string) => `condition ${String(Number(n) + 1)}`)
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+
 /** #158's explanation: whether it would fire now, and each condition with why. */
 function DryRunResult({ result }: { result: AutomationDryRun }) {
   const { verdict } = result
@@ -137,24 +142,24 @@ function DryRunResult({ result }: { result: AutomationDryRun }) {
     <div className={own.dry} aria-label="Dry run result">
       <p>
         {verdict.fires ? 'It would run now.' : 'It would not run now'}
-        {!verdict.fires && verdict.reason !== undefined && `: ${verdict.reason}`}
+        {!verdict.fires && verdict.reason !== undefined && `: ${words(verdict.reason)}`}
         {!verdict.fires && verdict.reason === undefined && '.'}
       </p>
       {result.problems.map((p) => (
-        <p key={p}>{p}</p>
+        <p key={p}>{words(p)}</p>
       ))}
       {result.conditions.length > 0 && (
         <ul>
           {result.conditions.map((c) => (
             <li key={c.at}>
-              {c.holds ? '✓' : '✗'} {c.at}
-              {c.why !== undefined && `: ${c.why}`}
+              {c.holds ? '✓' : '✗'} {capital(words(c.at))}
+              {c.why !== undefined && `: ${words(c.why)}`}
             </li>
           ))}
         </ul>
       )}
       {verdict.warnings.map((w) => (
-        <p key={w}>{w}</p>
+        <p key={w}>{words(w)}</p>
       ))}
     </div>
   )
