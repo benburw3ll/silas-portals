@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fromLegacy, toLegacy } from '../server/plan.ts'
+import { recentOf } from '../server/recent.ts'
 import { renderHistory, trackerOf } from '../server/export.ts'
 import {
   addDays,
@@ -243,5 +244,21 @@ describe('the tracker and history exports', () => {
     expect(renderHistory(records)).toBe(
       '{"date":"2026-03-02","perfect":true}\r\n{"date":"2026-03-03","perfect":false}\r\n',
     )
+  })
+})
+
+describe('the History tab', () => {
+  it('counts every item in the share done, however many items the weeks had', () => {
+    // 80 different items over one day, 60 of them ticked: more than meal.history lists.
+    const items = Array.from({ length: 80 }, (_, i) => ({
+      group: '',
+      item: `Food ${String(i + 1)}`,
+      due: true,
+      checked: i < 60,
+      optional: false,
+    }))
+    const record = { date: '2026-03-03', perfect: false, dueCount: 80, doneCount: 60, items }
+    const r = recentOf({ today: '2026-03-04', records: [record], due: [], ticks: new Map() })
+    expect(r.donePct).toBe(75)
   })
 })
