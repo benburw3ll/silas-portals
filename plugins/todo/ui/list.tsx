@@ -27,7 +27,6 @@ import {
   ellipsis,
   field,
   heading,
-  HIT,
   iconButton,
   muted,
   plainList,
@@ -35,7 +34,8 @@ import {
   square,
   stack,
 } from './styles.ts'
-import { addDays, blockMinutes, dayWord, isResting } from './time.ts'
+import { useFocusRing } from './panel-shared.tsx'
+import { addDays, blockMinutes, isResting } from './time.ts'
 
 /** An area's name as a tag could spell it: "Deep work" is "deepwork", like "#deep-work". */
 const tagKey = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
@@ -156,7 +156,7 @@ const row: CSSProperties = {
   borderBottom: '1px solid var(--wb-card-border)',
 }
 
-/** One task: its area's bar, a tick box, the title (and "Resting till Tue"), its block and Start. */
+/** One task: its area's bar, a tick box, the title (muted while it rests: the resting day is never shown), its block and Start. */
 function TaskRow({ t, b }: { t: Task; b: Board }) {
   const finishing = useChange(done)
   const reopening = useChange(reopen)
@@ -165,6 +165,7 @@ function TaskRow({ t, b }: { t: Task; b: Board }) {
   const resting = !isDone && isResting(t, b.day)
   const busy = finishing.isPending || reopening.isPending || starting.isPending
   const failed = finishing.error ?? reopening.error ?? starting.error
+  const ring = useFocusRing()
   return (
     <li data-task={t.id} style={row}>
       <span aria-hidden style={{ ...bar(areaColor(b.areas, t.areaId)), margin: '6px 0' }} />
@@ -173,9 +174,9 @@ function TaskRow({ t, b }: { t: Task; b: Board }) {
         role="checkbox"
         aria-checked={isDone}
         aria-label={`Done: ${t.title}`}
-        className={HIT}
         disabled={busy}
-        style={checkHit}
+        style={{ ...checkHit, ...ring.ring }}
+        {...ring.focus}
         onClick={() => {
           if (isDone) reopening.mutate({ id: t.id })
           else finishing.mutate({ id: t.id })
@@ -197,9 +198,6 @@ function TaskRow({ t, b }: { t: Task; b: Board }) {
         >
           {t.title}
         </span>
-        {resting && t.notBefore !== null && (
-          <span style={{ ...muted, fontSize: 11 }}>Resting till {dayWord(t.notBefore, b.day)}</span>
-        )}
         {failed !== null && (
           <span role="alert" style={{ ...alertLine, fontSize: 11 }}>
             {failed.message}
@@ -528,15 +526,16 @@ export function Fold(props: {
   children: (close: () => void) => ReactNode
 }) {
   const [open, setOpen] = useState(false)
+  const ring = useFocusRing()
   const H = props.level === 3 ? 'h3' : 'h2'
   return (
     <section aria-label={props.label} style={stack(8)} data-fold={props.label}>
       <H style={{ margin: 0, fontSize: 'inherit' }}>
         <button
           type="button"
-          className={HIT}
           aria-expanded={open}
-          style={foldButton}
+          style={{ ...foldButton, ...ring.ring }}
+          {...ring.focus}
           onClick={() => {
             setOpen(!open)
           }}

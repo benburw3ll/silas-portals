@@ -413,7 +413,16 @@ export async function completeTask(
 }
 
 export async function reopenTask(ctx: PluginContext, id: string): Promise<TaskRow> {
-  await mustTask(ctx, id)
+  const row = await mustTask(ctx, id)
+  // A repeat chore's done made its next copy at the same moment: take it back, or two open
+  // copies of the chore would sit on the list.
+  if (row.repeatDays !== null && row.doneAt !== null) {
+    await ctx.db
+      .delete(tasks)
+      .where(
+        and(eq(tasks.status, 'open'), eq(tasks.createdAt, row.doneAt), eq(tasks.title, row.title)),
+      )
+  }
   return await save(ctx, id, { status: 'open', doneAt: null })
 }
 

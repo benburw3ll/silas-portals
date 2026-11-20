@@ -18,7 +18,14 @@ import {
 } from '@silas/sdk'
 import { blockOf, firstPick } from './board.ts'
 import { getSettings } from './settings.ts'
-import { allAreas, runningRow, sessionById, type SessionRow, type TaskRow } from './store.ts'
+import {
+  allAreas,
+  completeTask,
+  runningRow,
+  sessionById,
+  type SessionRow,
+  type TaskRow,
+} from './store.ts'
 import { clock, minutesBetween } from './time.ts'
 import {
   alertCalls,
@@ -125,12 +132,23 @@ async function startNext(ctx: PluginContext): Promise<AlertAnswer> {
 
 async function close(ctx: PluginContext): Promise<AlertAnswer> {
   const { line } = await closeDay(ctx, DEFER)
-  return { text: `🌙 Done for today. ${line}`, resolve: true }
+  return { text: `🌙 Done for today. ${line} Rest counts too.`, resolve: true }
 }
 
 async function onTimeUp({ key, button }: AlertPress, ctx: PluginContext): Promise<AlertAnswer> {
   const row = await sessionById(ctx, key.split('/')[0] ?? key)
-  if (row?.endedAt !== null) return GONE
+  if (row === undefined) return GONE
+  if (row.endedAt !== null) {
+    // The block closed itself (ran long) before the press: Done still marks its task done.
+    if (button !== 'done' || row.kind !== 'work' || row.taskId === null) return GONE
+    try {
+      await completeTask(ctx, row.taskId)
+    } catch (err) {
+      if (err instanceof ActionError) return GONE
+      throw err
+    }
+    return { text: `✅ Done: **${row.title}**.`, resolve: true }
+  }
   switch (button) {
     case 'done':
     case 'stop': {

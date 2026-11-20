@@ -65,21 +65,6 @@ export const blocksWord = (n: number) => (n === 1 ? '1 block' : `${String(n)} bl
 export const addDays = (day: string, days: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)
 
-/** "Tue" for a day within the week ahead, else "3 Dec": when a resting task comes back. */
-export function dayWord(day: string, today: string): string {
-  const days = Math.round(
-    (Date.parse(`${day}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000,
-  )
-  const at = Date.parse(`${day}T00:00:00Z`)
-  if (days === 1) return 'tomorrow'
-  return new Intl.DateTimeFormat(
-    undefined,
-    days > 1 && days < 7
-      ? { weekday: 'short', timeZone: 'UTC' }
-      : { day: 'numeric', month: 'short', timeZone: 'UTC' },
-  ).format(at)
-}
-
 /** Whether a task rests out of the rotation today. */
 export const isResting = (task: Pick<Task, 'notBefore'>, today: string) =>
   task.notBefore !== null && task.notBefore > today

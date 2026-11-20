@@ -3,11 +3,6 @@
 // Never red: the trail and the portal never go bad.
 import type { CSSProperties } from 'react'
 
-/** The class every hand-built control carries, for the keyboard's focus ring (STYLE_SHEET). */
-export const HIT = 'todo-hit'
-/** A small sheet scoped by HIT: the focus ring a style attribute can't draw. */
-export const STYLE_SHEET = `.${HIT}:focus-visible{outline:none;box-shadow:var(--wb-focus)}`
-
 export const number: CSSProperties = {
   fontFamily: 'var(--wb-font-number)',
   fontVariantNumeric: 'tabular-nums',

@@ -58,7 +58,7 @@ describe('/todo', () => {
   })
 
   it('shows the next pick with buttons that fit, then starts it', async () => {
-    expect((await send('')).text).toContain('Nothing queued')
+    expect((await send('')).text).toContain('Nothing on the bench')
     await send('add sort the mail 15m')
     await send('add water the plants')
     const reply = await send('')

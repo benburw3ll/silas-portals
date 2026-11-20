@@ -174,6 +174,12 @@ describe('To-do on the server', () => {
       sessionId: block.id,
       outcome: 'ranLong',
     })
+    // Done pressed on the old time's-up message still marks the task done.
+    const press = at(21)
+    const answer = await alert('todo.timeUp').onButton({ key: block.id, button: 'done' }, press.ctx)
+    expect(answer.text).toContain('Done: **sort the mail**')
+    const b = Board.parse(await action(board).run({}, press.ctx))
+    expect(b.tasks.find((t) => t.id === block.taskId)?.status).toBe('done')
   })
 
   it('closes the day, answers its line, and a new block opens it again', async () => {

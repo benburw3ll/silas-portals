@@ -18,6 +18,7 @@ import { MAX_BLOCK_MINUTES, STARTER_MINUTES } from '../contract.ts'
 import { parseQuickAdd } from '../quick.ts'
 import { blockOf, pickedRows, rotationState } from './board.ts'
 import { dailyLine } from './daily.ts'
+import { getSettings } from './settings.ts'
 import { adviseFromPhoto, markSuggestionAdded, suggestionById } from './photo.ts'
 import { addTask, addTasks, allAreas, skipTask, type AreaRow, type TaskRow } from './store.ts'
 import { clock, duration } from './time.ts'
@@ -75,7 +76,7 @@ const RUNNING_BUTTONS: CommandButton[][] = [
   [
     { text: 'Done', command: '/todo stop done' },
     { text: '+5 min', command: '/todo more' },
-    { text: 'Stop', command: '/todo stop' },
+    { text: 'Stop here', command: '/todo stop' },
   ],
 ]
 const BREAK_BUTTONS: CommandButton[][] = [
@@ -105,7 +106,7 @@ async function nowReply(ctx: PluginContext, lead = ''): Promise<CommandReply> {
     buttons = RUNNING_BUTTONS
   } else if (state.day?.closedAt != null) {
     const line = await dailyLine(state.today, ctx)
-    lines.push(`🌙 Done for today.${line === null ? '' : ` ${line}`}`)
+    lines.push(`🌙 Done for today.${line === null ? '' : ` ${line}`} Rest counts too.`)
     buttons = [[{ text: 'One more', command: '/todo start' }]]
     rest = []
   } else if (picks[0] !== undefined) {
@@ -117,7 +118,11 @@ async function nowReply(ctx: PluginContext, lead = ''): Promise<CommandReply> {
     buttons = pickButtons(first, minutes)
     rest = picks.slice(1)
   } else {
-    lines.push(`Nothing queued. ${ADD_HINT}`)
+    lines.push(
+      state.tasks.some((t) => t.status === 'open')
+        ? "All clear. Everything's done or resting till later."
+        : `Nothing on the bench. ${ADD_HINT}`,
+    )
   }
   if (rest.length > 0) {
     lines.push('', 'Up next:')
@@ -232,7 +237,7 @@ async function run(arg: string, ctx: PluginContext): Promise<CommandReply> {
     }
     case 'close': {
       const { line } = await closeDay(ctx)
-      return { text: `🌙 Done for today. ${line}` }
+      return { text: `🌙 Done for today. ${line} Rest counts too.` }
     }
     case 'addphoto':
       if (first === undefined) return { text: "That photo's list is gone. Send the photo again." }
@@ -246,10 +251,11 @@ async function stopped(ctx: PluginContext, outcome: 'done' | 'stopped'): Promise
   const { ended, next } = await stopBlock(ctx, outcome)
   if (ended === null) return await nowReply(ctx, 'No timer is running.')
   const head = outcome === 'done' ? `✅ Done: **${ended.title}**.` : `Stopped **${ended.title}**.`
+  const { breakMinutes } = await getSettings(ctx)
   const buttons: CommandButton[][] = [
     [
       ...(next === undefined ? [] : [{ text: 'Start next', command: '/todo start' }]),
-      { text: 'Break', command: '/todo break' },
+      { text: `Break ${String(breakMinutes)} min`, command: '/todo break' },
     ],
     [{ text: 'Done for today', command: '/todo close' }],
   ]

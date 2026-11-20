@@ -16,7 +16,7 @@ import { Fold, listed, QuickAdd, StuckShelf, stuckOf, TaskList } from './list.ts
 import { NowCard, Today, UpNext } from './now.tsx'
 import { FindingCard, PatternsPanel } from './patterns.tsx'
 import { PhotoPanel } from './photo.tsx'
-import { heading, muted, stack, STYLE_SHEET } from './styles.ts'
+import { heading, muted, stack } from './styles.ts'
 import { blocksWord, durationWords, timeOfDay, workBlocks } from './time.ts'
 
 /** Two columns from this body width (the console's pane is 656). */
@@ -158,7 +158,9 @@ export default function Widget() {
       ? `${s.kind === 'break' ? 'Break' : 'Block'} until ${timeOfDay(s.endsAt, owner?.timeZone)}`
       : b !== undefined && work > 0
         ? `${blocksWord(work)} · ${durationWords(b.today.focusMinutes)} today`
-        : undefined
+        : b === undefined
+          ? 'Loading…'
+          : 'One thing at a time'
   return (
     <WidgetFrame
       family="glass"
@@ -175,7 +177,6 @@ export default function Widget() {
       }
     >
       <div ref={watch} data-todo-body="" data-cols={cols} style={{ minWidth: 0 }}>
-        <style>{STYLE_SHEET}</style>
         {b === undefined ? (
           <p style={muted}>{q.isError ? COMPACT_STATE_TEXT.failing : 'Loading…'}</p>
         ) : (

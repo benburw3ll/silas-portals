@@ -6,7 +6,7 @@
 // resolve awaited there would wait on itself. Calls made for a button press pass `defer`, and
 // their alert calls run once the press is answered.
 import { ActionError, type PluginContext } from '@silas/sdk'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull, ne } from 'drizzle-orm'
 import { randomUUIDv7 } from 'node:crypto'
 import {
   MAX_BLOCK_MINUTES,
@@ -136,6 +136,12 @@ async function begin(ctx: PluginContext, b: NewBlock, opts: Defer): Promise<Sess
     })
     .returning()
   if (row === undefined) throw new Error('the insert returned no row')
+  // Two starts at once (a Telegram press and the widget) could each insert: the newest wins and
+  // any other open block ends as switched, so no orphan runs on.
+  await ctx.db
+    .update(sessions)
+    .set({ endedAt: row.startedAt, outcome: 'switched', updatedAt: row.startedAt })
+    .where(and(isNull(sessions.endedAt), ne(sessions.id, row.id)))
   if ((await dayRow(ctx, today))?.closedAt != null) await putDay(ctx, today, { closedAt: null })
   ctx.emit(timerStarted, { sessionId: row.id, kind: b.kind, minutes, endsAt: row.endsAt })
   ctx.log.info({ session: row.id, kind: b.kind, minutes, task: b.taskId }, 'block started')

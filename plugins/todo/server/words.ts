@@ -5,7 +5,7 @@ import { clock } from './time.ts'
 
 /** Each area colour as the nearest coloured square; any other colour gets the plain one. */
 const COLOR_DOTS: Record<string, string> = {
-  rose: '🟥',
+  rose: '🩷',
   clay: '🟫',
   olive: '🟨',
   sage: '🟩',
