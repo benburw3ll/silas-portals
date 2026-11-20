@@ -64,7 +64,13 @@ describe('the Findings card', () => {
     fireEvent.click(open)
     expect(screen.getByRole('img', { name: 'The capture of finding 2' })).toBeTruthy()
 
+    // Delete asks first (#824): one press removes nothing, and Keep takes it back.
     fireEvent.click(screen.getByRole('button', { name: 'Delete finding 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Keep finding 2' }))
+    expect(screen.queryByRole('button', { name: 'Yes, delete finding 2' })).toBeNull()
+    expect(deleted).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Delete finding 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, delete finding 2' }))
     await waitFor(() => {
       expect(screen.queryByText('Zorbulon orb hides the gate')).toBeNull()
     })

@@ -277,7 +277,7 @@ describe('the Automations page', () => {
     fireEvent.click(screen.getByRole('button', { name: /Dry run/ }))
     const dry = await screen.findByLabelText('Dry run result')
     expect(within(dry).getByText(/would not run now: a condition does not hold/)).toBeTruthy()
-    expect(within(dry).getByText(/the sun is up/)).toBeTruthy()
+    expect(within(dry).getByText(/Condition 1: the sun is up/)).toBeTruthy()
     expect(core.calls.some((c) => c.path.includes('/runs'))).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Run history' }))
     const runs = await screen.findByRole('list', { name: 'Run history' })

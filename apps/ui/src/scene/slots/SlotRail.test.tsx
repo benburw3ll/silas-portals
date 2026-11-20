@@ -202,6 +202,22 @@ describe('SlotRail', () => {
     expect(slot(1)?.textContent).toContain('zorbulon offline')
   })
 
+  it('says Offline as soon as core goes, without waiting for its next read (#827)', async () => {
+    const { mock, core, reads } = fakeCore()
+    const views = [{ portal: 'zorbulon', view: 'next' }]
+    render(<SlotRail rects={RECTS} slots={{ count: 1, views }} core={core} />)
+    await screen.findByText('Polish the Zorbulon')
+    const before = reads.length
+    act(() => {
+      mock.disconnect({ stayDown: true })
+    })
+    await waitFor(() => {
+      expect(slot(1)?.textContent).toContain('Example Portal offline')
+    })
+    // No read brought the news: the socket's status did.
+    expect(reads.length).toBe(before)
+  })
+
   it('draws a card as where it runs outside the app, with no control (ADR-0032)', async () => {
     const { core } = fakeCore()
     const views = [{ portal: 'zorbulon', view: 'tally' }]

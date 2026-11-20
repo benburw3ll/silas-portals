@@ -120,7 +120,7 @@ describe('the Weight widget', () => {
       logged: { days: 0, of: 81 },
     })
     const { container } = show(new MockCore().handle(dashboard, () => empty))
-    await screen.findByText('No weigh-in today')
+    await screen.findByText('Log your first weigh-in below')
     for (const name of ['Current', 'Change 7d', 'Change 30d', 'Since start']) {
       const tile = screen.getByRole('region', { name }).textContent
       expect(tile).toContain('--')

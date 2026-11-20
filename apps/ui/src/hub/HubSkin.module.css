@@ -26,6 +26,19 @@
   color: var(--wb-text);
 }
 
+/* A page that failed to draw (#816): its one line and "Try again", where the page would be. */
+.broken {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  color: var(--wb-text);
+}
+
+.broken p {
+  margin: 0;
+}
+
 /* The pages as plain rows down a hairline, under the mark: a violet diamond, the name in capitals. */
 .side {
   display: flex;
@@ -130,14 +143,32 @@
   white-space: nowrap;
 }
 
+/* The hub screen's way out (#826): a row like the pages', the full width of the rail's foot. */
 .leave {
+  display: flex;
+  flex: 1 1 100%;
+  gap: 10px;
+  align-items: center;
   min-width: 28px;
-  min-height: 28px;
+  min-height: 32px;
+  padding: 0 8px;
   border: 1px solid var(--wb-control-border);
   border-radius: var(--wb-control-radius);
   background: var(--wb-control-bg);
-  color: var(--wb-text);
+  color: var(--wb-text-secondary);
+  font: 500 13px var(--wb-font-ui);
+  text-align: left;
   cursor: pointer;
+}
+
+.leave:hover {
+  background: var(--wb-control-hover-bg);
+  color: var(--wb-text);
+}
+
+.leave kbd {
+  color: var(--wb-text-faint);
+  font: 11px var(--wb-font-number);
 }
 
 /* Under 900 px the side is the glyphs alone; every name stays for a screen reader. */
@@ -154,8 +185,13 @@
     display: none;
   }
 
-  .nav a {
+  .nav a,
+  .leave {
     justify-content: center;
+  }
+
+  .leave kbd {
+    display: none;
   }
 }
 

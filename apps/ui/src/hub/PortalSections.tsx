@@ -26,7 +26,7 @@ import { AutomationRow } from './AutomationsPage.tsx'
 import autos from './AutomationsPage.module.css'
 import styles from './Hub.module.css'
 import { NudgeRows } from './NudgesCard.tsx'
-import { Panel } from './PortalParts.tsx'
+import { actionWords, Panel } from './PortalParts.tsx'
 import page from './PortalPage.module.css'
 
 const MASTERS = '/v1/masters'
@@ -121,14 +121,36 @@ export function GoalsSection(p: SectionProps) {
                 }}
               />
             </div>
+          ) : w.kind === 'enum' ? (
+            // A choice is a select: "No goal" clears it.
+            <label key={w.field} className={styles.field}>
+              {w.describe}
+              <select
+                value={typeof w.value === 'string' ? w.value : ''}
+                disabled={save.isPending}
+                onChange={(e) => {
+                  const raw = e.currentTarget.value
+                  save.mutate({ wants: { [w.field]: raw === '' ? null : raw } })
+                }}
+              >
+                <option value="">No goal</option>
+                {(w.options ?? []).map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+            </label>
           ) : (
+            // A time is the browser's time field, which gives HH:MM; a number is a number field.
             <label key={w.field} className={styles.field}>
               {w.describe}
               <input
+                type={w.kind === 'time' ? 'time' : 'number'}
                 defaultValue={
                   typeof w.value === 'number' || typeof w.value === 'string' ? String(w.value) : ''
                 }
-                placeholder={w.options?.join(' / ') ?? 'no goal'}
+                placeholder="No goal"
                 disabled={save.isPending}
                 onBlur={(e) => {
                   const raw = e.currentTarget.value.trim()
@@ -244,11 +266,7 @@ export function MaySection(p: SectionProps) {
       id="may"
       empty={fold(none, p, 'Nothing Silas may do', 'what Silas may do')}
     >
-      <p className={styles.muted}>
-        Auto runs. Ask waits for your OK when Silas starts it. Never is never offered. You can set
-        any action back to Ask here at any time; after you approve one several times in a row, Silas
-        may ask to do it without asking.
-      </p>
+      <p className={styles.muted}>Auto runs it, Ask waits for your OK, Never is never offered.</p>
       <ListState pending={masters.isPending} error={masters.error} />
       {masters.data !== undefined && master === undefined && (
         <p className={styles.muted}>
@@ -259,7 +277,7 @@ export function MaySection(p: SectionProps) {
       )}
       {master?.may.map((a) => (
         <label key={a.action} className={page.row}>
-          <span>{a.action}</span>
+          <span title={a.action}>{actionWords(a.action)}</span>
           <select
             value={a.may}
             disabled={save.isPending}
@@ -275,7 +293,10 @@ export function MaySection(p: SectionProps) {
       ))}
       {master !== undefined && (
         <div className={page.row}>
-          <span>Remember things about {master.name}</span>
+          <span>
+            Remember things about {master.name}{' '}
+            <span className={styles.muted}>Memory isn’t built yet: this applies once it is.</span>
+          </span>
           <Toggle
             checked={master.memory}
             label={`Remember things about ${master.name}`}

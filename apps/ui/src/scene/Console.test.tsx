@@ -260,8 +260,26 @@ describe('the console (#697)', () => {
       expect(chip().textContent).toBe('OFFLINE')
     })
     for (const r of rows().slice(0, 20)) expect(r.textContent).toMatch(/Offline$/)
+    // The ticker says what is wrong and that nothing is asked of the owner (#835).
+    expect(strip().textContent).toContain('Core is not answering. Trying again.')
     fireEvent.click(screen.getByRole('button', { name: 'Open the hub' }))
     expect(shell.enter).toHaveBeenCalledWith('portals', false)
+  })
+
+  it('jumps to the rail’s ends on Home and End, and names its icon controls on hover (#835)', async () => {
+    renderConsole()
+    await waitFor(() => {
+      expect(rows()).toHaveLength(21)
+    })
+    const rail = screen.getByRole('navigation', { name: 'Portals' })
+    nth(rows(), 3).focus()
+    fireEvent.keyDown(rail, { key: 'End' })
+    expect(document.activeElement).toBe(nth(rows(), 20))
+    fireEvent.keyDown(rail, { key: 'Home' })
+    expect(document.activeElement).toBe(nth(rows(), 0))
+    for (const name of ['Open the command bar', 'Close the console']) {
+      expect(screen.getByRole('button', { name }).title).toBe(name)
+    }
   })
 
   it('pulses the red dot only with motion, and marks the page still under reduced motion', async () => {

@@ -1,24 +1,55 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { Button, Card, ProgressBar, Stat } from '@silas/ui'
+import { Button, Card, ProgressBar, Stat, type Tone } from '@silas/ui'
 import { useState, type SyntheticEvent } from 'react'
-import { AiCaps, AiUsage, coreKey, useCoreGet, usd } from './api.ts'
+import { AiCaps, AiUsage, coreKey, Plugins, useCoreGet, usd } from './api.ts'
 import styles from './Hub.module.css'
 
 const USAGE = '/v1/ai/usage'
 const CAPS = '/v1/ai/caps'
 
+/**
+ * A cap's bar (#818): it fills as money is spent, so nothing spent is an empty bar and the cap is
+ * a full one. Quiet under the warning line, amber from it, red at the cap; never green. A cap of
+ * zero is the owner's own "off": a full bar, and quiet.
+ */
+export function capBar(
+  spent: number,
+  cap: number,
+  warnPct: number,
+): { value: number; tone: Tone; near: boolean } {
+  const value = cap > 0 ? Math.min(100, Math.max(0, (spent / cap) * 100)) : 100
+  const near = cap > 0 && spent >= (cap * warnPct) / 100
+  const tone = cap <= 0 ? 'neutral' : spent >= cap ? 'bad' : near ? 'warn' : 'neutral'
+  return { value, tone, near }
+}
+
+/**
+ * A ledger source in the owner's words (#867). Core keys every caller `core:<caller>` (`coreSource`
+ * in its ledger): a portal's id gives the portal's name, the assistant is Silas, and any other
+ * key is null, which shows as it is.
+ */
+export function callerName(source: string, names: ReadonlyMap<string, string>): string | null {
+  const id = source.startsWith('core:') ? source.slice('core:'.length) : source
+  return id === 'assistant' ? 'Silas' : (names.get(id) ?? null)
+}
+
 /** AI spend against the home's caps, from the ledger the caps count, and the caps to edit. */
 export function UsagePage() {
   const usage = useCoreGet(USAGE, AiUsage)
+  const loaded = useCoreGet('/v1/plugins', Plugins)
+  const names = new Map((loaded.data?.plugins ?? []).map((p) => [p.id, p.name]))
   const u = usage.data
-  const left = (spent: number, cap: number) =>
-    cap > 0 ? Math.max(0, 100 - (spent / cap) * 100) : 0
-  const near = (spent: number, cap: number) =>
-    u !== undefined && cap > 0 && spent >= (cap * u.caps.warnPct) / 100
-  const warning = (spent: number, cap: number) =>
-    u !== undefined && near(spent, cap) ? `Past ${String(u.caps.warnPct)}% of this cap.` : undefined
+  /** The bar's fill, its tone and, past the warning line, the line under it. */
+  const bar = (spent: number, cap: number, warnPct: number) => {
+    const { value, tone, near } = capBar(spent, cap, warnPct)
+    return {
+      value,
+      tone,
+      ...(near ? { meta: `Past ${String(warnPct)}% of this cap.` } : {}),
+    }
+  }
   return (
     <>
       <h1>Usage</h1>
@@ -26,40 +57,45 @@ export function UsagePage() {
       {usage.error !== null && <p className={styles.error}>{usage.error.message}</p>}
       {u !== undefined && (
         <div className={styles.cards}>
-          <Card title="AI caps" accent="warn">
-            <ProgressBar
-              label="Today"
-              value={left(u.spend.today, u.caps.dailyUsd)}
-              valueText={`${usd(u.spend.today)} of ${usd(u.caps.dailyUsd)}`}
-              meta={warning(u.spend.today, u.caps.dailyUsd)}
-            />
-            <ProgressBar
-              label="This month"
-              value={left(u.spend.month, u.caps.monthlyUsd)}
-              valueText={`${usd(u.spend.month)} of ${usd(u.caps.monthlyUsd)}`}
-              meta={warning(u.spend.month, u.caps.monthlyUsd)}
-            />
-            {u.caps.totalUsd === null ? (
-              <Stat label="In total" value={usd(u.spend.total)} sub="no total cap" />
-            ) : (
+          <Card title="AI caps">
+            <div className={styles.stack}>
               <ProgressBar
-                label="In total"
-                value={left(u.spend.total, u.caps.totalUsd)}
-                valueText={`${usd(u.spend.total)} of ${usd(u.caps.totalUsd)}`}
+                label="Today"
+                valueText={`${usd(u.spend.today)} of ${usd(u.caps.dailyUsd)}`}
+                {...bar(u.spend.today, u.caps.dailyUsd, u.caps.warnPct)}
               />
-            )}
-            <p className={styles.muted}>
-              Each caller may spend {usd(u.caps.callerDailyUsd)} a day.
-            </p>
+              <ProgressBar
+                label="This month"
+                valueText={`${usd(u.spend.month)} of ${usd(u.caps.monthlyUsd)}`}
+                {...bar(u.spend.month, u.caps.monthlyUsd, u.caps.warnPct)}
+              />
+              {u.caps.totalUsd === null ? (
+                <Stat label="In total" value={usd(u.spend.total)} sub="no total cap" />
+              ) : (
+                <ProgressBar
+                  label="In total"
+                  valueText={`${usd(u.spend.total)} of ${usd(u.caps.totalUsd)}`}
+                  {...bar(u.spend.total, u.caps.totalUsd, u.caps.warnPct)}
+                />
+              )}
+              <p className={styles.hint}>
+                Each caller may spend {usd(u.caps.callerDailyUsd)} a day.
+              </p>
+            </div>
           </Card>
-          <Card title="Today by caller" accent="info">
+          <Card title="Today by caller">
             <ul className={styles.list}>
-              {Object.entries(u.spend.todayBySource).map(([source, spent]) => (
-                <li key={source}>
-                  <span>{source}</span>
-                  <span>{usd(spent)}</span>
-                </li>
-              ))}
+              {/* By name, the largest first (#867); a key with no name shows as it is. */}
+              {Object.entries(u.spend.todayBySource)
+                .sort(([, a], [, b]) => b - a)
+                .map(([source, spent]) => (
+                  <li key={source}>
+                    <span>
+                      {callerName(source, names) ?? <span className={styles.num}>{source}</span>}
+                    </span>
+                    <span className={styles.num}>{usd(spent)}</span>
+                  </li>
+                ))}
               {Object.keys(u.spend.todayBySource).length === 0 && (
                 <li className={styles.muted}>No calls today. Silas is saving his pennies.</li>
               )}
@@ -96,7 +132,7 @@ const draftOf = (caps: AiCaps): CapsDraft => ({
 const LABELS: Record<keyof CapsDraft, string> = {
   dailyUsd: 'Daily cap ($)',
   monthlyUsd: 'Monthly cap ($)',
-  totalUsd: 'Total cap ($, empty for none)',
+  totalUsd: 'Total cap ($)',
   callerDailyUsd: 'Per caller, a day ($)',
   warnPct: 'Warn at (% of a cap)',
 }
@@ -120,6 +156,35 @@ function parseDraft(draft: CapsDraft): AiCaps | string {
     if (value === null) return LABELS[field as keyof CapsDraft]
   }
   return { ...(caps as Omit<AiCaps, 'totalUsd'>), totalUsd: total }
+}
+
+/**
+ * What the form refuses before anything is sent (#865), in its own words: a cap below zero, or a
+ * warning share that isn't a whole number from 1 to 100. Null: core's own limits decide.
+ */
+export function outOfRange(caps: AiCaps): string | null {
+  for (const field of ['dailyUsd', 'monthlyUsd', 'totalUsd', 'callerDailyUsd'] as const) {
+    const value = caps[field]
+    if (value !== null && value < 0) return `${LABELS[field]}: can't be below 0.`
+  }
+  const pct = caps.warnPct
+  if (!Number.isInteger(pct) || pct < 1 || pct > 100) {
+    return `${LABELS.warnPct}: a whole number from 1 to 100.`
+  }
+  return null
+}
+
+/**
+ * Core's refusal in the form's words (#865): the field's label in place of its key in
+ * `AI cap "dailyUsd": …`, and a limit said plainly ("can't be above 50").
+ */
+export function capsRefusal(message: string): string {
+  return message
+    .replace(/^AI cap "(\w+)": /, (all, field: string) =>
+      Object.hasOwn(LABELS, field) ? `${LABELS[field as keyof CapsDraft]}: ` : all,
+    )
+    .replace(/Too big: expected number to be <=([\d.]*\d)/, "can't be above $1")
+    .replace(/Too small: expected number to be >=([\d.]*\d)/, "can't be below $1")
 }
 
 /** The caps a change raises, as "Monthly cap: $15.00 → $20.00". */
@@ -165,6 +230,11 @@ function CapsForm({ initial }: { initial: AiCaps }) {
       setInvalid(`${caps}: not a number.`)
       return
     }
+    const refused = outOfRange(caps)
+    if (refused !== null) {
+      setInvalid(refused)
+      return
+    }
     const patch: Partial<AiCaps> = {}
     for (const field of Object.keys(LABELS) as (keyof CapsDraft)[]) {
       if (draft[field] !== base[field]) Object.assign(patch, { [field]: caps[field] })
@@ -175,7 +245,7 @@ function CapsForm({ initial }: { initial: AiCaps }) {
     else save.mutate(patch)
   }
   return (
-    <Card title="Change caps" accent="gold">
+    <Card title="Change caps">
       <form className={styles.form} onSubmit={onSubmit}>
         <div className={styles.row}>
           {(Object.keys(LABELS) as (keyof CapsDraft)[]).map((field) => (
@@ -184,20 +254,25 @@ function CapsForm({ initial }: { initial: AiCaps }) {
               <input
                 inputMode="decimal"
                 value={draft[field]}
+                // Empty is the total cap's "none"; the others always hold a number.
+                placeholder={field === 'totalUsd' ? 'None' : undefined}
                 onChange={(e) => {
                   const value = e.currentTarget.value
                   setPending(null)
-                  save.reset()
+                  setInvalid(null)
+                  // A save in flight keeps its button busy.
+                  if (!save.isPending) save.reset()
                   setDraft((d) => ({ ...d, [field]: value }))
                 }}
               />
             </label>
           ))}
         </div>
+        <p className={styles.hint}>Leave the total cap empty for none.</p>
         {pending === null ? (
           <div className={styles.actions}>
             <Button type="submit" variant="primary" disabled={save.isPending}>
-              Save
+              Save caps
             </Button>
             {save.isSuccess && <span className={styles.ok}>Saved.</span>}
             {invalid !== null && (
@@ -207,7 +282,7 @@ function CapsForm({ initial }: { initial: AiCaps }) {
             )}
             {save.error !== null && (
               <span className={styles.error} role="alert">
-                {save.error.message}
+                {capsRefusal(save.error.message)}
               </span>
             )}
           </div>

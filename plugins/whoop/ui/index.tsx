@@ -168,11 +168,14 @@ export default function Widget() {
         )
       }
       actions={
-        <StaleBadge
-          updatedAt={data === null ? null : new Date(data.updated_at)}
-          staleAfterMs={45 * 60_000}
-          offline={offline}
-        />
+        // While sign-in is needed the subtitle already says so: no "No data yet" badge too (#841).
+        signIn && !offline ? null : (
+          <StaleBadge
+            updatedAt={data === null ? null : new Date(data.updated_at)}
+            staleAfterMs={45 * 60_000}
+            offline={offline}
+          />
+        )
       }
     >
       {query.error !== null && <p role="alert">{query.error.message}</p>}
@@ -326,12 +329,17 @@ function More({ data }: { data: Good | null }) {
   )
 }
 
+/** A setup step's text with its backticked parts (a command, a key) as code (#841). */
+function StepText({ text }: { text: string }) {
+  return <>{text.split('`').map((part, i) => (i % 2 === 1 ? <code key={i}>{part}</code> : part))}</>
+}
+
 function ConnectCard() {
   const signIn = useAction(connect, { invalidates: [dashboard] })
   const [message, setMessage] = useState<string | null>(null)
   return (
     <Card>
-      <p>Not connected to WHOOP yet.</p>
+      <p>Sign in to WHOOP to see recovery, strain and sleep here.</p>
       <Button
         variant="primary"
         disabled={signIn.isPending}
@@ -355,7 +363,7 @@ function ConnectCard() {
       <p style={note} role="status">
         {signIn.isPending
           ? 'Sign in to WHOOP in the browser window that just opened, and click Allow.'
-          : message}
+          : message !== null && <StepText text={message} />}
       </p>
     </Card>
   )

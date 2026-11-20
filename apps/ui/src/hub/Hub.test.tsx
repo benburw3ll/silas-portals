@@ -156,13 +156,49 @@ describe('the hub routes', () => {
   })
 })
 
+describe('a page change', () => {
+  it('opens the new page at its top (#815)', async () => {
+    await renderHub('#/silas')
+    const wall = screen.getByRole('main').parentElement
+    if (wall === null) throw new Error('the page has no wall around it')
+    wall.scrollTop = 600
+    expect(wall.scrollTop).toBe(600)
+    location.hash = '#/system'
+    await screen.findByRole('heading', { name: 'System' })
+    expect(wall.scrollTop).toBe(0)
+  })
+})
+
+describe('a page that throws while it draws (#816)', () => {
+  it('says so in its place, keeps the rail, and clears on another page', async () => {
+    vi.doMock('./UsagePage.tsx', () => ({
+      UsagePage: () => {
+        throw new Error('an invented failure')
+      },
+    }))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const nav = await renderHub('#/usage')
+      const alert = screen.getByRole('alert')
+      expect(alert.textContent).toContain("This page couldn't be shown.")
+      expect(within(alert).getByRole('button', { name: 'Try again' })).toBeTruthy()
+      expect(nav.getAllByRole('link')).toHaveLength(RAIL.length)
+      location.hash = '#/system'
+      await screen.findByRole('heading', { name: 'System' })
+      expect(screen.queryByRole('alert')).toBeNull()
+    } finally {
+      logged.mockRestore()
+      vi.doUnmock('./UsagePage.tsx')
+    }
+  })
+})
+
 describe('the hub pages', () => {
   it.each([
     ['#/portals', ['Portals']],
     ['#/desktop', ['Screen']],
-    ['#/system', ['Plugins', 'Scheduled jobs', 'Findings']],
+    ['#/system', ['Loaded', 'Scheduled jobs', 'Findings']],
     ['#/automations', ['Waiting for your yes']],
-    ['#/settings', ['Connections']],
   ])('%s has its cards', async (hash, cards) => {
     await renderHub(hash)
     const main = within(screen.getByRole('main'))
@@ -171,10 +207,13 @@ describe('the hub pages', () => {
 
   it('moved the cards off their old pages', async () => {
     await renderHub('#/settings')
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Findings' })).toBeNull()
+    // The placeholder for connections went once every portal had its own page (#820).
+    expect(screen.queryByRole('region', { name: 'Connections' })).toBeNull()
     cleanup()
     await renderHub('#/portals')
-    expect(screen.queryByRole('region', { name: 'Plugins' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Loaded' })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Screen' })).toBeNull()
   })
 })

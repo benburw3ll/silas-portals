@@ -27,8 +27,10 @@
   outline: none;
 }
 
+/* The design system's focus ring, as Button draws it (--wb-focus is a shadow, not a colour). */
 .field:focus-visible {
-  border-color: var(--wb-focus);
+  border-color: transparent;
+  box-shadow: var(--wb-focus);
 }
 
 .list {
@@ -44,10 +46,24 @@
   align-items: baseline;
   padding: 6px 10px;
   border-radius: var(--wb-control-radius);
+  cursor: pointer;
 }
 
 .list li.picked {
   background: var(--wb-control-hover-bg);
+}
+
+/* One thin bar, no arrows, for a list or a reply taller than the window, as the console's pane
+   has; without it WebView2 draws the system's light bar. */
+.list::-webkit-scrollbar,
+.reply::-webkit-scrollbar {
+  width: 6px;
+}
+
+.list::-webkit-scrollbar-thumb,
+.reply::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.16);
 }
 
 .name {
@@ -95,4 +111,10 @@
 .note {
   margin: 0;
   color: var(--wb-text-secondary);
+}
+
+/* A failed request (#833): the failing tone, so it never reads as a hint. */
+.error {
+  margin: 0;
+  color: var(--wb-tone-bad);
 }

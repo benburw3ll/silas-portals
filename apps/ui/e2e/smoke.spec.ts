@@ -219,7 +219,7 @@ test('the hub shows AI spend against the caps from core', async ({ page }) => {
   await page.goto('/hub.html#/usage')
   const caps = page.getByRole('region', { name: 'AI caps' })
   await expect(caps).toContainText('$0.00 of $1.00')
-  await expect(caps.getByRole('meter', { name: 'Today' })).toHaveAttribute('aria-valuenow', '100')
+  await expect(caps.getByRole('meter', { name: 'Today' })).toHaveAttribute('aria-valuenow', '0')
   await expect(caps).toContainText('$0.00 of $15.00')
   await expect(caps).toContainText('no total cap')
 
@@ -235,7 +235,7 @@ test('the hub shows AI spend against the caps from core', async ({ page }) => {
 
 test('the hub lists what core loaded', async ({ page }) => {
   await page.goto('/hub.html#/system')
-  await expect(page.getByRole('region', { name: 'Plugins' })).toContainText('example')
+  await expect(page.getByRole('region', { name: 'Loaded' })).toContainText('example')
   await expect(page.getByRole('region', { name: 'Scheduled jobs' })).toContainText('core.backup')
   // Core runs from source here, so its build is "dev"; a staged build shows its commit.
   await expect(page.getByRole('banner')).toContainText('build dev')
@@ -285,7 +285,7 @@ test('settings save the owner profile in core', async ({ page }) => {
 
   await page.getByLabel('Time zone').fill('Nowhere/Special')
   await page.getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByRole('alert')).toContainText('timeZone')
+  await expect(page.getByRole('alert')).toContainText('Check: Time zone.')
 })
 
 test('a widget page runs its plugin’s UI: an action, then its live event', async ({ page }) => {
@@ -307,7 +307,7 @@ test('a widget page runs its plugin’s UI: an action, then its live event', asy
 
 test('an unknown widget says so', async ({ page }) => {
   await page.goto('/widget.html#/nope')
-  await expect(page.getByRole('alert')).toContainText('No widget called')
+  await expect(page.getByRole('alert')).toContainText('No portal called')
 })
 
 // The gallery is a developer's page (#587). scripts/dev.ts serves the e2e a production build

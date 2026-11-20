@@ -102,6 +102,14 @@ export function PortalPage({ id }: { id: string }) {
   )
 }
 
+/** A plugin's step or cause with its `backticked` parts in the code face, without the backticks. */
+function Backticked({ text }: { text: string }) {
+  const parts = text.split('`')
+  // An unmatched backtick stays a backtick: the text after it is not code.
+  if (parts.length % 2 === 0) parts.splice(-2, 2, `${parts.at(-2) ?? ''}\`${parts.at(-1) ?? ''}`)
+  return parts.map((part, i) => (i % 2 === 1 ? <code key={i}>{part}</code> : part))
+}
+
 function Detail(props: {
   p: Switch
   status: PortalStatus | undefined
@@ -146,13 +154,17 @@ function Detail(props: {
       {p.on && p.running && status?.state === 'needs-setup' && (
         <div className={own.band} role="group" aria-label="Set up">
           <strong>One step left</strong>
-          <span>{status.step}</span>
+          <span>
+            <Backticked text={status.step} />
+          </span>
         </div>
       )}
       {p.on && p.running && status?.state === 'failing' && (
         <div className={own.band} data-tone="bad" role="group" aria-label="Not responding">
           <strong>Not responding</strong>
-          <span>{status.cause}</span>
+          <span>
+            <Backticked text={status.cause} />
+          </span>
         </div>
       )}
       <nav className={own.sections} aria-label="On this page">

@@ -17,9 +17,7 @@ export function SettingsPage() {
   return (
     <>
       <h1>Settings</h1>
-      <p className={styles.lead}>
-        Who you are, the same in every portal. Stored in core, never in code.
-      </p>
+      <p className={styles.lead}>Who you are, and the keys that open things.</p>
       {profile.error !== null && <p className={styles.error}>{profile.error.message}</p>}
       <div className={styles.cards}>
         {/* The form starts from the first profile loaded and keeps its own edits from there. */}
@@ -30,11 +28,6 @@ export function SettingsPage() {
           />
         )}
         <HotkeysCard />
-        <Card title="Connections" accent="info">
-          <p className={styles.muted}>
-            Claude, Telegram, Hue, Ring and WHOOP get set up here once their plugins move over.
-          </p>
-        </Card>
       </div>
     </>
   )
@@ -51,14 +44,17 @@ const shellSync = (): Promise<unknown> =>
       })
     : Promise.resolve()
 
-/** The widgets' hotkey: the shell's own, not a setting (apps/desktop shortcuts.rs). */
-const TOGGLE_KEYS = 'Win+Shift+W'
+/**
+ * The desktop's show-or-hide keys: the shell's own, not a setting (apps/desktop shortcuts.rs),
+ * written as the fields here write keys ("Super" for the Windows key).
+ */
+const TOGGLE_KEYS = 'Super+Shift+W'
 const TAKEN = 'Taken by another app'
 
 /**
  * The hotkeys (#504): the command bar's keys and the finding box's (#505), which the owner changes
- * here, and the widgets' Win+Shift+W, each with "Taken by another app" when the shell couldn't
- * register it.
+ * here, and the desktop's own show-or-hide keys, each with "Taken by another app" when the shell
+ * couldn't register it. The key rule is said once, over the fields (#820).
  */
 export function HotkeysCard() {
   const layout = useCoreGet('/v1/layout', Layout)
@@ -66,25 +62,31 @@ export function HotkeysCard() {
   if (hotkeys === undefined) return null
   const status = layout.data?.hotkeyStatus
   return (
-    <Card title="Hotkeys" accent="info">
-      <HotkeyForm
-        which="bar"
-        label="Command bar"
-        initial={hotkeys.bar}
-        taken={status?.bar === 'taken'}
-      />
-      {hotkeys.finding !== undefined && (
+    <Card title="Hotkeys">
+      <div className={styles.form}>
+        <p className={styles.hint}>
+          Super is the Windows key. Use Super, Ctrl or Alt, then a key, such as{' '}
+          <code>Super+Shift+Space</code>.
+        </p>
         <HotkeyForm
-          which="finding"
-          label="Save a finding"
-          initial={hotkeys.finding}
-          taken={status?.finding === 'taken'}
+          which="bar"
+          label="Command bar"
+          initial={hotkeys.bar}
+          taken={status?.bar === 'taken'}
         />
-      )}
-      <p>
-        Show or hide widgets: <code>{TOGGLE_KEYS}</code>
-        {status?.toggle === 'taken' && <span className={styles.error}> {TAKEN}</span>}
-      </p>
+        {hotkeys.finding !== undefined && (
+          <HotkeyForm
+            which="finding"
+            label="Save a finding"
+            initial={hotkeys.finding}
+            taken={status?.finding === 'taken'}
+          />
+        )}
+        <p className={styles.hint}>
+          Show or hide the desktop: <code>{TOGGLE_KEYS}</code> (fixed)
+          {status?.toggle === 'taken' && <span className={styles.error}> {TAKEN}</span>}
+        </p>
+      </div>
     </Card>
   )
 }
@@ -121,26 +123,47 @@ function HotkeyForm({
       }}
     >
       <label className={styles.field}>
-        {label} (Super is the Windows key; Super, Ctrl or Alt, then a key)
+        {label}
         <input
           value={keys}
           maxLength={64}
           spellCheck={false}
           onChange={(e) => {
+            // "Saved." and a refusal are about the keys as they were sent (#819); a save in
+            // flight keeps its button busy.
+            if (!save.isPending) save.reset()
             setKeys(e.currentTarget.value)
           }}
         />
       </label>
       <div className={styles.actions}>
-        <Button type="submit" variant="primary" disabled={save.isPending}>
+        {/* Plain: the page's one gold button is the profile's Save (#820). */}
+        <Button type="submit" disabled={save.isPending}>
           Use these keys
         </Button>
         {taken && <span className={styles.error}>{TAKEN}</span>}
         {save.isSuccess && <span className={styles.ok}>Saved.</span>}
-        {save.error !== null && <SaveError error={save.error} />}
+        {save.error !== null && (
+          <span className={styles.error} role="alert">
+            {hotkeyRefusal(save.error)}
+          </span>
+        )}
       </div>
     </form>
   )
+}
+
+/**
+ * Why core refused the keys, as a sentence (#814): the layout routes answer
+ * `{ error, issues: [{ message }] }` with no path, and the message leads with "Layout setting:".
+ */
+export function hotkeyRefusal(err: CoreError): string {
+  const said: unknown = err.issues?.[0]?.message
+  const text = (typeof said === 'string' && said !== '' ? said : err.message).replace(
+    /^Layout setting: /,
+    '',
+  )
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
 /** One folder per line; no lines means the default. */
@@ -180,7 +203,12 @@ function ProfileForm({
       queryClient.setQueryData(coreKey('/v1/profile'), saved)
     },
   })
+  /** An edit: "Saved." and a refusal were about the form as it was sent (#819). */
+  const edited = () => {
+    if (!save.isPending) save.reset()
+  }
   const set = <K extends keyof OwnerProfile>(key: K, value: OwnerProfile[K]) => {
+    edited()
     setForm((f) => ({ ...f, [key]: value }))
   }
   const onSubmit = (e: SyntheticEvent) => {
@@ -192,7 +220,7 @@ function ProfileForm({
     })
   }
   return (
-    <Card title="Owner profile" accent="gold">
+    <Card title="Owner profile">
       <form className={styles.form} onSubmit={onSubmit}>
         <div className={styles.row}>
           <label className={styles.field}>
@@ -258,20 +286,24 @@ function ProfileForm({
           />
         </label>
         <label className={styles.field}>
-          Export folders (optional), one per line. Everything is kept in the Silas Portals database;
-          a folder here also gets readable copies, under each plugin's name. Leave it empty to keep
-          the database as the only copy.
+          Export folders (optional), one per line
           <textarea
             value={folders}
+            aria-describedby="wb-export-folders-hint"
             placeholder={
               foldersInUse.length === 0 ? 'None: database only' : foldersInUse.join('\n')
             }
             rows={3}
             onChange={(e) => {
+              edited()
               setFolders(e.currentTarget.value)
             }}
           />
         </label>
+        <p id="wb-export-folders-hint" className={styles.hint}>
+          Everything is kept in the Silas Portals database. A folder here also gets readable copies,
+          under each portal&apos;s name. Leave it empty to keep the database as the only copy.
+        </p>
         <div className={styles.row}>
           <label className={styles.field}>
             Latitude (optional)
@@ -280,6 +312,7 @@ function ProfileForm({
               value={lat}
               placeholder="None"
               onChange={(e) => {
+                edited()
                 setLat(e.currentTarget.value)
               }}
             />
@@ -291,12 +324,13 @@ function ProfileForm({
               value={lon}
               placeholder="None"
               onChange={(e) => {
+                edited()
                 setLon(e.currentTarget.value)
               }}
             />
           </label>
         </div>
-        <p className={styles.muted}>
+        <p className={styles.hint}>
           The location is only for sunrise and sunset in automations, kept to one decimal place
           (about 11 km). Portals never see it. Leave both empty for none.
         </p>
@@ -312,11 +346,45 @@ function ProfileForm({
   )
 }
 
+/**
+ * An issue's path as core sent it, without a list's index (`exportFolders.0`); a route's own
+ * refusal may carry a message and no path.
+ */
+const pathOf = (issue: unknown): string => {
+  const path = (issue as { path?: unknown }).path
+  return Array.isArray(path) ? path.filter((part) => typeof part !== 'number').join('.') : ''
+}
+
+/** The profile's fields by their path in a refusal, in the form's own words (#819). */
+const FIELD_LABELS: Readonly<Record<string, string>> = {
+  name: 'Name',
+  timeZone: 'Time zone',
+  'units.weight': 'Weight',
+  'units.length': 'Length',
+  'units.temperature': 'Temperature',
+  aboutMe: 'About me',
+  exportFolders: 'Export folders',
+  location: 'Latitude and longitude',
+  'location.lat': 'Latitude',
+  'location.lon': 'Longitude',
+}
+
+/**
+ * A refused profile save: the fields to check by their labels, each once; with a path the form
+ * doesn't know, core's own words.
+ */
+export function profileRefusal(error: CoreError): string {
+  const paths = [...new Set((error.issues ?? []).map(pathOf).filter(Boolean))]
+  const labels = paths.flatMap((p) => (Object.hasOwn(FIELD_LABELS, p) ? [FIELD_LABELS[p]] : []))
+  if (paths.length > 0 && labels.length === paths.length) return `Check: ${labels.join(', ')}.`
+  const said: unknown = error.issues?.[0]?.message
+  return typeof said === 'string' && said !== '' ? said : error.message
+}
+
 function SaveError({ error }: { error: CoreError }) {
-  const fields = (error.issues ?? []).map((i) => i.path.join('.')).filter(Boolean)
   return (
     <span className={styles.error} role="alert">
-      {fields.length > 0 ? `Check: ${fields.join(', ')}.` : error.message}
+      {profileRefusal(error)}
     </span>
   )
 }

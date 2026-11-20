@@ -31,6 +31,8 @@ import {
 import { manifest } from '../manifest.ts'
 
 const line: CSSProperties = { margin: '0 0 8px', color: 'var(--wb-text-secondary)' }
+/** A fold's line, as other bodies draw their "More". */
+const fold: CSSProperties = { color: 'var(--wb-text-muted)', fontSize: 11, fontWeight: 700 }
 const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }
 const list: CSSProperties = { listStyle: 'none', margin: '0 0 8px', padding: 0 }
 const name: CSSProperties = { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }
@@ -142,203 +144,213 @@ export default function ActivityWidget() {
           That didn&apos;t work: {failed.message}
         </p>
       )}
-      <Card title="Apps">
-        <ul data-testid="activity-apps" style={list}>
-          {(s?.apps ?? []).map((a) => (
-            <li key={a.id} style={{ ...row, marginBottom: 6 }}>
-              <span style={name}>{`${a.label} · ${groupName(a.groupId)}`}</span>
-              <Button
-                aria-label={`Remove ${a.label}`}
-                disabled={offline}
-                onClick={() => {
-                  removeApp.mutate({ id: a.id })
-                }}
-              >
-                Remove
-              </Button>
-            </li>
-          ))}
-        </ul>
-        <form
-          style={{ display: 'grid', gap: 6 }}
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (!appOk) return
-            const input = { label: label.trim(), groupId: group === '' ? null : group }
-            addApp.mutate(
-              { ...input, exes: [exe.trim()] },
-              {
-                onSuccess: () => {
-                  setLabel('')
-                  setExe('')
-                },
-              },
-            )
-          }}
-        >
-          <input
-            aria-label="App name"
-            placeholder="A name for the app"
-            value={label}
-            maxLength={40}
-            style={field}
-            onChange={(e) => {
-              setLabel(e.currentTarget.value)
-            }}
-          />
-          <input
-            aria-label="Executable"
-            placeholder="Its executable, such as app-a.exe"
-            value={exe}
-            maxLength={128}
-            style={field}
-            onChange={(e) => {
-              setExe(e.currentTarget.value)
-            }}
-          />
-          <div style={row}>
-            <select
-              aria-label="Group"
-              value={group}
-              style={field}
-              onChange={(e) => {
-                setGroup(e.currentTarget.value)
-              }}
-            >
-              <option value="">No group</option>
-              {(s?.groups ?? []).map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.label}
-                </option>
-              ))}
-            </select>
-            <Button type="submit" disabled={!appOk || addApp.isPending || offline}>
-              Add app
-            </Button>
-          </div>
-        </form>
-      </Card>
-      <Card title="Groups">
-        <ul data-testid="activity-group-list" style={list}>
-          {(s?.groups ?? []).map((g) => (
-            <li key={g.id} style={{ ...row, marginBottom: 6 }}>
-              <span style={name}>{g.label}</span>
-              <Button
-                aria-label={`Remove ${g.label}`}
-                disabled={offline}
-                onClick={() => {
-                  removeGroup.mutate({ id: g.id })
-                }}
-              >
-                Remove
-              </Button>
-            </li>
-          ))}
-        </ul>
-        <form
-          style={row}
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (groupLabel.trim() === '') return
-            addGroup.mutate(
-              { label: groupLabel.trim() },
-              {
-                onSuccess: () => {
-                  setGroupLabel('')
-                },
-              },
-            )
-          }}
-        >
-          <input
-            aria-label="Group name"
-            placeholder="Such as Focus"
-            value={groupLabel}
-            maxLength={40}
-            style={field}
-            onChange={(e) => {
-              setGroupLabel(e.currentTarget.value)
-            }}
-          />
-          <Button type="submit" disabled={groupLabel.trim() === '' || offline}>
-            Add group
-          </Button>
-        </form>
-      </Card>
-      <Card title="What is kept">
-        {s === undefined ? null : (
-          <>
-            <ul data-testid="activity-kept" style={list}>
-              {(
-                [
-                  ['Spans of app time (400 days)', s.kept.spans],
-                  ['Window titles (a day)', s.kept.titles],
-                ] as const
-              ).map(([what, k]) => (
-                <li key={what} style={{ marginBottom: 4 }}>
-                  {`${what}: ${String(k.count)}`}
-                  {k.count === 0 ? null : (
-                    <span style={{ color: 'var(--wb-text-muted)' }}>
-                      {` · ${time(k.oldest)} to ${time(k.newest)}`}
-                    </span>
-                  )}
+      {/* The setup folds under one line, as other bodies fold theirs; open on the page (#844). */}
+      <details open={page} style={{ marginTop: 8 }}>
+        <summary style={{ ...fold, cursor: 'pointer' }}>Apps, groups and what is kept</summary>
+        <div style={{ marginTop: 6 }}>
+          <Card title="Apps">
+            <ul data-testid="activity-apps" style={list}>
+              {(s?.apps ?? []).map((a) => (
+                <li key={a.id} style={{ ...row, marginBottom: 6 }}>
+                  <span style={name}>{`${a.label} · ${groupName(a.groupId)}`}</span>
+                  <Button
+                    aria-label={`Remove ${a.label}`}
+                    disabled={offline}
+                    onClick={() => {
+                      removeApp.mutate({ id: a.id })
+                    }}
+                  >
+                    Remove
+                  </Button>
                 </li>
               ))}
             </ul>
-            <p style={{ ...row, margin: '0 0 8px' }}>
-              <span style={name}>Keep window titles</span>
-              <Toggle
-                checked={s.settings.titles}
-                label="Keep window titles"
-                disabled={offline}
-                onChange={(next) => {
-                  settings.mutate({ titles: next })
+            <form
+              style={{ display: 'grid', gap: 6 }}
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (!appOk) return
+                const input = { label: label.trim(), groupId: group === '' ? null : group }
+                addApp.mutate(
+                  { ...input, exes: [exe.trim()] },
+                  {
+                    onSuccess: () => {
+                      setLabel('')
+                      setExe('')
+                    },
+                  },
+                )
+              }}
+            >
+              <input
+                aria-label="App name"
+                placeholder="A name for the app"
+                value={label}
+                maxLength={40}
+                style={field}
+                onChange={(e) => {
+                  setLabel(e.currentTarget.value)
                 }}
               />
-            </p>
-          </>
-        )}
-        {confirming ? (
-          <div role="alertdialog" aria-label="Delete everything" aria-describedby="activity-why">
-            <p id="activity-why" style={line}>
-              Every span and title goes. The apps, groups and settings stay.
-            </p>
-            <div style={row}>
-              <Button
-                disabled={wipe.isPending || offline}
-                onClick={() => {
-                  wipe.mutate(
-                    {},
-                    {
-                      onSettled: () => {
-                        setConfirming(false)
-                      },
+              <input
+                aria-label="Executable"
+                placeholder="Its executable, such as app-a.exe"
+                value={exe}
+                maxLength={128}
+                style={field}
+                onChange={(e) => {
+                  setExe(e.currentTarget.value)
+                }}
+              />
+              <div style={row}>
+                <select
+                  aria-label="Group"
+                  value={group}
+                  style={field}
+                  onChange={(e) => {
+                    setGroup(e.currentTarget.value)
+                  }}
+                >
+                  <option value="">No group</option>
+                  {(s?.groups ?? []).map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.label}
+                    </option>
+                  ))}
+                </select>
+                <Button type="submit" disabled={!appOk || addApp.isPending || offline}>
+                  Add app
+                </Button>
+              </div>
+            </form>
+          </Card>
+          <Card title="Groups">
+            <ul data-testid="activity-group-list" style={list}>
+              {(s?.groups ?? []).map((g) => (
+                <li key={g.id} style={{ ...row, marginBottom: 6 }}>
+                  <span style={name}>{g.label}</span>
+                  <Button
+                    aria-label={`Remove ${g.label}`}
+                    disabled={offline}
+                    onClick={() => {
+                      removeGroup.mutate({ id: g.id })
+                    }}
+                  >
+                    Remove
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            <form
+              style={row}
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (groupLabel.trim() === '') return
+                addGroup.mutate(
+                  { label: groupLabel.trim() },
+                  {
+                    onSuccess: () => {
+                      setGroupLabel('')
                     },
-                  )
+                  },
+                )
+              }}
+            >
+              <input
+                aria-label="Group name"
+                placeholder="Such as Focus"
+                value={groupLabel}
+                maxLength={40}
+                style={field}
+                onChange={(e) => {
+                  setGroupLabel(e.currentTarget.value)
+                }}
+              />
+              <Button type="submit" disabled={groupLabel.trim() === '' || offline}>
+                Add group
+              </Button>
+            </form>
+          </Card>
+          <Card title="What is kept">
+            {s === undefined ? null : (
+              <>
+                <ul data-testid="activity-kept" style={list}>
+                  {(
+                    [
+                      ['App time, kept 400 days', s.kept.spans, ' records'],
+                      ['Window titles, kept a day', s.kept.titles, ''],
+                    ] as const
+                  ).map(([what, k, noun]) => (
+                    <li key={what} style={{ marginBottom: 4 }}>
+                      {`${what}: ${String(k.count)}${noun === '' || k.count !== 1 ? noun : ' record'}`}
+                      {k.count === 0 ? null : (
+                        <span style={{ color: 'var(--wb-text-muted)' }}>
+                          {` · ${time(k.oldest)} to ${time(k.newest)}`}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <p style={{ ...row, margin: '0 0 8px' }}>
+                  <span style={name}>Keep window titles</span>
+                  <Toggle
+                    checked={s.settings.titles}
+                    label="Keep window titles"
+                    disabled={offline}
+                    onChange={(next) => {
+                      settings.mutate({ titles: next })
+                    }}
+                  />
+                </p>
+              </>
+            )}
+            {confirming ? (
+              <div
+                role="alertdialog"
+                aria-label="Delete everything"
+                aria-describedby="activity-why"
+              >
+                <p id="activity-why" style={line}>
+                  Every span and title goes. The apps, groups and settings stay.
+                </p>
+                <div style={row}>
+                  <Button
+                    disabled={wipe.isPending || offline}
+                    onClick={() => {
+                      wipe.mutate(
+                        {},
+                        {
+                          onSettled: () => {
+                            setConfirming(false)
+                          },
+                        },
+                      )
+                    }}
+                  >
+                    Delete everything
+                  </Button>
+                  <Button
+                    autoFocus
+                    onClick={() => {
+                      setConfirming(false)
+                    }}
+                  >
+                    Keep
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button
+                onClick={() => {
+                  setConfirming(true)
                 }}
               >
                 Delete everything
               </Button>
-              <Button
-                autoFocus
-                onClick={() => {
-                  setConfirming(false)
-                }}
-              >
-                Keep
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <Button
-            onClick={() => {
-              setConfirming(true)
-            }}
-          >
-            Delete everything
-          </Button>
-        )}
-      </Card>
+            )}
+          </Card>
+        </div>
+      </details>
     </WidgetFrame>
   )
 }

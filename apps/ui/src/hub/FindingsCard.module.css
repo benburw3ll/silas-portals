@@ -17,6 +17,20 @@
   border-top: none;
 }
 
+/* The row's first line: when and where from, and Delete at its right (#824). */
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 12px;
+}
+
+.meta > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
 .head {
   display: flex;
   align-items: flex-start;
@@ -60,6 +74,15 @@
   width: 96px;
   height: 54px;
   object-fit: contain;
+}
+
+/* The thumbnail's place until its capture has loaded. */
+.thumbWait {
+  flex: none;
+  width: 96px;
+  height: 54px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 6px;
 }
 
 .full {

@@ -200,6 +200,17 @@ describe('the Physique widget', () => {
     expect(screen.queryAllByRole('img')).toHaveLength(0)
   })
 
+  it('before the first check-in: one line, Add check-in as the primary, no Judge me (#842)', async () => {
+    show(new MockCore().handle(dashboard, () => data({ checkins: [] })))
+    await screen.findByText('Add a check-in: a few photos and, if you like, your weight.')
+    expect(screen.queryByText('No photos')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Judge me' })).toBeNull()
+    const add = screen.getByRole('button', { name: '+ Add check-in' })
+    const inspo = screen.getByRole('button', { name: '+ Add inspiration' })
+    // The primary look is Button's extra class: Add check-in has it, Add inspiration doesn't.
+    expect(add.className).not.toBe(inspo.className)
+  })
+
   it('no fixed width in the body passes the 340 px column, and the chips wrap', async () => {
     show(new MockCore().handle(dashboard, () => judged()))
     await screen.findByText('Check-in #14 · Sunday')
@@ -225,7 +236,7 @@ describe('the Physique widget', () => {
       })
     show(mock)
     await userEvent.click(await screen.findByRole('button', { name: 'Judge me' }))
-    await screen.findByText('Judged by claude-sonnet-5-5 vs 1 inspiration photo(s).')
+    await screen.findByText('Judged by claude-sonnet-5-5 vs 1 inspiration photo.')
     expect(calls).toEqual(['judge:1'])
     expect(screen.queryByText('Send photos to Claude?')).toBeNull()
   })
