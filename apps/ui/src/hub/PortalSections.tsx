@@ -266,10 +266,7 @@ export function MaySection(p: SectionProps) {
       id="may"
       empty={fold(none, p, 'Nothing Silas may do', 'what Silas may do')}
     >
-      <p className={styles.muted}>
-        Auto: Silas just does it. Ask: it waits for your OK. Never: it is never offered. After a run
-        of OKs, Silas may ask to make one Auto.
-      </p>
+      <p className={styles.muted}>Auto runs it, Ask waits for your OK, Never is never offered.</p>
       <ListState pending={masters.isPending} error={masters.error} />
       {masters.data !== undefined && master === undefined && (
         <p className={styles.muted}>
