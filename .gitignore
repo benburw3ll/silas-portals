@@ -29,6 +29,7 @@ target/
 .dev-home/
 .dev-bot-home/
 .dev-fixture-home/
+.readme-shots-home/
 .e2e-home/
 test-results/
 playwright-report/

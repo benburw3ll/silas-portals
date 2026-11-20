@@ -13,11 +13,17 @@ It runs on a PC in my house that never sleeps. I text it on Telegram like a frie
 
 ## What it looks like
 
+<p align="center"><img src="docs/readme/shots/console-open.png" width="960" alt="The console open on a dark desk: two glance tiles above it (Meal's next check, Meal 2, 0 of 2; Weight 81.9 kg with a falling 30-day line), a strip reading ALL CLEAR with the date and time, a rail with Meal, Quit That, Weight and Gratitude and their lines, and an Overview pane counting four portals, all ready" /></p>
+<p align="center"><sub>The desk. One quiet strip at the bottom of the screen; it only gets loud when something is overdue. Captured from a dev build with made-up data.</sub></p>
+
 <p align="center"><img src="docs/readme/telegram.svg" width="440" alt="An illustrated Telegram chat: Silas asks whether to turn off the basement lights, on for five hours with nobody there; I say please; Silas says done; then I send /day and Silas answers with one line per portal: the scale at 81.9 kg, meals 5 of 6, habits 1 slip under the limit, gratitude 3 of 3" /></p>
 <p align="center"><sub>The phone. Silas asks before he acts; one word back and it's done. Illustrated sample conversation.</sub></p>
 
-<p align="center"><img src="docs/readme/portals.svg" width="960" alt="Fourteen portal tiles: Lights (hue), Doorbell (ring), Echo, Home or away (presence), Screen time (activity), Red light, AI budget (usage), Scale (weight), Meals (meal), Habits (quit-that), Gratitude, Recovery (whoop), Progress photos (physique) and Photos" /></p>
-<p align="center"><sub>The portals, as an illustration until the captures of the built console land (#787).</sub></p>
+<p align="center"><img src="docs/readme/shots/hub-portals.png" width="960" alt="The hub's Portals page: fifteen rows in three groups, Home, Body and Mind, each with its glyph, its name, its state and a switch; Hue, Ring, PC activity, Presence and WHOOP read Set up in the hub in amber, Meal reads 2 of 6 meal items checked off, Quit That reads 1 had, 1 waited out, Gratitude reads 1 entry, and Echo and the dev-only Example are switched off" /></p>
+<p align="center"><sub>The hub. Every portal on one page, on or off, with what it knows right now. Captured from a dev build with made-up data; the portals that need a bridge or an account say so.</sub></p>
+
+<p align="center"><img src="docs/readme/shots/pane-weight.png" width="655" alt="Weight's body as the console's pane shows it: the current weight 81.9 kg as of today, the 7-day change of minus 0.4 kg, the 30-day change still needing more days, minus 0.8 kg since the start, a 30-day line from 82.8 to 81.9, and the weigh-in box with its Log button, all synthetic numbers" /></p>
+<p align="center"><sub>A portal's body in the console's pane. Captured from a dev build with made-up data.</sub></p>
 
 ## The portals
 
@@ -62,7 +68,7 @@ He is a mad-scientist goblin with a crowded bench and jars on every shelf. All d
 ## For engineers
 
 - **Shape.** A Tauri 2 shell (Windows) owns the tray, the hotkeys and the windows. A headless TypeScript core owns every behaviour: SQLite data, jobs, events, the AI service and its ledger, the assistant, Telegram. React renders the hub and every body shown on the desktop; core serves the UI to the windows (ADR-0027). One plugin per portal under `plugins/<id>`: a manifest, actions, events, jobs, a UI and a portal master. [Architecture and roadmap](docs/ARCHITECTURE.md) · [Decision records](docs/adr/README.md) · [Agent guide](AGENTS.md).
-- **Run it.** Node 26 and pnpm 12. `pnpm install`, then `pnpm check` (plugin rules, personal-value checks, lint, types and tests, all before any PR), `pnpm dev` (a dev core with the fake AI and Telegram clients, and the UI at `hub.html`), `pnpm desktop dev` (the shell; needs Rust). Every dev run uses a throwaway data home.
+- **Run it.** Node 26 and pnpm 12. `pnpm install`, then `pnpm check` (plugin rules, personal-value checks, lint, types and tests, all before any PR), `pnpm dev` (a dev core with the fake AI and Telegram clients, and the UI at `hub.html`), `pnpm desktop dev` (the shell; needs Rust). Every dev run uses a throwaway data home. `pnpm readme:shots` makes the pictures above from that home ([`scripts/readme-shots.ts`](scripts/readme-shots.ts)).
 - **Contracts.** Action, event and job names are `<id>.<name>` and versioned (`apiVersion`, with aliases for renames). Portals reach each other only through core: declared `listens` and `uses`, never imports or another portal's tables, and `pnpm check` refuses the rest. Every AI call goes through core's capped ledger ($1 a day and $15 a month by default). A new portal starts with `pnpm new:plugin <id>` and the `create-plugin` skill.
 - **Where the work stands.** The Roadmap table in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#roadmap) and the [Silas Portals Project](https://github.com/users/benburw3ll/projects/1).
 - **History.** v0.1 (a PowerShell desktop and a Node hub) was retired on 2026-11-05; the [`v0.1-final` tag](https://github.com/benburw3ll/silas-portals/tree/v0.1-final) keeps it, and [`docs/migration/status.md`](docs/migration/status.md) records the move.
