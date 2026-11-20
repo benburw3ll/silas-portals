@@ -8,20 +8,24 @@ import { z } from 'zod'
 // ---------------------------------------------------------------------------------------------
 // Shapes
 
-/** The colours an area can take: names, so Silas can say "make Home green". The UI maps each to its hex. */
+/**
+ * The colours an area can take: names, so Silas can say "make Home jade". None of them is one of
+ * the console's state colours (red overdue, amber waiting, gold the primary action, violet
+ * selection), so an area's colour reads as identity, never alarm. The UI maps each to its hex.
+ */
 export const AREA_COLORS = [
-  'red',
-  'orange',
-  'amber',
-  'yellow',
-  'lime',
-  'green',
+  'rose',
+  'clay',
+  'olive',
+  'sage',
+  'jade',
   'teal',
-  'cyan',
   'blue',
   'indigo',
-  'violet',
-  'pink',
+  'orchid',
+  'berry',
+  'slate',
+  'sand',
 ] as const
 export const AreaColor = z.enum(AREA_COLORS)
 export type AreaColor = z.infer<typeof AreaColor>
@@ -193,7 +197,6 @@ export const Note = z.object({
 })
 export type Note = z.infer<typeof Note>
 
-
 export const AreaStats = z.object({
   areaId: z.string().nullable(),
   blocks: z.int().min(0),
@@ -259,7 +262,9 @@ const minutes = z
   .int()
   .min(1)
   .max(MAX_BLOCK_MINUTES)
-  .describe('How many minutes a block on it takes, such as 20 for "clean the bathroom for 20 minutes".')
+  .describe(
+    'How many minutes a block on it takes, such as 20 for "clean the bathroom for 20 minutes".',
+  )
 const taskId = z.string().min(1).max(64).describe('The task id, from todo_board or todo_next.')
 
 // ---------------------------------------------------------------------------------------------
@@ -296,7 +301,7 @@ export const patterns = defineAction({
   name: 'todo.patterns',
   label: 'Show patterns',
   description:
-    "Patterns in what the owner did on their to-do list: time per area, blocks that ran over, best hours, neglected areas, tasks passed over again and again, chores past their usual interval, and the notes kept about how the owner works. Call it when the owner asks what they are missing, how they are doing, or how to save time; then answer from it.",
+    'Patterns in what the owner did on their to-do list: time per area, blocks that ran over, best hours, neglected areas, tasks passed over again and again, chores past their usual interval, and the notes kept about how the owner works. Call it when the owner asks what they are missing, how they are doing, or how to save time; then answer from it.',
   input: z.object({
     days: z.int().min(7).max(90).default(28).describe('How many days back to look.'),
   }),
@@ -333,7 +338,11 @@ export const add = defineAction({
     title: z.string().min(1).max(MAX_TITLE_CHARS).describe('What to do, in a few words.'),
     area: areaRef.optional(),
     minutes: minutes.optional(),
-    note: z.string().max(MAX_NOTE_CHARS).optional().describe('Anything else worth keeping with it.'),
+    note: z
+      .string()
+      .max(MAX_NOTE_CHARS)
+      .optional()
+      .describe('Anything else worth keeping with it.'),
     repeatDays: z
       .int()
       .min(1)
@@ -441,7 +450,7 @@ export const skip = defineAction({
   name: 'todo.skip',
   label: 'Skip for now',
   description:
-    "\"Not now\": sends a task to the back of today's rotation and returns the next pick. A third Not now in a day rests it until tomorrow; put off on three different days, it moves to the Stuck shelf. No penalty, and the task stays on the list.",
+    '"Not now": sends a task to the back of today\'s rotation and returns the next pick. A third Not now in a day rests it until tomorrow; put off on three different days, it moves to the Stuck shelf. No penalty, and the task stays on the list.',
   input: z.object({ id: taskId }),
   output: z.object({ task: Task, next: Task.nullable() }),
   mutates: true,
@@ -467,7 +476,9 @@ export const setArea = defineAction({
     'Makes a to-do area or changes one: its name and colour. Use it when the owner says "make a Garden area" or "make Home green". Returns the area.',
   input: z.object({
     area: areaRef,
-    color: AreaColor.optional().describe('Its colour, by name; a free one when not given.'),
+    color: AreaColor.optional().describe(
+      'Its colour, by name; a free one when not given. Pick the nearest for a colour the owner names: green is sage or jade, red or pink is rose or berry, purple is orchid or indigo, brown is clay, yellow is sand or olive, grey is slate.',
+    ),
     minutes: z
       .int()
       .min(1)
@@ -656,9 +667,16 @@ export const fromPhoto = defineAction({
   description:
     'Looks at a photo (a messy room, a pile of mail) and answers a few tips and a list of tasks to pick from. Calls Claude, capped. The widget only.',
   input: z.object({
-    image: z.base64().max(Math.ceil((MAX_PHOTO_BYTES * 4) / 3) + 4).describe('The photo, base64.'),
+    image: z
+      .base64()
+      .max(Math.ceil((MAX_PHOTO_BYTES * 4) / 3) + 4)
+      .describe('The photo, base64.'),
     mediaType: z.enum(PHOTO_TYPES).describe('The photo type.'),
-    question: z.string().max(300).default('').describe('What the owner wants to know, if anything.'),
+    question: z
+      .string()
+      .max(300)
+      .default('')
+      .describe('What the owner wants to know, if anything.'),
   }),
   output: PhotoAdvice,
   mutates: true,

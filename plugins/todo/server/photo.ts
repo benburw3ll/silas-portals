@@ -13,7 +13,10 @@ export interface PhotoInput {
   source: 'widget' | 'telegram'
 }
 
-export async function adviseFromPhoto(_ctx: PluginContext, _input: PhotoInput): Promise<PhotoAdvice> {
+export async function adviseFromPhoto(
+  _ctx: PluginContext,
+  _input: PhotoInput,
+): Promise<PhotoAdvice> {
   await Promise.resolve()
   throw new Error('photo: not built yet')
 }

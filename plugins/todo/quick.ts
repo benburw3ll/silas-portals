@@ -12,10 +12,8 @@ export interface QuickAdd {
 }
 
 const TAG = /(?:^|\s)#([\p{L}\p{N}][\p{L}\p{N}_-]{0,39})/u
-const MINUTES =
-  /(?:^|\s)(?:for\s+)?(\d{1,3})\s*(?:m|min|mins|minute|minutes)\b\.?/iu
-const HOURS =
-  /(?:^|\s)(?:for\s+)?(\d{1,2}(?:\.\d{1,2})?)\s*(?:h|hr|hrs|hour|hours)\b\.?/iu
+const MINUTES = /(?:^|\s)(?:for\s+)?(\d{1,3})\s*(?:m|min|mins|minute|minutes)\b\.?/iu
+const HOURS = /(?:^|\s)(?:for\s+)?(\d{1,2}(?:\.\d{1,2})?)\s*(?:h|hr|hrs|hour|hours)\b\.?/iu
 
 /** Reads one line of quick add; null when nothing is left for a title. */
 export function parseQuickAdd(line: string): QuickAdd | null {
