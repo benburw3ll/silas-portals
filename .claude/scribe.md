@@ -30,7 +30,7 @@ Read `AGENTS.md` ("Terms", "Workflow") first. Memory notes from earlier sessions
 - **The Build order line** is the "Build order" row of the field table in `AGENTS.md` ("O1 = 1, N1–N6 = 2–7, O2–O4 = 8–10, O12 = 11, …": a range only where the codes run on). `outcome.mjs new` rewrites it; run `pnpm format` on `AGENTS.md` and `docs/ARCHITECTURE.md` afterwards.
 - **Versions:** no suffix is v1, the candidate the owner tests and what may be fixed in the testing week (N1–N5, O1–O4); `(v1.1)` is the next board (O5, O6); `(later)` and `(parked)` are Later (O7–O11). The Roadmap row repeats the suffix (`O5 Silas the coach (v1.1)`).
 - **The owner's profile README** (`benburw3ll/benburw3ll`) draws the outcomes from the milestones every three hours: a new milestone appears there by itself.
-- **The assayer's pulse:** `node .claude/skills/assayer/scripts/pulse.mjs` gives velocity and the buildable frontier; run it before picking what to file next and at the start of a findings run. The worker skill's helpers (`issue.sh`, `tick.sh`, `pr-brief.sh` in `~/.claude/skills/fable-automatic-worker/scripts`) still read and tick issues.
+- **The assayer's pulse:** `node .claude/skills/assayer/scripts/pulse.mjs` gives velocity and the buildable frontier; run it before picking what to file next and at the start of a findings run. The worker skill's helpers (`issue.sh`, `tick.sh`, `pr-brief.sh` in `~/.claude/skills/automatic-worker-lib/scripts`) still read and tick issues.
 
 ## Lore
 
@@ -40,4 +40,4 @@ Plain titles; one `**Lore:**` line per issue under the milestone line, flavour o
 
 `codex` and `codex: claimed` mean Codex owns the issue (AGENTS.md, "Codex one-offs"); the audit reads only those two. `codex-safe` marks a small, independent, well-specified one-off either agent may take. The Agent stays Claude and Claude may take it, until the Codex worker claims it by adding `codex` and `codex: claimed`; then the audit reports the label against Agent Claude, and you set Agent Codex from the Codex report. Add `codex-safe` when filing an issue that fits those three words; never to an issue in a dependency chain, an ADR, or anything that touches secrets, backups or money. A Claude issue whose dependency is `codex` is reported under Decide, never relabelled.
 
-Bugs from real use go in with the bug template and the `bug` label, no milestone needed. They are the only honest Codex backlog: when one passes the seven rules in AGENTS.md ("Codex one-offs"), it gets a **For Codex** section (scope, files, done criteria), the label `codex` and Agent Codex, and only the owner does that.
+Bugs from real use go in with the bug template and the `bug` label, no milestone needed. They are the only honest Codex backlog: when one fits AGENTS.md's "Codex one-offs" (small, independent, well-specified), it gets a **For Codex** section (scope, files, done criteria), the label `codex` and Agent Codex, and only the owner does that.
