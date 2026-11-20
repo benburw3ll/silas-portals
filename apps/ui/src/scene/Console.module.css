@@ -227,8 +227,6 @@ button.ticker {
   flex-direction: column;
   min-height: 0;
   overflow: hidden auto;
-  scrollbar-color: var(--wb-track) transparent;
-  scrollbar-width: thin;
 }
 
 /* A row (#749): its value sits at the right when it fits beside the name, else on the row's next
@@ -312,6 +310,30 @@ button.ticker {
   overflow-y: auto;
   padding: 0 20px 20px;
   border-top: 1px solid var(--wb-window-border);
+}
+
+/* One thin bar, no arrows, in the console's colours, for the rail's rows and the Overview (#825),
+   as a body in the pane has (widget/focus.module.css). Neither scrollbar-width nor scrollbar-color
+   is set: either makes Chromium drop these rules, and WebView2 then draws the system's bar. */
+.rows::-webkit-scrollbar,
+.pane::-webkit-scrollbar {
+  width: 6px;
+}
+
+.rows::-webkit-scrollbar-track,
+.pane::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.rows::-webkit-scrollbar-thumb,
+.pane::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.16);
+}
+
+.rows::-webkit-scrollbar-thumb:hover,
+.pane::-webkit-scrollbar-thumb:hover {
+  background: rgb(255 255 255 / 0.26);
 }
 
 .paneHead {
