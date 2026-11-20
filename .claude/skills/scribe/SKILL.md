@@ -48,7 +48,7 @@ The board is read many times a day by agents that pay for every line, so the scr
 
 1. Run `audit.mjs --brief`, then `audit.mjs` for any group with more than three lines. Read the whole report; it is short.
 2. Apply the mechanical part: `audit.mjs --fix`. It adds open issues to the Project, marks closed ones Done, sets Build order from the milestone, sets Version from the milestone title and the labels (`references/outcome-shape.md`, "Versions"; a hand-set Version is put back), fills Agent, and marks In Progress what has an open PR. Nothing else. A `later` or `parked` issue never holds its outcome's "done when" open.
-3. Work the **Write** list yourself: rewrite stale bodies (`gh api -X PATCH repos/benburw3ll/silas-portals/issues/<n> -F body=@file`), fix the Roadmap table's Status cells (a docs PR), set missing Areas (`place.mjs`), tick or explain the boxes of closed issues. Each is minutes; do them, don't list them. Briefs of v1.1 and Later issues are rewritten when their outcome is next, not before (the audit counts them under "Also"; `--json` lists them as `laterRewrites`).
+3. Work the **Write** list yourself: rewrite stale bodies (`gh api -X PATCH repos/benburw3ll/silas-portals/issues/<n> -F body=@file`), fix the Roadmap table's Status cells (the change rides in the session's one PR (AGENTS.md, "Docs and chores ride along")), set missing Areas (`place.mjs`), tick or explain the boxes of closed issues. Each is minutes; do them, don't list them. Briefs of v1.1 and Later issues are rewritten when their outcome is next, not before (the audit counts them under "Also"; `--json` lists them as `laterRewrites`).
 4. Hand the **Decide** list to the owner as it is: closing a milestone, an issue open but Done, a dependency pointing at later work, a Claude issue waiting on one Codex owns, a name in a public issue, Codex versus Claude. Never make those calls. A call that needs more than a line becomes a draft titled `Decide: …`, `Do: …`, `Check: …` or `Confirm: …` (Status Needs Benny) with the recommendation, the alternatives, the consequences and when it is needed; the audit leaves those out of its lore check.
 5. **Lore**: a story word in a spec gets moved to the Lore line (edit the body); the rest is the lorekeeper's and the owner's.
 6. **Tidy** is housekeeping for worktrees and branches this machine no longer needs; other sessions' worktrees stay.
@@ -70,7 +70,7 @@ Bugs from real use go in with the bug template and the `bug` label, no milestone
 
 ## 3. Shape an outcome
 
-A new milestone, or an old one whose issues no longer add up to its "done when": `references/outcome-shape.md`. `outcome.mjs new` makes the milestone, the Roadmap row and the Build order line together; the paragraph under the table, the docs PR and the issues follow, and `audit.mjs --fix` renumbers the Project.
+A new milestone, or an old one whose issues no longer add up to its "done when": `references/outcome-shape.md`. `outcome.mjs new` makes the milestone, the Roadmap row and the Build order line together; the paragraph under the table (a docs change that rides in the session's one PR) and the issues follow, and `audit.mjs --fix` renumbers the Project.
 
 ## 4. A findings run
 
