@@ -3,7 +3,7 @@
 // Shapes a new outcome in one step (references/outcome-shape.md): creates the GitHub milestone
 // from the description file (one paragraph of why, then "**Done when:** …"), inserts its Roadmap
 // row after the given outcome in docs/ARCHITECTURE.md with Status Planned, and rewrites the Build
-// order line in AGENTS.md ("O1 = 1, N1–N6 = 2–7, O2–O11 = 8–17") from the table's new order. The
+// order line in AGENTS.md ("O1 = 1, N1–N6 = 2–7, O2–O4 = 8–10, O12 = 11, …") from the table's new order. The
 // docs change is a diff in this checkout for the session's one PR; the Project's Build orders are renumbered
 // by the next `audit.mjs --fix`. --dry-run prints the row and the line and creates nothing.
 //
@@ -56,13 +56,19 @@ arch = arch.replace(lineOf + '\n', lineOf + '\n' + row + '\n')
 
 const codes = [...road.order.keys()]
 codes.splice(codes.indexOf(after) + 1, 0, code)
-const lanes = codes.filter((c) => c.startsWith('N'))
-const outcomes = codes.filter((c) => c.startsWith('O'))
+// The line walks the table in its order and names each run: a range only where the codes are
+// consecutive too (O2, O3, O4 at 8, 9, 10 is "O2–O4 = 8–10"), else one entry per outcome
+// ("O12 = 11"). The table's order isn't numeric, so a range per letter named the wrong outcomes (#775).
+const runs = []
+for (const c of codes) {
+  const last = runs.at(-1)
+  const prev = last?.at(-1)
+  if (prev && prev[0] === c[0] && Number(c.slice(1)) === Number(prev.slice(1)) + 1) last.push(c)
+  else runs.push([c])
+}
 const at = (c) => codes.indexOf(c) + 1
 const span = (list) => (list.length > 1 ? `${list[0]}–${list.at(-1)} = ${at(list[0])}–${at(list.at(-1))}` : `${list[0]} = ${at(list[0])}`)
-// The lane sits inside the O list in the table (O1, then N1…, then O2…), so the line names three runs.
-const o1 = outcomes[0]
-const line = `${o1} = ${at(o1)}, ${span(lanes)}, ${span(outcomes.slice(1))}`
+const line = runs.map(span).join(', ')
 const agentsPath = join(docs, 'AGENTS.md')
 let agents = readFile(agentsPath)
 const old = /The outcome's place in the Roadmap: [^|]*?(?=\s*\|)/.exec(agents)

@@ -7,7 +7,7 @@ An outcome is a GitHub milestone whose issues are its work list. Four places des
 | The milestone                           | Title `O12 · Plain name` (or `N5 · …` for a next-up lane step). Description: one paragraph of why, then **Done when:** one sentence the owner can check. |
 | `docs/ARCHITECTURE.md`, "Roadmap"       | One row: code and name, the outcome in one line, its Status (Planned, Started, In progress, Done <date>, Later, Parked). The table's order is the build order. |
 | The Project                             | Every issue in it has Area, Version, Agent, Status and the milestone's Build order.                                                                       |
-| `AGENTS.md`, "Picking work"             | The Build order line ("O1 = 1, N1–N4 = 2–5, O2–O11 = 6–15") when the numbering changes.                                                                 |
+| `AGENTS.md`, "Picking work"             | The Build order line in the table's order ("O1 = 1, N1–N6 = 2–7, O2–O4 = 8–10, O12 = 11, …": a range only where the codes run on too) when the numbering changes. |
 
 ## Steps for a new outcome
 
