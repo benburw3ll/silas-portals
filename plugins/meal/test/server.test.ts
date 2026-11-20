@@ -571,6 +571,20 @@ describe('writing', () => {
     ).toMatchObject({ week: '2026-03-02', cur: 'Wed', date: '2026-03-04' })
   })
 
+  it('starts an every-so-many-days pin added before 04:00 on the meal day in progress', async () => {
+    const s = await setup()
+    const at = { now: new Date('2026-03-05T02:00:00.000Z'), owner: { timeZone: 'UTC' } }
+    await s.run(
+      'meal.change_plan',
+      { changes: [{ op: 'add_pin', text: 'Zinc (1 tab)', everyDays: 2 }] },
+      at,
+    )
+    const out = (await s.run('meal.plan', {}, at)) as {
+      plan: { pins: { name: string; start?: string }[] }
+    }
+    expect(out.plan.pins.find((p) => p.name === 'Zinc (1 tab)')?.start).toBe('2026-03-04')
+  })
+
   it('turns the day at 04:00 on the owner’s clock on the morning the clocks go forward', async () => {
     const s = await setup()
     // Sunday 2026-03-08 in New York: 02:00 skips to 03:00, so 04:30 local is 08:30 UTC and only

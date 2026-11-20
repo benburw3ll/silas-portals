@@ -566,7 +566,11 @@ export function mealPlugin() {
         // Held while it reads and saves, so an AI edit or a PDF can't start on the old plan.
         editing = true
         try {
-          const { plan: next, summary } = applyChanges(await readPlan(ctx), changes, ctx.dayOf())
+          const { plan: next, summary } = applyChanges(
+            await readPlan(ctx),
+            changes,
+            calendarDay(ctx),
+          )
           await replacePlan(ctx, next, 'change')
           ctx.log.info(
             { changes: changes.length, foods: next.foods.length, folders: next.folders.length },
