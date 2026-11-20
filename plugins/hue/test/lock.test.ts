@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { cue, lights as lightsList, lock, unlock } from '../contract.ts'
 import { huePlugin } from '../server/index.ts'
 import { xyFor } from '../server/paint.ts'
-import { holds, lockRooms, locks } from '../server/schema.ts'
+import { holds, keptLights, lockRooms, locks } from '../server/schema.ts'
 import { fakeBridge, secrets, type FakeGroup, type FakeLight } from './fake-bridge.ts'
 
 const T0 = new Date('2026-03-01T12:00:00.000Z')
@@ -698,5 +698,103 @@ describe('back after with two holders (#672)', () => {
     s.state('21').on = false
     await s.poll(at(3))
     expect(s.state('21').on).toBe(true)
+  })
+})
+
+describe('a light unreachable through its restore (#656)', () => {
+  const ORIGINAL = { on: true, bri: 200, colormode: 'ct', ct: 300, xy: [0.45, 0.41] }
+  const DAY = 24 * 60
+
+  /** Room A locked at once, light 21 unplugged, unlocked at 1 and given up on at 12. */
+  async function givenUp() {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
+    expect(s.state('21').xy).toEqual(RED)
+    s.state('21').reachable = false
+    // Light 23 is reachable but never takes its restore: not kept (no write every poll).
+    s.bridge.refuse.add('/lights/23/state')
+    await s.run('hue.unlock', { key: KEY_A }, at(1))
+    await s.poll(at(2))
+    await s.poll(at(3))
+    await s.poll(at(12))
+    s.bridge.refuse.delete('/lights/23/state')
+    expect(await s.db.select().from(lockRooms)).toEqual([])
+    expect(await s.db.select().from(locks)).toEqual([])
+    return s
+  }
+
+  it('keeps only the unreachable light, and puts it back once when it returns', async () => {
+    const s = await givenUp()
+    const kept = await s.db.select().from(keptLights)
+    expect(kept.map((k) => [k.light, k.snapshot])).toEqual([['21', ORIGINAL]])
+    // Still unplugged: nothing is written and the row stays.
+    let n = s.puts().length
+    await s.poll(at(DAY))
+    expect(s.putsSince(n)).toEqual([])
+    expect(await s.db.select().from(keptLights)).toHaveLength(1)
+    // Back, still showing the lock's red: one write to its state from before the lock.
+    s.state('21').reachable = true
+    n = s.puts().length
+    await s.poll(at(DAY + 1))
+    expect(s.putsSince(n).map((c) => [c.path, c.body])).toEqual([
+      ['/lights/21/state', { on: true, bri: 200, ct: 300, transitiontime: 20 }],
+    ])
+    expect(s.state('21').ct).toBe(300)
+    expect(await s.db.select().from(keptLights)).toEqual([])
+    // Dropped: a later poll writes it no more.
+    n = s.puts().length
+    await s.poll(at(DAY + 2))
+    expect(s.putsSince(n)).toEqual([])
+  })
+
+  it('leaves a light changed by hand after it returned as it was set, and drops the row', async () => {
+    const s = await givenUp()
+    s.state('21').reachable = true
+    await s.run('hue.apply', { kind: 'light', id: '21', ct: 450 }, at(DAY))
+    const n = s.puts().length
+    await s.poll(at(DAY + 1))
+    expect(s.putsSince(n)).toEqual([])
+    expect(s.state('21').ct).toBe(450)
+    expect(await s.db.select().from(keptLights)).toEqual([])
+  })
+
+  it('drops a kept state after a week when its light never returns, with nothing written', async () => {
+    const s = await givenUp()
+    const n = s.puts().length
+    await s.poll(at(12 + 7 * DAY - 1))
+    expect(await s.db.select().from(keptLights)).toHaveLength(1)
+    await s.poll(at(12 + 7 * DAY))
+    expect(await s.db.select().from(keptLights)).toEqual([])
+    s.state('21').reachable = true
+    await s.poll(at(12 + 7 * DAY + 1))
+    expect(s.putsSince(n)).toEqual([])
+    expect(s.state('21').xy).toEqual(RED)
+  })
+
+  it('gives a new lock on the light the kept state as its original, not the red it shows', async () => {
+    const s = await givenUp()
+    await s.run('hue.lock', { lights: ['21'], key: KEY_B, fadeMinutes: 0 }, at(DAY))
+    const set = (await s.db.select().from(lockRooms)).find((r) => r.room.startsWith('set-'))
+    expect(set?.snapshot).toEqual({ '21': ORIGINAL })
+    // The lock's snapshot owes it now: the kept row went with the lock's write.
+    expect(await s.db.select().from(keptLights)).toEqual([])
+    // Back and released: put back to its state from before the first lock.
+    s.state('21').reachable = true
+    await s.run('hue.unlock', { key: KEY_B }, at(DAY + 1))
+    expect(s.state('21').ct).toBe(300)
+    expect(s.state('21').colormode).toBe('ct')
+  })
+
+  it('keeps the row when the write back is refused, and puts the light back on a later poll', async () => {
+    const s = await givenUp()
+    s.state('21').reachable = true
+    s.bridge.refuse.add('/lights/21/state')
+    await s.poll(at(DAY))
+    expect(s.state('21').xy).toEqual(RED)
+    expect(await s.db.select().from(keptLights)).toHaveLength(1)
+    s.bridge.refuse.delete('/lights/21/state')
+    await s.poll(at(DAY + 1))
+    expect(s.state('21').ct).toBe(300)
+    expect(await s.db.select().from(keptLights)).toEqual([])
   })
 })

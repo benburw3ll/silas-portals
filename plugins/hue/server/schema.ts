@@ -71,6 +71,28 @@ export const locks = sqliteTable('hue_locks', {
 })
 
 /**
+ * A light's saved state kept after its restore gave up while it was unreachable (#656): one row
+ * per light id, until the poll sees it reachable again (then it is put back, if it still reads as
+ * it did when kept, and the row goes), a new lock takes it as its original, or `until` passes.
+ * Ids, times and numbers only.
+ */
+export const keptLights = sqliteTable('hue_kept_lights', {
+  /** The bridge's light id. */
+  light: text('light').primaryKey(),
+  /** The light as it was before the lock: what goes back. */
+  snapshot: text('snapshot', { mode: 'json' }).$type<SnapLight>().notNull(),
+  /**
+   * The light's last reading when it was kept (what the lock left on it): a light that returns
+   * reading anything else was changed since and is left alone. Never written to a light.
+   */
+  seen: text('seen', { mode: 'json' }).$type<SnapLight>().notNull(),
+  /** UTC. */
+  keptAt: text('kept_at').notNull(),
+  /** UTC: when the row goes, back or not. */
+  until: text('until').notNull(),
+})
+
+/**
  * A locked room's one snapshot (#489), taken before its first lock changed any light and kept
  * until its last lock ends and the room is put back: JSON `{ "<light id>": SnapLight }`.
  */
