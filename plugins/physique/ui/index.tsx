@@ -22,7 +22,7 @@ import {
   type CompactLine,
   type Tone,
 } from '@silas/ui'
-import { useState, type ClipboardEvent, type CSSProperties, type ReactNode } from 'react'
+import { useState, type ClipboardEvent, type CSSProperties } from 'react'
 import type { z } from 'zod'
 import {
   addCheckin,
@@ -34,21 +34,18 @@ import {
   judgeAppearance,
   MAX_JUDGE_PHOTOS,
   MAX_JUDGE_REFERENCES,
-  photo,
   setCompare,
   setPrompt,
   updated,
   type Dashboard,
 } from '../contract.ts'
 import { imagesOf, prepare } from './images.ts'
+import { count, Enlarged, Fold, inZone, muted, row, TALL, Thumb, type Photo } from './parts.tsx'
+import { ProgressSection } from './progress.tsx'
 
 type Data = z.output<typeof Dashboard>
 type Checkin = Data['checkins'][number]
-type Photo = Checkin['photos'][number]
 type Note = { text: string; tone: Tone } | null
-
-/** Intl's options for the owner's time zone, or the screen's own until the profile is in. */
-const inZone = (timeZone: string | undefined) => (timeZone === undefined ? {} : { timeZone })
 
 /** v0.1's score colours: green from 8, blue from 6, orange from 5, red below. */
 export function scoreTone(v: number): Tone {
@@ -64,14 +61,10 @@ export function focusFor(data: Data, index: number): string[] {
   return (judged.at(-1)?.focus ?? data.defaultFocus).slice(0, 3)
 }
 
-const row: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }
-const muted: CSSProperties = { fontSize: 11, color: 'var(--wb-text-muted)', margin: '4px 2px' }
 const tone = (t: Tone): CSSProperties => ({ color: `var(--wb-tone-${t}-to)`, fontSize: 11 })
 const unitWord = (u: Data['unit']) => (u === 'lb' ? 'lb' : 'kg')
 /** A score as the mockup writes it: one decimal, "8.0" rather than "8". */
 const score = (v: number) => v.toFixed(1)
-/** "1 photo", "3 photos": the word agrees with its number (#842). */
-const count = (n: number, one: string) => `${String(n)} ${one}${n === 1 ? '' : 's'}`
 /** The widget's width: the dock column's (docs/design/v1-screens.md section 2). */
 const WIDTH = 340
 
@@ -293,6 +286,10 @@ function Main(props: {
           {note.text}
         </p>
       )}
+      {/* Body change week by week (#942): open on the portal's page, one closed line on the desktop. */}
+      <Fold title="Progress" open={page}>
+        <ProgressSection checkins={data.checkins} />
+      </Fold>
       {page && looks}
       <Fold title="More">
         {!page && looks}
@@ -484,19 +481,6 @@ function WeightDelta(props: {
   return <p style={tone(d <= 0 ? 'good' : 'warn')}>{text}</p>
 }
 
-function Fold(props: { title: string; open?: boolean; children: ReactNode }) {
-  return (
-    <details open={props.open} style={{ marginTop: 8 }}>
-      <summary
-        style={{ cursor: 'pointer', fontSize: 11, fontWeight: 700, color: 'var(--wb-text-muted)' }}
-      >
-        {props.title}
-      </summary>
-      <div style={{ marginTop: 6 }}>{props.children}</div>
-    </details>
-  )
-}
-
 const ADVICE: [keyof NonNullable<Checkin['advice']>, string, Tone][] = [
   ['physique_notes', 'Physique', 'warn'],
   ['priorities', 'Priorities', 'good'],
@@ -527,60 +511,6 @@ function AdviceCards({ advice }: { advice: NonNullable<Checkin['advice']> }) {
         )
       })}
     </>
-  )
-}
-
-/** A tall tile in the body's row of three: the column's third, at 4:5. */
-const TALL: CSSProperties = {
-  width: '100%',
-  aspectRatio: '4 / 5',
-  objectFit: 'cover',
-  borderRadius: 8,
-  background: 'var(--wb-control-bg)',
-}
-
-/** One photo, loaded through physique.photo: the thumbnail if there is one, else the larger copy. */
-function Thumb(props: {
-  photo: Photo
-  size?: 'thumb' | 'tall' | 'view'
-  title?: string
-  onClick?: () => void
-}) {
-  const p = props.photo
-  const id = props.size === 'view' ? (p.view ?? p.original) : (p.thumb ?? p.view ?? p.original)
-  const img = useQuery(photo, { id })
-  const style: CSSProperties =
-    props.size === 'view'
-      ? { maxWidth: '100%', maxHeight: 420, borderRadius: 8 }
-      : props.size === 'tall'
-        ? { ...TALL, display: 'block', cursor: 'pointer' }
-        : { width: 56, height: 70, objectFit: 'cover', borderRadius: 8, cursor: 'pointer' }
-  if (img.data === undefined)
-    return <div style={{ ...style, background: 'var(--wb-control-bg)' }} />
-  return (
-    <img
-      src={`data:${img.data.type};base64,${img.data.data}`}
-      alt={props.title ?? p.name}
-      title={props.title ?? p.name}
-      style={style}
-      onClick={props.onClick}
-    />
-  )
-}
-
-/** One photo enlarged in place, with a Close button. */
-function Enlarged(props: { photo: Photo; onClose: (p: null) => void }) {
-  return (
-    <div role="dialog" aria-label={props.photo.name} style={{ marginTop: 8 }}>
-      <Thumb photo={props.photo} size="view" />
-      <Button
-        onClick={() => {
-          props.onClose(null)
-        }}
-      >
-        Close
-      </Button>
-    </div>
   )
 }
 
