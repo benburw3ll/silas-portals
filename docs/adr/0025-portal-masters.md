@@ -24,14 +24,14 @@ Since #140 (PR #241), a message carries only the tools of the portals it touches
 
 **The six parts**
 
-| Part        | What it holds                                                                                                                     | Shipped as                                      |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| **knows**   | Catalog entries (#106); `dailyLine(day)`, one line of at most 140 characters or null; an optional `met(want, day)`, true or false | Hooks: deterministic, its own tables only       |
-| **wants**   | Goals as a zod object. Each field is a number, a switch, an enum or a time of day (`HH:MM`), with a `.describe()`                 | Every field "no goal" (`null` or off)           |
-| **watches** | Default automations in #109's shape                                                                                               | Off; empty until #109                           |
-| **nudges**  | Nudge definitions in #145's shape, or an end-of-day check-in that only the evening wrap-up offers, as a button (#147)             | Off                                             |
-| **may**     | `auto`, `ask` or `never` for each of the plugin's own actions                                                                     | Read actions `auto`; writes `ask`, never `auto` |
-| **learns**  | Whether memory facts may be filed under the portal (#150), and which of its nudges' outcomes are tracked (#146)                   | The plugin's choice; the owner's switch wins    |
+| Part        | What it holds                                                                                                                                                          | Shipped as                                      |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| **knows**   | Catalog entries (#106); `dailyLine(day)`, one line of at most 140 characters or null; an optional `met(want, day)`, true or false                                      | Hooks: deterministic, its own tables only       |
+| **wants**   | Goals as a zod object. Each field is a number, a switch, an enum or a time of day (`HH:MM`), with a `.describe()`. A portal reads its own through `ctx.wants()` (#683) | Every field "no goal" (`null` or off)           |
+| **watches** | Default automations in #109's shape                                                                                                                                    | Off; empty until #109                           |
+| **nudges**  | Nudge definitions in #145's shape, or an end-of-day check-in that only the evening wrap-up offers, as a button (#147)                                                  | Off                                             |
+| **may**     | `auto`, `ask` or `never` for each of the plugin's own actions                                                                                                          | Read actions `auto`; writes `ask`, never `auto` |
+| **learns**  | Whether memory facts may be filed under the portal (#150), and which of its nudges' outcomes are tracked (#146)                                                        | The plugin's choice; the owner's switch wins    |
 
 Nothing that writes ships as `auto`, in line with rule 12 in `AGENTS.md`: what a portal ships starts off. So #143's example of `hue.set` as `auto` ships as `ask`.
 

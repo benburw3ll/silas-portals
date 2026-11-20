@@ -40,7 +40,7 @@ import {
 import type { Subscriber } from '../events/delivery.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import { errFields, type Logger } from '../log.ts'
-import { coreActionMay, mayOf } from '../masters/masters.ts'
+import { cleanValues, coreActionMay, mayOf, wantsOf } from '../masters/masters.ts'
 import type { NudgeEngine } from '../nudges/engine.ts'
 import { ProposalError, type ProposalService } from '../proposals/service.ts'
 import type { SecretStore } from '../secrets/store.ts'
@@ -314,6 +314,7 @@ export class PluginHost {
   readonly #extra: readonly ActionSource[]
   readonly #audit: CallAudit | null
   readonly #ownerMay: (action: string, portal?: string) => Promise<May | undefined>
+  readonly #ownerWants: (portal: string) => Promise<Record<string, unknown>>
   readonly #now: () => Date
   readonly #stopping = new AbortController()
   readonly #watchers = new Set<CallWatcher>()
@@ -357,6 +358,11 @@ export class PluginHost {
        * `portal`, the value that portal's master holds for core's action it names (ADR-0037).
        */
       ownerMay?: (action: string, portal?: string) => Promise<May | undefined>
+      /**
+       * A portal's own wants (#683), the owner's values over its master's "no goal", read afresh.
+       * The shipped "no goal" when unset.
+       */
+      ownerWants?: (portal: string) => Promise<Record<string, unknown>>
       now?: () => Date
     },
   ) {
@@ -377,6 +383,12 @@ export class PluginHost {
     this.#extra = deps.extraActions ?? []
     this.#audit = deps.audit ?? null
     this.#ownerMay = deps.ownerMay ?? (() => Promise.resolve(undefined))
+    this.#ownerWants =
+      deps.ownerWants ??
+      ((portal) => {
+        const master = registry.plugins.find((p) => p.manifest.id === portal)?.manifest.master
+        return Promise.resolve(wantsOf(master, cleanValues({})))
+      })
     this.#now = deps.now ?? (() => new Date())
   }
 
@@ -454,6 +466,8 @@ export class PluginHost {
         return { name, timeZone, units }
       },
       dayOf: (at = this.#now()) => dayKey(at, this.#profile().timeZone),
+      // Its own wants only: the id is the context's, never the caller's to choose.
+      wants: async () => await this.#ownerWants(pluginId),
       emit: <P extends z.ZodType>(event: EventContract<P>, payload: z.input<P>) => {
         if (ownerOf(event.topic) !== pluginId || this.registry.event(event.topic) !== event) {
           throw new Error(`"${pluginId}" can't emit "${event.topic}": it isn't one of its events.`)

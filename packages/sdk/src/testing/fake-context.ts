@@ -24,6 +24,8 @@ import { SECRET_NAME, type PluginSecrets } from '../secrets.ts'
 export interface FakeContextOptions {
   now?: Date
   owner?: Partial<OwnerInfo>
+  /** What ctx.wants() answers (#683): the portal's wants as the owner set them. `{}` by default. */
+  wants?: Record<string, unknown>
   /** ctx.dataHome; null by default. */
   dataHome?: string | null
   /** What ctx.ai.ask answers; a short fixed reply by default. */
@@ -325,6 +327,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     now: () => now,
     owner: () => owner,
     dayOf: (at = now) => new Intl.DateTimeFormat('en-CA', { timeZone: owner.timeZone }).format(at),
+    wants: () => Promise.resolve({ ...opts.wants }),
     // Checked as core checks it. Core logs and drops a payload outside its schema; this throws, so
     // the plugin's tests catch it.
     emit: (event, payload) => {

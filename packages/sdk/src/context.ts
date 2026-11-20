@@ -53,6 +53,12 @@ export interface PluginContext {
   owner(): OwnerInfo
   /** The owner's calendar day (YYYY-MM-DD) at `at`, now by default: the key for daily records. */
   dayOf(at?: Date): string
+  /**
+   * The portal's own wants (ADR-0025, #683): the owner's values over the shipped "no goal", read
+   * afresh on each call, so a value changed in the hub shows on the next one. `{}` for a portal
+   * without wants; never another portal's. Never log a want's value.
+   */
+  wants(): Promise<Record<string, unknown>>
   /** Publishes one of this plugin's own events. The payload is checked against its schema. */
   emit<P extends z.ZodType>(event: EventContract<P>, payload: z.input<P>): void
   /**
