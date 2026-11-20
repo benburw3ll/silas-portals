@@ -46,3 +46,4 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0038](0038-the-console-and-pinned-bodies.md)         | The console gate style, and bodies kept open on the desktop               | Accepted for building; amends 0030; amended by 0039 and 0040               |
 | [0039](0039-the-console-is-the-only-desktop.md)       | The console is the only desktop                                           | Accepted 2026-11-19; supersedes 0010 as the owner-facing mode, amends 0038 |
 | [0040](0040-one-list-for-what-sits-on-the-desktop.md) | One list for what sits on the desktop                                     | Accepted for building; amends 0032 and 0038                                |
+| [0041](0041-photos-keeps-every-door-photo.md)         | Photos keeps every door photo, with a copy in a folder of its own         | Accepted 2026-11-19; narrows 0013 (a folder per portal) and #746           |
