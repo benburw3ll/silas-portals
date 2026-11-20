@@ -60,11 +60,26 @@ Once a week Physique asks through the door for a photo taken right then, at a mo
 - **A refusal:** if Claude declines with the references, it is asked again without them, and the result says so (v0.1's `ref_note`).
 - **The result:** scores are mapped onto v0.1's six categories, clamped to 0–10 and rounded to one decimal with halves to even. The check-in becomes `reviewed`, its focus is the first 3 priorities, and the advice is stored as v0.1's `ai`.
 
+## Progress (#942)
+
+Physique reads how the body changes week by week, passively, from what is already logged.
+
+- **The weeks:** `physique.progress` (a Claude tool) answers every week, Monday to Sunday by the owner's days, from the first check-in or weigh-in to the newest, the empty weeks between included. A week's weight is the average of the Weight portal's weigh-ins that week (through core, `uses: ['weight.history']`), else of the check-ins' weights, in the owner's unit; its scores are its newest judged check-in's; it counts its check-ins' photos. When the Weight portal is off or can't be read, the check-ins' weights are used, silently.
+- **The changes:** to the newest week with data, over 1, 4 and 12 weeks where the first week is that far back, and since the first week: weight (and per week) and the scores by category, null where an end has none. One deterministic line under 140 characters, such as "Weight −1.8 lb over 4 weeks (−0.5/week) · Overall 6 → 7 over 12 weeks".
+- **The read:** `physique.readProgress` takes a week's newest check-in with photos and compares it with the newest check-in with photos at least 21 days older (about a month back) and the first check-in with photos, at most two, newest first. With no photos that week it answers `no-photos`, with nothing earlier `no-earlier`, and sends nothing. Otherwise one `ctx.ai` call (`server/progress-read.ts`) gets the photos and the weeks in numbers, and its read (what changed by region, how it fits the weight trend, how sure it is and what to focus on next) is saved for its week, replacing an earlier read of that week, then `physique.progressRead` is sent.
+- **When:** the job `physique.progress` runs Mondays at 05:00 in the owner's zone, and catches up after the hub was off. It reads the week just ended once, only if that week had a check-in with photos and has no read yet. The widget's Read now reads on the owner's press.
+- **Cost:** at most one Sonnet call a week from the job, about what a Judge me costs, always inside the AI caps (ADR-0023). A read the caps refuse is logged by its state and not tried again by the job.
+- **The switch:** on by default; `physique.setProgressAuto { on }` (the widget's switch) turns the weekly job off. Read now still works.
+- **Silas:** the master's charter says Physique knows the weekly progress, and on the day a read lands the daily line is the trend line instead of the last check-in, with no AI.
+
 ## Actions, events and jobs
 
 | Name                                              | What                                                                                                                                                                                                                                             |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `physique.checkins { limit? }`                    | v0.1's `physique_checkins`: the newest check-ins by date (default 5, 1–20) with photo counts, never the photos. A Claude tool.                                                                                                                   |
+| `physique.checkins { limit? }`                    | v0.1's `physique_checkins`: the newest check-ins by date (default 5, 1–20) with photo counts, never the photos, and the weight in the owner's unit. A Claude tool.                                                                               |
+| `physique.progress { weeks? }`                    | Body change over time (#942): the weeks (default 12, up to 104), the changes, the line, the newest read and up to 12 earlier ones, and the switch. A Claude tool.                                                                                |
+| `physique.readProgress { weekOf? }`               | The weekly read of a week (default: the newest week with photos). `{ read, reason, usd }`. Not a tool.                                                                                                                                           |
+| `physique.setProgressAuto { on }`                 | Whether the Monday read runs by itself. Not a tool.                                                                                                                                                                                              |
 | `physique.dashboard {}`                           | Everything the widget shows. Not a tool.                                                                                                                                                                                                         |
 | `physique.photo { id }`                           | One image as base64, for the widget. Not a tool.                                                                                                                                                                                                 |
 | `physique.addCheckin { weight?, note, photos }`   | A check-in in v0.1's shape: today, its local `saved_at`, the weight in lbs (50–700, entered in the owner's unit), photos as `photos\<yyyyMMdd-HHmmss>-<n>.<ext>`.                                                                                |
@@ -80,6 +95,8 @@ Once a week Physique asks through the door for a photo taken right then, at a mo
 | `physique.appearance` (every minute)              | The appearance check's draw, ask and misses, as above. Quiet, no catch-up.                                                                                                                                                                       |
 | `physique.appearanceAsk`                          | Alert: the appearance check's ask, with Not now. Key `appearance:<week>:<attempt>`, ids only.                                                                                                                                                    |
 | `physique.appearanceChecked`                      | Named event, not retained: an appearance check was asked, answered, missed or not asked. `{ weekOf, attempt, state, askedAt, answeredAt, at }` (`weekOf` is the week's Monday), never a score, a note, a photo or the moment before it is asked. |
+| `physique.progress` (Mondays 05:00, catches up)   | The weekly read of the week just ended, as above.                                                                                                                                                                                                |
+| `physique.progressRead`                           | Named event, not retained: a weekly read was saved. `{ weekOf, at }`, never a score, a note or a photo.                                                                                                                                          |
 
 Every action that changes something is `mutates` and `tool: false`.
 
@@ -87,7 +104,8 @@ Every action that changes something is `mutates` and `tool: false`.
 
 - **`physique_checkins` and `physique_inspiration`:** v0.1's entries as JSON, in its order.
 - **`physique_files`:** v0.1's path of each image (`photos/…`, `inspiration/…`, `inspiration/archive/…`) and its blobs: the original, the 1024 px copy and the thumbnail.
-- **`physique_settings`:** Compare, the prompts and v0.1's overrides (the old consent columns, unused since #756).
+- **`physique_settings`:** Compare, the prompts, the weekly read's switch (`progress_auto`, null meaning on) and v0.1's overrides (the old consent columns, unused since #756).
+- **`physique_progress_reads`:** one row per week read (#942): `week_of` (the Monday), `data` (the read as the contract's `ProgressRead` JSON), `judged_at` (UTC) and `model`.
 - **`physique_appearance`:** one row per appearance ask: `week`, `attempt` (1 or 2), `due_at` (the drawn moment, UTC), `asked_at`, `answered_at`, `state` (`drawn`, `asked`, `answered`, `missed`, `not_asked`), `photo` (a `physique_files` path), and the judgement's columns (#687).
 - **Images** live in `<data home>\blobs\physique\`. Core's nightly backup covers the database, not `blobs\`: set an export folder for a second copy.
 - **Logs** carry counts, states and costs, never notes, prompts, scores or images.
