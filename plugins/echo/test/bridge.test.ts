@@ -408,7 +408,8 @@ describe('the Echo bridge and a Matter controller', () => {
     ).toEqual([])
     expect(handlers()).toEqual(before)
     expect(existsSync(join(process.env.APPDATA ?? '/nonexistent', 'matter'))).toBe(false)
-  })
+    // Three synchronous netstat runs: on a busy runner they outlast the 5 s default.
+  }, 30_000)
 
   it('reports failing with the cause when its port is in use (condition 12)', async () => {
     await handle?.stop()
