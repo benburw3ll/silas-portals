@@ -1,6 +1,6 @@
 # What Silas can connect today
 
-Silas earns its place when an answer needs more than one portal. This page lists the questions across portals that work today, what Silas gets for them, and where it falls short. Last checked with #207.
+Silas earns its place when an answer needs more than one portal. This page lists the questions across portals that work today, what Silas gets for them, and where it falls short. It is a dated snapshot: last checked with #207 on 2026-11-06, and not re-checked since.
 
 ## How a question reaches several portals
 

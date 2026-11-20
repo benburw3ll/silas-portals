@@ -50,7 +50,7 @@ Until now there were no types, tests, lint, formatting or CI. Several Claude ses
 - One branch per task. Sessions that may overlap work in their own git worktree.
 - Legacy fixes are verified from the main checkout (ADR-0002).
 - One PR per step, titled in Conventional Commits form (`feat(usage): …`, `fix(v0.1): …`), and squash-merged.
-- The agent merges once checks pass. Benny reviews at the end of each milestone.
+- The agent merges once checks pass. The owner reviews at the end of each milestone.
 - With no server-side protection, the hooks and this workflow are the protection.
 
 **Releases and licensing**

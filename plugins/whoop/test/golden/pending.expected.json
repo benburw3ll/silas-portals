@@ -1,6 +1,6 @@
 {
   "status": "ok",
-  "updated_at": "2026-11-04T18:40:36.8847126-06:00",
+  "updated_at": "2026-11-04T21:40:36.8847126-03:00",
   "recovery": {
     "score": null,
     "hrv_ms": {},
@@ -9,14 +9,14 @@
     "skin_temp_c": null,
     "score_state": "PENDING_SCORE",
     "cycle_id": 1101,
-    "created_at": "2026-04-02T12:00:00.000Z"
+    "created_at": "2026-04-02T10:00:00.000Z"
   },
   "strain": {
     "day_strain": {},
     "kilojoule": null,
     "avg_hr": null,
     "max_hr": null,
-    "cycle_start": "2026-04-02T04:00:00.000Z",
+    "cycle_start": "2026-04-02T02:00:00.000Z",
     "cycle_end": null,
     "score_state": "PENDING_SCORE"
   },

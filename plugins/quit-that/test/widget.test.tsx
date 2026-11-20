@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // The Quit That widget against a mock core, with synthetic habits.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { WidgetCompactContext } from '@silas/ui'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
@@ -132,24 +131,14 @@ const days = (ids: string[]) => ({
   })),
 })
 
-function show(mock: MockCore, compact = false) {
+function show(mock: MockCore) {
   client = mock.client({ plugin: 'quit-that' })
   const widget = (
     <CoreProvider client={client}>
       <Widget />
     </CoreProvider>
   )
-  render(
-    compact ? (
-      <WidgetCompactContext.Provider
-        value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
-      >
-        {widget}
-      </WidgetCompactContext.Provider>
-    ) : (
-      widget
-    ),
-  )
+  render(widget)
 }
 
 /** Opens a habit's row, as a click does. */
@@ -208,26 +197,6 @@ describe('the Quit That widget', () => {
       screen.getByRole('button', { name: 'Habit D: 2 today; Measuring, day 3 of 7' }),
     ).toBeTruthy()
     expect(screen.getByText('Measuring, day 3 of 7')).toBeTruthy()
-  })
-
-  it('shows the compact line: the longest streak and the first habit’s count today', async () => {
-    const d = board()
-    d.habits.push(...more(1))
-    show(
-      new MockCore().handle(dashboard, () => d),
-      true,
-    )
-    expect(await screen.findByText('28 days')).toBeTruthy()
-    expect(screen.getByText('Habit A · 2 today')).toBeTruthy()
-  })
-
-  it('shows "--" and "No data yet" in the compact line with no habits', async () => {
-    show(
-      new MockCore().handle(dashboard, () => ({ ...board(), habits: [] })),
-      true,
-    )
-    expect(await screen.findByText('No data yet')).toBeTruthy()
-    expect(screen.getByText('--')).toBeTruthy()
   })
 
   it('sets no width wider than the 340 px frame with five habits (jsdom cannot measure overflow)', async () => {

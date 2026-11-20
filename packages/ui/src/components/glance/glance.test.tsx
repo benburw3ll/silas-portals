@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Glance } from './Glance.tsx'
 import { glanceStateOf, type GlanceState } from './state.ts'
+import { isFigure, shortenWords } from './text.tsx'
 
 afterEach(cleanup)
 
@@ -101,6 +104,41 @@ describe('glance renderers', () => {
     expect(still.textContent).toContain('A Zorbulon, invented')
   })
 
+  it('a line view: a figure in the number face, a sentence in the UI face on two lines at most, whole on hover (#749)', async () => {
+    // A figure beside its state, as the compact line.
+    const figure = slot('line', 'ready')
+    expect(figure.querySelector('[data-text]')?.getAttribute('data-text')).toBe('figure')
+    expect(figure.textContent).toContain('3notes today')
+    cleanup()
+    const sentence = 'Polished 2 of 5 Zorbulons since breakfast, as last seen.'
+    const el = slot('line', 'ready', { payload: { value: sentence, state: '', tone: 'neutral' } })
+    const line = el.querySelector('[data-text="sentence"]')
+    const text = line?.querySelector('span[title]')
+    expect(text?.getAttribute('title')).toBe(sentence)
+    expect(text?.textContent).toBe(sentence)
+    // Only the numbers inside it in the number face.
+    expect([...(text?.querySelectorAll('span') ?? [])].map((s) => s.textContent)).toEqual([
+      '2',
+      '5',
+    ])
+    // Nothing in the tile sets a width past the rect's (jsdom lays nothing out).
+    const widths = [...el.querySelectorAll<HTMLElement>('[style]')].map((n) =>
+      Number.parseFloat(n.style.width || '0'),
+    )
+    expect(Math.max(0, ...widths)).toBeLessThanOrEqual(RECT.width)
+    // The sheet's rule for a sentence: two lines, cut between words, never nowrap.
+    const css = await readFile(join(import.meta.dirname, 'Glance.module.css'), 'utf8')
+    const rule = (selector: string) =>
+      css
+        .split('}')
+        .find((block) => block.includes(`\n${selector} {`))
+        ?.split('{')[1] ?? ''
+    for (const cls of ['.sentence', '.lineState']) {
+      expect(rule(cls)).toMatch(/-webkit-line-clamp: 2/)
+      expect(rule(cls)).not.toMatch(/nowrap|text-overflow/)
+    }
+  })
+
   it('an urgent event is plain, in the bad tone, with its one link', () => {
     for (const shape of ['still', 'due'] as const) {
       const open = vi.fn()
@@ -115,6 +153,30 @@ describe('glance renderers', () => {
       expect(el.style.width).toBe('356px')
       cleanup()
     }
+  })
+})
+
+describe('the words of a line (#749)', () => {
+  it('tells a figure from a sentence', () => {
+    for (const v of ['3', '182.4 lb', '12 notes', '3:05 PM', '--', '−0.6 lb', '+2']) {
+      expect(isFigure(v), v).toBe(true)
+    }
+    for (const v of ['Ready', 'Example 02', '7 of 10 done', 'Lights on in 2 rooms, as seen.']) {
+      expect(isFigure(v), v).toBe(false)
+    }
+  })
+
+  it('shortens between words, never inside one, and leaves what fits alone', () => {
+    const s = 'Polished 2 of 5 Zorbulons since breakfast, as last seen.'
+    expect(shortenWords(s, 26)).toBe('Polished 2 of 5 Zorbulons…')
+    expect(shortenWords(s, 32)).toBe('Polished 2 of 5 Zorbulons since…')
+    expect(shortenWords(s, 100)).toBe(s)
+    expect(shortenWords('Ready', 26)).toBe('Ready')
+    // A first word longer than the room stays whole; a cut never ends on a comma.
+    expect(shortenWords('Zorbulonification pending now', 10)).toBe('Zorbulonification…')
+    expect(shortenWords('Polished 2 of 5 Zorbulons since breakfast, as last seen.', 44)).toBe(
+      'Polished 2 of 5 Zorbulons since breakfast…',
+    )
   })
 })
 

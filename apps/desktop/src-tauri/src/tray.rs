@@ -24,7 +24,7 @@ pub fn create(app: &App) -> tauri::Result<()> {
     let toggle = MenuItem::with_id(
         app,
         "toggle",
-        format!("Show/hide widgets\t{}", shortcuts::TOGGLE_KEYS),
+        format!("Show/hide the desktop\t{}", shortcuts::TOGGLE_KEYS),
         true,
         None::<&str>,
     )?;

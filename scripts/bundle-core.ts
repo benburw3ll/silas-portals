@@ -39,9 +39,6 @@ const ui = await buildVite({
 for (const output of Array.isArray(ui) ? ui : [ui]) {
   if (!('output' in output)) throw new Error('the UI build did not finish')
   for (const file of output.output) {
-    // The scene prototype (#385) is dev only: core serves whatever the UI build holds.
-    if (file.fileName.endsWith('prototype.html'))
-      throw new Error('the UI build holds the dev-only prototype.html')
     if (file.type === 'chunk') for (const id of file.moduleIds) bundled.add(id)
   }
 }

@@ -168,7 +168,7 @@ Left to right: the mark (a violet diamond and the assistant's name in capitals),
 
 ## 14. One list for what sits on the desktop
 
-The owner, 2026-11-19: "i want them to have fuller views as i want them on teh desktop so i can see it without having to click into things. the set up of picking 6 is fine now, but we shoudl be able to add more, there shoudlnt be placeholders for ones that arent picked. and that menu is ugly. rethink that system." [ADR-0040](../adr/0040-one-list-for-what-sits-on-the-desktop.md) records the decisions.
+The owner's finding of 2026-11-19, in short: the portals should have fuller views on the desktop, readable without clicking into anything; picking six is fine for now, but it should be possible to add more; there should be no placeholders for the ones not picked; and the menu is ugly, so the system is to be rethought. [ADR-0040](../adr/0040-one-list-for-what-sits-on-the-desktop.md) records the decisions.
 
 **The idea:** the Desktop page is one table of every portal, in the portal order, and each row has one control with three positions: **Off, Glance, Full**. Slots, the slot count, empty rows, native selects, the Save button and the green "Saved" go.
 

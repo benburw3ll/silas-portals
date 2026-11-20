@@ -5,7 +5,7 @@ import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
-import { COMPACT_STATE_TEXT, WidgetCompactContext, WidgetPageContext } from '@silas/ui'
+import { WidgetPageContext } from '@silas/ui'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import { addCheckin, CATEGORIES, dashboard, judge, photo, type Dashboard } from '../contract.ts'
@@ -50,7 +50,7 @@ function data(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Das
           refs_used: 0,
           ref_note: null,
         },
-        judgedAt: '2026-02-20T08:00:00.000-06:00',
+        judgedAt: '2026-02-20T08:00:00.000+01:00',
         model: 'claude-sonnet-5-5',
       },
       {
@@ -73,7 +73,7 @@ function data(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Das
         id: 'i1',
         label: 'Look A',
         note: '',
-        addedAt: '2026-03-02T09:00:00.000-06:00',
+        addedAt: '2026-03-02T09:00:00.000+01:00',
         photo: pic('i1.png'),
       },
     ],
@@ -115,7 +115,7 @@ function judged(): z.input<typeof Dashboard> {
   }
 }
 
-function show(mock: MockCore, compact = false, page = false) {
+function show(mock: MockCore, page = false) {
   mock.handle(photo, () => ({ type: 'image/png', data: PIXEL }))
   client = mock.client({ plugin: 'physique' })
   const widget = (
@@ -126,20 +126,10 @@ function show(mock: MockCore, compact = false, page = false) {
   render(
     page ? (
       <WidgetPageContext.Provider value={{ page: true }}>{widget}</WidgetPageContext.Provider>
-    ) : compact ? (
-      <WidgetCompactContext.Provider
-        value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
-      >
-        {widget}
-      </WidgetCompactContext.Provider>
     ) : (
       widget
     ),
   )
-}
-
-const showCompact = (mock: MockCore) => {
-  show(mock, true)
 }
 
 describe('the Physique widget', () => {
@@ -223,24 +213,6 @@ describe('the Physique widget', () => {
     expect(widths[0]).toBe(340)
     expect(Math.max(...widths)).toBeLessThanOrEqual(340)
     expect(screen.getByRole('list', { name: 'Part scores' }).style.flexWrap).toBe('wrap')
-  })
-
-  it('the compact line: the latest Overall and its check-in, "--" before the first', async () => {
-    showCompact(new MockCore().handle(dashboard, () => judged()))
-    expect(await screen.findByText('7.8')).toBeTruthy()
-    expect(screen.getByText('Check-in #14 · Sunday')).toBeTruthy()
-    expect(screen.queryAllByRole('img')).toHaveLength(0) // photos stay in the body
-    cleanup()
-    client?.close()
-    showCompact(new MockCore().handle(dashboard, () => data({ checkins: [] })))
-    expect(await screen.findByText(COMPACT_STATE_TEXT.empty)).toBeTruthy()
-    expect(screen.getByText('--')).toBeTruthy()
-    cleanup()
-    client?.close()
-    // An unjudged latest check-in: no score yet.
-    showCompact(new MockCore().handle(dashboard, () => data()))
-    expect(await screen.findByText('Check-in #2 · Sunday · scores pending')).toBeTruthy()
-    expect(screen.getByText('--')).toBeTruthy()
   })
 
   it('judges at once on Judge me, with no consent step (#756)', async () => {
@@ -327,7 +299,6 @@ describe('the appearance check section (#688)', () => {
   it('on the portal page: open, with the photo, the scores, the items and the weeks', async () => {
     show(
       new MockCore().handle(dashboard, () => looks()),
-      false,
       true,
     )
     const fold = (await screen.findByText('Appearance check')).closest('details')
@@ -371,7 +342,6 @@ describe('the appearance check section (#688)', () => {
 
     show(
       new MockCore().handle(dashboard, () => data()),
-      false,
       true,
     )
     expect(await screen.findByText(APPEARANCE_OFF_LINE)).toBeTruthy()

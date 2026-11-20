@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-label="How Silas Portals works: portals on the left feed Silas in the middle, who is reached through three doors on the right; one red line shows a missed goal turning a room red">
+  <title>How it works: portals, Silas, doors</title>
+  <!-- Hand-written in the console palette (docs/design/desktop-console.md sections 3 and 4): near-black
+       surfaces, hairline borders, text #ececf1, violet only for the mark, red only for the one state
+       that means overdue, amber only for what waits on the owner. System fonts, nothing external. -->
+  <style>
+    .t { font-family: 'Segoe UI', system-ui, sans-serif; fill: #ececf1; font-size: 13px; }
+    .cap { font-family: 'Segoe UI', system-ui, sans-serif; fill: #ececf1; fill-opacity: 0.5; font-size: 10.5px; letter-spacing: 0.09em; font-weight: 600; }
+    .mute { fill-opacity: 0.62; }
+    .faint { fill-opacity: 0.4; }
+    .num { font-family: 'Cascadia Mono', Consolas, ui-monospace, monospace; }
+    .chip { fill: #ffffff; fill-opacity: 0.03; stroke: #ffffff; stroke-opacity: 0.09; }
+    .win { fill: #0d0d11; stroke: #ffffff; stroke-opacity: 0.12; }
+    .line { fill: none; stroke: #ffffff; stroke-opacity: 0.18; stroke-width: 1; }
+    .red { stroke: #ff453a; fill: none; stroke-width: 1.25; }
+    .redt { fill: #ff453a; }
+    .g { color: #ececf1; opacity: 0.78; }
+  </style>
+  <defs>
+    <symbol id="lamp" viewBox="0 0 24 24"><g fill="currentColor"><path d="M8 4h8l4 9H4z"/><path d="M11 13h2v5h-2zM7 18h10l1.5 3h-13z"/></g></symbol>
+    <symbol id="door" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="9.5" r="3.5" fill="currentColor"/></symbol>
+    <symbol id="scale" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="4"/><path d="M8 10a4 4 0 0 1 8 0"/></g></symbol>
+    <symbol id="dish" viewBox="0 0 24 24"><g fill="currentColor"><path d="M3 16c0-5 4-9 9-9s9 4 9 9z"/><rect x="2" y="17.5" width="20" height="3" rx="1.5"/></g></symbol>
+    <symbol id="chain" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 9 8.5 7.5a3.5 3.5 0 0 0-5 5l3.5 3.5a3.5 3.5 0 0 0 5 0"/><path d="m14 15 1.5 1.5a3.5 3.5 0 0 0 5-5L17 8a3.5 3.5 0 0 0-5 0"/></g></symbol>
+    <symbol id="jar" viewBox="0 0 24 24"><path d="M6 4h12M7 7h10v12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="14" r="2.5" fill="currentColor"/></symbol>
+  </defs>
+
+  <rect width="960" height="440" rx="12" fill="#0a0a0d"/>
+
+  <!-- Column labels -->
+  <text class="cap" x="32" y="30">PORTALS</text>
+  <text class="cap" x="368" y="30">SILAS · CORE</text>
+  <text class="cap" x="688" y="30">DOORS</text>
+
+  <!-- Portals: six chips and the rest -->
+  <g>
+    <rect class="chip" x="32" y="40" width="240" height="36" rx="8"/>
+    <use class="g" href="#lamp" x="44" y="50" width="16" height="16"/>
+    <text class="t" x="70" y="63">Lights</text>
+
+    <rect class="chip" x="32" y="86" width="240" height="36" rx="8"/>
+    <use class="g" href="#door" x="44" y="96" width="16" height="16"/>
+    <text class="t" x="70" y="109">Doorbell</text>
+
+    <rect class="chip" x="32" y="132" width="240" height="36" rx="8"/>
+    <use class="g" href="#scale" x="44" y="142" width="16" height="16"/>
+    <text class="t" x="70" y="155">Scale</text>
+
+    <rect class="chip" x="32" y="178" width="240" height="36" rx="8"/>
+    <use class="g" href="#dish" x="44" y="188" width="16" height="16"/>
+    <text class="t" x="70" y="201">Meals</text>
+
+    <rect class="chip" x="32" y="224" width="240" height="36" rx="8"/>
+    <use class="g" href="#chain" x="44" y="234" width="16" height="16"/>
+    <text class="t" x="70" y="247">Habits</text>
+
+    <rect class="chip" x="32" y="270" width="240" height="36" rx="8"/>
+    <use class="g" href="#jar" x="44" y="280" width="16" height="16"/>
+    <text class="t" x="70" y="293">Gratitude</text>
+
+    <rect class="chip" x="32" y="316" width="240" height="36" rx="8" stroke-dasharray="3 3"/>
+    <text class="t mute" x="70" y="339">+ 8 more</text>
+  </g>
+
+  <!-- Hairlines from the portals into core -->
+  <path class="line" d="M272 104 C320 104 320 100 368 100"/>
+  <path class="line" d="M272 150 C320 150 320 125 368 125"/>
+  <path class="line" d="M272 196 C320 196 320 175 368 175"/>
+  <path class="line" d="M272 288 C320 288 320 200 368 200"/>
+
+  <!-- Silas, core -->
+  <rect class="win" x="368" y="60" width="224" height="200" rx="10"/>
+  <rect x="387" y="83" width="9" height="9" fill="#9d7bff" transform="rotate(45 391.5 87.5)"/>
+  <text class="cap" x="406" y="92" style="fill-opacity:0.78">SILAS</text>
+  <text class="t" x="388" y="124" style="font-size:15px; font-weight:600">One brain for the house</text>
+  <text class="t mute" x="388" y="150">notices what one portal knows</text>
+  <text class="t mute" x="388" y="170">keeps a line a day from each</text>
+  <text class="t mute" x="388" y="190">asks before it acts</text>
+  <text class="cap" x="388" y="232">THE PORTALS NEVER TOUCH</text>
+  <text class="cap" x="388" y="246">EACH OTHER · ONLY CORE</text>
+
+  <!-- Automations -->
+  <rect class="chip" x="368" y="276" width="224" height="52" rx="8"/>
+  <text class="cap" x="384" y="295">AUTOMATIONS</text>
+  <text class="t mute" x="384" y="315">when this, then that · no AI</text>
+
+  <!-- The inbox: what waits on the owner -->
+  <rect class="chip" x="368" y="340" width="224" height="40" rx="8"/>
+  <text class="cap" x="384" y="365">INBOX</text>
+  <circle cx="446" cy="361" r="3" fill="#ffb020"/>
+  <text class="cap num" x="456" y="365" style="fill:#ffb020; fill-opacity:1">1 WAITS FOR OK</text>
+
+  <!-- Hairlines from core to the doors -->
+  <path class="line" d="M592 110 C640 110 640 86 688 86"/>
+  <path class="line" d="M592 150 C640 150 640 156 688 156"/>
+  <path class="line" d="M592 190 C640 190 640 226 688 226"/>
+  <path class="line" d="M592 230 C640 230 640 296 688 296" stroke-dasharray="3 4" stroke-opacity="0.1"/>
+
+  <!-- Doors -->
+  <g>
+    <rect class="chip" x="688" y="60" width="240" height="52" rx="8"/>
+    <text class="cap" x="704" y="79">ON THE DESK</text>
+    <text class="t" x="704" y="99">The console, a strip at the bottom</text>
+
+    <rect class="chip" x="688" y="130" width="240" height="52" rx="8"/>
+    <text class="cap" x="704" y="149">ON THE PC</text>
+    <text class="t" x="704" y="169">The hub, a page per portal</text>
+
+    <rect class="chip" x="688" y="200" width="240" height="52" rx="8"/>
+    <text class="cap" x="704" y="219">ON THE PHONE</text>
+    <text class="t" x="704" y="239">Telegram, like texting a friend</text>
+
+    <rect class="chip" x="688" y="270" width="240" height="52" rx="8" stroke-dasharray="3 3"/>
+    <text class="cap faint" x="704" y="289">PLANNED</text>
+    <text class="t mute" x="704" y="309">MCP, so any Claude chat is a door</text>
+  </g>
+
+  <!-- The one red line: a missed goal (Habits) goes through core and comes back out at the lights -->
+  <path class="red" d="M272 242 C330 242 330 150 368 150"/>
+  <circle cx="368" cy="150" r="3" fill="#ff453a"/>
+  <path class="red" d="M368 150 C330 150 330 58 276 58"/>
+  <path d="M280 54 L272 58 L280 62 Z" fill="#ff453a"/>
+  <circle cx="40" cy="398" r="3" fill="#ff453a"/>
+  <text class="t redt" x="50" y="402">A goal missed by its time turns the room's lights red, and keeps them red until it is done.</text>
+  <text class="cap" x="50" y="420">THE ONLY RED IN THE HOUSE MEANS OVERDUE · AMBER MEANS IT WAITS ON ME</text>
+</svg>

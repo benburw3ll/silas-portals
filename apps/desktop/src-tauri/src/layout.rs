@@ -629,7 +629,7 @@ mod tests {
         assert_eq!(monitor_or_primary(None, &[]), None);
     }
 
-    // The scene (#389): the prototype's vectors (apps/ui/src/prototype/geometry.test.ts) first.
+    // The scene (#389): the geometry's vectors first.
 
     #[derive(Clone, Copy, Debug)]
     enum Bar {

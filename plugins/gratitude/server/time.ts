@@ -22,7 +22,7 @@ function localParts(at: Date, timeZone: string) {
   return { local, offset }
 }
 
-/** "2026-11-03T07:12:34.567-06:00", as v0.1's hub writes saved_at. */
+/** "2026-11-03T07:12:34.567+01:00", as v0.1's hub writes saved_at. */
 export function localIso(at: Date, timeZone: string): string {
   const { local, offset } = localParts(at, timeZone)
   const pad = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, '0')

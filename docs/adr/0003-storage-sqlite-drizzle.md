@@ -22,9 +22,9 @@ v0.1 keeps state in about 20 JSON, CSV, jsonl and Markdown files across `data\` 
 - **Backups:** `backup()` runs nightly, keeping 7 daily and 4 weekly copies, and there is a restore command.
 - **Time:** stored in UTC, plus an explicit `day` (the owner's local date) for anything kept per day.
 - **Large files** such as photos live in a blob folder under the data home, referenced by the database.
-- **Source of truth (Benny's decision):**
+- **Source of truth (the owner's decision):**
   - Once a plugin is cut over, the database is the source of truth.
-  - Plugins that replace Benny's Documents files (weight CSV, gratitude Markdown/CSV, physique) keep writing readable copies there and to OneDrive as a one-way export.
+  - Plugins that replace the owner's Documents files (weight CSV, gratitude Markdown/CSV, physique) keep writing readable copies there and to OneDrive as a one-way export.
   - Hand edits to those copies are overwritten.
 
 ## Consequences

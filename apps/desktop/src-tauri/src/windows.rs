@@ -279,7 +279,7 @@ pub fn core_gone(app: &AppHandle) {
     scene::core_gone(app);
 }
 
-/// Whether every widget (and the scene) is hidden: the hotkey or the tray.
+/// Whether the desktop (the scene and every window on it) is hidden: the hotkey or the tray.
 pub fn hidden(app: &AppHandle) -> bool {
     state(app).hidden
 }
@@ -716,7 +716,7 @@ fn relayout(app: &AppHandle) {
     scene::apply(app);
 }
 
-/// Shows or hides every widget (the hotkey and the tray).
+/// Shows or hides the desktop (the hotkey and the tray).
 pub fn toggle_widgets(app: &AppHandle) {
     let hidden = {
         let mut s = state(app);

@@ -3,7 +3,7 @@
 // never shadow a real plugin. Synthetic data only.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SCENE } from '../src/auth/scopes.ts'
-import { MAX_STAND_INS, standIns } from '../src/plugins/stand-ins.ts'
+import { MAX_STAND_INS, STAND_IN_SENTENCE, standIns } from '../src/plugins/stand-ins.ts'
 import { examplePlugin, tempHome, testApp, type TestApp } from './helpers.ts'
 
 let t: TestApp
@@ -55,6 +55,28 @@ describe('the stand-ins', () => {
     expect(
       (await t.call('GET', '/v1/portals/example-02/glance/next', { token: scene })).status,
     ).toBe(404)
+  })
+
+  it('every third says a sentence-length line, as a daily line reads (#749)', async () => {
+    const scene = (await t.tokens.create('stand-in-test', [SCENE])).token
+    const lineOf = async (id: string) => {
+      const res = await t.call('GET', `/v1/portals/${id}/glance/line`, { token: scene })
+      return ((await res.json()) as { payload: { value: string; state: string } }).payload
+    }
+    expect(await lineOf('example-02')).toEqual({
+      value: 'Example 02',
+      state: 'Ready',
+      tone: 'neutral',
+    })
+    expect(await lineOf('example-03')).toEqual({
+      value: STAND_IN_SENTENCE,
+      state: '',
+      tone: 'neutral',
+    })
+    // Sentence-length: words with spaces, over 40 characters, inside the glance text cap.
+    expect(STAND_IN_SENTENCE.split(' ').length).toBeGreaterThan(6)
+    expect(STAND_IN_SENTENCE.length).toBeGreaterThan(40)
+    expect(STAND_IN_SENTENCE.length).toBeLessThanOrEqual(80)
   })
 
   it("have no actions, no switch, and their own scope reaches nothing of the example's", async () => {

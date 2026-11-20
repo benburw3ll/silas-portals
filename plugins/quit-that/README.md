@@ -20,7 +20,7 @@ It is a new plugin, not a port of a v0.1 widget. It uses the Glass family.
 - **A row per habit:** a glyph, the name and its limit ("≤ 2 a day", "Measuring, day 3 of 7"), the last 14 days as small bars on one scale (good at or under the day's limit, bad over it, today in info, empty before the first entry and the plan), today's count and its change ("1 under", "2 over", "at the limit", a tick at a goal of 0; nothing while measuring). The bars come from `quit-that.history`.
 - **A click on a row** opens today's card under it, one at a time: the verdict, the progress bar, the plan, the last use, **I want one** (the check-in), **Graphs** and ⚙ (the settings).
 - **The last row,** "Add a habit", opens the new habit form.
-- **The compact line:** the longest streak, and the first habit's count today ("Habit A · 3 today").
+- **One-line words** (`compact`, #295; nothing draws them since ADR-0039, when the rail's `line` glance took that place): the longest streak, and the first habit's count today ("Habit A · 3 today").
 
 **The streak** (`status.streakDays` in `quit-that.dashboard`) is the number of ended days in a row, up to today, at or under each day's limit. It is 0 while measuring, stops at a day over its limit, and doesn't count days before the plan started, so a new plan starts a new streak. Today counts once it ends.
 
@@ -33,7 +33,7 @@ It is a new plugin, not a port of a v0.1 widget. It uses the Glass family.
 - **The hours:** uses and urges waited out per hour of the owner's day, in the owner's time zone, and the busiest hours in words.
 - **Compare habits:** off by default and never saved: every habit's 7-day average on one scale, each named.
 
-**The graphs board** (`ui/board.tsx`, #469) is the portal's page on the hub screen. In the scene's ring, **Graphs** at the top of the body (or the frame's "Open the full page") pops the body out there; window mode has no page, so the control is left out and each habit's own **Graphs** stays. The board has one 30 or 90 day switch for every panel: the comparison of every habit across the full width first, then a panel per active habit with its name and 7-day average, its trend and range in words, its day chart and its hour pattern ("No entries yet." for a habit with none). The panels sit in as many 420 px columns as the page has room for (three at 1440 px, two at 960 px, one below that). The charts are the same pieces as the Graphs view, with a wider drawing box.
+**The graphs board** (`ui/board.tsx`, #469) is the portal's page on the hub screen. On the desktop (the console's pane or a kept body), **Graphs** at the top of the body (or the frame's "Open the full page") pops the body out there; each habit's own **Graphs** stays. The board has one 30 or 90 day switch for every panel: the comparison of every habit across the full width first, then a panel per active habit with its name and 7-day average, its trend and range in words, its day chart and its hour pattern ("No entries yet." for a habit with none). The panels sit in as many 420 px columns as the page has room for (three at 1440 px, two at 960 px, one below that). The charts are the same pieces as the Graphs view, with a wider drawing box.
 
 ## The step-down plan
 

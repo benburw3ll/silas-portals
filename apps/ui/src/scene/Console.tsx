@@ -4,7 +4,7 @@
 // the summary. Where each part goes is the shell's (`console` in its rects, #695); with no shell
 // the page places it by the same rule and keeps its own open state. It reads only what the scene
 // page reads, writes nothing, calls no portal and reads no art slot.
-import { KeepGlyph } from '@silas/ui'
+import { isFigure, KeepGlyph, LineText, Num, shortenWords } from '@silas/ui'
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import styles from './Console.module.css'
 import { consoleRects } from './console.ts'
@@ -29,6 +29,32 @@ const clockText = (d: Date) =>
 /** A row's value: the line's value while ready, else its state word ("Set up" for setup). */
 const rowValue = (p: Portal) =>
   p.value ?? (p.state.word === STATE_WORDS.needsSetup ? 'Set up' : p.state.word)
+
+/**
+ * The most characters a rail value shows (#749): one row's width in the number face at 11.5 px.
+ * A longer value is cut between words with the whole as its title, and a value that doesn't fit
+ * beside the name takes the row's next line; the name is never cut.
+ */
+const RAIL_VALUE_CHARS = 26
+
+/** A row's value: a figure in the number face (`Num`); a sentence in the UI face, its numbers in `Num`. */
+function RowValue({ portal }: { portal: Portal }) {
+  const value = rowValue(portal)
+  const figure = isFigure(value)
+  const shown = figure ? value : shortenWords(value, RAIL_VALUE_CHARS)
+  // The whole on hover whenever the row may not show it all: cut, or one word over the budget.
+  const whole = value.length > RAIL_VALUE_CHARS
+  return (
+    <span
+      className={styles.value}
+      data-tone={portal.state.tone}
+      data-text={figure ? 'figure' : 'sentence'}
+      title={whole ? value : undefined}
+    >
+      {figure ? <Num>{value}</Num> : <LineText text={shown} />}
+    </span>
+  )
+}
 
 /**
  * The time now, again each second while the page is visible. The clock and the `T` time are
@@ -256,9 +282,7 @@ export function Console({
                       <KeepGlyph size={11} />
                     </span>
                   )}
-                  <span className={styles.value} data-tone={p.state.tone}>
-                    {rowValue(p)}
-                  </span>
+                  <RowValue portal={p} />
                 </button>
               )
             })}

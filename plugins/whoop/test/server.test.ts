@@ -186,7 +186,7 @@ describe('whoop.recoveryScored', () => {
     expect(scored(await job('whoop.fetch'))).toEqual([
       {
         topic: 'whoop.recoveryScored',
-        payload: { cycleId: '1009', at: '2026-03-10T12:40:00.000Z' },
+        payload: { cycleId: '1009', at: '2026-03-10T09:40:00.000Z' },
       },
     ])
     expect(scored(await job('whoop.fetch'))).toEqual([])

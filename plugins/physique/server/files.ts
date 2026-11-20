@@ -52,7 +52,7 @@ export function stamp(at: Date, timeZone: string): string {
   return `${p.year ?? ''}${p.month ?? ''}${p.day ?? ''}-${p.hour ?? ''}${p.minute ?? ''}${p.second ?? ''}`
 }
 
-/** "2026-10-31T07:15:00.123-06:00": local time with its offset, as v0.1's (Get-Date).ToString('o'). */
+/** "2026-10-31T07:15:00.123+01:00": local time with its offset, as v0.1's (Get-Date).ToString('o'). */
 export function localIso(at: Date, timeZone: string): string {
   const p = parts(at, timeZone)
   const local = `${p.year ?? ''}-${p.month ?? ''}-${p.day ?? ''}T${p.hour ?? ''}:${p.minute ?? ''}:${p.second ?? ''}`
