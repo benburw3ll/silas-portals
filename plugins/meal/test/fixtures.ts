@@ -71,7 +71,7 @@ export function ticksOf(plan: Plan, tracker: TrackerFile = TRACKER): TickRow[] {
     const id =
       group === PINS
         ? plan.pins.find((x) => x.name === item)?.id
-        : plan.groups.find((g) => g.name === group)?.items.find((i) => i.text === item)?.id
+        : plan.foods.find((f) => (f.folder ?? '') === group && f.text === item)?.id
     return {
       day: day as Day,
       item: id ?? `legacy:${group}|${item}`,

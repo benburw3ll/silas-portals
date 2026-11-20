@@ -1,5 +1,6 @@
 // The tables as v0.1's meal files, for the owner's export folders: meal-plan.json,
-// meal-tracker.json (with its "Day|Group|Item" tick keys) and meal-history.jsonl.
+// meal-tracker.json (with its "Day|Group|Item" tick keys; "Day||Item" for a loose food,
+// ADR-0043) and meal-history.jsonl.
 import { DAYS, PINS, type Day } from '../contract.ts'
 import type { Plan } from './plan.ts'
 import type { Tick } from './week.ts'
@@ -36,11 +37,8 @@ function keyFor(plan: Plan, id: string): { group: string; item: string } | null 
   }
   const pin = plan.pins.find((p) => p.id === id)
   if (pin !== undefined) return { group: PINS, item: pin.name }
-  for (const g of plan.groups) {
-    const i = g.items.find((x) => x.id === id)
-    if (i !== undefined) return { group: g.name, item: i.text }
-  }
-  return null
+  const food = plan.foods.find((f) => f.id === id)
+  return food === undefined ? null : { group: food.folder ?? '', item: food.text }
 }
 
 export interface TickRow extends Tick {

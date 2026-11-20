@@ -49,22 +49,24 @@ export function pinDue(pin: PlanPin, week: string, day: Day): boolean {
 }
 
 export interface Entry {
-  /** The meal's name, or "Pins". */
+  /** The food's folder, '' for a loose food (ADR-0043), or "Pins". */
   group: string
   id: string
   text: string
   pin: boolean
 }
 
-/** Every item of every group, then every pin (what v0.1's grid lists). */
+/** Every food in list order, then every pin (what v0.1's grid lists). */
 export function allEntries(plan: Plan): Entry[] {
   return [
-    ...plan.groups.flatMap((g) =>
-      g.items.map((i) => ({ group: g.name, id: i.id, text: i.text, pin: false })),
-    ),
+    ...plan.foods.map((f) => ({ group: f.folder ?? '', id: f.id, text: f.text, pin: false })),
     ...plan.pins.map((p) => ({ group: PINS, id: p.id, text: p.name, pin: true })),
   ]
 }
+
+/** How the records and the stats name an entry: "Folder: text", or the text alone when loose. */
+export const keyOf = (group: string, item: string): string =>
+  group === '' ? item : `${group}: ${item}`
 
 /** What's due on a day, in v0.1's order (AllFor): every food, then the pins due. */
 export function dueOn(plan: Plan, week: string, day: Day): Entry[] {
@@ -110,10 +112,19 @@ export function textMatches<T>(
   }
 }
 
-/** v0.1's "check": the item due today named exactly, else the first that contains the words. */
+/**
+ * v0.1's "check": the entry due today named exactly, else the first that contains the words. A
+ * food in a folder is also named "Folder: text".
+ */
 export function findDue(plan: Plan, week: string, day: Day, words: string): Entry | undefined {
-  const { exact, part } = textMatches(dueOn(plan, week, day), words, (e) => [e.text])
-  return exact[0] ?? part[0]
+  const full = (e: Entry) => (e.pin || e.group === '' ? e.text : `${e.group}: ${e.text}`)
+  const { exact, part } = textMatches(dueOn(plan, week, day), words, (e) =>
+    e.pin || e.group === '' ? [e.text] : [e.text, full(e)],
+  )
+  // The words as an entry's full name first: a loose food's bare text names it, not a folder
+  // food with the same text.
+  const q = words.toLowerCase()
+  return exact.find((e) => full(e).toLowerCase() === q) ?? exact[0] ?? part[0]
 }
 
 /** The local time as v0.1 writes it ((Get-Date).ToString('s')): "2026-11-04T08:12:33". */
@@ -196,7 +207,7 @@ export function endOfDay(input: {
       perfect: isPerfect,
       dueCount: counted.length,
       doneCount: counted.filter((i) => i.checked).length,
-      missed: counted.filter((i) => !i.checked).map((i) => `${i.group}: ${i.item}`),
+      missed: counted.filter((i) => !i.checked).map((i) => keyOf(i.group, i.item)),
       trained: [...input.trained],
       items,
     },

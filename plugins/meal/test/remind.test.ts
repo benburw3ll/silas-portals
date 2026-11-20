@@ -33,9 +33,7 @@ async function setup(wants: Record<string, unknown> = {}) {
   const met = (day: string, want = REMIND) => knows.met?.(want, day, ctx)
   const text = (day: string) => knows.nudgeText?.({ nudge: 'meal.unticked', key: day, day }, ctx)
   const idOf = (name: string) =>
-    plan.groups.flatMap((g) => g.items).find((i) => i.text === name)?.id ??
-    plan.pins.find((p) => p.name === name)?.id ??
-    ''
+    plan.foods.find((f) => f.text === name)?.id ?? plan.pins.find((p) => p.name === name)?.id ?? ''
   const tick = (name: string, done = true) =>
     ctx.db
       .insert(checks)

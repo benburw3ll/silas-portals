@@ -19,9 +19,7 @@ import { PLAN, ticksOf, TRACKER } from './fixtures.ts'
 const plan = fromLegacy(PLAN, null)
 const [vitD, fishOil] = plan.pins
 const id = (text: string) => {
-  const found =
-    plan.groups.flatMap((g) => g.items).find((i) => i.text === text) ??
-    plan.pins.find((p) => p.name === text)
+  const found = plan.foods.find((f) => f.text === text) ?? plan.pins.find((p) => p.name === text)
   if (found === undefined) throw new Error(text)
   return found.id
 }
@@ -172,17 +170,33 @@ describe('ending a day (v0.1’s End-Day)', () => {
   it('prefers an item named exactly over an earlier one that contains the words', () => {
     const cakesFirst = {
       ...plan,
-      groups: [{ name: 'Snack', items: [{ id: 'c1', text: 'Rice cakes (2)' }] }, ...plan.groups],
+      foods: [{ id: 'c1', text: 'Rice cakes (2)', folder: 'Snack' }, ...plan.foods],
+      folders: ['Snack', ...plan.folders],
     }
     expect(findDue(cakesFirst, '2026-03-02', 'Wed', 'rice (1 cup)')?.text).toBe('Rice (1 cup)')
     expect(findDue(cakesFirst, '2026-03-02', 'Wed', 'rice')?.text).toBe('Rice cakes (2)')
+    // "Folder: text" names a food in a folder; a loose food goes by its text alone.
+    expect(findDue(cakesFirst, '2026-03-02', 'Wed', 'meal 2: rice (1 cup)')?.text).toBe(
+      'Rice (1 cup)',
+    )
+    const loose = { ...plan, foods: plan.foods.map(({ id: i, text }) => ({ id: i, text })) }
+    expect(findDue(loose, '2026-03-02', 'Wed', 'meal 2: rice')).toBeUndefined()
+    expect(findDue(loose, '2026-03-02', 'Wed', 'rice')?.text).toBe('Rice (1 cup)')
   })
 })
 
 describe('the plan’s ids', () => {
-  it('turns v0.1’s plan into one with ids and back', () => {
+  it('turns v0.1’s plan into one with ids and back, loose foods under a group named ""', () => {
     expect(toLegacy(plan)).toEqual(PLAN)
-    expect(new Set(plan.groups.flatMap((g) => g.items.map((i) => i.id))).size).toBe(5)
+    expect(new Set(plan.foods.map((f) => f.id)).size).toBe(5)
+    const withLoose = fromLegacy(
+      { ...PLAN, groups: [...PLAN.groups, { name: '', items: ['Water (2 l)'] }] },
+      null,
+    )
+    expect(withLoose.folders).toEqual(['Meal 1', 'Meal 2'])
+    expect(withLoose.foods.at(-1)).toMatchObject({ text: 'Water (2 l)' })
+    expect(withLoose.foods.at(-1)?.folder).toBeUndefined()
+    expect(toLegacy(withLoose).groups.at(-1)).toEqual({ name: '', items: ['Water (2 l)'] })
   })
 
   it('keeps ids for kept and moved items and pins, and gives new ones to new items', () => {
@@ -194,8 +208,7 @@ describe('the plan’s ids', () => {
       ],
     }
     const next = fromLegacy(edited, plan)
-    const ids = (p: typeof plan) =>
-      new Map(p.groups.flatMap((g) => g.items.map((i) => [i.text, i.id])))
+    const ids = (p: typeof plan) => new Map(p.foods.map((f) => [f.text, f.id]))
     expect(ids(next).get('Rice (1 cup)')).toBe(id('Rice (1 cup)'))
     expect(ids(next).get('Eggs (3)')).toBe(id('Eggs (3)'))
     expect([...ids(plan).values()]).not.toContain(ids(next).get('Toast (2)'))

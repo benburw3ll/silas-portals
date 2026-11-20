@@ -1,6 +1,7 @@
-// Meal on the server (a port of v0.1's meal widget and its hub tools). The actions change the
-// tables, which are the only copy (ADR-0013). If the owner set export folders, the plan, the week
-// and the history are written there in v0.1's shapes.
+// Meal on the server (a port of v0.1's meal widget and its hub tools). The plan is a list of
+// foods with optional folders (ADR-0043). The actions change the tables, which are the only copy
+// (ADR-0013). If the owner set export folders, the plan, the week and the history are written
+// there in v0.1's shapes.
 // Logs carry counts and states only, never plan items or answers.
 import {
   ActionError,
@@ -11,7 +12,7 @@ import {
   READY,
   type PluginContext,
 } from '@silas/sdk'
-import { and, asc, desc, eq } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import {
   ask,
@@ -27,7 +28,7 @@ import {
   history as historyAction,
   importPdf,
   move,
-  PINS,
+  PINS_HEADING,
   plan as planAction,
   recent,
   split as splitAction,
@@ -37,7 +38,7 @@ import {
   type Dashboard,
   type Day,
 } from '../contract.ts'
-import { MEAL_NEXT_VIEW, nextMeal } from '../glance.ts'
+import { MEAL_NEXT_VIEW, nextFood } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { active, dailyLine } from './daily.ts'
 import { applyChanges } from './change.ts'
@@ -50,9 +51,20 @@ import {
   type StateRow,
   type TickRow,
 } from './export.ts'
-import { fromLegacy, idsOf, newId, toLegacy, type Plan } from './plan.ts'
+import {
+  EMPTY_PLAN,
+  fromLegacy,
+  idsOf,
+  newId,
+  normalise,
+  readPlan,
+  savePlan,
+  sectionsOf,
+  toLegacy,
+  type Plan,
+} from './plan.ts'
 import { met, nudgeText } from './remind.ts'
-import { checks, history, perfect, planVersions, state } from './schema.ts'
+import { checks, history, perfect, state } from './schema.ts'
 import { recentOf } from './recent.ts'
 import { historyStats } from './stats.ts'
 import {
@@ -76,17 +88,17 @@ export { DAY_TURNS_AT_HOUR }
 /** v0.1's adherence question looks at this many ended days. */
 const ASK_DAYS = 120
 
-const EMPTY: Plan = { split: [], groups: [], pins: [] }
+/** Whether a food of the day's list is ticked, by its id. */
+const isDoneIn = (m: { foods: { id: string; done: boolean }[] }, id: string): boolean =>
+  m.foods.some((f) => f.id === id && f.done)
 
-/** The plan as Claude sees it for an edit: with ids, every pin field present. */
+/** The plan as Claude sees it for an edit: foods with ids and folders, every pin field present. */
 const PlanWithIds = z.object({
   split: z.array(z.string()),
-  groups: z.array(
-    z.object({
-      name: z.string(),
-      items: z.array(z.object({ id: z.string().nullable(), text: z.string() })),
-    }),
+  foods: z.array(
+    z.object({ id: z.string().nullable(), text: z.string(), folder: z.string().nullable() }),
   ),
+  folders: z.array(z.string()),
   pins: z.array(
     z.object({
       id: z.string().nullable(),
@@ -101,9 +113,11 @@ type PlanWithIds = z.output<typeof PlanWithIds>
 
 const EditReply = z.object({ plan: PlanWithIds, summary: z.string() })
 
+/** A PDF as Claude reads it: its meals become folders, foods outside any meal go on the list. */
 const PdfReply = z.object({
   split: z.array(z.string()),
-  groups: z.array(z.object({ name: z.string(), items: z.array(z.string()) })),
+  meals: z.array(z.object({ name: z.string(), foods: z.array(z.string()) })),
+  foods: z.array(z.string()),
   pins: z.array(
     z.object({
       name: z.string(),
@@ -115,17 +129,21 @@ const PdfReply = z.object({
 })
 
 const EDIT_SYSTEM = `You edit a meal plan, given as JSON, following the owner's request. Answer with the whole updated plan and a summary: one or two plain sentences saying exactly what changed.
-Rules: keep the same structure: split (the training split's day names, in order), groups (the meals, in order, each with its items), pins (supplements and medication, each due on listed days, or every so many days from a start date). Change only what the request asks. Keep every item you keep or move exactly as it is, with its id; give items you add the id null. Items are short strings with their amount in parentheses, like "Rice (1/2 cup)". Never change pins, their doses or their schedules, unless the request asks for it explicitly. Follow the owner's food rules from what you know about them. If the request is unclear or impossible, return the plan unchanged and say why in the summary.`
+Rules: keep the same structure: split (the training split's day names, in order), foods (the day's list of foods, in order, each with its id, its text and the folder it is in, or null for none), folders (the names of the folders, in order; a folder is a meal the owner made, and may be empty), pins (supplements and medication, each due on listed days, or every so many days from a start date). Change only what the request asks. Keep every food you keep or move exactly as it is, with its id; give foods you add the id null and the folder null unless the request puts them in one. Foods are short strings with their amount in parentheses, like "Rice (1/2 cup)". Never change pins, their doses or their schedules, unless the request asks for it explicitly. Follow the owner's food rules from what you know about them. If the request is unclear or impossible, return the plan unchanged and say why in the summary.`
 
 const PDF_SYSTEM = `You turn a coach's plan (the PDF) into JSON for a daily checklist.
 - split: the training split's day names, in the order given, including Rest.
-- groups: one group per meal, in order, named "Meal N" (add " - post workout" if the plan says so), each food a short item with its amount in parentheses. Put supplements with the meal they go with (for example a multivitamin with breakfast). Where a meal offers a choice of vegetables, join them with "/" in one item. Follow the owner's food rules from what you know about them: where a meal offers a choice (rice or potatoes or beans, say) and the owner has a rule about it, list only what the rule allows. The last group, "Training", holds pre-workout and intra-workout supplements, cardio, and water goals.
+- meals: one per meal of the plan, in order, named "Meal N" (add " - post workout" if the plan says so), each with its foods as short strings with their amount in parentheses. Put supplements with the meal they go with (for example a multivitamin with breakfast). Where a meal offers a choice of vegetables, join them with "/" in one food. Follow the owner's food rules from what you know about them: where a meal offers a choice (rice or potatoes or beans, say) and the owner has a rule about it, list only what the rule allows. The last meal, "Training", holds pre-workout and intra-workout supplements, cardio, and water goals.
+- foods: foods the plan lists outside any meal (a daily item with no meal), as short strings with their amount; usually empty.
 - pins: medication, with its dose in the name. For "N times a week" spread the days evenly: Mon/Wed/Fri for 3, Mon/Thu for 2, every day for 7; give them as days, with everyDays and start null. For "every N days" use everyDays N and start: the plan's start date for it (YYYY-MM-DD), or today; days null. Skip medication marked as on hold.
 Skip workouts and exercise lists, macro lines and phone numbers. Days are Mon Tue Wed Thu Fri Sat Sun.`
 
-const ASK_SYSTEM = `You analyze adherence to a coach's meal plan. Data: the plan JSON; a day-by-day history log (JSON lines, one per ended day: each item with group, due, checked, optional and the local time it was checked, plus which split days were trained, whether the day was perfect, and when the day was ended); and the in-progress week state. Answer the question directly and concretely, citing dates, items and counts from the data. Look for misses, patterns (weekday, meal timing, pins skipped, late eating), and streaks. Never invent data; if history is thin, say so. You are not a doctor: for medication questions, stick to adherence facts and suggest asking the coach. Plain text, short paragraphs or brief bullet lists, under 250 words.`
+const ASK_SYSTEM = `You analyze adherence to a coach's meal plan. Data: the plan JSON (groups are the plan's folders; the group named "" holds the foods outside any folder); a day-by-day history log (JSON lines, one per ended day: each item with group, due, checked, optional and the local time it was checked, plus which split days were trained, whether the day was perfect, and when the day was ended); and the in-progress week state. Answer the question directly and concretely, citing dates, items and counts from the data. Look for misses, patterns (weekday, meal timing, pins skipped, late eating), and streaks. Never invent data; if history is thin, say so. You are not a doctor: for medication questions, stick to adherence facts and suggest asking the coach. Plain text, short paragraphs or brief bullet lists, under 250 words.`
 
-/** Claude's edited plan with ids: known ids kept once each, everything else given a new one. */
+/**
+ * Claude's edited plan with ids: known ids kept once each, everything else given a new one; a
+ * folder a food names that Claude left out of `folders` is listed too.
+ */
 export function applyEdit(current: Plan, edited: PlanWithIds): Plan {
   const known = idsOf(current)
   const taken = new Set<string>()
@@ -135,12 +153,14 @@ export function applyEdit(current: Plan, edited: PlanWithIds): Plan {
     taken.add(keep)
     return keep
   }
-  return {
+  return normalise({
     split: [...edited.split],
-    groups: edited.groups.map((g) => ({
-      name: g.name,
-      items: g.items.map((i) => ({ id: idFor(i.id), text: i.text })),
+    foods: edited.foods.map((f) => ({
+      id: idFor(f.id),
+      text: f.text,
+      ...(f.folder === null || f.folder === '' ? {} : { folder: f.folder }),
     })),
+    folders: [...new Set(edited.folders.filter((name) => name !== ''))],
     pins: edited.pins.map((p) => ({
       id: idFor(p.id),
       name: p.name,
@@ -148,12 +168,13 @@ export function applyEdit(current: Plan, edited: PlanWithIds): Plan {
       ...(p.everyDays === null ? {} : { everyDays: p.everyDays }),
       ...(p.start === null ? {} : { start: p.start }),
     })),
-  }
+  })
 }
 
 const withIds = (plan: Plan): PlanWithIds => ({
   split: plan.split,
-  groups: plan.groups,
+  foods: plan.foods.map((f) => ({ id: f.id, text: f.text, folder: f.folder ?? null })),
+  folders: plan.folders,
   pins: plan.pins.map((p) => ({
     id: p.id,
     name: p.name,
@@ -167,16 +188,7 @@ export function mealPlugin() {
   // Per core process: whether an edit is in progress.
   let editing = false
 
-  const readPlan = async (ctx: PluginContext): Promise<Plan> => {
-    const [row] = await ctx.db.select().from(planVersions).orderBy(desc(planVersions.id)).limit(1)
-    return row === undefined ? EMPTY : (row.plan as Plan)
-  }
-
-  const savePlan = async (ctx: PluginContext, plan: Plan, source: string) => {
-    await ctx.db.insert(planVersions).values({ savedAt: ctx.now().toISOString(), source, plan })
-  }
-
-  /** Saves a changed plan; ticks for items it no longer has go (v0.1's Remap-Checks). */
+  /** Saves a changed plan; ticks for foods it no longer has go (v0.1's Remap-Checks). */
   const replacePlan = async (ctx: PluginContext, next: Plan, source: string) => {
     await savePlan(ctx, next, source)
     const keep = idsOf(next)
@@ -330,7 +342,7 @@ export function mealPlugin() {
     if ((before?.done === true) === done) return
     const plan = await readPlan(ctx)
     const pinned = plan.pins.some((p) => p.id === item)
-    if (pinned || plan.groups.some((g) => g.items.some((i) => i.id === item))) {
+    if (pinned || plan.foods.some((f) => f.id === item)) {
       ctx.emit(checked, { itemId: item, day, done, pinned, at: ctx.now().toISOString() })
     }
   }
@@ -378,9 +390,10 @@ export function mealPlugin() {
     const perfectDays = new Set(await readPerfect(ctx))
     const loggedDays = (await ctx.db.select({ id: history.id }).from(history)).length
     const done = new Set(ticks.filter((t) => t.done).map((t) => `${t.day}|${t.item}`))
-    const row = (id: string, text: string, due: (d: Day) => boolean) => ({
+    const row = (id: string, text: string, folder: string | null, due: (d: Day) => boolean) => ({
       id,
       text,
+      folder,
       optional: optionalItem(text),
       cells: DAYS.map((day) => ({ day, due: due(day), done: done.has(`${day}|${id}`) })),
     })
@@ -390,39 +403,36 @@ export function mealPlugin() {
       date: dayDate(s.week, s.cur),
       streak: streak(perfectDays, s.week, s.cur),
       split: plan.split.map((name) => ({ name, on: s.split[name] === true })),
-      groups: [
-        ...plan.groups.map((g) => ({
-          name: g.name,
-          pins: false,
-          rows: g.items.map((i) => row(i.id, i.text, () => true)),
-        })),
-        {
-          name: PINS,
-          pins: true,
-          rows: plan.pins.map((p) => row(p.id, p.name, (d) => pinDue(p, s.week, d))),
-        },
-      ],
+      foods: plan.foods.map((f) => row(f.id, f.text, f.folder ?? null, () => true)),
+      folders: [...plan.folders],
+      pins: plan.pins.map((p) => row(p.id, p.name, null, (d) => pinDue(p, s.week, d))),
       loggedDays,
       editing,
       updatedAt: ctx.now().toISOString(),
     }
   }
 
-  /** v0.1's mealDay(): the day in progress, by group, with what's done. */
+  /** v0.1's mealDay(): the day in progress, the foods in list order and the pins due, with what's done. */
   async function mealDay(ctx: PluginContext) {
     const plan = await readPlan(ctx)
     const s = await readState(ctx)
     const ticks = tickMap(await readTicks(ctx), s.cur)
     const due = dueOn(plan, s.week, s.cur)
-    const groups = [...plan.groups.map((g) => g.name), PINS]
-      .map((group) => ({
-        group,
-        items: due
-          .filter((e) => e.group === group && (group === PINS) === e.pin)
-          .map((e) => ({ id: e.id, item: e.text, done: ticks.get(e.id)?.done === true })),
-      }))
-      .filter((g) => g.items.length > 0)
-    return { day: s.cur, date: dayDate(s.week, s.cur), groups }
+    const isDone = (id: string) => ticks.get(id)?.done === true
+    return {
+      day: s.cur,
+      date: dayDate(s.week, s.cur),
+      foods: due
+        .filter((e) => !e.pin)
+        .map((e) => ({
+          id: e.id,
+          item: e.text,
+          folder: e.group === '' ? null : e.group,
+          optional: optionalItem(e.text),
+          done: isDone(e.id),
+        })),
+      pins: due.filter((e) => e.pin).map((e) => ({ id: e.id, item: e.text, done: isDone(e.id) })),
+    }
   }
 
   async function checkText(ctx: PluginContext, words: string): Promise<string> {
@@ -496,9 +506,12 @@ export function mealPlugin() {
         ],
       })
       const next = applyEdit(current, reply.output.plan)
-      if (next.groups.length === 0) throw new ActionError('ai_no_plan', 'AI returned no plan', 422)
+      if (next.foods.length === 0) throw new ActionError('ai_no_plan', 'AI returned no plan', 422)
       await replacePlan(ctx, next, 'edit')
-      ctx.log.info({ groups: next.groups.length, usd: reply.usd }, 'plan edited')
+      ctx.log.info(
+        { foods: next.foods.length, folders: next.folders.length, usd: reply.usd },
+        'plan edited',
+      )
       return reply.output.summary
     } finally {
       editing = false
@@ -510,19 +523,31 @@ export function mealPlugin() {
     manifest,
     // The reminder's `met` and its text at send time (#782) read the stored day, never catching up.
     knows: { dailyLine, active, met, nudgeText },
-    // The day's next check (#388), from the meals the widget lists. Like the dashboard read, it may
+    // The day's next check (#388), from the list the widget shows. Like the dashboard read, it may
     // roll a new day over first (one batch: whole or not at all).
     glance: async (viewId, ctx) =>
-      viewId === MEAL_NEXT_VIEW ? nextMeal(await dashboardOf(ctx)) : null,
+      viewId === MEAL_NEXT_VIEW ? nextFood(await dashboardOf(ctx)) : null,
     // Nothing to connect: it works on an empty home (#206).
     status: () => READY,
     actions: [
       implement(today, async (_input, ctx) => ({ ok: true, ...(await mealDay(ctx)) })),
 
-      implement(planAction, async (_input, ctx) => ({
-        ok: true,
-        plan: toLegacy(await readPlan(ctx)),
-      })),
+      implement(planAction, async (_input, ctx) => {
+        const plan = await readPlan(ctx)
+        return {
+          ok: true,
+          plan: {
+            split: [...plan.split],
+            foods: plan.foods.map((f) => ({
+              text: f.text,
+              folder: f.folder ?? null,
+              optional: optionalItem(f.text),
+            })),
+            folders: [...plan.folders],
+            pins: toLegacy(plan).pins,
+          },
+        }
+      }),
 
       implement(check, async ({ item }, ctx) => {
         const result = await checkText(ctx, item)
@@ -543,7 +568,10 @@ export function mealPlugin() {
         try {
           const { plan: next, summary } = applyChanges(await readPlan(ctx), changes, ctx.dayOf())
           await replacePlan(ctx, next, 'change')
-          ctx.log.info({ changes: changes.length, groups: next.groups.length }, 'plan changed')
+          ctx.log.info(
+            { changes: changes.length, foods: next.foods.length, folders: next.folders.length },
+            'plan changed',
+          )
           await changed(ctx)
           return { ok: true, result: summary }
         } finally {
@@ -648,29 +676,32 @@ export function mealPlugin() {
         return await dashboardOf(ctx)
       }),
 
+      // Into a folder: the food goes after the folder's last food; out of its folder: it stays
+      // where it is on the list. Its ticks follow its id either way.
       implement(move, async ({ id, to }, ctx) => {
         const plan = await readPlan(ctx)
-        const from = plan.groups.find((g) => g.items.some((i) => i.id === id))
-        const target = plan.groups.find((g) => g.name === to)
-        const item = from?.items.find((i) => i.id === id)
-        if (from === undefined || target === undefined || item === undefined) {
-          throw new ActionError('not_found', 'No such food or meal.', 404)
+        const food = plan.foods.find((f) => f.id === id)
+        if (food === undefined || (to !== null && !plan.folders.includes(to))) {
+          throw new ActionError('not_found', 'No such food or folder.', 404)
         }
-        if (from.name !== target.name) {
-          await savePlan(
-            ctx,
-            {
-              ...plan,
-              groups: plan.groups.map((g) =>
-                g.name === from.name
-                  ? { ...g, items: g.items.filter((i) => i.id !== id) }
-                  : g.name === target.name
-                    ? { ...g, items: [...g.items, item] }
-                    : g,
-              ),
-            },
-            'move',
+        if ((food.folder ?? null) !== to) {
+          const twin = plan.foods.some(
+            (f) =>
+              f !== food &&
+              (f.folder ?? null) === to &&
+              f.text.toLowerCase() === food.text.toLowerCase(),
           )
+          if (twin) throw new ActionError('exists', `There is already a "${food.text}" there.`, 409)
+          const moved = to === null ? { id: food.id, text: food.text } : { ...food, folder: to }
+          const rest = plan.foods.filter((f) => f !== food)
+          const last = to === null ? -1 : rest.findLastIndex((f) => f.folder === to)
+          const foods =
+            to === null
+              ? plan.foods.map((f) => (f === food ? moved : f))
+              : last < 0
+                ? [...rest, moved]
+                : [...rest.slice(0, last + 1), moved, ...rest.slice(last + 1)]
+          await savePlan(ctx, { ...plan, foods }, 'move')
           await changed(ctx)
         }
         return await dashboardOf(ctx)
@@ -693,7 +724,7 @@ export function mealPlugin() {
                 content: [
                   {
                     type: 'text',
-                    text: `Here is my coach's plan. Today is ${ctx.dayOf()}. Build the tracker JSON.`,
+                    text: `Here is the plan from a coach. Today is ${ctx.dayOf()}. Build the tracker JSON.`,
                   },
                   { type: 'document', mediaType: 'application/pdf', data: pdf },
                 ],
@@ -701,14 +732,18 @@ export function mealPlugin() {
             ],
           })
           const out = reply.output
-          if (out.split.length === 0 || out.groups.length === 0) {
+          if (out.split.length === 0 || (out.meals.length === 0 && out.foods.length === 0)) {
             throw new ActionError('ai_no_plan', 'AI reply missing split or meals', 422)
           }
           const current = await readPlan(ctx)
+          // Its meals become folders; foods outside any meal go on the list (the '' group).
           const next = fromLegacy(
             {
               split: out.split,
-              groups: out.groups,
+              groups: [
+                ...out.meals.map((m) => ({ name: m.name, items: m.foods })),
+                ...(out.foods.length === 0 ? [] : [{ name: '', items: out.foods }]),
+              ],
               pins: out.pins.map((p) => ({
                 name: p.name,
                 ...(p.days === null ? {} : { days: p.days }),
@@ -716,14 +751,19 @@ export function mealPlugin() {
                 ...(p.start === null ? {} : { start: p.start }),
               })),
             },
-            current === EMPTY ? null : current,
+            current === EMPTY_PLAN ? null : current,
           )
           await savePlan(ctx, next, 'pdf')
           // As v0.1: a new plan starts the split and the week's ticks afresh.
           await ctx.db.delete(checks)
           await saveState(ctx, { ...(await readState(ctx)), split: {} })
           ctx.log.info(
-            { groups: next.groups.length, pins: next.pins.length, usd: reply.usd },
+            {
+              foods: next.foods.length,
+              folders: next.folders.length,
+              pins: next.pins.length,
+              usd: reply.usd,
+            },
             'plan imported from PDF',
           )
         } finally {
@@ -757,16 +797,35 @@ export function mealPlugin() {
         defineCommand({
           command,
           description: command === 'meal' ? "today's meal checklist" : 'the same as /meal',
+          // The list in its sections: a folder's name as a heading, a loose food with none, the
+          // pins due last under "Supplements".
           run: async (_arg, ctx) => {
             const m = await mealDay(ctx)
-            const all = m.groups.flatMap((g) => g.items)
+            const all = [...m.foods, ...m.pins]
             const done = all.filter((i) => i.done).length
+            const line = (i: { item: string; done: boolean }) => `${i.done ? '✅' : '⬜'} ${i.item}`
             const out = [
               `**Meals — ${m.day}** (${m.date}) · ${String(done)}/${String(all.length)} checked`,
             ]
-            for (const g of m.groups) {
-              out.push(`**${g.group}**`, ...g.items.map((i) => `${i.done ? '✅' : '⬜'} ${i.item}`))
+            const sections = sectionsOf({
+              ...EMPTY_PLAN,
+              foods: m.foods.map((f) => ({
+                id: f.id,
+                text: f.item,
+                ...(f.folder === null ? {} : { folder: f.folder }),
+              })),
+            })
+            for (const s of sections) {
+              if (s.kind === 'food')
+                out.push(line({ item: s.item.text, done: isDoneIn(m, s.item.id) }))
+              else if (s.items.length > 0) {
+                out.push(
+                  `**${s.name}**`,
+                  ...s.items.map((f) => line({ item: f.text, done: isDoneIn(m, f.id) })),
+                )
+              }
             }
+            if (m.pins.length > 0) out.push(`**${PINS_HEADING}**`, ...m.pins.map(line))
             return { text: out.join('\n') }
           },
         }),
