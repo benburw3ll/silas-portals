@@ -11,7 +11,7 @@ import {
 import type { TrackerFile } from '../server/export.ts'
 import { mealPlugin } from '../server/index.ts'
 import type { Plan } from '../server/plan.ts'
-import { checks, history, planVersions } from '../server/schema.ts'
+import { checks, history, planVersions, state } from '../server/schema.ts'
 import { HISTORY, PLAN, seed, TRACKER } from './fixtures.ts'
 
 // Wednesday 2026-03-04, 18:00 UTC; the owner is in UTC.
@@ -560,6 +560,29 @@ describe('writing', () => {
     const d = await s.dash({ now: new Date('2026-03-09T05:00:00.000Z') })
     expect(d).toMatchObject({ week: '2026-03-09', cur: 'Mon' })
     expect(allCells(d).some((c) => c.done)).toBe(false)
+  })
+
+  it('starts a home with no saved week on the meal day, the day before until 04:00', async () => {
+    const s = await setup()
+    await s.db.delete(state)
+    // 02:00 on Thursday is still Wednesday's meal day.
+    expect(
+      await s.dash({ now: new Date('2026-03-05T02:00:00.000Z'), owner: { timeZone: 'UTC' } }),
+    ).toMatchObject({ week: '2026-03-02', cur: 'Wed', date: '2026-03-04' })
+  })
+
+  it('starts an every-so-many-days pin added before 04:00 on the meal day in progress', async () => {
+    const s = await setup()
+    const at = { now: new Date('2026-03-05T02:00:00.000Z'), owner: { timeZone: 'UTC' } }
+    await s.run(
+      'meal.change_plan',
+      { changes: [{ op: 'add_pin', text: 'Zinc (1 tab)', everyDays: 2 }] },
+      at,
+    )
+    const out = (await s.run('meal.plan', {}, at)) as {
+      plan: { pins: { name: string; start?: string }[] }
+    }
+    expect(out.plan.pins.find((p) => p.name === 'Zinc (1 tab)')?.start).toBe('2026-03-04')
   })
 
   it('turns the day at 04:00 on the owner’s clock on the morning the clocks go forward', async () => {

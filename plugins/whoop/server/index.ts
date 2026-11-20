@@ -197,6 +197,17 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
     return inflight
   }
 
+  /**
+   * A fetch with the tokens a sign-in has just stored. A fetch already running read the old
+   * tokens before the sign-in, so it is waited out rather than joined: joining it kept the
+   * status at "reauth" until the next scheduled run.
+   */
+  async function fetchAfterSignIn(ctx: PluginContext): Promise<void> {
+    const running = inflight
+    if (running !== null) await running.catch(() => undefined)
+    await fetchNow(ctx)
+  }
+
   /** Brings the snapshot up to date before a read, from WHOOP when it's stale. */
   async function fresh(ctx: PluginContext): Promise<void> {
     if (isStale(await readStored(ctx), ctx.now()) && (await ctx.secrets.has(TOKENS_SECRET))) {
@@ -281,7 +292,7 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
             }
           },
         })
-        if (result.ok) await fetchNow(ctx)
+        if (result.ok) await fetchAfterSignIn(ctx)
         return { connected: result.ok, message: result.message }
       }),
     ],

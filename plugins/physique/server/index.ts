@@ -16,6 +16,7 @@ import {
   isImageBlobType,
   READY,
   type CommandReply,
+  type GlanceHook,
   type PluginContext,
 } from '@silas/sdk'
 import { and, asc, desc, eq, isNotNull, lt } from 'drizzle-orm'
@@ -36,13 +37,19 @@ import {
   MAX_JUDGE_PHOTOS,
   MAX_JUDGE_REFERENCES,
   photo,
+  progress as progressAction,
+  progressRead,
+  ProgressRead,
+  readProgress,
   setAppearancePrompt,
   setCompare,
   setPrompt,
+  setProgressAuto,
   updated,
   type AppearanceState,
   type Checkin,
   type Dashboard,
+  type ProgressReadT,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import {
@@ -59,7 +66,7 @@ import {
   type PreviousItem,
 } from './appearance-judge.ts'
 import { dailyLine } from './daily.ts'
-import { judgePhotos, type JudgeImage, type JudgeReference, type JudgeResult } from './judge.ts'
+import { judgePhotos, type JudgeReference, type JudgeResult } from './judge.ts'
 import {
   ARCHIVE,
   CHECKINS_FILE,
@@ -77,7 +84,20 @@ import {
   stamp,
   type Entry,
 } from './files.ts'
-import { appearance, checkins, files, inspiration, settings } from './schema.ts'
+import {
+  addDays,
+  byDate,
+  DEFAULT_PROGRESS_WEEKS,
+  loadProgress,
+  progressAuto,
+  progressCheckins,
+  readsOf,
+  weekStart,
+  type ProgressCheckin,
+} from './progress.ts'
+import { entryImages, loadImage } from './photos-load.ts'
+import { readBodyChange } from './progress-read.ts'
+import { appearance, checkins, files, inspiration, progressReads, settings } from './schema.ts'
 
 const SETTINGS_ROW = 1
 const LB_PER_KG = 2.20462262
@@ -132,6 +152,8 @@ const JUDGE_ARG = /^judge(?:\s+(\d{1,6}))?$/i
 const LOOK_ARG = /^look(\s+again)?$/i
 /** How often the scores are set onto a row that keeps changing before the judge gives up. */
 const SAVE_ATTEMPTS = 3
+/** A weekly read compares against a check-in at least this many days older: about a month back (#942). */
+const EARLIER_DAYS = 21
 const DECLINED = '⚠️ Claude declined to judge these photos. Nothing was saved.'
 const JUDGING_NOW = 'This check-in is being judged now: its scores come with the first press.'
 const NOTHING_TO_JUDGE = 'Nothing to judge yet: send a progress photo first.'
@@ -698,20 +720,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     const all = await list(ctx, checkins)
     const entry = all[index]
     if (entry === undefined) throw new ActionError('not_found', 'That check-in isn’t there.', 404)
-    const load = async (path: string): Promise<JudgeImage | null> => {
-      const row = await fileRow(ctx, path)
-      if (row === undefined) return null
-      const blob = await ctx.blobs.get(row.view ?? row.original)
-      return blob === null || !isImageBlobType(blob.type)
-        ? null
-        : { type: blob.type, data: blob.data }
-    }
-    const photos: JudgeImage[] = []
-    for (const name of photosOf(entry)) {
-      if (photos.length >= MAX_JUDGE_PHOTOS) break
-      const img = await load(`${PHOTOS}/${name}`)
-      if (img !== null) photos.push(img)
-    }
+    const photos = await entryImages(ctx, entry)
     if (photos.length === 0) {
       throw new ActionError(
         'no_photos',
@@ -728,7 +737,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
       )
       for (const e of newest) {
         if (refs.length >= MAX_JUDGE_REFERENCES) break
-        const img = await load(`${INSPIRATION}/${String(e.file)}`)
+        const img = await loadImage(ctx, `${INSPIRATION}/${String(e.file)}`)
         if (img !== null) {
           refs.push({
             ...img,
@@ -738,10 +747,27 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         }
       }
     }
+    // What came before (#942): the newest judged check-in before this one, and the newest read.
+    const prev = all
+      .slice(0, index)
+      .findLast((e) => e.scores !== null && typeof e.scores === 'object')
+    const [newest] = await readsOf(ctx)
     const result = await judgePhotos(ctx, {
       prompt: s?.prompt ?? (await defaultPromptOf(ctx)),
       photos,
       refs,
+      previous:
+        prev === undefined
+          ? null
+          : {
+              date: String(prev.date),
+              scores: Object.fromEntries(
+                Object.entries(prev.scores as Entry).filter(
+                  (e): e is [string, number] => typeof e[1] === 'number',
+                ),
+              ),
+            },
+      lastRead: newest === undefined ? null : { weekOf: newest.weekOf, summary: newest.summary },
     })
     const keys: Entry = {
       scores: result.scores,
@@ -817,9 +843,123 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     }
   }
 
+  /** Weeks being read now (#942): one read of a week at a time. */
+  const readingWeeks = new Set<string>()
+
+  /**
+   * The weekly read of body change (#942), for physique.readProgress and the Monday job: the
+   * week's newest check-in with photos is "now"; the newest one with photos at least
+   * EARLIER_DAYS before it and the first one with photos are what it is compared against (at
+   * most 2, newest first). Without them nothing is sent and the reason is answered. Otherwise one
+   * AI call through readBodyChange (ctx.ai, within the caps), and the read replaces any earlier
+   * read of the same week. Logs carry counts and the cost, never the read.
+   */
+  async function readWeek(
+    ctx: PluginContext,
+    weekOf: string | undefined,
+  ): Promise<z.input<typeof readProgress.output>> {
+    const withPhotos = (await progressCheckins(ctx))
+      .filter((c) => c.photos > 0 && c.date !== '')
+      .sort(byDate)
+    const newest = withPhotos.at(-1)
+    const week = weekOf === undefined ? newest && weekStart(newest.date) : weekStart(weekOf)
+    const now =
+      week === undefined
+        ? undefined
+        : withPhotos.findLast((c) => c.date >= week && c.date <= addDays(week, 6))
+    if (week === undefined || now === undefined) return { read: null, reason: 'no-photos', usd: 0 }
+    const before = withPhotos.filter((c) => c.date < now.date)
+    const earlier = [
+      before.findLast((c) => c.date <= addDays(now.date, -EARLIER_DAYS)),
+      before[0],
+    ].filter((c, i, all): c is ProgressCheckin => c !== undefined && all.indexOf(c) === i)
+    if (earlier.length === 0) return { read: null, reason: 'no-earlier', usd: 0 }
+    if (readingWeeks.has(week)) {
+      throw new ActionError('reading', 'This week is being read now.', 409)
+    }
+    readingWeeks.add(week)
+    try {
+      const progress = await loadProgress(ctx, {
+        asOf: addDays(week, 6),
+        weeks: DEFAULT_PROGRESS_WEEKS,
+      })
+      let result: Awaited<ReturnType<typeof readBodyChange>>
+      try {
+        result = await readBodyChange(ctx, {
+          weekOf: week,
+          now: now.index,
+          earlier: earlier.map((c) => c.index),
+          progress,
+        })
+      } catch (err) {
+        // The photos are counted by name here; readBodyChange knows which of them load and fit
+        // what Claude takes, and refuses with no AI call when too few do.
+        if (err instanceof ActionError && err.code === 'no_photos') {
+          return { read: null, reason: 'no-photos', usd: 0 }
+        }
+        if (err instanceof ActionError && err.code === 'no_earlier') {
+          return { read: null, reason: 'no-earlier', usd: 0 }
+        }
+        throw err
+      }
+      const read: ProgressReadT = ProgressRead.parse({ ...result.read, weekOf: week })
+      const row = { data: JSON.stringify(read), judgedAt: read.judgedAt, model: read.model }
+      await ctx.db
+        .insert(progressReads)
+        .values({ weekOf: week, ...row })
+        .onConflictDoUpdate({ target: progressReads.weekOf, set: row })
+      ctx.log.info({ compared: earlier.length + 1, usd: result.usd }, 'progress read')
+      ctx.emit(progressRead, { weekOf: week, at: ctx.now().toISOString() })
+      changed(ctx)
+      return { read, reason: null, usd: result.usd }
+    } finally {
+      readingWeeks.delete(week)
+    }
+  }
+
+  /**
+   * The Monday job (#942): the week just ended is read once, if the owner left the read on, it
+   * had a check-in with photos and nothing was read for it yet. A failed read is logged by its
+   * state only; "Read now" in the widget can try it again.
+   */
+  async function weeklyRead(ctx: PluginContext): Promise<void> {
+    if (!(await progressAuto(ctx))) return
+    const week = addDays(weekStart(ctx.dayOf(ctx.now())), -7)
+    const [done] = await ctx.db
+      .select({ weekOf: progressReads.weekOf })
+      .from(progressReads)
+      .where(eq(progressReads.weekOf, week))
+    if (done !== undefined) return
+    try {
+      const { reason, usd } = await readWeek(ctx, week)
+      ctx.log.info({ state: reason ?? 'read', usd }, 'weekly progress read')
+    } catch (err) {
+      // Not rethrown, and never its message: a database error's message carries the query's values.
+      ctx.log.warn(
+        { state: err instanceof ActionError ? err.code : 'failed' },
+        'weekly progress read',
+      )
+    }
+  }
+
+  /**
+   * The line view (#942): the trend in numbers, as physique.progress has it, so the console's tile
+   * and the hub's Portals page show body change without opening the body. Before there is a
+   * trend, the daily line's words, as the free line view showed them; with neither, core's
+   * "No data yet". No AI: the line is built from the tables and Weight's history.
+   */
+  const glance: GlanceHook = async (viewId, ctx) => {
+    if (viewId !== 'line') return null
+    const day = ctx.dayOf(ctx.now())
+    const { line } = await loadProgress(ctx, { asOf: day })
+    const words = line !== '' ? line : await dailyLine(day, ctx)
+    return words === null ? null : { value: words, state: '', tone: 'neutral' }
+  }
+
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    glance,
     // Nothing to connect: it works on an empty home (#206).
     status: () => READY,
     actions: [
@@ -827,13 +967,31 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         const all = await list(ctx, checkins)
         const n = Math.max(1, Math.min(20, Number(limit) || 5))
         const sorted = [...all].sort((a, b) => String(a.date).localeCompare(String(b.date)))
+        // Stored weights are lbs; the contract answers the owner's unit (#942).
+        const unit = ctx.owner().units.weight
+        const inUnit = (lbs: number) => (unit === 'lb' ? lbs : round1(lbs / LB_PER_KG))
         return {
           ok: true as const,
           total: all.length,
-          checkins: sorted
-            .slice(-n)
-            .map((e) => ({ ...e, date: String(e.date), photos: photosOf(e).length })),
+          checkins: sorted.slice(-n).map((e) => ({
+            ...e,
+            date: String(e.date),
+            photos: photosOf(e).length,
+            ...(typeof e.weight === 'number' ? { weight: inUnit(e.weight) } : {}),
+          })),
         }
+      }),
+
+      implement(progressAction, async ({ weeks }, ctx) => {
+        return await loadProgress(ctx, { asOf: ctx.dayOf(ctx.now()), weeks })
+      }),
+
+      implement(readProgress, async ({ weekOf }, ctx) => await readWeek(ctx, weekOf)),
+
+      implement(setProgressAuto, async ({ on }, ctx) => {
+        await saveSettings(ctx, { progressAuto: on })
+        changed(ctx)
+        return { auto: on }
       }),
 
       implement(dashboard, async (_input, ctx) => {
@@ -978,7 +1136,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         }
       }),
     ],
-    events: [updated, checkedIn, appearanceChecked],
+    events: [updated, checkedIn, appearanceChecked, progressRead],
     alerts: [check.ask],
     commands: [
       defineCommand({
@@ -1064,6 +1222,13 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         catchUp: false,
         quiet: true,
         run: check.tick,
+      }),
+      defineJob({
+        name: 'physique.progress',
+        description:
+          'The weekly read of body change (#942): on Monday morning, reads the week just ended once if it had a check-in with photos. Does nothing while it is switched off.',
+        schedule: '0 5 * * 1',
+        run: weeklyRead,
       }),
     ],
     migrations: new URL('../migrations/', import.meta.url),

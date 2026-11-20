@@ -448,8 +448,12 @@ describe('the Echo bridge and a Matter controller', () => {
     })
     const { ctx } = fakeContext({ db: testDb(own.migrations), log: capture() })
     const started = await own.service?.start(ctx, new AbortController().signal)
-    expect(ours('UDPv6', ownPort).length > 0 || process.platform !== 'win32').toBe(true)
-    await started?.stop()
+    try {
+      expect(ours('UDPv6', ownPort).length > 0 || process.platform !== 'win32').toBe(true)
+    } finally {
+      // Closed whatever the check said, so a failure leaves no socket behind for the next test.
+      await started?.stop()
+    }
     expect([...ours('UDP', 5353), ...ours('UDPv6', 5353)]).toEqual([])
     expect(ours('UDPv6', ownPort)).toEqual([])
   }, 30_000)
@@ -469,15 +473,19 @@ describe('the Echo bridge and a Matter controller', () => {
       port: 0,
     }
     const first = await Bridge.start(opts)
-    await first.setSaying(row.id, true)
-    expect(first.sayingOpen(row.id)).toBe(true)
-    // What a crash now would leave: the state as last written, with the sensor open.
-    await openDrivers.get('echo-bridge')?.flush()
-    const crashed = kept.get(STATE_SECRET) ?? ''
-    const keys = Object.keys(unwrap(crashed))
-    expect(keys).toContain(`root.parts.aggregator.parts.${row.id}`)
-    expect(keys.some((k) => k.includes('booleanState'))).toBe(false)
-    await first.stop()
+    let crashed: string
+    try {
+      await first.setSaying(row.id, true)
+      expect(first.sayingOpen(row.id)).toBe(true)
+      // What a crash now would leave: the state as last written, with the sensor open.
+      await openDrivers.get('echo-bridge')?.flush()
+      crashed = kept.get(STATE_SECRET) ?? ''
+      const keys = Object.keys(unwrap(crashed))
+      expect(keys).toContain(`root.parts.aggregator.parts.${row.id}`)
+      expect(keys.some((k) => k.includes('booleanState'))).toBe(false)
+    } finally {
+      await first.stop()
+    }
     kept.set(STATE_SECRET, crashed)
     const second = await Bridge.start(opts)
     try {

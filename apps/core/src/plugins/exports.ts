@@ -9,8 +9,22 @@ import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/
 import { dirname, join } from 'node:path'
 import type { Logger } from '../log.ts'
 
-/** Windows refuses these in a folder name, so a plugin whose name has one can't export. */
-const BAD_NAME = /[<>:"/\\|?*]|[. ]$/
+/** What Windows refuses in a folder name: these characters, and control characters. */
+// eslint-disable-next-line no-control-regex -- control characters are what it refuses
+const BAD_CHARS = /[<>:"/\\|?*\x00-\x1f]/g
+/** Names Windows keeps for devices, whatever the case or extension. */
+const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
+
+/**
+ * The folder a portal's copies go in under each export folder: its name, each character Windows
+ * refuses as "-" and no trailing dot or space; a device name gets a "-" after it, and a name left
+ * empty is the portal's id. A name Windows takes is used as it is, so no existing folder moves.
+ */
+export function exportFolderName(name: string, id: string): string {
+  const clean = name.replace(BAD_CHARS, '-').replace(/[. ]+$/, '')
+  if (clean === '') return id
+  return RESERVED.test(clean) ? `${clean}-` : clean
+}
 
 const isMissing = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT'
 const codeOf = (err: unknown) => (err as NodeJS.ErrnoException).code ?? 'error'
@@ -55,10 +69,10 @@ export class ExportService {
 
   forPlugin(id: string, name: string): PluginExports {
     const log = this.#log.child({ plugin: id })
-    const target = (folder: string, path: string) => {
-      if (BAD_NAME.test(name)) throw new Error(`"${name}" can't be a folder name for exports.`)
-      return join(folder, name, ...exportPathSegments(path))
-    }
+    // One folder name for write, read and remove, so remove() finds what write() made.
+    const folderName = exportFolderName(name, id)
+    const target = (folder: string, path: string) =>
+      join(folder, folderName, ...exportPathSegments(path))
     return {
       write: async (path, data) => {
         exportPathSegments(path)

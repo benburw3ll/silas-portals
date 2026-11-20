@@ -246,7 +246,8 @@ export function syncedFolderOf(
   for (const root of [env.OneDrive, env.OneDriveConsumer, env.OneDriveCommercial]) {
     if (root === undefined || root === '') continue
     const rel = relative(resolve(root), full)
-    if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) return root
+    // Inside unless it climbs out: a folder named "..x" in the synced one is still inside it.
+    if (rel === '' || (rel.split(/[\\/]/)[0] !== '..' && !isAbsolute(rel))) return root
   }
   const parts = full.split(/[\\/]+/)
   const at = parts.findIndex((p) => {

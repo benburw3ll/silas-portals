@@ -80,6 +80,50 @@ function fakeCore(portals: FakePortal[]) {
         }),
       )
     }
+    // The lamp's line view has its own id (#703); its free  would be a 404.
+    if (path === '/v1/plugins') {
+      return Promise.resolve(
+        json({
+          plugins: portals.map((p) => ({
+            id: p.id,
+            name: p.name,
+            widget: p.widget,
+            scene: {
+              glyph: 'lamp',
+              glance: p.id === 'zorb-lamp' ? [{ id: 'today', label: 'Today', shape: 'line' }] : [],
+            },
+          })),
+        }),
+      )
+    }
+    if (path === '/v1/portals/zorb-lamp/glance/today') {
+      const at = '2026-03-04T10:00:00.000Z'
+      return Promise.resolve(
+        json({ shape: 'line', state: 'ready', updatedAt: at, payload: { value: '3 lit' } }),
+      )
+    }
+    // The lamp's line view has its own id (#703); its free line view would be a 404.
+    if (path === '/v1/plugins') {
+      return Promise.resolve(
+        json({
+          plugins: portals.map((p) => ({
+            id: p.id,
+            name: p.name,
+            widget: p.widget,
+            scene: {
+              glyph: 'lamp',
+              glance: p.id === 'zorb-lamp' ? [{ id: 'today', label: 'Today', shape: 'line' }] : [],
+            },
+          })),
+        }),
+      )
+    }
+    if (path === '/v1/portals/zorb-lamp/glance/today') {
+      const at = '2026-03-04T10:00:00.000Z'
+      return Promise.resolve(
+        json({ shape: 'line', state: 'ready', updatedAt: at, payload: { value: '3 lit' } }),
+      )
+    }
     if (path === '/v1/portals/status') {
       return Promise.resolve(
         json({
@@ -116,6 +160,18 @@ afterEach(() => {
 })
 
 describe('the Portals page', () => {
+  it('shows a portal’s value from its own line view, as the console reads it (#703)', async () => {
+    const core = show()
+    expect(await screen.findByText('3 lit')).toBeTruthy()
+    expect(core.calls.some((c) => c.path === '/v1/portals/zorb-lamp/glance/line')).toBe(false)
+  })
+
+  it('shows a portal’s value from its own line view, as the console reads it (#703)', async () => {
+    const core = show()
+    expect(await screen.findByText('3 lit')).toBeTruthy()
+    expect(core.calls.some((c) => c.path === '/v1/portals/zorb-lamp/glance/line')).toBe(false)
+  })
+
   it('groups portals by cluster in the design’s order, leaving an empty shelf out', async () => {
     show()
     await screen.findByText('Needs setup')

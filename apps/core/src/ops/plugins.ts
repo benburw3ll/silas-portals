@@ -84,9 +84,11 @@ export function pluginFolder(
     }
     if (!isAbsolute(arg)) throw new CliError(`Give the folder's full path, like D:\\Pictures.`)
     const folder = resolve(arg)
+    // Outside only when the path climbs out (its first part is ".."), never a folder whose name
+    // merely starts with two dots, such as "..copies" inside the home.
     const inside = (parent: string, child: string) => {
       const rel = relative(resolve(parent), child)
-      return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+      return rel === '' || (rel.split(/[\\/]/)[0] !== '..' && !isAbsolute(rel))
     }
     if (inside(config.home, folder) || inside(folder, config.home)) {
       throw new CliError('Pick a folder outside the data home, and not one that holds it.')

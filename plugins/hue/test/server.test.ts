@@ -531,6 +531,16 @@ describe('/hue', () => {
     }
   })
 
+  it("never cuts an emoji in half in a scene button's command", async () => {
+    const s = setup()
+    // "/hue " and 53 letters are 58 bytes: the moon's 4 don't fit, and half of it would.
+    s.bridge.state.scenes.moon = { name: `${'x'.repeat(53)}🌙`, type: 'GroupScene', group: '1' }
+    const reply = await s.command.run('', s.make().ctx)
+    const moon = reply.buttons?.flat().find((b) => b.text.endsWith('🌙'))
+    expect(moon?.command).toBe(`/hue ${'x'.repeat(53)}`)
+    expect(moon?.command.isWellFormed()).toBe(true)
+  })
+
   it('turns every light on or off, or applies a scene by name', async () => {
     const s = setup()
     expect((await s.command.run('OFF', s.make().ctx)).text).toBe('💡 Lights off')

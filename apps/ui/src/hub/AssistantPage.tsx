@@ -761,7 +761,7 @@ function TryCard({ onAnswered }: { onAnswered: () => void }) {
         Asks the assistant as a Telegram message would, with the same tools. These are real AI
         calls, counted against your caps.
       </p>
-      <form className={styles.actions} onSubmit={submit}>
+      <form className={`${styles.actions} ${styles.ask}`} onSubmit={submit}>
         <input
           aria-label="Message to the assistant"
           className={styles.grow}

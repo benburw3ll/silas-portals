@@ -370,6 +370,8 @@ export class CoreRing implements RingSource {
     opts: { read?: boolean; restartOnFailure?: boolean } = {},
   ): Promise<T> {
     const api = await this.#client(ctx)
+    // The tokens this client has had: a sign-in may store another while the call is out.
+    const known = this.#known
     try {
       const out = await within(run(api), ms, ctx.signal)
       if (opts.read === true) this.#failures = 0
@@ -377,13 +379,14 @@ export class CoreRing implements RingSource {
     } catch (err) {
       if (err instanceof SourceError || err instanceof CameraError) throw err
       if (ctx.signal.aborted && !(err instanceof RingTimeout)) throw err
-      throw await this.#failed(ctx, api, err, opts)
+      throw await this.#failed(ctx, api, known, err, opts)
     }
   }
 
   async #failed(
     ctx: PluginContext,
     api: RingApiLike,
+    known: ReadonlySet<string>,
     err: unknown,
     opts: { read?: boolean; restartOnFailure?: boolean },
   ): Promise<Error> {
@@ -404,7 +407,10 @@ export class CoreRing implements RingSource {
         )
       }
       await this.#rotation
-      this.#refused = await readToken(ctx)
+      // Only a token this client had is the refused one: a sign-in that stored a new token while
+      // the call was out isn't refused with it.
+      const stored = await readToken(ctx)
+      if (stored !== null && known.has(stored)) this.#refused = stored
       ctx.log.warn({ http: last?.status ?? null }, 'Ring refused the stored token')
       return new SourceError('reauth_needed', REAUTH_MESSAGE)
     }

@@ -5,7 +5,7 @@ import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it, vi } from 'vitest'
 import { dashboard as dashboardContract } from '../contract.ts'
-import { ringPlugin } from '../server/index.ts'
+import { ringPlugin, type RingOptions } from '../server/index.ts'
 import {
   createRingApi,
   tokenJson,
@@ -16,6 +16,7 @@ import {
   type RingLogSink,
 } from '../server/ring-client.ts'
 import * as t from '../server/schema.ts'
+import { SourceError, type RingSource, type SourceCamera } from '../server/source.ts'
 
 const T0 = new Date('2026-03-01T12:00:00.000Z')
 const CAMERA_ID = '1234567'
@@ -130,9 +131,9 @@ class FakeApi implements RingApiLike {
 
 // ---- setup ----
 
-function setup() {
+function setup(opts: Pick<RingOptions, 'restClientFactory'> = {}) {
   const ring = new FakeRing()
-  const plugin = ringPlugin({ ringApiFactory: ring.factory })
+  const plugin = ringPlugin({ ringApiFactory: ring.factory, ...opts })
   const db = testDb(plugin.migrations)
   const secrets = new Map([['token', tokenJson(TOKEN_1, T0)]])
   const blobs = new Map<string, Uint8Array>()
@@ -283,6 +284,138 @@ describe('the Ring plugin', () => {
     expect(ctx.resolved).toEqual([
       { alert: 'ring.connectionDown', key: 'server', text: 'Ring is reachable again.' },
     ])
+  })
+
+  it('never marks a sign-in stored while a refused call was out as refused', async () => {
+    const s = setup()
+    const ctx = s.make()
+    await s.job('ring.poll').run(ctx.job)
+    const old = s.ring.apis[0]
+    if (old === undefined) throw new Error('no client')
+    const out: { refuse: (() => void) | null } = { refuse: null }
+    old.getCameras = () =>
+      new Promise<never>((_, reject) => {
+        out.refuse = () => {
+          reject(
+            new Error('Refresh token is not valid.  Unable to authenticate with Ring servers.'),
+          )
+        }
+      })
+    const poll = s.job('ring.poll').run(ctx.job)
+    await vi.waitFor(() => {
+      expect(out.refuse).not.toBeNull()
+    })
+    // A sign-in stores a new token; then Ring refuses the old client's call.
+    s.secrets.set('token', tokenJson(TOKEN_2, T0))
+    out.refuse?.()
+    await poll
+
+    await s.job('ring.poll').run(ctx.job)
+    expect(s.ring.made).toEqual([TOKEN_1, TOKEN_2])
+    expect((await s.db.select().from(t.state))[0]?.connection).toBe('ok')
+  })
+
+  it("reads Ring with a sign-in's new token, not by joining a read the old client had out", async () => {
+    const s = setup({
+      restClientFactory: () =>
+        Promise.resolve({
+          getCurrentAuth: () => Promise.resolve({ refresh_token: TOKEN_2 }),
+          getAuth: () => Promise.reject(new Error('not used here')),
+          clearTimeouts: () => undefined,
+        }),
+    })
+    const ctx = s.make()
+    await s.job('ring.poll').run(ctx.job)
+    const old = s.ring.apis[0]
+    if (old === undefined) throw new Error('no client')
+    const out: { refuse: (() => void) | null } = { refuse: null }
+    old.getCameras = () =>
+      new Promise<never>((_, reject) => {
+        out.refuse = () => {
+          reject(
+            new Error('Refresh token is not valid.  Unable to authenticate with Ring servers.'),
+          )
+        }
+      })
+    const poll = s.job('ring.poll').run(ctx.job)
+    await vi.waitFor(() => {
+      expect(out.refuse).not.toBeNull()
+    })
+    const signingIn = s
+      .action('ring.signIn')
+      .run({ email: 'owner@example.com', password: 'synthetic' }, ctx.ctx)
+    await vi.waitFor(() => {
+      expect(s.secrets.get('token')).toBe(tokenJson(TOKEN_2, T0))
+    })
+    out.refuse?.()
+    await poll
+    expect(await signingIn).toEqual({ status: 'signed_in' })
+    expect(s.ring.made).toEqual([TOKEN_1, TOKEN_2])
+    expect((await s.db.select().from(t.state))[0]?.connection).toBe('ok')
+  })
+
+  it('alerts a ring that came in a read another camera failed, on the next read', async () => {
+    const camera = (id: string): SourceCamera => ({
+      id,
+      name: CAMERA_NAME,
+      model: null,
+      battery: null,
+      onBattery: false,
+    })
+    const ring = { id: '90000001', kind: 'ding', detection: null, at: ago(1), recording: null }
+    let secondFails = true
+    const source: RingSource = {
+      cameras: () => Promise.resolve([camera('1111111'), camera('2222222')]),
+      history: (_ctx, cam) =>
+        cam.id === '2222222' && secondFails
+          ? Promise.reject(new SourceError('down', 'Ring answered HTTP 503.'))
+          : Promise.resolve(cam.id === '1111111' ? [{ ...ring, cameraId: cam.id }] : []),
+      snapshot: () => Promise.resolve(null),
+      clip: () => Promise.resolve(null),
+    }
+    const plugin = ringPlugin({ source })
+    const db = testDb(plugin.migrations)
+    const [poll] = plugin.jobs
+    const first = fakeContext({ now: T0, db })
+    await poll?.run(first.job)
+    const rings = (c: typeof first) => c.raised.filter((r) => r.alert === 'ring.doorbell')
+    expect(rings(first)).toEqual([])
+
+    secondFails = false
+    const next = fakeContext({ now: T0, db })
+    await poll?.run(next.job)
+    expect(rings(next)).toMatchObject([{ alert: 'ring.doorbell', key: ring.id }])
+    expect(next.emitted.filter((e) => e.topic === 'ring.ding')).toHaveLength(1)
+  })
+
+  it('keeps its cameras when Ring lists none, and sends no camera change for it', async () => {
+    let listed: SourceCamera[] = [
+      { id: CAMERA_ID, name: CAMERA_NAME, model: null, battery: null, onBattery: false },
+    ]
+    const source: RingSource = {
+      cameras: () => Promise.resolve(listed),
+      history: () => Promise.resolve([]),
+      snapshot: () => Promise.resolve(null),
+      clip: () => Promise.resolve(null),
+    }
+    const plugin = ringPlugin({ source })
+    const db = testDb(plugin.migrations)
+    const [poll] = plugin.jobs
+    const cameraChanges = (c: ReturnType<typeof fakeContext>) =>
+      c.emitted.filter(
+        (e) => e.topic === 'ring.updated' && (e.payload as { what: string }).what === 'cameras',
+      )
+    const first = fakeContext({ now: T0, db })
+    await poll?.run(first.job)
+    expect(cameraChanges(first)).toHaveLength(1)
+
+    listed = []
+    for (let i = 0; i < 2; i++) {
+      const next = fakeContext({ now: T0, db })
+      await poll?.run(next.job)
+      expect(cameraChanges(next)).toEqual([])
+    }
+    expect(await db.select().from(t.cameras)).toHaveLength(1)
   })
 
   it('asks a home that never had Ring to connect, with no alert; a sign-in lost later alerts', async () => {

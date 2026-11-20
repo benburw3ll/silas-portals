@@ -211,16 +211,18 @@ export function ringPlugin(opts: RingOptions = {}) {
     const key = (c: Omit<CameraRow, 'updatedAt'>) =>
       JSON.stringify([c.id, c.position, c.name, c.model, c.battery, c.onBattery])
     const next = cams.map((c, position) => ({ ...c, position }))
+    // An empty list never removes the cameras, so it changes nothing and sends no update.
+    if (next.length === 0) return false
     const changed =
       before.length !== next.length || before.some((b, i) => key(b) !== key(next[i] ?? b))
     if (!changed) return false
     for (const c of cams) core.names.add(c.name)
-    // A camera Ring no longer lists goes, with its snapshot (never on an empty list).
+    // A camera Ring no longer lists goes, with its snapshot.
     const ids = next.map((c) => c.id)
-    const gone =
-      next.length === 0
-        ? []
-        : await ctx.db.select().from(t.snapshots).where(notInArray(t.snapshots.cameraId, ids))
+    const gone = await ctx.db
+      .select()
+      .from(t.snapshots)
+      .where(notInArray(t.snapshots.cameraId, ids))
     await ctx.db.batch([
       ...next.map((c) => {
         const row = { ...c, updatedAt: now }
@@ -229,12 +231,8 @@ export function ringPlugin(opts: RingOptions = {}) {
           .values(row)
           .onConflictDoUpdate({ target: t.cameras.id, set: row })
       }),
-      ...(next.length > 0
-        ? [
-            ctx.db.delete(t.cameras).where(notInArray(t.cameras.id, ids)),
-            ctx.db.delete(t.snapshots).where(notInArray(t.snapshots.cameraId, ids)),
-          ]
-        : []),
+      ctx.db.delete(t.cameras).where(notInArray(t.cameras.id, ids)),
+      ctx.db.delete(t.snapshots).where(notInArray(t.snapshots.cameraId, ids)),
     ])
     for (const s of gone) {
       if (s.blobId !== null && !(await blobInUse(ctx, s.blobId, s.cameraId)))
@@ -588,8 +586,12 @@ export function ringPlugin(opts: RingOptions = {}) {
     try {
       cams = await source.cameras(ctx)
       if (await storeCameras(ctx, cams)) emit(ctx, 'cameras')
-      for (const cam of cams) {
-        const r = await storeEvents(ctx, await source.history(ctx, cam, HISTORY))
+      // Every camera is read before any event is kept: a ring stored by a read that then failed
+      // on another camera would be known next time, and never alerted.
+      const lists: SourceEvent[][] = []
+      for (const cam of cams) lists.push(await source.history(ctx, cam, HISTORY))
+      for (const list of lists) {
+        const r = await storeEvents(ctx, list)
         added.push(...r.added)
         eventsChanged ||= r.changed
       }
@@ -616,6 +618,17 @@ export function ringPlugin(opts: RingOptions = {}) {
       polling = null
     })
     return polling
+  }
+
+  /**
+   * A read with the token a sign-in has just stored. A read already running holds the old client,
+   * so it is waited out rather than joined: joining it showed the old token's answer (a refusal,
+   * say) until the next minute's poll.
+   */
+  async function pollAfterSignIn(ctx: PluginContext): Promise<void> {
+    const running = polling
+    if (running !== null) await running.catch(() => undefined)
+    await pollNow(ctx)
   }
 
   /** Reads Ring first when the last read is old (for the tool and /ring). */
@@ -880,7 +893,7 @@ export function ringPlugin(opts: RingOptions = {}) {
         if (result.status === 'signed_in') {
           failedReads = 0
           // Read Ring with the new token, so the widget shows it working; not for too long.
-          await waitAtMost(pollNow(ctx), 20_000)
+          await waitAtMost(pollAfterSignIn(ctx), 20_000)
         }
         return result
       }),

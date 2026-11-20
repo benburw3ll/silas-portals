@@ -6,7 +6,7 @@ import type { ActionImpl } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Dashboard, Snapshot } from '../contract.ts'
 import { API, TOKEN_URL, type Fetch } from '../server/api.ts'
 import { CONNECT_STEP, whoopPlugin } from '../server/index.ts'
@@ -381,6 +381,107 @@ describe('signing in (whoop.connect)', () => {
     })
   })
 
+  it('fetches with the new sign-in when a scheduled fetch with the old one is still running', async () => {
+    const soon = JSON.stringify({
+      ...JSON.parse(farTokens()),
+      expires_at: '2026-03-10T15:04:00.000Z',
+    })
+    const whoop = fakeWhoop(golden('typical.api.json') as ApiScenario, {
+      token: () => tokenReply(),
+    })
+    // The old sign-in's refresh hangs until the new sign-in is stored, then WHOOP refuses it.
+    const refresh: { refuse: (() => void) | null } = { refuse: null }
+    const http: Fetch = (input, init) => {
+      const body = typeof init?.body === 'string' ? init.body : ''
+      if (input === TOKEN_URL && body.includes('grant_type=refresh_token')) {
+        return new Promise((resolve) => {
+          refresh.refuse = () => {
+            resolve(Response.json({ error: 'invalid_grant' }, { status: 400 }))
+          }
+        })
+      }
+      return whoop.http(input, init)
+    }
+    const s = setup(http, {
+      seed: { tokens: soon, client: CLIENT },
+      loopback: () => ({ code: 'code-123' }),
+    })
+    const scheduled = s.job('whoop.fetch')
+    await vi.waitFor(() => {
+      expect(refresh.refuse).not.toBeNull()
+    })
+    const connecting = s.call('whoop.connect')
+    await vi.waitFor(() => {
+      expect(JSON.parse(s.secrets.get('tokens') ?? '{}')).toMatchObject({
+        refresh_token: fake('refresh2'),
+      })
+    })
+    refresh.refuse?.()
+    await scheduled
+    expect(await connecting).toMatchObject({ connected: true })
+    expect(await s.call('whoop.dashboard')).toMatchObject({
+      connected: true,
+      snapshot: { status: 'ok' },
+    })
+  })
+
+  it('keeps a sign-in stored while a refresh of the old tokens was out', async () => {
+    const soon = JSON.stringify({
+      ...JSON.parse(farTokens()),
+      expires_at: '2026-03-10T15:04:00.000Z',
+    })
+    const whoop = fakeWhoop(golden('typical.api.json') as ApiScenario, {
+      token: () => tokenReply(),
+    })
+    // The old tokens' refresh hangs until the sign-in's code is exchanged, then WHOOP renews them.
+    const refresh: { answer: (() => void) | null } = { answer: null }
+    let exchanged = false
+    const http: Fetch = (input, init) => {
+      const body = typeof init?.body === 'string' ? init.body : ''
+      if (input === TOKEN_URL && body.includes('grant_type=refresh_token')) {
+        return new Promise((resolve) => {
+          refresh.answer = () => {
+            resolve(tokenReply({ access_token: fake('access3'), refresh_token: fake('refresh3') }))
+          }
+        })
+      }
+      if (input === TOKEN_URL) exchanged = true
+      return whoop.http(input, init)
+    }
+    const s = setup(http, {
+      seed: { tokens: soon, client: CLIENT },
+      loopback: () => ({ code: 'code-123' }),
+    })
+    // ctx.secrets.rotate in turn across contexts, as core's store runs it.
+    let queue: Promise<unknown> = Promise.resolve()
+    const inTurn = (c: ReturnType<typeof s.make>) => {
+      const rotate = c.ctx.secrets.rotate.bind(c.ctx.secrets)
+      c.ctx.secrets.rotate = (name, next) => {
+        const mine = queue.catch(() => undefined).then(() => rotate(name, next))
+        queue = mine
+        return mine
+      }
+      return c
+    }
+    const fetchJob = s.plugin.jobs.find((j) => j.name === 'whoop.fetch')
+    const connectAction = s.plugin.actions.find((a) => a.contract.name === 'whoop.connect')
+    const scheduled = fetchJob?.run(inTurn(s.make()).job)
+    await vi.waitFor(() => {
+      expect(refresh.answer).not.toBeNull()
+    })
+    const connecting = connectAction?.run({}, inTurn(s.make()).ctx)
+    await vi.waitFor(() => {
+      expect(exchanged).toBe(true)
+    })
+    refresh.answer?.()
+    await scheduled
+    expect(await connecting).toMatchObject({ connected: true })
+    expect(JSON.parse(s.secrets.get('tokens') ?? '{}')).toMatchObject({
+      access_token: fake('access2'),
+      refresh_token: fake('refresh2'),
+    })
+  })
+
   it('reports what WHOOP said when the sign-in is refused', async () => {
     const s = setup(fakeWhoop(golden('empty.api.json') as ApiScenario).http, {
       seed: { client: CLIENT },
@@ -391,6 +492,37 @@ describe('signing in (whoop.connect)', () => {
       message: 'WHOOP said: access_denied (The user denied)',
     })
     expect(s.secrets.has('tokens')).toBe(false)
+  })
+
+  it('says so when WHOOP answers the sign-in with something that isn’t JSON', async () => {
+    const s = setup(
+      fakeWhoop(golden('empty.api.json') as ApiScenario, {
+        token: () => new Response('<html>busy</html>', { status: 200 }),
+      }).http,
+      { seed: { client: CLIENT }, loopback: () => ({ code: 'code-123' }) },
+    )
+    expect(await s.call('whoop.connect')).toEqual({
+      connected: false,
+      message: 'WHOOP sent a token reply without an access token',
+    })
+    expect(s.secrets.has('tokens')).toBe(false)
+  })
+
+  it('reads a stored secret it can’t parse as not set up, and never logs it', async () => {
+    const whoop = fakeWhoop(golden('empty.api.json') as ApiScenario)
+    const corrupt = ['not', 'json', fake('tokens')].join(' ')
+    const s = setup(whoop.http, { seed: { tokens: corrupt, client: CLIENT } })
+    expect(await s.plugin.status?.(s.make().ctx)).toEqual({
+      state: 'needs-setup',
+      step: CONNECT_STEP,
+    })
+    await s.job('whoop.fetch')
+    expect(await s.call('whoop.dashboard')).toMatchObject({
+      connected: false,
+      snapshot: { status: 'not_connected' },
+    })
+    expect(whoop.calls).toEqual([])
+    expect(s.lines.join('\n')).not.toContain(fake('tokens'))
   })
 
   it('needs the client settings first', async () => {

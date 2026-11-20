@@ -82,7 +82,7 @@ A shell on any home other than the real one has its own app identifier, so it do
 | `src-tauri/src/selftest.rs`    | `--selftest`                                                                                                                                                    |
 | `src-tauri/src/log.rs`         | `shell.log`                                                                                                                                                     |
 | `src-tauri/src/win/`           | Win32: the subclass (and the display-change events it sends), the monitors, the job object, focus, probes for the self-test, random tokens and nonces, the HMAC |
-| `src-tauri/permissions/`       | The scene's and the hub's command permissions (`scene.toml`)                                                                                                    |
+| `src-tauri/permissions/`       | The windows' command permissions: the scene's and the hub's (`scene.toml`), the bodies', the slots', the finding box's and the hotkeys'                         |
 | `src-tauri/capabilities/`      | What each window type may call in the shell                                                                                                                     |
 | `src-tauri/icons/icon.ico`     | The Silas Portals mark, 16 to 256 px; its sources are the SVGs beside it (`icons/README.md`)                                                                    |
 | `scripts/measure-tree.ps1`     | Memory of a process tree                                                                                                                                        |

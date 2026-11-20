@@ -127,6 +127,19 @@ describe('the gratitude plugin', () => {
     )
   })
 
+  it('gives two entries saved at once a slot each, never the same one', async () => {
+    const t = await setup()
+    const f = t.make()
+    const run = (input: object) => t.action('gratitude.add').run(input, f.ctx)
+    const saved = await Promise.all([run({ text: 'Tea' }), run({ text: 'Rain' })])
+    expect(saved).toEqual([
+      { saved: { date: '2026-01-02', number: 1, text: 'Tea' } },
+      { saved: { date: '2026-01-02', number: 2, text: 'Rain' } },
+    ])
+    const d = today.output.parse(await t.action('gratitude.today').run({}, f.ctx))
+    expect(d.slots).toEqual(['Tea', 'Rain', 'Finishing the shelf'])
+  })
+
   it('reflects on a bounded summary, keeps it, and appends it to the day’s file', async () => {
     const t = await setup()
     const f = t.make(() => ({

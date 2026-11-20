@@ -10,6 +10,7 @@ import {
   Chip,
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
+  LineText,
   StaleBadge,
   WidgetFrame,
   type CompactLine,
@@ -101,9 +102,12 @@ export default function Widget() {
       width={340}
       compact={compactLine(data, query.error !== null, offline)}
       subtitle={
-        data === undefined
-          ? 'Loading…'
-          : `${weekday(data.today)}${DOT}${String(filled(data))} of 3 today`
+        data === undefined ? (
+          'Loading…'
+        ) : (
+          // Its numbers in the number face, as every number in a body (desktop-console.md, 3).
+          <LineText text={`${weekday(data.today)}${DOT}${String(filled(data))} of 3 today`} />
+        )
       }
       actions={
         <>
@@ -348,8 +352,7 @@ function ReflectionView({
         }
       >
         <p style={muted}>
-          Saved {at}
-          {DOT}from {saved.count} entries
+          <LineText text={`Saved ${at}${DOT}from ${String(saved.count)} entries`} />
         </p>
         <p style={{ fontWeight: 600, fontSize: 15 }}>{r.headline}</p>
         {r.note !== undefined && <p style={{ ...muted, fontStyle: 'italic' }}>{r.note}</p>}
@@ -381,11 +384,9 @@ function More({ data, onNewDay }: { data: Today; onNewDay: () => void }) {
     <details style={{ marginTop: 10 }}>
       <summary style={{ ...muted, cursor: 'pointer', fontWeight: 700 }}>More</summary>
       <p style={{ ...muted, margin: '6px 4px 0' }}>
-        📝 {counted(t.lists, 'day', 'days')}
-        {DOT}
-        {counted(t.things, 'entry', 'entries')}
-        {DOT}
-        {counted(t.full, 'full day', 'full days')}
+        <LineText
+          text={`📝 ${counted(t.lists, 'day', 'days')}${DOT}${counted(t.things, 'entry', 'entries')}${DOT}${counted(t.full, 'full day', 'full days')}`}
+        />
       </p>
       <div
         style={{
@@ -450,7 +451,10 @@ function Countdown({ nextDayAt, onNewDay }: { nextDayAt: string; onNewDay: () =>
   const m = Math.floor((left % 3_600_000) / 60_000)
   const s = Math.floor((left % 60_000) / 1000)
   const two = (n: number) => String(n).padStart(2, '0')
+  const time = h >= 1 ? `${String(h)}h ${two(m)}m` : `${String(m)}m ${two(s)}s`
   return (
-    <span>⏳ New day in {h >= 1 ? `${String(h)}h ${two(m)}m` : `${String(m)}m ${two(s)}s`}</span>
+    <span>
+      <LineText text={`⏳ New day in ${time}`} />
+    </span>
   )
 }

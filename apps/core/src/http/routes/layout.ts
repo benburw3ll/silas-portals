@@ -196,7 +196,8 @@ export function layoutRoutes(
     const widget = WidgetId.safeParse(c.req.param('widget'))
     const body = ClusterBody.safeParse(await c.req.json().catch(() => null))
     if (!widget.success || !body.success) {
-      return c.json({ error: 'invalid_request', issues: body.error?.issues ?? [] }, 400)
+      const issues = [...(widget.error?.issues ?? []), ...(body.error?.issues ?? [])]
+      return c.json({ error: 'invalid_request', issues }, 400)
     }
     try {
       return c.json({ cluster: await store.setCluster(widget.data, body.data.cluster) })

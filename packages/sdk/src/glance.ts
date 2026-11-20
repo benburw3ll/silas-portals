@@ -8,6 +8,7 @@ import { BLOB_ID } from './blobs.ts'
 import type { PluginContext } from './context.ts'
 import { MASTER_HOOK_TIMEOUT_MS } from './master.ts'
 import type { PortalStatus } from './status.ts'
+import { oneLine } from './text.ts'
 
 /**
  * The orbs' silhouettes (the designer's ten, 2026-11-08, and `bulb` for Red Light, #491);
@@ -83,11 +84,7 @@ export const COMPACT_STATE_TONE: Record<keyof typeof COMPACT_STATE_TEXT, GlanceT
 }
 
 /** One line, cut to MAX_GLANCE_TEXT_CHARS: a hook's text is trimmed, never refused. */
-const text = () =>
-  z.string().transform((s) => {
-    const one = s.replace(/\s+/g, ' ').trim()
-    return one.length <= MAX_GLANCE_TEXT_CHARS ? one : one.slice(0, MAX_GLANCE_TEXT_CHARS - 1) + '…'
-  })
+const text = () => z.string().transform((s) => oneLine(s, MAX_GLANCE_TEXT_CHARS))
 
 const Moment = z.union([z.iso.date(), z.iso.datetime({ offset: true })])
 

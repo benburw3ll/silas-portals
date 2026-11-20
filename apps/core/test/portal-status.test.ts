@@ -82,4 +82,16 @@ describe('a tool result over the limit', () => {
     expect(full.startsWith(out.start)).toBe(true)
     expect(out.start.length).toBeGreaterThan(MAX_RESULT_CHARS / 2)
   })
+
+  it('never cuts an emoji in half, which the API refuses as JSON', () => {
+    // The cut at 4000 falls between the emoji's two UTF-16 halves.
+    const entry = `${'x'.repeat(3999)}😀${'y'.repeat(5000)}`
+    const cut = JSON.parse(resultText({ entry })) as { result: { entry: string } }
+    expect(cut.result.entry.isWellFormed()).toBe(true)
+    expect(cut.result.entry).toBe(`${'x'.repeat(3999)}…`)
+    // The JSON's own start, when nothing else fits, is cut the same way.
+    const many = Object.fromEntries(Array.from({ length: 1500 }, (_, i) => [`k${i}`, 'ab😀']))
+    const start = (JSON.parse(resultText(many)) as { start: string }).start
+    expect(start.isWellFormed()).toBe(true)
+  })
 })

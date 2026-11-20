@@ -8,7 +8,7 @@ import type { SecretStore } from '../secrets/store.ts'
 import { Budget } from './budget.ts'
 import { CapsStore } from './caps.ts'
 import { AI_KEY_SECRETS, anthropicClient } from './client.ts'
-import { FakeAiClient } from './fake-client.ts'
+import { devResponder, FakeAiClient } from './fake-client.ts'
 import { FakeTranscriber } from './fake-transcribe.ts'
 import { groqTranscriber } from './transcribe-groq.ts'
 import { GROQ_KEY_SECRETS, VoiceStore } from './transcribe.ts'
@@ -26,7 +26,7 @@ export function createAiService(deps: {
   const caps = new CapsStore(deps.db)
   const client =
     config.aiClient === 'fake'
-      ? new FakeAiClient()
+      ? new FakeAiClient(devResponder)
       : anthropicClient(deps.secrets, AI_KEY_SECRETS[config.aiKey])
   // Voice notes (ADR-0028): off until the owner sets them up; the fake answers in dev and tests.
   const voice = new VoiceStore(deps.db)

@@ -37,4 +37,4 @@ A frame has no window chrome: no pin and no drag (ADR-0039).
 
 ## Gallery
 
-`pnpm --filter @silas/ui gallery` serves http://127.0.0.1:5180. It shows v0.1's widgets rebuilt with made-up data, three of them again inside the console override, every component in each family, and the tokens, over a choice of backdrops for judging the glass. The hub will mount the same `Gallery` at `/gallery` (`@silas/ui/gallery`).
+`pnpm --filter @silas/ui gallery` serves http://127.0.0.1:5180. It shows v0.1's widgets rebuilt with made-up data, three of them again inside the console override, every component in each family, and the tokens, over a choice of backdrops for judging the glass. A dev build of the hub mounts the same `Gallery` at `#/gallery` (`@silas/ui/gallery`); a built hub leaves it out (#587).

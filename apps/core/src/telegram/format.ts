@@ -8,6 +8,7 @@ import type { Logger } from '../log.ts'
 import type { Button, SendMessage, SendPhoto, TelegramClient } from './client.ts'
 import { TelegramError } from './client.ts'
 import { mayHaveLanded, sendFailure, trySend, type TryOptions } from './send.ts'
+import { head } from '../text.ts'
 
 /** Below Telegram's 4,096, as in v0.1, so escaping can't push a part over. */
 export const PART_CHARS = 3900
@@ -48,11 +49,24 @@ export const plain = (html: string): string =>
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&')
 
+export { head }
+
+/** A line cut into pieces of at most PART_CHARS UTF-16 units, never between an emoji's halves. */
+function cutLine(line: string): string[] {
+  const pieces: string[] = []
+  let rest = line
+  while (rest.length > PART_CHARS) {
+    const piece = head(rest, PART_CHARS)
+    pieces.push(piece)
+    rest = rest.slice(piece.length)
+  }
+  pieces.push(rest)
+  return pieces
+}
+
 /** Splits on line breaks into parts of at most PART_CHARS, cutting longer lines. */
 export function split(text: string): string[] {
-  const lines = (text === '' ? '…' : text)
-    .split('\n')
-    .flatMap((line) => line.match(new RegExp(`[\\s\\S]{1,${String(PART_CHARS)}}`, 'g')) ?? [''])
+  const lines = (text === '' ? '…' : text).split('\n').flatMap(cutLine)
   const parts = ['']
   for (const line of lines) {
     const i = parts.length - 1

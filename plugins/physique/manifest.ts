@@ -16,12 +16,24 @@ export const manifest = defineManifest({
   version: '0.1.0',
   description: 'Progress photo check-ins with an AI review and scores, plus an inspiration board.',
   apiVersion: SDK_API_VERSION,
-  scene: { glyph: 'frame' },
-  keywords: ['progress photo', 'body', 'inspiration', 'pose'],
+  // Its own line view (#942): the trend in numbers on the console's tile and the Portals page,
+  // falling back to the daily line's words before there is a trend.
+  scene: { glyph: 'frame', glance: [{ id: 'line', label: 'Body trend', shape: 'line' }] },
+  keywords: ['progress photo', 'body', 'inspiration', 'pose', 'progress', 'body change'],
+  // Weight's history, for each week's average weight in body change over time (#942), through
+  // core only; when Weight is off, the check-ins' own weights are used.
+  uses: ['weight.history'],
   // The portal master (ADR-0025): no nudges or automations shipped; reads are auto and writes
   // ask, until the owner says otherwise. The appearance check's wants (#686) ship off: it asks
   // nothing until the owner switches it on and sets its hours.
   master: defineMaster({
+    knows: {
+      catalog: [
+        'Check-ins: progress photos, an optional weight, a note, and scores by category once judged.',
+        'Weekly progress: each week’s average weight and newest scores, and the 1, 4 and 12-week changes.',
+        'A weekly read of what changed in the photos against earlier check-ins, at most one a week.',
+      ],
+    },
     wants: z.object({
       appearanceCheck: z
         .boolean()
