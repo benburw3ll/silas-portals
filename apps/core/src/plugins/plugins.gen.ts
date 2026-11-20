@@ -3,6 +3,7 @@
 // it is stale).
 import type { PluginDef } from '@silas/sdk'
 import activityPlugin from '../../../../plugins/activity/server/index.ts'
+import amazonPlugin from '../../../../plugins/amazon/server/index.ts'
 import echoPlugin from '../../../../plugins/echo/server/index.ts'
 import examplePlugin from '../../../../plugins/example/server/index.ts'
 import gratitudePlugin from '../../../../plugins/gratitude/server/index.ts'
@@ -17,7 +18,7 @@ import ringPlugin from '../../../../plugins/ring/server/index.ts'
 import weightPlugin from '../../../../plugins/weight/server/index.ts'
 import whoopPlugin from '../../../../plugins/whoop/server/index.ts'
 
-export const PLUGINS: readonly PluginDef[] = [activityPlugin, echoPlugin, examplePlugin, gratitudePlugin, huePlugin, mealPlugin, photosPlugin, physiquePlugin, presencePlugin, quitThatPlugin, redLightPlugin, ringPlugin, weightPlugin, whoopPlugin]
+export const PLUGINS: readonly PluginDef[] = [activityPlugin, amazonPlugin, echoPlugin, examplePlugin, gratitudePlugin, huePlugin, mealPlugin, photosPlugin, physiquePlugin, presencePlugin, quitThatPlugin, redLightPlugin, ringPlugin, weightPlugin, whoopPlugin]
 
 /** Plugins with a widget UI: the shell opens a widget window for each one core loads. */
-export const WIDGET_IDS: ReadonlySet<string> = new Set(['activity', 'echo', 'example', 'gratitude', 'hue', 'meal', 'photos', 'physique', 'presence', 'quit-that', 'red-light', 'ring', 'weight', 'whoop'])
+export const WIDGET_IDS: ReadonlySet<string> = new Set(['activity', 'amazon', 'echo', 'example', 'gratitude', 'hue', 'meal', 'photos', 'physique', 'presence', 'quit-that', 'red-light', 'ring', 'weight', 'whoop'])
