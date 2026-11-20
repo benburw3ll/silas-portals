@@ -17,6 +17,9 @@ import { Scene, type Rects, type SceneShell } from './Scene.tsx'
 
 /** Dispatched on window by the shell with new rects when it places the scene again. */
 const RECTS_EVENT = 'wb:scene'
+/** A scene_rects that fails is asked again after this, doubling each time up to the most. */
+const RECTS_RETRY_MS = 500
+const RECTS_RETRY_MAX_MS = 10_000
 
 /** A shell command; outside the app there is no shell, and it does nothing. */
 function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
@@ -69,9 +72,15 @@ function useRects(): Rects | null | 'none' {
   const client = useCore()
   const [rects, setRects] = useState<Rects | null>(null)
   useEffect(() => {
-    const take = (v: unknown) => {
+    let retry: ReturnType<typeof setTimeout> | undefined
+    let stopped = false
+    let logged = false
+    const take = (v: unknown): boolean => {
       const parsed = RectsAnswer.safeParse(v)
-      if (parsed.success) setRects(parsed.data)
+      if (!parsed.success) return false
+      clearTimeout(retry)
+      setRects(parsed.data)
+      return true
     }
     const onRects = (e: Event) => {
       take((e as CustomEvent<unknown>).detail)
@@ -82,14 +91,34 @@ function useRects(): Rects | null | 'none' {
         window.removeEventListener(RECTS_EVENT, onRects)
       }
     }
-    const again = () => {
-      void ask<unknown>('scene_rects').then(take)
+    // The shell sends rects only when it places the scene again, so an answer that fails or can't
+    // be read is asked for again, waiting longer each time, until rects come (here or by
+    // wb:scene); until then the scene draws nothing. Logged once.
+    const again = (wait = RECTS_RETRY_MS) => {
+      clearTimeout(retry)
+      const failed = (why: unknown) => {
+        if (stopped) return
+        if (!logged) {
+          logged = true
+          console.error('The shell gave the scene no rects; asking again', why)
+        }
+        retry = setTimeout(() => {
+          again(Math.min(wait * 2, RECTS_RETRY_MAX_MS))
+        }, wait)
+      }
+      void invoke<unknown>('scene_rects').then((v) => {
+        if (!take(v)) failed('an unreadable answer')
+      }, failed)
     }
     // New scene settings in the hub: the shell reads them again and places the scene.
-    const stop = client.events.subscribe(SCENE_CHANGED, again)
+    const stop = client.events.subscribe(SCENE_CHANGED, () => {
+      again()
+    })
     again()
     void ask('scene_ready')
     return () => {
+      stopped = true
+      clearTimeout(retry)
       window.removeEventListener(RECTS_EVENT, onRects)
       stop()
     }
