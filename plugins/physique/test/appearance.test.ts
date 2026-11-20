@@ -65,7 +65,7 @@ function harness(
           resolved.push(key)
           return Promise.resolve(true)
         },
-        options: fake.ctx.alerts.options,
+        options: async (alert) => await fake.ctx.alerts.options(alert),
       },
     }
   }
