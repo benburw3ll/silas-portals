@@ -345,7 +345,7 @@ describe('the Desktop page (ADR-0039)', () => {
     })
     expect((monitor as HTMLSelectElement).value).toBe('mon-b2')
     answer?.()
-    expect((await screen.findByRole('status')).textContent).toBe('Saved')
+    expect((await screen.findByRole('status')).textContent).toBe('Saved.')
     expect((monitor as HTMLSelectElement).disabled).toBe(false)
     expect((monitor as HTMLSelectElement).value).toBe('mon-b2')
   })

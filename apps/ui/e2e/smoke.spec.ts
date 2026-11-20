@@ -285,7 +285,7 @@ test('settings save the owner profile in core', async ({ page }) => {
 
   await page.getByLabel('Time zone').fill('Nowhere/Special')
   await page.getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByRole('alert')).toContainText('timeZone')
+  await expect(page.getByRole('alert')).toContainText('Check: Time zone.')
 })
 
 test('a widget page runs its plugin’s UI: an action, then its live event', async ({ page }) => {

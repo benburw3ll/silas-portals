@@ -62,7 +62,7 @@ function ScreenCard() {
       )}
       {save.isSuccess && (
         <p className={styles.ok} role="status">
-          Saved
+          Saved.
         </p>
       )}
       {save.error !== null && (

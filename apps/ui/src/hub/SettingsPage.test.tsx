@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 // The Settings page's hotkeys (#504) against an in-memory core: the shell's report says another
 // app holds the bar's keys, and a change saves through PATCH /v1/layout/hotkeys.
-import { CoreClient } from '@silas/sdk/client'
+import { CoreClient, CoreError } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { HotkeysCard } from './SettingsPage.tsx'
+import { HotkeysCard, profileRefusal } from './SettingsPage.tsx'
 
 type State = 'ok' | 'taken' | null
 
@@ -118,5 +118,24 @@ describe('the Settings page hotkeys', () => {
     await waitFor(() => {
       expect(core.patches).toEqual([{ finding: 'Ctrl+Alt+F' }])
     })
+  })
+})
+
+describe('a refused profile save (#819)', () => {
+  const refused = (issues: unknown[]) =>
+    new CoreError(400, 'invalid_request', 'An invented request line.', issues as never)
+
+  it("names the fields by their labels, each once, and else says core's words", () => {
+    const issues = [
+      { path: ['timeZone'], message: 'a' },
+      { path: ['location', 'lat'], message: 'b' },
+      { path: ['exportFolders', 0], message: 'c' },
+      { path: ['exportFolders', 1], message: 'c' },
+    ]
+    expect(profileRefusal(refused(issues))).toBe('Check: Time zone, Latitude, Export folders.')
+    expect(profileRefusal(refused([{ path: ['zorbulon'], message: 'An invented refusal.' }]))).toBe(
+      'An invented refusal.',
+    )
+    expect(profileRefusal(refused([]))).toBe('An invented request line.')
   })
 })

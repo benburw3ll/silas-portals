@@ -127,6 +127,8 @@ function HotkeyForm({
           maxLength={64}
           spellCheck={false}
           onChange={(e) => {
+            // "Saved." and a refusal are about the keys as they were sent (#819).
+            save.reset()
             setKeys(e.currentTarget.value)
           }}
         />
@@ -197,7 +199,12 @@ function ProfileForm({
       queryClient.setQueryData(coreKey('/v1/profile'), saved)
     },
   })
+  /** An edit: "Saved." and a refusal were about the form as it was sent (#819). */
+  const edited = () => {
+    save.reset()
+  }
   const set = <K extends keyof OwnerProfile>(key: K, value: OwnerProfile[K]) => {
+    edited()
     setForm((f) => ({ ...f, [key]: value }))
   }
   const onSubmit = (e: SyntheticEvent) => {
@@ -285,6 +292,7 @@ function ProfileForm({
             }
             rows={3}
             onChange={(e) => {
+              edited()
               setFolders(e.currentTarget.value)
             }}
           />
@@ -297,6 +305,7 @@ function ProfileForm({
               value={lat}
               placeholder="None"
               onChange={(e) => {
+                edited()
                 setLat(e.currentTarget.value)
               }}
             />
@@ -308,6 +317,7 @@ function ProfileForm({
               value={lon}
               placeholder="None"
               onChange={(e) => {
+                edited()
                 setLon(e.currentTarget.value)
               }}
             />
@@ -329,17 +339,45 @@ function ProfileForm({
   )
 }
 
-/** An issue's path as core sent it; a route's own refusal may carry a message and no path. */
+/**
+ * An issue's path as core sent it, without a list's index (`exportFolders.0`); a route's own
+ * refusal may carry a message and no path.
+ */
 const pathOf = (issue: unknown): string => {
   const path = (issue as { path?: unknown }).path
-  return Array.isArray(path) ? path.join('.') : ''
+  return Array.isArray(path) ? path.filter((part) => typeof part !== 'number').join('.') : ''
+}
+
+/** The profile's fields by their path in a refusal, in the form's own words (#819). */
+const FIELD_LABELS: Readonly<Record<string, string>> = {
+  name: 'Name',
+  timeZone: 'Time zone',
+  'units.weight': 'Weight',
+  'units.length': 'Length',
+  'units.temperature': 'Temperature',
+  aboutMe: 'About me',
+  exportFolders: 'Export folders',
+  location: 'Latitude and longitude',
+  'location.lat': 'Latitude',
+  'location.lon': 'Longitude',
+}
+
+/**
+ * A refused profile save: the fields to check by their labels, each once; with a path the form
+ * doesn't know, core's own words.
+ */
+export function profileRefusal(error: CoreError): string {
+  const paths = [...new Set((error.issues ?? []).map(pathOf).filter(Boolean))]
+  const labels = paths.flatMap((p) => (Object.hasOwn(FIELD_LABELS, p) ? [FIELD_LABELS[p]] : []))
+  if (paths.length > 0 && labels.length === paths.length) return `Check: ${labels.join(', ')}.`
+  const said: unknown = error.issues?.[0]?.message
+  return typeof said === 'string' && said !== '' ? said : error.message
 }
 
 function SaveError({ error }: { error: CoreError }) {
-  const fields = (error.issues ?? []).map(pathOf).filter(Boolean)
   return (
     <span className={styles.error} role="alert">
-      {fields.length > 0 ? `Check: ${fields.join(', ')}.` : error.message}
+      {profileRefusal(error)}
     </span>
   )
 }
