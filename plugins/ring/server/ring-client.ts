@@ -32,7 +32,7 @@ import {
 export const TOKEN_SECRET = 'token'
 
 export const REAUTH_MESSAGE =
-  'Ring refused the stored sign-in. Sign in again, with 2FA, in the Ring widget.'
+  'Ring refused the stored sign-in. Open Ring in the console to sign in again, with 2FA.'
 export const SIGNED_OUT_MESSAGE =
   'No Ring sign-in is stored yet. Open Ring in the console to sign in.'
 
