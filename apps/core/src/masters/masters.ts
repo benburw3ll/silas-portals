@@ -568,7 +568,9 @@ function patched(
   for (const [field, value] of Object.entries(patch.wants ?? {})) {
     const schema = shape[field]
     if (schema === undefined) throw new MasterSettingError(`"${field}" isn't one of its wants`)
-    if (!schema.safeParse(value).success) {
+    // `null` takes the owner's value back out, so it isn't checked against the want: a switch
+    // want (`z.boolean().default(false)`) never takes null itself.
+    if (value !== null && !schema.safeParse(value).success) {
       throw new MasterSettingError(`"${field}" doesn't take ${JSON.stringify(value)}`)
     }
     next.wants = without(next.wants, field)
