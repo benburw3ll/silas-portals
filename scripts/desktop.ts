@@ -21,6 +21,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import { BUILD_FILE, gitIn, type BuildStamp } from './lib/build-stamp.ts'
+import { selftestReport } from './lib/selftest-report.ts'
 import { SHELL_FILE, shellStamp } from './lib/shell-stamp.ts'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
@@ -81,16 +82,17 @@ switch (command) {
       SILAS_AI_CLIENT: process.env.SILAS_AI_CLIENT ?? 'fake',
       ...(portals === undefined ? {} : { SILAS_SYNTHETIC_PORTALS: portals }),
     }
-    const at = shellArgs.indexOf('--selftest')
-    const report = at === -1 ? undefined : shellArgs[at + 1]
+    // The shell runs in src-tauri, so the report's path is made absolute for both of us.
+    const { args, report } = selftestReport(shellArgs, process.env.INIT_CWD ?? process.cwd())
     if (report === undefined) {
-      cargo(['run', '--', ...shellArgs], env)
+      cargo(['run', '--', ...args], env)
       break
     }
     // One self-test: the scene in the console, which core answers whatever the home saved
     // (ADR-0039). A report that says another mode, or a scene that placed no console, ran the
-    // wrong stages, so it fails.
-    let status = cargoStatus(['run', '--', ...shellArgs], env)
+    // wrong stages, so it fails. An earlier run's report goes first, so it can't pass this one.
+    await rm(report, { force: true })
+    let status = cargoStatus(['run', '--', ...args], env)
     const ran = await readFile(report, 'utf8').then(
       (text) => JSON.parse(text) as { mode?: string; style?: string },
       () => undefined,
