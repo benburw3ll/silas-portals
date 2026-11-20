@@ -154,11 +154,14 @@ const MoodReply = z.object({
 
 const utf8 = new TextEncoder()
 
-/** A button's command within Telegram's 64 bytes ("wb:" + it), cut at a character boundary. */
+/**
+ * A button's command within Telegram's 64 bytes ("wb:" + it), cut at a character boundary: by
+ * code points, so an emoji is never cut in half (Telegram refuses a lone half).
+ */
 function fitCommand(command: string, maxBytes = 61): string {
-  let out = command
-  while (utf8.encode(out).length > maxBytes) out = out.slice(0, -1)
-  return out
+  const chars = Array.from(command)
+  while (utf8.encode(chars.join('')).length > maxBytes) chars.pop()
+  return chars.join('')
 }
 
 export interface HueOptions {
