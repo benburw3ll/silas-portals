@@ -211,8 +211,8 @@ export function mealPlugin() {
         top: row.top,
       }
     }
-    // As v0.1 starts: this week, on today.
-    const today = ctx.dayOf()
+    // As v0.1 starts: this week, on today; the meal day, so before 04:00 it is the day before.
+    const today = mealDayAt(ctx.now(), ctx.owner().timeZone)
     return {
       week: mondayOf(today),
       cur: weekdayOf(today),
