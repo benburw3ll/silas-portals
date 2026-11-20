@@ -43,9 +43,9 @@ export function QuietCheckCard() {
         </label>
       )}
       <p className={styles.muted}>
-        Used on 10 of the last 28 days and none of the last 5: one question, at most once a month
-        per portal. Make it easier, pause its reminders, or leave it. Nothing changes until you
-        press one. No AI.
+        When a portal you used on 10 of the last 28 days has gone 5 days without use, Silas asks
+        once: make it easier, pause its reminders, or leave it. At most once a month for each
+        portal. Nothing changes until you choose, and no AI is used.
       </p>
       {save.error !== null && (
         <p className={styles.error} role="alert">
