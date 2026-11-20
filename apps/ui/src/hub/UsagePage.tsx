@@ -27,30 +27,32 @@ export function UsagePage() {
       {u !== undefined && (
         <div className={styles.cards}>
           <Card title="AI caps" accent="warn">
-            <ProgressBar
-              label="Today"
-              value={left(u.spend.today, u.caps.dailyUsd)}
-              valueText={`${usd(u.spend.today)} of ${usd(u.caps.dailyUsd)}`}
-              meta={warning(u.spend.today, u.caps.dailyUsd)}
-            />
-            <ProgressBar
-              label="This month"
-              value={left(u.spend.month, u.caps.monthlyUsd)}
-              valueText={`${usd(u.spend.month)} of ${usd(u.caps.monthlyUsd)}`}
-              meta={warning(u.spend.month, u.caps.monthlyUsd)}
-            />
-            {u.caps.totalUsd === null ? (
-              <Stat label="In total" value={usd(u.spend.total)} sub="no total cap" />
-            ) : (
+            <div className={styles.stack}>
               <ProgressBar
-                label="In total"
-                value={left(u.spend.total, u.caps.totalUsd)}
-                valueText={`${usd(u.spend.total)} of ${usd(u.caps.totalUsd)}`}
+                label="Today"
+                value={left(u.spend.today, u.caps.dailyUsd)}
+                valueText={`${usd(u.spend.today)} of ${usd(u.caps.dailyUsd)}`}
+                meta={warning(u.spend.today, u.caps.dailyUsd)}
               />
-            )}
-            <p className={styles.muted}>
-              Each caller may spend {usd(u.caps.callerDailyUsd)} a day.
-            </p>
+              <ProgressBar
+                label="This month"
+                value={left(u.spend.month, u.caps.monthlyUsd)}
+                valueText={`${usd(u.spend.month)} of ${usd(u.caps.monthlyUsd)}`}
+                meta={warning(u.spend.month, u.caps.monthlyUsd)}
+              />
+              {u.caps.totalUsd === null ? (
+                <Stat label="In total" value={usd(u.spend.total)} sub="no total cap" />
+              ) : (
+                <ProgressBar
+                  label="In total"
+                  value={left(u.spend.total, u.caps.totalUsd)}
+                  valueText={`${usd(u.spend.total)} of ${usd(u.caps.totalUsd)}`}
+                />
+              )}
+              <p className={styles.hint}>
+                Each caller may spend {usd(u.caps.callerDailyUsd)} a day.
+              </p>
+            </div>
           </Card>
           <Card title="Today by caller" accent="info">
             <ul className={styles.list}>
@@ -96,7 +98,7 @@ const draftOf = (caps: AiCaps): CapsDraft => ({
 const LABELS: Record<keyof CapsDraft, string> = {
   dailyUsd: 'Daily cap ($)',
   monthlyUsd: 'Monthly cap ($)',
-  totalUsd: 'Total cap ($, empty for none)',
+  totalUsd: 'Total cap ($)',
   callerDailyUsd: 'Per caller, a day ($)',
   warnPct: 'Warn at (% of a cap)',
 }
@@ -184,6 +186,8 @@ function CapsForm({ initial }: { initial: AiCaps }) {
               <input
                 inputMode="decimal"
                 value={draft[field]}
+                // Empty is the total cap's "none"; the others always hold a number.
+                placeholder={field === 'totalUsd' ? 'None' : undefined}
                 onChange={(e) => {
                   const value = e.currentTarget.value
                   setPending(null)
@@ -197,7 +201,7 @@ function CapsForm({ initial }: { initial: AiCaps }) {
         {pending === null ? (
           <div className={styles.actions}>
             <Button type="submit" variant="primary" disabled={save.isPending}>
-              Save
+              Save caps
             </Button>
             {save.isSuccess && <span className={styles.ok}>Saved.</span>}
             {invalid !== null && (
