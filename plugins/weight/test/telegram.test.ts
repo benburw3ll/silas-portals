@@ -13,7 +13,7 @@ function setup(unit: 'kg' | 'lb' = 'lb') {
   const f = fakeContext({
     now: NOW,
     db,
-    owner: { timeZone: 'America/Chicago', units: { weight: unit, length: 'cm', temperature: 'c' } },
+    owner: { timeZone: 'Europe/Madrid', units: { weight: unit, length: 'cm', temperature: 'c' } },
   })
   const command = instance.commands[0]
   if (command?.command !== 'weight') throw new Error('no /weight')

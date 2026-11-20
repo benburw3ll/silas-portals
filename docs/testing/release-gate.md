@@ -40,9 +40,8 @@ v1 is the candidate the owner tests hands-on for about a week, then the fixes th
 
 **Known limits that are acceptable for the week:**
 
-- Silas does not talk first (no nudges, no briefs) and has no long-term memory: v1.1.
+- Silas does not talk first beyond the nudges the owner switched on (O14), and has no long-term memory; briefs and memory are v1.1.
 - The low-budget mode, spend by feature and MCP wait for a few days of use (O3).
-- Widgets are full size until the compact view lands (N5, during the week).
 - The Mac, the phone's dashboard, themes and the relay are later.
 
 ## Gate 2: out to the v1 release
@@ -59,7 +58,7 @@ v1 is the candidate the owner tests hands-on for about a week, then the fixes th
 **Regression checks** (run on the release commit):
 
 - [ ] `pnpm check`, the e2e smoke test, the desktop self-test and `docs/testing/desktop-checklist.md` by hand.
-- [ ] O12: the scene's matrix and recovery cases in [the desktop checklist's "The scene"](desktop-checklist.md#the-scene-395) pass with ten and twenty portals, with a Results entry for the release commit.
+- [ ] O22: the console's acceptance table (`docs/design/desktop-console.md`, section 12) passes with ten and twenty portals (#703), with a Results entry for the release commit.
 - [ ] Every S1 and S2 bug has a test that fails on the old code.
 - [ ] The backup round-trip, the log-redaction test, the route-walk test (every `/v1` route answers 401 without a token and 403 without its scope or with a bad Host) and `pnpm audit --prod` are green.
 - [ ] A staged build installs on a dev home from the previous release's data (migrations forward), and `cli doctor` shows no ✗.
@@ -67,11 +66,13 @@ v1 is the candidate the owner tests hands-on for about a week, then the fixes th
 **What the owner must have used successfully** (an outcome isn't done just because its PRs merged):
 
 - [ ] N1–N4: a week of Telegram use from the phone with no silent stop; a photo and a voice note understood.
-- [ ] N5: a rule and an automation each made, changed, switched and deleted by asking Silas; one proposal from Silas approved or rejected in the inbox; the widgets left where they were put.
+- [ ] N5: a rule and an automation each made, changed, switched and deleted by asking Silas; one proposal from Silas approved or rejected in the inbox.
 - [ ] O2: a first real backup verified, the recovery key checked, one reboot survived.
 - [ ] O4: the doorbell-after-dark automation seen to run on the real doorbell.
-- [ ] O12: the owner's checklist in ["The scene"](desktop-checklist.md#the-scene-395) done on the real machine, and the scene used for a few days.
 - [ ] O3's built part: Silas on the small model within the daily cap; the owner has said whether the remaining O3 pieces start.
-- [ ] O12: the desktop as one scene, used for a few days: the gate bottom left, the chosen glance slots, one focused portal at a time, every hub page reached through the gate.
+- [ ] O22: the console used for a few days on the real machine (["The owner's checklist"](desktop-checklist.md#the-owners-checklist-on-the-real-machine-after-the-install) in the desktop checklist): the strip, the rail, a body in the pane, the bodies kept open back after a restart, the hub's desktop table.
+- [ ] O19: a rule set on one bulb, approved, and seen red once.
+- [ ] O21: a weigh-in and a check-in by message, one appearance check answered.
+- [ ] O23: photos sent with no caption found in the gallery and the folder, one deleted from both.
 
 **Release:** the staged build of the release commit, its install line, the rollback note, and the list of S3 bugs moved to v1.1, all in the release report.

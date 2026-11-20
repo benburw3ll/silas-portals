@@ -8,7 +8,7 @@
 
 ## Context
 
-Benny uses v0.1 every day for meals and medications, weight, the journal, lights and the doorbell. A rewrite that leaves nothing working until it is finished, or that loses any history, is not acceptable. v0.1 is tagged `v0.1.0`.
+The owner uses v0.1 every day for the daily portals: meals, weight, the journal, the lights and the doorbell. A rewrite that leaves nothing working until it is finished, or that loses any history, is not acceptable. v0.1 is tagged `v0.1.0`.
 
 ## Decision
 

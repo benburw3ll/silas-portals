@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 // The Echo widget (#493): before pairing, Pair and then the QR with the manual code; once paired,
 // the controllers, the switches with their toggles, add and remove, and "Forget pairing" behind a
-// confirmation; its compact line; tokens only, no colour values. Invented values only.
+// confirmation; tokens only, no colour values. Invented values only.
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
-import { COMPACT_STATE_TEXT, WidgetCompactContext } from '@silas/ui'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -153,22 +152,6 @@ describe('the Echo widget', () => {
     })
   })
 
-  it('folds to one line: the switches on, or the state', async () => {
-    const core = new MockCore()
-      .handle(status, () => paired)
-      .handle(switches, () => list({ 'sw-aaaaaaaa': true, 'sw-bbbbbbbb': false }))
-    const { container } = show(core, (n) => (
-      <WidgetCompactContext.Provider
-        value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
-      >
-        {n}
-      </WidgetCompactContext.Provider>
-    ))
-    await screen.findByText('1/2')
-    expect(screen.getByText('Switches on')).toBeTruthy()
-    expect(container.querySelector('svg')).toBeNull()
-  })
-
   it("lists the adapters, saves the owner's pick, and says when the pinned one is missing", async () => {
     let now = paired
     const core = new MockCore()
@@ -293,16 +276,7 @@ describe('the Echo widget', () => {
     await screen.findByText('Port 5540 is in use.')
   })
 
-  it('folds to the setup state before pairing, and uses tokens only, no colour values', async () => {
-    const core = new MockCore().handle(status, () => unpaired).handle(switches, () => list({}))
-    show(core, (n) => (
-      <WidgetCompactContext.Provider
-        value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
-      >
-        {n}
-      </WidgetCompactContext.Provider>
-    ))
-    await screen.findByText(COMPACT_STATE_TEXT.needsSetup)
+  it('uses tokens only, no colour values', () => {
     const source = readFileSync(join(import.meta.dirname, '..', 'ui', 'index.tsx'), 'utf8')
     expect(source).not.toMatch(/['"`](#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i)
   })

@@ -33,7 +33,6 @@ The scribe's `audit.mjs` and `file.mjs` read this table: a row whose **Scan** ce
 | the walkie-talkie                                                                    | messages between a running child and its lead; in the product, a mid-turn report from an errand (not designed)        | docs/lore/README.md §5                             | yes  |
 | a copy fades                                                                         | the child finishes and its worktree is cleaned up                                                                      | docs/lore/README.md §5                             | no   |
 | imaginary friends, helper agents                                                     | cheap helper calls or agents inside the one brain; needs an ADR before anything is built                               | Project drafts "Imaginary friends", "Helper agents" | yes  |
-| the AI psychosis                                                                     | the product's origin story; no system term                                                                             | brand.md, README.md                                | no   |
 | sparks, jars, wires                                                                  | flavour only; no system term                                                                                           | brand.md                                           | no   |
 
 ## The boundary, in five rules
