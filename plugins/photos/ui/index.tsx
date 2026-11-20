@@ -6,6 +6,7 @@ import {
   Button,
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
+  dayLabel,
   StaleBadge,
   useWidgetPage,
   WidgetFrame,
@@ -16,6 +17,8 @@ import { image, list, MAX_LIST, remove, updated, type Item } from '../contract.t
 import { manifest } from '../manifest.ts'
 
 const WIDTH = 360
+/** Small text in the family's muted colour, as the other bodies write it (#895). */
+const muted: CSSProperties = { fontSize: 11, color: 'var(--wb-text-muted)' }
 const PAGE = 24
 
 const timeOf = (at: string, timeZone: string | undefined) =>
@@ -88,7 +91,7 @@ function Tile(props: {
     outline: props.selected ? '2px solid var(--wb-text)' : undefined,
     opacity: props.selecting && !props.selected ? 0.6 : 1,
   }
-  const label = `Photo from ${props.item.day}`
+  const label = `Photo from ${dayLabel(props.item.day)}`
   const click = props.selecting ? props.onToggle : props.onOpen
   return (
     <button
@@ -158,11 +161,11 @@ function Enlarged(props: {
       ) : (
         <img
           src={dataUrl(img.data)}
-          alt={`Photo from ${it.day}`}
+          alt={`Photo from ${dayLabel(it.day)}`}
           style={{ maxWidth: '100%', maxHeight: 480, borderRadius: 8, justifySelf: 'center' }}
         />
       )}
-      <div style={{ fontSize: 12, opacity: 0.8 }}>
+      <div style={muted}>
         {timeOf(it.at, props.timeZone)} · {String(it.width)}×{String(it.height)} ·{' '}
         {sizeOf(it.bytes)}
         {it.caption === '' ? null : <div>“{it.caption}”</div>}
@@ -280,7 +283,7 @@ export default function Widget() {
       ) : (
         <div style={{ display: 'grid', gap: 8 }}>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 12, opacity: 0.8, marginRight: 'auto' }}>
+            <span style={{ ...muted, marginRight: 'auto' }}>
               {String(data.total)} photo{data.total === 1 ? '' : 's'}
             </span>
             {!selecting ? (
@@ -323,7 +326,7 @@ export default function Widget() {
             )}
           </div>
           {newest !== undefined && !newest.inFolder ? (
-            <p style={{ margin: 0, fontSize: 12, opacity: 0.8 }}>
+            <p style={{ ...muted, margin: 0 }}>
               Only in the app: set a folder for copies with{' '}
               <code>cli plugins folder photos &lt;folder&gt;</code>.
             </p>

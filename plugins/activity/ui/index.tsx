@@ -311,7 +311,7 @@ export default function ActivityWidget() {
                 aria-describedby="activity-why"
               >
                 <p id="activity-why" style={line}>
-                  Every span and title goes. The apps, groups and settings stay.
+                  All app time and window titles go. The apps, groups and settings stay.
                 </p>
                 <div style={row}>
                   <Button

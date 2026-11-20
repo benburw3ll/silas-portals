@@ -197,7 +197,8 @@ function Prompt({ n, saved, prompt }: { n: number; saved: string | null; prompt:
       {saved !== null && !editing ? (
         <button
           type="button"
-          aria-label={`Entry ${String(n)}: ${saved}. Rewrite it`}
+          // One full stop: an entry that ends in its own punctuation gets none added (#909).
+          aria-label={`Entry ${String(n)}: ${saved}${/[.!?…]$/.test(saved) ? '' : '.'} Rewrite it`}
           title="Rewrite this entry"
           onClick={() => {
             setText(saved)
@@ -267,7 +268,8 @@ function ReflectionArea({ data }: { data: Today }) {
   return (
     <>
       <Button
-        variant="primary"
+        // Nothing to reflect on yet: a plain button, so no gold sits on what can't be pressed.
+        {...(empty ? {} : { variant: 'primary' as const })}
         disabled={run.isPending || empty}
         onClick={() => {
           if (reflectedToday) setOpen((o) => !o)
@@ -306,10 +308,11 @@ function ReflectionArea({ data }: { data: Today }) {
   )
 }
 
+// No colour dots: colour carries state, and these cards are names, not states (#908).
 const SECTIONS = [
-  ['going_for_you', '💪', 'What you have going for you', 'orange'],
-  ['patterns_to_be_proud_of', '🌱', 'Patterns to be proud of', 'green'],
-  ['suggestions', '🧭', 'Small next steps', 'blue'],
+  ['going_for_you', '💪', 'What you have going for you'],
+  ['patterns_to_be_proud_of', '🌱', 'Patterns to be proud of'],
+  ['suggestions', '🧭', 'Small next steps'],
 ] as const
 
 function ReflectionView({
@@ -334,7 +337,6 @@ function ReflectionView({
   return (
     <section aria-label="Your reflection" style={{ marginTop: 10 }}>
       <Card
-        accent="gold"
         title="Your reflection 💛"
         aside={
           <Button onClick={onClose} aria-label="Close the reflection">
@@ -349,8 +351,8 @@ function ReflectionView({
         <p style={{ fontWeight: 600, fontSize: 15 }}>{r.headline}</p>
         {r.note !== undefined && <p style={{ ...muted, fontStyle: 'italic' }}>{r.note}</p>}
       </Card>
-      {SECTIONS.map(([key, icon, title, accent]) => (
-        <Card key={key} title={`${icon} ${title}`} accent={accent}>
+      {SECTIONS.map(([key, icon, title]) => (
+        <Card key={key} title={`${icon} ${title}`}>
           <ul style={{ margin: 0, paddingLeft: 18 }}>
             {r[key].map((item) => (
               <li key={item}>{item}</li>

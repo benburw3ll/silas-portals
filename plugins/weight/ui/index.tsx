@@ -354,7 +354,7 @@ function More({ data }: { data: Data }) {
             )}
           </ChartBox>
         </Card>
-        <Card title="Weekly average (12 wks)">
+        <Card title="Weekly average, 12 weeks">
           <ChartBox fallback={INNER_W}>
             {(width) => (
               <BarChart
@@ -390,12 +390,9 @@ function More({ data }: { data: Data }) {
                 <>
                   day streak
                   <br />
-                  <Num>
-                    {data.logged.days}/{data.logged.of}
-                  </Num>{' '}
-                  days
-                  <br />
-                  logged, <Num>12</Num> wks
+                  {/* Whole words, as the charts' names say them (#910). */}
+                  <Num>{data.logged.days}</Num> of <Num>{data.logged.of}</Num> days logged in{' '}
+                  <Num>12</Num> weeks
                 </>
               }
             />
@@ -456,6 +453,8 @@ function LogBox({ data }: { data: Data }) {
   const save = useAction(log, { invalidates: [dashboard] })
   const unit = unitWord(data.unit)
   const [lo, hi] = LIMITS[data.unit]
+  const todayEntry = data.todayEntry
+  const asking = pending !== null && todayEntry !== null
 
   const send = (weight: number) => {
     setPending(null)
@@ -516,16 +515,23 @@ function LogBox({ data }: { data: Data }) {
         style={box}
         onChange={(e) => {
           setText(e.currentTarget.value)
+          // A new value starts fresh: the last answer no longer applies (#893).
+          setNote(null)
         }}
       />
       <span style={{ color: 'var(--wb-text-muted)', fontSize: 11 }}>{unit}</span>
-      <Button type="submit" variant="primary" disabled={save.isPending}>
+      {/* While the replace question is open, Replace is the one gold button (#893). */}
+      <Button
+        type="submit"
+        {...(asking ? {} : { variant: 'primary' as const })}
+        disabled={save.isPending}
+      >
         Log
       </Button>
-      {pending !== null && data.todayEntry !== null && (
+      {asking && (
         <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
           <span style={tone('warn')}>
-            Replace today&apos;s {f1(data.todayEntry.weight)} with {f1(pending)}?
+            Replace today&apos;s {f1(todayEntry.weight)} with {f1(pending)}?
           </span>
           <Button
             variant="primary"

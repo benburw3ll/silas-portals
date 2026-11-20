@@ -48,8 +48,8 @@ describe('the Photos widget', () => {
     expect(screen.getAllByRole('button', { name: /^Photo from/ })).toHaveLength(3)
 
     fireEvent.click(screen.getByRole('button', { name: 'Select' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Photo from 2026-01-03' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Photo from 2026-01-01' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Photo from Sat 1/3' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Photo from Thu 1/1' }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete 2' }))
     fireEvent.click(screen.getByRole('button', { name: 'Yes, delete 2' }))
     await waitFor(() => {

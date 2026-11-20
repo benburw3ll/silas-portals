@@ -12,6 +12,7 @@ import {
   Chip,
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
+  dayLabel,
   Num,
   Sparkline,
   StaleBadge,
@@ -265,19 +266,22 @@ function Main(props: {
         >
           + Add inspiration
         </Button>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <Toggle
-            label="Compare to inspiration"
-            checked={data.compare}
-            disabled={compare.isPending}
-            onChange={(on) => {
-              compare.mutate({ on })
-            }}
-          />
-          <span style={muted} aria-hidden>
-            Compare to inspiration
+        {/* With no inspiration saved the switch changes nothing, so it waits for one (#906). */}
+        {data.inspiration.length > 0 && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <Toggle
+              label="Compare to inspiration"
+              checked={data.compare}
+              disabled={compare.isPending}
+              onChange={(on) => {
+                compare.mutate({ on })
+              }}
+            />
+            <span style={muted} aria-hidden>
+              Compare to inspiration
+            </span>
           </span>
-        </span>
+        )}
       </div>
       {note !== null && (
         <p style={{ ...tone(note.tone), margin: '8px 2px 0' }} role="status">
@@ -289,7 +293,7 @@ function Main(props: {
         {!page && looks}
         {current !== undefined && (
           <p style={muted}>
-            {`${current.date}${current.weight === null ? '' : `  •  ${String(current.weight)} ${unitWord(data.unit)}`}  •  ${current.status}`}
+            {`${dayLabel(current.date)}${current.weight === null ? '' : ` · ${String(current.weight)} ${unitWord(data.unit)}`} · ${current.status}`}
           </p>
         )}
         <Card title="Top 3 focus">
@@ -342,7 +346,7 @@ function Main(props: {
                   props.onSelect(c.index)
                 }}
               >
-                {`${c.date}   ${c.weight === null ? '' : `${String(c.weight)} ${unitWord(data.unit)}   `}${count(c.photos.length, 'photo')}   ${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
+                {`${dayLabel(c.date)} · ${c.weight === null ? '' : `${String(c.weight)} ${unitWord(data.unit)} · `}${count(c.photos.length, 'photo')} · ${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
               </Button>
             ))}
           </Fold>
@@ -642,7 +646,9 @@ export function AppearanceSection({ data }: { data: Data }) {
       {latest === null ? (
         <p style={muted}>No check yet: the first ask comes at a random moment this week.</p>
       ) : (
-        <Card title={`Week of ${latest.weekOf}  •  ${STATE_WORDS[latest.state] ?? latest.state}`}>
+        <Card
+          title={`Week of ${dayLabel(latest.weekOf)} · ${STATE_WORDS[latest.state] ?? latest.state}`}
+        >
           <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', minWidth: 0 }}>
             {latest.photo !== null && (
               <div style={{ width: 96, flex: 'none' }}>
@@ -727,7 +733,7 @@ export function AppearanceSection({ data }: { data: Data }) {
             </p>
           )}
           {latest.doNext.length > 0 && (
-            <Card title="Do next" accent="good">
+            <Card title="Do next">
               <ul style={{ margin: 0, paddingLeft: 16 }}>
                 {latest.doNext.map((d, i) => (
                   <li key={i}>{d}</li>
@@ -736,7 +742,7 @@ export function AppearanceSection({ data }: { data: Data }) {
             </Card>
           )}
           {latest.previous.length > 0 && (
-            <Card title="Last time" accent="info">
+            <Card title="Last time">
               <ul aria-label="Last time" style={{ margin: 0, paddingLeft: 16 }}>
                 {latest.previous.map((p, i) => {
                   const [words, t] = LAST_TIME[p.state] ?? ['❔', 'neutral']

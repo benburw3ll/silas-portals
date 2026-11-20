@@ -88,9 +88,16 @@ describe('the verdict', () => {
       createdDay: '2026-02-20',
     })
     expect(s.verdict).toBe('moderation')
-    expect(s.reason).toBe(
-      "0 of 3 today, averaging 2 a day. That's not down from 2 the week before.",
-    )
+    expect(s.reason).toBe("0 of 3 today, averaging 2 a day. That's the same as the week before.")
+    // A rise says so (#902): 1 a day the week before, 2 a day this week.
+    const rising = Array.from({ length: 14 }, (_, i) =>
+      new Date(Date.UTC(2026, 1, 25 + i)).toISOString().slice(0, 10),
+    ).flatMap((d, i) => day(d, i < 7 ? 1 : 2))
+    const up = status(rising, '2026-03-11T12:00:00Z', {
+      planStart: '2026-02-20',
+      createdDay: '2026-02-20',
+    })
+    expect(up.reason).toBe("0 of 3 today, averaging 2 a day. That's up from 1 the week before.")
     const fresh = status([], '2026-03-02T12:00:00Z')
     expect([fresh.verdict, fresh.avg7, fresh.reason]).toEqual(['moderation', null, '0 of 5 today.'])
   })

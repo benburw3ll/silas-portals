@@ -200,9 +200,15 @@ describe('the Weight widget', () => {
     expect(screen.getByText('Enter a weight between 50 and 700 lbs.')).toBeTruthy()
 
     await userEvent.clear(box)
+    // Typing again clears the last answer (#893).
+    expect(screen.queryByText('Enter a weight between 50 and 700 lbs.')).toBeNull()
     await userEvent.type(box, '178,64')
+    const gold = screen.getByRole('button', { name: 'Log' }).className
     await userEvent.click(screen.getByRole('button', { name: 'Log' }))
     expect(screen.getByText("Replace today's 179.4 with 178.6?")).toBeTruthy()
+    // While it asks, Replace takes Log's primary class and Log gives it up (#893).
+    expect(screen.getByRole('button', { name: 'Replace' }).className).toBe(gold)
+    expect(screen.getByRole('button', { name: 'Log' }).className).not.toBe(gold)
     expect(mock.calls.filter((c) => c.action === 'weight.log')).toEqual([])
 
     await userEvent.click(screen.getByRole('button', { name: 'Replace' }))
