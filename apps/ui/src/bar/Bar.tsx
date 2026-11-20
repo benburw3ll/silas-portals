@@ -38,14 +38,18 @@ export interface BarShell {
 
 /** The commands matching the line's first word: name, then description; prefix, then substring. */
 export function matching(commands: readonly Command[], line: string): Command[] {
-  const word = (line.trim().split(/\s+/)[0] ?? '').replace(/^\//, '').toLowerCase()
-  if (word === '') return []
+  const first = line.trim().split(/\s+/)[0] ?? ''
+  const word = first.replace(/^\//, '').toLowerCase()
+  // A bare slash lists every command, in core's order (#831); an empty line lists none.
+  if (word === '') return first === '/' ? [...commands] : []
   const rank = ({ command, description }: Command): number => {
     const about = description.toLowerCase()
-    if (command.startsWith(word)) return 0
-    if (command.includes(word)) return 1
-    if (about.startsWith(word)) return 2
-    return about.includes(word) ? 3 : -1
+    // The command the word names comes first, so the line a run leaves in the field runs it again.
+    if (command === word) return 0
+    if (command.startsWith(word)) return 1
+    if (command.includes(word)) return 2
+    if (about.startsWith(word)) return 3
+    return about.includes(word) ? 4 : -1
   }
   return commands
     .map((c) => ({ c, r: rank(c) }))
@@ -78,7 +82,20 @@ export function Bar({ shell }: { shell: BarShell }) {
   const [shown, setShown] = useState<Shown | null>(null)
   const [busy, setBusy] = useState(false)
   const field = useRef<HTMLInputElement>(null)
+  const rows = useRef<HTMLUListElement>(null)
   const matches = useMemo(() => matching(list.data?.commands ?? [], line), [list.data, line])
+  // The picked row stays in the list's view when the arrows move past its edge: every command
+  // on a bare slash is taller than the window.
+  useEffect(() => {
+    const box = rows.current
+    const row = box?.children[picked]
+    if (box === null || !(row instanceof HTMLElement)) return
+    const top = row.offsetTop - box.offsetTop
+    if (top < box.scrollTop) box.scrollTop = top
+    else if (top + row.offsetHeight > box.scrollTop + box.clientHeight) {
+      box.scrollTop = top + row.offsetHeight - box.clientHeight
+    }
+  }, [picked, matches])
   const open = matches.length > 0 || shown !== null || busy
   useEffect(() => {
     shell.grow(open)
@@ -106,11 +123,15 @@ export function Bar({ shell }: { shell: BarShell }) {
       setBusy(false)
     }
   }
-  const run = (command: string, arg: string) =>
-    send(async () => ({
+  const run = (command: string, arg: string) => {
+    // The field shows the line that ran (#831), so the reply under it is for the line shown.
+    setLine(arg === '' ? `/${command}` : `/${command} ${arg}`)
+    setPicked(0)
+    return send(async () => ({
       kind: 'reply',
       reply: await client.request('POST', '/v1/commands/run', Reply, { body: { command, arg } }),
     }))
+  }
   const ask = (text: string) =>
     send(async () => ({
       kind: 'answer',
@@ -131,6 +152,8 @@ export function Bar({ shell }: { shell: BarShell }) {
         if (line.trim() !== '') void ask(line.trim())
         return
       }
+      // An empty field has nothing to run and nothing to say.
+      if (line.trim() === '') return
       const chosen = matches[Math.min(picked, matches.length - 1)]
       if (chosen !== undefined) void run(chosen.command, splitLine(line).arg)
       else if (list.error !== null) setShown({ kind: 'note', text: list.error.message })
@@ -161,12 +184,23 @@ export function Bar({ shell }: { shell: BarShell }) {
       />
       {busy && <p className={styles.note}>Working…</p>}
       {!busy && shown === null && matches.length > 0 && (
-        <ul className={styles.list} aria-label="Matching commands">
+        <ul className={styles.list} aria-label="Matching commands" ref={rows}>
           {matches.map((c, i) => (
             <li
               key={`${c.portal}/${c.command}`}
               className={i === picked ? styles.picked : undefined}
               aria-current={i === picked}
+              // A click runs the row as Enter runs the picked one (#831); the field keeps the keys.
+              onMouseEnter={() => {
+                setPicked(i)
+              }}
+              onMouseDown={(e) => {
+                // The press never takes the focus from the field.
+                e.preventDefault()
+              }}
+              onClick={() => {
+                void run(c.command, splitLine(line).arg)
+              }}
             >
               <span className={styles.name}>/{c.command}</span>
               <span className={styles.about}>{c.description}</span>

@@ -44,10 +44,24 @@
   align-items: baseline;
   padding: 6px 10px;
   border-radius: var(--wb-control-radius);
+  cursor: pointer;
 }
 
 .list li.picked {
   background: var(--wb-control-hover-bg);
+}
+
+/* One thin bar, no arrows, for a list or a reply taller than the window, as the console's pane
+   has; without it WebView2 draws the system's light bar. */
+.list::-webkit-scrollbar,
+.reply::-webkit-scrollbar {
+  width: 6px;
+}
+
+.list::-webkit-scrollbar-thumb,
+.reply::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.16);
 }
 
 .name {
