@@ -304,3 +304,122 @@ export const appearanceChecked = defineEvent({
   }),
   retain: false,
 })
+
+// Body change over time (#942): the weeks, in numbers, read from the check-ins and the
+// Weight portal's history, and Claude's weekly read of this week's photos against earlier ones.
+
+/** The spans a change is measured over, in weeks back from the newest week with data. */
+export const PROGRESS_SPANS = [1, 4, 12] as const
+
+/** One week (Monday to Sunday in the owner's zone) of body numbers. */
+export const ProgressWeek = z.object({
+  /** The Monday that starts the week, in the owner's zone. */
+  weekOf: z.iso.date(),
+  /** The week's average weight in the owner's unit: the Weight portal's weigh-ins, else the check-ins' weights; null with none. */
+  weight: z.number().nullable(),
+  /** How many weights that average is made of. */
+  weighIns: z.number().int(),
+  /** The week's newest judged check-in's scores by category (CATEGORIES), 0–10; null when none was judged. */
+  scores: z.record(z.string(), z.number()).nullable(),
+  /** The week's newest check-in, by its index; null with none. */
+  checkin: z.number().int().nullable(),
+  /** Photos in the week's check-ins. */
+  photos: z.number().int(),
+})
+export type ProgressWeekT = z.infer<typeof ProgressWeek>
+
+/** A change from `from` (the Monday `weeks` back) to the newest week with data; null where either end has none. */
+export const ProgressChange = z.object({
+  weeks: z.number().int(),
+  from: z.iso.date(),
+  /** Weight change in the owner's unit. */
+  weight: z.number().nullable(),
+  /** That change per week. */
+  weightPerWeek: z.number().nullable(),
+  /** Score change by category. */
+  scores: z.record(z.string(), z.number()).nullable(),
+})
+export type ProgressChangeT = z.infer<typeof ProgressChange>
+
+export const PROGRESS_TRENDS = ['better', 'worse', 'same', 'unclear'] as const
+
+/** Claude's read of what changed: this week's photos against earlier check-ins', with the numbers. */
+export const ProgressRead = z.object({
+  weekOf: z.iso.date(),
+  /** One short plain paragraph: what changed and how sure it is. */
+  summary: z.string(),
+  /** By body region (the CATEGORIES but Grooming and Overall): the trend and one short note. */
+  regions: z.array(
+    z.object({ region: z.string(), trend: z.enum(PROGRESS_TRENDS), note: z.string() }),
+  ),
+  /** How the photos fit the weight trend (losing fat, gaining, recomposition); null without a weight trend. */
+  withWeight: z.string().nullable(),
+  confidence: z.enum(['low', 'medium', 'high']),
+  /** One to three things to focus on next. */
+  next: z.array(z.string()),
+  /** The dates of the check-ins whose photos were compared, newest first. */
+  compared: z.array(z.iso.date()),
+  judgedAt: z.iso.datetime(),
+  model: z.string(),
+})
+export type ProgressReadT = z.infer<typeof ProgressRead>
+
+export const Progress = z.object({
+  unit: Unit,
+  /** Newest first, every week from the first check-in or weigh-in in range, empty weeks included. */
+  weeks: z.array(ProgressWeek),
+  /** One per PROGRESS_SPANS entry that has an earlier week, then one since the first week. */
+  changes: z.array(ProgressChange),
+  /** One deterministic line of the trend in numbers, under 140 characters; "" with no data. */
+  line: z.string(),
+  /** The newest read; null before the first. */
+  read: ProgressRead.nullable(),
+  /** Earlier reads, newest first, at most 12. */
+  reads: z.array(ProgressRead),
+  /** Whether the weekly read runs by itself (on unless the owner switched it off). */
+  auto: z.boolean(),
+})
+export type ProgressT = z.infer<typeof Progress>
+
+export const progress = defineAction({
+  name: 'physique.progress',
+  description:
+    'Physique: how the body is changing over time, week by week: average weight, check-in scores, changes over 1, 4 and 12 weeks, and the weekly read of the progress photos. Use for questions about body change, progress, physique or weight trends.',
+  input: z.object({
+    weeks: z.number().int().min(1).max(104).optional().describe('How many weeks back, default 12'),
+  }),
+  output: Progress,
+})
+
+export const readProgress = defineAction({
+  name: 'physique.readProgress',
+  description:
+    "Sends a week's newest check-in photos with earlier check-ins' photos, the weight trend and the scores to Claude for a read of what changed.",
+  input: z.object({ weekOf: z.iso.date().optional() }),
+  output: z.object({
+    read: ProgressRead.nullable(),
+    /** Why nothing was read: no photos that week, no earlier check-in with photos. */
+    reason: z.enum(['no-photos', 'no-earlier']).nullable(),
+    usd: z.number(),
+  }),
+  mutates: true,
+  tool: false,
+  timeoutMs: 200_000,
+})
+
+export const setProgressAuto = defineAction({
+  name: 'physique.setProgressAuto',
+  description: 'Whether the weekly read of body change runs by itself.',
+  input: z.object({ on: z.boolean() }),
+  output: z.object({ auto: z.boolean() }),
+  mutates: true,
+  tool: false,
+})
+
+export const progressRead = defineEvent({
+  topic: 'physique.progressRead',
+  description:
+    'Sent when a weekly read of body change is saved: its week and when. Carries no score, note or photo.',
+  payload: z.object({ weekOf: z.iso.date(), at: z.iso.datetime() }),
+  retain: false,
+})
