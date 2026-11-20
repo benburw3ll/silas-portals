@@ -263,6 +263,47 @@ describe('red-light on the server', () => {
     })
   })
 
+  it('counts down to the nearest armed rule while nothing is red, as before while red (#740)', async () => {
+    const lamp = { id: '11', label: 'Example Lamp', room: null, kind: 'color', reachable: true }
+    let lit = [{ ...lamp, locked: false }]
+    const rule = (goal: string, nextStart: string, on = true) => ({
+      name: `${PORTAL}.${goal.toLowerCase().replace(' ', '')}`,
+      goal,
+      time: nextStart.slice(11, 16),
+      nextStart,
+      on,
+    })
+    let rules = [
+      rule('Goal C', '2026-11-19T18:00:00.000Z'),
+      rule('Goal A', '2026-11-19T14:00:00.000Z'),
+      rule('Goal B', '2026-11-19T13:00:00.000Z', false),
+      rule('Goal D', '2026-11-19T11:00:00.000Z'),
+    ]
+    const t = setup({ 'hue.lights': () => ({ choices: lit }), 'nudges.list': () => ({ rules }) })
+    const due = async (now: Date) => {
+      const v = await t.plugin.glance?.('next', t.at(now).ctx)
+      return v === null || v === undefined ? null : DuePayload.parse(v)
+    }
+    // The nearest rule that is on and still ahead: not the switched-off one, not one passed.
+    expect(await due(THU)).toEqual({
+      title: 'Goal A',
+      at: '2026-11-19T14:00:00.000Z',
+      state: 'Armed',
+    })
+    // A light red: the answer is what is red, as before.
+    await t.start(B, '2026-11-19', '11:40:00')
+    lit = [{ ...lamp, locked: true }]
+    const later = new Date(THU.getTime() + 61_000)
+    expect((await due(later))?.state).toBe('Red')
+    // No rule on: nothing.
+    lit = [{ ...lamp, locked: false }]
+    rules = [rule('Goal B', '2026-11-19T13:00:00.000Z', false)]
+    expect(await due(new Date(later.getTime() + 61_000))).toBeNull()
+    // An older core without the action: nothing, as before.
+    const old = setup({ 'hue.lights': () => ({ choices: lit }) })
+    expect(await old.plugin.glance?.('next', old.at(THU).ctx)).toBeNull()
+  })
+
   it('offers its due view: what is red and since when, and nothing while no light is red (#701)', async () => {
     const lamp = { id: '11', label: 'Example Lamp', room: null, kind: 'color', reachable: true }
     let lit = [{ ...lamp, locked: false }]
