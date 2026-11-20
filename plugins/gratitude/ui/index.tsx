@@ -268,7 +268,8 @@ function ReflectionArea({ data }: { data: Today }) {
   return (
     <>
       <Button
-        variant="primary"
+        // Nothing to reflect on yet: a plain button, so no gold sits on what can't be pressed.
+        {...(empty ? {} : { variant: 'primary' as const })}
         disabled={run.isPending || empty}
         onClick={() => {
           if (reflectedToday) setOpen((o) => !o)
