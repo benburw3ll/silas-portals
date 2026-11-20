@@ -48,7 +48,11 @@ export interface AiRequest {
   /**
    * Let Claude search the web and open pages during the call (Anthropic's server tools). Core
    * prices every search and the pages' tokens, reserves the worst case against the caps before
-   * the call and records what it really cost. Only with ask: askJson refuses it.
+   * the call and records what it really cost. Claude reads its results again at each step, so
+   * the worst case grows fast with the limits: ask for as few as the task needs. When the API
+   * pauses a long turn, core goes on a few times within the limits left; a turn that still
+   * can't finish answers with what it has and the stop reason "pause_turn". Only with ask:
+   * askJson throws (a plain Error) when given it.
    */
   web?: AiWebTools
 }
