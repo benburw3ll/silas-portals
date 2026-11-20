@@ -266,12 +266,21 @@ export function Hub({ scene = false }: { scene?: boolean }) {
           ))}
         </nav>
         <div className={styles.foot}>
-          <Build />
+          {/* The way out, as a row of the rail (#826): the word and its key; the × alone under 900 px. */}
           {scene && (
-            <button type="button" className={sk.leave} onClick={leave} aria-label="Leave the hub">
-              ×
+            <button
+              type="button"
+              className={sk.leave}
+              onClick={leave}
+              aria-label="Leave the hub"
+              title="Leave the hub (Esc)"
+            >
+              <span aria-hidden="true">×</span>
+              <span className={styles.navLabel}>Leave</span>
+              <kbd>Esc</kbd>
             </button>
           )}
+          <Build />
         </div>
       </header>
       <div ref={wall} className={scene ? `${styles.wall} ${plate.scroll}` : styles.wall}>
