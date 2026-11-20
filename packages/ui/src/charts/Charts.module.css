@@ -124,6 +124,12 @@
   background: var(--wb-control-hover-bg);
 }
 
+/* The design system's one focus ring, as Button, Toggle and Slider draw it (#929). */
+.range button:focus-visible {
+  outline: none;
+  box-shadow: var(--wb-focus);
+}
+
 .range button[aria-pressed='true'] {
   background: var(--wb-control-primary);
   color: var(--wb-control-primary-text);

@@ -187,6 +187,7 @@ export function WidgetFrame({
                 type="button"
                 className={styles.close}
                 aria-label={`Close ${title}`}
+                title="Close"
                 onClick={close}
               >
                 ×

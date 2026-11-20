@@ -222,6 +222,10 @@ describe('StaleBadge', () => {
     expect(screen.getByRole('status').textContent).toBe('No data yet')
     rerender(<StaleBadge updatedAt={ago(10)} staleAfterMs={hour} offline now={now} />)
     expect(screen.getByRole('status').textContent).toBe('Offline · 10 min old')
+    // Offline is one neutral state, and never "just now old" (#860).
+    expect(screen.getByRole('status').style.color).toBe('var(--wb-tone-neutral-to)')
+    rerender(<StaleBadge updatedAt={ago(0.5)} staleAfterMs={hour} offline now={now} />)
+    expect(screen.getByRole('status').textContent).toBe('Offline')
   })
 })
 

@@ -95,10 +95,11 @@
   margin-top: 10px;
 }
 
+/* Muted, not faint: faint is under 4.5:1 for 11 px text on the panel family (#932). */
 .note {
   margin: 8px 0 0;
   font-size: 11px;
-  color: var(--wb-text-faint);
+  color: var(--wb-text-muted);
 }
 
 .swatches {

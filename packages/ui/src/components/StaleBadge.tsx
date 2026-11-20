@@ -23,9 +23,16 @@ export function formatAge(ms: number): string {
   return `${String(Math.floor(h / 24))} d`
 }
 
+/** "Offline · 5 min old", or the word alone while the value is under a minute old (#860). */
+function withAge(word: string, age: number): string {
+  return age < 60_000 ? word : `${word} · ${formatAge(age)} old`
+}
+
 /**
  * Shown when a widget's data can't be trusted to be current: offline, stale, or never loaded.
- * Renders nothing while the data is fresh.
+ * Renders nothing while the data is fresh. Offline is one state in the neutral tone, as the
+ * console's chip has it (docs/design/desktop-console.md section 6, #860): core being away is not
+ * a portal failing.
  */
 export function StaleBadge({
   updatedAt,
@@ -36,15 +43,15 @@ export function StaleBadge({
 }: StaleBadgeProps) {
   const age = updatedAt === null ? null : (now ?? new Date()).getTime() - updatedAt.getTime()
   let text: string
-  let tone: 'bad' | 'warn' | 'neutral'
+  let tone: 'warn' | 'neutral'
   if (offline) {
-    text = age === null ? 'Offline' : `Offline · ${formatAge(age)} old`
-    tone = 'bad'
+    text = age === null ? 'Offline' : withAge('Offline', age)
+    tone = 'neutral'
   } else if (age === null) {
     text = 'No data yet'
     tone = 'neutral'
   } else if (age > staleAfterMs) {
-    text = `Stale · ${formatAge(age)} old`
+    text = withAge('Stale', age)
     tone = 'warn'
   } else {
     return null
