@@ -26,8 +26,9 @@
 // opens only its own portal's body, in the pane (slot_open_check). slotCard (ADR-0032): the
 // example portal's card in a slot window of its own (slot_card_check). console (#695): the
 // console's region, a body in its pane, open and close, and the command bar refused without a
-// click (console_check). kept (#700): a body kept open beside the console. The report's `mode`
-// is `scene`, and its `style` is `console` once the console is placed. finding (#505): the
+// click (console_check). kept (#700): a body kept open beside the console, and back beside it
+// at its own size after a reopen (#742). The report's `mode` is `scene`, and its `style` is
+// `console` once the console is placed. finding (#505): the
 // finding hotkey's capture is the gate monitor's work area in size and shows the shell's windows,
 // the box it opens is never in a capture, only the box's save is taken and it carries the capture
 // to core (the self-test's own finding, deleted after) and closes the box, and the hotkey again
@@ -1242,13 +1243,39 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
             .get_webview_window(&label)
             .and_then(|x| x.url().ok())
             .is_some_and(|u| u.as_str().ends_with("place=kept"));
+    // Beside the console at its own size (#742): where place_kept puts a body of the size it
+    // has, which is some size, at most 656 by 632; right of the console wherever that fits
+    // (reported, not required: a narrow work area puts the first row above the console).
+    let (beside, right_of_console) = match (
+        app.get_webview_window(&label)
+            .map(|x| hwnd(&x))
+            .and_then(rect_of),
+        scene::placed(app),
+    ) {
+        (Some(g), Some((m, plan))) => {
+            let own = (f64::from(g.width) / m.scale, f64::from(g.height) / m.scale);
+            let rule = geo::console::place_kept(&geo::scene_work(&m), &plan.zone, &[own])[0]
+                .map(|r| scene_physical(&m, &r));
+            let zone = scene_physical(&m, &plan.zone);
+            (
+                g.width > 0
+                    && g.height > 0
+                    && own.0 <= 656.0 + 1.0
+                    && own.1 <= 632.0 + 1.0
+                    && rule.is_some_and(|r| near(g, r)),
+                (g.x - (zone.x + zone.width + (16.0 * m.scale).round() as i32)).abs() <= 1
+                    && ((g.y + g.height) - (zone.y + zone.height)).abs() <= 1,
+            )
+        }
+        _ => (false, false),
+    };
 
     // Let go: it closes.
     let let_go = save(false) && wait_kept(app, portal, false);
     sleep(Duration::from_millis(300));
     json!({
         "ok": opened && in_order["ok"] == true && address && inside && clear && capped && no_region
-            && row_quiet && back && let_go,
+            && row_quiet && back && beside && let_go,
         "opened": opened,
         "keptPlaced": in_order,
         "addressSaysKept": address,
@@ -1258,6 +1285,8 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
         "noRegion": no_region,
         "rowAsksForNothing": row_quiet,
         "backAfterReopen": back,
+        "backBesideTheConsoleAtItsOwnSize": beside,
+        "backRightOfTheConsole": right_of_console,
         "letGoCloses": let_go,
     })
 }
