@@ -1739,6 +1739,19 @@ fn hub_leaves_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let _ = on_main(app, move || focus::force_foreground(hub));
     sleep(Duration::from_millis(300));
     let hub_had_it = hub != 0 && focus::foreground() == hub;
+    // The hotkey's command hides the hub with the desktop, which takes its activation, and shows
+    // it again: it never leaves for that. Then it takes the activation back for the click below.
+    windows::toggle_widgets(app);
+    sleep(Duration::from_millis(400));
+    let hid = !probe::is_visible(hub) && scene::hub_open(app);
+    windows::toggle_widgets(app);
+    sleep(Duration::from_millis(600));
+    let back = probe::is_visible(hub)
+        && scene::hub_open(app)
+        && app.get_webview_window(HUB).map_or(0, |w| hwnd(&w)) == hub;
+    let stays_hidden = hub != 0 && hid && back;
+    let _ = on_main(app, move || focus::force_foreground(hub));
+    sleep(Duration::from_millis(300));
     let scene_h = scene_hwnd(app);
     let activated = on_main(app, move || focus::force_foreground(scene_h)).unwrap_or(false);
     let t = Instant::now();
@@ -1770,9 +1783,10 @@ fn hub_leaves_check(app: &AppHandle, user_app: Hwnd) -> Value {
         sleep(Duration::from_millis(300));
     }
     json!({
-        "ok": entered && hub_had_it && activated && left && token_gone,
+        "ok": entered && hub_had_it && stays_hidden && activated && left && token_gone,
         "entered": entered,
         "hubHadTheActivation": hub_had_it,
+        "hiddenAndShownWithTheDesktop": stays_hidden,
         "sceneActivated": activated,
         "hubLeftWithinASecond": left,
         "msToLeave": left_ms,

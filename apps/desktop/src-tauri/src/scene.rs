@@ -1413,11 +1413,14 @@ pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), 
     windows::reload_on_crash(&w);
     // Alt+F4 never closes it behind the shell's back.
     guard_close(&w);
-    // Clicking the desktop (or any other app) leaves, once the owner has clicked into it.
+    // Clicking the desktop (or any other app) leaves, once the owner has clicked into it. Not when
+    // the hotkey hid the desktop: hiding the hub takes its activation, and it comes back with the
+    // rest when the desktop shows again.
     let a = app.clone();
     w.on_window_event(move |e| {
         if let WindowEvent::Focused(false) = e
             && hub_open(&a)
+            && !windows::hidden(&a)
         {
             info!("scene: the hub lost the activation; leaving");
             let a = a.clone();
