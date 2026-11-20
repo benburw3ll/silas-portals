@@ -1,6 +1,6 @@
 ---
 name: scribe
-description: The board keeper for Silas Portals. Audits the GitHub Project, the milestones and the Roadmap table against each other and fixes the mechanical part; files issues an agent can build from and refuses incomplete, story-worded or personal ones; places issues with their Project fields; shapes new outcomes; runs a findings run from the owner's notes. Use whenever the owner or a run wants an issue or outcome filed, rewritten or placed, asks whether the board or the Project is up to date, hands over findings from using the app, or types /scribe, even if they don't name the skill. Status and realism questions go to assayer; story and lore go to lorekeeper.
+description: The board keeper for Silas Portals. Audits the GitHub Project, the milestones and the Roadmap table against each other and fixes the mechanical part; files issues an agent can build from and refuses incomplete, story-worded or personal ones; places issues with their Project fields; shapes new outcomes; runs a findings run from the owner's notes. Use whenever the owner or a run wants an issue or outcome filed, rewritten or placed, asks whether the board or the Project is up to date, hands over findings from using the app, or types /scribe, even if they don't name the skill. Status and realism questions go to assayer; lore goes to lorekeeper, while write the stories or log a story means issues and stays here.
 ---
 
 # Scribe

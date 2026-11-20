@@ -1,0 +1,106 @@
+// What the owner usually buys: the most bought products with an Add each, and a search over
+// them (amazon.usual). Add puts one of that product in the basket by its ASIN.
+import { useAction, useQuery } from '@silas/sdk/react'
+import { Button, Card } from '@silas/ui'
+import { useState } from 'react'
+import { basket, basketAdd, overview, usual, type Usual } from '../contract.ts'
+import { counted, money } from './format.ts'
+import { grow, input, list, muted, name, row } from './shared.tsx'
+
+export function UsualCard({ top }: { top: Usual[] }) {
+  const add = useAction(basketAdd, { invalidates: [overview, basket] })
+  const [text, setText] = useState('')
+  const [searched, setSearched] = useState('')
+  const found = useQuery(usual, { query: searched, limit: 5 }, { enabled: searched !== '' })
+  const onAdd = (asin: string) => {
+    add.mutate({ items: [{ query: asin, quantity: 1 }] })
+  }
+  const unmatched = add.data?.unmatched ?? []
+  return (
+    <Card title="Usual">
+      <form
+        style={{ display: 'flex', gap: 6, marginBottom: 8 }}
+        onSubmit={(e) => {
+          e.preventDefault()
+          setSearched(text.trim())
+        }}
+      >
+        <input
+          aria-label="Search what you usually buy"
+          placeholder="Search what you buy"
+          value={text}
+          maxLength={200}
+          style={input}
+          onChange={(e) => {
+            setText(e.currentTarget.value)
+          }}
+        />
+        <Button type="submit">Search</Button>
+      </form>
+      {searched !== '' && (
+        <div style={{ marginBottom: 8 }}>
+          {found.error !== null ? (
+            <p role="alert">{found.error.message}</p>
+          ) : found.data === undefined ? (
+            <p style={muted}>Searching…</p>
+          ) : found.data.products.length === 0 ? (
+            <p style={muted}>Nothing you have bought matches “{searched}”.</p>
+          ) : (
+            <Products
+              label={`Matches for ${searched}`}
+              products={found.data.products}
+              busy={add.isPending}
+              onAdd={onAdd}
+            />
+          )}
+        </div>
+      )}
+      {top.length === 0 ? (
+        <p style={muted}>Nothing to show yet.</p>
+      ) : (
+        <Products label="Most bought" products={top} busy={add.isPending} onAdd={onAdd} />
+      )}
+      {unmatched.length > 0 && <p role="alert">Not in your orders: {unmatched.join(', ')}</p>}
+      {add.error !== null && <p role="alert">{add.error.message}</p>}
+    </Card>
+  )
+}
+
+function Products({
+  label,
+  products,
+  busy,
+  onAdd,
+}: {
+  label: string
+  products: Usual[]
+  busy: boolean
+  onAdd: (asin: string) => void
+}) {
+  return (
+    <ul style={list} aria-label={label}>
+      {products.map((p) => (
+        <li key={p.asin} style={row}>
+          <div style={grow}>
+            <div style={name} title={p.name}>
+              {p.name}
+            </div>
+            <div style={muted}>
+              {counted(p.times, 'order', 'orders')}
+              {p.lastPrice === null ? '' : ` · ${money(p.lastPrice)}`}
+            </div>
+          </div>
+          <Button
+            aria-label={`Add ${p.name}`}
+            disabled={busy}
+            onClick={() => {
+              onAdd(p.asin)
+            }}
+          >
+            Add
+          </Button>
+        </li>
+      ))}
+    </ul>
+  )
+}

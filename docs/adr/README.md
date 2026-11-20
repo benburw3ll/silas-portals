@@ -49,3 +49,4 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0041](0041-photos-keeps-every-door-photo.md)         | Photos keeps every door photo, with a copy in a folder of its own         | Accepted 2026-11-19; narrows 0013 (a folder per portal) and #746           |
 | [0042](0042-one-pr-per-batch.md)                      | One PR per batch of issues, with no size line                             | Accepted 2026-11-19; supersedes 0009's one PR per step                     |
 | [0043](0043-the-meal-plan-is-a-list-of-foods.md)      | The meal plan is a list of foods, with optional folders                   | Accepted 2026-11-20; narrows the Meals body of the v1 screens              |
+| [0044](0044-amazon-orders-by-export-cart-by-link.md)  | Amazon: orders from the export, the cart by a link                        | Accepted 2026-11-20                                                        |
