@@ -65,7 +65,7 @@ import {
   type PreviousItem,
 } from './appearance-judge.ts'
 import { dailyLine } from './daily.ts'
-import { judgePhotos, type JudgeImage, type JudgeReference, type JudgeResult } from './judge.ts'
+import { judgePhotos, type JudgeReference, type JudgeResult } from './judge.ts'
 import {
   ARCHIVE,
   CHECKINS_FILE,
@@ -90,9 +90,11 @@ import {
   loadProgress,
   progressAuto,
   progressCheckins,
+  readsOf,
   weekStart,
   type ProgressCheckin,
 } from './progress.ts'
+import { entryImages, loadImage } from './photos-load.ts'
 import { readBodyChange } from './progress-read.ts'
 import { appearance, checkins, files, inspiration, progressReads, settings } from './schema.ts'
 
@@ -717,20 +719,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     const all = await list(ctx, checkins)
     const entry = all[index]
     if (entry === undefined) throw new ActionError('not_found', 'That check-in isn’t there.', 404)
-    const load = async (path: string): Promise<JudgeImage | null> => {
-      const row = await fileRow(ctx, path)
-      if (row === undefined) return null
-      const blob = await ctx.blobs.get(row.view ?? row.original)
-      return blob === null || !isImageBlobType(blob.type)
-        ? null
-        : { type: blob.type, data: blob.data }
-    }
-    const photos: JudgeImage[] = []
-    for (const name of photosOf(entry)) {
-      if (photos.length >= MAX_JUDGE_PHOTOS) break
-      const img = await load(`${PHOTOS}/${name}`)
-      if (img !== null) photos.push(img)
-    }
+    const photos = await entryImages(ctx, entry)
     if (photos.length === 0) {
       throw new ActionError(
         'no_photos',
@@ -747,7 +736,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
       )
       for (const e of newest) {
         if (refs.length >= MAX_JUDGE_REFERENCES) break
-        const img = await load(`${INSPIRATION}/${String(e.file)}`)
+        const img = await loadImage(ctx, `${INSPIRATION}/${String(e.file)}`)
         if (img !== null) {
           refs.push({
             ...img,
@@ -757,10 +746,27 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         }
       }
     }
+    // What came before (#942): the newest judged check-in before this one, and the newest read.
+    const prev = all
+      .slice(0, index)
+      .findLast((e) => e.scores !== null && typeof e.scores === 'object')
+    const [newest] = await readsOf(ctx)
     const result = await judgePhotos(ctx, {
       prompt: s?.prompt ?? (await defaultPromptOf(ctx)),
       photos,
       refs,
+      previous:
+        prev === undefined
+          ? null
+          : {
+              date: String(prev.date),
+              scores: Object.fromEntries(
+                Object.entries(prev.scores as Entry).filter(
+                  (e): e is [string, number] => typeof e[1] === 'number',
+                ),
+              ),
+            },
+      lastRead: newest === undefined ? null : { weekOf: newest.weekOf, summary: newest.summary },
     })
     const keys: Entry = {
       scores: result.scores,
