@@ -82,7 +82,7 @@ Mapping to the real system:
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | Silas splits            | The lead session starts child agents (subagents or sessions) for independent pieces of work.                                      |
 | A copy runs into a ring | The child works in its own git worktree, on one branch, for one issue.                                                            |
-| A copy reports back     | The child opens one PR (`Closes #n`) and reports its result to the lead.                                                          |
+| A copy reports back     | The child opens one PR for its whole batch (a `Closes #n` line per issue) and reports its result to the lead.                     |
 | The walkie-talkie       | Messages between a running child and its lead (for example `SendMessage`). Not yet used live; the first step is report-on-return. |
 | A copy fades            | The child finishes, and its worktree is cleaned up.                                                                               |
 
@@ -102,7 +102,7 @@ The second reading matches [brand.md](../brand.md) most closely, so it is the wo
 The crew develops the product on GitHub the way the project already does:
 
 - **The Scribe writes the summons.** Each summons follows the templates in `.github/ISSUE_TEMPLATE/`, in the milestone it belongs to, with the usual `area:` labels. Its title is plain (Terms); its body carries one **lore line** that says where the work came from.
-- **The helpers pick summons.** One issue, one branch, one PR, as in AGENTS.md ("Workflow"). Each PR says `Closes #<n>` and turns on auto-merge once the checks pass.
+- **The helpers pick summons.** One batch of summons, one branch, one PR, as in AGENTS.md ("Workflow"). Each PR has a `Closes #<n>` line for every summons it answers and turns on auto-merge once the checks pass.
 - **The Patron reviews at the end of each milestone,** not on every PR, unless a PR touches a rule in AGENTS.md or a decision that needs an ADR.
 - **Skills and automation do the repeated work.** `fable-automatic-worker` already runs the Board for unattended work, and three repo skills do the Scribe's desk work: `scribe` (`.claude/skills/scribe/`) keeps the Board and files summons, `lorekeeper` turns new lore into summons, and `assayer` tests what the Board claims against what really merged and what the Patron has used. More skills and agents (a Hexwright skill, an Inkmourner skill, a Stonebinder skill) are planned, each reading this file and AGENTS.md first.
 - **New lore becomes a summons only after it is in the chronicle.** The chronicle is the source; the issues are the output.
