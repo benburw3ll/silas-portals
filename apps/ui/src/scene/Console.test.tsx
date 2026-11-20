@@ -102,6 +102,12 @@ describe('the console (#697)', () => {
     await waitFor(() => {
       expect(chip().textContent).toBe('1 WAITING')
     })
+    // Its count, and the Overview's counts, in the number face, in spans of their own (section 3).
+    expect([...chip().querySelectorAll(':scope > span > span')].map((n) => n.textContent)).toEqual([
+      '1',
+    ])
+    const states = screen.getByRole('region', { name: 'Overview' }).querySelector('h3')
+    expect(states?.querySelectorAll('span').length).toBeGreaterThan(0)
     cleanup()
     renderConsole({
       failing: ['portal-e'],
