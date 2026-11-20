@@ -11,7 +11,7 @@ import {
   SDK_API_VERSION,
   type PluginDef,
 } from '@silas/sdk'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { LockWhy } from '../src/nudges/settings.ts'
 import { startCore } from '../src/core.ts'
@@ -113,6 +113,24 @@ async function setup(
 
 const door = ownersDoorCaller('red-light')
 
+/**
+ * The rows as text without their time stamps, for "never with the input": a clock that reads
+ * 10:00 or 10:30 UTC puts that string in `at`, and that is not the input (#759).
+ */
+const withoutTimes = (rows: AuditRow[]): string =>
+  JSON.stringify(rows.map((r) => ({ ...r, at: '' })))
+
+/** Runs `body` with the clock reading `iso` (only `Date`; timers stay real). */
+async function at(iso: string, body: () => Promise<void>): Promise<void> {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(iso))
+  try {
+    await body()
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
 describe('nudges.setTime and nudges.switchOff in the host', () => {
   it('refuses every caller but the door, before reading the input, and audits each', async () => {
     const t = await setup()
@@ -168,33 +186,35 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
     t.db.close()
   })
 
-  it('changes only the want, or only the switch, for the door, and audits it without the input', async () => {
-    const t = await setup()
-    await t.masters.update(goal, {
-      wants: { doneBy: '09:00' },
-      nudges: { [LOCK_NUDGE]: { on: true, lock: { on: true, room: '7' } } },
-    })
-    const set = await t.host.call(
-      'nudges.setTime',
-      { nudge: LOCK_NUDGE, time: '10:30' },
-      { caller: door },
-    )
-    expect(set).toEqual({ ok: true, output: { nudge: LOCK_NUDGE, time: '10:30' } })
-    const off = await t.host.call('nudges.switchOff', { nudge: LOCK_NUDGE }, { caller: door })
-    expect(off).toEqual({ ok: true, output: { nudge: LOCK_NUDGE, on: false } })
-    await t.masters.refresh()
-    expect(t.masters.values('zorbgoal')).toMatchObject({
-      wants: { doneBy: '10:30' },
-      nudges: { [LOCK_NUDGE]: { on: false, lock: { on: true, room: null } } },
-    })
-    expect(t.rows.map((r) => [r.callerKind, r.callerId, r.action, r.outcome])).toEqual([
-      ['http', 'red-light', 'nudges.setTime', 'ok'],
-      ['http', 'red-light', 'nudges.switchOff', 'ok'],
-    ])
-    for (const r of t.rows) expect(Object.keys(r).sort()).toEqual(ROW_KEYS)
-    expect(JSON.stringify(t.rows)).not.toContain('10:30')
-    t.db.close()
-  })
+  it('changes only the want, or only the switch, for the door, and audits it without the input', () =>
+    at('2026-01-05T10:30:15.000Z', async () => {
+      const t = await setup()
+      await t.masters.update(goal, {
+        wants: { doneBy: '09:00' },
+        nudges: { [LOCK_NUDGE]: { on: true, lock: { on: true, room: '7' } } },
+      })
+      const set = await t.host.call(
+        'nudges.setTime',
+        { nudge: LOCK_NUDGE, time: '10:30' },
+        { caller: door },
+      )
+      expect(set).toEqual({ ok: true, output: { nudge: LOCK_NUDGE, time: '10:30' } })
+      const off = await t.host.call('nudges.switchOff', { nudge: LOCK_NUDGE }, { caller: door })
+      expect(off).toEqual({ ok: true, output: { nudge: LOCK_NUDGE, on: false } })
+      await t.masters.refresh()
+      expect(t.masters.values('zorbgoal')).toMatchObject({
+        wants: { doneBy: '10:30' },
+        nudges: { [LOCK_NUDGE]: { on: false, lock: { on: true, room: null } } },
+      })
+      expect(t.rows.map((r) => [r.callerKind, r.callerId, r.action, r.outcome])).toEqual([
+        ['http', 'red-light', 'nudges.setTime', 'ok'],
+        ['http', 'red-light', 'nudges.switchOff', 'ok'],
+      ])
+      for (const r of t.rows) expect(Object.keys(r).sort()).toEqual(ROW_KEYS)
+      expect(t.rows.every((r) => r.at.includes('10:30'))).toBe(true)
+      expect(withoutTimes(t.rows)).not.toContain('10:30')
+      t.db.close()
+    }))
 
   it('clears one light for the door, in a master whose portal is off too, and audits it', async () => {
     const t = await setup()
@@ -256,25 +276,27 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
     t.db.close()
   })
 
-  it('sets one light rule for the door in one write, and audits it without the input', async () => {
-    const t = await setup()
-    const set = await t.host.call(
-      'nudges.setLight',
-      { nudge: LOCK_NUDGE, time: '10:00', light: '11' },
-      { caller: door },
-    )
-    expect(set).toEqual({ ok: true, output: { nudge: LOCK_NUDGE, time: '10:00', light: '11' } })
-    await t.masters.refresh()
-    expect(t.masters.values('zorbgoal')).toMatchObject({
-      wants: { doneBy: '10:00' },
-      nudges: { [LOCK_NUDGE]: { on: true, lock: { on: true, room: null, lights: ['11'] } } },
-    })
-    expect(t.rows.map((r) => [r.callerKind, r.callerId, r.action, r.outcome])).toEqual([
-      ['http', 'red-light', 'nudges.setLight', 'ok'],
-    ])
-    expect(JSON.stringify(t.rows)).not.toContain('10:00')
-    t.db.close()
-  })
+  it('sets one light rule for the door in one write, and audits it without the input', () =>
+    at('2026-01-05T10:00:30.000Z', async () => {
+      const t = await setup()
+      const set = await t.host.call(
+        'nudges.setLight',
+        { nudge: LOCK_NUDGE, time: '10:00', light: '11' },
+        { caller: door },
+      )
+      expect(set).toEqual({ ok: true, output: { nudge: LOCK_NUDGE, time: '10:00', light: '11' } })
+      await t.masters.refresh()
+      expect(t.masters.values('zorbgoal')).toMatchObject({
+        wants: { doneBy: '10:00' },
+        nudges: { [LOCK_NUDGE]: { on: true, lock: { on: true, room: null, lights: ['11'] } } },
+      })
+      expect(t.rows.map((r) => [r.callerKind, r.callerId, r.action, r.outcome])).toEqual([
+        ['http', 'red-light', 'nudges.setLight', 'ok'],
+      ])
+      expect(t.rows.every((r) => r.at.includes('10:00'))).toBe(true)
+      expect(withoutTimes(t.rows)).not.toContain('10:00')
+      t.db.close()
+    }))
 
   it('setLight on an Ask lock moves it to Auto then sets the rule; Never or none refuses, writing nothing (#673)', async () => {
     const lock: { why: LockWhy | null } = { why: 'ask' }
