@@ -746,6 +746,18 @@ function RuleBox({
           </span>
         </>
       )}
+      {/* The goals a rule can use, before a line is typed: no guess, no wasted draft. A failed
+          draft names them itself. */}
+      {understood === null && failed === null && goals.length > 0 && (
+        <p style={{ ...muted, overflowWrap: 'anywhere' }} data-goals="">
+          A rule can use:{' '}
+          {goals
+            .slice(0, MAX_NAMED)
+            .map((g) => g.goal)
+            .join(', ')}
+          {goals.length > MAX_NAMED ? ` and ${String(goals.length - MAX_NAMED)} more` : ''}.
+        </p>
+      )}
       {goals.length === 0 && <p style={muted}>No goal can turn a light red yet.</p>}
       {failed !== null && (
         <p role="alert" style={muted} data-draft="none">
@@ -755,6 +767,9 @@ function RuleBox({
     </div>
   )
 }
+
+/** The most goals the rule box names in its hint. */
+const MAX_NAMED = 6
 
 const dayOf = (iso: string | null, now: Date, timeZone: string | undefined) => {
   if (iso === null) return ''
