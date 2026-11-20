@@ -379,7 +379,7 @@ describe('the appearance check section (#688)', () => {
     const weeks = within(screen.getByRole('list', { name: 'Appearance history' })).getAllByRole(
       'listitem',
     )
-    expect(weeks.map((w) => w.textContent?.replace(/\s+/g, ' '))).toEqual([
+    expect(weeks.map((w) => (w.textContent ?? '').replace(/\s+/g, ' '))).toEqual([
       '2026-11-30 7/10 answered',
       '2026-11-23 -- missed',
       '2026-11-16 -- not asked',
