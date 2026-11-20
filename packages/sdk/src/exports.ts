@@ -34,6 +34,9 @@ export interface PluginExports {
   read(path: string): Promise<Uint8Array | null>
 }
 
+/** Names Windows keeps for devices, whatever the case or extension, as core's exports.ts has it. */
+const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
+
 /**
  * Checks an export path and returns its segments: relative, "/" or "\" separated, no "." or
  * ".." and nothing Windows forbids in a file name. Throws an Error that says what's wrong.
@@ -47,7 +50,9 @@ export function exportPathSegments(path: string): string[] {
   for (const s of segments) {
     if (s === '.' || s === '..') throw bad('may not contain "." or ".."')
     // eslint-disable-next-line no-control-regex
-    if (/[<>:"|?*\u0000-\u001f]/.test(s) || /[. ]$/.test(s)) throw bad('has a name Windows refuses')
+    if (/[<>:"|?*\u0000-\u001f]/.test(s) || /[. ]$/.test(s) || RESERVED.test(s)) {
+      throw bad('has a name Windows refuses')
+    }
   }
   return segments
 }

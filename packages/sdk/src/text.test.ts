@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { LinePayload, MAX_GLANCE_TEXT_CHARS } from './glance.ts'
+import { exportPathSegments } from './exports.ts'
 import { cleanStatus, MAX_STATUS_TEXT_CHARS } from './status.ts'
 
 /** A high surrogate with no low one after it: half an emoji, which shows as a broken glyph. */
@@ -29,4 +30,18 @@ describe('the one-line cut', () => {
       '72.4 kg 😀',
     )
   })
+})
+
+describe('exportPathSegments', () => {
+  it('takes a relative path of plain names', () => {
+    expect(exportPathSegments('Weight/weight-log.csv')).toEqual(['Weight', 'weight-log.csv'])
+    expect(exportPathSegments('console.csv')).toEqual(['console.csv'])
+  })
+
+  it.each(['CON', 'nul.csv', 'Logs/com1', 'lpt9.txt/a.csv', 'Aux'])(
+    'refuses %j, a name Windows keeps for a device',
+    (path) => {
+      expect(() => exportPathSegments(path)).toThrow(/a name Windows refuses/)
+    },
+  )
 })
