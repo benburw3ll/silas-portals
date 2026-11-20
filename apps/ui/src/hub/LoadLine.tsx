@@ -7,8 +7,8 @@ import styles from './Hub.module.css'
 /**
  * A failed read in words. The client words three failures itself, none of them for a screen: an
  * unreachable core (code `offline`), an answer in a shape this page can't read (`invalid_output`:
- * the hub and core are from different builds), and, when core sent no message, its own request
- * line "<METHOD> <path> failed (<code>).". Core's own message shows as it is.
+ * the hub and core are from different builds), and, when core sent no message, its own fallback
+ * "Something went wrong (<code>)." (#858). Core's own message shows as it is.
  */
 export function readFailure(error: CoreError): string {
   if (error.code === 'offline') {
@@ -17,7 +17,7 @@ export function readFailure(error: CoreError): string {
   if (error.code === 'invalid_output') {
     return "The hub and core don't match. Restart Silas Portals."
   }
-  if (/^[A-Z]+ \S+ failed \(/.test(error.message)) {
+  if (error.message === `Something went wrong (${error.code}).`) {
     return "This couldn't be loaded."
   }
   return error.message
