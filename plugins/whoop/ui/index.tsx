@@ -169,7 +169,7 @@ export default function Widget() {
       }
       actions={
         // While sign-in is needed the subtitle already says so: no "No data yet" badge too (#841).
-        signIn ? null : (
+        signIn && !offline ? null : (
           <StaleBadge
             updatedAt={data === null ? null : new Date(data.updated_at)}
             staleAfterMs={45 * 60_000}
