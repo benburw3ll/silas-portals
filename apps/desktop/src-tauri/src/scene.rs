@@ -741,6 +741,8 @@ fn open_now(app: &AppHandle, core: &Core, settings: SceneSettings) -> Result<(),
         warn!("scene: could not pin it to the desktop");
     }
     windows::reload_on_crash(&w);
+    // Alt+F4 never closes it behind the shell's back.
+    guard_close(&w);
     apply(app);
     if !windows::hidden(app) {
         win::subclass::show_no_activate(h);
@@ -855,6 +857,72 @@ pub fn close_focus_view(app: &AppHandle) {
         warn!("scene: {e}");
     }
     apply(app);
+}
+
+/// What a close the shell did not ask for does to one of the scene's windows: Alt+F4 while it has
+/// the keyboard (a click gives the scene window the foreground; a focus view or the scene's hub
+/// may take the keyboard). The shell closes these windows itself with destroy, which never asks.
+/// Before, the window simply went: the scene window until the shell started again, and a focus
+/// view left its portal marked open, so its row opened nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OwnerClose {
+    /// It stays: the scene window, a slot window or a kept body (its own control lets it go).
+    Stay,
+    /// The open focus view closes as its close control closes it.
+    CloseBody,
+    /// The scene's hub leaves as its Escape does.
+    Leave,
+}
+
+/// owner_close's answer for the window `label`, with the open focus view's portal and whether the
+/// scene's hub is open; None for any other window (the plain hub, the bar, the box), which closes
+/// as any window does.
+fn owner_close(label: &str, focus: Option<&str>, hub: bool) -> Option<OwnerClose> {
+    if label == HUB {
+        return hub.then_some(OwnerClose::Leave);
+    }
+    if may_move(focus, label) {
+        return Some(OwnerClose::CloseBody);
+    }
+    let ours = label == SCENE || card_slot(label).is_some() || label.starts_with(WIDGET_PREFIX);
+    ours.then_some(OwnerClose::Stay)
+}
+
+/// Keeps a close request on one of the scene's windows inside the scene's own paths
+/// (owner_close). The handler runs on the main thread; the close or leave runs off it.
+pub fn guard_close(w: &WebviewWindow) {
+    let app = w.app_handle().clone();
+    let label = w.label().to_string();
+    w.on_window_event(move |e| {
+        let WindowEvent::CloseRequested { api, .. } = e else {
+            return;
+        };
+        let asked = {
+            let s = state(&app);
+            owner_close(&label, s.focus.as_deref(), s.hub)
+        };
+        let Some(asked) = asked else {
+            return;
+        };
+        api.prevent_close();
+        let (app, label) = (app.clone(), label.clone());
+        match asked {
+            OwnerClose::Stay => info!("{label}: asked to close (Alt+F4); it stays"),
+            OwnerClose::CloseBody => {
+                thread::spawn(move || {
+                    // Still the open body: never the next one opened meanwhile.
+                    if focus_label(&app).as_deref() == Some(label.as_str())
+                        && let Err(e) = request_focus(&app, None, false)
+                    {
+                        warn!("{label}: asked to close, and could not: {e}");
+                    }
+                });
+            }
+            OwnerClose::Leave => {
+                thread::spawn(move || leave_in_turn(&app, None));
+            }
+        }
+    });
 }
 
 /// Why the scene could not start (ADR-0039, decision 5), one per trigger: its window was not
@@ -1343,6 +1411,8 @@ pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), 
         warn!("scene hub: could not pin it to the desktop");
     }
     windows::reload_on_crash(&w);
+    // Alt+F4 never closes it behind the shell's back.
+    guard_close(&w);
     // Clicking the desktop (or any other app) leaves, once the owner has clicked into it.
     let a = app.clone();
     w.on_window_event(move |e| {
@@ -1717,6 +1787,8 @@ fn open_card(
         warn!("{label}: could not pin it to the desktop");
     }
     windows::reload_on_crash(&w);
+    // Alt+F4 never closes it behind the shell's back.
+    guard_close(&w);
     place_at(app, &w, r);
     let a = app.clone();
     thread::spawn(move || {
@@ -2781,6 +2853,28 @@ mod tests {
         assert!(!may_move(Some("example"), "hub"));
         assert!(!may_move(Some("example"), "scene"));
         assert!(!may_move(Some(""), "w-"));
+    }
+
+    #[test]
+    fn alt_f4_closes_the_open_body_or_leaves_the_hub_and_never_takes_the_desktop() {
+        use OwnerClose::{CloseBody, Leave, Stay};
+        // The scene window, a slot window and a kept body stay: nothing would bring them back.
+        assert_eq!(owner_close(SCENE, Some("example"), false), Some(Stay));
+        assert_eq!(owner_close("s-0", None, false), Some(Stay));
+        assert_eq!(
+            owner_close("w-gratitude", Some("example"), false),
+            Some(Stay)
+        );
+        // The open body closes through the scene, so its portal is not left marked open.
+        assert_eq!(
+            owner_close("w-example", Some("example"), false),
+            Some(CloseBody)
+        );
+        // The scene's hub leaves; the plain hub, the bar and the box close as any window.
+        assert_eq!(owner_close(HUB, None, true), Some(Leave));
+        assert_eq!(owner_close(HUB, Some("example"), false), None);
+        assert_eq!(owner_close(crate::bar::BAR, None, false), None);
+        assert_eq!(owner_close(crate::finding::FINDING, None, false), None);
     }
 
     // Bodies kept open (#700).

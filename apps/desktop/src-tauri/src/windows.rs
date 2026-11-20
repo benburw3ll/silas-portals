@@ -566,6 +566,8 @@ pub(crate) fn open_widget_at(
         warn!("{label}: could not pin it to the desktop");
     }
     reload_on_crash(&w);
+    // Alt+F4 on a focus view closes it as its close control does; a kept body stays.
+    scene::guard_close(&w);
 
     // Shown once the widget has fitted the window to itself, or after a while anyway.
     let app = app.clone();
