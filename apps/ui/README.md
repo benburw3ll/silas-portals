@@ -5,9 +5,10 @@ The Silas Portals web UI. Core serves its build (`apps/core/src/http/ui.ts`) and
 - **`hub.html`:** the hub window: a rail of its pages on the left (docs/design/v1-screens.md, section 7), each page on a hash route:
   - `#/portals`: every portal on shelves by cluster, with its switch, a filter and (from twelve portals) a search;
   - `#/portals/<id>`: a portal's own page: its goals, nudges, automations, what Silas may do, and, on the desktop, its widget's cluster and whether its body is kept open;
+  - `#/alerts`: what Silas sends on Telegram (#937): the delivery settings, the owner's own alerts, then each portal's with its switch, options and quiet-hours mode, removed and restored;
   - `#/desktop`: "On the desktop": one table of every portal, each Off, Glance or Full and in its order, and the console's screen (ADR-0040);
   - `#/automations`: the inbox of proposals, then every automation by cluster and portal and the owner's own, with its switch, params, dry run and run history (#159);
-  - `#/silas`: Silas (ADR-0011): its rules, limits and model, Telegram's state, alerts, the nudge settings for every portal, a portal gone quiet, the days, the exact prompt and a "Try it" box (real AI calls through core);
+  - `#/silas`: Silas (ADR-0011): its rules, limits and model, Telegram's state, the nudge settings for every portal, a portal gone quiet, the days, the exact prompt and a "Try it" box (real AI calls through core);
   - `#/usage`: AI spend against the caps;
   - `#/settings`: the owner profile and the hotkeys;
   - `#/system`: what core has loaded (portals by name), its scheduled jobs, and findings;
