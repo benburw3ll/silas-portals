@@ -85,12 +85,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* A number inside a sentence (#749): the number face, as the console shows every number. */
-.num {
-  font-family: var(--wb-font-number);
-  font-variant-numeric: tabular-nums;
-}
-
 /* A figure's state beside it: two lines at most, cut between words, never inside one. */
 .lineState {
   display: -webkit-box;

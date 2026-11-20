@@ -4,7 +4,7 @@
 // the summary. Where each part goes is the shell's (`console` in its rects, #695); with no shell
 // the page places it by the same rule and keeps its own open state. It reads only what the scene
 // page reads, writes nothing, calls no portal and reads no art slot.
-import { isFigure, KeepGlyph, LineText, shortenWords } from '@silas/ui'
+import { isFigure, KeepGlyph, LineText, Num, shortenWords } from '@silas/ui'
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import styles from './Console.module.css'
 import { consoleRects } from './console.ts'
@@ -37,7 +37,7 @@ const rowValue = (p: Portal) =>
  */
 const RAIL_VALUE_CHARS = 26
 
-/** A row's value: a figure in the number face; a sentence in the UI face, its numbers in the number face. */
+/** A row's value: a figure in the number face (`Num`); a sentence in the UI face, its numbers in `Num`. */
 function RowValue({ portal }: { portal: Portal }) {
   const value = rowValue(portal)
   const figure = isFigure(value)
@@ -46,12 +46,12 @@ function RowValue({ portal }: { portal: Portal }) {
   const whole = value.length > RAIL_VALUE_CHARS
   return (
     <span
-      className={figure ? `${styles.value} ${styles.num}` : styles.value}
+      className={styles.value}
       data-tone={portal.state.tone}
       data-text={figure ? 'figure' : 'sentence'}
       title={whole ? value : undefined}
     >
-      {figure ? value : <LineText text={shown} />}
+      {figure ? <Num>{value}</Num> : <LineText text={shown} />}
     </span>
   )
 }
