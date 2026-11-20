@@ -1284,7 +1284,15 @@ pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), 
     };
     windows::revoke_on_close(&w, &core, minted.id);
     let h = hwnd(&w);
-    if on_main(app, move || win::subclass::pin_to_desktop(h)) != Some(true) {
+    // Pinned like the scene's other windows, which go below it while it is open (#748).
+    let pinned = on_main(app, move || {
+        let pinned = win::subclass::pin_to_desktop(h);
+        if pinned {
+            win::subclass::set_hub(h);
+        }
+        pinned
+    });
+    if pinned != Some(true) {
         warn!("scene hub: could not pin it to the desktop");
     }
     windows::reload_on_crash(&w);
