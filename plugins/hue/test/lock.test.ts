@@ -758,7 +758,8 @@ describe('a light unreachable through its restore (#656)', () => {
     s.bridge.refuse.add('/lights/23/state')
     s.bridge.ignorePuts = true
     await s.run('hue.unlock', { key: KEY_A }, at(1))
-    // 22 is changed by hand after its restore write failed: it stays as it is set.
+    // 22 is changed by hand while its restore is refused: it is not kept, so nothing writes it
+    // after the restore gives up.
     s.state('22').bri = 30
     await s.poll(at(2))
     await s.poll(at(3))
@@ -894,6 +895,37 @@ describe('a light unreachable through its restore (#656)', () => {
     expect(await s.db.select().from(lockRooms)).toEqual([])
     const [k] = await s.db.select().from(keptLights)
     expect(k?.seen.xy).toEqual(blue)
+    s.state('21').reachable = true
+    await s.poll(at(DAY))
+    expect(s.state('21')).toMatchObject(BACK)
+  })
+
+  it('takes the last reading when a light kept already is kept again', async () => {
+    const s = setup()
+    await s.run('hue.lock', { lights: ['21'], key: KEY_B, fadeMinutes: 0 })
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 }, at(1))
+    s.state('21').reachable = false
+    // Room A gives up at 12 and keeps 21 (red); the set, unlocked later, is still trying it.
+    await s.run('hue.unlock', { key: KEY_A }, at(2))
+    await s.run('hue.unlock', { key: KEY_B }, at(3))
+    for (const m of [4, 5, 12]) await s.poll(at(m))
+    expect(await s.db.select().from(keptLights)).toHaveLength(1)
+    // The set is locked again in green while being put back, and 21 shows it for a while.
+    await s.run(
+      'hue.lock',
+      { lights: ['21'], key: KEY_B, fadeMinutes: 0, colour: '#00ff00' },
+      at(13),
+    )
+    s.state('21').reachable = true
+    await s.poll(at(14))
+    const green = s.state('21').xy
+    expect(green).not.toEqual(RED)
+    // Unplugged through the set's restore too: kept again, with the green it last read.
+    s.state('21').reachable = false
+    await s.run('hue.unlock', { key: KEY_B }, at(15))
+    for (const m of [16, 17, 26]) await s.poll(at(m))
+    const [k] = await s.db.select().from(keptLights)
+    expect(k?.seen.xy).toEqual(green)
     s.state('21').reachable = true
     await s.poll(at(DAY))
     expect(s.state('21')).toMatchObject(BACK)

@@ -26,7 +26,7 @@
 // Logs and events carry room ids, light counts and times only: never names, keys or snapshots.
 import { createHash } from 'node:crypto'
 import { ActionError, type PluginContext } from '@silas/sdk'
-import { and, eq, inArray, ne } from 'drizzle-orm'
+import { and, eq, inArray, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { lockChanged } from '../contract.ts'
 import type { HueBridge, LightState } from './bridge.ts'
@@ -520,7 +520,9 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
   /**
    * The room's rows go, once it is back or its restore's time ran out. A light the restore was
    * still trying when it ran out keeps its saved state (#656) in the same batch, so the rows never
-   * go without it. A light kept already keeps its older state.
+   * go without it. A light kept already keeps its older saved state but takes this last reading
+   * and a new end: its old reading may be another lock's colour since shown on it, which would
+   * read as a change by hand and drop the row.
    */
   async function finish(
     ctx: PluginContext,
@@ -539,7 +541,17 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
     const [gone] = await ctx.db.batch([
       ctx.db.delete(lockRooms).where(eq(lockRooms.room, room)).returning({ room: lockRooms.room }),
       ctx.db.delete(locks).where(and(eq(locks.room, room), eq(locks.state, 'restoring'))),
-      ...(kept.length === 0 ? [] : [ctx.db.insert(keptLights).values(kept).onConflictDoNothing()]),
+      ...(kept.length === 0
+        ? []
+        : [
+            ctx.db
+              .insert(keptLights)
+              .values(kept)
+              .onConflictDoUpdate({
+                target: keptLights.light,
+                set: { seen: sql`excluded."seen"`, until: sql`excluded."until"` },
+              }),
+          ]),
     ])
     restores.delete(room)
     watched.delete(room)
