@@ -1,7 +1,7 @@
 // Amazon's widget in the panel family: the imported orders at a glance (how many, the date range,
 // when they were imported), the basket with its "Open on Amazon to confirm" button, the products
 // the owner usually buys with an Add each, the recent orders, the import and the Gmail card
-// (ADR-0046). With nothing
+// (ADR-0047). With nothing
 // imported it shows how to get the file. On the portal's page (#468) it uses the full width: the
 // basket and the usual products on the left, the orders, the import and Gmail on the right.
 import { useConnection, useOwner, useQuery } from '@silas/sdk/react'

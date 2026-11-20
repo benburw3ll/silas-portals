@@ -28,7 +28,7 @@ export const lines = sqliteTable(
 )
 
 /**
- * The Gmail messages already read (ADR-0046), so none is fetched twice: its id, when Gmail got
+ * The Gmail messages already read (ADR-0047), so none is fetched twice: its id, when Gmail got
  * it and how many order lines it named. Rows older than the search window are pruned. No
  * subject, sender or words of the email are kept.
  */

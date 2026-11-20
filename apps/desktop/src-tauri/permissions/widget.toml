@@ -11,3 +11,18 @@ commands.allow = ["widget_page"]
 identifier = "allow-widget-keep"
 description = "Enables the widget_keep command: the body in the console's pane or a body kept open beside it keeps its own portal open, or lets it go (#700)."
 commands.allow = ["widget_keep"]
+
+[[permission]]
+identifier = "allow-widget-lock"
+description = "Enables the widget_lock command: a kept body unlocks itself to be dragged, or locks itself again, saving its place (#949)."
+commands.allow = ["widget_lock"]
+
+[[permission]]
+identifier = "allow-widget-drag"
+description = "Enables the widget_drag command: an unlocked kept body is dragged by the owner (#949)."
+commands.allow = ["widget_drag"]
+
+[[permission]]
+identifier = "allow-widget-unplace"
+description = "Enables the widget_unplace command: a kept body forgets its place and goes back in the flow (#949)."
+commands.allow = ["widget_unplace"]

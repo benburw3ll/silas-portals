@@ -1,4 +1,4 @@
-// Synthetic Amazon order emails for the tests (ADR-0046), built the way Amazon's are: a
+// Synthetic Amazon order emails for the tests (ADR-0047), built the way Amazon's are: a
 // click-tracking redirect around each /dp/ link, an image link and a title link per product, the
 // quantity and price under it, then a total and suggestions. Invented products and order ids.
 

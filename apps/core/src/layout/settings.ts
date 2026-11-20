@@ -165,6 +165,21 @@ export const KeptIds = z
 export const Kept = z.strictObject({ ids: KeptIds })
 export type Kept = z.infer<typeof Kept>
 
+/** The farthest a kept body's saved place is from its monitor's corner, in logical pixels. */
+export const MAX_PLACE = 20_000
+/**
+ * Where the owner locked a kept body (ADR-0046): its window's top-left in whole logical pixels
+ * from the gate monitor's work area's top-left. The shell measures and keeps it on screen; core
+ * only remembers it (`PUT /v1/layout/<portal>/kept/place`).
+ */
+export const KeptPlace = z.strictObject({
+  x: z.number().int().min(0).max(MAX_PLACE),
+  y: z.number().int().min(0).max(MAX_PLACE),
+})
+export type KeptPlace = z.infer<typeof KeptPlace>
+/** The `scene.keptPlaces` row: a place per kept portal; letting a body go removes its place. */
+export type KeptPlaces = Record<string, KeptPlace>
+
 /**
  * Where one portal sits on the desktop (ADR-0040): `off` is in neither list, `glance` is in the
  * slots and not kept, `full` is kept (its slots entry left as it was).

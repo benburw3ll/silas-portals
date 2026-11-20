@@ -183,7 +183,7 @@ describe('the Amazon widget', () => {
     })
   })
 
-  it('connects Gmail, then says when it checked and what it added (ADR-0046)', async () => {
+  it('connects Gmail, then says when it checked and what it added (ADR-0047)', async () => {
     const off: MailState = {
       connected: false,
       client: true,

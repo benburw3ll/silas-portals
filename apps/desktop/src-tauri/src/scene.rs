@@ -21,7 +21,7 @@
 // scene lives on the gate monitor, else the primary (an unplugged gate monitor), and is placed
 // again on every display change, on the settings core holds.
 // Never hold the state lock while calling into Tauri (see windows.rs).
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -35,7 +35,7 @@ use tauri::{
 use crate::bar;
 use crate::core_api::{Core, SceneSettings};
 use crate::layout::scene::console::{
-    self as console_geo, ConsoleInput, ConsoleParts, KEPT_MAX_H, KEPT_MAX_W, MAX_KEPT,
+    self as console_geo, ConsoleInput, ConsoleParts, KeptSize, MAX_KEPT,
 };
 use crate::layout::scene::{self as geo, LRect, ScenePlan};
 use crate::layout::{self, Monitor, Rect};
@@ -143,6 +143,17 @@ struct State {
     /// each, owned by the scene window. One that did not close when asked stays here, so no
     /// second window opens with its label.
     kept: Vec<OpenKept>,
+    /// The kept bodies the owner unlocked (#949), by portal: free to be dragged, and never moved
+    /// by the flow. In the shell's memory only: every body starts locked after a restart.
+    unlocked: HashSet<String>,
+    /// The unlocked bodies dragged since they were unlocked (widget_drag): only their moves are
+    /// saved, so a move the shell made is never taken for the owner's.
+    dragged: HashSet<String>,
+    /// When each dragged body last moved, while its save waits for it to stop (SAVE_AFTER).
+    moves: HashMap<String, Instant>,
+    /// The bodies the owner moved since their place was last saved: the only ones a lock or the
+    /// debounced save saves (save_moved).
+    unsaved: HashSet<String>,
 }
 
 /// A slot window the shell opened: the portal and the card view it runs, and its token's id.
@@ -1886,8 +1897,8 @@ pub fn reopen_card(app: &AppHandle, label: &str, crashed: Hwnd) {
 // --- Bodies kept open beside the console (#700, docs/design/desktop-console.md section 9).
 
 /// A kept body's window the shell opened: its portal, the size its page last fitted (logical
-/// px, at most KEPT_MAX_W by KEPT_MAX_H; None until then), whether it is shown where the shell
-/// placed it, and its token's id (None while it is being built).
+/// px, as the page asked; the flow caps it, kept_size; None until then), whether it is shown
+/// where the shell placed it, and its token's id (None while it is being built).
 #[derive(Clone, Debug, PartialEq)]
 struct OpenKept {
     plugin: String,
@@ -1959,14 +1970,30 @@ pub fn kept_open(app: &AppHandle) -> Vec<String> {
     state(app).kept.iter().map(|k| k.plugin.clone()).collect()
 }
 
-/// The size a kept body's page last fitted, as the shell keeps it (kept_fitted), in logical
+/// The size a kept body's page last fitted, as the shell shows it (kept_size), in logical
 /// pixels; None before its first fit (the self-test, #742).
 pub fn kept_size_of(app: &AppHandle, plugin: &str) -> Option<(f64, f64)> {
-    state(app)
-        .kept
-        .iter()
-        .find(|k| k.plugin == plugin)
-        .and_then(|k| k.size)
+    let s = state(app);
+    let k = s.kept.iter().find(|k| k.plugin == plugin)?;
+    Some(kept_size(&s, plugin, k.size?))
+}
+
+/// The portal's own largest kept size on the gate monitor (#949, kept_cap): what the self-test
+/// holds a kept body to.
+pub fn kept_cap_of(app: &AppHandle, plugin: &str) -> (f64, f64) {
+    let s = state(app);
+    console_geo::kept_cap(&kept_work(&s), s.settings.sizes.get(plugin).copied())
+}
+
+/// Where flow_kept puts each kept body open now, by portal, from the same state (the self-test):
+/// a placed one at its place, the others flowed.
+pub fn kept_rule(app: &AppHandle) -> Vec<(String, Option<LRect>)> {
+    let s = state(app);
+    let Some((m, plan)) = &s.placed else {
+        return Vec::new();
+    };
+    let at = console_geo::arrange_kept(&geo::scene_work(m), &plan.zone, &kept_bodies(&s, &s.kept));
+    s.kept.iter().map(|k| k.plugin.clone()).zip(at).collect()
 }
 
 /// The kept windows there are now; with `shown`, only the ones placed and showing (the hotkey
@@ -1979,21 +2006,56 @@ fn kept_windows(app: &AppHandle, shown: bool) -> Vec<WebviewWindow> {
         .collect()
 }
 
-/// A kept body's page fitted itself (windows.rs, fit): its size, capped at the pane's.
+/// A kept body's page fitted itself (windows.rs, fit): the size it asked for. The flow caps it
+/// (kept_size) with the cap core answers then, so a portal's own size read after the fit still
+/// counts.
 pub fn kept_fitted(app: &AppHandle, label: &str, size: (f64, f64)) {
     let Some(plugin) = label.strip_prefix(WIDGET_PREFIX) else {
         return;
     };
-    let capped = kept_size(size);
     if let Some(k) = state(app).kept.iter_mut().find(|k| k.plugin == plugin) {
-        k.size = Some(capped);
+        k.size = Some(size);
     }
 }
 
-/// A kept body's size as the shell keeps it: its own, never past KEPT_MAX_W by KEPT_MAX_H (the
-/// pane's; the body scrolls inside past that), and never saved.
-fn kept_size(size: (f64, f64)) -> (f64, f64) {
-    (size.0.min(KEPT_MAX_W), size.1.min(KEPT_MAX_H))
+/// The work area kept bodies are capped on: the gate monitor's as placed last, else one so
+/// large that only a portal's own size caps them.
+fn kept_work(s: &State) -> LRect {
+    s.placed.as_ref().map_or(
+        LRect {
+            x: 0.0,
+            y: 0.0,
+            width: f64::MAX,
+            height: f64::MAX,
+        },
+        |(m, _)| geo::scene_work(m),
+    )
+}
+
+/// A kept body's size as the shell shows it: its own, never past its portal's own kept size
+/// (core's `sizes`, #949), else KEPT_MAX_W by KEPT_MAX_H (the pane's; the body scrolls inside
+/// past that), nor the work area less its padding; never saved.
+fn kept_size(s: &State, plugin: &str, size: (f64, f64)) -> (f64, f64) {
+    let body = KeptSize {
+        size,
+        max: s.settings.sizes.get(plugin).copied(),
+    };
+    console_geo::kept_size(&kept_work(s), body)
+}
+
+/// Each of `items` as arrange_kept takes it: its size ((0, 0) before its first fit), its
+/// portal's own cap, and its saved place.
+fn kept_bodies(s: &State, items: &[OpenKept]) -> Vec<(KeptSize, Option<(f64, f64)>)> {
+    items
+        .iter()
+        .map(|k| {
+            let body = KeptSize {
+                size: k.size.unwrap_or((0.0, 0.0)),
+                max: s.settings.sizes.get(&k.plugin).copied(),
+            };
+            (body, s.settings.places.get(&k.plugin).copied())
+        })
+        .collect()
 }
 
 /// Whether the body in window `plugin` may keep itself open or let itself go (widget_keep): the
@@ -2047,6 +2109,199 @@ pub fn keep(app: &AppHandle, label: &str, kept: bool) -> Result<(), String> {
     );
     apply(app);
     Ok(())
+}
+
+// --- A kept body the owner moves (#949): unlocked, dragged, its place saved in core.
+
+/// A dragged body's move is saved once the window has stopped moving this long.
+const SAVE_AFTER: Duration = Duration::from_millis(500);
+/// Saving a kept body's place, one at a time (the debounced save, a lock, an unplace). Never
+/// taken on the main thread.
+static PLACE: Mutex<()> = Mutex::new(());
+
+/// The portal whose kept body the window `label` is, for widget_lock, widget_drag and
+/// widget_unplace: its own and never another, and only while the scene is on and the window is
+/// a kept body (never the body in the pane, a plain widget window or any other window).
+fn kept_body(s: &State, label: &str) -> Result<String, String> {
+    let plugin = label
+        .strip_prefix(WIDGET_PREFIX)
+        .filter(|p| !p.is_empty())
+        .ok_or("only a body can do that")?;
+    if !s.on || s.fell_back.is_some() {
+        return Err("the scene is not open".into());
+    }
+    if !s.kept.iter().any(|k| k.plugin == plugin) {
+        return Err("only a kept body can do that".into());
+    }
+    Ok(plugin.to_string())
+}
+
+/// widget_drag from the window `label`: a kept body (kept_body), and only while it is unlocked.
+fn drag_request(s: &State, label: &str) -> Result<String, String> {
+    let plugin = kept_body(s, label)?;
+    if !s.unlocked.contains(&plugin) {
+        return Err("unlock the body to move it".into());
+    }
+    Ok(plugin)
+}
+
+/// A kept body is locked again (locked, put back, let go, closed or reopened): nothing of its
+/// unlocking is left, no save waits on it, and no move of it is left to save.
+fn lock_again(s: &mut State, plugin: &str) {
+    s.unlocked.remove(plugin);
+    s.dragged.remove(plugin);
+    s.moves.remove(plugin);
+    s.unsaved.remove(plugin);
+}
+
+/// widget_lock (windows.rs): unlocks the calling kept body, so it may be dragged and the flow
+/// leaves it where it is, or locks it again. Locking saves its place only when the owner dragged
+/// it since the last save (`unsaved`), never where the flow put it; the flow then puts it at its
+/// place. Not on the main thread.
+pub fn lock(app: &AppHandle, label: &str, locked: bool) -> Result<(), String> {
+    let plugin = kept_body(&state(app), label)?;
+    if !locked {
+        let mut s = state(app);
+        s.unlocked.insert(plugin.clone());
+        s.dragged.remove(&plugin);
+        drop(s);
+        info!("scene: the kept {plugin} body unlocked");
+        return Ok(());
+    }
+    // Saved while still unlocked, so no flow moves it back before its place is read. Locked
+    // even when the save fails: the page is locked again either way, and hears why.
+    let saved = save_moved(app, &plugin);
+    lock_again(&mut state(app), &plugin);
+    info!("scene: the kept {plugin} body locked");
+    flow_kept(app);
+    saved
+}
+
+/// widget_drag (windows.rs): the calling kept body, unlocked, is being dragged by the owner, so
+/// its moves from now on are theirs and are saved. Answers the portal.
+pub fn drag(app: &AppHandle, label: &str) -> Result<String, String> {
+    let plugin = drag_request(&state(app), label)?;
+    state(app).dragged.insert(plugin.clone());
+    Ok(plugin)
+}
+
+/// widget_unplace (windows.rs, "Put back"): forgets the calling kept body's place and locks it
+/// (the page is locked again after it), so the flow places it with the others. Its unsaved move
+/// goes too, under PLACE, so no save waiting on it lands after this one, and the flow's own move
+/// is never taken for the owner's. Not on the main thread.
+pub fn unplace(app: &AppHandle, label: &str) -> Result<(), String> {
+    let plugin = kept_body(&state(app), label)?;
+    {
+        let _place = PLACE.lock().unwrap_or_else(|e| e.into_inner());
+        let core = windows::core(app).ok_or("core is down")?;
+        let places = core.save_place(&plugin, None)?;
+        let mut s = state(app);
+        set_places(&mut s, places);
+        lock_again(&mut s, &plugin);
+    }
+    info!("scene: the kept {plugin} body back in the flow");
+    flow_kept(app);
+    Ok(())
+}
+
+/// The places core answered, for the bodies kept now.
+fn set_places(s: &mut State, mut places: BTreeMap<String, (f64, f64)>) {
+    places.retain(|p, _| s.settings.kept.contains(p));
+    s.settings.places = places;
+}
+
+/// A kept window moved (its WindowEvent::Moved, on the main thread): when the owner is dragging
+/// it (unlocked, and dragged since), the move is theirs and unsaved, and its place is saved once
+/// it has stopped for SAVE_AFTER. A move the shell made is never saved: the flow moves no
+/// unlocked body, and no other is dragged.
+fn owner_moved(app: &AppHandle, plugin: &str) {
+    {
+        let mut s = state(app);
+        if !s.unlocked.contains(plugin) || !s.dragged.contains(plugin) {
+            return;
+        }
+        s.unsaved.insert(plugin.to_string());
+        // A save already waits: it waits longer.
+        if s.moves.insert(plugin.to_string(), Instant::now()).is_some() {
+            return;
+        }
+    }
+    let (app, plugin) = (app.clone(), plugin.to_string());
+    thread::spawn(move || {
+        loop {
+            let wait = {
+                let mut s = state(&app);
+                // Locked or let go meanwhile: the lock saved it, or nothing is to be saved.
+                let Some(gone) = s.moves.get(&plugin).map(Instant::elapsed) else {
+                    return;
+                };
+                if gone < SAVE_AFTER {
+                    SAVE_AFTER - gone
+                } else {
+                    s.moves.remove(&plugin);
+                    if !s.unlocked.contains(&plugin) || !s.dragged.contains(&plugin) {
+                        return;
+                    }
+                    break;
+                }
+            };
+            thread::sleep(wait);
+        }
+        if let Err(e) = save_moved(&app, &plugin) {
+            warn!("scene: the kept {plugin} body's place could not be saved: {e}");
+        }
+    });
+}
+
+/// Saves where the kept body of `plugin` is now (window_place on the gate monitor), only when
+/// the owner moved it since the last save (`unsaved`, taken here under PLACE, so a lock, a put
+/// back and the debounced save never save one move twice or a move put back), and unless it is
+/// its saved place already. A move during the save is left unsaved for the next. Not on the main
+/// thread.
+fn save_moved(app: &AppHandle, plugin: &str) -> Result<(), String> {
+    let _place = PLACE.lock().unwrap_or_else(|e| e.into_inner());
+    let (placed, saved) = {
+        let mut s = state(app);
+        if !s.unsaved.remove(plugin) {
+            return Ok(());
+        }
+        (
+            s.placed.as_ref().map(|(m, _)| m.clone()),
+            s.settings.places.get(plugin).copied(),
+        )
+    };
+    let (Some(m), Some(w)) = (placed, app.get_webview_window(&kept_label(plugin))) else {
+        return Ok(());
+    };
+    let saving = (|| {
+        let (pos, size) = (
+            w.outer_position().map_err(|e| e.to_string())?,
+            w.outer_size().map_err(|e| e.to_string())?,
+        );
+        let at = console_geo::window_place(&m, (pos.x, pos.y), (size.width, size.height));
+        if saved == Some(at) {
+            return Ok(None);
+        }
+        let core = windows::core(app).ok_or("core is down")?;
+        core.save_place(plugin, Some(at)).map(Some)
+    })();
+    match saving {
+        Ok(Some(places)) => {
+            set_places(&mut state(app), places);
+            info!("scene: the kept {plugin} body's place saved");
+            Ok(())
+        }
+        Ok(None) => Ok(()),
+        Err(e) => {
+            // Still the owner's move: the next save, or the lock, tries again. Only while the
+            // body is still unlocked: one let go meanwhile (409) keeps no mark for later.
+            let mut s = state(app);
+            if s.unlocked.contains(plugin) {
+                s.unsaved.insert(plugin.to_string());
+            }
+            Err(e)
+        }
+    }
 }
 
 /// What reconcile_kept does with the kept list (`have`) against what the answer wants (`want`,
@@ -2113,7 +2368,13 @@ fn reconcile_kept(app: &AppHandle) {
             info!("scene: the kept {} body closed", k.plugin);
         }
     }
-    state(app).kept.retain(|k| !gone.contains(&k.plugin));
+    {
+        let mut s = state(app);
+        s.kept.retain(|k| !gone.contains(&k.plugin));
+        for p in &gone {
+            lock_again(&mut s, p);
+        }
+    }
     let core = windows::core(app);
     let owner = app.get_webview_window(SCENE);
     for plugin in &changes.open {
@@ -2147,6 +2408,13 @@ fn reconcile_kept(app: &AppHandle) {
                     // A rectangle with no region takes every click on it: opaque until it paints.
                     let _ = AsRef::<tauri::Webview>::as_ref(&w)
                         .set_background_color(Some(CONSOLE_SURFACE));
+                    // The owner's drags (#949): owner_moved saves the ones it should.
+                    let (a, p) = (app.clone(), plugin.clone());
+                    w.on_window_event(move |e| {
+                        if let WindowEvent::Moved(_) = e {
+                            owner_moved(&a, &p);
+                        }
+                    });
                 }
                 if let Some(k) = state(app).kept.iter_mut().find(|k| &k.plugin == plugin) {
                     k.token = Some(token);
@@ -2165,17 +2433,24 @@ fn reconcile_kept(app: &AppHandle) {
     s.kept = in_answer_order(kept, &want);
 }
 
-/// Places every kept body where the shell's rule puts it (console_geo::place_kept) on the gate
-/// monitor, at its own size, and shows it unless the scene is hidden; one with no room, or not
-/// wanted, is hidden. Again on every apply (a display change, a new gate monitor, the list) and
+/// Places every kept body where the shell's rule puts it (console_geo::arrange_kept) on the gate
+/// monitor, at its own size: one the owner placed at its place (#949), the others flowed by
+/// place_kept; and shows it unless the scene is hidden. One with no room, or not wanted, is
+/// hidden. An unlocked body is only sized, never moved.
+/// Again on every apply (a display change, a new gate monitor, the list, a place saved) and
 /// whenever a kept body's size changes. Any thread.
 pub fn flow_kept(app: &AppHandle) {
     // One flow at a time, each from the latest sizes, so an older one never hides a body a newer
     // one showed. Never on the main thread: the window calls below wait on it.
     let _flow = FLOW.lock().unwrap_or_else(|e| e.into_inner());
-    let (placed, items, want) = {
+    let (placed, items, want, free) = {
         let s = state(app);
-        (s.placed.clone(), s.kept.clone(), wanted_kept(&s))
+        (
+            s.placed.clone(),
+            s.kept.clone(),
+            wanted_kept(&s),
+            s.unlocked.clone(),
+        )
     };
     let Some((m, plan)) = placed else {
         return;
@@ -2190,8 +2465,8 @@ pub fn flow_kept(app: &AppHandle) {
             keep
         })
         .collect();
-    let sizes: Vec<(f64, f64)> = items.iter().map(|k| k.size.unwrap_or((0.0, 0.0))).collect();
-    let at = console_geo::place_kept(&geo::scene_work(&m), &plan.zone, &sizes);
+    let bodies = kept_bodies(&state(app), &items);
+    let at = console_geo::arrange_kept(&geo::scene_work(&m), &plan.zone, &bodies);
     let show = on(app) && !windows::hidden(app);
     let mut shown = Vec::new();
     for (k, r) in items.iter().zip(at) {
@@ -2200,9 +2475,12 @@ pub fn flow_kept(app: &AppHandle) {
         };
         match r {
             Some(r) => {
-                // Moved first, then sized in the gate monitor's pixels.
+                // Moved first, then sized in the gate monitor's pixels; an unlocked body stays
+                // where the owner has it.
                 let p = geo::scene_physical(&m, &r);
-                let _ = w.set_position(PhysicalPosition::new(p.x, p.y));
+                if !free.contains(&k.plugin) {
+                    let _ = w.set_position(PhysicalPosition::new(p.x, p.y));
+                }
                 let _ = w.set_size(PhysicalSize::new(
                     p.width.max(1) as u32,
                     p.height.max(1) as u32,
@@ -2248,7 +2526,13 @@ fn close_kept(app: &AppHandle) {
             left.push(OpenKept { shown: false, ..k });
         }
     }
-    state(app).kept = left;
+    let mut s = state(app);
+    s.kept = left;
+    // Every body opened again starts locked.
+    s.unlocked.clear();
+    s.dragged.clear();
+    s.moves.clear();
+    s.unsaved.clear();
 }
 
 /// A kept window whose browser process went (windows.rs, reopen, with the window `crashed` was
@@ -2268,7 +2552,10 @@ pub fn reopen_kept(app: &AppHandle, label: &str, crashed: Hwnd) {
         windows::close_and_wait(app, vec![w]);
         let plugin = label.trim_start_matches(WIDGET_PREFIX);
         if app.get_webview_window(label).is_none() {
-            state(app).kept.retain(|k| k.plugin != plugin);
+            let mut s = state(app);
+            s.kept.retain(|k| k.plugin != plugin);
+            // Its page comes back locked, and so does the shell's record of it.
+            lock_again(&mut s, plugin);
         } else if let Some(k) = state(app).kept.iter().find(|k| k.plugin == plugin).cloned() {
             stuck_kept(app, label, &k);
         }
@@ -2983,7 +3270,7 @@ mod tests {
         items.retain(|k| want.contains(&k.plugin));
         let (m, plan) = s.placed.as_ref().unwrap();
         let work = geo::scene_work(m);
-        let wanted: Vec<(f64, f64)> = items.iter().map(|k| k.size.unwrap()).collect();
+        let wanted: Vec<KeptSize> = items.iter().map(|k| k.size.unwrap().into()).collect();
         let at = console_geo::place_kept(&work, &plan.zone, &wanted);
         let shown: Vec<LRect> = at.iter().map(|r| r.expect("placed")).collect();
         assert_eq!(shown.len(), 6);
@@ -3143,40 +3430,92 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_window_has_no_drag_or_lock_command_saves_nothing_and_never_fits_past_656_by_632() {
-        // No drag, lock or layout command exists for any widget window: the capability grants
-        // fit, page and keep alone, and the shell registers only those three widget commands
-        // (the old widget_drag, widget_lock and widget_layout went with ADR-0039).
-        let cap: Value = serde_json::from_str(include_str!("../capabilities/widget.json")).unwrap();
-        assert_eq!(
-            cap["permissions"],
-            json!(["allow-widget-fit", "allow-widget-page", "allow-widget-keep"])
-        );
+    fn a_kept_window_saves_only_its_place_and_never_fits_past_its_cap() {
+        // The widget commands the shell registers: no layout command (it went with ADR-0039);
+        // lock, drag and unplace are a kept body's alone (#949, kept_body).
         let main = include_str!("main.rs");
         let registered: Vec<&str> = main
             .lines()
             .filter_map(|l| l.trim().strip_prefix("windows::widget_"))
             .map(|l| l.trim_end_matches(','))
             .collect();
-        assert_eq!(registered, ["fit", "page", "keep"]);
-        // Its fit is its own size, capped at the pane's, kept in the shell alone (kept_fitted):
-        // the shell's calls into core (core_api.rs) carry no window size or place; the one
-        // layout write about a kept body is the `kept` route with the one id.
+        assert_eq!(
+            registered,
+            ["fit", "page", "keep", "lock", "drag", "unplace"]
+        );
+        // Its size is kept in the shell alone (kept_fitted): the shell's calls into core
+        // (core_api.rs) carry no window size; the layout writes about a kept body are the `kept`
+        // route and its place.
         let core_api = include_str!("core_api.rs");
-        for route in ["/size", "/place", "/position", "/geometry"] {
+        for route in ["/size", "/position", "/geometry"] {
             assert!(!core_api.contains(route), "{route}");
         }
-        assert_eq!(kept_size((2000.0, 2000.0)), (656.0, 632.0));
-        assert_eq!(kept_size((300.0, 200.0)), (300.0, 200.0));
-        assert_eq!(kept_size((700.0, 100.0)), (656.0, 100.0));
-        // Placed, it is never larger either, whatever the page asked.
-        let s = console_state(true, None, FocusPlace::Stage);
+        assert!(core_api.contains("\"/v1/layout/{widget}/kept/place\""));
+        let mut s = console_state(true, None, FocusPlace::Stage);
+        assert_eq!(kept_size(&s, "zorbulon", (2000.0, 2000.0)), (656.0, 632.0));
+        assert_eq!(kept_size(&s, "zorbulon", (300.0, 200.0)), (300.0, 200.0));
+        assert_eq!(kept_size(&s, "zorbulon", (700.0, 100.0)), (656.0, 100.0));
+        // A portal with its own kept size (#949) is capped there instead, read after its fit too.
+        s.settings.sizes.insert("zorbulon".into(), (1280.0, 1000.0));
+        assert_eq!(
+            kept_size(&s, "zorbulon", (2000.0, 2000.0)),
+            (1280.0, 1000.0)
+        );
+        assert_eq!(kept_size(&s, "example", (2000.0, 2000.0)), (656.0, 632.0));
+        // Placed, it is never larger either, whatever the page asked; flowed or at a place.
         let (m, plan) = s.placed.as_ref().unwrap();
-        let sizes = [kept_size((2000.0, 2000.0)), (656.0, 632.0)];
-        let at = console_geo::place_kept(&geo::scene_work(m), &plan.zone, &sizes);
-        for r in at.iter().map(|r| r.expect("placed")) {
-            assert!(r.width <= 656.0 && r.height <= 632.0, "{r:?}");
+        let work = geo::scene_work(m);
+        for (plugin, cap) in [("example", (656.0, 632.0)), ("zorbulon", (1280.0, 1000.0))] {
+            let item = OpenKept {
+                size: Some((2000.0, 2000.0)),
+                ..open_kept(plugin)
+            };
+            for place in [None, Some((40.0, 40.0))] {
+                let mut s = State {
+                    settings: s.settings.clone(),
+                    ..State::default()
+                };
+                if let Some(at) = place {
+                    s.settings.places.insert(plugin.into(), at);
+                }
+                let body = kept_bodies(&s, std::slice::from_ref(&item));
+                let r = console_geo::arrange_kept(&work, &plan.zone, &body)[0].expect("shown");
+                assert_eq!((r.width, r.height), cap, "{plugin} at {place:?}");
+            }
         }
+    }
+
+    #[test]
+    fn only_a_kept_body_may_lock_drag_or_unplace_itself_and_drag_only_while_unlocked() {
+        let mut s = State {
+            focus: Some("example".into()),
+            place: FocusPlace::Pane,
+            kept: vec![open_kept("zorbulon")],
+            ..console_scene(&["zorbulon"])
+        };
+        // Its own portal, from its label, and nothing else.
+        assert_eq!(kept_body(&s, "w-zorbulon"), Ok("zorbulon".into()));
+        // The body in the pane, a plain widget window, the scene, a slot window, the hub and a
+        // label with no portal: refused.
+        for label in ["w-example", "w-quibble", "scene", "s-0", "hub", "w-", ""] {
+            assert!(kept_body(&s, label).is_err(), "{label}");
+            assert!(drag_request(&s, label).is_err(), "{label}");
+        }
+        // Locked (every body starts so): no drag. Unlocked: its own drag only.
+        assert!(drag_request(&s, "w-zorbulon").is_err());
+        s.unlocked.insert("zorbulon".into());
+        assert_eq!(drag_request(&s, "w-zorbulon"), Ok("zorbulon".into()));
+        // Locked again (a lock, or Put back): refused, and a move the owner made is no longer
+        // waiting to be saved, so the flow's placement after is never saved as theirs.
+        s.dragged.insert("zorbulon".into());
+        s.unsaved.insert("zorbulon".into());
+        s.moves.insert("zorbulon".into(), Instant::now());
+        lock_again(&mut s, "zorbulon");
+        assert!(drag_request(&s, "w-zorbulon").is_err());
+        assert!(s.unlocked.is_empty() && s.dragged.is_empty());
+        assert!(s.unsaved.is_empty() && s.moves.is_empty());
+        let off = State { on: false, ..s };
+        assert!(kept_body(&off, "w-zorbulon").is_err());
     }
 
     #[test]
@@ -3254,9 +3593,9 @@ mod tests {
         assert!(windows::KEPT_ADDRESS.ends_with("place=kept"));
         // Its page fits itself at 480 by 360: that is its size, and it sits right of the
         // console, bottom-aligned with it, 16 px off.
-        let size = kept_size((480.0, 360.0));
+        let size = kept_size(&s, "zorbulon", (480.0, 360.0));
         let (m, plan) = s.placed.as_ref().unwrap();
-        let at = console_geo::place_kept(&geo::scene_work(m), &plan.zone, &[size]);
+        let at = console_geo::place_kept(&geo::scene_work(m), &plan.zone, &[size.into()]);
         let r = at[0].expect("placed");
         assert_eq!((r.width, r.height), (480.0, 360.0));
         assert_eq!(r.x, plan.zone.right() + 16.0);

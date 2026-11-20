@@ -10,7 +10,7 @@ export const manifest = defineManifest({
   // owner's own product words ("broccoli", "oat milk") come from definePlugin's terms.
   keywords: ['order', 'orders', 'cart', 'basket', 'reorder', 'groceries', 'grocery', 'shopping'],
   scene: { glyph: 'jar' },
-  // Gmail's sign-in comes back here (ADR-0046), only while one waits.
+  // Gmail's sign-in comes back here (ADR-0047), only while one waits.
   callbackPorts: [8768],
   // The portal master (ADR-0025): what it knows, and the basket writes ship as ask. It never
   // buys: the basket only becomes an add-to-cart link the owner confirms on Amazon's own page.

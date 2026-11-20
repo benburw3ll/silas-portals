@@ -1,6 +1,6 @@
 # Amazon
 
-The owner's Amazon orders, and a basket built from what they usually buy. "I need 5 broccoli" to Silas puts 5 of the broccoli product the owner has ordered most into the basket; the basket becomes one Amazon add-to-cart link, and the owner confirms on Amazon's own page. Nothing is ever bought here, and the portal never signs in to Amazon or reads its pages (ADR-0044). The orders come from Amazon's export and, once the owner connects Gmail, from Amazon's order emails (ADR-0046). No AI: Silas turns the words into tool calls, and the portal's matching and email reading are deterministic.
+The owner's Amazon orders, and a basket built from what they usually buy. "I need 5 broccoli" to Silas puts 5 of the broccoli product the owner has ordered most into the basket; the basket becomes one Amazon add-to-cart link, and the owner confirms on Amazon's own page. Nothing is ever bought here, and the portal never signs in to Amazon or reads its pages (ADR-0044). The orders come from Amazon's export and, once the owner connects Gmail, from Amazon's order emails (ADR-0047). No AI: Silas turns the words into tool calls, and the portal's matching and email reading are deterministic.
 
 ## Setting it up
 
@@ -16,7 +16,7 @@ Only the order id, the date, the ASIN, the product name, the quantity, the price
 
 ### New orders from Gmail (optional)
 
-The export is a snapshot. To keep the orders fresh without a new one, the portal can read Amazon's order emails in the owner's Gmail, read-only (ADR-0046). It needs the owner's own Google OAuth client, once:
+The export is a snapshot. To keep the orders fresh without a new one, the portal can read Amazon's order emails in the owner's Gmail, read-only (ADR-0047). It needs the owner's own Google OAuth client, once:
 
 1. In the Google Cloud console, make a project and turn on the **Gmail API**.
 2. Set up the **OAuth consent screen** (External), and add your own Google account as a test user. Then choose **Publish app**: while it stays in Testing, Google ends the sign-in after 7 days. Google shows a "hasn't verified this app" screen once when you sign in; choose Advanced, then continue.

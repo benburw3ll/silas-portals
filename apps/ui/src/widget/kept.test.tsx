@@ -7,15 +7,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type * as Shell from '../shell.ts'
 import { FocusChrome, viewOf, type FocusPlace } from './focus.ts'
 
-const { keepOpen } = vi.hoisted(() => ({ keepOpen: vi.fn() }))
+const { keepOpen, lockKept, dragKept, unplaceKept } = vi.hoisted(() => ({
+  keepOpen: vi.fn(),
+  lockKept: vi.fn(),
+  dragKept: vi.fn(),
+  unplaceKept: vi.fn(),
+}))
 vi.mock('../shell.ts', async (load) => ({
   ...(await load<typeof Shell>()),
   keepOpen,
+  lockKept,
+  dragKept,
+  unplaceKept,
 }))
 
 afterEach(() => {
   cleanup()
-  keepOpen.mockReset()
+  for (const call of [keepOpen, lockKept, dragKept, unplaceKept]) call.mockReset()
 })
 
 function body(place: FocusPlace) {
@@ -72,5 +80,56 @@ describe('a body kept open (#700)', () => {
       expect(screen.queryByRole('button', { name: /Keep open|Let go/ })).toBeNull()
       cleanup()
     }
+  })
+})
+
+describe('a kept body’s lock (ADR-0046)', () => {
+  const lockOf = () => screen.queryByRole('button', { name: /Unlock to move|Lock in place/ })
+
+  it('is on a kept body only', () => {
+    for (const place of ['stage', 'page', 'slot', 'pane'] as const) {
+      body(place)
+      expect(lockOf(), place).toBeNull()
+      cleanup()
+    }
+    // Nor in a plain widget, outside the focus view.
+    render(
+      <WidgetFrame family="glass" title="Zorbulon">
+        <p>Synthetic body</p>
+      </WidgetFrame>,
+    )
+    expect(lockOf()).toBeNull()
+  })
+
+  it('starts locked; unlocked, shows Put back and drags from the header; locks again', () => {
+    const root = body('kept')
+    const lock = screen.getByRole('button', { name: 'Unlock to move' })
+    expect(lock.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByRole('button', { name: 'Put back' })).toBeNull()
+    const header = root.querySelector('header')
+    if (header === null) throw new Error('the frame has a header')
+    fireEvent.pointerDown(header, { button: 0, isPrimary: true })
+    expect(dragKept).not.toHaveBeenCalled()
+
+    fireEvent.click(lock)
+    expect(lockKept).toHaveBeenLastCalledWith(false)
+    const open = screen.getByRole('button', { name: 'Lock in place' })
+    expect(open.getAttribute('aria-pressed')).toBe('true')
+    // A press on the header drags; one on a control, or with another button, doesn't.
+    fireEvent.pointerDown(header, { button: 0, isPrimary: true })
+    fireEvent.pointerDown(open, { button: 0, isPrimary: true })
+    fireEvent.pointerDown(header, { button: 2, isPrimary: true })
+    expect(dragKept).toHaveBeenCalledTimes(1)
+    fireEvent.click(open)
+    expect(lockKept).toHaveBeenLastCalledWith(true)
+    expect(screen.getByRole('button', { name: 'Unlock to move' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Put back' })).toBeNull()
+
+    // Put back forgets the place and locks, in the shell and on the page (ADR-0046).
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock to move' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Put back' }))
+    expect(unplaceKept).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Unlock to move' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Put back' })).toBeNull()
   })
 })

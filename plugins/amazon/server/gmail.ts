@@ -1,4 +1,4 @@
-// Gmail, read-only (ADR-0046): the owner's own Google OAuth client and its tokens are the
+// Gmail, read-only (ADR-0047): the owner's own Google OAuth client and its tokens are the
 // portal's secrets (ADR-0016), the sign-in comes back on a fixed loopback port, and the tokens
 // rotate through ctx.secrets.rotate(), as WHOOP's do. The scope is gmail.readonly: the portal can
 // read mail, never send, change or delete it, and it only ever searches for Amazon's senders.

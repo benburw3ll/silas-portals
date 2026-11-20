@@ -1206,7 +1206,7 @@ fn wait_kept(app: &AppHandle, portal: &str, open: bool) -> bool {
 }
 
 /// Bodies kept open (#700) beside the console: a portal kept through core's route opens one window,
-/// owned by the scene, with `place=kept` in its address, at most 656 by 632, inside the work area
+/// owned by the scene, with `place=kept` in its address, at most its cap, inside the work area
 /// and clear of the console's panel and tiles, with no region; its row asks for nothing (no focus
 /// view, no second window); the scene opened again brings it back kept, with a fresh window; let
 /// go, it closes. The throwaway home's list is left empty.
@@ -1222,7 +1222,9 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
     };
     let opened = save(true) && wait_kept(app, portal, true);
     let in_order = kept_placed(app);
-    // A body asking for more than the pane gets 656 by 632 at most.
+    // A body asking for more than the pane gets 656 by 632 at most, or its portal's own kept
+    // size (#949).
+    let cap = scene::kept_cap_of(app, portal);
     let _ = windows::refit(app, &label, 2000.0, 2000.0);
     sleep(Duration::from_millis(500));
     let w = app.get_webview_window(&label);
@@ -1246,8 +1248,8 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
             (
                 within(g, work),
                 !console.iter().any(|r| overlaps(&g, r)),
-                f64::from(g.width) <= 656.0 * m.scale + 1.0
-                    && f64::from(g.height) <= 632.0 * m.scale + 1.0,
+                f64::from(g.width) <= cap.0 * m.scale + 1.0
+                    && f64::from(g.height) <= cap.1 * m.scale + 1.0,
             )
         }
         _ => (false, false, false),
@@ -1271,16 +1273,12 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
             .and_then(|x| x.url().ok())
             .is_some_and(|u| u.as_str().ends_with("place=kept"));
     // Beside the console at its own size (#742): the window is the size its page fitted after
-    // the reopen (the shell's record of it, at most 656 by 632), where place_kept puts it among
-    // every body kept open now, in their order, as the shell flows them (a home may keep one
-    // before it, #703); right of the console wherever that fits (reported, not required: a
-    // narrow work area, or a body kept before it, puts it elsewhere).
-    let open = scene::kept_open(app);
-    let sizes: Vec<(f64, f64)> = open
-        .iter()
-        .map(|p| scene::kept_size_of(app, p).unwrap_or((0.0, 0.0)))
-        .collect();
-    let index = open.iter().position(|p| p == portal);
+    // the reopen (the shell's record of it, at most its cap), where the shell's rule puts it
+    // among every body kept open now, in their order (scene::kept_rule: place_kept, or a place
+    // the owner saved, #949; a home may keep one before it, #703); right of the console wherever
+    // that fits (reported, not required: a narrow work area, a body kept before it or a saved
+    // place puts it elsewhere).
+    let rules = scene::kept_rule(app);
     let (beside, right_of_console) = match (
         app.get_webview_window(&label)
             .map(|x| hwnd(&x))
@@ -1289,21 +1287,18 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
         scene::kept_size_of(app, portal),
     ) {
         (Some(g), Some((m, plan)), Some(own)) => {
-            let rule = index
-                .and_then(|i| {
-                    geo::console::place_kept(&geo::scene_work(&m), &plan.zone, &sizes)
-                        .get(i)
-                        .copied()
-                        .flatten()
-                })
+            let rule = rules
+                .iter()
+                .find(|(p, _)| p == portal)
+                .and_then(|(_, r)| *r)
                 .map(|r| scene_physical(&m, &r));
             let zone = scene_physical(&m, &plan.zone);
             let window = (f64::from(g.width) / m.scale, f64::from(g.height) / m.scale);
             (
                 own.0 > 0.0
                     && own.1 > 0.0
-                    && own.0 <= 656.0
-                    && own.1 <= 632.0
+                    && own.0 <= cap.0
+                    && own.1 <= cap.1
                     && (window.0 - own.0).abs() <= 1.0
                     && (window.1 - own.1).abs() <= 1.0
                     && rule.is_some_and(|r| near(g, r)),

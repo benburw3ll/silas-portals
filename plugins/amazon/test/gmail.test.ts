@@ -1,4 +1,4 @@
-// The Gmail source (ADR-0046) against a fake Gmail: synthetic emails, invented products and order
+// The Gmail source (ADR-0047) against a fake Gmail: synthetic emails, invented products and order
 // ids, made-up tokens. No network.
 import { createHash } from 'node:crypto'
 import { type ActionContract } from '@silas/sdk'

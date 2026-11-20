@@ -1,6 +1,6 @@
 # The To-do portal
 
-**Planned** (#943, outcome O26, 2026-11-20): the design rules the build and every later change follow. The names live in `plugins/todo/contract.ts` and the area colours in `plugins/todo/ui/palette.ts`. On a name, the contract wins; on a rule, this page does.
+**Built** (#951; #943, outcome O26, 2026-11-20): the design rules the build and every later change follow. The names live in `plugins/todo/contract.ts` and the area colours in `plugins/todo/ui/palette.ts`. On a name, the contract wins; on a rule, this page does.
 
 ## 1. Why
 
