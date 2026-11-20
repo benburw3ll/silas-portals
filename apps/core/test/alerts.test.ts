@@ -533,9 +533,21 @@ describe('the example plugin and the command line', () => {
     const core = await startCore(config, { stdout: false, plugins: [examplePlugin] })
     await core.stop('test')
     const listed = await listAlerts(config, [examplePlugin])
+    // The portals' alerts, then core's own, as the hub lists them.
     expect(listed.alerts.map((a) => [a.name, a.on, a.options])).toEqual([
       ['example.reminder', true, { snoozeMinutes: 10 }],
+      ['core.back', true, { downtimeMinutes: 5 }],
+      ['core.automation', true, {}],
+      ['core.automationStopped', true, {}],
     ])
+    // Core's own are set here too, and switched off rather than removed.
+    const back = await setAlert(config, 'core.back', { options: { downtimeMinutes: 15 } }, [
+      examplePlugin,
+    ])
+    expect(back.options).toEqual({ downtimeMinutes: 15 })
+    await expect(setAlert(config, 'core.back', { removed: true }, [examplePlugin])).rejects.toThrow(
+      /switched off, not removed/,
+    )
     expect(listed.telegram).toEqual({ on: false, chatSet: false })
     expect((await setAlert(config, 'example.reminder', { on: false }, [examplePlugin])).on).toBe(
       false,
