@@ -139,6 +139,24 @@ describe('the command bar', () => {
     expect((t.field as HTMLInputElement).value).toBe('/zap')
   })
 
+  it('runs the line shown again on Enter under a reply, whatever the arrows did there', async () => {
+    const t = show()
+    type(t.field, 'glow 3')
+    await screen.findByRole('list', { name: 'Matching commands' })
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    expect(await screen.findByText('Glowing')).toBeTruthy()
+    // The list is hidden under the reply, so the arrows have no row to move to.
+    fireEvent.keyDown(t.field, { key: 'ArrowDown' })
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    await waitFor(() => {
+      expect(t.calls).toHaveLength(2)
+    })
+    expect(t.calls.map((c) => c.body)).toEqual([
+      { command: 'glow', arg: '3' },
+      { command: 'glow', arg: '3' },
+    ])
+  })
+
   it('asks Silas only on Ctrl+Enter, and Enter with no match says so', async () => {
     const t = show()
     // The list has loaded: a first word in no name or description matches nothing.
