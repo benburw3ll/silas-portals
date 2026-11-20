@@ -3,7 +3,15 @@
 // (docs/design/v1-screens.md, section 7, "The rail and the seven pages"). The hub draws in the
 // console's skin always (#702, ADR-0039): the console is the desktop's only look.
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from 'react'
+import {
+  type ComponentType,
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { Health, ProposalsView, useCoreGet } from './api.ts'
 import { SilasPage } from './AssistantPage.tsx'
 import { AutomationsPage } from './AutomationsPage.tsx'
@@ -159,6 +167,11 @@ export function Hub({ scene = false }: { scene?: boolean }) {
   const [hash, setHash] = useState(settledHash)
   const { page, portal } = hubRoute(hash, PAGE_IDS)
   const nav = useRef<HTMLElement>(null)
+  const wall = useRef<HTMLDivElement>(null)
+  // A new page opens at its top (#815): the wall is the one scroller, and it outlives the page.
+  useLayoutEffect(() => {
+    if (wall.current !== null) wall.current.scrollTop = 0
+  }, [page, portal])
   useEffect(() => {
     const onHash = () => {
       setHash(settledHash())
@@ -226,7 +239,7 @@ export function Hub({ scene = false }: { scene?: boolean }) {
           )}
         </div>
       </header>
-      <div className={scene ? `${styles.wall} ${plate.scroll}` : styles.wall}>
+      <div ref={wall} className={scene ? `${styles.wall} ${plate.scroll}` : styles.wall}>
         {fault !== null && (
           <p className={sk.fault} role="status">
             {fault}
