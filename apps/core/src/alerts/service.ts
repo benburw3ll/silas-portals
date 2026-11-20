@@ -2,6 +2,7 @@
 // sends them over its own Telegram bot with buttons that come back as "wa:<row id>:<button>".
 // Core keeps one alert open per name and key, holds repeats back after a button press (snooze,
 // mute until resolved) or within an alert's cooldown, and keeps each alert's switch and options.
+// One the owner removed from the hub's Alerts page (#937) counts as off until it's restored.
 // Logs carry alert names, statuses and timings, never a message's text or a key.
 //
 // Delivery (#209), once an alert should go: in the owner's quiet hours it goes, waits until they
@@ -110,6 +111,8 @@ export interface AlertView {
   active: number
   /** What it does when raised in quiet hours (#209). */
   quiet: AlertSetting['quiet']
+  /** Taken off the hub's Alerts page (#937): it never sends, whatever `on` says. */
+  removed: boolean
 }
 
 export interface AlertsView {
@@ -552,7 +555,7 @@ export class AlertService implements AlertButtons {
     let why: string | null = def === undefined ? 'unknown' : expired ? 'expired' : null
     if (def !== undefined && why === null) {
       why = note
-        ? (await this.#settings.get(def)).on
+        ? switchedOn(await this.#settings.get(def))
           ? null
           : 'off'
         : await this.#decide(def, w.key)
@@ -642,7 +645,7 @@ export class AlertService implements AlertButtons {
 
   /** Why nothing should be sent now, or null to send. */
   async #decide(def: AlertDef, key: string): Promise<AlertStatus | null> {
-    if (!(await this.#settings.get(def)).on) return 'off'
+    if (!switchedOn(await this.#settings.get(def))) return 'off'
     const row = await this.#store.find(def.name, key)
     if (row === undefined) return null
     const now = this.#now()
@@ -729,7 +732,7 @@ export class AlertService implements AlertButtons {
     await this.#store.resolve(row.id, now)
     this.#log.info({ alert: def.name }, 'alert resolved')
     const setting = await this.#settings.get(def)
-    const chat = message === undefined || !setting.on ? null : await this.#chat()
+    const chat = message === undefined || !switchedOn(setting) ? null : await this.#chat()
     if (message === undefined || chat === null) return true
     const delivery = await this.#delivery.get()
     if (setting.quiet !== 'send' && inQuietHours(delivery.quietHours, now, this.#timeZone())) {
@@ -916,16 +919,26 @@ export class AlertService implements AlertButtons {
       schema: z.toJSONSchema(def.options, { io: 'input' }),
       active,
       quiet: setting.quiet,
+      removed: setting.removed,
     }
   }
 
-  /** PATCH /v1/alerts/<name>: switches it, changes some of its options or its quiet hours. */
+  /**
+   * PATCH /v1/alerts/<name>: switches it, changes some of its options or its quiet hours, or
+   * removes or restores it (#937).
+   */
   async update(name: string, patch: AlertPatch): Promise<AlertView | null> {
     const def = this.#defs.get(name)
     if (def === undefined || this.#hidden.has(name)) return null
     await this.#settings.update(def, patch, this.#now())
     this.#log.info(
-      { alert: name, on: patch.on, options: Object.keys(patch.options ?? {}), quiet: patch.quiet },
+      {
+        alert: name,
+        on: patch.on,
+        options: Object.keys(patch.options ?? {}),
+        quiet: patch.quiet,
+        removed: patch.removed,
+      },
       'alert settings changed',
     )
     return this.#viewOf(def, (await this.#store.active()).get(name) ?? 0)
@@ -959,6 +972,11 @@ export function alertsJob(alerts: AlertService): ScheduledJob {
     quiet: true,
     run: () => alerts.tick(),
   }
+}
+
+/** Whether an alert may send: switched on, and not removed from the hub's Alerts page (#937). */
+function switchedOn(setting: AlertSetting): boolean {
+  return setting.on && !setting.removed
 }
 
 /** The same text, buttons and sound: the photo is left out, as the outbox's row leaves it. */

@@ -447,6 +447,34 @@ describe('alert settings', () => {
     const ctx = t.host.context('test', new AbortController().signal)
     expect(await ctx.alerts.options(lamp)).toEqual({ hours: 3, loud: false })
   })
+
+  it('never sends a removed alert, and a restore brings it back as it was (#937)', async () => {
+    const t = await app()
+    const res = await t.call('PATCH', '/v1/alerts/test.lamp', {
+      token: t.admin,
+      body: { removed: true },
+    })
+    expect(res.status).toBe(200)
+    expect(await call(t, { key: 'kitchen' })).toBe('off')
+    expect((await t.alerts.view()).alerts).toEqual([
+      expect.objectContaining({ name: 'test.lamp', on: true, removed: true }),
+    ])
+    await t.alerts.update('test.lamp', { removed: false })
+    expect(await call(t, { key: 'kitchen' })).toBe('sent')
+  })
+
+  it('refuses to remove one of core’s own alerts (#937)', async () => {
+    const t = await testApp({ plugins: [testPlugin()], automations: true })
+    const res = await t.call('PATCH', '/v1/alerts/core.automation', {
+      token: t.admin,
+      body: { removed: true },
+    })
+    expect(res.status).toBe(400)
+    const body = (await res.json()) as { message?: string }
+    expect(body.message).toBe(
+      `"core.automation" is core's own: it can be switched off, not removed.`,
+    )
+  })
 })
 
 describe('defining alerts', () => {

@@ -1,7 +1,8 @@
-// `cli alerts list|on|off|set|delivery` (ADR-0015, #209): each alert's switch, options and
-// quiet-hours mode, the same ones the hub's Silas page edits, and the quiet hours, ceiling
-// and expiry for all of them. Settings are read on every use, so a change applies to a running
-// core at once.
+// `cli alerts list|on|off|remove|restore|set|delivery` (ADR-0015, #209, #937): each alert's
+// switch, options and quiet-hours mode, the same ones the hub edits, and the quiet hours, ceiling
+// and expiry for all of them. `remove` takes a portal's alert off the hub's Alerts page, so it
+// never sends, and `restore` brings it back as it was. Settings are read on every use, so a
+// change applies to a running core at once.
 import type { PluginDef } from '@silas/sdk'
 import { pino } from 'pino'
 import {
@@ -116,8 +117,9 @@ export function formatAlert(a: AlertView): string[] {
     .map(([k, v]) => `${k}=${String(v)}`)
     .join(' ')
   const active = a.active > 0 ? `  ${String(a.active)} active` : ''
+  const removed = a.removed ? '  removed' : ''
   return [
-    `${a.name}  ${a.on ? 'on' : 'off'}${active}  quiet=${a.quiet}`,
+    `${a.name}  ${a.on ? 'on' : 'off'}${removed}${active}  quiet=${a.quiet}`,
     `  ${a.title}: ${a.description}`,
     ...(options === '' ? [] : [`  ${options}`]),
   ]
