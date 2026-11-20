@@ -350,8 +350,8 @@ async function run(args: readonly string[]): Promise<number> {
     const states = await switchPlugins(config, rest, sub === 'enable')
     for (const p of states) console.log(formatPlugin(p).join('\n'))
     console.log(
-      '\nA running core restarts by itself in a few seconds to apply it, and the widget ' +
-        'windows open again. A stopped one applies it when it next starts.',
+      '\nA running core restarts by itself in a few seconds to apply it, and the ' +
+        "desktop's windows reconnect. A stopped one applies it when it next starts.",
     )
     return 0
   }
