@@ -52,7 +52,7 @@ describe('the PC activity widget', () => {
     expect(screen.getByText('12 min')).toBeTruthy()
     expect(screen.getByText('In front: App A')).toBeTruthy()
     expect(screen.getByTestId('activity-kept').textContent).toContain(
-      'Spans of app time (400 days): 4',
+      'App time, kept 400 days: 4 records',
     )
     expect(minutesText(0)).toBe('0 min')
   })
