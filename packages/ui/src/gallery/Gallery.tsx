@@ -295,7 +295,8 @@ function Components({ family }: { family: Family }) {
       family={family}
       title={FAMILY_TITLE[family]}
       subtitle="Every component, as it looks here"
-      width={360}
+      // Wide enough for the five tone dials (69 px each) in one row (#930).
+      width={380}
     >
       <Card title="Stats" accent="gold">
         <div className={styles.stats}>
