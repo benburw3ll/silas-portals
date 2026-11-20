@@ -57,22 +57,23 @@ export function QuickAdd({ b }: { b: Board }) {
   const parsed = parseQuickAdd(text)
   const known = parsed?.area == null ? undefined : areaOfTag(b.areas, parsed.area)
   const minutes = parsed?.minutes ?? known?.minutes ?? b.settings.blockMinutes
+  // A brain dump: the field clears at once, so the next line can be typed while this one saves.
+  // A line that fails comes back into the field, unless something new is already typed there.
   const submit = (e: SyntheticEvent) => {
     e.preventDefault()
-    if (parsed === null || adding.isPending) return
-    adding.mutate(
-      {
+    if (parsed === null) return
+    const line = text
+    setText('')
+    adding
+      .mutateAsync({
         title: parsed.title,
         ...(parsed.minutes === null ? {} : { minutes: parsed.minutes }),
         // A known area goes by its id, so a tag in other capitals never makes a second one.
         ...(parsed.area === null ? {} : { area: known?.id ?? parsed.area }),
-      },
-      {
-        onSuccess: () => {
-          setText('')
-        },
-      },
-    )
+      })
+      .catch(() => {
+        setText((now) => (now === '' ? line : now))
+      })
   }
   return (
     <form aria-label="Quick add" onSubmit={submit} style={stack(4)}>
@@ -94,7 +95,7 @@ export function QuickAdd({ b }: { b: Board }) {
           }}
           style={{ ...field, flex: 1 }}
         />
-        <Button type="submit" disabled={parsed === null || adding.isPending}>
+        <Button type="submit" disabled={parsed === null}>
           Add
         </Button>
       </div>
