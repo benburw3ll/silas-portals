@@ -112,12 +112,36 @@ export function limitLine(s: StatusData): string {
   return `${today}${next}${plan.held ? ' (last step held)' : ''}`
 }
 
-/** "Last: 1:12 PM (2h 31m ago) · usually 2h 05m apart". */
+/** The calendar day (YYYY-MM-DD) of `at` in the owner's time zone. */
+const dayIn = (at: Date, timeZone: string): string =>
+  new Intl.DateTimeFormat('en-CA', { timeZone }).format(at)
+
+/**
+ * A past time with its day whenever it isn't today's (#837): "1:12 PM", "yesterday 6:00 AM",
+ * "Tue 6:00 AM" within the week, "Nov 10, 6:00 AM" before that.
+ */
+export function clockWithDay(iso: string, timeZone: string, now: Date): string {
+  const time = clock(iso, timeZone)
+  const at = new Date(iso)
+  const day = dayIn(at, timeZone)
+  const today = dayIn(now, timeZone)
+  if (day === today) return time
+  const days = Math.round((Date.parse(today) - Date.parse(day)) / 86_400_000)
+  if (days === 1) return `yesterday ${time}`
+  const opts: Intl.DateTimeFormatOptions =
+    days > 1 && days < 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' }
+  const date = new Intl.DateTimeFormat('en-US', { timeZone, ...opts }).format(at)
+  return days > 1 && days < 7 ? `${date} ${time}` : `${date}, ${time}`
+}
+
+/** "Last: 1:12 PM (2h 31m ago) · usually 2h 05m apart", "Last: yesterday 6:00 AM (20h ago)". */
 export function lastLine(s: StatusData, timeZone: string, now?: Date): string {
   if (s.lastAt === null) return 'Nothing logged yet'
   const ago = now === undefined ? (s.minutesSinceLast ?? 0) : (minutesSince(s.lastAt, now) ?? 0)
+  // Without a clock of its own, "now" is the time the status was read: the last use plus its age.
+  const at = now ?? new Date(Date.parse(s.lastAt) + ago * 60_000)
   const usual = s.usualGapMinutes === null ? '' : ` · usually ${duration(s.usualGapMinutes)} apart`
-  return `Last: ${clock(s.lastAt, timeZone)} (${duration(ago)} ago)${usual}`
+  return `Last: ${clockWithDay(s.lastAt, timeZone, at)} (${duration(ago)} ago)${usual}`
 }
 
 const PACING_EMOJI: Record<z.output<typeof Pacing>['state'], string> = {
