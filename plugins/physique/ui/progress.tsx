@@ -33,7 +33,7 @@ import {
   type ProgressT,
   type ProgressWeekT,
 } from '../contract.ts'
-import { ChartBox, count, Fold, inZone, muted, row, Thumb } from './parts.tsx'
+import { ChartBox, count, Fold, inZone, muted, row, Thumb } from './pieces.tsx'
 
 type Checkin = z.output<typeof CheckinSchema>
 type Note = { text: string; tone: Tone } | null

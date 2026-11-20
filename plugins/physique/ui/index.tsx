@@ -40,7 +40,7 @@ import {
   type Dashboard,
 } from '../contract.ts'
 import { imagesOf, prepare } from './images.ts'
-import { count, Enlarged, Fold, inZone, muted, row, TALL, Thumb, type Photo } from './parts.tsx'
+import { count, Enlarged, Fold, inZone, muted, row, TALL, Thumb, type Photo } from './pieces.tsx'
 import { ProgressSection } from './progress.tsx'
 
 type Data = z.output<typeof Dashboard>
