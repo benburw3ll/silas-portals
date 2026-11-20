@@ -28,7 +28,7 @@ export function timeLeft(expires: string, now: number): { text: string; tone: To
 /** Each state's word and tone in History; the API's `rejected` is "Declined" here, and only here. */
 const OUTCOME: Record<ProposalView['state'], { word: string; tone: Tone }> = {
   pending: { word: 'Waiting', tone: 'info' },
-  approved: { word: 'Approved', tone: 'good' },
+  approved: { word: 'Approved', tone: 'neutral' },
   rejected: { word: 'Declined', tone: 'neutral' },
   expired: { word: 'Expired', tone: 'neutral' },
   superseded: { word: 'Replaced by an edit', tone: 'neutral' },
@@ -168,11 +168,16 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
       title="Waiting for your yes"
       accent="gold"
       aside={
-        pending.length > 0 ? <Chip tone="good">{`${String(pending.length)} waiting`}</Chip> : null
+        // Amber: what waits on the owner.
+        pending.length > 0 ? <Chip tone="warn">{`${String(pending.length)} waiting`}</Chip> : null
       }
     >
       {inbox.error !== null && <p className={styles.error}>{inbox.error.message}</p>}
-      {data !== undefined && (
+      {/* Nothing waiting and nothing decided: one line across the card, not three columns. */}
+      {data !== undefined && pending.length === 0 && data.history.length === 0 && (
+        <p className={styles.muted}>No experiments waiting for your yes.</p>
+      )}
+      {data !== undefined && (pending.length > 0 || data.history.length > 0) && (
         <div className={styles.inbox}>
           <div>
             <h3 className={styles.section}>Waiting</h3>
@@ -461,7 +466,7 @@ function EditForm({
             }
             return (
               <label key={name} className={styles.field}>
-                {def.type === 'choice' ? `${def.label} (a choice from ${def.from})` : def.label}
+                {def.label}
                 <input
                   type={def.type === 'number' ? 'number' : def.type === 'time' ? 'time' : 'text'}
                   min={def.type === 'number' ? def.min : undefined}

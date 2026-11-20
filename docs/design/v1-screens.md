@@ -143,8 +143,8 @@ The pick is **the workshop wall**: the door's shelf turned upright as a rail of 
 - **Silas** takes the Assistant page's cards under the same names (Name, tone and voice; Your rules with Always follows; Limits and model with its escalation fields; Telegram; Alerts; Days; Exact prompt; Try it) and a panel **Nudges, for every portal** (the nudge settings and Release every lock). Its save bar stays at the foot, with Save as the page's gold button. The masters' and the nudges' per-portal parts move to each portal's page. **As built:** "Nudges, for every portal" is a card like the rest, its lock line links to the lights portal's page, and the page also has **A portal gone quiet** (`QuietCheckCard`, #513, `PATCH /v1/coach/quiet`), which came after the design.
 - **Automations** is today's page grouped by cluster, with the inbox at its top as **Waiting for your yes** (today's `InboxCard`, its three columns and its words from section 4). As built: a proposal whose kind names its own buttons (#513) shows those instead of Approve, Edit and Decline.
 - **Usage**: spend (today's AI caps meters), by caller, and the caps form with Save caps as the gold button.
-- **Settings**: Hotkeys and the owner profile; the Connections placeholder stays until its plugins move over.
-- **System**: the read-only Plugins list (with its experimental notes) and Scheduled jobs from today's Widgets page, and Findings from Settings.
+- **Settings**: Hotkeys and the owner profile; the Connections placeholder stays until its plugins move over. **As built:** the placeholder went once every portal had its own page (#820); the key rule is said once over the hotkey fields, and Save is the page's one gold button.
+- **System**: the read-only Plugins list (with its experimental notes) and Scheduled jobs from today's Widgets page, and Findings from Settings. **As built:** the list is titled "Loaded" and names each portal with its id after it; a job shows its next run without seconds; each card keeps its own column (#821).
 
 ### Shared parts and rules
 

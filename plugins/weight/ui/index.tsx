@@ -142,9 +142,13 @@ function compactLine(data: Data | undefined, failed: boolean, offline: boolean):
   }
 }
 
-/** The status line: when today's weigh-in was logged, or a nudge to log one. */
+/**
+ * The status line: when today's weigh-in was logged, or a nudge to log one; on a home with no
+ * weigh-ins yet, the one next step instead of the nudge for a missed day (#832).
+ */
 function TodayLine({ data }: { data: Data }) {
   const entry = data.todayEntry
+  if (data.current === null) return <span>Log your first weigh-in below</span>
   if (entry === null) return <span style={tone('warn')}>No weigh-in today</span>
   if (entry.loggedAt === null) return <span>Weighed today</span>
   const at = new Date(entry.loggedAt).toLocaleTimeString('en-US', {
@@ -171,7 +175,12 @@ function Body({ data }: { data: Data }) {
                 unit={unit}
                 sub={
                   <>
-                    as of <DayLabel day={data.current.date} />
+                    as of{' '}
+                    {data.current.date === data.today ? (
+                      'today'
+                    ) : (
+                      <DayLabel day={data.current.date} />
+                    )}
                   </>
                 }
               />
@@ -501,6 +510,8 @@ function LogBox({ data }: { data: Data }) {
         aria-label={`Weight in ${unit}`}
         inputMode="decimal"
         maxLength={6}
+        // The latest weight shows the format and where the owner left off (#832).
+        placeholder={data.current === null ? undefined : f1(data.current.weight)}
         value={text}
         style={box}
         onChange={(e) => {

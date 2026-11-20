@@ -25,6 +25,20 @@ const DOT = ' · '
 const muted: CSSProperties = { color: 'var(--wb-text-muted)', fontSize: 11 }
 // Long answers wrap inside the 340 px column instead of widening it.
 const wrap: CSSProperties = { overflowWrap: 'anywhere', whiteSpace: 'normal' }
+/**
+ * A button drawn as its text. Unlike `all: unset` it keeps the browser's focus ring, so Tab shows
+ * where it is (#834).
+ */
+const textButton: CSSProperties = {
+  display: 'block',
+  padding: 0,
+  border: 0,
+  background: 'none',
+  color: 'inherit',
+  font: 'inherit',
+  textAlign: 'left',
+  cursor: 'pointer',
+}
 const input: CSSProperties = {
   flex: 1,
   minWidth: 0,
@@ -48,6 +62,10 @@ const weekday = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long' })
 
 const filled = (data: Today) => data.slots.filter((s) => s !== null).length
+/** No entry yet, today or ever: nothing to reflect on. */
+const nothingYet = (data: Today) => data.tracker.things === 0 && filled(data) === 0
+/** "1 entry", "5 entries". */
+const counted = (n: number, one: string, many: string) => `${String(n)} ${n === 1 ? one : many}`
 
 /** The compact line (#295): entries today and the streak; "--" before the first entry ever. */
 function compactLine(data: Today | undefined, failed: boolean, offline: boolean): CompactLine {
@@ -89,11 +107,8 @@ export default function Widget() {
       }
       actions={
         <>
-          {data !== undefined && (
-            <Chip tone={streak > 0 ? 'good' : 'neutral'}>
-              {streak === 1 ? '1 day' : `${String(streak)} days`}
-            </Chip>
-          )}
+          {/* No streak, no chip: "0 days" says nothing (#836). */}
+          {streak > 0 && <Chip tone="good">{counted(streak, 'day', 'days')}</Chip>}
           <StaleBadge
             updatedAt={data === undefined ? null : new Date(data.updatedAt)}
             staleAfterMs={30 * 60_000}
@@ -183,11 +198,12 @@ function Prompt({ n, saved, prompt }: { n: number; saved: string | null; prompt:
         <button
           type="button"
           aria-label={`Entry ${String(n)}: ${saved}. Rewrite it`}
+          title="Rewrite this entry"
           onClick={() => {
             setText(saved)
             setEditing(true)
           }}
-          style={{ all: 'unset', cursor: 'text', display: 'block', ...wrap }}
+          style={{ ...textButton, width: '100%', ...wrap }}
         >
           {saved}
         </button>
@@ -236,19 +252,23 @@ function ReflectionArea({ data }: { data: Today }) {
     }
   }, [done, reflectedToday, run])
 
-  const label = run.isPending
-    ? 'Reflecting…'
-    : run.error !== null
-      ? "Couldn't reflect right now, tap to retry"
-      : reflectedToday
-        ? 'Your reflection is ready'
-        : 'Reflect on my journey'
+  // Before the first entry ever the server refuses a reflection, so the button says why (#836).
+  const empty = nothingYet(data)
+  const label = empty
+    ? 'Reflect after your first entry'
+    : run.isPending
+      ? 'Reflecting…'
+      : run.error !== null
+        ? "Couldn't reflect right now, tap to retry"
+        : reflectedToday
+          ? 'Your reflection is ready'
+          : 'Reflect on my journey'
   const shown = run.data ?? data.reflection
   return (
     <>
       <Button
         variant="primary"
-        disabled={run.isPending}
+        disabled={run.isPending || empty}
         onClick={() => {
           if (reflectedToday) setOpen((o) => !o)
           else
@@ -265,6 +285,11 @@ function ReflectionArea({ data }: { data: Today }) {
       >
         {label}
       </Button>
+      {run.error !== null && (
+        <p role="alert" style={{ ...muted, ...wrap, color: 'var(--wb-tone-warn-to)' }}>
+          {run.error.message}
+        </p>
+      )}
       {open && shown !== null && (
         <ReflectionView
           saved={shown}
@@ -351,9 +376,11 @@ function More({ data, onNewDay }: { data: Today; onNewDay: () => void }) {
     <details style={{ marginTop: 10 }}>
       <summary style={{ ...muted, cursor: 'pointer', fontWeight: 700 }}>More</summary>
       <p style={{ ...muted, margin: '6px 4px 0' }}>
-        📝 {t.lists} lists{DOT}
-        {t.things} things{DOT}
-        {t.full} full
+        📝 {counted(t.lists, 'day', 'days')}
+        {DOT}
+        {counted(t.things, 'entry', 'entries')}
+        {DOT}
+        {counted(t.full, 'full day', 'full days')}
       </p>
       <div
         style={{
@@ -367,7 +394,7 @@ function More({ data, onNewDay }: { data: Today; onNewDay: () => void }) {
       >
         <button
           type="button"
-          style={{ all: 'unset', cursor: 'pointer', color: 'var(--wb-text)', fontWeight: 600 }}
+          style={{ ...textButton, display: 'inline', color: 'var(--wb-text)', fontWeight: 600 }}
           onClick={() => {
             if (past !== null) setPast(null)
             else pick.mutate({}, { onSuccess: setPast })

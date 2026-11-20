@@ -93,7 +93,7 @@ describe('the Usage widget', () => {
     expect(api.textContent).toContain('88% left')
     expect(api.textContent).toContain('Daily / monthly caps')
     expect(api.textContent).toContain(
-      '$0.120 today of $1.00 · $1.84 month of $15.00 · 3 calls today',
+      '$0.12 today of $1.00 · $1.84 month of $15.00 · 3 calls today',
     )
   })
 
@@ -116,7 +116,7 @@ describe('the Usage widget', () => {
       })
     })
     await vi.waitFor(() => {
-      expect(api.textContent).toContain('⚠ Past 80% of the daily cap · $0.850 today of $1.00')
+      expect(api.textContent).toContain('⚠ Past 80% of the daily cap · $0.85 today of $1.00')
     })
     act(() => {
       mock.emit(updated, {
@@ -164,6 +164,33 @@ describe('the Usage widget’s blocks and compact line (#364)', () => {
       expect(fresh.textContent).toContain('91% left')
     })
     expect(fresh.textContent).not.toContain('Stale')
+  })
+
+  it('drops the 5-hour row on a plan with only a weekly window (#839)', async () => {
+    show(
+      new MockCore().handle(status, () => ({
+        ...STATUS,
+        claude: { ...STATUS.claude, fiveHour: null },
+      })),
+    )
+    const claude = await screen.findByRole('region', { name: 'Claude' })
+    await vi.waitFor(() => {
+      expect(claude.textContent).toContain('40% left')
+    })
+    expect(claude.textContent).not.toContain('5-hour window')
+  })
+
+  it('says where the numbers come from before Claude’s file exists', async () => {
+    show(
+      new MockCore().handle(status, () => ({
+        ...STATUS,
+        claude: { fiveHour: null, weekly: null, updatedAt: null, stale: false },
+      })),
+    )
+    const claude = await screen.findByRole('region', { name: 'Claude' })
+    await vi.waitFor(() => {
+      expect(claude.textContent).toContain("Waiting for Claude Code's status line")
+    })
   })
 
   it('has no hex colour string and no fixed width past the frame’s 340 px in its source', () => {

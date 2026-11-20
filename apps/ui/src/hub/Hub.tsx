@@ -3,7 +3,18 @@
 // (docs/design/v1-screens.md, section 7, "The rail and the seven pages"). The hub draws in the
 // console's skin always (#702, ADR-0039): the console is the desktop's only look.
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { Button } from '@silas/ui'
+import {
+  Component,
+  type ComponentType,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { Health, ProposalsView, useCoreGet } from './api.ts'
 import { SilasPage } from './AssistantPage.tsx'
 import { AutomationsPage } from './AutomationsPage.tsx'
@@ -80,6 +91,38 @@ function WaitingCount() {
       <span className={styles.hidden}> waiting</span>
     </span>
   )
+}
+
+/**
+ * A page that throws while it draws (#816): one line and "Try again" in its place, and the rail
+ * stays. Keyed by the page, so picking another page starts clean.
+ */
+class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false }
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true }
+  }
+
+  override componentDidCatch(err: unknown) {
+    console.error('A hub page failed to draw', err)
+  }
+
+  override render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <div className={sk.broken} role="alert">
+        <p>This page couldn&apos;t be shown.</p>
+        <Button
+          onClick={() => {
+            this.setState({ failed: false })
+          }}
+        >
+          Try again
+        </Button>
+      </div>
+    )
+  }
 }
 
 /** How long the poller may be down before every hub page says so (#195). */
@@ -159,6 +202,11 @@ export function Hub({ scene = false }: { scene?: boolean }) {
   const [hash, setHash] = useState(settledHash)
   const { page, portal } = hubRoute(hash, PAGE_IDS)
   const nav = useRef<HTMLElement>(null)
+  const wall = useRef<HTMLDivElement>(null)
+  // A new page opens at its top (#815): the wall is the one scroller, and it outlives the page.
+  useLayoutEffect(() => {
+    if (wall.current !== null) wall.current.scrollTop = 0
+  }, [page, portal])
   useEffect(() => {
     const onHash = () => {
       setHash(settledHash())
@@ -218,15 +266,24 @@ export function Hub({ scene = false }: { scene?: boolean }) {
           ))}
         </nav>
         <div className={styles.foot}>
-          <Build />
+          {/* The way out, as a row of the rail (#826): the word and its key; the × alone under 900 px. */}
           {scene && (
-            <button type="button" className={sk.leave} onClick={leave} aria-label="Leave the hub">
-              ×
+            <button
+              type="button"
+              className={sk.leave}
+              onClick={leave}
+              aria-label="Leave the hub"
+              title="Leave the hub (Esc)"
+            >
+              <span aria-hidden="true">×</span>
+              <span className={styles.navLabel}>Leave</span>
+              <kbd>Esc</kbd>
             </button>
           )}
+          <Build />
         </div>
       </header>
-      <div className={scene ? `${styles.wall} ${plate.scroll}` : styles.wall}>
+      <div ref={wall} className={scene ? `${styles.wall} ${plate.scroll}` : styles.wall}>
         {fault !== null && (
           <p className={sk.fault} role="status">
             {fault}
@@ -234,9 +291,11 @@ export function Hub({ scene = false }: { scene?: boolean }) {
         )}
         <TelegramNotice />
         <main className={page === 'gallery' ? undefined : styles.main} data-wb-family="console">
-          <Suspense fallback={null}>
-            {portal === null ? <Page /> : <PortalPage key={portal} id={portal} />}
-          </Suspense>
+          <PageBoundary key={portal === null ? page : `portals/${portal}`}>
+            <Suspense fallback={null}>
+              {portal === null ? <Page /> : <PortalPage key={portal} id={portal} />}
+            </Suspense>
+          </PageBoundary>
         </main>
       </div>
     </div>

@@ -65,8 +65,22 @@
   font-size: 12px;
 }
 
+/* A link to the portal's page: underlined on hover and focus, in its own amber. */
 .why {
+  width: fit-content;
   color: var(--wb-tone-warn);
+  text-decoration: none;
+}
+
+.why:hover,
+.why:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.why:focus-visible {
+  outline: 2px solid var(--wb-tone-info);
+  outline-offset: 1px;
 }
 
 .refused {

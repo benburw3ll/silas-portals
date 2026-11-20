@@ -138,6 +138,18 @@ describe('the Gratitude widget', () => {
     ])
   })
 
+  it('holds Reflect and the streak chip back before the first entry (#836)', async () => {
+    const mock = new MockCore().handle(today, () =>
+      data({ slots: [null, null, null], tracker: { lists: 0, things: 0, full: 0, streak: 0 } }),
+    )
+    show(mock)
+    const reflectButton = await screen.findByRole('button', {
+      name: 'Reflect after your first entry',
+    })
+    expect((reflectButton as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByText('0 days')).toBeNull()
+  })
+
   it('wraps long answers instead of widening the 340 px column', async () => {
     const long = 'Zorbulon'.repeat(40)
     const { container } = show(
@@ -167,7 +179,7 @@ describe('the Gratitude widget', () => {
     expect(screen.getByRole('region', { name: 'Your reflection' }).textContent).toContain('Steady.')
     const more = screen.getByText('More').closest('details')
     expect(more?.open).toBe(false)
-    expect(more?.textContent).toMatch(/3 lists · 4 things · 0 full/)
+    expect(more?.textContent).toMatch(/3 days · 4 entries · 0 full days/)
     expect(more?.textContent).toMatch(/New day in 3h 0[45]m/)
     await userEvent.click(screen.getByText('More'))
     await userEvent.click(screen.getByRole('button', { name: '📖 A day from the past' }))

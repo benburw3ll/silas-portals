@@ -1,6 +1,6 @@
 // The wording the widget and Telegram share.
 import { describe, expect, it } from 'vitest'
-import { benefitsFor, clock, duration, ordinal, perDay, shortDay } from '../shared.ts'
+import { benefitsFor, clock, clockWithDay, duration, ordinal, perDay, shortDay } from '../shared.ts'
 
 describe('shared wording', () => {
   it('writes durations, averages, ordinals, times and days', () => {
@@ -30,6 +30,23 @@ describe('shared wording', () => {
     ])
     expect(clock('2026-03-03T19:12:00Z', 'UTC')).toBe('7:12 PM')
     expect(shortDay('2026-11-10')).toBe('Tue, Nov 10')
+  })
+
+  it('gives a past time its day when it is not today (#837)', () => {
+    const now = new Date('2026-03-05T02:30:00Z')
+    const at = (iso: string) => clockWithDay(iso, 'UTC', now)
+    expect(at('2026-03-05T01:10:00Z')).toBe('1:10 AM')
+    expect(at('2026-03-04T06:00:00Z')).toBe('yesterday 6:00 AM')
+    expect(at('2026-03-02T06:00:00Z')).toBe('Mon 6:00 AM')
+    expect(at('2026-02-20T06:00:00Z')).toBe('Feb 20, 6:00 AM')
+    // A use a moment past midnight, ahead of a clock that hasn't ticked over yet, is today's.
+    const late = new Date('2026-03-04T23:59:50Z')
+    expect(clockWithDay('2026-03-05T00:00:10Z', 'UTC', late)).toBe('12:00 AM')
+    // Days are the owner's calendar days, not elapsed hours or UTC's: across the short day of a
+    // DST change, 23 hours back is two days back.
+    const zoned = new Date('2026-03-29T22:30:00Z')
+    expect(clockWithDay('2026-03-28T22:30:00Z', 'Europe/Berlin', zoned)).toBe('Sat 11:30 PM')
+    expect(clockWithDay('2026-03-29T21:30:00Z', 'Europe/Berlin', zoned)).toBe('yesterday 11:30 PM')
   })
 
   it('splits benefits into earned and ahead', () => {

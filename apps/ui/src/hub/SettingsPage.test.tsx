@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 // The Settings page's hotkeys (#504) against an in-memory core: the shell's report says another
 // app holds the bar's keys, and a change saves through PATCH /v1/layout/hotkeys.
-import { CoreClient } from '@silas/sdk/client'
+import { CoreClient, CoreError } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { HotkeysCard } from './SettingsPage.tsx'
+import { HotkeysCard, profileRefusal } from './SettingsPage.tsx'
 
 type State = 'ok' | 'taken' | null
 
@@ -22,6 +22,16 @@ function fakeCore(
     if (path === '/v1/layout/hotkeys' && typeof init?.body === 'string') {
       const patch = JSON.parse(init.body) as typeof hotkeys
       patches.push(patch)
+      // As core's layout routes refuse: a message, and no path (#814).
+      if (Object.values(patch).some((keys) => !keys.includes('+'))) {
+        const message = 'Layout setting: modifiers and a key, such as Super+Shift+Space.'
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: 'invalid_request', issues: [{ message }] }), {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )
+      }
       hotkeys = { ...hotkeys, ...patch }
       return Promise.resolve(json({ hotkeys }))
     }
@@ -52,7 +62,7 @@ describe('the Settings page hotkeys', () => {
     const field = await screen.findByRole('textbox', { name: /Command bar/ })
     expect((field as HTMLInputElement).value).toBe('Super+Shift+Space')
     expect(screen.getAllByText('Taken by another app')).toHaveLength(1)
-    expect(screen.getByText('Win+Shift+W')).toBeTruthy()
+    expect(screen.getByText('Super+Shift+W')).toBeTruthy()
     fireEvent.change(field, { target: { value: 'Ctrl+Alt+K' } })
     fireEvent.click(screen.getByRole('button', { name: 'Use these keys' }))
     await waitFor(() => {
@@ -63,14 +73,29 @@ describe('the Settings page hotkeys', () => {
     expect(screen.getAllByText('Taken by another app')).toHaveLength(1)
   })
 
-  it('says so for Win+Shift+W too', async () => {
+  it('keeps the page and says why when core refuses the keys (#814)', async () => {
+    const core = fakeCore({ bar: 'ok', toggle: 'ok' })
+    render(
+      <CoreProvider client={core.client}>
+        <HotkeysCard />
+      </CoreProvider>,
+    )
+    const field = await screen.findByRole('textbox', { name: /Command bar/ })
+    fireEvent.change(field, { target: { value: 'F' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Use these keys' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Modifiers and a key, such as Super+Shift+Space.')
+    expect((field as HTMLInputElement).value).toBe('F')
+  })
+
+  it("says so for the desktop's own keys too", async () => {
     const core = fakeCore({ bar: 'ok', toggle: 'taken' })
     render(
       <CoreProvider client={core.client}>
         <HotkeysCard />
       </CoreProvider>,
     )
-    const line = await screen.findByText('Win+Shift+W')
+    const line = await screen.findByText('Super+Shift+W')
     expect(line.parentElement?.textContent).toContain('Taken by another app')
   })
 
@@ -93,5 +118,24 @@ describe('the Settings page hotkeys', () => {
     await waitFor(() => {
       expect(core.patches).toEqual([{ finding: 'Ctrl+Alt+F' }])
     })
+  })
+})
+
+describe('a refused profile save (#819)', () => {
+  const refused = (issues: unknown[]) =>
+    new CoreError(400, 'invalid_request', 'An invented request line.', issues as never)
+
+  it("names the fields by their labels, each once, and else says core's words", () => {
+    const issues = [
+      { path: ['timeZone'], message: 'a' },
+      { path: ['location', 'lat'], message: 'b' },
+      { path: ['exportFolders', 0], message: 'c' },
+      { path: ['exportFolders', 1], message: 'c' },
+    ]
+    expect(profileRefusal(refused(issues))).toBe('Check: Time zone, Latitude, Export folders.')
+    expect(profileRefusal(refused([{ path: ['zorbulon'], message: 'An invented refusal.' }]))).toBe(
+      'An invented refusal.',
+    )
+    expect(profileRefusal(refused([]))).toBe('An invented request line.')
   })
 })

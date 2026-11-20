@@ -230,8 +230,8 @@ describe('a portal’s page', () => {
     expect(region('Nudges').queryByRole('group', { name: 'Jar at noon nudge' })).toBeNull()
     expect(await region('Automations').findByText('Lamp at dusk')).toBeTruthy()
     expect(region('Automations').queryByText('Jar at noon')).toBeNull()
-    expect(region('What Silas may do').getByText('zorb-lamp.poke')).toBeTruthy()
-    expect(region('What Silas may do').queryByText('zorb-jar.poke')).toBeNull()
+    expect(region('What Silas may do').getByTitle('zorb-lamp.poke').textContent).toBe('Poke')
+    expect(region('What Silas may do').queryByTitle('zorb-jar.poke')).toBeNull()
     // The table on the Desktop page is the one place a glance is chosen.
     expect(screen.queryByRole('region', { name: 'Slot views' })).toBeNull()
   })
@@ -324,7 +324,9 @@ describe('a portal’s page', () => {
     expect(await autos.findByText(/It broke/)).toBeTruthy()
     expect(await screen.findByLabelText('Example Lamp goal')).toBeTruthy()
     expect(
-      within(screen.getByRole('region', { name: 'What Silas may do' })).getByText('zorb-lamp.poke'),
+      within(screen.getByRole('region', { name: 'What Silas may do' })).getByTitle(
+        'zorb-lamp.poke',
+      ),
     ).toBeTruthy()
   })
 

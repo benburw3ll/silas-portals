@@ -24,7 +24,7 @@ export function QuietCheckCard() {
     },
   })
   return (
-    <Card title="A portal gone quiet" accent="info">
+    <Card title="A portal gone quiet">
       {view.error !== null && <p className={styles.error}>{view.error.message}</p>}
       {view.data !== undefined && (
         // The switch then its words, like the page's other switches; the label's text is the

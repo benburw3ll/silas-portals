@@ -163,6 +163,15 @@ export function useSlotViews(
     const unwatch = core.client.events.onStatus((status) => {
       if (status === 'open' && opened) all()
       if (status === 'open') opened = true
+      // Core is gone (#827): every view is old at once, not at its next read, and its still is
+      // not shown as current. The read on `open` above brings each one back.
+      if (status === 'offline') {
+        // Also when the first attempt never opened: the `open` that follows must read again.
+        opened = true
+        for (const [key, entry] of live.current) {
+          if (!entry.offline) putEntry(key, { ...entry, offline: true, src: null })
+        }
+      }
     })
     const poll = setInterval(all, SLOT_POLL_MS)
     return () => {

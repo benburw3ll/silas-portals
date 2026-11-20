@@ -37,3 +37,6 @@ export function formatCountdown(ms: number): string {
 
 /** "$0.012", "$1.84": small amounts get more digits, as v0.1 shows today's spend. */
 export const usd = (n: number, digits = 2): string => `$${n.toFixed(digits)}`
+
+/** Today's spend: "$0.004" under a cent, else two digits ("$0.00", "$0.12") as the caps (#839). */
+export const spend = (n: number): string => usd(n, n > 0 && n < 0.01 ? 3 : 2)

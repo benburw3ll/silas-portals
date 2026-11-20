@@ -15,10 +15,12 @@ import {
 } from '@silas/ui'
 import { useEffect, useState, type ReactNode } from 'react'
 import { status, updated, type PlanWindow, type UsageStatus } from '../contract.ts'
-import { formatCountdown, formatWhen, usd } from './format.ts'
+import { formatCountdown, formatWhen, spend, usd } from './format.ts'
 
 /** A status older than this means updates have stopped. */
 const STALE_AFTER_MS = 3 * 60_000
+/** The line under a window with no numbers. */
+const NO_DATA = 'No data yet'
 
 /** The current time, ticking every `ms`, for countdowns. */
 function useNow(ms: number): Date {
@@ -77,6 +79,10 @@ export default function UsageWidget() {
   const tz = owner?.timeZone
   const codex = [data?.codex.fiveHour ?? null, data?.codex.weekly ?? null] as const
   const claude = [data?.claude.fiveHour ?? null, data?.claude.weekly ?? null] as const
+  // Claude's numbers come from a file Claude Code's status line writes; before it exists, say so.
+  const claudeRead = data?.claude.updatedAt != null
+  const claudeEmpty =
+    data === undefined || claudeRead ? NO_DATA : "Waiting for Claude Code's status line"
   return (
     <WidgetFrame
       family="glass"
@@ -104,8 +110,11 @@ export default function UsageWidget() {
         accent={blockTone(claude)}
         {...(data?.claude.stale === true ? { aside: <Chip tone="warn">Stale</Chip> } : {})}
       >
-        <Limit label="5-hour window" window={claude[0]} now={now} tz={tz} />
-        <Limit label="Weekly" window={claude[1]} now={now} tz={tz} />
+        {/* A file that was read with no 5-hour window is a plan without one: no row for it (#839). */}
+        {!(claudeRead && claude[0] === null) && (
+          <Limit label="5-hour window" window={claude[0]} now={now} tz={tz} empty={claudeEmpty} />
+        )}
+        <Limit label="Weekly" window={claude[1]} now={now} tz={tz} empty={claudeEmpty} />
       </Card>
       <Card title="AI budget" accent={data === undefined ? 'neutral' : levelTone(data.api.leftPct)}>
         {data === undefined ? (
@@ -129,10 +138,12 @@ function Limit(props: {
   window: PlanWindow | null
   now: Date
   tz: string | undefined
+  /** The line under an empty window. */
+  empty?: string
 }) {
   const { label, window: w, now, tz } = props
   if (w === null) {
-    return <ProgressBar label={label} value={null} valueText="n/a" meta="No data yet" />
+    return <ProgressBar label={label} value={null} valueText="n/a" meta={props.empty ?? NO_DATA} />
   }
   const reset = new Date(w.resetsAt)
   let meta: ReactNode
@@ -162,13 +173,13 @@ const BLOCKED = {
 } as const
 
 function ApiBudget({ api }: { api: UsageStatus['api'] }) {
-  const spend = `${usd(api.today, 3)} today of ${usd(api.caps.dailyUsd)} · ${usd(api.month)} month of ${usd(api.caps.monthlyUsd)} · ${String(api.todayCalls)} calls today`
+  const spent = `${spend(api.today)} today of ${usd(api.caps.dailyUsd)} · ${usd(api.month)} month of ${usd(api.caps.monthlyUsd)} · ${String(api.todayCalls)} calls today`
   const meta =
     api.blockedBy !== null
       ? BLOCKED[api.blockedBy]
       : api.near !== null
-        ? `⚠ Past ${String(api.caps.warnPct)}% of the ${api.near} cap · ${spend}`
-        : spend
+        ? `⚠ Past ${String(api.caps.warnPct)}% of the ${api.near} cap · ${spent}`
+        : spent
   return (
     <ProgressBar
       label={api.caps.totalUsd === null ? 'Daily / monthly caps' : 'Daily / monthly / total caps'}

@@ -183,7 +183,7 @@ describe('the Nudges card', () => {
     // Chosen, but echo.say is Ask: the step is to make it Auto on its portal's page.
     expect(await within(row).findByText(/Voice off: make/)).toBeTruthy()
     expect(within(row).getByRole('link').getAttribute('href')).toBe('#/portals/echo')
-    expect(within(row).getByText('echo.say')).toBeTruthy()
+    expect(within(row).getByText(/“Say”/)).toBeTruthy()
     cleanup()
     show(true, { on: false, may: 'auto' })
     const off = await screen.findByRole('group', { name: 'Water' })

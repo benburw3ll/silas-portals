@@ -19,6 +19,10 @@ import { useSlotViews, type SlotCore } from './slots/useSlotViews.ts'
 import { beltSummary, clockTime, consoleStatus, dueOf, nextDue, span, wanting } from './status.ts'
 
 const HUB_PAGE = 'portals'
+/** How many portals the Overview lists under "Wants something" before it says how many more. */
+const WANTS_SHOWN = 6
+/** The ticker while core cannot be reached (#835): what is wrong, and that nothing is asked. */
+const OFFLINE_LINE = 'Core is not answering. Trying again.'
 const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
 const MONTHS = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ')
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -152,10 +156,17 @@ export function Console({
     }
   })
   const onRailKey = (e: KeyboardEvent<HTMLElement>) => {
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    // Up and Down move a row; Home and End jump to the rail's first and last row (#835).
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
     const rows = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-row]')]
     const at = rows.findIndex((r) => r === document.activeElement)
-    const to = Math.max(0, Math.min(rows.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))
+    const last = rows.length - 1
+    const to =
+      e.key === 'Home'
+        ? 0
+        : e.key === 'End'
+          ? last
+          : Math.max(0, Math.min(last, at + (e.key === 'ArrowDown' ? 1 : -1)))
     e.preventDefault()
     rows[to]?.focus()
   }
@@ -182,7 +193,8 @@ export function Console({
     </>
   )
   const { parts } = beltSummary(rail)
-  const wants = wanting(rail, 6)
+  // While core is away every tone is neutral, so nothing is listed as wanting the owner.
+  const wants = wanting(rail)
   const next = nextDue(dues, now)
   return (
     <div className={styles.root} data-wb-family="console" data-motion={reduced ? 'off' : 'on'}>
@@ -202,7 +214,9 @@ export function Console({
           {status.chip}
         </span>
         {status.portal === null ? (
-          <span className={styles.ticker}>{ticker}</span>
+          <span className={styles.ticker}>
+            {status.level === 'offline' ? OFFLINE_LINE : ticker}
+          </span>
         ) : (
           <button
             type="button"
@@ -219,6 +233,7 @@ export function Console({
           type="button"
           className={styles.kbd}
           aria-label="Open the command bar"
+          title="Open the command bar"
           onClick={() => void shell.bar?.()}
         >
           &gt;_
@@ -236,6 +251,7 @@ export function Console({
           type="button"
           className={styles.icon}
           aria-label={open ? 'Close the console' : 'Open the console'}
+          title={open ? 'Close the console' : 'Open the console'}
           aria-expanded={open}
           onClick={() => void setOpen(!open)}
         >
@@ -314,12 +330,15 @@ export function Console({
           </div>
           <h4 className={styles.cap}>Wants something</h4>
           {wants.length === 0 && <p className={styles.quiet}>Nothing.</p>}
-          {wants.map((p) => (
+          {wants.slice(0, WANTS_SHOWN).map((p) => (
             <p key={p.id} className={styles.line}>
               <b>{p.name}</b>
-              <span data-tone={p.state.tone}>{p.state.word}</span>
+              <span data-tone={p.state.tone}>{p.state.word === '' ? p.value : p.state.word}</span>
             </p>
           ))}
+          {wants.length > WANTS_SHOWN && (
+            <p className={styles.quiet}>and {wants.length - WANTS_SHOWN} more</p>
+          )}
           <h4 className={styles.cap}>Next</h4>
           {next === undefined ? (
             <p className={styles.quiet}>Nothing due.</p>

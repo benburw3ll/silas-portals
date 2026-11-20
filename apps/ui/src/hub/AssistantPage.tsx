@@ -264,11 +264,15 @@ function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: str
       </Card>
       <Card title="Always follows" accent="info">
         <p className={styles.muted}>Built in, so it stays reliable. These can’t be switched off.</p>
-        <ul className={styles.plain}>
-          {coreRules.map((r) => (
-            <li key={r}>{r}</li>
-          ))}
-        </ul>
+        {/* Folded: a long list the owner reads once, not every visit. */}
+        <details>
+          <summary>Show the {coreRules.length} built-in rules</summary>
+          <ul className={styles.plain}>
+            {coreRules.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </details>
       </Card>
     </>
   )
@@ -379,8 +383,8 @@ function LimitsCard({ draft, setDraft }: DraftProps) {
         Send my “About me” (Settings) with every message
       </label>
       <p className={styles.muted}>
-        Every message is capped like any AI call: it is charged as core:assistant, which may spend
-        $0.50 a day.
+        Every message counts against the AI caps, like any AI call: up to $0.50 a day for{' '}
+        {draft.name.trim() === '' ? 'the assistant' : draft.name}.
       </p>
     </Card>
   )
