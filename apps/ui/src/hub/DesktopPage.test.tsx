@@ -246,8 +246,13 @@ describe('the Desktop page’s table (ADR-0040)', () => {
         .map((b) => b.textContent)
     expect(row('Example Off').hasAttribute('data-off')).toBe(true)
     expect(enabled('Example Off')).toEqual(['Off'])
-    expect(within(row('Example Off')).getByText('Switch the portal on first')).toBeTruthy()
-    await within(row('Example Scale')).findByText('Set up in the hub')
+    // The amber line leads to the portal's page, where the step is taken (#822).
+    const off = within(row('Example Off')).getByRole('link', { name: 'Switch the portal on first' })
+    expect(off.getAttribute('href')).toBe('#/portals/zorb-off')
+    const setup = await within(row('Example Scale')).findByRole('link', {
+      name: 'Set up in the hub',
+    })
+    expect(setup.getAttribute('href')).toBe('#/portals/zorb-scale')
     expect(row('Example Scale').hasAttribute('data-off')).toBe(true)
     expect(enabled('Example Scale')).toEqual(['Off'])
     expect(enabled('Example Bare')).toEqual(['Off', 'Full'])
@@ -345,7 +350,7 @@ describe('the Desktop page (ADR-0039)', () => {
     })
     expect((monitor as HTMLSelectElement).value).toBe('mon-b2')
     answer?.()
-    expect((await screen.findByRole('status')).textContent).toBe('Saved')
+    expect((await screen.findByRole('status')).textContent).toBe('Saved.')
     expect((monitor as HTMLSelectElement).disabled).toBe(false)
     expect((monitor as HTMLSelectElement).value).toBe('mon-b2')
   })

@@ -81,6 +81,19 @@
   }
 }
 
+/* A page of a few long cards, each in its own column: a card keeps its place when another's list
+   arrives or grows, where `.cards` would balance the columns again (#821). */
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.hub .main .columns > * {
+  margin: 0;
+}
+
 @media (max-width: 1099.98px) {
   .main {
     padding-inline: 20px;
@@ -140,6 +153,32 @@
   border-top: none;
 }
 
+/* A row's value at its right (a count, a time): the number face, on one line (#821). */
+.count,
+.num,
+.id {
+  font-family: var(--wb-font-number);
+  font-variant-numeric: tabular-nums;
+}
+
+.count {
+  flex: none;
+  color: var(--wb-text-muted);
+  white-space: nowrap;
+}
+
+/* An id alone in a row: a little smaller, so the fixed-width face sits level with the names. */
+.num {
+  color: var(--wb-text-secondary);
+  font-size: 12px;
+}
+
+/* A portal's id after its name. */
+.id {
+  color: var(--wb-text-faint);
+  font-size: 11px;
+}
+
 .muted {
   color: var(--wb-text-muted);
 }
@@ -149,10 +188,29 @@
   gap: 12px;
 }
 
-/* A field shrinks with its column: a long option never pushes a select out of its card. */
+/* One line of help under a title or a field: small, muted, and no paragraph margins of its own. */
+.hint {
+  margin: 0;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+}
+
+.hint code {
+  color: var(--wb-text-secondary);
+  font-family: var(--wb-font-number);
+}
+
+/* A card's parts one under another, each the same step from the last (#817). */
+.stack > * + * {
+  margin-top: 10px;
+}
+
+/* A field shrinks with its column: a long option never pushes a select out of its card. In a row
+   beside a taller one it keeps its own height, at the row's foot, so the fields line up (#817). */
 .field {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  align-content: end;
   gap: 4px;
   font-size: 12px;
   color: var(--wb-text-secondary);
@@ -324,6 +382,14 @@
   display: block;
   margin: 2px 0 6px;
   color: var(--wb-tone-warn);
+  font-size: 12px;
+}
+
+/* A job whose last run failed (#866): red, under its name. */
+.failed {
+  display: block;
+  margin-top: 2px;
+  color: var(--wb-tone-bad-to);
   font-size: 12px;
 }
 
