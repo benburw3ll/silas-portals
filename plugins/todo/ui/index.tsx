@@ -3,13 +3,14 @@
 // first: the Now card, up next, quick add, today's trail, one finding, then folds for all tasks,
 // the Stuck shelf, photo to list and the areas. From 520 px (the console's pane) two columns: the
 // timer side and the list. On the portal's page three: the timer side with a ring, the list and
-// the Stuck shelf, then patterns and the areas.
+// the Stuck shelf, then patterns and the areas. The console card is `cards.card` (ui/card.tsx).
 import { useConnection, useOwner } from '@silas/sdk/react'
 import { COMPACT_STATE_TEXT, Num, StaleBadge, useWidgetPage, WidgetFrame } from '@silas/ui'
 import type { CSSProperties, ReactNode } from 'react'
 import type { Board } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { AreasPanel } from './areas.tsx'
+import { TimerCard } from './card.tsx'
 import { useBoard, useWidth } from './hooks.ts'
 import { Fold, listed, QuickAdd, StuckShelf, stuckOf, TaskList } from './list.tsx'
 import { NowCard, Today, UpNext } from './now.tsx'
@@ -184,3 +185,6 @@ export default function Widget() {
     </WidgetFrame>
   )
 }
+
+/** The cards this portal draws in a slot window, by glance view id (manifest.ts). */
+export const cards = { card: TimerCard }

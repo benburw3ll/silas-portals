@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The To-do widget against a mock core: the Now card's Start, a running block's countdown, quick
-// add, and the page's three columns. Synthetic data only.
+// add, the page's three columns and the console card. Synthetic data only.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
@@ -10,7 +10,7 @@ import { createElement, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { add, board, start, stop, type Board, type Session, type Task } from '../contract.ts'
-import Widget from '../ui/index.tsx'
+import Widget, { cards } from '../ui/index.tsx'
 
 const DAY = '2026-03-02'
 const NOW = Date.parse('2026-03-02T14:20:00.000Z')
@@ -159,5 +159,19 @@ describe('the To-do widget', () => {
       expect(container.querySelector(`[data-col="${col}"]`)).not.toBeNull()
     expect(container.querySelector('[data-ring]')).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy()
+  })
+})
+
+describe("To-do's console card", () => {
+  it('shows the countdown and marks the block done with its tick', async () => {
+    const core = new MockCore()
+      .handle(board, () => boardOf({ running: RUNNING, next: ['t2'] }))
+      .handle(stop, () => ({ ended: { ...RUNNING, outcome: 'done' as const }, next: null }))
+    show(core, createElement(cards.card))
+    expect((await screen.findByRole('timer')).textContent).toBe('15:00')
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.stop')).toEqual([{ outcome: 'done' }])
+    })
   })
 })
