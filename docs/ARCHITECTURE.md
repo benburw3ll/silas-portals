@@ -219,12 +219,12 @@ A plugin is the product unit: the widget(s), data, integrations and assistant to
 
 The look is tokens (`src/tokens.ts`, `styles/tokens.css`), so every body matches and theming is possible later. It's dark only for now. There are three families: a plugin picks `glass` or `panel` for its body, and the page that shows the body may override it (`WidgetFamilyOverride`): the widget page sets `console` for a body in the console's pane or kept open, so the desktop is one look without a plugin changing.
 
-- **Glass** (most widgets):
+- **Glass** (every portal's body):
   - Card fill `rgb(22 22 26 / .87)`, radius 20, a 1px `#ffffff22` border and a soft drop shadow.
   - Inner cards radius 16.
   - Segoe UI Variable. iOS-style accents: green `#34C759`, orange `#FF9F0A`, red `#FF453A`, gold `#FFD27A`, blue `#8FB8FF`.
   - Pill toggles, white-fill sliders, 350 ms fade-in.
-- **Panel** (data-dense dashboards such as weight and WHOOP), in the Grafana style:
+- **Panel** (data-dense dashboards, in the Grafana style; no body uses it since Weight and WHOOP moved to glass, #375 and #379):
   - Background `#111217`, panels `#181B1F` with `#2A2D35` borders, radius 3–6.
   - Text `#CCCCDC`, numbers in Cascadia Mono.
   - Series green `#73BF69`, yellow `#FADE2A`, blue `#5794F2`, orange `#FF9830`.
