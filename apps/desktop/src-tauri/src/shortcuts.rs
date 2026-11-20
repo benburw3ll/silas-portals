@@ -1,8 +1,9 @@
-// The global hotkeys: Win+Shift+W shows or hides every widget, the command bar's keys (#504,
-// core's `hotkeys` setting, Super+Shift+Space unless the owner picks others) open or close the
-// bar, and the finding box's (#505, Super+Shift+F unless changed) capture the shell's windows and
-// open the box, or close it. A key another app holds is logged and reported to core, never fatal:
-// the hub's Settings page says so, and the tray still shows and hides widgets.
+// The global hotkeys: Win+Shift+W shows or hides the desktop (the console, its tiles, the open
+// and kept bodies and the scene's hub, ADR-0039), the command bar's keys (#504, core's `hotkeys`
+// setting, Super+Shift+Space unless the owner picks others) open or close the bar, and the
+// finding box's (#505, Super+Shift+F unless changed) capture the shell's windows and open the
+// box, or close it. A key another app holds is logged and reported to core, never fatal: the
+// hub's Settings page says so, and the tray still shows and hides the desktop.
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,7 +19,7 @@ use crate::finding;
 use crate::log::{info, warn};
 use crate::windows;
 
-/// Shown next to the tray's "Show/hide widgets".
+/// Shown next to the tray's "Show/hide the desktop".
 pub const TOGGLE_KEYS: &str = "Win+Shift+W";
 
 /// Whether Win+Shift+W registered at start.
@@ -67,7 +68,7 @@ pub fn register(app: &AppHandle) {
         Ok(()) => true,
         Err(e) => {
             warn!(
-                "the hotkey {TOGGLE_KEYS} is taken ({e}); the tray menu still shows and hides widgets"
+                "the hotkey {TOGGLE_KEYS} is taken ({e}); the tray menu still shows and hides the desktop"
             );
             false
         }
