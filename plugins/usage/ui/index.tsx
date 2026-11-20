@@ -118,7 +118,7 @@ export default function UsageWidget() {
       </Card>
       <Card title="AI budget" accent={data === undefined ? 'neutral' : levelTone(data.api.leftPct)}>
         {data === undefined ? (
-          <ProgressBar label="Daily / monthly caps" value={null} valueText="n/a" />
+          <ProgressBar label="Daily / monthly caps" value={null} valueText="--" />
         ) : (
           <ApiBudget api={data.api} />
         )}
@@ -143,7 +143,7 @@ function Limit(props: {
 }) {
   const { label, window: w, now, tz } = props
   if (w === null) {
-    return <ProgressBar label={label} value={null} valueText="n/a" meta={props.empty ?? NO_DATA} />
+    return <ProgressBar label={label} value={null} valueText="--" meta={props.empty ?? NO_DATA} />
   }
   const reset = new Date(w.resetsAt)
   let meta: ReactNode
