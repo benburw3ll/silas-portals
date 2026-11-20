@@ -125,11 +125,10 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
     },
     // The note sits outside the selected card: after a refusal the list is re-read and the
     // refused proposal may be gone from Waiting, so the note must not land under another one.
-    onError: (e, { decision }) => {
-      setNote({
-        ok: false,
-        text: `Not ${decision === 'reject' ? 'declined' : 'approved'}: ${refused(e)}`,
-      })
+    onError: (e, { id, decision }) => {
+      const title = pending.find((p) => p.id === id)?.title
+      const what = `${decision === 'reject' ? 'declined' : 'approved'}: ${refused(e)}`
+      setNote({ ok: false, text: title === undefined ? `Not ${what}` : `“${title}” not ${what}` })
     },
     // A refusal means the proposal changed elsewhere (Telegram, expiry), so the list is re-read.
     onSettled: refresh,
