@@ -17,7 +17,7 @@ import {
   type CommandReply,
   type PluginContext,
 } from '@silas/sdk'
-import { and, asc, eq } from 'drizzle-orm'
+import { and, asc, desc, eq, isNotNull, lt } from 'drizzle-orm'
 import type { z } from 'zod'
 import {
   addCheckin,
@@ -31,16 +31,24 @@ import {
   CONSENT_VERSION,
   dashboard,
   judge,
+  judgeAppearance,
   MAX_JUDGE_PHOTOS,
   MAX_JUDGE_REFERENCES,
   photo,
+  setAppearancePrompt,
   setCompare,
   setPrompt,
   updated,
   type Checkin,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { APPEARANCE, appearanceCheck } from './appearance.ts'
+import { APPEARANCE, appearanceCheck, type AppearanceRow } from './appearance.ts'
+import {
+  APPEARANCE_CATEGORIES,
+  DEFAULT_APPEARANCE_PROMPT,
+  judgeAppearance as judgeAppearancePhoto,
+  type PreviousItem,
+} from './appearance-judge.ts'
 import { dailyLine } from './daily.ts'
 import { judgePhotos, type JudgeImage, type JudgeReference, type JudgeResult } from './judge.ts'
 import {
@@ -60,7 +68,7 @@ import {
   stamp,
   type Entry,
 } from './files.ts'
-import { checkins, files, inspiration, settings } from './schema.ts'
+import { appearance, checkins, files, inspiration, settings } from './schema.ts'
 
 const SETTINGS_ROW = 1
 const LB_PER_KG = 2.20462262
@@ -105,6 +113,8 @@ export function checkinNote(caption: string): string | null {
 
 /** `/physique judge` or `/physique judge 3`: the argument that judges by message (#679). */
 const JUDGE_ARG = /^judge(?:\s+(\d{1,6}))?$/i
+/** `/physique look` shows the latest judged appearance check; `look again` judges it anew (#687). */
+const LOOK_ARG = /^look(\s+again)?$/i
 /** How often the scores are set onto a row that keeps changing before the judge gives up. */
 const SAVE_ATTEMPTS = 3
 const CONSENT_FIRST = 'Give your OK in the Physique portal in the hub first.'
@@ -118,6 +128,49 @@ const ZWSP = String.fromCharCode(0x200b)
  * a zero-width space, so no two touch, and a backtick becomes '.
  */
 const plainText = (s: string) => s.replace(/\*/g, `*${ZWSP}`).replace(/`/g, "'")
+
+const NO_APPEARANCE = 'No appearance check with a photo yet.'
+
+/** A column's JSON, or null when it is unset or unreadable. */
+const parseJson = (s: string | null): unknown => {
+  if (s === null) return null
+  try {
+    return JSON.parse(s) as unknown
+  } catch {
+    return null
+  }
+}
+
+const PREVIOUS_MARKS: Record<string, string> = { done: '✅', not_done: '❌', cant_tell: '❔' }
+
+/**
+ * A judged appearance check as Telegram Markdown (#687): the overall out of 10, the categories on
+ * one line, "Do next" and, when there were items last time, "Last time" with each one's state.
+ * Never logged.
+ */
+export function appearanceText(row: Pick<AppearanceRow, 'scores' | 'doNext' | 'previous'>): string {
+  const scores = (parseJson(row.scores) ?? {}) as Record<string, unknown>
+  const num = (k: string) => (typeof scores[k] === 'number' ? String(scores[k]) : '--')
+  const doNext = parseJson(row.doNext)
+  const previous = parseJson(row.previous)
+  const lines = [
+    `Appearance check: **${num('overall')}/10**`,
+    APPEARANCE_CATEGORIES.map(([k, label]) => `${label} ${num(k)}`).join(' · '),
+  ]
+  if (Array.isArray(doNext) && doNext.length > 0) {
+    lines.push('', '**Do next**', ...doNext.map((d) => `- ${plainText(String(d))}`))
+  }
+  if (Array.isArray(previous) && previous.length > 0) {
+    lines.push(
+      '',
+      '**Last time**',
+      ...(previous as PreviousItem[]).map(
+        (p) => `- ${PREVIOUS_MARKS[p.state] ?? '❔'} ${plainText(String(p.item))}`,
+      ),
+    )
+  }
+  return lines.join('\n')
+}
 
 /**
  * A judged check-in as Telegram Markdown (#679): Overall, the other categories on one line, the
@@ -334,7 +387,113 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         text: `That appearance check had already closed or has its photo, so this one wasn't kept. Send it with the caption **${PHOTO_KEYWORD}** to save it as a check-in.`,
       }
     }
-    return { text: 'Saved for this week’s appearance check.' }
+    return await appearanceReply(ctx, kept.id)
+  }
+
+  /** Appearance checks being judged now (#687): one judgement of a check at a time. */
+  const judgingChecks = new Set<number>()
+
+  /**
+   * Judges an answered appearance check's photo (#687): one AI call, with the consent and the
+   * caps, and last time's items as data. The scores are saved on the row. Logs carry the cost and
+   * counts only.
+   */
+  async function judgeCheck(
+    ctx: PluginContext,
+    id: number,
+  ): Promise<{ row: AppearanceRow; usd: number }> {
+    const [row] = await ctx.db.select().from(appearance).where(eq(appearance.id, id))
+    if (row?.state !== 'answered' || row.photo === null) {
+      throw new ActionError('not_answered', 'That appearance check has no photo to judge.', 409)
+    }
+    if (!(await consented(ctx))) {
+      throw new ActionError(
+        'consent_required',
+        'Agree to send photos to Claude first: the widget asks before the first "Judge me".',
+        409,
+      )
+    }
+    if (judgingChecks.has(id)) {
+      throw new ActionError('judging', 'This appearance check is being judged now.', 409)
+    }
+    judgingChecks.add(id)
+    try {
+      const file = await fileRow(ctx, row.photo)
+      const blob = file === undefined ? null : await ctx.blobs.get(file.original)
+      if (blob === null || !isImageBlobType(blob.type)) {
+        throw new ActionError('no_photos', 'That appearance check’s photo isn’t there.', 404)
+      }
+      const [before] = await ctx.db
+        .select()
+        .from(appearance)
+        .where(and(lt(appearance.id, id), isNotNull(appearance.judgedAt)))
+        .orderBy(desc(appearance.id))
+        .limit(1)
+      const s = await settingsRow(ctx)
+      const result = await judgeAppearancePhoto(ctx, {
+        prompt: s?.appearancePrompt ?? DEFAULT_APPEARANCE_PROMPT,
+        photo: { type: blob.type, data: blob.data },
+        previous: strings(before?.doNext === undefined ? null : parseJson(before.doNext)),
+      })
+      const [saved] = await ctx.db
+        .update(appearance)
+        .set({
+          scores: JSON.stringify(result.scores),
+          notes: JSON.stringify(result.notes),
+          doNext: JSON.stringify(result.doNext),
+          previous: JSON.stringify(result.previous),
+          judgedAt: ctx.now().toISOString(),
+          model: result.model,
+        })
+        .where(eq(appearance.id, id))
+        .returning()
+      ctx.log.info(
+        { usd: result.usd, doNext: result.doNext.length, previous: result.previous.length },
+        'appearance judged',
+      )
+      changed(ctx)
+      if (saved === undefined)
+        throw new ActionError('not_found', 'That appearance check is gone.', 404)
+      return { row: saved, usd: result.usd }
+    } finally {
+      judgingChecks.delete(id)
+    }
+  }
+
+  /** A judged check as the door shows it, or why it couldn't be judged, with Judge again. */
+  async function appearanceReply(ctx: PluginContext, id: number): Promise<CommandReply> {
+    const again = { buttons: [[{ text: 'Judge again', command: '/physique look again' }]] }
+    try {
+      return { text: appearanceText((await judgeCheck(ctx, id)).row) }
+    } catch (err) {
+      if (!(err instanceof ActionError)) {
+        // Not rethrown: a database error's message carries the query's values.
+        ctx.log.warn({ state: 'failed' }, 'appearance judge')
+        return { text: '⚠️ Judging this photo failed. The photo is kept.', ...again }
+      }
+      ctx.log.info({ state: err.code }, 'appearance judge')
+      if (err.code === 'consent_required') {
+        return { text: 'Saved. Agree in Physique’s widget to have it judged.', ...again }
+      }
+      if (err.code === 'ai_declined')
+        return { text: 'Claude declined to judge this photo.', ...again }
+      if (err.code === 'not_answered') return { text: NO_APPEARANCE }
+      if (err.code === 'judging') return { text: err.message }
+      return { text: `⚠️ ${err.message}`, ...again }
+    }
+  }
+
+  /** `/physique look` and `/physique look again` (#687). */
+  async function lookByMessage(ctx: PluginContext, again: boolean): Promise<CommandReply> {
+    const rows = await ctx.db
+      .select()
+      .from(appearance)
+      .where(eq(appearance.state, 'answered'))
+      .orderBy(desc(appearance.id))
+    const latest = again ? rows[0] : rows.find((r) => r.judgedAt !== null)
+    if (latest === undefined) return { text: NO_APPEARANCE }
+    if (!again) return { text: appearanceText(latest) }
+    return await appearanceReply(ctx, latest.id)
   }
 
   /**
@@ -728,6 +887,23 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         return { archived: true }
       }),
 
+      implement(setAppearancePrompt, async ({ prompt }, ctx) => {
+        await saveSettings(ctx, { appearancePrompt: prompt })
+        changed(ctx)
+        return { saved: true }
+      }),
+
+      implement(judgeAppearance, async ({ id }, ctx) => {
+        const { row, usd } = await judgeCheck(ctx, id)
+        const scores = (parseJson(row.scores) ?? {}) as Record<string, unknown>
+        return {
+          overall: typeof scores.overall === 'number' ? scores.overall : 1,
+          doNext: strings(parseJson(row.doNext)).length,
+          model: row.model ?? '',
+          usd,
+        }
+      }),
+
       implement(setCompare, async ({ on }, ctx) => {
         await saveSettings(ctx, { compare: on })
         await exportAll(ctx)
@@ -770,12 +946,14 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
       defineCommand({
         command: 'physique',
         description:
-          'Your last check-in, or "judge" to score today\'s. Send a photo with no caption (or captioned "physique") to save one',
+          'Your last check-in, "judge" to score today\'s, or "look" for the appearance check. Send a photo with no caption (or captioned "physique") to save one',
         // As physique.judge's, so the AI call fits (#679).
         timeoutMs: 200_000,
         run: async (arg, ctx) => {
           const asked = JUDGE_ARG.exec(arg.trim())
           if (asked !== null) return await judgeByMessage(ctx, asked[1])
+          const look = LOOK_ARG.exec(arg.trim())
+          if (look !== null) return await lookByMessage(ctx, look[1] !== undefined)
           const all = await list(ctx, checkins)
           const last = [...all].sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1)
           const how = `Send a photo with no caption to save a check-in, or with the caption **${PHOTO_KEYWORD}** and a note after it.`

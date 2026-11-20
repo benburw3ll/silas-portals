@@ -1,10 +1,11 @@
 // The weekly appearance check (#686): the draw, the ask, its answer by photo, its misses and the
 // moment kept hidden. Synthetic data only: a made-up zone, hours and photos of random bytes.
-import type { AlertStatus, PluginContext } from '@silas/sdk'
+import { ActionError, type AiRequest, type AlertStatus, type PluginContext } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
+import { DEFAULT_APPEARANCE_PROMPT } from '../server/appearance-judge.ts'
 import { isoWeek, localMoment } from '../server/appearance.ts'
 import { APPEARANCE_ARG, physiquePlugin } from '../server/index.ts'
 import { appearance, files } from '../server/schema.ts'
@@ -23,10 +24,23 @@ const ON = {
   appearanceUntil: '22:00',
   appearanceAnswerMinutes: null,
 }
+/** A made-up judgement in the shape Claude answers. */
+const verdict = (over: Record<string, unknown> = {}) => ({
+  scores: { hair: 6.4, facial_hair: 12, skin: 8, clothes_fit: 7, posture: 0, overall: 7.2 },
+  notes: ['Synthetic note one', 'Synthetic note two', 'three', 'four', 'five'],
+  do_next: ['Synthetic item A', 'Synthetic item B', 'Synthetic item C', 'Synthetic item D'],
+  previous: [],
+  ...over,
+})
 const jpeg = () => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...randomBytes(48)])
 
 function harness(
-  opts: { wants?: Record<string, unknown>; random?: () => number; status?: AlertStatus } = {},
+  opts: {
+    wants?: Record<string, unknown>
+    random?: () => number
+    status?: AlertStatus
+    json?: (r: AiRequest) => unknown
+  } = {},
 ) {
   const plugin = physiquePlugin({ random: opts.random ?? (() => 0.5) })
   const db = testDb(plugin.migrations)
@@ -39,6 +53,8 @@ function harness(
   const resolved: string[] = []
   const emitted: { topic: string; payload: unknown }[] = []
   const wants = opts.wants ?? ON
+  const requests: AiRequest[] = []
+  const answer = opts.json
   const make = (now: Date): PluginContext => {
     const fake = fakeContext({
       now,
@@ -47,6 +63,14 @@ function harness(
       wants,
       owner: { timeZone: TZ },
       log: { debug: log, info: log, warn: log, error: log },
+      ...(answer === undefined
+        ? {}
+        : {
+            json: (r: AiRequest) => {
+              requests.push(r)
+              return answer(r)
+            },
+          }),
     })
     return {
       ...fake.ctx,
@@ -77,9 +101,9 @@ function harness(
   const tick = async (now: Date) => {
     await job.run({ ...make(now), scheduledFor: now })
   }
-  const consent = async (now = at(MONDAY, '08:00')) => {
+  const consent = async (now = at(MONDAY, '08:00'), given = true) => {
     const a = plugin.actions.find((x) => x.contract.name === 'physique.consent')
-    await a?.run({ given: true }, make(now))
+    await a?.run({ given }, make(now))
   }
   const rows = async () => await db.select().from(appearance).orderBy(appearance.id)
   const photo = (caption: string) => ({
@@ -94,14 +118,25 @@ function harness(
     const ctx = make(now)
     const p = photo(caption)
     const arg = await handler.claim(p, ctx)
-    if (arg === null) return { arg, text: null }
-    return { arg, text: (await handler.run(arg, p, ctx)).text }
+    if (arg === null) return { arg, text: null, buttons: undefined }
+    const reply = await handler.run(arg, p, ctx)
+    return { arg, text: reply.text, buttons: reply.buttons }
+  }
+  /** `/physique <arg>` typed, or a button pressed. */
+  const typed = async (arg: string, now: Date) => await command?.run(arg, make(now))
+  const call = async (name: string, input: unknown, now: Date) => {
+    const a = plugin.actions.find((x) => x.contract.name === name)
+    if (a === undefined) throw new Error(name)
+    return await a.run(a.contract.input.parse(input), make(now))
   }
   const dash = async (now: Date) => {
     const a = plugin.actions.find((x) => x.contract.name === 'physique.dashboard')
     return JSON.stringify(await a?.run({}, make(now)))
   }
   return {
+    requests,
+    typed,
+    call,
     plugin,
     db,
     blobs,
@@ -180,7 +215,7 @@ describe('the appearance check (#686)', () => {
   })
 
   it('takes a bare photo during the ask as its answer; "physique" stays a check-in', async () => {
-    const h = harness()
+    const h = harness({ json: () => verdict() })
     await h.consent()
     await h.tick(at(MONDAY, '08:00'))
     await h.tick(at(day(3), '16:00'))
@@ -189,7 +224,7 @@ describe('the appearance check (#686)', () => {
     expect(checkin.arg).toBe('')
     const answer = await h.send('', at(day(3), '16:06'))
     expect(answer.arg).toBe(`${APPEARANCE_ARG}1`)
-    expect(answer.text).toBe('Saved for this week’s appearance check.')
+    expect(answer.text).toMatch(/^Appearance check: \*\*7\/10\*\*/)
     const [row] = await h.rows()
     expect(row).toMatchObject({ state: 'answered', answeredAt: at(day(3), '16:06').toISOString() })
     expect(row?.photo).toMatch(/^appearance\/20261126-160600\.jpg$/)
@@ -256,5 +291,119 @@ describe('the appearance check (#686)', () => {
     await h.tick(at(day(3), '16:00'))
     expect(h.resolved).toEqual(['appearance:2026-W48:1'])
     expect((await h.rows())[0]).toMatchObject({ state: 'drawn' })
+  })
+})
+
+describe('the appearance check judged (#687)', () => {
+  /** Consent, the week's ask on Thursday 16:00, and its answer a minute later. */
+  async function answered(h: ReturnType<typeof harness>, week = 0) {
+    const monday = `2026-${week === 0 ? '11-23' : '11-30'}`
+    const thursday = `2026-${week === 0 ? '11-26' : '12-03'}`
+    await h.consent(at(monday, '08:00'))
+    await h.tick(at(monday, '08:00'))
+    await h.tick(at(thursday, '16:00'))
+    return await h.send('', at(thursday, '16:01'))
+  }
+
+  it('judges an answer once, saves it, and the next check marks last time’s items', async () => {
+    let next: Record<string, unknown> = {}
+    const h = harness({ json: () => verdict(next) })
+    const first = await answered(h)
+    expect(h.requests).toHaveLength(1)
+    expect(first.text).toBe(
+      [
+        'Appearance check: **7/10**',
+        'Hair 6 · Facial hair 10 · Skin 8 · Clothes fit 7 · Posture 1',
+        '',
+        '**Do next**',
+        '- Synthetic item A',
+        '- Synthetic item B',
+        '- Synthetic item C',
+      ].join('\n'),
+    )
+    const [row] = await h.rows()
+    expect(JSON.parse(row?.notes ?? '[]')).toHaveLength(4)
+    expect(row?.judgedAt).not.toBeNull()
+
+    next = {
+      previous: [
+        { number: 1, state: 'done' },
+        { number: 2, state: 'not_done' },
+        { number: 3, state: 'cant_tell' },
+        { number: 9, state: 'done' },
+      ],
+    }
+    const second = await answered(h, 1)
+    const sent = JSON.stringify(h.requests[1]?.messages)
+    expect(sent).toContain("Last time's items, judge each from this photo:\\n1. Synthetic item A")
+    expect(second.text).toContain(
+      [
+        '**Last time**',
+        '- ✅ Synthetic item A',
+        '- ❌ Synthetic item B',
+        '- ❔ Synthetic item C',
+      ].join('\n'),
+    )
+    // No score, note or item reaches a log line.
+    for (const secret of ['Synthetic', '7.2', 'note one']) {
+      expect(h.lines.join('\n')).not.toContain(secret)
+    }
+  })
+
+  it('makes no AI call without consent, keeps the photo, and Judge again judges it later', async () => {
+    const h = harness({ json: () => verdict() })
+    await h.consent()
+    await h.tick(at(MONDAY, '08:00'))
+    await h.tick(at(day(3), '16:00'))
+    await h.consent(at(day(3), '16:00'), false)
+    const saved = await h.send('', at(day(3), '16:01'))
+    expect(saved.text).toBe('Saved. Agree in Physique’s widget to have it judged.')
+    expect(saved.buttons).toEqual([[{ text: 'Judge again', command: '/physique look again' }]])
+    expect(h.requests).toEqual([])
+    expect((await h.rows())[0]).toMatchObject({ state: 'answered', scores: null })
+
+    await h.consent(at(day(3), '16:02'))
+    const again = await h.typed('look again', at(day(3), '16:02'))
+    expect(again?.text).toMatch(/^Appearance check: \*\*7\/10\*\*/)
+    expect(h.requests).toHaveLength(1)
+    expect((await h.typed('look', at(day(3), '16:03')))?.text).toBe(again?.text)
+    expect(h.requests).toHaveLength(1)
+  })
+
+  it('keeps the photo with no scores when a cap or a refusal stops the call', async () => {
+    for (const [code, line] of [
+      ['ai_cap_reached', '⚠️ Synthetic cap line.'],
+      ['ai_declined', 'Claude declined to judge this photo.'],
+    ] as const) {
+      const h = harness({
+        json: () => {
+          throw new ActionError(code, 'Synthetic cap line.', 429)
+        },
+      })
+      const reply = await answered(h)
+      expect(reply.text).toBe(line)
+      expect(reply.buttons).toEqual([[{ text: 'Judge again', command: '/physique look again' }]])
+      expect((await h.rows())[0]).toMatchObject({ state: 'answered', scores: null })
+      expect((await h.rows())[0]?.photo).toMatch(/^appearance\//)
+    }
+  })
+
+  it('judges with the owner’s prompt when one is saved, else the built-in one', async () => {
+    const h = harness({ json: () => verdict() })
+    await answered(h)
+    expect(h.requests[0]?.system).toContain(DEFAULT_APPEARANCE_PROMPT)
+    await h.call(
+      'physique.setAppearancePrompt',
+      { prompt: 'Synthetic owner prompt.' },
+      at(day(3), '17:00'),
+    )
+    const out = await h.call('physique.judgeAppearance', { id: 1 }, at(day(3), '17:01'))
+    expect(out).toMatchObject({ overall: 7, doNext: 3 })
+    expect(h.requests[1]?.system).toMatch(/^Synthetic owner prompt\./)
+    await expect(
+      h.call('physique.judgeAppearance', { id: 99 }, at(day(3), '17:02')),
+    ).rejects.toMatchObject({
+      code: 'not_answered',
+    })
   })
 })

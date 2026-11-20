@@ -66,7 +66,8 @@ function score(v: number): number {
   return whole / 10
 }
 
-const image = (i: JudgeImage): AiContent => {
+/** An image for the call, refused over the API's 5 MB once base64-encoded. */
+export const imageContent = (i: JudgeImage): AiContent => {
   if (i.data.length > MAX_SENT_BYTES) {
     throw new ActionError(
       'photo_too_large',
@@ -104,14 +105,14 @@ export async function judgePhotos(
         type: 'text',
         text: `Here are ${String(opts.photos.length)} photo(s) of ME from my check-in. Judge me.`,
       },
-      ...opts.photos.map(image),
+      ...opts.photos.map(imageContent),
     ]
     if (useRefs) {
       opts.refs.forEach((r, k) => {
         let label = `REFERENCE image ${String(k + 1)} (target look, NOT me)`
         if (r.label !== '') label += `: ${r.label}`
         if (r.note !== '') label += ` - I like: ${r.note}`
-        content.push({ type: 'text', text: label }, image(r))
+        content.push({ type: 'text', text: label }, imageContent(r))
       })
     }
     return ctx.ai.askJson(Judgement, {
