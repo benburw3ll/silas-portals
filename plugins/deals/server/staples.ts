@@ -1,63 +1,516 @@
 // What the owner buys (habits lane): items, purchases, how often, and which watched items are due
 // for a hunt. Learning is deterministic: no AI.
 import type { PluginContext } from '@silas/sdk'
-import type { Item, Money, Offer } from '../contract.ts'
+import { and, asc, count, desc, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
+import type { BatchItem } from 'drizzle-orm/batch'
+import { randomUUIDv7 } from 'node:crypto'
+import { ItemSource, type Item, type Money, type Offer } from '../contract.ts'
+import { hunts, items, purchases } from './schema.ts'
 import type { PurchaseInput } from './types.ts'
 
-const todo = (what: string): never => {
-  throw new Error(`deals: ${what} is not built yet`)
+type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
+type ItemRow = typeof items.$inferSelect
+
+const DAY_MS = 86_400_000
+/** A watched item is hunted again at most this often. */
+const HUNT_EVERY_DAYS = 7
+/** How alike two keys' words must be (Jaccard) to be the same item. */
+const MATCH = 0.6
+
+const UNITS = [
+  'fl\\.?\\s*oz',
+  'fluid\\s+ounces?',
+  'oz',
+  'ounces?',
+  'lbs?',
+  'pounds?',
+  'kgs?',
+  'kilos?',
+  'kilograms?',
+  'mg',
+  'grams?',
+  'gr?',
+  'ml',
+  'cl',
+  'litres?',
+  'liters?',
+  'l',
+  'gal',
+  'gallons?',
+  'qts?',
+  'quarts?',
+  'pts?',
+  'pints?',
+  'ct',
+  'counts?',
+  'pk',
+  'packs?',
+  'pcs?',
+  'pieces?',
+  'sheets?',
+  'rolls?',
+  'cans?',
+  'bottles?',
+  'tabs?',
+  'tablets?',
+  'caps?',
+  'capsules?',
+  'iu',
+]
+const NUMBER = '\\d+(?:[.,]\\d+)?'
+/** "64 fl oz", "2-pack", "500ml", "1.5 l". */
+const SIZE = new RegExp(`\\b${NUMBER}\\s*-?\\s*(?:${UNITS.join('|')})(?![a-z])`, 'g')
+/** "6 x 500 ml" and "6x": the count before a size. */
+const TIMES = new RegExp(`\\b${NUMBER}\\s*[x×](?![a-z])`, 'g')
+/** "pack of 6", "box of 12". */
+const PACK_OF = /\b(?:pack|box|case|set|bag)\s+of\s+\d+\b/g
+const FILLER = new Set([
+  'a',
+  'an',
+  'and',
+  'the',
+  'of',
+  'with',
+  'for',
+  'in',
+  'by',
+  'pack',
+  'pk',
+  'count',
+  'ct',
+  'each',
+  'ea',
+  'x',
+])
+
+/**
+ * "milks" to "milk", "boxes" to "box", "glasses" to "glass"; short words and "-ss" stay. A
+ * closing "ie" becomes "y", so "berries", "berry", "cookies" and "cookie" each meet one form.
+ */
+function singular(word: string): string {
+  if (word.length <= 3 || /\d/.test(word)) return word
+  let one = word
+  if (word.endsWith('ies') && word.length > 4) one = `${word.slice(0, -3)}y`
+  else if (/(?:sses|xes|ches|shes)$/.test(word)) one = word.slice(0, -2)
+  else if (word.endsWith('s') && !/(?:ss|us|is)$/.test(word)) one = word.slice(0, -1)
+  return one.length > 3 && one.endsWith('ie') ? `${one.slice(0, -2)}y` : one
 }
-const later = <T>(what: string): Promise<T> =>
-  Promise.reject(new Error(`deals: ${what} is not built yet`))
 
 /** The matching key of a name: lowercased, sizes and punctuation dropped, plurals folded. */
-export const itemKey = (_name: string): string => todo('itemKey')
+export const itemKey = (name: string): string => {
+  const lower = name.toLowerCase().replace(/['’]/g, '')
+  const words = lower
+    .replace(PACK_OF, ' ')
+    .replace(TIMES, ' ')
+    .replace(SIZE, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .split(' ')
+    .filter((w) => w !== '')
+    .map(singular)
+    .filter((w) => !FILLER.has(w))
+  if (words.length > 0) return words.join(' ')
+  // A name that is all size or filler keeps its plain words, so it still has a key.
+  return lower.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+}
 
 /** The typical days between purchases, or null with fewer than two. */
-export const cadence = (_boughtAts: readonly string[]): number | null => todo('cadence')
+export const cadence = (boughtAts: readonly string[]): number | null => {
+  const times = boughtAts
+    .map((at) => Date.parse(at))
+    .filter((t) => Number.isFinite(t))
+    .sort((a, b) => a - b)
+  const gaps: number[] = []
+  let from: number | undefined
+  for (const t of times) {
+    if (from === undefined) from = t
+    else if (t - from >= DAY_MS) {
+      gaps.push((t - from) / DAY_MS)
+      from = t
+    }
+  }
+  gaps.sort((a, b) => a - b)
+  const mid = Math.floor(gaps.length / 2)
+  const hi = gaps[mid]
+  if (hi === undefined) return null
+  const median = gaps.length % 2 === 1 ? hi : ((gaps[mid - 1] ?? hi) + hi) / 2
+  return Math.round(median * 10) / 10
+}
+
+const words = (key: string): Set<string> => new Set(key.split(' ').filter((w) => w !== ''))
+
+function jaccard(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0
+  let both = 0
+  for (const w of a) if (b.has(w)) both++
+  return both / (a.size + b.size - both)
+}
+
+const isoPlusDays = (at: string, days: number): string | null => {
+  const t = Date.parse(at)
+  return Number.isFinite(t) ? new Date(t + days * DAY_MS).toISOString() : null
+}
+
+/** A web address the contract takes, or null. */
+function webUrl(url: string | null | undefined): string | null {
+  if (url === null || url === undefined) return null
+  try {
+    const u = new URL(url.trim())
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : null
+  } catch {
+    return null
+  }
+}
+
+const blank = (s: string | null | undefined): string | null => {
+  const t = s?.trim()
+  return t === undefined || t === '' ? null : t
+}
+
+function toItem(row: ItemRow): Item {
+  const lastPrice: Money | null =
+    row.lastPriceMinor !== null && row.currency !== null
+      ? { minor: row.lastPriceMinor, currency: row.currency }
+      : null
+  return {
+    id: row.id,
+    name: row.name,
+    brand: row.brand,
+    size: row.size,
+    store: row.store,
+    url: webUrl(row.url),
+    lastPrice,
+    bought: row.bought,
+    lastBoughtAt: row.lastBoughtAt,
+    everyDays: row.everyDays,
+    nextAt:
+      row.lastBoughtAt !== null && row.everyDays !== null
+        ? isoPlusDays(row.lastBoughtAt, row.everyDays)
+        : null,
+    watch: row.watch,
+    source: ItemSource.safeParse(row.source).data ?? 'manual',
+    lastHuntAt: row.lastHuntAt,
+    best: null,
+  }
+}
+
+/** The item row a name (or an Amazon product id) matches: the product id, the key, then words. */
+async function matchRow(
+  name: string,
+  asin: string | null,
+  ctx: PluginContext,
+): Promise<ItemRow | null> {
+  if (asin !== null) {
+    const [byAsin] = await ctx.db
+      .select()
+      .from(items)
+      .where(eq(items.asin, asin))
+      .orderBy(asc(items.createdAt))
+      .limit(1)
+    if (byAsin !== undefined) return byAsin
+  }
+  const key = itemKey(name)
+  if (key === '') return null
+  const [exact] = await ctx.db
+    .select()
+    .from(items)
+    .where(eq(items.key, key))
+    .orderBy(asc(items.createdAt))
+    .limit(1)
+  if (exact !== undefined) return exact
+  const want = words(key)
+  const all = await ctx.db
+    .select({ id: items.id, key: items.key, bought: items.bought })
+    .from(items)
+  let best: { id: string; score: number; bought: number } | null = null
+  for (const row of all) {
+    const score = jaccard(want, words(row.key))
+    if (score < MATCH) continue
+    if (best === null || score > best.score || (score === best.score && row.bought > best.bought))
+      best = { id: row.id, score, bought: row.bought }
+  }
+  if (best === null) return null
+  return (await rowById(best.id, ctx)) ?? null
+}
+
+async function rowById(id: string, ctx: PluginContext): Promise<ItemRow | undefined> {
+  const [row] = await ctx.db.select().from(items).where(eq(items.id, id)).limit(1)
+  return row
+}
+
+/** The store seen most; on a tie, the one seen last. */
+function mostSeen(seen: readonly { store: string | null; boughtAt: string }[]): string | null {
+  const tally = new Map<string, { n: number; last: string }>()
+  for (const { store, boughtAt } of seen) {
+    if (store === null) continue
+    const t = tally.get(store)
+    if (t === undefined) tally.set(store, { n: 1, last: boughtAt })
+    else tally.set(store, { n: t.n + 1, last: boughtAt > t.last ? boughtAt : t.last })
+  }
+  let best: { store: string; n: number; last: string } | null = null
+  for (const [store, t] of tally) {
+    if (best === null || t.n > best.n || (t.n === best.n && t.last > best.last))
+      best = { store, ...t }
+  }
+  return best?.store ?? null
+}
 
 /** Notes a purchase on its item, adding the item when it is new. */
-export const notePurchase = (_p: PurchaseInput, _ctx: PluginContext): Promise<Item> =>
-  later('notePurchase')
+export const notePurchase = async (p: PurchaseInput, ctx: PluginContext): Promise<Item> => {
+  const now = ctx.now()
+  const iso = now.toISOString()
+  const ref = blank(p.ref)
+  if (ref !== null) {
+    // An import seen before (the same order line or receipt line): answer its item, add nothing.
+    const [prior] = await ctx.db
+      .select({ itemId: purchases.itemId })
+      .from(purchases)
+      .where(eq(purchases.ref, ref))
+      .limit(1)
+    const row = prior === undefined ? undefined : await rowById(prior.itemId, ctx)
+    if (row !== undefined) return toItem(row)
+  }
+
+  const name = p.name.trim()
+  const asin = blank(p.asin)
+  const at =
+    p.boughtAt !== undefined && Number.isFinite(Date.parse(p.boughtAt)) ? new Date(p.boughtAt) : now
+  const boughtAt = at.toISOString()
+  const store = blank(p.store)
+  const size = blank(p.size)
+  const price = p.price ?? null
+
+  const found = await matchRow(name, asin, ctx)
+  const id = found?.id ?? randomUUIDv7()
+  const before =
+    found !== null
+      ? await ctx.db
+          .select({ store: purchases.store, boughtAt: purchases.boughtAt })
+          .from(purchases)
+          .where(eq(purchases.itemId, id))
+      : []
+  const seen = [...before, { store, boughtAt }]
+  const lastBoughtAt = seen.reduce((a, b) => (b.boughtAt > a ? b.boughtAt : a), boughtAt)
+  const latest = lastBoughtAt === boughtAt
+  const learned = {
+    bought: seen.length,
+    lastBoughtAt,
+    lastPriceMinor: latest && price !== null ? price.minor : (found?.lastPriceMinor ?? null),
+    currency: latest && price !== null ? price.currency : (found?.currency ?? null),
+    store: mostSeen(seen) ?? found?.store ?? null,
+    brand: found?.brand ?? blank(p.brand),
+    size: found?.size ?? size,
+    url: found?.url ?? webUrl(p.url),
+    asin: found?.asin ?? asin,
+    everyDays: cadence(seen.map((s) => s.boughtAt)),
+    updatedAt: iso,
+  }
+
+  const itemWrite =
+    found === null
+      ? ctx.db.insert(items).values({
+          id,
+          name,
+          key: itemKey(name),
+          watch: false,
+          source: p.source,
+          createdAt: iso,
+          ...learned,
+        })
+      : ctx.db.update(items).set(learned).where(eq(items.id, id))
+  await ctx.db.batch([
+    itemWrite,
+    ctx.db.insert(purchases).values({
+      id: randomUUIDv7(),
+      itemId: id,
+      store,
+      priceMinor: price?.minor ?? null,
+      currency: price?.currency ?? null,
+      quantity: Math.max(1, Math.trunc(p.quantity ?? 1)),
+      size,
+      boughtAt,
+      day: ctx.dayOf(at),
+      source: p.source,
+      ref,
+      receiptId: blank(p.receiptId),
+      createdAt: iso,
+      updatedAt: iso,
+    }),
+  ])
+  const row = await rowById(id, ctx)
+  if (row === undefined) throw new Error('deals: the item went missing as it was noted')
+  return toItem(row)
+}
 
 /** The item that matches a name best, or null. */
-export const findItem = (_name: string, _ctx: PluginContext): Promise<Item | null> =>
-  later('findItem')
+export const findItem = async (name: string, ctx: PluginContext): Promise<Item | null> => {
+  const row = await matchRow(name, null, ctx)
+  return row === null ? null : toItem(row)
+}
 
 /** One item by id, or null. */
-export const getItem = (_id: string, _ctx: PluginContext): Promise<Item | null> => later('getItem')
+export const getItem = async (id: string, ctx: PluginContext): Promise<Item | null> => {
+  const row = await rowById(id, ctx)
+  return row === undefined ? null : toItem(row)
+}
 
 /** Starts or stops watching an item, adding it when it is new. */
-export const setWatch = (
-  _name: string,
-  _fields: { price: Money | null; store: string | null; size: string | null; watch: boolean },
-  _ctx: PluginContext,
-): Promise<Item> => later('setWatch')
+export const setWatch = async (
+  name: string,
+  fields: { price: Money | null; store: string | null; size: string | null; watch: boolean },
+  ctx: PluginContext,
+): Promise<Item> => {
+  const iso = ctx.now().toISOString()
+  const store = blank(fields.store)
+  const size = blank(fields.size)
+  const set = {
+    watch: fields.watch,
+    updatedAt: iso,
+    ...(fields.price !== null
+      ? { lastPriceMinor: fields.price.minor, currency: fields.price.currency }
+      : {}),
+    ...(store !== null ? { store } : {}),
+    ...(size !== null ? { size } : {}),
+  }
+  const found = await matchRow(name, null, ctx)
+  const id = found?.id ?? randomUUIDv7()
+  if (found === null) {
+    const clean = name.trim()
+    await ctx.db.insert(items).values({
+      id,
+      name: clean,
+      key: itemKey(clean),
+      source: 'manual',
+      bought: 0,
+      createdAt: iso,
+      ...set,
+    })
+  } else {
+    await ctx.db.update(items).set(set).where(eq(items.id, id))
+  }
+  const row = await rowById(id, ctx)
+  if (row === undefined) throw new Error('deals: the item went missing as it was watched')
+  return toItem(row)
+}
 
 /** Items, most bought first, filtered. */
-export const listItems = (
-  _q: { query?: string | undefined; watching?: boolean | undefined; limit: number },
-  _ctx: PluginContext,
-): Promise<Item[]> => later('listItems')
+export const listItems = async (
+  q: { query?: string | undefined; watching?: boolean | undefined; limit: number },
+  ctx: PluginContext,
+): Promise<Item[]> => {
+  const where: SQL[] = []
+  for (const word of (q.query ?? '').toLowerCase().split(/\s+/)) {
+    if (word !== '') where.push(sql`instr(lower(${items.name}), ${word}) > 0`)
+  }
+  if (q.watching !== undefined) where.push(eq(items.watch, q.watching))
+  const rows = await ctx.db
+    .select()
+    .from(items)
+    .where(and(...where))
+    .orderBy(desc(items.bought), desc(items.lastBoughtAt), desc(items.createdAt))
+    .limit(q.limit)
+  return rows.map(toItem)
+}
 
 /** How many items there are, and how many are watched. */
-export const itemCounts = (_ctx: PluginContext): Promise<{ items: number; watching: number }> =>
-  later('itemCounts')
+export const itemCounts = async (
+  ctx: PluginContext,
+): Promise<{ items: number; watching: number }> => {
+  const [row] = await ctx.db
+    .select({
+      items: count(),
+      watching: sql<number>`coalesce(sum(case when ${items.watch} then 1 else 0 end), 0)`.mapWith(
+        Number,
+      ),
+    })
+    .from(items)
+  return { items: row?.items ?? 0, watching: row?.watching ?? 0 }
+}
 
 /** Forgets an item and its purchases. */
-export const forgetItem = (_id: string, _ctx: PluginContext): Promise<boolean> =>
-  later('forgetItem')
+export const forgetItem = async (id: string, ctx: PluginContext): Promise<boolean> => {
+  const iso = ctx.now().toISOString()
+  const [, , gone] = await ctx.db.batch([
+    ctx.db.delete(purchases).where(eq(purchases.itemId, id)),
+    ctx.db.update(hunts).set({ itemId: null, updatedAt: iso }).where(eq(hunts.itemId, id)),
+    ctx.db.delete(items).where(eq(items.id, id)).returning({ id: items.id }),
+  ])
+  return Array.isArray(gone) && gone.length > 0
+}
 
 /** Works out every item's cadence again; answers how many items it changed. */
-export const relearn = (_ctx: PluginContext): Promise<number> => later('relearn')
+export const relearn = async (ctx: PluginContext): Promise<number> => {
+  const iso = ctx.now().toISOString()
+  const rows = await ctx.db.select({ id: items.id, everyDays: items.everyDays }).from(items)
+  if (rows.length === 0) return 0
+  const bought = new Map<string, string[]>()
+  const all = await ctx.db
+    .select({ itemId: purchases.itemId, boughtAt: purchases.boughtAt })
+    .from(purchases)
+  for (const p of all) bought.set(p.itemId, [...(bought.get(p.itemId) ?? []), p.boughtAt])
+  const writes: BatchItem<'sqlite'>[] = []
+  for (const row of rows) {
+    const everyDays = cadence(bought.get(row.id) ?? [])
+    if (everyDays === row.everyDays) continue
+    writes.push(ctx.db.update(items).set({ everyDays, updatedAt: iso }).where(eq(items.id, row.id)))
+  }
+  if (writes.length > 0) await ctx.db.batch(writes as Batch)
+  return writes.length
+}
 
 /** Watched items due for a hunt: not hunted lately, the soonest to be bought first. */
-export const dueForHunt = (_limit: number, _ctx: PluginContext): Promise<Item[]> =>
-  later('dueForHunt')
+export const dueForHunt = async (limit: number, ctx: PluginContext): Promise<Item[]> => {
+  const since = new Date(ctx.now().getTime() - HUNT_EVERY_DAYS * DAY_MS).toISOString()
+  const rows = await ctx.db
+    .select()
+    .from(items)
+    .where(and(eq(items.watch, true), or(isNull(items.lastHuntAt), lt(items.lastHuntAt, since))))
+  // Soonest nextAt first (unknown last), then the longest since a hunt (never first).
+  const byNext = (a: Item, b: Item): number =>
+    a.nextAt === b.nextAt
+      ? 0
+      : a.nextAt === null
+        ? 1
+        : b.nextAt === null
+          ? -1
+          : a.nextAt < b.nextAt
+            ? -1
+            : 1
+  const byHunt = (a: Item, b: Item): number =>
+    a.lastHuntAt === b.lastHuntAt
+      ? 0
+      : a.lastHuntAt === null
+        ? -1
+        : b.lastHuntAt === null
+          ? 1
+          : a.lastHuntAt < b.lastHuntAt
+            ? -1
+            : 1
+  return rows
+    .map(toItem)
+    .sort((a, b) => byNext(a, b) || byHunt(a, b))
+    .slice(0, Math.max(0, limit))
+}
 
 /** Records that an item was hunted, and the best offer it got. */
-export const markHunted = (
-  _itemId: string,
+export const markHunted = async (
+  itemId: string,
   _best: Offer | null,
-  _ctx: PluginContext,
-): Promise<void> => later('markHunted')
+  ctx: PluginContext,
+): Promise<void> => {
+  // The best offer lives on the hunt; the server lane reads it from there.
+  const iso = ctx.now().toISOString()
+  await ctx.db.update(items).set({ lastHuntAt: iso, updatedAt: iso }).where(eq(items.id, itemId))
+}
+
+/** The purchases with these outside ids already noted, for an import to skip. */
+export const knownRefs = async (
+  refs: readonly string[],
+  ctx: PluginContext,
+): Promise<Set<string>> => {
+  if (refs.length === 0) return new Set()
+  const rows = await ctx.db
+    .select({ ref: purchases.ref })
+    .from(purchases)
+    .where(inArray(purchases.ref, [...refs]))
+  return new Set(rows.flatMap((r) => (r.ref === null ? [] : [r.ref])))
+}
