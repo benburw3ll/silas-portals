@@ -34,7 +34,7 @@ interface ShownButton {
 /** The fake client, showing what core sends as text as it goes through. */
 export class TerminalTelegramClient extends FakeTelegramClient {
   readonly #print: (line: string) => void
-  /** Buttons on screen by number; an edit takes a message's away, as Telegram does. */
+  /** Buttons on screen by number; an edit replaces a message's with its own, as Telegram does. */
   readonly #buttons = new Map<number, ShownButton>()
   #nextButton = 1
   #last: { id: number; photo: boolean } | null = null
@@ -83,7 +83,9 @@ export class TerminalTelegramClient extends FakeTelegramClient {
     await super.editMessage(body, caption)
     for (const [n, b] of this.#buttons) if (b.messageId === body.message_id) this.#buttons.delete(n)
     const text = body.parse_mode === 'HTML' ? plain(body.text) : body.text
-    this.#print(indent(`✎ (edited) ${text}`))
+    // An edit that brings buttons (/rules' list after a switch, #290) shows them, numbered anew.
+    const rows = this.#rows(body.message_id, caption, body.reply_markup)
+    this.#print(indent([`✎ (edited) ${text}`, ...rows].join('\n')))
   }
 
   /** A button on screen by its number. */
@@ -103,7 +105,12 @@ export class TerminalTelegramClient extends FakeTelegramClient {
 
   #show(id: number, photo: boolean, text: string, markup?: { inline_keyboard: Button[][] }) {
     this.#last = { id, photo }
-    const rows = (markup?.inline_keyboard ?? []).map((row) =>
+    this.#print(indent([text, ...this.#rows(id, photo, markup)].join('\n')))
+  }
+
+  /** A message's buttons, numbered and put on screen: one line per row. */
+  #rows(id: number, photo: boolean, markup?: { inline_keyboard: Button[][] }): string[] {
+    return (markup?.inline_keyboard ?? []).map((row) =>
       row
         .map((b) => {
           const n = this.#nextButton++
@@ -112,7 +119,6 @@ export class TerminalTelegramClient extends FakeTelegramClient {
         })
         .join('   '),
     )
-    this.#print(indent([text, ...rows].join('\n')))
   }
 }
 
