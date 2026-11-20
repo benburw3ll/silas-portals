@@ -266,19 +266,22 @@ function Main(props: {
         >
           + Add inspiration
         </Button>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <Toggle
-            label="Compare to inspiration"
-            checked={data.compare}
-            disabled={compare.isPending}
-            onChange={(on) => {
-              compare.mutate({ on })
-            }}
-          />
-          <span style={muted} aria-hidden>
-            Compare to inspiration
+        {/* With no inspiration saved the switch changes nothing, so it waits for one (#906). */}
+        {data.inspiration.length > 0 && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <Toggle
+              label="Compare to inspiration"
+              checked={data.compare}
+              disabled={compare.isPending}
+              onChange={(on) => {
+                compare.mutate({ on })
+              }}
+            />
+            <span style={muted} aria-hidden>
+              Compare to inspiration
+            </span>
           </span>
-        </span>
+        )}
       </div>
       {note !== null && (
         <p style={{ ...tone(note.tone), margin: '8px 2px 0' }} role="status">

@@ -201,10 +201,12 @@ describe('the Physique widget', () => {
   })
 
   it('before the first check-in: one line, Add check-in as the primary, no Judge me (#842)', async () => {
-    show(new MockCore().handle(dashboard, () => data({ checkins: [] })))
+    show(new MockCore().handle(dashboard, () => data({ checkins: [], inspiration: [] })))
     await screen.findByText('Add a check-in: a few photos and, if you like, your weight.')
     expect(screen.queryByText('No photos')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Judge me' })).toBeNull()
+    // No inspiration saved: no Compare switch either (#906).
+    expect(screen.queryByRole('switch', { name: 'Compare to inspiration' })).toBeNull()
     const add = screen.getByRole('button', { name: '+ Add check-in' })
     const inspo = screen.getByRole('button', { name: '+ Add inspiration' })
     // The primary look is Button's extra class: Add check-in has it, Add inspiration doesn't.
