@@ -336,7 +336,7 @@ describe('the change line (#148)', () => {
         label,
       ),
     ).toBe(
-      'Hall light: When 15 min before sunset, if on mon and lamps on in the latest "zorbulon updated" is 0: light a lamp (lamp "hall), x.y (", level 40), dim all (fade seconds 3), an alert "Hi"',
+      'Hall light: When 15 min before sunset, if on mon and lamps on in the latest "zorbulon updated" is 0: light a lamp (lamp "hall), x.y (", level 40), zorbulon dim all (fade seconds 3), an alert "Hi"',
     )
     expect(changeLine('may', { action: 'zorbulon.glow', from: 'ask', to: 'auto' }, label)).toBe(
       'Light a lamp: ask → auto',
