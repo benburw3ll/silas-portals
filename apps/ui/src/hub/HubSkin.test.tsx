@@ -73,7 +73,7 @@ const ROUTES = {
     ],
   },
   '/v1/portals/zorb-lamp/glance/line': line('42 zorbs'),
-  '/v1/portals/zorb-note/glance/line': line('Nothing noted yet.'),
+  '/v1/portals/zorb-note/glance/line': line('2 of 6 notes kept.'),
 }
 
 const show = (routes: Record<string, unknown>, ui: ReactNode) =>
@@ -121,14 +121,15 @@ describe('the hub in the console skin', () => {
   it('lists every portal as a row with its switch; a ready one says nothing, set up is amber', async () => {
     show({ ...ROUTES, '/v1/layout': layout('door') }, <PortalsPage />)
     await screen.findByText('42 zorbs')
-    await screen.findByText('Nothing noted yet.')
+    await screen.findByText('2 of 6 notes kept.')
     const rows = screen.getAllByRole('row')
     expect(rows).toHaveLength(4)
     // Each switch is the family's flat one, with no lever's word beside it.
     for (const row of rows) expect(within(row).getByRole('switch').textContent).toBe('')
     // A number in the number face, words in the UI face.
     expect(screen.getByText('42 zorbs').hasAttribute('data-number')).toBe(true)
-    expect(screen.getByText('Nothing noted yet.').hasAttribute('data-number')).toBe(false)
+    // A sentence that starts with a digit is words, not a number (#900).
+    expect(screen.getByText('2 of 6 notes kept.').hasAttribute('data-number')).toBe(false)
     // A row's word cell (glyph, name, word, value, switch): its text and its colour.
     const word = (name: string) => {
       const cell = screen.getByRole('rowheader', { name }).closest('tr')?.cells[2]
