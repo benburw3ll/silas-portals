@@ -227,7 +227,10 @@ export function NudgesCard() {
       </p>
       {settings !== undefined && masters.data !== undefined && (
         <p className={may === 'auto' ? styles.muted : styles.setup}>
-          {may === undefined ? (
+          {/* /v1/masters lists running portals only: an off lights portal has no `may` (#811). */}
+          {may === undefined && lights !== undefined && !lights.running ? (
+            <>The {lights.name} portal is off, so no lock runs.</>
+          ) : may === undefined ? (
             <>
               <code>{settings.lockAction}</code> isn’t a running portal’s action, so no lock runs.
             </>

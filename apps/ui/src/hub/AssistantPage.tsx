@@ -146,7 +146,8 @@ const TONE_TEXT: Record<CoachTone, string> = {
 function NameCard({ draft, setDraft }: DraftProps) {
   return (
     <Card title="Name, tone and voice" accent="gold">
-      <div className={styles.row}>
+      {/* One per line, a step apart: a tone's whole sentence fits (#907). */}
+      <div className={styles.stack}>
         <label className={styles.field}>
           Name
           <input
@@ -174,19 +175,19 @@ function NameCard({ draft, setDraft }: DraftProps) {
             ))}
           </select>
         </label>
+        <label className={styles.field}>
+          Voice (optional): how it sounds, in your words
+          <textarea
+            rows={2}
+            maxLength={500}
+            placeholder="Warm and brief, with a dry sense of humour."
+            value={draft.voice}
+            onChange={(e) => {
+              setDraft({ ...draft, voice: e.currentTarget.value.replace(/\s*\n\s*/g, ' ') })
+            }}
+          />
+        </label>
       </div>
-      <label className={styles.field}>
-        Voice (optional): how it sounds, in your words
-        <textarea
-          rows={2}
-          maxLength={500}
-          placeholder="Warm and brief, with a dry sense of humour."
-          value={draft.voice}
-          onChange={(e) => {
-            setDraft({ ...draft, voice: e.currentTarget.value.replace(/\s*\n\s*/g, ' ') })
-          }}
-        />
-      </label>
       <p className={styles.muted}>
         The name opens its prompt and its Telegram replies. To show a new name in Telegram’s bot
         profile too, run <code>cli telegram profile</code> once it’s saved. Every tone keeps the
@@ -227,13 +228,19 @@ function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: str
                   setRule(i, { on })
                 }}
               />
-              <input
+              {/* A textarea that grows with its rule, so a long rule is read whole (#898). */}
+              <textarea
                 aria-label={`Rule ${String(i + 1)}`}
+                rows={1}
                 value={r.text}
                 maxLength={300}
                 className={r.on ? undefined : styles.off}
                 onChange={(e) => {
                   setRule(i, { text: e.currentTarget.value.replace(/[\r\n]+/g, ' ') })
+                }}
+                // One line of text that wraps: Enter adds nothing, as in the old field.
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.preventDefault()
                 }}
               />
               <span className={styles.badge}>{SOURCE[r.from]}</span>
@@ -530,7 +537,7 @@ function TelegramCard() {
       {t !== undefined && (
         <ul className={styles.list}>
           <li>
-            <span>Core’s bot</span>
+            <span>State</span>
             <span>{t.mode === 'on' ? (STATE_TEXT[t.state] ?? t.state) : 'Off'}</span>
           </li>
           {t.reason !== null && (
@@ -720,6 +727,8 @@ function AlertsCard() {
 const weekday = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, {
     weekday: 'short',
+    day: 'numeric',
+    month: 'short',
     timeZone: 'UTC',
   })
 
@@ -739,9 +748,7 @@ function DaysCard() {
       {daily.data?.days.map((d) => (
         <div key={d.day} className={styles.group} role="group" aria-label={d.day}>
           <div className={styles.groupHead}>
-            <b>
-              {d.live ? 'Today' : weekday(d.day)} {d.day}
-            </b>
+            <b>{d.live ? 'Today' : weekday(d.day)}</b>
             {d.live && <span className={styles.muted}>so far</span>}
           </div>
           {d.lines.length > 0 ? (

@@ -337,7 +337,7 @@ describe('the Assistant tab', () => {
     )
     expect(screen.getByText('taught in a chat')).toBeTruthy()
     expect(screen.getByText("Sam won't name the portal.")).toBeTruthy()
-    const bot = await screen.findByText('Core’s bot')
+    const bot = await screen.findByText('State')
     expect(bot.nextElementSibling?.textContent).toBe('Off')
   })
 

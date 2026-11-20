@@ -51,8 +51,8 @@ export function SwitchLines(props: { restarting: boolean; error: CoreError | nul
     <>
       {props.restarting && (
         <p className={styles.ok} role="status">
-          Saved. Core restarts in a few seconds to apply it; the hub and the widget windows close
-          and open again.
+          Saved. Core restarts in a few seconds to apply it; the hub and the console close and open
+          again.
         </p>
       )}
       {props.error !== null && (
@@ -67,8 +67,11 @@ export function SwitchLines(props: { restarting: boolean; error: CoreError | nul
 /** A line view's value (`line`'s payload), as the table shows it. */
 const LineValue = z.object({ value: z.string() })
 
-/** A value that reads as a number, a time or an id ("82.4 kg", "07:30", "#3", "--"). */
-const NUMBER = /^([+\-−#]?\d|-+$)/
+/**
+ * A value that reads as a number, a time or an id, with at most one unit word ("82.4 kg", "07:30",
+ * "#3", "--"); a sentence that starts with a digit ("2 of 6 items checked off.") is words (#900).
+ */
+const NUMBER = /^([+\-−#]?\d\S*(\s\S*[^\s.])?|-+)$/
 
 /** A line view's value: in the number face when it is a number, else words in the UI face. */
 function Value({ value }: { value: string | undefined }) {

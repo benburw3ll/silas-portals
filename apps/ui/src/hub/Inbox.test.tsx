@@ -68,5 +68,7 @@ describe('the Inbox card', () => {
     await waitFor(() => {
       expect(sent).toEqual([{ path: '/v1/proposals/7/approve', body: '{"choice":"pause"}' }])
     })
+    // The note names the proposal it is about, not the next one under it (#897).
+    expect(await screen.findByText(/for 5 days” approved: paused/)).toBeTruthy()
   })
 })
