@@ -129,8 +129,9 @@ function HotkeyForm({
           maxLength={64}
           spellCheck={false}
           onChange={(e) => {
-            // "Saved." and a refusal are about the keys as they were sent (#819).
-            save.reset()
+            // "Saved." and a refusal are about the keys as they were sent (#819); a save in
+            // flight keeps its button busy.
+            if (!save.isPending) save.reset()
             setKeys(e.currentTarget.value)
           }}
         />
@@ -204,7 +205,7 @@ function ProfileForm({
   })
   /** An edit: "Saved." and a refusal were about the form as it was sent (#819). */
   const edited = () => {
-    save.reset()
+    if (!save.isPending) save.reset()
   }
   const set = <K extends keyof OwnerProfile>(key: K, value: OwnerProfile[K]) => {
     edited()

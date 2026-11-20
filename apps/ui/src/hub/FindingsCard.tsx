@@ -114,7 +114,7 @@ function FindingRow({
         </span>
         {asking && (
           <Button disabled={deleting} aria-label={`Yes, delete ${name}`} onClick={onDelete}>
-            Delete?
+            Yes, delete
           </Button>
         )}
         {/* The same button turns into Keep, so a second press on the same spot deletes nothing. */}

@@ -3,7 +3,7 @@ import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { Button, Card, ProgressBar, Stat, type Tone } from '@silas/ui'
 import { useState, type SyntheticEvent } from 'react'
-import { AiCaps, AiUsage, coreKey, useCoreGet, usd } from './api.ts'
+import { AiCaps, AiUsage, coreKey, Plugins, useCoreGet, usd } from './api.ts'
 import styles from './Hub.module.css'
 
 const USAGE = '/v1/ai/usage'
@@ -12,7 +12,7 @@ const CAPS = '/v1/ai/caps'
 /**
  * A cap's bar (#818): it fills as money is spent, so nothing spent is an empty bar and the cap is
  * a full one. Quiet under the warning line, amber from it, red at the cap; never green. A cap of
- * zero is reached with nothing spent.
+ * zero is the owner's own "off": a full bar, and quiet.
  */
 export function capBar(
   spent: number,
@@ -21,12 +21,23 @@ export function capBar(
 ): { value: number; tone: Tone; near: boolean } {
   const value = cap > 0 ? Math.min(100, Math.max(0, (spent / cap) * 100)) : 100
   const near = cap > 0 && spent >= (cap * warnPct) / 100
-  return { value, tone: spent >= cap ? 'bad' : near ? 'warn' : 'neutral', near }
+  const tone = cap <= 0 ? 'neutral' : spent >= cap ? 'bad' : near ? 'warn' : 'neutral'
+  return { value, tone, near }
+}
+
+/**
+ * A ledger source in the owner's words (#867): a portal's name for its id, Silas for the
+ * assistant's own calls, and null for any other key, which shows as it is.
+ */
+export function callerName(source: string, names: ReadonlyMap<string, string>): string | null {
+  return source === 'core:assistant' ? 'Silas' : (names.get(source) ?? null)
 }
 
 /** AI spend against the home's caps, from the ledger the caps count, and the caps to edit. */
 export function UsagePage() {
   const usage = useCoreGet(USAGE, AiUsage)
+  const loaded = useCoreGet('/v1/plugins', Plugins)
+  const names = new Map((loaded.data?.plugins ?? []).map((p) => [p.id, p.name]))
   const u = usage.data
   /** The bar's fill, its tone and, past the warning line, the line under it. */
   const bar = (spent: number, cap: number, warnPct: number) => {
@@ -72,12 +83,17 @@ export function UsagePage() {
           </Card>
           <Card title="Today by caller">
             <ul className={styles.list}>
-              {Object.entries(u.spend.todayBySource).map(([source, spent]) => (
-                <li key={source}>
-                  <span>{source}</span>
-                  <span>{usd(spent)}</span>
-                </li>
-              ))}
+              {/* By name, the largest first (#867); a key with no name shows as it is. */}
+              {Object.entries(u.spend.todayBySource)
+                .sort(([, a], [, b]) => b - a)
+                .map(([source, spent]) => (
+                  <li key={source}>
+                    <span>
+                      {callerName(source, names) ?? <span className={styles.num}>{source}</span>}
+                    </span>
+                    <span className={styles.num}>{usd(spent)}</span>
+                  </li>
+                ))}
               {Object.keys(u.spend.todayBySource).length === 0 && (
                 <li className={styles.muted}>No calls today. Silas is saving his pennies.</li>
               )}
@@ -140,6 +156,29 @@ function parseDraft(draft: CapsDraft): AiCaps | string {
   return { ...(caps as Omit<AiCaps, 'totalUsd'>), totalUsd: total }
 }
 
+/**
+ * What the form refuses before anything is sent (#865), in its own words: a cap below zero, or a
+ * warning share that isn't a whole number from 1 to 100. Null: core's own limits decide.
+ */
+export function outOfRange(caps: AiCaps): string | null {
+  for (const field of ['dailyUsd', 'monthlyUsd', 'totalUsd', 'callerDailyUsd'] as const) {
+    const value = caps[field]
+    if (value !== null && value < 0) return `${LABELS[field]}: can't be below 0.`
+  }
+  const pct = caps.warnPct
+  if (!Number.isInteger(pct) || pct < 1 || pct > 100) {
+    return `${LABELS.warnPct}: a whole number from 1 to 100.`
+  }
+  return null
+}
+
+/** Core's refusal with the field's label in place of its key, `AI cap "dailyUsd": …` (#865). */
+export function capsRefusal(message: string): string {
+  return message.replace(/^AI cap "(\w+)": /, (all, field: string) =>
+    Object.hasOwn(LABELS, field) ? `${LABELS[field as keyof CapsDraft]}: ` : all,
+  )
+}
+
 /** The caps a change raises, as "Monthly cap: $15.00 → $20.00". */
 function raises(before: AiCaps, after: AiCaps): string[] {
   const out: string[] = []
@@ -183,6 +222,11 @@ function CapsForm({ initial }: { initial: AiCaps }) {
       setInvalid(`${caps}: not a number.`)
       return
     }
+    const refused = outOfRange(caps)
+    if (refused !== null) {
+      setInvalid(refused)
+      return
+    }
     const patch: Partial<AiCaps> = {}
     for (const field of Object.keys(LABELS) as (keyof CapsDraft)[]) {
       if (draft[field] !== base[field]) Object.assign(patch, { [field]: caps[field] })
@@ -207,13 +251,16 @@ function CapsForm({ initial }: { initial: AiCaps }) {
                 onChange={(e) => {
                   const value = e.currentTarget.value
                   setPending(null)
-                  save.reset()
+                  setInvalid(null)
+                  // A save in flight keeps its button busy.
+                  if (!save.isPending) save.reset()
                   setDraft((d) => ({ ...d, [field]: value }))
                 }}
               />
             </label>
           ))}
         </div>
+        <p className={styles.hint}>Leave the total cap empty for none.</p>
         {pending === null ? (
           <div className={styles.actions}>
             <Button type="submit" variant="primary" disabled={save.isPending}>
@@ -227,7 +274,7 @@ function CapsForm({ initial }: { initial: AiCaps }) {
             )}
             {save.error !== null && (
               <span className={styles.error} role="alert">
-                {save.error.message}
+                {capsRefusal(save.error.message)}
               </span>
             )}
           </div>

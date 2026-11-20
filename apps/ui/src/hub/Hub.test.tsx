@@ -159,8 +159,9 @@ describe('the hub routes', () => {
 describe('a page change', () => {
   it('opens the new page at its top (#815)', async () => {
     await renderHub('#/silas')
-    const wall = screen.getByRole('main').parentElement as HTMLElement
+    const wall = screen.getByRole('main').parentElement!
     wall.scrollTop = 600
+    expect(wall.scrollTop).toBe(600)
     location.hash = '#/system'
     await screen.findByRole('heading', { name: 'System' })
     expect(wall.scrollTop).toBe(0)
