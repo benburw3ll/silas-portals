@@ -259,6 +259,13 @@ export function gitHubClient(
       res = await call(path, null)
       noteLimit(res)
     }
+    // A spent hourly or secondary limit is no "not for this token": the look fails and keeps the
+    // last view, rather than emptying a repository and announcing its runners gone.
+    const limited =
+      res.status === 429 ||
+      (res.status === 403 &&
+        (res.headers.get('x-ratelimit-remaining') === '0' || res.headers.has('retry-after')))
+    if (limited) throw new GitHubError(refusal(429, 0), res.status)
     if (missing.statuses.includes(res.status)) {
       if (missing.keepMs > 0) use.fresh.set(key, { etag: MISSING, body: 'null', at })
       return null
@@ -323,7 +330,9 @@ export function gitHubClient(
         `/repos/${repo}/commits/${sha}/check-runs?per_page=100`,
         RawChecks,
         StoredChecks,
-        { statuses: [403, 404, 422], keepMs: 0 },
+        // Kept ten minutes: a token without Checks would otherwise cost a call per pull request a
+        // minute. The key holds the commit, so a new push asks again at once.
+        { statuses: [403, 404, 422], keepMs: 10 * 60_000 },
       )
       return got?.checks ?? 'none'
     },

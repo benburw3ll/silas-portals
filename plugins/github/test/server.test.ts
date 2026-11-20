@@ -141,10 +141,12 @@ function fakeGitHub(s: Scenario) {
       return Promise.resolve(res)
     }
     if (s.status !== null) {
-      return answer(Response.json({ message: 'Bad credentials' }, { status: s.status }))
+      return answer(Response.json({ message: 'Refused' }, { status: s.status, headers: limit }))
     }
     const body = route(path)
-    if (typeof body === 'number') return answer(Response.json({}, { status: body }))
+    if (typeof body === 'number') {
+      return answer(Response.json({}, { status: body, headers: limit }))
+    }
     const etag = `"${createHash('sha1').update(JSON.stringify(body)).digest('hex')}"`
     if (headers.get('if-none-match') === etag) {
       return answer(new Response(null, { status: 304, headers: { etag, ...limit } }))
@@ -311,6 +313,20 @@ describe('github on the server', () => {
     expect((await t.call('github.status')).error).toBe('GitHub refused the token.')
     expect(t.lines.length).toBeGreaterThan(0)
     for (const text of [...t.lines, JSON.stringify(emitted)]) expect(text).not.toContain(TOKEN)
+  })
+
+  it('keeps the last view when the hourly limit is spent, and announces no runners gone', async () => {
+    const t = setup()
+    await t.poll()
+    const before = await t.call('github.status')
+    // The rest answers 304; only the runners' ask meets the spent limit (a 403, as GitHub sends).
+    t.s.left = 0
+    t.s.runners[ALPHA] = 403
+    expect(t.named(await t.poll(later(1)))).toEqual([])
+    const after = await t.call('github.status')
+    expect(after.error).toBe("GitHub's hourly limit is spent.")
+    expect(after.repos).toEqual(before.repos)
+    expect(after.totals).toEqual(before.totals)
   })
 
   it('without a token: needs setup, and the poll leaves GitHub alone', async () => {

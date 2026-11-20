@@ -162,4 +162,5 @@ export const runnersChanged = defineEvent({
     total: z.int().min(0),
     at: z.iso.datetime(),
   }),
+  retain: false,
 })
