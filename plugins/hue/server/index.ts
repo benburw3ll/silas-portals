@@ -376,7 +376,7 @@ export function huePlugin(opts: HueOptions = {}) {
         ;[g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
       }
       // Locked rooms (#489): each due light set back to the lock's colour, ended locks put back.
-      if (await roomLocks.step(ctx, bridge, g)) {
+      if (await roomLocks.step(ctx, bridge, g, lights)) {
         ;[g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
       }
       groups = g

@@ -16,12 +16,13 @@
 // lock's state and is then found changed, before the keep step sets it back. The wait is only a
 // skip inside the keep step of an active lock: nothing is scheduled, so nothing can land after
 // the lock ends, and the restore is untouched.
-// Kept lights (#656): a restore that gives up keeps the saved state of each light still
-// unreachable (and only those) in `hue_kept_lights`, written with the rows' delete, beside its
-// last reading. The poll puts one back once it is seen reachable still reading so, and drops the
-// row; a light reading anything else was changed since and is left as it is. A new lock takes a kept
-// state as its original and the row goes (the lock's snapshot owes it now). A row ends after a
-// week, so a lamp that never returns leaves nothing behind. Nothing else writes from it.
+// Kept lights (#656): a restore that gives up keeps the saved state of each light it was still
+// trying (unreachable or refused, reachable now or not) and not changed since, in
+// `hue_kept_lights`, written with the rows' delete, beside its last reading. The poll writes one
+// back while it is reachable and still reads so, and drops the row only once a later reading
+// shows it back, or changed since (then it is left as it is). A new lock takes a kept state as
+// its original and the row goes (the lock's snapshot owes it now). A row ends after a week, so a
+// lamp that never returns leaves nothing behind. Nothing else writes from it.
 // Logs and events carry room ids, light counts and times only: never names, keys or snapshots.
 import { createHash } from 'node:crypto'
 import { ActionError, type PluginContext } from '@silas/sdk'
@@ -52,7 +53,10 @@ const STUCK_AFTER = 3
 const MIN_PASSES = 3
 /** How long a light unreachable through its restore keeps its saved state (#656). */
 const KEEP_MS = 7 * 86_400_000
-/** Refused put-back writes before a kept light is left alone (its row stays until it ends). */
+/**
+ * Put-back writes (refused, or accepted and found changing nothing) before a kept light is left
+ * alone in this process; its row stays until it ends.
+ */
 const KEPT_TRIES = 3
 
 type Lock = typeof locks.$inferSelect
@@ -352,11 +356,15 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
    */
   const misses = new Map<string, { reading: string; count: number }>()
   /**
-   * Per restoring room, the lights whose last restore write failed or that were unreachable, and
-   * how many passes it has made. No entry: no pass yet in this process, so the next one sends
-   * every light that isn't back.
+   * Per restoring room, the lights whose last restore write failed or that were unreachable
+   * (`failed`) and those it sent (`sent`), each with its reading when the restore first tried it
+   * (failed passes in a row), and how many passes it has made. No entry: no pass yet in this
+   * process, so the next one sends every light that isn't back.
    */
-  const restores = new Map<string, { failed: Set<string>; passes: number }>()
+  const restores = new Map<
+    string,
+    { failed: Map<string, SnapLight>; sent: Map<string, SnapLight>; passes: number }
+  >()
   /**
    * Back after (#672), in memory only (a restart starts the waits again):
    * - `shown`: lights a keep step found showing their lock's state since that lock started here;
@@ -367,7 +375,10 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
   const shown = new Set<string>()
   const changedAt = new Map<string, number>()
   const watched = new Set<string>()
-  /** Per kept light (#656), the put-back writes the bridge refused in this process. */
+  /**
+   * Per kept light (#656), the put-back writes sent in this process (refused, or accepted and not
+   * yet read back). It goes with the row, and when a lock takes the light.
+   */
   const keptTries = new Map<string, number>()
 
   /** A new lock on these lights: what was seen of them before counts no more. */
@@ -376,6 +387,7 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
       misses.delete(id)
       shown.delete(id)
       changedAt.delete(id)
+      keptTries.delete(id)
     }
     watched.add(scope)
   }
@@ -481,7 +493,8 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
     const snapshot = snapshotOf(roomRow)
     const colour = rows.length > 0 ? oldest(rows).colour : '#ff0000'
     const before = restores.get(roomRow.room)
-    const failed = new Set<string>()
+    const failed = new Map<string, SnapLight>()
+    const sentTo = new Map<string, SnapLight>()
     let sent = 0
     let waiting = 0
     for (const [id, snap] of Object.entries(snapshot)) {
@@ -492,20 +505,22 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
       if (t.kind === 'none') continue
       if (before !== undefined && !before.failed.has(id) && !shows(light.state, t)) continue
       waiting++
+      const was = before?.failed.get(id) ?? snapOf(light.state)
       if (light.state.reachable !== false && (await put(bridge, id, restoreBody(snap)))) {
         sent++
         sentNow.add(id)
-      } else failed.add(id)
+        sentTo.set(id, was)
+      } else failed.set(id, was)
     }
-    restores.set(roomRow.room, { failed, passes: (before?.passes ?? 0) + 1 })
+    restores.set(roomRow.room, { failed, sent: sentTo, passes: (before?.passes ?? 0) + 1 })
     if (waiting > 0) ctx.log.info({ room: roomRow.room, sent, waiting }, 'room being put back')
     return { sent, waiting }
   }
 
   /**
-   * The room's rows go, once it is back or its restore's time ran out. A light still unreachable
-   * when it ran out keeps its saved state (#656) in the same batch, so the rows never go without
-   * it. A light kept already keeps its older state.
+   * The room's rows go, once it is back or its restore's time ran out. A light the restore was
+   * still trying when it ran out keeps its saved state (#656) in the same batch, so the rows never
+   * go without it. A light kept already keeps its older state.
    */
   async function finish(
     ctx: PluginContext,
@@ -557,13 +572,16 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
   }
 
   /**
-   * The kept lights (#656): each row past its end goes; a light in any lock's snapshot is that
-   * lock's to put back and waits; one the bridge no longer has goes; an unreachable one waits.
-   * A reachable one that still reads as it did when kept (what the lock left on it) is written
-   * back to its saved state; one that reads anything else was changed since and is left as it
-   * is. Its row goes once the write is accepted or it needs none. A refused write keeps the row
-   * (so a later lock still takes the saved state, never the red) and is tried again on the next
-   * polls, at most KEPT_TRIES times a process. Answers whether it wrote a light.
+   * The kept lights (#656). A row past its end goes, and so does one that doesn't read (with a
+   * warning). A light in any lock's snapshot is that lock's to put back and waits; so does one
+   * this reading doesn't list (only its end drops a row) or that is unreachable. A light that
+   * reads as its saved state is back, and one that reads neither so nor as it did when kept (what
+   * the lock left on it) was changed since and is left as it is: either way its row goes. One
+   * still reading as when kept is written its saved state and keeps its row, since an accepted
+   * write is not an applied one (a lost radio message): only a later reading drops it. Every
+   * write, refused or accepted, counts: after KEPT_TRIES in this process the light is left as it
+   * is, and its row stays until it ends, so a later lock still takes the saved state, never the
+   * lock's colour. Answers whether it wrote a light.
    */
   async function putBackKept(
     ctx: PluginContext,
@@ -575,6 +593,7 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
     const now = ctx.now().getTime()
     const done: string[] = []
     let expired = 0
+    let unreadable = 0
     let sent = 0
     let failed = 0
     for (const row of kept) {
@@ -583,34 +602,40 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
         expired++
         continue
       }
-      if (inSnapshot.has(row.light)) continue
-      const light = lights[row.light]
       const snap = keptSnapOf(row)
       const seen = SnapLightSchema.safeParse(row.seen)
-      if (light !== undefined && snap !== undefined && seen.success) {
-        if (light.state.reachable === false) continue
-        if (!restored(light.state, snap) && restored(light.state, snapOf(seen.data))) {
-          const tries = keptTries.get(row.light) ?? 0
-          if (tries >= KEPT_TRIES) continue
-          if (!(await put(bridge, row.light, restoreBody(snap)))) {
-            keptTries.set(row.light, tries + 1)
-            failed++
-            continue
-          }
-          sent++
-        }
+      if (snap === undefined || !seen.success) {
+        done.push(row.light)
+        unreadable++
+        continue
       }
-      keptTries.delete(row.light)
-      done.push(row.light)
+      const light = lights[row.light]
+      if (inSnapshot.has(row.light) || light === undefined || light.state.reachable === false) {
+        continue
+      }
+      if (restored(light.state, snap) || !restored(light.state, snapOf(seen.data))) {
+        done.push(row.light)
+        continue
+      }
+      const tries = keptTries.get(row.light) ?? 0
+      if (tries >= KEPT_TRIES) continue
+      keptTries.set(row.light, tries + 1)
+      if (await put(bridge, row.light, restoreBody(snap))) sent++
+      else failed++
+      if (tries + 1 === KEPT_TRIES) {
+        ctx.log.info({ tries: KEPT_TRIES }, 'a kept light does not take its state')
+      }
     }
-    if (failed > 0) ctx.log.info({ failed }, 'kept lights not put back yet')
+    if (unreadable > 0) ctx.log.warn({ unreadable }, 'kept lights that do not read are dropped')
+    if (sent > 0 || failed > 0) ctx.log.info({ sent, failed }, 'kept lights being put back')
     if (done.length === 0) return sent > 0
     try {
       await ctx.db.delete(keptLights).where(inArray(keptLights.light, done))
-      ctx.log.info({ dropped: done.length, sent, expired }, 'kept lights done')
+      for (const id of done) keptTries.delete(id)
+      ctx.log.info({ dropped: done.length, expired }, 'kept lights done')
     } catch (err) {
-      // The rows stay: the next poll finds those lights back and only drops them. The rest of the
-      // poll's lock step still runs.
+      // The rows stay: the next poll reads those lights again and only drops them. The rest of
+      // the poll's lock step still runs.
       ctx.log.warn({ error: err instanceof Error ? err.name : typeof err }, 'kept lights stay')
     }
     return sent > 0
@@ -771,10 +796,13 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
         // room's when one is given too.
         const members = [...(listed ?? []), ...(g?.lights ?? [])]
         const kept = new Map<string, SnapLight>()
+        let unreadable = 0
         for (const k of await ctx.db.select().from(keptLights)) {
           const snap = keptSnapOf(k)
-          if (snap !== undefined && Date.parse(k.until) > now.getTime()) kept.set(k.light, snap)
+          if (snap === undefined) unreadable++
+          else if (Date.parse(k.until) > now.getTime()) kept.set(k.light, snap)
         }
+        if (unreadable > 0) ctx.log.warn({ unreadable }, 'kept lights that do not read: left out')
         const snapshot: Record<string, SnapLight> = {}
         const fromKept: string[] = []
         for (const id of members) {
@@ -844,15 +872,16 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
     /**
      * The poll's step, after the holds and before the on-for times: ends locks older than 20
      * hours, keeps each locked room's due lights, and puts back each room whose last lock ended.
-     * Answers whether it changed a light.
+     * `seen` is the poll's own reading. Answers whether it changed a light.
      */
-    step: (ctx: PluginContext, bridge: HueBridge, groups: Groups) =>
+    step: (ctx: PluginContext, bridge: HueBridge, groups: Groups, seen: Lights) =>
       serial(async (): Promise<boolean> => {
         const roomRows = await ctx.db.select().from(lockRooms)
         const kept = await ctx.db.select().from(keptLights)
         if (roomRows.length === 0 && kept.length === 0) return false
-        // Read in turn, so a lock or an unlock that ran meanwhile is seen.
-        const lights = await bridge.lights()
+        // With a lock's rows, read in turn, so a lock or an unlock that ran meanwhile is seen.
+        // With kept lights only, the poll's reading does: a lock meanwhile would have rows.
+        const lights = roomRows.length > 0 ? await bridge.lights() : seen
         const now = ctx.now().getTime()
         let changed = false
         if (kept.length > 0) {
@@ -928,14 +957,18 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
           // was down all that time gets its passes first.
           const others = (id: string) => holding.heldElsewhere(rr.room, id)
           if (now >= until && (restores.get(rr.room)?.passes ?? 0) >= MIN_PASSES) {
-            // Each light still unreachable and not back keeps its saved state (#656); one
-            // another lock holds is that lock's to put back. Its last reading (what the lock left
-            // on it, whichever lock's colour) is kept beside it, to tell a change on its return.
+            // Each light the last pass was still trying (unreachable, refused, or sent and not
+            // read back yet; reachable now or not) and not back keeps its saved state (#656); one
+            // another lock holds is that lock's to put back. One that reads otherwise than when
+            // the restore first tried it was changed since (by hand) and is left as it is set.
+            // Its last reading (what the lock left on it, whichever lock's colour) is kept beside
+            // it, to tell a change later.
+            const trying = restores.get(rr.room)
             const keep = Object.entries(snapshotOf(rr)).flatMap(([id, snap]) => {
               const l = lights[id]
-              if (l?.state.reachable !== false || others(id) || restored(l.state, snap)) return []
-              // A white-only light that was off was never written: nothing to put back.
-              if (targetOf(snap, l, '#ff0000').kind === 'none') return []
+              const was = trying?.failed.get(id) ?? trying?.sent.get(id)
+              if (l === undefined || was === undefined || others(id)) return []
+              if (restored(l.state, snap) || !restored(l.state, was)) return []
               return [{ id, snap, seen: snapOf(l.state) }]
             })
             await finish(ctx, rr.room, true, keep)

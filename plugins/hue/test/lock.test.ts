@@ -703,6 +703,8 @@ describe('back after with two holders (#672)', () => {
 
 describe('a light unreachable through its restore (#656)', () => {
   const ORIGINAL = { on: true, bri: 200, colormode: 'ct', ct: 300, xy: [0.45, 0.41] }
+  // What 21 reads once put back (the lock's red write leaves its ct field as it was).
+  const BACK = { colormode: 'ct', ct: 300 }
   const DAY = 24 * 60
 
   /** Room A locked at once, light 21 unplugged, unlocked at 1 and given up on at 12. */
@@ -711,19 +713,16 @@ describe('a light unreachable through its restore (#656)', () => {
     await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
     expect(s.state('21').xy).toEqual(RED)
     s.state('21').reachable = false
-    // Light 23 is reachable but never takes its restore: not kept (no write every poll).
-    s.bridge.refuse.add('/lights/23/state')
     await s.run('hue.unlock', { key: KEY_A }, at(1))
     await s.poll(at(2))
     await s.poll(at(3))
     await s.poll(at(12))
-    s.bridge.refuse.delete('/lights/23/state')
     expect(await s.db.select().from(lockRooms)).toEqual([])
     expect(await s.db.select().from(locks)).toEqual([])
     return s
   }
 
-  it('keeps only the unreachable light, and puts it back once when it returns', async () => {
+  it('keeps the unreachable light, puts it back when it returns, and drops the row once read back', async () => {
     const s = await givenUp()
     const kept = await s.db.select().from(keptLights)
     expect(kept.map((k) => [k.light, k.snapshot])).toEqual([['21', ORIGINAL]])
@@ -732,19 +731,51 @@ describe('a light unreachable through its restore (#656)', () => {
     await s.poll(at(DAY))
     expect(s.putsSince(n)).toEqual([])
     expect(await s.db.select().from(keptLights)).toHaveLength(1)
-    // Back, still showing the lock's red: one write to its state from before the lock.
+    // Back, still showing the lock's red: one write to its state from before the lock. The row
+    // stays until a reading shows the write took.
     s.state('21').reachable = true
     n = s.puts().length
     await s.poll(at(DAY + 1))
     expect(s.putsSince(n).map((c) => [c.path, c.body])).toEqual([
       ['/lights/21/state', { on: true, bri: 200, ct: 300, transitiontime: 20 }],
     ])
-    expect(s.state('21').ct).toBe(300)
-    expect(await s.db.select().from(keptLights)).toEqual([])
-    // Dropped: a later poll writes it no more.
+    expect(s.state('21')).toMatchObject(BACK)
+    expect(await s.db.select().from(keptLights)).toHaveLength(1)
+    // Read back: the row goes with no write, and a later poll writes it no more.
     n = s.puts().length
     await s.poll(at(DAY + 2))
+    expect(await s.db.select().from(keptLights)).toEqual([])
+    await s.poll(at(DAY + 3))
     expect(s.putsSince(n)).toEqual([])
+  })
+
+  it('keeps each light the restore was still trying, reachable or not, unless changed by hand since', async () => {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', lights: ['25'], key: KEY_A, fadeMinutes: 0 })
+    s.state('21').reachable = false
+    // 22 and 23 refuse their restore; 25 accepts its writes and doesn't take them.
+    s.bridge.refuse.add('/lights/22/state')
+    s.bridge.refuse.add('/lights/23/state')
+    s.bridge.ignorePuts = true
+    await s.run('hue.unlock', { key: KEY_A }, at(1))
+    // 22 is changed by hand after its restore write failed: it stays as it is set.
+    s.state('22').bri = 30
+    await s.poll(at(2))
+    await s.poll(at(3))
+    // 21 comes back on the poll that gives up, still red.
+    s.state('21').reachable = true
+    await s.poll(at(12))
+    expect(await s.db.select().from(locks)).toEqual([])
+    const kept = await s.db.select().from(keptLights)
+    expect(kept.map((k) => k.light).sort()).toEqual(['21', '23', '25'])
+    // Once the bridge takes the writes, each kept light goes back; 22 is left as it was set.
+    s.bridge.refuse.clear()
+    s.bridge.ignorePuts = false
+    await s.poll(at(13))
+    expect(s.state('21')).toMatchObject(BACK)
+    expect(s.state('23')).toMatchObject({ bri: 180, ct: 366 })
+    expect(s.state('25').xy).toEqual([0.2, 0.3])
+    expect(s.state('22').bri).toBe(30)
   })
 
   it('leaves a light changed by hand after it returned as it was set, and drops the row', async () => {
@@ -758,9 +789,25 @@ describe('a light unreachable through its restore (#656)', () => {
     expect(await s.db.select().from(keptLights)).toEqual([])
   })
 
-  it('drops a kept state after a week when its light never returns, with nothing written', async () => {
+  it('drops a kept state only at its end, and one that does not read at once, with a warning', async () => {
     const s = await givenUp()
     const n = s.puts().length
+    // Missing from one reading is not gone: the row stays.
+    const lamp = s.bridge.light('21')
+    delete s.bridge.state.lights['21']
+    await s.db.insert(keptLights).values({
+      light: '22',
+      snapshot: { on: 'yes' } as never,
+      seen: { on: true },
+      keptAt: T0.toISOString(),
+      until: at(DAY).now.toISOString(),
+    })
+    await s.poll(at(60))
+    expect((await s.db.select().from(keptLights)).map((k) => k.light)).toEqual(['21'])
+    expect(s.lines).toContainEqual(
+      expect.objectContaining({ level: 'warn', obj: { unreadable: 1 } }),
+    )
+    s.bridge.state.lights['21'] = lamp
     await s.poll(at(12 + 7 * DAY - 1))
     expect(await s.db.select().from(keptLights)).toHaveLength(1)
     await s.poll(at(12 + 7 * DAY))
@@ -785,16 +832,97 @@ describe('a light unreachable through its restore (#656)', () => {
     expect(s.state('21').colormode).toBe('ct')
   })
 
-  it('keeps the row when the write back is refused, and puts the light back on a later poll', async () => {
+  it('tries a refused write back at most three times a process, keeping the row', async () => {
     const s = await givenUp()
     s.state('21').reachable = true
     s.bridge.refuse.add('/lights/21/state')
-    await s.poll(at(DAY))
+    const n = s.puts().length
+    for (const m of [0, 1, 2, 3]) await s.poll(at(DAY + m))
+    // Three refused tries, then none; the row stays for a later lock or a later process.
+    expect(s.putsSince(n)).toHaveLength(3)
     expect(s.state('21').xy).toEqual(RED)
     expect(await s.db.select().from(keptLights)).toHaveLength(1)
     s.bridge.refuse.delete('/lights/21/state')
+    await s.poll(at(DAY + 4))
+    expect(s.putsSince(n)).toHaveLength(3)
+    // A restarted core tries again, and the row goes once the light reads back.
+    const again = setup({ bridge: s.bridge, db: s.db })
+    await again.poll(at(DAY + 5))
+    expect(s.state('21')).toMatchObject(BACK)
+    await again.poll(at(DAY + 6))
+    expect(await s.db.select().from(keptLights)).toEqual([])
+  })
+
+  it('keeps the row while an accepted write changes nothing, and a light kept again gets its tries again', async () => {
+    const s = await givenUp()
+    s.state('21').reachable = true
+    s.bridge.ignorePuts = true
+    const n = s.puts().length
+    for (const m of [0, 1, 2, 3]) await s.poll(at(DAY + m))
+    // Accepted three times and still red: no more writes, and the saved state stays.
+    expect(s.putsSince(n)).toHaveLength(3)
+    expect(s.state('21').xy).toEqual(RED)
+    expect(await s.db.select().from(keptLights)).toHaveLength(1)
+    // A lock on it saves the kept state, not the red, and takes the row.
+    s.bridge.ignorePuts = false
+    await s.run('hue.lock', { lights: ['21'], key: KEY_B, fadeMinutes: 0 }, at(DAY + 4))
+    const set = (await s.db.select().from(lockRooms)).find((r) => r.room.startsWith('set-'))
+    expect(set?.snapshot).toEqual({ '21': ORIGINAL })
+    expect(await s.db.select().from(keptLights)).toEqual([])
+    // Unplugged through that lock's restore too: kept again, and put back when it returns.
+    s.state('21').reachable = false
+    await s.run('hue.unlock', { key: KEY_B }, at(DAY + 5))
+    for (const m of [6, 7, 16]) await s.poll(at(DAY + m))
+    expect(await s.db.select().from(lockRooms)).toEqual([])
+    expect(await s.db.select().from(keptLights)).toHaveLength(1)
+    s.state('21').reachable = true
+    await s.poll(at(DAY + 17))
+    expect(s.state('21')).toMatchObject(BACK)
+  })
+
+  it("puts back a kept light that showed another lock's colour", async () => {
+    const s = setup()
+    await s.run('hue.lock', { lights: ['21'], key: KEY_B, fadeMinutes: 0, colour: '#0000ff' })
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 }, at(1))
+    // The older lock's blue shows on 21, not room A's red.
+    const blue = s.state('21').xy
+    expect(blue).not.toEqual(RED)
+    s.state('21').reachable = false
+    await s.run('hue.unlock', { key: KEY_A }, at(2))
+    await s.run('hue.unlock', { key: KEY_B }, at(2))
+    for (const m of [3, 4, 13]) await s.poll(at(m))
+    expect(await s.db.select().from(lockRooms)).toEqual([])
+    const [k] = await s.db.select().from(keptLights)
+    expect(k?.seen.xy).toEqual(blue)
+    s.state('21').reachable = true
+    await s.poll(at(DAY))
+    expect(s.state('21')).toMatchObject(BACK)
+  })
+
+  it('runs the rest of the lock step when dropping kept rows fails, and drops them later', async () => {
+    const s = await givenUp()
+    await s.run('hue.lock', { room: '8', key: KEY_B, fadeMinutes: 0 }, at(DAY))
+    s.state('21').reachable = true
     await s.poll(at(DAY + 1))
-    expect(s.state('21').ct).toBe(300)
+    expect(s.state('21')).toMatchObject(BACK)
+    const broken = new Proxy(s.db, {
+      get: (t, p, r) =>
+        p === 'delete'
+          ? (table: typeof keptLights) => {
+              if (table === keptLights) throw new Error('disk full')
+              return t.delete(table)
+            }
+          : (Reflect.get(t, p, r) as unknown),
+    })
+    // Room B's light is changed while 21 reads back: the failed drop doesn't stop its keep step.
+    s.state('25').on = false
+    await s.poll({ ...at(DAY + 2), db: broken })
+    expect(await s.db.select().from(keptLights)).toHaveLength(1)
+    expect(s.state('25').on).toBe(true)
+    expect(s.lines).toContainEqual(
+      expect.objectContaining({ level: 'warn', msg: 'kept lights stay' }),
+    )
+    await s.poll(at(DAY + 3))
     expect(await s.db.select().from(keptLights)).toEqual([])
   })
 })

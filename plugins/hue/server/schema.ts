@@ -1,6 +1,8 @@
 // Hue's tables (ADR-0012). hue_onsince: when each room or zone was last seen turning on. The
 // poll keeps it: a row exists while any light in the room is on, and goes when the room is seen
-// off. The bridge's group ids and names only.
+// off. The bridge's group ids and names only. hue_holds: hue.lightFor's rooms (#160).
+// hue_locks and hue_lock_rooms: room and set locks with their snapshots (#489, #642).
+// hue_kept_lights: saved states a lock's restore gave up on, until put back or a week (#656).
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 export const onSince = sqliteTable('hue_onsince', {
@@ -71,10 +73,10 @@ export const locks = sqliteTable('hue_locks', {
 })
 
 /**
- * A light's saved state kept after its restore gave up while it was unreachable (#656): one row
- * per light id, until the poll sees it reachable again (then it is put back, if it still reads as
- * it did when kept, and the row goes), a new lock takes it as its original, or `until` passes.
- * Ids, times and numbers only.
+ * A light's saved state kept after its restore gave up while still trying it (#656): one row per
+ * light id, until a poll reads the light back as that state (it is written back while it still
+ * reads as it did when kept) or changed since, a new lock takes it as its original, or `until`
+ * passes. Ids, times and numbers only.
  */
 export const keptLights = sqliteTable('hue_kept_lights', {
   /** The bridge's light id. */
