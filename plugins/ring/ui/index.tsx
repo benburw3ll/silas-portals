@@ -529,7 +529,8 @@ function useLive(): { state: LiveState; start: (cameraId: string) => void; stop:
         setState((s) => (s.status === 'starting' ? { status: 'on', stream: s.stream } : s))
       },
       (err: unknown) => {
-        failed(err instanceof Error ? err.message : String(err))
+        // Core's own words for a refusal it explains; never a browser's error text.
+        failed(failureText(err, 'It could not start. Try again in a moment.'))
       },
     )
   }
@@ -910,6 +911,11 @@ function SignInCard({ connect }: { connect: boolean }) {
           submit()
         }}
       >
+        {step === null && (
+          <p style={{ ...muted, margin: '0 0 8px' }}>
+            Your email and password go to Ring only and are not kept.
+          </p>
+        )}
         {step === null ? (
           <>
             <label style={{ ...muted, display: 'block', margin: '0 0 6px' }}>
