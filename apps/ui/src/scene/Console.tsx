@@ -42,12 +42,14 @@ function RowValue({ portal }: { portal: Portal }) {
   const value = rowValue(portal)
   const figure = isFigure(value)
   const shown = figure ? value : shortenWords(value, RAIL_VALUE_CHARS)
+  // The whole on hover whenever the row may not show it all: cut, or one word over the budget.
+  const whole = value.length > RAIL_VALUE_CHARS
   return (
     <span
       className={figure ? `${styles.value} ${styles.num}` : styles.value}
       data-tone={portal.state.tone}
       data-text={figure ? 'figure' : 'sentence'}
-      title={shown === value ? undefined : value}
+      title={whole ? value : undefined}
     >
       {figure ? value : <LineText text={shown} />}
     </span>

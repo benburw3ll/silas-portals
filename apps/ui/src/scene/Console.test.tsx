@@ -144,14 +144,18 @@ describe('the console (#697)', () => {
 
   it('shows a value whole or cut between words with the whole on hover, numbers in the number face, and never cuts a name (#749)', async () => {
     const sentence = 'Polished 2 of 5 Zorbulons since breakfast, as last seen.'
-    const values = { 'portal-a': sentence, 'portal-b': '182.4 lb' }
+    const word = 'Zorbulonificationalisticexpialidocious'
+    const values = { 'portal-a': sentence, 'portal-b': '182.4 lb', 'portal-d': word }
     const names = { 'portal-a': 'Zorbulon Workshop' }
     renderConsole({ views: true, values, names, kept: ['portal-a'] })
     await waitFor(() => {
       expect(rows()).toHaveLength(21)
     })
     const valueOf = (row: HTMLElement) => row.querySelector('[data-text]')
-    const [a, b] = [nth(rows(), 0), nth(rows(), 1)]
+    const [a, b, d] = [nth(rows(), 0), nth(rows(), 1), nth(rows(), 3)]
+    // One word over the budget stays whole (never cut inside), with the whole as its title.
+    expect(valueOf(d)?.textContent).toBe(word)
+    expect(valueOf(d)?.getAttribute('title')).toBe(word)
     // A sentence: the UI face, cut between words to one row's width, the whole as its title,
     // and only the numbers inside it in the number face.
     expect(valueOf(a)?.getAttribute('data-text')).toBe('sentence')

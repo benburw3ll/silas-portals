@@ -226,7 +226,7 @@ button.ticker {
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden auto;
   scrollbar-color: var(--wb-track) transparent;
   scrollbar-width: thin;
 }

@@ -103,8 +103,8 @@
   -webkit-line-clamp: 2;
 }
 
-/* A sentence-length line (#749): the UI face at 13 px, two lines at most (an 80 px tile holds
-   them), cut between words, never inside one; the whole text is the title. */
+/* A sentence-length line (#749): the UI face at 13 px, two lines at most (two lines of 15 px in
+   the 80 px tile's 30 px body), cut between words, never inside one; the whole text is the title. */
 .sentence {
   display: -webkit-box;
   flex: 1;
@@ -112,7 +112,7 @@
   overflow: hidden;
   font-size: 13px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.15;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
