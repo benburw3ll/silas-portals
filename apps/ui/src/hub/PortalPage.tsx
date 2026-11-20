@@ -104,7 +104,10 @@ export function PortalPage({ id }: { id: string }) {
 
 /** A plugin's step or cause with its `backticked` parts in the code face, without the backticks. */
 function Backticked({ text }: { text: string }) {
-  return text.split('`').map((part, i) => (i % 2 === 1 ? <code key={i}>{part}</code> : part))
+  const parts = text.split('`')
+  // An unmatched backtick stays a backtick: the text after it is not code.
+  if (parts.length % 2 === 0) parts.splice(-2, 2, `${parts.at(-2) ?? ''}\`${parts.at(-1) ?? ''}`)
+  return parts.map((part, i) => (i % 2 === 1 ? <code key={i}>{part}</code> : part))
 }
 
 function Detail(props: {
