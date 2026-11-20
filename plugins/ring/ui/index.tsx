@@ -212,6 +212,8 @@ export default function Widget() {
   const line = statusLine(data)
   // Ring down or signed out: its note or the sign-in card takes the still's place.
   const troubled = status === 'down' || status === 'reauth_needed' || status === 'signed_out'
+  // Ring wants a sign-in: its card is the body's one action, so no button row and no age badge.
+  const signingIn = status === 'reauth_needed' || status === 'signed_out'
   const moreEvents = (data?.events.length ?? 0) > SHOWN
 
   const goLive = () => {
@@ -243,12 +245,14 @@ export default function Widget() {
       subtitle={<span style={toneText(line.tone)}>{line.text}</span>}
       actions={
         <>
-          <StaleBadge
-            updatedAt={data?.updatedAt == null ? null : new Date(data.updatedAt)}
-            staleAfterMs={5 * 60_000}
-            offline={offline}
-            now={now}
-          />
+          {!signingIn && (
+            <StaleBadge
+              updatedAt={data?.updatedAt == null ? null : new Date(data.updatedAt)}
+              staleAfterMs={5 * 60_000}
+              offline={offline}
+              now={now}
+            />
+          )}
           {live.state.status === 'on' && <Chip tone="info">Live</Chip>}
         </>
       }
@@ -311,7 +315,7 @@ export default function Widget() {
           onPlay={play}
         />
       )}
-      {data !== undefined && (
+      {data !== undefined && !signingIn && (
         // One primary action per view: while live view runs, its Stop is the primary.
         <div style={{ ...row, marginTop: 10 }}>
           {!liveOn && (
@@ -388,12 +392,17 @@ function CameraCard(props: {
 }) {
   const { camera } = props
   const snap = useSnapshot(camera.snapshot?.id ?? null)
+  // No snapshot taken yet: the caption in the corner says so, and nothing is loading (#856).
   const note =
     snap.src !== null
       ? null
-      : (camera.snapshot === null && !props.ok) || snap.failed
-        ? 'Snapshot unavailable'
-        : 'Loading snapshot…'
+      : camera.snapshot === null
+        ? props.ok
+          ? null
+          : 'Snapshot unavailable'
+        : snap.failed
+          ? 'Snapshot unavailable'
+          : 'Loading snapshot…'
   return (
     <div
       onClick={props.onClick}
@@ -870,7 +879,8 @@ function SignInCard({ connect }: { connect: boolean }) {
             setPassword('')
             setCode('')
             setStep(null)
-            setMessage({ text: 'Signed in to Ring.', tone: 'good' })
+            // Plain, not green: colour is for what is wrong or waits.
+            setMessage({ text: 'Signed in to Ring.', tone: 'neutral' })
             break
           case 'code_needed':
             setCode('')
