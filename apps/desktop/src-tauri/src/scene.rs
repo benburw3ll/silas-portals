@@ -55,9 +55,11 @@ pub(crate) const REOPENS_MAX: usize = 3;
 pub(crate) const REOPENS_WITHIN: Duration = Duration::from_secs(60);
 /// The scene's hub shows once its page has loaded, or after this anyway.
 const HUB_SHOW_AFTER: Duration = Duration::from_millis(300);
-/// The hub screen's window colour before its page paints: the panel's iron, `--scene-iron` in
-/// apps/ui/src/hub/Hub.module.css.
-const HUB_IRON: tauri::window::Color = tauri::window::Color(0x18, 0x14, 0x1d, 0xff);
+/// An opaque scene window's colour before its page paints (#890): the console's window colour
+/// (`--wb-window-bg` in packages/ui/src/styles/tokens.css) without its alpha, which the hub's
+/// plate (apps/ui/src/hub/HubSkin.module.css), a portal's page (apps/ui/src/screen.module.css)
+/// and hub.html's body paint too, so a window opening never shows another colour first.
+const CONSOLE_SURFACE: tauri::window::Color = tauri::window::Color(0x0d, 0x0d, 0x11, 0xff);
 /// The smallest place the collection opens in (logical px): its preview column, two tile columns
 /// and a few rows (Collection.tsx).
 const MIN_COLLECTION: (f64, f64) = (420.0, 300.0);
@@ -301,9 +303,9 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 /// Placing the scene's windows (apply), one at a time: some callers (scene_rects, a display
 /// change) do not take ONE_AT_A_TIME. Never taken on the main thread.
 static APPLY: Mutex<()> = Mutex::new(());
-/// The focus view's webview colour on the stage: see-through. On the hub screen it
-/// is HUB_IRON until its page paints (#468): a rectangle with no region takes every click on it,
-/// so it is never an invisible window, as the hub's is not.
+/// The focus view's webview colour on the stage: see-through. On the hub screen it is
+/// CONSOLE_SURFACE until its page paints (#468): a rectangle with no region takes every click on
+/// it, so it is never an invisible window, as the hub's is not.
 const CLEAR: tauri::window::Color = tauri::window::Color(0, 0, 0, 0);
 /// Opening, reopening, falling back and core going: one at a time, so two never race for the
 /// `scene` label. Taken by the public entry points only, never twice on one thread.
@@ -624,18 +626,18 @@ fn apply_now(app: &AppHandle) {
     let f = focus.and_then(|p| app.get_webview_window(&format!("{WIDGET_PREFIX}{p}")));
     if let Some(f) = f.as_ref().filter(|_| place == FocusPlace::Screen) {
         // The portal's page (#468): the screen's rect, rectangular, no region, opaque.
-        let _ = AsRef::<tauri::Webview>::as_ref(f).set_background_color(Some(HUB_IRON));
+        let _ = AsRef::<tauri::Webview>::as_ref(f).set_background_color(Some(CONSOLE_SURFACE));
         place_at(app, f, geo::scene_physical(&m, &plan.screen));
     } else if let Some(f) = f.as_ref().filter(|_| place == FocusPlace::Pane) {
         // In the console's pane (#695): the pane's rect whole, rectangular, no region, opaque,
         // never a see-through window before its page paints.
-        let _ = AsRef::<tauri::Webview>::as_ref(f).set_background_color(Some(HUB_IRON));
+        let _ = AsRef::<tauri::Webview>::as_ref(f).set_background_color(Some(CONSOLE_SURFACE));
         place_at(app, f, geo::scene_physical(&m, &plan.interior));
     } else if let Some(f) = f {
         if matches!(place, FocusPlace::Slot(_)) {
             // Under a slot (#472): a rectangle with no region over the desktop takes every click
             // on it, so it is opaque, never a see-through window before its page paints.
-            let _ = AsRef::<tauri::Webview>::as_ref(&f).set_background_color(Some(HUB_IRON));
+            let _ = AsRef::<tauri::Webview>::as_ref(&f).set_background_color(Some(CONSOLE_SURFACE));
         }
         // In the stage, or under a slot (#472): moved first, then capped in the new monitor's
         // pixels: a move across a scale change resizes the window by itself. Under a slot, the
@@ -1288,14 +1290,14 @@ pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), 
     let minted = core.mint("window:hub", &["admin"]).map_err(fail)?;
     // The scene's mode (#393): the plain hub's pages on an opaque panel, with a close control.
     let url = WebviewUrl::App(format!("hub.html#/{page}?scene=1").into());
-    // Opaque, in the panel's iron (Hub.module.css): a rectangle with no region takes every click
-    // on it, so a page still loading when the window shows (HUB_SHOW_AFTER) must not be an
-    // invisible window over the desktop.
+    // Opaque, in the colour of the hub's plate (CONSOLE_SURFACE, #890): a rectangle with no
+    // region takes every click on it, so a page still loading when the window shows
+    // (HUB_SHOW_AFTER) must not be an invisible window over the desktop.
     let w = windows::builder(app, HUB, url, Some((&core, &minted.token)))
         .title("Silas Portals")
         .decorations(false)
         .transparent(false)
-        .background_color(HUB_IRON)
+        .background_color(CONSOLE_SURFACE)
         .shadow(false)
         .resizable(false)
         .skip_taskbar(true)
@@ -1680,13 +1682,13 @@ fn open_card(
     let label = card_label(slot);
     let minted = core.mint("window:slot", &[&format!("plugin:{plugin}")])?;
     let url = WebviewUrl::App(format!("widget.html#/{plugin}?view=slot&card={view}").into());
-    // Opaque, in the scene's iron until the card paints: a rectangle with no region takes every
-    // click on it, so it is never an invisible window over the desktop.
+    // Opaque, in the console's surface until the card paints (#890): a rectangle with no region
+    // takes every click on it, so it is never an invisible window over the desktop.
     let w = windows::builder(app, &label, url, Some((&core, &minted.token)))
         .title(format!("Silas Portals: {plugin} card"))
         .decorations(false)
         .transparent(false)
-        .background_color(HUB_IRON)
+        .background_color(CONSOLE_SURFACE)
         .shadow(false)
         .resizable(false)
         .skip_taskbar(true)
@@ -2068,8 +2070,8 @@ fn reconcile_kept(app: &AppHandle) {
             Ok(token) => {
                 if let Some(w) = app.get_webview_window(&label) {
                     // A rectangle with no region takes every click on it: opaque until it paints.
-                    let _ =
-                        AsRef::<tauri::Webview>::as_ref(&w).set_background_color(Some(HUB_IRON));
+                    let _ = AsRef::<tauri::Webview>::as_ref(&w)
+                        .set_background_color(Some(CONSOLE_SURFACE));
                 }
                 if let Some(k) = state(app).kept.iter_mut().find(|k| &k.plugin == plugin) {
                     k.token = Some(token);
@@ -3162,5 +3164,43 @@ mod tests {
         assert_eq!((r.width, r.height), (480.0, 360.0));
         assert_eq!(r.x, plan.zone.right() + 16.0);
         assert_eq!(r.bottom(), plan.zone.bottom());
+    }
+
+    #[test]
+    fn an_opaque_scene_window_opens_in_the_console_colour_its_pages_paint() {
+        // The console's window colour without its alpha (#890), never the removed door's: the
+        // shell's colour before a page paints is the one the hub's plate, a portal's page and
+        // hub.html's body paint after it.
+        let tokens = include_str!("../../../../packages/ui/src/styles/tokens.css");
+        let at = tokens
+            .find("[data-wb-family='console'] {")
+            .expect("the console family");
+        let bg = tokens[at..]
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("--wb-window-bg: rgb("))
+            .expect("the console's window colour");
+        let rgb: Vec<u8> = bg
+            .split(['/', ')'])
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .map(|n| n.parse().unwrap())
+            .collect();
+        let tauri::window::Color(r, g, b, a) = CONSOLE_SURFACE;
+        assert_eq!((rgb, a), (vec![r, g, b], 0xff));
+        let hex = format!("#{r:02x}{g:02x}{b:02x}");
+        for (file, page) in [
+            ("hub.html", include_str!("../../../ui/hub.html")),
+            (
+                "HubSkin.module.css",
+                include_str!("../../../ui/src/hub/HubSkin.module.css"),
+            ),
+            (
+                "screen.module.css",
+                include_str!("../../../ui/src/screen.module.css"),
+            ),
+        ] {
+            assert!(page.contains(&hex), "{file} paints {hex}");
+        }
     }
 }
