@@ -4,7 +4,7 @@ Recovery, strain and sleep from WHOOP's developer API v2, ported from v0.1's WHO
 
 ## The widget
 
-The widget is in the glass family, the column's width (340 px), as `docs/design/v1-screens.md` section 2 draws it:
+The body is shown in the console's pane, kept open beside the console, or on the hub screen as the portal's page (`docs/design/desktop-console.md`, sections 8 and 9). It passes `family="glass"` and takes the `console` family on where the page that shows it says so; its one glance view is `line` (the status line below). Its parts, as `docs/design/v1-screens.md` section 2 first drew them:
 
 - **the status line:** "Synced at 7:05 AM" in the owner's time zone (with the weekday when it wasn't today), or "Connect WHOOP to see your data", "Login expired: reconnect" and "Offline: last data …" in their tones;
 - **three dials in a row:**

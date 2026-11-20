@@ -4,9 +4,9 @@ Daily scale weigh-ins, ported from v0.1's weight widget. No AI.
 
 ## The widget
 
-The widget is in the Glass family at the dock column's width (340 px), as section 2 of the v1 screens design (`docs/design/v1-screens.md`) draws it:
+The body is shown in the console's pane, kept open beside the console, or on the hub screen as the portal's page (`docs/design/desktop-console.md`, sections 8 and 9). It passes `family="glass"` and takes the `console` family on where the page that shows it says so; its glance views are `line` (the status line below) and `trend`. Its parts, as section 2 of `docs/design/v1-screens.md` first drew them:
 
-- **Header:** the title, the subtitle ("Weighed today at 7:12 AM", or "No weigh-in today" in the warn tone) and the pin.
+- **Header:** the title and the subtitle ("Weighed today at 7:12 AM", or "No weigh-in today" in the warn tone).
 - **Status line (the `line` glance):** today's weight and the 7-day change, or "No weigh-in today".
 - **Four stats in two rows of two:** Current (with the day it is from), Change 7d, Change 30d and Since start. A change is signed, in the good tone when the weight went down and the warn tone when it went up; with too little data a stat shows "--" and the reason ("no data yet", "need 7+ days" and so on).
 - **The sparkline:** the last 30 days of weigh-ins, with the high and low at its left and the first and last days under it. With fewer than two weigh-ins it is a flat empty line.

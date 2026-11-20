@@ -4,7 +4,7 @@ Progress photo check-ins with an AI "Judge me" review and scores, plus an inspir
 
 ## The widget
 
-It uses the Glass family, at the dock column's width (340 px).
+The body is shown in the console's pane, kept open beside the console, or on the hub screen as the portal's page (`docs/design/desktop-console.md`, sections 8 and 9). It passes `family="glass"` and takes the `console` family on where the page that shows it says so; its one glance view is `line` (the status line below).
 
 - **Header:** the title "Physique" and a status line naming the shown check-in (the latest by default), as "Check-in #14 · Sunday", with "· scores pending" until it is judged; "No check-ins yet" before the first.
 - **Photos:** the check-in's first three photos as tall tiles, each named under it; a click enlarges one in place. A check-in without photos shows one "No photos" tile.
