@@ -4,7 +4,7 @@
 // core's to say (the engine refuses with the reason); this only shows it.
 import { AutomationError } from '../automations/checks.ts'
 import type { AutomationPatch, AutomationView } from '../automations/engine.ts'
-import { CORE_CALLBACK, esc, type Reply } from './format.ts'
+import { CORE_CALLBACK, esc, head, type Reply } from './format.ts'
 
 /** What /automations needs from the engine. */
 export interface AutomationsDoor {
@@ -32,7 +32,7 @@ const when = (iso: string, timeZone: string): string =>
 
 const OUTCOME: Partial<Record<string, string>> = { loop: 'stopped: loop', timeout: 'timed out' }
 
-const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
+const clip = (s: string, n: number): string => (s.length > n ? `${head(s, n - 1)}…` : s)
 
 function list(views: AutomationView[], timeZone: string, lead?: string): Reply {
   if (views.length === 0) {

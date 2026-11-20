@@ -44,6 +44,7 @@ import {
   deliver,
   deliverReply,
   esc,
+  head,
   md2html,
   sendReply,
   type Reply,
@@ -211,7 +212,7 @@ const pressedOn = (
 
 /** How much of a late command a question shows. */
 const SHOWN_CHARS = 200
-const clip = (s: string): string => (s.length > SHOWN_CHARS ? `${s.slice(0, SHOWN_CHARS)}…` : s)
+const clip = (s: string): string => (s.length > SHOWN_CHARS ? `${head(s, SHOWN_CHARS)}…` : s)
 
 /** An error's name for the log, never its message. */
 const errorName = (err: unknown): string => (err instanceof Error ? err.name : typeof err)
