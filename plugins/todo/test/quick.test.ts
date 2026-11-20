@@ -60,18 +60,12 @@ describe('quick add', () => {
     expect(quick?.area).toBe('home')
   })
 
-  // Bug: the title is cut after the trim, so a cut that lands on a space keeps it. Fix in
-  // quick.ts: `.trim().slice(0, MAX_TITLE_CHARS).trimEnd()`.
-  it.fails('never ends a cut title on a space', () => {
+  it('never ends a cut title on a space', () => {
     const title = parseQuickAdd(`${'z'.repeat(MAX_TITLE_CHARS - 1)} more words`)?.title
     expect(title).toBe('z'.repeat(MAX_TITLE_CHARS - 1))
   })
 
-  // Bug: a match is removed with `rest.replace(match[0], ' ')`, which drops the first place that
-  // text appears, not the place it matched: " 20m" comes out of "20mm". Fix in quick.ts: cut at
-  // the match, `rest = rest.slice(0, m.index) + ' ' + rest.slice(m.index + m[0].length)`, for
-  // the tag, the hours and the minutes alike.
-  it.fails('removes the minutes where they matched, not an earlier look-alike', () => {
+  it('removes the minutes where they matched, not an earlier look-alike', () => {
     expect(parseQuickAdd('cut the 20mm pipe 20m')).toEqual({
       title: 'cut the 20mm pipe',
       minutes: 20,
@@ -79,5 +73,8 @@ describe('quick add', () => {
     })
   })
 
-  it.todo('reads "1h30m" with no space between the hours and the minutes')
+  it('keeps a number that is part of the words, and a tag must start with a letter', () => {
+    expect(parseQuickAdd('take 2 mins to breathe')?.minutes).toBeNull()
+    expect(parseQuickAdd('fix #3 bug')).toEqual({ title: 'fix #3 bug', minutes: null, area: null })
+  })
 })
