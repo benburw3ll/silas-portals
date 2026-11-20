@@ -198,6 +198,54 @@ export const Room = z.object({
 })
 export type Room = z.output<typeof Room>
 
+/** A built-in theme's id (presets.ts) or one of the owner's (`own-<n>`). */
+export const ThemeId = z.string().regex(/^[a-z0-9-]{1,40}$/)
+
+/**
+ * A light theme (#938): colours given to a room's colour lights in turn, a white for the lights
+ * that show only whites, and one brightness. With no colours, every light takes the white.
+ */
+export const Theme = z.object({
+  id: ThemeId,
+  name: z.string().trim().min(1).max(40),
+  /** Shipped in presets.ts: it can't be changed or deleted. */
+  builtIn: z.boolean(),
+  colors: z.array(Hex).max(6),
+  /** In kelvin, 2000 (warm) to 6500 (daylight). */
+  kelvin: z.int().min(2000).max(6500),
+  /** 1–100 %. */
+  brightness: z.int().min(1).max(100),
+})
+export type Theme = z.output<typeof Theme>
+
+/** The animations a room can run (#938); presets.ts names and describes each. */
+export const EFFECT_IDS = [
+  'drift',
+  'aurora',
+  'breathe',
+  'candle',
+  'party',
+  'colorloop',
+  'sunrise',
+] as const
+export const EffectId = z.enum(EFFECT_IDS)
+export type EffectId = z.output<typeof EffectId>
+export const EFFECT_SPEEDS = ['slow', 'medium', 'fast'] as const
+export const EffectSpeed = z.enum(EFFECT_SPEEDS)
+
+/** An animation running in a room (room "0" is every light). */
+export const RunningEffect = z.object({
+  room: z.string(),
+  effect: EffectId,
+  /** The theme it animates (drift), or null. */
+  theme: ThemeId.nullable(),
+  speed: EffectSpeed,
+  startedAt: z.iso.datetime(),
+  /** When it stops by itself, or null while it runs until stopped. */
+  endsAt: z.iso.datetime().nullable(),
+})
+export type RunningEffect = z.output<typeof RunningEffect>
+
 export const Dashboard = z.object({
   rooms: z.array(Room),
   /** Over rooms only, as v0.1 counts. */
@@ -207,6 +255,8 @@ export const Dashboard = z.object({
   error: z.string().nullable(),
   /** When the bridge was last read. */
   updatedAt: z.iso.datetime().nullable(),
+  /** The animations running now (#938). */
+  effects: z.array(RunningEffect).default([]),
 })
 export type Dashboard = z.output<typeof Dashboard>
 
@@ -421,6 +471,91 @@ export const cue = defineAction({
     strength: z.enum(['short', 'long']).describe('short: one breath; long: 15 seconds'),
   }),
   output: z.object({ cued: z.boolean() }),
+  mutates: true,
+  tool: false,
+})
+
+export const themes = defineAction({
+  name: 'hue.themes',
+  label: 'List the light themes',
+  description: "Every light theme: the built-in ones (presets.ts), then the owner's own.",
+  input: z.object({}),
+  output: z.object({ themes: z.array(Theme) }),
+  tool: false,
+})
+
+export const applyTheme = defineAction({
+  name: 'hue.applyTheme',
+  label: 'Apply a light theme',
+  description:
+    'Paints a room (or room "0", every light) in a theme: its colours go to the colour lights in turn, its white to the lights that show only whites, at its brightness. Stops the room\'s animation first. A room under a lock isn\'t changed.',
+  input: z.object({
+    room: RoomId.describe('The room\'s or zone\'s bridge id, or "0" for every light'),
+    theme: ThemeId,
+  }),
+  output: Dashboard,
+  mutates: true,
+  tool: false,
+})
+
+export const saveTheme = defineAction({
+  name: 'hue.saveTheme',
+  label: 'Save a light theme',
+  description:
+    "Saves one of the owner's themes, or changes one with its id. A built-in theme can't be changed.",
+  input: z.object({
+    /** One of the owner's own themes to change; none makes a new one. */
+    id: ThemeId.optional(),
+    name: Theme.shape.name,
+    colors: Theme.shape.colors,
+    kelvin: Theme.shape.kelvin,
+    brightness: Theme.shape.brightness,
+  }),
+  output: z.object({ theme: Theme }),
+  mutates: true,
+  tool: false,
+})
+
+export const deleteTheme = defineAction({
+  name: 'hue.deleteTheme',
+  label: 'Delete a light theme',
+  description: "Deletes one of the owner's themes. A built-in theme can't be deleted.",
+  input: z.object({ id: ThemeId }),
+  output: z.object({ deleted: z.boolean() }),
+  mutates: true,
+  tool: false,
+})
+
+export const startEffect = defineAction({
+  name: 'hue.startEffect',
+  label: 'Start a light animation',
+  description:
+    'Starts an animation in a room (or room "0", every light), in place of any running there: its lights\' states are kept first, so stopping puts them back. drift needs a theme. A room under a lock isn\'t animated.',
+  input: z.object({
+    room: RoomId.describe('The room\'s or zone\'s bridge id, or "0" for every light'),
+    effect: EffectId,
+    /** The theme drift animates. */
+    theme: ThemeId.optional(),
+    speed: EffectSpeed.default('medium'),
+    /** sunrise: how long it takes (20 by default). Any other: stop after this long. */
+    minutes: z.int().min(1).max(480).optional(),
+  }),
+  output: z.object({
+    started: z.boolean(),
+    /** Why not, when it didn't start. */
+    reason: z.enum(['locked', 'no-lights', 'unknown-theme', 'needs-theme']).optional(),
+  }),
+  mutates: true,
+  tool: false,
+})
+
+export const stopEffect = defineAction({
+  name: 'hue.stopEffect',
+  label: 'Stop a light animation',
+  description:
+    "Stops a room's animation and, unless told not to, puts its lights back as they were before it started.",
+  input: z.object({ room: RoomId, restore: z.boolean().default(true) }),
+  output: z.object({ stopped: z.boolean() }),
   mutates: true,
   tool: false,
 })

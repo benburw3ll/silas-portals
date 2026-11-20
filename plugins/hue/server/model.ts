@@ -237,6 +237,8 @@ export function dashboardOf(input: DashboardInput): Dashboard {
     lightsTotal,
     error: input.error,
     updatedAt: input.updatedAt,
+    // Filled by the animation engine (#938).
+    effects: [],
   }
 }
 
