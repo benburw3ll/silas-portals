@@ -74,6 +74,7 @@ import {
   endOfDay,
   findDue,
   localSeconds,
+  mealDayAt,
   mondayOf,
   nextDay,
   optionalItem,
@@ -223,8 +224,7 @@ export function mealPlugin() {
   }
 
   /** The meal day the calendar is on: today's date, until DAY_TURNS_AT_HOUR the next morning. */
-  const calendarDay = (ctx: PluginContext): string =>
-    ctx.dayOf(new Date(ctx.now().getTime() - DAY_TURNS_AT_HOUR * 3_600_000))
+  const calendarDay = (ctx: PluginContext): string => mealDayAt(ctx.now(), ctx.owner().timeZone)
 
   // Per core process: the catch-up running now, so two reads at once don't log a day twice.
   let catching: Promise<void> | null = null

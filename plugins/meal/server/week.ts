@@ -146,6 +146,18 @@ export function localSeconds(at: Date, timeZone: string): string {
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`
 }
 
+/**
+ * The meal day at `at`: the owner's calendar day, or the day before until DAY_TURNS_AT_HOUR on
+ * the owner's clock. Read from the local hour, not by taking four hours off: on a day the clocks
+ * change, four hours back from 04:00 is 23:00 or 01:00, and the day would turn an hour late or
+ * early.
+ */
+export function mealDayAt(at: Date, timeZone: string): string {
+  const local = localSeconds(at, timeZone)
+  const day = local.slice(0, 10)
+  return Number(local.slice(11, 13)) < DAY_TURNS_AT_HOUR ? addDays(day, -1) : day
+}
+
 export interface Tick {
   done: boolean
   checkedAt: string | null
