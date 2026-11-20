@@ -160,8 +160,9 @@ export class CoreClient {
     if (res.ok) return json
     const e = (typeof json === 'object' && json !== null ? json : {}) as ErrorBody
     const code = typeof e.error === 'string' ? e.error : 'http_error'
-    const message =
-      typeof e.message === 'string' ? e.message : `${method} ${path} failed (${code}).`
+    // Every screen prints an error's message, so the fallback is a plain sentence: the code for
+    // a report, never the method or the path (#858).
+    const message = typeof e.message === 'string' ? e.message : `Something went wrong (${code}).`
     const issues = Array.isArray(e.issues) ? (e.issues as z.core.$ZodIssue[]) : undefined
     throw new CoreError(res.status, code, message, issues)
   }
