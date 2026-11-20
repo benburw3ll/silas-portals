@@ -37,16 +37,52 @@ export const amazonSender = (from: string): { local: string; store: string } | n
 }
 
 /**
+ * An Authentication-Results value's clauses, split at ";", with its comments and quoted strings
+ * dropped: those hold what the sender chose (the envelope sender, in the SPF comment and in
+ * smtp.mailfrom), so text there must never read as a clause. Unbalanced quotes or parentheses
+ * give no clauses at all.
+ */
+export const resultClauses = (value: string): string[] => {
+  const clauses: string[] = []
+  let clause = ''
+  let depth = 0
+  let quoted = false
+  for (let i = 0; i < value.length; i += 1) {
+    const c = value.charAt(i)
+    if (quoted || depth > 0) {
+      if (c === '\\') i += 1
+      else if (quoted && c === '"') quoted = false
+      else if (!quoted && c === '(') depth += 1
+      else if (!quoted && c === ')') depth -= 1
+      continue
+    }
+    if (c === '"') quoted = true
+    else if (c === '(') depth = 1
+    else if (c === ')') return []
+    else if (c === ';') {
+      clauses.push(clause)
+      clause = ''
+    } else clause += c
+  }
+  if (quoted || depth > 0) return []
+  clauses.push(clause)
+  return clauses.map((c) => c.replace(/\s+/g, ' ').trim()).filter((c) => c !== '')
+}
+
+/**
  * Whether Gmail itself vouched for the sender: the topmost Authentication-Results header is
- * Gmail's own (it adds it on receipt, above anything the sender wrote), and says DMARC passed for
- * the From domain. A spoofed "auto-confirm@amazon.com" fails this, so it can't plant products in
- * the owner's usual list.
+ * Gmail's own (it adds it on receipt, above anything the sender wrote), and its one DMARC clause
+ * says DMARC passed for the From domain. A spoofed "auto-confirm@amazon.com" fails this, so it
+ * can't plant products in the owner's usual list.
  */
 export const authenticated = (headers: readonly string[], store: string): boolean => {
-  const top = headers[0]?.replace(/\s+/g, ' ').trim().toLowerCase()
-  if (top?.startsWith('mx.google.com') !== true) return false
-  const dmarc = /(?:^|[;\s])dmarc=pass\b[^;]*\bheader\.from=([a-z0-9.-]+)/.exec(top)
-  return dmarc?.[1] === store
+  const top = headers[0]
+  if (top === undefined) return false
+  const clauses = resultClauses(top.toLowerCase())
+  if (clauses[0] !== 'mx.google.com') return false
+  const dmarc = clauses.filter((c) => c.startsWith('dmarc='))
+  const words = dmarc.length === 1 ? (dmarc[0]?.split(' ') ?? []) : []
+  return words[0] === 'dmarc=pass' && words.includes(`header.from=${store}`)
 }
 
 /** The kind of email, from its sender and subject; null for one the portal doesn't read. */

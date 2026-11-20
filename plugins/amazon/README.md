@@ -42,7 +42,7 @@ The add-to-cart link is Amazon's add-to-cart form, `https://<store>/gp/aws/cart/
 
 | Name                    | What                                                                                                                                                               |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `amazon.overview`       | Counts, the date range, when the orders were last imported, the 10 products bought most and the basket. A tool.                                                    |
+| `amazon.overview`       | Counts, the date range, when the order lines last changed (an import or a Gmail check), the 10 products bought most and the basket. A tool.                        |
 | `amazon.orders`         | The order lines, newest first, filtered by words in the name and by day. A tool.                                                                                   |
 | `amazon.usual`          | The owner's products matching a few words, best match and most bought first. A tool.                                                                               |
 | `amazon.basket`         | The basket and its add-to-cart link. A tool.                                                                                                                       |

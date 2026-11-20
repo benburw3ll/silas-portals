@@ -19,6 +19,7 @@ import {
   orders,
   overview,
   type Basket,
+  type MailState,
   type Usual,
 } from '../contract.ts'
 import { splitCsv } from '../ui/format.ts'
@@ -183,7 +184,7 @@ describe('the Amazon widget', () => {
   })
 
   it('connects Gmail, then says when it checked and what it added (ADR-0045)', async () => {
-    const off = {
+    const off: MailState = {
       connected: false,
       client: true,
       step: 'Open Amazon in the console and press Connect Gmail to sign in.',

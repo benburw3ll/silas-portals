@@ -73,6 +73,7 @@ import {
   signInUrl,
   TOKENS_SECRET,
   type Fetch,
+  type GmailMessage,
 } from './gmail.ts'
 import { amazonSender, authenticated, mailQuery, parseOrderEmail } from './mail.ts'
 import { productTerms, rankUsual, type Product } from './match.ts'
@@ -538,27 +539,40 @@ export function amazonPlugin(opts: { fetch?: Fetch } = {}) {
       const seen = new Set(
         (await ctx.db.select({ id: mailSeen.messageId }).from(mailSeen)).map((r) => r.id),
       )
+      // Gmail lists newest first: the oldest unread go first, so an order's confirmation is read
+      // before its shipment even when a first check leaves a backlog for the next one.
       const todo = ids
         .filter((id) => !seen.has(id))
-        .slice(0, MAIL_READ_MAX)
         .reverse()
+        .slice(0, MAIL_READ_MAX)
       const parsed: ParsedLine[] = []
       const read: (typeof mailSeen.$inferInsert)[] = []
       let refused = 0
+      let unread = 0
       for (const id of todo) {
         let got: ParsedLine[] = []
         let receivedAt = at
+        let msg: GmailMessage | null = null
         try {
-          const msg = await api.message(id)
-          receivedAt = msg.receivedAt.toISOString()
-          const sender = amazonSender(msg.from)
-          if (sender !== null && authenticated(msg.authResults, sender.store)) {
-            got = parseOrderEmail(msg).lines
-          } else {
-            refused += 1
-          }
+          msg = await api.message(id)
         } catch (err) {
           if (!unreadable(err)) throw err
+          unread += 1
+        }
+        if (msg !== null) {
+          // One email the parser can't take is marked read with no lines, never retried forever.
+          try {
+            receivedAt = msg.receivedAt.toISOString()
+            const sender = amazonSender(msg.from)
+            if (sender !== null && authenticated(msg.authResults, sender.store)) {
+              got = parseOrderEmail(msg).lines
+            } else {
+              refused += 1
+            }
+          } catch {
+            got = []
+            unread += 1
+          }
         }
         parsed.push(...got)
         read.push({ messageId: id, receivedAt, lines: got.length, seenAt: at })
@@ -571,7 +585,10 @@ export function amazonPlugin(opts: { fetch?: Fetch } = {}) {
         ctx.db.delete(mailSeen).where(lt(mailSeen.receivedAt, cutoff)),
         recordCheck(ctx, { checkedAt: at, added, error: null, reauth: false }),
       ])
-      ctx.log.info({ emails: todo.length, lines: parsed.length, added, refused }, 'Gmail checked')
+      ctx.log.info(
+        { emails: todo.length, lines: parsed.length, added, refused, unread },
+        'Gmail checked',
+      )
       const c = await emitUpdated(ctx)
       if (added > 0) ctx.emit(imported, { added, orders: c.orders, at })
     } catch (err) {

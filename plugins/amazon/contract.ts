@@ -101,7 +101,12 @@ export const overview = defineAction({
     lines: z.int().min(0).describe('How many order lines are imported.'),
     firstAt: z.iso.datetime().nullable().describe('The first imported order.'),
     lastAt: z.iso.datetime().nullable().describe('The newest imported order.'),
-    importedAt: z.iso.datetime().nullable().describe('When the last import ran.'),
+    importedAt: z.iso
+      .datetime()
+      .nullable()
+      .describe(
+        'When the order lines last changed: an import, or a Gmail check that added or moved one.',
+      ),
     top: z.array(Usual).describe('The most bought products, most first, at most 10.'),
     basket: Basket,
   }),

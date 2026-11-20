@@ -59,10 +59,10 @@ function rangeText(data: Overview, timeZone: string | undefined): string | undef
   return first === last ? first : `${first} – ${last}`
 }
 
-/** "Imported just now", "Imported 3 d ago". */
+/** "Updated just now", "Updated 3 d ago": an import, or a Gmail check that changed a line. */
 function importedText(at: string): string {
   const age = Date.now() - new Date(at).getTime()
-  return age < 60_000 ? 'Imported just now' : `Imported ${formatAge(age)} ago`
+  return age < 60_000 ? 'Updated just now' : `Updated ${formatAge(age)} ago`
 }
 
 function Stats({ data }: { data: Overview }) {

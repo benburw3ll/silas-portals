@@ -104,6 +104,18 @@ describe("reading Amazon's order emails", () => {
       authenticated(['relay.example.net; dmarc=pass header.from=amazon.com'], 'amazon.com'),
     ).toBe(false)
     expect(authenticated([], 'amazon.com')).toBe(false)
+    // The envelope sender is the sender's to choose, and Gmail writes it in the SPF comment and
+    // in smtp.mailfrom: a fake clause there never counts, however it is quoted or bracketed.
+    const forged = (sender: string) =>
+      `mx.google.com; spf=pass (google.com: domain of ${sender} designates 192.0.2.1 as permitted sender) smtp.mailfrom=${sender}; dmarc=fail (p=QUARANTINE) header.from=amazon.com`
+    for (const sender of [
+      'x.dmarc=pass.header.from=amazon.com@attacker.example',
+      '"x dmarc=pass header.from=amazon.com"@attacker.example',
+      '"a;dmarc=pass header.from=amazon.com x"@attacker.example',
+      '"x;dmarc=pass header.from=amazon.com("@attacker.example',
+    ]) {
+      expect(authenticated([forged(sender)], 'amazon.com')).toBe(false)
+    }
   })
 
   it('finds an ASIN through the redirect, only on an Amazon store, and searches every store', () => {
