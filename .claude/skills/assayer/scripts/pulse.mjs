@@ -10,6 +10,11 @@ import {
 
 const { flags } = parseArgs(process.argv.slice(2), ['days'])
 const span = Number(flags.days ?? 14)
+// A span of 0, a negative one or one that isn't a number would print Infinity or NaN a day.
+if (!Number.isInteger(span) || span < 1) {
+  console.error('Usage: pulse.mjs [--json] [--days N], N a whole number of days, 1 or more')
+  process.exit(2)
+}
 const root = repoRoot()
 const now = Date.now()
 const DAY = 24 * 3600 * 1000
