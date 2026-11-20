@@ -202,7 +202,11 @@ export function FocusChrome({
                     setLocked(!locked)
                   },
                   onDrag: dragKept,
-                  onPutBack: unplaceKept,
+                  // The shell locks the body as it forgets its place (ADR-0045): so does the page.
+                  onPutBack: () => {
+                    unplaceKept()
+                    setLocked(true)
+                  },
                 }
               : undefined,
           }

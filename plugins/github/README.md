@@ -54,7 +54,7 @@ The master lets Silas call `github.status` without asking. It ships no wants, nu
 
 - The glance view `pulls` ("Pull requests", a `line`): the open count, then how many are failing and the runners online ("1 failing, 6 of 6 runners online"); red with a failing pull request, amber with a runner offline. Not ready, or before the first look, it shows the portal's state words.
 - The daily line: "Merged 3 and opened 5 pull requests; runners 6 of 6 online.", from the pull requests seen on that day (the runners only for today), or null when there is nothing.
-- Kept open on the desktop its body is 760 by 860 (`kept`).
+- Kept open on the desktop its window may be 820 by 880 (`kept`), the body 760 wide; elsewhere the body is 640 wide.
 
 ## Data
 

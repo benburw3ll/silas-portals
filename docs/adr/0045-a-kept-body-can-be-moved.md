@@ -25,7 +25,7 @@ What is true today:
 3. **Placed bodies first.** The shell puts a body with a saved place there, moved wholly inside the work area if the screen changed; the other kept bodies flow by `place_kept` as before, without regard to placed ones (an overlap is the owner's choice). "Put back" forgets the place, and the body flows again. Letting a body go forgets its place.
 4. **A portal may ask for a larger kept body.** A manifest's `kept: { width, height }` is that portal's largest kept size, from the pane's 656 by 632 up to 1280 by 1000, whole pixels. Core answers it with the kept list (`kept.sizes`); the shell caps the body at it and at the work area. Bodies that don't ask keep the pane's size.
 5. **Links leave for the browser.** A body's `https://` link opened in a new window opens in the default browser; any other scheme is refused. The body's own page never navigates away.
-6. **The GitHub portal is the first to use it** (`plugins/github`, #947, #948): off by default because it talks to the network, switched on in the hub, kept open from the Desktop page's Full, `kept: { width: 760, height: 860 }`.
+6. **The GitHub portal is the first to use it** (`plugins/github`, #947, #948): off by default because it talks to the network, switched on in the hub, kept open from the Desktop page's Full, `kept: { width: 820, height: 880 }` (a body 760 wide inside the frame).
 
 ## Consequences
 

@@ -11,8 +11,9 @@ export const manifest = defineManifest({
   keywords: ['pull request', 'pr', 'runner', 'ci', 'repo'],
   // Its own line (#388): the open pull requests, what is failing and the runners online.
   scene: { glyph: 'generic', glance: [{ id: 'pulls', label: 'Pull requests', shape: 'line' }] },
-  // Kept open on the desktop it may be larger than the console's pane (ADR-0045): a wide list.
-  kept: { width: 760, height: 860 },
+  // Kept open on the desktop it may be larger than the console's pane (ADR-0045): a wide list,
+  // 760 wide inside the frame's 60 of padding, and tall.
+  kept: { width: 820, height: 880 },
   // The portal master (ADR-0025): what it knows, and reads that run without asking. No wants,
   // nudges or automations: it watches, and the owner decides what to do about it.
   master: defineMaster({

@@ -120,11 +120,15 @@ describe('a kept body’s lock (ADR-0045)', () => {
     fireEvent.pointerDown(open, { button: 0, isPrimary: true })
     fireEvent.pointerDown(header, { button: 2, isPrimary: true })
     expect(dragKept).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Put back' }))
-    expect(unplaceKept).toHaveBeenCalledTimes(1)
-
     fireEvent.click(open)
     expect(lockKept).toHaveBeenLastCalledWith(true)
+    expect(screen.getByRole('button', { name: 'Unlock to move' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Put back' })).toBeNull()
+
+    // Put back forgets the place and locks, in the shell and on the page (ADR-0045).
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock to move' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Put back' }))
+    expect(unplaceKept).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('button', { name: 'Unlock to move' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Put back' })).toBeNull()
   })

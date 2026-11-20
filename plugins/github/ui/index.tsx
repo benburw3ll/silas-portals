@@ -8,8 +8,8 @@
 import { NOT_SET_UP } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useLatest, useOwner, useQuery } from '@silas/sdk/react'
-import { Button, Num, StaleBadge, WidgetFrame } from '@silas/ui'
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { Button, Num, StaleBadge, WidgetFrame, WidgetKeepContext } from '@silas/ui'
+import { useContext, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   refresh,
   RepoName,
@@ -24,8 +24,13 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 
-/** The body's width on its own; the pane and a kept window lay it out at theirs. */
-const WIDTH = 720
+/**
+ * The body's width: within the focus stage, the slot and the page's column everywhere (the
+ * doorbell's live view is as wide), and wider when kept open on the desktop, where the manifest's
+ * `kept` size leaves room for it and the frame round it (ADR-0045).
+ */
+const WIDTH = 640
+const KEPT_WIDTH = 760
 /** Core looks every minute: older than this, the badge says the list is stale. */
 const STALE_AFTER_MS = 10 * 60_000
 /** The most repositories the settings take (the contract's limit). */
@@ -156,6 +161,7 @@ export default function Widget() {
   const offline = useConnection() === 'offline'
   const formats = useFormats()
   const now = useNow()
+  const kept = useContext(WidgetKeepContext)?.kept === true
   const data = newer(newer(q.data, live?.payload), answered)
   const parts: ReactNode[] = []
   if (data?.checkedAt != null) {
@@ -185,7 +191,7 @@ export default function Widget() {
     <WidgetFrame
       family="panel"
       title={manifest.name}
-      width={WIDTH}
+      width={kept ? KEPT_WIDTH : WIDTH}
       subtitle={loading ? 'Loading…' : parts.length === 0 ? undefined : <Dots parts={parts} />}
       actions={
         <>
