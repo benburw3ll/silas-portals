@@ -62,6 +62,10 @@ const weekday = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long' })
 
 const filled = (data: Today) => data.slots.filter((s) => s !== null).length
+/** No entry yet, today or ever: nothing to reflect on. */
+const nothingYet = (data: Today) => data.tracker.things === 0 && filled(data) === 0
+/** "1 entry", "5 entries". */
+const counted = (n: number, one: string, many: string) => `${String(n)} ${n === 1 ? one : many}`
 
 /** The compact line (#295): entries today and the streak; "--" before the first entry ever. */
 function compactLine(data: Today | undefined, failed: boolean, offline: boolean): CompactLine {
@@ -103,11 +107,8 @@ export default function Widget() {
       }
       actions={
         <>
-          {data !== undefined && (
-            <Chip tone={streak > 0 ? 'good' : 'neutral'}>
-              {streak === 1 ? '1 day' : `${String(streak)} days`}
-            </Chip>
-          )}
+          {/* No streak, no chip: "0 days" says nothing (#836). */}
+          {streak > 0 && <Chip tone="good">{counted(streak, 'day', 'days')}</Chip>}
           <StaleBadge
             updatedAt={data === undefined ? null : new Date(data.updatedAt)}
             staleAfterMs={30 * 60_000}
@@ -251,19 +252,23 @@ function ReflectionArea({ data }: { data: Today }) {
     }
   }, [done, reflectedToday, run])
 
-  const label = run.isPending
-    ? 'Reflecting…'
-    : run.error !== null
-      ? "Couldn't reflect right now, tap to retry"
-      : reflectedToday
-        ? 'Your reflection is ready'
-        : 'Reflect on my journey'
+  // Before the first entry ever the server refuses a reflection, so the button says why (#836).
+  const empty = nothingYet(data)
+  const label = empty
+    ? 'Reflect after your first entry'
+    : run.isPending
+      ? 'Reflecting…'
+      : run.error !== null
+        ? "Couldn't reflect right now, tap to retry"
+        : reflectedToday
+          ? 'Your reflection is ready'
+          : 'Reflect on my journey'
   const shown = run.data ?? data.reflection
   return (
     <>
       <Button
         variant="primary"
-        disabled={run.isPending}
+        disabled={run.isPending || empty}
         onClick={() => {
           if (reflectedToday) setOpen((o) => !o)
           else
@@ -280,6 +285,11 @@ function ReflectionArea({ data }: { data: Today }) {
       >
         {label}
       </Button>
+      {run.error !== null && !run.isPending && (
+        <p role="alert" style={{ ...muted, ...wrap, color: 'var(--wb-tone-warn-to)' }}>
+          {run.error.message}
+        </p>
+      )}
       {open && shown !== null && (
         <ReflectionView
           saved={shown}
@@ -366,9 +376,11 @@ function More({ data, onNewDay }: { data: Today; onNewDay: () => void }) {
     <details style={{ marginTop: 10 }}>
       <summary style={{ ...muted, cursor: 'pointer', fontWeight: 700 }}>More</summary>
       <p style={{ ...muted, margin: '6px 4px 0' }}>
-        📝 {t.lists} lists{DOT}
-        {t.things} things{DOT}
-        {t.full} full
+        📝 {counted(t.lists, 'day', 'days')}
+        {DOT}
+        {counted(t.things, 'entry', 'entries')}
+        {DOT}
+        {counted(t.full, 'full day', 'full days')}
       </p>
       <div
         style={{
