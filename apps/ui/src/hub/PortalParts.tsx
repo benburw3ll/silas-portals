@@ -46,6 +46,20 @@ export const stateWord = (word: string): string =>
   QUIET.has(word) ? '' : (IN_THE_HUB[word] ?? word)
 
 /**
+ * An action's name in words, made from its id until core sends its label (#812): "hue.lightFor"
+ * is "Light for", "meal.edit_plan" is "Edit plan".
+ */
+export function actionWords(action: string): string {
+  const words = action
+    .slice(action.indexOf('.') + 1)
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .toLowerCase()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/**
  * A portal's row: its glyph, the name (the link to its page), its state word only when it needs
  * attention, and its switch. `current`: the portal whose page this is.
  */

@@ -26,7 +26,7 @@ import { AutomationRow } from './AutomationsPage.tsx'
 import autos from './AutomationsPage.module.css'
 import styles from './Hub.module.css'
 import { NudgeRows } from './NudgesCard.tsx'
-import { Panel } from './PortalParts.tsx'
+import { actionWords, Panel } from './PortalParts.tsx'
 import page from './PortalPage.module.css'
 
 const MASTERS = '/v1/masters'
@@ -267,9 +267,8 @@ export function MaySection(p: SectionProps) {
       empty={fold(none, p, 'Nothing Silas may do', 'what Silas may do')}
     >
       <p className={styles.muted}>
-        Auto runs. Ask waits for your OK when Silas starts it. Never is never offered. You can set
-        any action back to Ask here at any time; after you approve one several times in a row, Silas
-        may ask to do it without asking.
+        Auto: Silas just does it. Ask: it waits for your OK. Never: it is never offered. After a run
+        of OKs, Silas may ask to make one Auto.
       </p>
       <ListState pending={masters.isPending} error={masters.error} />
       {masters.data !== undefined && master === undefined && (
@@ -281,7 +280,7 @@ export function MaySection(p: SectionProps) {
       )}
       {master?.may.map((a) => (
         <label key={a.action} className={page.row}>
-          <span>{a.action}</span>
+          <span title={a.action}>{actionWords(a.action)}</span>
           <select
             value={a.may}
             disabled={save.isPending}
@@ -297,7 +296,10 @@ export function MaySection(p: SectionProps) {
       ))}
       {master !== undefined && (
         <div className={page.row}>
-          <span>Remember things about {master.name}</span>
+          <span>
+            Remember things about {master.name}{' '}
+            <span className={styles.muted}>Memory isn’t built yet: this applies once it is.</span>
+          </span>
           <Toggle
             checked={master.memory}
             label={`Remember things about ${master.name}`}

@@ -154,7 +154,7 @@ describe('the hub in the console skin', () => {
     expect(goals?.textContent).toBe('Goals and timesNo goals')
     const may = screen.getByRole('region', { name: 'What Silas may do' })
     expect(may.hasAttribute('data-folded')).toBe(false)
-    expect(within(may).getByText('zorb-lamp.poke')).toBeTruthy()
+    expect(within(may).getByTitle('zorb-lamp.poke')).toBeTruthy()
     // The memory switch is the family's flat switch, with no lever's word beside it.
     await waitFor(() => {
       expect(
