@@ -5,7 +5,7 @@
 // judge prompt) waits under one "More" fold. Judge me sends the photos to Claude at once: the
 // owner is the portal's only user, so there is no consent step (#756).
 import type { CoreError } from '@silas/sdk/client'
-import { useAction, useConnection, useQuery } from '@silas/sdk/react'
+import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
   Card,
@@ -46,6 +46,9 @@ type Data = z.output<typeof Dashboard>
 type Checkin = Data['checkins'][number]
 type Photo = Checkin['photos'][number]
 type Note = { text: string; tone: Tone } | null
+
+/** Intl's options for the owner's time zone, or the screen's own until the profile is in. */
+const inZone = (timeZone: string | undefined) => (timeZone === undefined ? {} : { timeZone })
 
 /** v0.1's score colours: green from 8, blue from 6, orange from 5, red below. */
 export function scoreTone(v: number): Tone {
@@ -177,6 +180,8 @@ function Main(props: {
 }) {
   const { data, current, index, note, setNote } = props
   const { page } = useWidgetPage()
+  // Times on the owner's clock, as the check-ins' days are the owner's, not this screen's.
+  const timeZone = useOwner()?.timeZone
   const run = useAction(judge, { invalidates: [dashboard] })
   const compare = useAction(setCompare, { invalidates: [dashboard] })
 
@@ -330,7 +335,7 @@ function Main(props: {
         )}
         {current?.advice !== null && current?.advice !== undefined && (
           <Fold
-            title={`Advice${current.judgedAt === null ? '' : `  (${new Date(current.judgedAt).toLocaleString()})`}`}
+            title={`Advice${current.judgedAt === null ? '' : `  (${new Date(current.judgedAt).toLocaleString(undefined, inZone(timeZone))})`}`}
             open
           >
             <AdviceCards advice={current.advice} />
