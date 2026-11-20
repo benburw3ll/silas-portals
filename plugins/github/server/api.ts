@@ -1,0 +1,343 @@
+// Talking to GitHub's REST API on its one fixed host, with the owner's token (the secret
+// `github.token`, ADR-0016). Every GET sends the ETag GitHub last gave for its URL: a 304 reuses
+// the stored body and costs nothing of the hourly limit. Each body is cut down to the fields the
+// portal reads before it is stored, so the cache stays small.
+// Errors carry an HTTP status and plain words, never the token or a response body.
+import type { PluginContext } from '@silas/sdk'
+import { z } from 'zod'
+import type { Checks, Runners } from '../contract.ts'
+
+export const API = 'https://api.github.com'
+/** The token's short name: stored as "github.token". */
+export const TOKEN_SECRET = 'token'
+/** Each call's time limit. */
+const CALL_MS = 10_000
+/** Bumped when a stored body's shape changes, so old cache rows are never read as new ones. */
+const CACHE_VERSION = 'v1'
+const SUMMARY_CHARS = 240
+/** The cache's ETag for a kept "not for this token" answer; GitHub's ETags are quoted. */
+const MISSING = '-'
+/** How long a runners list the token may not read is kept before GitHub is asked again. */
+const MISSING_MS = 60 * 60_000
+
+export type Fetch = typeof fetch
+
+/** A GitHub call that failed: its HTTP status (0 when GitHub didn't answer) and plain words. */
+export class GitHubError extends Error {
+  override name = 'GitHubError'
+  readonly status: number
+  constructor(message: string, status = 0) {
+    super(message)
+    this.status = status
+  }
+}
+
+/** One cached answer: the ETag, the stored (cut-down) body as JSON, and when GitHub sent it. */
+export interface Cached {
+  etag: string
+  body: string
+  at: string
+}
+
+/** What a look's calls did to the cache: the URLs they asked for, and the new bodies. */
+export interface CacheUse {
+  used: Set<string>
+  fresh: Map<string, Cached>
+}
+
+const cut = (s: string, max: number): string => (s.length <= max ? s : s.slice(0, max - 1) + '…')
+const iso = (s: string): string => new Date(s).toISOString()
+
+/**
+ * A pull request's description cut to its first plain line: headings, HTML comments, code
+ * blocks, rules and empty lines left out, and markdown's markup taken off. "" when there is none.
+ */
+export function summaryOf(body: string | null | undefined): string {
+  if (body === null || body === undefined) return ''
+  const text = body.replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+  let fenced = false
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (/^(```|~~~)/.test(line)) {
+      fenced = !fenced
+      continue
+    }
+    if (fenced || line === '' || line.startsWith('#')) continue
+    if (/^([-*_=]\s*){3,}$/.test(line) || /^\|?[\s:|-]+\|?$/.test(line)) continue
+    const plain = line
+      .replace(/<[^>]*>/g, '')
+      .replace(/^(>\s*)+/, '')
+      .replace(/^([-*+]|\d+[.)])\s+/, '')
+      .replace(/^\[[ xX]\]\s+/, '')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/(\*\*|__|~~|`)/g, '')
+      .replace(/(^|\W)[*_]([^*_]+)[*_](?=\W|$)/g, '$1$2')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (plain !== '') return cut(plain, SUMMARY_CHARS)
+  }
+  return ''
+}
+
+/** A pull request as the portal keeps it from GitHub's list. */
+export const StoredPull = z.object({
+  number: z.int().min(1),
+  title: z.string(),
+  branch: z.string(),
+  sha: z.string(),
+  draft: z.boolean(),
+  author: z.string(),
+  summary: z.string(),
+  openedAt: z.string(),
+  updatedAt: z.string(),
+  mergedAt: z.string().nullable(),
+})
+export type StoredPull = z.infer<typeof StoredPull>
+
+const RawPull = z
+  .looseObject({
+    number: z.int().min(1),
+    title: z.string(),
+    body: z.string().nullish(),
+    draft: z.boolean().nullish(),
+    user: z.looseObject({ login: z.string() }).nullish(),
+    head: z.looseObject({ ref: z.string(), sha: z.string() }),
+    created_at: z.string(),
+    updated_at: z.string(),
+    merged_at: z.string().nullish(),
+  })
+  .transform((p): StoredPull => ({
+    number: p.number,
+    title: cut(p.title, 300),
+    branch: cut(p.head.ref, 255),
+    sha: p.head.sha,
+    draft: p.draft ?? false,
+    author: cut(p.user?.login ?? 'ghost', 100),
+    summary: summaryOf(p.body),
+    openedAt: iso(p.created_at),
+    updatedAt: iso(p.updated_at),
+    mergedAt: p.merged_at === null || p.merged_at === undefined ? null : iso(p.merged_at),
+  }))
+
+export const StoredRepo = z.object({ name: z.string(), pushedAt: z.string().nullable() })
+export type StoredRepo = z.infer<typeof StoredRepo>
+
+const RawRepo = z
+  .looseObject({
+    full_name: z.string(),
+    pushed_at: z.string().nullish(),
+    archived: z.boolean().nullish(),
+  })
+  .transform((r) => ({
+    name: r.full_name,
+    pushedAt: r.pushed_at === null || r.pushed_at === undefined ? null : iso(r.pushed_at),
+    archived: r.archived ?? false,
+  }))
+
+/** Failed, timed out, cancelled or waiting on someone: the pull request's checks are failing. */
+const FAILED = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure'])
+
+/** A commit's check runs, summed up: any failed is failing, else any not done is running. */
+export function sumChecks(runs: readonly { status: string; conclusion: string | null }[]): Checks {
+  if (runs.some((r) => r.conclusion !== null && FAILED.has(r.conclusion))) return 'failing'
+  if (runs.some((r) => r.status !== 'completed')) return 'running'
+  return runs.length > 0 ? 'passing' : 'none'
+}
+
+const StoredChecks = z.object({ checks: z.enum(['passing', 'failing', 'running', 'none']) })
+
+const RawChecks = z
+  .looseObject({
+    check_runs: z.array(
+      z.looseObject({ status: z.string(), conclusion: z.string().nullish() }).transform((r) => ({
+        status: r.status,
+        conclusion: r.conclusion ?? null,
+      })),
+    ),
+  })
+  .transform((c) => ({ checks: sumChecks(c.check_runs) }))
+
+const StoredRunners = z.object({
+  total: z.int().min(0),
+  online: z.int().min(0),
+  busy: z.int().min(0),
+})
+
+const RawRunners = z
+  .looseObject({
+    total_count: z.int().min(0).optional(),
+    runners: z.array(z.looseObject({ status: z.string(), busy: z.boolean().nullish() })),
+  })
+  .transform((r): Runners => ({
+    total: Math.max(r.total_count ?? 0, r.runners.length),
+    online: r.runners.filter((x) => x.status === 'online').length,
+    busy: r.runners.filter((x) => x.status === 'online' && x.busy === true).length,
+  }))
+
+const StoredUser = z.object({ login: z.string() })
+const RawUser = z.looseObject({ login: z.string() }).transform((u) => ({ login: u.login }))
+
+/** Plain words for a status GitHub answered with. */
+function refusal(status: number, left: number | null): string {
+  if (status === 401) return 'GitHub refused the token.'
+  if (status === 429 || (status === 403 && left === 0)) return "GitHub's hourly limit is spent."
+  if (status === 403) return "GitHub didn't let the token read this."
+  if (status === 404) return "GitHub doesn't show this to the token."
+  return `GitHub answered ${String(status)}.`
+}
+
+/**
+ * The client for one look: GETs with the token and the stored ETags. `cache` is what the
+ * database held when the look began; what the look used and got is in `use`, for the caller to
+ * store once the look is done.
+ */
+export function gitHubClient(
+  ctx: PluginContext,
+  http: Fetch,
+  token: string,
+  cache: ReadonlyMap<string, Cached>,
+) {
+  const use: CacheUse = { used: new Set(), fresh: new Map() }
+  const stats = { calls: 0, notModified: 0, callsLeft: null as number | null }
+  const now = ctx.now()
+  const at = now.toISOString()
+
+  const noteLimit = (res: Response) => {
+    const left = Number.parseInt(res.headers.get('x-ratelimit-remaining') ?? '', 10)
+    if (Number.isFinite(left) && left >= 0) {
+      stats.callsLeft = stats.callsLeft === null ? left : Math.min(stats.callsLeft, left)
+    }
+  }
+
+  async function call(path: string, etag: string | null): Promise<Response> {
+    stats.calls += 1
+    try {
+      return await http(`${API}${path}`, {
+        headers: {
+          accept: 'application/vnd.github+json',
+          authorization: `Bearer ${token}`,
+          'x-github-api-version': '2022-11-28',
+          'user-agent': 'silas-portals',
+          ...(etag === null ? {} : { 'if-none-match': etag }),
+        },
+        signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(CALL_MS)]),
+      })
+    } catch (err) {
+      if (ctx.signal.aborted) throw err
+      throw new GitHubError("Couldn't reach GitHub.")
+    }
+  }
+
+  /**
+   * GET `path`, cut down by `raw` (GitHub's JSON) or read back by `stored` (the cache's JSON).
+   * Null for a status in `missing` (GitHub's "not for this token" answers a caller can live with).
+   */
+  async function get<T>(
+    path: string,
+    raw: z.ZodType<T>,
+    stored: z.ZodType<T>,
+    missing: { statuses: readonly number[]; keepMs: number } = { statuses: [], keepMs: 0 },
+  ): Promise<T | null> {
+    const key = `${CACHE_VERSION} ${path}`
+    use.used.add(key)
+    const found = cache.get(key) ?? null
+    // A "not for this token" answer kept a while: GitHub sends it no ETag, so each ask would cost.
+    if (found?.etag === MISSING && now.getTime() - Date.parse(found.at) < missing.keepMs) {
+      return null
+    }
+    const old = found?.etag === MISSING ? null : found
+    let res = await call(path, old?.etag ?? null)
+    noteLimit(res)
+    if (res.status === 304 && old !== null) {
+      const kept = stored.safeParse(JSON.parse(old.body))
+      if (kept.success) {
+        stats.notModified += 1
+        return kept.data
+      }
+      // A stored body this code can't read: ask again without the ETag.
+      res = await call(path, null)
+      noteLimit(res)
+    }
+    if (missing.statuses.includes(res.status)) {
+      if (missing.keepMs > 0) use.fresh.set(key, { etag: MISSING, body: 'null', at })
+      return null
+    }
+    if (!res.ok) throw new GitHubError(refusal(res.status, stats.callsLeft), res.status)
+    const parsed = raw.safeParse(await res.json())
+    if (!parsed.success) throw new GitHubError('GitHub sent data in an unexpected shape.')
+    const etag = res.headers.get('etag')
+    if (etag !== null && etag !== '' && etag !== MISSING) {
+      use.fresh.set(key, { etag, body: JSON.stringify(parsed.data), at })
+    }
+    return parsed.data
+  }
+
+  /** Not for this token: a repository's pull requests or a commit's checks; asked every look. */
+  const hidden = { statuses: [403, 404], keepMs: 0 }
+
+  const must = <T>(v: T | null): T => {
+    if (v === null) throw new GitHubError("GitHub doesn't show this to the token.", 404)
+    return v
+  }
+
+  return {
+    use,
+    stats,
+    /** The token's account. */
+    async account(): Promise<string> {
+      return must(await get('/user', RawUser, StoredUser)).login
+    },
+    /** The account's own repositories, most recently pushed first (at most 30). */
+    async ownRepos(): Promise<StoredRepo[]> {
+      const list = must(
+        await get(
+          '/user/repos?affiliation=owner&sort=pushed&per_page=30',
+          z.array(RawRepo),
+          z.array(StoredRepo.extend({ archived: z.boolean() })),
+        ),
+      )
+      return list.filter((r) => !r.archived).map((r) => ({ name: r.name, pushedAt: r.pushedAt }))
+    },
+    /** Open pull requests; null when GitHub doesn't show the repository to the token. */
+    async openPulls(repo: string): Promise<StoredPull[] | null> {
+      return await get(
+        `/repos/${repo}/pulls?state=open&per_page=50`,
+        z.array(RawPull),
+        z.array(StoredPull),
+        hidden,
+      )
+    },
+    /** The 30 closed pull requests updated last; null as openPulls. */
+    async closedPulls(repo: string): Promise<StoredPull[] | null> {
+      return await get(
+        `/repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=30`,
+        z.array(RawPull),
+        z.array(StoredPull),
+        hidden,
+      )
+    },
+    /** The checks on a commit, summed up; "none" when GitHub won't show them. */
+    async checks(repo: string, sha: string): Promise<Checks> {
+      const got = await get(
+        `/repos/${repo}/commits/${sha}/check-runs?per_page=100`,
+        RawChecks,
+        StoredChecks,
+        { statuses: [403, 404, 422], keepMs: 0 },
+      )
+      return got?.checks ?? 'none'
+    },
+    /**
+     * The repository's self-hosted runners; null when the token may not read them, an answer kept
+     * for MISSING_MS before asking again.
+     */
+    async runners(repo: string): Promise<Runners | null> {
+      return await get(`/repos/${repo}/actions/runners?per_page=100`, RawRunners, StoredRunners, {
+        statuses: [403, 404],
+        keepMs: MISSING_MS,
+      })
+    },
+  }
+}
+
+export type GitHubClient = ReturnType<typeof gitHubClient>
