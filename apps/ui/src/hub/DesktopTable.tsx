@@ -97,7 +97,7 @@ export function deskRows(
     // Inside the hub a portal waiting for its connection "needs setup", as its own page says
     // (#808, #901); the compact line's "Set up in the hub" is the console's word.
     const why = !p.on
-      ? 'Switch the portal on first'
+      ? 'Switch it on first'
       : p.on !== p.running
         ? state.word
         : statuses.get(p.id)?.state === 'needs-setup'

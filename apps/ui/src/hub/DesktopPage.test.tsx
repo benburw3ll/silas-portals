@@ -247,7 +247,7 @@ describe('the Desktop page’s table (ADR-0040)', () => {
     expect(row('Example Off').hasAttribute('data-off')).toBe(true)
     expect(enabled('Example Off')).toEqual(['Off'])
     // The amber line leads to the portal's page, where the step is taken (#822).
-    const off = within(row('Example Off')).getByRole('link', { name: 'Switch the portal on first' })
+    const off = within(row('Example Off')).getByRole('link', { name: 'Switch it on first' })
     expect(off.getAttribute('href')).toBe('#/portals/zorb-off')
     const setup = await within(row('Example Scale')).findByRole('link', {
       name: 'Needs setup',
