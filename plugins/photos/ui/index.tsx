@@ -134,8 +134,9 @@ function Enlarged(props: {
   const copy = async () => {
     if (img.data === undefined) return
     try {
-      const png = await asPng(img.data)
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+      // The PNG as a promise, so the write starts inside the click: a browser lets a page write
+      // to the clipboard only while the press is fresh, and a large photo takes a moment.
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': asPng(img.data) })])
       setNote('Copied. Paste it anywhere.')
     } catch {
       setNote("Couldn't copy it here: use Save instead.")
