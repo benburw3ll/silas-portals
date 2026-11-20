@@ -27,6 +27,7 @@ import {
   type NudgeView,
 } from './api.ts'
 import styles from './Hub.module.css'
+import { actionWords } from './PortalParts.tsx'
 import { portalHref } from './route.ts'
 
 const NUDGES = '/v1/nudges'
@@ -232,7 +233,7 @@ export function NudgesCard() {
             </>
           ) : (
             <>
-              A lock runs only while <code>{settings.lockAction}</code> is Auto on{' '}
+              A lock runs only while “{actionWords(settings.lockAction)}” is Auto on{' '}
               <PageLink id={lightsId ?? ''} name={lights?.name ?? lightsId ?? ''} />: it is{' '}
               {MAY_TEXT[may]} now.
             </>
@@ -291,7 +292,7 @@ function VoiceLine(props: { voice: Voice; saying: string | null }) {
   if (voice.may !== 'auto') {
     return (
       <p className={styles.setup}>
-        Voice off: make <code>{voice.action}</code> Auto on{' '}
+        Voice off: make “{actionWords(voice.action)}” Auto on{' '}
         <PageLink id={ownerOf(voice.action)} name={voice.portal.name} />.
       </p>
     )
@@ -515,33 +516,37 @@ function SettingsFields(props: { settings: NudgeSettings; disabled: boolean; onS
           }}
         />
       </div>
-      <div className={styles.row}>
-        {ACTIONS.map(([field, label]) => (
-          <label key={field} className={styles.field}>
-            {label}
-            <input
-              value={names[field] ?? s[field]}
-              spellCheck={false}
-              onChange={(e) => {
-                setNames({ ...names, [field]: e.currentTarget.value })
+      {/* The action names are set once, if ever: folded away from the everyday settings. */}
+      <details>
+        <summary>Lock actions</summary>
+        <div className={styles.row}>
+          {ACTIONS.map(([field, label]) => (
+            <label key={field} className={styles.field}>
+              {label}
+              <input
+                value={names[field] ?? s[field]}
+                spellCheck={false}
+                onChange={(e) => {
+                  setNames({ ...names, [field]: e.currentTarget.value })
+                }}
+              />
+            </label>
+          ))}
+          <div className={styles.actions}>
+            <Button
+              disabled={disabled || Object.keys(changed).length === 0}
+              onClick={() => {
+                // The typed names stay until core takes them, so a refused name can be fixed.
+                void props.onSave(changed).then((ok) => {
+                  if (ok) setNames({})
+                })
               }}
-            />
-          </label>
-        ))}
-        <div className={styles.actions}>
-          <Button
-            disabled={disabled || Object.keys(changed).length === 0}
-            onClick={() => {
-              // The typed names stay until core takes them, so a refused name can be fixed.
-              void props.onSave(changed).then((ok) => {
-                if (ok) setNames({})
-              })
-            }}
-          >
-            Save actions
-          </Button>
+            >
+              Save actions
+            </Button>
+          </div>
         </div>
-      </div>
+      </details>
     </div>
   )
 }
