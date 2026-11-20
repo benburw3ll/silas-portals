@@ -33,7 +33,10 @@ if (served && (corePort === undefined || corePort === '')) {
 const uiPort = process.env.SILAS_UI_PORT ?? '5173'
 const token = process.env.SILAS_BOOTSTRAP_TOKEN ?? randomBytes(32).toString('base64url')
 // Served, the pages come from core itself, so its own origin calls it.
-const uiOrigin = `http://127.0.0.1:${served ? (corePort ?? '') : uiPort}`
+const originPort = served ? (corePort ?? '') : uiPort
+const uiOrigin = `http://127.0.0.1:${originPort}`
+// A preview tool may open the same server as localhost: core allows both names of this port.
+const devOrigins = `${uiOrigin},http://localhost:${originPort}`
 const uiConfig = join(repo, 'apps', 'ui', 'vite.config.ts')
 
 if (process.env.SILAS_DEV_FRESH === '1') await rm(home, { recursive: true, force: true })
@@ -48,7 +51,7 @@ const core = spawn(process.execPath, [join(repo, 'apps', 'core', 'src', 'main.ts
     SILAS_AI_CLIENT: process.env.SILAS_AI_CLIENT ?? 'fake',
     SILAS_TELEGRAM_CLIENT: process.env.SILAS_TELEGRAM_CLIENT ?? 'fake',
     SILAS_TELEGRAM_KEY: process.env.SILAS_TELEGRAM_KEY ?? 'dev',
-    SILAS_DEV_ORIGINS: uiOrigin,
+    SILAS_DEV_ORIGINS: devOrigins,
     SILAS_LIFELINE: 'stdin',
     SILAS_LOG_LEVEL: process.env.SILAS_LOG_LEVEL ?? 'warn',
     SILAS_BOOTSTRAP_TOKEN: token,
