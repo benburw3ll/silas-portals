@@ -27,8 +27,10 @@
   outline: none;
 }
 
+/* The design system's focus ring, as Button draws it (--wb-focus is a shadow, not a colour). */
 .field:focus-visible {
-  border-color: var(--wb-focus);
+  border-color: transparent;
+  box-shadow: var(--wb-focus);
 }
 
 .list {
@@ -109,4 +111,10 @@
 .note {
   margin: 0;
   color: var(--wb-text-secondary);
+}
+
+/* A failed request (#833): the failing tone, so it never reads as a hint. */
+.error {
+  margin: 0;
+  color: var(--wb-tone-bad);
 }

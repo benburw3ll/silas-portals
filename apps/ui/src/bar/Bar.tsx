@@ -70,6 +70,8 @@ type Shown =
   | { kind: 'reply'; reply: z.infer<typeof Reply> }
   | { kind: 'answer'; answer: z.infer<typeof Answer> }
   | { kind: 'note'; text: string }
+  /** A request that failed (#833): shown in the failing tone, never as a hint. */
+  | { kind: 'error'; text: string }
 
 export function Bar({ shell }: { shell: BarShell }) {
   const client = useCore()
@@ -118,7 +120,7 @@ export function Bar({ shell }: { shell: BarShell }) {
     try {
       setShown(await load())
     } catch (err) {
-      setShown({ kind: 'note', text: err instanceof CoreError ? err.message : String(err) })
+      setShown({ kind: 'error', text: err instanceof CoreError ? err.message : String(err) })
     } finally {
       setBusy(false)
     }
@@ -156,7 +158,7 @@ export function Bar({ shell }: { shell: BarShell }) {
       if (line.trim() === '') return
       const chosen = matches[Math.min(picked, matches.length - 1)]
       if (chosen !== undefined) void run(chosen.command, splitLine(line).arg)
-      else if (list.error !== null) setShown({ kind: 'note', text: list.error.message })
+      else if (list.error !== null) setShown({ kind: 'error', text: list.error.message })
       else if (list.data === undefined) setShown({ kind: 'note', text: 'Loading the commands…' })
       else setShown({ kind: 'note', text: NO_MATCH })
     }
@@ -225,6 +227,13 @@ export function Bar({ shell }: { shell: BarShell }) {
 
 function Result({ shown, onButton }: { shown: Shown; onButton: (slash: string) => void }) {
   if (shown.kind === 'note') return <p className={styles.note}>{shown.text}</p>
+  if (shown.kind === 'error') {
+    return (
+      <p className={styles.error} role="alert">
+        {shown.text}
+      </p>
+    )
+  }
   if (shown.kind === 'answer') {
     const { text, usd, asks = 0 } = shown.answer
     return (
