@@ -110,8 +110,8 @@ Left to right: the mark (a violet diamond and the assistant's name in capitals),
 - **Keeping a body open** is the owner's action in one of two places: the "Keep open" control in a body's header, or the portal's page in the hub ("On the desktop": "Keep open on the desktop"). The same control lets it go.
 - **What is saved:** an ordered list of portal ids in core, a new scene part `kept` (at most six, no duplicates). It changes one portal at a time through one route, `PUT /v1/layout/<portal>/kept`, which adds or removes that id, refuses a seventh and an unknown portal, and announces `core.sceneChanged`. The hub and the shell both use it, so neither can overwrite the other's change. Reading the list leaves out a portal that is off or has no widget and keeps it saved for when it is back. Nothing Silas suggests keeps a body open without the owner's OK.
 - **The body's control** asks the shell (`widget_keep`, for its own window only). The shell refuses it unless the scene is on and the caller is the body in the pane or a kept body; then it saves through the route above.
-- **What the owner sees:** each kept body in a window of its own, place `kept`: a plate in the `console` family at the body's own size, never larger than the pane (656 by 632, scrolling inside past that), with its title and the control (pressed) in its header. It is the portal's own page under its own token, so its buttons work as in the widget. It cannot be dragged or locked, and its size and place are never saved.
-- **Where they sit** is computed by the shell: a first row to the right of the console, bottom-aligned with it, left to right in the saved order, 16 px apart; then rows above the console and its tiles across the work area, each bottom-aligned 16 px above the row below. A body that fits nowhere is not shown, and the hub's page says so. They re-flow on a display change and move with the console to another gate monitor. The hub screen may cover them while it is open.
+- **What the owner sees:** each kept body in a window of its own, place `kept`: a plate in the `console` family at the body's own size, never larger than the pane (656 by 632, scrolling inside past that) unless its manifest asks for more (section 16), with its title and the control (pressed) in its header. It is the portal's own page under its own token, so its buttons work as in the widget. Its lock frees it to be dragged, and the place the owner leaves it in is saved (section 16); its size is never saved.
+- **Where they sit** is computed by the shell: a first row to the right of the console, bottom-aligned with it, left to right in the saved order, 16 px apart; then rows above the console and its tiles across the work area, each bottom-aligned 16 px above the row below. A body the owner has placed sits where it was left instead (section 16). A body that fits nowhere is not shown, and the hub's page says so. They re-flow on a display change and move with the console to another gate monitor. The hub screen may cover them while it is open.
 - **One window per portal.** A kept portal is never also opened in the pane or under a slot: its row is marked and its click does nothing more. Keeping open the body that is in the pane closes it there first.
 - **With the scene's windows:** kept bodies belong to the scene window, hide and show with it, close when core goes and come back when it returns, like every other window of the scene. A kept window that crashes comes back as a kept body.
 - **The list** stays saved when the scene is off; no kept window is open then.
@@ -221,3 +221,20 @@ Checked end to end for #703 on 2026-11-20: the acceptance table (section 12) on 
 - **With no shell** (dev in a browser, the e2e), a row opens the portal's body in a browser window of its own, not in the pane: the pane is the shell's window.
 - **Something overdue** cannot be caused on a dev home (Red Light's `due` view answers only while the lights portal holds a light red), so that row is proven by the tests and by a capture with core's answers for Red Light replaced in the browser; the owner's look at a real red light is the last check.
 - **Landscape at 150% and portrait at 100%** on a real monitor are the owner's: they need a Windows display-scale change.
+
+## 16. A kept body that moves, and a larger one
+
+The owner, 2026-11-20: a larger pane on the desktop that watches GitHub, switched on in the hub, with a lock to move it where it suits the work. [ADR-0045](../adr/0045-a-kept-body-can-be-moved.md) records the decisions; the GitHub portal (#947, #948) is the first to use them.
+
+- **The lock.** A kept body's header has a lock beside "Let go", a padlock of its own, closed at the start. Pressed, it opens ("Lock in place"), the header becomes the drag handle and "Put back" shows. Only a kept body has it. The word is "lock", never "pin".
+- **Its place** is saved half a second after the owner stops moving it, and again when locked: the top-left in logical pixels from the gate monitor's work area, in core's scene part `keptPlaces`, through `PUT /v1/layout/<portal>/kept/place` (`{ place: { x, y } | null }`). The shell puts a placed body there, inside the work area, and flows the others by section 9's rule. "Put back" and "Let go" forget the place. After a restart every body is locked again.
+- **A larger body.** A manifest's `kept: { width, height }` (656 to 1280 by 632 to 1000) is that portal's largest kept size; core answers it in `kept.sizes` and the shell caps the body at it and at the work area.
+- **Links** in a body open in the default browser when they are `https://`; any other scheme is refused.
+
+| State              | What the owner sees                                                              |
+| ------------------ | -------------------------------------------------------------------------------- |
+| Locked (the start) | The closed padlock; the header is not a handle                                   |
+| Unlocked           | The open padlock, a grab cursor on the header and "Put back"                     |
+| Moved and locked   | The body where it was left, there again after a restart                          |
+| Put back           | The body back in section 9's flow                                                |
+| The screen changed | A placed body moved just enough to be wholly inside the gate monitor's work area |
