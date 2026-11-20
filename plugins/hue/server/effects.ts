@@ -450,8 +450,17 @@ export function createEffects(deps: {
   ): Promise<{ at: number; lights: Lights }> {
     const now = ctx.now().getTime()
     if (view !== null && now >= view.at && now - view.at < VIEW_MS) return view
-    view = { at: now, lights: await bridge.lights() }
-    return view
+    const read = { at: now, lights: await bridge.lights() }
+    keepView(read.at, read.lights)
+    return read
+  }
+
+  /**
+   * Keeps a reading for the next ticks unless the one held was asked for later: a poll's reading
+   * that took longer to come back than a tick's own never puts the older lights back in its place.
+   */
+  function keepView(at: number, lights: Lights): void {
+    if (view === null || at >= view.at) view = { at, lights }
   }
 
   /** One tick: ends what is due to end, then steps the lights that are due, within the budget. */
@@ -583,10 +592,11 @@ export function createEffects(deps: {
   return {
     /**
      * The poll's reading of the lights, for the next ticks; `at` is when it was asked for, so a
-     * step sent while it was on its way isn't taken as shown in it.
+     * step sent while it was on its way isn't taken as shown in it. One older than the reading
+     * held is left out.
      */
     observe: (lights: Lights, at: number) => {
-      view = { at, lights }
+      keepView(at, lights)
     },
 
     /** The animations running now, for the dashboard: not those ending. */
