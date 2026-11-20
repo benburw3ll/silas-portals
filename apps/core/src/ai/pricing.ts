@@ -59,6 +59,58 @@ export function worstCaseUsage(prompt: number, maxTokens: number, cache: boolean
 }
 
 /**
+ * Claude's web search (a server tool): $10 per 1,000 searches on top of the tokens its results
+ * add, and a search that fails is not billed (checked 2026-11-20). Web fetch has no fee of its
+ * own: only the tokens of the pages it brings in.
+ */
+export const WEB_SEARCH_USD = 0.01
+
+/**
+ * About the most prompt tokens one search's results add (Claude can filter them down first, so
+ * they are usually far fewer). Only the reservation: the ledger records what was really read.
+ */
+export const WEB_SEARCH_RESULT_TOKENS = 8_000
+/** The most text tokens one page opened with web fetch may add (its `max_content_tokens`). */
+export const WEB_FETCH_MAX_TOKENS = 8_000
+
+/** What the searches a call reports cost on top of its tokens. */
+export const webFeeUsd = (searches: number): number => searches * WEB_SEARCH_USD
+
+/**
+ * The most a call with the web tools can use, at most `searches` searches and `fetches` pages.
+ * Within one request the API runs a loop: Claude writes, a tool runs, and Claude reads the whole
+ * conversation again, results so far included, before it writes on. With n = searches + fetches
+ * tool runs there are up to n + 1 steps, and so, on top of `worstCaseUsage`:
+ *
+ *   - the prompt read again at each of the n later steps:          n × prompt
+ *   - what Claude wrote so far read again at each of them:         n × maxTokens
+ *   - the results so far, read again at each step after them:      Σ_{k=1..n} (results 1..k)
+ *
+ * The last one is the biggest: the k-th step after a tool run reads all k results found by then,
+ * so with results of about R tokens each it comes to R × n(n + 1) / 2. The larger results are
+ * counted first (they are read the most times), so the sum stays a worst case when searches and
+ * pages differ in size. All of it is priced as plain input, and `costUsd` charges the long
+ * context rate when the total passes a model's threshold, as it does for the recorded call.
+ */
+export function worstCaseWebUsage(
+  prompt: number,
+  maxTokens: number,
+  cache: boolean,
+  searches: number,
+  fetches: number,
+): AiUsage {
+  const sizes = [
+    ...Array<number>(searches).fill(WEB_SEARCH_RESULT_TOKENS),
+    ...Array<number>(fetches).fill(WEB_FETCH_MAX_TOKENS),
+  ].sort((a, b) => b - a)
+  const n = sizes.length
+  // Result i (0-based) is read at steps i + 1 to n: n - i times.
+  const results = sizes.reduce((sum, size, i) => sum + size * (n - i), 0)
+  const base = worstCaseUsage(prompt, maxTokens, cache)
+  return { ...base, inputTokens: base.inputTokens + n * prompt + n * maxTokens + results }
+}
+
+/**
  * Groq's `whisper-large-v3-turbo` for recorded audio (ADR-0028), read on 2026-11-06: $0.04 an
  * hour, billed for at least 10 seconds a request.
  */

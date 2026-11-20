@@ -83,7 +83,7 @@ describe('a body kept open (#700)', () => {
   })
 })
 
-describe('a kept body’s lock (ADR-0045)', () => {
+describe('a kept body’s lock (ADR-0046)', () => {
   const lockOf = () => screen.queryByRole('button', { name: /Unlock to move|Lock in place/ })
 
   it('is on a kept body only', () => {
@@ -125,7 +125,7 @@ describe('a kept body’s lock (ADR-0045)', () => {
     expect(screen.getByRole('button', { name: 'Unlock to move' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Put back' })).toBeNull()
 
-    // Put back forgets the place and locks, in the shell and on the page (ADR-0045).
+    // Put back forgets the place and locks, in the shell and on the page (ADR-0046).
     fireEvent.click(screen.getByRole('button', { name: 'Unlock to move' }))
     fireEvent.click(screen.getByRole('button', { name: 'Put back' }))
     expect(unplaceKept).toHaveBeenCalledTimes(1)

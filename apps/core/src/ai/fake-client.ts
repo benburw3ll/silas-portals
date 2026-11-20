@@ -15,7 +15,23 @@ export interface FakeReply {
   model?: string
   /** Defaults to the counted prompt as plain input and the reply's length / 4 as output. */
   usage?: Partial<AiUsage>
+  /** The web searches and page fetches the reply reports it ran; none by default. */
+  web?: { searches?: number; fetches?: number }
 }
+
+/** Whether a request offers Claude the web tools. */
+const hasWebTools = (p: Anthropic.MessageCreateParamsNonStreaming): boolean =>
+  (p.tools ?? []).some((t) => 'name' in t && (t.name === 'web_search' || t.name === 'web_fetch'))
+
+/**
+ * What the fake answers when given no responder: a fixed reply, and for a request with the web
+ * tools one that says it searched nothing (no searches, no sources), so dev runs need no key.
+ */
+const fakeDefault: FakeResponder = (params) => ({
+  text: hasWebTools(params)
+    ? 'This is a fake reply: the dev client searches nothing on the web.'
+    : 'This is a fake reply.',
+})
 
 /**
  * Answers one request. A responder that waits should end with `signal`: rejecting with its
@@ -61,6 +77,77 @@ async function streamOut(
   }
 }
 
+type Schema = Record<string, unknown>
+const isSchema = (v: unknown): v is Schema =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/**
+ * A bound the schema keeps, or one strictSchema moved into the description as `{minimum: 1}`
+ * because structured outputs refuse it.
+ */
+function bound(s: Schema, key: string): number | undefined {
+  const kept = s[key]
+  if (typeof kept === 'number') return kept
+  const note = typeof s.description === 'string' ? s.description : ''
+  const m = new RegExp(`\\b${key}: (-?\\d+(?:\\.\\d+)?)`).exec(note)
+  return m?.[1] === undefined ? undefined : Number(m[1])
+}
+
+/**
+ * The smallest value a JSON schema accepts: the first enum value or anyOf branch, empty strings
+ * and arrays (or their minimum length), the minimum number and every object property. Enough
+ * for an askJson caller to parse in a dev run; patterns aren't followed.
+ */
+export function minimalValue(schema: unknown, root: unknown = schema): unknown {
+  if (!isSchema(schema)) return null
+  const ref = schema.$ref
+  if (typeof ref === 'string' && isSchema(root)) {
+    const defs = root.$defs ?? root.definitions
+    return minimalValue(isSchema(defs) ? defs[ref.split('/').pop() ?? ''] : undefined, root)
+  }
+  if ('const' in schema) return schema.const
+  if (Array.isArray(schema.enum)) return (schema.enum as unknown[])[0] ?? null
+  for (const key of ['anyOf', 'oneOf', 'allOf']) {
+    const options = schema[key]
+    if (Array.isArray(options) && options.length > 0) return minimalValue(options[0], root)
+  }
+  const type: unknown = Array.isArray(schema.type) ? (schema.type as unknown[])[0] : schema.type
+  switch (type) {
+    case 'object': {
+      const props = isSchema(schema.properties) ? schema.properties : {}
+      return Object.fromEntries(Object.entries(props).map(([k, v]) => [k, minimalValue(v, root)]))
+    }
+    case 'array':
+      return Array.from({ length: bound(schema, 'minItems') ?? 0 }, () =>
+        minimalValue(schema.items, root),
+      )
+    case 'string':
+      if (schema.format === 'date') return '2000-01-01'
+      if (schema.format === 'date-time') return '2000-01-01T00:00:00.000Z'
+      return 'x'.repeat(bound(schema, 'minLength') ?? 0)
+    case 'number':
+    case 'integer': {
+      const above = bound(schema, 'exclusiveMinimum')
+      return bound(schema, 'minimum') ?? (above === undefined ? 0 : Math.floor(above) + 1)
+    }
+    case 'boolean':
+      return false
+    default:
+      return null
+  }
+}
+
+/**
+ * Dev runs' answers (SILAS_AI_CLIENT=fake): a structured request gets the smallest value its
+ * schema accepts, so askJson callers ("Judge me", the weekly read) work on a dev home; anything
+ * else gets the plain fake reply. Tests' own `new FakeAiClient()` keeps the plain reply.
+ */
+export const devResponder: FakeResponder = (params) => {
+  const format = params.output_config?.format
+  if (format?.type === 'json_schema') return { text: JSON.stringify(minimalValue(format.schema)) }
+  return { text: 'This is a fake reply.' }
+}
+
 export class FakeAiClient implements AiClient {
   /** Every request create() was given, in order. */
   readonly requests: Anthropic.MessageCreateParamsNonStreaming[] = []
@@ -68,7 +155,7 @@ export class FakeAiClient implements AiClient {
   readonly counted: Anthropic.MessageCountTokensParams[] = []
   readonly #respond: FakeResponder
 
-  constructor(respond: FakeResponder = () => ({ text: 'This is a fake reply.' })) {
+  constructor(respond: FakeResponder = fakeDefault) {
     this.#respond = respond
   }
 
@@ -117,7 +204,13 @@ export class FakeAiClient implements AiClient {
         output_tokens: u.outputTokens,
         output_tokens_details: null,
         inference_geo: null,
-        server_tool_use: null,
+        server_tool_use:
+          reply.web === undefined
+            ? null
+            : {
+                web_search_requests: reply.web.searches ?? 0,
+                web_fetch_requests: reply.web.fetches ?? 0,
+              },
         service_tier: 'standard',
         speed: null,
       },

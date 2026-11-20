@@ -17,6 +17,10 @@ export const MAX_SENT_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4)
 const RULES =
   'Scores are integers 1-10. Each list item is one or two short sentences. If a body part is not visible, score it from what you can see and say so in physique_notes. Leave vs_inspiration empty unless reference images are provided.'
 
+/** With earlier scores or a weekly read to compare against (#942). */
+const HISTORY =
+  'Earlier scores and the newest weekly read of my progress photos are given for comparison. Keep the scale steady: move a score only for a change you can see. Make the first physique_notes item what changed since then.'
+
 /** v0.1's words for a judgement against references. */
 const REFS =
   "The reference images show the target look. Compare the user to them: what's similar, the biggest gaps, and what to change in training, grooming, and style to get closer. Put this comparison in vs_inspiration (3-6 items)."
@@ -95,10 +99,49 @@ export interface JudgeResult {
   usd: number
 }
 
+/** The newest judged check-in before the one judged (#942): its date and scores by category. */
+export interface JudgePrevious {
+  date: string
+  scores: Readonly<Record<string, number>>
+}
+/** The newest weekly read of body change (#942): its week and summary. */
+export interface JudgeLastRead {
+  weekOf: string
+  summary: string
+}
+
+/** What the judge is told about before (#942); null with nothing to tell. */
+export function historyText(
+  previous: JudgePrevious | null | undefined,
+  lastRead: JudgeLastRead | null | undefined,
+): string | null {
+  const lines: string[] = []
+  const scores = previous == null ? [] : CATEGORIES.filter((c) => c in previous.scores)
+  if (previous != null && scores.length > 0) {
+    const listed = scores.map((c) => `${c} ${String(previous.scores[c])}`).join(', ')
+    lines.push(`My last judged check-in, of ${previous.date}, scored: ${listed}.`)
+  }
+  if (lastRead != null && lastRead.summary.trim() !== '') {
+    lines.push(
+      `The newest weekly read of my progress photos (week of ${lastRead.weekOf}) said: ${lastRead.summary.trim()}`,
+    )
+  }
+  return lines.length === 0 ? null : `For comparison, from before:\n${lines.join('\n')}`
+}
+
 export async function judgePhotos(
   ctx: PluginContext,
-  opts: { prompt: string; photos: readonly JudgeImage[]; refs: readonly JudgeReference[] },
+  opts: {
+    prompt: string
+    photos: readonly JudgeImage[]
+    refs: readonly JudgeReference[]
+    /** The newest judged check-in before this one; none by default (#942). */
+    previous?: JudgePrevious | null
+    /** The newest weekly read of body change; none by default (#942). */
+    lastRead?: JudgeLastRead | null
+  },
 ): Promise<JudgeResult> {
+  const history = historyText(opts.previous, opts.lastRead)
   const call = (useRefs: boolean) => {
     const content: AiContent[] = [
       {
@@ -107,6 +150,7 @@ export async function judgePhotos(
       },
       ...opts.photos.map(imageContent),
     ]
+    if (history !== null) content.push({ type: 'text', text: history })
     if (useRefs) {
       opts.refs.forEach((r, k) => {
         let label = `REFERENCE image ${String(k + 1)} (target look, NOT me)`
@@ -119,7 +163,7 @@ export async function judgePhotos(
       model: JUDGE_MODEL,
       effort: 'medium',
       maxTokens: JUDGE_MAX_TOKENS,
-      system: `${opts.prompt}\n\n${RULES}${useRefs ? `\n\n${REFS}` : ''}`,
+      system: `${opts.prompt}\n\n${RULES}${history === null ? '' : `\n\n${HISTORY}`}${useRefs ? `\n\n${REFS}` : ''}`,
       messages: [{ role: 'user', content }],
     })
   }

@@ -227,7 +227,10 @@ export function Console({
         <i className={styles.sep} />
         <span className={styles.chip} data-level={status.level} role="status">
           <i className={styles.dot} data-pulse={status.level === 'red' && !reduced} />
-          {status.chip}
+          {/* One flex item, so the chip's gap stays between the dot and the words. */}
+          <span>
+            <LineText text={status.chip} />
+          </span>
         </span>
         {status.portal === null ? (
           <span className={styles.ticker} title={tickerTitle}>
@@ -346,18 +349,25 @@ export function Console({
           </header>
           <div className={styles.hero} data-level={status.level}>
             <span className={styles.cap}>States</span>
-            <h3>{parts.length === 0 ? 'Nothing to show yet' : parts.join(' · ')}</h3>
+            {/* Its counts in the number face, as every number in the console (section 3). */}
+            <h3>
+              {parts.length === 0 ? 'Nothing to show yet' : <LineText text={parts.join(' · ')} />}
+            </h3>
           </div>
           <h4 className={styles.cap}>Wants something</h4>
           {wants.length === 0 && <p className={styles.quiet}>Nothing.</p>}
           {wants.slice(0, WANTS_SHOWN).map((p) => (
             <p key={p.id} className={styles.line}>
               <b>{p.name}</b>
-              <span data-tone={p.state.tone}>{p.state.word === '' ? p.value : p.state.word}</span>
+              <span data-tone={p.state.tone}>
+                <LineText text={p.state.word === '' ? (p.value ?? '') : p.state.word} />
+              </span>
             </p>
           ))}
           {wants.length > WANTS_SHOWN && (
-            <p className={styles.quiet}>and {wants.length - WANTS_SHOWN} more</p>
+            <p className={styles.quiet}>
+              and <Num>{String(wants.length - WANTS_SHOWN)}</Num> more
+            </p>
           )}
           <h4 className={styles.cap}>Next</h4>
           {next === undefined ? (

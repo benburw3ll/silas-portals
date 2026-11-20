@@ -1,0 +1,31 @@
+{
+  "name": "@silas/plugin-todo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An ADHD-friendly to-do list: colour-coded areas, one task at a time on a timer, photos turned into tips and tasks, and patterns from what you did.",
+  "type": "module",
+  "scripts": {
+    "db:generate": "drizzle-kit generate",
+    "typecheck": "tsc -p tsconfig.json && tsc -p ui/tsconfig.json && tsc -p test/tsconfig.json"
+  },
+  "dependencies": {
+    "@silas/sdk": "workspace:*",
+    "@silas/ui": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "react": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@silas/tsconfig": "workspace:*",
+    "drizzle-kit": "catalog:",
+    "jsdom": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

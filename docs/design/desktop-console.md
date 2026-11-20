@@ -224,7 +224,7 @@ Checked end to end for #703 on 2026-11-20: the acceptance table (section 12) on 
 
 ## 16. A kept body that moves, and a larger one
 
-The owner, 2026-11-20: a larger pane on the desktop that watches GitHub, switched on in the hub, with a lock to move it where it suits the work. [ADR-0045](../adr/0045-a-kept-body-can-be-moved.md) records the decisions; the GitHub portal (#947, #948) is the first to use them.
+The owner, 2026-11-20: a larger pane on the desktop that watches GitHub, switched on in the hub, with a lock to move it where it suits the work. [ADR-0046](../adr/0046-a-kept-body-can-be-moved.md) records the decisions; the GitHub portal (#947, #948) is the first to use them.
 
 - **The lock.** A kept body's header has a lock beside "Let go", a padlock of its own, closed at the start. Pressed, it opens ("Lock in place"), the header becomes the drag handle and "Put back" shows. Only a kept body has it. The word is "lock", never "pin".
 - **Its place** is saved half a second after the owner stops moving it, and again when locked: the top-left in logical pixels from the gate monitor's work area, in core's scene part `keptPlaces`, through `PUT /v1/layout/<portal>/kept/place` (`{ place: { x, y } | null }`). The shell puts a placed body there, inside the work area, and flows the others by section 9's rule. "Put back" and "Let go" forget the place. After a restart every body is locked again.

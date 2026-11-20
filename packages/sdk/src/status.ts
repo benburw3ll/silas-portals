@@ -4,6 +4,7 @@
 // tools, and Silas says what to set up instead.
 import { ActionError } from './action.ts'
 import type { PluginContext } from './context.ts'
+import { oneLine } from './text.ts'
 
 export const PORTAL_STATES = ['ready', 'needs-setup', 'failing'] as const
 export type PortalStateName = (typeof PORTAL_STATES)[number]
@@ -55,9 +56,8 @@ export class NotSetUpError extends ActionError {
 /** One line, within MAX_STATUS_TEXT_CHARS; null when there is nothing left. */
 function line(text: unknown): string | null {
   if (typeof text !== 'string') return null
-  const one = text.replace(/\s+/g, ' ').trim()
-  if (one === '') return null
-  return one.length <= MAX_STATUS_TEXT_CHARS ? one : one.slice(0, MAX_STATUS_TEXT_CHARS - 1) + '…'
+  const one = oneLine(text, MAX_STATUS_TEXT_CHARS)
+  return one === '' ? null : one
 }
 
 /**

@@ -1,0 +1,91 @@
+// The shapes the server's modules hand each other. The public shapes are in ../contract.ts.
+import type { Depth, Money, OfferKind, Quality } from '../contract.ts'
+
+/** What hunt.ts is asked to find. */
+export interface HuntRequest {
+  id: string
+  query: string
+  depth: Depth
+  generics: boolean
+  /** What the owner pays now, when known: the yardstick. */
+  baseline: { price: Money | null; store: string | null; size: string | null }
+  /** Stores and hosts the owner marked wrong before: never offer them again. */
+  avoid: readonly string[]
+  /** Offers the owner marked wrong before, as "store: title", so the hunt skips the same mistake. */
+  wrong: readonly string[]
+}
+
+/** One offer as the hunt found it, before money.ts ranks it. */
+export interface OfferDraft {
+  kind: OfferKind
+  title: string
+  store: string
+  url: string | null
+  price: Money
+  shipping: Money | null
+  coupon: string | null
+  /** Minor units off the price with the coupon, when the coupon is an amount or a percent. */
+  couponMinor: number | null
+  size: string | null
+  quality: Quality
+  why: string
+  confidence: number
+}
+
+/** What hunt.ts answers. */
+export interface HuntOutcome {
+  /** The verdict in a few plain lines, for the message and the widget. */
+  summary: string
+  offers: OfferDraft[]
+  /** What the hunt took the product to be, when it worked it out (brand, size). */
+  product: { name: string; brand: string | null; size: string | null } | null
+  searches: number
+  costUsd: number
+}
+
+/** One line read off a receipt. */
+export interface ReceiptLine {
+  name: string
+  brand: string | null
+  size: string | null
+  quantity: number
+  /** The price of one, when the receipt shows it. */
+  price: Money | null
+}
+
+/** What receipts.ts reads off a receipt. */
+export interface ReceiptRead {
+  store: string | null
+  /** The day on the receipt, YYYY-MM-DD, when it shows one. */
+  day: string | null
+  total: Money | null
+  lines: ReceiptLine[]
+  costUsd: number
+}
+
+/** A product identified from a photo. */
+export interface Identified {
+  /** A search-ready description: brand, product, size. */
+  query: string
+  brand: string | null
+  size: string | null
+  /** A price on a shelf tag or sticker in the photo, when one shows. */
+  price: Money | null
+  costUsd: number
+}
+
+/** A purchase to note, from any source. */
+export interface PurchaseInput {
+  name: string
+  brand?: string | null
+  size?: string | null
+  store?: string | null
+  url?: string | null
+  asin?: string | null
+  price?: Money | null
+  quantity?: number
+  boughtAt?: string
+  source: 'manual' | 'chat' | 'receipt' | 'photo' | 'amazon'
+  ref?: string | null
+  receiptId?: string | null
+}

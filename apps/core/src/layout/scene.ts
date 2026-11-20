@@ -31,7 +31,7 @@ const same = (payload: unknown, scene: Scene): boolean =>
 
 /**
  * Publishes the scene as retained state, unless it is what was last published. `always` publishes
- * it anyway, with the new time: a kept body's saved place (ADR-0045) isn't in the payload, so its
+ * it anyway, with the new time: a kept body's saved place (ADR-0046) isn't in the payload, so its
  * change still tells the readers to read the layout again.
  */
 export function publishScene(bus: EventBus, scene: Scene, at: Date, always = false): void {

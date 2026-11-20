@@ -1,0 +1,31 @@
+{
+  "name": "@silas/plugin-amazon",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Your Amazon orders, and a cart built from what you usually buy.",
+  "type": "module",
+  "scripts": {
+    "db:generate": "drizzle-kit generate",
+    "typecheck": "tsc -p tsconfig.json && tsc -p ui/tsconfig.json && tsc -p test/tsconfig.json"
+  },
+  "dependencies": {
+    "@silas/sdk": "workspace:*",
+    "@silas/ui": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "react": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@silas/tsconfig": "workspace:*",
+    "drizzle-kit": "catalog:",
+    "jsdom": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

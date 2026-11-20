@@ -6,7 +6,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { list, ListOutput, remove } from '../contract.ts'
-import plugin, { fileNameOf } from '../server/index.ts'
+import plugin, { fileNameOf, keep } from '../server/index.ts'
 
 const NOW = new Date('2026-01-02T03:04:05.000Z')
 const action = (contract: unknown) => {
@@ -53,6 +53,31 @@ describe('photos on the server', () => {
     expect(done).toEqual({ deleted: 1, total: 0 })
     expect(fake.blobs.size).toBe(0)
     expect(fake.files.size).toBe(0)
+  })
+
+  it('keeps one file when the same photo arrives twice at once', async () => {
+    const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+    const photo = photoOf()
+    // Both arrivals pass the "already kept?" read before either inserts: each write waits for the
+    // other's. The loser of the insert removes the file it wrote, so none is left without its row.
+    let arrived = 0
+    const { promise: bothWriting, resolve: release } = Promise.withResolvers<null>()
+    const ctx = {
+      ...fake.ctx,
+      exports: {
+        ...fake.ctx.exports,
+        write: async (path: string, data: string | Uint8Array) => {
+          if (++arrived === 2) release(null)
+          await bothWriting
+          return fake.ctx.exports.write(path, data)
+        },
+      },
+    }
+    const both = await Promise.all([keep(photo, ctx), keep(photo, ctx)])
+    expect(both.filter(Boolean)).toHaveLength(1)
+    const got = ListOutput.parse(await action(list).run({ limit: 24, offset: 0 }, fake.ctx))
+    expect(got.total).toBe(1)
+    expect([...fake.files.keys()]).toEqual([got.items[0]?.fileName])
   })
 
   it('claims a bare photo as a fallback and says it was saved; a captioned one is not', async () => {

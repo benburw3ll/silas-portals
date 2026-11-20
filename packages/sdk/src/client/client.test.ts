@@ -118,6 +118,46 @@ describe('events', () => {
     ])
   })
 
+  it('replays the retained value to a listener that joins a topic already subscribed', async () => {
+    const mock = new MockCore()
+    mock.emit(logged, { lbs: 171 })
+    const client = connect(mock)
+    const first: unknown[] = []
+    client.subscribe(logged, (payload, info) => first.push({ ...payload, retained: info.retained }))
+    await settle()
+    mock.emit(logged, { lbs: 172 })
+    await settle()
+    // Core replays retained values only for topics new to the socket, so the late one would wait
+    // for the next event.
+    const late: unknown[] = []
+    client.subscribe(logged, (payload, info) => late.push({ ...payload, retained: info.retained }))
+    await settle()
+    expect(late).toEqual([{ lbs: 172, retained: true }])
+    expect(first).toEqual([
+      { lbs: 171, retained: true },
+      { lbs: 172, retained: false },
+    ])
+  })
+
+  it('gives a listener its retained value once when a wider pattern is subscribed later', async () => {
+    const mock = new MockCore()
+    mock.emit(logged, { lbs: 171 })
+    const client = connect(mock)
+    const exact = vi.fn()
+    client.subscribe(logged, exact)
+    await settle()
+    // Core replays the retained value for the new pattern, and it matches the older one too.
+    const wide = vi.fn()
+    client.events.subscribe('weight.*', wide)
+    await settle()
+    expect(exact).toHaveBeenCalledTimes(1)
+    expect(wide).toHaveBeenCalledTimes(1)
+    mock.emit(logged, { lbs: 172 })
+    await settle()
+    expect(exact).toHaveBeenCalledTimes(2)
+    expect(wide).toHaveBeenCalledTimes(2)
+  })
+
   it('shares one socket and one subscription, and drops payloads outside the contract', async () => {
     const mock = new MockCore()
     const client = connect(mock)

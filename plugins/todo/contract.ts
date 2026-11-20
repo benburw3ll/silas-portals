@@ -1,0 +1,777 @@
+// To-do's public contract: what its widget, Silas and HTTP callers see. An ADHD-friendly list:
+// colour-coded areas the owner names, one task at a time on a timer that rotates through the
+// areas, photos turned into tips and tasks, and patterns from what was done. No server code
+// here, so the widget imports it too. Names are public: renaming one later needs an alias.
+import { AI_IMAGE_TYPES, defineAction, defineEvent, EventId } from '@silas/sdk'
+import { z } from 'zod'
+
+// ---------------------------------------------------------------------------------------------
+// Shapes
+
+/**
+ * The colours an area can take: names, so Silas can say "make Home jade". None of them is one of
+ * the console's state colours (red overdue, amber waiting, gold the primary action, violet
+ * selection), so an area's colour reads as identity, never alarm. The UI maps each to its hex.
+ */
+export const AREA_COLORS = [
+  'rose',
+  'clay',
+  'olive',
+  'sage',
+  'jade',
+  'teal',
+  'blue',
+  'indigo',
+  'orchid',
+  'berry',
+  'slate',
+  'sand',
+] as const
+export const AreaColor = z.enum(AREA_COLORS)
+export type AreaColor = z.infer<typeof AreaColor>
+
+export const MAX_AREAS = 24
+export const MAX_TITLE_CHARS = 120
+export const MAX_NOTE_CHARS = 1000
+export const MAX_AREA_NAME_CHARS = 40
+/** The longest block a timer runs. */
+export const MAX_BLOCK_MINUTES = 240
+/** The block when neither the task, its area nor the owner set one. */
+export const DEFAULT_BLOCK_MINUTES = 15
+export const DEFAULT_BREAK_MINUTES = 5
+/** The starter block: "Just 5 min". */
+export const STARTER_MINUTES = 5
+/** The block lengths the widget offers. */
+export const BLOCK_PRESETS = [5, 10, 15, 25, 45] as const
+/** At most this many areas are in today's rotation ("today's lanes"). */
+export const MAX_LANES = 3
+/** The soft cap on work blocks a day before the rotation offers to close the day out. */
+export const DEFAULT_DAY_CAP = 8
+
+export const Area = z.object({
+  id: z.string(),
+  name: z.string(),
+  color: AreaColor,
+  sort: z.int(),
+  /** The block length for its tasks that set none; null takes the owner's default. */
+  minutes: z.int().min(1).max(MAX_BLOCK_MINUTES).nullable(),
+  open: z.int().min(0).describe('How many open tasks it holds.'),
+})
+export type Area = z.infer<typeof Area>
+
+export const TASK_SOURCES = ['widget', 'silas', 'telegram', 'photo'] as const
+export const TASK_STATUSES = ['open', 'done'] as const
+
+export const Task = z.object({
+  id: z.string(),
+  title: z.string(),
+  areaId: z.string().nullable(),
+  /** The block length for this task; null takes the owner's default block. */
+  minutes: z.int().min(1).max(MAX_BLOCK_MINUTES).nullable(),
+  note: z.string(),
+  /** A chore that comes back this many days after it is done; null for a one-off. */
+  repeatDays: z.int().min(1).max(365).nullable(),
+  /** Resting until this owner day: out of the rotation (a snooze, or a repeat's next time). */
+  notBefore: z.iso.date().nullable(),
+  status: z.enum(TASK_STATUSES),
+  /** "Not now" today: the rotation puts it last for the rest of the day. */
+  notNowToday: z.boolean(),
+  /** Put off on three or more days: it sits on the Stuck shelf, out of the rotation, until shrunk, parked or dropped. */
+  stuck: z.boolean(),
+  source: z.enum(TASK_SOURCES),
+  createdAt: z.iso.datetime(),
+  doneAt: z.iso.datetime().nullable(),
+})
+export type Task = z.infer<typeof Task>
+
+export const SESSION_KINDS = ['work', 'break'] as const
+/**
+ * How a block ended: the task was done, the owner moved on to the next, just stopped, or it ran
+ * long (twice the plan, an hour over at most) and core closed it. None of them is a failure.
+ */
+export const SESSION_OUTCOMES = ['done', 'switched', 'stopped', 'ranLong'] as const
+export type SessionOutcome = (typeof SESSION_OUTCOMES)[number]
+
+/** One timed block: work on a task, or a break. Every block is kept: it is what patterns read. */
+export const Session = z.object({
+  id: z.string(),
+  kind: z.enum(SESSION_KINDS),
+  taskId: z.string().nullable(),
+  areaId: z.string().nullable(),
+  /** The task's title when the block started ("Break" for a break). */
+  title: z.string(),
+  startedAt: z.iso.datetime(),
+  plannedMinutes: z.int().min(1),
+  /** When the timer runs out: the start plus the planned minutes plus any extensions. */
+  endsAt: z.iso.datetime(),
+  endedAt: z.iso.datetime().nullable(),
+  outcome: z.enum(SESSION_OUTCOMES).nullable(),
+  /** When the time's-up message went out; null while the timer still runs. */
+  timeUpAt: z.iso.datetime().nullable(),
+})
+export type Session = z.infer<typeof Session>
+
+export const Settings = z.object({
+  blockMinutes: z.int().min(1).max(MAX_BLOCK_MINUTES),
+  breakMinutes: z.int().min(1).max(60),
+  /** A soft chime in the widget when a timer runs out. */
+  chime: z.boolean(),
+  /** After this many work blocks in a day the rotation offers to close the day out; null for never. */
+  dayCap: z.int().min(1).max(48).nullable(),
+  /** Finding kinds the owner said were not useful, each muted until its day. */
+  muted: z.array(z.object({ kind: z.string(), until: z.iso.date() })),
+})
+export type Settings = z.infer<typeof Settings>
+
+/** A block on today's trail: one coloured dot per block, in order. */
+export const TrailBlock = z.object({
+  id: z.string(),
+  kind: z.enum(SESSION_KINDS),
+  areaId: z.string().nullable(),
+  minutes: z.int().min(0),
+  outcome: z.enum(SESSION_OUTCOMES).nullable(),
+})
+
+export const FINDING_KINDS = [
+  /** A task put off on three or more days: shrink it, park it a week, or drop it. */
+  'stuck',
+  /** Blocks in an area run well over (or under) plan: `value` is the block worth planning. */
+  'drift',
+  /** A one-off done again and again at a steady gap: `value` is the repeat worth setting, in days. */
+  'repeats',
+  /** An area with open tasks and no block for a while: `value` is the days since. */
+  'quiet',
+  /** Lots of very short blocks today: `value` is the block worth trying tomorrow. */
+  'choppy',
+  /** The hours most finished blocks land in: `value` is the first hour of the band. */
+  'bestHours',
+] as const
+export type FindingKind = (typeof FINDING_KINDS)[number]
+
+export const Finding = z.object({
+  kind: z.enum(FINDING_KINDS),
+  /** One line, plain and kind: never a telling-off, never a count of what was missed. */
+  text: z.string(),
+  areaId: z.string().nullable(),
+  taskId: z.string().nullable(),
+  /** The number the finding suggests (see FINDING_KINDS), or null. */
+  value: z.int().nullable(),
+})
+export type Finding = z.infer<typeof Finding>
+
+export const Board = z.object({
+  at: z.iso.datetime(),
+  day: z.iso.date(),
+  areas: z.array(Area),
+  /** Open tasks (snoozed ones too, with their notBefore) and the ones done today. */
+  tasks: z.array(Task),
+  running: Session.nullable(),
+  /** The rotation's picks, best first: task ids, at most three. */
+  next: z.array(z.string()).max(3),
+  /** Today's lanes: the areas (ids, at most MAX_LANES) the rotation draws from today. */
+  lanes: z.array(z.string()).max(MAX_LANES),
+  /** Whether the owner picked today's lanes, or the rotation did. */
+  lanesBy: z.enum(['owner', 'auto']),
+  today: z.object({
+    blocks: z.array(TrailBlock),
+    done: z.int().min(0),
+    focusMinutes: z.int().min(0),
+    /** The owner said "Done for today". Starting another block opens the day again. */
+    closed: z.boolean(),
+    /** Work blocks reached the day cap: offer to close out. */
+    full: z.boolean(),
+  }),
+  /** The one finding worth showing now, if any (the body shows one at a time). */
+  finding: Finding.nullable(),
+  settings: Settings,
+})
+export type Board = z.infer<typeof Board>
+
+export const Note = z.object({
+  id: z.string(),
+  text: z.string(),
+  source: z.enum(['widget', 'silas']),
+  createdAt: z.iso.datetime(),
+})
+export type Note = z.infer<typeof Note>
+
+export const AreaStats = z.object({
+  areaId: z.string().nullable(),
+  blocks: z.int().min(0),
+  minutes: z.int().min(0),
+  done: z.int().min(0),
+  plannedMinutes: z.int().min(0),
+  lastWorked: z.iso.date().nullable(),
+})
+
+export const Patterns = z.object({
+  days: z.int(),
+  from: z.iso.date(),
+  to: z.iso.date(),
+  totals: z.object({ blocks: z.int(), minutes: z.int(), done: z.int() }),
+  byArea: z.array(AreaStats),
+  /** Work blocks started in each hour of the owner's day, 0 to 23. */
+  byHour: z.array(z.int().min(0)).length(24),
+  findings: z.array(Finding),
+  notes: z.array(Note),
+})
+export type Patterns = z.infer<typeof Patterns>
+
+export const Insights = z.object({
+  at: z.iso.datetime(),
+  /** Things that look forgotten or left out. */
+  missing: z.array(z.string()),
+  /** Ways to do the same things in less time. */
+  timeSavers: z.array(z.string()),
+  /** One or two small experiments for the coming days. */
+  tryNext: z.array(z.string()),
+})
+export type Insights = z.infer<typeof Insights>
+
+export const SuggestedTask = z.object({
+  title: z.string().min(1).max(MAX_TITLE_CHARS),
+  minutes: z.int().min(1).max(MAX_BLOCK_MINUTES).nullable(),
+  areaId: z.string().nullable(),
+})
+
+export const PhotoAdvice = z.object({
+  id: z.string(),
+  at: z.iso.datetime(),
+  /** One line on what the photo shows. */
+  summary: z.string(),
+  /** At most three, each short: where to start, or one change that makes next time easier. */
+  tips: z.array(z.string()).max(3),
+  /** Three to six, easiest win first; the widget ticks the first three. */
+  tasks: z.array(SuggestedTask).max(6),
+})
+export type PhotoAdvice = z.infer<typeof PhotoAdvice>
+
+// ---------------------------------------------------------------------------------------------
+// Inputs Silas fills
+
+const areaRef = z
+  .string()
+  .min(1)
+  .max(MAX_AREA_NAME_CHARS)
+  .describe(
+    'The area, by its name (such as "Home") or id. A name that is not an area yet makes a new one with a free colour.',
+  )
+const minutes = z
+  .int()
+  .min(1)
+  .max(MAX_BLOCK_MINUTES)
+  .describe('The block length in minutes, such as 15.')
+const taskId = z.string().min(1).max(64).describe('The task id, from todo_board or todo_next.')
+
+// ---------------------------------------------------------------------------------------------
+// Reads
+
+export const board = defineAction({
+  name: 'todo.board',
+  label: 'Show the list',
+  description:
+    "The owner's whole to-do list: areas with their colours, open tasks, the running timer, the rotation's next picks and today's blocks. Call it first when the owner asks what is on their list or what they did today.",
+  input: z.object({}),
+  output: Board,
+})
+
+export const next = defineAction({
+  name: 'todo.next',
+  label: "What's next",
+  description:
+    'What the owner is on now (the running timer, if any) and the next one to three tasks the rotation picks, rotating across areas. Call it when the owner asks what to do next.',
+  input: z.object({}),
+  output: z.object({ running: Session.nullable(), next: z.array(Task).max(3) }),
+})
+
+export const areas = defineAction({
+  name: 'todo.areas',
+  label: 'List the areas',
+  description:
+    "The owner's to-do areas (such as Home or Work) with their colours and how many open tasks each holds.",
+  input: z.object({}),
+  output: z.array(Area),
+})
+
+export const patterns = defineAction({
+  name: 'todo.patterns',
+  label: 'Show patterns',
+  description:
+    'Patterns in what the owner did on their to-do list: time per area, blocks that ran over, best hours, neglected areas, tasks passed over again and again, chores past their usual interval, and the notes kept about how the owner works. Call it when the owner asks what they are missing, how they are doing, or how to save time; then answer from it.',
+  input: z.object({
+    days: z.int().min(7).max(90).default(28).describe('How many days back to look.'),
+  }),
+  output: Patterns,
+})
+
+export const notes = defineAction({
+  name: 'todo.notes',
+  label: 'Show the notes',
+  description:
+    'The notes kept about how the owner works best (such as "admin goes better before noon"). Patterns returns them too.',
+  input: z.object({}),
+  output: z.array(Note),
+})
+
+export const insights = defineAction({
+  name: 'todo.insights',
+  label: 'Last insights',
+  description:
+    'The last "what am I missing" read-out the owner asked for in the widget: things missed, time savers and things to try. Null when there is none yet. The widget only.',
+  input: z.object({}),
+  output: Insights.nullable(),
+  tool: false,
+})
+
+// ---------------------------------------------------------------------------------------------
+// Tasks
+
+export const add = defineAction({
+  name: 'todo.add',
+  label: 'Add a task',
+  description:
+    'Adds one task to the to-do list, with an optional area, block length, note, repeat and start day. Returns the task. Use it when the owner says to add or remember to do something. To start on it now with a timer, call todo_start instead.',
+  input: z.object({
+    title: z.string().min(1).max(MAX_TITLE_CHARS).describe('What to do, in a few words.'),
+    area: areaRef.optional(),
+    minutes: minutes.optional(),
+    note: z
+      .string()
+      .max(MAX_NOTE_CHARS)
+      .optional()
+      .describe('Anything else worth keeping with it.'),
+    repeatDays: z
+      .int()
+      .min(1)
+      .max(365)
+      .optional()
+      .describe('For a chore that comes back: every how many days, such as 7 for weekly.'),
+    notBefore: z.iso.date().optional().describe('Keep it out of the rotation until this day.'),
+  }),
+  output: Task,
+  mutates: true,
+})
+
+export const addMany = defineAction({
+  name: 'todo.addMany',
+  label: 'Add tasks',
+  description:
+    'Adds several tasks at once, such as a list the owner dictates or the ones picked from a photo. Returns the tasks added.',
+  input: z.object({
+    tasks: z
+      .array(
+        z.object({
+          title: z.string().min(1).max(MAX_TITLE_CHARS),
+          area: areaRef.optional(),
+          minutes: minutes.optional(),
+        }),
+      )
+      .min(1)
+      .max(20)
+      .describe('The tasks, each a title with an optional area and block length.'),
+    suggestion: z
+      .string()
+      .max(64)
+      .optional()
+      .describe('Set only by the widget and Telegram buttons; leave it out.'),
+  }),
+  output: z.object({ added: z.array(Task) }),
+  mutates: true,
+})
+
+export const update = defineAction({
+  name: 'todo.update',
+  label: 'Change a task',
+  description:
+    "Changes a task's title, area, block length, note, repeat or start day. Returns the task. Find the id with todo_board first.",
+  input: z.object({
+    id: taskId,
+    title: z.string().min(1).max(MAX_TITLE_CHARS).optional().describe('The new title.'),
+    area: z
+      .string()
+      .max(MAX_AREA_NAME_CHARS)
+      .optional()
+      .describe('The new area by name or id; an empty string takes it out of any area.'),
+    minutes: minutes
+      .nullable()
+      .optional()
+      .describe("The new block length; null takes the area's or the owner's default."),
+    note: z.string().max(MAX_NOTE_CHARS).optional().describe('The new note.'),
+    repeatDays: z
+      .int()
+      .min(1)
+      .max(365)
+      .nullable()
+      .optional()
+      .describe('Every how many days it comes back; null makes it a one-off.'),
+    notBefore: z.iso
+      .date()
+      .nullable()
+      .optional()
+      .describe('Keep it out of the rotation until this day; null brings it back now.'),
+  }),
+  output: Task,
+  mutates: true,
+})
+
+export const done = defineAction({
+  name: 'todo.done',
+  label: 'Mark done',
+  description:
+    'Marks a task done, by id or by its title (and ends its timer if one runs). A repeating chore comes back after its interval. Returns the task and, for a repeat, its next one.',
+  input: z.object({
+    id: taskId.optional(),
+    title: z
+      .string()
+      .min(1)
+      .max(MAX_TITLE_CHARS)
+      .optional()
+      .describe('The open task to mark done, by its title, when there is no id.'),
+  }),
+  output: z.object({ task: Task, repeat: Task.nullable() }),
+  mutates: true,
+})
+
+export const reopen = defineAction({
+  name: 'todo.reopen',
+  label: 'Not done after all',
+  description: 'Puts a task marked done back on the list, open.',
+  input: z.object({ id: taskId }),
+  output: Task,
+  mutates: true,
+})
+
+export const snooze = defineAction({
+  name: 'todo.snooze',
+  label: 'Not today',
+  description:
+    'Keeps a task out of the rotation until a later day, tomorrow by default, with no penalty. Returns the task.',
+  input: z.object({
+    id: taskId,
+    until: z.iso.date().optional().describe('The day it comes back; tomorrow when not given.'),
+  }),
+  output: Task,
+  mutates: true,
+})
+
+export const skip = defineAction({
+  name: 'todo.skip',
+  label: 'Skip for now',
+  description:
+    '"Not now": sends a task to the back of today\'s rotation and returns the next pick. A third Not now in a day rests it until tomorrow; put off on three different days, it moves to the Stuck shelf. No penalty, and the task stays on the list.',
+  input: z.object({ id: taskId }),
+  output: z.object({ task: Task, next: Task.nullable() }),
+  mutates: true,
+})
+
+export const remove = defineAction({
+  name: 'todo.remove',
+  label: 'Delete a task',
+  description: 'Deletes a task from the list for good. Its past blocks stay in the history.',
+  input: z.object({ id: taskId }),
+  output: z.object({ removed: z.boolean() }),
+  mutates: true,
+  risk: 'delete',
+})
+
+// ---------------------------------------------------------------------------------------------
+// Areas
+
+export const setArea = defineAction({
+  name: 'todo.setArea',
+  label: 'Set an area',
+  description:
+    'Makes a to-do area or changes one: its name and colour. Use it when the owner says "make a Garden area" or "make Home green". Returns the area.',
+  input: z.object({
+    area: areaRef,
+    color: AreaColor.optional().describe(
+      'Its colour, by name; a free one when not given. Pick the nearest for a colour the owner names: green is sage or jade, red or pink is rose or berry, purple is orchid or indigo, brown is clay, yellow is sand or olive, grey is slate.',
+    ),
+    minutes: z
+      .int()
+      .min(1)
+      .max(MAX_BLOCK_MINUTES)
+      .nullable()
+      .optional()
+      .describe("The block length for its tasks that set none; null takes the owner's default."),
+    rename: z
+      .string()
+      .min(1)
+      .max(MAX_AREA_NAME_CHARS)
+      .optional()
+      .describe('A new name for an area that exists.'),
+  }),
+  output: Area,
+  mutates: true,
+})
+
+export const removeArea = defineAction({
+  name: 'todo.removeArea',
+  label: 'Delete an area',
+  description:
+    'Deletes a to-do area. Its tasks stay on the list, in no area. Returns whether one was deleted.',
+  input: z.object({ area: areaRef.describe('The area to delete, by its name or id.') }),
+  output: z.object({ removed: z.boolean() }),
+  mutates: true,
+  risk: 'delete',
+})
+
+// ---------------------------------------------------------------------------------------------
+// Timers and the rotation
+
+export const start = defineAction({
+  name: 'todo.start',
+  label: 'Start a timer',
+  description:
+    'Starts a timed block: on a task by id, on a task by its title (one is added if no open task has it, such as "sort the mail for 15 minutes"), or on the rotation\'s next pick when neither is given. A running block ends first, as switched. Returns the block.',
+  input: z.object({
+    id: taskId.optional(),
+    title: z
+      .string()
+      .min(1)
+      .max(MAX_TITLE_CHARS)
+      .optional()
+      .describe('What to work on, when there is no task id.'),
+    area: areaRef.optional(),
+    minutes: minutes.optional(),
+  }),
+  output: Session,
+  mutates: true,
+})
+
+export const takeBreak = defineAction({
+  name: 'todo.takeBreak',
+  label: 'Take a break',
+  description: 'Starts a break timer, ending a running block first. Returns the break.',
+  input: z.object({
+    minutes: z
+      .int()
+      .min(1)
+      .max(60)
+      .optional()
+      .describe("How long; the owner's break length when not given."),
+  }),
+  output: Session,
+  mutates: true,
+})
+
+export const stop = defineAction({
+  name: 'todo.stop',
+  label: 'Stop the timer',
+  description:
+    'Ends the running block: "done" also marks its task done, "switched" moves on, "stopped" just stops. Returns the block and the next pick.',
+  input: z.object({
+    outcome: z
+      .enum(['done', 'switched', 'stopped'])
+      .default('stopped')
+      .describe('How it ended: done, switched or stopped.'),
+  }),
+  output: z.object({ ended: Session.nullable(), next: Task.nullable() }),
+  mutates: true,
+})
+
+export const extend = defineAction({
+  name: 'todo.extend',
+  label: 'More time',
+  description: 'Adds minutes to the running timer. Returns the block.',
+  input: z.object({
+    minutes: z.int().min(1).max(120).default(5).describe('How many minutes to add.'),
+  }),
+  output: Session,
+  mutates: true,
+})
+
+export const setLanes = defineAction({
+  name: 'todo.setLanes',
+  label: "Pick today's areas",
+  description:
+    "Sets today's lanes: the one to three areas the rotation draws from today, by name or id. An empty list hands the pick back to the rotation. Returns the lanes as area ids.",
+  input: z.object({
+    areas: z
+      .array(areaRef.describe('An area for today, by its name or id.'))
+      .max(MAX_LANES)
+      .describe('The areas for today, at most three; empty lets the rotation pick.'),
+  }),
+  output: z.object({ lanes: z.array(z.string()), lanesBy: z.enum(['owner', 'auto']) }),
+  mutates: true,
+})
+
+export const closeDay = defineAction({
+  name: 'todo.closeDay',
+  label: 'Done for today',
+  description:
+    'Closes the day out: ends a running block, stops the rotation offering more for today, and answers the day in one line. Open tasks just stay. Starting another block opens the day again.',
+  input: z.object({}),
+  output: z.object({ line: z.string() }),
+  mutates: true,
+})
+
+export const muteFinding = defineAction({
+  name: 'todo.muteFinding',
+  label: 'Not useful',
+  description: 'Mutes one kind of pattern finding for 30 days. The widget only.',
+  input: z.object({ kind: z.enum(FINDING_KINDS).describe('The finding kind to mute.') }),
+  output: Settings,
+  mutates: true,
+  tool: false,
+})
+
+export const setSettings = defineAction({
+  name: 'todo.setSettings',
+  label: 'Change the timer settings',
+  description:
+    "Changes the to-do timer's defaults: the block length, the break length, the chime and the most blocks a day. Returns the settings.",
+  input: z.object({
+    blockMinutes: z.int().min(1).max(MAX_BLOCK_MINUTES).optional().describe('The default block.'),
+    breakMinutes: z.int().min(1).max(60).optional().describe('The default break.'),
+    chime: z.boolean().optional().describe('Whether the widget chimes when time is up.'),
+    dayCap: z
+      .int()
+      .min(1)
+      .max(48)
+      .nullable()
+      .optional()
+      .describe('The most work blocks a day; null for no cap.'),
+  }),
+  output: Settings,
+  mutates: true,
+})
+
+// ---------------------------------------------------------------------------------------------
+// Memory
+
+export const remember = defineAction({
+  name: 'todo.remember',
+  label: 'Keep a note',
+  description:
+    'Keeps a note about how the owner works best, such as "admin goes better before noon"; patterns and the insights read them. Not for things to do: those are todo_add. Returns the note.',
+  input: z.object({
+    text: z.string().min(1).max(300).describe('The note, in one sentence.'),
+  }),
+  output: Note,
+  mutates: true,
+})
+
+export const forget = defineAction({
+  name: 'todo.forget',
+  label: 'Delete a note',
+  description: 'Deletes one of the notes about how the owner works.',
+  input: z.object({ id: z.string().min(1).max(64).describe('The note id, from todo_notes.') }),
+  output: z.object({ removed: z.boolean() }),
+  mutates: true,
+  risk: 'delete',
+})
+
+// ---------------------------------------------------------------------------------------------
+// The widget's AI buttons: never Silas's tools (core refuses ctx.ai inside a tool call, #138)
+
+export const PHOTO_TYPES = AI_IMAGE_TYPES
+/** The most a widget photo may be, before base64: it downsizes first, so this is generous. */
+export const MAX_PHOTO_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4)
+
+export const fromPhoto = defineAction({
+  name: 'todo.fromPhoto',
+  label: 'Tips from a photo',
+  description:
+    'Looks at a photo (a messy room, a pile of mail) and answers a few tips and a list of tasks to pick from. Calls Claude, capped. The widget only.',
+  input: z.object({
+    image: z
+      .base64()
+      .max(Math.ceil((MAX_PHOTO_BYTES * 4) / 3) + 4)
+      .describe('The photo, base64.'),
+    mediaType: z.enum(PHOTO_TYPES).describe('The photo type.'),
+    question: z
+      .string()
+      .max(300)
+      .default('')
+      .describe('What the owner wants to know, if anything.'),
+  }),
+  output: PhotoAdvice,
+  mutates: true,
+  tool: false,
+  automatable: false,
+  timeoutMs: 90_000,
+})
+
+export const shrink = defineAction({
+  name: 'todo.shrink',
+  label: 'Shrink it',
+  description:
+    'Asks Claude, capped, to split a stuck task into up to three small steps of ten minutes or less, adds them in its place in the same area and deletes the original. The widget only.',
+  input: z.object({ id: taskId }),
+  output: z.object({ steps: z.array(Task).max(3), removed: z.string() }),
+  mutates: true,
+  tool: false,
+  automatable: false,
+  timeoutMs: 60_000,
+})
+
+export const askInsights = defineAction({
+  name: 'todo.askInsights',
+  label: 'What am I missing?',
+  description:
+    'Asks Claude, capped, to read the patterns and notes and answer what looks missed, what would save time and what to try. The widget only.',
+  input: z.object({}),
+  output: Insights,
+  mutates: true,
+  tool: false,
+  automatable: false,
+  timeoutMs: 90_000,
+})
+
+// ---------------------------------------------------------------------------------------------
+// Events
+
+/** For the portal's own widget: something changed, so read the board again. */
+export const updated = defineEvent({
+  topic: 'todo.updated',
+  description: 'Sent when the list, the areas or the timer change.',
+  payload: z.object({ at: z.iso.datetime() }),
+})
+
+// Named events (ADR-0026): ids, numbers, enums and times only.
+export const added = defineEvent({
+  topic: 'todo.added',
+  description: 'Sent when a task is added.',
+  payload: z.object({ taskId: EventId, areaId: EventId.nullable(), at: z.iso.datetime() }),
+  retain: false,
+})
+
+export const taskDone = defineEvent({
+  topic: 'todo.taskDone',
+  description: 'Sent when a task is marked done.',
+  payload: z.object({ taskId: EventId, areaId: EventId.nullable(), at: z.iso.datetime() }),
+  retain: false,
+})
+
+export const timerStarted = defineEvent({
+  topic: 'todo.timerStarted',
+  description: 'Sent when a block or a break starts, with its length and end.',
+  payload: z.object({
+    sessionId: EventId,
+    kind: z.enum(SESSION_KINDS),
+    minutes: z.int().min(1),
+    endsAt: z.iso.datetime(),
+  }),
+  retain: false,
+})
+
+export const timeUp = defineEvent({
+  topic: 'todo.timeUp',
+  description: "Sent once when a running block's time runs out.",
+  payload: z.object({ sessionId: EventId, kind: z.enum(SESSION_KINDS), at: z.iso.datetime() }),
+  retain: false,
+})
+
+export const timerEnded = defineEvent({
+  topic: 'todo.timerEnded',
+  description: 'Sent when a block or a break ends, with how it ended and its minutes.',
+  payload: z.object({
+    sessionId: EventId,
+    kind: z.enum(SESSION_KINDS),
+    outcome: z.enum(SESSION_OUTCOMES),
+    minutes: z.int().min(0),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})

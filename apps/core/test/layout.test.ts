@@ -204,7 +204,7 @@ describe('/v1/layout', () => {
         belt: { limit: 12, order: ['example'] },
         slots: { count: 0, views: [] },
         focus: { open: 'click' },
-        // ADR-0045: the kept bodies' saved places and their manifests' sizes, none here.
+        // ADR-0046: the kept bodies' saved places and their manifests' sizes, none here.
         kept: { ids: [], places: {}, sizes: {} },
         cards: [],
       },
@@ -292,6 +292,18 @@ describe('/v1/layout', () => {
     // Each change went out as the retained event (the gate and the order changed nothing).
     expect(seen.at(-1)).toMatchObject({ slots: { count: 1 }, focus: { open: 'hover' } })
     expect((await t.layout.clusters()).example).toBe('mind')
+  })
+
+  it('says why a cluster change is refused: a bad portal id is an issue too', async () => {
+    const t = await testApp()
+    const res = await t.call('PUT', '/v1/layout/Not_A_Portal/cluster', {
+      token: t.admin,
+      body: { cluster: 'home' },
+    })
+    expect(res.status).toBe(400)
+    const body = (await res.json()) as { error: string; issues: unknown[] }
+    expect(body.error).toBe('invalid_request')
+    expect(body.issues.length).toBeGreaterThan(0)
   })
 })
 

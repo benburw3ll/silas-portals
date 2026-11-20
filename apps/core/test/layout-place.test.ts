@@ -1,4 +1,4 @@
-// A kept body's saved place and size (ADR-0045): the `scene.keptPlaces` row, its one-portal route,
+// A kept body's saved place and size (ADR-0046): the `scene.keptPlaces` row, its one-portal route,
 // the let-goes that forget it, and GET /v1/layout's `kept` part. Synthetic portals only.
 import { describe, expect, it } from 'vitest'
 import { openDatabase, type Db } from '../src/db/client.ts'

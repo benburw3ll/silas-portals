@@ -32,11 +32,14 @@ export async function readBoot(): Promise<Boot> {
     const res = await fetch(
       `/__wb/boot?page=${encodeURIComponent(location.pathname + location.hash)}`,
     )
-    raw = await res.json()
-    if (!res.ok)
-      throw new BootError(
-        (raw as { error?: string }).error ?? 'The dev server has no core to offer.',
-      )
+    // An error page may not be JSON (a proxy's or Vite's own), and a body that isn't is an
+    // unreadable configuration, never a SyntaxError.
+    const body: unknown = await res.json().catch(() => null)
+    if (!res.ok) {
+      const why = (body as { error?: unknown } | null)?.error
+      throw new BootError(typeof why === 'string' ? why : 'The dev server has no core to offer.')
+    }
+    raw = body
   }
   if (raw === undefined) throw new BootError('Open this page from the Silas Portals app.')
   const boot = Boot.safeParse(raw)

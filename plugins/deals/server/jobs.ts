@@ -1,0 +1,255 @@
+// Deals's jobs: the hunt queue (one hunt a minute, within the AI budget), the daily sweep that
+// hunts watched items again, and the nightly learning of what the owner buys.
+import { randomUUIDv7 } from 'node:crypto'
+import { ActionError, defineJob, type JobDef, type PluginContext } from '@silas/sdk'
+import { cheaperFound, huntDone, type Depth, type Hunt, type Item } from '../contract.ts'
+import {
+  cheaper,
+  cheaperMessage,
+  failedMessage,
+  found,
+  foundMessage,
+  waitingMessage,
+} from './alerts.ts'
+import { syncAmazon } from './amazon.ts'
+import { bestOffer, rankOffers } from './money.ts'
+import { dueForHunt, markHunted, relearn } from './staples.ts'
+import {
+  avoidLists,
+  baselineOf,
+  emitUpdated,
+  getHunt,
+  hasOpenHunt,
+  holdHunt,
+  queueHunt,
+  retryOrFail,
+  runnable,
+  saveHunt,
+  startHunt,
+  stuckHunts,
+  type HuntRow,
+} from './store.ts'
+import type { HuntOutcome, HuntRequest } from './types.ts'
+
+/** A hunt still 'running' after this long was left behind by a run that died. */
+export const STUCK_MS = 15 * 60_000
+
+export type Fit = { ok: true } | { ok: false; reason: string }
+
+/** What the hunt jobs run on; tests pass fakes. */
+export interface HuntDeps {
+  runHunt: (req: HuntRequest, ctx: PluginContext) => Promise<HuntOutcome>
+  /** Whether a hunt fits in what the AI caps leave now. */
+  fitsHunt: (
+    hunt: { depth: Depth; generics: boolean; sweep: boolean },
+    ctx: PluginContext,
+  ) => Promise<Fit>
+}
+
+const pct = (n: number | null | undefined) => Math.min(100, Math.max(0, n ?? 0))
+
+/** Core's AI service refused for a cap: the hunt waits instead of failing. */
+const isCap = (err: unknown): err is ActionError =>
+  err instanceof ActionError && err.code === 'ai_cap_reached'
+
+/** Tells the owner, once, that a hunt they asked for waits for the budget. */
+async function hold(row: HuntRow, reason: string, ctx: PluginContext): Promise<void> {
+  if (row.status === 'waiting' && row.error === reason) return
+  await holdHunt(row.id, reason, ctx)
+  if (row.status === 'waiting') return
+  if (row.askedVia !== 'sweep')
+    await ctx.alerts.raise(found, row.id, waitingMessage(row.query, reason))
+  await emitUpdated(ctx)
+}
+
+/** A hunt that failed for good: the owner hears of it when they asked for it. */
+async function tellFailed(row: HuntRow, error: string, ctx: PluginContext): Promise<void> {
+  if (row.askedVia === 'sweep') return
+  await ctx.alerts.resolve(found, row.id)
+  await ctx.alerts.raise(found, row.id, failedMessage(row.query, error))
+}
+
+/** A try that went wrong: queued again, or failed after the second. */
+async function failTry(row: HuntRow, error: string, ctx: PluginContext): Promise<void> {
+  if ((await retryOrFail(row, error, ctx)) === 'failed') await tellFailed(row, error, ctx)
+}
+
+/** What a finished hunt sets off: the item's record, the events and the message. */
+async function finished(hunt: Hunt, ctx: PluginContext): Promise<void> {
+  const at = ctx.now().toISOString()
+  if (hunt.itemId !== null) await markHunted(hunt.itemId, hunt.best, ctx)
+  ctx.emit(huntDone, {
+    huntId: hunt.id,
+    offers: hunt.offers.length,
+    found: hunt.best !== null,
+    savingsPct: pct(hunt.best?.savingsPct),
+    at,
+  })
+  await emitUpdated(ctx)
+  if (hunt.askedVia !== 'sweep') {
+    // A waiting notice may still be open under this key: end it, so the results go out.
+    await ctx.alerts.resolve(found, hunt.id)
+    await ctx.alerts.raise(found, hunt.id, foundMessage(hunt))
+    return
+  }
+  if (hunt.itemId === null) return
+  const { minSavingsPct } = await ctx.alerts.options(cheaper)
+  const best = bestOffer(hunt.offers, minSavingsPct)
+  if (best === null) return
+  ctx.emit(cheaperFound, {
+    itemId: hunt.itemId,
+    huntId: hunt.id,
+    savingsPct: pct(best.savingsPct),
+    at,
+  })
+  await ctx.alerts.raise(cheaper, hunt.id, cheaperMessage(hunt, best))
+}
+
+/** Runs one hunt that has room in the budget; answers its id, or null when none ran. */
+export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<string | null> {
+  for (const row of await stuckHunts(STUCK_MS, ctx)) {
+    ctx.log.warn({ huntId: row.id }, 'a hunt was left running; trying it again')
+    await failTry(row, 'It stopped before it finished.', ctx)
+  }
+  let row: HuntRow | null = null
+  for (const candidate of await runnable(ctx)) {
+    const fit = await deps.fitsHunt(
+      {
+        depth: candidate.depth as Depth,
+        generics: candidate.generics,
+        sweep: candidate.askedVia === 'sweep',
+      },
+      ctx,
+    )
+    if (fit.ok) {
+      row = candidate
+      break
+    }
+    await hold(candidate, fit.reason, ctx)
+  }
+  if (row === null || !(await startHunt(row.id, ctx))) return null
+  await emitUpdated(ctx)
+  const baseline = baselineOf(row)
+  try {
+    const { avoid, wrong } = await avoidLists(ctx)
+    const outcome = await deps.runHunt(
+      {
+        id: row.id,
+        query: row.query,
+        depth: row.depth as Depth,
+        generics: row.generics,
+        baseline,
+        avoid,
+        wrong,
+      },
+      ctx,
+    )
+    const seenAt = ctx.now().toISOString()
+    const offers = rankOffers(row.id, baseline, outcome.offers, seenAt, randomUUIDv7)
+    await saveHunt(
+      row.id,
+      { summary: outcome.summary, searches: outcome.searches, costUsd: outcome.costUsd, offers },
+      ctx,
+    )
+  } catch (err) {
+    if (isCap(err)) {
+      await hold({ ...row, status: 'running' }, err.message, ctx)
+    } else if (err instanceof ActionError) {
+      ctx.log.warn({ huntId: row.id, code: err.code }, 'a hunt failed')
+      await failTry(row, err.message, ctx)
+      await emitUpdated(ctx)
+    } else {
+      ctx.log.error(
+        // The error's name only: a query error's message carries its bound values (titles, prices).
+        { huntId: row.id, name: err instanceof Error ? err.name : typeof err },
+        'a hunt broke',
+      )
+      await failTry(row, 'Something went wrong while hunting.', ctx)
+      await emitUpdated(ctx)
+    }
+    return row.id
+  }
+  const hunt = await getHunt(row.id, ctx)
+  if (hunt !== null) await finished(hunt, ctx)
+  return row.id
+}
+
+/** What the sweep hunts for an item: its brand, name and size. */
+export function queryOf(item: Item): string {
+  const name = item.name.trim()
+  const lower = name.toLowerCase()
+  const brand =
+    item.brand !== null && !lower.includes(item.brand.toLowerCase()) ? `${item.brand} ` : ''
+  const size = item.size !== null && !lower.includes(item.size.toLowerCase()) ? ` ${item.size}` : ''
+  return `${brand}${name}${size}`.slice(0, 300)
+}
+
+/** Queues a quick hunt for each watched item that is due; answers how many. */
+export async function sweep(ctx: PluginContext): Promise<number> {
+  const { huntsPerDay } = await ctx.alerts.options(cheaper)
+  if (huntsPerDay === 0) return 0
+  let queued = 0
+  for (const item of await dueForHunt(huntsPerDay, ctx)) {
+    if (await hasOpenHunt(item.id, ctx)) continue
+    await queueHunt(
+      {
+        query: queryOf(item),
+        baseline: { price: item.lastPrice, store: item.store, size: item.size },
+        depth: 'quick',
+        generics: true,
+        askedVia: 'sweep',
+        itemId: item.id,
+      },
+      ctx,
+    )
+    queued++
+  }
+  if (queued > 0) await emitUpdated(ctx)
+  return queued
+}
+
+/** Learns how often the owner buys each item again, and reads new Amazon orders. */
+export async function learn(ctx: PluginContext): Promise<number> {
+  const changed = await relearn(ctx)
+  let added = 0
+  try {
+    added = (await syncAmazon(ctx)).added
+  } catch (err) {
+    if (!(err instanceof ActionError)) throw err
+    ctx.log.warn({ code: err.code }, 'Amazon orders could not be read')
+  }
+  if (changed + added > 0) await emitUpdated(ctx)
+  return changed + added
+}
+
+export function huntJobs(deps: HuntDeps): JobDef[] {
+  return [
+    defineJob({
+      name: 'deals.runHunts',
+      description: 'Runs the next queued hunt when the AI budget has room for it.',
+      schedule: '* * * * *',
+      catchUp: false,
+      quiet: true,
+      run: async (ctx) => {
+        await runNextHunt(deps, ctx)
+      },
+    }),
+    defineJob({
+      name: 'deals.sweep',
+      description: 'Queues a quick hunt for the watched items due for one.',
+      schedule: '0 9 * * *',
+      run: async (ctx) => {
+        await sweep(ctx)
+      },
+    }),
+    defineJob({
+      name: 'deals.learn',
+      description: 'Learns how often the owner buys each item, and reads new Amazon orders.',
+      schedule: '30 3 * * *',
+      catchUp: false,
+      run: async (ctx) => {
+        await learn(ctx)
+      },
+    }),
+  ]
+}

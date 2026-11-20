@@ -1470,8 +1470,15 @@ fn focus_check(app: &AppHandle, portal: &str) -> Value {
         && app.get_webview_window(&label).map(|w| hwnd(&w)) == Some(h);
     let refused = scene::request_focus(app, Some("zorbulon"), false).is_err()
         && scene::focus_plugin(app).as_deref() == Some(portal);
+    // The hotkey's command hides the open body with the rest of the desktop, and shows it again.
+    windows::toggle_widgets(app);
+    sleep(Duration::from_millis(400));
+    let hid = h != 0 && !probe::is_visible(h);
+    windows::toggle_widgets(app);
+    sleep(Duration::from_millis(600));
+    let hides = hid && probe::is_visible(h);
     json!({
-        "ok": opened.is_ok() && fitted && owned && above && at_rect && same && refused,
+        "ok": opened.is_ok() && fitted && owned && above && at_rect && same && refused && hides,
         "portal": portal,
         "opened": opened.err().unwrap_or_else(|| "yes".into()),
         "fitted": fitted,
@@ -1480,6 +1487,7 @@ fn focus_check(app: &AppHandle, portal: &str) -> Value {
         "atFocusRect": at_rect,
         "sameAgainChangesNothing": same,
         "unknownRefused": refused,
+        "hidesWithTheDesktop": hides,
     })
 }
 
@@ -1726,6 +1734,19 @@ fn hub_leaves_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let _ = on_main(app, move || focus::force_foreground(hub));
     sleep(Duration::from_millis(300));
     let hub_had_it = hub != 0 && focus::foreground() == hub;
+    // The hotkey's command hides the hub with the desktop, which takes its activation, and shows
+    // it again: it never leaves for that. Then it takes the activation back for the click below.
+    windows::toggle_widgets(app);
+    sleep(Duration::from_millis(400));
+    let hid = !probe::is_visible(hub) && scene::hub_open(app);
+    windows::toggle_widgets(app);
+    sleep(Duration::from_millis(600));
+    let back = probe::is_visible(hub)
+        && scene::hub_open(app)
+        && app.get_webview_window(HUB).map_or(0, |w| hwnd(&w)) == hub;
+    let stays_hidden = hub != 0 && hid && back;
+    let _ = on_main(app, move || focus::force_foreground(hub));
+    sleep(Duration::from_millis(300));
     let scene_h = scene_hwnd(app);
     let activated = on_main(app, move || focus::force_foreground(scene_h)).unwrap_or(false);
     let t = Instant::now();
@@ -1757,9 +1778,10 @@ fn hub_leaves_check(app: &AppHandle, user_app: Hwnd) -> Value {
         sleep(Duration::from_millis(300));
     }
     json!({
-        "ok": entered && hub_had_it && activated && left && token_gone,
+        "ok": entered && hub_had_it && stays_hidden && activated && left && token_gone,
         "entered": entered,
         "hubHadTheActivation": hub_had_it,
+        "hiddenAndShownWithTheDesktop": stays_hidden,
         "sceneActivated": activated,
         "hubLeftWithinASecond": left,
         "msToLeave": left_ms,

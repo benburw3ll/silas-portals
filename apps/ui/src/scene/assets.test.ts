@@ -12,8 +12,11 @@ const MAX_BYTES = 5 * 1024 * 1024
 
 /** Every file under `dirs`, with its size, as paths from the repo with forward slashes. */
 function filesUnder(dirs: string[]): { path: string; bytes: number }[] {
+  // node_modules is never walked: pnpm's links lead into the whole package store, which made the
+  // walk outlast the test's time limit on a loaded runner.
   const walk = (dir: string): string[] =>
     readdirSync(dir).flatMap((name) => {
+      if (name === 'node_modules') return []
       const path = join(dir, name)
       return statSync(path).isDirectory() ? walk(path) : [path]
     })

@@ -582,6 +582,8 @@ pub(crate) fn open_widget_at(
         warn!("{label}: could not pin it to the desktop");
     }
     reload_on_crash(&w);
+    // Alt+F4 on a focus view closes it as its close control does; a kept body stays.
+    scene::guard_close(&w);
 
     // Shown once the widget has fitted the window to itself, or after a while anyway.
     let app = app.clone();
@@ -934,7 +936,9 @@ pub fn toggle_widgets(app: &AppHandle) {
             continue; // it shows itself once fitted, if widgets are showing by then
         }
         if hidden {
-            let _ = w.hide();
+            // Built hidden and shown with show_no_activate (place), so Tauri still thinks it is
+            // hidden and its hide() does nothing: the body stayed on the desktop the hotkey hid.
+            win::subclass::hide_now(hwnd(&w));
         } else {
             win::subclass::show_no_activate(hwnd(&w));
             let _ = w.eval(format!("dispatchEvent(new Event('{SHOWN_EVENT}'))"));

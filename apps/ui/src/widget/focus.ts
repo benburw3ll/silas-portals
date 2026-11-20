@@ -5,7 +5,7 @@
 // (`&place=page`, #468), under the glance slot it was opened from (`&place=slot`, #472), or kept
 // open beside the console (`&place=kept`, #700, section 9). The body shows expanded with a close
 // control and the pop-out (or back) control in the frame's header; there is no compact line and no
-// pin. Only a kept body has a lock, whose unlocking lets its header drag the window (ADR-0045);
+// pin. Only a kept body has a lock, whose unlocking lets its header drag the window (ADR-0046);
 // the shell saves where it is locked again, and nothing here writes a setting.
 import { GLANCE_VIEW_ID } from '@silas/sdk'
 import {
@@ -139,7 +139,7 @@ export function FocusChrome({
     place: opened,
     before: opened === 'page' ? 'pane' : opened,
   })
-  // A kept body's lock (ADR-0045): the page's own state, locked at the start, as the shell starts
+  // A kept body's lock (ADR-0046): the page's own state, locked at the start, as the shell starts
   // every window locked. A body that stops being kept forgets it.
   const [locked, setLocked] = useState(true)
   const setPlace = useCallback((next: FocusPlace) => {
@@ -185,7 +185,7 @@ export function FocusChrome({
     [plugin, kept],
   )
   // Keep open (#700): in the pane, to keep this body open beside the console; kept, to let it go,
-  // and its lock (ADR-0045): unlocked, the header drags the window and "Put back" shows.
+  // and its lock (ADR-0046): unlocked, the header drags the window and "Put back" shows.
   const keep = useMemo<WidgetKeep | null>(
     () =>
       place === 'pane' || kept
@@ -202,7 +202,7 @@ export function FocusChrome({
                     setLocked(!locked)
                   },
                   onDrag: dragKept,
-                  // The shell locks the body as it forgets its place (ADR-0045): so does the page.
+                  // The shell locks the body as it forgets its place (ADR-0046): so does the page.
                   onPutBack: () => {
                     unplaceKept()
                     setLocked(true)

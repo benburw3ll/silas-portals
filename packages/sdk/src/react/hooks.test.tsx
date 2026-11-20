@@ -73,6 +73,40 @@ describe('useQuery', () => {
     expect(result.current.dataUpdatedAt).toBeGreaterThan(0)
   })
 
+  it('refetches after a reconnect when the replayed event is newer than the data', async () => {
+    let count = 3
+    const mock = new MockCore().handle(history, () => ({ count }))
+    mock.emit(logged, { lbs: 170 })
+    const client = mock.client({ plugin: 'weight', retry: { minMs: 10, maxMs: 20 } })
+    clients.push(client)
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <CoreProvider client={client}>{children}</CoreProvider>
+    )
+    const { result } = renderHook(() => useQuery(history, { days: 30 }, { refreshOn: [logged] }), {
+      wrapper,
+    })
+    await waitFor(() => {
+      expect(result.current.data).toEqual({ count: 3 })
+      expect(client.connection).toBe('open')
+    })
+    // Core restarts, and the data changes while the window isn't listening.
+    act(() => {
+      mock.disconnect({ stayDown: true })
+    })
+    await waitFor(() => {
+      expect(client.connection).toBe('offline')
+    })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    count = 5
+    mock.emit(logged, { lbs: 172 })
+    act(() => {
+      mock.up()
+    })
+    await waitFor(() => {
+      expect(result.current.data).toEqual({ count: 5 })
+    })
+  })
+
   it('reports core’s error without retrying a 4xx', async () => {
     const mock = new MockCore().handle(history, () => {
       throw new MockActionError('no_data', 'Nothing logged yet.', 404)

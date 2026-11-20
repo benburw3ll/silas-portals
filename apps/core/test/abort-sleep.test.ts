@@ -2,7 +2,7 @@
 // a start, #195): each one's abort listener goes when it ends, so a long outage never piles them up.
 import { getEventListeners } from 'node:events'
 import { describe, expect, it } from 'vitest'
-import { sleep } from '../src/abort.ts'
+import { abortable, sleep } from '../src/abort.ts'
 import { pollerUp } from '../src/telegram/back.ts'
 import type { TelegramStatus } from '../src/telegram/service.ts'
 
@@ -46,5 +46,19 @@ describe('pollerUp', () => {
     })
     expect(up).toBe(false)
     expect(listeners(stop.signal)).toBe(0)
+  })
+})
+
+describe('abortable', () => {
+  it('leaves no unhandled rejection when the signal had aborted before the call', async () => {
+    const stop = new AbortController()
+    stop.abort(new Error('stopped'))
+    let fail: (e: Error) => void = () => undefined
+    const late = new Promise<never>((_, reject) => {
+      fail = reject
+    })
+    await expect(abortable(late, stop.signal)).rejects.toThrow('stopped')
+    fail(new Error('late'))
+    await new Promise((r) => setTimeout(r, 10))
   })
 })

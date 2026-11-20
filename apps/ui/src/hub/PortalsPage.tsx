@@ -3,12 +3,14 @@
 // name, its word, its line view's value and its switch; a filter and, from twelve portals, a
 // search. The switch is the one `PortalsCard` had (#201), in words and behaviour: the same PATCH,
 // "on after the restart" and the "Saved. Core restarts…" line.
-import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { GLANCE_SHAPES } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { OrbGlyph, Toggle } from '@silas/ui'
 import { useState } from 'react'
 import { z } from 'zod'
+import { linePath, lineViewOf } from '../scene/data.ts'
 import { coreKey, GlanceAnswer, Layout, PortalStates, PortalSwitches, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
 import sk from './HubSkin.module.css'
@@ -83,15 +85,41 @@ function Value({ value }: { value: string | undefined }) {
   )
 }
 
+/** Each portal's glance views with their shapes, to find its line view (#703). */
+const LineViews = z.object({
+  plugins: z.array(
+    z.object({
+      id: z.string(),
+      scene: z
+        .object({
+          glance: z.array(z.object({ id: z.string(), shape: z.enum(GLANCE_SHAPES) })).optional(),
+        })
+        .optional(),
+    }),
+  ),
+})
+
 /**
- * Each portal's line view's value (GET /v1/portals/<id>/glance/line, the scene's read), for the
- * ones on and running with a widget, read again each minute; none while the portal is not ready,
- * whose word says why, and none for a portal whose line view has another id (a 404, not polled).
+ * Each portal's line view's value, read as the console reads it: its own line view, or the free
+ * `line` when it has none (#703), for the ones on and running with a widget, read again each
+ * minute; none while the portal is not ready, whose word says why. The views are read first, so a
+ * portal with its own line view is never asked for the free one (a 404).
  */
 function useLineValues(portals: Switch[]): Map<string, string> {
   const client = useCore()
-  const ids = portals.filter((p) => p.widget && p.on && p.running).map((p) => p.id)
-  const paths = ids.map((id) => `/v1/portals/${encodeURIComponent(id)}/glance/line`)
+  // Its own key: the hub's other pages cache /v1/plugins parsed without the views' shapes.
+  const views = useQuery({
+    queryKey: [...coreKey('/v1/plugins'), 'line views'],
+    queryFn: ({ signal }) => client.request('GET', '/v1/plugins', LineViews, { signal }),
+  })
+  const viewOf = new Map(
+    (views.data?.plugins ?? []).map((p) => [p.id, lineViewOf(p.scene?.glance)]),
+  )
+  // An older core or a failed read: the free line, as before.
+  const ids = views.isPending
+    ? []
+    : portals.filter((p) => p.widget && p.on && p.running).map((p) => p.id)
+  const paths = ids.map((id) => linePath(id, viewOf.get(id)))
   const answers = useQueries({
     queries: paths.map((path) => ({
       queryKey: coreKey(path),

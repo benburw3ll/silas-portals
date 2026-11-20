@@ -95,7 +95,7 @@ export type KeptErrorCode = 'unknown_portal' | 'kept_full' | 'not_kept'
 
 /**
  * A keep the store refuses (#700): a portal that isn't on with a widget (`unknown_portal`), or a
- * seventh (`kept_full`); or a place for a portal that isn't kept (`not_kept`, ADR-0045). Nothing
+ * seventh (`kept_full`); or a place for a portal that isn't kept (`not_kept`, ADR-0046). Nothing
  * is written.
  */
 export class KeptError extends LayoutError {
@@ -252,11 +252,11 @@ const readKept = (raw: unknown): string[] => {
   return out
 }
 
-/** The kept bodies' places (ADR-0045), entry by entry: a bad id or a place past a bound goes. */
+/** The kept bodies' places (ADR-0046), entry by entry: a bad id or a place past a bound goes. */
 const readKeptPlaces = (raw: unknown): KeptPlaces => readMap(KeptPlace, raw)
 
 /**
- * Forgets a body's place as it is let go, in the caller's transaction (ADR-0045), so a body kept
+ * Forgets a body's place as it is let go, in the caller's transaction (ADR-0046), so a body kept
  * again opens where the shell puts a new one. Writes only when there was one.
  */
 function dropPlace(tx: Tx, id: string, stamp: string): void {
@@ -480,7 +480,7 @@ export class LayoutStore {
       if (!sameStrings(nextKept, kept)) {
         writeSync(tx, 'scene.kept', check(Kept, { ids: nextKept }), stamp)
       }
-      // Off or at a glance lets its body go, and with it its place (ADR-0045).
+      // Off or at a glance lets its body go, and with it its place (ADR-0046).
       if (show !== 'full') dropPlace(tx, id, stamp)
       return place
     })
@@ -491,7 +491,7 @@ export class LayoutStore {
    * one id and writes in one transaction, so a keep from the hub and one from a body, in either
    * order, leave both. `known` are the portals that may be kept: on, with a widget. A keep refuses
    * a portal not known and a seventh; a let-go of a saved id always works, so a portal that is off
-   * can be let go, and a let-go forgets its place (ADR-0045) in the same transaction. Asking for
+   * can be let go, and a let-go forgets its place (ADR-0046) in the same transaction. Asking for
    * what is already so writes nothing. Returns the saved row, whole.
    */
   setKept(
@@ -524,7 +524,7 @@ export class LayoutStore {
   }
 
   /**
-   * The saved places of the kept portals among `ids` (ADR-0045), read entry by entry: one that
+   * The saved places of the kept portals among `ids` (ADR-0046), read entry by entry: one that
    * doesn't fit is left out, as is a portal not in `ids`.
    */
   keptPlaces(ids: readonly string[]): Promise<KeptPlaces> {
@@ -536,7 +536,7 @@ export class LayoutStore {
 
   /**
    * Saves where the owner locked a kept body, or forgets it (null), in one transaction with the
-   * kept ids it checks (ADR-0045). A portal that isn't kept is refused (`not_kept`, or
+   * kept ids it checks (ADR-0046). A portal that isn't kept is refused (`not_kept`, or
    * `unknown_portal` when it isn't on with a widget either), writing nothing; a portal kept and
    * since switched off still takes one. The saved row holds places of kept portals only: a stale
    * entry goes at the next write. Returns the saved places.

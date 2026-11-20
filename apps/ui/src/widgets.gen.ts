@@ -10,6 +10,8 @@ export interface WidgetModule {
 
 export const WIDGETS: Readonly<Record<string, () => Promise<WidgetModule>>> = {
   'activity': () => import('../../../plugins/activity/ui/index.tsx'),
+  'amazon': () => import('../../../plugins/amazon/ui/index.tsx'),
+  'deals': () => import('../../../plugins/deals/ui/index.tsx'),
   'echo': () => import('../../../plugins/echo/ui/index.tsx'),
   'example': () => import('../../../plugins/example/ui/index.tsx'),
   'github': () => import('../../../plugins/github/ui/index.tsx'),
@@ -22,6 +24,7 @@ export const WIDGETS: Readonly<Record<string, () => Promise<WidgetModule>>> = {
   'quit-that': () => import('../../../plugins/quit-that/ui/index.tsx'),
   'red-light': () => import('../../../plugins/red-light/ui/index.tsx'),
   'ring': () => import('../../../plugins/ring/ui/index.tsx'),
+  'todo': () => import('../../../plugins/todo/ui/index.tsx'),
   'weight': () => import('../../../plugins/weight/ui/index.tsx'),
   'whoop': () => import('../../../plugins/whoop/ui/index.tsx'),
 }
@@ -31,6 +34,8 @@ export const SCENES: Readonly<
   Record<string, { glyph: string; glance: readonly { id: string; label: string; shape: string }[] }>
 > = {
   'activity': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'amazon': {"glyph":"jar","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'deals': {"glyph":"scale","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'echo': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'example': {"glyph":"generic","glance":[{"id":"today","label":"Notes today","shape":"line"},{"id":"picture","label":"An invented picture","shape":"still"},{"id":"week","label":"Notes this week","shape":"graph"},{"id":"next","label":"Next chore","shape":"due"},{"id":"tally","label":"Tally","shape":"card"}]},
   'github': {"glyph":"generic","glance":[{"id":"pulls","label":"Pull requests","shape":"line"}]},
@@ -38,11 +43,12 @@ export const SCENES: Readonly<
   'hue': {"glyph":"lamp","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"rooms","label":"Room switches","shape":"card"}]},
   'meal': {"glyph":"dish","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"next","label":"Next check","shape":"due"}]},
   'photos': {"glyph":"frame","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
-  'physique': {"glyph":"frame","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'physique': {"glyph":"frame","glance":[{"id":"line","label":"Body trend","shape":"line"}]},
   'presence': {"glyph":"door","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'quit-that': {"glyph":"chain","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'red-light': {"glyph":"bulb","glance":[{"id":"line","label":"Red lights","shape":"line"},{"id":"next","label":"Red since","shape":"due"}]},
   'ring': {"glyph":"door","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"still","label":"Latest still","shape":"still"}]},
+  'todo': {"glyph":"hourglass","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"now","label":"Now","shape":"due"},{"id":"card","label":"Timer","shape":"card"}]},
   'weight': {"glyph":"scale","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"trend","label":"30-day trend","shape":"graph"}]},
   'whoop': {"glyph":"band","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
 }

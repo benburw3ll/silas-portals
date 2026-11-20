@@ -1,24 +1,75 @@
-// The shell's log, next to core's: <home>\logs\shell.log, rotated once it passes 1 MB. Like core's
-// logs, it records what happened (labels, ports, exit codes, timings), never a token or anything a
-// widget shows. Debug builds also print it to stderr.
+// The shell's log, next to core's: <home>\logs\shell.log, rotated to shell.1.log once it passes
+// 1 MB, at start and while the shell runs (it runs for weeks on an always-on PC). Like core's
+// logs, it records what happened (labels, ports, exit codes, timings), never a token or anything
+// a widget shows. Debug builds also print it to stderr.
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_BYTES: u64 = 1024 * 1024;
-static FILE: Mutex<Option<File>> = Mutex::new(None);
+static FILE: Mutex<Option<Sink>> = Mutex::new(None);
+
+/// The open log file, its folder, how much it holds, and the size that moves it on.
+struct Sink {
+    dir: PathBuf,
+    file: Option<File>,
+    len: u64,
+    limit: u64,
+}
+
+impl Sink {
+    /// Opens shell.log in `dir`, moving it to shell.1.log first when it is past MAX_BYTES.
+    fn open(dir: &Path) -> Sink {
+        let _ = fs::create_dir_all(dir);
+        let mut sink = Sink {
+            dir: dir.to_path_buf(),
+            file: None,
+            len: 0,
+            limit: MAX_BYTES,
+        };
+        sink.reopen();
+        sink
+    }
+
+    fn reopen(&mut self) {
+        let path = self.dir.join("shell.log");
+        // Closed first: Windows renames no file this process holds open.
+        self.file = None;
+        if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES) {
+            let _ = fs::rename(&path, self.dir.join("shell.1.log"));
+        }
+        self.file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .ok();
+        self.len = fs::metadata(&path).map_or(0, |m| m.len());
+        // A rename that failed (shell.1.log held open elsewhere) is tried again a megabyte on,
+        // never at every line.
+        self.limit = if self.len > MAX_BYTES {
+            self.len + MAX_BYTES
+        } else {
+            MAX_BYTES
+        };
+    }
+
+    fn write(&mut self, line: &str) {
+        if let Some(file) = self.file.as_mut() {
+            let _ = file.write_all(line.as_bytes());
+        }
+        // Counted even with no file, so a log that failed to reopen is tried again a
+        // megabyte later rather than never.
+        self.len += line.len() as u64;
+        if self.len > self.limit {
+            self.reopen();
+        }
+    }
+}
 
 pub fn init(dir: &Path) {
-    let _ = fs::create_dir_all(dir);
-    let path = dir.join("shell.log");
-    if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES) {
-        let _ = fs::rename(&path, dir.join("shell.1.log"));
-    }
-    if let Ok(file) = OpenOptions::new().create(true).append(true).open(&path) {
-        *FILE.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
-    }
+    *FILE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Sink::open(dir));
 }
 
 pub fn write(level: &str, message: &str) {
@@ -26,8 +77,8 @@ pub fn write(level: &str, message: &str) {
     if cfg!(debug_assertions) {
         eprint!("{line}");
     }
-    if let Some(file) = FILE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        let _ = file.write_all(line.as_bytes());
+    if let Some(sink) = FILE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        sink.write(&line);
     }
 }
 
@@ -77,6 +128,23 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn the_log_moves_to_shell_1_once_it_passes_1_mb_while_the_shell_runs() {
+        let dir = std::env::temp_dir().join(format!("silas-log-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut sink = Sink::open(&dir);
+        let line = format!("{}\n", "x".repeat(1023));
+        for _ in 0..1025 {
+            sink.write(&line);
+        }
+        let size = |name: &str| fs::metadata(dir.join(name)).map_or(0, |m| m.len());
+        let (current, moved) = (size("shell.log"), size("shell.1.log"));
+        drop(sink);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(moved > MAX_BYTES, "the full log is shell.1.log: {moved}");
+        assert!(current < MAX_BYTES, "shell.log starts again: {current}");
+    }
 
     #[test]
     fn dates() {

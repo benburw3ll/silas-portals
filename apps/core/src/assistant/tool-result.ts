@@ -3,6 +3,7 @@
 // texts and lists are cut short and marked, and the result says it was trimmed.
 import { NOT_SET_UP } from '@silas/sdk'
 import type { ActionOutcome } from '../plugins/host.ts'
+import { head } from '../text.ts'
 
 /** The most of a tool's result Claude gets, as in v0.1. */
 export const MAX_RESULT_CHARS = 8000
@@ -59,7 +60,7 @@ const LEVELS: readonly (readonly [number, number])[] = [
 
 /** `value` with every text cut to `text` characters and every list to `items` items. */
 function shrink(value: unknown, text: number, items: number): unknown {
-  if (typeof value === 'string') return value.length > text ? `${value.slice(0, text)}…` : value
+  if (typeof value === 'string') return value.length > text ? `${head(value, text)}…` : value
   if (Array.isArray(value)) {
     const kept = value.slice(0, items).map((v) => shrink(v, text, items))
     return value.length > items ? [...kept, `…${String(value.length - items)} more`] : kept
@@ -90,7 +91,7 @@ export function resultText(value: unknown, max = MAX_RESULT_CHARS): string {
   const trimmed = `${size}; this is the start of its JSON, cut off.`
   let keep = max
   for (;;) {
-    const out = JSON.stringify({ trimmed, start: full.slice(0, keep) })
+    const out = JSON.stringify({ trimmed, start: head(full, keep) })
     if (out.length <= max || keep === 0) return out
     keep = Math.max(0, keep - (out.length - max))
   }

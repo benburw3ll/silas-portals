@@ -1,0 +1,49 @@
+import { defineManifest, defineMaster, SDK_API_VERSION } from '@silas/sdk'
+
+export const manifest = defineManifest({
+  id: 'deals',
+  name: 'Deals',
+  version: '0.1.0',
+  description:
+    'Finds what you buy for less elsewhere: coupons, other stores and generic versions that hold up.',
+  apiVersion: SDK_API_VERSION,
+  // Words besides the name that mean this portal: a message with one of them gets its tools. The
+  // owner's own item names come from definePlugin's terms.
+  keywords: [
+    'deal',
+    'cheaper',
+    'coupon',
+    'coupons',
+    'discount',
+    'price',
+    'bargain',
+    'generic',
+    'store brand',
+    'receipt',
+    'save money',
+  ],
+  scene: { glyph: 'scale' },
+  // What the owner buys on Amazon, read through core (ADR-0026): the orders, after each import.
+  uses: ['amazon.orders'],
+  listens: ['amazon.imported'],
+  // The portal master (ADR-0025). Hunting spends AI money, so starting one asks; nothing is ever
+  // bought here: a deal is a link the owner opens.
+  master: defineMaster({
+    knows: {
+      catalog: [
+        'Hunts for products for less: other stores, coupons, bigger packs and generic versions',
+        'Each offer found: price, store, link, coupon, unit price, savings and why it holds up',
+        'What the owner buys again and again, from receipts, Amazon and what they said',
+        'How often they buy each item, the last price and when they will likely buy it next',
+      ],
+    },
+    may: {
+      'deals.find': 'ask',
+      'deals.cancel': 'ask',
+      'deals.watch': 'ask',
+      'deals.bought': 'ask',
+      'deals.forget': 'ask',
+      'deals.rate': 'ask',
+    },
+  }),
+})

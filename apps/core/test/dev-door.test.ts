@@ -16,7 +16,7 @@ import { legacyDefaultHome } from '../src/ops/legacy-home.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import { TelegramNotConfigured } from '../src/telegram/client.ts'
 import { createTelegramClient } from '../src/telegram/setup.ts'
-import { TerminalChat } from '../src/telegram/terminal.ts'
+import { TerminalChat, TerminalTelegramClient } from '../src/telegram/terminal.ts'
 import { examplePlugin, tempHome } from './helpers.ts'
 
 let root: string
@@ -96,6 +96,31 @@ describe('terminal chat', () => {
       await chat.stop()
     }
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('shows the buttons an edit puts on a message, so they can be pressed (#290)', async () => {
+    const lines: string[] = []
+    const client = new TerminalTelegramClient((l) => lines.push(l))
+    const keyboard = (text: string, data: string) => ({
+      inline_keyboard: [[{ text, callback_data: data }]],
+    })
+    const sent = await client.sendMessage({
+      chat_id: 1,
+      text: 'Your rules',
+      reply_markup: keyboard('Off', 'wb:rule:r1:off'),
+    })
+    await client.editMessage(
+      {
+        chat_id: 1,
+        message_id: sent.message_id,
+        text: 'Your rules, switched',
+        reply_markup: keyboard('On', 'wb:rule:r1:on'),
+      },
+      false,
+    )
+    expect(lines.at(-1)).toBe('◂ ✎ (edited) Your rules, switched\n  [2] On (wb:rule:r1:on)')
+    expect(client.button(1)).toBeUndefined()
+    expect(client.button(2)?.data).toBe('wb:rule:r1:on')
   })
 
   it('refuses the real data home, and anything inside it', () => {

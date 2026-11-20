@@ -140,6 +140,25 @@
   outline-offset: 1px;
 }
 
+/* At a phone's width the row is too wide for the wall, which then scrolls sideways and hides
+   the down buttons past its edge: up sits over down, and the cells give back some padding. */
+@media (max-width: 599.98px) {
+  .table td,
+  .table th {
+    padding-right: 8px;
+  }
+
+  .table .moves {
+    width: 36px;
+    white-space: normal;
+  }
+
+  .moves button {
+    display: block;
+    margin: 2px 0 2px auto;
+  }
+}
+
 /* The foot: the counts in the number face, and the line on what doesn't fit. */
 .foot {
   display: flex;

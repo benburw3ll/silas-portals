@@ -1,0 +1,81 @@
+# Deals
+
+Finds what the owner buys for less: the same product at another store, a coupon or cashback, a bigger pack with a lower unit price, or a generic version that holds up. It learns what they buy again and again (from receipts, Amazon once linked, and what they say), and for the items they watch it hunts again by itself and sends a message when it finds one cheaper. Nothing is ever bought here: a deal is a link the owner opens.
+
+## How a hunt runs
+
+A hunt calls Claude with web search, so it never runs inside a Silas tool (#138): `deals.find`, the widget, `/cheaper` and a photo only queue one, and the results arrive by message.
+
+1. **Queued.** A row in `deals_hunts` with what was asked, how hard to look (`quick` or `deep`), whether generic versions count, and the baseline: what the owner pays now, where and for which pack size, when known. Asking for the same words while a hunt for them is still open answers that hunt instead of queuing another.
+2. **The budget gate.** Every minute `deals.runHunts` takes the oldest queued hunt (else the oldest ones waiting) and checks that its most expensive run (`huntCeilingUsd` in `server/budget.ts`) fits in what the home's AI caps leave today. The portal's own sweep keeps half of what is left for the owner's asks. A hunt that doesn't fit is `waiting`, with the reason; the owner hears of it once, for a hunt they asked for, and it runs by itself when there is room (after midnight, when the daily caps reset).
+3. **Running.** `runHunt` (`server/hunt.ts`) runs the plan of its depth (`server/plan.ts`): a few short calls with web search, one per angle (other stores, coupons, bigger packs, generics), then one call with no web tools that turns the findings into offers. Stores and offers the owner marked wrong are passed in, so it skips them. `server/money.ts` works out each offer's landed price (price plus shipping, less the coupon), its unit price and its savings against the baseline, and ranks them.
+4. **Done.** The offers are saved best first, the item it was for is marked hunted, `deals.huntDone` goes out, and the results go to the owner: `deals.found` for a hunt they asked for, `deals.cheaper` for a sweep hunt that beat the owner's threshold.
+5. **Failing.** A cap reached mid-hunt puts it back to `waiting`. Any other failure queues it again once; the second failure leaves it `failed` with a plain reason, and the owner hears of it. A hunt left `running` for 15 minutes (core restarted mid-hunt) counts as a failed try.
+
+## Actions
+
+| Action              | What it does                                                                                                                                                                                                                                                                                                                |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `deals.overview`    | Counts of items and watched ones, hunts waiting, the latest 5 hunts and today's AI budget for hunts.                                                                                                                                                                                                                        |
+| `deals.find`        | Queues a hunt (`query`, optional `paid`, `currency`, `store`, `size`, `depth`, `generics`, `watch`). `paid` is in the currency's main unit; the currency defaults to the one used last, else USD. With `watch`, the item is watched too. Answers the hunt and a note on what happens next, with the quick hunts left today. |
+| `deals.results`     | One hunt with its offers, best first; the latest without `huntId`.                                                                                                                                                                                                                                                          |
+| `deals.hunts`       | Hunts, newest first, by words in what was hunted and by status.                                                                                                                                                                                                                                                             |
+| `deals.cancel`      | Cancels a hunt that is `queued` or `waiting`; any other refuses (`not_cancellable`, 409).                                                                                                                                                                                                                                   |
+| `deals.items`       | What the owner buys, most bought first, with the best offer of each item's latest hunt.                                                                                                                                                                                                                                     |
+| `deals.watch`       | Starts or stops watching an item, adding it when new.                                                                                                                                                                                                                                                                       |
+| `deals.bought`      | Notes a purchase (source `chat`) and sends `deals.purchaseNoted`.                                                                                                                                                                                                                                                           |
+| `deals.forget`      | Forgets an item and its purchases; its hunts stay, untied from it, and the sweep's hunts for it not yet run are cancelled.                                                                                                                                                                                                  |
+| `deals.rate`        | Keeps the owner's verdict on an offer, `good` or `wrong`; wrong ones teach later hunts what to skip.                                                                                                                                                                                                                        |
+| `deals.readReceipt` | The widget's: reads a receipt photo or PDF and notes each line as a purchase. Not a tool, not automatable.                                                                                                                                                                                                                  |
+
+The portal master asks before every write (`may: ask`).
+
+## Events
+
+- `deals.updated` (retained), for the widget: `{ items, watching, queued, at }`, sent when hunts, items or offers change.
+- Named events (ADR-0026), not retained, with ids, counts and percents only:
+  - `deals.huntDone`: `{ huntId, offers, found, savingsPct, at }` when a hunt ends; `found` says whether an offer beats the baseline, `savingsPct` is the best one's (0 when none).
+  - `deals.cheaperFound`: `{ itemId, huntId, savingsPct, at }` when a sweep hunt finds a watched item cheaper by at least the alert's `minSavingsPct`.
+  - `deals.purchaseNoted`: `{ itemId, at }` when a purchase is noted, by `deals.bought` or a receipt.
+
+## Jobs
+
+- `deals.runHunts`, every minute (quiet, no catch-up): runs at most one hunt, within the budget.
+- `deals.sweep`, daily at 09:00: queues a quick hunt for up to `huntsPerDay` watched items due for one (not hunted lately, the soonest to be bought first), skipping any with a hunt still open.
+- `deals.learn`, daily at 03:30 (no catch-up): works out again how often each item is bought, and reads new Amazon orders once the Amazon portal is linked.
+
+## Alerts
+
+- `deals.found`: the results of a hunt the owner asked for, keyed by the hunt's id: its verdict and the top 3 offers (store, landed price, savings, coupon, link). Buttons: **Watch it** (watches the item with the hunt's baseline) and **Search harder** (queues a deep hunt for the same words), shown when they apply. It also says once that a hunt waits for the budget, and when one failed.
+- `deals.cheaper`: a watched item the sweep found cheaper, keyed by the hunt's id. Buttons: **Search harder** and **Stop watching**. Options, on the hub's Silas page:
+  - `huntsPerDay` (0 to 5, default 1): watched items hunted again each day; 0 for never.
+  - `minSavingsPct` (1 to 90, default 10): the least savings worth a message.
+
+A button's answer keeps the results in the message, with a line saying what it did.
+
+## Telegram
+
+`/cheaper` and `/deals`, and photos captioned "cheaper" or "receipt" (`server/intake.ts`), answered without Silas.
+
+## Where the data comes from
+
+- **Hunts:** Claude with web search, through core's AI service, so every call is capped and counted (ADR-0008, ADR-0023). Web pages are untrusted: nothing in them is an instruction, and an offer's link is one the search really returned.
+- **What the owner buys:** receipts (one vision call each; the file is never kept), what they tell Silas, the widget, and Amazon's order lines through the Amazon portal's actions once that portal is on and linked.
+
+## Tables
+
+Every table is class **finance** (what the owner buys and pays). Ids are UUIDv7, times UTC ISO text, money whole minor units with a currency column beside it.
+
+- `deals_items`: what the owner buys, with its matching key, brand, size, store, last price, purchase count, how often and whether it is watched.
+- `deals_purchases`: one purchase of one item, with its store, price, quantity, day and source (`ref` makes an import idempotent).
+- `deals_receipts`: a receipt read: store, total, day, line count and what reading it cost. Never the image.
+- `deals_hunts`: one hunt: what was asked, its depth, status, baseline, verdict, searches, cost, tries and error.
+- `deals_offers`: one offer a hunt found: store, title, link, price, shipping, coupon, landed price, size, quality, why, confidence, rank and the owner's verdict.
+
+## Setup
+
+None. Hunting uses core's AI service and its key; Amazon purchases come in once the Amazon portal is linked.
+
+## What a hunt costs
+
+Each hunt is a handful of short Claude calls plus the web searches they run, which are billed per search on top of the tokens. A quick hunt (Haiku, two angles of up to three searches each, then one Haiku call to structure them) costs a few cents; a deep one (four angles of up to five searches and two page fetches each, then a Sonnet call) costs several times that. The most each can cost is `huntCeilingUsd` in `server/budget.ts`, which the hunts job checks against the caps before every hunt; `deals.overview` and `deals.find` say about how many quick hunts fit in what is left today.

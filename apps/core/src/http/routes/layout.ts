@@ -31,7 +31,7 @@ const DesktopBody = z.strictObject({ show: DesktopShow, view: ViewId.optional() 
 const ClusterBody = z.strictObject({ cluster: Cluster })
 const PlaceBody = z.strictObject({ place: KeptPlace.nullable() })
 
-/** A kept body's largest size in logical pixels, from its manifest's `kept` (ADR-0045). */
+/** A kept body's largest size in logical pixels, from its manifest's `kept` (ADR-0046). */
 export interface KeptSize {
   width: number
   height: number
@@ -55,7 +55,7 @@ export function layoutRoutes(
     portals: () => readonly string[]
     /** A running portal's glance views (GlanceService.views), so the answer names card slots. */
     views?: (portal: string) => readonly GlanceView[] | undefined
-    /** A portal's manifest `kept`, when it declares one (ADR-0045). */
+    /** A portal's manifest `kept`, when it declares one (ADR-0046). */
     keptSize?: (portal: string) => KeptSize | undefined
   },
 ): Hono<{ Variables: AuthVariables }> {
@@ -127,7 +127,7 @@ export function layoutRoutes(
    * that is on declares, so the shell opens a slot window there without reading manifests. Derived
    * on every read, never stored: a portal switched off, or a view it no longer declares, is false.
    * Its `kept` part adds, for the kept ids in the answer, each saved place and each size a manifest
-   * declares (ADR-0045), so the shell reads no manifest for those either.
+   * declares (ADR-0046), so the shell reads no manifest for those either.
    */
   async function sceneWithCards() {
     const on = portals()
@@ -214,7 +214,7 @@ export function layoutRoutes(
     }
   })
 
-  // ADR-0045: where the owner locked a kept body, saved by the shell when the body's lock closes,
+  // ADR-0046: where the owner locked a kept body, saved by the shell when the body's lock closes,
   // or forgotten (null) when it is put back. Only a kept portal has one, and letting the body go
   // forgets it (store.ts). Admin only, like the kept route; PATCH too. The place isn't in the
   // scene's event, so the event is published whether or not the scene changed: its readers read
@@ -246,7 +246,8 @@ export function layoutRoutes(
     const widget = WidgetId.safeParse(c.req.param('widget'))
     const body = ClusterBody.safeParse(await c.req.json().catch(() => null))
     if (!widget.success || !body.success) {
-      return c.json({ error: 'invalid_request', issues: body.error?.issues ?? [] }, 400)
+      const issues = [...(widget.error?.issues ?? []), ...(body.error?.issues ?? [])]
+      return c.json({ error: 'invalid_request', issues }, 400)
     }
     try {
       return c.json({ cluster: await store.setCluster(widget.data, body.data.cluster) })

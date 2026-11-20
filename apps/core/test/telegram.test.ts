@@ -416,6 +416,8 @@ describe('Telegram commands', () => {
     expect(commandName('/plan swap rice for quinoa')).toBe('/plan')
     expect(commandName('/Hue@WidgetBot off')).toBe('/hue')
     expect(commandName('lights off')).toBe('ask')
+    // A digit is allowed in a command's name (the SDK's COMMAND_NAME), so its limit is found.
+    expect(commandName('/top3 today')).toBe('/top3')
   })
 })
 
@@ -462,6 +464,10 @@ describe('Plugin commands (ADR-0014)', () => {
     })
     expect((await tap('wb:/echo ping'))?.text).toBe('<b>Echo:</b> ping')
     expect((await say('/echo'))?.text).toBe('Usage: /echo &lt;text&gt;')
+    // The text after the command goes as typed: its line breaks too.
+    expect((await say('/echo first line\nsecond  line '))?.text).toBe(
+      '<b>Echo:</b> first line\nsecond  line',
+    )
     expect(t.fakeAi.requests).toEqual([])
   })
 
@@ -568,6 +574,14 @@ describe('Telegram messages', () => {
       PART_CHARS,
       5,
     ])
+  })
+
+  it('never cuts an emoji in half when a long line is split', () => {
+    // The cut falls between the emoji's two UTF-16 halves; a lone half isn't valid UTF-8.
+    const line = `${'x'.repeat(PART_CHARS - 1)}😀 and on`
+    const parts = split(line)
+    expect(parts.join('')).toBe(line)
+    expect(parts.every((p) => p.length <= PART_CHARS && p.isWellFormed())).toBe(true)
   })
 
   it('a send that fails twice and then succeeds reaches the chat once (#194)', async () => {

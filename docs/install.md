@@ -26,7 +26,7 @@ It prints one line per step:
 
 ## A change only in core
 
-Most changes touch only core (`core\`): its code and, since #204, the UI, so a change to how a widget looks counts. Such a build installs in seconds, and Silas Portals keeps running: its widgets stay on screen and reconnect when the new core answers, as after a crash. The same line does it; the command decides.
+Most changes touch only core (`core\`): its code and, since #204, the UI, so a change to how a widget looks counts. Such a build installs in seconds, and Silas Portals keeps running: the console and its windows stay on screen and reconnect when the new core answers, as after a crash. The same line does it; the command decides.
 
 - **Only core, proven.** Both folders' `shell.json` (written by `pnpm desktop build`) name the same shell, and every other file outside `core\`, `node.exe` included, is the same byte for byte. `SilasPortals.exe` is judged by `shell.json` alone: its bytes differ with every build, even of the same code. Anything else, an installed app from before `shell.json`, or an app that isn't running, gets the full install above.
 - **The hand-off.** The command writes `<home>\core.hold`, asks the running app to restart core (`SilasPortals.exe --restart-core`), and waits until core has exited. While the hold is there, the app starts no core, so core never runs from a half-swapped folder and never two at once. It backs the database up, swaps `core\` with two renames, and deletes the hold: the app starts the new core at once. A hold that isn't written again within 2 minutes is ignored, so a run that is cut off can't keep core down.

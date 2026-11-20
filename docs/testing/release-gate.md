@@ -24,11 +24,11 @@ v1 is the candidate the owner tests hands-on for about a week, then the fixes th
 
 - [ ] `pnpm audit --prod` and `cargo deny check advisories` are clean, or each finding is waived. The Rust half is CI's job "cargo deny advisories" (config in `apps/desktop/src-tauri/deny.toml`, checked for the Windows target only). It is part of the "pnpm check" gate and runs on every push to `main`, so it is green on the gate's commit.
 - [ ] gitleaks is clean over the full history: CI's job "gitleaks (full history)" (`secrets` in `.github/workflows/ci.yml`) is green on the gate's commit.
-- [ ] The log-redaction test is green: fake secrets, chat text and health values seeded into a run leave nothing in `core.log`. The test comes with #298; until that merges, this box can't be ticked.
-- [ ] The route-walk test is green: every `/v1` route but `/v1/health` answers 401 without a token and 403 with the wrong scope. No test walks every route yet (`apps/core/test/http.test.ts` covers the Host guard, `auth.test.ts` the token routes); it comes with #312.
+- [ ] The log-redaction test is green: fake secrets, chat text and health values seeded into a run leave nothing in `core.log` (`apps/core/test/log-redaction.test.ts`, #298).
+- [ ] The route-walk test is green: every `/v1` route but `/v1/health` answers 401 without a token and 403 with the wrong scope (`apps/core/test/route-walk.test.ts`, #312; `http.test.ts` covers the Host guard, `auth.test.ts` the token routes).
 - [ ] The staged build holds no `dev-master.key` and no source maps: `Get-ChildItem -Recurse -Force "<stage>" -Include *.map, dev-master*.key` lists nothing.
 - [ ] A backup round-trip on a dev home (`SILAS_HOME` set to it, never the real one): `pnpm silas backup now`, then `pnpm silas backup verify <snapshot>` passes. A file with one byte changed and a wrong key are refused (`apps/core/test/backup.test.ts`, "the sealed format"), and a restore onto a second home passes the drill (`apps/core/test/restore.test.ts`, "the restore drill"), both in `pnpm check`.
-- [ ] **The owner's box, on the owner's machine:** `cli doctor` shows disk encryption on, the recovery-key check passed, and Telegram answering one chat. The disk-encryption line comes with #296; the recovery-key line turns ✓ only after a passed `recovery-key check` (`docs/backups.md`).
+- [ ] **The owner's box, on the owner's machine:** `cli doctor` shows disk encryption on, the recovery-key check passed, and Telegram answering one chat. The disk-encryption line is its "Disk encryption" (#296); the recovery-key line turns ✓ only after a passed `recovery-key check` (`docs/backups.md`).
 - [ ] The security items of the 2026-11-07 review that are v1 are merged or carry a written exception (the `security` label in N5).
 
 **The owner's first steps** (nobody else can do these; the week starts when they are done and the owner's box under "Security checks" is ticked):

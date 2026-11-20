@@ -62,9 +62,19 @@ export class WhoopError extends Error {
 
 export type Fetch = typeof fetch
 
+/**
+ * A stored secret, or null when there's none or it can't be read: a corrupt one is "not set up",
+ * never a SyntaxError, whose message would carry the secret's first characters.
+ */
 const parseJson = <T extends z.ZodType>(schema: T, raw: string | null): z.infer<T> | null => {
   if (raw === null) return null
-  const r = schema.safeParse(JSON.parse(raw))
+  let json: unknown
+  try {
+    json = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  const r = schema.safeParse(json)
   return r.success ? r.data : null
 }
 
@@ -110,7 +120,15 @@ async function tokenRequest(
       { status: res.status, reauth: grant || res.status === 400 },
     )
   }
-  const reply = TokenReply.safeParse(JSON.parse(body))
+  // A 200 that isn't JSON (a proxy's page, say) is a reply without a token, never a SyntaxError
+  // that carries the body.
+  let json: unknown = null
+  try {
+    json = JSON.parse(body)
+  } catch {
+    // Read as no reply below.
+  }
+  const reply = TokenReply.safeParse(json)
   if (!reply.success) throw new WhoopError('WHOOP sent a token reply without an access token')
   return reply.data
 }
@@ -129,7 +147,10 @@ export async function exchangeCode(
     client_id: client.client_id,
     client_secret: client.client_secret,
   })
-  await ctx.secrets.set(TOKENS_SECRET, JSON.stringify(saved(reply, null, ctx.now())))
+  // Through rotate, in turn with refreshes: a refresh of the old tokens that was out when the
+  // sign-in came would otherwise write them over the new ones when it lands.
+  const tokens = JSON.stringify(saved(reply, null, ctx.now()))
+  await ctx.secrets.rotate(TOKENS_SECRET, () => Promise.resolve(tokens))
   ctx.log.info({}, 'WHOOP sign-in stored')
 }
 

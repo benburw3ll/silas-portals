@@ -411,6 +411,8 @@ describe('the doctor', () => {
   it('can tell a data home inside a synced folder', () => {
     const root = join(tmpdir(), 'Synced')
     expect(syncedFolderOf(join(root, 'Home'), { OneDrive: root })).toBe(root)
+    // A home whose folder name starts with two dots is still inside the synced folder.
+    expect(syncedFolderOf(join(root, '..Home'), { OneDrive: root })).toBe(root)
     expect(syncedFolderOf(join(tmpdir(), 'Dropbox', 'Home'), {})).toMatch(/Dropbox$/)
     expect(syncedFolderOf(join(tmpdir(), 'Home'), {})).toBeNull()
   })

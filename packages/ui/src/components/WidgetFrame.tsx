@@ -78,12 +78,12 @@ export const WidgetPageContext = createContext<WidgetPage>({ page: false })
 export interface WidgetKeep {
   kept: boolean
   onToggle: () => void
-  /** A kept body's lock (ADR-0045), beside "Let go": a kept body supplies it, nothing else. */
+  /** A kept body's lock (ADR-0046), beside "Let go": a kept body supplies it, nothing else. */
   lock?: WidgetKeepLock | undefined
 }
 
 /**
- * The lock on a body kept open on the desktop (ADR-0045). Locked (the start), the window stays
+ * The lock on a body kept open on the desktop (ADR-0046). Locked (the start), the window stays
  * where it is. Unlocked, a press on the header outside its controls drags the window, and "Put
  * back" returns it to the shell's own place; locking it again saves where it is.
  */
@@ -98,7 +98,7 @@ export interface WidgetKeepLock {
 
 export const WidgetKeepContext = createContext<WidgetKeep | null>(null)
 
-/** A padlock, closed or open (ADR-0045): the kept body's lock. Its own glyph, not the old pin. */
+/** A padlock, closed or open (ADR-0046): the kept body's lock. Its own glyph, not the old pin. */
 function PadlockGlyph({ open = false, size = 12 }: { open?: boolean; size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true" focusable="false">
@@ -168,7 +168,7 @@ export function useWidgetFamily(family: Family): Family {
 /**
  * A widget's body: the family's surface and a header with title and status, and no window chrome
  * (no pin, no drag and no compact fold, ADR-0039; only a body kept open on the desktop has a lock
- * that lets its header move its window, ADR-0045). Every component inside picks up the family's
+ * that lets its header move its window, ADR-0046). Every component inside picks up the family's
  * tokens from here.
  */
 export function WidgetFrame({
@@ -195,7 +195,7 @@ export function WidgetFrame({
       : onPage.page
         ? { label: onPage.back ?? 'Back', glyph: '↙', onClick: moveTo }
         : { label: 'Open the full page', glyph: '⤢', onClick: moveTo }
-  // A kept body's lock (ADR-0045): unlocked, the header is its window's handle.
+  // A kept body's lock (ADR-0046): unlocked, the header is its window's handle.
   const lock = keep?.lock
   const movable = lock !== undefined && !lock.locked
   const grab = (e: PointerEvent<HTMLElement>) => {

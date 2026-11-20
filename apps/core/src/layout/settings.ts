@@ -168,7 +168,7 @@ export type Kept = z.infer<typeof Kept>
 /** The farthest a kept body's saved place is from its monitor's corner, in logical pixels. */
 export const MAX_PLACE = 20_000
 /**
- * Where the owner locked a kept body (ADR-0045): its window's top-left in whole logical pixels
+ * Where the owner locked a kept body (ADR-0046): its window's top-left in whole logical pixels
  * from the gate monitor's work area's top-left. The shell measures and keeps it on screen; core
  * only remembers it (`PUT /v1/layout/<portal>/kept/place`).
  */

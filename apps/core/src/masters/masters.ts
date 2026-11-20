@@ -4,8 +4,9 @@
 // "masters", key = the plugin id), read leniently so a hand edit never stops the assistant, and
 // changed only through the hub or `cli masters` (admins), or by an approved `nudge` proposal
 // (ADR-0037: a lock nudge's goal time, switch and lock), or by the owner's `nudges.*` actions
-// from a portal's window. A plugin, Silas or a proposal never changes `may`. Every write goes
-// through MasterStore.update, which keeps "one light, one rule" across all masters.
+// from a portal's window. A plugin or Silas never changes `may`, and the one proposal that does
+// is core's own `may` proposal (#515, coach/trust.ts), applied only on the owner's Approve. Every
+// write goes through MasterStore.update, which keeps "one light, one rule" across all masters.
 import {
   defaultMay,
   describedAs,
@@ -566,9 +567,12 @@ function patched(
   const next = structuredClone(values)
   const shape = (master.wants?.shape ?? {}) as Record<string, z.ZodType>
   for (const [field, value] of Object.entries(patch.wants ?? {})) {
-    const schema = shape[field]
+    // Own fields only: "constructor" or "toString" would find the object's own methods.
+    const schema = Object.hasOwn(shape, field) ? shape[field] : undefined
     if (schema === undefined) throw new MasterSettingError(`"${field}" isn't one of its wants`)
-    if (!schema.safeParse(value).success) {
+    // `null` takes the owner's value back out, so it isn't checked against the want: a switch
+    // want (`z.boolean().default(false)`) never takes null itself.
+    if (value !== null && !schema.safeParse(value).success) {
       throw new MasterSettingError(`"${field}" doesn't take ${JSON.stringify(value)}`)
     }
     next.wants = without(next.wants, field)
@@ -678,6 +682,16 @@ const without = <T>(r: Record<string, T>, key: string): Record<string, T> =>
 const show = (v: unknown): string => (typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v))
 
 /**
+ * The first `n` UTF-16 units of `text` and an ellipsis, never ending on the first half of a
+ * character that takes two (an emoji): a lone half isn't text the hub or the AI request can carry.
+ */
+function cutWithEllipsis(text: string, n: number): string {
+  const head = text.slice(0, Math.max(n, 0))
+  const last = head.charCodeAt(head.length - 1)
+  return (last >= 0xd800 && last <= 0xdbff ? head.slice(0, -1) : head) + '…'
+}
+
+/**
  * One master's text for the system prompt, from its charter and the owner's values only: no
  * plugin text beyond its descriptions, nothing that depends on the time or the message. Wants
  * with no goal are left out, and of `may` only the `ask` tools are named. Empty when there is
@@ -743,7 +757,7 @@ export function fit(
     }
     const head = text.slice(0, each)
     const end = head.lastIndexOf('\n')
-    return end > 0 ? head.slice(0, end) : head.slice(0, Math.max(each - 1, 0)) + '…'
+    return end > 0 ? head.slice(0, end) : cutWithEllipsis(head, each - 1)
   })
 }
 
@@ -780,7 +794,7 @@ export function cleanLine(line: unknown, id: string, log: Logger): string {
   const text = typeof line === 'string' ? line.replace(/\s+/g, ' ').trim() : ''
   if (text.length <= MAX_DAILY_LINE_CHARS) return text
   log.warn({ plugin: id }, 'daily line cut to its limit')
-  return text.slice(0, MAX_DAILY_LINE_CHARS - 1) + '…'
+  return cutWithEllipsis(text, MAX_DAILY_LINE_CHARS - 1)
 }
 
 /**

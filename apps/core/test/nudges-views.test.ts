@@ -3,6 +3,7 @@
 import { defineManifest, definePlugin, SDK_API_VERSION } from '@silas/sdk'
 import { afterEach, describe, expect, it } from 'vitest'
 import { startCore } from '../src/core.ts'
+import { nudges } from '../src/db/schema/core.ts'
 import { stepActionFits } from '../src/nudges/settings.ts'
 import { formatNudge, listNudges, switchNudge } from '../src/ops/nudges.ts'
 import { examplePlugin, tempHome, testApp, testConfig } from './helpers.ts'
@@ -135,6 +136,28 @@ describe('/v1/nudges', () => {
       cueOn: false,
       lockAction: 'hue.lock',
     })
+  })
+
+  it('keeps today as the next start when only a started run (#525) ran today', async () => {
+    let now = clock
+    const t = await testApp({ nudges: true, now: () => now })
+    await t.masters.update(examplePlugin, {
+      wants: { noteBy: '10:00' },
+      nudges: { 'example.noteDue': { on: true } },
+    })
+    // A run the portal started with its own key: the timed one still starts at 10:00 today.
+    expect(await t.nudges?.startRun('example.noteDue', 'note-7', { portal: 'example' })).toEqual({
+      started: true,
+    })
+    const res = await t.call('GET', '/v1/nudges', { token: t.admin })
+    const body = (await res.json()) as { nudges: { next: unknown; nextStart: unknown }[] }
+    expect(body.nudges[0]?.next).toEqual({ day: '2030-01-02', time: '10:00' })
+    expect(body.nudges[0]?.nextStart).toBe('2030-01-02T10:00:00.000Z')
+    // And the engine does start the timed run then, beside the started one.
+    now = new Date('2030-01-02T10:00:00.000Z')
+    await t.nudges?.tick()
+    const keys = (await t.db.orm.select({ key: nudges.key }).from(nudges)).map((r) => r.key)
+    expect(keys.sort()).toEqual(['2030-01-02', 'note-7'])
   })
 
   it('takes only step actions that fit: a portal’s write with the step’s input, unlock beside lock', async () => {

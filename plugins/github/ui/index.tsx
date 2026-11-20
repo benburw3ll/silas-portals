@@ -27,7 +27,7 @@ import { manifest } from '../manifest.ts'
 /**
  * The body's width: within the focus stage, the slot and the page's column everywhere (the
  * doorbell's live view is as wide), and wider when kept open on the desktop, where the manifest's
- * `kept` size leaves room for it and the frame round it (ADR-0045).
+ * `kept` size leaves room for it and the frame round it (ADR-0046).
  */
 const WIDTH = 640
 const KEPT_WIDTH = 760

@@ -47,6 +47,10 @@ function data(overrides: Partial<Today> = {}): Today {
   }
 }
 
+/** The frame's subtitle as one line: its numbers sit in their own spans, in the number face. */
+const subtitle = (text: string) => (_: string, el: Element | null) =>
+  el?.tagName === 'P' && el.textContent === text
+
 function show(mock: MockCore) {
   client = mock.client({ plugin: 'gratitude' })
   return render(
@@ -73,7 +77,9 @@ describe('the Gratitude widget', () => {
     expect(screen.getByLabelText<HTMLInputElement>('Entry 2').placeholder).toBe('Your answer')
     expect(screen.getByText('Prompt two…')).toBeTruthy()
     expect(screen.getByText('Prompt three…')).toBeTruthy()
-    expect(screen.getByText('Friday · 1 of 3 today')).toBeTruthy()
+    const sub = screen.getByText(subtitle('Friday · 1 of 3 today'))
+    // Every number in a body is in the number face (desktop-console.md, section 3).
+    expect([...sub.querySelectorAll('span')].map((n) => n.textContent)).toEqual(['1', '3'])
     expect(screen.getByRole('heading', { name: 'Gratitude' })).toBeTruthy()
     // The left rule: good once answered, info while open.
     expect(first.style.borderLeft).toContain('--wb-tone-good')
@@ -93,7 +99,7 @@ describe('the Gratitude widget', () => {
       .handle(today, () => data({ slots: ['Alpha', 'Beta', 'Gamma'] }))
       .handle(reflect, () => REFLECTION)
     const { container } = show(mock)
-    await screen.findByText('Friday · 3 of 3 today')
+    await screen.findByText(subtitle('Friday · 3 of 3 today'))
     expect(screen.getAllByRole('region', { name: /^Prompt \d$/ })).toHaveLength(3)
     expect(container.querySelectorAll('[data-answered]')).toHaveLength(3)
     expect(screen.getByRole('heading', { name: 'Gratitude' })).toBeTruthy()

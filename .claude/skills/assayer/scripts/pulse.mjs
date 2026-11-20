@@ -3,13 +3,26 @@
 // closed counts in build order with a projection at the current rate; the buildable frontier (open,
 // Todo, every dependency closed, not later or parked); what waits on the owner; what merged since
 // the last staged release build; the open PRs with their age. Read-only. Progress goes to stderr.
-import {
+// The GitHub reads and the repo's settings come from the owner's user-level scribe
+// (~/.claude/skills/scribe), pointed at this checkout through SCRIBE_ROOT so it reads this repo's
+// .claude/board.json wherever pulse is run from.
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+process.env.SCRIBE_ROOT ??= resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
+const {
   fetchIssues, fetchMilestones, fetchProject, fetchPulls, localGit, log, milestoneCode, parseArgs,
   docsRoot, readBody, repoRoot, roadmap, sh,
-} from '../../scribe/scripts/lib.mjs'
+} = await import(pathToFileURL(join(homedir(), '.claude', 'skills', 'scribe', 'scripts', 'lib.mjs')).href)
 
 const { flags } = parseArgs(process.argv.slice(2), ['days'])
 const span = Number(flags.days ?? 14)
+// A span of 0, a negative one or one that isn't a number would print Infinity or NaN a day.
+if (!Number.isInteger(span) || span < 1) {
+  console.error('Usage: pulse.mjs [--json] [--days N], N a whole number of days, 1 or more')
+  process.exit(2)
+}
 const root = repoRoot()
 const now = Date.now()
 const DAY = 24 * 3600 * 1000

@@ -95,7 +95,7 @@
   background: var(--wb-control-hover-bg);
 }
 
-/* A kept body unlocked (ADR-0045): the header is its window's handle; its controls keep their own
+/* A kept body unlocked (ADR-0046): the header is its window's handle; its controls keep their own
    cursor. */
 .unlocked {
   cursor: grab;

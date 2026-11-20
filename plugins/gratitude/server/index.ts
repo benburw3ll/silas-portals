@@ -52,6 +52,15 @@ const decode = (b: Uint8Array) => new TextDecoder('utf-8', { ignoreBOM: true }).
 export function gratitudePlugin(opts: { random?: () => number } = {}) {
   const random = opts.random ?? Math.random
 
+  // Saves run one at a time: two at once (the widget and Telegram) would both read the same free
+  // slot, and the second would hide the first from the day's slots.
+  let saving: Promise<unknown> = Promise.resolve()
+  const oneAtATime = <T>(run: () => Promise<T>): Promise<T> => {
+    const next = saving.then(run)
+    saving = next.catch(() => undefined)
+    return next
+  }
+
   async function readRows(ctx: PluginContext): Promise<Row[]> {
     const rows = await ctx.db.select().from(entries).orderBy(asc(entries.id))
     return rows.map((r) => ({
@@ -138,44 +147,46 @@ export function gratitudePlugin(opts: { random?: () => number } = {}) {
         }
       }),
 
-      implement(add, async ({ text, number }, ctx) => {
-        const clean = text.replace(/[\r\n]+/g, ' ').trim()
-        if (clean === '') throw new ActionError('empty_entry', 'Empty entry')
-        const day = ctx.dayOf()
-        const rows = await readRows(ctx)
-        const have = slotsOf(rows, day)
-        const n = number ?? [1, 2, 3].find((i) => have[i - 1] === null)
-        if (n === undefined) {
-          throw new ActionError(
-            'day_full',
-            'Today already has all 3 gratitude entries. Pass number 1-3 to replace one.',
-          )
-        }
-        const before = have[n - 1] ?? null
-        const now = ctx.now()
-        await ctx.db.insert(entries).values({
-          day,
-          slot: n,
-          text: clean,
-          correction: before !== null,
-          savedAt: now.toISOString(),
-          savedAtText: localIso(now, ctx.owner().timeZone),
-        })
-        ctx.log.info({ slot: n, correction: before !== null }, 'entry saved')
-        await exportJournal(ctx, [day.slice(0, 4)])
-        ctx.emit(updated, { at: now.toISOString() })
-        ctx.emit(added, {
-          day,
-          slot: n,
-          replaced: before !== null,
-          filled: have.filter((t, i) => t !== null || i === n - 1).length,
-          at: now.toISOString(),
-        })
-        return {
-          saved: { date: day, number: n, text: clean },
-          ...(before === null ? {} : { replaced: before }),
-        }
-      }),
+      implement(add, ({ text, number }, ctx) =>
+        oneAtATime(async () => {
+          const clean = text.replace(/[\r\n]+/g, ' ').trim()
+          if (clean === '') throw new ActionError('empty_entry', 'Empty entry')
+          const day = ctx.dayOf()
+          const rows = await readRows(ctx)
+          const have = slotsOf(rows, day)
+          const n = number ?? [1, 2, 3].find((i) => have[i - 1] === null)
+          if (n === undefined) {
+            throw new ActionError(
+              'day_full',
+              'Today already has all 3 gratitude entries. Pass number 1-3 to replace one.',
+            )
+          }
+          const before = have[n - 1] ?? null
+          const now = ctx.now()
+          await ctx.db.insert(entries).values({
+            day,
+            slot: n,
+            text: clean,
+            correction: before !== null,
+            savedAt: now.toISOString(),
+            savedAtText: localIso(now, ctx.owner().timeZone),
+          })
+          ctx.log.info({ slot: n, correction: before !== null }, 'entry saved')
+          await exportJournal(ctx, [day.slice(0, 4)])
+          ctx.emit(updated, { at: now.toISOString() })
+          ctx.emit(added, {
+            day,
+            slot: n,
+            replaced: before !== null,
+            filled: have.filter((t, i) => t !== null || i === n - 1).length,
+            at: now.toISOString(),
+          })
+          return {
+            saved: { date: day, number: n, text: clean },
+            ...(before === null ? {} : { replaced: before }),
+          }
+        }),
+      ),
 
       implement(today, async (_input, ctx) => {
         const day = ctx.dayOf()

@@ -61,7 +61,7 @@ describe('fitWindowTo', () => {
   })
 })
 
-describe('the window commands (ADR-0039, ADR-0045)', () => {
+describe('the window commands (ADR-0039, ADR-0046)', () => {
   it('keep the fit and the focus view’s moves, lock and drag only a kept body, and never fold or watch the layout', async () => {
     const shell: Record<string, unknown> = await import('./shell.ts')
     const names = Object.keys(shell)

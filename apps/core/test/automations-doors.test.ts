@@ -301,6 +301,15 @@ describe('/automations in Telegram (#159)', () => {
     expect(reply.text).toContain('· last run Mar 20, 2026, 9:00 PM, failed')
     expect(reply.text).toContain('…and 3 more in the hub.')
   })
+
+  it("never cuts an emoji in half in a button's title", async () => {
+    // The button's cut at 27 falls between the moon's two UTF-16 halves.
+    const views = [{ n: 1, title: `${'x'.repeat(26)}🌙 at night`, on: false, lastRun: null }]
+    const door = { list: () => Promise.resolve(views) } as unknown as AutomationsDoor
+    const [[button] = []] = (await automationsReply(door, '', 'Asia/Tokyo')).buttons ?? []
+    expect(button?.text).toBe(`✅ On: ${'x'.repeat(26)}…`)
+    expect(button?.text.isWellFormed()).toBe(true)
+  })
 })
 
 describe('cli automations list (#159)', () => {

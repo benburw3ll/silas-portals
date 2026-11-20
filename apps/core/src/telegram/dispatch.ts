@@ -44,6 +44,7 @@ import {
   deliver,
   deliverReply,
   esc,
+  head,
   md2html,
   sendReply,
   type Reply,
@@ -152,7 +153,7 @@ Commands:
 export const commandName = (text: string): string =>
   !text.startsWith('/')
     ? 'ask'
-    : '/' + (/^\/([a-z_]{1,32})(?:@\S*)?(?:\s|$)/i.exec(text)?.[1]?.toLowerCase() ?? '?')
+    : '/' + (/^\/([a-z0-9_]{1,32})(?:@\S*)?(?:\s|$)/i.exec(text)?.[1]?.toLowerCase() ?? '?')
 
 /**
  * Why a message or press is late (#86): a message sent `ageMs` before it was handled, or a press
@@ -211,7 +212,7 @@ const pressedOn = (
 
 /** How much of a late command a question shows. */
 const SHOWN_CHARS = 200
-const clip = (s: string): string => (s.length > SHOWN_CHARS ? `${s.slice(0, SHOWN_CHARS)}…` : s)
+const clip = (s: string): string => (s.length > SHOWN_CHARS ? `${head(s, SHOWN_CHARS)}…` : s)
 
 /** An error's name for the log, never its message. */
 const errorName = (err: unknown): string => (err instanceof Error ? err.name : typeof err)
@@ -913,9 +914,10 @@ export class TelegramDispatch {
       }
       return await this.#ask(chat, trimmed, signal, quoted, false, late, after)
     }
-    const [first = '', ...rest] = trimmed.split(/\s+/)
+    const first = /^\S+/.exec(trimmed)?.[0] ?? ''
     const cmd = first.toLowerCase().replace(/@.*$/, '')
-    const arg = rest.join(' ')
+    // The text after the command as typed, line breaks and all: a multi-line /plan or /ask.
+    const arg = trimmed.slice(first.length).trim()
     switch (cmd) {
       case '/start':
       case '/help': {

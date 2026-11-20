@@ -1,6 +1,6 @@
 // The desktop shell's side of a window (apps/desktop). A body's window is sized to its body: the
 // page measures itself and asks the shell to fit the window to it (`widget_fit`), so a body never
-// scrolls sideways. Only a kept body's window is ever unlocked and dragged (ADR-0045; ADR-0039
+// scrolls sideways. Only a kept body's window is ever unlocked and dragged (ADR-0046; ADR-0039
 // took that from every other window), and its saved place is the shell's to send to core. Outside
 // the app (dev in a browser, tests) there is no shell, and these do nothing.
 import { invoke, isTauri } from '@tauri-apps/api/core'
@@ -34,7 +34,7 @@ export function keepOpen(kept: boolean): void {
 }
 
 /**
- * A kept body's lock (ADR-0045): unlocked (`false`), the shell lets its window be dragged; locked
+ * A kept body's lock (ADR-0046): unlocked (`false`), the shell lets its window be dragged; locked
  * again (`true`), it saves where the window is in core, where it stays across restarts. The shell
  * refuses it from any window but a kept body's; the refusal is logged.
  */
