@@ -168,6 +168,22 @@ describe('the Alerts page', () => {
     })
   })
 
+  it('drops the "Not saved" line once a later change saves, the delivery’s too', async () => {
+    const core = show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Lights on too long' }))
+    const hours = row('Lights on too long').getByLabelText('hours')
+    fireEvent.change(hours, { target: { value: '30' } })
+    fireEvent.keyDown(hours, { key: 'Enter' })
+    expect(await screen.findByText(/^Not saved: hours/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('switch', { name: 'Quiet hours' }))
+    await waitFor(() => {
+      expect(core.deliveryPatches).toHaveLength(1)
+    })
+    await waitFor(() => {
+      expect(screen.queryByText(/^Not saved/)).toBeNull()
+    })
+  })
+
   it('removes an alert with its ×, folds it under Removed, and undoes it', async () => {
     const core = show()
     // Core's own alerts can't be removed, so they have no ×.

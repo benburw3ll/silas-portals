@@ -76,7 +76,10 @@ export function AlertsPage() {
   const refresh = () => queryClient.invalidateQueries({ queryKey: coreKey(ALERTS) })
   // Bumped when a save fails, so each field starts over from the saved value, not the refused one.
   const [failures, setFailures] = useState(0)
-  const failed = () => {
+  // The last refusal of either save, shown until a later save of either goes through.
+  const [refusal, setRefusal] = useState<CoreError | null>(null)
+  const failed = (err: CoreError) => {
+    setRefusal(err)
     setFailures((n) => n + 1)
   }
   const save = useMutation<AlertView, CoreError, { name: string; body: AlertPatch }>({
@@ -85,6 +88,7 @@ export function AlertsPage() {
       client.request('PATCH', `${ALERTS}/${encodeURIComponent(name)}`, AlertView, { body }),
     // Core's answer is the alert as it now is: the row moves at once, then the list is read again.
     onSuccess: (view) => {
+      setRefusal(null)
       queryClient.setQueryData<Alerts>(coreKey(ALERTS), (old) =>
         old === undefined
           ? old
@@ -95,7 +99,10 @@ export function AlertsPage() {
   })
   const saveDelivery = useMutation<AlertDelivery, CoreError, object>({
     mutationFn: (body) => client.request('PATCH', ALERTS, AlertDelivery, { body }),
-    onSuccess: refresh,
+    onSuccess: () => {
+      setRefusal(null)
+      return refresh()
+    },
     onError: failed,
   })
   /** One alert's change; any change but a removal ends the last one's Undo. */
@@ -114,7 +121,6 @@ export function AlertsPage() {
     )
   }
   const pending = save.isPending || saveDelivery.isPending
-  const refusal = save.error ?? saveDelivery.error
   const data = alerts.data
   const names = new Map((plugins.data?.plugins ?? []).map((p) => [p.id, p.name]))
   // Core's own alerts are Silas's; every other owner is a portal, by its name.
