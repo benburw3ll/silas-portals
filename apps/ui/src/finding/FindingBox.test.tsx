@@ -35,6 +35,8 @@ describe('the finding box', () => {
     await waitFor(() => {
       expect(s.saved).toEqual(['Zorbulon orb hides the gate'])
     })
+    // Until the shell closes the box it says it took the line (#882).
+    expect(screen.getByText('Saving…')).toBeTruthy()
     // Saved: a second Enter before the shell closes the box saves nothing more.
     fireEvent.keyDown(field, { key: 'Enter' })
     await Promise.resolve()

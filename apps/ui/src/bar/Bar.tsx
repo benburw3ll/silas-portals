@@ -171,7 +171,7 @@ export function Bar({ shell }: { shell: BarShell }) {
         // The window opens for typing: the shell gives it the focus.
         autoFocus
         aria-label="Command"
-        placeholder="Type a command. Ctrl+Enter asks Silas"
+        placeholder="Type a command, or / to list them. Ctrl+Enter asks Silas"
         spellCheck={false}
         // Held while a command or Silas answers, so the answer is for the line shown.
         readOnly={busy}
@@ -192,6 +192,8 @@ export function Bar({ shell }: { shell: BarShell }) {
               key={`${c.portal}/${c.command}`}
               className={i === picked ? styles.picked : undefined}
               aria-current={i === picked}
+              // The description is cut to one line: the whole of it on hover (#882).
+              title={c.description}
               // A click runs the row as Enter runs the picked one (#831); the field keeps the keys.
               onMouseEnter={() => {
                 setPicked(i)

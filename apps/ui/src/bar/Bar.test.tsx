@@ -74,10 +74,14 @@ describe('matching', () => {
 describe('the command bar', () => {
   it('lists matches as the owner types and runs the picked one on Enter, with the arg', async () => {
     const t = show()
-    expect(t.field.getAttribute('placeholder')).toContain('Ctrl+Enter asks Silas')
+    expect(t.field.getAttribute('placeholder')).toBe(
+      'Type a command, or / to list them. Ctrl+Enter asks Silas',
+    )
     type(t.field, 'glo  zorbulon')
     const list = await screen.findByRole('list', { name: 'Matching commands' })
     expect(list.textContent).toContain('Example Portal')
+    // A row's description is cut to one line, so the whole of it is the row's tooltip (#882).
+    expect(within(list).getAllByRole('listitem')[0]?.title).toBe('Glows the zorbulon.')
     expect(t.asked.at(-1)).toBe('open')
     // Down twice and Up once picks the second match, aglow.
     fireEvent.keyDown(t.field, { key: 'ArrowDown' })
