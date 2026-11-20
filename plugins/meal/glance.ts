@@ -1,61 +1,153 @@
-// Meal's glance view (#388): the day's next check, from the same meals the widget lists (mealsOn
-// is the widget's own grouping), so the scene and the widget can't drift. Widget-safe: no Node, no
-// React.
+// Meal's list in sections (ADR-0043) and its glance view (#388). The sections are the one way
+// the day's list is read: a loose food is a row of its own, a folder is gathered at its first
+// food, empty folders come last and the pins due last of all, as "Supplements"; the widget, the
+// scene and /meal all go through here, so they can't drift. Widget-safe: no Node, no React.
 import { COMPACT_STATE_TEXT, type DueGlance } from '@silas/sdk'
-import type { Dashboard, Day } from './contract.ts'
+import { PINS_HEADING, type Dashboard, type Day } from './contract.ts'
 
-type Row = Dashboard['groups'][number]['rows'][number]
-export interface Meal {
-  /** Unique among the rows: a group named "Supplements" never meets the pins row. */
+/** One section of a list: a loose item, or a folder with its items. */
+export type Section<T> = { kind: 'food'; item: T } | { kind: 'folder'; name: string; items: T[] }
+
+/**
+ * `items` in their order, in sections: a loose item is one of its own; a folder's items gather
+ * where its first one is; a listed folder with no item comes last, empty.
+ */
+export function sectionsFrom<T>(
+  items: readonly { folder: string | null; item: T }[],
+  folders: readonly string[],
+): Section<T>[] {
+  const out: Section<T>[] = []
+  const open = new Map<string, T[]>()
+  for (const { folder, item } of items) {
+    if (folder === null) {
+      out.push({ kind: 'food', item })
+      continue
+    }
+    const had = open.get(folder)
+    if (had !== undefined) {
+      had.push(item)
+      continue
+    }
+    const list = [item]
+    open.set(folder, list)
+    out.push({ kind: 'folder', name: folder, items: list })
+  }
+  for (const name of folders) {
+    if (open.has(name)) continue
+    open.set(name, [])
+    out.push({ kind: 'folder', name, items: [] })
+  }
+  return out
+}
+
+export type Row = Dashboard['foods'][number]
+/** A row on a day, and whether it is ticked there. */
+export interface Item {
+  row: Row
+  done: boolean
+}
+/** A folder on a day (or the pins, as "Supplements"), with its count. */
+export interface Folder {
+  kind: 'folder'
+  /** Unique among the sections: a folder named "Supplements" never meets the pins. */
   key: string
   name: string
   pins: boolean
-  items: { row: Row; done: boolean }[]
-  /** Done of due, optional items left out as countOn and the streak leave them out. */
+  items: Item[]
+  /** Done of due, optional items left out unless the folder holds nothing else. */
   done: number
   due: number
   complete: boolean
 }
+export type DaySection = { kind: 'food'; key: string; row: Row; done: boolean } | Folder
 
-/** The meals with anything due on a day (the pins last, as "Supplements"), each with its count. */
-export function mealsOn(data: Dashboard, day: Day): Meal[] {
-  const meals = data.groups.flatMap((g) => {
-    const items = g.rows.flatMap((r) => {
-      const c = r.cells.find((x) => x.day === day)
-      return c?.due === true ? [{ row: r, done: c.done }] : []
-    })
-    if (items.length === 0) return []
-    // A meal of only optional items counts them all, so it still reads "1 of 2".
-    const counted = items.some((i) => !i.row.optional)
-      ? items.filter((i) => !i.row.optional)
-      : items
-    const done = counted.filter((i) => i.done).length
-    return [
-      {
-        key: `${g.pins ? 'pins' : 'meal'}:${g.name}`,
-        name: g.pins ? 'Supplements' : g.name,
-        pins: g.pins,
-        items,
-        done,
-        due: counted.length,
-        complete: done === counted.length,
-      },
-    ]
+const onDay = (r: Row, day: Day): Item | null => {
+  const c = r.cells.find((x) => x.day === day)
+  return c?.due === true ? { row: r, done: c.done } : null
+}
+
+const folderOn = (name: string, pins: boolean, items: Item[]): Folder => {
+  const counted = items.some((i) => !i.row.optional) ? items.filter((i) => !i.row.optional) : items
+  const done = counted.filter((i) => i.done).length
+  return {
+    kind: 'folder',
+    key: `${pins ? 'pins' : 'folder'}:${name}`,
+    name,
+    pins,
+    items,
+    done,
+    due: counted.length,
+    complete: done === counted.length,
+  }
+}
+
+/**
+ * The day's list: the foods due in order, loose ones as rows and folders in place with their
+ * count, every empty folder after them, then the pins due as "Supplements".
+ */
+export function sectionsOn(data: Dashboard, day: Day): DaySection[] {
+  const foods = data.foods.flatMap((r) => {
+    const item = onDay(r, day)
+    return item === null ? [] : [{ folder: r.folder, item }]
   })
-  return [...meals.filter((m) => !m.pins), ...meals.filter((m) => m.pins)]
+  const list = sectionsFrom(foods, data.folders).map((s): DaySection =>
+    s.kind === 'food'
+      ? { kind: 'food', key: `food:${s.item.row.id}`, row: s.item.row, done: s.item.done }
+      : folderOn(s.name, false, s.items),
+  )
+  const pins = data.pins.flatMap((r) => {
+    const item = onDay(r, day)
+    return item === null ? [] : [item]
+  })
+  return pins.length === 0 ? list : [...list, folderOn(PINS_HEADING, true, pins)]
+}
+
+/** The non-optional foods and pins due on a day, and how many of them are done. */
+export function countOn(data: Dashboard, day: Day): { due: number; done: number } {
+  let due = 0
+  let done = 0
+  for (const r of [...data.foods, ...data.pins]) {
+    const c = r.cells.find((x) => x.day === day)
+    if (c?.due !== true || r.optional) continue
+    due++
+    if (c.done) done++
+  }
+  return { due, done }
+}
+
+/** "oats (80 g)" → the name and the amount; a text with no amount in brackets is all name. */
+export function splitItem(text: string): { name: string; amount: string | null } {
+  const m = /^(.*?)\s*\(([^()]*)\)\s*$/.exec(text)
+  return m?.[1] === undefined || m[1] === ''
+    ? { name: text, amount: null }
+    : { name: m[1], amount: m[2] ?? null }
 }
 
 /** Meal's one glance view. */
 export const MEAL_NEXT_VIEW = 'next'
 
 /**
- * The day's next check: the first meal with something left, with how much of it is done. No
- * clock time: meals have none. Everything checked, or nothing due: says so.
+ * The day's next check: the first unticked non-optional entry in list order (the foods, then the
+ * pins due), its name without the amount and its folder before it ("Breakfast: oats"), with the
+ * day's count. No clock time: foods have none. Everything checked, or nothing due: says so.
  */
-export function nextMeal(data: Dashboard): DueGlance {
-  const meals = mealsOn(data, data.cur).filter((m) => !m.pins)
-  if (meals.length === 0) return { title: COMPACT_STATE_TEXT.empty, at: null, state: '' }
-  const next = meals.find((m) => !m.complete)
+export function nextFood(data: Dashboard): DueGlance {
+  const day = data.cur
+  const { due, done } = countOn(data, day)
+  if (due === 0) return { title: COMPACT_STATE_TEXT.empty, at: null, state: '' }
+  // In the list's own order: a folder's foods sit where the folder is, the pins last.
+  const next = sectionsOn(data, day)
+    .flatMap((s) =>
+      s.kind === 'food'
+        ? [{ row: s.row, done: s.done, folder: s.row.folder }]
+        : s.items.map((i) => ({ row: i.row, done: i.done, folder: s.pins ? null : s.name })),
+    )
+    .find((i) => !i.done && !i.row.optional)
   if (next === undefined) return { title: 'Everything checked', at: null, state: 'Done' }
-  return { title: next.name, at: null, state: `${String(next.done)} of ${String(next.due)}` }
+  const { name } = splitItem(next.row.text)
+  return {
+    title: next.folder === null ? name : `${next.folder}: ${name}`,
+    at: null,
+    state: `${String(done)} of ${String(due)}`,
+  }
 }

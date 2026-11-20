@@ -4,7 +4,7 @@
 // is skipped, and a day ended twice counts once, with its last record.
 import { z } from 'zod'
 import { DAYS, HISTORY_DAYS, HISTORY_MAX_DAYS, type history } from '../contract.ts'
-import { addDays, weekdayOf } from './week.ts'
+import { addDays, keyOf, weekdayOf } from './week.ts'
 
 type Stats = Omit<z.input<typeof history.output>, 'ok' | 'streak'>
 
@@ -85,7 +85,8 @@ export function historyStats(records: readonly unknown[], from?: string, to?: st
     if (d.perfect) wd.perfect++
     for (const split of new Set(d.trained)) training.at(split).days++
     for (const i of d.items) {
-      const t = items.at(`${i.group}: ${i.item}`)
+      // "Folder: text", or the text alone for a loose food (ADR-0043); old records keep their keys.
+      const t = items.at(keyOf(i.group, i.item))
       if (i.optional) t.optional = true
       if (!i.due) continue
       t.due++

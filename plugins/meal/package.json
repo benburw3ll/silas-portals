@@ -2,7 +2,7 @@
   "name": "@silas/plugin-meal",
   "version": "0.1.0",
   "private": true,
-  "description": "The coach's meal plan as a daily checklist: meals, supplement and medication pins, the training split, End day and streaks, with AI plan import, edits and adherence questions.",
+  "description": "A coach's meal plan as a daily checklist: a list of foods with optional meal folders, supplement and medication pins, the training split, End day and streaks, with AI plan import, edits and adherence questions.",
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p ui/tsconfig.json && tsc -p test/tsconfig.json",

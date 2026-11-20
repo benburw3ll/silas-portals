@@ -89,14 +89,16 @@ describe('one brain: Silas thinks, its tools return data (#138)', () => {
       text: 'Rice is now quinoa.',
       tools: ['meal_change_plan'],
     })
-    expect(await t.host.call('meal.plan', {})).toMatchObject({
-      ok: true,
-      output: {
-        plan: {
-          groups: [{}, { items: ['Chicken (6 oz)', 'Quinoa (1 cup)', 'Greens (optional)'] }],
-        },
-      },
-    })
+    // The plan is a list of foods with folders (ADR-0043): the swap kept its folder and place.
+    const planned = (await t.host.call('meal.plan', {})) as {
+      ok: boolean
+      output: { plan: { folders: string[]; foods: { text: string; folder: string | null }[] } }
+    }
+    expect(planned.ok).toBe(true)
+    expect(planned.output.plan.folders).toEqual(['Meal 1', 'Meal 2'])
+    expect(
+      planned.output.plan.foods.filter((f) => f.folder === 'Meal 2').map((f) => f.text),
+    ).toEqual(['Chicken (6 oz)', 'Quinoa (1 cup)', 'Greens (optional)'])
 
     expect(await ask('Make the studio warm and dim.')).toMatchObject({
       text: 'The studio is warm and dim.',

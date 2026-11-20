@@ -1,10 +1,12 @@
-// Meal's widget (#358): a check row per meal due on the day, the Supplements row, and the day's
-// bar. The circle ticks a whole meal; the name opens its items (tick each, drag a food onto
-// another meal to move it), one meal at a time. Everything else waits behind three folded lines
-// at the bottom: This week (the week strip, the training split and History), Ask or change the
-// plan (the AI box) and More (End day, the coach's PDF, Clear this week). On the portal's page
-// on the hub screen (#470) the same pieces lie open side by side: the day's checklist on the left,
-// the week, the plan box and More on the right.
+// Meal's widget (#358, ADR-0043): the day's list in one card, a loose food as a row and a folder
+// as a header with its foods under it, the pins due last as "Supplements", and the day's bar.
+// A food's circle ticks it; a folder's circle ticks every food in it, one cell at a time; a food
+// dragged onto a folder moves into it, and onto "Not in a folder" out of it. Everything else
+// waits behind four folded lines at the bottom: This week (the week strip, the training split
+// and History), Ask or change the plan (the AI box), Edit the list (add a food, make, rename or
+// remove a folder, remove a food, with no AI) and More (End day, a coach's PDF, Clear this
+// week). On the portal's page on the hub screen (#470) the same pieces lie open side by side:
+// the day's list and the edit section on the left, the week, the plan box and More on the right.
 import { useAction, useConnection, useQuery } from '@silas/sdk/react'
 import {
   Chip,
@@ -18,8 +20,10 @@ import {
   type CompactLine,
 } from '@silas/ui'
 import { useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
+import type { z } from 'zod'
 import {
   ask,
+  changePlan,
   clearWeek,
   dashboard,
   DAYS,
@@ -35,7 +39,19 @@ import {
   type Day,
   type Recent,
 } from '../contract.ts'
-import { mealsOn, type Meal } from '../glance.ts'
+import {
+  countOn,
+  sectionsFrom,
+  sectionsOn,
+  splitItem,
+  type Folder,
+  type Item,
+  type Row,
+} from '../glance.ts'
+
+type Change = z.input<typeof changePlan.input>['changes'][number]
+type ChangeAction = ReturnType<typeof useAction<typeof changePlan>>
+type MoveAction = ReturnType<typeof useAction<typeof move>>
 
 const WIDTH = 340
 // Colours come from the family's tokens only (#358): no colour values in this file.
@@ -80,6 +96,13 @@ const input: CSSProperties = {
   font: 'inherit',
   fontSize: 12,
 }
+const ellipsis: CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+}
 
 const WEEKDAY: Record<Day, string> = {
   Mon: 'Monday',
@@ -93,46 +116,26 @@ const WEEKDAY: Record<Day, string> = {
 
 const days = (n: number) => `${String(n)} ${n === 1 ? 'day' : 'days'}`
 
-/** "Oats (1 cup)" → name and amount; an item with no amount in brackets is all name. */
-function splitItem(text: string): { name: string; amount: string | null } {
-  const m = /^(.*?)\s*\(([^()]*)\)\s*$/.exec(text)
-  return m?.[1] === undefined || m[1] === ''
-    ? { name: text, amount: null }
-    : { name: m[1], amount: m[2] ?? null }
-}
-
-/** The non-optional items due on a day, and how many are done. */
-function countOn(data: Dashboard, day: Day) {
-  let due = 0
-  let done = 0
-  for (const g of data.groups) {
-    for (const r of g.rows) {
-      const c = r.cells.find((x) => x.day === day)
-      if (c?.due !== true || r.optional) continue
-      due++
-      if (c.done) done++
-    }
-  }
-  return { due, done }
-}
-
-/** The compact line (#295): the meals done today, the day in progress and the streak. */
-function compactLine(data: Dashboard | undefined, offline: boolean, failing: boolean): CompactLine {
+/** The compact line (#295): the foods done today, the day in progress and the streak. */
+export function compactLine(
+  data: Dashboard | undefined,
+  offline: boolean,
+  failing: boolean,
+): CompactLine {
   if (offline) {
     return { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
   }
   if (failing && data === undefined) {
     return { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
   }
-  const meals = data === undefined ? [] : mealsOn(data, data.cur).filter((m) => !m.pins)
-  if (data === undefined || meals.length === 0) {
+  const n = data === undefined ? { due: 0, done: 0 } : countOn(data, data.cur)
+  if (data === undefined || n.due === 0) {
     return { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
   }
-  const done = meals.filter((m) => m.complete).length
   return {
-    value: `${String(done)} of ${String(meals.length)}`,
+    value: `${String(n.done)} of ${String(n.due)}`,
     state: `${WEEKDAY[data.cur]} · ${days(data.streak)}`,
-    tone: done === meals.length ? 'good' : 'neutral',
+    tone: n.done === n.due ? 'good' : 'neutral',
   }
 }
 
@@ -160,7 +163,7 @@ export default function Widget() {
       actions={
         <>
           {data !== undefined && (
-            <span title="Perfect days in a row (everything checked, optional items skipped)">
+            <span title="Perfect days in a row (everything checked, optional foods skipped)">
               <Chip tone={data.streak > 0 ? 'good' : 'neutral'}>
                 <Num>{data.streak}</Num> {data.streak === 1 ? 'day' : 'days'}
               </Chip>
@@ -181,15 +184,16 @@ export default function Widget() {
   )
 }
 
-type Fold = 'week' | 'ai' | 'more'
+type Fold = 'week' | 'ai' | 'edit' | 'more'
 const FOLDS: { id: Fold; text: string }[] = [
   { id: 'week', text: 'This week' },
   { id: 'ai', text: 'Ask or change the plan' },
+  { id: 'edit', text: 'Edit the list' },
   { id: 'more', text: 'More' },
 ]
 
 // The page's section headings, and its grid: two columns (about 5 to 7) from 900 px, one under it
-// with the checklist first.
+// with the list first.
 const heading: CSSProperties = { ...label, fontSize: 12, fontWeight: 600, margin: '0 2px 8px' }
 const PAGE_CSS = `
 .meal-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
@@ -201,80 +205,108 @@ const PAGE_CSS = `
 
 function Body({ data }: { data: Dashboard }) {
   const [day, setDay] = useState<Day>(data.cur)
-  const [open, setOpen] = useState<string | null>(null)
   const [fold, setFold] = useState<Fold | null>(null)
   const { page } = useWidgetPage()
+  // Every folder starts open; its name folds it away for the session.
   const [shut, setShut] = useState<ReadonlySet<string>>(() => new Set())
+  const [dragging, setDragging] = useState<string | null>(null)
   const tick = useAction(toggle, { invalidates: [dashboard] })
+  // The moves and the edit section's changes, held here for the list and the edit section both,
+  // so neither takes a drop or a change while one is pending or an AI edit runs (the server's
+  // edit guard would refuse it as busy). A move's error shows in the list's alert.
   const moving = useAction(move, { invalidates: [dashboard] })
-  const [mealError, setMealError] = useState<Error | null>(null)
-  const error = mealError ?? tick.error ?? moving.error
-  const meals = mealsOn(data, day)
-  const food = meals.filter((m) => !m.pins)
-  const mealsDone = food.filter((m) => m.complete).length
+  const change = useAction(changePlan, { invalidates: [dashboard] })
+  const busy = change.isPending || moving.isPending || data.editing
+  const [folderError, setFolderError] = useState<Error | null>(null)
+  const error = folderError ?? tick.error ?? moving.error
+  // The day's list: empty folders show only in the edit section.
+  const sections = sectionsOn(data, day).filter((s) => s.kind === 'food' || s.items.length > 0)
   const { due, done } = countOn(data, day)
   const pct = due === 0 ? null : Math.round((done / due) * 100)
   const flip = (id: string, was: boolean) => {
     tick.mutate({ day, id, done: !was })
   }
-  // The circle ticks every item of the meal still open; on a finished meal it unticks them all.
-  // One cell at a time, so no two writes race; a failure stops there and says so, and the row
-  // shows what did land (each tick is its own saved cell, so a retry finishes the rest).
-  const tickMeal = async (m: Meal) => {
-    const to = !m.complete
-    setMealError(null)
-    for (const i of m.items) {
+  // The circle ticks every food of the folder still open; on a complete one it unticks them all.
+  // One cell at a time, so no two writes race; a failure stops there and says so, and the rows
+  // show what did land (each tick is its own saved cell, so a retry finishes the rest).
+  const tickFolder = async (f: Folder) => {
+    const to = !f.complete
+    setFolderError(null)
+    for (const i of f.items) {
       if (i.done === to) continue
       try {
         await tick.mutateAsync({ day, id: i.row.id, done: to })
       } catch (err) {
-        setMealError(err instanceof Error ? err : new Error(String(err)))
+        setFolderError(err instanceof Error ? err : new Error(String(err)))
         return
       }
     }
   }
-  // On the page every meal starts open; the name still folds one away (`shut`), so the ring's
-  // one-at-a-time `open` stays the ring's.
-  const isOpen = (key: string) => (page ? !shut.has(key) : open === key)
   const openOrShut = (key: string) => {
-    if (!page) {
-      setOpen(open === key ? null : key)
-      return
-    }
     const next = new Set(shut)
     if (!next.delete(key)) next.add(key)
     setShut(next)
   }
+  const drag = {
+    onDragStart: (id: string) => {
+      setDragging(id)
+    },
+    onDragEnd: () => {
+      setDragging(null)
+    },
+  }
   const rows =
-    meals.length === 0 ? (
+    sections.length === 0 ? (
       <p style={{ ...muted, fontSize: 12, margin: '4px 2px 0' }}>
-        Nothing due {day === data.cur ? 'today' : `on ${day}`}. Load a plan under More.
+        Nothing due {day === data.cur ? 'today' : `on ${day}`}. Add a food, or load a plan under
+        More.
       </p>
     ) : (
       <div style={{ ...card, padding: '4px 12px' }}>
-        {meals.map((m, i) => (
-          <MealRow
-            key={m.key}
-            meal={m}
-            day={day}
-            first={i === 0}
-            open={isOpen(m.key)}
-            onOpen={() => {
-              openOrShut(m.key)
+        {sections.map((s, i) =>
+          s.kind === 'food' ? (
+            <div
+              key={s.key}
+              style={{
+                padding: '6px 0',
+                borderTop: i === 0 ? 'none' : '1px solid var(--wb-card-border)',
+              }}
+            >
+              <FoodRow row={s.row} done={s.done} day={day} onTick={flip} drag={drag} />
+            </div>
+          ) : (
+            <FolderRow
+              key={s.key}
+              folder={s}
+              day={day}
+              first={i === 0}
+              open={!shut.has(s.key)}
+              onOpen={() => {
+                openOrShut(s.key)
+              }}
+              onTickAll={() => {
+                void tickFolder(s)
+              }}
+              onTick={flip}
+              drag={s.pins ? undefined : drag}
+              onDrop={
+                s.pins || busy
+                  ? undefined
+                  : (id) => {
+                      moving.mutate({ id, to: s.name })
+                    }
+              }
+            />
+          ),
+        )}
+        {dragging !== null && !busy && (
+          <DropZone
+            onDrop={(id) => {
+              setDragging(null)
+              moving.mutate({ id, to: null })
             }}
-            onTickMeal={() => {
-              void tickMeal(m)
-            }}
-            onTick={flip}
-            onDrop={
-              m.pins
-                ? undefined
-                : (id) => {
-                    moving.mutate({ id, to: m.name })
-                  }
-            }
           />
-        ))}
+        )}
       </div>
     )
   // One sentence, read out as the meter's name and shown with its counts in the number face.
@@ -282,10 +314,10 @@ function Body({ data }: { data: Dashboard }) {
   const bar = (
     <ProgressBar
       value={pct}
-      label={`${String(mealsDone)} of ${String(food.length)} meals${onDay}`}
+      label={`${String(done)} of ${String(due)} foods${onDay}`}
       caption={
         <>
-          <Num>{mealsDone}</Num> of <Num>{food.length}</Num> meals{onDay}
+          <Num>{done}</Num> of <Num>{due}</Num> foods{onDay}
         </>
       }
       valueText={pct === null ? '--' : `${String(pct)}%`}
@@ -310,20 +342,26 @@ function Body({ data }: { data: Dashboard }) {
   )
 
   if (page) {
-    // The hub screen's page (#470): the checklist on the left, the rest open on the right; one
-    // column under 900 px, the checklist first. A media query needs a stylesheet, so the grid's
-    // two rules live in a small <style> scoped by the class.
+    // The hub screen's page (#470): the list on the left with the edit section under it, the
+    // rest open on the right; one column under 900 px, the list first. A media query needs a
+    // stylesheet, so the grid's two rules live in a small <style> scoped by the class.
     return (
       <div className="meal-page" data-testid="meal-page">
         <style>{PAGE_CSS}</style>
-        <section aria-label="Checklist" className="meal-page-col">
-          <h3 style={heading}>Checklist · {WEEKDAY[day]}</h3>
-          <DayStrip data={data} day={day} onDay={setDay} />
-          <div style={{ marginTop: 12 }}>{bar}</div>
-          {back}
-          {alert}
-          {rows}
-        </section>
+        <div className="meal-page-col">
+          <section aria-label="Checklist">
+            <h3 style={heading}>Checklist · {WEEKDAY[day]}</h3>
+            <DayStrip data={data} day={day} onDay={setDay} />
+            <div style={{ marginTop: 12 }}>{bar}</div>
+            {back}
+            {alert}
+            {rows}
+          </section>
+          <section style={{ marginTop: 20 }}>
+            <h3 style={heading}>Edit the list</h3>
+            <EditList data={data} change={change} moving={moving} busy={busy} />
+          </section>
+        </div>
         <div className="meal-page-col">
           {/* Named by their headings; the strip on the left is the "This week" group. */}
           <section>
@@ -366,22 +404,87 @@ function Body({ data }: { data: Dashboard }) {
       </div>
       {fold === 'week' && <Week data={data} day={day} onDay={setDay} />}
       {fold === 'ai' && <AiBox data={data} />}
+      {fold === 'edit' && <EditList data={data} change={change} moving={moving} busy={busy} />}
       {fold === 'more' && <Menu data={data} />}
     </>
   )
 }
 
-function MealRow(props: {
-  meal: Meal
+interface Drag {
+  onDragStart: (id: string) => void
+  onDragEnd: () => void
+}
+
+/** One food on the day: its circle ticks it; draggable into or out of a folder. */
+function FoodRow(props: {
+  row: Row
+  done: boolean
+  day: Day
+  onTick: (id: string, was: boolean) => void
+  drag: Drag | undefined
+  small?: boolean
+}) {
+  const { row, done: on, day } = props
+  const { name, amount } = splitItem(row.text)
+  return (
+    <div
+      draggable={props.drag !== undefined}
+      onDragStart={(e) => {
+        e.dataTransfer.setData('text/plain', row.id)
+        props.drag?.onDragStart(row.id)
+      }}
+      onDragEnd={() => {
+        props.drag?.onDragEnd()
+      }}
+      title={props.drag === undefined ? undefined : 'Drag onto a folder, or out of it'}
+    >
+      <button
+        type="button"
+        aria-label={`${row.text} on ${day}`}
+        aria-pressed={on}
+        onClick={() => {
+          props.onTick(row.id, on)
+        }}
+        style={{
+          ...plain,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          width: '100%',
+          padding: '4px 0',
+        }}
+      >
+        <Circle on={on} small={props.small === true} />
+        <span
+          style={{
+            flex: 1,
+            minWidth: 0,
+            overflowWrap: 'anywhere',
+            color: on ? 'var(--wb-text-muted)' : 'var(--wb-text)',
+            textDecoration: on ? 'line-through' : 'none',
+          }}
+        >
+          {name}
+        </span>
+        {amount !== null && <span style={{ ...muted, fontSize: 12, flex: 'none' }}>{amount}</span>}
+      </button>
+    </div>
+  )
+}
+
+/** A folder on the day (or the pins as "Supplements"): its header, then its foods when open. */
+function FolderRow(props: {
+  folder: Folder
   day: Day
   first: boolean
   open: boolean
   onOpen: () => void
-  onTickMeal: () => void
+  onTickAll: () => void
   onTick: (id: string, was: boolean) => void
+  drag: Drag | undefined
   onDrop: ((id: string) => void) | undefined
 }) {
-  const { meal, day } = props
+  const { folder, day } = props
   const [over, setOver] = useState(false)
   const drop = (e: DragEvent<HTMLElement>) => {
     e.preventDefault()
@@ -404,7 +507,7 @@ function MealRow(props: {
         }
   return (
     <section
-      aria-label={meal.name}
+      aria-label={folder.name}
       {...target}
       style={{
         padding: '6px 0',
@@ -415,12 +518,12 @@ function MealRow(props: {
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
         <button
           type="button"
-          aria-label={`${meal.complete ? 'Untick' : 'Tick'} all of ${meal.name} on ${day}`}
-          aria-pressed={meal.complete}
-          onClick={props.onTickMeal}
+          aria-label={`${folder.complete ? 'Untick' : 'Tick'} all of ${folder.name} on ${day}`}
+          aria-pressed={folder.complete}
+          onClick={props.onTickAll}
           style={{ ...plain, display: 'flex' }}
         >
-          <Circle on={meal.complete} />
+          <Circle on={folder.complete} />
         </button>
         <button
           type="button"
@@ -435,73 +538,62 @@ function MealRow(props: {
             minWidth: 0,
           }}
         >
-          <span
-            style={{
-              flex: 1,
-              minWidth: 0,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {meal.name}
-          </span>
+          <span style={{ ...ellipsis, fontWeight: 600 }}>{folder.name}</span>
           <span style={{ ...muted, fontSize: 12, flex: 'none' }}>
-            <Num>{meal.done}</Num> of <Num>{meal.due}</Num>
+            <Num>{folder.done}</Num> of <Num>{folder.due}</Num>
           </span>
         </button>
       </div>
       {props.open && (
         <div style={{ padding: '4px 0 0 28px' }}>
-          {meal.items.map(({ row, done: on }) => {
-            const { name, amount } = splitItem(row.text)
-            return (
-              <div
-                key={row.id}
-                draggable={props.onDrop !== undefined}
-                onDragStart={(e) => {
-                  e.dataTransfer.setData('text/plain', row.id)
-                }}
-                title={props.onDrop === undefined ? undefined : 'Drag to another meal'}
-              >
-                <button
-                  type="button"
-                  aria-label={`${row.text} on ${day}`}
-                  aria-pressed={on}
-                  onClick={() => {
-                    props.onTick(row.id, on)
-                  }}
-                  style={{
-                    ...plain,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    width: '100%',
-                    padding: '4px 0',
-                  }}
-                >
-                  <Circle on={on} small />
-                  <span
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      overflowWrap: 'anywhere',
-                      color: on ? 'var(--wb-text-muted)' : 'var(--wb-text)',
-                      textDecoration: on ? 'line-through' : 'none',
-                    }}
-                  >
-                    {name}
-                  </span>
-                  {amount !== null && (
-                    <span style={{ ...muted, fontSize: 12, flex: 'none' }}>{amount}</span>
-                  )}
-                </button>
-              </div>
-            )
-          })}
+          {folder.items.map((i: Item) => (
+            <FoodRow
+              key={i.row.id}
+              row={i.row}
+              done={i.done}
+              day={day}
+              onTick={props.onTick}
+              drag={props.drag}
+              small
+            />
+          ))}
         </div>
       )}
     </section>
+  )
+}
+
+/** Where a dragged food lands to leave its folder: at the list's end, only while dragging. */
+function DropZone({ onDrop }: { onDrop: (id: string) => void }) {
+  const [over, setOver] = useState(false)
+  return (
+    <div
+      role="region"
+      aria-label="Not in a folder"
+      onDragOver={(e) => {
+        e.preventDefault()
+        setOver(true)
+      }}
+      onDragLeave={() => {
+        setOver(false)
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        setOver(false)
+        const id = e.dataTransfer.getData('text/plain')
+        if (id !== '') onDrop(id)
+      }}
+      style={{
+        ...label,
+        marginTop: 6,
+        padding: '8px 10px',
+        borderRadius: 10,
+        border: `1px dashed ${over ? PRIMARY : 'var(--wb-text-faint)'}`,
+        textAlign: 'center',
+      }}
+    >
+      Not in a folder
+    </div>
   )
 }
 
@@ -531,8 +623,230 @@ function Circle({ on = false, small = false }: { on?: boolean; small?: boolean }
 }
 
 /**
+ * "Edit the list": a box that adds a food and one that makes a folder, then the whole plan
+ * (every folder, empty ones too) with a rename and a Remove folder per folder and a remove per
+ * food. A remove takes a second tap, as Clear this week does. Everything goes through
+ * meal.change_plan: no AI.
+ */
+function EditList(props: {
+  data: Dashboard
+  change: ChangeAction
+  /** A food dragged onto a folder here moves into it: the one way to fill a new, empty folder. */
+  moving: MoveAction
+  /** A change, a move or an AI edit is pending: every control here waits. */
+  busy: boolean
+}) {
+  const { data, change, moving, busy } = props
+  // A move's error shows in the list's alert, so it isn't said twice.
+  const error = change.error
+  const [food, setFood] = useState('')
+  const [folder, setFolder] = useState('')
+  const [armed, setArmed] = useState<string | null>(null)
+  const [renaming, setRenaming] = useState<{ name: string; text: string } | null>(null)
+  const run = (c: Change) => {
+    change.mutate({ changes: [c] })
+  }
+  /** Fires on the second tap of the same control; the first arms it. */
+  const twice = (key: string, go: () => void) => {
+    if (armed !== key) {
+      setArmed(key)
+      return
+    }
+    setArmed(null)
+    go()
+  }
+  const disarm = () => {
+    setArmed(null)
+  }
+  const sections = sectionsFrom(
+    data.foods.map((r) => ({ folder: r.folder, item: r })),
+    data.folders,
+  )
+  const foodLine = (r: Row, indent: boolean) => (
+    <div
+      key={r.id}
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData('text/plain', r.id)
+      }}
+      title="Drag onto a folder to move it in"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 8,
+        padding: `3px 0 3px ${indent ? 18 : 0}px`,
+      }}
+    >
+      <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{r.text}</span>
+      <button
+        type="button"
+        aria-label={`Remove ${r.text}`}
+        disabled={busy}
+        onBlur={disarm}
+        onClick={() => {
+          twice(`food:${r.id}`, () => {
+            // By its id: a stale list then removes this food or none, never another by a part.
+            run({ op: 'remove_item', id: r.id })
+          })
+        }}
+        style={{ ...plain, fontSize: 11, color: BAD, flex: 'none' }}
+      >
+        {armed === `food:${r.id}` ? 'Tap again to remove' : '×'}
+      </button>
+    </div>
+  )
+  return (
+    <div style={{ marginTop: 8 }}>
+      <form
+        style={{ display: 'flex', gap: 6 }}
+        onSubmit={(e) => {
+          e.preventDefault()
+          const text = food.trim()
+          if (text === '' || busy) return
+          run({ op: 'add_item', text })
+          setFood('')
+        }}
+      >
+        <input
+          aria-label="New food"
+          placeholder="A food, its amount in brackets"
+          value={food}
+          maxLength={200}
+          onChange={(e) => {
+            setFood(e.currentTarget.value)
+          }}
+          style={input}
+        />
+        <button type="submit" disabled={busy} style={pill()}>
+          + Add food
+        </button>
+      </form>
+      <form
+        style={{ display: 'flex', gap: 6, marginTop: 6 }}
+        onSubmit={(e) => {
+          e.preventDefault()
+          const text = folder.trim()
+          if (text === '' || busy) return
+          run({ op: 'add_folder', folder: text })
+          setFolder('')
+        }}
+      >
+        <input
+          aria-label="New folder name"
+          placeholder="A folder, such as a meal"
+          value={folder}
+          maxLength={200}
+          onChange={(e) => {
+            setFolder(e.currentTarget.value)
+          }}
+          style={input}
+        />
+        <button type="submit" disabled={busy} style={pill()}>
+          New folder
+        </button>
+      </form>
+      {error !== null && (
+        <p role="alert" style={{ ...label, color: WARN, margin: '8px 2px 0' }}>
+          {error.message}
+        </p>
+      )}
+      {sections.length > 0 && (
+        <div style={{ ...card, padding: '4px 12px' }}>
+          {sections.map((s, i) => (
+            <div
+              key={s.kind === 'food' ? `food:${s.item.id}` : `folder:${s.name}`}
+              style={{
+                padding: '4px 0',
+                borderTop: i === 0 ? 'none' : '1px solid var(--wb-card-border)',
+              }}
+            >
+              {s.kind === 'food' ? (
+                foodLine(s.item, false)
+              ) : (
+                <section
+                  aria-label={`Folder ${s.name}`}
+                  onDragOver={(e) => {
+                    e.preventDefault()
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    const id = e.dataTransfer.getData('text/plain')
+                    if (id !== '' && !busy) moving.mutate({ id, to: s.name })
+                  }}
+                >
+                  {renaming?.name === s.name ? (
+                    <form
+                      style={{ display: 'flex', gap: 6 }}
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        const text = renaming.text.trim()
+                        setRenaming(null)
+                        if (text !== '' && text !== s.name && !busy) {
+                          run({ op: 'rename_folder', folder: s.name, text })
+                        }
+                      }}
+                    >
+                      <input
+                        aria-label={`New name for ${s.name}`}
+                        value={renaming.text}
+                        maxLength={200}
+                        onChange={(e) => {
+                          setRenaming({ name: s.name, text: e.currentTarget.value })
+                        }}
+                        style={input}
+                      />
+                      <button type="submit" disabled={busy} style={pill()}>
+                        Save
+                      </button>
+                    </form>
+                  ) : (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ ...ellipsis, fontWeight: 600 }}>{s.name}</span>
+                      <button
+                        type="button"
+                        aria-label={`Rename ${s.name}`}
+                        disabled={busy}
+                        onClick={() => {
+                          setRenaming({ name: s.name, text: s.name })
+                        }}
+                        style={{ ...plain, fontSize: 11, color: PRIMARY, flex: 'none' }}
+                      >
+                        Rename
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove folder ${s.name}`}
+                        disabled={busy}
+                        onBlur={disarm}
+                        onClick={() => {
+                          twice(`folder:${s.name}`, () => {
+                            run({ op: 'remove_folder', folder: s.name })
+                          })
+                        }}
+                        style={{ ...plain, fontSize: 11, color: BAD, flex: 'none' }}
+                      >
+                        {armed === `folder:${s.name}` ? 'Tap again to remove' : 'Remove folder'}
+                      </button>
+                    </div>
+                  )}
+                  {s.items.length === 0 ? (
+                    <p style={{ ...label, margin: '2px 0 2px 18px' }}>Empty: drag a food here.</p>
+                  ) : (
+                    s.items.map((r) => foodLine(r, true))
+                  )}
+                </section>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
  * "This week": the strip of seven days (tap one to see or fix it), the split and History. On the
- * page the strip sits with the checklist instead, and History's grid keeps its ring size.
+ * page the strip sits with the list instead, and History's grid keeps its ring size.
  */
 function Week(props: { data: Dashboard; day: Day; onDay: (d: Day) => void; page?: boolean }) {
   const { data } = props
@@ -581,7 +895,7 @@ function Week(props: { data: Dashboard; day: Day; onDay: (d: Day) => void; page?
   )
 }
 
-/** The strip of seven days: which day the checklist shows, and how far each one got. */
+/** The strip of seven days: which day the list shows, and how far each one got. */
 function DayStrip({ data, day, onDay }: { data: Dashboard; day: Day; onDay: (d: Day) => void }) {
   const curAt = DAYS.indexOf(data.cur)
   return (
@@ -644,7 +958,7 @@ function DayStrip({ data, day, onDay }: { data: Dashboard; day: Day; onDay: (d: 
   )
 }
 
-/** End day, the coach's PDF and Clear this week, behind "More". */
+/** End day, a coach's PDF and Clear this week, behind "More". */
 function Menu({ data }: { data: Dashboard }) {
   const end = useAction(endDay, { invalidates: [dashboard, recent] })
   const clear = useAction(clearWeek, { invalidates: [dashboard, recent] })
@@ -788,15 +1102,7 @@ function History({ page = false }: { page?: boolean }) {
                 <span style={{ ...muted, width: 52, flex: 'none' }}>
                   {d.day} {Number(d.date.slice(8))}
                 </span>
-                <span
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
+                <span style={ellipsis}>
                   {d.done}/{d.due}
                   {d.missed.length > 0 &&
                     ` · ${d.missed.map((x) => splitItem(x.replace(/^[^:]*:\s*/, '')).name).join(', ')}`}
@@ -933,7 +1239,7 @@ function AiBox({ data }: { data: Dashboard }) {
   )
 }
 
-/** The coach's PDF goes to Claude, and becomes the plan. */
+/** A coach's PDF goes to Claude, and becomes the plan. */
 function ImportPdf() {
   const file = useRef<HTMLInputElement>(null)
   const run = useAction(importPdf, { invalidates: [dashboard] })

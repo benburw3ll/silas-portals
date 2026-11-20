@@ -89,7 +89,7 @@ const at = (day: string, hour: number) => `${day}T${String(hour).padStart(2, '0'
 
 /** The first `n` foods of the plan that count, ticked, the rest not. */
 function ticks(plan: Plan, n: number) {
-  const foods = plan.groups.flatMap((g) => g.items).filter((i) => !/optional/i.test(i.text))
+  const foods = plan.foods.filter((f) => !/optional/i.test(f.text))
   return new Map(foods.map((f, k) => [f.id, { done: k < n, checkedAt: null }]))
 }
 

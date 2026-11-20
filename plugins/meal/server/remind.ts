@@ -5,10 +5,10 @@
 // functions take the day's due entries and its ticks, so tests need no clock. No AI. Logs hold
 // counts only, never a food.
 import { MAX_NUDGE_TEXT_CHARS, type PluginContext, type PortalKnows } from '@silas/sdk'
-import { desc, eq } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import type { Day } from '../contract.ts'
-import type { Plan } from './plan.ts'
-import { checks, history, planVersions, state } from './schema.ts'
+import { readPlan } from './plan.ts'
+import { checks, history, state } from './schema.ts'
 import {
   DAY_TURNS_AT_HOUR,
   dayDate,
@@ -23,8 +23,6 @@ import {
 export const REMINDER_NUDGE = 'meal.unticked'
 export const REMIND_AT = 'remindAt'
 export const REMIND_OPTIONAL = 'remindOptional'
-
-const EMPTY: Plan = { split: [], groups: [], pins: [] }
 
 /** What is still unticked on a day, in list order. */
 export interface Unticked {
@@ -118,8 +116,7 @@ async function dayState(ctx: PluginContext, runDay: string): Promise<DayState | 
   const week = s?.week ?? mondayOf(today)
   const cur = s === undefined ? weekdayOf(today) : (s.cur as Day)
   if (dayDate(week, cur) !== day) return null
-  const [version] = await ctx.db.select().from(planVersions).orderBy(desc(planVersions.id)).limit(1)
-  const plan = version === undefined ? EMPTY : (version.plan as Plan)
+  const plan = await readPlan(ctx)
   const done = new Set(
     (await ctx.db.select().from(checks).where(eq(checks.day, cur)))
       .filter((t) => t.done)

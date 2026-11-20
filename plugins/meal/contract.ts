@@ -10,21 +10,27 @@ export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
 export const Day = z.enum(DAYS)
 export type Day = z.output<typeof Day>
 
-/** The group v0.1 shows pinned items (supplements, medication) under. */
+/** The group v0.1 shows pinned items (supplements, medication) under, in the exports. */
 export const PINS = 'Pins'
+/** The heading the pins due get on the day's list: the widget, the glance and /meal. */
+export const PINS_HEADING = 'Supplements'
 
-/** A plan as v0.1 keeps it in data\meal-plan.json: texts, no ids. */
+/** A pin as the plan files keep it: a supplement or a medication with its schedule. */
+const Pin = z.object({
+  name: z.string(),
+  days: z.array(z.string()).optional(),
+  everyDays: z.number().optional(),
+  start: z.string().optional(),
+})
+
+/**
+ * A plan as v0.1 keeps it in data\meal-plan.json: groups of texts, no ids. The export writes a
+ * group per folder and one named '' with the loose foods (ADR-0043).
+ */
 export const LegacyPlan = z.object({
   split: z.array(z.string()),
   groups: z.array(z.object({ name: z.string(), items: z.array(z.string()) })),
-  pins: z.array(
-    z.object({
-      name: z.string(),
-      days: z.array(z.string()).optional(),
-      everyDays: z.number().optional(),
-      start: z.string().optional(),
-    }),
-  ),
+  pins: z.array(Pin),
 })
 export type LegacyPlan = z.output<typeof LegacyPlan>
 
@@ -33,34 +39,50 @@ const Result = z.object({ ok: z.boolean(), result: z.string() })
 export const today = defineAction({
   name: 'meal.today',
   description:
-    'Coach\'s meal plan: the checklist for the meal day in progress, every food, supplement and medication item with done or not done. Use for "what have I eaten", "what\'s left today", "did I take my meds".',
+    'A coach\'s meal plan: the checklist for the meal day in progress, every food on the day\'s list (in a folder or not) and every supplement and medication pin due, each done or not done. Use for "what have I eaten", "what\'s left today", "did I take my meds".',
   input: z.object({}),
   output: z.object({
     ok: z.boolean(),
     day: Day,
     date: z.iso.date(),
-    groups: z.array(
+    /** The day's foods in list order; `folder` is the meal folder it is in, or null. */
+    foods: z.array(
       z.object({
-        group: z.string(),
-        items: z.array(z.object({ id: z.string(), item: z.string(), done: z.boolean() })),
+        id: z.string(),
+        item: z.string(),
+        folder: z.string().nullable(),
+        optional: z.boolean(),
+        done: z.boolean(),
       }),
     ),
+    /** The pins due that day. */
+    pins: z.array(z.object({ id: z.string(), item: z.string(), done: z.boolean() })),
   }),
 })
 
 export const plan = defineAction({
   name: 'meal.plan',
   description:
-    'Meal plan: the whole plan (meal groups with foods and amounts, training split, pinned items such as supplements and medication with their schedule).',
+    'Meal plan: the whole plan. The list of foods with their amounts, each in a folder (a meal the owner made) or not; the folders in order; the training split; and the pinned items (supplements and medication) with their schedule.',
   input: z.object({}),
-  output: z.object({ ok: z.boolean(), plan: LegacyPlan }),
+  output: z.object({
+    ok: z.boolean(),
+    plan: z.object({
+      split: z.array(z.string()),
+      foods: z.array(
+        z.object({ text: z.string(), folder: z.string().nullable(), optional: z.boolean() }),
+      ),
+      folders: z.array(z.string()),
+      pins: z.array(Pin),
+    }),
+  }),
 })
 
 export const check = defineAction({
   name: 'meal.check',
   description:
-    'Meal plan: tick off an item on the meal day in progress ("ate my rice", "had the chicken"). Pass a distinctive part of the item name as it appears in meal_today.',
-  input: z.object({ item: z.string().min(1).max(200).describe('Part of the item name') }),
+    'Meal plan: tick off a food or pin on the meal day in progress ("ate my rice", "had the chicken"). Pass a distinctive part of its text as meal_today shows it, or "Folder: text" for a food in a folder.',
+  input: z.object({ item: z.string().min(1).max(200).describe("Part of the food's text") }),
   output: Result,
   mutates: true,
 })
@@ -80,11 +102,15 @@ export const editPlan = defineAction({
 export const HISTORY_DAYS = 30
 export const HISTORY_MAX_DAYS = 120
 
+/** The ops; `add_group` and `remove_group` are `add_folder` and `remove_folder` by their old names. */
 export const CHANGE_OPS = [
   'add_item',
   'remove_item',
   'rename_item',
   'move_item',
+  'add_folder',
+  'rename_folder',
+  'remove_folder',
   'add_group',
   'remove_group',
   'set_split',
@@ -98,15 +124,21 @@ const Name = z.string().min(1).max(200)
 export const changePlan = defineAction({
   name: 'meal.change_plan',
   description:
-    "Meal plan: change the plan itself, one or more changes saved together (all or none). Name items and pins by their text as meal_plan shows it; a distinctive part is enough when only one matches. Fields per op: add_item (group, text), remove_item (item), rename_item (item, text: the new text, amount included), move_item (item, group), add_group (group), remove_group (group: its items go too), set_split (split: the training split's day names in order), add_pin (text, then days or everyDays, counted from today), remove_pin (item), reschedule_pin (item, then days or everyDays, counted from today). A swap is a rename_item. Returns a one-line summary.",
+    'Meal plan: change the plan itself, one or more changes saved together (all or none). Name a food by its text as meal_plan shows it, or "Folder: text" for one in a folder, and a pin or a folder by its name; a distinctive part is enough when only one matches. A food or pin may be named by its id (as meal_today gives it) in place of item, which matches that one only. Fields per op: add_item (text; folder to put it in a folder, else it goes on the list), remove_item (item), rename_item (item, text: the new text, amount included), move_item (item; folder to move it into a folder, none to take it out of its folder), add_folder (folder), rename_folder (folder, text: the new name), remove_folder (folder: its foods stay on the list), set_split (split: the training split\'s day names in order), add_pin (text, then days or everyDays, counted from today), remove_pin (item), reschedule_pin (item, then days or everyDays, counted from today). add_group and remove_group mean add_folder and remove_folder, and group means folder. A swap is a rename_item. Returns a one-line summary.',
   input: z.object({
     changes: z
       .array(
         z.object({
           op: z.enum(CHANGE_OPS),
-          item: Name.optional().describe('The item or pin to change, as meal_plan shows it'),
-          text: Name.optional().describe('The new item or pin text, with its amount or dose'),
-          group: Name.optional().describe('The meal group to add to, move to, add or remove'),
+          item: Name.optional().describe('The food or pin to change, as meal_plan shows it'),
+          id: Name.optional().describe(
+            "The food's or pin's id, as meal_today gives it, in place of item: that one only",
+          ),
+          text: Name.optional().describe('The new food or pin text, with its amount or dose'),
+          folder: Name.optional().describe(
+            'The folder to put a food in, move it into, add, rename or remove',
+          ),
+          group: Name.optional().describe('The same as folder, by its old name'),
           split: z.array(Name).min(1).max(14).optional().describe('The training split, in order'),
           days: z.array(Day).min(1).max(7).optional().describe('Weekdays a pin is due'),
           everyDays: z.int().min(1).max(365).optional().describe('A pin due every so many days'),
@@ -141,7 +173,7 @@ export const history = defineAction({
     streak: z.number(),
     /** The longest run of perfect days in the range. */
     bestStreak: z.number(),
-    /** Each item ("Group: item"): the days it was done of the days it was due. */
+    /** Each item ("Folder: text", or the text alone for a loose food): the days it was done of the days it was due. */
     items: z.array(
       z.object({
         item: z.string(),
@@ -199,6 +231,8 @@ export const Cell = z.object({
 export const Row = z.object({
   id: z.string(),
   text: z.string(),
+  /** The folder a food is in, or null for a loose food and for every pin. */
+  folder: z.string().nullable(),
   optional: z.boolean(),
   cells: z.array(Cell),
 })
@@ -212,7 +246,12 @@ export const Dashboard = z.object({
   date: z.iso.date(),
   streak: z.number(),
   split: z.array(z.object({ name: z.string(), on: z.boolean() })),
-  groups: z.array(z.object({ name: z.string(), pins: z.boolean(), rows: z.array(Row) })),
+  /** The list of foods in order, each with the folder it is in (ADR-0043). */
+  foods: z.array(Row),
+  /** Every folder in order, empty ones too. */
+  folders: z.array(z.string()),
+  /** The pins, each due on its own days. */
+  pins: z.array(Row),
   /** Logged days so far, for the Ask panel. */
   loggedDays: z.number(),
   editing: z.boolean(),
@@ -305,8 +344,9 @@ export const split = defineAction({
 
 export const move = defineAction({
   name: 'meal.move',
-  description: 'Moves a food to another meal, from the widget; its ticks go with it.',
-  input: z.object({ id: z.string().min(1).max(200), to: z.string().min(1).max(200) }),
+  description:
+    'Moves a food into a folder (its name) or out of its folder (null), from the widget; its ticks stay with it.',
+  input: z.object({ id: z.string().min(1).max(200), to: z.string().min(1).max(200).nullable() }),
   output: Dashboard,
   mutates: true,
   tool: false,
@@ -314,7 +354,7 @@ export const move = defineAction({
 
 export const importPdf = defineAction({
   name: 'meal.import_pdf',
-  description: "Reads a new plan from the coach's PDF with AI, from the widget.",
+  description: "Reads a new plan from a coach's PDF with AI, from the widget.",
   input: z.object({
     /** The PDF, base64 without a data: prefix; at most 10 MB. */
     pdf: z.base64().max(Math.ceil((10 * 1024 * 1024) / 3) * 4),
@@ -334,9 +374,9 @@ export const updated = defineEvent({
 export const checked = defineEvent({
   topic: 'meal.checked',
   description:
-    'Sent when an item of the plan is ticked or unticked for a day of the week in progress. Carries its id, never its text.',
+    'Sent when a food or pin of the plan is ticked or unticked for a day of the week in progress. Carries its id, never its text.',
   payload: z.object({
-    /** The plan item's id, as meal.today and meal.dashboard give it. */
+    /** The food's or pin's id, as meal.today and meal.dashboard give it. */
     itemId: EventId,
     day: Day,
     done: z.boolean(),

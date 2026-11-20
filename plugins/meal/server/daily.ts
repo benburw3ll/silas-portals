@@ -7,8 +7,8 @@
 import type { PluginContext } from '@silas/sdk'
 import { and, desc, eq, like } from 'drizzle-orm'
 import type { Day } from '../contract.ts'
-import type { Plan } from './plan.ts'
-import { checks, history, planVersions, state } from './schema.ts'
+import { readPlan } from './plan.ts'
+import { checks, history, state } from './schema.ts'
 import { dayDate, dueOn, optionalItem } from './week.ts'
 
 const line = (done: number, due: number): string | null =>
@@ -39,9 +39,7 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
   if (day !== ctx.dayOf()) return null
   const [s] = await ctx.db.select().from(state).where(eq(state.id, 1))
   if (s === undefined || dayDate(s.week, s.cur as Day) !== day) return null
-  const [version] = await ctx.db.select().from(planVersions).orderBy(desc(planVersions.id)).limit(1)
-  if (version === undefined) return null
-  const due = dueOn(version.plan as Plan, s.week, s.cur as Day).filter((e) => !optionalItem(e.text))
+  const due = dueOn(await readPlan(ctx), s.week, s.cur as Day).filter((e) => !optionalItem(e.text))
   const ticked = new Set(
     (await ctx.db.select().from(checks).where(eq(checks.day, s.cur)))
       .filter((t) => t.done)

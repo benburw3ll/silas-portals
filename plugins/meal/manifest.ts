@@ -6,7 +6,7 @@ export const manifest = defineManifest({
   name: 'Meal',
   version: '0.1.0',
   description:
-    "The coach's meal plan, the daily food checklist, supplement and medication pins, and adherence.",
+    "A coach's meal plan as a list of foods, the daily checklist, supplement and medication pins, and adherence.",
   apiVersion: SDK_API_VERSION,
   // The orb's dish and the day's next check (#388): plugins/meal/glance.ts builds it.
   scene: { glyph: 'dish', glance: [{ id: 'next', label: 'Next check', shape: 'due' }] },

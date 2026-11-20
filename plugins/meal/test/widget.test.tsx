@@ -3,13 +3,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockActionError, MockCore } from '@silas/sdk/testing'
-import { WidgetPageContext } from '@silas/ui'
+import { COMPACT_STATE_TEXT, WidgetPageContext } from '@silas/ui'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import {
   ask,
+  changePlan,
   clearWeek,
   dashboard,
   DAYS,
@@ -21,22 +22,32 @@ import {
   split,
   toggle,
 } from '../contract.ts'
-import { nextMeal } from '../glance.ts'
-import Widget from '../ui/index.tsx'
+import { nextFood } from '../glance.ts'
+import Widget, { compactLine } from '../ui/index.tsx'
 
 type Data = z.input<typeof dashboard.output>
 
 const cells = (due: (d: string) => boolean, done: string[] = []) =>
   DAYS.map((day) => ({ day, due: due(day), done: done.includes(day) }))
 const every = () => true
-const item = (id: string, text: string, done: string[] = []) => ({
+const food = (id: string, text: string, folder: string | null, done: string[] = []) => ({
   id,
   text,
+  folder,
   optional: false,
   cells: cells(every, done),
 })
 
-/** Four meals on Wednesday: Meal 1 half done, Meal 2 and Meal 3 done, Meal 4 not started. */
+/** Text that the number face's spans split (#751): the innermost element that reads all of it. */
+const reads = (text: string) => (_: string, el: Element | null) =>
+  el !== null && el.textContent === text && ![...el.children].some((c) => c.textContent === text)
+/** The numbers set in `Num` under an element. */
+const nums = (el: Element) => [...el.querySelectorAll('[class*="_num_"]')].map((n) => n.textContent)
+
+/**
+ * Wednesday: two loose foods (one ticked), a folder of three (one ticked), an empty folder and a
+ * pin due. 2 of 6 done.
+ */
 function data(): Data {
   return {
     week: '2026-03-02',
@@ -47,30 +58,21 @@ function data(): Data {
       { name: 'Push', on: true },
       { name: 'Pull', on: false },
     ],
-    groups: [
+    foods: [
+      food('a1', 'Zorbulon flakes (1 cup)', null, ['Mon']),
+      food('a2', 'Quibble eggs (3)', null, ['Wed']),
+      food('b1', 'Frobnut rice (1 cup)', 'Lunch box', ['Wed']),
+      food('b2', 'Wibble soup (1 bowl)', 'Lunch box'),
+      food('b3', 'Glimmer juice (1 glass)', 'Lunch box'),
+    ],
+    folders: ['Lunch box', 'Spare folder'],
+    pins: [
       {
-        name: 'Meal 1',
-        pins: false,
-        rows: [
-          item('a1', 'Zorbulon flakes (1 cup)', ['Mon']),
-          item('a2', 'Quibble eggs (3)', ['Wed']),
-          item('a3', 'Glimmer juice (1 glass)'),
-        ],
-      },
-      { name: 'Meal 2', pins: false, rows: [item('b1', 'Frobnut rice (1 cup)', ['Wed'])] },
-      { name: 'Meal 3', pins: false, rows: [item('c1', 'Wibble soup (1 bowl)', ['Wed'])] },
-      { name: 'Meal 4', pins: false, rows: [item('d1', 'Snorkel beans (2 tbsp)')] },
-      {
-        name: 'Pins',
-        pins: true,
-        rows: [
-          {
-            id: 'p1',
-            text: 'Vitamin Q (1 cap)',
-            optional: false,
-            cells: cells((d) => d === 'Mon' || d === 'Wed'),
-          },
-        ],
+        id: 'p1',
+        text: 'Vitamin Q (1 cap)',
+        folder: null,
+        optional: false,
+        cells: cells((d) => d === 'Mon' || d === 'Wed'),
       },
     ],
     loggedDays: 1,
@@ -79,28 +81,34 @@ function data(): Data {
   }
 }
 
-/** Three of the four meals done. */
-function threeDone(): Data {
+/** Every food done on Wednesday; the pin not. */
+function foodsDone(): Data {
   const d = data()
-  d.groups[0] = {
-    name: 'Meal 1',
-    pins: false,
-    rows: [item('a1', 'Zorbulon flakes (1 cup)', ['Wed'])],
-  }
+  d.foods = d.foods.map((f) => ({ ...f, cells: cells(every, ['Wed']) }))
   return d
 }
 
-/** Eight meals with long names, and the pins. */
+/** Everything done on Wednesday, the pin too. */
+function allDone(): Data {
+  const d = foodsDone()
+  d.pins = d.pins.map((p) => ({ ...p, cells: cells((x) => x === 'Mon' || x === 'Wed', ['Wed']) }))
+  return d
+}
+
+/** Eight loose foods with long names, a folder with a long name, and the pin. */
 function eight(): Data {
   const d = data()
-  d.groups = [
-    ...Array.from({ length: 8 }, (_, i) => ({
-      name: `Meal ${String(i + 1)} with a rather long invented name for wrapping`,
-      pins: false,
-      rows: [item(`m${String(i)}`, `Zorbulon item number ${String(i)} and more words (123.4 g)`)],
-    })),
-    ...d.groups.filter((g) => g.pins),
+  d.foods = [
+    ...Array.from({ length: 8 }, (_, i) =>
+      food(`m${String(i)}`, `Zorbulon item number ${String(i)} and more words (123.4 g)`, null),
+    ),
+    food(
+      'f1',
+      'Wibble soup with a rather long invented name (1 bowl)',
+      'A folder with a rather long invented name for wrapping',
+    ),
   ]
+  d.folders = ['A folder with a rather long invented name for wrapping']
   return d
 }
 
@@ -120,7 +128,7 @@ function history(): z.input<typeof recent.output> {
     perfectDays: 1,
     bestStreak: 1,
     donePct: 100,
-    missedMost: [{ item: 'Meal 2: Frobnut rice (1 cup)', missed: 2 }],
+    missedMost: [{ item: 'Lunch box: Frobnut rice (1 cup)', missed: 2 }],
     lately: [{ date: '2026-03-02', day: 'Mon', perfect: true, done: 4, due: 4, missed: [] }],
   }
 }
@@ -144,6 +152,7 @@ function show(make: () => Data = data, page = false) {
     })
     .handle(split, () => make())
     .handle(move, () => make())
+    .handle(changePlan, () => ({ ok: true, result: 'Changed.' }))
     .handle(importPdf, () => make())
     .handle(endDay, () => ({ ok: true, result: 'Ended Wed.' }))
     .handle(clearWeek, () => ({ ok: true, result: 'Cleared.' }))
@@ -172,116 +181,269 @@ const fold = (name: string) => {
   fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${name}`) }))
 }
 
-/** Text that the number face's spans split (#751): the innermost element that reads all of it. */
-const reads = (text: string) => (_: string, el: Element | null) =>
-  el !== null && el.textContent === text && ![...el.children].some((c) => c.textContent === text)
-/** The numbers set in `Num` under an element. */
-const nums = (el: Element) => [...el.querySelectorAll('[class*="_num_"]')].map((n) => n.textContent)
+/** A drag's data store, as a browser carries it from dragStart to drop. */
+const transfer = () => {
+  const store = new Map<string, string>()
+  return {
+    setData: (k: string, v: string) => store.set(k, v),
+    getData: (k: string) => store.get(k) ?? '',
+  }
+}
 
 describe('the meal widget', () => {
-  it('shows a row per meal, the Supplements row and the day’s bar', async () => {
+  it('shows the list in order: loose rows, a folder with its count, Supplements last, and the bar', async () => {
     show()
     // The first render waits for the widget's reads: on a busy CI runner that can pass 1 s.
-    expect(await screen.findByRole('region', { name: 'Meal 4' }, { timeout: 5000 })).toBeTruthy()
-    for (const [meal, count] of [
-      ['Meal 1', '1 of 3'],
-      ['Meal 2', '1 of 1'],
-      ['Meal 3', '1 of 1'],
-      ['Meal 4', '0 of 1'],
-      ['Supplements', '0 of 1'],
-    ] as const) {
-      expect(
-        within(screen.getByRole('region', { name: meal })).getByText(reads(count)),
-      ).toBeTruthy()
-    }
-    // The numbers in the body's own text are in the number face (#751); the words are not.
+    expect(await screen.findByRole('region', { name: 'Lunch box' }, { timeout: 5000 })).toBeTruthy()
+    // Five food rows and the pin, in list order; the empty folder is not on the day's list.
+    const named = (els: HTMLElement[]) => els.map((el) => el.getAttribute('aria-label'))
+    expect(named(screen.getAllByRole('button', { name: / on Wed$/ }))).toEqual([
+      'Zorbulon flakes (1 cup) on Wed',
+      'Quibble eggs (3) on Wed',
+      'Tick all of Lunch box on Wed',
+      'Frobnut rice (1 cup) on Wed',
+      'Wibble soup (1 bowl) on Wed',
+      'Glimmer juice (1 glass) on Wed',
+      'Tick all of Supplements on Wed',
+      'Vitamin Q (1 cap) on Wed',
+    ])
+    // The frame is a region of its own ("Meals"); under it, the folders in order.
+    expect(named(screen.getAllByRole('region')).filter((n) => n !== 'Meals')).toEqual([
+      'Lunch box',
+      'Supplements',
+    ])
+    expect(screen.queryByText('Spare folder')).toBeNull()
+    // The folder's count, its numbers in the number face (#751); the words are not.
+    const lunch = screen.getByRole('region', { name: 'Lunch box' })
+    expect(nums(within(lunch).getByText(reads('1 of 3')))).toEqual(['1', '3'])
     expect(
-      nums(within(screen.getByRole('region', { name: 'Meal 1' })).getByText(reads('1 of 3'))),
-    ).toEqual(['1', '3'])
-    // The scene's next-check view (#388) names the first meal the widget lists with items left,
-    // with the count its row shows.
-    const next = nextMeal(dashboard.output.parse(data()))
-    expect(next).toEqual({ title: 'Meal 1', at: null, state: '1 of 3' })
-    expect(
-      within(screen.getByRole('region', { name: next.title })).getByText(reads(next.state)),
+      within(screen.getByRole('region', { name: 'Supplements' })).getByText(reads('0 of 1')),
     ).toBeTruthy()
-    // Two meals done of four; the bar fills with the items: 3 of 7 due is 43%.
-    expect(screen.getByRole('meter', { name: '2 of 4 meals' }).getAttribute('aria-valuenow')).toBe(
-      '43',
+    // A loose food's name and amount, struck through once ticked.
+    expect(screen.getByText('Quibble eggs').style.textDecoration).toBe('line-through')
+    expect(screen.getByText('Zorbulon flakes').style.textDecoration).toBe('none')
+    expect(screen.getAllByText('1 cup')).toHaveLength(2)
+    // The bar counts foods and due pins: 2 of 6 is 33%.
+    expect(screen.getByRole('meter', { name: '2 of 6 foods' }).getAttribute('aria-valuenow')).toBe(
+      '33',
     )
-    expect(nums(screen.getByText(reads('2 of 4 meals')))).toEqual(['2', '4'])
-    expect(screen.getByText('43%')).toBeTruthy()
-    // The status line is the day in progress; the streak is a chip.
+    expect(nums(screen.getByText(reads('2 of 6 foods')))).toEqual(['2', '6'])
+    expect(screen.getByText('33%')).toBeTruthy()
+    // The status line is the day in progress; the streak is a chip in the number face.
     expect(screen.getByText('Wednesday')).toBeTruthy()
     expect(nums(screen.getByText(reads('2 days')))).toEqual(['2'])
     // The rest is folded away.
     expect(screen.queryByRole('group', { name: 'This week' })).toBeNull()
     expect(screen.queryByLabelText('Change the plan or ask')).toBeNull()
+    expect(screen.queryByLabelText('New food')).toBeNull()
   })
 
-  it('ticks every open item of a meal from its circle, and unticks a finished one', async () => {
+  it('the glance names the first unticked food with its folder and the day’s count', () => {
+    expect(nextFood(dashboard.output.parse(data()))).toEqual({
+      title: 'Zorbulon flakes',
+      at: null,
+      state: '2 of 6',
+    })
+    const d = data()
+    d.foods[0] = food('a1', 'Zorbulon flakes (1 cup)', null, ['Wed'])
+    expect(nextFood(dashboard.output.parse(d))).toEqual({
+      title: 'Lunch box: Wibble soup',
+      at: null,
+      state: '3 of 6',
+    })
+    expect(nextFood(dashboard.output.parse(allDone()))).toEqual({
+      title: 'Everything checked',
+      at: null,
+      state: 'Done',
+    })
+  })
+
+  it('the compact line reads the foods done of due, the day and the streak', () => {
+    expect(compactLine(dashboard.output.parse(data()), false, false)).toEqual({
+      value: '2 of 6',
+      state: 'Wednesday · 2 days',
+      tone: 'neutral',
+    })
+    expect(compactLine(dashboard.output.parse(allDone()), false, false)).toMatchObject({
+      value: '6 of 6',
+      tone: 'good',
+    })
+    const empty = dashboard.output.parse({ ...data(), foods: [], pins: [] })
+    expect(compactLine(empty, false, false)).toMatchObject({
+      value: '--',
+      state: COMPACT_STATE_TEXT.empty,
+    })
+    expect(compactLine(undefined, true, false)).toMatchObject({
+      value: '--',
+      state: COMPACT_STATE_TEXT.offline,
+    })
+  })
+
+  it('a folder’s circle ticks its unticked foods one cell at a time, and unticks all when complete', async () => {
     const mock = show()
     const ticks = (n: number) =>
       waitFor(() => {
         expect(inputs(mock, 'meal.toggle')).toHaveLength(n)
       })
-    // One cell at a time: Meal 1's two open items go one after the other.
-    fireEvent.click(await screen.findByRole('button', { name: 'Tick all of Meal 1 on Wed' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Tick all of Lunch box on Wed' }))
     await ticks(2)
-    fireEvent.click(screen.getByRole('button', { name: 'Untick all of Meal 2 on Wed' }))
-    await ticks(3)
     fireEvent.click(screen.getByRole('button', { name: 'Tick all of Supplements on Wed' }))
+    await ticks(3)
+    expect(inputs(mock, 'meal.toggle')).toEqual([
+      { day: 'Wed', id: 'b2', done: true },
+      { day: 'Wed', id: 'b3', done: true },
+      { day: 'Wed', id: 'p1', done: true },
+    ])
+    cleanup()
+    const done = show(foodsDone)
+    fireEvent.click(await screen.findByRole('button', { name: 'Untick all of Lunch box on Wed' }))
     await waitFor(() => {
-      expect(inputs(mock, 'meal.toggle')).toEqual([
-        { day: 'Wed', id: 'a1', done: true },
-        { day: 'Wed', id: 'a3', done: true },
+      expect(inputs(done, 'meal.toggle')).toEqual([
         { day: 'Wed', id: 'b1', done: false },
-        { day: 'Wed', id: 'p1', done: true },
+        { day: 'Wed', id: 'b2', done: false },
+        { day: 'Wed', id: 'b3', done: false },
       ])
     })
   })
 
-  it('opens one meal’s items at a time, and ticks one item', async () => {
+  it('a food’s circle ticks that one food, loose or in a folder; the name folds a folder', async () => {
     const mock = show()
-    fireEvent.click(await screen.findByRole('button', { name: /^Meal 1/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Frobnut rice (1 cup) on Wed' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Zorbulon flakes (1 cup) on Wed' }))
+    await waitFor(() => {
+      expect(inputs(mock, 'meal.toggle')).toEqual([
+        { day: 'Wed', id: 'b1', done: false },
+        { day: 'Wed', id: 'a1', done: true },
+      ])
+    })
+    fireEvent.click(screen.getByRole('button', { name: /^Lunch box/ }))
+    expect(screen.queryByText('Frobnut rice')).toBeNull()
     expect(screen.getByText('Zorbulon flakes')).toBeTruthy()
-    expect(screen.getByText('1 cup')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /^Meal 2/ }))
-    expect(screen.queryByText('Zorbulon flakes')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Frobnut rice (1 cup) on Wed' }))
-    await waitFor(() => {
-      expect(inputs(mock, 'meal.toggle')).toEqual([{ day: 'Wed', id: 'b1', done: false }])
-    })
+    fireEvent.click(screen.getByRole('button', { name: /^Lunch box/ }))
+    expect(screen.getByText('Frobnut rice')).toBeTruthy()
   })
 
-  it('moves a food when it’s dropped on another meal', async () => {
+  it('moves a food dropped on a folder into it, and one dropped on "Not in a folder" out', async () => {
     const mock = show()
-    fireEvent.click(await screen.findByRole('button', { name: /^Meal 2/ }))
-    const store = new Map<string, string>()
-    const dataTransfer = {
-      setData: (k: string, v: string) => store.set(k, v),
-      getData: (k: string) => store.get(k) ?? '',
-    }
-    fireEvent.dragStart(screen.getByText('Frobnut rice'), { dataTransfer })
-    fireEvent.drop(screen.getByRole('region', { name: 'Meal 1' }), { dataTransfer })
+    await screen.findByRole('region', { name: 'Lunch box' })
+    expect(screen.queryByRole('region', { name: 'Not in a folder' })).toBeNull()
+    const into = transfer()
+    fireEvent.dragStart(screen.getByText('Zorbulon flakes'), { dataTransfer: into })
+    // The zone shows only while dragging.
+    expect(screen.getByRole('region', { name: 'Not in a folder' })).toBeTruthy()
+    fireEvent.drop(screen.getByRole('region', { name: 'Lunch box' }), { dataTransfer: into })
+    // The drag's end takes the zone away again.
+    fireEvent.dragEnd(screen.getByText('Zorbulon flakes'))
+    expect(screen.queryByRole('region', { name: 'Not in a folder' })).toBeNull()
+    const out = transfer()
+    fireEvent.dragStart(screen.getByText('Frobnut rice'), { dataTransfer: out })
+    // One move at a time: the list takes a drop again once the first has landed.
+    const zone = await screen.findByRole('region', { name: 'Not in a folder' })
+    fireEvent.drop(zone, { dataTransfer: out })
+    expect(screen.queryByRole('region', { name: 'Not in a folder' })).toBeNull()
     await waitFor(() => {
-      expect(inputs(mock, 'meal.move')).toEqual([{ id: 'b1', to: 'Meal 1' }])
+      expect(inputs(mock, 'meal.move')).toEqual([
+        { id: 'a1', to: 'Lunch box' },
+        { id: 'b1', to: null },
+      ])
     })
+    // In the edit section every folder takes a drop, the empty one too, once the last move landed.
+    fold('Edit the list')
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '+ Add food' }).hasAttribute('disabled')).toBe(
+        false,
+      )
+    })
+    const fill = transfer()
+    fireEvent.dragStart(screen.getByText('Quibble eggs (3)'), { dataTransfer: fill })
+    fireEvent.drop(screen.getByRole('region', { name: 'Folder Spare folder' }), {
+      dataTransfer: fill,
+    })
+    await waitFor(() => {
+      expect(inputs(mock, 'meal.move').at(-1)).toEqual({ id: 'a2', to: 'Spare folder' })
+    })
+    // The pins take no drop, and a pin can't be dragged.
+    expect(screen.getByText('Vitamin Q').closest('[draggable]')?.getAttribute('draggable')).toBe(
+      'false',
+    )
   })
 
-  it('says everything checked when the day is complete', async () => {
-    show(() => {
-      const d = threeDone()
-      d.groups = d.groups.filter((g) => g.name !== 'Meal 4' && !g.pins)
-      return d
+  it('edits the list behind its fold: add a food, a folder, rename and remove on a second tap', async () => {
+    const mock = show()
+    await screen.findByRole('region', { name: 'Lunch box' })
+    fold('Edit the list')
+    // Every folder is here, the empty one too, and every food.
+    expect(screen.getByRole('region', { name: 'Folder Spare folder' })).toBeTruthy()
+    expect(screen.getByText('Empty: drag a food here.')).toBeTruthy()
+    const calls = () => inputs(mock, 'meal.change_plan')
+    /** One change at a time: every control waits, disabled, for the last one to land. */
+    const landed = (n: number) =>
+      waitFor(() => {
+        expect(calls()).toHaveLength(n)
+        expect(screen.getByRole('button', { name: '+ Add food' }).hasAttribute('disabled')).toBe(
+          false,
+        )
+      })
+    fireEvent.change(screen.getByLabelText('New food'), {
+      target: { value: 'Snorkel beans (2 tbsp)' },
     })
+    fireEvent.click(screen.getByRole('button', { name: '+ Add food' }))
+    await landed(1)
+    fireEvent.change(screen.getByLabelText('New folder name'), { target: { value: 'Supper' } })
+    fireEvent.click(screen.getByRole('button', { name: 'New folder' }))
+    await landed(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Lunch box' }))
+    fireEvent.change(screen.getByLabelText('New name for Lunch box'), {
+      target: { value: 'Midday box' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await landed(3)
+    // Removes take two taps: the first arms the control and says so.
+    const removeFolder = () => screen.getByRole('button', { name: 'Remove folder Spare folder' })
+    fireEvent.click(removeFolder())
+    expect(removeFolder().textContent).toBe('Tap again to remove')
+    expect(calls()).toHaveLength(3)
+    fireEvent.click(removeFolder())
+    await landed(4)
+    const removeSoup = () => screen.getByRole('button', { name: 'Remove Wibble soup (1 bowl)' })
+    fireEvent.click(removeSoup())
+    fireEvent.click(removeSoup())
+    await landed(5)
+    await waitFor(() => {
+      expect(calls()).toEqual([
+        { changes: [{ op: 'add_item', text: 'Snorkel beans (2 tbsp)' }] },
+        { changes: [{ op: 'add_folder', folder: 'Supper' }] },
+        { changes: [{ op: 'rename_folder', folder: 'Lunch box', text: 'Midday box' }] },
+        { changes: [{ op: 'remove_folder', folder: 'Spare folder' }] },
+        // A food goes by its id, so a stale list never removes another by a part of its name.
+        { changes: [{ op: 'remove_item', id: 'b2' }] },
+      ])
+    })
+    // One tap on a loose food's remove arms it and removes nothing.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Quibble eggs (3)' }))
+    expect(screen.getByRole('button', { name: 'Remove Quibble eggs (3)' }).textContent).toBe(
+      'Tap again to remove',
+    )
+    expect(inputs(mock, 'meal.change_plan')).toHaveLength(5)
+    // The AI box is untouched by the edit section.
+    expect(inputs(mock, 'meal.edit_plan')).toEqual([])
+  })
+
+  it('says everything checked when the day is complete, and nothing due with an empty list', async () => {
+    show(allDone)
     expect(await screen.findByText('Wednesday · everything checked')).toBeTruthy()
+    cleanup()
+    show(() => ({ ...data(), foods: [], folders: ['Spare folder'], pins: [] }))
+    expect(
+      await screen.findByText('Nothing due today. Add a food, or load a plan under More.'),
+    ).toBeTruthy()
   })
 
-  it('sets no width over 340 px and clips no unwrapped text, eight meals and every fold', async () => {
+  it('sets no width over 340 px and clips no unwrapped text, a long plan and every fold', async () => {
     show(eight)
-    expect(await screen.findAllByRole('region', { name: /^Meal \d/ })).toHaveLength(8)
-    fireEvent.click(screen.getByRole('button', { name: /^Meal 8/ }))
+    expect(await screen.findAllByRole('button', { name: /^Zorbulon item number \d/ })).toHaveLength(
+      8,
+    )
     expect(screen.getByRole('region', { name: 'Supplements' })).toBeTruthy()
     // jsdom has no layout, so the check is on the styles: nothing sets a width or min-width over
     // 340 px, and text kept on one line ellipsizes. Measured in a browser for the PR as well.
@@ -300,28 +462,26 @@ describe('the meal widget', () => {
     fits()
     fold('Ask or change the plan')
     fits()
+    fold('Edit the list')
+    fits()
     fold('More')
     fits()
   })
 
-  it('leaves optional items out of a meal’s count, as the bar and the streak do', async () => {
+  it('leaves optional foods out of a folder’s count, as the bar and the streak do', async () => {
     show(() => {
-      const d = threeDone()
-      d.groups = d.groups.filter((g) => g.name !== 'Meal 4' && !g.pins)
-      const first = d.groups[0]
-      if (first !== undefined) {
-        first.rows.push({ ...item('a9', 'Extra wobble (1)'), optional: true })
-      }
+      const d = allDone()
+      d.foods.push({ ...food('b9', 'Extra wobble (optional)', 'Lunch box'), optional: true })
       return d
     })
     expect(await screen.findByText('Wednesday · everything checked')).toBeTruthy()
     expect(
-      within(screen.getByRole('region', { name: 'Meal 1' })).getByText(reads('1 of 1')),
+      within(screen.getByRole('region', { name: 'Lunch box' })).getByText(reads('3 of 3')),
     ).toBeTruthy()
-    expect(screen.getByRole('meter', { name: '3 of 3 meals' })).toBeTruthy()
+    expect(screen.getByRole('meter', { name: '6 of 6 foods' })).toBeTruthy()
   })
 
-  it('says so when a tick from a meal’s circle fails, and stops there', async () => {
+  it('says so when a tick from a folder’s circle fails, and stops there', async () => {
     let calls = 0
     const mock = new MockCore()
       .handle(dashboard, () => data())
@@ -335,7 +495,7 @@ describe('the meal widget', () => {
         <Widget />
       </CoreProvider>,
     )
-    fireEvent.click(await screen.findByRole('button', { name: 'Tick all of Meal 1 on Wed' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Tick all of Lunch box on Wed' }))
     expect(await screen.findByText(/Zorbulon refused the tick/)).toBeTruthy()
     expect(calls).toBe(1)
   })
@@ -349,26 +509,26 @@ describe('the meal widget', () => {
 
   it('folds the week strip, the split and History under This week', async () => {
     const mock = show()
-    await screen.findByRole('region', { name: 'Meal 1' })
+    await screen.findByRole('region', { name: 'Lunch box' })
     fold('This week')
-    expect(screen.getByRole('button', { name: 'Wed: 3 of 7' }).getAttribute('aria-pressed')).toBe(
+    expect(screen.getByRole('button', { name: 'Wed: 2 of 6' }).getAttribute('aria-pressed')).toBe(
       'true',
     )
     fireEvent.click(screen.getByRole('button', { name: 'Pull' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Mon: 1 of 7' }))
-    expect(screen.getByRole('meter', { name: '0 of 4 meals on Mon' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Tick all of Meal 4 on Mon' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Mon: 1 of 6' }))
+    expect(screen.getByRole('meter', { name: '1 of 6 foods on Mon' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Quibble eggs (3) on Mon' }))
     expect(await screen.findByRole('img', { name: '2026-03-02: perfect, 4 of 4' })).toBeTruthy()
-    expect(screen.getByText('Meal 2: Frobnut rice (1 cup)')).toBeTruthy()
+    expect(screen.getByText('Lunch box: Frobnut rice (1 cup)')).toBeTruthy()
     await waitFor(() => {
       expect(inputs(mock, 'meal.split')).toEqual([{ name: 'Pull', reset: false }])
-      expect(inputs(mock, 'meal.toggle')).toEqual([{ day: 'Mon', id: 'd1', done: true }])
+      expect(inputs(mock, 'meal.toggle')).toEqual([{ day: 'Mon', id: 'a2', done: true }])
     })
   })
 
   it('changes the plan or asks from the folded box', async () => {
     const mock = show()
-    await screen.findByRole('region', { name: 'Meal 1' })
+    await screen.findByRole('region', { name: 'Lunch box' })
     fold('Ask or change the plan')
     const box = screen.getByLabelText('Change the plan or ask')
     fireEvent.change(box, { target: { value: 'toast instead of flakes' } })
@@ -383,7 +543,7 @@ describe('the meal widget', () => {
 
   it('ends the day under More, and clears the week only on a second tap', async () => {
     const mock = show()
-    await screen.findByRole('region', { name: 'Meal 1' })
+    await screen.findByRole('region', { name: 'Lunch box' })
     fold('More')
     fireEvent.click(screen.getByRole('button', { name: 'End Wed' }))
     fireEvent.click(screen.getByRole('button', { name: 'Clear this week' }))
@@ -397,7 +557,7 @@ describe('the meal widget', () => {
 
   it('sends a picked PDF to the import', async () => {
     const mock = show()
-    await screen.findByRole('region', { name: 'Meal 1' })
+    await screen.findByRole('region', { name: 'Lunch box' })
     fold('More')
     const file = new File(['%PDF-1.7 synthetic'], 'plan.pdf', { type: 'application/pdf' })
     fireEvent.change(screen.getByLabelText('Plan PDF'), { target: { files: [file] } })
@@ -406,29 +566,30 @@ describe('the meal widget', () => {
   })
 })
 
-/** An invented week for the page: one meal of two items, nothing ticked yet. */
+/** An invented week for the page: one folder of two foods, nothing ticked yet. */
 function example(): Data {
   const d = data()
-  d.groups = [
-    {
-      name: 'Example meal',
-      pins: false,
-      rows: [item('e1', 'Item A (1 cup)'), item('e2', 'Item B (2 tbsp)')],
-    },
+  d.foods = [
+    food('e1', 'Item A (1 cup)', 'Example folder'),
+    food('e2', 'Item B (2 tbsp)', 'Example folder'),
   ]
+  d.folders = ['Example folder']
+  d.pins = []
   return d
 }
 
 describe('the meal widget on the portal’s page (#470)', () => {
   // jsdom lays nothing out: this checks the two columns' rule and contents; the layout itself is
   // measured in a browser for the PR.
-  it('shows the day’s checklist and the plan in two columns, every meal open', async () => {
+  it('shows the day’s list, the edit section and the plan in two columns, every folder open', async () => {
     show(example, true)
     expect(await screen.findByText('Item A')).toBeTruthy()
     // Both columns' headings, the rows with no fold opened, and the frame at the page's width.
     expect(screen.getByRole('heading', { name: 'Checklist · Wednesday' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Edit the list' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Ask or change the plan' })).toBeTruthy()
     expect(screen.getByLabelText('Change the plan or ask')).toBeTruthy()
+    expect(screen.getByLabelText('New food')).toBeTruthy()
     expect(screen.getByText('Item B')).toBeTruthy()
     expect(screen.getByText('2 tbsp')).toBeTruthy()
     expect(document.querySelector('[data-wb-page="wide"]')).not.toBeNull()
@@ -437,44 +598,48 @@ describe('the meal widget on the portal’s page (#470)', () => {
     expect(grid.textContent).toContain('minmax(0, 5fr) minmax(0, 7fr)')
     // No fold lines on the page: each section is open under its heading.
     expect(screen.queryByRole('button', { name: /^This week/ })).toBeNull()
+    expect(screen.queryByRole('button', { expanded: false, name: /^Edit the list/ })).toBeNull()
     expect(screen.queryByRole('button', { expanded: false, name: /^More/ })).toBeNull()
   })
 
-  it('ticks an item through the same action as the ring, and the progress follows', async () => {
+  it('ticks a food through the same action as the ring, and the progress follows', async () => {
     let week = example()
     tickSaved = (input) => {
       const { day, id, done } = input as { day: string; id: string; done: boolean }
       week = structuredClone(week)
-      for (const g of week.groups) {
-        for (const r of g.rows) {
-          if (r.id !== id) continue
-          for (const c of r.cells) if (c.day === day) c.done = done
-        }
+      for (const r of week.foods) {
+        if (r.id !== id) continue
+        for (const c of r.cells) if (c.day === day) c.done = done
       }
     }
     const mock = show(() => week, true)
     expect(
-      (await screen.findByRole('meter', { name: '0 of 1 meals' })).getAttribute('aria-valuenow'),
+      (await screen.findByRole('meter', { name: '0 of 2 foods' })).getAttribute('aria-valuenow'),
     ).toBe('0')
     fireEvent.click(screen.getByRole('button', { name: 'Item A (1 cup) on Wed' }))
     await waitFor(() => {
       expect(
-        screen.getByRole('meter', { name: '0 of 1 meals' }).getAttribute('aria-valuenow'),
+        screen.getByRole('meter', { name: '1 of 2 foods' }).getAttribute('aria-valuenow'),
       ).toBe('50')
     })
     expect(inputs(mock, 'meal.toggle')).toEqual([{ day: 'Wed', id: 'e1', done: true }])
     expect(
-      within(screen.getByRole('region', { name: 'Example meal' })).getByText(reads('1 of 2')),
+      within(screen.getByRole('region', { name: 'Example folder' })).getByText(reads('1 of 2')),
     ).toBeTruthy()
   })
 
   it('has every control of the ring body on the page', async () => {
-    // The ring body's controls by their accessible names: the rows (Meal 1 open), then each fold's
-    // (the ring opens one fold at a time). Buttons by name; the two fields by their labels.
+    // The ring body's controls by their accessible names: the rows, then each fold's (the ring
+    // opens one fold at a time). Buttons by name; the fields by their labels.
     const ring: [string | null, (string | RegExp)[], string[]][] = [
-      [null, ['Tick all of Meal 1 on Wed', /^Meal 1/, 'Zorbulon flakes (1 cup) on Wed'], []],
-      ['This week', ['Wed: 3 of 7', 'Push', 'Pull', 'Reset the split'], []],
+      [null, ['Tick all of Lunch box on Wed', /^Lunch box/, 'Frobnut rice (1 cup) on Wed'], []],
+      ['This week', ['Wed: 2 of 6', 'Push', 'Pull', 'Reset the split'], []],
       ['Ask or change the plan', [], ['Change the plan or ask']],
+      [
+        'Edit the list',
+        ['+ Add food', 'New folder', 'Rename Lunch box', 'Remove folder Spare folder'],
+        ['New food', 'New folder name'],
+      ],
       ['More', ['End Wed', 'New plan PDF', 'Clear this week'], ['Plan PDF']],
     ]
     const present = (buttons: (string | RegExp)[], fields: string[]) => {
@@ -482,7 +647,7 @@ describe('the meal widget on the portal’s page (#470)', () => {
       for (const name of fields) expect(screen.getByLabelText(name)).toBeTruthy()
     }
     show()
-    fireEvent.click(await screen.findByRole('button', { name: /^Meal 1/ }))
+    await screen.findByRole('region', { name: 'Lunch box' })
     for (const [f, buttons, fields] of ring) {
       if (f !== null) fold(f)
       present(buttons, fields)
@@ -497,7 +662,7 @@ describe('the meal widget on the portal’s page (#470)', () => {
     fireEvent.change(screen.getByLabelText('Change the plan or ask'), { target: { value: 'x' } })
     expect(screen.getByRole('button', { name: 'Ask' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Change' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Mon: 1 of 7' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Mon: 1 of 6' }))
     expect(screen.getByRole('button', { name: 'Back to today' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Checklist · Monday' })).toBeTruthy()
   })

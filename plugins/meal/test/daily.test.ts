@@ -34,7 +34,7 @@ describe('the meal master', () => {
       },
       null,
     )
-    const [oats, eggs, fruit] = plan.groups[0]?.items.map((i) => i.id) ?? []
+    const [oats, eggs, fruit] = plan.foods.map((f) => f.id)
     await ctx.db.insert(planVersions).values({ savedAt: '2026-03-01', source: 'pdf', plan })
     await ctx.db.insert(state).values({
       id: 1,
@@ -63,7 +63,7 @@ describe('the meal master', () => {
       { split: [], groups: [{ name: 'Meal 1', items: ['Oats'] }], pins: [] },
       null,
     )
-    const oats = plan.groups[0]?.items[0]?.id ?? ''
+    const oats = plan.foods[0]?.id ?? ''
     await ctx.db.insert(planVersions).values({ savedAt: '2026-03-01', source: 'pdf', plan })
     // End day wasn't pressed on Wednesday, so the meal day in progress is still Wed on Thursday.
     await ctx.db.insert(state).values({
