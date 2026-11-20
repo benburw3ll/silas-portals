@@ -84,6 +84,25 @@ for (const [place, where, size, wide] of [
   })
 }
 
+test("Weight's chart follows the pane narrowing, and never holds the body wider", async ({
+  page,
+}) => {
+  await page.setViewportSize(PANE)
+  await page.goto('/widget.html#/weight?view=focus&place=pane')
+  const chart = page.getByRole('img', { name: /^Weight, last 30 days/ })
+  await expect(chart).toBeVisible()
+  const wide = (await chart.boundingBox())?.width ?? 0
+  await page.setViewportSize({ width: 520, height: PANE.height })
+  await expect.poll(async () => (await chart.boundingBox())?.width ?? 0).toBeLessThan(wide - 100)
+  // The drawn chart is no part of the body's narrowest width, which the shell hears.
+  const fit = await page.locator('[data-place="pane"]').evaluate((el) => {
+    const box = el.firstElementChild
+    const measure = box?.firstElementChild?.getBoundingClientRect().width ?? Infinity
+    return box instanceof HTMLElement ? measure - box.clientWidth : Infinity
+  })
+  expect(fit).toBeLessThanOrEqual(0)
+})
+
 test("a body moves out of the console's pane to its page and back, keeping its state", async ({
   page,
 }) => {

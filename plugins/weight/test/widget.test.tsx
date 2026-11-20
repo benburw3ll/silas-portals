@@ -72,6 +72,18 @@ describe('the Weight widget', () => {
     expect(screen.getByRole('region', { name: 'Change 30d' }).textContent).toContain(
       'need 30+ days',
     )
+    // The captions' dates and numbers are in the number face (#751), their words are not.
+    const nums = (name: string) =>
+      [...screen.getByRole('region', { name }).querySelectorAll('[class*="_num_"]')].map(
+        (n) => n.textContent,
+      )
+    expect(screen.getByRole('region', { name: 'Current' }).textContent).toContain('as of Wed 3/4')
+    expect(nums('Current')).toEqual(['3/4'])
+    expect(screen.getByRole('region', { name: 'Change 7d' }).textContent).toContain(
+      'vs 180.0 on 2/28',
+    )
+    expect(nums('Change 7d')).toEqual(['180.0', '2/28'])
+    expect(nums('Change 30d')).toEqual(['30+'])
     expect(screen.getAllByRole('img', { name: /^Weight, last 30 days/ })).toHaveLength(1)
     // The high over the low at the line's left, its first and last days under it.
     const axis = [...(container.querySelector('figure > div > div')?.children ?? [])]

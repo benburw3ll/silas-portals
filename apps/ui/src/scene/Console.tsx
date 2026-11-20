@@ -127,7 +127,7 @@ export function Console({
     return d === null ? [] : [{ ...d, portal: v.portal }]
   })
   const status = consoleStatus(rail, dues, data.online, now)
-  const focus = useFocusView(rects.focusOpen, shell, true)
+  const focus = useFocusView(rects.focusOpen, shell)
   const {
     controlRef,
     onClick: onHub,

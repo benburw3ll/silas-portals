@@ -1,5 +1,7 @@
 # The desktop board
 
+> **Rejected on 2026-11-19**, never built: [ADR-0035](../adr/0035-the-desktop-board.md) gave way to [ADR-0039](../adr/0039-the-console-is-the-only-desktop.md), and the console ([`desktop-console.md`](desktop-console.md)) is the only desktop; the gate, its orbs and the belt this page builds on are removed. It is kept for history.
+
 What the desktop looks like in the third layout mode, `board` (O16, [ADR-0035](../adr/0035-the-desktop-board.md)): every switched-on portal's widget back on the desktop with its full body, grouped by cluster on one monitor, bigger, behind the gate and its orbs; the hub in a large window of its own. This page is the authority for O16; no mockup exists. It builds on [the desktop scene](desktop-scene.md), whose gate, orbs, art and states it keeps, and names what it changes. `windows` and `scene` stay as built and are the way back.
 
 ## 1. Why, and what it changes
