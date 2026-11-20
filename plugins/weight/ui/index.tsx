@@ -24,7 +24,14 @@ import {
   type CompactLine,
   type Tone,
 } from '@silas/ui'
-import { useState, type CSSProperties, type SyntheticEvent } from 'react'
+import {
+  useCallback,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type SyntheticEvent,
+} from 'react'
 import type { z } from 'zod'
 import { dashboard, log, updated, type Dashboard } from '../contract.ts'
 import { TREND_DAYS, weightTrend } from '../glance.ts'
@@ -45,6 +52,7 @@ const INNER_W = WIDTH - 30
 /** The high and low values' column, left of the sparkline, and the gap after it. */
 const AXIS_W = 36
 const AXIS_GAP = 4
+/** The charts' widths in the column, until their boxes are measured (`ChartBox`). */
 const SPARK_W = WIDTH - AXIS_W - AXIS_GAP
 
 const f1 = (v: number) => v.toFixed(1)
@@ -205,17 +213,21 @@ function Trend({ data }: { data: Data }) {
           <span>{hi === null ? '' : f1(hi)}</span>
           <span>{lo === null ? '' : f1(lo)}</span>
         </div>
-        <Sparkline
-          values={values}
-          label={
-            values.length < 2 || start === undefined || end === undefined
-              ? 'Weight, last 30 days: not enough weigh-ins for a line yet'
-              : `Weight, last 30 days, from ${f1(start)} to ${f1(end)} ${unitWord(data.unit)}`
-          }
-          area
-          width={SPARK_W}
-          height={56}
-        />
+        <ChartBox fallback={SPARK_W} style={{ flex: 1 }}>
+          {(width) => (
+            <Sparkline
+              values={values}
+              label={
+                values.length < 2 || start === undefined || end === undefined
+                  ? 'Weight, last 30 days: not enough weigh-ins for a line yet'
+                  : `Weight, last 30 days, from ${f1(start)} to ${f1(end)} ${unitWord(data.unit)}`
+              }
+              area
+              width={width}
+              height={56}
+            />
+          )}
+        </ChartBox>
       </div>
       <figcaption
         style={{
@@ -229,6 +241,47 @@ function Trend({ data }: { data: Data }) {
         <span>{shortDate(lastDay)}</span>
       </figcaption>
     </figure>
+  )
+}
+
+/**
+ * A chart's box (#750): the chart draws at the width the box is laid out at, so it fills the
+ * widget's column, a kept window and the console's pane alike, at its own height and type size.
+ * `contain: inline-size` keeps the chart drawn in it from widening the box, or the body's
+ * narrowest width that the pane reports to the shell. `fallback` until it is measured (a closed
+ * "More", or a test without layout).
+ */
+function ChartBox({
+  fallback,
+  style,
+  children,
+}: {
+  fallback: number
+  style?: CSSProperties
+  children: (width: number) => ReactNode
+}) {
+  const [width, setWidth] = useState(fallback)
+  const observer = useRef<ResizeObserver | null>(null)
+  // One function for the box's life, so the observer isn't made again on every render.
+  const watch = useCallback((el: HTMLDivElement | null) => {
+    observer.current?.disconnect()
+    observer.current = null
+    if (el === null || typeof ResizeObserver === 'undefined') return
+    const fit = (w: number) => {
+      if (w > 0) setWidth(Math.floor(w))
+    }
+    // Measured once before the first paint (unrounded, as the observer's), then on every change.
+    fit(el.getBoundingClientRect().width)
+    const o = new ResizeObserver(([entry]) => {
+      fit(entry?.contentRect.width ?? 0)
+    })
+    o.observe(el)
+    observer.current = o
+  }, [])
+  return (
+    <div ref={watch} style={{ ...style, minWidth: 0, contain: 'inline-size' }}>
+      {children(width)}
+    </div>
   )
 }
 
@@ -252,39 +305,47 @@ function More({ data }: { data: Data }) {
           aside={<RangePicker options={RANGES} value={range} onChange={setRange} label="Range" />}
         >
           <Legend items={['daily', '7d avg']} />
-          <TimeSeries
-            points={shown.map((p) => ({ day: p.date, value: p.weight }))}
-            average={shown.map((p) => ({ day: p.date, value: p.avg7 }))}
-            from={from}
-            to={data.today}
-            label={`Daily weight over ${range === 'All' ? 'the whole log' : range}`}
-            emptyText={
-              data.series.length > 0
-                ? `No weigh-ins in the last ${range}.`
-                : 'No weigh-ins yet. Log your first one above and your trend starts here.'
-            }
-            singleText="One weigh-in so far - the trend line appears after a few more days."
-            width={INNER_W}
-            height={120}
-          />
+          <ChartBox fallback={INNER_W}>
+            {(width) => (
+              <TimeSeries
+                points={shown.map((p) => ({ day: p.date, value: p.weight }))}
+                average={shown.map((p) => ({ day: p.date, value: p.avg7 }))}
+                from={from}
+                to={data.today}
+                label={`Daily weight over ${range === 'All' ? 'the whole log' : range}`}
+                emptyText={
+                  data.series.length > 0
+                    ? `No weigh-ins in the last ${range}.`
+                    : 'No weigh-ins yet. Log your first one above and your trend starts here.'
+                }
+                singleText="One weigh-in so far - the trend line appears after a few more days."
+                width={width}
+                height={120}
+              />
+            )}
+          </ChartBox>
         </Card>
         <Card title="Weekly average (12 wks)">
-          <BarChart
-            bars={data.weeks.map((w) => ({
-              label: shortDate(w.start),
-              value: w.avg,
-              ...(w.avg === null
-                ? {}
-                : {
-                    title: `Week of ${shortDate(w.start)}: ${f1(w.avg)} ${unit} (${String(w.n)} days)`,
-                  }),
-            }))}
-            label="Weekly averages over 12 weeks"
-            emptyText="Weekly averages appear once you start logging."
-            {...(lastWeek?.avg == null ? {} : { valueText: f1(lastWeek.avg) })}
-            width={INNER_W}
-            height={104}
-          />
+          <ChartBox fallback={INNER_W}>
+            {(width) => (
+              <BarChart
+                bars={data.weeks.map((w) => ({
+                  label: shortDate(w.start),
+                  value: w.avg,
+                  ...(w.avg === null
+                    ? {}
+                    : {
+                        title: `Week of ${shortDate(w.start)}: ${f1(w.avg)} ${unit} (${String(w.n)} days)`,
+                      }),
+                }))}
+                label="Weekly averages over 12 weeks"
+                emptyText="Weekly averages appear once you start logging."
+                {...(lastWeek?.avg == null ? {} : { valueText: f1(lastWeek.avg) })}
+                width={width}
+                height={104}
+              />
+            )}
+          </ChartBox>
         </Card>
         <Card title="Logging consistency">
           <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>

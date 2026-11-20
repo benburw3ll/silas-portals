@@ -59,6 +59,50 @@ for (const plugin of ['example', 'weight']) {
   })
 }
 
+// Weight's chart (#750): drawn at its box's width, so its line spans its first and last days in
+// the pane and in a kept window (the body's own width) alike.
+for (const [place, where, size, wide] of [
+  ['pane', 'the pane', PANE, true],
+  ['kept', 'a kept window', { width: 656, height: 632 }, false],
+] as const) {
+  test(`Weight's chart spans its days in ${where}`, async ({ page }) => {
+    await page.setViewportSize(size)
+    await page.goto(`/widget.html#/weight?view=focus&place=${place}`)
+    const chart = page.getByRole('img', { name: /^Weight, last 30 days/ })
+    await expect(chart).toBeVisible()
+    const edges = await chart.evaluate((svg) => {
+      const days = svg.closest('figure')?.querySelector('figcaption')?.getBoundingClientRect()
+      const line = svg.getBoundingClientRect()
+      return days === undefined
+        ? null
+        : { left: line.left - days.left, right: days.right - line.right, width: line.width }
+    })
+    expect(Math.abs(edges?.left ?? Infinity)).toBeLessThanOrEqual(1)
+    expect(Math.abs(edges?.right ?? Infinity)).toBeLessThanOrEqual(1)
+    if (wide) expect(edges?.width).toBeGreaterThan(500)
+    else expect(edges?.width).toBe(300)
+  })
+}
+
+test("Weight's chart follows the pane narrowing, and never holds the body wider", async ({
+  page,
+}) => {
+  await page.setViewportSize(PANE)
+  await page.goto('/widget.html#/weight?view=focus&place=pane')
+  const chart = page.getByRole('img', { name: /^Weight, last 30 days/ })
+  await expect(chart).toBeVisible()
+  const wide = (await chart.boundingBox())?.width ?? 0
+  await page.setViewportSize({ width: 520, height: PANE.height })
+  await expect.poll(async () => (await chart.boundingBox())?.width ?? 0).toBeLessThan(wide - 100)
+  // The drawn chart is no part of the body's narrowest width, which the shell hears.
+  const fit = await page.locator('[data-place="pane"]').evaluate((el) => {
+    const box = el.firstElementChild
+    const measure = box?.firstElementChild?.getBoundingClientRect().width ?? Infinity
+    return box instanceof HTMLElement ? measure - box.clientWidth : Infinity
+  })
+  expect(fit).toBeLessThanOrEqual(0)
+})
+
 test("a body moves out of the console's pane to its page and back, keeping its state", async ({
   page,
 }) => {
