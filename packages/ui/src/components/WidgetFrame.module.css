@@ -95,6 +95,47 @@
   background: var(--wb-control-hover-bg);
 }
 
+/* A kept body unlocked (ADR-0045): the header is its window's handle; its controls keep their own
+   cursor. */
+.unlocked {
+  cursor: grab;
+  user-select: none;
+}
+
+.unlocked:active {
+  cursor: grabbing;
+}
+
+/* The lock open: a brighter edge and glyph from the console's tokens, not a fill. */
+.lock[aria-pressed='true'] {
+  border-color: var(--wb-text-muted);
+  color: var(--wb-text);
+}
+
+/* "Put back", shown while a kept body is unlocked: a small text control in the control tokens. */
+.putBack {
+  height: 24px;
+  margin-left: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--wb-control-border);
+  border-radius: var(--wb-control-radius);
+  background: var(--wb-control-bg);
+  color: var(--wb-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.putBack:hover {
+  background: var(--wb-control-hover-bg);
+}
+
+.putBack:focus-visible {
+  outline: none;
+  box-shadow: var(--wb-focus);
+}
+
 /* Keep open (#700): pressed, the near-white fill of the console's on-switch; never gold, which
    is the one primary action's. */
 .keep[aria-pressed='true'],

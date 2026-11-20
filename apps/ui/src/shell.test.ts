@@ -61,15 +61,43 @@ describe('fitWindowTo', () => {
   })
 })
 
-describe('the window commands (ADR-0039)', () => {
-  it('keep the fit and the focus view’s moves, and never lock, drag, fold or watch the layout', async () => {
+describe('the window commands (ADR-0039, ADR-0045)', () => {
+  it('keep the fit and the focus view’s moves, lock and drag only a kept body, and never fold or watch the layout', async () => {
     const shell: Record<string, unknown> = await import('./shell.ts')
-    expect(Object.keys(shell)).not.toEqual(
-      expect.arrayContaining([expect.stringMatching(/layout|lock|drag|compact|fold/i)]),
+    const names = Object.keys(shell)
+    expect(names).not.toEqual(
+      expect.arrayContaining([expect.stringMatching(/layout|compact|fold|pin/i)]),
     )
+    expect(names.filter((n) => /lock|drag|place/i.test(n)).sort()).toEqual([
+      'dragKept',
+      'lockKept',
+      'unplaceKept',
+    ])
     const source = readFileSync(join(import.meta.dirname, 'shell.ts'), 'utf8')
     expect(new Set(source.match(/'widget_[a-z]+'/g))).toEqual(
-      new Set(["'widget_fit'", "'widget_page'", "'widget_keep'"]),
+      new Set([
+        "'widget_fit'",
+        "'widget_page'",
+        "'widget_keep'",
+        "'widget_lock'",
+        "'widget_drag'",
+        "'widget_unplace'",
+      ]),
     )
+  })
+
+  it('ask the shell to lock, drag and put back a kept body, and do nothing outside it', async () => {
+    const { dragKept, lockKept, unplaceKept } = await import('./shell.ts')
+    lockKept(false)
+    expect(invoke).not.toHaveBeenCalled()
+    vi.mocked(isTauri).mockReturnValue(true)
+    lockKept(false)
+    dragKept()
+    unplaceKept()
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ['widget_lock', { locked: false }],
+      ['widget_drag'],
+      ['widget_unplace'],
+    ])
   })
 })

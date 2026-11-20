@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from 'react'
+import { createContext, useContext, type PointerEvent, type ReactNode } from 'react'
 import { cx } from '../cx.ts'
 import type { Family, Tone } from '../tokens.ts'
 import styles from './WidgetFrame.module.css'
@@ -78,9 +78,55 @@ export const WidgetPageContext = createContext<WidgetPage>({ page: false })
 export interface WidgetKeep {
   kept: boolean
   onToggle: () => void
+  /** A kept body's lock (ADR-0045), beside "Let go": a kept body supplies it, nothing else. */
+  lock?: WidgetKeepLock | undefined
+}
+
+/**
+ * The lock on a body kept open on the desktop (ADR-0045). Locked (the start), the window stays
+ * where it is. Unlocked, a press on the header outside its controls drags the window, and "Put
+ * back" returns it to the shell's own place; locking it again saves where it is.
+ */
+export interface WidgetKeepLock {
+  locked: boolean
+  onToggle: () => void
+  /** A primary press on the header outside its controls, while unlocked. */
+  onDrag: () => void
+  /** "Put back", shown while unlocked. */
+  onPutBack: () => void
 }
 
 export const WidgetKeepContext = createContext<WidgetKeep | null>(null)
+
+/** A padlock, closed or open (ADR-0045): the kept body's lock. Its own glyph, not the old pin. */
+function PadlockGlyph({ open = false, size = 12 }: { open?: boolean; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+      <rect
+        x="2.5"
+        y="5.5"
+        width="7"
+        height="5"
+        rx="1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+      />
+      <path
+        d={open ? 'M8 5.5V3a2 2 0 0 0-4 0v0.5' : 'M4 5.5V4a2 2 0 0 1 4 0v1.5'}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+/** A press the header leaves to its control: a button, a link or a field. */
+const onControl = (target: EventTarget) =>
+  target instanceof Element &&
+  target.closest('button, a, input, select, textarea, label, [contenteditable="true"]') !== null
 
 /** The kept mark (#700): a small window resting on a line. Its own glyph, not the lock's pin. */
 export function KeepGlyph({ size = 12 }: { size?: number }) {
@@ -121,7 +167,8 @@ export function useWidgetFamily(family: Family): Family {
 
 /**
  * A widget's body: the family's surface and a header with title and status, and no window chrome
- * (no pin, no drag and no compact fold, ADR-0039). Every component inside picks up the family's
+ * (no pin, no drag and no compact fold, ADR-0039; only a body kept open on the desktop has a lock
+ * that lets its header move its window, ADR-0045). Every component inside picks up the family's
  * tokens from here.
  */
 export function WidgetFrame({
@@ -148,17 +195,44 @@ export function WidgetFrame({
       : onPage.page
         ? { label: onPage.back ?? 'Back', glyph: '↙', onClick: moveTo }
         : { label: 'Open the full page', glyph: '⤢', onClick: moveTo }
+  // A kept body's lock (ADR-0045): unlocked, the header is its window's handle.
+  const lock = keep?.lock
+  const movable = lock !== undefined && !lock.locked
+  const grab = (e: PointerEvent<HTMLElement>) => {
+    if (!movable || e.button !== 0 || !e.isPrimary || onControl(e.target)) return
+    lock.onDrag()
+  }
   return (
     <div data-wb-family={shown} data-wb-page={page} className={cx(styles.frame, className)}>
       <section className={styles.window} aria-label={title}>
         {/* The width is the content's, as in v0.1, so padding never squeezes the layout. */}
         <div style={width === undefined ? undefined : { width }}>
-          <header className={styles.header}>
+          <header
+            className={cx(styles.header, movable && styles.unlocked)}
+            onPointerDown={movable ? grab : undefined}
+          >
             <div className={styles.titles}>
               <h1 className={styles.title}>{title}</h1>
               {subtitle !== undefined && <p className={styles.subtitle}>{subtitle}</p>}
             </div>
             {actions !== undefined && <div className={styles.actions}>{actions}</div>}
+            {movable && (
+              <button type="button" className={styles.putBack} onClick={lock.onPutBack}>
+                Put back
+              </button>
+            )}
+            {lock !== undefined && (
+              <button
+                type="button"
+                className={cx(styles.close, styles.lock)}
+                aria-pressed={!lock.locked}
+                aria-label={lock.locked ? 'Unlock to move' : 'Lock in place'}
+                title={lock.locked ? 'Unlock to move' : 'Lock in place'}
+                onClick={lock.onToggle}
+              >
+                <PadlockGlyph open={!lock.locked} />
+              </button>
+            )}
             {keep !== null && (
               <button
                 type="button"
