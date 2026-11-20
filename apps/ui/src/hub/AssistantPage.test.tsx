@@ -375,6 +375,30 @@ describe('the Assistant tab', () => {
     expect(sent.rules.map((r) => r.text)).toEqual(['Keep it short.', 'Answer in haiku.'])
   })
 
+  it('adds a rule “Try it” made to unsaved edits, so Save keeps both', async () => {
+    const core = show()
+    // An edit waits unsaved: rule 1 switched off.
+    fireEvent.click(await screen.findByRole('switch', { name: 'Rule 1 on' }))
+    expect(await screen.findByRole('region', { name: 'Unsaved changes' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Message to the assistant'), {
+      target: { value: 'From now on, answer in haiku.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    await screen.findByRole('region', { name: 'Answer' })
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLTextAreaElement>('Rule 2').value).toBe('Answer in haiku.')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(core.patches).toHaveLength(1)
+    })
+    const sent = core.patches[0] as AssistantSettings
+    expect(sent.rules.map((r) => [r.text, r.on])).toEqual([
+      ['Keep it short.', false],
+      ['Answer in haiku.', true],
+    ])
+  })
+
   it('shows a rule change the answer left, with Confirm and Cancel, and presses it (#290)', async () => {
     const core = show()
     fireEvent.change(await screen.findByLabelText('Message to the assistant'), {
