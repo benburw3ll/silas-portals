@@ -588,8 +588,12 @@ export function ringPlugin(opts: RingOptions = {}) {
     try {
       cams = await source.cameras(ctx)
       if (await storeCameras(ctx, cams)) emit(ctx, 'cameras')
-      for (const cam of cams) {
-        const r = await storeEvents(ctx, await source.history(ctx, cam, HISTORY))
+      // Every camera is read before any event is kept: a ring stored by a read that then failed
+      // on another camera would be known next time, and never alerted.
+      const lists: SourceEvent[][] = []
+      for (const cam of cams) lists.push(await source.history(ctx, cam, HISTORY))
+      for (const list of lists) {
+        const r = await storeEvents(ctx, list)
         added.push(...r.added)
         eventsChanged ||= r.changed
       }

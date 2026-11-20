@@ -16,6 +16,7 @@ import {
   type RingLogSink,
 } from '../server/ring-client.ts'
 import * as t from '../server/schema.ts'
+import { SourceError, type RingSource, type SourceCamera } from '../server/source.ts'
 
 const T0 = new Date('2026-03-01T12:00:00.000Z')
 const CAMERA_ID = '1234567'
@@ -351,6 +352,40 @@ describe('the Ring plugin', () => {
     expect(await signingIn).toEqual({ status: 'signed_in' })
     expect(s.ring.made).toEqual([TOKEN_1, TOKEN_2])
     expect((await s.db.select().from(t.state))[0]?.connection).toBe('ok')
+  })
+
+  it('alerts a ring that came in a read another camera failed, on the next read', async () => {
+    const camera = (id: string): SourceCamera => ({
+      id,
+      name: CAMERA_NAME,
+      model: null,
+      battery: null,
+      onBattery: false,
+    })
+    const ring = { id: '90000001', kind: 'ding', detection: null, at: ago(1), recording: null }
+    let secondFails = true
+    const source: RingSource = {
+      cameras: () => Promise.resolve([camera('1111111'), camera('2222222')]),
+      history: (_ctx, cam) =>
+        cam.id === '2222222' && secondFails
+          ? Promise.reject(new SourceError('down', 'Ring answered HTTP 503.'))
+          : Promise.resolve(cam.id === '1111111' ? [{ ...ring, cameraId: cam.id }] : []),
+      snapshot: () => Promise.resolve(null),
+      clip: () => Promise.resolve(null),
+    }
+    const plugin = ringPlugin({ source })
+    const db = testDb(plugin.migrations)
+    const [poll] = plugin.jobs
+    const first = fakeContext({ now: T0, db })
+    await poll?.run(first.job)
+    const rings = (c: typeof first) => c.raised.filter((r) => r.alert === 'ring.doorbell')
+    expect(rings(first)).toEqual([])
+
+    secondFails = false
+    const next = fakeContext({ now: T0, db })
+    await poll?.run(next.job)
+    expect(rings(next)).toMatchObject([{ alert: 'ring.doorbell', key: ring.id }])
+    expect(next.emitted.filter((e) => e.topic === 'ring.ding')).toHaveLength(1)
   })
 
   it('asks a home that never had Ring to connect, with no alert; a sign-in lost later alerts', async () => {
