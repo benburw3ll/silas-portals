@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
@@ -196,7 +196,8 @@ describe('the Lights widget', () => {
     const name = within(den).getByRole('button', { name: /^Den/ })
     fireEvent.click(name)
     expect(name.getAttribute('aria-expanded')).toBe('true')
-    fireEvent.click(within(den).getByRole('button', { name: /Relax/ }))
+    // The scene, not the built-in theme chip of the same name ("Relax theme").
+    fireEvent.click(within(den).getByRole('button', { name: 'Relax' }))
     fireEvent.click(within(den).getByRole('switch', { name: 'Desk lamp on' }))
     expect(
       within(den).getByRole<HTMLButtonElement>('switch', { name: 'Shelf strip on' }).disabled,
@@ -274,12 +275,15 @@ describe('the Lights widget', () => {
     }
   })
 
-  it('holds no inline colour values: colours come from the tokens or the light itself', () => {
-    // The code without its comments, which name issues as "#356".
-    const code = readFileSync(join(import.meta.dirname, '../ui/index.tsx'), 'utf8')
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/^\s*\/\/.*$/gm, '')
-    expect(code.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(\s*\d|hsla?\(\s*\d/g)).toBeNull()
+  it('holds no inline colour values: colours come from the tokens, the lights or the presets', () => {
+    const ui = join(import.meta.dirname, '../ui')
+    for (const file of readdirSync(ui).filter((f) => f.endsWith('.tsx'))) {
+      // The code without its comments, which name issues as "#356".
+      const code = readFileSync(join(ui, file), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/.*$/gm, '')
+      expect(code.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(\s*\d|hsla?\(\s*\d/g), file).toBeNull()
+    }
   })
 
   it('follows live updates', async () => {
