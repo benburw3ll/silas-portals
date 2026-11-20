@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { OwnerProfile } from '@silas/sdk'
+import { canonicalTimeZone, type OwnerProfile } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
@@ -11,15 +11,6 @@ import styles from './Hub.module.css'
 import { LoadLine } from './LoadLine.tsx'
 
 const TIME_ZONES = Intl.supportedValuesOf('timeZone')
-
-/** Whether this computer knows the zone: the list's names, and the aliases and UTC it leaves out. */
-export function knownTimeZone(timeZone: string): boolean {
-  try {
-    return Intl.DateTimeFormat('en', { timeZone }).resolvedOptions().timeZone !== ''
-  } catch {
-    return false
-  }
-}
 const HotkeysSaved = z.object({ hotkeys: Hotkeys })
 
 export function SettingsPage() {
@@ -69,6 +60,8 @@ const TAKEN = 'Taken by another app'
 export function HotkeysCard() {
   const layout = useCoreGet('/v1/layout', Layout)
   const hotkeys = layout.data?.hotkeys
+  // A core from before the hotkeys has none to show.
+  if (layout.data !== undefined && hotkeys === undefined) return null
   // On its way, or failed: the card says so in its place rather than going missing (#899).
   if (hotkeys === undefined) {
     return (
@@ -135,6 +128,8 @@ export function chordOf(e: {
   if (!(e.metaKey || e.altKey || (e.ctrlKey && e.shiftKey))) return null
   const key = keyOf(e.code)
   if (key === null) return null
+  // Ctrl+Shift+Z and Ctrl+Shift+V stay the field's own too (redo, paste as plain text).
+  if (!e.metaKey && !e.altKey && (key === 'Z' || key === 'V')) return null
   const held = [
     e.metaKey ? 'Super' : '',
     e.ctrlKey ? 'Ctrl' : '',
@@ -313,8 +308,8 @@ function ProfileForm({
         <p className={styles.hint}>
           Silas uses your name. The time zone sets when a day starts and ends.
         </p>
-        {/* Said at once, not after Save (#903); core still has the last word. */}
-        {!knownTimeZone(form.timeZone) && (
+        {/* Said at once, not after Save (#903), by the check core itself makes on the name. */}
+        {canonicalTimeZone(form.timeZone.trim()) === null && (
           <p className={styles.setup} role="status">
             Not a time zone this computer knows: pick one from the list.
           </p>

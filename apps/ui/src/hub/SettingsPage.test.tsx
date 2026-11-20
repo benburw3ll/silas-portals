@@ -5,7 +5,7 @@ import { CoreClient, CoreError } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { chordOf, HotkeysCard, knownTimeZone, profileRefusal } from './SettingsPage.tsx'
+import { chordOf, HotkeysCard, profileRefusal } from './SettingsPage.tsx'
 
 type State = 'ok' | 'taken' | null
 
@@ -140,15 +140,6 @@ describe('a refused profile save (#819)', () => {
   })
 })
 
-describe('a time zone (#903)', () => {
-  it('is known by its name, an alias or UTC, and not otherwise', () => {
-    expect(knownTimeZone('Asia/Tokyo')).toBe(true)
-    expect(knownTimeZone('UTC')).toBe(true)
-    expect(knownTimeZone('Nowhere/Special')).toBe(false)
-    expect(knownTimeZone('')).toBe(false)
-  })
-})
-
 describe('a hotkey pressed in its field (#868)', () => {
   const press = (code: string, held: string[]) => ({
     code,
@@ -170,6 +161,8 @@ describe('a hotkey pressed in its field (#868)', () => {
     expect(chordOf(press('KeyV', ['ctrl']))).toBeNull()
     expect(chordOf(press('Tab', ['alt']))).toBeNull()
     expect(chordOf(press('ShiftLeft', ['ctrl', 'shift']))).toBeNull()
+    expect(chordOf(press('KeyZ', ['ctrl', 'shift']))).toBeNull()
+    expect(chordOf(press('KeyK', ['ctrl', 'shift']))).toBe('Ctrl+Shift+K')
   })
 
   it('fills the field, and the save sends it', async () => {

@@ -23,7 +23,7 @@ import {
 import own from './DesktopPage.module.css'
 import styles from './Hub.module.css'
 import sk from './HubSkin.module.css'
-import { LoadLine } from './LoadLine.tsx'
+import { LoadLine, type Read } from './LoadLine.tsx'
 import { SWITCHES } from './PortalsPage.tsx'
 import { portalHref } from './route.ts'
 import { portalState } from './wall.ts'
@@ -127,10 +127,17 @@ export function DesktopTable() {
       client.request('PATCH', `${LAYOUT}/scene/belt`, OrderSaved, { body: { order } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) }),
   })
-  // The table needs both reads: one still on its way says Loading, a failed one says so with
-  // "Try again" (#899).
-  if (switches.data === undefined) return <LoadLine read={switches} />
-  if (layout.data === undefined) return <LoadLine read={layout} />
+  // The table needs both reads (#899): until both have answered it is one line, Loading or the
+  // failure with "Try again", which reads both again.
+  if (switches.data === undefined || layout.data === undefined) {
+    const both: Read = {
+      isPending: switches.isPending || layout.isPending,
+      isFetching: switches.isFetching || layout.isFetching,
+      error: switches.error ?? layout.error,
+      refetch: () => Promise.all([switches.refetch(), layout.refetch()]),
+    }
+    return <LoadLine read={both} />
+  }
   const rows = deskRows(switches.data, layout.data, plugins.data, states.data)
   const order = rows.flatMap((r) => (r.at === null ? [] : [r.id]))
   const saved = layout.data.scene?.belt?.order ?? []

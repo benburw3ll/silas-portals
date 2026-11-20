@@ -5,16 +5,20 @@ import { Button } from '@silas/ui'
 import styles from './Hub.module.css'
 
 /**
- * A failed read in words. The client words an unreachable core itself (code `offline`); when core
- * sent no message it gives its own request line, "<METHOD> <path> failed (<code>).", which is not
- * for a screen. Core's own message shows as it is.
+ * A failed read in words. The client words three failures itself, none of them for a screen: an
+ * unreachable core (code `offline`), an answer in a shape this page can't read (`invalid_output`:
+ * the hub and core are from different builds), and, when core sent no message, its own request
+ * line "<METHOD> <path> failed (<code>).". Core's own message shows as it is.
  */
 export function readFailure(error: CoreError): string {
   if (error.code === 'offline') {
     return "Core isn't answering. It restarts by itself: try again in a moment."
   }
+  if (error.code === 'invalid_output') {
+    return "The hub and core don't match. Restart Silas Portals."
+  }
   if (/^[A-Z]+ \S+ failed \(/.test(error.message)) {
-    return `This couldn't be loaded (${error.code}).`
+    return "This couldn't be loaded."
   }
   return error.message
 }

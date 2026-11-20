@@ -22,7 +22,12 @@ describe('a failed read, in words', () => {
     )
     expect(
       readFailure(new CoreError(404, 'not_found', 'GET /v1/zorbulon failed (not_found).')),
-    ).toBe("This couldn't be loaded (not_found).")
+    ).toBe("This couldn't be loaded.")
+    expect(
+      readFailure(
+        new CoreError(500, 'invalid_output', '/v1/zorbulon answered in an unexpected shape.'),
+      ),
+    ).toBe("The hub and core don't match. Restart Silas Portals.")
     expect(readFailure(new CoreError(400, 'invalid_request', 'An invented refusal.'))).toBe(
       'An invented refusal.',
     )

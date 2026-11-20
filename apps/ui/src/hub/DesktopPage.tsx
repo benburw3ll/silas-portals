@@ -10,7 +10,6 @@ import { coreKey, GateSaved, Layout, useCoreGet } from './api.ts'
 import own from './DesktopPage.module.css'
 import { DesktopTable } from './DesktopTable.tsx'
 import styles from './Hub.module.css'
-import { LoadLine } from './LoadLine.tsx'
 
 export function DesktopPage() {
   return (
@@ -44,7 +43,8 @@ function ScreenCard() {
   const monitors = layout.data?.monitors?.monitors ?? []
   return (
     <Card title="Screen">
-      <LoadLine read={layout} />
+      {/* The table over this card says when the layout failed, with "Try again" (#899). */}
+      {layout.isPending && <p className={styles.muted}>Loading…</p>}
       {saved !== undefined && (
         <MonitorLine
           saved={saved}
