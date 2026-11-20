@@ -433,16 +433,22 @@ describe('a photo from a door (#211, #677)', () => {
     return { ...s, handler, sent, send, photoCounts, command, typed }
   }
 
-  it('claims a photo with no caption as a check-in photo with no note (#746)', async () => {
+  it('leaves a photo with no caption to Photos, and takes one by its check-in words (#766)', async () => {
     const s = door()
     const data = jpeg()
     const { ctx } = s.make()
-    const note = await s.handler.claim(s.sent('  ', data), ctx)
-    expect(note).toBe('')
-    const reply = await s.handler.run(note ?? '', s.sent('', data), ctx)
+    expect(await s.handler.claim(s.sent('  ', data), ctx)).toBeNull()
+    expect(await s.handler.claim(s.sent('how is my physique?', data), ctx)).toBeNull()
+    expect(await s.handler.claim(s.sent('Physique check-in', data), ctx)).toBe('check-in')
+    const note = await s.handler.claim(s.sent('this is my weekly  Check In', data), ctx)
+    expect(note).toBe('this is my weekly Check In')
+    const reply = await s.handler.run(note ?? '', s.sent('this is my weekly Check In', data), ctx)
     expect(reply.text).toMatch(/^Photo 1 of a new check-in for today/)
     const d = await s.dash()
-    expect(d.checkins[0]).toMatchObject({ note: '', photos: [{ original: sha(data) }] })
+    expect(d.checkins[0]).toMatchObject({
+      note: 'this is my weekly Check In',
+      photos: [{ original: sha(data) }],
+    })
   })
 
   it('claims a photo captioned "physique" as a check-in, and leaves one with other words alone', async () => {
@@ -450,7 +456,6 @@ describe('a photo from a door (#211, #677)', () => {
     const data = jpeg()
     const { ctx } = s.make()
     expect(await s.handler.claim(s.sent('what is this?', data), ctx)).toBeNull()
-    expect(await s.handler.claim(s.sent('my physique today', data), ctx)).toBeNull()
     const note = await s.handler.claim(s.sent('Physique  synthetic note', data), ctx)
     expect(note).toBe('synthetic note')
     const reply = await s.handler.run(note ?? '', s.sent('Physique  synthetic note', data), ctx)
