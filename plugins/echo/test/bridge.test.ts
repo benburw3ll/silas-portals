@@ -473,7 +473,7 @@ describe('the Echo bridge and a Matter controller', () => {
       port: 0,
     }
     const first = await Bridge.start(opts)
-    let crashed = ''
+    let crashed: string
     try {
       await first.setSaying(row.id, true)
       expect(first.sayingOpen(row.id)).toBe(true)
