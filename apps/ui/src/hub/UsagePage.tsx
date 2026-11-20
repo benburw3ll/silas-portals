@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { Button, Card, ProgressBar, Stat } from '@silas/ui'
+import { Button, Card, ProgressBar, Stat, type Tone } from '@silas/ui'
 import { useState, type SyntheticEvent } from 'react'
 import { AiCaps, AiUsage, coreKey, useCoreGet, usd } from './api.ts'
 import styles from './Hub.module.css'
@@ -9,16 +9,34 @@ import styles from './Hub.module.css'
 const USAGE = '/v1/ai/usage'
 const CAPS = '/v1/ai/caps'
 
+/**
+ * A cap's bar (#818): it fills as money is spent, so nothing spent is an empty bar and the cap is
+ * a full one. Quiet under the warning line, amber from it, red at the cap; never green. A cap of
+ * zero is reached with nothing spent.
+ */
+export function capBar(
+  spent: number,
+  cap: number,
+  warnPct: number,
+): { value: number; tone: Tone; near: boolean } {
+  const value = cap > 0 ? Math.min(100, Math.max(0, (spent / cap) * 100)) : 100
+  const near = cap > 0 && spent >= (cap * warnPct) / 100
+  return { value, tone: spent >= cap ? 'bad' : near ? 'warn' : 'neutral', near }
+}
+
 /** AI spend against the home's caps, from the ledger the caps count, and the caps to edit. */
 export function UsagePage() {
   const usage = useCoreGet(USAGE, AiUsage)
   const u = usage.data
-  const left = (spent: number, cap: number) =>
-    cap > 0 ? Math.max(0, 100 - (spent / cap) * 100) : 0
-  const near = (spent: number, cap: number) =>
-    u !== undefined && cap > 0 && spent >= (cap * u.caps.warnPct) / 100
-  const warning = (spent: number, cap: number) =>
-    u !== undefined && near(spent, cap) ? `Past ${String(u.caps.warnPct)}% of this cap.` : undefined
+  /** The bar's fill, its tone and, past the warning line, the line under it. */
+  const bar = (spent: number, cap: number, warnPct: number) => {
+    const { value, tone, near } = capBar(spent, cap, warnPct)
+    return {
+      value,
+      tone,
+      ...(near ? { meta: `Past ${String(warnPct)}% of this cap.` } : {}),
+    }
+  }
   return (
     <>
       <h1>Usage</h1>
@@ -30,23 +48,21 @@ export function UsagePage() {
             <div className={styles.stack}>
               <ProgressBar
                 label="Today"
-                value={left(u.spend.today, u.caps.dailyUsd)}
                 valueText={`${usd(u.spend.today)} of ${usd(u.caps.dailyUsd)}`}
-                meta={warning(u.spend.today, u.caps.dailyUsd)}
+                {...bar(u.spend.today, u.caps.dailyUsd, u.caps.warnPct)}
               />
               <ProgressBar
                 label="This month"
-                value={left(u.spend.month, u.caps.monthlyUsd)}
                 valueText={`${usd(u.spend.month)} of ${usd(u.caps.monthlyUsd)}`}
-                meta={warning(u.spend.month, u.caps.monthlyUsd)}
+                {...bar(u.spend.month, u.caps.monthlyUsd, u.caps.warnPct)}
               />
               {u.caps.totalUsd === null ? (
                 <Stat label="In total" value={usd(u.spend.total)} sub="no total cap" />
               ) : (
                 <ProgressBar
                   label="In total"
-                  value={left(u.spend.total, u.caps.totalUsd)}
                   valueText={`${usd(u.spend.total)} of ${usd(u.caps.totalUsd)}`}
+                  {...bar(u.spend.total, u.caps.totalUsd, u.caps.warnPct)}
                 />
               )}
               <p className={styles.hint}>

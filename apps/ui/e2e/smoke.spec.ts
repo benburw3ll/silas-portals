@@ -219,7 +219,7 @@ test('the hub shows AI spend against the caps from core', async ({ page }) => {
   await page.goto('/hub.html#/usage')
   const caps = page.getByRole('region', { name: 'AI caps' })
   await expect(caps).toContainText('$0.00 of $1.00')
-  await expect(caps.getByRole('meter', { name: 'Today' })).toHaveAttribute('aria-valuenow', '100')
+  await expect(caps.getByRole('meter', { name: 'Today' })).toHaveAttribute('aria-valuenow', '0')
   await expect(caps).toContainText('$0.00 of $15.00')
   await expect(caps).toContainText('no total cap')
 
