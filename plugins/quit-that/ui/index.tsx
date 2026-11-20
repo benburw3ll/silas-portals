@@ -1158,7 +1158,8 @@ function AmountFields({
 /** The usual hours the cue comes before (#514), as the habit's settings say them. */
 function usualHoursLine(hours: readonly number[]): string {
   if (hours.length === 0) return 'Usual hours: not enough check-ins yet.'
-  const said = hours.map((h) => `${String(h).padStart(2, '0')}:00`)
+  // In 12-hour time, as the day's start and end pickers show it (#904).
+  const said = hours.map((h) => `${String(h % 12 === 0 ? 12 : h % 12)} ${h < 12 ? 'AM' : 'PM'}`)
   return `Usual hours: ${said.join(' and ')}.`
 }
 
@@ -1233,24 +1234,30 @@ function Settings({
         void submit(e)
       }}
     >
-      <input
-        aria-label="Habit name"
-        maxLength={40}
-        value={name}
-        style={{ ...field, width: '100%', boxSizing: 'border-box' }}
-        onChange={(e) => {
-          setName(e.currentTarget.value)
-        }}
-      />
-      <input
-        aria-label="Aliases"
-        placeholder="Other words for the bot, comma-separated"
-        value={aliases}
-        style={{ ...field, width: '100%', boxSizing: 'border-box', marginTop: 6 }}
-        onChange={(e) => {
-          setAliases(e.currentTarget.value)
-        }}
-      />
+      {/* Each box says what it is above it; a placeholder alone is cut off in the column (#904). */}
+      <label style={{ display: 'block' }}>
+        <span style={{ ...muted, display: 'block' }}>Name</span>
+        <input
+          maxLength={40}
+          value={name}
+          style={{ ...field, width: '100%', boxSizing: 'border-box' }}
+          onChange={(e) => {
+            setName(e.currentTarget.value)
+          }}
+        />
+      </label>
+      <label style={{ display: 'block', marginTop: 6 }}>
+        <span style={{ ...muted, display: 'block' }}>
+          Other words for the bot (comma-separated)
+        </span>
+        <input
+          value={aliases}
+          style={{ ...field, width: '100%', boxSizing: 'border-box' }}
+          onChange={(e) => {
+            setAliases(e.currentTarget.value)
+          }}
+        />
+      </label>
       <PlanFields plan={plan} onChange={setPlan} />
       {planChanged && <p style={muted}>Saving a new plan restarts it from today.</p>}
       <AmountFields
