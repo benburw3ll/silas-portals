@@ -7,7 +7,7 @@ import { expect, test } from './fixtures.ts'
 /** The console's pane at full width, as the shell places it inside the panel's 1 px border. */
 const PANE = { width: 655, height: 588 }
 
-for (const plugin of ['example', 'weight']) {
+for (const plugin of ['example', 'weight', 'todo']) {
   test(`a body in the console's pane is a rectangle as wide as the pane: ${plugin}`, async ({
     page,
   }) => {

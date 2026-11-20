@@ -37,8 +37,8 @@ The owner wants the story built ("I want Silas to gain a mirror-himself skill").
 3. Find what exists, with Explore subagents: file and symbol for every claim, and the ADRs that bind. "One brain" (ADR-0022), "no AI down a chain" (ADR-0023), "a master never thinks" (ADR-0025) and "nothing changes without the owner's OK" (#148) catch most lore.
 4. Pick the shape: a Project draft while it is unapproved or undesigned, issues in a milestone, or a new outcome (the scribe's `references/outcome-shape.md`).
 5. Write the brief as a short list: the reading, the decisions, the issues in build order with Area, dependencies and a one-line done-when, and one question if one is open.
-6. File through the scribe: `node .claude/skills/scribe/scripts/file.mjs <draft.md> --draft` until the owner approves, then as issues. Every issue carries the Lore line; the chronicle entry gets the numbers.
-7. `node .claude/skills/scribe/scripts/audit.mjs` afterwards: its Lore section reports story words that strayed into a spec.
+6. File through the scribe (the user-level skill, with this repo's `.claude/scribe.md`): `node ~/.claude/skills/scribe/scripts/file.mjs <draft.md> --draft` until the owner approves, then as issues. Every issue carries the Lore line; the chronicle entry gets the numbers.
+7. `node ~/.claude/skills/scribe/scripts/audit.mjs` afterwards: its Lore section reports story words that strayed into a spec.
 
 ## 3. The lore is the work
 
