@@ -2,11 +2,79 @@
 
 An ADHD-friendly to-do list: colour-coded areas, one task at a time on a timer, photos turned into tips and tasks, and patterns from what you did.
 
-- **Actions:** `todo.status`, the current state, and `todo.add`, which adds one for today.
-- **Events:** `todo.updated` (retained), sent when it changes, for the widget. Named events (ADR-0026), for other portals, automations and nudges:
-  - `todo.added` (not retained), when one is added for today: `{ day, count, at }`, today's date, its new count and when.
-- **Jobs:** `todo.refresh`, every 15 minutes, and `todo.remind`, each evening hour from 6 to 10 pm.
-- **Alerts:** `todo.reminder`, an evening reminder with Snooze and Done. It starts off: the owner turns it on in the hub or with `cli alerts on todo.reminder`.
-- **Telegram:** `/todo` shows the status.
-- **Widget:** `ui/index.tsx`, in the panel family.
-- **Data:** where it comes from. Its table: `todo_days`, one row per day with that day's count (sensitivity: `general`).
+## What it shows
+
+- **Areas**, each with a name and a colour the owner picks (or the first free one), and the open tasks in them. A task in no area is "Anywhere".
+- **One task at a time on a timer.** The rotation offers the next task, rotating across a few areas so one never eats the day:
+  - **Today's lanes:** the owner's pick of one to three areas (`todo.setLanes`), or the rotation's own: up to three areas with tasks, those with a repeating chore due first, then the one worked least recently before today. Anywhere tasks are always in.
+  - **The next area:** the lane whose last block ended longest ago; never the one just worked, unless it is the only one with tasks.
+  - **Within an area:** a repeating chore first, then the oldest. "Not now" sends a task to the back for the day; a third in one day rests it until tomorrow; put off on three different days, it moves to the **Stuck shelf**, out of the rotation, until it is shrunk, parked or deleted. How often a task was put off never moves it up.
+  - A block lasts the task's own minutes, else its area's, else the owner's default (15).
+- **Today's trail:** one dot per block, the minutes focused and the tasks done. "Done for today" closes the day; starting another block opens it again.
+- **Photo to list, patterns and notes** (`server/photo.ts`, `patterns.ts`, `insights.ts`, `notes.ts`): see below.
+
+## Actions
+
+Reads (Silas's tools, `auto`): `todo.board` (the whole board), `todo.next` (the running block and up to three picks), `todo.areas`, `todo.patterns` (`days`, 7 to 90), `todo.notes`, and `todo.insights` (the last "what am I missing", the widget only).
+
+Writes (Silas's tools, `ask` until the owner says otherwise):
+
+- Tasks: `todo.add`, `todo.addMany` (with the photo `suggestion` they came from), `todo.update`, `todo.done` (by id or title; ends its block; a repeating chore comes back `repeatDays` after), `todo.reopen`, `todo.snooze` (tomorrow by default; a stuck task parked this way starts afresh), `todo.skip` ("Not now"), `todo.remove`.
+- Areas: `todo.setArea` (make, rename, recolour, its block length), `todo.removeArea` (its tasks stay, in no area).
+- Timers: `todo.start` (by id; by title, added if no open task has it; else the rotation's first pick), `todo.takeBreak`, `todo.stop` (`done`, `switched` or `stopped`), `todo.extend`, `todo.setLanes`, `todo.closeDay` (answers the day's line), `todo.setSettings` (block, break, chime, day cap).
+- Notes: `todo.remember`, `todo.forget`.
+
+The widget only (`tool: false`): `todo.muteFinding` (30 days), and the three that call Claude, within the home's caps: `todo.fromPhoto`, `todo.shrink` (Claude's steps first, then the steps added in the task's area and the task deleted, in one batch) and `todo.askInsights`.
+
+Tasks added through an action are recorded with the source `widget`; the bot's are `telegram` and a photo's `photo`.
+
+## Events
+
+- `todo.updated` (retained): `{ at }`, whenever the list, the areas or a timer change, for the widget.
+- Named events (ADR-0026), not retained, ids and times only:
+  - `todo.added`: `{ taskId, areaId, at }`, a task added (a repeating chore's next one too).
+  - `todo.taskDone`: `{ taskId, areaId, at }`, a task marked done.
+  - `todo.timerStarted`: `{ sessionId, kind, minutes, endsAt }`, a block (`work`) or a break started.
+  - `todo.timeUp`: `{ sessionId, kind, at }`, once when a running block's time runs out.
+  - `todo.timerEnded`: `{ sessionId, kind, outcome, minutes, at }`, a block ended: `done`, `switched`, `stopped`, or `ranLong` when the tick ended it.
+
+## Job
+
+`todo.tick`, every 30 seconds (quiet, no catch-up). A running block past its end gets its time-up (the alert and the light cue); ten minutes past it, one check-in; past twice its plan (an hour over at most) it ends by itself as `ranLong`. Each step is marked on the block's row first, so nothing sends twice, and a timer survives a restart: it lives in `todo_sessions`, not in memory.
+
+## Alerts
+
+Both start on: the owner started the timer, so its end is news they asked for.
+
+- `todo.timeUp`: "Time's up on **sort the mail** (15 min). Done, five more, or stop here?" with Done, +5 min and Stop here; ten minutes later "Still on ...?" once (key `<block id>/over`). A break's says "Break's over." with Start next and Done for today. The key is the block's id.
+- `todo.nextUp`: after Done or Stop here on a time-up, the next pick with Start, a break and Done for today. The key is the ended block's id.
+
+In quiet hours an alert does what its `quiet` setting says, and the default holds it until they end. To have the time-up anyway: `cli alerts set todo.timeUp quiet=send`.
+
+## Portal master
+
+- **Knows:** its catalog lines and the daily line, such as "5 blocks, 1 h 40 min: Home, Admin · 3 done" (deterministic, from its own tables).
+- **Nudges:** `todo.timeUpCue`, a short breath of light when a timer runs out, beside the message; resolved by `todo.timerEnded` for that block. It ships off: `cli` or the hub turns it on, and its light needs the light action at `may: auto`.
+- **May:** reads auto, writes ask. **Learns:** memory, and the outcomes of `todo.timeUpCue`.
+
+## Telegram
+
+- `/todo`: what is on now (the running block "until 14:35", in the owner's time zone) or the next pick, then up next, with Start, Just 5 min, Not now and Done. The words "todo", "to do", "to-do" or "tasks" sent alone answer the same.
+- `/todo add sort the mail 15m #home`: quick add (`quick.ts`): the title, a block length, an area (made if it is new).
+- The buttons' commands, ids only: `/todo start [<id> [<minutes>]]`, `/todo start <quick line>`, `/todo done [<id>]`, `/todo skip <id>`, `/todo stop [done]`, `/todo more [<n>]`, `/todo break [<n>]`, `/todo close`, `/todo addphoto <suggestion id> [go]`.
+- **A photo** whose caption starts with "todo", "to do", "to-do" or "tasks": the rest of the caption is the question. Claude reads it (one capped call) and the reply gives what it shows, up to three tips and the tasks, with "Add these" and "Start the first one". The photo is never kept.
+
+## Data
+
+In core's database only (ADR-0013); nothing is exported unless the owner sets a folder. Tables, each `general`:
+
+- `todo_areas`: the areas (name, colour, block length).
+- `todo_tasks`: the tasks, open and done, with their "Not now" counts and the Stuck flag.
+- `todo_sessions`: every timed block, work or break, kept after its task is deleted: it is what patterns read.
+- `todo_days`: one row per day the rotation touched: the owner's lanes and when the day was closed.
+- `todo_settings`: the timer's defaults and the muted finding kinds (one row).
+- `todo_suggestions`: what Claude made of a photo (never the photo), so a button can add its tasks later.
+- `todo_insights`: the "what am I missing" read-outs.
+- `todo_notes`: notes on how the owner works. They move to core's memory once #150 gives a portal an API to write to it.
+
+Nothing to connect: an empty home is ready.

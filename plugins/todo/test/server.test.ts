@@ -1,64 +1,212 @@
+import type { PluginDb } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
-import { describe, expect, it } from 'vitest'
-import { add, status, Summary } from '../contract.ts'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  add,
+  AREA_COLORS,
+  Board,
+  board,
+  closeDay,
+  done,
+  next,
+  Session,
+  shrink,
+  start,
+  stop,
+  Task,
+} from '../contract.ts'
+import { NOW_VIEW } from '../glance.ts'
 import plugin from '../server/index.ts'
 
-const NOW = new Date('2026-01-02T03:04:05.000Z')
+// Builder 2's AI modules are mocked: these tests are the engine's.
+vi.mock('../server/insights.ts', () => ({
+  latestInsights: vi.fn(() => Promise.resolve(null)),
+  askForInsights: vi.fn(),
+  shrinkSteps: vi.fn(() =>
+    Promise.resolve([
+      { title: 'clear one corner', minutes: 5 },
+      { title: 'sort the papers there', minutes: 10 },
+    ]),
+  ),
+}))
+vi.mock('../server/patterns.ts', () => ({
+  findPatterns: vi.fn(),
+  topFinding: vi.fn(() => Promise.resolve(null)),
+}))
+
+const T0 = Date.parse('2026-03-02T09:00:00.000Z')
+let db: PluginDb
+/** A context `min` minutes after T0, on the same database: a later moment, or a restarted core. */
+const at = (min: number) => fakeContext({ now: new Date(T0 + min * 60_000), db })
+
 const action = (contract: unknown) => {
   const found = plugin.actions.find((a) => a.contract === contract)
   if (found === undefined) throw new Error('no such action')
   return found
 }
+const alert = (name: string) => {
+  const found = plugin.alerts.find((a) => a.name === name)
+  if (found === undefined) throw new Error('no such alert')
+  return found
+}
+const tick = plugin.jobs.find((j) => j.name === 'todo.tick')
+/** Lets the alert calls a button press deferred run. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-describe('todo on the server', () => {
-  it('reports its state (#206)', async () => {
-    const { ctx } = fakeContext({ now: NOW })
+beforeEach(() => {
+  db = testDb(plugin.migrations)
+})
+
+describe('To-do on the server', () => {
+  it('is ready on an empty home, with an empty board and no daily line (#206)', async () => {
+    const { ctx } = at(0)
     expect(await plugin.status?.(ctx)).toEqual({ state: 'ready' })
-  })
-
-  it('gives its portal master a daily line', async () => {
-    const { ctx } = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+    const b = Board.parse(await action(board).run({}, ctx))
+    expect(b).toMatchObject({ tasks: [], next: [], running: null, lanesBy: 'auto' })
     expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBeNull()
-    await action(add).run({}, ctx)
-    expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBe('Counted 1.')
   })
 
-  it('counts today in its table, and answers todo.status with it', async () => {
-    const { ctx, emitted } = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
-    expect(Summary.parse(await action(status).run({}, ctx)).message).toBe('Today: 0')
-    await action(add).run({}, ctx)
-    expect(Summary.parse(await action(add).run({}, ctx)).message).toBe('Today: 2')
-    expect(emitted.filter((e) => e.topic === 'todo.updated')).toHaveLength(2)
-    expect(emitted.filter((e) => e.topic === 'todo.added').map((e) => e.payload)).toEqual([
-      { day: '2026-01-02', count: 1, at: NOW.toISOString() },
-      { day: '2026-01-02', count: 2, at: NOW.toISOString() },
+  it('makes an area for a new name with the first free colour, and emits ids only', async () => {
+    const { ctx, emitted } = at(0)
+    const one = Task.parse(await action(add).run({ title: 'sort the mail', area: 'Home' }, ctx))
+    await action(add).run({ title: 'water the plants', area: 'home' }, ctx)
+    await action(add).run({ title: 'file the receipts', area: 'Admin' }, ctx)
+    const b = Board.parse(await action(board).run({}, ctx))
+    expect(b.areas.map((a) => [a.name, a.color, a.open])).toEqual([
+      ['Home', AREA_COLORS[0], 2],
+      ['Admin', AREA_COLORS[1], 1],
     ])
+    expect(emitted.find((e) => e.topic === 'todo.added')?.payload).toEqual({
+      taskId: one.id,
+      areaId: one.areaId,
+      at: new Date(T0).toISOString(),
+    })
   })
 
-  it('sends todo.updated from its job', async () => {
-    const { job, emitted } = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
-    await plugin.jobs[0]?.run(job)
-    expect(emitted.map((e) => e.topic)).toEqual(['todo.updated'])
-  })
-
-  it('sends the evening reminder once a day, and keeps quiet after Done', async () => {
-    const { job, raised } = fakeContext({ now: NOW })
-    const remind = plugin.jobs.find((j) => j.name === 'todo.remind')
-    await remind?.run(job)
-    await remind?.run(job)
-    expect(raised.map((r) => r.status)).toEqual(['sent', 'open'])
-    const answer = await plugin.alerts[0]?.onButton(
-      { key: raised[0]?.key ?? '', button: 'done' },
-      job,
+  it('brings a repeating chore back after its interval when done', async () => {
+    const { ctx } = at(0)
+    const chore = Task.parse(
+      await action(add).run({ title: 'water the plants', repeatDays: 3 }, ctx),
     )
-    expect(answer).toMatchObject({ mute: true })
+    const out = await action(done).run({ id: chore.id }, ctx)
+    const { task, repeat } = out as { task: Task; repeat: Task | null }
+    expect(task.status).toBe('done')
+    expect(repeat).toMatchObject({
+      title: 'water the plants',
+      status: 'open',
+      notBefore: '2026-03-05',
+    })
+    // Resting until then: nothing to pick today.
+    expect(Board.parse(await action(board).run({}, ctx)).next).toEqual([])
   })
 
-  it('answers /todo with the status and a Refresh button', async () => {
-    const { ctx } = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
-    const reply = await plugin.commands[0]?.run('', ctx)
-    expect(reply?.text).toContain('**To-do:**')
-    expect(reply?.buttons).toEqual([[{ text: 'Refresh', command: '/todo' }]])
+  it("starts a block, says time's up once, and Done ends it and marks the task done", async () => {
+    const first = at(0)
+    const task = Task.parse(
+      await action(add).run({ title: 'sort the mail', area: 'Home', minutes: 15 }, first.ctx),
+    )
+    const block = Session.parse(await action(start).run({}, first.ctx))
+    expect(block).toMatchObject({ taskId: task.id, plannedMinutes: 15, endedAt: null })
+
+    const early = at(14)
+    await tick?.run(early.job)
+    expect(early.raised).toEqual([])
+
+    const late = at(15.5)
+    await tick?.run(late.job)
+    expect(late.raised.map((r) => [r.alert, r.key, r.status])).toEqual([
+      ['todo.timeUp', block.id, 'sent'],
+    ])
+    expect(late.raised[0]?.message.text).toContain('**sort the mail** (15 min)')
+    expect(late.nudgesStarted).toMatchObject([{ nudge: 'todo.timeUpCue', key: block.id }])
+    expect(late.emitted.map((e) => e.topic)).toContain('todo.timeUp')
+
+    // The row says it was sent: the next tick sends nothing more.
+    const again = at(16)
+    await tick?.run(again.job)
+    expect(again.raised).toEqual([])
+
+    const press = at(17)
+    const answer = await alert('todo.timeUp').onButton({ key: block.id, button: 'done' }, press.ctx)
+    expect(answer).toMatchObject({ resolve: true })
+    expect(answer.text).toContain('Done: **sort the mail**')
+    await settle()
+    const ended = press.emitted.find((e) => e.topic === 'todo.timerEnded')?.payload
+    expect(ended).toMatchObject({ sessionId: block.id, outcome: 'done', minutes: 17 })
+    expect(press.emitted.map((e) => e.topic)).toContain('todo.taskDone')
+    const b = Board.parse(await action(board).run({}, press.ctx))
+    expect(b.running).toBeNull()
+    expect(b.tasks.find((t) => t.id === task.id)?.status).toBe('done')
+    expect(b.today).toMatchObject({ done: 1, focusMinutes: 17 })
+  })
+
+  it('offers what is next after Stop here, as a second alert', async () => {
+    const { ctx } = at(0)
+    await action(add).run({ title: 'sort the mail', area: 'Home' }, ctx)
+    await action(add).run({ title: 'file the receipts', area: 'Admin' }, ctx)
+    const block = Session.parse(await action(start).run({}, ctx))
+    const late = at(16)
+    await tick?.run(late.job)
+    const press = at(17)
+    const answer = await alert('todo.timeUp').onButton({ key: block.id, button: 'stop' }, press.ctx)
+    expect(answer.text).toContain('Next up: **file the receipts**')
+    await settle()
+    expect(press.raised.map((r) => [r.alert, r.key])).toEqual([['todo.nextUp', block.id]])
+  })
+
+  it('keeps a timer through a restart: the rows hold it, not memory', async () => {
+    const before = at(0)
+    await action(add).run({ title: 'sort the mail' }, before.ctx)
+    const block = Session.parse(await action(start).run({ minutes: 10 }, before.ctx))
+    // A new context on the same database: what a restarted core sees.
+    const after = at(5)
+    const now = (await action(next).run({}, after.ctx)) as { running: Session | null }
+    expect(now.running).toMatchObject({ id: block.id, endedAt: null })
+    // Past twice its plan, the tick ends it by itself.
+    const long = at(20.5)
+    await tick?.run(long.job)
+    expect(long.emitted.find((e) => e.topic === 'todo.timerEnded')?.payload).toMatchObject({
+      sessionId: block.id,
+      outcome: 'ranLong',
+    })
+  })
+
+  it('closes the day, answers its line, and a new block opens it again', async () => {
+    const { ctx } = at(0)
+    await action(add).run({ title: 'sort the mail', area: 'Home' }, ctx)
+    await action(start).run({ minutes: 20 }, ctx)
+    const later = at(20)
+    await action(stop).run({ outcome: 'done' }, later.ctx)
+    await action(add).run({ title: 'water the plants', area: 'Home' }, later.ctx)
+    const { line } = (await action(closeDay).run({}, later.ctx)) as { line: string }
+    expect(line).toBe('1 block, 20 min: Home · 1 done')
+    expect(await plugin.knows?.dailyLine('2026-03-02', later.ctx)).toBe(line)
+    const closed = Board.parse(await action(board).run({}, later.ctx))
+    expect(closed).toMatchObject({ next: [], today: { closed: true } })
+    expect(await plugin.glance?.(NOW_VIEW, later.ctx)).toMatchObject({ state: 'done for today' })
+    await action(start).run({}, later.ctx)
+    const open = Board.parse(await action(board).run({}, later.ctx))
+    expect(open.today.closed).toBe(false)
+    expect(await plugin.glance?.(NOW_VIEW, later.ctx)).toMatchObject({
+      title: 'water the plants',
+      state: 'running',
+    })
+  })
+
+  it('shrinks a stuck task into small steps in its area, in its place', async () => {
+    const { ctx } = at(0)
+    const big = Task.parse(await action(add).run({ title: 'tidy the garage', area: 'Home' }, ctx))
+    const out = (await action(shrink).run({ id: big.id }, ctx)) as {
+      steps: Task[]
+      removed: string
+    }
+    expect(out.removed).toBe(big.id)
+    expect(out.steps.map((s) => [s.title, s.minutes, s.areaId])).toEqual([
+      ['clear one corner', 5, big.areaId],
+      ['sort the papers there', 10, big.areaId],
+    ])
+    const b = Board.parse(await action(board).run({}, ctx))
+    expect(b.tasks.map((t) => t.title)).toEqual(['clear one corner', 'sort the papers there'])
   })
 })

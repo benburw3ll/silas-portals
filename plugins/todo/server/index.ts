@@ -1,112 +1,284 @@
-// To-do on the server: its actions, events and jobs. Everything a plugin uses comes from ctx:
-// ctx.now(), ctx.owner(), ctx.dayOf(), ctx.emit(), ctx.ai, ctx.db and ctx.log. Database calls are
-// awaited (`await ctx.db.select()...`); writes that must land together go in ctx.db.batch([...]).
+// To-do on the server: an ADHD-friendly list with colour-coded areas, one task at a time on a
+// timer that rotates across a few areas, photos turned into tips and tasks, and patterns.
+// - store.ts keeps the rows, rotation.ts picks what is next, board.ts assembles the board,
+//   timers.ts runs the blocks and the todo.tick job, alerts.ts says when time is up, telegram.ts
+//   is /todo and the photo claim.
+// - photo.ts, insights.ts, patterns.ts and notes.ts are the AI and the patterns: Claude is called
+//   only from the widget's buttons and a photo sent to the bot, never from a Silas tool (#138).
+// Everything comes from ctx; logs carry ids and counts, never titles or notes.
 import {
-  defineCommand,
+  ActionError,
   defineJob,
   definePlugin,
   implement,
   READY,
-  type CommandReply,
+  type GlanceHook,
   type PluginContext,
-  type PortalStatus,
 } from '@silas/sdk'
-import { eq, sql } from 'drizzle-orm'
-import { add, added, status, updated } from '../contract.ts'
+import { eq } from 'drizzle-orm'
+import { randomUUIDv7 } from 'node:crypto'
+import {
+  add,
+  added,
+  addMany,
+  areas,
+  askInsights,
+  board,
+  closeDay,
+  done,
+  extend,
+  forget,
+  fromPhoto,
+  insights,
+  MAX_BLOCK_MINUTES,
+  muteFinding,
+  next,
+  notes,
+  patterns,
+  remember,
+  remove,
+  removeArea,
+  reopen,
+  setArea,
+  setLanes,
+  setSettings,
+  shrink,
+  skip,
+  snooze,
+  start,
+  stop,
+  takeBreak,
+  taskDone,
+  timerEnded,
+  timerStarted,
+  timeUp,
+  update,
+  updated,
+} from '../contract.ts'
+import { nowGlance, NOW_VIEW } from '../glance.ts'
 import { manifest } from '../manifest.ts'
-import { reminder } from './alerts.ts'
-import { days } from './schema.ts'
+import { nextUpAlert, timeUpAlert } from './alerts.ts'
+import { loadBoard, pickedRows, rotationState } from './board.ts'
+import { dailyLine } from './daily.ts'
+import { askForInsights, latestInsights, shrinkSteps } from './insights.ts'
+import { addNote, listNotes, removeNote } from './notes.ts'
+import { findPatterns } from './patterns.ts'
+import { adviseFromPhoto, markSuggestionAdded } from './photo.ts'
+import { tasks } from './schema.ts'
+import { muteKind, updateSettings } from './settings.ts'
+import {
+  addTask,
+  addTasks,
+  allAreas,
+  areaList,
+  changed,
+  changeTask,
+  deleteArea,
+  deleteTask,
+  findArea,
+  mustTask,
+  putDay,
+  reopenTask,
+  runningRow,
+  setArea as saveArea,
+  skipTask,
+  snoozeTask,
+  toSession,
+  toTask,
+  type TaskRow,
+} from './store.ts'
+import { todoCommand } from './telegram.ts'
+import {
+  closeDay as closeTheDay,
+  endSession,
+  extendBlock,
+  finishTask,
+  startBlock,
+  stopBlock,
+  takeBreak as breakNow,
+  tick,
+} from './timers.ts'
 
-const summary = async (ctx: PluginContext) => {
-  const [today] = await ctx.db
-    .select({ count: days.count })
-    .from(days)
-    .where(eq(days.day, ctx.dayOf()))
-  return { message: `Today: ${String(today?.count ?? 0)}`, at: ctx.now().toISOString() }
+/** Tasks added from a widget's or Silas's action (the bot's and a photo's say so). */
+const ACTION_SOURCE = 'widget'
+
+const glance: GlanceHook = async (viewId, ctx) => {
+  if (viewId !== NOW_VIEW) return null
+  return nowGlance(await loadBoard(ctx, { finding: false }), ctx.now())
 }
-
-/** The portal master's daily line (ADR-0025): deterministic, from its own table only. */
-const dailyLine = async (day: string, ctx: PluginContext) => {
-  const [row] = await ctx.db.select({ count: days.count }).from(days).where(eq(days.day, day))
-  return row === undefined ? null : `Counted ${String(row.count)}.`
-}
-
-/**
- * The portal's state (#206), which `cli doctor`, the hub and Silas read: `READY`;
- * `needsSetup(step)` with the one step the owner takes, such as storing a key with
- * `cli secrets set todo.<name>` (Silas then gets none of its tools); or `failing(cause)`.
- * Derive it from what the portal stored (its secrets, its tables, its last job), never the
- * network: core asks often, with a 1-second limit. Nothing to connect yet, so ready.
- */
-const portalStatus = (): PortalStatus => READY
-
-/** /todo's answer: the status, with a button that asks again. */
-const reply = (message: string): CommandReply => ({
-  text: `**To-do:** ${message}`,
-  buttons: [[{ text: 'Refresh', command: '/todo' }]],
-})
 
 export default definePlugin({
   manifest,
+  // Nothing to connect: an empty home is ready (#206).
+  status: () => READY,
   knows: { dailyLine },
-  status: portalStatus,
+  glance,
   actions: [
-    implement(status, (_input, ctx) => summary(ctx)),
-    implement(add, async (_input, ctx) => {
-      const at = ctx.now().toISOString()
-      const day = ctx.dayOf()
-      const [row] = await ctx.db
-        .insert(days)
-        .values({ day, count: 1, createdAt: at, updatedAt: at })
-        .onConflictDoUpdate({
-          target: days.day,
-          set: { count: sql`${days.count} + 1`, updatedAt: at },
-        })
-        .returning({ count: days.count })
-      const now = await summary(ctx)
-      ctx.emit(updated, now)
-      ctx.emit(added, { day, count: row?.count ?? 1, at })
-      return now
+    // Reads
+    implement(board, async (_input, ctx) => await loadBoard(ctx)),
+    implement(next, async (_input, ctx) => {
+      const state = await rotationState(ctx)
+      return {
+        running: state.running === undefined ? null : toSession(state.running),
+        next: pickedRows(state).map((t) => toTask(t, state.today)),
+      }
     }),
+    implement(areas, async (_input, ctx) => await areaList(ctx)),
+    implement(patterns, async ({ days }, ctx) => await findPatterns(ctx, days)),
+    implement(notes, async (_input, ctx) => await listNotes(ctx)),
+    implement(insights, async (_input, ctx) => await latestInsights(ctx)),
+
+    // Tasks
+    implement(add, async (input, ctx) =>
+      toTask(await addTask(ctx, input, ACTION_SOURCE), ctx.dayOf()),
+    ),
+    implement(addMany, async ({ tasks: list, suggestion }, ctx) => {
+      const rows = await addTasks(ctx, list, suggestion === undefined ? ACTION_SOURCE : 'photo')
+      if (suggestion !== undefined) await markSuggestionAdded(ctx, suggestion)
+      const today = ctx.dayOf()
+      return { added: rows.map((r) => toTask(r, today)) }
+    }),
+    implement(update, async ({ id, ...patch }, ctx) =>
+      toTask(await changeTask(ctx, id, patch), ctx.dayOf()),
+    ),
+    implement(done, async ({ id }, ctx) => {
+      const { task, repeat } = await finishTask(ctx, id)
+      const today = ctx.dayOf()
+      return { task: toTask(task, today), repeat: repeat === null ? null : toTask(repeat, today) }
+    }),
+    implement(reopen, async ({ id }, ctx) => toTask(await reopenTask(ctx, id), ctx.dayOf())),
+    implement(snooze, async ({ id, until }, ctx) =>
+      toTask(await snoozeTask(ctx, id, until), ctx.dayOf()),
+    ),
+    implement(skip, async ({ id }, ctx) => {
+      const task = await skipTask(ctx, id)
+      const state = await rotationState(ctx)
+      const pick = pickedRows(state).find((t) => t.id !== id)
+      return {
+        task: toTask(task, state.today),
+        next: pick === undefined ? null : toTask(pick, state.today),
+      }
+    }),
+    implement(remove, async ({ id }, ctx) => {
+      // Its block, if it runs, just stops: past blocks stay in the history.
+      const running = await runningRow(ctx)
+      if (running?.taskId === id) await endSession(ctx, running, 'stopped')
+      return { removed: await deleteTask(ctx, id) }
+    }),
+
+    // Areas
+    implement(setArea, async (input, ctx) => await saveArea(ctx, input)),
+    implement(removeArea, async ({ area }, ctx) => ({ removed: await deleteArea(ctx, area) })),
+
+    // Timers and the rotation
+    implement(start, async (input, ctx) =>
+      toSession(await startBlock(ctx, { ...input, source: ACTION_SOURCE })),
+    ),
+    implement(takeBreak, async ({ minutes }, ctx) => toSession(await breakNow(ctx, minutes))),
+    implement(stop, async ({ outcome }, ctx) => {
+      const { ended, next: pick } = await stopBlock(ctx, outcome)
+      return {
+        ended: ended === null ? null : toSession(ended),
+        next: pick === undefined ? null : toTask(pick, ctx.dayOf()),
+      }
+    }),
+    implement(extend, async ({ minutes }, ctx) => toSession(await extendBlock(ctx, minutes))),
+    implement(setLanes, async ({ areas: refs }, ctx) => {
+      const ids: string[] = []
+      for (const ref of refs) {
+        const area = await findArea(ctx, ref)
+        if (area === undefined) {
+          throw new ActionError('not_found', `No area called "${ref}". Read the areas first.`, 404)
+        }
+        if (!ids.includes(area.id)) ids.push(area.id)
+      }
+      await putDay(ctx, ctx.dayOf(), { lanes: ids.length === 0 ? null : JSON.stringify(ids) })
+      changed(ctx)
+      const state = await rotationState(ctx)
+      return { lanes: state.lanes, lanesBy: state.lanesBy }
+    }),
+    implement(closeDay, async (_input, ctx) => await closeTheDay(ctx)),
+    implement(muteFinding, async ({ kind }, ctx) => {
+      const saved = await muteKind(ctx, kind)
+      changed(ctx)
+      return saved
+    }),
+    implement(setSettings, async (patch, ctx) => {
+      const saved = await updateSettings(ctx, patch)
+      changed(ctx)
+      return saved
+    }),
+
+    // Memory
+    implement(remember, async ({ text }, ctx) => await addNote(ctx, text, 'silas')),
+    implement(forget, async ({ id }, ctx) => ({ removed: await removeNote(ctx, id) })),
+
+    // The widget's AI buttons (tool: false)
+    implement(fromPhoto, async ({ image, mediaType, question }, ctx) =>
+      adviseFromPhoto(ctx, { image, mediaType, question, source: 'widget' }),
+    ),
+    implement(shrink, async ({ id }, ctx) => await shrinkTask(ctx, id)),
+    implement(askInsights, async (_input, ctx) => await askForInsights(ctx)),
   ],
-  events: [updated, added],
-  alerts: [reminder],
+  events: [updated, added, taskDone, timerStarted, timeUp, timerEnded],
+  alerts: [timeUpAlert, nextUpAlert],
   jobs: [
     defineJob({
-      name: 'todo.refresh',
-      description: 'Sends todo.updated every 15 minutes.',
-      schedule: '*/15 * * * *',
+      name: 'todo.tick',
+      description:
+        "Every 30 seconds: says when a running timer's time is up, checks in ten minutes past it, and ends a block left running past twice its plan.",
+      schedule: '*/30 * * * * *',
+      // A missed tick is caught by the next: the rows say what is due.
       catchUp: false,
-      run: async (ctx) => {
-        ctx.emit(updated, await summary(ctx))
-      },
-    }),
-    defineJob({
-      name: 'todo.remind',
-      description: 'Sends the todo.reminder alert each evening hour from 6 to 10 pm.',
-      schedule: '0 18-22 * * *',
-      catchUp: false,
-      run: async (ctx) => {
-        // One alert a day (the key is the day): later runs answer "open" while it waits, send it
-        // again once a Snooze has run out, and stay quiet after Done.
-        await ctx.alerts.raise(reminder, ctx.dayOf(), {
-          text: '🔔 **To-do**: a reminder for today.',
-          buttons: [
-            [
-              { text: 'Snooze', id: 'snooze' },
-              { text: 'Done', id: 'done' },
-            ],
-          ],
-        })
-      },
+      quiet: true,
+      run: tick,
     }),
   ],
-  commands: [
-    defineCommand({
-      command: 'todo',
-      description: "To-do's status.",
-      run: async (_arg, ctx) => reply((await summary(ctx)).message),
-    }),
-  ],
+  commands: [todoCommand],
+  // A message naming one of the owner's areas gets To-do's tools (#140).
+  terms: async (ctx) => (await allAreas(ctx)).map((a) => a.name),
   migrations: new URL('../migrations/', import.meta.url),
 })
+
+/**
+ * "Shrink it": Claude's small steps (asked first, so a refusal writes nothing), added in the
+ * task's area in its place, and the original deleted, in one batch.
+ */
+async function shrinkTask(ctx: PluginContext, id: string) {
+  const task = await mustTask(ctx, id)
+  const areaName = (await allAreas(ctx)).find((a) => a.id === task.areaId)?.name ?? null
+  const today = ctx.dayOf()
+  const steps = await shrinkSteps(ctx, toTask(task, today), areaName)
+  if (steps.length === 0) throw new ActionError('no_steps', 'No smaller steps came back.', 503)
+  const now = ctx.now().getTime()
+  const rows: TaskRow[] = steps.slice(0, 3).map((s, i) => {
+    const at = new Date(now + i).toISOString()
+    return {
+      id: randomUUIDv7(),
+      title: s.title.trim().slice(0, 120),
+      areaId: task.areaId,
+      minutes: Math.min(Math.max(Math.round(s.minutes), 1), MAX_BLOCK_MINUTES),
+      note: '',
+      repeatDays: null,
+      notBefore: null,
+      status: 'open',
+      notNowOn: null,
+      notNowCount: 0,
+      skipDays: 0,
+      stuck: 0,
+      source: 'widget',
+      createdAt: at,
+      updatedAt: at,
+      doneAt: null,
+    }
+  })
+  await ctx.db.batch([
+    ctx.db.delete(tasks).where(eq(tasks.id, task.id)),
+    ...rows.map((r) => ctx.db.insert(tasks).values(r)),
+  ])
+  const at = ctx.now().toISOString()
+  for (const r of rows) ctx.emit(added, { taskId: r.id, areaId: r.areaId, at })
+  ctx.log.info({ task: task.id, steps: rows.length }, 'task shrunk')
+  changed(ctx)
+  return { steps: rows.map((r) => toTask(r, today)), removed: task.id }
+}
