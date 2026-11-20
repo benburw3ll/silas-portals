@@ -77,6 +77,32 @@ struct State {
     hub_on_fallback: bool,
     /// The token of each open window that has one (revoke_on_close).
     tokens: Tokens,
+    /// When the plain hub reopened after its browser process exited lately (#857).
+    hub_reopens: Vec<Instant>,
+}
+
+/// Why the plain hub opens (#857): the owner asked (the tray, a second launch), the shell opened
+/// it (a fall back, core coming back), or its browser process exited. Only the last is counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HubOpen {
+    Owner,
+    Shell,
+    Exited,
+}
+
+impl State {
+    /// Whether the plain hub opens for `why` at `now` (#857): after its browser process exited at
+    /// most REOPENS_MAX times within REOPENS_WITHIN, as a slot window or a kept body (#757); an
+    /// open the owner asks for, or the shell's own, is never refused and never counted.
+    fn hub_may_open(&mut self, why: HubOpen, now: Instant) -> bool {
+        why != HubOpen::Exited
+            || scene::may_reopen(
+                &mut self.hub_reopens,
+                now,
+                scene::REOPENS_MAX,
+                scene::REOPENS_WITHIN,
+            )
+    }
 }
 
 /// The token id of each open window, with its label (revoke_on_close), so a window that would not
@@ -145,11 +171,15 @@ impl Tokens {
 }
 
 fn state(app: &AppHandle) -> MutexGuard<'_, State> {
-    app.state::<Windows>()
-        .inner()
-        .0
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    lock(record(app))
+}
+
+fn record(app: &AppHandle) -> &Mutex<State> {
+    &app.state::<Windows>().inner().0
+}
+
+fn lock(record: &Mutex<State>) -> MutexGuard<'_, State> {
+    record.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub fn hwnd(w: &WebviewWindow) -> Hwnd {
@@ -241,16 +271,17 @@ pub fn core_ready(app: &AppHandle, core: Core) {
         scene::fall_back(app, scene::FallBack::Window, &e);
     }
     // Not when the fall back above opened it already.
+    let address = scene::fall_back_address(app);
     if hub_was_open
         && app.get_webview_window(HUB).is_none()
-        && let Err(e) = open_hub_window(app, Some(&core), false, scene::fall_back_address(app))
+        && let Err(e) = open_hub_window(app, Some(&core), false, address, HubOpen::Shell)
     {
         error!("could not reopen the hub: {e}");
     }
     // A hub opened on the fallback page while this ran has no token yet: it gets one now.
     let on_fallback = state(app).hub_on_fallback;
     if on_fallback && app.get_webview_window(HUB).is_some() {
-        reopen(app, HUB);
+        reopen(app, HUB, false);
     }
 }
 
@@ -322,16 +353,24 @@ pub(crate) fn revoke_on_close(w: &WebviewWindow, core: &Core, token_id: String) 
     let app = w.app_handle().clone();
     state(&app).tokens.opened(&label, token_id.clone());
     let revoke = {
-        let (app, core, id) = (app.clone(), core.clone(), token_id);
+        let (app, core, id, label) = (app.clone(), core.clone(), token_id, label.clone());
         move || {
             // Not due: revoke_early, or this window's close, took it already.
             if !state(&app).tokens.closed(&id) {
                 return;
             }
-            let (core, id) = (core.clone(), id.clone());
-            // Fails when core already went (a restart), which is fine: so did the token.
+            let (app, core, id, label) = (app.clone(), core.clone(), id.clone(), label.clone());
+            // Fails when core already went (a restart), which is fine: so did the token. A
+            // failure while the shell still talks to that core is logged (#855).
             thread::spawn(move || {
-                let _ = core.revoke(&id);
+                if let Err(e) = core.revoke(&id)
+                    && state(&app)
+                        .core
+                        .as_ref()
+                        .is_some_and(|c| c.url() == core.url())
+                {
+                    warn!("{label}: closed, and its token could not be revoked: {e}");
+                }
             });
         }
     };
@@ -358,24 +397,97 @@ pub(crate) fn token_ids(app: &AppHandle, labels: &[String]) -> Vec<String> {
 /// Revokes now each of the tokens `ids` whose window has not closed (it is still on record): a
 /// window that did not close when asked keeps nothing its page could reach core with (#758). Its
 /// close later revokes nothing twice; a revoke that fails goes back on the record for that close.
-/// Answers the labels of the windows whose tokens were taken. Not on the main thread.
-pub(crate) fn revoke_early(app: &AppHandle, ids: &[String]) -> Vec<String> {
+/// Answers the label of each window whose token was taken, with whether its revoke succeeded
+/// (#855). Not on the main thread.
+pub(crate) fn revoke_early(app: &AppHandle, ids: &[String]) -> Vec<(String, bool)> {
     // With core down its tokens went with it.
     let Some(core) = core(app) else {
         return Vec::new();
     };
-    let taken = state(app).tokens.take(ids);
-    for (id, label) in &taken {
-        let revoked = core.revoke(id);
+    revoke_taken(record(app), ids, |id| core.revoke(id))
+}
+
+/// revoke_early's work on the record, each revoke with `revoke` outside the lock. Logs labels
+/// only, never a token or its id.
+fn revoke_taken(
+    record: &Mutex<State>,
+    ids: &[String],
+    revoke: impl Fn(&str) -> Result<(), String>,
+) -> Vec<(String, bool)> {
+    let taken = lock(record).tokens.take(ids);
+    let mut answers = Vec::with_capacity(taken.len());
+    for (id, label) in taken {
+        let mut revoked = revoke(&id);
         if let Err(e) = &revoked {
             warn!("{label}: could not revoke its token: {e}");
         }
-        // It failed and the window closed during the call, finding nothing to revoke: once more.
-        if state(app).tokens.revoke_ended(id, label, revoked.is_ok()) {
-            let _ = core.revoke(id);
+        // It failed and the window closed during the call, finding nothing to revoke: once more,
+        // and only once.
+        if lock(record)
+            .tokens
+            .revoke_ended(&id, &label, revoked.is_ok())
+        {
+            revoked = revoke(&id);
+            if let Err(e) = &revoked {
+                warn!("{label}: closed, and the second try to revoke its token failed too: {e}");
+            }
         }
+        answers.push((label, revoked.is_ok()));
     }
-    taken.into_iter().map(|(_, label)| label).collect()
+    answers
+}
+
+/// Closes windows with `close` and then revokes each token on record before it for `labels`
+/// whose window has not closed (revoke_early): leave and close_focus (scene.rs) as close_all
+/// does, so a window that will not close keeps nothing its page could reach core with, and one
+/// that closes is revoked once, by its close (#855). Answers revoke_early's. Not on the main
+/// thread.
+pub(crate) fn close_revoking(
+    app: &AppHandle,
+    labels: &[String],
+    close: impl FnOnce(),
+) -> Vec<(String, bool)> {
+    close_then_revoke(record(app), labels, close, || {
+        core(app).map(|c| move |id: &str| c.revoke(id))
+    })
+}
+
+/// close_revoking's work on the record, with core's revoke from `revoker` after the close (None
+/// while core is down: its tokens went with it).
+fn close_then_revoke<R: Fn(&str) -> Result<(), String>>(
+    record: &Mutex<State>,
+    labels: &[String],
+    close: impl FnOnce(),
+    revoker: impl FnOnce() -> Option<R>,
+) -> Vec<(String, bool)> {
+    // Read before the close, so a window opened after with one of the labels keeps its own.
+    let ids = lock(record).tokens.of(labels);
+    close();
+    match revoker() {
+        Some(revoke) => revoke_taken(record, &ids, revoke),
+        None => Vec::new(),
+    }
+}
+
+/// A log line's words for revoke_early's answer (#855): each window's token revoked, or not,
+/// never "revoked" for a revoke that failed (one whose window is still open goes back on the
+/// record for its close). Labels only. An empty answer says only that nothing was revoked: none
+/// was on record, or core is down and its tokens went with it.
+pub(crate) fn revoked_words(answers: &[(String, bool)]) -> String {
+    if answers.is_empty() {
+        return "no token revoked".into();
+    }
+    let words: Vec<String> = answers
+        .iter()
+        .map(|(label, ok)| {
+            if *ok {
+                format!("{label}: its token revoked")
+            } else {
+                format!("{label}: its token could not be revoked")
+            }
+        })
+        .collect();
+    words.join("; ")
 }
 
 /// The end of a widget page's address: none for a plain widget, else its focus view laid out for
@@ -766,6 +878,11 @@ pub fn open_hub_focused(app: &AppHandle, focus: bool) {
         // The tray's hub is the plain window: a scene one closes first (ADR-0030).
         if scene::hub_open(&app) {
             scene::leave(&app);
+            // One that would not close lost its token (#855): never brought forward as the hub.
+            if scene::hub_open(&app) {
+                error!("hub: the scene's hub did not close, so the hub cannot open until it does");
+                return;
+            }
         }
         if let Some(w) = app.get_webview_window(HUB) {
             if focus {
@@ -777,8 +894,9 @@ pub fn open_hub_focused(app: &AppHandle, focus: bool) {
         if core.is_none() {
             warn!("core is down: the hub opens on the fallback page");
         }
-        if let Err(e) = open_hub_window(&app, core.as_ref(), focus, scene::fall_back_address(&app))
-        {
+        // The owner's: it opens even after the hub gave up reopening (#857).
+        let address = scene::fall_back_address(&app);
+        if let Err(e) = open_hub_window(&app, core.as_ref(), focus, address, HubOpen::Owner) {
             error!("could not open the hub: {e}");
         }
     });
@@ -792,20 +910,42 @@ pub fn open_hub_at(app: &AppHandle, address: String) {
     if scene::hub_open(app) {
         scene::leave(app);
     }
-    close_and_wait(app, app.get_webview_window(HUB).into_iter().collect());
+    // Its token goes whether or not it closes (#855).
+    let revoked = close_revoking(app, &[HUB.to_string()], || {
+        close_and_wait(app, app.get_webview_window(HUB).into_iter().collect());
+    });
+    if app.get_webview_window(HUB).is_some() {
+        error!(
+            "hub did not close ({}); the hub with the reason cannot open",
+            revoked_words(&revoked)
+        );
+        return;
+    }
     let core = state(app).core.clone();
-    if let Err(e) = open_hub_window(app, core.as_ref(), false, Some(address)) {
+    if let Err(e) = open_hub_window(app, core.as_ref(), false, Some(address), HubOpen::Shell) {
         error!("could not open the hub: {e}");
     }
 }
 
-/// The plain hub window, at `address` when it has one (a fall back's), else its home.
+/// The plain hub window, at `address` when it has one (a fall back's), else its home, unless its
+/// browser process exited too often (`why`, hub_may_open): then it stays closed, with one line
+/// logged, until the owner opens it (#857).
 fn open_hub_window(
     app: &AppHandle,
     core: Option<&Core>,
     focus: bool,
     address: Option<String>,
+    why: HubOpen,
 ) -> Result<(), String> {
+    if !state(app).hub_may_open(why, Instant::now()) {
+        error!(
+            "hub: its browser process exited more than {} times within {} s; it stays closed \
+             until it is opened from the tray",
+            scene::REOPENS_MAX,
+            scene::REOPENS_WITHIN.as_secs()
+        );
+        return Ok(());
+    }
     let minted = core.map(|c| c.mint("window:hub", &["admin"])).transpose()?;
     let token = core.zip(minted.as_ref().map(|m| m.token.as_str()));
     let url = WebviewUrl::App(address.unwrap_or_else(|| "hub.html".into()).into());
@@ -892,8 +1032,9 @@ pub(crate) fn reload_on_crash(w: &WebviewWindow) {
                         warn!("{label}: the WebView2 browser process exited; falling back");
                         return Ok(());
                     }
-                    warn!("{label}: the WebView2 browser process exited; reopening");
-                    reopen(&app, label);
+                    // What comes next is logged by what reopens it, or gives up (#857).
+                    warn!("{label}: the WebView2 browser process exited");
+                    reopen(&app, label, true);
                 }
                 Ok(())
             }));
@@ -911,10 +1052,15 @@ pub(crate) fn reload_on_crash(w: &WebviewWindow) {
 /// Closes a window and opens it again against the same core, as the same kind: the scene as the
 /// scene with a new `scene` token, a slot window as a slot window with a new token (ADR-0032), the
 /// plain hub as the hub. A focus view and a scene hub just close; the owner opens them again from
-/// the scene (ADR-0030).
-fn reopen(app: &AppHandle, label: &str) {
-    // Which window crashed: a slot window opened again meanwhile is not closed for it.
+/// the scene (ADR-0030). `exited`: its browser process went (reload_on_crash), so the plain hub's
+/// reopen is counted (#857); false when core came back.
+fn reopen(app: &AppHandle, label: &str, exited: bool) {
+    // Which window crashed: a slot window or a plain hub opened again meanwhile is not closed for
+    // it.
     let crashed = app.get_webview_window(label).map_or(0, |w| hwnd(&w));
+    // Whether it was the scene's hub then: the scene's own reopen (close_all) may forget it before
+    // the thread below runs, and it never comes back as the plain hub (#857).
+    let scene_hub = label == HUB && scene::hub_open(app);
     let (app, label) = (app.clone(), label.to_string());
     thread::spawn(move || {
         if label == scene::SCENE {
@@ -927,7 +1073,7 @@ fn reopen(app: &AppHandle, label: &str) {
             scene::reopen_card(&app, &label, crashed);
             return;
         }
-        if label == HUB && scene::hub_open(&app) {
+        if label == HUB && (scene_hub || scene::hub_open(&app)) {
             scene::leave(&app);
             return;
         }
@@ -940,7 +1086,22 @@ fn reopen(app: &AppHandle, label: &str) {
             scene::reopen_kept(&app, &label, crashed);
             return;
         }
-        close_and_wait(&app, app.get_webview_window(&label).into_iter().collect());
+        // A plain hub opened since (the owner's, a fall back's) is not the one that crashed.
+        if label == HUB
+            && app
+                .get_webview_window(HUB)
+                .is_some_and(|w| hwnd(&w) != crashed)
+        {
+            return;
+        }
+        // Its token goes whether or not it closes (#855).
+        let revoked = close_revoking(&app, std::slice::from_ref(&label), || {
+            close_and_wait(&app, app.get_webview_window(&label).into_iter().collect());
+        });
+        let stuck = app.get_webview_window(&label).is_some();
+        if stuck {
+            error!("{label} did not close ({})", revoked_words(&revoked));
+        }
         // A widget window is the scene's (a kept body raced by the scene's own reopen): never a
         // plain widget; the apply opens what the scene wants.
         if label.starts_with(WIDGET_PREFIX) {
@@ -949,9 +1110,19 @@ fn reopen(app: &AppHandle, label: &str) {
             }
             return;
         }
+        // A hub that did not close keeps its label: none opens beside it, and nothing is counted.
+        if stuck {
+            return;
+        }
+        // The plain hub: past the limit it stays closed (#857).
+        let why = if exited {
+            HubOpen::Exited
+        } else {
+            HubOpen::Shell
+        };
         let core = state(&app).core.clone();
         let address = scene::fall_back_address(&app);
-        if let Err(e) = open_hub_window(&app, core.as_ref(), false, address) {
+        if let Err(e) = open_hub_window(&app, core.as_ref(), false, address, why) {
             error!("could not reopen {label}: {e}");
         }
     });
@@ -1064,6 +1235,140 @@ mod tests {
             let again = t.revoke_ended(id, "s-0", false);
             assert_eq!(again, closes_meanwhile, "{id}");
             assert_eq!(t.closed(id), !closes_meanwhile, "{id}");
+        }
+    }
+
+    /// Core's tokens for the tests below: a revoke takes one, and one revoked twice or never
+    /// minted fails, as core's 404 does.
+    fn fake_core(ids: &[&str]) -> Mutex<HashSet<String>> {
+        Mutex::new(ids.iter().map(|id| id.to_string()).collect())
+    }
+
+    fn revoke_from(live: &Mutex<HashSet<String>>, id: &str) -> Result<(), String> {
+        if live.lock().unwrap().remove(id) {
+            Ok(())
+        } else {
+            Err("DELETE /v1/auth/tokens/<id>: 404 \"not_found\"".into())
+        }
+    }
+
+    #[test]
+    fn close_revoking_takes_the_token_of_a_hub_or_focus_view_that_will_not_close() {
+        // leave and close_focus close through close_revoking (close_then_revoke on the record):
+        // the scene's hub (`hub`, an admin token) and a focus view (`w-example`, plugin:example)
+        // that stay open when asked.
+        let record = Mutex::new(State::default());
+        let live = fake_core(&["zorbulon-hub", "zorbulon-focus", "zorbulon-next"]);
+        let revoke = |id: &str| revoke_from(&live, id);
+        for (label, id) in [("hub", "zorbulon-hub"), ("w-example", "zorbulon-focus")] {
+            lock(&record).tokens.opened(label, id.into());
+            let stays_open = || {};
+            let answer = close_then_revoke(&record, &[label.into()], stays_open, || Some(revoke));
+            assert_eq!(answer, [(label.to_string(), true)], "{label}");
+            assert!(!live.lock().unwrap().contains(id), "{label}");
+            // A leave again finds nothing left to revoke, and when the window does close at last
+            // its close revokes nothing twice (revoke_on_close finds nothing due).
+            let again = close_then_revoke(&record, &[label.into()], || {}, || Some(revoke));
+            assert_eq!(revoked_words(&again), "no token revoked");
+            assert!(!lock(&record).tokens.closed(id), "{label}");
+        }
+        // One that closes: its own close revokes it (revoke_on_close), and the revoke after takes
+        // nothing, so it is revoked once.
+        lock(&record).tokens.opened("hub", "zorbulon-next".into());
+        let closes = || {
+            if lock(&record).tokens.closed("zorbulon-next") {
+                revoke("zorbulon-next").unwrap();
+            }
+        };
+        let answer = close_then_revoke(&record, &["hub".into()], closes, || Some(revoke));
+        assert!(answer.is_empty());
+        assert!(live.lock().unwrap().is_empty());
+        // With core down (no revoker) nothing is revoked: its tokens went with it.
+        lock(&record).tokens.opened("hub", "zorbulon-gone".into());
+        let no_core = || None::<fn(&str) -> Result<(), String>>;
+        assert!(close_then_revoke(&record, &["hub".into()], || {}, no_core).is_empty());
+    }
+
+    #[test]
+    fn revoked_words_say_revoked_only_for_a_revoke_that_succeeded() {
+        // close_all's line (and leave's, close_focus's, the slot and kept ones): it drops a
+        // scene's hub and a focus view that would not close, and core refuses the focus view's
+        // revoke (its token already gone from core's side, say).
+        let record = Mutex::new(State::default());
+        let live = fake_core(&["zorbulon-hub"]);
+        lock(&record).tokens.opened("hub", "zorbulon-hub".into());
+        lock(&record)
+            .tokens
+            .opened("w-example", "zorbulon-focus".into());
+        let ids = lock(&record).tokens.of(&["hub".into(), "w-example".into()]);
+        let mut dropped = revoke_taken(&record, &ids, |id| revoke_from(&live, id));
+        dropped.sort();
+        assert_eq!(
+            revoked_words(&dropped),
+            "hub: its token revoked; w-example: its token could not be revoked"
+        );
+        // The failed one is back on the record, so the window's close revokes it.
+        assert!(lock(&record).tokens.closed("zorbulon-focus"));
+        // One whose window closes during a failed revoke is tried once more, and only once; a
+        // second failure is answered as not revoked, never as revoked.
+        lock(&record).tokens.opened("s-0", "zorbulon-again".into());
+        let tries = Mutex::new(0);
+        let fails_while_closing = |id: &str| {
+            *tries.lock().unwrap() += 1;
+            lock(&record).tokens.closed(id);
+            Err::<(), String>("connection refused".into())
+        };
+        let answer = revoke_taken(&record, &["zorbulon-again".into()], fails_while_closing);
+        assert_eq!(answer, [("s-0".to_string(), false)]);
+        assert_eq!(*tries.lock().unwrap(), 2);
+        // A second try that succeeds is answered as revoked.
+        lock(&record).tokens.opened("s-1", "zorbulon-third".into());
+        let live = fake_core(&["zorbulon-third"]);
+        let first = Mutex::new(true);
+        let fails_once_while_closing = |id: &str| {
+            if std::mem::take(&mut *first.lock().unwrap()) {
+                lock(&record).tokens.closed(id);
+                return Err("connection refused".into());
+            }
+            revoke_from(&live, id)
+        };
+        let answer = revoke_taken(
+            &record,
+            &["zorbulon-third".into()],
+            fails_once_while_closing,
+        );
+        assert_eq!(answer, [("s-1".to_string(), true)]);
+        assert!(live.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_fourth_browser_exit_in_a_minute_keeps_the_plain_hub_closed_and_no_other_open_counts() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut s = State::default();
+        let exits: Vec<bool> = [0, 10, 20, 30]
+            .map(|t| s.hub_may_open(HubOpen::Exited, at(t)))
+            .into();
+        assert_eq!(exits, [true, true, true, false]);
+        // The tray's "Open hub" (and the shell's own opens: a fall back, core coming back) opens
+        // it all the same, and counts nothing.
+        for why in [HubOpen::Owner, HubOpen::Shell] {
+            assert!(s.hub_may_open(why, at(31)), "{why:?}");
+        }
+        assert_eq!(s.hub_reopens.len(), 3);
+        // Once the first exit is a minute old it reopens after an exit again.
+        assert!(s.hub_may_open(HubOpen::Exited, at(61)));
+        // Exits spread over longer always reopen it: every 25 s for two minutes, and 21 s apart
+        // (the fourth 63 s after the first).
+        for gap in [25, 21] {
+            let mut spread = State::default();
+            for n in 0..6 {
+                let now = at(gap * n);
+                assert!(
+                    spread.hub_may_open(HubOpen::Exited, now),
+                    "exit {n}, {gap} s apart"
+                );
+            }
         }
     }
 

@@ -161,7 +161,7 @@ export const sceneFromHash = (hash: string): boolean =>
 const DESKTOP_FAULTS: Readonly<Record<string, string>> = {
   window: 'its window could not be made',
   ready: 'its page never got ready',
-  renderer: 'its renderer failed twice in a minute',
+  renderer: 'its renderer or browser process failed twice in a minute',
 }
 
 /**

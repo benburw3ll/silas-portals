@@ -222,7 +222,7 @@ describe('the fall back’s line (ADR-0039, decision 5)', () => {
   const LINES = {
     window: 'its window could not be made',
     ready: 'its page never got ready',
-    renderer: 'its renderer failed twice in a minute',
+    renderer: 'its renderer or browser process failed twice in a minute',
   }
 
   it.each(Object.entries(LINES))(

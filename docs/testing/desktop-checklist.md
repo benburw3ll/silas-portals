@@ -44,6 +44,7 @@ apps\desktop\dist\SilasPortals.exe                                              
 5. **Second launch:** starting the exe again opens the hub (or brings it forward) with the focus, and the second process exits.
 6. **Killed shell:** end `SilasPortals.exe` in Task Manager. Its `node.exe` (core) and `msedgewebview2.exe` processes are gone within a second.
 7. **Crashed renderer:** end the `msedgewebview2.exe` renderer processes (`--type=renderer` on the command line). Every window reloads, and `shell.log` says so.
+   - **Browser process** (#857): with the plain hub open from the tray, end the `msedgewebview2.exe` with no `--type=` on its command line four times within a minute. The hub comes back three times, then stays closed and `shell.log` says so in one line; the tray's Open hub opens it again.
 8. **Size and DPI:** each body shows all of its content, with no scrollbars, and its text is sharp, on every monitor (set the gate monitor to each in turn on the hub's Desktop page to check).
 9. **Start with Windows** (on the real data home only): the tray's switch adds and removes `Silas Portals` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 10. **Memory:** `powershell -File apps\desktop\scripts\measure-tree.ps1` with the shell running. ADR-0010 has the numbers to compare against.

@@ -49,9 +49,10 @@ const READY_WITHIN: Duration = Duration::from_secs(10);
 /// Two renderer failures within this fall back.
 const CRASHES_WITHIN: Duration = Duration::from_secs(60);
 /// A slot window or a kept body whose browser process went reopens at most this many times
-/// within REOPENS_WITHIN; past that it stays closed until the scene opens again (#757).
-const REOPENS_MAX: usize = 3;
-const REOPENS_WITHIN: Duration = Duration::from_secs(60);
+/// within REOPENS_WITHIN; past that it stays closed until the scene opens again (#757). The plain
+/// hub too, until the owner opens it (windows.rs, hub_may_open, #857).
+pub(crate) const REOPENS_MAX: usize = 3;
+pub(crate) const REOPENS_WITHIN: Duration = Duration::from_secs(60);
 /// The scene's hub shows once its page has loaded, or after this anyway.
 const HUB_SHOW_AFTER: Duration = Duration::from_millis(300);
 /// The hub screen's window colour before its page paints: the panel's iron, `--scene-iron` in
@@ -171,7 +172,12 @@ impl State {
 
 /// Whether a window that crashed at `now` may reopen (#757): at most `limit` reopens within
 /// `within`, counted in `history`, which keeps only that span. A refused one is not counted.
-fn may_reopen(history: &mut Vec<Instant>, now: Instant, limit: usize, within: Duration) -> bool {
+pub(crate) fn may_reopen(
+    history: &mut Vec<Instant>,
+    now: Instant,
+    limit: usize,
+    within: Duration,
+) -> bool {
     history.retain(|t| now.saturating_duration_since(*t) < within);
     if history.len() >= limit {
         return false;
@@ -775,8 +781,9 @@ fn watch_ready(app: &AppHandle, instance: u64) {
 }
 
 /// Closes every scene window: the focus view, the scene's hub, then the scene window. A window
-/// that does not close is dropped all the same, with its token revoked (#758); the slot windows
-/// and kept bodies revoke theirs as they always have (stuck, stuck_kept).
+/// that does not close is dropped all the same, with its token revoked (#758), and the log says
+/// whether each revoke succeeded (#855); the slot windows and kept bodies revoke theirs as they
+/// always have (stuck, stuck_kept).
 fn close_all(app: &AppHandle) {
     // The focus view stays the focus view until its window is gone (close_focus).
     let hub = {
@@ -803,11 +810,12 @@ fn close_all(app: &AppHandle) {
     close_kept(app);
     ws.extend(app.get_webview_window(SCENE));
     windows::close_and_wait(app, ws);
+    // Each that did not close, with whether its revoke succeeded (#855).
     let stuck = windows::revoke_early(app, &ids);
     if !stuck.is_empty() {
         error!(
-            "scene: {} did not close; dropped, with the token revoked",
-            stuck.join(", ")
+            "scene: did not close, dropped ({})",
+            windows::revoked_words(&stuck)
         );
     }
     let mut s = state(app);
@@ -848,7 +856,8 @@ pub fn close_focus_view(app: &AppHandle) {
 }
 
 /// Why the scene could not start (ADR-0039, decision 5), one per trigger: its window was not
-/// created, its page never said it was ready (twice), or its renderer failed twice in a minute.
+/// created, its page never said it was ready (twice), or its renderer or browser process failed
+/// twice in a minute.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FallBack {
     Window,
@@ -985,12 +994,14 @@ fn focus_label(app: &AppHandle) -> Option<String> {
 
 /// Closes the focus view. Its window stays the focus view (fit capped) until it is gone, so a
 /// fit landing during the close places nothing; a window still there after the wait is an
-/// error, so no second one opens beside it.
+/// error, so no second one opens beside it, and its token is revoked all the same (#855).
 fn close_focus(app: &AppHandle) -> Result<(), String> {
     let Some(label) = focus_label(app) else {
         return Ok(());
     };
-    windows::close_and_wait(app, app.get_webview_window(&label).into_iter().collect());
+    let revoked = windows::close_revoking(app, std::slice::from_ref(&label), || {
+        windows::close_and_wait(app, app.get_webview_window(&label).into_iter().collect());
+    });
     let stuck = app.get_webview_window(&label).is_some();
     let mut s = state(app);
     if !stuck {
@@ -1001,7 +1012,10 @@ fn close_focus(app: &AppHandle) -> Result<(), String> {
         s.page_ask = None;
     }
     if stuck {
-        Err(format!("{label} did not close"))
+        Err(format!(
+            "{label} did not close ({})",
+            windows::revoked_words(&revoked)
+        ))
     } else {
         Ok(())
     }
@@ -1548,15 +1562,21 @@ pub fn leave(app: &AppHandle) {
     // Left with the keyboard (Escape, the close control): it goes back to the scene, whose page
     // puts it on the gate's control; left by clicking another app, the keyboard stays there.
     let back = held && has_foreground(hub.clone());
-    windows::close_and_wait(app, hub.into_iter().collect());
-    if let Some(stuck) = app.get_webview_window(HUB) {
-        // Never left open unseen with its admin token (#479): once more, and if it is still
-        // there it stays the scene's hub, so the next way of leaving closes it again.
-        windows::close_and_wait(app, vec![stuck]);
-        if app.get_webview_window(HUB).is_some() {
-            error!("scene: the hub window did not close; it stays the scene's to close again");
-            state(app).hub = true;
+    // Never left open unseen with its admin token (#479, #855): closed, once more if it is still
+    // there, and its token revoked whether or not it closed.
+    let revoked = windows::close_revoking(app, &[HUB.to_string()], || {
+        windows::close_and_wait(app, hub.into_iter().collect());
+        if let Some(stuck) = app.get_webview_window(HUB) {
+            windows::close_and_wait(app, vec![stuck]);
         }
+    });
+    if app.get_webview_window(HUB).is_some() {
+        // It stays the scene's hub, so the next way of leaving closes it again.
+        error!(
+            "scene: the hub window did not close ({}); it stays the scene's to close again",
+            windows::revoked_words(&revoked)
+        );
+        state(app).hub = true;
     }
     apply(app);
     if back && let Some(scene) = app.get_webview_window(SCENE) {
@@ -1710,10 +1730,13 @@ fn open_card(
 /// A slot window that did not close when asked: it stays tracked, so no second one opens for its
 /// slot, and its token is revoked now, so a page left behind can reach nothing (#479).
 fn stuck(app: &AppHandle, label: &str, card: Option<&OpenCard>) {
-    error!("scene: the slot window {label} did not close; it stays tracked, its token revoked");
-    if let Some(card) = card {
-        windows::revoke_early(app, std::slice::from_ref(&card.token));
-    }
+    let revoked = card
+        .map(|c| windows::revoke_early(app, std::slice::from_ref(&c.token)))
+        .unwrap_or_default();
+    error!(
+        "scene: the slot window {label} did not close; it stays tracked ({})",
+        windows::revoked_words(&revoked)
+    );
 }
 
 /// Shows a slot window without activating it, unless the scene is hidden (the hotkey) or off.
@@ -2123,10 +2146,15 @@ pub fn flow_kept(app: &AppHandle) {
 /// A kept window that did not close when asked: it stays tracked, so no second one opens with
 /// its label, and its token is revoked now, so a page left behind can reach nothing.
 fn stuck_kept(app: &AppHandle, label: &str, k: &OpenKept) {
-    error!("scene: the kept window {label} did not close; it stays tracked, its token revoked");
-    if let Some(token) = &k.token {
-        windows::revoke_early(app, std::slice::from_ref(token));
-    }
+    let revoked = k
+        .token
+        .as_ref()
+        .map(|t| windows::revoke_early(app, std::slice::from_ref(t)))
+        .unwrap_or_default();
+    error!(
+        "scene: the kept window {label} did not close; it stays tracked ({})",
+        windows::revoked_words(&revoked)
+    );
 }
 
 /// Closes every kept window (their tokens go with them): core gone, a fall back, the scene
