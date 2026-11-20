@@ -62,9 +62,19 @@ export class WhoopError extends Error {
 
 export type Fetch = typeof fetch
 
+/**
+ * A stored secret, or null when there's none or it can't be read: a corrupt one is "not set up",
+ * never a SyntaxError, whose message would carry the secret's first characters.
+ */
 const parseJson = <T extends z.ZodType>(schema: T, raw: string | null): z.infer<T> | null => {
   if (raw === null) return null
-  const r = schema.safeParse(JSON.parse(raw))
+  let json: unknown
+  try {
+    json = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  const r = schema.safeParse(json)
   return r.success ? r.data : null
 }
 

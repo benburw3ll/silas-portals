@@ -508,6 +508,23 @@ describe('signing in (whoop.connect)', () => {
     expect(s.secrets.has('tokens')).toBe(false)
   })
 
+  it('reads a stored secret it can’t parse as not set up, and never logs it', async () => {
+    const whoop = fakeWhoop(golden('empty.api.json') as ApiScenario)
+    const corrupt = ['not', 'json', fake('tokens')].join(' ')
+    const s = setup(whoop.http, { seed: { tokens: corrupt, client: CLIENT } })
+    expect(await s.plugin.status?.(s.make().ctx)).toEqual({
+      state: 'needs-setup',
+      step: CONNECT_STEP,
+    })
+    await s.job('whoop.fetch')
+    expect(await s.call('whoop.dashboard')).toMatchObject({
+      connected: false,
+      snapshot: { status: 'not_connected' },
+    })
+    expect(whoop.calls).toEqual([])
+    expect(s.lines.join('\n')).not.toContain(fake('tokens'))
+  })
+
   it('needs the client settings first', async () => {
     const s = setup(fakeWhoop(golden('empty.api.json') as ApiScenario).http, {
       seed: {},
