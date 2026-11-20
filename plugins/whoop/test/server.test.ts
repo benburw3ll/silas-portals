@@ -425,6 +425,63 @@ describe('signing in (whoop.connect)', () => {
     })
   })
 
+  it('keeps a sign-in stored while a refresh of the old tokens was out', async () => {
+    const soon = JSON.stringify({
+      ...JSON.parse(farTokens()),
+      expires_at: '2026-03-10T15:04:00.000Z',
+    })
+    const whoop = fakeWhoop(golden('typical.api.json') as ApiScenario, {
+      token: () => tokenReply(),
+    })
+    // The old tokens' refresh hangs until the sign-in's code is exchanged, then WHOOP renews them.
+    const refresh: { answer: (() => void) | null } = { answer: null }
+    let exchanged = false
+    const http: Fetch = (input, init) => {
+      const body = typeof init?.body === 'string' ? init.body : ''
+      if (input === TOKEN_URL && body.includes('grant_type=refresh_token')) {
+        return new Promise((resolve) => {
+          refresh.answer = () => {
+            resolve(tokenReply({ access_token: fake('access3'), refresh_token: fake('refresh3') }))
+          }
+        })
+      }
+      if (input === TOKEN_URL) exchanged = true
+      return whoop.http(input, init)
+    }
+    const s = setup(http, {
+      seed: { tokens: soon, client: CLIENT },
+      loopback: () => ({ code: 'code-123' }),
+    })
+    // ctx.secrets.rotate in turn across contexts, as core's store runs it.
+    let queue: Promise<unknown> = Promise.resolve()
+    const inTurn = (c: ReturnType<typeof s.make>) => {
+      const rotate = c.ctx.secrets.rotate.bind(c.ctx.secrets)
+      c.ctx.secrets.rotate = (name, next) => {
+        const mine = queue.catch(() => undefined).then(() => rotate(name, next))
+        queue = mine
+        return mine
+      }
+      return c
+    }
+    const fetchJob = s.plugin.jobs.find((j) => j.name === 'whoop.fetch')
+    const connectAction = s.plugin.actions.find((a) => a.contract.name === 'whoop.connect')
+    const scheduled = fetchJob?.run(inTurn(s.make()).job)
+    await vi.waitFor(() => {
+      expect(refresh.answer).not.toBeNull()
+    })
+    const connecting = connectAction?.run({}, inTurn(s.make()).ctx)
+    await vi.waitFor(() => {
+      expect(exchanged).toBe(true)
+    })
+    refresh.answer?.()
+    await scheduled
+    expect(await connecting).toMatchObject({ connected: true })
+    expect(JSON.parse(s.secrets.get('tokens') ?? '{}')).toMatchObject({
+      access_token: fake('access2'),
+      refresh_token: fake('refresh2'),
+    })
+  })
+
   it('reports what WHOOP said when the sign-in is refused', async () => {
     const s = setup(fakeWhoop(golden('empty.api.json') as ApiScenario).http, {
       seed: { client: CLIENT },

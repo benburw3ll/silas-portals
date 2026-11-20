@@ -129,7 +129,10 @@ export async function exchangeCode(
     client_id: client.client_id,
     client_secret: client.client_secret,
   })
-  await ctx.secrets.set(TOKENS_SECRET, JSON.stringify(saved(reply, null, ctx.now())))
+  // Through rotate, in turn with refreshes: a refresh of the old tokens that was out when the
+  // sign-in came would otherwise write them over the new ones when it lands.
+  const tokens = JSON.stringify(saved(reply, null, ctx.now()))
+  await ctx.secrets.rotate(TOKENS_SECRET, () => Promise.resolve(tokens))
   ctx.log.info({}, 'WHOOP sign-in stored')
 }
 
