@@ -132,7 +132,11 @@ export function AutomationDetails({ a }: { a: AutomationView }) {
 
 /** Core names a condition by its place in the spec ("conditions.0"); the owner counts from 1. */
 const words = (text: string) =>
-  text.replace(/\bconditions\.(\d+)/g, (_m, n: string) => `condition ${String(Number(n) + 1)}`)
+  // Only core's own references: not a payload path such as "weather.conditions.2".
+  text.replace(
+    /(?<![\w."])conditions\.(\d+)(?!\w|\.\w)/g,
+    (_m, n: string) => `condition ${String(Number(n) + 1)}`,
+  )
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 /** #158's explanation: whether it would fire now, and each condition with why. */
