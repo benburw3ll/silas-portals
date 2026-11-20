@@ -88,8 +88,10 @@ const statusLine = (
   if (s.status === 'ok') return { text: syncedText(s.updated_at, now, timeZone), tone: null }
   const good = shown(s)
   if (good === null) return { text: "● Can't reach WHOOP: retrying", tone: 'neutral' }
+  // formatAge says "just now" under a minute, which takes no "ago".
+  const age = formatAge(now - Date.parse(good.updated_at))
   return {
-    text: `● Offline: last data ${formatAge(now - Date.parse(good.updated_at))} ago`,
+    text: `● Offline: last data ${age === 'just now' ? age : `${age} ago`}`,
     tone: 'warn',
   }
 }
