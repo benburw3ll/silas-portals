@@ -1475,8 +1475,15 @@ fn focus_check(app: &AppHandle, portal: &str) -> Value {
         && app.get_webview_window(&label).map(|w| hwnd(&w)) == Some(h);
     let refused = scene::request_focus(app, Some("zorbulon"), false).is_err()
         && scene::focus_plugin(app).as_deref() == Some(portal);
+    // The hotkey's command hides the open body with the rest of the desktop, and shows it again.
+    windows::toggle_widgets(app);
+    sleep(Duration::from_millis(400));
+    let hid = h != 0 && !probe::is_visible(h);
+    windows::toggle_widgets(app);
+    sleep(Duration::from_millis(600));
+    let hides = hid && probe::is_visible(h);
     json!({
-        "ok": opened.is_ok() && fitted && owned && above && at_rect && same && refused,
+        "ok": opened.is_ok() && fitted && owned && above && at_rect && same && refused && hides,
         "portal": portal,
         "opened": opened.err().unwrap_or_else(|| "yes".into()),
         "fitted": fitted,
@@ -1485,6 +1492,7 @@ fn focus_check(app: &AppHandle, portal: &str) -> Value {
         "atFocusRect": at_rect,
         "sameAgainChangesNothing": same,
         "unknownRefused": refused,
+        "hidesWithTheDesktop": hides,
     })
 }
 

@@ -843,7 +843,9 @@ pub fn toggle_widgets(app: &AppHandle) {
             continue; // it shows itself once fitted, if widgets are showing by then
         }
         if hidden {
-            let _ = w.hide();
+            // Built hidden and shown with show_no_activate (place), so Tauri still thinks it is
+            // hidden and its hide() does nothing: the body stayed on the desktop the hotkey hid.
+            win::subclass::hide_now(hwnd(&w));
         } else {
             win::subclass::show_no_activate(hwnd(&w));
             let _ = w.eval(format!("dispatchEvent(new Event('{SHOWN_EVENT}'))"));
