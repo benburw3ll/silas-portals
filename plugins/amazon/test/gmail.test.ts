@@ -46,7 +46,7 @@ function fakeGmail(mails: Mail[], opts: { refuse?: boolean } = {}) {
     const url = input instanceof Request ? input.url : String(input)
     asked.push(url)
     if (url === TOKEN_URL) {
-      const form = new URLSearchParams(String(init?.body))
+      const form = new URLSearchParams(typeof init?.body === 'string' ? init.body : '')
       forms.push(form)
       if (opts.refuse === true) {
         return Promise.resolve(new Response('{"error":"invalid_grant"}', { status: 400 }))

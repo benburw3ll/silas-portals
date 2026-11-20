@@ -316,7 +316,7 @@ export const parseOrderEmail = (email: OrderEmail): ParsedEmail => {
       if (ev.text !== '' && !GENERIC.test(ev.text)) current?.words.push(ev.text)
       continue
     }
-    if (current === null || current.asin !== ev.asin) {
+    if (current?.asin !== ev.asin) {
       current = { asin: ev.asin, orderId: lastId, names: [], alts: [], words: [] }
       blocks.push(current)
     }
