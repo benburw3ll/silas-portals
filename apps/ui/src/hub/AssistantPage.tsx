@@ -146,35 +146,34 @@ const TONE_TEXT: Record<CoachTone, string> = {
 function NameCard({ draft, setDraft }: DraftProps) {
   return (
     <Card title="Name, tone and voice" accent="gold">
-      <div className={styles.row}>
-        <label className={styles.field}>
-          Name
-          <input
-            maxLength={64}
-            value={draft.name}
-            onChange={(e) => {
-              setDraft({ ...draft, name: e.currentTarget.value })
-            }}
-          />
-        </label>
-        <label className={styles.field}>
-          Tone
-          <select
-            value={draft.coach.tone}
-            onChange={(e) => {
-              const value = e.currentTarget.value
-              const tone = COACH_TONES.find((t) => t === value) ?? draft.coach.tone
-              setDraft({ ...draft, coach: { ...draft.coach, tone } })
-            }}
-          >
-            {COACH_TONES.map((tone) => (
-              <option key={tone} value={tone}>
-                {TONE_TEXT[tone]}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      {/* One per line: a tone's whole sentence fits (#907). */}
+      <label className={styles.field}>
+        Name
+        <input
+          maxLength={64}
+          value={draft.name}
+          onChange={(e) => {
+            setDraft({ ...draft, name: e.currentTarget.value })
+          }}
+        />
+      </label>
+      <label className={styles.field}>
+        Tone
+        <select
+          value={draft.coach.tone}
+          onChange={(e) => {
+            const value = e.currentTarget.value
+            const tone = COACH_TONES.find((t) => t === value) ?? draft.coach.tone
+            setDraft({ ...draft, coach: { ...draft.coach, tone } })
+          }}
+        >
+          {COACH_TONES.map((tone) => (
+            <option key={tone} value={tone}>
+              {TONE_TEXT[tone]}
+            </option>
+          ))}
+        </select>
+      </label>
       <label className={styles.field}>
         Voice (optional): how it sounds, in your words
         <textarea
@@ -532,7 +531,7 @@ function TelegramCard() {
       {t !== undefined && (
         <ul className={styles.list}>
           <li>
-            <span>Core’s bot</span>
+            <span>State</span>
             <span>{t.mode === 'on' ? (STATE_TEXT[t.state] ?? t.state) : 'Off'}</span>
           </li>
           {t.reason !== null && (
@@ -722,6 +721,8 @@ function AlertsCard() {
 const weekday = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, {
     weekday: 'short',
+    day: 'numeric',
+    month: 'short',
     timeZone: 'UTC',
   })
 
@@ -741,9 +742,7 @@ function DaysCard() {
       {daily.data?.days.map((d) => (
         <div key={d.day} className={styles.group} role="group" aria-label={d.day}>
           <div className={styles.groupHead}>
-            <b>
-              {d.live ? 'Today' : weekday(d.day)} {d.day}
-            </b>
+            <b>{d.live ? 'Today' : weekday(d.day)}</b>
             {d.live && <span className={styles.muted}>so far</span>}
           </div>
           {d.lines.length > 0 ? (
