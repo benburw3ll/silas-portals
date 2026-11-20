@@ -16,7 +16,9 @@ export const manifest = defineManifest({
   version: '0.1.0',
   description: 'Progress photo check-ins with an AI review and scores, plus an inspiration board.',
   apiVersion: SDK_API_VERSION,
-  scene: { glyph: 'frame' },
+  // Its own line view (#942): the trend in numbers on the console's tile and the Portals page,
+  // falling back to the daily line's words before there is a trend.
+  scene: { glyph: 'frame', glance: [{ id: 'line', label: 'Body trend', shape: 'line' }] },
   keywords: ['progress photo', 'body', 'inspiration', 'pose', 'progress', 'body change'],
   // Weight's history, for each week's average weight in body change over time (#942), through
   // core only; when Weight is off, the check-ins' own weights are used.

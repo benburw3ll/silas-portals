@@ -16,6 +16,7 @@ import {
   isImageBlobType,
   READY,
   type CommandReply,
+  type GlanceHook,
   type PluginContext,
 } from '@silas/sdk'
 import { and, asc, desc, eq, isNotNull, lt } from 'drizzle-orm'
@@ -941,9 +942,24 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     }
   }
 
+  /**
+   * The line view (#942): the trend in numbers, as physique.progress has it, so the console's tile
+   * and the hub's Portals page show body change without opening the body. Before there is a
+   * trend, the daily line's words, as the free line view showed them; with neither, core's
+   * "No data yet". No AI: the line is built from the tables and Weight's history.
+   */
+  const glance: GlanceHook = async (viewId, ctx) => {
+    if (viewId !== 'line') return null
+    const day = ctx.dayOf(ctx.now())
+    const { line } = await loadProgress(ctx, { asOf: day })
+    const words = line !== '' ? line : await dailyLine(day, ctx)
+    return words === null ? null : { value: words, state: '', tone: 'neutral' }
+  }
+
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    glance,
     // Nothing to connect: it works on an empty home (#206).
     status: () => READY,
     actions: [
