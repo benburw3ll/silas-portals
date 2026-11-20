@@ -20,6 +20,7 @@ import {
   type CompactLine,
 } from '@silas/ui'
 import {
+  Fragment,
   useEffect,
   useRef,
   useState,
@@ -452,16 +453,41 @@ function RoomRow(props: {
       </div>
       {open && (
         <div role="group" aria-label={`${r.name} lights and scenes`} style={{ marginTop: 8 }}>
-          {r.lights.map((l) => (
-            <LightRow
-              key={l.id}
-              light={l}
-              onPick={() => {
-                setPicking({ kind: 'light', id: l.id })
-              }}
-              set={set}
-            />
-          ))}
+          {r.lights.map((l) => {
+            const picked = pickLight?.id === l.id
+            return (
+              <Fragment key={l.id}>
+                <LightRow
+                  light={l}
+                  picking={picked}
+                  onPick={() => {
+                    setPicking(picked ? null : { kind: 'light', id: l.id })
+                  }}
+                  set={set}
+                />
+                {/* A bulb's picker sits under its own row (#847). */}
+                {picked && (
+                  <Picker
+                    name={l.name}
+                    kind={l.kind}
+                    ct={l.ct}
+                    start={{
+                      hue: l.hue ?? 8000,
+                      sat: l.sat ?? 140,
+                      ct: l.ctNow ?? 366,
+                      bri: l.bri ?? 254,
+                    }}
+                    onApply={(state) => {
+                      set({ kind: 'light', id: l.id, ...state })
+                    }}
+                    onClose={() => {
+                      setPicking(null)
+                    }}
+                  />
+                )}
+              </Fragment>
+            )
+          })}
           {r.scenes.length > 0 && (
             <>
               <div style={{ ...muted, fontWeight: 600, margin: '10px 2px 4px' }}>SCENES</div>
@@ -511,25 +537,6 @@ function RoomRow(props: {
               start={{ hue: 8000, sat: 140, ct: 366, bri: r.bri ?? 254 }}
               onApply={(state) => {
                 set({ kind: 'room', id: r.id, ...state })
-              }}
-              onClose={() => {
-                setPicking(null)
-              }}
-            />
-          )}
-          {pickLight !== undefined && (
-            <Picker
-              name={pickLight.name}
-              kind={pickLight.kind}
-              ct={pickLight.ct}
-              start={{
-                hue: pickLight.hue ?? 8000,
-                sat: pickLight.sat ?? 140,
-                ct: pickLight.ctNow ?? 366,
-                bri: pickLight.bri ?? 254,
-              }}
-              onApply={(state) => {
-                set({ kind: 'light', id: pickLight.id, ...state })
               }}
               onClose={() => {
                 setPicking(null)
@@ -646,7 +653,13 @@ function BrightnessBar(props: {
   )
 }
 
-function LightRow(props: { light: Light; onPick: () => void; set: (input: ApplyInput) => void }) {
+function LightRow(props: {
+  light: Light
+  /** Its picker is open under it: the row is edged, and the swatch closes it. */
+  picking: boolean
+  onPick: () => void
+  set: (input: ApplyInput) => void
+}) {
   const { light: l } = props
   const ring = useFocusRing()
   return (
@@ -655,10 +668,11 @@ function LightRow(props: { light: Light; onPick: () => void; set: (input: ApplyI
         display: 'flex',
         alignItems: 'center',
         gap: 6,
-        padding: '3px 10px 3px 6px',
+        padding: '2px 9px 2px 5px',
         marginTop: 3,
         borderRadius: 10,
         background: 'var(--wb-track)',
+        border: `1px solid ${props.picking ? 'var(--wb-control-border)' : 'transparent'}`,
       }}
     >
       {/* The swatch opens the picker: a 28 px target around a 16 px dot (#846). */}
@@ -666,6 +680,7 @@ function LightRow(props: { light: Light; onPick: () => void; set: (input: ApplyI
         type="button"
         title="Colour"
         aria-label={`${l.name} colour`}
+        aria-expanded={props.picking}
         disabled={!l.reachable}
         onClick={props.onPick}
         {...ring.focus}
@@ -710,6 +725,38 @@ function LightRow(props: { light: Light; onPick: () => void; set: (input: ApplyI
   )
 }
 
+/** A colour as "#rrggbb", as `colourName` reads one. */
+const hexOf = (c: readonly number[]) =>
+  `#${c
+    .map((v) =>
+      Math.max(0, Math.min(255, Math.round(v)))
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`
+
+/** One arrow press on the colour pad: a 36th of the hues, or a 20th of the saturation. */
+const HUE_STEP = 1820
+const SAT_STEP = 13
+type HueSat = { hue: number; sat: number }
+/** What a key does to the pad's colour, or null for a key it leaves alone. */
+function padStep(key: string, at: HueSat): HueSat | null {
+  const hue = (by: number) => ({ ...at, hue: Math.max(0, Math.min(65535, at.hue + by)) })
+  const sat = (by: number) => ({ ...at, sat: Math.max(0, Math.min(254, at.sat + by)) })
+  if (key === 'ArrowRight') return hue(HUE_STEP)
+  if (key === 'ArrowLeft') return hue(-HUE_STEP)
+  if (key === 'ArrowUp') return sat(SAT_STEP)
+  if (key === 'ArrowDown') return sat(-SAT_STEP)
+  return null
+}
+
+/** The picker's two tabs: the one showing is pressed, in the neutral look. */
+const pressed: CSSProperties = {
+  background: 'var(--wb-control-hover-bg)',
+  borderColor: 'var(--wb-text-secondary)',
+}
+const unpressed: CSSProperties = { color: 'var(--wb-text-secondary)' }
+
 const RAINBOW = [0, 10923, 21845, 32768, 43690, 54613, 65535].map((h) => rgb(hsRgb(h, 254)))
 /** Saturation 0: the top of the colour pad. */
 const UNSATURATED = rgb(hsRgb(0, 0))
@@ -730,6 +777,8 @@ function Picker(props: {
   const [hs, setHs] = useState({ hue: props.start.hue, sat: props.start.sat })
   const [ct, setCt] = useState(Math.max(range.min, Math.min(range.max, props.start.ct)))
   const [bri, setBri] = useState(props.start.bri)
+  // Whether a key moved the pad since the last colour was sent.
+  const keyed = useRef(false)
   const pick = (e: PointerEvent<HTMLDivElement>, done: boolean) => {
     if (!done && e.buttons !== 1) return
     const box = e.currentTarget.getBoundingClientRect()
@@ -745,7 +794,7 @@ function Picker(props: {
       role="group"
       aria-label={`Colour for ${props.name}`}
       style={{
-        marginTop: 10,
+        margin: '6px 0 8px',
         padding: 12,
         borderRadius: 14,
         background: 'var(--wb-track)',
@@ -769,31 +818,30 @@ function Picker(props: {
         </Button>
       </div>
       {hasColour && hasWhite && (
+        // Which of the two is showing is a pressed neutral button: gold is the main action's.
         <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
-          <Button
-            variant={tab === 'color' ? 'primary' : 'default'}
-            onClick={() => {
-              setTab('color')
-            }}
-          >
-            Colour
-          </Button>
-          <Button
-            variant={tab === 'white' ? 'primary' : 'default'}
-            onClick={() => {
-              setTab('white')
-            }}
-          >
-            White
-          </Button>
+          {(['color', 'white'] as const).map((t) => (
+            <Button
+              key={t}
+              aria-pressed={tab === t}
+              style={tab === t ? pressed : unpressed}
+              onClick={() => {
+                setTab(t)
+              }}
+            >
+              {t === 'color' ? 'Colour' : 'White'}
+            </Button>
+          ))}
         </div>
       )}
       {tab === 'color' && hasColour && (
         <div
           role="slider"
           aria-label="Colour"
-          aria-valuetext={`hue ${String(hs.hue)}, saturation ${String(hs.sat)}`}
+          aria-valuetext={`${colourName(hexOf(hsRgb(hs.hue, hs.sat)))}, ${String(Math.round((hs.sat / 254) * 100))}% saturation`}
           aria-valuenow={hs.hue}
+          aria-valuemin={0}
+          aria-valuemax={65535}
           tabIndex={0}
           onPointerDown={(e) => {
             pick(e, false)
@@ -803,6 +851,20 @@ function Picker(props: {
           }}
           onPointerUp={(e) => {
             pick(e, true)
+          }}
+          // The arrows move the pad, left and right the hue, up and down the saturation; the
+          // colour is sent once, when the key comes up, as the brightness bar does (#847).
+          onKeyDown={(e) => {
+            const next = padStep(e.key, hs)
+            if (next === null) return
+            e.preventDefault()
+            setHs(next)
+            keyed.current = true
+          }}
+          onKeyUp={() => {
+            if (!keyed.current) return
+            keyed.current = false
+            props.onApply({ ...hs, on: true })
           }}
           style={{
             position: 'relative',
@@ -847,7 +909,7 @@ function Picker(props: {
         </label>
       )}
       <label style={{ ...muted, display: 'block' }}>
-        Brightness
+        Brightness · <Num>{`${String(Math.max(1, Math.round((bri / 254) * 100)))}%`}</Num>
         <Slider
           label="Brightness"
           min={1}
