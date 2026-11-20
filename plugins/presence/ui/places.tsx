@@ -91,7 +91,9 @@ export function PlacesCard({ offline }: { offline: boolean }) {
   // The place whose Delete is asking once more (#854); one at a time.
   const [deleting, setDeleting] = useState<string | null>(null)
   const input = inputOf(draft)
-  const failed = [save, remove].find((m) => m.isError)?.error
+  // The latest change's failure only (#922): a line from an earlier one goes once a later
+  // change, of any kind, has been made.
+  const failed = [save, remove].reduce((a, b) => (b.submittedAt > a.submittedAt ? b : a)).error
   const set = (patch: Partial<Draft>) => {
     setDraft({ ...draft, ...patch })
   }
@@ -263,7 +265,7 @@ export function PlacesCard({ offline }: { offline: boolean }) {
           )}
         </p>
       </form>
-      {failed === undefined ? null : (
+      {failed === null ? null : (
         <p role="alert" style={{ ...line, color: 'var(--wb-tone-warn-to)' }}>
           That didn&apos;t work: {failed.message}
         </p>

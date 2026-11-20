@@ -81,7 +81,9 @@ export default function PresenceWidget() {
   const pause = useAction(setPaused, refresh)
   const wipe = useAction(forget, refresh)
   const [confirming, setConfirming] = useState(false)
-  const failed = [pause, wipe].find((m) => m.isError)?.error
+  // The latest change's failure only (#922): a line from an earlier one goes once a later
+  // change, of any kind, has been made.
+  const failed = [pause, wipe].reduce((a, b) => (b.submittedAt > a.submittedAt ? b : a)).error
 
   const time = (at: string) =>
     new Date(at).toLocaleString(undefined, {
@@ -148,7 +150,7 @@ export default function PresenceWidget() {
           </p>
         )}
       </Card>
-      {failed === undefined ? null : (
+      {failed === null ? null : (
         <p role="alert" style={{ ...line, color: 'var(--wb-tone-warn-to)' }}>
           That didn&apos;t work: {failed.message}
         </p>
