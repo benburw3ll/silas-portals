@@ -285,6 +285,35 @@ describe('the Ring plugin', () => {
     ])
   })
 
+  it('never marks a sign-in stored while a refused call was out as refused', async () => {
+    const s = setup()
+    const ctx = s.make()
+    await s.job('ring.poll').run(ctx.job)
+    const old = s.ring.apis[0]
+    if (old === undefined) throw new Error('no client')
+    const out: { refuse: (() => void) | null } = { refuse: null }
+    old.getCameras = () =>
+      new Promise<never>((_, reject) => {
+        out.refuse = () => {
+          reject(
+            new Error('Refresh token is not valid.  Unable to authenticate with Ring servers.'),
+          )
+        }
+      })
+    const poll = s.job('ring.poll').run(ctx.job)
+    await vi.waitFor(() => {
+      expect(out.refuse).not.toBeNull()
+    })
+    // A sign-in stores a new token; then Ring refuses the old client's call.
+    s.secrets.set('token', tokenJson(TOKEN_2, T0))
+    out.refuse?.()
+    await poll
+
+    await s.job('ring.poll').run(ctx.job)
+    expect(s.ring.made).toEqual([TOKEN_1, TOKEN_2])
+    expect((await s.db.select().from(t.state))[0]?.connection).toBe('ok')
+  })
+
   it('asks a home that never had Ring to connect, with no alert; a sign-in lost later alerts', async () => {
     const s = setup()
     s.secrets.delete('token')
