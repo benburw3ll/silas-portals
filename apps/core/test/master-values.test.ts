@@ -46,4 +46,14 @@ describe('a want taken back out', () => {
       MasterSettingError,
     )
   })
+
+  it('refuses a want named like an object’s own property as it refuses any other unknown one', async () => {
+    const masters = await store()
+    for (const field of ['constructor', 'toString', '__proto__']) {
+      await expect(
+        masters.update(zorbwant, { wants: JSON.parse(`{"${field}": 1}`) as Record<string, 1> }),
+      ).rejects.toThrow(new MasterSettingError(`"${field}" isn't one of its wants`))
+    }
+    expect(masters.values('zorbwant').wants).toEqual({})
+  })
 })

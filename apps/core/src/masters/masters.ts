@@ -566,7 +566,8 @@ function patched(
   const next = structuredClone(values)
   const shape = (master.wants?.shape ?? {}) as Record<string, z.ZodType>
   for (const [field, value] of Object.entries(patch.wants ?? {})) {
-    const schema = shape[field]
+    // Own fields only: "constructor" or "toString" would find the object's own methods.
+    const schema = Object.hasOwn(shape, field) ? shape[field] : undefined
     if (schema === undefined) throw new MasterSettingError(`"${field}" isn't one of its wants`)
     // `null` takes the owner's value back out, so it isn't checked against the want: a switch
     // want (`z.boolean().default(false)`) never takes null itself.
