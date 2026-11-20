@@ -10,7 +10,7 @@ The widget (`ui/index.tsx`) shows the first camera, as v0.1's did (#357, `docs/d
 - **Snapshot** wakes the camera for a new snapshot now (`ring.takeSnapshot`), saying "Waking the camera for a new snapshot…" meanwhile.
 - **History** shows all the events, the same as "View all".
 
-When Ring is down its note, and when Ring refuses the stored sign-in (or none is stored) the sign-in card, takes the snapshot's place. Folded, the widget is its compact line: the battery and the latest event, or "Quiet".
+When Ring is down its note, and when Ring refuses the stored sign-in (or none is stored) the sign-in card, takes the snapshot's place. Its one-line words (`compact`, #295; nothing draws them since ADR-0039, when the rail's `line` glance took that place) are the battery and the latest event, or "Quiet".
 
 In the desktop scene (#388) its orb is the `door` glyph and its glance view `still` is the latest still: the first camera's snapshot blob, the caption the widget shows and the latest event, built by `latestStill` in `glance.ts`, which the widget's caption uses too. Never live view or a clip.
 

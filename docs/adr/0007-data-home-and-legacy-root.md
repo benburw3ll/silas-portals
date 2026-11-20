@@ -8,7 +8,7 @@
 
 ## Context
 
-v0.1 hard-codes `C:\Users\Ben\widgetbutler`, `C:\Users\Ben\Documents` and `America/Chicago` in many places. The repo checkout doubles as the install folder, and `data\` and `secrets\` live inside it. Parallel Claude sessions in separate worktrees need data that is isolated from Benny's real data. The app identifier and data folder are effectively permanent once an installed build exists: autostart, updater, signing and Credential Manager entries all key off them.
+v0.1 hard-codes `<user folder>\widgetbutler`, `<user folder>\Documents` and a time zone in many places. The repo checkout doubles as the install folder, and `data\` and `secrets\` live inside it. Parallel Claude sessions in separate worktrees need data that is isolated from the owner's real data. The app identifier and data folder are effectively permanent once an installed build exists: autostart, updater, signing and Credential Manager entries all key off them.
 
 ## Decision
 
@@ -30,7 +30,7 @@ v0.1 hard-codes `C:\Users\Ben\widgetbutler`, `C:\Users\Ben\Documents` and `Ameri
 ## Consequences
 
 - The same build works for any Windows user, and worktrees can't damage real data.
-- Benny's environment needs `WIDGETBUTLER_LEGACY_ROOT=C:\Users\Ben\widgetbutler` until M8.
+- The owner's environment needs `WIDGETBUTLER_LEGACY_ROOT=<user folder>\widgetbutler` until M8.
 
 ## Alternatives considered
 

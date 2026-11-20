@@ -4,8 +4,8 @@ The Silas Portals web UI. Core serves its build (`apps/core/src/http/ui.ts`) and
 
 - **`hub.html`:** the hub window: a rail of its pages on the left (docs/design/v1-screens.md, section 7), each page on a hash route:
   - `#/portals`: every portal on shelves by cluster, with its switch, a filter and (from twelve portals) a search;
-  - `#/portals/<id>`: a portal's own page: its goals, nudges, automations, what Silas may do, slot views, and its widget's cluster, compact choice and belt place;
-  - `#/desktop`: the mode, the gate, the belt, the glance slots, the dock, and whether widgets are compact by default;
+  - `#/portals/<id>`: a portal's own page: its goals, nudges, automations, what Silas may do, and, on the desktop, its widget's cluster and whether its body is kept open;
+  - `#/desktop`: "On the desktop": one table of every portal, each Off, Glance or Full and in its order, and the console's screen (ADR-0040);
   - `#/automations`: the inbox of proposals, then every automation by cluster and portal and the owner's own, with its switch, params, dry run and run history (#159);
   - `#/silas`: Silas (ADR-0011): its rules, limits and model, Telegram's state, alerts, the nudge settings for every portal, a portal gone quiet, the days, the exact prompt and a "Try it" box (real AI calls through core);
   - `#/usage`: AI spend against the caps;
@@ -15,8 +15,10 @@ The Silas Portals web UI. Core serves its build (`apps/core/src/http/ui.ts`) and
 
   The old `#/widgets` and `#/assistant` land on Portals and Silas.
 
+- **`scene.html`:** the desktop console (ADR-0039, `docs/design/desktop-console.md`): the strip, the tiles, the rail and the pane, placed by the shell; in a browser it places itself.
 - **`bar.html`:** the command bar (#504): the portals' commands by typing, Silas on Ctrl+Enter.
-- **`widget.html#/<plugin>`:** every widget window. It loads only that plugin's `plugins/<id>/ui/index.tsx`, from the generated `src/widgets.gen.ts` (`pnpm gen:plugins`).
+- **`finding.html`:** the finding box (#505): one line that saves a finding with the shell's capture of its windows.
+- **`widget.html#/<plugin>`:** every widget page (a body in the console's pane, on the stage, on the hub screen, in a slot or kept open). It loads only that plugin's `plugins/<id>/ui/index.tsx`, from the generated `src/widgets.gen.ts` (`pnpm gen:plugins`).
 
 ## Boot
 
@@ -30,8 +32,8 @@ A window needs core's address and its own token:
 
 `src/shell.ts` is all the UI knows of the desktop shell (`apps/desktop`); outside the app, it does nothing.
 
-- **Window size:** a widget window takes its widget's size. `widget.html` lets the widget be as wide as it wants (`#root { width: max-content }`), and `fitWindowTo()` reports the root's size to the shell (`widget_fit`) whenever it changes, so a widget never wraps to its window or scrolls.
-- **Shown again:** when the shell shows hidden widgets, it dispatches `wb:shown` on the window, and `Booted` refetches every query.
+- **Window size:** a body's window takes the body's size, and the scene decides where it goes (a body in the pane fills the pane's width and scrolls inside it). `widget.html` lets the body be as wide as it wants (`#root { width: max-content }`), and `fitWindowTo()` reports the root's size to the shell (`widget_fit`) whenever it changes, so a body never wraps to its window.
+- **Shown again:** when the shell shows the scene's windows again, it dispatches `wb:shown` on the window, and `Booted` refetches every query.
 - **No moving:** a body has no pin and no drag (ADR-0039); the console places every window.
 
 Pages have another origin than core's (the app's `http://tauri.localhost`, or Vite's in dev), so core answers CORS preflights, but only for its allowed origins (the app's, plus `SILAS_DEV_ORIGINS`).
@@ -44,8 +46,7 @@ From the repo root, `pnpm dev` starts a dev core on `.dev-home` (file master key
 
 - http://127.0.0.1:5173/hub.html
 - http://127.0.0.1:5173/widget.html#/example
-- http://127.0.0.1:5173/scene.html: the desktop scene (#390), placed by itself since a browser has no shell
-- http://127.0.0.1:5173/prototype.html: the desktop scene prototype (#385), dev only and never in the build
+- http://127.0.0.1:5173/scene.html: the desktop console (#390, ADR-0039), placed by itself since a browser has no shell
 
 Open them on 127.0.0.1, not localhost: only that origin is allowed.
 

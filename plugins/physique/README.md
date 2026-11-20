@@ -4,7 +4,7 @@ Progress photo check-ins with an AI "Judge me" review and scores, plus an inspir
 
 ## The widget
 
-It uses the Glass family, at the dock column's width (340 px).
+The body is shown in the console's pane, kept open beside the console, or on the hub screen as the portal's page (`docs/design/desktop-console.md`, sections 8 and 9). It passes `family="glass"` and takes the `console` family on where the page that shows it says so; its one glance view is the free `line` (its state words and daily line, in the rail and a Glance tile).
 
 - **Header:** the title "Physique" and a status line naming the shown check-in (the latest by default), as "Check-in #14 · Sunday", with "· scores pending" until it is judged; "No check-ins yet" before the first.
 - **Photos:** the check-in's first three photos as tall tiles, each named under it; a click enlarges one in place. A check-in without photos shows one "No photos" tile.
@@ -12,7 +12,7 @@ It uses the Glass family, at the dock column's width (340 px).
 - **Buttons:** + Add check-in, Judge me, + Add inspiration, and the Compare to inspiration switch.
 - **Appearance check** (#688): a fold, open on the portal's page and first under More on the desktop. The latest check's photo (a click enlarges it), its overall big in its tone with the categories as chips, "Do next", and "Last time" with each item's state; "Not judged yet" with a Judge again button while it has no scores. Then one row per week for the last 8: the week's Monday, the overall or "--", and "answered", "missed" or "not asked". Off, or with no hours: "Switch it on and set its hours in the hub: Portals, Physique, Goals.", and no form. A drawn check never shows.
 - **More** (closed by default): the appearance check on the desktop; the check-in's date, weight and status; the top 3 focus; the last 5 weights; its fourth to sixth photos, when it has them; the advice; the history (click a row to show that check-in); the inspiration board; and the judge prompt.
-- **Compact line:** the latest Overall score, as "7.8", and "Check-in #14 · Sunday" ("--" and "· scores pending" while it waits to be judged); "--" and "No data yet" before the first check-in. It never shows a photo.
+- **One-line words** (`compact`, #295; nothing draws them since ADR-0039, when the rail's `line` glance took that place): the latest Overall score, as "7.8", and "Check-in #14 · Sunday" ("--" and "· scores pending" while it waits to be judged); "--" and "No data yet" before the first check-in. It never shows a photo.
 
 ## Data and exports
 
