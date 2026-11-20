@@ -15,7 +15,6 @@ import { formatAge, StaleBadge } from './StaleBadge.tsx'
 import { Stat } from './Stat.tsx'
 import { Toggle } from './Toggle.tsx'
 import * as ui from '../index.ts'
-import { WidgetCompactContext, type WidgetCompact } from './WidgetChrome.tsx'
 import { WidgetFamilyOverride, WidgetFrame } from './WidgetFrame.tsx'
 
 afterEach(cleanup)
@@ -40,13 +39,9 @@ describe('WidgetFrame', () => {
         <WidgetFrame family="glass" title="Usage" actions={<Button>Refresh</Button>}>
           <Button>Inside</Button>
         </WidgetFrame>
-        <WidgetCompactContext.Provider
-          value={{ setting: 'on', defaultOn: true, expanded: true, reducedMotion: true }}
-        >
-          <WidgetFrame family="panel" title="Zorbulon" compact={{ value: '42', state: 'Quiet' }}>
-            <Button>Inside</Button>
-          </WidgetFrame>
-        </WidgetCompactContext.Provider>
+        <WidgetFrame family="panel" title="Zorbulon" compact={{ value: '42', state: 'Quiet' }}>
+          <Button>Inside</Button>
+        </WidgetFrame>
       </>,
     )
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([
@@ -54,11 +49,40 @@ describe('WidgetFrame', () => {
       'Inside',
       'Inside',
     ])
-    expect(container.querySelector('[data-wb-compact]')).not.toBeNull()
     const chrome = container.querySelectorAll('[data-wb-drag-handle], [data-testid], [title]')
     expect(chrome).toHaveLength(0)
     const css = readFileSync(join(import.meta.dirname, 'WidgetFrame.module.css'), 'utf8')
     expect(css).not.toMatch(/cursor: move|\.pin\b|\.pinned|\.movable|\.arranging/)
+  })
+
+  it('draws the body whole, with one header, whatever its compact line says (#793)', () => {
+    const markup = (compact: boolean) => {
+      const html = render(
+        <WidgetFrame
+          family="glass"
+          title="Zorbulon"
+          subtitle="Echoes through core"
+          {...(compact ? { compact: { value: '42', state: 'Quiet', tone: 'good' as const } } : {})}
+        >
+          <p>The body</p>
+        </WidgetFrame>,
+      ).container.innerHTML
+      cleanup()
+      return html
+    }
+    // The compact line changes nothing drawn: no fold, no line, no second header.
+    expect(markup(true)).toBe(markup(false))
+    render(
+      <WidgetFrame family="glass" title="Zorbulon" subtitle="Echoes through core" compact={{}}>
+        <p>The body</p>
+      </WidgetFrame>,
+    )
+    const headers = document.querySelectorAll('header')
+    expect(headers).toHaveLength(1)
+    expect(headers[0]?.textContent).toBe('ZorbulonEchoes through core')
+    expect(screen.getByText('The body')).toBeTruthy()
+    const css = readFileSync(join(import.meta.dirname, 'WidgetFrame.module.css'), 'utf8')
+    expect(css).not.toMatch(/\.line\b|\.dot\b|\.fade\b|@keyframes/)
   })
 })
 
@@ -75,72 +99,13 @@ describe('the design system’s index (#727)', () => {
     ]) {
       expect(ui, name).not.toHaveProperty(name)
     }
-    // The portal glyphs stay.
+    // The portal glyphs stay; of the compact line, only the SDK's shared state words (#793).
     expect(ui).toHaveProperty('OrbGlyph')
-  })
-})
-
-describe('WidgetFrame compact (#295)', () => {
-  const fold = (over: Partial<WidgetCompact> = {}): WidgetCompact => ({
-    setting: null,
-    defaultOn: true,
-    expanded: false,
-    reducedMotion: false,
-    ...over,
-  })
-  const tree = (value: WidgetCompact | null, slot = true) => (
-    <WidgetCompactContext.Provider value={value}>
-      <WidgetFrame
-        family="glass"
-        title="Zorbulon"
-        subtitle="Echoes through core"
-        {...(slot ? { compact: { value: '42', state: 'Quiet', tone: 'good' as const } } : {})}
-      >
-        <p>The body</p>
-      </WidgetFrame>
-    </WidgetCompactContext.Provider>
-  )
-  const markup = (value: WidgetCompact | null, slot = true) => {
-    const html = render(tree(value, slot)).container.innerHTML
-    cleanup()
-    return html
-  }
-  const line = () => document.querySelector('[data-wb-compact]')
-
-  it('renders today’s markup with no compact state, with the setting off, or the default off', () => {
-    const today = markup(null)
-    expect(today).toContain('The body')
-    expect(today).not.toContain('data-wb-compact')
-    expect(markup(fold({ setting: 'off' }))).toBe(today)
-    expect(markup(fold({ defaultOn: false }))).toBe(today)
-  })
-
-  it('applies the default only to a widget with a compact line; a saved on applies to any', () => {
-    expect(markup(fold(), false)).toBe(markup(null, false))
-    render(tree(fold({ setting: 'on', expanded: true }), false))
-    expect(line()?.textContent).toBe('ZorbulonEchoes through core')
-    // The status line is the line's state text, so the body doesn't repeat it.
-    expect(screen.getAllByText('Echoes through core')).toHaveLength(1)
-    expect(screen.getByText('The body')).toBeTruthy()
-  })
-
-  it('shows only the line until expanded, then the body under the same header', () => {
-    const { rerender } = render(tree(fold()))
-    const header = line()
-    expect(header?.textContent).toBe('Zorbulon42Quiet')
-    expect(screen.queryByText('The body')).toBeNull()
-    expect(screen.queryByText('Echoes through core')).toBeNull()
-    rerender(tree(fold({ expanded: true })))
-    expect(line()).toBe(header)
-    expect(screen.getByText('The body')).toBeTruthy()
-    expect(screen.getByText('Echoes through core')).toBeTruthy()
-    expect(document.querySelector('[data-wb-body]')?.hasAttribute('data-wb-fade')).toBe(true)
-  })
-
-  it('shows the body with no transition under reduced motion', () => {
-    render(tree(fold({ expanded: true, reducedMotion: true })))
-    expect(screen.getByText('The body')).toBeTruthy()
-    expect(document.querySelector('[data-wb-body]')?.hasAttribute('data-wb-fade')).toBe(false)
+    expect(
+      Object.keys(ui)
+        .filter((k) => /compact/i.test(k))
+        .sort(),
+    ).toEqual(['COMPACT_STATE_TEXT', 'COMPACT_STATE_TONE'])
   })
 })
 

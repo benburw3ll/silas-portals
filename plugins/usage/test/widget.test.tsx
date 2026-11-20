@@ -2,7 +2,6 @@
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
-import { WidgetCompactContext } from '@silas/ui'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -53,7 +52,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function show(mock: MockCore, compact = false) {
+function show(mock: MockCore) {
   client?.close()
   client = mock.client({ plugin: 'usage' })
   const widget = (
@@ -61,23 +60,12 @@ function show(mock: MockCore, compact = false) {
       <UsageWidget />
     </CoreProvider>
   )
-  render(
-    compact ? (
-      <WidgetCompactContext.Provider
-        value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
-      >
-        {widget}
-      </WidgetCompactContext.Provider>
-    ) : (
-      widget
-    ),
-  )
+  render(widget)
 }
 
 const bars = (block: HTMLElement) => block.querySelectorAll('[role="meter"]').length
 const dot = (block: HTMLElement) =>
   block.querySelector<HTMLElement>('span[aria-hidden]')?.style.background ?? ''
-const compactLine = () => document.querySelector('[data-wb-compact]')?.textContent ?? ''
 
 describe('the Usage widget', () => {
   it('renders a block per account with two bars each, and the AI budget block', async () => {
@@ -176,34 +164,6 @@ describe('the Usage widget’s blocks and compact line (#364)', () => {
       expect(fresh.textContent).toContain('91% left')
     })
     expect(fresh.textContent).not.toContain('Stale')
-  })
-
-  it('folds to Claude’s 5-hour window left and its reset time', async () => {
-    const fiveHour = { leftPct: 34, resetsAt: at('2026-11-02T22:15:00Z') }
-    const mock = new MockCore().handle(status, () => ({
-      ...STATUS,
-      claude: { ...STATUS.claude, fiveHour },
-    }))
-    mock.owner = { ...mock.owner, timeZone: 'UTC' }
-    show(mock, true)
-    await vi.waitFor(() => {
-      expect(compactLine()).toContain('34%')
-    })
-    expect(compactLine()).toContain('Resets 10:15 PM')
-  })
-
-  it('folds to "--" and "No data yet" without Claude’s 5-hour window', async () => {
-    show(
-      new MockCore().handle(status, () => ({
-        ...STATUS,
-        claude: { ...STATUS.claude, fiveHour: null },
-      })),
-      true,
-    )
-    await vi.waitFor(() => {
-      expect(compactLine()).toContain('No data yet')
-    })
-    expect(compactLine()).toContain('--')
   })
 
   it('has no hex colour string and no fixed width past the frame’s 340 px in its source', () => {

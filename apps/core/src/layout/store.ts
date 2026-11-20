@@ -42,7 +42,7 @@ import {
   type Slots,
   WidgetId,
 } from './settings.ts'
-import { tidyOrder } from './tidy.ts'
+import { defaultOrder } from './order.ts'
 
 export { WidgetId } from './settings.ts'
 
@@ -360,7 +360,7 @@ export class LayoutStore {
     return this.#run((tx) => {
       const on = new Set(portals)
       const saved = (readBeltOrder(readSync(tx, 'scene.belt')) ?? []).filter((w) => on.has(w))
-      const rest = tidyOrder(
+      const rest = defaultOrder(
         portals.filter((w) => !saved.includes(w)),
         readMap(Cluster, readSync(tx, 'clusters')),
       )

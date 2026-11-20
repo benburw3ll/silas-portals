@@ -9,11 +9,9 @@
 import { GLANCE_VIEW_ID } from '@silas/sdk'
 import {
   WidgetCloseContext,
-  WidgetCompactContext,
   WidgetFamilyOverride,
   WidgetKeepContext,
   WidgetPageContext,
-  type WidgetCompact,
   type WidgetKeep,
   type WidgetPage,
 } from '@silas/ui'
@@ -110,16 +108,8 @@ const editing = (t: EventTarget | null) =>
   t instanceof HTMLElement &&
   (t.isContentEditable || t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement)
 
-/** Always the body: no saved choice is read, so opening and closing changes no setting. */
-const OPEN: WidgetCompact = {
-  setting: 'off',
-  defaultOn: false,
-  expanded: true,
-  reducedMotion: true,
-}
-
 /**
- * The focus view's chrome: the body expanded, a close control in every frame's header, Escape
+ * The focus view's chrome: the body whole, a close control in every frame's header, Escape
  * bound, and the keyboard on the body's heading once it renders (it matters only when the shell
  * let a keyboard-opened view take the focus). On the page (focus.module.css) the window is the
  * shell's size; the same elements in every place keep the body's state when it moves. Under a slot
@@ -264,7 +254,7 @@ export function FocusChrome({
               createElement(
                 WidgetFamilyOverride,
                 { value: place === 'pane' || kept ? 'console' : null },
-                createElement(WidgetCompactContext.Provider, { value: OPEN }, children),
+                children,
               ),
             ),
           ),

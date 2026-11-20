@@ -291,9 +291,13 @@ test('settings save the owner profile in core', async ({ page }) => {
 test('a widget page runs its plugin’s UI: an action, then its live event', async ({ page }) => {
   await page.goto('/widget.html#/example')
   const widget = page.getByRole('region', { name: 'Example' })
-  // A plain body (#727, ADR-0039): whole, with no compact line, pin or drag, and nothing hovered.
+  // A plain body (#727, ADR-0039): whole under one header, with no fold, pin or drag, and nothing
+  // hovered.
   await expect(widget.getByLabel('Text to echo')).toBeVisible()
-  await expect(page.locator('[data-wb-compact], [data-wb-drag-handle]')).toHaveCount(0)
+  await expect(widget.locator('header')).toHaveCount(1)
+  await expect(widget.locator('header > div > h1')).toHaveText('Example')
+  await expect(widget.locator('header > div > p')).toHaveText('Echoes text through core')
+  await expect(page.locator('[data-wb-drag-handle]')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Pinned|Unlocked/ })).toHaveCount(0)
   await widget.getByLabel('Text to echo').fill('smoke')
   await widget.getByRole('button', { name: 'Echo' }).click()

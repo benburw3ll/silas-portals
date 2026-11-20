@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockActionError, MockCore } from '@silas/sdk/testing'
-import { WidgetCompactContext, WidgetPageContext } from '@silas/ui'
+import { WidgetPageContext } from '@silas/ui'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -134,7 +134,7 @@ afterEach(() => {
   tickSaved = undefined
 })
 
-function show(make: () => Data = data, compact = false, page = false) {
+function show(make: () => Data = data, page = false) {
   const mock = new MockCore()
     .handle(dashboard, () => make())
     .handle(recent, () => history())
@@ -161,17 +161,7 @@ function show(make: () => Data = data, compact = false, page = false) {
       )}
     </CoreProvider>
   )
-  render(
-    compact ? (
-      <WidgetCompactContext.Provider
-        value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
-      >
-        {widget}
-      </WidgetCompactContext.Provider>
-    ) : (
-      widget
-    ),
-  )
+  render(widget)
   return mock
 }
 
@@ -277,20 +267,6 @@ describe('the meal widget', () => {
     await waitFor(() => {
       expect(inputs(mock, 'meal.move')).toEqual([{ id: 'b1', to: 'Meal 1' }])
     })
-  })
-
-  it('renders the compact line: the meals done, the day and the streak', async () => {
-    show(threeDone, true)
-    expect(await screen.findByText('3 of 4')).toBeTruthy()
-    expect(screen.getByText('Wednesday · 2 days')).toBeTruthy()
-    // Folded: no rows under the line.
-    expect(screen.queryByRole('region', { name: 'Meal 1' })).toBeNull()
-  })
-
-  it('says "--" and "No data yet" on the compact line for an empty plan', async () => {
-    show(() => ({ ...data(), groups: [] }), true)
-    expect(await screen.findByText('No data yet')).toBeTruthy()
-    expect(screen.getByText('--')).toBeTruthy()
   })
 
   it('says everything checked when the day is complete', async () => {
@@ -447,7 +423,7 @@ describe('the meal widget on the portal’s page (#470)', () => {
   // jsdom lays nothing out: this checks the two columns' rule and contents; the layout itself is
   // measured in a browser for the PR.
   it('shows the day’s checklist and the plan in two columns, every meal open', async () => {
-    show(example, false, true)
+    show(example, true)
     expect(await screen.findByText('Item A')).toBeTruthy()
     // Both columns' headings, the rows with no fold opened, and the frame at the page's width.
     expect(screen.getByRole('heading', { name: 'Checklist · Wednesday' })).toBeTruthy()
@@ -476,7 +452,7 @@ describe('the meal widget on the portal’s page (#470)', () => {
         }
       }
     }
-    const mock = show(() => week, false, true)
+    const mock = show(() => week, true)
     expect(
       (await screen.findByRole('meter', { name: '0 of 1 meals' })).getAttribute('aria-valuenow'),
     ).toBe('0')
@@ -514,7 +490,7 @@ describe('the meal widget on the portal’s page (#470)', () => {
     cleanup()
 
     // The page: all of them at once, with nothing to open first.
-    show(data, false, true)
+    show(data, true)
     await screen.findByLabelText('Lately')
     for (const [, buttons, fields] of ring) present(buttons, fields)
     // The ones that appear on use: Ask and Change once there is text, Back to today off today.

@@ -112,7 +112,7 @@ async function paged<T extends z.ZodType>(
   return out
 }
 
-/** [TimeSpan]::Parse on WHOOP's "-06:00" or "+05:30" (after v0.1 drops a leading "+"). */
+/** [TimeSpan]::Parse on WHOOP's "-03:00" or "+05:30" (after v0.1 drops a leading "+"). */
 function offsetMinutes(offset: string | null | undefined): number {
   const m = /^\s*(-)?\+?(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/.exec(offset ?? '')
   if (m === null) return 0
