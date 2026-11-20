@@ -1,9 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 560" width="440" height="560" role="img" aria-label="An illustrated Telegram chat: Silas asks whether to turn off the basement lights, on for five hours with nobody there; the owner says please; Silas says done; then the owner sends /day and Silas answers with one line per portal">
   <title>Silas on Telegram: an illustrated sample conversation</title>
-  <!-- Hand-written in the console palette (docs/design/desktop-console.md sections 3 and 4). No brand
-       chrome, no status bar. The Hue question is the real one (plugins/hue/README.md); /day is the bot's
-       real command ("How a day went: a line from each portal"); the numbers are made up, in the number
-       face. -->
+  <!-- Hand-written in the console palette (docs/design/desktop-console.md sections 3 and 4): violet for
+       the mark only, the owner's bubbles a lighter surface. No brand chrome, no status bar. The Hue
+       question is real (plugins/hue/README.md: it asks over Telegram whether to turn off a room that has
+       been on too long; the bot's own words name the room and the time); /day is the bot's real command
+       ("How a day went: a line from each portal"); the numbers are made up, in the number face. -->
   <style>
     .t { font-family: 'Segoe UI', system-ui, sans-serif; fill: #ececf1; font-size: 13px; }
     .mute { fill-opacity: 0.62; }
@@ -12,7 +13,7 @@
     .num { font-family: 'Cascadia Mono', Consolas, ui-monospace, monospace; }
     .phone { fill: #0d0d11; stroke: #ffffff; stroke-opacity: 0.12; }
     .silas { fill: #ffffff; fill-opacity: 0.06; stroke: #ffffff; stroke-opacity: 0.09; }
-    .me { fill: #9d7bff; fill-opacity: 0.18; stroke: #9d7bff; stroke-opacity: 0.3; }
+    .me { fill: #ffffff; fill-opacity: 0.1; stroke: #ffffff; stroke-opacity: 0.14; }
     .bar { fill: #ffffff; fill-opacity: 0.04; stroke: #ffffff; stroke-opacity: 0.09; }
     .hair { stroke: #ffffff; stroke-opacity: 0.09; }
   </style>
@@ -28,9 +29,8 @@
 
   <!-- Silas asks -->
   <rect class="silas" x="36" y="96" width="296" height="80" rx="14"/>
-  <text class="t" x="50" y="120">The basement lights have been on for</text>
-  <text class="t" x="50" y="139">five hours and nobody's down there.</text>
-  <text class="t" x="50" y="158">Turn them off?</text>
+  <text class="t" x="50" y="128">The basement lights have been on for</text>
+  <text class="t" x="50" y="150">three hours. Turn them off?</text>
   <text class="cap num" x="36" y="192">21:40</text>
 
   <!-- The owner answers -->

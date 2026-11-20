@@ -19,27 +19,30 @@
 // The scene and widget pages paint no background of their own (the desktop shows through them in
 // the shell), so the margin around the console and behind the pane is a plain dark backdrop here.
 // Nothing comes from the real data home: a SILAS_HOME that is the real one (or inside it) is
-// refused (assertDevHome), and the default home is removed when the run ends.
+// refused (assertDevHome), the dev core gets the dev door's environment (fake AI and Telegram
+// clients, whatever the shell's environment says), and the default home is removed when the run
+// ends.
 //   SILAS_HOME        the dev home to fill (default <repo>/.readme-shots-home, emptied first and
-//                     removed after; a home you name must be new, and is left as it is)
+//                     removed after; a home you name must be new, and is not removed)
 //   SILAS_SHOTS_PORT  the dev core's port (default 5198)
 //   --keep            leave the home in place, with Weight set to Full as well, for the hero
 //
 // The hero, docs/readme/shots/console.png, is the shell's own capture of the console with Weight's
-// body kept open beside it. Only a key press on a display takes it, so it is the one picture made
-// by hand, on the same home (the shell makes its own core token, so the capture comes back through
-// the hub):
+// body kept open beside it. Only a key press on a display takes it (nothing in core asks the shell
+// to capture), so it is the one picture made by hand, on the same home:
 //   1. pnpm readme:shots --keep             the home above, with Weight set to Full as well
 //   2. $env:SILAS_HOME = "<repo>\.readme-shots-home"; pnpm desktop dev     (needs Rust)
 //   3. press the finding hotkey (Super+Shift+F unless changed), type one word, Enter: the shell
-//      saves its capture of the console, the tiles and the kept body as a finding
-//   4. open the hub's System page, open that finding's capture and save the image as a file
-//   5. pnpm readme:shots --hero <that file>   crops it to what the shell drew, with 24 px of
-//      margin, and writes docs/readme/shots/console.png
-//   6. delete the finding in the hub, quit the shell from its tray and delete the home
+//      saves its capture of the console, the tiles and the kept body as a finding in that home
+//   4. pnpm readme:shots --hero             with SILAS_HOME still set: reads the newest finding's
+//      capture out of that home (as `cli findings export` does, no token needed), crops it to
+//      what the shell drew with 48 px of margin (the 24 CSS px the other shots have, at 2x) and
+//      writes docs/readme/shots/console.png; `--hero <png>` crops a capture saved another way
+//   5. quit the shell from its tray and delete the home
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test'
@@ -47,6 +50,7 @@ import { ConfigError } from '../apps/core/src/config.ts'
 import { openDatabase } from '../apps/core/src/db/client.ts'
 import { CliError } from '../apps/core/src/ops/database.ts'
 import { assertDevHome, devChatEnv } from '../apps/core/src/ops/dev-door.ts'
+import { exportFindings, listFindings } from '../apps/core/src/ops/findings.ts'
 import { resolvePaths } from '../apps/core/src/paths.ts'
 import { PLUGINS } from '../apps/core/src/plugins/plugins.gen.ts'
 import { PortalSwitches } from '../apps/core/src/plugins/switches.ts'
@@ -141,16 +145,26 @@ async function setSwitches(home: string, on: (id: string) => boolean): Promise<v
   }
 }
 
-/** A dev core on `home` serving the built UI (scripts/dev.ts), up once /v1/health answers. */
-async function startCore(home: string, token: string): Promise<ChildProcess> {
+/**
+ * A dev core serving the built UI (scripts/dev.ts), up once /v1/health answers. `env` is the dev
+ * door's (devChatEnv: the home, a file key, the fake AI and Telegram clients); what dev.ts would
+ * also honour from the shell's environment (a fresh home, stand-in portals) is left out.
+ */
+async function startCore(env: Record<string, string>, token: string): Promise<ChildProcess> {
+  if (await healthy()) {
+    throw new CliError(
+      `${origin} answers already (a core from an earlier run?): stop it, or set SILAS_SHOTS_PORT.`,
+    )
+  }
+  const inherited = Object.fromEntries(
+    Object.entries(env).filter(([k]) => k !== 'SILAS_DEV_FRESH' && k !== 'SILAS_SYNTHETIC_PORTALS'),
+  )
   const child = spawn(process.execPath, [join(repo, 'scripts', 'dev.ts')], {
     env: {
-      ...process.env,
-      SILAS_HOME: home,
+      ...inherited,
       SILAS_PORT: String(port),
       SILAS_DEV_UI: 'served',
       SILAS_BOOTSTRAP_TOKEN: token,
-      SILAS_LOG_LEVEL: process.env.SILAS_LOG_LEVEL ?? 'warn',
     },
     stdio: ['ignore', 'inherit', 'inherit'],
   })
@@ -352,9 +366,33 @@ const SOCIAL = `<!doctype html>
 </body></html>`
 
 /**
- * The hero from the shell's own capture (a PNG the owner saved from the hub's System page):
- * cropped to what the shell drew, which is everything that isn't transparent, with 24 px of
- * margin, written as docs/readme/shots/console.png.
+ * The hero from the newest capture in the kept home: the shell's finding, read out of the home
+ * the way `cli findings export` does (no core and no token needed), into a folder under the OS's
+ * temp that goes when the crop is done.
+ */
+async function heroFromHome(): Promise<string> {
+  // The real data home is refused here, as for a run.
+  const { config } = devChatEnv(process.env, defaultHome)
+  const { findings } = await listFindings(config)
+  const newest = findings.find((f) => f.capture !== null)
+  if (newest === undefined) {
+    throw new CliError(
+      `No finding with a capture in ${config.home}: press the finding hotkey on the shell first.`,
+    )
+  }
+  const folder = await mkdtemp(join(tmpdir(), 'readme-hero-'))
+  try {
+    await exportFindings(config, folder)
+    return await hero(join(folder, 'captures', `${String(newest.id)}.png`))
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+}
+
+/**
+ * The hero from a file of the shell's own capture: cropped to what the shell drew, which is
+ * everything that isn't transparent, with the other shots' margin in the capture's own pixels
+ * (24 CSS px at 2x), written as docs/readme/shots/console.png.
  */
 async function hero(file: string): Promise<string> {
   const png = await readFile(file)
@@ -395,7 +433,11 @@ async function hero(file: string): Promise<string> {
       height: bounds.y1 - bounds.y0 + 1,
     }
     const out = join(shots, 'console.png')
-    await page.screenshot({ path: out, clip: pad(drawn, MARGIN, whole), omitBackground: true })
+    await page.screenshot({
+      path: out,
+      clip: pad(drawn, MARGIN * SCALE, whole),
+      omitBackground: true,
+    })
     return out
   } finally {
     await browser.close()
@@ -406,16 +448,14 @@ async function main(): Promise<void> {
   const heroAt = args.indexOf('--hero')
   if (heroAt !== -1) {
     const file = args[heroAt + 1]
-    if (file === undefined)
-      throw new CliError('--hero needs the capture: pnpm readme:shots --hero <png>')
-    console.log(await hero(file))
+    console.log(file === undefined ? await heroFromHome() : await hero(file))
     return
   }
   const named = process.env.SILAS_HOME !== undefined && process.env.SILAS_HOME !== ''
-  const keep = args.includes('--keep') || named
+  const keep = args.includes('--keep')
   if (!named) await rm(defaultHome, { recursive: true, force: true })
   // The real data home is refused here, before anything is read or written.
-  const { config } = devChatEnv(process.env, defaultHome)
+  const { env, config } = devChatEnv(process.env, defaultHome)
   const home = config.home
   assertDevHome(home, config.localAppData)
   const { today } = await loadFixtureHome(config)
@@ -434,7 +474,7 @@ async function main(): Promise<void> {
     // The hub's Portals page, with every portal on: what each one is and wants is its point.
     // Not Echo (its bridge, see the top) and not the dev-only example.
     await setSwitches(home, (id) => id !== 'example' && id !== 'echo')
-    core = await startCore(home, token)
+    core = await startCore(env, token)
     try {
       const context = await appContext(browser, token)
       written.push(await shootHub(context, '/portals', 'hub-portals.png'))
@@ -445,7 +485,7 @@ async function main(): Promise<void> {
     }
     // The console, quiet: only the portals the fixture filled, two of them at a glance.
     await setSwitches(home, (id) => QUIET_ON.has(id))
-    core = await startCore(home, token)
+    core = await startCore(env, token)
     try {
       await api(token, 'PUT', '/v1/layout/weight/desktop', { show: 'glance', view: 'trend' })
       await api(token, 'PUT', '/v1/layout/meal/desktop', { show: 'glance', view: 'next' })
@@ -464,10 +504,13 @@ async function main(): Promise<void> {
   } finally {
     process.off('SIGINT', onInt)
     await browser.close()
-    if (!keep) await rm(home, { recursive: true, force: true })
+    // The default home goes unless it is kept for the hero; a home the owner named is theirs.
+    if (!keep && !named) await rm(home, { recursive: true, force: true })
   }
   for (const file of written) console.log(file)
-  if (keep) console.log(`The home stays at ${home}${named ? '' : ' (with Weight set to Full)'}.`)
+  if (keep || named) {
+    console.log(`The home stays at ${home}${keep ? ', with Weight set to Full' : ''}.`)
+  }
 }
 
 try {

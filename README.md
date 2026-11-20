@@ -38,7 +38,7 @@ It runs on a PC in my house that never sleeps. I text it on Telegram like a frie
 - **Gratitude**: three good things a day, a prompt for each, the streak.
 - **Recovery** (WHOOP): sleep, strain and recovery from the band.
 - **Progress photos** (Physique): check-in photos judged and scored; once a week, at a moment I can't predict, it asks for one.
-- **Photos**: every photo sent to the bot, kept in a gallery and in a folder on the PC.
+- **Photos**: every photo sent to the bot, kept in a gallery, and as plain files in a folder I pick.
 - **Home or away** (Presence): from the phone being on the home network. Off until switched on.
 - **Screen time** (PC activity): what the PC is used for, as events. Off until switched on.
 - **Echo**: "Alexa, turn on Focus mode" lands in the hub as a switch, and the hub can make the Echo speak. Off until switched on.
@@ -58,8 +58,8 @@ Each portal knows one corner of my life and can do a few things there. Silas sit
 
 - **He asks first.** Anything Silas wants to change waits in an inbox for one tap of OK. Nothing changes behind my back.
 - **The rules are dumb on purpose.** An automation is "when this, then that", run on the PC with no AI, and every one ships switched off.
-- **It stays in the house.** Everything lives on one PC at home. Data leaves it only when Claude answers a question or Telegram carries a message. Keys are encrypted; backups are encrypted before they go anywhere; logs keep counts, not words.
-- **He never scolds.** A slip gets a next step. Health and money are always said plainly, with no act.
+- **It stays in the house.** Everything lives on one PC at home. Data leaves it only to serve me: Claude for a question, Telegram for a message, and a portal's own service for its own account (the band, the doorbell). Keys are encrypted, and backups are encrypted before they go anywhere.
+- **He never scolds.** That is the voice I gave him: a slip gets a next step, and health and money are always said plainly, with no act.
 
 ## Silas, the story
 
@@ -68,7 +68,7 @@ He is a mad-scientist goblin with a crowded bench and jars on every shelf. All d
 ## For engineers
 
 - **Shape.** A Tauri 2 shell (Windows) owns the tray, the hotkeys and the windows. A headless TypeScript core owns every behaviour: SQLite data, jobs, events, the AI service and its ledger, the assistant, Telegram. React renders the hub and every body shown on the desktop; core serves the UI to the windows (ADR-0027). One plugin per portal under `plugins/<id>`: a manifest, actions, events, jobs, a UI and a portal master. [Architecture and roadmap](docs/ARCHITECTURE.md) · [Decision records](docs/adr/README.md) · [Agent guide](AGENTS.md).
-- **Run it.** Node 26 and pnpm 12. `pnpm install`, then `pnpm check` (plugin rules, personal-value checks, lint, types and tests, all before any PR), `pnpm dev` (a dev core with the fake AI and Telegram clients, and the UI at `hub.html`), `pnpm desktop dev` (the shell; needs Rust). Every dev run uses a throwaway data home. `pnpm readme:shots` makes the pictures above from that home ([`scripts/readme-shots.ts`](scripts/readme-shots.ts)).
+- **Run it.** Node 26 and pnpm 12. `pnpm install`, then `pnpm check` (plugin rules, personal-value checks, lint, types and tests, all before any PR), `pnpm dev` (a dev core with the fake AI and Telegram clients, and the UI at `hub.html`), `pnpm desktop dev` (the shell; needs Rust). Every dev run uses a throwaway data home, and `pnpm readme:shots` makes the captures above from one ([`scripts/readme-shots.ts`](scripts/readme-shots.ts)).
 - **Contracts.** Action, event and job names are `<id>.<name>` and versioned (`apiVersion`, with aliases for renames). Portals reach each other only through core: declared `listens` and `uses`, never imports or another portal's tables, and `pnpm check` refuses the rest. Every AI call goes through core's capped ledger ($1 a day and $15 a month by default). A new portal starts with `pnpm new:plugin <id>` and the `create-plugin` skill.
 - **Where the work stands.** The Roadmap table in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#roadmap) and the [Silas Portals Project](https://github.com/users/benburw3ll/projects/1).
 - **History.** v0.1 (a PowerShell desktop and a Node hub) was retired on 2026-11-05; the [`v0.1-final` tag](https://github.com/benburw3ll/silas-portals/tree/v0.1-final) keeps it, and [`docs/migration/status.md`](docs/migration/status.md) records the move.
