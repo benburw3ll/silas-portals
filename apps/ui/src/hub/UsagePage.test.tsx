@@ -36,7 +36,7 @@ describe('a refused cap', () => {
 
   it("shows core's own refusal under the field's label", () => {
     expect(capsRefusal('AI cap "dailyUsd": Too big: expected number to be <=50.')).toBe(
-      'Daily cap ($): Too big: expected number to be <=50.',
+      "Daily cap ($): can't be above 50.",
     )
     expect(capsRefusal('An invented refusal.')).toBe('An invented refusal.')
     expect(capsRefusal('AI cap "zorbulon": no.')).toBe('AI cap "zorbulon": no.')
@@ -46,7 +46,8 @@ describe('a refused cap', () => {
 describe('a caller', () => {
   it("is a portal's name, Silas for the assistant, and else its key", () => {
     const names = new Map([['zorb-scale', 'Example Scale']])
-    expect(callerName('zorb-scale', names)).toBe('Example Scale')
+    // As core keys them: `core:<caller>`.
+    expect(callerName('core:zorb-scale', names)).toBe('Example Scale')
     expect(callerName('core:assistant', names)).toBe('Silas')
     expect(callerName('core:zorbulon', names)).toBeNull()
   })

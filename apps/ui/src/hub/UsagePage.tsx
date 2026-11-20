@@ -26,11 +26,13 @@ export function capBar(
 }
 
 /**
- * A ledger source in the owner's words (#867): a portal's name for its id, Silas for the
- * assistant's own calls, and null for any other key, which shows as it is.
+ * A ledger source in the owner's words (#867). Core keys every caller `core:<caller>` (`coreSource`
+ * in its ledger): a portal's id gives the portal's name, the assistant is Silas, and any other
+ * key is null, which shows as it is.
  */
 export function callerName(source: string, names: ReadonlyMap<string, string>): string | null {
-  return source === 'core:assistant' ? 'Silas' : (names.get(source) ?? null)
+  const id = source.startsWith('core:') ? source.slice('core:'.length) : source
+  return id === 'assistant' ? 'Silas' : (names.get(id) ?? null)
 }
 
 /** AI spend against the home's caps, from the ledger the caps count, and the caps to edit. */
@@ -172,11 +174,17 @@ export function outOfRange(caps: AiCaps): string | null {
   return null
 }
 
-/** Core's refusal with the field's label in place of its key, `AI cap "dailyUsd": …` (#865). */
+/**
+ * Core's refusal in the form's words (#865): the field's label in place of its key in
+ * `AI cap "dailyUsd": …`, and a limit said plainly ("can't be above 50").
+ */
 export function capsRefusal(message: string): string {
-  return message.replace(/^AI cap "(\w+)": /, (all, field: string) =>
-    Object.hasOwn(LABELS, field) ? `${LABELS[field as keyof CapsDraft]}: ` : all,
-  )
+  return message
+    .replace(/^AI cap "(\w+)": /, (all, field: string) =>
+      Object.hasOwn(LABELS, field) ? `${LABELS[field as keyof CapsDraft]}: ` : all,
+    )
+    .replace(/Too big: expected number to be <=([\d.]*\d)/, "can't be above $1")
+    .replace(/Too small: expected number to be >=([\d.]*\d)/, "can't be below $1")
 }
 
 /** The caps a change raises, as "Monthly cap: $15.00 → $20.00". */
