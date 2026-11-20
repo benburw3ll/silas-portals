@@ -84,7 +84,8 @@ function Tile(props: {
     display: 'block',
     cursor: 'pointer',
     background: 'var(--wb-control-bg)',
-    outline: props.selected ? '2px solid var(--wb-accent, currentColor)' : undefined,
+    // The family's tokens only: a selected tile is ringed in the text colour, never green (#843).
+    outline: props.selected ? '2px solid var(--wb-text)' : undefined,
     opacity: props.selecting && !props.selected ? 0.6 : 1,
   }
   const label = `Photo from ${props.item.day}`
@@ -112,8 +113,8 @@ function Tile(props: {
             width: 16,
             height: 16,
             borderRadius: 8,
-            border: '2px solid white',
-            background: props.selected ? 'var(--wb-accent, #4a8)' : 'rgba(0,0,0,0.35)',
+            border: '2px solid var(--wb-text)',
+            background: props.selected ? 'var(--wb-text)' : 'var(--wb-card-bg)',
           }}
         />
       )}
