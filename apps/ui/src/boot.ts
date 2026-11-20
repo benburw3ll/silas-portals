@@ -1,6 +1,7 @@
 // How a window finds core. The shell injects window.__WB__ with an init script before any page
 // script runs, so the token is never in a URL or the HTML (ADR-0005); in dev, the Vite server
-// answers /__wb/boot instead. Each window's token covers only what that window may do.
+// answers /__wb/boot?page=<path and hash> instead. Each window's token covers only what that
+// window may do.
 import { CoreClient } from '@silas/sdk/client'
 import { z } from 'zod'
 
@@ -27,7 +28,10 @@ declare global {
 export async function readBoot(): Promise<Boot> {
   let raw = window.__WB__
   if (raw === undefined && import.meta.env.DEV) {
-    const res = await fetch('/__wb/boot')
+    // The page, so a widget page gets its portal's token as the shell gives it (#851).
+    const res = await fetch(
+      `/__wb/boot?page=${encodeURIComponent(location.pathname + location.hash)}`,
+    )
     raw = await res.json()
     if (!res.ok)
       throw new BootError(

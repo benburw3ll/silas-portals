@@ -25,7 +25,7 @@ The Silas Portals web UI. Core serves its build (`apps/core/src/http/ui.ts`) and
 A window needs core's address and its own token:
 
 - **In the app,** the shell injects `window.__WB__ = { coreUrl, token, apiVersion }` with an init script before any page script runs. The token is never in a URL or the HTML, and each widget's token covers only its plugin.
-- **In dev,** there is no shell, so the Vite server answers `/__wb/boot` from the dev core's `core.json` and `SILAS_BOOTSTRAP_TOKEN` (`vite.config.ts`).
+- **In dev,** there is no shell, so the Vite server answers `/__wb/boot?page=<path and hash>` from the dev core's `core.json` and `SILAS_BOOTSTRAP_TOKEN` (`vite.config.ts`). A widget page gets what the shell gives its window, a token with the one scope `plugin:<id>` minted with that token (#851); the other pages get the admin token.
 - **Either way,** `src/boot.ts` checks the shape and that core speaks this UI's API version, and a window shows why when it can't start.
 
 ## The shell's side
