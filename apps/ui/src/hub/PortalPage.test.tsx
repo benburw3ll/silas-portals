@@ -324,7 +324,9 @@ describe('a portal’s page', () => {
     expect(await autos.findByText(/It broke/)).toBeTruthy()
     expect(await screen.findByLabelText('Example Lamp goal')).toBeTruthy()
     expect(
-      within(screen.getByRole('region', { name: 'What Silas may do' })).getByTitle('zorb-lamp.poke'),
+      within(screen.getByRole('region', { name: 'What Silas may do' })).getByTitle(
+        'zorb-lamp.poke',
+      ),
     ).toBeTruthy()
   })
 
