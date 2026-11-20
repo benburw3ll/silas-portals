@@ -391,6 +391,15 @@
   font-size: 12px;
 }
 
+/* A read that failed (#899): why, and "Try again" beside it. */
+.failedRead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  margin: 0 0 8px;
+}
+
 /* A job whose last run failed (#866): red, under its name. */
 .failed {
   display: block;

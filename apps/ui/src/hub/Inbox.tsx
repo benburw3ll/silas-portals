@@ -170,7 +170,6 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
   return (
     <Card
       title="Waiting for your yes"
-      accent="gold"
       aside={
         // Amber: what waits on the owner.
         pending.length > 0 ? <Chip tone="warn">{`${String(pending.length)} waiting`}</Chip> : null

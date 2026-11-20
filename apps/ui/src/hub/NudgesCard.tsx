@@ -219,7 +219,7 @@ function PageLink({ id, name }: { id: string; name: string }) {
 export function NudgesCard() {
   const { masters, settings, refresh, saveSettings, may, portal, lightsId, lights } = useNudges()
   return (
-    <Card title="Nudges, for every portal" accent="warn">
+    <Card title="Nudges, for every portal">
       <p className={styles.muted}>
         A nudge starts at its portal’s goal time. A lock holds a room’s lights until the goal is
         met. Every nudge and every lock starts off: each one’s switch, lock and room are on its

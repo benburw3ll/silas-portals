@@ -23,6 +23,7 @@ import {
 import own from './DesktopPage.module.css'
 import styles from './Hub.module.css'
 import sk from './HubSkin.module.css'
+import { LoadLine, type Read } from './LoadLine.tsx'
 import { SWITCHES } from './PortalsPage.tsx'
 import { portalHref } from './route.ts'
 import { portalState } from './wall.ts'
@@ -30,6 +31,9 @@ import { portalState } from './wall.ts'
 const LAYOUT = '/v1/layout'
 
 const SHOW_LABEL: Record<DesktopShow, string> = { off: 'Off', glance: 'Glance', full: 'Full' }
+
+/** A row's line for a portal that waits for its connection. */
+const NEEDS_SETUP = 'Needs setup'
 
 /**
  * A refused change's one red line: the caps in words, else core's own message, which the layout
@@ -90,11 +94,15 @@ export function deskRows(
   const ordered = order.flatMap((id) => widgets.filter((p) => p.id === id))
   return [...ordered, ...rest].map((p) => {
     const state = portalState(p, statuses.get(p.id))
+    // Inside the hub a portal waiting for its connection "needs setup", as its own page says
+    // (#808, #901); the compact line's "Set up in the hub" is the console's word.
     const why = !p.on
-      ? 'Switch the portal on first'
-      : p.on !== p.running || statuses.get(p.id)?.state === 'needs-setup'
+      ? 'Switch it on first'
+      : p.on !== p.running
         ? state.word
-        : null
+        : statuses.get(p.id)?.state === 'needs-setup'
+          ? NEEDS_SETUP
+          : null
     const at = order.indexOf(p.id)
     return {
       ...{ id: p.id, name: p.name, glyph: p.glyph },
@@ -119,10 +127,16 @@ export function DesktopTable() {
       client.request('PATCH', `${LAYOUT}/scene/belt`, OrderSaved, { body: { order } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) }),
   })
-  const error = switches.error ?? layout.error
-  if (error !== null) return <p className={styles.error}>{error.message}</p>
+  // The table needs both reads (#899): until both have answered it is one line, Loading or the
+  // failure with "Try again", which reads both again.
   if (switches.data === undefined || layout.data === undefined) {
-    return <p className={styles.muted}>Loading…</p>
+    const both: Read = {
+      isPending: switches.isPending || layout.isPending,
+      isFetching: switches.isFetching || layout.isFetching,
+      error: switches.error ?? layout.error,
+      refetch: () => Promise.all([switches.refetch(), layout.refetch()]),
+    }
+    return <LoadLine read={both} />
   }
   const rows = deskRows(switches.data, layout.data, plugins.data, states.data)
   const order = rows.flatMap((r) => (r.at === null ? [] : [r.id]))
@@ -260,6 +274,7 @@ function Row(props: {
         <button
           type="button"
           aria-label={`Move ${row.name} up`}
+          title={`Move ${row.name} up`}
           disabled={props.moving || row.at === null || props.first}
           onClick={() => {
             props.onMove(-1)
@@ -270,6 +285,7 @@ function Row(props: {
         <button
           type="button"
           aria-label={`Move ${row.name} down`}
+          title={`Move ${row.name} down`}
           disabled={props.moving || row.at === null || props.last}
           onClick={() => {
             props.onMove(1)

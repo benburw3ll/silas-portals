@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { OwnerProfile } from '@silas/sdk'
+import { canonicalTimeZone, type OwnerProfile } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
@@ -8,6 +8,7 @@ import { useState, type SyntheticEvent } from 'react'
 import { z } from 'zod'
 import { coreKey, Hotkeys, Layout, Profile, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
+import { LoadLine } from './LoadLine.tsx'
 
 const TIME_ZONES = Intl.supportedValuesOf('timeZone')
 const HotkeysSaved = z.object({ hotkeys: Hotkeys })
@@ -18,7 +19,7 @@ export function SettingsPage() {
     <>
       <h1>Settings</h1>
       <p className={styles.lead}>Who you are, and the keys that open things.</p>
-      {profile.error !== null && <p className={styles.error}>{profile.error.message}</p>}
+      <LoadLine read={profile} />
       <div className={styles.cards}>
         {/* The form starts from the first profile loaded and keeps its own edits from there. */}
         {profile.data !== undefined && (
@@ -59,14 +60,23 @@ const TAKEN = 'Taken by another app'
 export function HotkeysCard() {
   const layout = useCoreGet('/v1/layout', Layout)
   const hotkeys = layout.data?.hotkeys
-  if (hotkeys === undefined) return null
+  // A core from before the hotkeys has none to show.
+  if (layout.data !== undefined && hotkeys === undefined) return null
+  // On its way, or failed: the card says so in its place rather than going missing (#899).
+  if (hotkeys === undefined) {
+    return (
+      <Card title="Hotkeys">
+        <LoadLine read={layout} />
+      </Card>
+    )
+  }
   const status = layout.data?.hotkeyStatus
   return (
     <Card title="Hotkeys">
       <div className={styles.form}>
         <p className={styles.hint}>
-          Super is the Windows key. Use Super, Ctrl or Alt, then a key, such as{' '}
-          <code>Super+Shift+Space</code>.
+          Click a field and press the keys, or type them. Super is the Windows key: use Super, Ctrl
+          or Alt, then a key, such as <code>Super+Shift+Space</code>.
         </p>
         <HotkeyForm
           which="bar"
@@ -89,6 +99,44 @@ export function HotkeysCard() {
       </div>
     </Card>
   )
+}
+
+/** The keys a hotkey may end in, by `KeyboardEvent.code`, in the words core accepts. */
+function keyOf(code: string): string | null {
+  const letter = /^Key([A-Z])$/.exec(code)
+  if (letter !== null) return letter[1] ?? null
+  const digit = /^Digit([0-9])$/.exec(code)
+  if (digit !== null) return digit[1] ?? null
+  if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code
+  const named = ['Space', 'Backquote', 'Minus', 'Equal', 'Comma', 'Period', 'Slash', 'Semicolon']
+  return named.includes(code) || code === 'Quote' ? code : null
+}
+
+/**
+ * The chord a key press names, as core's `HotkeyKeys` reads it ("Super+Shift+F"), or null when
+ * the press isn't one to record (#868). Only what a hotkey for the whole desktop would be: Super
+ * or Alt held, or Ctrl with Shift. Ctrl with one key stays the field's own (copy, paste, select
+ * all), and a key alone types.
+ */
+export function chordOf(e: {
+  code: string
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+  metaKey: boolean
+}): string | null {
+  if (!(e.metaKey || e.altKey || (e.ctrlKey && e.shiftKey))) return null
+  const key = keyOf(e.code)
+  if (key === null) return null
+  // Ctrl+Shift+Z and Ctrl+Shift+V stay the field's own too (redo, paste as plain text).
+  if (!e.metaKey && !e.altKey && (key === 'Z' || key === 'V')) return null
+  const held = [
+    e.metaKey ? 'Super' : '',
+    e.ctrlKey ? 'Ctrl' : '',
+    e.altKey ? 'Alt' : '',
+    e.shiftKey ? 'Shift' : '',
+  ].filter(Boolean)
+  return [...held, key].join('+')
 }
 
 function HotkeyForm({
@@ -133,6 +181,14 @@ function HotkeyForm({
             // flight keeps its button busy.
             if (!save.isPending) save.reset()
             setKeys(e.currentTarget.value)
+          }}
+          // Pressing a chord writes it (#868); anything else types as before.
+          onKeyDown={(e) => {
+            const chord = chordOf(e)
+            if (chord === null) return
+            e.preventDefault()
+            if (!save.isPending) save.reset()
+            setKeys(chord)
           }}
         />
       </label>
@@ -249,6 +305,15 @@ function ProfileForm({
             </datalist>
           </label>
         </div>
+        <p className={styles.hint}>
+          Silas uses your name. The time zone sets when a day starts and ends.
+        </p>
+        {/* Said at once, not after Save (#903), by the check core itself makes on the name. */}
+        {canonicalTimeZone(form.timeZone.trim()) === null && (
+          <p className={styles.setup} role="status">
+            Not a time zone this computer knows: pick one from the list.
+          </p>
+        )}
         <div className={styles.row}>
           <UnitSelect
             label="Weight"

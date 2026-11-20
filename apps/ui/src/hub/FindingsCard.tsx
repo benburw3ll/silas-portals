@@ -11,6 +11,7 @@ import { z } from 'zod'
 import { readBoot } from '../boot.ts'
 import { coreKey, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
+import { LoadLine } from './LoadLine.tsx'
 import css from './FindingsCard.module.css'
 
 export const Finding = z.object({
@@ -57,7 +58,7 @@ export function FindingsCard({ capture = fetchCapture }: { capture?: CaptureFetc
         “Clunky:”. To hand them to a findings run, export them to a folder you name:{' '}
         <code>cli findings export &lt;folder&gt;</code>
       </p>
-      {list.error !== null && <p className={styles.error}>{list.error.message}</p>}
+      <LoadLine read={list} />
       {list.data !== undefined && findings.length === 0 && (
         <p className={styles.muted}>No findings yet.</p>
       )}

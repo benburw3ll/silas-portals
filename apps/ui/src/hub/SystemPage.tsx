@@ -5,6 +5,7 @@ import { Card } from '@silas/ui'
 import { Actions, Jobs, Plugins, useCoreGet } from './api.ts'
 import { FindingsCard } from './FindingsCard.tsx'
 import styles from './Hub.module.css'
+import { LoadLine } from './LoadLine.tsx'
 
 const dayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
 
@@ -50,8 +51,7 @@ export function SystemPage() {
       </p>
       <div className={styles.columns}>
         <Card title="Loaded">
-          {actions.isPending && <p className={styles.muted}>Loading…</p>}
-          {actions.error !== null && <p className={styles.error}>{actions.error.message}</p>}
+          <LoadLine read={actions} />
           <ul className={styles.list}>
             {[...counts].map(([id, count]) => {
               const portal = portals.get(id)
@@ -81,8 +81,7 @@ export function SystemPage() {
           </ul>
         </Card>
         <Card title="Scheduled jobs" aside="next run">
-          {jobs.isPending && <p className={styles.muted}>Loading…</p>}
-          {jobs.error !== null && <p className={styles.error}>{jobs.error.message}</p>}
+          <LoadLine read={jobs} />
           <ul className={styles.list}>
             {(jobs.data?.jobs ?? []).map((j) => (
               <li key={j.name} title={j.description}>

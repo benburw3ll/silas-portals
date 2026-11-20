@@ -43,7 +43,7 @@ function ScreenCard() {
   const monitors = layout.data?.monitors?.monitors ?? []
   return (
     <Card title="Screen">
-      {layout.error !== null && <p className={styles.error}>{layout.error.message}</p>}
+      {/* The table over this card says when the layout failed, with "Try again" (#899). */}
       {layout.isPending && <p className={styles.muted}>Loading…</p>}
       {saved !== undefined && (
         <MonitorLine
