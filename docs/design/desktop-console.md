@@ -1,5 +1,7 @@
 # The desktop console
 
+**As built** (#703, 2026-11-20): section 15 lists where the console differs from this plan.
+
 What the desktop looks like (O22): one quiet instrument, the console, which since 2026-11-19 is the desktop's only look ([ADR-0039](../adr/0039-the-console-is-the-only-desktop.md)). The owner approved the direction on 2026-11-18 from a working mockup, [`console-concept.html`](console-concept.html) (open it in a browser: every number in it is synthetic), and added one thing: a body the owner always wants to see stays open on the desktop. This page turns that into decisions on the system the repo has. [`desktop-scene.md`](desktop-scene.md) is superseded and kept for history, and still describes the parts this page does not change (the glance views, the state words, the hub's screen); ADR-0038, ADR-0039 and ADR-0040 record the decisions.
 
 ## 1. Why, and what it replaces
@@ -106,7 +108,7 @@ Left to right: the mark (a violet diamond and the assistant's name in capitals),
 ## 9. Bodies kept open
 
 - **Keeping a body open** is the owner's action in one of two places: the "Keep open" control in a body's header, or the portal's page in the hub ("On the desktop": "Keep open on the desktop"). The same control lets it go.
-- **What is saved:** an ordered list of portal ids in core, a new scene part `kept` (at most six, no duplicates). It changes one portal at a time through one route, `PUT /v1/layout/<portal>/kept`, which adds or removes that id, refuses a fifth and an unknown portal, and announces `core.sceneChanged`. The hub and the shell both use it, so neither can overwrite the other's change. Reading the list leaves out a portal that is off or has no widget and keeps it saved for when it is back. Nothing Silas suggests keeps a body open without the owner's OK.
+- **What is saved:** an ordered list of portal ids in core, a new scene part `kept` (at most six, no duplicates). It changes one portal at a time through one route, `PUT /v1/layout/<portal>/kept`, which adds or removes that id, refuses a seventh and an unknown portal, and announces `core.sceneChanged`. The hub and the shell both use it, so neither can overwrite the other's change. Reading the list leaves out a portal that is off or has no widget and keeps it saved for when it is back. Nothing Silas suggests keeps a body open without the owner's OK.
 - **The body's control** asks the shell (`widget_keep`, for its own window only). The shell refuses it unless the scene is on and the caller is the body in the pane or a kept body; then it saves through the route above.
 - **What the owner sees:** each kept body in a window of its own, place `kept`: a plate in the `console` family at the body's own size, never larger than the pane (656 by 632, scrolling inside past that), with its title and the control (pressed) in its header. It is the portal's own page under its own token, so its buttons work as in the widget. It cannot be dragged or locked, and its size and place are never saved.
 - **Where they sit** is computed by the shell: a first row to the right of the console, bottom-aligned with it, left to right in the saved order, 16 px apart; then rows above the console and its tiles across the work area, each bottom-aligned 16 px above the row below. A body that fits nowhere is not shown, and the hub's page says so. They re-flow on a display change and move with the console to another gate monitor. The hub screen may cover them while it is open.
@@ -200,3 +202,22 @@ The owner's finding of 2026-11-19, in short: the portals should have fuller view
 | A save that failed        | The control back at its old position and one red line in the row          |
 
 **The shell.** Tiles are the `slots` entries whose portal is on and not kept, in the portal order, in up to four rows; the rule that drops rows on a short screen stays. Kept bodies are placed in the portal order, six at most.
+
+## 15. As built
+
+Checked end to end for #703 on 2026-11-20: the acceptance table (section 12) on a dev home with nine portals, then ten, twelve and twenty with synthetic stand-ins, on landscape and portrait work areas at 100% and 150%, with page captures; the shell's self-test, which passes in the console on a home saved with the `windows` mode, the door style and Weight kept open (core answers the scene and the console, and no widget window opens); and the owner's own pass on the real desktop on 2026-11-19 (#703's comments). What differs from the plan above:
+
+- **The rail's order** is core's portal order whole: the saved order, then the rest by cluster and name. The scene token cannot read the clusters (`GET /v1/layout` is the admin's), so the rail is one list with no cluster headings (section 7).
+- **A portal's line view** is its first view of the line shape: the free `line`, or the portal's own when it declares one, which core lists in its place (#703).
+- **A long rail value** is shortened between words to 26 characters with the whole on hover, and a value too long to sit beside the name takes the row's second line (#749). A name and a figure are never cut; a sentence may end in "…".
+- **The strip on a narrow console** drops the clock's date before the ticker is cut, and the ticker's whole line is its tooltip (#878). The clock shows seconds. Offline, the ticker reads "Core is not answering. Trying again." (#835).
+- **The command bar's control** shows `>_`, with its name on hover, not the configured keys: the scene token cannot read the hotkeys.
+- **The mark** reads `SILAS`, not the assistant's name from the owner's settings: the scene token reads no profile.
+- **The rail's keys:** Up and Down, and Home and End for its first and last row, the Overview row included (#835).
+- **The Overview** counts each state once and lists at most six portals that want something, then "and <n> more" (#823).
+- **Kept bodies:** six at most, not four, in the portal order, and "Full" on the Desktop page is the same list (ADR-0040, section 14).
+- **The console's least width:** on a work area narrower than 688 the console is the work area less 48, so under 640; the shell and the page place it by the same rule.
+- **The self-test** counts only focus views in its focus stages, so a home with a body kept open passes it (#703).
+- **With no shell** (dev in a browser, the e2e), a row opens the portal's body in a browser window of its own, not in the pane: the pane is the shell's window.
+- **Something overdue** cannot be caused on a dev home (Red Light's `due` view answers only while the lights portal holds a light red), so that row is proven by the tests and by a capture with core's answers for Red Light replaced in the browser; the owner's look at a real red light is the last check.
+- **Landscape at 150% and portrait at 100%** on a real monitor are the owner's: they need a Windows display-scale change.
