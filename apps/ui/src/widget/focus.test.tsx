@@ -121,8 +121,9 @@ describe('the focus view (#392)', () => {
           name: place === 'page' ? 'Open the full page' : /^Back to /,
         }),
       ).toBeNull()
-      // Every way back names the console (#727, #793); the body is whole, under one header.
-      expect(screen.queryByRole('button', { name: /^Back to (?!the console$)/ })).toBeNull()
+      // Every way back names the console, never the frame's bare default (#727, #741, #793);
+      // the body is whole, under one full header.
+      expect(screen.queryByRole('button', { name: /^Back(?! to the console$)/ })).toBeNull()
       expect(
         root.querySelectorAll('[data-wb-family] > section > div > header > div > h1'),
       ).toHaveLength(1)

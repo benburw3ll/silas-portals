@@ -108,8 +108,13 @@ describe('the Lights widget', () => {
   it('renders a row per room: dot, name, state, bar and switch, under "Hue · N of M rooms on"', async () => {
     show()
     const den = await screen.findByRole('region', { name: 'Den' })
-    expect(screen.getByText('Hue · 1 of 2 rooms on')).toBeTruthy()
+    const status = screen.getByText((_, el) => el?.textContent === 'Hue · 1 of 2 rooms on')
     expect(den.textContent).toContain('1 of 2 lights · Red · 80% · on 1h 5m')
+    // The numbers in the number face (#751): each in a Num, the words around them not.
+    const nums = (el: Element) =>
+      [...el.querySelectorAll('[class*="_num_"]')].map((n) => n.textContent)
+    expect(nums(status)).toEqual(['1', '2'])
+    expect(nums(den)).toEqual(['1', '2', '80%', '1h 5m'])
     expect(
       within(den).getByRole('slider', { name: 'Den brightness' }).getAttribute('aria-valuenow'),
     ).toBe('203')

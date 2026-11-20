@@ -58,13 +58,13 @@ export const WidgetCloseContext = createContext<(() => void) | null>(null)
  * Where the scene's focus view is (#468): `page` while the body is popped out onto the hub
  * screen as the portal's page. The focus view supplies the two moves, and the frame draws a
  * control for the one that applies: `popOut` ("Open the full page") off the page, `popIn` (its
- * `back` words, else "Back to the console") on the page. A plain body supplies neither.
+ * `back` words, else "Back") on the page. A plain body supplies neither.
  */
 export interface WidgetPage {
   page: boolean
   popOut?: () => void
   popIn?: () => void
-  /** The way back's words on the page (#699); left out, "Back to the console". */
+  /** The way back's words on the page, such as "Back to the console" (#699); else "Back". */
   back?: string
 }
 
@@ -146,7 +146,7 @@ export function WidgetFrame({
     moveTo === undefined
       ? undefined
       : onPage.page
-        ? { label: onPage.back ?? 'Back to the console', glyph: '↙', onClick: moveTo }
+        ? { label: onPage.back ?? 'Back', glyph: '↙', onClick: moveTo }
         : { label: 'Open the full page', glyph: '⤢', onClick: moveTo }
   return (
     <div data-wb-family={shown} data-wb-page={page} className={cx(styles.frame, className)}>

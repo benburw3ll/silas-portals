@@ -1,0 +1,5 @@
+/* A number in a body's own text (#751): the number face in tabular figures, as Stat's value. */
+.num {
+  font-family: var(--wb-font-number);
+  font-variant-numeric: tabular-nums;
+}

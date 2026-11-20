@@ -175,6 +175,14 @@ describe('the Physique widget', () => {
       ['Midsection 4.3', 'bad'],
       ['Grooming 7.0', 'info'],
     ])
+    // Each chip's score is in the number face (#751); its part's name is not.
+    expect(chips.map((c) => c.querySelector('[class*="_num_"]')?.textContent)).toEqual([
+      '8.2',
+      '6.4',
+      '5.1',
+      '4.3',
+      '7.0',
+    ])
     // A click enlarges a tile in place.
     await userEvent.click(tiles.getByRole('img', { name: 'Pose B.jpg' }))
     expect(screen.getByRole('dialog', { name: 'Pose B.jpg' })).toBeTruthy()

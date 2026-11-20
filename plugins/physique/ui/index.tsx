@@ -12,6 +12,7 @@ import {
   Chip,
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
+  Num,
   Sparkline,
   StaleBadge,
   Toggle,
@@ -441,7 +442,7 @@ function Scores({ checkin }: { checkin: Checkin | undefined }) {
             return (
               <li key={cat} data-tone={v === undefined ? 'neutral' : scoreTone(v)}>
                 <Chip tone={v === undefined ? 'neutral' : scoreTone(v)}>
-                  {`${cat} ${v === undefined ? 'pending' : score(v)}`}
+                  {cat} {v === undefined ? 'pending' : <Num>{score(v)}</Num>}
                 </Chip>
               </li>
             )
@@ -679,7 +680,7 @@ export function AppearanceSection({ data }: { data: Data }) {
                     return (
                       <li key={key}>
                         <Chip tone={v === undefined ? 'neutral' : scoreTone(v)}>
-                          {`${label} ${v === undefined ? '--' : String(v)}`}
+                          {label} <Num>{v ?? '--'}</Num>
                         </Chip>
                       </li>
                     )

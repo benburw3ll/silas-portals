@@ -306,6 +306,7 @@ describe('the console family’s numbers (#693)', () => {
     ['a Stat value', './Stat.module.css', '.value'],
     ['a progress value', './ProgressBar.module.css', '.value'],
     ['a chart axis label', '../charts/Charts.module.css', '.axis'],
+    ['a number in a body’s own text (Num, #751)', './Num.module.css', '.num'],
   ])('sets %s in the number face with tabular figures', (_, file, cls) => {
     expect(computed(file, cls, 'console', 'font-family')).toBe(tokens.console.font.number)
     expect(computed(file, cls, 'console', 'font-variant-numeric')).toBe('tabular-nums')

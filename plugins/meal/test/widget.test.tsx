@@ -172,6 +172,12 @@ const fold = (name: string) => {
   fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${name}`) }))
 }
 
+/** Text that the number face's spans split (#751): the innermost element that reads all of it. */
+const reads = (text: string) => (_: string, el: Element | null) =>
+  el !== null && el.textContent === text && ![...el.children].some((c) => c.textContent === text)
+/** The numbers set in `Num` under an element. */
+const nums = (el: Element) => [...el.querySelectorAll('[class*="_num_"]')].map((n) => n.textContent)
+
 describe('the meal widget', () => {
   it('shows a row per meal, the Supplements row and the day’s bar', async () => {
     show()
@@ -184,23 +190,30 @@ describe('the meal widget', () => {
       ['Meal 4', '0 of 1'],
       ['Supplements', '0 of 1'],
     ] as const) {
-      expect(within(screen.getByRole('region', { name: meal })).getByText(count)).toBeTruthy()
+      expect(
+        within(screen.getByRole('region', { name: meal })).getByText(reads(count)),
+      ).toBeTruthy()
     }
+    // The numbers in the body's own text are in the number face (#751); the words are not.
+    expect(
+      nums(within(screen.getByRole('region', { name: 'Meal 1' })).getByText(reads('1 of 3'))),
+    ).toEqual(['1', '3'])
     // The scene's next-check view (#388) names the first meal the widget lists with items left,
     // with the count its row shows.
     const next = nextMeal(dashboard.output.parse(data()))
     expect(next).toEqual({ title: 'Meal 1', at: null, state: '1 of 3' })
     expect(
-      within(screen.getByRole('region', { name: next.title })).getByText(next.state),
+      within(screen.getByRole('region', { name: next.title })).getByText(reads(next.state)),
     ).toBeTruthy()
     // Two meals done of four; the bar fills with the items: 3 of 7 due is 43%.
     expect(screen.getByRole('meter', { name: '2 of 4 meals' }).getAttribute('aria-valuenow')).toBe(
       '43',
     )
+    expect(nums(screen.getByText(reads('2 of 4 meals')))).toEqual(['2', '4'])
     expect(screen.getByText('43%')).toBeTruthy()
     // The status line is the day in progress; the streak is a chip.
     expect(screen.getByText('Wednesday')).toBeTruthy()
-    expect(screen.getByText('2 days')).toBeTruthy()
+    expect(nums(screen.getByText(reads('2 days')))).toEqual(['2'])
     // The rest is folded away.
     expect(screen.queryByRole('group', { name: 'This week' })).toBeNull()
     expect(screen.queryByLabelText('Change the plan or ask')).toBeNull()
@@ -302,7 +315,9 @@ describe('the meal widget', () => {
       return d
     })
     expect(await screen.findByText('Wednesday · everything checked')).toBeTruthy()
-    expect(within(screen.getByRole('region', { name: 'Meal 1' })).getByText('1 of 1')).toBeTruthy()
+    expect(
+      within(screen.getByRole('region', { name: 'Meal 1' })).getByText(reads('1 of 1')),
+    ).toBeTruthy()
     expect(screen.getByRole('meter', { name: '3 of 3 meals' })).toBeTruthy()
   })
 
@@ -449,7 +464,7 @@ describe('the meal widget on the portal’s page (#470)', () => {
     })
     expect(inputs(mock, 'meal.toggle')).toEqual([{ day: 'Wed', id: 'e1', done: true }])
     expect(
-      within(screen.getByRole('region', { name: 'Example meal' })).getByText('1 of 2'),
+      within(screen.getByRole('region', { name: 'Example meal' })).getByText(reads('1 of 2')),
     ).toBeTruthy()
   })
 
