@@ -161,7 +161,8 @@ export function NudgeRows({ portal: only }: { portal?: string }) {
         <NudgeRow
           key={n.name}
           n={n}
-          portalName={portal(n.portal)?.name ?? n.portal}
+          // On a portal's own page its name would only repeat the page's.
+          portalName={only === undefined ? (portal(n.portal)?.name ?? n.portal) : null}
           last14={
             stats.data === undefined ? null : stats.data.nudges.find((s) => s.name === n.name)
           }
@@ -183,11 +184,18 @@ export function NudgeRows({ portal: only }: { portal?: string }) {
             every lock wait until it is on again (the Portals page).
           </p>
         )}
-      {rooms.error !== null && (
-        <p className={styles.error}>Rooms can’t be read: {rooms.error.message}</p>
+      {/* Only where a nudge here needs them; the lights portal's own page says why. */}
+      {rooms.error !== null && nudges.some((n) => n.lockStep) && (
+        <p className={styles.setup} title={rooms.error.message}>
+          Rooms can’t be read yet: see{' '}
+          <PageLink id={lightsId ?? ''} name={lights?.name ?? lightsId ?? ''} />.
+        </p>
       )}
-      {sayings.error !== null && (
-        <p className={styles.error}>Sayings can’t be read: {sayings.error.message}</p>
+      {sayings.error !== null && nudges.some((n) => n.voiceStep) && (
+        <p className={styles.setup} title={sayings.error.message}>
+          Sayings can’t be read yet: see{' '}
+          <PageLink id={ownerOf(voice.action)} name={voice.portal?.name ?? voice.action} />.
+        </p>
       )}
       {saveNudge.error !== null && (
         <p className={styles.error} role="alert">
@@ -306,7 +314,8 @@ const heldOf = (s: Last14): number => Object.values(s?.held ?? {}).reduce((a, b)
  */
 function NudgeRow(props: {
   n: NudgeView
-  portalName: string
+  /** Its portal's name, or null on that portal's own page. */
+  portalName: string | null
   last14: Last14 | null
   lightsOn: boolean
   rooms: readonly Choice[]
@@ -322,7 +331,7 @@ function NudgeRow(props: {
     <div className={styles.group} role="group" aria-label={n.title}>
       <div className={styles.groupHead}>
         <b>{n.title}</b>
-        <span className={styles.muted}>{props.portalName}</span>
+        {props.portalName !== null && <span className={styles.muted}>{props.portalName}</span>}
       </div>
       <div className={styles.row}>
         <label className={styles.line}>
@@ -334,7 +343,7 @@ function NudgeRow(props: {
               onSave({ on })
             }}
           />
-          On
+          Nudge me
         </label>
         <Field
           key={String(n.share)}
@@ -351,7 +360,7 @@ function NudgeRow(props: {
       {props.last14 !== null && <p className={styles.muted}>{last14Line(props.last14)}</p>}
       <p className={styles.muted}>
         {n.next === null
-          ? 'No time set: set it under Goals and times on its page.'
+          ? 'No time set: set it under Goals and times.'
           : `Starts at ${n.next.time}${n.on ? `, next on ${n.next.day}` : ''}; the time is set under Goals and times.`}
       </p>
       {n.lockStep && (
