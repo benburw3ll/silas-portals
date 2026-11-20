@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest'
+import type { Baseline } from '../contract.ts'
+import {
+  bestOffer,
+  formatMoney,
+  landed,
+  parseSize,
+  rankOffers,
+  savings,
+  toMinor,
+  unitPrice,
+} from '../server/money.ts'
+import type { OfferDraft } from '../server/types.ts'
+
+const usd = (minor: number) => ({ minor, currency: 'USD' })
+
+const draft = (over: Partial<OfferDraft> = {}): OfferDraft => ({
+  kind: 'same',
+  title: 'Synthetic Oats',
+  store: 'Example Mart',
+  url: null,
+  price: usd(1000),
+  shipping: null,
+  coupon: null,
+  couponMinor: null,
+  size: '24 oz',
+  quality: 'same',
+  why: 'Same product.',
+  confidence: 80,
+  ...over,
+})
+
+describe('minor units', () => {
+  it('rounds to the currency’s own minor unit, half away from zero', () => {
+    expect(toMinor(23.99, 'USD')).toBe(2399)
+    expect(toMinor(1.005, 'USD')).toBe(101)
+    expect(toMinor(-1.005, 'USD')).toBe(-101)
+    expect(toMinor(1500, 'JPY')).toBe(1500)
+    expect(toMinor(1499.5, 'JPY')).toBe(1500)
+    expect(formatMoney(usd(2399))).toMatch(/23[.,]99/)
+    expect(formatMoney({ minor: 1500, currency: 'JPY' })).toMatch(/1[,.\s]?500/)
+  })
+})
+
+describe('parseSize', () => {
+  const cases: [string, number, 'g' | 'ml' | 'each'][] = [
+    ['24 oz', 680.39, 'g'],
+    ['2 lb', 907.18, 'g'],
+    ['500 g', 500, 'g'],
+    ['1.5 kg', 1500, 'g'],
+    ['16.9 fl oz', 499.79, 'ml'],
+    ['6 x 500 ml', 3000, 'ml'],
+    ['2 L', 2000, 'ml'],
+    ['1 gal', 3785.41, 'ml'],
+    ['2-pack 24 oz', 1360.78, 'g'],
+    ['12 pk 12 fl oz', 4258.59, 'ml'],
+    ['100 count', 100, 'each'],
+    ['2 x 100', 200, 'each'],
+    ['2-pack', 2, 'each'],
+    ['12 rolls', 12, 'each'],
+  ]
+  it.each(cases)('reads %s', (text, amount, unit) => {
+    const size = parseSize(text)
+    expect(size?.unit).toBe(unit)
+    expect(size?.amount).toBeCloseTo(amount, 1)
+  })
+  it('answers null for what it cannot read', () => {
+    expect(parseSize(null)).toBeNull()
+    expect(parseSize('family size')).toBeNull()
+  })
+})
+
+describe('landed cost and savings', () => {
+  it('adds shipping, takes the coupon off and never goes below 0', () => {
+    expect(landed(draft({ shipping: usd(499), couponMinor: 200 }))).toEqual(usd(1299))
+    expect(landed(draft({ price: usd(300), couponMinor: 500 }))).toEqual(usd(0))
+  })
+
+  it('compares a bulk pack per like unit, for the owner’s usual pack', () => {
+    const baseline: Baseline = { price: usd(1000), store: 'Example Mart', size: '24 oz' }
+    // 48 oz for 16.00: 8.00 for 24 oz, 20% less.
+    expect(savings(baseline, usd(1600), '48 oz', 'bulk')).toEqual({
+      savings: usd(200),
+      pct: 20,
+    })
+    // 48 oz for 24.00 is dearer per ounce.
+    expect(savings(baseline, usd(2400), '3 lb', 'bulk')?.pct).toBeLessThan(0)
+    expect(unitPrice(usd(1600), '48 oz')).toMatchObject({ per: '100g', currency: 'USD' })
+  })
+
+  it('compares pack prices only for the same product, and never across currencies', () => {
+    const baseline: Baseline = { price: usd(1000), store: null, size: null }
+    expect(savings(baseline, usd(900), null, 'coupon')?.pct).toBe(10)
+    expect(savings(baseline, usd(900), null, 'generic')).toBeNull()
+    expect(savings(baseline, { minor: 900, currency: 'EUR' }, null, 'same')).toBeNull()
+    expect(savings({ ...baseline, price: null }, usd(900), null, 'same')).toBeNull()
+  })
+})
+
+describe('ranking', () => {
+  let n = 0
+  const newId = () => `o${++n}`
+  const at = '2026-01-01T00:00:00.000Z'
+
+  it('puts real savings first, then quality, foreign currency after, dearer last', () => {
+    const baseline: Baseline = { price: usd(1000), store: null, size: '24 oz' }
+    const offers = rankOffers(
+      'h1',
+      baseline,
+      [
+        draft({ title: 'dearer', price: usd(1200) }),
+        draft({ title: 'euro', price: { minor: 500, currency: 'EUR' } }),
+        draft({ title: 'ten off, comparable', price: usd(900), quality: 'comparable' }),
+        draft({ title: 'ten off, same', price: usd(900) }),
+        draft({ title: 'bulk', kind: 'bulk', price: usd(1600), size: '48 oz' }),
+      ],
+      at,
+      newId,
+    )
+    expect(offers.map((o) => o.title)).toEqual([
+      'bulk',
+      'ten off, same',
+      'ten off, comparable',
+      'euro',
+      'dearer',
+    ])
+    expect(offers[0]).toMatchObject({ huntId: 'h1', seenAt: at, savingsPct: 20 })
+    expect(bestOffer(offers, 25)).toBeNull()
+    expect(bestOffer(offers)?.title).toBe('bulk')
+  })
+
+  it('ranks by unit price with no baseline, and skips an unsure best', () => {
+    const offers = rankOffers(
+      'h2',
+      { price: null, store: null, size: null },
+      [draft({ title: 'small', price: usd(500), size: '8 oz' }), draft({ title: 'big' })],
+      at,
+      newId,
+    )
+    expect(offers.map((o) => o.title)).toEqual(['big', 'small'])
+    expect(offers[0]?.savingsPct).toBeNull()
+
+    const unsure = rankOffers(
+      'h3',
+      { price: usd(1000), store: null, size: '24 oz' },
+      [draft({ price: usd(500), quality: 'unsure', confidence: 40 })],
+      at,
+      newId,
+    )
+    expect(bestOffer(unsure)).toBeNull()
+  })
+})

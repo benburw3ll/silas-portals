@@ -1,11 +1,8 @@
 // Money for hunts (finance lane): minor units, pack sizes, landed cost, unit prices, savings and
-// the ranking of offers. Pure functions, no ctx, no AI.
-import type { Baseline, Money, Offer, UnitPrice } from '../contract.ts'
+// the ranking of offers. Pure functions, no ctx, no AI. Money is whole minor units plus a
+// currency (data rule 6); only unit prices, which are for comparing, carry decimals.
+import type { Baseline, Money, Offer, OfferKind, Quality, UnitPrice } from '../contract.ts'
 import type { OfferDraft } from './types.ts'
-
-const todo = (what: string): never => {
-  throw new Error(`deals: ${what} is not built yet`)
-}
 
 /** A pack size in a standard unit: grams, millilitres or a count. */
 export interface Size {
@@ -13,37 +10,321 @@ export interface Size {
   unit: 'g' | 'ml' | 'each'
 }
 
-/** 23.99 USD to 2399; JPY has no minor unit. */
-export const toMinor = (_amount: number, _currency: string): number => todo('toMinor')
+const digitsCache = new Map<string, number>()
 
-/** "$23.99", in the currency's own way. */
-export const formatMoney = (_m: Money): string => todo('formatMoney')
+/** How many minor-unit digits a currency has: 2 for USD, 0 for JPY, 2 when Intl doesn't know it. */
+const minorDigits = (currency: string): number => {
+  const code = currency.toUpperCase()
+  const cached = digitsCache.get(code)
+  if (cached !== undefined) return cached
+  let digits = 2
+  try {
+    digits =
+      new Intl.NumberFormat(undefined, { style: 'currency', currency: code }).resolvedOptions()
+        .maximumFractionDigits ?? 2
+  } catch {
+    // An unknown code: keep the usual two.
+  }
+  digitsCache.set(code, digits)
+  return digits
+}
+
+/** Rounds half away from zero, past float noise (1.005 * 100 is 100.49999...). */
+const roundHalfAway = (x: number): number => {
+  const r = Math.sign(x) * Math.round(Number(Math.abs(x).toPrecision(15)))
+  return r === 0 ? 0 : r
+}
+
+/** 23.99 USD to 2399; JPY has no minor unit. */
+export const toMinor = (amount: number, currency: string): number =>
+  roundHalfAway(amount * 10 ** minorDigits(currency))
+
+/** "$23.99", in the currency's own way and the machine's locale. */
+export const formatMoney = (m: Money): string => {
+  const digits = minorDigits(m.currency)
+  const major = m.minor / 10 ** digits
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency: m.currency }).format(
+      major,
+    )
+  } catch {
+    return `${major.toFixed(digits)} ${m.currency}`
+  }
+}
+
+// Pack sizes. Measures turn into grams or millilitres; counts stay counts.
+const MEASURES: Readonly<Record<string, { unit: 'g' | 'ml'; factor: number }>> = {
+  oz: { unit: 'g', factor: 28.349523125 },
+  lb: { unit: 'g', factor: 453.59237 },
+  lbs: { unit: 'g', factor: 453.59237 },
+  mg: { unit: 'g', factor: 0.001 },
+  g: { unit: 'g', factor: 1 },
+  kg: { unit: 'g', factor: 1000 },
+  floz: { unit: 'ml', factor: 29.5735295625 },
+  ml: { unit: 'ml', factor: 1 },
+  cl: { unit: 'ml', factor: 10 },
+  l: { unit: 'ml', factor: 1000 },
+  gal: { unit: 'ml', factor: 3785.411784 },
+  qt: { unit: 'ml', factor: 946.352946 },
+  pt: { unit: 'ml', factor: 473.176473 },
+}
+/** Counts of packs inside a pack: with a measure they multiply it ("12 pk 12 fl oz"). */
+const PACKS = new Set(['pack', 'packs', 'pk', 'pks', 'case', 'cases'])
+/** Counts of things: the unit when there is no measure, a multiplier when there is. */
+const COUNTS = new Set([
+  'count',
+  'ct',
+  'each',
+  'ea',
+  'pc',
+  'pcs',
+  'piece',
+  'pieces',
+  'roll',
+  'rolls',
+  'sheet',
+  'sheets',
+  'pod',
+  'pods',
+  'tablet',
+  'tablets',
+  'tabs',
+  'capsule',
+  'capsules',
+  'caps',
+  'softgels',
+  'bags',
+  'cans',
+  'bottles',
+])
+
+const SPELLINGS: readonly (readonly [RegExp, string])[] = [
+  [/\bfl\.?\s*oz\.?|\bfluid\s+ounces?\b|\bfl\.?\s*ounces?\b/g, ' floz '],
+  [/\bounces?\b/g, 'oz'],
+  [/\bpounds?\b/g, 'lb'],
+  [/\bkilo(?:gram)?s?\b/g, 'kg'],
+  [/\bgrams?\b/g, 'g'],
+  [/\bmillilit(?:er|re)s?\b/g, 'ml'],
+  [/\blit(?:er|re)s?\b/g, 'l'],
+  [/\bgallons?\b/g, 'gal'],
+  [/\bquarts?\b/g, 'qt'],
+  [/\bpints?\b/g, 'pt'],
+  [/[×*]/g, ' x '],
+  [/(\d),(\d{3})\b/g, '$1$2'], // 1,000 count
+  [/(\d),(\d{1,2})\b/g, '$1.$2'], // 1,5 l
+]
+
+const UNIT_WORDS = [...Object.keys(MEASURES), ...PACKS, ...COUNTS]
+  .sort((a, b) => b.length - a.length)
+  .join('|')
+const QUANTITY = new RegExp(`(\\d+(?:\\.\\d+)?)\\s*-?\\s*(${UNIT_WORDS})\\b\\.?`, 'g')
 
 /** "24 oz", "2 lb", "6 x 500 ml", "100 count", "2-pack" to a standard size, or null. */
-export const parseSize = (_text: string | null): Size | null => todo('parseSize')
+export const parseSize = (text: string | null): Size | null => {
+  if (text === null) return null
+  let s = ` ${text.toLowerCase()} `
+  for (const [re, to] of SPELLINGS) s = s.replace(re, to)
 
-/** What an offer costs in the end: price plus shipping, less the coupon. */
-export const landed = (_d: OfferDraft): Money => todo('landed')
+  let packs = 1
+  const multiply = (n: string): string => {
+    packs *= Number(n)
+    return ' '
+  }
+  // "6 x 500 ml", "2 x 100": the number before x is how many.
+  s = s.replace(/(\d+(?:\.\d+)?)\s*x\s*(?=\d)/g, (_m, n: string) => multiply(n))
+  // "pack of 6", "case of 12".
+  s = s.replace(/\b(?:pack|case|set|box)\s+of\s+(\d+)\b/g, (_m, n: string) => multiply(n))
+  // "500 ml x 6".
+  s = s.replace(/\bx\s*(\d+)\b/g, (_m, n: string) => multiply(n))
+
+  let measure: Size | null = null
+  let count: number | null = null
+  let packed = 1
+  let rest = s
+  for (const m of s.matchAll(QUANTITY)) {
+    const n = Number(m[1])
+    const unit = m[2] ?? ''
+    rest = rest.replace(m[0], ' ')
+    const per = MEASURES[unit]
+    if (per !== undefined) measure ??= { amount: n * per.factor, unit: per.unit }
+    else if (PACKS.has(unit)) packed *= n
+    else count ??= n
+  }
+
+  let amount: number
+  let unit: Size['unit']
+  if (measure !== null) {
+    amount = measure.amount * packs * packed * (count ?? 1)
+    unit = measure.unit
+  } else if (count !== null || packed !== 1 || packs !== 1) {
+    // "2 x 100" has no unit: the bare number is the count in each pack.
+    const bare = count === null && packs !== 1 ? /(\d+(?:\.\d+)?)/.exec(rest) : null
+    amount = packs * packed * (count ?? (bare !== null ? Number(bare[1]) : 1))
+    unit = 'each'
+  } else return null
+  return Number.isFinite(amount) && amount > 0 ? { amount, unit } : null
+}
+
+/** What an offer costs in the end: price plus shipping, less the coupon, never below 0. */
+export const landed = (d: OfferDraft): Money => {
+  // Shipping in another currency can't be added to the price; the listing's price stands.
+  const shipping =
+    d.shipping !== null && d.shipping.currency === d.price.currency ? d.shipping.minor : 0
+  const off = Math.max(0, d.couponMinor ?? 0)
+  return {
+    minor: Math.max(0, Math.round(d.price.minor + shipping - off)),
+    currency: d.price.currency,
+  }
+}
+
+const PER: Readonly<Record<Size['unit'], UnitPrice['per']>> = {
+  g: '100g',
+  ml: '100ml',
+  each: 'each',
+}
+const perUnit = (minor: number, size: Size): number =>
+  size.unit === 'each' ? minor / size.amount : (minor / size.amount) * 100
 
 /** The price per 100 g, 100 ml or each, for a total and a pack size. */
-export const unitPrice = (_total: Money, _size: string | null): UnitPrice | null =>
-  todo('unitPrice')
+export const unitPrice = (total: Money, size: string | null): UnitPrice | null => {
+  const parsed = parseSize(size)
+  if (parsed === null) return null
+  const minor = Math.round(perUnit(total.minor, parsed) * 1e4) / 1e4
+  return { minor, currency: total.currency, per: PER[parsed.unit] }
+}
 
-/** How much less than the baseline, per like unit when both sizes are known. */
+const sameText = (a: string | null, b: string | null): boolean =>
+  a !== null && b !== null && a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/** Kinds that are the very product, so a pack price can stand against a pack price. */
+const SAME_PRODUCT: ReadonlySet<OfferKind> = new Set(['same', 'coupon'])
+
+/**
+ * How much less than the baseline, for the owner's usual pack. Per like unit when both sizes are
+ * known in the same unit (a 48 oz bulk bag against the usual 24 oz). When both sizes are missing
+ * or read the same, the pack prices are compared, but only for the same product (same, coupon)
+ * when `kind` is given. Otherwise, with no baseline price or another currency: null. Negative
+ * when the offer is dearer.
+ */
 export const savings = (
-  _baseline: Baseline,
-  _landed: Money,
-  _size: string | null,
-): { savings: Money; pct: number } | null => todo('savings')
+  baseline: Baseline,
+  landedPrice: Money,
+  size: string | null,
+  kind?: OfferKind,
+): { savings: Money; pct: number } | null => {
+  const base = baseline.price
+  if (base?.currency !== landedPrice.currency || base.minor <= 0) return null
+  const pct = (offer: number, usual: number): number =>
+    roundHalfAway(1000 * (1 - offer / usual)) / 10
+  const was = parseSize(baseline.size)
+  const now = parseSize(size)
+  if (was !== null && now !== null) {
+    if (was.unit !== now.unit) return null
+    const usualUnit = perUnit(base.minor, was)
+    const offerUnit = perUnit(landedPrice.minor, now)
+    const per = was.unit === 'each' ? was.amount : was.amount / 100
+    return {
+      savings: { minor: roundHalfAway((usualUnit - offerUnit) * per), currency: base.currency },
+      pct: pct(offerUnit, usualUnit),
+    }
+  }
+  const comparable = (baseline.size === null && size === null) || sameText(baseline.size, size)
+  if (!comparable || (kind !== undefined && !SAME_PRODUCT.has(kind))) return null
+  return {
+    savings: { minor: base.minor - landedPrice.minor, currency: base.currency },
+    pct: pct(landedPrice.minor, base.minor),
+  }
+}
 
-/** The drafts as offers, best first: real savings, then quality, then confidence. */
+const QUALITY_RANK: Readonly<Record<Quality, number>> = {
+  same: 0,
+  equal: 1,
+  comparable: 2,
+  unsure: 3,
+}
+const byQuality = (a: Offer, b: Offer): number =>
+  QUALITY_RANK[a.quality] - QUALITY_RANK[b.quality] || b.confidence - a.confidence
+
+/**
+ * The drafts as offers, best first. With a baseline price: offers that save, by savings percent,
+ * then quality, then confidence; then the even ones and those that can't be compared; then those
+ * in another currency; dearer ones last. With none: by unit price (among the offers priced in
+ * the commonest currency and unit), then quality, then confidence, and the rest after.
+ */
 export const rankOffers = (
-  _huntId: string,
-  _baseline: Baseline,
-  _drafts: readonly OfferDraft[],
-  _seenAt: string,
-  _newId: () => string,
-): Offer[] => todo('rankOffers')
+  huntId: string,
+  baseline: Baseline,
+  drafts: readonly OfferDraft[],
+  seenAt: string,
+  newId: () => string,
+): Offer[] => {
+  const offers = drafts.map((d): Offer => {
+    const end = landed(d)
+    const saved = savings(baseline, end, d.size, d.kind)
+    return {
+      id: newId(),
+      huntId,
+      kind: d.kind,
+      title: d.title,
+      store: d.store,
+      url: d.url,
+      price: d.price,
+      shipping: d.shipping,
+      coupon: d.coupon,
+      size: d.size,
+      landed: end,
+      unitPrice: unitPrice(end, d.size),
+      savings: saved?.savings ?? null,
+      savingsPct: saved?.pct ?? null,
+      quality: d.quality,
+      why: d.why,
+      confidence: Math.min(100, Math.max(0, Math.round(d.confidence))),
+      seenAt,
+    }
+  })
 
-/** The best offer that saves at least minPct, or null. */
-export const bestOffer = (_offers: readonly Offer[], _minPct = 0): Offer | null => todo('bestOffer')
+  const base = baseline.price
+  if (base !== null) {
+    const group = (o: Offer): number => {
+      if (o.savingsPct !== null) return o.savingsPct > 0 ? 0 : o.savingsPct < 0 ? 3 : 1
+      return o.landed.currency === base.currency ? 1 : 2
+    }
+    return offers.sort(
+      (a, b) =>
+        group(a) - group(b) ||
+        (a.savingsPct !== null && b.savingsPct !== null ? b.savingsPct - a.savingsPct : 0) ||
+        byQuality(a, b),
+    )
+  }
+
+  // No baseline: unit prices compare only within one currency and unit, so take the commonest.
+  const keyOf = (o: Offer): string | null =>
+    o.unitPrice === null ? null : `${o.unitPrice.currency}/${o.unitPrice.per}`
+  const tally = new Map<string, number>()
+  for (const o of offers) {
+    const k = keyOf(o)
+    if (k !== null) tally.set(k, (tally.get(k) ?? 0) + 1)
+  }
+  let lead: string | null = null
+  for (const [k, n] of tally) if (lead === null || n > (tally.get(lead) ?? 0)) lead = k
+  const priced = (o: Offer): boolean => lead !== null && keyOf(o) === lead
+  return offers.sort(
+    (a, b) =>
+      Number(priced(b)) - Number(priced(a)) ||
+      (priced(a) && priced(b) ? (a.unitPrice?.minor ?? 0) - (b.unitPrice?.minor ?? 0) : 0) ||
+      byQuality(a, b),
+  )
+}
+
+/**
+ * The best offer that saves at least minPct, or null: the first, in rank order, that saves
+ * something, skipping an unsure match unless the hunt is at least 70% sure of it.
+ */
+export const bestOffer = (offers: readonly Offer[], minPct = 0): Offer | null =>
+  offers.find(
+    (o) =>
+      o.savingsPct !== null &&
+      o.savingsPct > 0 &&
+      o.savingsPct >= minPct &&
+      (o.quality !== 'unsure' || o.confidence >= 70),
+  ) ?? null
