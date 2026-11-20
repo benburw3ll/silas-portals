@@ -35,7 +35,7 @@ In a listener's test, `fakeEvent(topic, payload)` from `@silas/sdk/testing` buil
 ```tsx
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider, useAction, useConnection, useQuery } from '@silas/sdk/react'
-import { history, logWeight, logged } from '../contract.ts'
+import { history, log, updated } from '../contract.ts'
 
 const client = new CoreClient({ baseUrl, token, plugin: 'weight' }) // from the shell
 root.render(
@@ -45,10 +45,10 @@ root.render(
 )
 
 function Weight() {
-  const recent = useQuery(history, { days: 90 }, { refreshOn: [logged] })
-  const log = useAction(logWeight, { invalidates: [history] })
+  const recent = useQuery(history, {}, { refreshOn: [updated] })
+  const save = useAction(log, { invalidates: [history] })
   const offline = useConnection() === 'offline'
-  // recent.data, recent.dataUpdatedAt (for a StaleBadge), log.mutate({ lbs: 172.4 })
+  // recent.data, recent.dataUpdatedAt (for a StaleBadge), save.mutate({ weight: 80.4 })
 }
 ```
 
@@ -62,8 +62,8 @@ function Weight() {
 ## In a test
 
 ```tsx
-const mock = new MockCore().handle(history, () => ({ count: 3 }))
-mock.emit(logged, { lbs: 170 }) // retained, so a late subscriber gets it
+const mock = new MockCore().handle(history, () => ({ unit: 'kg', count: 0 }))
+mock.emit(updated, { at: '2026-01-02T08:00:00.000Z', count: 1 }) // retained, so a late subscriber gets it
 render(
   <CoreProvider client={mock.client()}>
     <Weight />
