@@ -236,6 +236,10 @@ function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: str
                 onChange={(e) => {
                   setRule(i, { text: e.currentTarget.value.replace(/[\r\n]+/g, ' ') })
                 }}
+                // One line of text that wraps: Enter adds nothing, as in the old field.
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.preventDefault()
+                }}
               />
               <span className={styles.badge}>{SOURCE[r.from]}</span>
               <Button
