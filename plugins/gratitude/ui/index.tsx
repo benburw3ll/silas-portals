@@ -285,7 +285,7 @@ function ReflectionArea({ data }: { data: Today }) {
       >
         {label}
       </Button>
-      {run.error !== null && !run.isPending && (
+      {run.error !== null && (
         <p role="alert" style={{ ...muted, ...wrap, color: 'var(--wb-tone-warn-to)' }}>
           {run.error.message}
         </p>
