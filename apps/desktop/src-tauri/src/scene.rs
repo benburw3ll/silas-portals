@@ -737,7 +737,9 @@ fn watch_ready(app: &AppHandle, instance: u64) {
     });
 }
 
-/// Closes every scene window: the focus view, the scene's hub, then the scene window.
+/// Closes every scene window: the focus view, the scene's hub, then the scene window. A window
+/// that does not close is dropped all the same, with its token revoked (#758); the slot windows
+/// and kept bodies revoke theirs as they always have (stuck, stuck_kept).
 fn close_all(app: &AppHandle) {
     // The focus view stays the focus view until its window is gone (close_focus).
     let hub = {
@@ -758,7 +760,12 @@ fn close_all(app: &AppHandle) {
     close_cards(app);
     close_kept(app);
     ws.extend(app.get_webview_window(SCENE));
+    let dropped: Vec<(String, Hwnd)> = ws
+        .iter()
+        .map(|w| (w.label().to_string(), hwnd(w)))
+        .collect();
     windows::close_and_wait(app, ws);
+    windows::revoke_stuck(app, &dropped);
     let mut s = state(app);
     s.focus = None;
     s.focus_keys = false;
