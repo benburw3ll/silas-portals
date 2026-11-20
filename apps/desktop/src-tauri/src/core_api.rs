@@ -119,9 +119,13 @@ impl Core {
             .collect())
     }
 
+    /// Revokes the token with id `id`. Its error names no id (the request's path carries it), so
+    /// a log line about a failed revoke never shows one (#855).
     pub fn revoke(&self, id: &str) -> Result<(), String> {
-        self.call("DELETE", &format!("/v1/auth/tokens/{id}"), None, 204)
+        let path = format!("/v1/auth/tokens/{id}");
+        self.call("DELETE", &path, None, 204)
             .map(|_| ())
+            .map_err(|e| e.replace(&path, "/v1/auth/tokens/<id>"))
     }
 
     /// The scene's settings and the hotkeys (apps/core/src/http/routes/layout.ts).
@@ -593,6 +597,16 @@ mod tests {
         assert!(
             sent.ends_with(r#"{"ephemeral":true,"name":"window:usage","scopes":["plugin:usage"]}"#)
         );
+    }
+
+    #[test]
+    fn a_failed_revoke_says_so_without_the_tokens_id() {
+        let answer = "HTTP/1.1 404 Not Found\r\n\r\n{\"error\":\"not_found\"}";
+        let sent = round_trip(answer, |core| {
+            let e = core.revoke("zorbulon-7").unwrap_err();
+            assert_eq!(e, "DELETE /v1/auth/tokens/<id>: 404 \"not_found\"");
+        });
+        assert!(sent.starts_with("DELETE /v1/auth/tokens/zorbulon-7 HTTP/1.0\r\n"));
     }
 
     #[test]
