@@ -13,13 +13,12 @@ import {
   type Delivery,
   type QuietMode,
 } from '../alerts/delivery.ts'
+import { CORE_ALERTS } from '../alerts/core-alerts.ts'
 import { AlertService, type AlertView, type AlertsView } from '../alerts/service.ts'
 import { AlertSettingError, type AlertPatch } from '../alerts/settings.ts'
-import { AUTOMATION_ALERT, AUTOMATION_STOPPED } from '../automations/engine.ts'
 import type { Config } from '../config.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PortalSwitches } from '../plugins/switches.ts'
-import { BACK_ALERT } from '../telegram/back.ts'
 import { FakeTelegramClient } from '../telegram/fake-client.ts'
 import { TelegramStore } from '../telegram/store.ts'
 import { CliError, withDatabase } from './database.ts'
@@ -31,13 +30,13 @@ const loaded = (db: Db, config: Config, plugins: readonly PluginDef[]) =>
 
 /**
  * The alert service over the data home, for reading and changing settings; it sends nothing. Its
- * alerts are the ones the hub lists: the running portals', then core's own (core.ts), so
+ * alerts are the ones the hub lists: the running portals', then core's own (CORE_ALERTS), so
  * `downtimeMinutes` of core.back is set here too, and a remove of one of core's is refused in
  * words rather than as an unknown alert.
  */
 function service(db: Db, plugins: readonly PluginDef[]): AlertService {
   return new AlertService({
-    defs: [...plugins.flatMap((p) => p.alerts), BACK_ALERT, AUTOMATION_ALERT, AUTOMATION_STOPPED],
+    defs: [...plugins.flatMap((p) => p.alerts), ...CORE_ALERTS],
     db,
     telegram: new TelegramStore(db),
     client: new FakeTelegramClient(),
