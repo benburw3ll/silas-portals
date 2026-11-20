@@ -295,10 +295,16 @@ button.ticker {
   color: var(--wb-tone-bad);
 }
 
-.empty,
-.quiet {
+.empty {
   margin: 0;
   padding: 14px 8px;
+  color: var(--wb-text-muted);
+}
+
+/* The Overview's empty lines start at its labels' left edge, at a row's height (#823). */
+.quiet {
+  margin: 0;
+  padding: 6px 0;
   color: var(--wb-text-muted);
 }
 
