@@ -722,6 +722,13 @@ export function mealPlugin() {
           throw new ActionError('busy', 'Busy with another edit, try again in a moment.', 409)
         editing = true
         try {
+          // Read before the AI call. A stored plan that can't be read ('bad_plan') is replaced
+          // whole: a PDF starts the week's ticks afresh anyway, and the bad version stays in the
+          // history beneath the new one.
+          const current = await readPlan(ctx).catch((err: unknown) => {
+            if (err instanceof ActionError && err.code === 'bad_plan') return EMPTY_PLAN
+            throw err
+          })
           const reply = await ctx.ai.askJson(PdfReply, {
             model: 'claude-sonnet-5-5',
             effort: 'medium',
@@ -745,7 +752,6 @@ export function mealPlugin() {
           if (out.split.length === 0 || (out.meals.length === 0 && out.foods.length === 0)) {
             throw new ActionError('ai_no_plan', 'AI reply missing split or meals', 422)
           }
-          const current = await readPlan(ctx)
           // Its meals become folders; foods outside any meal go on the list (the '' group).
           const next = fromLegacy(
             {

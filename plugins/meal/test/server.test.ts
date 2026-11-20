@@ -204,6 +204,15 @@ describe('the list of foods (ADR-0043)', () => {
       ).rejects.toMatchObject({ code: 'bad_plan' })
       expect(await s.db.select().from(checks)).toEqual(ticks)
       expect(await s.db.select().from(planVersions)).toHaveLength(2)
+      // A coach's PDF replaces it whole (it starts the ticks afresh in any case); the bad
+      // version stays beneath the new one.
+      const f = s.make({
+        json: () => ({ split: ['Upper'], meals: [], foods: ['Water (2 l)'], pins: [] }),
+      })
+      const pdf = Buffer.from('%PDF-1.7 synthetic').toString('base64')
+      await s.action('meal.import_pdf').run({ pdf }, f.ctx)
+      expect(listed(await s.dash())).toEqual(['/Water (2 l)'])
+      expect((await s.db.select().from(planVersions)).map((v) => v.plan)).toContainEqual(plan)
     }
   })
 

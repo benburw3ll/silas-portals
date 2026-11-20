@@ -347,8 +347,13 @@ describe('the meal widget', () => {
         { id: 'b1', to: null },
       ])
     })
-    // In the edit section every folder takes a drop, the empty one too.
+    // In the edit section every folder takes a drop, the empty one too, once the last move landed.
     fold('Edit the list')
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '+ Add food' }).hasAttribute('disabled')).toBe(
+        false,
+      )
+    })
     const fill = transfer()
     fireEvent.dragStart(screen.getByText('Quibble eggs (3)'), { dataTransfer: fill })
     fireEvent.drop(screen.getByRole('region', { name: 'Folder Spare folder' }), {

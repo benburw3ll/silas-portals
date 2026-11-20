@@ -51,6 +51,7 @@ import {
 
 type Change = z.input<typeof changePlan.input>['changes'][number]
 type ChangeAction = ReturnType<typeof useAction<typeof changePlan>>
+type MoveAction = ReturnType<typeof useAction<typeof move>>
 
 const WIDTH = 340
 // Colours come from the family's tokens only (#358): no colour values in this file.
@@ -210,11 +211,12 @@ function Body({ data }: { data: Dashboard }) {
   const [shut, setShut] = useState<ReadonlySet<string>>(() => new Set())
   const [dragging, setDragging] = useState<string | null>(null)
   const tick = useAction(toggle, { invalidates: [dashboard] })
+  // The moves and the edit section's changes, held here for the list and the edit section both,
+  // so neither takes a drop or a change while one is pending or an AI edit runs (the server's
+  // edit guard would refuse it as busy). A move's error shows in the list's alert.
   const moving = useAction(move, { invalidates: [dashboard] })
-  // The edit section's changes, held here so the list takes no drop while one is pending (the
-  // server's edit guard would refuse it as busy).
   const change = useAction(changePlan, { invalidates: [dashboard] })
-  const busy = change.isPending || moving.isPending
+  const busy = change.isPending || moving.isPending || data.editing
   const [folderError, setFolderError] = useState<Error | null>(null)
   const error = folderError ?? tick.error ?? moving.error
   // The day's list: empty folders show only in the edit section.
@@ -357,7 +359,7 @@ function Body({ data }: { data: Dashboard }) {
           </section>
           <section style={{ marginTop: 20 }}>
             <h3 style={heading}>Edit the list</h3>
-            <EditList data={data} change={change} />
+            <EditList data={data} change={change} moving={moving} busy={busy} />
           </section>
         </div>
         <div className="meal-page-col">
@@ -402,7 +404,7 @@ function Body({ data }: { data: Dashboard }) {
       </div>
       {fold === 'week' && <Week data={data} day={day} onDay={setDay} />}
       {fold === 'ai' && <AiBox data={data} />}
-      {fold === 'edit' && <EditList data={data} change={change} />}
+      {fold === 'edit' && <EditList data={data} change={change} moving={moving} busy={busy} />}
       {fold === 'more' && <Menu data={data} />}
     </>
   )
@@ -626,11 +628,17 @@ function Circle({ on = false, small = false }: { on?: boolean; small?: boolean }
  * food. A remove takes a second tap, as Clear this week does. Everything goes through
  * meal.change_plan: no AI.
  */
-function EditList({ data, change }: { data: Dashboard; change: ChangeAction }) {
-  // A food dragged onto a folder here moves into it: the one way to fill a new, empty folder.
-  const moving = useAction(move, { invalidates: [dashboard] })
-  const busy = change.isPending || moving.isPending
-  const error = change.error ?? moving.error
+function EditList(props: {
+  data: Dashboard
+  change: ChangeAction
+  /** A food dragged onto a folder here moves into it: the one way to fill a new, empty folder. */
+  moving: MoveAction
+  /** A change, a move or an AI edit is pending: every control here waits. */
+  busy: boolean
+}) {
+  const { data, change, moving, busy } = props
+  // A move's error shows in the list's alert, so it isn't said twice.
+  const error = change.error
   const [food, setFood] = useState('')
   const [folder, setFolder] = useState('')
   const [armed, setArmed] = useState<string | null>(null)

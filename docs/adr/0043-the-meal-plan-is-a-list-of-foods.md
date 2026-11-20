@@ -27,7 +27,7 @@ What must not change: ticks are keyed by the food's id (`meal_checks.item`, sinc
 - Twins (one text twice) are refused within one folder and among the loose foods, the same scope rule as the old per-group one, so every food can still be named.
 - On day one the owner sees the same checklist as before, sectioned by the old meals as folders, and ticks food by food; nothing to migrate by hand.
 - No way back by reinstalling alone: once the `migrate` version is written, a build from before this ADR reads `plan.groups` of the newest version as undefined and the meal portal fails until that newest version is removed. No data is lost: the old version is kept beneath it, ids and ticks untouched.
-- A stored version that is neither shape (no `foods` and no `groups`, or no `pins`) is refused as `bad_plan` when read, never read as an empty plan, so no later save can keep an empty plan and drop the week's ticks.
+- A stored version that is neither shape (no `foods` and no `groups`, or no `pins`) is refused as `bad_plan` when read, never read as an empty plan, so no later save can keep an empty plan and drop the week's ticks. Only a coach's PDF replaces it, as it replaces any plan, ticks and all; the bad version stays beneath.
 - Revisit if something has to point at a folder (a schedule per meal, a kilocalorie total per meal): a folder would then need an id of its own.
 
 ## Alternatives considered
