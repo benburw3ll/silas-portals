@@ -25,7 +25,7 @@ describe('the example widget on its page', () => {
     const { container } = show({ page: true, popIn: () => undefined })
     expect(container.querySelector('[data-wb-page="wide"]')).not.toBeNull()
     expect(screen.getByTestId('example-cards').style.gridTemplateColumns).toBe('1fr 1fr')
-    expect(screen.getByRole('button', { name: 'Back to the ring' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Back to the console' })).toBeTruthy()
   })
 
   it('keeps its column and offers the pop-out in the ring', () => {

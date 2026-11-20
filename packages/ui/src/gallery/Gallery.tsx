@@ -18,13 +18,7 @@ import { Sparkline } from '../components/Sparkline.tsx'
 import { StaleBadge } from '../components/StaleBadge.tsx'
 import { Stat } from '../components/Stat.tsx'
 import { Toggle } from '../components/Toggle.tsx'
-import { WidgetCompactContext, type WidgetCompact } from '../components/WidgetChrome.tsx'
-import {
-  COMPACT_STATE_TEXT,
-  COMPACT_STATE_TONE,
-  WidgetFamilyOverride,
-  WidgetFrame,
-} from '../components/WidgetFrame.tsx'
+import { WidgetFamilyOverride, WidgetFrame } from '../components/WidgetFrame.tsx'
 import { ACCENTS, FAMILIES, TONES, tokens, type Family } from '../tokens.ts'
 import styles from './Gallery.module.css'
 
@@ -69,11 +63,6 @@ export function Gallery() {
         <HueWidget />
         <WhoopWidget />
         <WeightWidget />
-      </div>
-
-      <h2 className={styles.heading}>Compact lines</h2>
-      <div className={styles.row}>
-        <CompactSamples />
       </div>
 
       <h2 className={styles.heading}>In the console (the page sets the family)</h2>
@@ -362,52 +351,6 @@ function Components({ family }: { family: Family }) {
         </div>
       </Card>
     </WidgetFrame>
-  )
-}
-
-/** #295's one-line view, folded as on the desktop: a value, then the shared state words. */
-function CompactSamples() {
-  const folded: WidgetCompact = {
-    setting: null,
-    defaultOn: true,
-    expanded: false,
-    reducedMotion: true,
-  }
-  return (
-    <WidgetCompactContext.Provider value={folded}>
-      <WidgetFrame
-        family="glass"
-        title="Ring"
-        compact={{ value: '82%', state: 'Quiet', tone: 'good' }}
-        width={300}
-      >
-        {null}
-      </WidgetFrame>
-      <WidgetFrame
-        family="panel"
-        title="Example Portal"
-        compact={{
-          value: '--',
-          state: COMPACT_STATE_TEXT.needsSetup,
-          tone: COMPACT_STATE_TONE.needsSetup,
-        }}
-        width={300}
-      >
-        {null}
-      </WidgetFrame>
-      <WidgetFrame
-        family="glass"
-        title="Zorbulon"
-        compact={{
-          value: '--',
-          state: COMPACT_STATE_TEXT.offline,
-          tone: COMPACT_STATE_TONE.offline,
-        }}
-        width={300}
-      >
-        {null}
-      </WidgetFrame>
-    </WidgetCompactContext.Provider>
   )
 }
 

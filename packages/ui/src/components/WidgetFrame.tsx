@@ -1,12 +1,13 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import { cx } from '../cx.ts'
 import type { Family, Tone } from '../tokens.ts'
-import { WidgetCompactContext } from './WidgetChrome.tsx'
 import styles from './WidgetFrame.module.css'
 
 /**
- * A widget's one-line view (#295, docs/design/v1-screens.md "The compact line"): the frame adds
- * the tone dot and the title; the widget gives one value and a short state text.
+ * A widget's one-line view (#295, docs/design/v1-screens.md "The compact line"): one value and a
+ * short state text, with the dot's tone. Nothing draws it since the fold went (#793, ADR-0039:
+ * the console shows every body whole); the `line` glance is the SDK's, built from the server's
+ * daily line.
  */
 export interface CompactLine {
   /** One value in the number font, such as "82%"; "--" when there is no data. */
@@ -28,7 +29,11 @@ export interface WidgetFrameProps {
   subtitle?: ReactNode
   /** The right of the header: a StaleBadge, buttons. */
   actions?: ReactNode
-  /** The widget's one-line view; declaring it makes the widget compact by default (#295). */
+  /**
+   * The widget's one-line view (#295). Unread: the frame draws the body whole whatever it says
+   * (ADR-0039), and the fold that showed it is gone (#793). It stays so the plugins that pass it
+   * compile, until it and their `compactLine()` helpers go together.
+   */
   compact?: CompactLine
   /** Content width in pixels; the frame adds its padding and shadow room. */
   width?: number
@@ -53,13 +58,13 @@ export const WidgetCloseContext = createContext<(() => void) | null>(null)
  * Where the scene's focus view is (#468): `page` while the body is popped out onto the hub
  * screen as the portal's page. The focus view supplies the two moves, and the frame draws a
  * control for the one that applies: `popOut` ("Open the full page") off the page, `popIn` (its
- * `back` words, else "Back to the ring") on the page. A plain body supplies neither.
+ * `back` words, else "Back to the console") on the page. A plain body supplies neither.
  */
 export interface WidgetPage {
   page: boolean
   popOut?: () => void
   popIn?: () => void
-  /** The way back's words on the page, such as "Back to the console" (#699); else the ring's. */
+  /** The way back's words on the page (#699); left out, "Back to the console". */
   back?: string
 }
 
@@ -116,16 +121,14 @@ export function useWidgetFamily(family: Family): Family {
 
 /**
  * A widget's body: the family's surface and a header with title and status, and no window chrome
- * (no pin and no drag, ADR-0039). Every component inside picks up the family's tokens from here.
- * A compact widget's header is its one line, the same element whether the body shows or not, so
- * nothing under the mouse moves when it expands.
+ * (no pin, no drag and no compact fold, ADR-0039). Every component inside picks up the family's
+ * tokens from here.
  */
 export function WidgetFrame({
   family,
   title,
   subtitle,
   actions,
-  compact,
   width,
   onClose,
   page,
@@ -143,96 +146,54 @@ export function WidgetFrame({
     moveTo === undefined
       ? undefined
       : onPage.page
-        ? { label: onPage.back ?? 'Back to the ring', glyph: '↙', onClick: moveTo }
+        ? { label: onPage.back ?? 'Back to the console', glyph: '↙', onClick: moveTo }
         : { label: 'Open the full page', glyph: '⤢', onClick: moveTo }
-  const fold = useContext(WidgetCompactContext)
-  // A saved per-widget choice wins; else the default, only for a widget with a compact line.
-  const enabled =
-    fold !== null &&
-    (fold.setting === null ? compact !== undefined && fold.defaultOn : fold.setting === 'on')
-  // Without a compact line, the status line is the line's state text, so the body skips it.
-  const state = compact === undefined ? subtitle : compact.state
-  const status = compact === undefined ? undefined : subtitle
   return (
     <div data-wb-family={shown} data-wb-page={page} className={cx(styles.frame, className)}>
       <section className={styles.window} aria-label={title}>
         {/* The width is the content's, as in v0.1, so padding never squeezes the layout. */}
         <div style={width === undefined ? undefined : { width }}>
-          {enabled ? (
-            <>
-              <header className={styles.line} data-wb-compact="">
-                <span
-                  className={styles.dot}
-                  style={{ background: `var(--wb-tone-${compact?.tone ?? 'neutral'})` }}
-                  aria-hidden
-                />
-                <h1 className={styles.lineTitle}>{title}</h1>
-                {compact?.value !== undefined && (
-                  <span className={styles.lineValue}>{compact.value}</span>
-                )}
-                {state !== undefined && <span className={styles.lineState}>{state}</span>}
-              </header>
-              {fold.expanded && (
-                <div
-                  className={cx(!fold.reducedMotion && styles.fade)}
-                  data-wb-body=""
-                  data-wb-fade={fold.reducedMotion ? undefined : ''}
-                >
-                  {(status !== undefined || actions !== undefined) && (
-                    <div className={styles.status}>
-                      {status !== undefined && <p className={styles.subtitle}>{status}</p>}
-                      {actions !== undefined && <div className={styles.actions}>{actions}</div>}
-                    </div>
-                  )}
-                  {children}
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              <header className={styles.header}>
-                <div className={styles.titles}>
-                  <h1 className={styles.title}>{title}</h1>
-                  {subtitle !== undefined && <p className={styles.subtitle}>{subtitle}</p>}
-                </div>
-                {actions !== undefined && <div className={styles.actions}>{actions}</div>}
-                {keep !== null && (
-                  <button
-                    type="button"
-                    className={cx(styles.close, styles.keep)}
-                    aria-pressed={keep.kept}
-                    aria-label={keep.kept ? 'Let go' : 'Keep open'}
-                    title={keep.kept ? 'Let go' : 'Keep open'}
-                    onClick={keep.onToggle}
-                  >
-                    <KeepGlyph />
-                  </button>
-                )}
-                {move !== undefined && (
-                  <button
-                    type="button"
-                    className={styles.close}
-                    aria-label={move.label}
-                    title={move.label}
-                    onClick={move.onClick}
-                  >
-                    <span aria-hidden>{move.glyph}</span>
-                  </button>
-                )}
-                {close !== null && (
-                  <button
-                    type="button"
-                    className={styles.close}
-                    aria-label={`Close ${title}`}
-                    onClick={close}
-                  >
-                    ×
-                  </button>
-                )}
-              </header>
-              {children}
-            </>
-          )}
+          <header className={styles.header}>
+            <div className={styles.titles}>
+              <h1 className={styles.title}>{title}</h1>
+              {subtitle !== undefined && <p className={styles.subtitle}>{subtitle}</p>}
+            </div>
+            {actions !== undefined && <div className={styles.actions}>{actions}</div>}
+            {keep !== null && (
+              <button
+                type="button"
+                className={cx(styles.close, styles.keep)}
+                aria-pressed={keep.kept}
+                aria-label={keep.kept ? 'Let go' : 'Keep open'}
+                title={keep.kept ? 'Let go' : 'Keep open'}
+                onClick={keep.onToggle}
+              >
+                <KeepGlyph />
+              </button>
+            )}
+            {move !== undefined && (
+              <button
+                type="button"
+                className={styles.close}
+                aria-label={move.label}
+                title={move.label}
+                onClick={move.onClick}
+              >
+                <span aria-hidden>{move.glyph}</span>
+              </button>
+            )}
+            {close !== null && (
+              <button
+                type="button"
+                className={styles.close}
+                aria-label={`Close ${title}`}
+                onClick={close}
+              >
+                ×
+              </button>
+            )}
+          </header>
+          {children}
         </div>
       </section>
     </div>

@@ -5,7 +5,6 @@ import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
-import { WidgetCompactContext } from '@silas/ui'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import { Dashboard, dashboard, log } from '../contract.ts'
@@ -139,26 +138,6 @@ describe('the Weight widget', () => {
     })
     expect(widths.length).toBeGreaterThan(0)
     expect(Math.max(...widths)).toBeLessThanOrEqual(340)
-  })
-
-  it("folds to today's weight and the 7-day change, with no chart", async () => {
-    const today = { weight: 123.4, loggedAt: '2026-03-05T13:10:00.000Z' }
-    client = new MockCore()
-      .handle(dashboard, () => data({ todayEntry: today }))
-      .client({ plugin: 'weight' })
-    const { container } = render(
-      <CoreProvider client={client}>
-        <WidgetCompactContext.Provider
-          value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
-        >
-          <Widget />
-        </WidgetCompactContext.Provider>
-      </CoreProvider>,
-    )
-    await screen.findByText('123.4 lb')
-    expect(screen.getByText('−0.8 lb in 7 days')).toBeTruthy()
-    expect(container.querySelector('[data-wb-body]')).toBeNull()
-    expect(container.querySelector('svg')).toBeNull()
   })
 
   it("logs a weigh-in, asking before replacing today's", async () => {

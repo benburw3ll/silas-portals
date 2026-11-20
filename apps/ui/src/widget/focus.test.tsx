@@ -121,9 +121,11 @@ describe('the focus view (#392)', () => {
           name: place === 'page' ? 'Open the full page' : /^Back to /,
         }),
       ).toBeNull()
-      // No way back names the ring (#727).
-      expect(screen.queryByRole('button', { name: /Back to the ring/ })).toBeNull()
-      expect(document.querySelector('[data-wb-compact]')).toBeNull()
+      // Every way back names the console (#727, #793); the body is whole, under one header.
+      expect(screen.queryByRole('button', { name: /^Back to (?!the console$)/ })).toBeNull()
+      expect(
+        root.querySelectorAll('[data-wb-family] > section > div > header > div > h1'),
+      ).toHaveLength(1)
       expect(screen.queryByTitle(/^(Pinned|Unlocked) - /)).toBeNull()
       // The keyboard lands on the body's heading.
       expect(document.activeElement?.tagName).toBe('H1')
@@ -174,7 +176,9 @@ describe('the focus view (#392)', () => {
       expect(screen.getAllByRole('button', { name: 'Open the full page' }).length).toBeGreaterThan(
         0,
       )
-      expect(document.querySelector('[data-wb-compact]')).toBeNull()
+      expect(
+        root.querySelectorAll('[data-wb-family] > section > div > header > div > h1'),
+      ).toHaveLength(1)
       expect(document.activeElement?.tagName).toBe('H1')
     },
   )
@@ -356,13 +360,20 @@ describe('the focus view (#392)', () => {
     document.body.append(root)
     render(
       <FocusChrome plugin="zorbulon" root={root}>
-        <WidgetFrame family="glass" title="Zorbulon" compact={{ value: '42' }}>
+        <WidgetFrame
+          family="glass"
+          title="Zorbulon"
+          subtitle="Echoes through core"
+          compact={{ value: '42' }}
+        >
           <input aria-label="Draft" />
         </WidgetFrame>
       </FocusChrome>,
       { container: root },
     )
-    expect(document.querySelector('[data-wb-compact]')).toBeNull()
+    // The full header with its title and status text, not the fold's line (#793).
+    const titles = root.querySelector('[data-wb-family] > section > div > header > div')
+    expect(titles?.textContent).toBe('ZorbulonEchoes through core')
     // Escape in a field is the body's (a draft's cancel): the view stays.
     fireEvent.keyDown(screen.getByLabelText('Draft'), { key: 'Escape' })
     expect(posted).not.toHaveBeenCalled()

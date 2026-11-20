@@ -6,7 +6,6 @@ import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
-import { WidgetCompactContext } from '@silas/ui'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -66,24 +65,14 @@ function view(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Das
   return { snapshot: typical(), source: 'core', connected: true, ...over }
 }
 
-function show(mock: MockCore, compact = false) {
+function show(mock: MockCore) {
   client = mock.client({ plugin: 'whoop' })
   const widget = (
     <CoreProvider client={client}>
       <Widget />
     </CoreProvider>
   )
-  return render(
-    compact ? (
-      <WidgetCompactContext.Provider
-        value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
-      >
-        {widget}
-      </WidgetCompactContext.Provider>
-    ) : (
-      widget
-    ),
-  )
+  return render(widget)
 }
 
 /** jsdom lays nothing out, so: no element asks for more width than the frame gives. */
@@ -143,26 +132,6 @@ describe('the WHOOP widget', () => {
     expect(more?.open).toBe(false)
     expect(more?.textContent).toContain('RHR 50 bpm · SpO2 97% · Skin 33.1°C')
     expect(more?.querySelector('button')?.textContent).toBe('Refresh now')
-  })
-
-  it('reads 78% with strain and sleep on the compact line', async () => {
-    const { container } = show(
-      new MockCore().handle(dashboard, () => view({ snapshot: design() })),
-      true,
-    )
-    await screen.findByText('78%')
-    const line = container.querySelector('[data-wb-compact]')
-    expect(line?.textContent).toContain('12.4 · 7h 42m')
-    expect(screen.queryByRole('meter')).toBeNull()
-  })
-
-  it('says "Set up in the hub" on the compact line while not connected', async () => {
-    const { container } = show(
-      new MockCore().handle(dashboard, () => view({ snapshot: null, connected: false })),
-      true,
-    )
-    await screen.findByText('Set up in the hub')
-    expect(container.querySelector('[data-wb-compact]')?.textContent).toContain('--')
   })
 
   it('keeps showing the last good data while WHOOP is down', async () => {
