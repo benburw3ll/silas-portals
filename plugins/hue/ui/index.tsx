@@ -58,8 +58,8 @@ function useNow(everyMs = 30_000): Date {
 }
 
 /**
- * v0.1's on-for text: " · on 2h 5m", or " · on since 7:42 PM" in its first minute; the time in
- * the number face (#751).
+ * The on-for text: " · on 2h 5m", " · on 5m" under an hour, or " · on since 7:42 PM" in its first
+ * minute; the time in the number face (#751).
  */
 function onFor(since: string | null, now: Date, timeZone: string | undefined): ReactNode {
   if (since === null) return ''
@@ -78,10 +78,11 @@ function onFor(since: string | null, now: Date, timeZone: string | undefined): R
       </>
     )
   }
+  const h = Math.floor(m / 60)
   return (
     <>
       {' · on '}
-      <Num>{`${String(Math.floor(m / 60))}h ${String(m % 60)}m`}</Num>
+      <Num>{h === 0 ? `${String(m)}m` : `${String(h)}h ${String(m % 60)}m`}</Num>
     </>
   )
 }
@@ -263,7 +264,8 @@ export default function Widget() {
           {data.error}
         </p>
       )}
-      {change.error !== null && (
+      {/* One line for one cause: a switch that failed for the reason above says nothing more. */}
+      {change.error !== null && change.error.message !== data?.error && (
         <p role="alert" style={warn}>
           {change.error.message}
         </p>
@@ -794,6 +796,15 @@ function Picker(props: {
   )
 }
 
+/**
+ * Why a mood wasn't set: core's own words for a refusal it explains (a cap, no bridge, core
+ * away), plain ones for a failure it sends as a code only.
+ */
+function moodFailure(err: CoreError): string {
+  const told = err.status === 0 || err.status === 503 || (err.status >= 400 && err.status < 500)
+  return told ? err.message : 'That mood couldn’t be set. Try again in a moment.'
+}
+
 /** v0.1's AI box: a description becomes colours for every light. */
 function MoodBox() {
   const run = useAction(mood, { invalidates: [dashboard] })
@@ -825,6 +836,8 @@ function MoodBox() {
         <input
           aria-label="Describe a mood"
           placeholder="Describe a mood: cozy movie night…"
+          // The box opens on the owner's click: the next thing typed is the mood.
+          autoFocus
           value={text}
           maxLength={500}
           onChange={(e) => {
@@ -848,7 +861,7 @@ function MoodBox() {
       {said !== null && <p style={{ ...muted, margin: '6px 4px 0' }}>{said}</p>}
       {error !== null && (
         <p role="alert" style={{ ...warn, margin: '6px 4px 0' }}>
-          {error.message}
+          {moodFailure(error)}
         </p>
       )}
     </div>
