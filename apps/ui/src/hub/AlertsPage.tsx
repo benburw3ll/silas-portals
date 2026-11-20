@@ -21,6 +21,7 @@ import {
 import own from './AlertsPage.module.css'
 import rows from './AutomationsPage.module.css'
 import styles from './Hub.module.css'
+import { useRefusals } from './refusals.ts'
 import { YourAlerts } from './YourAlerts.tsx'
 
 const ALERTS = '/v1/alerts'
@@ -74,16 +75,15 @@ export function AlertsPage() {
     }
   }, [undo])
   const refresh = () => queryClient.invalidateQueries({ queryKey: coreKey(ALERTS) })
-  // Bumped when a save fails, so each field starts over from the saved value, not the refused one.
-  const [failures, setFailures] = useState(0)
+  // Each refused field starts over from the saved value, and only that one (refusals.ts).
+  const { tries, refused } = useRefusals()
   // The last refusal of either save, shown until a later save of either goes through.
   const [refusal, setRefusal] = useState<CoreError | null>(null)
-  const failed = (err: CoreError) => {
-    setRefusal(err)
-    setFailures((n) => n + 1)
-  }
   const save = useMutation<AlertView, CoreError, { name: string; body: AlertPatch }>({
-    onError: failed,
+    onError: (err, { name, body }) => {
+      setRefusal(err)
+      refused(...Object.keys(body.options ?? {}).map((field) => `${name}.${field}`))
+    },
     mutationFn: ({ name, body }) =>
       client.request('PATCH', `${ALERTS}/${encodeURIComponent(name)}`, AlertView, { body }),
     // Core's answer is the alert as it now is: the row moves at once, then the list is read again.
@@ -103,7 +103,10 @@ export function AlertsPage() {
       setRefusal(null)
       return refresh()
     },
-    onError: failed,
+    onError: (err, body) => {
+      setRefusal(err)
+      refused(...Object.keys(body))
+    },
   })
   /** One alert's change; any change but a removal ends the last one's Undo. */
   const change = (a: AlertView, body: AlertPatch) => {
@@ -145,7 +148,7 @@ export function AlertsPage() {
         <DeliveryFields
           telegram={data.telegram}
           delivery={data.delivery}
-          failures={failures}
+          tries={tries}
           disabled={pending}
           onSave={(body) => {
             setUndo(null)
@@ -225,7 +228,7 @@ export function AlertsPage() {
                       key={a.name}
                       a={a}
                       open={open === a.name}
-                      failures={failures}
+                      tries={tries}
                       disabled={pending}
                       onToggle={() => {
                         setOpen((x) => (x === a.name ? null : a.name))
@@ -305,8 +308,8 @@ function QuietSelect(props: {
 function AlertRow(props: {
   a: AlertView
   open: boolean
-  /** The page's failed saves: a new count starts each field over from the saved value. */
-  failures: number
+  /** A field's refusals (refusals.ts), by `<alert>.<option>`: a new count starts it over. */
+  tries: (field: string) => string
   disabled: boolean
   onToggle: () => void
   onChange: (body: AlertPatch) => void
@@ -388,7 +391,7 @@ function AlertRow(props: {
               </label>
             ) : (
               <AlertNumber
-                key={`${field}:${String(value)}:${String(props.failures)}`}
+                key={`${field}:${String(value)}:${props.tries(`${a.name}.${field}`)}`}
                 label={label}
                 value={typeof value === 'number' ? value : 0}
                 min={prop.minimum}
@@ -421,14 +424,13 @@ function AlertRow(props: {
 function DeliveryFields(props: {
   telegram: Alerts['telegram']
   delivery: AlertDelivery
-  /** The page's failed saves: a new count starts each field over from the saved value. */
-  failures: number
+  /** A field's refusals (refusals.ts), by its key in the PATCH: a new count starts it over. */
+  tries: (field: string) => string
   disabled: boolean
   onSave: (body: object) => void
 }) {
   const { quietHours, perHour, expiryMinutes } = props.delivery
   const { on, chatSet } = props.telegram
-  const tries = String(props.failures)
   return (
     <section aria-label="Delivery" className={own.strip}>
       <div className={own.telegram}>
@@ -459,7 +461,7 @@ function DeliveryFields(props: {
         </label>
         {quietHours !== null && (
           <QuietHoursFields
-            key={`${quietHours.start}-${quietHours.end}:${tries}`}
+            key={`${quietHours.start}-${quietHours.end}:${props.tries('quietHours')}`}
             value={quietHours}
             disabled={props.disabled}
             onSave={(q) => {
@@ -468,7 +470,7 @@ function DeliveryFields(props: {
           />
         )}
         <PerHourField
-          key={`${String(perHour)}:${tries}`}
+          key={`${String(perHour)}:${props.tries('perHour')}`}
           value={perHour}
           disabled={props.disabled}
           onSave={(n) => {
@@ -476,7 +478,7 @@ function DeliveryFields(props: {
           }}
         />
         <ExpiryField
-          key={`${String(expiryMinutes)}:${tries}`}
+          key={`${String(expiryMinutes)}:${props.tries('expiryMinutes')}`}
           value={expiryMinutes}
           disabled={props.disabled}
           onSave={(n) => {

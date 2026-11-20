@@ -59,6 +59,8 @@ function fakeCore(lights = true, voice?: { on: boolean; may: 'ask' | 'auto' }) {
   let settings = { ...SETTINGS }
   const calls: { method: string; path: string; body: unknown }[] = []
   let statsQuery = ''
+  /** While set, a refusal waits until the test lets it go. */
+  let hold: Promise<void> | null = null
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const portal = (id: string, name: string, running: boolean) => ({
@@ -90,7 +92,8 @@ function fakeCore(lights = true, voice?: { on: boolean; may: 'ask' | 'auto' }) {
     }
     const shares = Object.values((body as { nudges?: object } | undefined)?.nudges ?? {})
     if (method === 'PATCH' && shares.some((n) => (n as { share?: number }).share === 0.9)) {
-      return Promise.resolve(json({ error: 'invalid_input', message: 'share: too big' }, 400))
+      const refused = json({ error: 'invalid_input', message: 'share: too big' }, 400)
+      return hold === null ? Promise.resolve(refused) : hold.then(() => refused)
     }
     if (path === '/v1/nudges/settings') {
       settings = { ...settings, ...(body as object) }
@@ -154,7 +157,15 @@ function fakeCore(lights = true, voice?: { on: boolean; may: 'ask' | 'auto' }) {
   const client = new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
   const writes = (prefix: string) =>
     calls.filter((c) => c.path.startsWith(prefix)).map(({ path, body }) => ({ path, body }))
-  return { client, calls, writes, statsQuery: () => statsQuery }
+  /** Holds the next refusals until the returned function is called. */
+  const holdRefusals = () => {
+    let release = () => {}
+    hold = new Promise((resolve) => {
+      release = resolve
+    })
+    return release
+  }
+  return { client, calls, writes, statsQuery: () => statsQuery, holdRefusals }
 }
 
 function show(lights = true, voice?: { on: boolean; may: 'ask' | 'auto' }) {
@@ -301,6 +312,24 @@ describe('the Nudges card', () => {
       ])
     })
     expect(core.writes('/v1/masters/')).toEqual([])
+  })
+
+  it('starts over only the refused share: the next row’s keeps its text and focus', async () => {
+    const core = show()
+    const release = core.holdRefusals()
+    const weigh = within(await screen.findByRole('group', { name: 'Weigh-in' }))
+    fireEvent.change(weigh.getByLabelText('Budget share (%)'), { target: { value: '90' } })
+    fireEvent.blur(weigh.getByLabelText('Budget share (%)'))
+    // The owner moves on to the next row's share and types while core answers the first.
+    const other = within(screen.getByRole('group', { name: 'Gratitude entry' }))
+    const typing = other.getByLabelText<HTMLInputElement>('Budget share (%)')
+    typing.focus()
+    fireEvent.change(typing, { target: { value: '25' } })
+    release()
+    expect(await screen.findByText('Not saved: share: too big')).toBeTruthy()
+    expect(other.getByLabelText('Budget share (%)')).toBe(typing)
+    expect(typing.value).toBe('25')
+    expect(document.activeElement).toBe(typing)
   })
 
   it('puts a refused setting and a refused share back to the saved values', async () => {

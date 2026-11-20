@@ -28,6 +28,7 @@ import styles from './Hub.module.css'
 import { NudgeRows } from './NudgesCard.tsx'
 import { actionWords, Panel } from './PortalParts.tsx'
 import page from './PortalPage.module.css'
+import { useRefusals } from './refusals.ts'
 
 const MASTERS = '/v1/masters'
 const NUDGES = '/v1/nudges'
@@ -101,8 +102,8 @@ function useMaster(id: string) {
 /** Goals and times: the master's wants, saved on blur; a switch among them stays a switch. */
 export function GoalsSection(p: SectionProps) {
   const { masters, master, save } = useMaster(p.id)
-  // Bumped when core refuses a goal, so its field starts over from the saved value.
-  const [failures, setFailures] = useState(0)
+  // A refused goal starts over from the saved value, and only that one (refusals.ts).
+  const { tries, refused } = useRefusals()
   const none = masters.data !== undefined && (master === undefined || master.wants.length === 0)
   return (
     <Panel title="Goals and times" id="goals" empty={fold(none, p, 'No goals', 'its goals')}>
@@ -152,7 +153,7 @@ export function GoalsSection(p: SectionProps) {
             </label>
           ) : (
             <GoalInput
-              key={`${w.field}:${String(failures)}`}
+              key={`${w.field}:${tries(w.field)}`}
               want={w}
               disabled={save.isPending}
               onSave={(value) => {
@@ -160,7 +161,7 @@ export function GoalsSection(p: SectionProps) {
                   { wants: { [w.field]: value } },
                   {
                     onError: () => {
-                      setFailures((n) => n + 1)
+                      refused(w.field)
                     },
                   },
                 )
