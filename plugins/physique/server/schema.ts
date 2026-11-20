@@ -51,6 +51,21 @@ export const settings = sqliteTable('physique_settings', {
   legacyHash: text('legacy_hash'),
   /** The owner's prompt for the appearance check (#687); null for the built-in one. */
   appearancePrompt: text('appearance_prompt'),
+  /** Whether the weekly read of body change runs by itself (#942); null means on. */
+  progressAuto: integer('progress_auto', { mode: 'boolean' }),
+})
+
+/**
+ * Claude's weekly read of body change (#942): one row per week, by the Monday that starts it in
+ * the owner's zone. A new read of the same week replaces it.
+ */
+export const progressReads = sqliteTable('physique_progress_reads', {
+  weekOf: text('week_of').primaryKey(),
+  /** The read, as the contract's ProgressRead JSON. */
+  data: text('data').notNull(),
+  /** When it was saved, in UTC. */
+  judgedAt: text('judged_at').notNull(),
+  model: text('model').notNull(),
 })
 
 /**
