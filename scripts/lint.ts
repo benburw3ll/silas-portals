@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { namesPaths } from './lib/lint-args.ts'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const PLUGINS_PER_RUN = 4
@@ -28,11 +29,9 @@ if (partAt !== -1) {
   parts = Number(match[2])
   args.splice(partAt, 2)
 }
-/** An argument that names a file or folder, not an option or an option's value. */
-const isPath = (arg: string) => !arg.startsWith('-') && existsSync(resolve(repo, arg))
 
 const runs: string[][] = []
-if (args.some(isPath)) runs.push(args)
+if (namesPaths(args, (arg) => existsSync(resolve(repo, arg)))) runs.push(args)
 else {
   const plugins = readdirSync(join(repo, 'plugins'), { withFileTypes: true })
     // A retired plugin's folder can outlive it with only its ignored node_modules (a CI
