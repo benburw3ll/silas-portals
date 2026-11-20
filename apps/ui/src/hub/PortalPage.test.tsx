@@ -142,6 +142,7 @@ function fakeCore(failing: string | null = null, kept?: string[]) {
     calls.push({ method, path, body })
     if (path === failing) return Promise.resolve(json({ error: 'boom', message: 'It broke.' }, 409))
     if (method === 'PATCH' && path.startsWith('/v1/masters/')) {
+      onMasters?.()
       return Promise.resolve(json(master('zorb-lamp', 'Example Lamp')))
     }
     if (method === 'PATCH' && path === '/v1/layout/zorb-lamp/kept' && kept !== undefined) {
@@ -158,7 +159,22 @@ function fakeCore(failing: string | null = null, kept?: string[]) {
     if (method === 'GET' && path in routes) return Promise.resolve(json(routes[path]))
     return Promise.resolve(json({ error: 'not_found' }, 404))
   }
-  return { client: new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch }), calls }
+  let onMasters: (() => void) | undefined
+  return {
+    client: new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch }),
+    calls,
+    /** What a PATCH /v1/masters/<id> changes in core besides the master. */
+    afterMasters: (run: () => void) => {
+      onMasters = run
+    },
+    setNudgeNext: (name: string, next: { day: string; time: string }) => {
+      const view = routes['/v1/nudges'] as { nudges: { name: string; next: unknown }[] }
+      routes['/v1/nudges'] = {
+        ...view,
+        nudges: view.nudges.map((n) => (n.name === name ? { ...n, next } : n)),
+      }
+    },
+  }
 }
 
 /** A scene in the console style with these portals kept open (#700); synthetic ids only. */
@@ -267,6 +283,20 @@ describe('a portal’s page', () => {
         { method: 'PATCH', path: '/v1/masters/zorb-lamp', body: { memory: true } },
       ])
     })
+  })
+
+  it('reads the nudges again after a goal is saved, so a nudge says its new start time', async () => {
+    const core = show()
+    const nudges = within(await screen.findByRole('region', { name: 'Nudges' }))
+    expect(await nudges.findByText(/^No time set/)).toBeTruthy()
+    // Core starts the nudge at the want's time: once the goal is saved, /v1/nudges says so.
+    core.afterMasters(() => {
+      core.setNudgeNext('zorb-lamp.dusk', { day: '2030-01-02', time: '08:30' })
+    })
+    const goal = await screen.findByLabelText('Example Lamp goal')
+    fireEvent.change(goal, { target: { value: '5' } })
+    fireEvent.blur(goal)
+    expect(await nudges.findByText(/^Starts at 08:30/)).toBeTruthy()
   })
 
   it('keeps the cluster and "Keep open on the desktop", with no belt or compact choice (ADR-0039)', async () => {

@@ -30,6 +30,7 @@ import { actionWords, Panel } from './PortalParts.tsx'
 import page from './PortalPage.module.css'
 
 const MASTERS = '/v1/masters'
+const NUDGES = '/v1/nudges'
 const LAYOUT = '/v1/layout'
 
 /** The page's sections, in order: their anchors and their names in the section list. */
@@ -86,7 +87,13 @@ function useMaster(id: string) {
   const save = useMutation<MasterView, CoreError, object>({
     mutationFn: (body) =>
       client.request('PATCH', `${MASTERS}/${encodeURIComponent(id)}`, MasterView, { body }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(MASTERS) }),
+    // A nudge starts at its want's time and /v1/nudges says when: a saved goal moves the nudge
+    // rows' "Starts at" too, so both lists are read again.
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: coreKey(MASTERS) }),
+        queryClient.invalidateQueries({ queryKey: coreKey(NUDGES) }),
+      ]),
   })
   return { masters, master: masters.data?.masters.find((m) => m.id === id), save }
 }
@@ -173,7 +180,7 @@ export function GoalsSection(p: SectionProps) {
  */
 export function NudgesSection(p: SectionProps) {
   const { masters, master, save } = useMaster(p.id)
-  const nudges = useCoreGet('/v1/nudges', NudgesView)
+  const nudges = useCoreGet(NUDGES, NudgesView)
   // A failed /v1/nudges read: its error line shows above, and every check-in from /v1/masters
   // stays a switch here, as the masters card had them.
   const rows = new Set((nudges.data?.nudges ?? []).map((n) => n.name))
