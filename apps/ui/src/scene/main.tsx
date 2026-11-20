@@ -44,7 +44,6 @@ const shell: SceneShell = {
     }
     void ask('scene_focus', { plugin, keyboard })
   },
-  overFocus: () => ask<boolean>('scene_pointer').then((over) => over === true),
   enter: (hubPage, keyboard = false) => {
     // Outside the app, the hub screen's page in a window of its own (dev and the e2e, #393).
     if (!isTauri()) {

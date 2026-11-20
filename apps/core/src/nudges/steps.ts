@@ -7,7 +7,13 @@
 // whose action is missing or refused, is skipped and logged by name. Logs hold nudge names,
 // steps, statuses and counts: never the text, a key, a room or a light.
 import { createHash } from 'node:crypto'
-import type { AlertButton, AlertDef, AlertMessage, AlertStatus, MasterNudge } from '@silas/sdk'
+import {
+  MAX_NUDGE_TEXT_CHARS,
+  type AlertButton,
+  type AlertDef,
+  type AlertMessage,
+  type AlertStatus,
+} from '@silas/sdk'
 import type { AlertService } from '../alerts/service.ts'
 import type { Logger } from '../log.ts'
 import { BACK_AFTER_DEFAULT, BackMinutes, type NudgeValues } from '../masters/masters.ts'
@@ -96,6 +102,17 @@ const LIGHTS_SAMPLE = { ...STEP_INPUTS.lockAction, lights: ['1'] }
 /** The sample a lock action that takes each light's come-back minutes declares (decision 9). */
 const BACK_SAMPLE = { ...LIGHTS_SAMPLE, backAfter: { '1': 5 } }
 
+/**
+ * A message's text within MAX_NUDGE_TEXT_CHARS (#780): a longer one is cut at the last line end
+ * that fits, or, with no line end, a character short with an ellipsis.
+ */
+export function cutNudgeText(text: string): string {
+  if (text.length <= MAX_NUDGE_TEXT_CHARS) return text
+  // The last line end at or before the limit: everything before it fits whole.
+  const end = text.lastIndexOf('\n', MAX_NUDGE_TEXT_CHARS)
+  return end > 0 ? text.slice(0, end) : text.slice(0, MAX_NUDGE_TEXT_CHARS - 1) + '…'
+}
+
 /** The target's minutes for its own lights only, each 0 to 120 or null (5 for one not given). */
 function backAfterOf(to: LockTargets): Record<string, number | null> {
   const given = to.backAfter ?? {}
@@ -127,13 +144,14 @@ export class NudgeSteps {
   }
 
   /**
-   * The nudge's text with its buttons: `first` raises its alert, a later one sends again. Answers
-   * the alert's status (`sent` when it went), or null when it was skipped or failed.
+   * The message's `text` (the nudge's declared text, or what its portal gave for this send,
+   * #780) with its buttons: `first` raises its alert, a later one sends again. Answers the
+   * alert's status (`sent` when it went), or null when it was skipped or failed.
    */
   async message(
     row: StepRow,
     def: AlertDef | undefined,
-    nudge: MasterNudge,
+    text: string,
     step: { silent?: boolean },
     first: boolean,
   ): Promise<AlertStatus | null> {
@@ -142,7 +160,7 @@ export class NudgeSteps {
       return null
     }
     const message: AlertMessage = {
-      text: nudge.text,
+      text: cutNudgeText(text),
       buttons: NUDGE_BUTTONS,
       ...(step.silent === true ? { silent: true } : {}),
     }

@@ -3,8 +3,12 @@
 // Windows, so a window subclass enforces both on every change, whoever makes it. The self-test
 // (selftest.rs) is this module's check; rerun it after any change here or a Windows update.
 // It also tells the shell when the monitors change (Event).
+// The scene's windows are all owned by the scene window, so they stay above it and among
+// themselves the one sent to the bottom last is lowest. While the scene's hub is open, each time
+// it goes to the bottom the scene's other pinned windows go after it, so no tile, kept body or
+// the console covers the hub screen (#748).
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::Sender;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -13,8 +17,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, PostMessageW, SPI_SETWORKAREA, STYLESTRUCT,
     SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOWPOS, WM_ACTIVATE, WM_APP, WM_DISPLAYCHANGE,
-    WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW,
+    WM_NCDESTROY, WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use super::{Hwnd, h};
@@ -25,6 +29,37 @@ const WM_REBOTTOM: u32 = WM_APP + 0x57;
 /// Set while a widget moves itself to the bottom, so that move doesn't post another one. Every
 /// widget window belongs to the main thread, so one flag covers them all.
 static REBOTTOMING: AtomicBool = AtomicBool::new(false);
+/// The scene's hub while it is open (set_hub), else 0; cleared when its window is destroyed.
+static HUB: AtomicIsize = AtomicIsize::new(0);
+/// Every window pinned here and not yet destroyed (pin_to_desktop, WM_NCDESTROY).
+static PINNED: Mutex<Vec<Hwnd>> = Mutex::new(Vec::new());
+
+/// The windows to send to the bottom after `window` went there (#748): every other pinned window
+/// when it is the open hub, so they end up below it; none for any other window, so a window
+/// that goes back after the hub never sends anything back in turn.
+fn after_bottom(window: Hwnd, hub: Hwnd, pinned: &[Hwnd]) -> Vec<Hwnd> {
+    if hub == 0 || window != hub {
+        return Vec::new();
+    }
+    pinned.iter().copied().filter(|w| *w != hub).collect()
+}
+
+/// Posts WM_REBOTTOM to each window after_bottom names for `window`.
+fn rebottom_after(window: Hwnd) {
+    let pinned = PINNED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for w in after_bottom(window, HUB.load(Ordering::Relaxed), &pinned) {
+        unsafe {
+            PostMessageW(h(w), WM_REBOTTOM, 0, 0);
+        }
+    }
+}
+
+/// The scene's hub opened (scene.rs, enter), pinned already: the scene's other windows go below
+/// it now, and again each time it goes to the bottom, until it is destroyed.
+pub fn set_hub(hwnd: Hwnd) {
+    HUB.store(hwnd, Ordering::Relaxed);
+    rebottom_after(hwnd);
+}
 
 /// What the shell's windows tell it (windows.rs).
 pub enum Event {
@@ -86,7 +121,17 @@ unsafe extern "system" fn desktop_proc(
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                 );
                 REBOTTOMING.store(false, Ordering::Relaxed);
+                // The hub went below the scene's other windows: they follow it down.
+                rebottom_after(hwnd as Hwnd);
                 return 0;
+            }
+            WM_NCDESTROY => {
+                let me = hwnd as Hwnd;
+                PINNED
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .retain(|w| *w != me);
+                let _ = HUB.compare_exchange(me, 0, Ordering::Relaxed, Ordering::Relaxed);
             }
             WM_DISPLAYCHANGE => send(Event::DisplayChanged),
             WM_SETTINGCHANGE if wparam as u32 == SPI_SETWORKAREA => send(Event::DisplayChanged),
@@ -101,6 +146,12 @@ pub fn pin_to_desktop(hwnd: Hwnd) -> bool {
     unsafe {
         if SetWindowSubclass(h(hwnd), Some(desktop_proc), SUBCLASS_ID, 0) == 0 {
             return false;
+        }
+        {
+            let mut pinned = PINNED.lock().unwrap_or_else(|e| e.into_inner());
+            if !pinned.contains(&hwnd) {
+                pinned.push(hwnd);
+            }
         }
         let ex = GetWindowLongPtrW(h(hwnd), GWL_EXSTYLE) as u32;
         SetWindowLongPtrW(
@@ -134,5 +185,25 @@ pub fn show_no_activate(hwnd: Hwnd) {
 pub fn hide_now(hwnd: Hwnd) {
     unsafe {
         ShowWindow(h(hwnd), SW_HIDE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn while_the_hub_is_open_the_scenes_other_windows_follow_it_to_the_bottom_and_nothing_back() {
+        let (scene, hub, kept, card) = (0x50, 0x51, 0x52, 0x53);
+        let pinned = [scene, hub, kept, card];
+        // The open hub went to the bottom: every other pinned window goes after it, below it.
+        assert_eq!(after_bottom(hub, hub, &pinned), [scene, kept, card]);
+        // Those going after it send nothing in turn, so nothing goes back and forth.
+        for w in [scene, kept, card] {
+            assert!(after_bottom(w, hub, &pinned).is_empty());
+        }
+        // No hub open: each window goes to the bottom alone, as before.
+        assert!(after_bottom(kept, 0, &pinned).is_empty());
+        assert!(after_bottom(0, 0, &pinned).is_empty());
     }
 }

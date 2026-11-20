@@ -11,6 +11,7 @@ import {
   Button,
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
+  Num,
   Slider,
   StaleBadge,
   Toggle,
@@ -18,7 +19,14 @@ import {
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+  type ReactNode,
+} from 'react'
 import type { z } from 'zod'
 import { ctRgb, hsRgb } from '../colour.ts'
 import { apply, dashboard, mood, updated, type Light, type Room } from '../contract.ts'
@@ -49,8 +57,11 @@ function useNow(everyMs = 30_000): Date {
   return now
 }
 
-/** v0.1's on-for text: " · on 2h 5m", or " · on since 7:42 PM" in its first minute. */
-function onFor(since: string | null, now: Date, timeZone: string | undefined): string {
+/**
+ * v0.1's on-for text: " · on 2h 5m", or " · on since 7:42 PM" in its first minute; the time in
+ * the number face (#751).
+ */
+function onFor(since: string | null, now: Date, timeZone: string | undefined): ReactNode {
   if (since === null) return ''
   const t = new Date(since)
   const m = Math.floor((now.getTime() - t.getTime()) / 60_000)
@@ -60,9 +71,19 @@ function onFor(since: string | null, now: Date, timeZone: string | undefined): s
       minute: '2-digit',
       ...(timeZone === undefined ? {} : { timeZone }),
     })
-    return ` · on since ${at}`
+    return (
+      <>
+        {' · on since '}
+        <Num>{at}</Num>
+      </>
+    )
   }
-  return ` · on ${String(Math.floor(m / 60))}h ${String(m % 60)}m`
+  return (
+    <>
+      {' · on '}
+      <Num>{`${String(Math.floor(m / 60))}h ${String(m % 60)}m`}</Num>
+    </>
+  )
 }
 
 /** The whites a light can show, 153 to 500 mireds, as the colours the server paints them. */
@@ -113,14 +134,33 @@ function colourName(hex: string): string {
   return HUES.find(([to]) => h < to)?.[1] ?? 'Red'
 }
 
-/** The row's state: "Warm white · 47%", "2 of 3 lights · Blue · 80% · on 1h 5m", or "Off". */
-function stateLine(r: Room, since: string): string {
+/**
+ * The row's state: "Warm white · 47%", "2 of 3 lights · Blue · 80% · on 1h 5m", or "Off"; its
+ * numbers in the number face (#751).
+ */
+function stateLine(r: Room, since: ReactNode): ReactNode {
   if (!r.anyOn) return 'Off'
   const names = [...new Set(r.colors.map(colourName))]
   const colour = names.length === 0 ? 'On' : names.length === 1 ? (names[0] ?? 'On') : 'Mixed'
-  const pct = r.bri === null ? '' : ` · ${String(Math.max(1, Math.round((r.bri / 254) * 100)))}%`
-  const some = r.allOn ? '' : `${String(r.lightsOn)} of ${String(r.lightsTotal)} lights · `
-  return `${some}${colour}${pct}${since}`
+  const pct = r.bri === null ? null : `${String(Math.max(1, Math.round((r.bri / 254) * 100)))}%`
+  return (
+    <>
+      {!r.allOn && (
+        <>
+          <Num>{r.lightsOn}</Num> of <Num>{r.lightsTotal}</Num>
+          {' lights · '}
+        </>
+      )}
+      {colour}
+      {pct !== null && (
+        <>
+          {' · '}
+          <Num>{pct}</Num>
+        </>
+      )}
+      {since}
+    </>
+  )
 }
 
 /** The room's dot: its lights' own colours, grey when it's off. */
@@ -174,15 +214,22 @@ function compactLine(
   return { value, state: `${brightest.name} · ${String(pct)}%`, tone: 'info' }
 }
 
-/** The status line: "Hue · 3 of 4 rooms on" or "Hue · All off" (rooms only, as the line). */
-function statusLine(data: z.output<typeof dashboard.output> | undefined): string {
+/**
+ * The status line: "Hue · 3 of 4 rooms on" or "Hue · All off" (rooms only, as the line); the
+ * counts in the number face (#751).
+ */
+function statusLine(data: z.output<typeof dashboard.output> | undefined): ReactNode {
   if (data === undefined) return 'Hue · Connecting…'
   // No rooms come with a failing bridge, so "All off" would be wrong: say what the line says.
   if (data.error !== null) return `Hue · ${COMPACT_STATE_TEXT.failing}`
   const rooms = data.rooms.filter((r) => r.type === 'Room')
   const on = rooms.filter((r) => r.anyOn).length
   if (on === 0) return 'Hue · All off'
-  return `Hue · ${String(on)} of ${String(rooms.length)} rooms on`
+  return (
+    <>
+      Hue · <Num>{on}</Num> of <Num>{rooms.length}</Num> rooms on
+    </>
+  )
 }
 
 interface Target {

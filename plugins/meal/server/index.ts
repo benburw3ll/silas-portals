@@ -51,10 +51,12 @@ import {
   type TickRow,
 } from './export.ts'
 import { fromLegacy, idsOf, newId, toLegacy, type Plan } from './plan.ts'
+import { met, nudgeText } from './remind.ts'
 import { checks, history, perfect, planVersions, state } from './schema.ts'
 import { recentOf } from './recent.ts'
 import { historyStats } from './stats.ts'
 import {
+  DAY_TURNS_AT_HOUR,
   dayDate,
   dueOn,
   endOfDay,
@@ -69,11 +71,7 @@ import {
   type Tick,
 } from './week.ts'
 
-/**
- * The meal day turns over at this local hour, not at midnight, so a late snack still counts for
- * the day before.
- */
-export const DAY_TURNS_AT_HOUR = 4
+export { DAY_TURNS_AT_HOUR }
 
 /** v0.1's adherence question looks at this many ended days. */
 const ASK_DAYS = 120
@@ -510,7 +508,8 @@ export function mealPlugin() {
 
   return definePlugin({
     manifest,
-    knows: { dailyLine, active },
+    // The reminder's `met` and its text at send time (#782) read the stored day, never catching up.
+    knows: { dailyLine, active, met, nudgeText },
     // The day's next check (#388), from the meals the widget lists. Like the dashboard read, it may
     // roll a new day over first (one batch: whole or not at all).
     glance: async (viewId, ctx) =>
