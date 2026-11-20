@@ -10,11 +10,15 @@
 //   When each light is due again is kept in memory only, so after a restart every light is due.
 // - One snapshot per run: an animation started in place of another keeps the first one's
 //   snapshot, and one started over lights another room's animation holds takes their saved state
-//   and ends that animation. Stopping (or `minutes` running out) puts each light back as a lock's
-//   restore does (lock.ts); sunrise ends on its last look instead.
+//   and ends that animation, whose other lights go back. Stopping (or `minutes` running out)
+//   puts each light back as a lock's restore does (lock.ts); sunrise ends on its last look
+//   instead. An end found more than a minute late (the PC slept) writes nothing.
+// - Only a run's first step turns a light on, so a light switched off since stays off; a reading
+//   that finds every light of a run off ends it, not put back.
 // - Any other change to a room's lights (hue.apply, hue.set, hue.paint, hue.mood, hue.cue,
 //   hue.applyTheme, /hue, the alert's "Turn off") ends the animations over those lights first,
-//   without putting them back (`release`). An animation whose room is locked ends the same way.
+//   without putting them back (`release`); hue.lock puts them back first, so it saves the real
+//   look. An animation whose room is locked otherwise ends unrestored.
 // - colorloop is the bridge's own effect: it is sent once per colour light, and ending it, put
 //   back or not, sends `effect: none` first.
 // Logs carry room ids, effect names and counts only, never names or snapshots.
@@ -49,6 +53,11 @@ const FIRST_MS = 2_000
 const SUNRISE_MINUTES = 20
 /** Transition of a light put back, or of sunrise's last look, in tenths of a second. */
 const END_TT = 20
+/**
+ * An end found later than this (the PC slept, core was stopped) is missed: the animation goes
+ * without putting anything back or showing a last look, so no light changes hours late.
+ */
+const MISSED_END_MS = 60_000
 
 type Speed = 'slow' | 'medium' | 'fast'
 
@@ -181,21 +190,19 @@ function sunriseXy(p: number, l: BridgeLight): [number, number] {
   return [round4(x), round4(y)]
 }
 
-/** sunrise's look at `p` (0 to 1): dim deep red, orange, then bright warm white. */
+/** sunrise's look at `p` (0 to 1): dim deep red, orange, then bright warm white. No `on`. */
 function sunriseLook(p: number, l: BridgeLight): Record<string, unknown> {
   const bri = clampBri(1 + 253 * p ** 1.8)
   const kind = kindOf(l)
   if (kind === 'color') {
-    return p >= 1
-      ? { on: true, bri, ct: miredsFor(SUNRISE_KELVIN, l) }
-      : { on: true, bri, xy: sunriseXy(p, l) }
+    return p >= 1 ? { bri, ct: miredsFor(SUNRISE_KELVIN, l) } : { bri, xy: sunriseXy(p, l) }
   }
   if (kind === 'ambiance') {
     const warmest = (l.capabilities?.control?.ct ?? CT_RANGE).max
     const end = miredsFor(SUNRISE_KELVIN, l)
-    return { on: true, bri, ct: Math.round(warmest + (end - warmest) * p) }
+    return { bri, ct: Math.round(warmest + (end - warmest) * p) }
   }
-  return { on: true, bri }
+  return { bri }
 }
 
 /** sunrise's step: about 120 steps over its length, 5 to 30 seconds each. */
@@ -207,7 +214,11 @@ interface LightStep {
   next: number | null
 }
 
-/** One light's next write, or null when the animation doesn't write to it. */
+/**
+ * One light's next write, or null when the animation doesn't write to it. The write has no `on`:
+ * only a fresh run's first step turns a light on (the caller adds it), so a light switched off
+ * since stays off (the bridge refuses the rest for an off light).
+ */
 function lightStep(
   r: Running,
   id: string,
@@ -231,7 +242,7 @@ function lightStep(
       const base = aurora ? AURORA_BRI : (r.state.bri ?? 254)
       const bri = sway ? clampBri(base * (1 + DRIFT_SWAY * wave(s.k, index, count))) : base
       const colour = colors[(s.k - 1 + index) % Math.max(1, colors.length)]
-      const body: Record<string, unknown> = { on: true, bri }
+      const body: Record<string, unknown> = { bri }
       if (kind === 'color' && colour !== undefined) body.xy = xyFor(colour, light)
       else if (kind !== 'dimmable') {
         body.ct = miredsFor(aurora ? AURORA_KELVIN : (r.state.kelvin ?? 4000), light)
@@ -245,7 +256,6 @@ function lightStep(
       const rand = (salt: string) => noise(r.startedIso, id, Math.floor(now / 100), salt)
       const next = Math.round(min + (max - min) * rand('t'))
       const body: Record<string, unknown> = {
-        on: true,
         bri: clampBri(CANDLE_BRI * (0.55 + 0.7 * rand('b'))),
       }
       const amber = CANDLE_AMBERS[Math.floor(rand('c') * CANDLE_AMBERS.length)]
@@ -258,7 +268,7 @@ function lightStep(
       const s = slot(elapsed, stepMs, index, count, false)
       // Each step moves the colours on by 2 to 4 places, so no light keeps its colour.
       const start = PARTY_STRIDE * s.k + (noise(r.startedIso, s.k) < 0.5 ? 0 : 1)
-      const body: Record<string, unknown> = { on: true }
+      const body: Record<string, unknown> = {}
       const colour = PARTY[(start + PARTY_STRIDE * index) % PARTY.length]
       if (kind === 'color' && colour !== undefined) {
         body.xy = xyFor(colour, light)
@@ -274,7 +284,7 @@ function lightStep(
       }
     }
     case 'colorloop':
-      return kind === 'color' ? { body: { on: true, effect: 'colorloop' }, next: null } : null
+      return kind === 'color' ? { body: { effect: 'colorloop' }, next: null } : null
     case 'sunrise': {
       const total = Math.max(1, (r.ends ?? r.started) - r.started)
       const s = slot(elapsed, sunriseStep(total), index, count, true)
@@ -287,8 +297,11 @@ function lightStep(
   }
 }
 
-/** breathe's next group write: up past the room's own level, then down well under it. */
-function breatheStep(r: Running, now: number): { put: Put; next: number } {
+/**
+ * breathe's next group write: up past the room's own level, then down well under it. `wake`: the
+ * fresh run's first step in a room that was all off, which turns it on.
+ */
+function breatheStep(r: Running, now: number, wake: boolean): { put: Put; next: number } {
   const s = slot(Math.max(0, now - r.started), STEP_MS.breathe[r.speed], 0, 1, false)
   const base = r.state.bri ?? 127
   const bri = s.k % 2 === 1 ? clampBri(base * 1.3 + 20) : clampBri(base * 0.35)
@@ -296,7 +309,7 @@ function breatheStep(r: Running, now: number): { put: Put; next: number } {
     put: {
       path: `/groups/${r.room}/action`,
       body: {
-        ...(r.state.wake === true ? { on: true } : {}),
+        ...(wake ? { on: true } : {}),
         bri,
         transitiontime: tenths(s.until),
       },
@@ -305,18 +318,26 @@ function breatheStep(r: Running, now: number): { put: Put; next: number } {
   }
 }
 
-/** Ending an animation: colorloop's `effect: none`, then, when put back, each light's snapshot. */
-function endPuts(r: Running, restore: boolean, keep: (id: string) => boolean = () => true): Put[] {
+const ALL = () => true
+const NONE = () => false
+
+/**
+ * Ending an animation: colorloop's `effect: none`, then each saved light `back` names put back
+ * from its snapshot; `keep` leaves lights out (the unreachable ones, in a tick).
+ */
+function endPuts(
+  r: Running,
+  back: (id: string) => boolean,
+  keep: (id: string) => boolean = ALL,
+): Put[] {
   const off =
     r.effect === 'colorloop'
       ? r.state.order.filter(keep).map((id) => lightPut(id, { effect: 'none' }))
       : []
-  const back = restore
-    ? Object.entries(r.snapshot)
-        .filter(([id]) => keep(id))
-        .map(([id, s]) => lightPut(id, restoreBody(s)))
-    : []
-  return [...off, ...back]
+  const put = Object.entries(r.snapshot)
+    .filter(([id]) => keep(id) && back(id))
+    .map(([id, s]) => lightPut(id, restoreBody(s)))
+  return [...off, ...put]
 }
 
 /** The lights an animation holds: those it animates and those it saved. */
@@ -346,7 +367,13 @@ interface Memory {
   /** When the room's next group step is due (ms). */
   groupNext: number | null
   /** The writes that end it and how many went, once it is ending. */
-  end: { puts: Put[]; sent: number; why: 'ended' | 'locked' } | null
+  end: { puts: Put[]; sent: number; why: 'ended' | 'missed' | 'locked' | 'off' } | null
+  /** A fresh run's lights whose first step turns them on; empty after a restart. */
+  wake: Set<string>
+  /** breathe: the fresh run's first group step turns the room on. */
+  groupWake: boolean
+  /** When the last of those went (ms): a reading older than it can't tell the room is off. */
+  wokeAt: number
 }
 
 export function createEffects(deps: {
@@ -379,6 +406,9 @@ export function createEffects(deps: {
       done: new Set(),
       groupNext: null,
       end: null,
+      wake: new Set(),
+      groupWake: false,
+      wokeAt: Number.NEGATIVE_INFINITY,
     }
     memory.set(r.room, fresh)
     return fresh
@@ -411,18 +441,20 @@ export function createEffects(deps: {
     }
   }
 
-  async function lightsNow(ctx: PluginContext, bridge: HueBridge): Promise<Lights> {
+  async function lightsNow(
+    ctx: PluginContext,
+    bridge: HueBridge,
+  ): Promise<{ at: number; lights: Lights }> {
     const now = ctx.now().getTime()
-    if (view !== null && now >= view.at && now - view.at < VIEW_MS) return view.lights
-    const lights = await bridge.lights()
-    view = { at: now, lights }
-    return lights
+    if (view !== null && now >= view.at && now - view.at < VIEW_MS) return view
+    view = { at: now, lights: await bridge.lights() }
+    return view
   }
 
   /** One tick: ends what is due to end, then steps the lights that are due, within the budget. */
   async function step(ctx: PluginContext, rows: readonly Running[]): Promise<void> {
     const bridge = await bridgeFor(ctx)
-    const lights = await lightsNow(ctx, bridge)
+    const { at: readAt, lights } = await lightsNow(ctx, bridge)
     const now = ctx.now().getTime()
     const locked = await locks.lockedTest(ctx)
     const reach = (id: string) => reachableIn(lights, id)
@@ -432,10 +464,27 @@ export function createEffects(deps: {
       if ((await bridge.put(p.path, p.body)) !== null) refused++
     }
 
+    /**
+     * Whether every reachable light of a run reads off, in a reading taken after its last turn on:
+     * someone switched the room off (the Hue app, a switch, a hold ending), so it ends unrestored.
+     */
+    const switchedOff = (r: Running, m: Memory) => {
+      const lit = r.state.order.filter(reach)
+      return (
+        !m.groupWake &&
+        ![...m.wake].some(reach) &&
+        readAt > m.wokeAt &&
+        lit.length > 0 &&
+        lit.every((id) => lights[id]?.state.on === false)
+      )
+    }
+
     for (const r of rows) {
       const m = memOf(r)
       if (m.end === null && locked(r.room, heldBy(r))) {
-        m.end = { puts: endPuts(r, false, reach), sent: 0, why: 'locked' }
+        m.end = { puts: endPuts(r, NONE, reach), sent: 0, why: 'locked' }
+      } else if (m.end === null && r.ends !== null && now - r.ends > MISSED_END_MS) {
+        m.end = { puts: endPuts(r, NONE, reach), sent: 0, why: 'missed' }
       } else if (m.end === null && r.ends !== null && now >= r.ends) {
         const puts =
           r.effect === 'sunrise'
@@ -445,8 +494,10 @@ export function createEffects(deps: {
                   ? []
                   : [lightPut(id, { ...sunriseLook(1, l), transitiontime: END_TT })]
               })
-            : endPuts(r, true, reach)
+            : endPuts(r, ALL, reach)
         m.end = { puts, sent: 0, why: 'ended' }
+      } else if (m.end === null && switchedOff(r, m)) {
+        m.end = { puts: endPuts(r, NONE, reach), sent: 0, why: 'off' }
       }
       const ending = m.end
       if (ending === null) continue
@@ -470,9 +521,14 @@ export function createEffects(deps: {
       .sort((a, b) => a.at - b.at)
       .slice(0, GROUP_PUTS_PER_TICK)
     for (const { r } of breathing) {
-      const s = breatheStep(r, now)
+      const m = memOf(r)
+      const s = breatheStep(r, now, m.groupWake)
       await send(s.put)
-      memOf(r).groupNext = now + s.next
+      if (m.groupWake) {
+        m.groupWake = false
+        m.wokeAt = now
+      }
+      m.groupNext = now + s.next
     }
 
     const due: { r: Running; id: string; index: number; at: number; first: boolean }[] = []
@@ -499,7 +555,9 @@ export function createEffects(deps: {
         m.done.add(d.id)
         continue
       }
-      await send(lightPut(d.id, s.body))
+      const wake = m.wake.delete(d.id)
+      await send(lightPut(d.id, wake ? { on: true, ...s.body } : s.body))
+      if (wake) m.wokeAt = now
       budget--
       if (s.next === null) m.done.add(d.id)
       else m.next.set(d.id, now + s.next)
@@ -507,19 +565,15 @@ export function createEffects(deps: {
     if (refused > 0) ctx.log.debug({ refused }, 'the bridge refused some animation steps')
   }
 
-  /** Sends what ends these animations (put back or not) and deletes them. */
+  /** Sends what ends these animations (`putsOf` each) and deletes them. */
   async function end(
     ctx: PluginContext,
     bridge: HueBridge,
     rows: readonly Running[],
-    restore: boolean,
+    putsOf: (r: Running) => Put[],
   ): Promise<void> {
     if (rows.length === 0) return
-    await sendPaced(
-      bridge,
-      rows.flatMap((r) => endPuts(r, restore)),
-      sleep,
-    )
+    await sendPaced(bridge, rows.flatMap(putsOf), sleep)
     await forget(ctx, rows)
   }
 
@@ -597,7 +651,8 @@ export function createEffects(deps: {
         if (order.length === 0) return { started: false, reason: 'no-lights' }
 
         // The room's running animation, and any other over these lights, end; their saved states
-        // are the originals, the room's own first.
+        // are the originals, the room's own first. Another's lights this room doesn't take go
+        // back, so an every-light animation doesn't leave the other rooms frozen mid-step.
         const rows = (await rowsOf(ctx)).good
         const own = rows.find((r) => r.room === room)
         const others = rows.filter(
@@ -619,7 +674,10 @@ export function createEffects(deps: {
         for (const [id, s] of Object.entries(own?.snapshot ?? {})) snapshot[id] ??= s
         await sendPaced(
           bridge,
-          touching.flatMap((r) => endPuts(r, false)),
+          [
+            ...(own === undefined ? [] : endPuts(own, NONE)),
+            ...others.flatMap((r) => endPuts(r, (id) => !Object.hasOwn(snapshot, id))),
+          ],
           sleep,
         )
 
@@ -655,7 +713,17 @@ export function createEffects(deps: {
             .onConflictDoUpdate({ target: effectsTable.room, set: values }),
         ])
         for (const r of touching) memory.delete(r.room)
-        memory.delete(room)
+        // The fresh run turns its lights on with their first step (breathe: the room's first).
+        memory.set(room, {
+          startedIso: values.startedAt,
+          next: new Map(),
+          done: new Set(),
+          groupNext: null,
+          end: null,
+          wake: new Set(effect === 'breathe' ? [] : order),
+          groupWake: state.wake === true,
+          wokeAt: Number.NEGATIVE_INFINITY,
+        })
         ctx.log.info(
           { room, effect, lights: order.length, replaced: touching.length },
           'animation started',
@@ -668,31 +736,35 @@ export function createEffects(deps: {
       serial(async () => {
         const rows = (await rowsOf(ctx)).good.filter((r) => room === '0' || r.room === room)
         if (rows.length === 0) return { stopped: false }
-        await end(ctx, await bridgeFor(ctx), rows, restore)
+        await end(ctx, await bridgeFor(ctx), rows, (r) => endPuts(r, restore ? ALL : NONE))
         ctx.log.info({ room, rooms: rows.length, restore }, 'animation stopped')
         return { stopped: true }
       }),
 
     /**
-     * Before another change to some lights: every animation over them ends, without putting them
-     * back. A room alone is looked up on the bridge only when an animation runs.
+     * Before another change to some lights: every animation over them ends. The changed lights
+     * are put back only with `restore` (a lock then saves the room's real look as its original);
+     * an animation's other lights always go back, so none is left frozen mid-step. A room alone
+     * is looked up on the bridge only when an animation runs.
      */
-    release: (ctx: PluginContext, bridge: HueBridge, target: Release) =>
+    release: (ctx: PluginContext, bridge: HueBridge, target: Release, restore = false) =>
       serial(async () => {
         const rows = (await rowsOf(ctx)).good
         if (rows.length === 0) return
         let hit = rows
+        let changed: (id: string) => boolean = ALL
         if (target !== 'all' && target.room !== '0') {
           const ids =
             target.lights ??
             (target.room === undefined ? [] : ((await bridge.groups())[target.room]?.lights ?? []))
+          changed = (id) => ids.includes(id)
           hit = rows.filter(
             (r) => r.room === target.room || ids.some((id) => heldBy(r).includes(id)),
           )
         }
         if (hit.length === 0) return
-        await end(ctx, bridge, hit, false)
-        ctx.log.info({ rooms: hit.length }, 'animation ended: the lights were changed')
+        await end(ctx, bridge, hit, (r) => endPuts(r, restore ? ALL : (id) => !changed(id)))
+        ctx.log.info({ rooms: hit.length, restore }, 'animation ended: the lights were changed')
       }),
   }
 }

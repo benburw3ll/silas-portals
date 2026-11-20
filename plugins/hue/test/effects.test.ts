@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { dashboard as dashboardContract } from '../contract.ts'
 import { huePlugin } from '../server/index.ts'
 import { xyFor } from '../server/paint.ts'
-import { effects } from '../server/schema.ts'
+import { effects, lockRooms } from '../server/schema.ts'
 import { fakeBridge, secrets, type FakeBridge, type FakeLight } from './fake-bridge.ts'
 
 const T0 = new Date('2026-03-01T12:00:00.000Z')
@@ -113,8 +113,17 @@ describe('hue.startEffect and the hue.effects job (#938)', () => {
     expect(await s.db.select().from(effects)).toEqual([])
   })
 
-  it('refuses a locked room, and ends an animation whose room is locked without putting it back', async () => {
+  it('leaves a room switched off as it is, and puts a room back before a lock saves it', async () => {
     const s = setup(fakeBridge())
+    // Studio (2): its lights come on with the first step, then someone switches them off.
+    await s.run('hue.startEffect', { room: '2', effect: 'party' })
+    await s.tick(0)
+    s.bridge.light('3').state.on = false
+    s.bridge.light('5').state.on = false
+    await s.tick(12)
+    expect(s.bridge.light('3').state.on || s.bridge.light('5').state.on).toBe(false)
+    expect(await s.db.select().from(effects)).toEqual([])
+
     expect(await s.run('hue.startEffect', { room: '1', effect: 'drift' })).toEqual({
       started: false,
       reason: 'needs-theme',
@@ -122,10 +131,14 @@ describe('hue.startEffect and the hue.effects job (#938)', () => {
     expect(await s.run('hue.startEffect', { room: '1', effect: 'candle' })).toEqual({
       started: true,
     })
-    await s.run('hue.lock', { room: '1', key: 'zorbulon:2026-03-01', fadeMinutes: 0 })
-    const n = s.puts().length
     await s.tick(1)
-    expect(s.puts().length).toBe(n)
+    // The lock's snapshot is the room's own look, not a flicker of the candle.
+    await s.run('hue.lock', { room: '1', key: 'zorbulon:2026-03-01', fadeMinutes: 0 }, at(2))
+    const [saved] = await s.db.select().from(lockRooms)
+    expect(saved?.snapshot).toEqual({
+      '1': { on: true, bri: 254, colormode: 'xy', xy: [0.6915, 0.3083], hue: 0, sat: 254 },
+      '2': { on: false, bri: 100, colormode: 'ct', ct: 366 },
+    })
     expect(await s.db.select().from(effects)).toEqual([])
 
     expect(await s.run('hue.startEffect', { room: '0', effect: 'party' })).toEqual({

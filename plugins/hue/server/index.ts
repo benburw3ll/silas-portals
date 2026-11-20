@@ -846,7 +846,18 @@ export function huePlugin(opts: HueOptions = {}) {
       }),
 
       // Room locks and cues (#489), for the nudge engine, the hub and cli: lock.ts.
-      implement(lock, (input, ctx) => roomLocks.lock(input, ctx)),
+      implement(lock, async (input, ctx) => {
+        // An animation over the lock's lights goes first, put back, so the lock's snapshot is the
+        // room's real look and not one of its frames.
+        const bridge = await bridgeFor(ctx)
+        if (input.room !== undefined) {
+          await animations.release(ctx, bridge, { room: input.room }, true)
+        }
+        if (input.lights !== undefined) {
+          await animations.release(ctx, bridge, { lights: input.lights }, true)
+        }
+        return await roomLocks.lock(input, ctx)
+      }),
       implement(unlock, ({ key }, ctx) => roomLocks.unlock(key, ctx)),
       implement(unlockAll, (_input, ctx) => roomLocks.unlockAll(ctx)),
       implement(cue, async ({ room, strength }, ctx) => {
