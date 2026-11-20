@@ -15,7 +15,7 @@ import {
 const git = (...args: string[]) =>
   execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
 
-const staged = git('diff', '--cached', '--name-only', '-z', '--diff-filter=ACMR')
+const staged = git('diff', '--cached', '--name-only', '-z', '--diff-filter=ACMRT')
   .split('\0')
   .filter(Boolean)
 const diff = git('diff', '--cached', '-U0', '--no-color', '--no-ext-diff')

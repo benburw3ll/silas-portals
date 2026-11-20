@@ -2,7 +2,7 @@
 // The owner's name comes from profile.local.json in the main checkout or else git's user.name;
 // without either (CI) it says the name check is off. A finding names the file, the line and the
 // kind, never the value. A file it cannot read or decode fails the check, never passes silently.
-import { lstatSync, readFileSync } from 'node:fs'
+import { lstatSync, readFileSync, readlinkSync } from 'node:fs'
 import { repoFiles } from './lib/files.ts'
 import {
   type PersonalFinding,
@@ -19,10 +19,13 @@ if (names.length === 0) console.log(noOwnerName('check-personal'))
 
 const unreadable: string[] = []
 
-/** A tracked file's findings. A symlink is never followed (it may point out of the repo). */
+/**
+ * A tracked file's findings. A symlink is never followed (it may point out of the repo): its
+ * target's path, which is what git commits, is the text scanned.
+ */
 function scan(file: string): PersonalFinding[] {
   try {
-    if (lstatSync(file).isSymbolicLink()) return []
+    if (lstatSync(file).isSymbolicLink()) return scanFile(file, readlinkSync(file), names)
   } catch (e) {
     // Deleted from the working tree, not yet staged: nothing here to scan (CI has every file).
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []

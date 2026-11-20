@@ -56,6 +56,9 @@ describe('scanFile', () => {
       ['US', 'Central'].join('/'),
       ['us', 'eastern'].join('/'),
       ['Canada', 'Mountain'].join('/'),
+      ['Mexico', 'General'].join('/'),
+      ['CST6', 'CDT'].join(''),
+      ['etc', 'gmt+6'].join('/'),
     ]) {
       expect(kinds('apps/core/src/x.ts', `tz: '${z}'`)).toEqual(['time-zone'])
     }
@@ -86,6 +89,9 @@ describe('scanFile', () => {
       ['2026-01-02T08:00:00', '06'].join('-'),
       ['20260102T080000', '0600'].join('-'),
       ['20260102T0800', '07'].join('-'),
+      // git's own date formats: a space before the offset.
+      ['2026-11-20 03:43:45', '0600'].join(' -'),
+      ['Fri Nov 20 03:43:45 2026', '0600'].join(' -'),
     ]) {
       expect(kinds('plugins/x/test/a.json', `"${stamp}"`)).toEqual(['utc-offset'])
     }
@@ -190,6 +196,8 @@ describe('scanFile', () => {
       '.claude/skills/scribe/scripts/lib.mjs',
       'docs/codex/worker/scripts/pick.mjs',
       'docs/codex/worker/agents/openai.yaml',
+      'scripts/templates/plugin/README.md.tmpl',
+      'scripts/templates/plugin/server/index.ts.tmpl',
       'docs/adr/0007.md',
       'apps/core/src/x.ts',
     ]) {
@@ -208,6 +216,8 @@ describe('decodeText', () => {
     expect(decodeText(Buffer.from(`\uFEFF${text}`, 'utf8'))).toBe(text)
     expect(decodeText(Buffer.from(text, 'utf16le'))).toBeNull()
     expect(decodeText(Buffer.from([0xfe, 0xff, 0x00]))).toBeNull()
+    // UTF-32 starts like UTF-16 LE, and still holds NULs once decoded.
+    expect(decodeText(Buffer.from([0xff, 0xfe, 0, 0, 0x41, 0, 0, 0]))).toBeNull()
   })
 })
 

@@ -6,8 +6,8 @@
 // docs (#791). A finding names the file, the line and the kind, never the value.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { readText } from './files.ts'
 
 export type PersonalKind = 'user-path' | 'time-zone' | 'utc-offset' | 'owner-name' | 'listed-word'
 
@@ -17,7 +17,10 @@ export interface PersonalFinding {
   kind: PersonalKind
 }
 
-/** The code: the new platform and its scripts, the skills' scripts and the Codex worker's. */
+/**
+ * The code: the new platform and its scripts, the skills' scripts and the Codex worker's. A
+ * `.tmpl` file (a new plugin's starting files) counts as the file it becomes.
+ */
 const SCANNED = /^(apps|packages|plugins|scripts|\.claude\/skills|docs\/codex)\//
 const CODE = /\.(ts|tsx|js|mjs|cjs|json|css|html|rs|toml|ps1|ya?ml)$/i
 const TEST = /(^|\/)(test|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$/
@@ -26,6 +29,7 @@ const TEST = /(^|\/)(test|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$/
  * templates, docs/, the skills, the READMEs beside the code). LICENSE names the owner by design.
  */
 const DOCS = /\.(md|mdx|markdown)$/i
+const TMPL = /\.tmpl$/i
 const LICENSE = /^LICENSE(\.[^/]*)?$/i
 /** An ADR's "Deciders" line names the owner by design (the owner's call, 2026-11-20). */
 const ADR = /^docs\/adr\/.+\.md$/i
@@ -35,19 +39,21 @@ const DECIDERS = '- Deciders:'
 const USER_PATH =
   /(?:\b[A-Za-z]:[\\/]{1,2}|(?<![\w.~-])\/(?:mnt\/)?[A-Za-z]\/)Users[\\/]{1,2}(?!Public\b)[\w.-]+/i
 /**
- * An IANA time zone, in any case, and the legacy US/ and Canada/ names (listed, so a URL's
- * `en-us/...` is not one).
+ * An IANA time zone, in any case; the legacy US/, Canada/ and Mexico/ names (listed, so a URL's
+ * `en-us/...` is not one); the POSIX-style US ones (standard, hours, daylight) and the fixed
+ * `Etc/GMT` offsets.
  */
 const TIME_ZONE =
-  /\b(?:(?:Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific)\/[A-Z][A-Za-z_]+|US\/(?:Alaska|Aleutian|Arizona|Central|East-Indiana|Eastern|Hawaii|Indiana-Starke|Michigan|Mountain|Pacific|Samoa)|Canada\/(?:Atlantic|Central|Eastern|Mountain|Newfoundland|Pacific|Saskatchewan|Yukon))\b/i
+  /\b(?:(?:Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific)\/[A-Z][A-Za-z_]+|US\/(?:Alaska|Aleutian|Arizona|Central|East-Indiana|Eastern|Hawaii|Indiana-Starke|Michigan|Mountain|Pacific|Samoa)|Canada\/(?:Atlantic|Central|Eastern|Mountain|Newfoundland|Pacific|Saskatchewan|Yukon)|Mexico\/(?:BajaNorte|BajaSur|General)|[CEMP]ST\d[CEMP]DT|Etc\/GMT[+-]\d{1,2})\b/i
 /**
  * A date-time stamp whose offset is of the owner's kind: the US bands, -04 to -10, as -06:00,
  * -0600 or -06. The stamp is `T` with or without seconds, compact (`20260102T080000`), or a space
- * with seconds. A fixture uses Z or an offset outside them (#790); a bare time range such as
- * 22:00-07:00 (quiet hours), or `2026-01-02 08:00-06:00` without seconds, is not a stamp.
+ * with seconds; git's own date formats put a space before the offset, after the seconds or after
+ * the year that follows them. A fixture uses Z or an offset outside them (#790); a bare time range
+ * such as 22:00-07:00 (quiet hours), or `2026-01-02 08:00-06:00` without seconds, is not a stamp.
  */
 const UTC_OFFSET =
-  /\d(?:[Tt]\d{2}:?\d{2}(?::?\d{2}(?:[.,]\d+)?)?| \d{2}:\d{2}:\d{2}(?:[.,]\d+)?)-(?:0[4-9]|10)(?::?00)?(?![\d:])/
+  /\d(?:[Tt]\d{2}:?\d{2}(?::?\d{2}(?:[.,]\d+)?)?| \d{2}:\d{2}:\d{2}(?:[.,]\d+)?)-(?:0[4-9]|10)(?::?00)?(?![\d:])|\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?: \d{4})? -(?:0[4-9]|10):?00(?![\d:])/
 /** The owner's name as a whole word, in any case. */
 const nameWord = (name: string) => new RegExp(`(?<![\\p{L}])${escape(name)}(?![\\p{L}])`, 'giu')
 /**
@@ -127,7 +133,13 @@ const gitLine = (...args: string[]): string | null => {
 export const localOwnerNames = (): string[] =>
   ownerNamesFrom({
     gitCommonDir: () => gitLine('rev-parse', '--path-format=absolute', '--git-common-dir'),
-    readFile: readText,
+    readFile: (path) => {
+      try {
+        return decodeText(readFileSync(path))
+      } catch {
+        return null
+      }
+    },
     gitUserName: () => gitLine('config', 'user.name'),
   })
 
@@ -141,25 +153,29 @@ export const noOwnerName = (check: string) => `${check}: no owner name found; th
 export function decodeText(bytes: Uint8Array): string | null {
   const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   try {
-    if (b[0] === 0xff && b[1] === 0xfe) return b.subarray(2).toString('utf16le')
-    if (b[0] === 0xfe && b[1] === 0xff)
-      return Buffer.from(b.subarray(2)).swap16().toString('utf16le')
+    if (b[0] === 0xff && b[1] === 0xfe) return noNul(b.subarray(2).toString('utf16le'))
+    if (b[0] === 0xfe && b[1] === 0xff) {
+      return noNul(Buffer.from(b.subarray(2)).swap16().toString('utf16le'))
+    }
   } catch {
     return null // an odd byte count: not UTF-16 after all
   }
   const text = (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? b.subarray(3) : b).toString(
     'utf8',
   )
-  return text.includes('\0') ? null : text
+  return noNul(text)
 }
+
+/** UTF-32 or binary still holds NULs once decoded: refused, never scanned as if it were text. */
+const noNul = (text: string): string | null => (text.includes('\0') ? null : text)
 
 /** What a reader prints for a file it could not scan. */
 export const UNREADABLE = 'unreadable or UTF-16'
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-const isCode = (file: string) => SCANNED.test(file) && CODE.test(file)
-const isDoc = (file: string) => DOCS.test(file) && !LICENSE.test(file)
+const isCode = (file: string) => SCANNED.test(file) && CODE.test(file.replace(TMPL, ''))
+const isDoc = (file: string) => DOCS.test(file.replace(TMPL, '')) && !LICENSE.test(file)
 
 /** Whether the scan reads this file at all: the code, or the docs. */
 export function isScanned(file: string): boolean {
@@ -180,7 +196,7 @@ export function scanFile(
 ): PersonalFinding[] {
   const doc = isDoc(file)
   if (!doc && !isCode(file)) return []
-  const isTest = !doc && TEST.test(file)
+  const isTest = !doc && TEST.test(file.replace(TMPL, ''))
   const deciders = ADR.test(file)
   const names = ownerNames.map(nameWord)
   const findings: PersonalFinding[] = []
