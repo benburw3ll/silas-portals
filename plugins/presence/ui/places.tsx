@@ -112,7 +112,8 @@ export function PlacesCard({ offline }: { offline: boolean }) {
                 aria-label={`Delete ${p.label}?`}
                 style={{ ...row, marginBottom: 6 }}
               >
-                <span style={name} title={p.label}>
+                {/* The question wraps: what is being deleted is never cut. */}
+                <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
                   Delete {p.label}?
                 </span>
                 <Button
