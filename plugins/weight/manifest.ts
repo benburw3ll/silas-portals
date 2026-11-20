@@ -28,7 +28,8 @@ export const manifest = defineManifest({
         name: 'weight.weighIn',
         title: 'Weigh-in',
         description: 'Locks a room’s lights from the weigh-in time until the day has a weigh-in.',
-        text: 'Time for **the weigh-in**.',
+        // The number is an example: /weight (#680) takes the owner's own.
+        text: 'Time for **the weigh-in**. Send `weight 80.0` with your number.',
         startAt: { want: 'weighInBy' },
         resolveOn: { topic: 'weight.logged', want: 'weighInBy' },
         ladder: [
