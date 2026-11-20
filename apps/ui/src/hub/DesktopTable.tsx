@@ -24,6 +24,7 @@ import own from './DesktopPage.module.css'
 import styles from './Hub.module.css'
 import sk from './HubSkin.module.css'
 import { SWITCHES } from './PortalsPage.tsx'
+import { portalHref } from './route.ts'
 import { portalState } from './wall.ts'
 
 const LAYOUT = '/v1/layout'
@@ -211,7 +212,12 @@ function Row(props: {
             {refusalLine(refusal)}
           </span>
         ) : (
-          row.why !== null && <span className={own.why}>{row.why}</span>
+          // What waits on the owner leads to where it is done: the portal's page (#822).
+          row.why !== null && (
+            <a className={own.why} href={portalHref(row.id, location.hash)}>
+              {row.why}
+            </a>
+          )
         )}
       </th>
       <td>

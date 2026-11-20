@@ -58,7 +58,7 @@ function ScreenCard() {
         />
       )}
       {saved !== undefined && monitors.length === 0 && (
-        <p className={styles.muted}>The shell reports monitors when it runs.</p>
+        <p className={styles.muted}>Monitors are listed while the desktop app runs.</p>
       )}
       {save.isSuccess && (
         <p className={styles.ok} role="status">
