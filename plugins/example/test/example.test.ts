@@ -93,6 +93,27 @@ describe('example notes (plugin storage)', () => {
     })
   })
 
+  it('graphs seven days in a row, the night after the clocks go forward too', async () => {
+    // 00:30 on Monday 2026-03-09 in New York: Sunday was 23 hours long.
+    const db = testDb(plugin.migrations)
+    const { ctx } = fake({
+      now: new Date('2026-03-09T04:30:00.000Z'),
+      db,
+      owner: { timeZone: 'America/New_York' },
+    })
+    const view = await plugin.glance?.('week', ctx)
+    const points = (view as { points: { at: string }[] } | null)?.points.map((p) => p.at)
+    expect(points).toEqual([
+      '2026-03-03',
+      '2026-03-04',
+      '2026-03-05',
+      '2026-03-06',
+      '2026-03-07',
+      '2026-03-08',
+      '2026-03-09',
+    ])
+  })
+
   it('needs a database, and says so', async () => {
     const { ctx } = fake({ now: NOW })
     await expect(action('example.notes').run({ limit: 1 }, ctx)).rejects.toThrow(/no database/)

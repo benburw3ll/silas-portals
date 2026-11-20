@@ -21,14 +21,18 @@ export const EXAMPLE_PICTURE = new Uint8Array([
 ])
 const PICTURE_ID = createHash('sha256').update(EXAMPLE_PICTURE).digest('hex')
 
-/** The notes on each of the last seven days, oldest first. */
+/**
+ * The notes on each of the last seven days, oldest first. The days are counted back from the
+ * owner's today as dates: 24 hours back from just after midnight on the day after the clocks go
+ * forward lands two days back, and the graph would skip a day.
+ */
 async function week(ctx: PluginContext): Promise<{ at: string; value: number }[]> {
   const days = (await ctx.db.select({ at: notes.createdAt }).from(notes)).map((r) =>
     ctx.dayOf(new Date(r.at)),
   )
-  const today = ctx.now()
+  const today = Date.parse(`${ctx.dayOf()}T00:00:00Z`)
   return Array.from({ length: 7 }, (_, i) => {
-    const at = ctx.dayOf(new Date(today.getTime() - (6 - i) * 86_400_000))
+    const at = new Date(today - (6 - i) * 86_400_000).toISOString().slice(0, 10)
     return { at, value: days.filter((d) => d === at).length }
   })
 }
