@@ -152,7 +152,7 @@ Kept close to the owner's words, so the Scribe can read the source before it wri
 3. **The helpers' names:** keep the working names (Scribe, Hexwright, Inkmourner, Stonebinder), or rename them?
 4. **Farming:** building, or hauling (see section 6)?
 5. **Acts:** should milestones carry lore titles on top of their codes, such as "The Mirror Split"?
-6. **Brand origin:** [brand.md](../brand.md) says Silas "appeared in Ben's AI psychosis". Keep that line, or rewrite it now that the myth is growing?
+6. **Brand origin:** answered on 2026-11-20 ([chronicle](chronicle.md)): no. The public story never says how Silas appeared; it keeps the goblin, the workshop in the walls and the voice.
 
 ## 11. Related
 
