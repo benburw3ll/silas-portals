@@ -277,7 +277,7 @@ export function MaySection(p: SectionProps) {
       )}
       {master?.may.map((a) => (
         <label key={a.action} className={page.row}>
-          <span title={a.action}>{actionWords(a.action)}</span>
+          <span title={a.action}>{actionWords(a.action, a.label)}</span>
           <select
             value={a.may}
             disabled={save.isPending}

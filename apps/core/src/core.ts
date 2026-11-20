@@ -335,7 +335,13 @@ async function startLocked(
       bus,
     })
     // Silas and the portals propose into it (#148); only the doors approve.
-    proposals = new ProposalService({ store: new ProposalStore(db), log, timeZone })
+    proposals = new ProposalService({
+      store: new ProposalStore(db),
+      log,
+      timeZone,
+      // The change line names an action by its label (#812), as an automation's summary does.
+      actionLabel: (name) => registry.action(name)?.contract.label,
+    })
     // The owner's findings (#505), their captures in core's own blob folder.
     findings = new FindingsStore({
       db,

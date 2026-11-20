@@ -59,9 +59,15 @@ export function expiresLine(expires: string, now: Date): string {
   return `Expires in ${String(days)} day${days === 1 ? '' : 's'}`
 }
 
-/** The message's four lines, as HTML: everything from the proposal is escaped. */
-export function proposalText(p: ProposalRow, now: Date): string {
-  const change = changeLine(p.kind, JSON.parse(p.payload) as unknown)
+/**
+ * The message's four lines, as HTML: everything from the proposal is escaped. `change` is the
+ * service's change line, with actions by their labels (#812); else the plain one.
+ */
+export function proposalText(
+  p: ProposalRow,
+  now: Date,
+  change = changeLine(p.kind, JSON.parse(p.payload) as unknown),
+): string {
   return [
     `<b>${esc(p.title)}</b>`,
     `Why: ${esc(p.why)}`,
@@ -179,7 +185,6 @@ export class ProposalTelegram {
     const p = await this.#proposals.get(edit.proposal)
     if (p?.state !== 'pending') return null
     this.#log.info({ id: p.id, kind: p.kind }, 'an edit goes to Silas')
-    const payload = JSON.parse(p.payload) as unknown
     // A light's rule (#671) is filed only through the checked tool, never assistant.propose.
     const resend =
       p.kind === 'nudge' && p.from === 'silas'
@@ -188,14 +193,14 @@ export class ProposalTelegram {
     return [
       `Proposal #${String(p.id)} (${p.kind}): ${p.title}`,
       `Why: ${p.why}`,
-      `Change: ${changeLine(p.kind, payload)}`,
+      `Change: ${this.#proposals.changeLine(p)}`,
       `Payload: ${p.payload}`,
       resend,
     ].join('\n')
   }
 
   async #reply(p: ProposalRow): Promise<Reply> {
-    const text = proposalText(p, this.#now())
+    const text = proposalText(p, this.#now(), this.#proposals.changeLine(p))
     if (this.#confirms === null) return { text }
     // A day past the proposal's own expiry, so a late press reaches the inbox and says "Expired".
     const ttlMs = Math.max(0, Date.parse(p.expires) - this.#now().getTime()) + DAY_MS
@@ -305,7 +310,7 @@ export class ProposalTelegram {
       }
       this.#edit = { chat, proposal: id, until: this.#now().getTime() + EDIT_WINDOW_MS }
       this.#log.info({ id, kind: p.kind }, 'the owner pressed Edit')
-      return `${proposalText(p, this.#now())}\n${EDIT_QUESTION}`
+      return `${proposalText(p, this.#now(), this.#proposals.changeLine(p))}\n${EDIT_QUESTION}`
     } catch (err) {
       if (!(err instanceof ProposalError)) throw err
       // A stale button tells the truth: the state it is in now.

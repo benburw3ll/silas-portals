@@ -16,7 +16,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { AutomationView } from '../src/automations/engine.ts'
-import { availability } from '../src/automations/summary.ts'
+import { availability, summarize } from '../src/automations/summary.ts'
 import { automationsReply, MAX_LISTED, type AutomationsDoor } from '../src/telegram/automations.ts'
 import type { SendMessage, TgUpdate } from '../src/telegram/client.ts'
 import { testApp, type TestApp } from './helpers.ts'
@@ -142,6 +142,34 @@ describe('an automation in GET /v1/automations (#159)', () => {
       reason: null,
       lastRun: { at: clock.toISOString(), outcome: 'done' },
     })
+  })
+
+  it('reads an event, a field and an action with no description or label as words (#812)', () => {
+    const press = defineEvent({
+      topic: 'zorbulon.bellPressed',
+      description: 'Sent once per press of a synthetic bell, seen within a minute.',
+      payload: z.object({ bellId: z.string() }),
+    })
+    const targets = (described: boolean) => ({
+      event: () => (described ? press : undefined),
+      action: () => undefined,
+      alert: () => undefined,
+      nudge: () => undefined,
+    })
+    const spec: AutomationSpec = {
+      trigger: { event: 'zorbulon.bellPressed' },
+      conditions: [
+        { payload: 'bellId', op: 'eq', value: 'front' },
+        { latest: 'zorbulon.updated', path: 'lampsOn', op: 'gt', value: 0 },
+      ],
+      actions: [{ call: 'zorbulon.dim_all', input: {} }],
+      params: {},
+      ...{ cooldownSeconds: 0, maxRunsPerHour: 60 },
+    }
+    const rest =
+      'if bell id is front and lamps on in the latest "zorbulon updated" is above 0: dim all'
+    expect(summarize(spec, targets(false))).toBe(`When "zorbulon bell pressed" comes, ${rest}`)
+    expect(summarize(spec, targets(true))).toBe(`On each press of a synthetic bell, ${rest}`)
   })
 })
 

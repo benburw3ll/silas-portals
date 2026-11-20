@@ -308,26 +308,38 @@ describe('the start-up sweep (#148)', () => {
 })
 
 describe('the change line (#148)', () => {
-  it('says a rule’s text, and an automation’s title, trigger and calls', () => {
+  it('says a rule’s text, and an automation’s title, trigger and calls, in words (#812)', () => {
     expect(changeLine('rule', { text: 'Zorbulon first.' })).toBe('Zorbulon first.')
+    const label = (action: string) => (action === 'zorbulon.glow' ? 'Light a lamp' : undefined)
     expect(
-      changeLine('automation', {
-        title: 'Hall light',
-        slug: 'hallLight',
-        spec: {
-          trigger: { sun: 'sunset', offsetMinutes: -15 },
-          conditions: [{ days: ['mon'] }],
-          actions: [
-            { call: 'zorbulon.glow', input: { lamp: 'hall), x.y (', level: { param: 'level' } } },
-            { alert: { text: 'Hi' } },
-          ],
-          params: { level: { type: 'number', label: 'Level', default: 40 } },
-          cooldownSeconds: 60,
-          maxRunsPerHour: 12,
+      changeLine(
+        'automation',
+        {
+          title: 'Hall light',
+          slug: 'hallLight',
+          spec: {
+            trigger: { sun: 'sunset', offsetMinutes: -15 },
+            conditions: [
+              { days: ['mon'] },
+              { latest: 'zorbulon.updated', path: 'lampsOn', op: 'eq', value: 0 },
+            ],
+            actions: [
+              { call: 'zorbulon.glow', input: { lamp: 'hall), x.y (', level: { param: 'level' } } },
+              { call: 'zorbulon.dimAll', input: { fadeSeconds: 3 } },
+              { alert: { text: 'Hi' } },
+            ],
+            params: { level: { type: 'number', label: 'Level', default: 40 } },
+            cooldownSeconds: 60,
+            maxRunsPerHour: 12,
+          },
         },
-      }),
+        label,
+      ),
     ).toBe(
-      'Hall light: When 15 min before sunset, if on mon: zorbulon.glow (lamp "hall), x.y (", level 40), an alert "Hi"',
+      'Hall light: When 15 min before sunset, if on mon and lamps on in the latest "zorbulon updated" is 0: light a lamp (lamp "hall), x.y (", level 40), dim all (fade seconds 3), an alert "Hi"',
+    )
+    expect(changeLine('may', { action: 'zorbulon.glow', from: 'ask', to: 'auto' }, label)).toBe(
+      'Light a lamp: ask → auto',
     )
   })
 })

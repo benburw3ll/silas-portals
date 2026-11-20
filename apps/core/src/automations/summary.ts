@@ -1,7 +1,8 @@
 // What the hub and Telegram say about an automation (#159), with no AI: a one-line summary built
 // from its spec, its params' labels, the actions' labels and the events' descriptions, and
 // whether it can run here, with the one reason it can't. Core computes both in one place; the
-// doors only show them. Neither ever holds a payload's or a param's value.
+// doors only show them. Neither ever holds a payload's or a param's value. Where a contract has
+// no label or description, an id reads as words (#812): no dotted id reaches the owner.
 import {
   ownerOf,
   specNames,
@@ -23,6 +24,36 @@ const OPS: Record<ConditionOp, string> = {
 
 const lower = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1)
 
+/** One name as words: "buttonPressed" is "button pressed", "edit_plan" is "edit plan". */
+const words = (name: string): string =>
+  name
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .toLowerCase()
+
+/**
+ * An event's, alert's or nudge's name as words, its portal first (core's own have none):
+ * "hue.buttonPressed" is "hue button pressed", "core.nudgeStarted" is "nudge started".
+ */
+export function nameWords(name: string): string {
+  const dot = name.indexOf('.')
+  if (dot < 0) return words(name)
+  const owner = ownerOf(name)
+  const rest = words(name.slice(dot + 1))
+  return owner === 'core' ? rest : `${words(owner)} ${rest}`
+}
+
+/** A payload's field as words, each step of its path: "lightsOn" is "lights on". */
+export const fieldWords = (path: string): string => path.split('.').map(words).join(' ')
+
+/**
+ * An action as the owner reads it, mid-sentence: its contract's label, else its name without the
+ * portal as words ("hue.lightFor" is "light for").
+ */
+export const actionName = (name: string, label: string | undefined): string =>
+  label === undefined ? words(name.slice(name.indexOf('.') + 1)) : lower(label)
+
 /** A `{ param }` is named by its label; anything else is the spec's own constant. */
 function shown(v: unknown, spec: AutomationSpec): string {
   if (typeof v === 'object' && v !== null && !Array.isArray(v) && 'param' in v) {
@@ -35,7 +66,9 @@ function shown(v: unknown, spec: AutomationSpec): string {
 
 /**
  * An event's description as a "When …" clause: its first sentence, with "Sent when" or
- * "Sent once when" read as "When", and what follows ", with" or ":" left out.
+ * "Sent once when" read as "When", "Sent once per" as "On each" and "Sent once for each" as
+ * "For each", and what follows ", with" or ":" left out (after "per", what follows a comma too).
+ * With no such description, the topic as words.
  */
 function whenEvent(topic: string, targets: Targets): string {
   const description = targets.event(topic)?.description ?? ''
@@ -49,7 +82,11 @@ function whenEvent(topic: string, targets: Targets): string {
         : m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase()
     return `${lead} ${m[2]}`
   }
-  return `When "${topic}" comes`
+  const each = /^Sent (?:once )?(per|for each) ([^,]+)/i.exec(clause)
+  if (each?.[1] !== undefined && each[2] !== undefined) {
+    return `${each[1].toLowerCase() === 'per' ? 'On each' : 'For each'} ${each[2].trim()}`
+  }
+  return `When "${nameWords(topic)}" comes`
 }
 
 function trigger(spec: AutomationSpec, targets: Targets): string {
@@ -71,8 +108,11 @@ function trigger(spec: AutomationSpec, targets: Targets): string {
 }
 
 function condition(c: AutomationCondition, spec: AutomationSpec): string {
-  if ('payload' in c) return `${c.payload} ${OPS[c.op]} ${shown(c.value, spec)}`
-  if ('latest' in c) return `the latest ${c.latest} ${c.path} ${OPS[c.op]} ${shown(c.value, spec)}`
+  if ('payload' in c) return `${fieldWords(c.payload)} ${OPS[c.op]} ${shown(c.value, spec)}`
+  if ('latest' in c) {
+    const latest = `${fieldWords(c.path)} in the latest "${nameWords(c.latest)}"`
+    return `${latest} ${OPS[c.op]} ${shown(c.value, spec)}`
+  }
   if ('between' in c) return `between ${shown(c.between[0], spec)} and ${shown(c.between[1], spec)}`
   if ('days' in c) return `on ${c.days.join(', ')}`
   return `the sun is ${c.sun}`
@@ -97,7 +137,7 @@ function paramLabels(input: unknown, spec: AutomationSpec): string[] {
 /**
  * The one-line summary, such as "When the doorbell rings, if the sun is down: turn a room on
  * (Room)". Deterministic: the same spec and contracts always give the same words. A label or
- * description a contract doesn't have falls back to the raw name.
+ * description a contract doesn't have falls back to the name as words.
  */
 export function summarize(spec: AutomationSpec, targets: Targets): string {
   const conditions = spec.conditions.map((c) => condition(c, spec))
@@ -107,9 +147,9 @@ export function summarize(spec: AutomationSpec, targets: Targets): string {
       return `start the nudge ${title === undefined ? a.nudge.name : `"${title}"`}`
     }
     if (!('call' in a)) return 'send an alert'
-    const label = targets.action(a.call)?.contract.label
+    const name = actionName(a.call, targets.action(a.call)?.contract.label)
     const params = paramLabels(a.input, spec)
-    return `${label === undefined ? a.call : lower(label)}${params.length === 0 ? '' : ` (${params.join(', ')})`}`
+    return `${name}${params.length === 0 ? '' : ` (${params.join(', ')})`}`
   })
   const when = conditions.length === 0 ? '' : `, if ${conditions.join(' and ')}`
   return `${trigger(spec, targets)}${when}: ${actions.join(', then ')}`

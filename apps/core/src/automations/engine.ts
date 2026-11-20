@@ -75,7 +75,14 @@ import {
 } from './store.ts'
 import { sunTimesOn } from './sun.ts'
 import { availability, summarize, type Availability } from './summary.ts'
-import { conditionsHold, nextTime, readCondition, type Latest, type Situation } from './when.ts'
+import {
+  conditionsHold,
+  nextTime,
+  NO_EVENT_YET,
+  readCondition,
+  type Latest,
+  type Situation,
+} from './when.ts'
 
 /** The most actions all automations together may run in a minute (#158): not in any spec. */
 export const MAX_CALLS_PER_MINUTE = 30
@@ -1069,7 +1076,7 @@ export class AutomationEngine {
         (contract?.payload.safeParse(payload).success ?? false) &&
         ('answer' in t ? answers(t.answer, payload) : true)
       trigger.payload = { from, matches, ...(payload === undefined ? {} : { value: payload }) }
-      if (from === 'none') reason = `no "${topic}" event since core started: send a sample payload`
+      if (from === 'none') reason = NO_EVENT_YET
       else if (!matches) reason = `the ${from} payload doesn't match the trigger`
     } else {
       const next = nextTime(t, values, now, timeZone, location)
@@ -1130,15 +1137,18 @@ export class AutomationEngine {
         automatable: refusedAction(action, a.call) === null,
       }
     })
-    const falseAt = conditions.find((c) => !c.holds)
+    // The verdict names a condition or an action by its number from 1, as the owner counts (#812);
+    // each entry's `at` keeps its place in the spec.
+    const falseAt = conditions.findIndex((c) => !c.holds)
+    const why = conditions[falseAt]?.why
     const n = spec.actions.length
     reason ??=
       problems[0] !== undefined
         ? `it can't run here: ${problems[0]}`
         : row !== undefined && this.#running.has(row.id)
           ? 'a run is going'
-          : falseAt !== undefined
-            ? `${falseAt.at} is false${falseAt.why === undefined ? '' : ` (${falseAt.why})`}`
+          : falseAt >= 0
+            ? `condition ${String(falseAt + 1)} is false${why === undefined ? '' : ` (${why})`}`
             : limits.cooldownLeftSeconds > 0
               ? `inside its cooldown for ${String(limits.cooldownLeftSeconds)} more seconds`
               : limits.runsThisHour >= limits.maxRunsPerHour
@@ -1147,12 +1157,12 @@ export class AutomationEngine {
                   ? 'all automations are over their limit of actions a minute'
                   : undefined
     if (reason === undefined) {
-      const bad = actions.find((a) => 'call' in a && (!a.fits || !a.loaded || !a.automatable))
-      if (bad !== undefined) reason = `${bad.at} can't run`
+      const bad = actions.findIndex((a) => 'call' in a && (!a.fits || !a.loaded || !a.automatable))
+      if (bad >= 0) reason = `action ${String(bad + 1)} can't run`
     }
     if (reason === undefined) {
-      const off = actions.find((a) => 'nudge' in a && !(a.known && a.on))
-      if (off !== undefined) reason = `${off.at} can't run: its nudge isn't switched on`
+      const off = actions.findIndex((a) => 'nudge' in a && !(a.known && a.on))
+      if (off >= 0) reason = `action ${String(off + 1)} can't run: its nudge isn't switched on`
     }
     return {
       id: row?.id ?? null,

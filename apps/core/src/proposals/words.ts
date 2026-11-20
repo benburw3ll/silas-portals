@@ -1,14 +1,19 @@
 // The one line each door shows for a proposal's change (#148): a rule's text, an automation's
-// title with a short clause from its spec, or a lock rule's three values (ADR-0037). Pure, so both doors say the same. A
-// param shows the value that will apply (the payload's, else its default), and every string is
-// quoted, so no value can pass for more of the line.
-// #159 adds a richer `summary` sentence for automations; when it lands, that issue's PR switches
-// the automation line to it.
+// title with a short clause from its spec, or a lock rule's three values (ADR-0037). Pure, so both
+// doors say the same. A param shows the value that will apply (the payload's, else its default),
+// and every string is quoted, so no value can pass for more of the line. Unlike an automation's
+// `summary` (#159), which never holds a value, it shows every value the owner approves. Events,
+// fields and actions read as words (#812): an action by its contract's label, from the service.
 import { isParamRef, type AutomationSpec } from '@silas/sdk'
+import { actionName, fieldWords, nameWords } from '../automations/summary.ts'
 import type { AutomationPayload, MayPayload, NudgePayload, RulePayload } from './kinds.ts'
 
 type Spec = AutomationSpec
 type Values = Readonly<Record<string, unknown>>
+
+/** An action's label, when a running portal's contract has one (#812). */
+export type ActionLabel = (action: string) => string | undefined
+const noLabel: ActionLabel = () => undefined
 
 /** A value as JSON; a param as the value that applies, or `{name}` when it has none. */
 function valueText(v: unknown, values: Values): string {
@@ -23,7 +28,7 @@ function valueText(v: unknown, values: Values): string {
 const bare = (v: unknown, values: Values): string => valueText(v, values).replace(/^"(.*)"$/, '$1')
 
 function triggerWords(t: Spec['trigger'], values: Values): string {
-  if ('event' in t) return t.event
+  if ('event' in t) return `"${nameWords(t.event)}" comes`
   if ('schedule' in t) return `schedule ${JSON.stringify(t.schedule)}`
   if ('at' in t) {
     const days = t.days === undefined ? '' : ` on ${t.days.join(', ')}`
@@ -37,7 +42,7 @@ function triggerWords(t: Spec['trigger'], values: Values): string {
     }
     return `at ${t.sun} ${bare(t.offsetMinutes, values)} min`
   }
-  return `an answer to ${t.answer.alert}`
+  return `an answer to "${nameWords(t.answer.alert)}"`
 }
 
 const OPS: Record<string, string> = {
@@ -52,10 +57,13 @@ const OPS: Record<string, string> = {
 
 /** Each condition in full, so the owner sees when it will run. */
 function conditionWords(c: Spec['conditions'][number], values: Values): string {
-  if ('payload' in c) return `${c.payload} ${OPS[c.op] ?? c.op} ${valueText(c.value, values)}`
+  if ('payload' in c) {
+    return `${fieldWords(c.payload)} ${OPS[c.op] ?? c.op} ${valueText(c.value, values)}`
+  }
   if ('latest' in c) {
     const age = c.maxAgeMinutes === undefined ? '' : ` (at most ${String(c.maxAgeMinutes)} min old)`
-    return `${c.latest} ${c.path} ${OPS[c.op] ?? c.op} ${valueText(c.value, values)}${age}`
+    const latest = `${fieldWords(c.path)} in the latest "${nameWords(c.latest)}"`
+    return `${latest} ${OPS[c.op] ?? c.op} ${valueText(c.value, values)}${age}`
   }
   if ('between' in c) {
     return `between ${bare(c.between[0], values)} and ${bare(c.between[1], values)}`
@@ -64,17 +72,21 @@ function conditionWords(c: Spec['conditions'][number], values: Values): string {
   return `the sun is ${c.sun}`
 }
 
-function actionWords(a: Spec['actions'][number], values: Values): string {
+function actionWords(a: Spec['actions'][number], values: Values, label: ActionLabel): string {
   if ('alert' in a) return `an alert ${JSON.stringify(a.alert.text)}`
-  if ('nudge' in a) return `start the nudge ${a.nudge.name}`
+  if ('nudge' in a) return `start the nudge "${nameWords(a.nudge.name)}"`
+  const name = actionName(a.call, label(a.call))
   const input = Object.entries(a.input)
-    .map(([k, v]) => `${k} ${valueText(v, values)}`)
+    .map(([k, v]) => `${fieldWords(k)} ${valueText(v, values)}`)
     .join(', ')
-  return input === '' ? a.call : `${a.call} (${input})`
+  return input === '' ? name : `${name} (${input})`
 }
 
-/** 'When zorbulon.ding, if 1 condition holds: zorbulon.glow (lamp "porch", bright 40)'. */
-export function specLine(spec: Spec, params: Values = {}): string {
+/**
+ * 'When "zorbulon ding" comes, if the sun is down: glow a lamp (lamp "porch", bright 40)', each
+ * action by its label from `label`, else its name as words.
+ */
+export function specLine(spec: Spec, params: Values = {}, label: ActionLabel = noLabel): string {
   const values: Record<string, unknown> = {}
   for (const [name, def] of Object.entries(spec.params)) {
     const value = params[name] ?? (def as { default?: unknown }).default
@@ -82,16 +94,16 @@ export function specLine(spec: Spec, params: Values = {}): string {
   }
   const conds = spec.conditions.map((c) => conditionWords(c, values))
   const cond = conds.length === 0 ? '' : `, if ${conds.join(' and ')}`
-  const actions = spec.actions.map((a) => actionWords(a, values)).join(', ')
+  const actions = spec.actions.map((a) => actionWords(a, values, label)).join(', ')
   return `When ${triggerWords(spec.trigger, values)}${cond}: ${actions}`
 }
 
-/** The change line of a checked payload. */
-export function changeLine(kind: string, payload: unknown): string {
+/** The change line of a checked payload; `label` names an action by its contract's label. */
+export function changeLine(kind: string, payload: unknown, label: ActionLabel = noLabel): string {
   if (kind === 'rule') return (payload as RulePayload).text
   if (kind === 'automation') {
     const p = payload as AutomationPayload
-    return `${p.title}: ${specLine(p.spec, p.params ?? {})}`
+    return `${p.title}: ${specLine(p.spec, p.params ?? {}, label)}`
   }
   if (kind === 'nudge') {
     const p = payload as NudgePayload
@@ -99,7 +111,11 @@ export function changeLine(kind: string, payload: unknown): string {
     if ('light' in p) return `Switch on ${p.nudge} at ${p.time}, with its lock on the light above`
     return `Switch on ${p.nudge} at ${p.time}, with its lock on the lights portal's room ${JSON.stringify(p.room)}`
   }
-  if (kind === 'may') return `${(payload as MayPayload).action}: ask → auto`
+  if (kind === 'may') {
+    const { action } = payload as MayPayload
+    const name = actionName(action, label(action))
+    return `${name.charAt(0).toUpperCase()}${name.slice(1)}: ask → auto`
+  }
   // Its own buttons (#513): what each one does, the same in both doors.
   if (kind === 'checkin') {
     return 'Make it easier: Silas asks what would help. Pause it: its reminders and check-ins switch off. Leave it: nothing changes.'

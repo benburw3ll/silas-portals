@@ -148,7 +148,7 @@ describe('the doorbell after dark (#160)', () => {
     expect(none.trigger.payload).toEqual({ from: 'none', matches: false })
     expect(none.verdict).toMatchObject({
       fires: false,
-      reason: 'no "ring.ding" event since core started: send a sample payload',
+      reason: 'no such event yet',
     })
     expect(none.conditions).toEqual([{ at: 'conditions.0', holds: true, value: 'down' }])
 
@@ -162,7 +162,7 @@ describe('the doorbell after dark (#160)', () => {
     const day = await dryRun(s.t, DOORBELL)
     expect(day.trigger.payload).toMatchObject({ from: 'latest', matches: true })
     expect(day.conditions).toEqual([{ at: 'conditions.0', holds: false, value: 'up' }])
-    expect(day.verdict).toMatchObject({ fires: false, reason: 'conditions.0 is false' })
+    expect(day.verdict).toMatchObject({ fires: false, reason: 'condition 1 is false' })
     expect(day.actions).toEqual([
       expect.objectContaining({
         call: 'hue.lightFor',
@@ -247,8 +247,15 @@ describe("Hue's defaults (#160)", () => {
     await s.huePoll()
     let late = await dryRun(s.t, 'hue.allOffLate')
     expect(late.trigger.next).toBe('2026-03-20T23:30:00.000Z')
-    expect(late.conditions[0]).toMatchObject({ holds: false, ageSeconds: 600, why: 'too old' })
-    expect(late.verdict).toMatchObject({ fires: false, reason: 'conditions.0 is false (too old)' })
+    expect(late.conditions[0]).toMatchObject({
+      holds: false,
+      ageSeconds: 600,
+      why: 'the latest is over 5 minutes old',
+    })
+    expect(late.verdict).toMatchObject({
+      fires: false,
+      reason: 'condition 1 is false (the latest is over 5 minutes old)',
+    })
     // A fresh reading with a light on: it would fire at 23:30.
     at('2026-03-20T23:28:00.000Z')
     await s.huePoll()
@@ -267,7 +274,7 @@ describe("Hue's defaults (#160)", () => {
     await s.huePoll()
     late = await dryRun(s.t, 'hue.allOffLate')
     expect(late.conditions[0]).toMatchObject({ holds: false, value: 0 })
-    expect(late.verdict).toMatchObject({ fires: false, reason: 'conditions.0 is false' })
+    expect(late.verdict).toMatchObject({ fires: false, reason: 'condition 1 is false' })
 
     // Twenty minutes before sunset with every light off: it would fire 15 minutes before.
     const sunset = sunTimes('2026-03-21', { lat: 0, lon: 0 }).sunset?.getTime() ?? 0
@@ -288,7 +295,7 @@ describe("Hue's defaults (#160)", () => {
     await s.huePoll()
     dusk = await dryRun(s.t, 'hue.roomOnAtSunset')
     expect(dusk.conditions[0]).toMatchObject({ holds: false, value: 1 })
-    expect(dusk.verdict).toMatchObject({ fires: false, reason: 'conditions.0 is false' })
+    expect(dusk.verdict).toMatchObject({ fires: false, reason: 'condition 1 is false' })
 
     expect(s.bridge.calls.filter((c) => c.method === 'PUT')).toEqual([])
     noAi(s.t)

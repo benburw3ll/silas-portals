@@ -29,7 +29,11 @@ export interface ProposalEventView {
   detail: string | null
 }
 
-export function proposalView(p: ProposalRow): ProposalView {
+/** `change`: the service's change line (actions by their labels, #812); else the plain one. */
+export function proposalView(
+  p: ProposalRow,
+  change: (p: ProposalRow) => string = (row) => changeLine(row.kind, JSON.parse(row.payload)),
+): ProposalView {
   const payload = JSON.parse(p.payload) as unknown
   return {
     id: p.id,
@@ -38,7 +42,7 @@ export function proposalView(p: ProposalRow): ProposalView {
     from: p.from,
     title: p.title,
     why: p.why,
-    change: changeLine(p.kind, payload),
+    change: change(p),
     payload,
     state: p.state,
     created: p.created,
