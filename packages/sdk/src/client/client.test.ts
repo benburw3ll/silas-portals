@@ -139,6 +139,25 @@ describe('events', () => {
     ])
   })
 
+  it('gives a listener its retained value once when a wider pattern is subscribed later', async () => {
+    const mock = new MockCore()
+    mock.emit(logged, { lbs: 171 })
+    const client = connect(mock)
+    const exact = vi.fn()
+    client.subscribe(logged, exact)
+    await settle()
+    // Core replays the retained value for the new pattern, and it matches the older one too.
+    const wide = vi.fn()
+    client.events.subscribe('weight.*', wide)
+    await settle()
+    expect(exact).toHaveBeenCalledTimes(1)
+    expect(wide).toHaveBeenCalledTimes(1)
+    mock.emit(logged, { lbs: 172 })
+    await settle()
+    expect(exact).toHaveBeenCalledTimes(2)
+    expect(wide).toHaveBeenCalledTimes(2)
+  })
+
   it('shares one socket and one subscription, and drops payloads outside the contract', async () => {
     const mock = new MockCore()
     const client = connect(mock)

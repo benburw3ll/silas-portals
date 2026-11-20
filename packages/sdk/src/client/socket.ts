@@ -58,7 +58,13 @@ export class EventSocket {
    * values only for patterns new to the socket, so a listener that joins a pattern already
    * subscribed gets them from here.
    */
-  readonly #retained = new Map<string, EventMessage>()
+  readonly #retained = new Map<string, { event: EventMessage; stamp: number }>()
+  /**
+   * Each listener's last event per topic, by its stamp (core's seq, else its time): a new pattern
+   * makes core replay its retained values to every pattern they match, so a listener that already
+   * had one would get it twice.
+   */
+  readonly #seen = new Map<Listener, Map<string, number>>()
   #socket: WebSocketLike | null = null
   #status: ConnectionStatus = 'idle'
   #attempt = 0
@@ -100,6 +106,7 @@ export class EventSocket {
       const current = this.#listeners.get(pattern)
       if (current === undefined) return
       current.delete(listener)
+      this.#seen.delete(listener)
       if (current.size === 0) {
         this.#listeners.delete(pattern)
         this.#send({ type: 'unsubscribe', topics: [pattern] })
@@ -151,6 +158,8 @@ export class EventSocket {
       this.#socket = null
       // The next socket's subscribe brings core's replay afresh.
       this.#retained.clear()
+      // A restarted core counts its seq afresh.
+      this.#seen.clear()
       if (!this.#closed) this.#scheduleReconnect()
     }
   }
@@ -186,22 +195,37 @@ export class EventSocket {
       at: new Date(msg.at),
       retained: msg.retained === true,
     }
-    if (event.retained || this.#retained.has(event.topic)) this.#retained.set(event.topic, event)
+    const stamp = typeof msg.seq === 'number' ? msg.seq : event.at.getTime()
+    if (event.retained || this.#retained.has(event.topic)) {
+      this.#retained.set(event.topic, { event, stamp })
+    }
     for (const [pattern, listeners] of this.#listeners) {
       if (!topicMatches(pattern, event.topic)) continue
-      for (const listener of listeners) listener(event)
+      for (const listener of listeners) this.#deliver(listener, event, stamp)
     }
+  }
+
+  /** Hands a listener an event, but a retained replay only when it hasn't had that one yet. */
+  #deliver(listener: Listener, event: EventMessage, stamp: number): void {
+    let seen = this.#seen.get(listener)
+    if (seen === undefined) {
+      seen = new Map()
+      this.#seen.set(listener, seen)
+    }
+    if (event.retained && (seen.get(event.topic) ?? -Infinity) >= stamp) return
+    seen.set(event.topic, stamp)
+    listener(event)
   }
 
   /** Gives a listener that joined `pattern` late the retained values core won't replay to it. */
   #replay(pattern: string, listener: Listener): void {
-    const events = [...this.#retained.values()].filter((e) => topicMatches(pattern, e.topic))
+    const events = [...this.#retained.values()].filter((r) => topicMatches(pattern, r.event.topic))
     if (events.length === 0) return
     // Later, as core's replay would arrive, and only while the listener is still there.
     queueMicrotask(() => {
-      for (const event of events) {
+      for (const { event, stamp } of events) {
         if (this.#listeners.get(pattern)?.has(listener) !== true) return
-        listener({ ...event, retained: true })
+        this.#deliver(listener, { ...event, retained: true }, stamp)
       }
     })
   }
@@ -219,6 +243,8 @@ interface WireEvent {
   payload: unknown
   at: string
   retained?: boolean
+  /** Core's running count of events, which a retained replay keeps. */
+  seq?: number
 }
 
 const isEvent = (m: unknown): m is WireEvent =>
