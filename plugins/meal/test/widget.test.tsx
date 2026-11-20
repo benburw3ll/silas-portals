@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockActionError, MockCore } from '@silas/sdk/testing'
-import { WidgetPageContext } from '@silas/ui'
+import { COMPACT_STATE_TEXT, WidgetPageContext } from '@silas/ui'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -23,7 +23,7 @@ import {
   toggle,
 } from '../contract.ts'
 import { nextFood } from '../glance.ts'
-import Widget from '../ui/index.tsx'
+import Widget, { compactLine } from '../ui/index.tsx'
 
 type Data = z.input<typeof dashboard.output>
 
@@ -258,6 +258,27 @@ describe('the meal widget', () => {
     })
   })
 
+  it('the compact line reads the foods done of due, the day and the streak', () => {
+    expect(compactLine(dashboard.output.parse(data()), false, false)).toEqual({
+      value: '2 of 6',
+      state: 'Wednesday · 2 days',
+      tone: 'neutral',
+    })
+    expect(compactLine(dashboard.output.parse(allDone()), false, false)).toMatchObject({
+      value: '6 of 6',
+      tone: 'good',
+    })
+    const empty = dashboard.output.parse({ ...data(), foods: [], pins: [] })
+    expect(compactLine(empty, false, false)).toMatchObject({
+      value: '--',
+      state: COMPACT_STATE_TEXT.empty,
+    })
+    expect(compactLine(undefined, true, false)).toMatchObject({
+      value: '--',
+      state: COMPACT_STATE_TEXT.offline,
+    })
+  })
+
   it('a folder’s circle ticks its unticked foods one cell at a time, and unticks all when complete', async () => {
     const mock = show()
     const ticks = (n: number) =>
@@ -316,7 +337,9 @@ describe('the meal widget', () => {
     expect(screen.queryByRole('region', { name: 'Not in a folder' })).toBeNull()
     const out = transfer()
     fireEvent.dragStart(screen.getByText('Frobnut rice'), { dataTransfer: out })
-    fireEvent.drop(screen.getByRole('region', { name: 'Not in a folder' }), { dataTransfer: out })
+    // One move at a time: the list takes a drop again once the first has landed.
+    const zone = await screen.findByRole('region', { name: 'Not in a folder' })
+    fireEvent.drop(zone, { dataTransfer: out })
     expect(screen.queryByRole('region', { name: 'Not in a folder' })).toBeNull()
     await waitFor(() => {
       expect(inputs(mock, 'meal.move')).toEqual([
@@ -387,7 +410,8 @@ describe('the meal widget', () => {
         { changes: [{ op: 'add_folder', folder: 'Supper' }] },
         { changes: [{ op: 'rename_folder', folder: 'Lunch box', text: 'Midday box' }] },
         { changes: [{ op: 'remove_folder', folder: 'Spare folder' }] },
-        { changes: [{ op: 'remove_item', item: 'Lunch box: Wibble soup (1 bowl)' }] },
+        // A food goes by its id, so a stale list never removes another by a part of its name.
+        { changes: [{ op: 'remove_item', id: 'b2' }] },
       ])
     })
     // One tap on a loose food's remove arms it and removes nothing.

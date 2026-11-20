@@ -2,8 +2,10 @@
 // meal.plan and names foods, pins and folders by their text, through the same matcher as /check
 // (textMatches in week.ts): an exact name first, then a part. Unlike /check, which ticks the first
 // food a part fits, a name that fits several is refused with the candidates, and a food in a
-// folder may also be named "Folder: text". The changes apply in order to a copy, so one bad
-// change saves none. `add_group`, `remove_group` and `group` are the folder ops' old names.
+// folder may also be named "Folder: text". A food or pin named by its `id` (the widget's way) is
+// that one or none: no part matches, so a stale view can't hit another. The changes apply in
+// order to a copy, so one bad change saves none. `add_group`, `remove_group` and `group` are the
+// folder ops' old names.
 import { ActionError } from '@silas/sdk'
 import type { z } from 'zod'
 import { PINS, PINS_HEADING, type changePlan } from '../contract.ts'
@@ -81,6 +83,28 @@ function need<K extends Exclude<keyof Change, 'op'>>(
 /** The folder a change names, under its new name or its old one, or undefined for none. */
 const folderNamed = (change: Change): string | undefined => change.folder ?? change.group
 
+/** The folder an op on a folder needs, under either name; the error names the new one. */
+function needFolder(change: Change): string {
+  const name = folderNamed(change)
+  if (name === undefined) {
+    throw new ActionError('invalid_change', `${change.op} needs folder.`, 400)
+  }
+  return name
+}
+
+/** The entry with this id: that one or none, so a stale id never lands on another. */
+function byId<T extends { id: string }>(list: readonly T[], id: string, what: string): T {
+  const hit = list.find((t) => t.id === id)
+  if (hit === undefined) {
+    throw new ActionError(
+      'no_match',
+      `No ${what} with the id ${id}: the plan has changed. Reload it and try again.`,
+      404,
+    )
+  }
+  return hit
+}
+
 /** A pin's schedule from a change: weekdays, or every so many days counted from today. */
 function scheduleOf(change: Change, today: string): Omit<PlanPin, 'id' | 'name'> {
   if (change.days !== undefined && change.everyDays !== undefined) {
@@ -123,15 +147,21 @@ export function applyChanges(
       (name) => [name],
       (name) => name,
     )
-  const food = (words: string): PlanFood => pick(plan.foods, words, 'food', namesOf, labelOf)
-  const pin = (words: string): PlanPin =>
-    pick(
-      plan.pins,
-      words,
-      'pin',
-      (p) => [p.name],
-      (p) => p.name,
-    )
+  /** The food a change names: by its id when it has one, else by `item`. */
+  const food = (change: Change): PlanFood =>
+    change.id === undefined
+      ? pick(plan.foods, need(change, 'item'), 'food', namesOf, labelOf)
+      : byId(plan.foods, change.id, 'food')
+  const pin = (change: Change): PlanPin =>
+    change.id === undefined
+      ? pick(
+          plan.pins,
+          need(change, 'item'),
+          'pin',
+          (p) => [p.name],
+          (p) => p.name,
+        )
+      : byId(plan.pins, change.id, 'pin')
   const refuseTaken = (names: readonly string[], name: string, what: string) => {
     if (names.some((n) => n.toLowerCase() === name.toLowerCase())) {
       throw new ActionError('exists', `The plan already has the ${what} "${name}".`, 409)
@@ -168,12 +198,12 @@ export function applyChanges(
         return `added ${text} to ${named(f)}`
       }
       case 'remove_item': {
-        const f = food(need(change, 'item'))
+        const f = food(change)
         plan.foods = plan.foods.filter((x) => x !== f)
         return `removed ${f.text} from ${named(f)}`
       }
       case 'rename_item': {
-        const f = food(need(change, 'item'))
+        const f = food(change)
         const text = need(change, 'text')
         refuseTwin(f.folder, text, f)
         const was = f.text
@@ -181,7 +211,7 @@ export function applyChanges(
         return `changed ${was} to ${text} in ${named(f)}`
       }
       case 'move_item': {
-        const f = food(need(change, 'item'))
+        const f = food(change)
         const to = folderNamed(change)
         const into = to === undefined ? undefined : folder(to)
         if (into === f.folder) return `${f.text} is already in ${named(f)}`
@@ -197,7 +227,7 @@ export function applyChanges(
       }
       case 'add_folder':
       case 'add_group': {
-        const name = need(change, change.folder === undefined ? 'group' : 'folder')
+        const name = needFolder(change)
         // The pins have their own heading ("Pins" in the exports, "Supplements" on the list), so
         // a folder can't take either.
         refuseTaken([...plan.folders, ...RESERVED], name, 'folder')
@@ -205,7 +235,7 @@ export function applyChanges(
         return `added the folder ${name}`
       }
       case 'rename_folder': {
-        const was = folder(need(change, change.folder === undefined ? 'group' : 'folder'))
+        const was = folder(needFolder(change))
         const name = need(change, 'text')
         // Its own name, in any case, is free: "breakfast" may become "Breakfast".
         refuseTaken([...plan.folders.filter((x) => x !== was), ...RESERVED], name, 'folder')
@@ -215,7 +245,7 @@ export function applyChanges(
       }
       case 'remove_folder':
       case 'remove_group': {
-        const name = folder(need(change, change.folder === undefined ? 'group' : 'folder'))
+        const name = folder(needFolder(change))
         // Its foods go onto the list: one that would twin a loose food could never be named again.
         for (const f of plan.foods) if (f.folder === name) refuseTwin(undefined, f.text, f)
         plan.folders = plan.folders.filter((x) => x !== name)
@@ -243,12 +273,12 @@ export function applyChanges(
         return `added the pin ${name}, ${when(schedule)}`
       }
       case 'remove_pin': {
-        const p = pin(need(change, 'item'))
+        const p = pin(change)
         plan.pins = plan.pins.filter((x) => x !== p)
         return `removed the pin ${p.name}`
       }
       case 'reschedule_pin': {
-        const p = pin(need(change, 'item'))
+        const p = pin(change)
         const schedule = scheduleOf(change, today)
         plan.pins = plan.pins.map((x) => (x === p ? { id: p.id, name: p.name, ...schedule } : x))
         return `${p.name} is now due ${when(schedule)}`

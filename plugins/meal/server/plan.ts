@@ -4,7 +4,7 @@
 // under a group named ''. A plan stored before ADR-0043 (meals with items in them) is upgraded
 // when it is next read, ids untouched, and saved once as a 'migrate' version.
 import { randomBytes } from 'node:crypto'
-import type { PluginContext } from '@silas/sdk'
+import { ActionError, type PluginContext } from '@silas/sdk'
 import { desc } from 'drizzle-orm'
 import type { LegacyPlan } from '../contract.ts'
 import { sectionsFrom, type Section } from '../glance.ts'
@@ -144,15 +144,28 @@ interface OldPlan {
   groups: { name: string; items: { id: string; text: string }[] }[]
 }
 
+/** A stored row that is no plan: reading it fails rather than give an empty plan. */
+const unreadable = () =>
+  new ActionError(
+    'bad_plan',
+    "The newest saved meal plan can't be read, so the meal portal leaves it as it is.",
+  )
+
 /**
  * A stored plan in today's shape. One from before ADR-0043 (groups with items) becomes foods
  * carrying their group's name as their folder, with the folders in the groups' order and every
- * id untouched; `upgraded` says it was one.
+ * id untouched; `upgraded` says it was one. A row with neither foods nor groups, or without its
+ * pins, throws 'bad_plan': read as an empty plan, the next save would keep it, and replacePlan
+ * would drop the week's ticks.
  */
 export function upgrade(raw: unknown): { plan: Plan; upgraded: boolean } {
-  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<Plan> & Partial<OldPlan>
+  if (typeof raw !== 'object' || raw === null) throw unreadable()
+  const r = raw as Partial<Plan> & Partial<OldPlan>
+  if (!Array.isArray(r.pins) || (!Array.isArray(r.foods) && !Array.isArray(r.groups))) {
+    throw unreadable()
+  }
   const split = Array.isArray(r.split) ? [...r.split] : []
-  const pins = Array.isArray(r.pins) ? [...r.pins] : []
+  const pins = [...r.pins]
   if (Array.isArray(r.groups) && !Array.isArray(r.foods)) {
     // A group named '' (as the export writes the loose foods) holds loose foods; the rest are
     // folders, each listed once.
@@ -171,13 +184,14 @@ export function upgrade(raw: unknown): { plan: Plan; upgraded: boolean } {
       },
     }
   }
-  const foods = Array.isArray(r.foods) ? [...r.foods] : []
+  const foods = [...(r.foods ?? [])]
   const folders = Array.isArray(r.folders) ? [...r.folders] : []
   return { upgraded: false, plan: normalise({ split, foods, folders, pins }) }
 }
 
-// Per core process: the upgrade in progress, so two reads at once write one migrate row.
-let migrating: Promise<Plan> | null = null
+// Per home (keyed by its database): the upgrade in progress, so two reads at once write one
+// migrate row, and one home's upgrade never answers another's read.
+const migrating = new WeakMap<PluginContext['db'], Promise<Plan>>()
 
 /**
  * The newest stored plan, or EMPTY_PLAN with none. One stored before ADR-0043 is upgraded, ids
@@ -189,7 +203,9 @@ export async function readPlan(ctx: PluginContext): Promise<Plan> {
   if (row === undefined) return EMPTY_PLAN
   const { plan, upgraded } = upgrade(row.plan)
   if (!upgraded) return plan
-  migrating ??= (async () => {
+  const running = migrating.get(ctx.db)
+  if (running !== undefined) return await running
+  const upgrading = (async () => {
     // Still the newest row? A save that landed in between (another reader's migrate row, an
     // edit) is the plan now, and nothing is written over it.
     const [newest] = await ctx.db
@@ -205,9 +221,10 @@ export async function readPlan(ctx: PluginContext): Promise<Plan> {
     )
     return plan
   })().finally(() => {
-    migrating = null
+    migrating.delete(ctx.db)
   })
-  return await migrating
+  migrating.set(ctx.db, upgrading)
+  return await upgrading
 }
 
 /** A new version of the plan, newest last. */

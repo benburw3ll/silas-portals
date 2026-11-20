@@ -677,32 +677,42 @@ export function mealPlugin() {
       }),
 
       // Into a folder: the food goes after the folder's last food; out of its folder: it stays
-      // where it is on the list. Its ticks follow its id either way.
+      // where it is on the list. Its ticks follow its id either way. It holds the edit guard as
+      // change_plan does, so an AI edit or a PDF never saves over it, nor it over them.
       implement(move, async ({ id, to }, ctx) => {
-        const plan = await readPlan(ctx)
-        const food = plan.foods.find((f) => f.id === id)
-        if (food === undefined || (to !== null && !plan.folders.includes(to))) {
-          throw new ActionError('not_found', 'No such food or folder.', 404)
-        }
-        if ((food.folder ?? null) !== to) {
-          const twin = plan.foods.some(
-            (f) =>
-              f !== food &&
-              (f.folder ?? null) === to &&
-              f.text.toLowerCase() === food.text.toLowerCase(),
-          )
-          if (twin) throw new ActionError('exists', `There is already a "${food.text}" there.`, 409)
-          const moved = to === null ? { id: food.id, text: food.text } : { ...food, folder: to }
-          const rest = plan.foods.filter((f) => f !== food)
-          const last = to === null ? -1 : rest.findLastIndex((f) => f.folder === to)
-          const foods =
-            to === null
-              ? plan.foods.map((f) => (f === food ? moved : f))
-              : last < 0
-                ? [...rest, moved]
-                : [...rest.slice(0, last + 1), moved, ...rest.slice(last + 1)]
-          await savePlan(ctx, { ...plan, foods }, 'move')
-          await changed(ctx)
+        if (editing)
+          throw new ActionError('busy', 'Busy with another edit, try again in a moment.', 409)
+        editing = true
+        try {
+          const plan = await readPlan(ctx)
+          const food = plan.foods.find((f) => f.id === id)
+          if (food === undefined || (to !== null && !plan.folders.includes(to))) {
+            throw new ActionError('not_found', 'No such food or folder.', 404)
+          }
+          if ((food.folder ?? null) !== to) {
+            const twin = plan.foods.some(
+              (f) =>
+                f !== food &&
+                (f.folder ?? null) === to &&
+                f.text.toLowerCase() === food.text.toLowerCase(),
+            )
+            if (twin) {
+              throw new ActionError('exists', `There is already a "${food.text}" there.`, 409)
+            }
+            const moved = to === null ? { id: food.id, text: food.text } : { ...food, folder: to }
+            const rest = plan.foods.filter((f) => f !== food)
+            const last = to === null ? -1 : rest.findLastIndex((f) => f.folder === to)
+            const foods =
+              to === null
+                ? plan.foods.map((f) => (f === food ? moved : f))
+                : last < 0
+                  ? [...rest, moved]
+                  : [...rest.slice(0, last + 1), moved, ...rest.slice(last + 1)]
+            await savePlan(ctx, { ...plan, foods }, 'move')
+            await changed(ctx)
+          }
+        } finally {
+          editing = false
         }
         return await dashboardOf(ctx)
       }),

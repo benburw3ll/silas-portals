@@ -50,6 +50,7 @@ import {
 } from '../glance.ts'
 
 type Change = z.input<typeof changePlan.input>['changes'][number]
+type ChangeAction = ReturnType<typeof useAction<typeof changePlan>>
 
 const WIDTH = 340
 // Colours come from the family's tokens only (#358): no colour values in this file.
@@ -115,7 +116,11 @@ const WEEKDAY: Record<Day, string> = {
 const days = (n: number) => `${String(n)} ${n === 1 ? 'day' : 'days'}`
 
 /** The compact line (#295): the foods done today, the day in progress and the streak. */
-function compactLine(data: Dashboard | undefined, offline: boolean, failing: boolean): CompactLine {
+export function compactLine(
+  data: Dashboard | undefined,
+  offline: boolean,
+  failing: boolean,
+): CompactLine {
   if (offline) {
     return { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
   }
@@ -206,6 +211,10 @@ function Body({ data }: { data: Dashboard }) {
   const [dragging, setDragging] = useState<string | null>(null)
   const tick = useAction(toggle, { invalidates: [dashboard] })
   const moving = useAction(move, { invalidates: [dashboard] })
+  // The edit section's changes, held here so the list takes no drop while one is pending (the
+  // server's edit guard would refuse it as busy).
+  const change = useAction(changePlan, { invalidates: [dashboard] })
+  const busy = change.isPending || moving.isPending
   const [folderError, setFolderError] = useState<Error | null>(null)
   const error = folderError ?? tick.error ?? moving.error
   // The day's list: empty folders show only in the edit section.
@@ -279,7 +288,7 @@ function Body({ data }: { data: Dashboard }) {
               onTick={flip}
               drag={s.pins ? undefined : drag}
               onDrop={
-                s.pins
+                s.pins || busy
                   ? undefined
                   : (id) => {
                       moving.mutate({ id, to: s.name })
@@ -288,7 +297,7 @@ function Body({ data }: { data: Dashboard }) {
             />
           ),
         )}
-        {dragging !== null && (
+        {dragging !== null && !busy && (
           <DropZone
             onDrop={(id) => {
               setDragging(null)
@@ -348,7 +357,7 @@ function Body({ data }: { data: Dashboard }) {
           </section>
           <section style={{ marginTop: 20 }}>
             <h3 style={heading}>Edit the list</h3>
-            <EditList data={data} />
+            <EditList data={data} change={change} />
           </section>
         </div>
         <div className="meal-page-col">
@@ -393,7 +402,7 @@ function Body({ data }: { data: Dashboard }) {
       </div>
       {fold === 'week' && <Week data={data} day={day} onDay={setDay} />}
       {fold === 'ai' && <AiBox data={data} />}
-      {fold === 'edit' && <EditList data={data} />}
+      {fold === 'edit' && <EditList data={data} change={change} />}
       {fold === 'more' && <Menu data={data} />}
     </>
   )
@@ -617,8 +626,7 @@ function Circle({ on = false, small = false }: { on?: boolean; small?: boolean }
  * food. A remove takes a second tap, as Clear this week does. Everything goes through
  * meal.change_plan: no AI.
  */
-function EditList({ data }: { data: Dashboard }) {
-  const change = useAction(changePlan, { invalidates: [dashboard] })
+function EditList({ data, change }: { data: Dashboard; change: ChangeAction }) {
   // A food dragged onto a folder here moves into it: the one way to fill a new, empty folder.
   const moving = useAction(move, { invalidates: [dashboard] })
   const busy = change.isPending || moving.isPending
@@ -630,8 +638,6 @@ function EditList({ data }: { data: Dashboard }) {
   const run = (c: Change) => {
     change.mutate({ changes: [c] })
   }
-  /** A food as meal.change_plan names it: "Folder: text" in a folder, its text alone when loose. */
-  const nameOf = (r: Row) => (r.folder === null ? r.text : `${r.folder}: ${r.text}`)
   /** Fires on the second tap of the same control; the first arms it. */
   const twice = (key: string, go: () => void) => {
     if (armed !== key) {
@@ -671,7 +677,8 @@ function EditList({ data }: { data: Dashboard }) {
         onBlur={disarm}
         onClick={() => {
           twice(`food:${r.id}`, () => {
-            run({ op: 'remove_item', item: nameOf(r) })
+            // By its id: a stale list then removes this food or none, never another by a part.
+            run({ op: 'remove_item', id: r.id })
           })
         }}
         style={{ ...plain, fontSize: 11, color: BAD, flex: 'none' }}

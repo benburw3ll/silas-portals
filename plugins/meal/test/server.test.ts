@@ -61,7 +61,7 @@ const cell = (d: Dashboard, text: string, day: string) =>
   row(d, text).cells.find((c) => c.day === day)
 
 describe('the dashboard', () => {
-  it('shows the week, the split, the streak and each group’s rows', async () => {
+  it('shows the week, the split, the streak and each folder’s rows', async () => {
     const s = await setup()
     const d = await s.dash()
     expect(d).toMatchObject({
@@ -153,8 +153,21 @@ describe('the list of foods (ADR-0043)', () => {
     await s.db.insert(planVersions).values({ savedAt: '2026-03-02', source: 'pdf', plan: old })
     const ticksBefore = await s.db.select().from(checks)
     const historyBefore = await s.db.select().from(history)
-    // Two reads at once write one migrate row.
-    const [d] = await Promise.all([s.dash(), s.dash()])
+    // A second home upgrading at the same moment, with its own plan and ids.
+    const t = await setup()
+    const [other] = await t.db.select().from(planVersions)
+    const otherPlan = other?.plan as Plan
+    await t.db
+      .insert(planVersions)
+      .values({ savedAt: '2026-03-02', source: 'pdf', plan: oldShape(otherPlan) })
+    // Two reads at once write one migrate row; the other home's read writes its own.
+    const [d, , e] = await Promise.all([s.dash(), s.dash(), t.dash()])
+    expect(e.foods.map((r) => r.id)).toEqual(otherPlan.foods.map((f) => f.id))
+    expect((await t.db.select().from(planVersions)).map((v) => v.source)).toEqual([
+      'pdf',
+      'pdf',
+      'migrate',
+    ])
     expect(d.folders).toEqual(['Meal 1', 'Meal 2'])
     expect(d.foods.map((r) => [r.id, r.folder])).toEqual(
       plan.foods.map((f) => [f.id, f.folder ?? null]),
@@ -173,6 +186,25 @@ describe('the list of foods (ADR-0043)', () => {
     })
     expect(await s.db.select().from(checks)).toEqual(ticksBefore)
     expect(await s.db.select().from(history)).toEqual(historyBefore)
+  })
+
+  it('refuses a stored row that is no plan, rather than save an empty one over the ticks', async () => {
+    for (const plan of [
+      { split: ['Push'], pins: [] },
+      { split: [], foods: [], folders: [] },
+      'not a plan',
+    ]) {
+      const s = await setup()
+      await s.db.insert(planVersions).values({ savedAt: '2026-03-02', source: 'pdf', plan })
+      const ticks = await s.db.select().from(checks)
+      expect(ticks.length).toBeGreaterThan(0)
+      await expect(s.dash()).rejects.toMatchObject({ code: 'bad_plan' })
+      await expect(
+        s.run('meal.change_plan', { changes: [{ op: 'add_item', text: 'Water (2 l)' }] }),
+      ).rejects.toMatchObject({ code: 'bad_plan' })
+      expect(await s.db.select().from(checks)).toEqual(ticks)
+      expect(await s.db.select().from(planVersions)).toHaveLength(2)
+    }
   })
 
   it('names a loose food and a folder food with one text apart, and keeps them apart', async () => {
@@ -259,9 +291,15 @@ describe('the list of foods (ADR-0043)', () => {
       'Snacks/Eggs (3)',
       'Later/Yogurt (1 cup)',
     ])
-    // Out of its folder, Oats kept its id and its Monday tick.
+    // Out of its folder, Oats kept its id and its Monday tick; Rice kept its own when its folder
+    // (Meal 2) was removed.
     expect(row(d, 'Oats (1 cup)').id).toBe(oats)
     expect(cell(d, 'Oats (1 cup)', 'Mon')?.done).toBe(true)
+    expect(cell(d, 'Rice (1 cup)', 'Wed')?.done).toBe(true)
+    // A folder op with no folder says it needs one, by its new name.
+    await expect(
+      s.run('meal.change_plan', { changes: [{ op: 'remove_group' }] }),
+    ).rejects.toMatchObject({ code: 'invalid_change', message: 'remove_group needs folder.' })
     // Moved out and back: "Folder: text" names a folder food; a twin among the loose ones is refused.
     await expect(
       s.run('meal.change_plan', { changes: [{ op: 'add_item', text: 'rice (1 CUP)' }] }),
@@ -283,6 +321,24 @@ describe('the list of foods (ADR-0043)', () => {
         changes: [{ op: 'remove_item', item: 'Snacks: Eggs (3)' }],
       }),
     ).toEqual({ ok: true, result: 'Removed Eggs (3) from Snacks.' })
+  })
+
+  it('meal.change_plan removes a food by its id: that one only, and none once it is gone', async () => {
+    const s = await setup()
+    // A loose "Rice", a part of Meal 2's "Rice (1 cup)".
+    await s.run('meal.change_plan', { changes: [{ op: 'add_item', text: 'Rice' }] })
+    const rice = row(await s.dash(), 'Rice').id
+    const remove = { changes: [{ op: 'remove_item', id: rice }] }
+    expect(await s.run('meal.change_plan', remove)).toEqual({
+      ok: true,
+      result: 'Removed Rice from the list.',
+    })
+    // A stale view removing it again matches nothing, where the words "Rice" would now fit
+    // "Rice (1 cup)" by a part.
+    await expect(s.run('meal.change_plan', remove)).rejects.toMatchObject({ code: 'no_match' })
+    const d = await s.dash()
+    expect(listed(d)).toContain('Meal 2/Rice (1 cup)')
+    expect(cell(d, 'Rice (1 cup)', 'Wed')?.done).toBe(true)
   })
 
   it('meal.check and /check tick a loose food and a folder food by a part of the text', async () => {
@@ -639,8 +695,16 @@ describe('the AI', () => {
       code: 'busy',
       message: 'Busy with another edit, try again in a moment.',
     })
+    // A drag's move waits too, so the edit never saves over it.
+    const rice = row(await s.dash(), 'Rice (1 cup)').id
+    await expect(s.run('meal.move', { id: rice, to: null })).rejects.toMatchObject({
+      code: 'busy',
+    })
     release()
     await expect(first).rejects.toThrow('stopped')
+    expect(
+      row((await s.run('meal.move', { id: rice, to: null })) as Dashboard, 'Rice (1 cup)'),
+    ).toMatchObject({ folder: null })
   })
 
   it('reads a plan from a coach’s PDF: meals become folders, loose items the list; ticks start afresh', async () => {
