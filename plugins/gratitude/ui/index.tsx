@@ -197,7 +197,8 @@ function Prompt({ n, saved, prompt }: { n: number; saved: string | null; prompt:
       {saved !== null && !editing ? (
         <button
           type="button"
-          aria-label={`Entry ${String(n)}: ${saved}. Rewrite it`}
+          // One full stop: an entry that ends in its own punctuation gets none added (#909).
+          aria-label={`Entry ${String(n)}: ${saved}${/[.!?]$/.test(saved.trim()) ? '' : '.'} Rewrite it`}
           title="Rewrite this entry"
           onClick={() => {
             setText(saved)
