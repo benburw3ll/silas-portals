@@ -19,7 +19,7 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, createServer } from 'vite'
 import { assertDevHome } from '../apps/core/src/ops/dev-door.ts'
@@ -28,7 +28,11 @@ import { CliError } from '../apps/core/src/ops/database.ts'
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const home = process.env.SILAS_HOME ?? join(repo, '.dev-home')
 // Before anything is read or removed: SILAS_DEV_FRESH empties the home, and core refuses the
-// real one only once it starts, after that.
+// real one only once it starts, after that; and a relative home only after it was removed.
+if (!isAbsolute(home)) {
+  console.error('SILAS_HOME must be an absolute path.')
+  process.exit(1)
+}
 try {
   assertDevHome(home, process.env.LOCALAPPDATA ?? null)
 } catch (err) {
