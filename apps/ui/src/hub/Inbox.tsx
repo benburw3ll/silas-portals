@@ -48,6 +48,19 @@ const REFUSED: Record<string, string> = {
 }
 const refused = (e: CoreError) => REFUSED[e.code] ?? e.message
 
+/**
+ * The reads an approved proposal changes, by its kind (core's proposals/appliers.ts): read again
+ * at once, so the automation it made shows beside the inbox and the other pages don't show the
+ * settings from before it.
+ */
+const APPLIED_TO: Readonly<Record<string, readonly string[]>> = {
+  automation: ['/v1/automations'],
+  rule: ['/v1/assistant'],
+  nudge: ['/v1/masters', '/v1/nudges'],
+  checkin: ['/v1/masters', '/v1/nudges'],
+  may: ['/v1/masters'],
+}
+
 /** The payload parts the hub reads; core checked the whole payload when it was stored. */
 const RulePayload = z.looseObject({ text: z.string() })
 const AutomationPayload = z.looseObject({
@@ -119,6 +132,9 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
           ok: true,
           text: p.reason === null ? `${it} approved.` : `${it} approved: ${p.reason}`,
         })
+        for (const path of APPLIED_TO[p.kind] ?? []) {
+          void queryClient.invalidateQueries({ queryKey: coreKey(path) })
+        }
       } else {
         setNote({ ok: true, text: `${it} declined.` })
       }

@@ -32,8 +32,32 @@ const auto = (over: Partial<AutomationView>): AutomationView => ({
   ...over,
 })
 
-function fakeCore(automations: AutomationView[], opts: { refuse?: boolean } = {}) {
+/** A synthetic automation proposal waiting in the inbox (#148). */
+const PROPOSAL = {
+  id: 9,
+  kind: 'automation',
+  portal: null,
+  from: 'silas',
+  title: 'Glow at dusk',
+  why: 'An invented reason.',
+  change: 'Add the automation “Glow at dusk”.',
+  payload: { title: 'Glow at dusk', spec: {} },
+  state: 'pending',
+  created: '2030-01-01T00:00:00.000Z',
+  expires: '2030-01-08T00:00:00.000Z',
+  decidedAt: null,
+  decidedWhere: null,
+  reason: null,
+  replaces: null,
+}
+
+function fakeCore(
+  automations: AutomationView[],
+  opts: { refuse?: boolean; proposal?: boolean } = {},
+) {
   const list = structuredClone(automations)
+  let pending: (typeof PROPOSAL)[] = opts.proposal === true ? [PROPOSAL] : []
+  const history: (typeof PROPOSAL)[] = []
   const calls: { method: string; path: string; body: unknown }[] = []
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -45,6 +69,24 @@ function fakeCore(automations: AutomationView[], opts: { refuse?: boolean } = {}
     calls.push({ method, path: path + url.search, body })
     if (path === '/v1/automations' && method === 'GET')
       return Promise.resolve(json({ automations: list }))
+    if (path === '/v1/proposals' && method === 'GET') {
+      return Promise.resolve(json({ pending, history }))
+    }
+    if (path === '/v1/proposals/9/approve' && method === 'POST') {
+      // Approving applies it: core makes the owner's automation, and the proposal is history.
+      pending = []
+      history.push({ ...PROPOSAL, state: 'approved' })
+      list.push(
+        auto({
+          n: 3,
+          id: 'core.glowAtDusk',
+          owner: 'core',
+          source: 'proposal',
+          title: 'Glow at dusk',
+        }),
+      )
+      return Promise.resolve(json({ proposal: { ...PROPOSAL, state: 'approved' } }))
+    }
     if (path === '/v1/profile') {
       const units = { weight: 'kg', length: 'cm', temperature: 'c' }
       const profile = { name: '', timeZone: 'UTC', units, aboutMe: '', location: null }
@@ -156,7 +198,7 @@ afterEach(() => {
   cleanup()
 })
 
-function show(automations: AutomationView[], opts: { refuse?: boolean } = {}) {
+function show(automations: AutomationView[], opts: { refuse?: boolean; proposal?: boolean } = {}) {
   const core = fakeCore(automations, opts)
   render(
     <CoreProvider client={core.client}>
@@ -330,6 +372,14 @@ describe('the Automations page', () => {
     await waitFor(() => {
       expect(screen.getByLabelText<HTMLInputElement>('Level value').value).toBe('4')
     })
+  })
+
+  it('lists an automation approved in the inbox under Yours at once', async () => {
+    show([auto({})], { proposal: true })
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
+    expect(await screen.findByText('“Glow at dusk” approved.')).toBeTruthy()
+    const yours = await screen.findByRole('region', { name: 'Yours' })
+    expect(within(yours).getByText('Glow at dusk')).toBeTruthy()
   })
 
   it('leaves out the location line when no sun automation exists', async () => {
