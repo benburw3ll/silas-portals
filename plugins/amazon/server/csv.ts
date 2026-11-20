@@ -112,7 +112,8 @@ const cell = (row: readonly string[], at: number): string | null => {
 const HAS_ZONE = /(?:z|[+-]\d{2}:?\d{2}|gmt|utc)$/i
 
 /**
- * A date as a UTC ISO time: ISO times as written; "08/12/2023" (and "08/12/23") as UTC midnight,
+ * A date as a UTC ISO time: ISO times as written; a bare date ("08/12/2023", "08/12/23",
+ * "2023-08-12") as UTC noon, so it stays on that day for an owner anywhere from UTC-11 to UTC+11;
  * month first unless the first number can't be a month; any other date Date can read, with the
  * clock as written read as UTC, so the result never depends on the machine's zone.
  */
@@ -124,14 +125,15 @@ const toIso = (raw: string): string | null => {
     if (month > 12 && day <= 12) [month, day] = [day, month]
     const yy = slash[3] ?? ''
     const year = yy.length === 2 ? 2000 + Number(yy) : Number(yy)
-    const at = new Date(Date.UTC(year, month - 1, day))
+    const at = new Date(Date.UTC(year, month - 1, day, 12))
     if (at.getUTCMonth() !== month - 1 || at.getUTCDate() !== day) return null
     return at.toISOString()
   }
   const t = Date.parse(raw)
   if (Number.isNaN(t)) return null
-  // A bare ISO date is UTC midnight already; so is anything that names its zone.
-  if (/^\d{4}-\d{2}-\d{2}$/.test(raw) || HAS_ZONE.test(raw)) return new Date(t).toISOString()
+  // A bare ISO date parses as UTC midnight: move it to noon, like the slashed form.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return new Date(t + 12 * 3_600_000).toISOString()
+  if (HAS_ZONE.test(raw)) return new Date(t).toISOString()
   const local = new Date(t)
   return new Date(
     Date.UTC(
@@ -146,11 +148,33 @@ const toIso = (raw: string): string | null => {
   ).toISOString()
 }
 
+/** How many minor digits a currency has: 2 for USD, 0 for JPY, 3 for KWD; 2 when unknown. */
+const minorDigits = (currency: string | null): number => {
+  if (currency === null) return 2
+  try {
+    return new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions()
+      .maximumFractionDigits
+  } catch {
+    return 2
+  }
+}
+
 /**
- * Money as hundredths of the currency unit: "$12.99" -> 1299, "1,299.00" -> 129900,
- * "12,99" and "1.234,56" (a comma decimal mark) too. Null when there is no number.
+ * Money in the currency's minor units: "$12.99" USD -> 1299, "1,299.00" -> 129900, "1,500" JPY
+ * -> 1500. Null when there is no number.
  */
-const toMinor = (raw: string | null): number | null => {
+const toMinor = (raw: string | null, currency: string | null): number | null => {
+  const hundredths = toHundredths(raw)
+  if (hundredths === null) return null
+  const digits = minorDigits(currency)
+  return digits === 2 ? hundredths : Math.round(hundredths * 10 ** (digits - 2))
+}
+
+/**
+ * Money as hundredths of the unit: "$12.99" -> 1299, "1,299.00" -> 129900, "12,99" and
+ * "1.234,56" (a comma decimal mark) too. Null when there is no number.
+ */
+const toHundredths = (raw: string | null): number | null => {
   if (raw === null) return null
   let s = raw.replace(/[^\d.,]/g, '')
   if (!/\d/.test(s)) return null
@@ -207,8 +231,8 @@ export const parseOrderCsv = (text: string): ParseResult => {
       continue
     }
     const quantity = toQuantity(cell(row, col.quantity))
-    const unitPriceMinor = toMinor(cell(row, col.price))
     const currency = cell(row, col.currency)?.toUpperCase() ?? null
+    const unitPriceMinor = toMinor(cell(row, col.price), currency)
     const status = cell(row, col.status)
     const website = cell(row, col.website)
     // Amazon writes one row per shipment item: the same item in one order is one line.

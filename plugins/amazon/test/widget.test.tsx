@@ -191,4 +191,13 @@ describe('splitCsv', () => {
     expect(pieces).toEqual([header + plain, header + quoted, header + last])
     expect(splitCsv(header + plain, 1000)).toEqual([header + plain])
   })
+
+  it('keeps every row of one order in the same piece, even apart', () => {
+    const header = 'Website,Order ID,ASIN\n'
+    const a1 = 'Amazon.com,111-1,B000000001\n'
+    const b = 'Amazon.com,222-2,B000000002\n'
+    const a2 = 'Amazon.com,111-1,B000000001\n'
+    const pieces = splitCsv(header + a1 + b + a2, header.length + a1.length * 2)
+    expect(pieces).toEqual([header + a1 + a2, header + b])
+  })
 })

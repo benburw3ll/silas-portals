@@ -55,13 +55,34 @@ export const PIECE_BYTES = 4 * 1024 * 1024
 
 const QUOTE = 0x22
 const NEWLINE = 0x0a
+const RETURN = 0x0d
+const COMMA = 0x2c
+
+/** The field at `index` of one CSV row, unquoted; '' when the row is shorter. */
+const field = (row: string, index: number): string => {
+  let at = 0
+  let quoted = false
+  let value = ''
+  for (let i = 0; i < row.length; i++) {
+    const c = row.charCodeAt(i)
+    if (c === QUOTE) quoted = !quoted
+    else if (c === COMMA && !quoted) {
+      if (at === index) return value
+      at += 1
+      value = ''
+    } else if (at === index && c !== NEWLINE && c !== RETURN) value += row.charAt(i)
+  }
+  return at === index ? value : ''
+}
 
 /**
  * Cuts a CSV into pieces of at most about `maxChars` characters, each starting with the header
  * row, so each piece is a CSV of its own. It cuts only at a line end outside quotes, since a
  * quoted field may hold line breaks; a doubled quote inside a field flips the state twice, so it
- * needs no special case. A row longer than the limit goes alone. Text under the limit comes back
- * whole.
+ * needs no special case. Every row of one order goes in the same piece (by the Order ID column),
+ * so the server can merge an order's shipment rows: split across two pieces, the second would
+ * overwrite the first's quantity. An order longer than the limit goes alone. Text under the limit
+ * comes back whole.
  */
 export function splitCsv(text: string, maxChars: number): string[] {
   if (text.length <= maxChars) return [text]
@@ -78,14 +99,26 @@ export function splitCsv(text: string, maxChars: number): string[] {
   }
   if (start < text.length) rows.push(text.slice(start))
   const [header = '', ...body] = rows
+  const names = header
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .split(',')
+    .map((h) => h.replace(/"/g, '').trim())
+  const idAt = names.findIndex((h) => h === 'Order ID' || h === 'Website Order ID')
+  // Rows grouped by order, in the order each order first appears.
+  const orders = new Map<string, string>()
+  body.forEach((row, i) => {
+    const key = idAt < 0 ? String(i) : field(row, idAt) || String(i)
+    orders.set(key, (orders.get(key) ?? '') + row)
+  })
   const pieces: string[] = []
   let current = ''
-  for (const row of body) {
-    if (current !== '' && header.length + current.length + row.length > maxChars) {
+  for (const group of orders.values()) {
+    if (current !== '' && header.length + current.length + group.length > maxChars) {
       pieces.push(header + current)
       current = ''
     }
-    current += row
+    current += group
   }
   if (current !== '' || pieces.length === 0) pieces.push(header + current)
   return pieces

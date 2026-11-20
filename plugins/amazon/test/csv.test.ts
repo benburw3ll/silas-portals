@@ -95,7 +95,7 @@ describe('parseOrderCsv', () => {
       [null, null],
       [null, 'USD'],
     ])
-    expect(lines[3]?.orderedAt).toBe('2023-08-12T00:00:00.000Z')
+    expect(lines[3]?.orderedAt).toBe('2023-08-12T12:00:00.000Z')
   })
 
   it('merges one item shipped in several rows, and counts the rows it cannot read', () => {
@@ -126,7 +126,7 @@ describe('parseOrderCsv', () => {
     expect(parseOrderCsv(text).lines).toEqual([
       {
         orderId: '100-0000003-0000003',
-        orderedAt: '2019-01-15T00:00:00.000Z',
+        orderedAt: '2019-01-15T12:00:00.000Z',
         asin: 'B000000005',
         name: 'Example Paper Towels',
         quantity: 2,
