@@ -134,9 +134,9 @@ describe('the hub in the console skin', () => {
       const cell = screen.getByRole('rowheader', { name }).closest('tr')?.cells[2]
       return [cell?.textContent, cell?.style.color]
     }
-    await screen.findByText('Set up in the hub')
+    await screen.findByText('Needs setup')
     expect(word('Example Lamp')).toEqual(['', 'var(--wb-text-muted)'])
-    expect(word('Example Scale')).toEqual(['Set up in the hub', 'var(--wb-tone-warn)'])
+    expect(word('Example Scale')).toEqual(['Needs setup', 'var(--wb-tone-warn)'])
     expect(word('Example Jar')).toEqual(['', 'var(--wb-text-muted)'])
     expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy()
   })
@@ -154,7 +154,7 @@ describe('the hub in the console skin', () => {
     expect(goals?.textContent).toBe('Goals and timesNo goals')
     const may = screen.getByRole('region', { name: 'What Silas may do' })
     expect(may.hasAttribute('data-folded')).toBe(false)
-    expect(within(may).getByText('zorb-lamp.poke')).toBeTruthy()
+    expect(within(may).getByTitle('zorb-lamp.poke')).toBeTruthy()
     // The memory switch is the family's flat switch, with no lever's word beside it.
     await waitFor(() => {
       expect(

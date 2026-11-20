@@ -118,7 +118,7 @@ afterEach(() => {
 describe('the Portals page', () => {
   it('groups portals by cluster in the design’s order, leaving an empty shelf out', async () => {
     show()
-    await screen.findByText('Set up in the hub')
+    await screen.findByText('Needs setup')
     expect(shelfNames()).toEqual(['Home', 'Body', 'Not on the desktop'])
     expect(tileNames('Body')).toEqual(['Example Scale', 'Example Jar'])
     expect(tileNames('Not on the desktop')).toEqual(['Example Backup'])
@@ -131,7 +131,7 @@ describe('the Portals page', () => {
 
   it('filters to the off portals, and to the on ones needing setup or failing, with counts', async () => {
     show()
-    await screen.findByText('Set up in the hub')
+    await screen.findByText('Needs setup')
     const show_ = screen.getByRole('radiogroup', { name: 'Show' })
     expect(
       within(show_)
