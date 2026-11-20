@@ -8,26 +8,38 @@ import { parseArgs } from 'node:util'
 import { scaffoldPlugin, ScaffoldError } from './lib/scaffold.ts'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: {
-    name: { type: 'string' },
-    family: { type: 'string', default: 'glass' },
-    description: { type: 'string' },
-    command: { type: 'boolean', default: false },
-    alert: { type: 'boolean', default: false },
-    table: { type: 'boolean', default: false },
-    'dev-only': { type: 'boolean', default: false },
-    'no-install': { type: 'boolean', default: false },
-  },
-})
+const USAGE =
+  'Usage: pnpm new:plugin <id> [--name "Name"] [--family glass|panel] [--description "..."]\n' +
+  '  [--command] [--alert] [--table] [--dev-only] [--no-install]'
+const OPTIONS = {
+  name: { type: 'string' },
+  family: { type: 'string', default: 'glass' },
+  description: { type: 'string' },
+  command: { type: 'boolean', default: false },
+  alert: { type: 'boolean', default: false },
+  table: { type: 'boolean', default: false },
+  'dev-only': { type: 'boolean', default: false },
+  'no-install': { type: 'boolean', default: false },
+  help: { type: 'boolean', short: 'h', default: false },
+} as const
+
+// An unknown or misspelt option, or one without its value, gets the usage, not a stack trace.
+let parsed: ReturnType<typeof parseArgs<{ allowPositionals: true; options: typeof OPTIONS }>>
+try {
+  parsed = parseArgs({ allowPositionals: true, options: OPTIONS })
+} catch (err) {
+  console.error(`${err instanceof Error ? err.message : String(err)}\n${USAGE}`)
+  process.exit(2)
+}
+const { values, positionals } = parsed
+if (values.help) {
+  console.log(USAGE)
+  process.exit(0)
+}
 
 const [id] = positionals
 if (id === undefined || positionals.length > 1) {
-  console.error(
-    'Usage: pnpm new:plugin <id> [--name "Name"] [--family glass|panel] [--description "..."]\n' +
-      '  [--command] [--alert] [--table] [--dev-only]',
-  )
+  console.error(USAGE)
   process.exit(2)
 }
 if (values.family !== 'glass' && values.family !== 'panel') {
