@@ -1,21 +1,21 @@
-/* The hub screen's look (ADR-0031, #468), shared by the two things that open on it: the scene's
-   hub (hub/Hub.tsx) and a portal's page (widget/focus.ts), so they read as the same screen.
-
-   The plate: opaque, in the scene's iron and brass (the gate's controls, the labels and the
-   collection, scene/Scene.module.css; no design token is opaque), since the window is a plain
-   rectangle that takes every click on it. */
+/* The hub screen's plate (ADR-0031, #468, #879), for what the widget page opens on it: a portal's
+   page, and a body under a tile (widget/focus.ts). It is the frame the hub draws there
+   (hub/HubSkin.module.css, .root.plate), so the two read as one screen: the console's surface
+   without its alpha, since the window is a plain rectangle that takes every click on it, and the
+   console's hairline. The wrapper sits outside the body's family, so the values are written out.
+   The hub itself takes only the scroll bar below. */
 .plate {
-  --scene-iron: #18141d;
-  --scene-brass: rgb(168 131 74 / 0.55);
+  --screen-surface: #0d0d11;
+  --screen-edge: rgb(255 255 255 / 0.09);
 
   box-sizing: border-box;
-  border: 1px solid var(--scene-brass);
-  border-radius: 4px;
-  background: var(--scene-iron);
+  border: 1px solid var(--screen-edge);
+  border-radius: 6px;
+  background: var(--screen-surface);
 }
 
-/* The scrolling area's bar: thin, in the family's style, no arrows, as the ring's sheet has it
-   (widget/focus.module.css, #471). WebView2 draws the system's light bar, arrows and all, for
+/* The scrolling area's bar, for the hub and the plate alike: thin, no arrows, as the console's
+   pane has it (widget/focus.module.css). WebView2 draws the system's light bar, arrows and all, for
    scrollbar-width alone, and either scrollbar-width or scrollbar-color makes Chromium drop these
    rules, so neither is set. */
 .scroll::-webkit-scrollbar {
