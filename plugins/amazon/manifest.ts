@@ -6,15 +6,24 @@ export const manifest = defineManifest({
   version: '0.1.0',
   description: 'Your Amazon orders, and a cart built from what you usually buy.',
   apiVersion: SDK_API_VERSION,
-  // Words besides the name that mean this portal, such as 'lamp' or 'scene': a message with one
-  // of them gets this portal's tools. Words from the owner's data come from definePlugin's terms.
-  keywords: [],
-  // Its face in the desktop scene (#388): the orb's glyph (lamp, door, dish, scale, band, frame,
-  // chain, jar, hourglass or generic) and its glance views, each { id, label, shape } with shape
-  // line, still, graph or due and a payload from definePlugin's `glance` hook. With a widget it
-  // already has the free `line` view, from its state and daily line.
-  scene: { glyph: 'generic' },
-  // The portal master (ADR-0025): what it knows, wants, watches, nudges, may do and learns. Wants
-  // default to no goal, nudges and automations ship off, and a write ships as ask, never auto.
-  master: defineMaster({}),
+  // Words besides the name that mean this portal: a message with one of them gets its tools. The
+  // owner's own product words ("broccoli", "oat milk") come from definePlugin's terms.
+  keywords: ['order', 'orders', 'cart', 'basket', 'reorder', 'groceries', 'grocery', 'shopping'],
+  scene: { glyph: 'jar' },
+  // The portal master (ADR-0025): what it knows, and the basket writes ship as ask. It never
+  // buys: the basket only becomes an add-to-cart link the owner confirms on Amazon's own page.
+  master: defineMaster({
+    knows: {
+      catalog: [
+        'Every imported Amazon order line: product, ASIN, quantity, price, day and status',
+        'The products the owner usually buys: in how many orders, how many in all, the last price',
+        "The basket waiting for Amazon's cart, as an add-to-cart link the owner confirms on Amazon",
+      ],
+    },
+    may: {
+      'amazon.basketAdd': 'ask',
+      'amazon.basketSet': 'ask',
+      'amazon.basketClear': 'ask',
+    },
+  }),
 })
