@@ -55,7 +55,11 @@ export function automationRoutes(engine: AutomationEngine): Hono<{ Variables: Au
   }
   const failed = (c: Context, err: unknown) => {
     if (err instanceof AutomationError) {
-      return c.json({ error: 'invalid_automation', problems: err.problems }, 400)
+      // `message` lets a client that keeps only the message show every problem (#937).
+      return c.json(
+        { error: 'invalid_automation', message: err.problems.join('; '), problems: err.problems },
+        400,
+      )
     }
     if (err instanceof NotFound) return c.json({ error: 'unknown_automation' }, 404)
     if (err instanceof NotAllowed)

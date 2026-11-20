@@ -72,7 +72,6 @@ function fakeCore() {
   const patches: unknown[] = []
   const asks: unknown[] = []
   const presses: unknown[] = []
-  const alertPatches: unknown[] = []
   const masterPatches: unknown[] = []
   const master = {
     id: 'lights',
@@ -87,21 +86,6 @@ function fakeCore() {
     memory: false,
     catalog: [],
   }
-  const alert = {
-    name: 'lights.onTooLong',
-    owner: 'lights',
-    title: 'Lights on too long',
-    description: 'A room has been on for hours.',
-    on: true,
-    defaultOn: true,
-    options: { hours: 3 } as Record<string, number | boolean>,
-    schema: { properties: { hours: { type: 'number', minimum: 0, maximum: 24 } } },
-    mode: 'write',
-    active: 0,
-    quiet: 'hold',
-  }
-  const deliveryPatches: unknown[] = []
-  let delivery: Record<string, unknown> = { quietHours: null, perHour: null, expiryMinutes: 30 }
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -123,24 +107,6 @@ function fakeCore() {
         })),
       }
       return Promise.resolve(json(viewFor(settings)))
-    }
-    if (url.pathname === '/v1/alerts' && method === 'GET') {
-      return Promise.resolve(
-        json({ telegram: { on: true, chatSet: true }, delivery, alerts: [alert] }),
-      )
-    }
-    if (url.pathname === '/v1/alerts' && method === 'PATCH') {
-      deliveryPatches.push(body)
-      delivery = { ...delivery, ...(body as object) }
-      return Promise.resolve(json(delivery))
-    }
-    if (url.pathname === '/v1/alerts/lights.onTooLong' && method === 'PATCH') {
-      alertPatches.push(body)
-      const patch = body as { on?: boolean; options?: Record<string, number>; quiet?: string }
-      if (patch.on !== undefined) alert.on = patch.on
-      if (patch.quiet !== undefined) alert.quiet = patch.quiet
-      alert.options = { ...alert.options, ...patch.options }
-      return Promise.resolve(json(alert))
     }
     if (url.pathname === '/v1/masters' && method === 'GET') {
       return Promise.resolve(json({ masters: [master] }))
@@ -236,7 +202,7 @@ function fakeCore() {
     return Promise.resolve(json({ error: 'not_found' }, 404))
   }
   const client = new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
-  return { client, patches, asks, presses, alertPatches, deliveryPatches, masterPatches }
+  return { client, patches, asks, presses, masterPatches }
 }
 
 afterEach(() => {
@@ -256,7 +222,7 @@ function show() {
 const prompt = () => screen.getByLabelText('System prompt')
 
 describe('the Silas page', () => {
-  it('has the Assistant tab’s cards, and the inbox is on Automations now (#613)', async () => {
+  it('has the Assistant tab’s cards; the inbox is on Automations (#613), alerts on Alerts (#937)', async () => {
     show()
     await screen.findByRole('region', { name: 'Name, tone and voice' })
     for (const name of [
@@ -264,7 +230,6 @@ describe('the Silas page', () => {
       'Always follows',
       'Limits and model',
       'Telegram',
-      'Alerts',
       'Nudges, for every portal',
       'Days',
       'Exact prompt',
@@ -273,6 +238,7 @@ describe('the Silas page', () => {
       expect(screen.getByRole('region', { name })).toBeTruthy()
     }
     expect(screen.queryByRole('region', { name: 'Waiting for your yes' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Alerts' })).toBeNull()
   })
 })
 
@@ -285,46 +251,6 @@ describe('the Assistant tab', () => {
     const before = screen.getByRole('group', { name: '2026-11-02' })
     expect(within(before).getByText('Not built.')).toBeTruthy()
     expect(screen.getByText('cli daily backfill')).toBeTruthy()
-  })
-
-  it('switches an alert and changes its options, saving each change at once', async () => {
-    const core = show()
-    const toggle = await screen.findByRole('switch', { name: 'Lights on too long' })
-    fireEvent.click(toggle)
-    await waitFor(() => {
-      expect(core.alertPatches).toEqual([{ on: false }])
-    })
-    const hours = await screen.findByLabelText('hours')
-    fireEvent.change(hours, { target: { value: '1.5' } })
-    fireEvent.keyDown(hours, { key: 'Enter' })
-    await waitFor(() => {
-      expect(core.alertPatches).toEqual([{ on: false }, { options: { hours: 1.5 } }])
-    })
-    expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull()
-  })
-
-  it('sets quiet hours, the hourly limit and what an alert does in quiet hours (#257)', async () => {
-    const core = show()
-    fireEvent.click(await screen.findByRole('switch', { name: 'Quiet hours' }))
-    await waitFor(() => {
-      expect(core.deliveryPatches).toEqual([{ quietHours: { start: '22:00', end: '07:00' } }])
-    })
-    const to = await screen.findByLabelText('To')
-    fireEvent.change(to, { target: { value: '06:30' } })
-    fireEvent.blur(to)
-    const limit = screen.getByLabelText('Most alerts an hour')
-    fireEvent.change(limit, { target: { value: '5' } })
-    fireEvent.keyDown(limit, { key: 'Enter' })
-    await waitFor(() => {
-      expect(core.deliveryPatches.slice(1)).toEqual([
-        { quietHours: { start: '22:00', end: '06:30' } },
-        { perHour: 5 },
-      ])
-    })
-    fireEvent.change(screen.getByLabelText('In quiet hours'), { target: { value: 'drop' } })
-    await waitFor(() => {
-      expect(core.alertPatches).toEqual([{ quiet: 'drop' }])
-    })
   })
 
   it('shows the system prompt exactly as core sends it, and the message format', async () => {

@@ -9,22 +9,17 @@ import { Button, Card, Toggle } from '@silas/ui'
 import { useEffect, useState, type SyntheticEvent } from 'react'
 import { z } from 'zod'
 import {
-  AlertDelivery,
-  AlertsView,
-  AlertView,
   AskOutput,
   ConfirmPressed,
   AssistantView,
   COACH_TONES,
   coreKey,
   DailyView,
-  QUIET_MODES,
   TelegramPair,
   TelegramView,
   useCoreGet,
   type AssistantSettings,
   type CoachTone,
-  type QuietMode,
 } from './api.ts'
 import styles from './Hub.module.css'
 import { NudgesCard } from './NudgesCard.tsx'
@@ -89,7 +84,6 @@ export function SilasPage() {
           <RulesCard draft={draft} setDraft={setDraft} coreRules={view.data.coreRules} />
           <LimitsCard draft={draft} setDraft={setDraft} />
           <TelegramCard />
-          <AlertsCard />
           <NudgesCard />
           <QuietCheckCard />
           <DaysCard />
@@ -601,132 +595,6 @@ function TelegramCard() {
   )
 }
 
-const ALERTS = '/v1/alerts'
-
-/** What an alert does in quiet hours, in the owner's words. */
-const QUIET_TEXT: Record<QuietMode, string> = {
-  send: 'Send it anyway',
-  hold: 'Wait until they end',
-  drop: 'Drop it',
-}
-
-/**
- * Alerts (ADR-0015): quiet hours and the hourly limit for all of them (#209), then each one's
- * switch, options and what it does in quiet hours. A change saves at once, apart from the
- * page's draft, as `cli alerts` does.
- */
-function AlertsCard() {
-  const client = useCore()
-  const queryClient = useQueryClient()
-  const alerts = useCoreGet(ALERTS, AlertsView)
-  const refresh = () => queryClient.invalidateQueries({ queryKey: coreKey(ALERTS) })
-  const save = useMutation<AlertView, CoreError, { name: string; body: object }>({
-    mutationFn: ({ name, body }) =>
-      client.request('PATCH', `${ALERTS}/${encodeURIComponent(name)}`, AlertView, { body }),
-    onSuccess: refresh,
-  })
-  const saveDelivery = useMutation<AlertDelivery, CoreError, object>({
-    mutationFn: (body) => client.request('PATCH', ALERTS, AlertDelivery, { body }),
-    onSuccess: refresh,
-  })
-  const pending = save.isPending || saveDelivery.isPending
-  const failed = save.error ?? saveDelivery.error
-  const data = alerts.data
-  return (
-    <Card title="Alerts">
-      {alerts.error !== null && <p className={styles.error}>{alerts.error.message}</p>}
-      {data !== undefined && (
-        <DeliveryFields
-          delivery={data.delivery}
-          disabled={pending}
-          onSave={(body) => {
-            saveDelivery.mutate(body)
-          }}
-        />
-      )}
-      {data?.alerts.length === 0 && (
-        <p className={styles.muted}>No portal sends alerts from here yet.</p>
-      )}
-      {data?.alerts.map((a) => (
-        <div key={a.name} className={styles.group}>
-          <label className={styles.line} title={a.description}>
-            <Toggle
-              checked={a.on}
-              label={a.title}
-              disabled={save.isPending}
-              onChange={(on) => {
-                save.mutate({ name: a.name, body: { on } })
-              }}
-            />
-            {a.title}
-          </label>
-          <p className={styles.muted}>{a.description}</p>
-          <div className={styles.row}>
-            {Object.entries(a.schema.properties ?? {}).map(([field, prop]) => {
-              const value = a.options[field]
-              return prop.type === 'boolean' ? (
-                <label key={field} className={styles.line}>
-                  <Toggle
-                    checked={value === true}
-                    label={prop.description ?? field}
-                    disabled={save.isPending}
-                    onChange={(v) => {
-                      save.mutate({ name: a.name, body: { options: { [field]: v } } })
-                    }}
-                  />
-                  {prop.description ?? field}
-                </label>
-              ) : (
-                <AlertNumber
-                  key={`${field}:${String(value)}`}
-                  label={prop.description ?? field}
-                  value={typeof value === 'number' ? value : 0}
-                  min={prop.minimum}
-                  max={prop.maximum}
-                  step={prop.type === 'integer' ? 1 : 'any'}
-                  onSave={(v) => {
-                    save.mutate({ name: a.name, body: { options: { [field]: v } } })
-                  }}
-                />
-              )
-            })}
-            <label className={styles.field}>
-              In quiet hours
-              <select
-                value={a.quiet}
-                disabled={pending}
-                onChange={(e) => {
-                  const value = e.currentTarget.value
-                  const quiet = QUIET_MODES.find((q) => q === value)
-                  if (quiet !== undefined) save.mutate({ name: a.name, body: { quiet } })
-                }}
-              >
-                {QUIET_MODES.map((q) => (
-                  <option key={q} value={q}>
-                    {QUIET_TEXT[q]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </div>
-      ))}
-      {failed !== null && (
-        <p className={styles.error} role="alert">
-          Not saved: {failed.message}
-        </p>
-      )}
-      {data !== undefined && (!data.telegram.on || !data.telegram.chatSet) && (
-        <p className={styles.muted}>
-          {data.telegram.on
-            ? 'No Telegram chat is paired yet, so no alert can be sent.'
-            : 'The Telegram bot is off, so no alert can be sent yet.'}
-        </p>
-      )}
-    </Card>
-  )
-}
-
 /** The weekday of a day key, short: "Tue". */
 const weekday = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, {
@@ -778,185 +646,6 @@ function DaysCard() {
         </p>
       )}
     </Card>
-  )
-}
-
-/** The quiet hours a switch turns on, until the owner sets their own. */
-const NIGHT = { start: '22:00', end: '07:00' } as const
-
-/**
- * Quiet hours and the hourly limit, for every alert (#209). Each change sends only what
- * PATCH /v1/alerts takes: `quietHours` ({ start, end } or null) or `perHour` (a number or null).
- */
-function DeliveryFields(props: {
-  delivery: AlertDelivery
-  disabled: boolean
-  onSave: (body: object) => void
-}) {
-  const { quietHours, perHour } = props.delivery
-  return (
-    <div className={styles.group}>
-      <label className={styles.line}>
-        <Toggle
-          checked={quietHours !== null}
-          label="Quiet hours"
-          disabled={props.disabled}
-          onChange={(on) => {
-            props.onSave({ quietHours: on ? NIGHT : null })
-          }}
-        />
-        Quiet hours
-      </label>
-      <p className={styles.muted}>
-        In quiet hours each alert goes anyway, waits until they end or is dropped, as set below.
-        Past the hourly limit, the rest go in one summary, apart from those set to send anyway.
-      </p>
-      <div className={styles.row}>
-        {quietHours !== null && (
-          <QuietHoursFields
-            key={`${quietHours.start}-${quietHours.end}`}
-            value={quietHours}
-            disabled={props.disabled}
-            onSave={(q) => {
-              props.onSave({ quietHours: q })
-            }}
-          />
-        )}
-        <PerHourField
-          key={String(perHour)}
-          value={perHour}
-          disabled={props.disabled}
-          onSave={(n) => {
-            props.onSave({ perHour: n })
-          }}
-        />
-      </div>
-    </div>
-  )
-}
-
-const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
-
-/** Quiet hours' start and end, saved when either field loses focus with a new, whole time. */
-function QuietHoursFields(props: {
-  value: { start: string; end: string }
-  disabled: boolean
-  onSave: (value: { start: string; end: string }) => void
-}) {
-  const [start, setStart] = useState(props.value.start)
-  const [end, setEnd] = useState(props.value.end)
-  const commit = () => {
-    if (!HHMM.test(start) || !HHMM.test(end)) {
-      setStart(props.value.start)
-      setEnd(props.value.end)
-    } else if (start !== props.value.start || end !== props.value.end) {
-      props.onSave({ start, end })
-    }
-  }
-  return (
-    <>
-      <label className={styles.field}>
-        From
-        <input
-          type="time"
-          value={start}
-          disabled={props.disabled}
-          onChange={(e) => {
-            setStart(e.currentTarget.value)
-          }}
-          onBlur={commit}
-        />
-      </label>
-      <label className={styles.field}>
-        To
-        <input
-          type="time"
-          value={end}
-          disabled={props.disabled}
-          onChange={(e) => {
-            setEnd(e.currentTarget.value)
-          }}
-          onBlur={commit}
-        />
-      </label>
-    </>
-  )
-}
-
-/** The most alerts an hour, 1 to 60, or blank for no limit; saved like AlertNumber. */
-function PerHourField(props: {
-  value: number | null
-  disabled: boolean
-  onSave: (value: number | null) => void
-}) {
-  const shown = props.value === null ? '' : String(props.value)
-  const [text, setText] = useState(shown)
-  const commit = () => {
-    const n = Number(text)
-    if (text.trim() === '') {
-      if (props.value !== null) props.onSave(null)
-    } else if (Number.isInteger(n) && n >= 1 && n <= 60 && n !== props.value) {
-      props.onSave(n)
-    } else {
-      setText(shown)
-    }
-  }
-  return (
-    <label className={styles.field}>
-      Most alerts an hour
-      <input
-        type="number"
-        min={1}
-        max={60}
-        step={1}
-        placeholder="No limit"
-        value={text}
-        disabled={props.disabled}
-        onChange={(e) => {
-          setText(e.currentTarget.value)
-        }}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') commit()
-        }}
-      />
-    </label>
-  )
-}
-
-/** A number option, saved when the field loses focus or Enter is pressed. */
-function AlertNumber(props: {
-  label: string
-  value: number
-  min: number | undefined
-  max: number | undefined
-  step: number | 'any'
-  onSave: (value: number) => void
-}) {
-  const [text, setText] = useState(String(props.value))
-  const commit = () => {
-    const n = Number(text)
-    if (text.trim() !== '' && Number.isFinite(n) && n !== props.value) props.onSave(n)
-    else setText(String(props.value))
-  }
-  return (
-    <label className={styles.field}>
-      {props.label}
-      <input
-        type="number"
-        value={text}
-        {...(props.min === undefined ? {} : { min: props.min })}
-        {...(props.max === undefined ? {} : { max: props.max })}
-        step={props.step}
-        onChange={(e) => {
-          setText(e.currentTarget.value)
-        }}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') commit()
-        }}
-      />
-    </label>
   )
 }
 
