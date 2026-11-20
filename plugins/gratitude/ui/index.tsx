@@ -306,10 +306,11 @@ function ReflectionArea({ data }: { data: Today }) {
   )
 }
 
+// No colour dots: colour carries state, and these cards are names, not states (#908).
 const SECTIONS = [
-  ['going_for_you', '💪', 'What you have going for you', 'orange'],
-  ['patterns_to_be_proud_of', '🌱', 'Patterns to be proud of', 'green'],
-  ['suggestions', '🧭', 'Small next steps', 'blue'],
+  ['going_for_you', '💪', 'What you have going for you'],
+  ['patterns_to_be_proud_of', '🌱', 'Patterns to be proud of'],
+  ['suggestions', '🧭', 'Small next steps'],
 ] as const
 
 function ReflectionView({
@@ -334,7 +335,6 @@ function ReflectionView({
   return (
     <section aria-label="Your reflection" style={{ marginTop: 10 }}>
       <Card
-        accent="gold"
         title="Your reflection 💛"
         aside={
           <Button onClick={onClose} aria-label="Close the reflection">
@@ -349,8 +349,8 @@ function ReflectionView({
         <p style={{ fontWeight: 600, fontSize: 15 }}>{r.headline}</p>
         {r.note !== undefined && <p style={{ ...muted, fontStyle: 'italic' }}>{r.note}</p>}
       </Card>
-      {SECTIONS.map(([key, icon, title, accent]) => (
-        <Card key={key} title={`${icon} ${title}`} accent={accent}>
+      {SECTIONS.map(([key, icon, title]) => (
+        <Card key={key} title={`${icon} ${title}`}>
           <ul style={{ margin: 0, paddingLeft: 18 }}>
             {r[key].map((item) => (
               <li key={item}>{item}</li>

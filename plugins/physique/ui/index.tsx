@@ -733,7 +733,7 @@ export function AppearanceSection({ data }: { data: Data }) {
             </p>
           )}
           {latest.doNext.length > 0 && (
-            <Card title="Do next" accent="good">
+            <Card title="Do next">
               <ul style={{ margin: 0, paddingLeft: 16 }}>
                 {latest.doNext.map((d, i) => (
                   <li key={i}>{d}</li>
@@ -742,7 +742,7 @@ export function AppearanceSection({ data }: { data: Data }) {
             </Card>
           )}
           {latest.previous.length > 0 && (
-            <Card title="Last time" accent="info">
+            <Card title="Last time">
               <ul aria-label="Last time" style={{ margin: 0, paddingLeft: 16 }}>
                 {latest.previous.map((p, i) => {
                   const [words, t] = LAST_TIME[p.state] ?? ['❔', 'neutral']
