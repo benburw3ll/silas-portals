@@ -141,6 +141,10 @@ function fakeCore(failing: string | null = null, kept?: string[]) {
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
     calls.push({ method, path, body })
     if (path === failing) return Promise.resolve(json({ error: 'boom', message: 'It broke.' }, 409))
+    if (method === 'PATCH' && (body as { wants?: { goal?: unknown } }).wants?.goal === 99) {
+      // Core refuses a want out of its range (synthetic).
+      return Promise.resolve(json({ error: 'invalid_input', message: 'goal: too big' }, 400))
+    }
     if (method === 'PATCH' && path.startsWith('/v1/masters/')) {
       onMasters?.()
       return Promise.resolve(json(master('zorb-lamp', 'Example Lamp')))
@@ -297,6 +301,29 @@ describe('a portal’s page', () => {
     fireEvent.change(goal, { target: { value: '5' } })
     fireEvent.blur(goal)
     expect(await nudges.findByText(/^Starts at 08:30/)).toBeTruthy()
+  })
+
+  it('shows the saved goal again after a refusal, and never sends a number the browser can’t read', async () => {
+    const core = show()
+    const goal = await screen.findByLabelText<HTMLInputElement>('Example Lamp goal')
+    fireEvent.change(goal, { target: { value: '99' } })
+    fireEvent.blur(goal)
+    expect(await screen.findByText('Not saved: goal: too big')).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('Example Lamp goal').value).toBe('3')
+    })
+    // A lone "-": the browser's value is empty and its validity says the input is bad.
+    const again = screen.getByLabelText<HTMLInputElement>('Example Lamp goal')
+    await waitFor(() => {
+      expect(again.disabled).toBe(false)
+    })
+    Object.defineProperty(again, 'validity', { value: { badInput: true }, configurable: true })
+    fireEvent.change(again, { target: { value: '' } })
+    fireEvent.blur(again)
+    expect(again.value).toBe('3')
+    expect(core.calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
+      { wants: { goal: 99 } },
+    ])
   })
 
   it('keeps the cluster and "Keep open on the desktop", with no belt or compact choice (ADR-0039)', async () => {
