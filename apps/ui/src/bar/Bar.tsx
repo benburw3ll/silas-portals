@@ -195,8 +195,11 @@ export function Bar({ shell }: { shell: BarShell }) {
               // The description is cut to one line: the whole of it on hover (#882).
               title={c.description}
               // A click runs the row as Enter runs the picked one (#831); the field keeps the keys.
-              onMouseEnter={() => {
-                setPicked(i)
+              // Only a mouse that moves picks a row: when the arrows scroll the list under a
+              // still cursor the browser reports the row now under it, and the pick must not
+              // jump there.
+              onMouseMove={() => {
+                if (picked !== i) setPicked(i)
               }}
               onMouseDown={(e) => {
                 // The press never takes the focus from the field.

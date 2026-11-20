@@ -111,12 +111,27 @@ describe('the command bar', () => {
 
   it('lists every command on a bare slash, runs a clicked row and shows the line that ran (#831)', async () => {
     const t = show()
-    // Enter on an empty field runs nothing and says nothing.
+    type(t.field, '/')
+    await screen.findByRole('list', { name: 'Matching commands' })
+    // The commands have loaded: Enter on an empty field runs nothing and says nothing.
+    type(t.field, '')
     fireEvent.keyDown(t.field, { key: 'Enter' })
     expect(screen.queryByText(NO_MATCH)).toBeNull()
+    expect(screen.queryByText(/Loading the commands/)).toBeNull()
+    expect(t.calls).toEqual([])
     type(t.field, '/')
     const list = await screen.findByRole('list', { name: 'Matching commands' })
-    expect(within(list).getAllByRole('listitem')).toHaveLength(COMMANDS.length)
+    const items = within(list).getAllByRole('listitem')
+    expect(items).toHaveLength(COMMANDS.length)
+    // A row that comes under a still cursor (the arrows scrolled the list) is not picked; a
+    // mouse that moves picks the row it is on.
+    const second = items[1]
+    if (second === undefined) throw new Error('no second row')
+    fireEvent.mouseEnter(second)
+    fireEvent.mouseOver(second)
+    expect(second.getAttribute('aria-current')).toBe('false')
+    fireEvent.mouseMove(second)
+    expect(second.getAttribute('aria-current')).toBe('true')
     fireEvent.click(within(list).getByText('/zap'))
     await waitFor(() => {
       expect(t.calls).toEqual([{ path: '/v1/commands/run', body: { command: 'zap', arg: '' } }])
