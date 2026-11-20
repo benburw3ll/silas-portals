@@ -350,13 +350,9 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         .map(|p| p.id)
         .collect();
     let belt = scene::belt(app);
-    let portal = belt
-        .iter()
-        .find(|id| widgets.contains(id))
-        .or(widgets.first())
-        .cloned();
-    // Every portal off (#395): an empty belt has no focus view to open.
-    let none = widgets.is_empty();
+    let (free, portal) = free_portals(&widgets, &scene::kept_open(app), &belt);
+    // Every portal off (#395), or every one kept: no focus view to open.
+    let none = free.is_empty();
     let focus = portal.as_deref().map_or_else(
         || json!({ "ok": none, "skipped": "no portal" }),
         |p| focus_check(app, p),
@@ -386,7 +382,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     let focus_one = if none {
         json!({ "ok": true, "skipped": "no portal" })
     } else {
-        focus_one_check(app, &widgets, user_app)
+        focus_one_check(app, &free, user_app)
     };
 
     // The hotkey's command (the installed app holds Win+Shift+W, so the dev shell can't register
@@ -706,6 +702,27 @@ fn focus_windows(app: &AppHandle) -> Vec<String> {
         .map(|w| w.label().to_string())
         .filter(|label| !scene::is_kept(app, label))
         .collect()
+}
+
+/// The portals the focus stages may open, and the one they start with (#703): every portal with
+/// a widget but the kept ones, whose row opens no focus view; the belt's first of them, else the
+/// first. A kept portal first in the list would leave those stages with nothing open.
+fn free_portals(
+    widgets: &[String],
+    kept: &[String],
+    belt: &[String],
+) -> (Vec<String>, Option<String>) {
+    let free: Vec<String> = widgets
+        .iter()
+        .filter(|w| !kept.contains(w))
+        .cloned()
+        .collect();
+    let first = belt
+        .iter()
+        .find(|id| free.contains(id))
+        .or(free.first())
+        .cloned();
+    (free, first)
 }
 
 /// Waits until a window's page has fitted it, then a moment more.
@@ -1254,9 +1271,16 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
             .and_then(|x| x.url().ok())
             .is_some_and(|u| u.as_str().ends_with("place=kept"));
     // Beside the console at its own size (#742): the window is the size its page fitted after
-    // the reopen (the shell's record of it, at most 656 by 632), where place_kept puts a body
-    // of that size; right of the console wherever that fits (reported, not required: a narrow
-    // work area puts the first row above the console).
+    // the reopen (the shell's record of it, at most 656 by 632), where place_kept puts it among
+    // every body kept open now, in their order, as the shell flows them (a home may keep one
+    // before it, #703); right of the console wherever that fits (reported, not required: a
+    // narrow work area, or a body kept before it, puts it elsewhere).
+    let open = scene::kept_open(app);
+    let sizes: Vec<(f64, f64)> = open
+        .iter()
+        .map(|p| scene::kept_size_of(app, p).unwrap_or((0.0, 0.0)))
+        .collect();
+    let index = open.iter().position(|p| p == portal);
     let (beside, right_of_console) = match (
         app.get_webview_window(&label)
             .map(|x| hwnd(&x))
@@ -1265,7 +1289,13 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
         scene::kept_size_of(app, portal),
     ) {
         (Some(g), Some((m, plan)), Some(own)) => {
-            let rule = geo::console::place_kept(&geo::scene_work(&m), &plan.zone, &[own])[0]
+            let rule = index
+                .and_then(|i| {
+                    geo::console::place_kept(&geo::scene_work(&m), &plan.zone, &sizes)
+                        .get(i)
+                        .copied()
+                        .flatten()
+                })
                 .map(|r| scene_physical(&m, &r));
             let zone = scene_physical(&m, &plan.zone);
             let window = (f64::from(g.width) / m.scale, f64::from(g.height) / m.scale);
@@ -1794,4 +1824,27 @@ fn allowed_below(desc: &str, own_exe: &str) -> bool {
     desc == "explorer.exe:progman"
         || desc == "explorer.exe:workerw"
         || desc.starts_with(&format!("{own_exe}:"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::free_portals;
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn the_focus_stages_skip_kept_portals_even_when_one_comes_first() {
+        let widgets = ids(&["weight", "example", "gratitude"]);
+        let (free, first) =
+            free_portals(&widgets, &ids(&["weight"]), &ids(&["weight", "gratitude"]));
+        assert_eq!(free, ids(&["example", "gratitude"]));
+        assert_eq!(first.as_deref(), Some("gratitude"));
+        // With no belt, the first free portal; with every portal kept, none.
+        let (_, first) = free_portals(&widgets, &ids(&["weight"]), &[]);
+        assert_eq!(first.as_deref(), Some("example"));
+        let (free, first) = free_portals(&widgets, &widgets, &[]);
+        assert!(free.is_empty() && first.is_none());
+    }
 }
