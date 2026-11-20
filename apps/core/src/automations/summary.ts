@@ -100,7 +100,8 @@ function trigger(spec: AutomationSpec, targets: Targets): string {
     const o = t.offsetMinutes
     if (o === undefined || o === 0) return `At ${t.sun}`
     if (typeof o === 'number') {
-      return `${String(Math.abs(o))} minutes ${o < 0 ? 'before' : 'after'} ${t.sun}`
+      const n = Math.abs(o)
+      return `${String(n)} minute${n === 1 ? '' : 's'} ${o < 0 ? 'before' : 'after'} ${t.sun}`
     }
     return `At ${t.sun}, moved by ${shown(o, spec)}`
   }

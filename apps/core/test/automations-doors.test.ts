@@ -171,6 +171,21 @@ describe('an automation in GET /v1/automations (#159)', () => {
     expect(summarize(spec, targets(false))).toBe(`When "zorbulon bell pressed" comes, ${rest}`)
     expect(summarize(spec, targets(true))).toBe(`On each press of a synthetic bell, ${rest}`)
   })
+
+  it('counts a sun trigger’s offset in minutes, one minute in the singular', () => {
+    const none = { event: () => undefined, action: () => undefined, alert: () => undefined }
+    const targets = { ...none, nudge: () => undefined }
+    const at = (offsetMinutes: number): AutomationSpec => ({
+      trigger: { sun: 'sunset', offsetMinutes },
+      conditions: [],
+      actions: [{ call: 'zorbulon.dim_all', input: {} }],
+      params: {},
+      ...{ cooldownSeconds: 0, maxRunsPerHour: 60 },
+    })
+    expect(summarize(at(-1), targets)).toBe('1 minute before sunset: zorbulon dim all')
+    expect(summarize(at(1), targets)).toBe('1 minute after sunset: zorbulon dim all')
+    expect(summarize(at(-15), targets)).toBe('15 minutes before sunset: zorbulon dim all')
+  })
 })
 
 describe('availability (#159)', () => {

@@ -1150,7 +1150,7 @@ export class AutomationEngine {
           : falseAt >= 0
             ? `condition ${String(falseAt + 1)} is false${why === undefined ? '' : ` (${why})`}`
             : limits.cooldownLeftSeconds > 0
-              ? `inside its cooldown for ${String(limits.cooldownLeftSeconds)} more seconds`
+              ? `inside its cooldown for ${String(limits.cooldownLeftSeconds)} more second${limits.cooldownLeftSeconds === 1 ? '' : 's'}`
               : limits.runsThisHour >= limits.maxRunsPerHour
                 ? 'over its limit of runs this hour'
                 : limits.callsThisMinute + n > MAX_CALLS_PER_MINUTE
