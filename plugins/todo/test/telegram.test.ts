@@ -1,0 +1,143 @@
+import {
+  MAX_BUTTON_DATA_BYTES,
+  type CommandReply,
+  type IncomingPhoto,
+  type PluginDb,
+} from '@silas/sdk'
+import { fakeContext } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Board, board } from '../contract.ts'
+import plugin from '../server/index.ts'
+import { adviseFromPhoto } from '../server/photo.ts'
+import { claimsText, photoQuestion } from '../server/telegram.ts'
+
+vi.mock('../server/photo.ts', () => ({
+  adviseFromPhoto: vi.fn(),
+  suggestionById: vi.fn(),
+  markSuggestionAdded: vi.fn(),
+}))
+vi.mock('../server/patterns.ts', () => ({
+  findPatterns: vi.fn(),
+  topFinding: vi.fn(() => Promise.resolve(null)),
+}))
+
+const NOW = new Date('2026-03-02T09:00:00.000Z')
+const SUGGESTION = '01900000-0000-7000-8000-000000000001'
+let db: PluginDb
+const command = plugin.commands.find((c) => c.command === 'todo')
+const send = async (arg: string) => {
+  const { ctx } = fakeContext({ now: NOW, db })
+  if (command === undefined) throw new Error('no /todo')
+  return await command.run(arg, ctx)
+}
+const boardNow = async () => {
+  const found = plugin.actions.find((a) => a.contract === board)
+  const { ctx } = fakeContext({ now: NOW, db })
+  return Board.parse(await found?.run({}, ctx))
+}
+/** Every button's command fits Telegram's button data ("wb:" and the command). */
+const fits = (reply: CommandReply) =>
+  (reply.buttons ?? [])
+    .flat()
+    .every((b) => new TextEncoder().encode(`wb:${b.command}`).length <= MAX_BUTTON_DATA_BYTES)
+
+beforeEach(() => {
+  db = testDb(plugin.migrations)
+})
+
+describe('/todo', () => {
+  it('quick adds a task with its block and area, and offers to start it', async () => {
+    const reply = await send('add sort the mail 20m #home')
+    expect(reply.text).toContain('**sort the mail** (20 min, home)')
+    const b = await boardNow()
+    expect(b.tasks).toMatchObject([{ title: 'sort the mail', minutes: 20, source: 'telegram' }])
+    expect(b.areas.map((a) => a.name)).toEqual(['home'])
+    expect(reply.buttons?.[0]?.[0]?.command).toBe(`/todo start ${b.tasks[0]?.id ?? ''}`)
+    expect(fits(reply)).toBe(true)
+  })
+
+  it('shows the next pick with buttons that fit, then starts it', async () => {
+    expect((await send('')).text).toContain('Nothing on the bench')
+    await send('add sort the mail 15m')
+    await send('add water the plants')
+    const reply = await send('')
+    expect(reply.text).toContain('**Next:**')
+    expect(reply.text).toContain('sort the mail')
+    expect(reply.text).toContain('Up next:')
+    expect(reply.buttons?.flat().map((b) => b.text)).toEqual([
+      'Start 15 min',
+      'Just 5 min',
+      'Not now',
+      'Done',
+    ])
+    expect(fits(reply)).toBe(true)
+    const started = await send(reply.buttons?.[0]?.[0]?.command.replace('/todo ', '') ?? '')
+    expect(started.text).toBe("On it with you: **sort the mail**, 15 min. I'll ping at 09:15.")
+  })
+
+  it('claims only the bare words, never a sentence', () => {
+    for (const w of ['todo', 'To Do', 'to-do', 'TASKS', ' tasks ']) expect(claimsText(w)).toBe(true)
+    for (const w of ['todo list', 'what are my tasks', 'todos', 'task']) {
+      expect(claimsText(w)).toBe(false)
+    }
+  })
+})
+
+describe("a photo with To-do's caption", () => {
+  it('is claimed by its first word, the rest being the question', () => {
+    expect(photoQuestion('todo')).toBe('')
+    expect(photoQuestion('To-do: where do I start?')).toBe('where do I start?')
+    expect(photoQuestion('tasks for this desk')).toBe('for this desk')
+    expect(photoQuestion('to do')).toBe('')
+    expect(photoQuestion('')).toBeNull()
+    expect(photoQuestion('todos here')).toBeNull()
+    expect(photoQuestion('my todo list')).toBeNull()
+  })
+
+  it('answers tips and tasks, with buttons to add them or start the first', async () => {
+    vi.mocked(adviseFromPhoto).mockResolvedValue({
+      id: SUGGESTION,
+      at: NOW.toISOString(),
+      summary: 'A desk with papers on it.',
+      tips: ['Start with the papers on the left.'],
+      tasks: [
+        { title: 'sort the papers', minutes: 10, areaId: null },
+        { title: 'wipe the desk', minutes: 5, areaId: null },
+      ],
+    })
+    const photo: IncomingPhoto = {
+      mediaType: 'image/png',
+      data: new Uint8Array([1, 2, 3]),
+      width: 1,
+      height: 1,
+      caption: 'todo where do I start?',
+    }
+    const { ctx } = fakeContext({ now: NOW, db })
+    const claim = command?.photo
+    const arg = await claim?.claim(photo, ctx)
+    expect(arg).toBe('where do I start?')
+    const reply = await claim?.run(arg ?? '', photo, ctx)
+    expect(vi.mocked(adviseFromPhoto)).toHaveBeenCalledWith(ctx, {
+      image: 'AQID',
+      mediaType: 'image/png',
+      question: 'where do I start?',
+      source: 'telegram',
+    })
+    expect(reply?.text).toBe(
+      [
+        'A desk with papers on it.',
+        '',
+        '- Start with the papers on the left.',
+        '',
+        '1. sort the papers (10 min)',
+        '2. wipe the desk (5 min)',
+      ].join('\n'),
+    )
+    expect(reply?.buttons?.flat().map((b) => b.command)).toEqual([
+      `/todo addphoto ${SUGGESTION}`,
+      `/todo addphoto ${SUGGESTION} go`,
+    ])
+    expect(reply === undefined ? false : fits(reply)).toBe(true)
+  })
+})

@@ -1,0 +1,56 @@
+import { defineManifest, defineMaster, SDK_API_VERSION } from '@silas/sdk'
+
+export const manifest = defineManifest({
+  id: 'todo',
+  name: 'To-do',
+  version: '0.1.0',
+  description:
+    'An ADHD-friendly to-do list: colour-coded areas, one task at a time on a timer, photos turned into tips and tasks, and patterns from what you did.',
+  apiVersion: SDK_API_VERSION,
+  // Words besides the name that mean this portal; the owner's area names come from `terms`.
+  // Never a word another portal owns (Presence has "home").
+  keywords: ['list', 'task', 'chore', 'timer', 'do next', 'focus', 'todo', 'to-do'],
+  // The light automations (server/automations.ts, shipped off) set a room through the lights
+  // portal when a block or a break starts, and list its rooms for their room setting.
+  uses: ['hue.apply', 'hue.rooms'],
+  // Its face in the desktop scene (#388): the console's strip reads the first `due` view, so
+  // `now` (what is on now or next, ../glance.ts) comes first; `card` is the widget's own timer
+  // card (ADR-0032), drawn by ui/index.tsx's `cards.card`.
+  scene: {
+    glyph: 'hourglass',
+    glance: [
+      { id: 'now', label: 'Now', shape: 'due' },
+      { id: 'card', label: 'Timer', shape: 'card' },
+    ],
+  },
+  // The portal master (ADR-0025): no goals; the light cue at a timer's end as a nudge that ships
+  // off; reads auto, writes ask until the owner says otherwise.
+  master: defineMaster({
+    knows: {
+      catalog: [
+        "The owner's to-do areas, each with a colour, and the open tasks in them",
+        'Repeating chores and when each comes back',
+        'The running timer: the task, its length and when it ends',
+        "Today's lanes: the areas the rotation draws from today",
+        'Every timed block, work or break, and how it ended',
+        'Tasks put off on several days, on the Stuck shelf',
+        'Notes on how the owner works best',
+      ],
+    },
+    nudges: [
+      {
+        name: 'todo.timeUpCue',
+        title: "Time's up, with a light",
+        description:
+          "A breath of light when a timer the owner started runs out, beside the time's-up message.",
+        text: "Time's up.",
+        ladder: [{ kind: 'cue', afterMinutes: 0, strength: 'short' }],
+        resolveOn: { topic: 'todo.timerEnded', key: 'sessionId' },
+        window: 15,
+      },
+    ],
+    // Reads are auto and writes ask, the defaults; the deletes are listed to say so.
+    may: { 'todo.remove': 'ask', 'todo.removeArea': 'ask', 'todo.forget': 'ask' },
+    learns: { memory: true, outcomes: ['todo.timeUpCue'] },
+  }),
+})
