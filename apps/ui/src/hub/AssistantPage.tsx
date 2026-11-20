@@ -145,7 +145,7 @@ const TONE_TEXT: Record<CoachTone, string> = {
  */
 function NameCard({ draft, setDraft }: DraftProps) {
   return (
-    <Card title="Name, tone and voice" accent="gold">
+    <Card title="Name, tone and voice">
       {/* One per line, a step apart: a tone's whole sentence fits (#907). */}
       <div className={styles.stack}>
         <label className={styles.field}>
@@ -213,7 +213,7 @@ function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: str
   }
   return (
     <>
-      <Card title="Your rules" accent="gold">
+      <Card title="Your rules">
         <p className={styles.muted}>
           Standing instructions it follows on every message. In a chat, say “from now on …” to teach
           it a new one; it shows up here.
@@ -269,7 +269,7 @@ function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: str
           <Button type="submit">Add</Button>
         </form>
       </Card>
-      <Card title="Always follows" accent="info">
+      <Card title="Always follows">
         <p className={styles.muted}>Built in, so it stays reliable. These can’t be switched off.</p>
         {/* Folded: a long list the owner reads once, not every visit. */}
         <details>
@@ -288,7 +288,7 @@ function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: str
 function LimitsCard({ draft, setDraft }: DraftProps) {
   const num = (v: string) => Number.parseInt(v, 10) || 0
   return (
-    <Card title="Limits and model" accent="warn">
+    <Card title="Limits and model">
       <div className={styles.row}>
         <label className={styles.field}>
           Questions a day
@@ -532,7 +532,7 @@ function TelegramCard() {
   const minutesLeft =
     code === undefined ? 0 : Math.ceil((new Date(code.expires).getTime() - now) / 60_000)
   return (
-    <Card title="Telegram" accent="info">
+    <Card title="Telegram">
       {telegram.error !== null && <p className={styles.error}>{telegram.error.message}</p>}
       {t !== undefined && (
         <ul className={styles.list}>
@@ -633,7 +633,7 @@ function AlertsCard() {
   const failed = save.error ?? saveDelivery.error
   const data = alerts.data
   return (
-    <Card title="Alerts" accent="warn">
+    <Card title="Alerts">
       {alerts.error !== null && <p className={styles.error}>{alerts.error.message}</p>}
       {data !== undefined && (
         <DeliveryFields
@@ -739,7 +739,7 @@ const weekday = (day: string) =>
 function DaysCard() {
   const daily = useCoreGet('/v1/daily', DailyView, { refetchMs: 5 * 60_000 })
   return (
-    <Card title="Days" accent="info">
+    <Card title="Days">
       <p className={styles.muted}>
         A line a day from each portal, stored after midnight. Silas reads them for the portals a
         message is about; <code>/day</code> in Telegram shows one day.
@@ -958,7 +958,7 @@ function AlertNumber(props: {
 
 function PromptCard({ view, dirty }: { view: AssistantView; dirty: boolean }) {
   return (
-    <Card title="Exact prompt" accent="blue">
+    <Card title="Exact prompt">
       <p className={styles.muted}>
         {dirty
           ? 'This is the saved version. Save to see your changes here.'
@@ -1041,7 +1041,7 @@ function TryCard() {
     if (text.trim() !== '') ask.mutate({ text: text.trim(), ...(model === '' ? {} : { model }) })
   }
   return (
-    <Card title="Try it" accent="gold">
+    <Card title="Try it">
       <p className={styles.muted}>
         Asks the assistant as a Telegram message would, with the same tools. These are real AI
         calls, counted against your caps.
