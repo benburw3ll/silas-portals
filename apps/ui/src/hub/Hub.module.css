@@ -167,6 +167,12 @@
   white-space: nowrap;
 }
 
+/* An id alone in a row: a little smaller, so the fixed-width face sits level with the names. */
+.num {
+  color: var(--wb-text-secondary);
+  font-size: 12px;
+}
+
 /* A portal's id after its name. */
 .id {
   color: var(--wb-text-faint);
