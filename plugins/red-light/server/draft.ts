@@ -82,7 +82,7 @@ export async function draft(
   lightId: string,
 ): Promise<{ rule: { nudge: string; time: string } | null; line: string }> {
   if (goals.length === 0) {
-    return { rule: null, line: 'No goal can use a rule today: none ships a lock nudge.' }
+    return { rule: null, line: 'No goal can turn a light red yet.' }
   }
   let lights: Light[]
   try {
