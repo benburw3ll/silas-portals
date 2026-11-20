@@ -56,5 +56,6 @@ Art, themes, the README, brand text, marketing, these pages. Here the story is t
 
 - Never invent canon. What the chronicle doesn't say is a question for the owner, listed in one line, not an answer you supply.
 - Never settle an open question by writing it into an issue, a doc or a name.
-- The hard rules in AGENTS.md bind every story: no permissions from the myth, nothing changes without the owner's OK, nothing personal in a public repo.
+- The hard rules in AGENTS.md bind every story: no permissions from the myth, nothing changes without the owner's OK, nothing personal (treat the repo as public).
+- Chronicle, bible and dictionary edits are docs changes: each rides in the session's one PR (AGENTS.md, "Docs and chores ride along"), never a PR of its own.
 - Keep it short: the owner reads the brief, not an essay. One touch of the lab in a heading is plenty (`docs/brand.md`, "Tone").

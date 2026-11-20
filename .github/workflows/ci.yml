@@ -20,6 +20,11 @@ concurrency:
 # and SILAS_E2E_CHANNEL=msedge for the UI smoke. While the repo is public it is unset and the jobs
 # run on GitHub's runners: unset it before the repo is ever public again, so a stranger's PR never
 # runs on the owner's machine.
+#
+# On the owner's runners each job keeps its workspace between runs (`clean: false` on checkout, then
+# a `git clean` that spares node_modules and the Rust target): the checkout's own clean failed on
+# long paths under node_modules and re-cloned every job, and `pnpm install` then took about a minute
+# a job (2026-11-20). GitHub's runners start clean anyway.
 defaults:
   run:
     shell: bash
@@ -36,6 +41,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          clean: ${{ !vars.CI_RUNNER }}
+      - name: Clean the kept workspace, keeping node_modules and the Rust target
+        if: ${{ vars.CI_RUNNER }}
+        run: git -c core.longpaths=true clean -ffdx -e node_modules -e target
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         # The owner's runners have pnpm 12 on their PATH; downloading it again cost 8 to 15 s a job.
         if: ${{ !vars.CI_RUNNER }}
@@ -53,6 +62,8 @@ jobs:
   # `scripts/lint.ts`, and the four legs together run all of them.
   lint:
     name: lint (${{ matrix.part }}/4)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -63,6 +74,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          clean: ${{ !vars.CI_RUNNER }}
+      - name: Clean the kept workspace, keeping node_modules and the Rust target
+        if: ${{ vars.CI_RUNNER }}
+        run: git -c core.longpaths=true clean -ffdx -e node_modules -e target
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         # The owner's runners have pnpm 12 on their PATH; downloading it again cost 8 to 15 s a job.
         if: ${{ !vars.CI_RUNNER }}
@@ -78,12 +93,18 @@ jobs:
 
   typecheck:
     name: typecheck
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          clean: ${{ !vars.CI_RUNNER }}
+      - name: Clean the kept workspace, keeping node_modules and the Rust target
+        if: ${{ vars.CI_RUNNER }}
+        run: git -c core.longpaths=true clean -ffdx -e node_modules -e target
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         # The owner's runners have pnpm 12 on their PATH; downloading it again cost 8 to 15 s a job.
         if: ${{ !vars.CI_RUNNER }}
@@ -99,12 +120,18 @@ jobs:
 
   test:
     name: test
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          clean: ${{ !vars.CI_RUNNER }}
+      - name: Clean the kept workspace, keeping node_modules and the Rust target
+        if: ${{ vars.CI_RUNNER }}
+        run: git -c core.longpaths=true clean -ffdx -e node_modules -e target
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         # The owner's runners have pnpm 12 on their PATH; downloading it again cost 8 to 15 s a job.
         if: ${{ !vars.CI_RUNNER }}
@@ -126,7 +153,19 @@ jobs:
   # shell PRs merged on a green fan-in while "desktop shell (Rust)" was red, #389).
   check:
     name: pnpm check
-    needs: [static, lint, typecheck, test, ui-smoke, empty-home, secrets, desktop, rust-advisories]
+    needs:
+      [
+        static,
+        lint,
+        typecheck,
+        test,
+        ui-smoke,
+        empty-home,
+        secrets,
+        changes,
+        desktop,
+        rust-advisories,
+      ]
     if: always()
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
@@ -142,11 +181,20 @@ jobs:
           SECRETS: ${{ needs.secrets.result }}
           DESKTOP: ${{ needs.desktop.result }}
           ADVISORIES: ${{ needs.rust-advisories.result }}
+          CODE: ${{ needs.changes.outputs.code }}
         run: |
-          echo "static=$STATIC lint=$LINT typecheck=$TYPECHECK test=$TEST smoke=$SMOKE empty-home=$EMPTY_HOME secrets=$SECRETS desktop=$DESKTOP advisories=$ADVISORIES"
-          for result in "$STATIC" "$LINT" "$TYPECHECK" "$TEST" "$SMOKE" "$EMPTY_HOME" "$SECRETS"; do
+          echo "static=$STATIC lint=$LINT typecheck=$TYPECHECK test=$TEST smoke=$SMOKE empty-home=$EMPTY_HOME secrets=$SECRETS desktop=$DESKTOP advisories=$ADVISORIES code=$CODE"
+          for result in "$STATIC" "$SECRETS"; do
             case "$result" in
               success) ;;
+              *) echo "::error::a part of the gate ended '$result'"; exit 1 ;;
+            esac
+          done
+          # The code jobs may be skipped only for a docs-only PR (changes says code=false).
+          for result in "$LINT" "$TYPECHECK" "$TEST" "$SMOKE" "$EMPTY_HOME"; do
+            case "$result" in
+              success) ;;
+              skipped) [ "$CODE" = false ] || { echo "::error::a code job was skipped on a code change"; exit 1; } ;;
               *) echo "::error::a part of the gate ended '$result'"; exit 1 ;;
             esac
           done
@@ -161,12 +209,18 @@ jobs:
   # the installed Edge; here Chromium is installed for them.
   ui-smoke:
     name: UI smoke (Playwright)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          clean: ${{ !vars.CI_RUNNER }}
+      - name: Clean the kept workspace, keeping node_modules and the Rust target
+        if: ${{ vars.CI_RUNNER }}
+        run: git -c core.longpaths=true clean -ffdx -e node_modules -e target
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         # The owner's runners have pnpm 12 on their PATH; downloading it again cost 8 to 15 s a job.
         if: ${{ !vars.CI_RUNNER }}
@@ -189,6 +243,8 @@ jobs:
   # its name: the ruleset's required checks name it.
   empty-home:
     name: empty home (${{ matrix.os }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -200,6 +256,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          clean: ${{ !vars.CI_RUNNER }}
+      - name: Clean the kept workspace, keeping node_modules and the Rust target
+        if: ${{ vars.CI_RUNNER }}
+        run: git -c core.longpaths=true clean -ffdx -e node_modules -e target
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         # The owner's runners have pnpm 12 on their PATH; downloading it again cost 8 to 15 s a job.
         if: ${{ !vars.CI_RUNNER }}
@@ -222,6 +282,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          clean: ${{ !vars.CI_RUNNER }}
+      - name: Clean the kept workspace, keeping node_modules and the Rust target
+        if: ${{ vars.CI_RUNNER }}
+        run: git -c core.longpaths=true clean -ffdx -e node_modules -e target
       - name: Scan every commit for secrets (the runner's gitleaks 8.30.1)
         if: ${{ vars.CI_RUNNER }}
         run: gitleaks git "$GITHUB_WORKSPACE" --redact --no-banner --verbose
@@ -240,14 +304,23 @@ jobs:
       pull-requests: read
     outputs:
       desktop: ${{ steps.filter.outputs.desktop }}
+      # 'false' only for a PR that changes nothing but Markdown, images under docs/, .claude/ and the
+      # issue templates: the code jobs skip it, and the fan-in accepts that skip. On pushes it is 'true'.
+      code: ${{ steps.code.outputs.code || 'true' }}
     steps:
       # On a push to main the filter diffs against the push's `before` commit, and fetches it when
       # it is not already here, which a private repo refuses without credentials (#322). Main
       # gets only squash merges, so `before` is the parent: two commits keep it local, no fetch.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A pull request needs no checkout: the filter reads its files over the API.
+      - if: github.event_name != 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
+          clean: ${{ !vars.CI_RUNNER }}
+      - name: Clean the kept workspace, keeping node_modules and the Rust target
+        if: ${{ vars.CI_RUNNER && github.event_name != 'pull_request' }}
+        run: git -c core.longpaths=true clean -ffdx -e node_modules -e target
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
@@ -256,6 +329,18 @@ jobs:
               - 'apps/desktop/**'
               - 'scripts/desktop.ts'
               - '.github/workflows/ci.yml'
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: code
+        if: github.event_name == 'pull_request'
+        with:
+          predicate-quantifier: every
+          filters: |
+            code:
+              - '**'
+              - '!**/*.md'
+              - '!docs/**/*.{png,jpg,jpeg,gif,svg,webp}'
+              - '!.claude/**'
+              - '!.github/ISSUE_TEMPLATE/**'
 
   # The desktop shell (apps/desktop) builds only on Windows: rustfmt, clippy with warnings as
   # errors, and the Rust tests (`pnpm desktop check`). Windows minutes cost more, so this job runs
@@ -272,6 +357,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          clean: ${{ !vars.CI_RUNNER }}
+      - name: Clean the kept workspace, keeping node_modules and the Rust target
+        if: ${{ vars.CI_RUNNER }}
+        run: git -c core.longpaths=true clean -ffdx -e node_modules -e target
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         # The owner's runners have pnpm 12 on their PATH; downloading it again cost 8 to 15 s a job.
         if: ${{ !vars.CI_RUNNER }}
@@ -318,6 +407,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          clean: ${{ !vars.CI_RUNNER }}
+      - name: Clean the kept workspace, keeping node_modules and the Rust target
+        if: ${{ vars.CI_RUNNER }}
+        run: git -c core.longpaths=true clean -ffdx -e node_modules -e target
       # Runs `cargo-deny --log-level warn --manifest-path apps/desktop/src-tauri/Cargo.toml
       # --all-features check advisories`.
       # The action is a Linux container, so the owner's Windows runners use their own cargo-deny.

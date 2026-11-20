@@ -13,6 +13,7 @@ The switch is the repo variable `CI_RUNNER` (`.github/workflows/ci.yml`, its hea
 - **One folder per runner** (for example `C:\ghr\r1`, `C:\ghr\r2`, … under one runners' folder), each with its own copy of the runner, run as a Windows service.
 - **On the PATH its service sees:** pnpm 12, gitleaks (the `secrets` job runs it instead of the docker image), cargo-deny (the `rust-advisories` job), and rustup, which installs the shell's pinned toolchain from `apps/desktop/src-tauri/rust-toolchain.toml`, with the VS Build Tools C++ workload. CI's jobs get Node from `setup-node` (the version in `.node-version`), but `profile-watchtower.yml` has no such step and runs the `node` on that PATH, so Node goes there too, with Git for Windows (Git Bash and ssh).
 - **Env per runner** (the `.env` file in the runner's folder): `SILAS_E2E_PORT`, a different port on each runner, since the UI smoke of several runners runs on one machine; `SILAS_E2E_CHANNEL=msedge`, so the UI smoke uses the installed Edge (`apps/ui/playwright.config.ts`).
+- **A kept workspace:** each job checks out with `clean: false` and then runs `git clean -ffdx -e node_modules -e target`, so `node_modules` and the Rust target stay between runs and `pnpm install` only tops them up. The checkout's own clean failed on long paths under `node_modules` and re-cloned every job (2026-11-20).
 - **Job names:** the `empty home` job runs on the runners only, so it is named `empty home (silas)` instead of `empty home (ubuntu-latest)` and `empty home (windows-latest)`.
 
 ## Two traps

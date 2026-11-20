@@ -25,6 +25,6 @@ One block per finding, in their own words:
 ## What the run never does
 
 - Decide for the owner: close a milestone, move an issue to Codex, pick a lore name, raise a cap.
-- Put the owner's examples, paths, health or money numbers in an issue. Invented examples only; the repo is public.
+- Put the owner's examples, paths, health or money numbers in an issue. Invented examples only; treat the repo as public.
 - Touch other sessions' worktrees or `codex/` branches.
 - Stop to ask, except for the ambiguous cases above.

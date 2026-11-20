@@ -4,7 +4,7 @@
 // from the description file (one paragraph of why, then "**Done when:** …"), inserts its Roadmap
 // row after the given outcome in docs/ARCHITECTURE.md with Status Planned, and rewrites the Build
 // order line in AGENTS.md ("O1 = 1, N1–N6 = 2–7, O2–O11 = 8–17") from the table's new order. The
-// docs change is a diff in this checkout for the docs PR; the Project's Build orders are renumbered
+// docs change is a diff in this checkout for the session's one PR; the Project's Build orders are renumbered
 // by the next `audit.mjs --fix`. --dry-run prints the row and the line and creates nothing.
 //
 // It never closes or renames a milestone, and never moves an existing row: those are the owner's.
@@ -89,4 +89,4 @@ else {
 writeFileSync(archPath, arch)
 writeFileSync(agentsPath, agents)
 log(`written: docs/ARCHITECTURE.md (the row) and AGENTS.md (the Build order line) in ${docs}`)
-log('next: say where it runs in the paragraph under the table, run prettier on the two files, open the docs PR, file its issues with file.mjs, then audit.mjs --fix renumbers the Project')
+log('next: say where it runs in the paragraph under the table, run prettier on the two files, commit them to the one PR of this session (never a PR of their own), file its issues with file.mjs, then audit.mjs --fix renumbers the Project')

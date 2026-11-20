@@ -228,14 +228,14 @@ describe('importsOf', () => {
 
 describe('checkDefinition', () => {
   it('passes the real plugins', async () => {
-    for (const id of ['example', 'usage']) {
+    for (const id of ['example', 'weight']) {
       expect(await checkDefinition(join(plugins, id), id)).toEqual([])
     }
   })
 
   it('catches a manifest id that differs from the folder, and a server that fails to load', async () => {
-    expect(await checkDefinition(join(plugins, 'usage'), 'usage-2')).toEqual([
-      'the manifest\'s id is "usage", but the folder is "usage-2"',
+    expect(await checkDefinition(join(plugins, 'weight'), 'weight-2')).toEqual([
+      'the manifest\'s id is "weight", but the folder is "weight-2"',
     ])
     await write('server/index.ts', 'throw new Error("boom")')
     expect(await checkDefinition(dir, 'notes')).toEqual(["server/index.ts doesn't load: boom"])

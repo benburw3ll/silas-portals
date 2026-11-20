@@ -1,8 +1,8 @@
 // Builds core into one folder a plain node.exe can run with nothing else installed:
 //   core.mjs, cli.mjs  the service and the command line, each one ESM file
 //   claude-statusline.mjs
-//                      Claude Code's statusline, which saves Claude's plan limits for the usage
-//                      plugin (src/tools/claude-statusline.ts); Node built-ins only, so it's quick
+//                      Claude Code's statusline, which saves Claude's plan limits to the data
+//                      home (src/tools/claude-statusline.ts); Node built-ins only, so it's quick
 //   assets/           files the code finds through new URL(..., import.meta.url): migrations,
 //                      and the built UI (apps/ui/dist), which core serves to the shell's windows
 //                      (src/http/ui.ts, #204), so a UI change installs as a core-only change

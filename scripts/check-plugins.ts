@@ -16,9 +16,17 @@ const ids = (await readdir(pluginsDir, { withFileTypes: true }))
   .map((e) => e.name)
   .sort()
 
+/**
+ * A folder holding nothing but node_modules is what a removed plugin leaves behind: git keeps
+ * ignored files, and CI's kept workspace spares node_modules (docs/ci-runners.md). Not a plugin.
+ */
+const leftover = async (dir: string): Promise<boolean> =>
+  (await readdir(dir)).every((name) => name === 'node_modules')
+
 let failed = false
 for (const id of ids) {
   const dir = join(pluginsDir, id)
+  if (await leftover(dir)) continue
   const problems = [
     ...(await checkFiles(dir, id)),
     ...(await checkDefinition(dir, id)),

@@ -1,4 +1,4 @@
-// Claude's plan limits (5-hour and weekly) for the usage plugin, saved to
+// Claude's plan limits (5-hour and weekly), saved to
 // <data home>\claude-limits.json. A standalone script that imports only Node, so it costs no core
 // startup: Claude Code runs it before every prompt. The bundle ships it as claude-statusline.mjs.
 //   node claude-statusline.mjs                Claude Code's statusLine command: reads its status

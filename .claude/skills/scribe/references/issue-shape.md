@@ -56,7 +56,7 @@ The bug template: **What happened**, **What should have happened**, **Steps**, *
 
 ## Public, and the owner's
 
-- The repo is public. Issues say "the owner", never a name, and carry no health, money, habit, machine, account or chat detail. Examples the owner gives from their own life never go in; use obviously invented ones (`Example Portal`, `Habit A`).
+- Treat the repo as public (it was public until 2026-11-20, and a public starter is planned). Issues say "the owner", never a name, and carry no health, money, habit, machine, account or chat detail. Examples the owner gives from their own life never go in; use obviously invented ones (`Example Portal`, `Habit A`).
 - No `C:\Users\…`, no time zone, no secret values. `file.mjs` refuses these.
 
 ## Filing it
