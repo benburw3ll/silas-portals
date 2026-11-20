@@ -21,7 +21,7 @@ import * as stats from './stats.ts'
 const MIN_LBS = 50
 const MAX_LBS = 700
 
-/** "2026-11-03T07:12:34.567-06:00": local time in the zone, as v0.1's hub writes logged_at. */
+/** "2026-11-03T07:12:34.567+01:00": local time in the zone, as v0.1's hub writes logged_at. */
 export function localIso(at: Date, timeZone: string): string {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat('en-CA', {

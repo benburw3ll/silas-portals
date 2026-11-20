@@ -50,7 +50,7 @@ function data(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Das
           refs_used: 0,
           ref_note: null,
         },
-        judgedAt: '2026-02-20T08:00:00.000-06:00',
+        judgedAt: '2026-02-20T08:00:00.000+01:00',
         model: 'claude-sonnet-5-5',
       },
       {
@@ -73,7 +73,7 @@ function data(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Das
         id: 'i1',
         label: 'Look A',
         note: '',
-        addedAt: '2026-03-02T09:00:00.000-06:00',
+        addedAt: '2026-03-02T09:00:00.000+01:00',
         photo: pic('i1.png'),
       },
     ],

@@ -52,7 +52,7 @@ async function seed(db: PluginDb, blobs: Map<string, Uint8Array>) {
     },
     {
       date: '2026-03-01',
-      saved_at: '2026-03-01T07:00:00.1234567-06:00',
+      saved_at: '2026-03-01T07:00:00.1234567+01:00',
       weight: 181.4,
       note: 'Week one',
       photos: ['20260301-070000-1.jpg', '20260301-070000-2.jpg'],
@@ -61,7 +61,7 @@ async function seed(db: PluginDb, blobs: Map<string, Uint8Array>) {
     },
     {
       date: '2026-03-04',
-      saved_at: '2026-03-04T07:00:00.0000000-06:00',
+      saved_at: '2026-03-04T07:00:00.0000000+01:00',
       weight: 180.2,
       note: '',
       // v0.1 may have written a lone name as a string.
@@ -78,7 +78,7 @@ async function seed(db: PluginDb, blobs: Map<string, Uint8Array>) {
       label: 'Look A',
       note: 'shoulders',
       original: 'a.png',
-      added_at: '2026-03-02T09:00:00.0000000-06:00',
+      added_at: '2026-03-02T09:00:00.0000000+01:00',
     },
     {
       id: '20260303-090000-1',
@@ -86,7 +86,7 @@ async function seed(db: PluginDb, blobs: Map<string, Uint8Array>) {
       label: '',
       note: '',
       original: 'b.jpg',
-      added_at: '2026-03-03T09:00:00.0000000-06:00',
+      added_at: '2026-03-03T09:00:00.0000000+01:00',
     },
   ]
   await db
@@ -118,7 +118,7 @@ function setup(opts: { unit?: 'kg' | 'lb'; json?: (r: AiRequest) => unknown } = 
       blobs,
       log: { debug: log, info: log, warn: log, error: log },
       owner: {
-        timeZone: 'America/Chicago',
+        timeZone: 'Europe/Madrid',
         units: { weight: opts.unit ?? 'lb', length: 'cm', temperature: 'c' },
       },
       ...(opts.json === undefined ? {} : { json: opts.json }),
@@ -231,7 +231,7 @@ describe('check-ins and inspiration', () => {
       scores: null,
       photos: [
         {
-          name: '20260305-080000-1.jpg',
+          name: '20260305-150000-1.jpg',
           original: sha(original),
           view: sha(view),
           thumb: sha(thumb),
@@ -243,15 +243,15 @@ describe('check-ins and inspiration', () => {
     expect(exported).toEqual([
       {
         date: '2026-03-05',
-        saved_at: '2026-03-05T08:00:00.000-06:00',
+        saved_at: '2026-03-05T15:00:00.000+01:00',
         weight: 181.4,
         note: 'synthetic',
-        photos: ['20260305-080000-1.jpg'],
+        photos: ['20260305-150000-1.jpg'],
         status: 'pending review',
         scores: null,
       },
     ])
-    expect(s.files.get('photos/20260305-080000-1.jpg')).toEqual(original)
+    expect(s.files.get('photos/20260305-150000-1.jpg')).toEqual(original)
   })
 
   it('needs photos or a weight, within v0.1’s limits', async () => {
@@ -286,13 +286,13 @@ describe('check-ins and inspiration', () => {
     })
     const d = await s.dash()
     expect(d.inspiration).toEqual([
-      expect.objectContaining({ id: '20260305-080000-1', label: 'Look B', note: 'n' }),
+      expect.objectContaining({ id: '20260305-150000-1', label: 'Look B', note: 'n' }),
     ])
-    expect((await s.call('physique.archiveInspiration', { id: '20260305-080000-1' })).out).toEqual({
+    expect((await s.call('physique.archiveInspiration', { id: '20260305-150000-1' })).out).toEqual({
       archived: true,
     })
     expect((await s.dash()).inspiration).toEqual([])
-    expect(s.files.get('inspiration/archive/20260305-080000-1.png')).toEqual(img)
+    expect(s.files.get('inspiration/archive/20260305-150000-1.png')).toEqual(img)
     expect(JSON.parse(new TextDecoder().decode(s.files.get('inspiration.json')))).toEqual([])
   })
 
@@ -361,7 +361,7 @@ describe('Judge me', () => {
       advice: { refs_used: 2, ref_note: null, vs_inspiration: ['Close to A.'] },
       model: 'claude-sonnet-5-5',
     })
-    expect(judged?.judgedAt).toBe('2026-03-05T08:00:00.000-06:00')
+    expect(judged?.judgedAt).toBe('2026-03-05T15:00:00.000+01:00')
   })
 
   it('judges again without the references when Claude declines them', async () => {
@@ -474,8 +474,8 @@ describe('a photo from a door (#211, #677)', () => {
     const sent = [
       await s.send('physique synthetic note'),
       await s.send('physique'),
-      // Late the same day, in the owner's zone.
-      await s.send('physique', new Date(NOW.getTime() + 15 * 60 * MINUTE)),
+      // Late the same day, in the owner's zone (23:00 in Madrid).
+      await s.send('physique', new Date(NOW.getTime() + 8 * 60 * MINUTE)),
     ]
     expect(sent[0]?.text).toMatch(/^Photo 1 of a new check-in for today/)
     expect(sent[1]?.text).toMatch(/^Photo 2 in today's check-in \(up to 6 are judged\)\. Open/)
