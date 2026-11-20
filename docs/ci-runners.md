@@ -11,7 +11,7 @@ The switch is the repo variable `CI_RUNNER` (`.github/workflows/ci.yml`, its hea
 
 - **Name and label:** `silas-pc-1`, `silas-pc-2`, … each with the label `silas`. Several runners on the one PC let the jobs of a PR run side by side.
 - **One folder per runner** (for example `C:\ghr\r1`, `C:\ghr\r2`, … under one runners' folder), each with its own copy of the runner, run as a Windows service.
-- **On the PATH its service sees:** pnpm 12, gitleaks (the `secrets` job runs it instead of the docker image), cargo-deny (the `rust-advisories` job), and rustup, which installs the shell's pinned toolchain from `apps/desktop/src-tauri/rust-toolchain.toml`, with the VS Build Tools C++ workload. Node is not needed there: `setup-node` brings the version in `.node-version`.
+- **On the PATH its service sees:** pnpm 12, gitleaks (the `secrets` job runs it instead of the docker image), cargo-deny (the `rust-advisories` job), and rustup, which installs the shell's pinned toolchain from `apps/desktop/src-tauri/rust-toolchain.toml`, with the VS Build Tools C++ workload. CI's jobs get Node from `setup-node` (the version in `.node-version`), but `profile-watchtower.yml` has no such step and runs the `node` on that PATH, so Node goes there too, with Git for Windows (Git Bash and ssh).
 - **Env per runner** (the `.env` file in the runner's folder): `SILAS_E2E_PORT`, a different port on each runner, since the UI smoke of several runners runs on one machine; `SILAS_E2E_CHANNEL=msedge`, so the UI smoke uses the installed Edge (`apps/ui/playwright.config.ts`).
 - **Job names:** the `empty home` job runs on the runners only, so it is named `empty home (silas)` instead of `empty home (ubuntu-latest)` and `empty home (windows-latest)`.
 
@@ -30,7 +30,7 @@ These are the owner's, on the owner's PC; a session never registers a runner.
 2. **Register each runner** in an admin terminal: download the Windows x64 runner from the repo's Settings → Actions → Runners → New self-hosted runner into its own folder, then in that folder `config.cmd --url https://github.com/benburw3ll/silas-portals --token <registration token> --name silas-pc-N --labels silas --unattended --runasservice`.
 3. **Install the tools** above on the PATH the runner's service sees, and restart the service after a change.
 4. **Set the per-runner env** in each runner's `.env` file (`SILAS_E2E_PORT=<a port of its own>`, `SILAS_E2E_CHANNEL=msedge`), and restart the service.
-5. **Start the hide script before a run**, in a PowerShell window that stays open: `powershell -ExecutionPolicy Bypass -File scripts\ci\hide-ci-windows.ps1 -RunnersFolder <the runners' folder>` (`-List` shows what it would hide and does nothing). To stop it, create `stop-hide-ci-windows` in the runners' folder or close that window.
+5. **Start the hide script before a run**, in a PowerShell window that stays open: `powershell -ExecutionPolicy Bypass -File scripts\ci\hide-ci-windows.ps1 -RunnersFolder <the runners' folder>` (`-List` shows what it would hide and does nothing). To stop it, create `stop-hide-ci-windows` in the runners' folder or close that window; the next start deletes that file. Start it as the same user and elevation as the runners' terminals, or it can't read their command lines and hides nothing (`-List` shows it).
 
 ### A session's steps
 

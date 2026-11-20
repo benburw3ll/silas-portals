@@ -16,6 +16,8 @@ param(
 )
 
 $folder = (Resolve-Path -LiteralPath $RunnersFolder -ErrorAction Stop).Path.TrimEnd('\')
+# A drive root would match every path on the drive: refuse it.
+if ($folder -match '^[A-Za-z]:$' -or $folder -match '^\\\\[^\\]+\\[^\\]+$') { throw "Give the runners' folder, not a drive root: $folder" }
 
 Add-Type @'
 using System;
@@ -47,8 +49,9 @@ public static class WinList {
 
 $log = Join-Path $folder 'hide-ci-windows.log'
 $stop = Join-Path $folder 'stop-hide-ci-windows'
-# A path inside the runners' folder (case-insensitive, as Windows paths are).
-$title = [regex]::Escape($folder + '\')
+# A title that is a path inside the runners' folder, with Windows Terminal's "Administrator: "
+# prefix when elevated (case-insensitive, as Windows paths are).
+$title = '^(Administrator: )?' + [regex]::Escape($folder + '\')
 
 function Find-CiWindows {
   $embedded = @{}
@@ -70,6 +73,8 @@ if ($List) {
   return
 }
 
+# A stop file left by the last stop would end this run at once.
+Remove-Item -LiteralPath $stop -ErrorAction SilentlyContinue
 Add-Content -Path $log -Value ("{0} watching windows under {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $folder)
 while (-not (Test-Path -LiteralPath $stop)) {
   foreach ($w in Find-CiWindows) {
