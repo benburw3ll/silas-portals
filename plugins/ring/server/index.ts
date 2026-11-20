@@ -618,6 +618,17 @@ export function ringPlugin(opts: RingOptions = {}) {
     return polling
   }
 
+  /**
+   * A read with the token a sign-in has just stored. A read already running holds the old client,
+   * so it is waited out rather than joined: joining it showed the old token's answer (a refusal,
+   * say) until the next minute's poll.
+   */
+  async function pollAfterSignIn(ctx: PluginContext): Promise<void> {
+    const running = polling
+    if (running !== null) await running.catch(() => undefined)
+    await pollNow(ctx)
+  }
+
   /** Reads Ring first when the last read is old (for the tool and /ring). */
   async function freshen(ctx: PluginContext): Promise<void> {
     const readAt = (await readState(ctx)).readAt
@@ -880,7 +891,7 @@ export function ringPlugin(opts: RingOptions = {}) {
         if (result.status === 'signed_in') {
           failedReads = 0
           // Read Ring with the new token, so the widget shows it working; not for too long.
-          await waitAtMost(pollNow(ctx), 20_000)
+          await waitAtMost(pollAfterSignIn(ctx), 20_000)
         }
         return result
       }),

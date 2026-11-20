@@ -5,7 +5,7 @@ import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it, vi } from 'vitest'
 import { dashboard as dashboardContract } from '../contract.ts'
-import { ringPlugin } from '../server/index.ts'
+import { ringPlugin, type RingOptions } from '../server/index.ts'
 import {
   createRingApi,
   tokenJson,
@@ -130,9 +130,9 @@ class FakeApi implements RingApiLike {
 
 // ---- setup ----
 
-function setup() {
+function setup(opts: Pick<RingOptions, 'restClientFactory'> = {}) {
   const ring = new FakeRing()
-  const plugin = ringPlugin({ ringApiFactory: ring.factory })
+  const plugin = ringPlugin({ ringApiFactory: ring.factory, ...opts })
   const db = testDb(plugin.migrations)
   const secrets = new Map([['token', tokenJson(TOKEN_1, T0)]])
   const blobs = new Map<string, Uint8Array>()
@@ -310,6 +310,45 @@ describe('the Ring plugin', () => {
     await poll
 
     await s.job('ring.poll').run(ctx.job)
+    expect(s.ring.made).toEqual([TOKEN_1, TOKEN_2])
+    expect((await s.db.select().from(t.state))[0]?.connection).toBe('ok')
+  })
+
+  it("reads Ring with a sign-in's new token, not by joining a read the old client had out", async () => {
+    const s = setup({
+      restClientFactory: () =>
+        Promise.resolve({
+          getCurrentAuth: () => Promise.resolve({ refresh_token: TOKEN_2 }),
+          getAuth: () => Promise.reject(new Error('not used here')),
+          clearTimeouts: () => undefined,
+        }),
+    })
+    const ctx = s.make()
+    await s.job('ring.poll').run(ctx.job)
+    const old = s.ring.apis[0]
+    if (old === undefined) throw new Error('no client')
+    const out: { refuse: (() => void) | null } = { refuse: null }
+    old.getCameras = () =>
+      new Promise<never>((_, reject) => {
+        out.refuse = () => {
+          reject(
+            new Error('Refresh token is not valid.  Unable to authenticate with Ring servers.'),
+          )
+        }
+      })
+    const poll = s.job('ring.poll').run(ctx.job)
+    await vi.waitFor(() => {
+      expect(out.refuse).not.toBeNull()
+    })
+    const signingIn = s
+      .action('ring.signIn')
+      .run({ email: 'owner@example.com', password: 'synthetic' }, ctx.ctx)
+    await vi.waitFor(() => {
+      expect(s.secrets.get('token')).toBe(tokenJson(TOKEN_2, T0))
+    })
+    out.refuse?.()
+    await poll
+    expect(await signingIn).toEqual({ status: 'signed_in' })
     expect(s.ring.made).toEqual([TOKEN_1, TOKEN_2])
     expect((await s.db.select().from(t.state))[0]?.connection).toBe('ok')
   })
