@@ -156,7 +156,13 @@ export default function Widget() {
           </p>
         )}
         {studio ? (
-          <Studio data={data} width={box.width} set={set} />
+          <Studio
+            data={data}
+            readAt={query.dataUpdatedAt}
+            pending={change.isPending}
+            width={box.width}
+            set={set}
+          />
         ) : (
           <>
             {data !== undefined && data.rooms.length > 0 && !setup && (

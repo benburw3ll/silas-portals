@@ -184,6 +184,24 @@ describe('the Lights studio', () => {
     })
   })
 
+  it('shows the room’s own brightness again when the bridge took a level but nothing changed', async () => {
+    // The mock answers every read with the same rooms, as a bridge whose lights didn't follow.
+    const { mock, calls } = show()
+    const stage = await screen.findByRole('region', { name: 'Den' })
+    const bar = within(stage).getByRole<HTMLInputElement>('slider', { name: 'Den brightness' })
+    const reads = mock.calls.filter((c) => c.action === 'hue.dashboard').length
+    fireEvent.change(bar, { target: { value: '100' } })
+    expect(bar.value).toBe('100')
+    fireEvent.pointerUp(bar)
+    await waitFor(() => {
+      expect(calls('hue.apply')).toEqual([{ kind: 'room', id: '1', on: true, bri: 100 }])
+      expect(mock.calls.filter((c) => c.action === 'hue.dashboard').length).toBeGreaterThan(reads)
+    })
+    await waitFor(() => {
+      expect(bar.value).toBe('203')
+    })
+  })
+
   it('starts an animation at the chosen speed, and says why it was refused', async () => {
     const { calls } = show()
     const stage = await screen.findByRole('region', { name: 'Den' })
