@@ -165,7 +165,7 @@ const minorDigits = (currency: string | null): number => {
  * Money in the currency's minor units: "$12.99" USD -> 1299, "1,299.00" -> 129900, "1,500" JPY
  * -> 1500. Null when there is no number.
  */
-const toMinor = (raw: string | null, currency: string | null): number | null => {
+export const toMinor = (raw: string | null, currency: string | null): number | null => {
   const hundredths = toHundredths(raw)
   if (hundredths === null) return null
   const digits = minorDigits(currency)

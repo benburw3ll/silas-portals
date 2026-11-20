@@ -1,8 +1,9 @@
 // Amazon's widget in the panel family: the imported orders at a glance (how many, the date range,
 // when they were imported), the basket with its "Open on Amazon to confirm" button, the products
-// the owner usually buys with an Add each, the recent orders and the import. With nothing
+// the owner usually buys with an Add each, the recent orders, the import and the Gmail card
+// (ADR-0047). With nothing
 // imported it shows how to get the file. On the portal's page (#468) it uses the full width: the
-// basket and the usual products on the left, the orders on the right.
+// basket and the usual products on the left, the orders, the import and Gmail on the right.
 import { useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Card,
@@ -21,6 +22,7 @@ import { manifest } from '../manifest.ts'
 import { BasketCard } from './basket.tsx'
 import { counted, monthOf } from './format.ts'
 import { ImportButton, SetupCard } from './import.tsx'
+import { MailCard } from './mail.tsx'
 import { OrdersCard } from './orders.tsx'
 import { muted, type Overview } from './shared.tsx'
 import { UsualCard } from './usual.tsx'
@@ -57,10 +59,10 @@ function rangeText(data: Overview, timeZone: string | undefined): string | undef
   return first === last ? first : `${first} – ${last}`
 }
 
-/** "Imported just now", "Imported 3 d ago". */
+/** "Updated just now", "Updated 3 d ago": an import, or a Gmail check that changed a line. */
 function importedText(at: string): string {
   const age = Date.now() - new Date(at).getTime()
-  return age < 60_000 ? 'Imported just now' : `Imported ${formatAge(age)} ago`
+  return age < 60_000 ? 'Updated just now' : `Updated ${formatAge(age)} ago`
 }
 
 function Stats({ data }: { data: Overview }) {
@@ -79,7 +81,14 @@ function Stats({ data }: { data: Overview }) {
 }
 
 function Body({ data, page }: { data: Overview; page: boolean }) {
-  if (data.lines === 0) return <SetupCard />
+  if (data.lines === 0) {
+    return (
+      <div style={column}>
+        <SetupCard />
+        <MailCard />
+      </div>
+    )
+  }
   const more = <ImportButton label="Import a newer export" />
   if (!page) {
     return (
@@ -89,6 +98,7 @@ function Body({ data, page }: { data: Overview; page: boolean }) {
         <UsualCard top={data.top} />
         <OrdersCard page={false} />
         <Card title="Import">{more}</Card>
+        <MailCard />
       </div>
     )
   }
@@ -106,6 +116,7 @@ function Body({ data, page }: { data: Overview; page: boolean }) {
         <div style={column}>
           <OrdersCard page />
           <Card title="Import">{more}</Card>
+          <MailCard />
         </div>
       </div>
     </div>
