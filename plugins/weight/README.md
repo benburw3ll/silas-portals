@@ -19,6 +19,15 @@ The widget is in the Glass family at the dock column's width (340 px), as sectio
 - **Nudge `weight.weighIn`** (ADR-0033): at that time, if the day has no weigh-in, a room's lights lock in one colour; 45 minutes later a message names the weigh-in. It ends when `weight.logged` arrives and `met` is true for the nudge's day, on Not today, or when quiet hours start (`window: 'untilQuiet'`). It ships off, and so does its lock.
 - **Switching it on:** set "Weigh in by" under Portal masters on the hub's Silas page, then in the Nudges card switch the nudge on, its lock on, and choose the room. The lock runs only once the lights portal's lock action is Auto under Portal masters.
 
+## Telegram
+
+Answered by core without the assistant, so it costs no AI (ADR-0014, #680):
+
+- **`/weight 80.0`** saves today's weigh-in in the owner's unit, with the same checks, row, export and events as `weight.log`. A decimal comma works too. The reply gives the saved value and unit, the value it replaced if there was one, and the 7-day change (or "no weigh-in 7 days back"). Out of range, it answers with `weight.log`'s range line; anything that is not a number gets the usage line; neither saves.
+- **`/weight`** alone says where today stands: today's weigh-in and the 7-day change, or "No weigh-in yet today" with the last weigh-in's day.
+- **`weight 80.0` sent alone** (any case, spaces around) is claimed as `/weight 80.0`. A sentence, a unit after the number, two numbers or the keyword alone are left to Silas, and so is a bare number: it may answer Silas's own question.
+- Today only: another day goes through the widget or Silas. The weigh-in nudge's message names the command.
+
 ## Data and exports
 
 `weight.log` saves weigh-ins into the database, which is the only copy (ADR-0013). Only if the owner set export folders is the log also written there in v0.1's format (`<folder>\Weight\weight-log.csv`), after each log and nightly at 03:45 (`weight.export`).
