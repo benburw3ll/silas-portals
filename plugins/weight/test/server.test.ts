@@ -125,6 +125,10 @@ describe('localIso', () => {
     expect(localIso(new Date('2026-07-01T12:34:56.789Z'), 'Europe/Madrid')).toBe(
       '2026-07-01T14:34:56.789+02:00',
     )
+    // West of UTC: the minus sign.
+    expect(localIso(new Date('2026-07-01T12:34:56.789Z'), 'America/Sao_Paulo')).toBe(
+      '2026-07-01T09:34:56.789-03:00',
+    )
     expect(localIso(new Date('2026-01-01T00:00:00.000Z'), 'Asia/Kolkata')).toBe(
       '2026-01-01T05:30:00.000+05:30',
     )

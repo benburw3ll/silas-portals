@@ -1,11 +1,14 @@
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { isScanned, ownerNameWords, scanFile } from './personal.ts'
+import { decodeText, isScanned, ownerNameWords, ownerNamesFrom, scanFile } from './personal.ts'
 
 // Assembled at runtime, so this file doesn't trip its own check.
 const userFolder = ['C:', 'Users', 'someone', 'silas-portals'].join('\\')
 const zone = ['Europe', 'Paris'].join('/')
 const usOffset = ['2026-01-02T08:00:00.123', '06:00'].join('-')
 const listed = ['zorbul', 'ism'].join('')
+const kinds = (file: string, text: string, names: string[] = []) =>
+  scanFile(file, text, names).map((f) => f.kind)
 
 describe('scanFile', () => {
   it('finds a Windows user folder anywhere in new-platform code, tests included', () => {
@@ -16,6 +19,17 @@ describe('scanFile', () => {
       scanFile('apps/core/test/x.test.ts', `\n'${userFolder.replaceAll('\\', '/')}'`, []),
     ).toEqual([{ file: 'apps/core/test/x.test.ts', line: 2, kind: 'user-path' }])
     expect(scanFile('apps/core/src/x.ts', ['C:', 'Users', 'Public'].join('\\'), [])).toEqual([])
+  })
+
+  it('finds a user folder as Git Bash and WSL spell it (#791)', () => {
+    const gitBash = ['', 'c', 'Users', 'someone', 'x'].join('/')
+    const wsl = ['', 'mnt', 'd', 'users', 'someone'].join('/')
+    for (const p of [gitBash, wsl, `file://${gitBash}`]) {
+      expect(kinds('scripts/x.ts', `'${p}'`)).toEqual(['user-path'])
+    }
+    for (const p of ['src/c/Users/x', './c/Users/x', ['', 'c', 'Users', 'Public'].join('/')]) {
+      expect(kinds('scripts/x.ts', `'${p}'`)).toEqual([])
+    }
   })
 
   it('covers the desktop shell: Rust, its config and its scripts', () => {
@@ -35,8 +49,21 @@ describe('scanFile', () => {
     expect(scanFile('apps/core/src/x.ts', "timeZone: 'UTC'", [])).toEqual([])
   })
 
+  it('finds a time zone in any case, and the legacy US/ and Canada/ names (#791)', () => {
+    for (const z of [
+      zone.toLowerCase(),
+      ['america', 'chicago'].join('/'),
+      ['US', 'Central'].join('/'),
+      ['us', 'eastern'].join('/'),
+      ['Canada', 'Mountain'].join('/'),
+    ]) {
+      expect(kinds('apps/core/src/x.ts', `tz: '${z}'`)).toEqual(['time-zone'])
+    }
+    // A locale in a URL is not a zone.
+    expect(kinds('README.md', 'https://learn.example.com/en-us/windows/terminal')).toEqual([])
+  })
+
   it('finds a fixture time stamp with an offset of the owner’s kind, tests included (#791)', () => {
-    const kinds = (file: string, text: string) => scanFile(file, text, []).map((f) => f.kind)
     expect(kinds('plugins/whoop/test/golden/typical.api.json', `"start": "${usOffset}"`)).toEqual([
       'utc-offset',
     ])
@@ -52,8 +79,20 @@ describe('scanFile', () => {
         'utc-offset',
       ])
     }
+    // A space before the time when seconds are there, an hour-only offset, the compact form.
+    for (const stamp of [
+      ['2026-01-02 08:00:00', '06:00'].join('-'),
+      ['2026-01-02 08:00:00.5', '0500'].join('-'),
+      ['2026-01-02T08:00:00', '06'].join('-'),
+      ['20260102T080000', '0600'].join('-'),
+      ['20260102T0800', '07'].join('-'),
+    ]) {
+      expect(kinds('plugins/x/test/a.json', `"${stamp}"`)).toEqual(['utc-offset'])
+    }
     // Z and the offsets a fixture may use (#790), a bare duration and a date range pass.
     for (const stamp of [
+      '2026-01-02T08:00:00-06:30',
+      '20260102T080000-0630',
       '2026-01-02T08:00:00.123Z',
       '2026-01-02T08:00:00.123+01:00',
       '2026-01-02T08:00:00.123-03:00',
@@ -105,6 +144,10 @@ describe('scanFile', () => {
       scanFile('AGENTS.md', 'Status Needs Sam waits on the owner; Todo `9dd9c4b0`', names),
     ).toEqual([])
     expect(scanFile('AGENTS.md', 'Needs Sam, and Sam reviews', names)).toHaveLength(1)
+    // Only "Needs " exactly: another case or another word before the name is the name.
+    for (const line of ['this needs Sam', 'NEEDS Sam', 'Kneeds Sam', 'Needs  Sam']) {
+      expect(scanFile('AGENTS.md', line, names)).toHaveLength(1)
+    }
     expect(
       scanFile('docs/adr/0042-x.md', '- Deciders: Sam (owner); drafted by Claude', names),
     ).toEqual([])
@@ -127,13 +170,65 @@ describe('scanFile', () => {
     expect(scanFile('apps/core/src/x.ts', `// ${listed}`, [])).toEqual([])
   })
 
-  it('ignores files that are neither code nor docs', () => {
-    for (const file of ['LICENSE', 'docs/readme/avatar.svg', 'data/notes.md', '.github/x.md']) {
+  it('scans every Markdown file and the skills’ scripts, and nothing else (#791)', () => {
+    for (const file of [
+      'LICENSE',
+      'LICENSE.md',
+      'docs/readme/avatar.svg',
+      'pnpm-lock.yaml',
+      '.github/workflows/ci.yml',
+    ]) {
       expect(isScanned(file)).toBe(false)
       expect(scanFile(file, `'${userFolder}' ${zone}`, [])).toEqual([])
     }
-    expect(isScanned('docs/adr/0007.md')).toBe(true)
-    expect(isScanned('apps/core/src/x.ts')).toBe(true)
+    for (const file of [
+      'CLAUDE.md',
+      'SECURITY.md',
+      '.github/ISSUE_TEMPLATE/bug.md',
+      'docs/x.mdx',
+      'NOTES.MD',
+      '.claude/skills/scribe/scripts/lib.mjs',
+      'docs/codex/worker/scripts/pick.mjs',
+      'docs/codex/worker/agents/openai.yaml',
+      'docs/adr/0007.md',
+      'apps/core/src/x.ts',
+    ]) {
+      expect(isScanned(file)).toBe(true)
+      expect(kinds(file, `'${userFolder}'`)).toEqual(['user-path'])
+    }
+  })
+})
+
+describe('decodeText', () => {
+  it('decodes by byte-order mark, and refuses NULs without one', () => {
+    const text = `zone ${zone}`
+    const le = Buffer.from(`\uFEFF${text}`, 'utf16le')
+    expect(decodeText(le)).toBe(text)
+    expect(decodeText(Buffer.from(le).swap16())).toBe(text)
+    expect(decodeText(Buffer.from(`\uFEFF${text}`, 'utf8'))).toBe(text)
+    expect(decodeText(Buffer.from(text, 'utf16le'))).toBeNull()
+    expect(decodeText(Buffer.from([0xfe, 0xff, 0x00]))).toBeNull()
+  })
+})
+
+describe('ownerNamesFrom', () => {
+  const root = join('main', 'checkout')
+  const common = join(root, '.git')
+  const source = (profile: string | null, userName: string | null, commonDir: string | null) => ({
+    gitCommonDir: () => commonDir,
+    readFile: (path: string) => (path === join(root, 'profile.local.json') ? profile : null),
+    gitUserName: () => userName,
+  })
+
+  it("reads the main checkout's profile, else git's user.name, else nothing", () => {
+    const named = JSON.stringify({ name: 'Zorbulon Quux' })
+    expect(ownerNamesFrom(source(named, 'Other Person', common))).toEqual(['Zorbulon', 'Quux'])
+    const unnamed = JSON.stringify({ timeZone: 'UTC' })
+    expect(ownerNamesFrom(source(unnamed, 'Zorbulon Quux', common))).toEqual(['Zorbulon', 'Quux'])
+    expect(ownerNamesFrom(source(named, null, null))).toEqual([])
+    expect(ownerNamesFrom(source(null, null, common))).toEqual([])
+    const names = ownerNamesFrom(source(null, 'Zorbulon Quux', common))
+    expect(kinds('.github/ISSUE_TEMPLATE/bug.md', 'ask zorbulon', names)).toEqual(['owner-name'])
   })
 })
 
