@@ -5,8 +5,8 @@
 // at a time. The all-lights switch and the AI mood box sit folded at the bottom, so the resting
 // widget is rows. Given the room (STUDIO_FROM px of its own width, the hub screen's page), the
 // body is the studio instead (studio.tsx, #938). It follows hue.updated live. `cards.rooms` is
-// the Lights card for a glance slot (ADR-0032): a switch per room, the same hue.apply call as a
-// row's switch.
+// the Lights card for a glance slot (ADR-0032): the lights on per room and one switch for every
+// light, which turns them all off and puts them back as they were (hue.switchAll).
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
@@ -19,8 +19,8 @@ import {
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
-import { Fragment, useId, useRef, useState, type PointerEvent } from 'react'
-import { apply, dashboard, updated, type Light, type Room } from '../contract.ts'
+import { Fragment, useId, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { apply, dashboard, switchAll, updated, type Light, type Room } from '../contract.ts'
 import { isSetupStep } from '../steps.ts'
 import {
   cut,
@@ -583,20 +583,33 @@ function LightRow(props: {
   )
 }
 
-/** The most rooms the card shows; with more, the last place is "+N more", which opens the body. */
-export const CARD_ROOMS = 4
+/** "Office 3 · Bedroom 2": the rooms with lights on, most lights first, each with its count. */
+export function litRoomsText(rooms: readonly Room[]): string {
+  return rooms
+    .filter((r) => r.type === 'Room' && r.lightsOn > 0)
+    .sort((a, b) => b.lightsOn - a.lightsOn)
+    .map((r) => `${r.name} ${String(r.lightsOn)}`)
+    .join(' · ')
+}
+
+const lightsWord = (n: number) => `${String(n)} ${n === 1 ? 'light' : 'lights'}`
 
 /**
- * The Lights card (ADR-0032): drawn in a glance slot's own window under this portal's token. Up to
- * four rooms in two columns, each its name and a switch that calls hue.apply as a row's switch
- * does, shown switched until the next dashboard says. With more rooms, three show
- * and "+N more" opens the body under the slot. No bridge, or it isn't answering: the widget's
- * words, plain (the slot's frame says "Needs setup" before this draws at all).
+ * The Lights card (ADR-0032): drawn in a glance slot's own window under this portal's token. How
+ * many lights are on, and in which rooms ("10 lights on", "Office 5 · Bedroom 3 · Living room 2");
+ * the words open the body under the slot, where each room has its switch. Beside them one switch
+ * for every light: off saves the lights that are on and turns them all off, on puts those back
+ * as they were (hue.switchAll). It shows switched until the next dashboard says. No bridge, or it
+ * isn't answering: the widget's words, plain (the slot's frame says "Needs setup" before this
+ * draws at all).
  */
 export function RoomsCard() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
   const { expand } = useSlotCard()
+  const change = useAction(switchAll, { invalidates: [dashboard] })
+  // What was asked, and the dashboard read it was asked against, as a room's switch keeps it.
+  const [asked, setAsked] = useState<{ on: boolean; at: number } | null>(null)
   // The last switch that failed, in the widget's error words, on one line.
   const [failed, setFailed] = useState<string | null>(null)
   const data = query.data
@@ -609,103 +622,54 @@ export function RoomsCard() {
         : 'Connecting…'
     return <p style={{ ...muted, fontSize: 12, margin: 0 }}>{words}</p>
   }
-  const rooms = data.rooms.filter((r) => r.type === 'Room')
-  if (rooms.length === 0) {
+  if (!data.rooms.some((r) => r.type === 'Room')) {
     return <p style={{ ...muted, fontSize: 12, margin: 0 }}>{COMPACT_STATE_TEXT.empty}</p>
   }
-  const more = rooms.length > CARD_ROOMS
-  const shown = more ? rooms.slice(0, CARD_ROOMS - 1) : rooms
+  const readAt = query.dataUpdatedAt
+  const anyOn = data.lightsOn > 0
+  const on = asked !== null && (change.isPending || asked.at === readAt) ? asked.on : anyOn
+  const headline = anyOn ? `${lightsWord(data.lightsOn)} on` : 'All lights off'
+  const detail = anyOn
+    ? litRoomsText(data.rooms)
+    : data.restorable > 0
+      ? `Switch on to bring ${lightsWord(data.restorable)} back`
+      : `${lightsWord(data.lightsTotal)}, none on`
+  const line: CSSProperties = {
+    display: 'block',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  }
   return (
-    <div style={{ minWidth: 0, overflow: 'hidden' }}>
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
-          columnGap: 14,
-          rowGap: 4,
-          minWidth: 0,
-        }}
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+      <button
+        type="button"
+        onClick={expand}
+        title={`${headline}: ${detail}`}
+        style={{ ...plain, flex: 1, minWidth: 0, textAlign: 'left', color: 'inherit' }}
       >
-        {shown.map((r) => (
-          <RoomSwitch key={r.id} room={r} readAt={query.dataUpdatedAt} onFailed={setFailed} />
-        ))}
-        {more && (
-          <button
-            type="button"
-            onClick={expand}
-            style={{ ...plain, ...muted, fontSize: 12, fontWeight: 600 }}
-          >
-            +{rooms.length - shown.length} more
-          </button>
+        <span style={{ ...line, fontSize: 13, fontWeight: 600 }}>{headline}</span>
+        {failed === null ? (
+          <span style={{ ...line, ...muted, fontSize: 12 }}>{detail}</span>
+        ) : (
+          <span role="alert" style={{ ...line, ...warn, fontSize: 12 }}>
+            {failed}
+          </span>
         )}
-      </div>
-      {failed !== null && (
-        <p
-          role="alert"
-          title={failed}
-          style={{
-            ...warn,
-            margin: '2px 0 0',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {failed}
-        </p>
-      )}
-    </div>
-  )
-}
-
-/**
- * One room on the card: its name and a switch through hue.apply. Its own action, so a click on
- * another room never loses this one's answer; the switch shows the asked state while the call is
- * out and until a dashboard read after it arrives, or goes back at once when the call fails.
- */
-function RoomSwitch(props: {
-  room: Room
-  /** When the dashboard was last read (the query's own time): it moves on every read. */
-  readAt: number
-  onFailed: (message: string | null) => void
-}) {
-  const { room: r, onFailed } = props
-  const change = useAction(apply, { invalidates: [dashboard] })
-  // What was asked, and the dashboard read it was asked against. Not kept against the room
-  // object: a read that finds the room unchanged keeps the same object (the query keeps equal
-  // data as it was), so a switch the bridge took but didn't carry out (its lights cut at the
-  // wall) would have shown the asked state for good.
-  const [asked, setAsked] = useState<{ on: boolean; at: number } | null>(null)
-  const on = asked !== null && (change.isPending || asked.at === props.readAt) ? asked.on : r.anyOn
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-      <span
-        title={r.name}
-        style={{
-          flex: 1,
-          minWidth: 0,
-          fontSize: 13,
-          fontWeight: 600,
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {r.name}
-      </span>
+      </button>
       <Toggle
         checked={on}
-        label={`${r.name} on`}
+        label="All lights on"
         onChange={(next) => {
-          setAsked({ on: next, at: props.readAt })
+          setAsked({ on: next, at: readAt })
           change.mutate(
-            { kind: 'room', id: r.id, on: next },
+            { on: next },
             {
               onSuccess: () => {
-                onFailed(null)
+                setFailed(null)
               },
               onError: (err) => {
-                onFailed(err.message)
+                setFailed(err.message)
                 setAsked(null)
               },
             },

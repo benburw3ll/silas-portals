@@ -8,6 +8,8 @@
 //   hue.motion and hue.buttonPressed for what is new since the last poll.
 // - Themes and animations (#938) live in themes.ts and effects.ts: the job hue.effects steps the
 //   running animations every second, and any other change to their lights ends them first.
+// - The Lights card's all-lights switch (hue.switchAll) saves the lights that are on in
+//   hue_all_off as it turns every light off, and puts them back as they were when switched on.
 // Logs carry counts, states and sensor ids only, never room, light or sensor names.
 import {
   ActionError,
@@ -47,6 +49,7 @@ import {
   startEffect,
   status,
   stopEffect,
+  switchAll,
   themes as themesList,
   unlock,
   unlockAll,
@@ -57,7 +60,7 @@ import { manifest } from '../manifest.ts'
 import { automations } from './automations.ts'
 import { dailyLine } from './daily.ts'
 import { createEffects, TICK_SCHEDULE } from './effects.ts'
-import { createLocks } from './lock.ts'
+import { createLocks, restoreBody, snapOf, SnapLightSchema } from './lock.ts'
 import { bridgeConfig, openBridge, type BridgeScene, type Fetch, type HueBridge } from './bridge.ts'
 import {
   dashboardOf,
@@ -81,8 +84,8 @@ import {
   type Scenes,
 } from './model.ts'
 import { miredsFor, xyFor } from './paint.ts'
-import { holds, onSince } from './schema.ts'
-import { roomLightIds, sendPaced } from './send.ts'
+import { allOff, holds, onSince, type SnapLight } from './schema.ts'
+import { LIGHT_ID, lightPut, roomLightIds, sendPaced } from './send.ts'
 import { createThemes, themePuts } from './themes.ts'
 
 /** A sensor's bridge id, as the v1 API numbers them. */
@@ -191,6 +194,8 @@ export function huePlugin(opts: HueOptions = {}) {
   const unknownCodes = new Set<string>()
   /** When `/sensors` was last read (ctx.now() ms): after a longer gap, the next read only keeps. */
   let sensorsReadAt = -Infinity
+  /** How many lights hue_all_off holds, read once and then kept by hue.switchAll; null unread. */
+  let restorable: number | null = null
 
   const bridgeFor = (ctx: PluginContext) => openBridge(ctx, fetchFn)
   const roomLocks = createLocks(bridgeFor)
@@ -434,6 +439,7 @@ export function huePlugin(opts: HueOptions = {}) {
       next.effects = await animations.running(ctx)
       lastFailure = err.code
     }
+    next.restorable = await restorableCount(ctx)
     last = next
     const json = JSON.stringify({ ...next, updatedAt: null })
     const at = ctx.now().getTime()
@@ -452,6 +458,24 @@ export function huePlugin(opts: HueOptions = {}) {
     }
     if (groups !== null) await checkAlerts(ctx, groups)
     return next
+  }
+
+  /** The lights the all-lights switch saved, as stored; a light that doesn't read is left out. */
+  async function savedLights(ctx: PluginContext): Promise<Record<string, SnapLight>> {
+    const [row] = await ctx.db.select().from(allOff).where(eq(allOff.id, 1))
+    const out: Record<string, SnapLight> = {}
+    const raw: unknown = row?.snapshot
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return out
+    for (const [id, value] of Object.entries(raw)) {
+      const parsed = SnapLightSchema.safeParse(value)
+      if (LIGHT_ID.test(id) && parsed.success) out[id] = snapOf(parsed.data)
+    }
+    return out
+  }
+
+  async function restorableCount(ctx: PluginContext): Promise<number> {
+    restorable ??= Object.keys(await savedLights(ctx)).length
+    return restorable
   }
 
   async function current(ctx: PluginContext): Promise<Dashboard> {
@@ -772,6 +796,66 @@ export function huePlugin(opts: HueOptions = {}) {
         const path = kind === 'room' ? `/groups/${id}/action` : `/lights/${id}/state`
         const error = await bridge.put(path, body)
         if (error !== null) throw new ActionError('bridge_refused', error, 422)
+        return await refresh(ctx)
+      }),
+
+      // The Lights card's all-lights switch. Off: the lights that are on (and reachable) are
+      // saved as they are, then every light goes off; with none on, an earlier save is kept, so
+      // on still brings back what was on. On: the saved lights are put back as they were, paced,
+      // and the save goes; with none saved, every light comes on.
+      implement(switchAll, async ({ on }, ctx) => {
+        const bridge = await bridgeFor(ctx)
+        if (!on) {
+          const lights = await bridge.lights()
+          const saved: Record<string, SnapLight> = {}
+          for (const [id, l] of Object.entries(lights)) {
+            if (LIGHT_ID.test(id) && l.state.on && l.state.reachable !== false) {
+              saved[id] = snapOf(l.state)
+            }
+          }
+          const count = Object.keys(saved).length
+          if (count > 0) {
+            const row = { snapshot: saved, at: ctx.now().toISOString() }
+            await ctx.db
+              .insert(allOff)
+              .values({ id: 1, ...row })
+              .onConflictDoUpdate({ target: allOff.id, set: row })
+            restorable = count
+          }
+          await animations.release(ctx, bridge, { room: '0' })
+          const error = await bridge.put('/groups/0/action', { on: false })
+          if (error !== null) throw new ActionError('bridge_refused', error, 422)
+          ctx.log.info({ saved: count }, 'all lights off')
+          return await refresh(ctx)
+        }
+        const saved = await savedLights(ctx)
+        const ids = Object.keys(saved)
+        if (ids.length === 0) {
+          await animations.release(ctx, bridge, { room: '0' })
+          const error = await bridge.put('/groups/0/action', { on: true })
+          if (error !== null) throw new ActionError('bridge_refused', error, 422)
+          ctx.log.info({ saved: 0 }, 'all lights on')
+          return await refresh(ctx)
+        }
+        const lights = await bridge.lights()
+        const known = ids.filter((id) => lights[id] !== undefined)
+        await animations.release(ctx, bridge, { lights: known })
+        const puts = known.flatMap((id) => {
+          const snap = saved[id]
+          return snap === undefined ? [] : [lightPut(id, restoreBody({ ...snap, on: true }))]
+        })
+        const refused = await sendPaced(bridge, puts, sleep)
+        // Every write refused: the save stays, so the switch can try again.
+        if (puts.length > 0 && refused === puts.length) {
+          throw new ActionError(
+            'bridge_refused',
+            "The Hue bridge didn't turn the lights back on.",
+            422,
+          )
+        }
+        await ctx.db.delete(allOff).where(eq(allOff.id, 1))
+        restorable = 0
+        ctx.log.info({ lights: puts.length, refused }, 'all lights back')
         return await refresh(ctx)
       }),
 

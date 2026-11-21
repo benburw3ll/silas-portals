@@ -4,6 +4,7 @@
 // hue_locks and hue_lock_rooms: room and set locks with their snapshots (#489, #642).
 // hue_kept_lights: saved states a lock's restore gave up on, until put back or a week (#656).
 // hue_themes: the owner's own light themes; hue_effects: running animations (#938).
+// hue_all_off: the lights the all-lights switch turned off, to put back as they were.
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 export const onSince = sqliteTable('hue_onsince', {
@@ -136,6 +137,20 @@ export interface EffectState {
   /** breathe: no light was on when it started, so it turns the room on. */
   wake?: boolean
 }
+
+/**
+ * The lights the all-lights switch turned off: one row, the lights that were on as they were
+ * then, as JSON `{ "<light id>": SnapLight }`, so switching it back on puts them back as they
+ * were. Written when the switch turns lights off, gone once it puts them back. Ids, a time and
+ * the lights' own states only.
+ */
+export const allOff = sqliteTable('hue_all_off', {
+  /** Always 1. */
+  id: integer('id').primaryKey(),
+  snapshot: text('snapshot', { mode: 'json' }).$type<Record<string, SnapLight>>().notNull(),
+  /** UTC: when the switch turned them off. */
+  at: text('at').notNull(),
+})
 
 /**
  * A room's running animation (#938): one row per room or zone ("0" is every light), until it is
