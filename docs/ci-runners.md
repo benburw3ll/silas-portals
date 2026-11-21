@@ -9,28 +9,28 @@ The switch is the repo variable `CI_RUNNER` (`.github/workflows/ci.yml`, its hea
 
 ## What a runner is
 
-- **Name and label:** `silas-pc-1`, `silas-pc-2`, … each with the label `silas`. Several runners on the one PC let the jobs of a PR run side by side.
-- **One folder per runner** (for example `C:\ghr\r1`, `C:\ghr\r2`, … under one runners' folder), each with its own copy of the runner, run as a Windows service.
-- **On the PATH its service sees:** pnpm 12, gitleaks (the `secrets` job runs it instead of the docker image), cargo-deny (the `rust-advisories` job), and rustup, which installs the shell's pinned toolchain from `apps/desktop/src-tauri/rust-toolchain.toml`, with the VS Build Tools C++ workload. CI's jobs get Node from `setup-node` (the version in `.node-version`), but `profile-watchtower.yml` has no such step and runs the `node` on that PATH, so Node goes there too, with Git for Windows (Git Bash and ssh).
-- **Env per runner** (the `.env` file in the runner's folder): `SILAS_E2E_PORT`, a different port on each runner, since the UI smoke of several runners runs on one machine; `SILAS_E2E_CHANNEL=msedge`, so the UI smoke uses the installed Edge (`apps/ui/playwright.config.ts`).
+- **Name and label:** `silas-pc-1` to `silas-pc-6`, each with the label `silas`, registered to this repo. Several runners on the one PC let the jobs of a PR run side by side. The owner's other repos have runners of their own in the same folder (`h1`, `h2` for houseweaver, `b1`, `b2` for the organization's repos); they never take this repo's jobs.
+- **One folder per runner** under the owner's runners' folder, `%USERPROFILE%\ghr` (`r1` to `r6`), each with its own copy of the runner. Each is started at logon by its own scheduled task (`Silas Portals CI runner N`, which reads "Ready" while its runner runs), not as a Windows service: `--runasservice` needs an admin terminal. The folder's `start.cmd` puts Git Bash, `ghr\tools` and npm's global folder on the runner's PATH.
+- **On the PATH the runner sees:** pnpm 12, gitleaks (the `secrets` job runs it instead of the docker image), cargo-deny (the `rust-advisories` job), and rustup, which installs the shell's pinned toolchain from `apps/desktop/src-tauri/rust-toolchain.toml`, with the VS Build Tools C++ workload. CI's jobs get Node from `setup-node` (the version in `.node-version`), but `profile-watchtower.yml` has no such step and runs the `node` on that PATH, so Node goes there too, with Git for Windows (Git Bash and ssh).
+- **Env per runner** (the `.env` file in the runner's folder): `SILAS_E2E_PORT`, a different port on each runner, since the UI smoke of several runners runs on one machine; `SILAS_E2E_CHANNEL=msedge`, so the UI smoke uses the installed Edge (`apps/ui/playwright.config.ts`); `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD`, so `pnpm install` doesn't fetch Chromium.
 - **A kept workspace:** each job checks out with `clean: false` and then runs `git clean -ffdx -e node_modules -e target`, so `node_modules` and the Rust target stay between runs and `pnpm install` only tops them up. The checkout's own clean failed on long paths under `node_modules` and re-cloned every job (2026-11-20).
 - **Job names:** the `empty home` job runs on the runners only, so it is named `empty home (silas)` instead of `empty home (ubuntu-latest)` and `empty home (windows-latest)`.
 
 ## Two traps
 
 - **Never turn `Swatinem/rust-cache` back on for self-hosted runners, nor its `cache-bin`.** Its save step deletes every file that was in `~/.cargo/bin` when the job started; on runners that share the owner's home, that is the owner's rustup and cargo launchers (gone twice on 2026-11-08). `ci.yml` skips the action when `CI_RUNNER` is set and keeps `cache-bin: 'false'` for GitHub's runners.
-- **The console windows.** Windows hands some of a job's console programs to Windows Terminal, which opens a window for each on the owner's desktop. Closing one kills the CI step inside it. `scripts/ci/hide-ci-windows.ps1` hides them instead: it touches only windows of a Windows Terminal that Windows started itself whose title is a path inside the runners' folder, and runs until the file `stop-hide-ci-windows` exists in that folder or its PowerShell process ends.
+- **The console windows.** Windows hands some of a job's console programs to Windows Terminal, which opens a window for each on the owner's desktop. Closing one kills the CI step inside it. `scripts/ci/hide-ci-windows.ps1` hides them instead: it touches only windows of a Windows Terminal that Windows started itself whose title is a path inside the runners' folder, and runs until the file `stop-hide-ci-windows` exists in that folder or its PowerShell process ends. The machine's own copy, `%USERPROFILE%\ghr\hide-ci-windows.ps1`, covers every runner folder there (`r`, `h` and `b`), watches for 12 hours by default (`-Until <time>`) and logs to `hide-ci-windows.log` beside it.
 
 ## Who does what
 
 ### The owner's steps
 
-These are the owner's, on the owner's PC; a session never registers a runner.
+These are the owner's, on the owner's PC; a session never registers a runner. The exact commands (folders, the scheduled task, re-registering a runner that went offline for days) are in the user-level `ci-runners` skill, `references/setup.md`; its `scripts/runners-status.sh benburw3ll/silas-portals` shows the runners, `CI_RUNNER` and the recent runs without changing anything.
 
 1. **Get a registration token** (valid for an hour): `gh api -X POST repos/benburw3ll/silas-portals/actions/runners/registration-token --jq .token`.
-2. **Register each runner** in an admin terminal: download the Windows x64 runner from the repo's Settings → Actions → Runners → New self-hosted runner into its own folder, then in that folder `config.cmd --url https://github.com/benburw3ll/silas-portals --token <registration token> --name silas-pc-N --labels silas --unattended --runasservice`.
-3. **Install the tools** above on the PATH the runner's service sees, and restart the service after a change.
-4. **Set the per-runner env** in each runner's `.env` file (`SILAS_E2E_PORT=<a port of its own>`, `SILAS_E2E_CHANNEL=msedge`), and restart the service.
+2. **Register each runner** in a normal terminal: unpack the Windows x64 runner into its own folder under `%USERPROFILE%\ghr`, copy `start.cmd` from an existing runner's folder, then in the new folder `config.cmd --url https://github.com/benburw3ll/silas-portals --token <registration token> --name silas-pc-N --labels silas --unattended` (never `--runasservice`).
+3. **Start it at logon** with a scheduled task of its own (`Silas Portals CI runner N`) that runs the folder's `start.cmd`, then start the task once.
+4. **Install the tools** above on the PATH the runner sees, **set the per-runner env** in its `.env` file (`SILAS_E2E_PORT=<a port of its own>`, `SILAS_E2E_CHANNEL=msedge`, `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`), and restart the runner after a change (end its task's runner process, then start the task).
 5. **Start the hide script before a run**, in a PowerShell window that stays open: `powershell -ExecutionPolicy Bypass -File scripts\ci\hide-ci-windows.ps1 -RunnersFolder <the runners' folder>` (`-List` shows what it would hide and does nothing). To stop it, create `stop-hide-ci-windows` in the runners' folder or close that window; the next start deletes that file. Start it as the same user and elevation as the runners' terminals, or it can't read their command lines and hides nothing (`-List` shows it).
 
 ### A session's steps
