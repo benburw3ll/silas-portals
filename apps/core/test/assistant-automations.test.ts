@@ -92,7 +92,9 @@ describe('assistant.automations (#292)', () => {
           {
             action: 'zorbulon.paint',
             may: 'ask',
-            step: expect.stringContaining('masters set zorbulon may.zorbulon.paint=auto'),
+            step: expect.stringContaining(
+              'masters set zorbulon may.zorbulon.paint=auto',
+            ) as unknown,
           },
         ],
       },
