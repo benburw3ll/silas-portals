@@ -446,6 +446,11 @@ export const nudges = sqliteTable(
     lockRoom: text('lock_room'),
     lockLights: text('lock_lights'),
     unlockAction: text('unlock_action'),
+    /**
+     * When the lock action answered that it held the lights (#685); null while none did. The end's
+     * `lockedSeconds` counts from here, so a run whose lock step was skipped held nothing.
+     */
+    lockedAt: text('locked_at'),
     outcome: text('outcome', { enum: NUDGE_OUTCOMES }),
     endedBy: text('ended_by', { enum: NUDGE_ENDS }),
     endedAt: text('ended_at'),

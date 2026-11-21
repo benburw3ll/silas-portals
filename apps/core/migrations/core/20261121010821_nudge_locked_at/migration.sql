@@ -1,0 +1,1 @@
+ALTER TABLE `nudges` ADD `locked_at` text;

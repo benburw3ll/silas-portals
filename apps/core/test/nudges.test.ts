@@ -234,8 +234,31 @@ describe('the lock ladder', () => {
       outcome: 'acted',
       by: 'event',
       seconds: 3.5 * 3600,
+      lockedSeconds: 3.5 * 3600,
       at: '2030-01-03T00:30:00.000Z',
     })
+  })
+
+  it('counts the seconds a lock held, and 0 when the lock step was skipped (#685)', async () => {
+    const { t, seen } = await started()
+    at('10:25')
+    await t.nudges?.press('example.noteDue', DAY, 'done')
+    await ended(t, 'acted', 'button')
+    expect(seen.at(-1)?.payload).toMatchObject({ seconds: 1500, lockedSeconds: 1500 })
+
+    fakeLights.reset()
+    at('10:00')
+    const skipped = await setup({ settings: { cueOn: false } })
+    await skipped.masters.update(examplePlugin, { may: { 'example.fakeLock': 'ask' } })
+    const heard = events(skipped)
+    await tick(skipped)
+    expect(lights('lock')).toEqual([])
+    at('10:40')
+    await skipped.nudges?.press('example.noteDue', DAY, 'done')
+    await vi.waitFor(async () => {
+      expect(await row(skipped, 'example.noteDue')).toMatchObject({ state: 'ended' })
+    })
+    expect(heard.at(-1)?.payload).toMatchObject({ seconds: 2400, lockedSeconds: 0 })
   })
 
   it('does not end by its event while met is false', async () => {
