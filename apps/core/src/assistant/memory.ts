@@ -9,10 +9,15 @@
 // shares one budget between them (`memoryTurns` × 2 rows, a note being one): the last question
 // and answer and the notes since always come, then the newest of the rest. Turns a burst hides
 // come back once its notes expire.
+//
+// An answer keeps core's record of what its tools did beside it (`ran`: names and outcomes,
+// never inputs or results), and the next question carries it (notes.ts). Without it Silas saw
+// its own "moved" with no proof, took it back and promised to check later.
 import { AI_MODELS, type AiModel } from '@silas/sdk'
 import { and, desc, eq, isNotNull, lt, ne, notInArray, or } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { assistantMessages, settings } from '../db/schema/core.ts'
+import type { ToolRun } from './loop.ts'
 import { NOTE_TTL_MS } from './notes.ts'
 import type { LastRoute } from './route.ts'
 
@@ -21,12 +26,17 @@ export interface Remembered {
   text: string
 }
 
+/** One tool call of a remembered answer: its name as Claude knows it, and what it came to. */
+export type KeptRun = Pick<ToolRun, 'tool' | 'writes' | 'outcome'>
+
 /** A row of chat memory: a question, an answer or a note of what was sent (#208). */
 export interface Kept {
   id: number
   role: 'user' | 'assistant' | 'note'
   text: string
   at: Date
+  /** On an answer: what its tools did, in order; absent when none ran or the row is older. */
+  ran?: readonly KeptRun[]
 }
 
 const ASKS = { owner: 'assistant', key: 'asks' } as const
@@ -41,6 +51,23 @@ const chatOf = (channel: string, chat: string) =>
   and(eq(assistantMessages.channel, channel), eq(assistantMessages.chat, chat))
 
 const isNote = (r: { role: string }): boolean => r.role === 'note'
+
+/** More tool calls than a turn makes (6 rounds of a few each), so a record keeps them all. */
+const MAX_RUNS = 40
+
+const OUTCOMES: ReadonlySet<unknown> = new Set(['done', 'failed', 'unsure'])
+
+/** A stored record as a list of runs, skipping anything that isn't one. */
+function keptRuns(value: unknown): KeptRun[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((r: unknown): KeptRun[] => {
+    if (typeof r !== 'object' || r === null) return []
+    const { tool, writes, outcome } = r as Record<string, unknown>
+    return typeof tool === 'string' && typeof writes === 'boolean' && OUTCOMES.has(outcome)
+      ? [{ tool, writes, outcome: outcome as KeptRun['outcome'] }]
+      : []
+  })
+}
 
 /**
  * What a read gives of a chat (`rows` newest first), oldest first: of its last `turns` questions
@@ -91,12 +118,16 @@ export class ChatMemory {
         role: assistantMessages.role,
         text: assistantMessages.text,
         at: assistantMessages.at,
+        ran: assistantMessages.ran,
       })
       .from(assistantMessages)
       .where(chatOf(channel, chat))
       .orderBy(desc(assistantMessages.id))
       .limit(READ_ROWS)
-    return rows.map((r) => ({ ...r, at: new Date(r.at) }))
+    return rows.map(({ ran, ...r }) => {
+      const kept = keptRuns(ran)
+      return { ...r, at: new Date(r.at), ...(kept.length === 0 ? {} : { ran: kept }) }
+    })
   }
 
   /**
@@ -109,8 +140,9 @@ export class ChatMemory {
   }
 
   /**
-   * Keeps one question and its answer, with the portals the turn used (#140), then forgets all
-   * but the last `turns` of the chat's questions and answers. Notes are left alone.
+   * Keeps one question and its answer, with the portals the turn used (#140) and what its tools
+   * did, then forgets all but the last `turns` of the chat's questions and answers. Notes are
+   * left alone.
    */
   async remember(
     channel: string,
@@ -120,9 +152,13 @@ export class ChatMemory {
     turns: number,
     at: Date,
     portals: readonly string[] = [],
+    ran: readonly KeptRun[] = [],
   ): Promise<void> {
     const where = and(chatOf(channel, chat), ne(assistantMessages.role, 'note'))
     const iso = at.toISOString()
+    const runs = ran
+      .slice(0, MAX_RUNS)
+      .map(({ tool, writes, outcome }) => ({ tool, writes, outcome }))
     await this.#db.orm.insert(assistantMessages).values([
       { channel, chat, role: 'user', text: question, at: iso },
       {
@@ -132,6 +168,7 @@ export class ChatMemory {
         text: answer,
         at: iso,
         portals: portals.length === 0 ? null : [...portals],
+        ran: runs.length === 0 ? null : runs,
       },
     ])
     // The trim is safe to repeat, so it needs no transaction with the insert.
