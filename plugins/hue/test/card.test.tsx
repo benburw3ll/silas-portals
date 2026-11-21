@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// The Lights card in a glance slot (ADR-0032): how many lights are on and in which rooms, one
-// all-lights switch through hue.switchAll, the words opening the body through the slot's expand,
-// and the widget's words when the bridge isn't answering. Invented rooms only.
+// The Lights card in a glance slot (ADR-0032): every room as a pill that is its switch, through
+// hue.apply, a power button for every light through hue.switchAll, and the widget's words when
+// the bridge isn't answering. Invented rooms only.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
@@ -9,31 +9,31 @@ import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { SlotCardContext } from '@silas/ui'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
-import { dashboard, switchAll } from '../contract.ts'
+import { apply, dashboard, switchAll } from '../contract.ts'
 import { cards } from '../ui/index.tsx'
 
 type Dash = z.input<typeof dashboard.output>
 
-const room = (n: number, letter: string, lightsOn: number) => ({
+const room = (n: number, letter: string, on: boolean) => ({
   id: String(n),
   name: `Example Room ${letter}`,
   type: 'Room' as const,
-  anyOn: lightsOn > 0,
-  allOn: false,
+  anyOn: on,
+  allOn: on,
   bri: 200,
-  lightsOn,
-  lightsTotal: 4,
+  lightsOn: on ? 1 : 0,
+  lightsTotal: 1,
   onSince: null,
-  colors: [],
+  colors: on ? ['#ffd6a0'] : [],
   lights: [],
   scenes: [],
 })
 
-/** Rooms A, B and C with 2, 0 and 3 lights on. */
+/** Rooms A to C; A is on. */
 const dash = (error: string | null = null): Dash => ({
-  rooms: error === null ? [room(1, 'A', 2), room(2, 'B', 0), room(3, 'C', 3)] : [],
-  lightsOn: 5,
-  lightsTotal: 12,
+  rooms: error === null ? [room(1, 'A', true), room(2, 'B', false), room(3, 'C', false)] : [],
+  lightsOn: 1,
+  lightsTotal: 3,
   error,
   updatedAt: '2026-01-01T12:00:00.000Z',
 })
@@ -46,57 +46,78 @@ afterEach(() => {
 
 function show(answer: Dash, refuse = false) {
   let state = answer
+  const refused = () =>
+    new MockActionError('bridge_unreachable', "The Hue bridge didn't answer.", 503)
   const mock = new MockCore()
     .handle(dashboard, () => state)
-    .handle(switchAll, ({ on }) => {
-      if (refuse)
-        throw new MockActionError('bridge_unreachable', "The Hue bridge didn't answer.", 503)
-      state = on
-        ? dash()
-        : {
-            ...state,
-            rooms: state.rooms.map((r) => ({ ...r, anyOn: false, lightsOn: 0 })),
-            lightsOn: 0,
-            restorable: 5,
-          }
+    .handle(apply, (input) => {
+      if (refuse) throw refused()
+      state = {
+        ...state,
+        rooms: state.rooms.map((r) => (r.id === input.id ? { ...r, anyOn: input.on === true } : r)),
+      }
       return state
     })
-  let expanded = 0
-  const slot = {
-    expand: () => {
-      expanded++
-    },
-  }
+    .handle(switchAll, ({ on }) => {
+      if (refuse) throw refused()
+      state = {
+        ...state,
+        rooms: state.rooms.map((r) => ({ ...r, anyOn: on && r.id === '1' })),
+        lightsOn: on ? 1 : 0,
+        restorable: on ? 0 : 1,
+      }
+      return state
+    })
   client = mock.client({ plugin: 'hue' })
   render(
     <CoreProvider client={client}>
-      <SlotCardContext.Provider value={slot}>
+      <SlotCardContext.Provider value={{ expand: () => undefined }}>
         <cards.rooms />
       </SlotCardContext.Provider>
     </CoreProvider>,
   )
-  return { mock, expanded: () => expanded }
+  return { mock }
 }
 
-const allSwitch = () => screen.getByRole('switch', { name: 'All lights on' })
+const pill = (letter: string) => screen.getByRole('switch', { name: `Example Room ${letter} on` })
+const checked = (el: HTMLElement) => el.getAttribute('aria-checked')
 
 describe('the Lights card', () => {
-  it('says how many lights are on, room by room, most first', async () => {
-    show(dash())
-    await screen.findByText('5 lights on')
-    expect(screen.getByText('Example Room C 3 · Example Room A 2')).toBeTruthy()
-    expect(allSwitch().getAttribute('aria-checked')).toBe('true')
+  it('shows every room, on or off, and switches one through hue.apply', async () => {
+    const { mock } = show(dash())
+    await screen.findByText('Example Room C')
+    expect([checked(pill('A')), checked(pill('B')), checked(pill('C'))]).toEqual([
+      'true',
+      'false',
+      'false',
+    ])
+    fireEvent.click(pill('B'))
+    await waitFor(() => {
+      expect(checked(pill('B'))).toBe('true')
+    })
+    fireEvent.click(pill('A'))
+    await waitFor(() => {
+      expect(checked(pill('A'))).toBe('false')
+    })
+    expect(mock.calls.filter((c) => c.action === 'hue.apply').map((c) => c.input)).toEqual([
+      { kind: 'room', id: '2', on: true },
+      { kind: 'room', id: '1', on: false },
+    ])
   })
 
-  it('turns every light off and back through hue.switchAll', async () => {
+  it('turns every light off and back with the power button', async () => {
     const { mock } = show(dash())
-    await screen.findByText('5 lights on')
-    fireEvent.click(allSwitch())
-    await screen.findByText('All lights off')
-    expect(screen.getByText('Switch on to bring 5 lights back')).toBeTruthy()
-    expect(allSwitch().getAttribute('aria-checked')).toBe('false')
-    fireEvent.click(allSwitch())
-    await screen.findByText('5 lights on')
+    await screen.findByText('Example Room A')
+    const power = screen.getByRole('switch', { name: 'All lights on' })
+    fireEvent.click(power)
+    await waitFor(() => {
+      expect(checked(pill('A'))).toBe('false')
+    })
+    expect(power.getAttribute('title')).toBe('Bring 1 light back as they were')
+    fireEvent.click(power)
+    await waitFor(() => {
+      expect(checked(pill('A'))).toBe('true')
+    })
     expect(mock.calls.filter((c) => c.action === 'hue.switchAll').map((c) => c.input)).toEqual([
       { on: false },
       { on: true },
@@ -105,19 +126,13 @@ describe('the Lights card', () => {
 
   it('puts a refused switch back and says why on one line', async () => {
     show(dash(), true)
-    await screen.findByText('5 lights on')
-    fireEvent.click(allSwitch())
+    await screen.findByText('Example Room B')
+    fireEvent.click(pill('B'))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe("The Hue bridge didn't answer.")
     await waitFor(() => {
-      expect(allSwitch().getAttribute('aria-checked')).toBe('true')
+      expect(checked(pill('B'))).toBe('false')
     })
-  })
-
-  it('opens the body under the slot from its words', async () => {
-    const card = show(dash())
-    fireEvent.click(await screen.findByText('5 lights on'))
-    expect(card.expanded()).toBe(1)
   })
 
   it("says the widget's words when the bridge isn't answering", async () => {
