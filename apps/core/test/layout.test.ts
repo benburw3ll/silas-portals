@@ -6,7 +6,7 @@ import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { SCENE } from '../src/auth/scopes.ts'
 import { startCore } from '../src/core.ts'
-import { layoutLocks, layoutPositions, settings } from '../src/db/schema/core.ts'
+import { settings } from '../src/db/schema/core.ts'
 import { SCENE_CHANGED } from '../src/events/core-events.ts'
 import { DEFAULT_SCENE } from '../src/layout/settings.ts'
 import { LayoutError, LayoutStore, setScenePart } from '../src/layout/store.ts'
@@ -32,23 +32,19 @@ async function writeRow(db: Db, key: string, value: unknown): Promise<void> {
     .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value, updatedAt } })
 }
 
-/** Every layout row, settings and widget windows' tables alike, to prove a read or a refusal left them. */
+/** Every layout row, to prove a read or a refusal left them. */
 async function allRows(db: Db): Promise<unknown> {
   const rows = await db.orm.select().from(settings)
   return {
     settings: rows.filter((r) => r.owner === 'layout').sort((a, b) => a.key.localeCompare(b.key)),
-    positions: await db.orm.select().from(layoutPositions),
-    locks: await db.orm.select().from(layoutLocks),
   }
 }
 
-/** What widget windows left in a home before ADR-0039 (#294, #295), all synthetic. */
+/**
+ * Rows like those widget windows left before ADR-0039 (#294, #295), all synthetic: the fossils
+ * migration deletes them from a real home, and a read or a refusal still never touches them.
+ */
 async function writeWindowsRows(db: Db): Promise<void> {
-  const updatedAt = '2026-11-08T00:00:00.000Z'
-  await db.orm
-    .insert(layoutPositions)
-    .values({ setup: 's1', widget: 'usage', monitor: 'm1', x: 1, y: 2, updatedAt })
-  await db.orm.insert(layoutLocks).values({ widget: 'usage', locked: false, updatedAt })
   await writeRow(db, 'dock', { monitor: 'primary', edge: 'left', gap: 4 })
   await writeRow(db, 'sizes', { usage: { w: 100, h: 50 } })
   await writeRow(db, 'order', ['zorbulon', 'example'])

@@ -88,30 +88,8 @@ export const aiUsage = sqliteTable(
   (t) => [index('ai_usage_day').on(t.day)],
 )
 
-/**
- * Where each widget window sat (M2.5): one row per widget for each set of connected monitors.
- * Left from the widget windows (ADR-0039): nothing writes it now; kept so older homes migrate and
- * restore.
- */
-export const layoutPositions = sqliteTable(
-  'layout_positions',
-  {
-    setup: text('setup').notNull(),
-    widget: text('widget').notNull(),
-    monitor: text('monitor').notNull(),
-    x: real('x').notNull(),
-    y: real('y').notNull(),
-    updatedAt: text('updated_at').notNull(),
-  },
-  (t) => [primaryKey({ columns: [t.setup, t.widget] })],
-)
-
-/** A widget window's lock (v0.1's pin). Left from the widget windows (ADR-0039): nothing writes it now. */
-export const layoutLocks = sqliteTable('layout_locks', {
-  widget: text('widget').primaryKey(),
-  locked: integer('locked', { mode: 'boolean' }).notNull(),
-  updatedAt: text('updated_at').notNull(),
-})
+// The widget windows' places and locks (`layout_positions`, `layout_locks`) went with the widget
+// windows (ADR-0039); the fossils migration drops them.
 
 /**
  * The assistant's chat memory (ADR-0011): the last few questions and answers per chat, as text

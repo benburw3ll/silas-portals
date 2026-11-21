@@ -75,6 +75,7 @@ const BOOKKEEPING = new Set([
   'jobs',
   'tokens',
   'telegram_updates',
+  // Dropped by the fossils migration; a snapshot from before it still has them.
   'layout_positions',
   'layout_locks',
   'confirms',
