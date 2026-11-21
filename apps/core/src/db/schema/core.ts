@@ -114,6 +114,15 @@ export const assistantMessages = sqliteTable(
      * from before.
      */
     portals: text('portals', { mode: 'json' }).$type<string[]>(),
+    /**
+     * On an answer: what each tool call of its turn came to, in order (the tool's name, whether
+     * it writes, and done, failed or unsure), so the next turn knows a write went through. Names
+     * and outcomes only, never an input or a result. Null when no tool ran, on questions and
+     * notes, and on rows from before.
+     */
+    ran: text('ran', { mode: 'json' }).$type<
+      { tool: string; writes: boolean; outcome: 'done' | 'failed' | 'unsure' }[]
+    >(),
   },
   (t) => [index('assistant_messages_chat').on(t.channel, t.chat, t.id)],
 )

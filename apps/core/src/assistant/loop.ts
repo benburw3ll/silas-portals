@@ -11,6 +11,10 @@
 //
 // A caller may hear the answer as it is written (`onProgress`, #210): each round's text as the
 // API streams it, and the portals whose tools run in between. It is the same call either way.
+//
+// Silas can't come back to a conversation on its own, so an answer that promises to check or
+// get back later (`promisesLater`) goes back to Claude once, with tools still allowed,
+// to do that check now and answer again. The owner only ever gets the answer after it.
 import type Anthropic from '@anthropic-ai/sdk'
 import { ActionError, NOT_SET_UP, type AiImageType, type AiModel } from '@silas/sdk'
 import { z } from 'zod'
@@ -181,6 +185,29 @@ export function earlyEndText(why: string, ran: readonly ToolRun[]): string {
   ].join('\n')
 }
 
+/**
+ * A promise to check, confirm or get back to something later: "I'll check the plan to make sure
+ * it saved", "let me verify". Never "I'll check it off" or "I'll check in", which are things a
+ * portal does. Matched on the whole answer; a false match only costs one more round.
+ */
+const LATER = new RegExp(
+  String.raw`\b(?:i['’]ll|i will|i['’]m going to|i am going to|let me)\s+` +
+    String.raw`(?:(?:now|just|quickly|also|first|then|still|go|and)\s+)*` +
+    String.raw`(?:double[- ]check|re-?check|check(?!\s+in\b)(?!\s+(?:\S+\s+){0,2}off\b)|verify|confirm|look into|make sure|find out|get back|come back|follow up|report back|circle back)\b`,
+  'i',
+)
+
+/** Whether an answer promises a check or a reply later, which can never come. */
+export const promisesLater = (text: string): boolean => LATER.test(text)
+
+/** What Claude gets when its answer promised a later check: one more go, with tools. */
+export const CHECK_NOW =
+  "[From core, not the owner: your answer says you'll check, confirm or get back to something " +
+  "later, but you can't come back to this conversation on your own. (A nudge or reminder a " +
+  'portal sends at a set time still goes out: keep that.) Do any other check now with your ' +
+  'tools, then give your whole answer again with what you found. If it waits on something only ' +
+  'the owner can tell you, say what you need instead.]'
+
 /** The reason core's own stop paths abort with (the Telegram service and the plugin host). */
 const CORE_STOPPING = 'core is stopping'
 
@@ -245,6 +272,8 @@ export async function runTurn(
   const confirms: TurnConfirm[] = []
   const hold = input.hold ?? null
   let usd = 0
+  /** The answer went back once for promising a later check: the next one stands. */
+  let sentBack = false
 
   /** The result, with the held calls when there are any. */
   const ended = (r: TurnResult): TurnResult => ({
@@ -477,6 +506,20 @@ export async function runTurn(
     if (reply.stopReason === 'pause_turn' && round < TOOL_ROUNDS) continue
     if (calls.length === 0 || round >= TOOL_ROUNDS) {
       const text = textOf(reply.content) || '(no answer)'
+      // A promise to check later is checked now: once, and only while a round may still call
+      // a tool and another may answer.
+      if (
+        calls.length === 0 &&
+        !sentBack &&
+        reply.stopReason === 'end_turn' &&
+        round + 1 < TOOL_ROUNDS &&
+        promisesLater(text)
+      ) {
+        sentBack = true
+        deps.log.info({ rounds }, 'the answer promised a later check: sent back to check now')
+        messages.push({ role: 'user', content: CHECK_NOW })
+        continue
+      }
       return ended(
         reply.stopReason === 'max_tokens'
           ? { text: `${text} …(cut short)`, tools: used, rounds, usd, stop: 'cut-short', ran }

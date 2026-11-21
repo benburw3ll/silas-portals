@@ -428,8 +428,9 @@ export class Assistant {
             sent.photo = true
             await send(photo, caption)
           }
-    // What Silas sent outside a turn (#208): before the message that followed it, or this one's.
-    const { history, sent: noted } = withNotes(
+    // What the last answer's tools did, and what Silas sent outside a turn (#208): before the
+    // message that followed them, or this one's.
+    const { history, before: noted } = withNotes(
       await this.#memory.recent(channel, chat, turns, at),
       (d) => clockTime(d, profile.timeZone, at),
       (d) => sentStamp(d, at, profile.timeZone),
@@ -517,6 +518,7 @@ export class Assistant {
         turns,
         at,
         leftForFollowUp(picked, calledPortals(input.prompt.groups, result.tools)),
+        result.ran,
       )
       // Only a real signal starts the sticky window: never a sticky turn (it would renew
       // itself) or a model picked in "Try it".

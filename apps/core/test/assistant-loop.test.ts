@@ -14,8 +14,9 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
-import { TOOL_ROUNDS } from '../src/assistant/loop.ts'
+import { CHECK_NOW, promisesLater, TOOL_ROUNDS } from '../src/assistant/loop.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
+import { RAN_HEAD } from '../src/assistant/notes.ts'
 import { NEEDS_SETUP, sentStamp } from '../src/assistant/prompt.ts'
 import { startCore } from '../src/core.ts'
 import { tempHome, testApp, testConfig } from './helpers.ts'
@@ -237,6 +238,36 @@ describe('the tool loop', () => {
     // The same prompt and tools on every round, so the cache and thinking hold.
     expect(second?.system).toEqual(first?.system)
     expect(second?.tools).toEqual(first?.tools)
+  })
+
+  it('sends an answer that promises a later check back once, to check now', async () => {
+    const t = await appWith(
+      script(
+        { text: "The hall is on. I'll check the lights to make sure it saved." },
+        { content: [use('lights_status')] },
+        { text: 'Checked: the kitchen is on.' },
+      ),
+    )
+    expect(await ask(t, 'hall on')).toMatchObject({
+      text: 'Checked: the kitchen is on.',
+      stop: 'answered',
+      rounds: 3,
+      tools: ['lights_status'],
+    })
+    expect(t.fakeAi.requests[1]?.messages.at(-1)).toEqual({ role: 'user', content: CHECK_NOW })
+    expect(t.fakeAi.requests[1]?.tool_choice).toEqual({ type: 'auto' })
+
+    // Once only: a second promise is the answer.
+    const again = await appWith(() => ({ text: 'Let me get back to you on that.' }))
+    expect(await ask(again, 'hall on')).toMatchObject({ rounds: 2, stop: 'answered' })
+    expect(again.fakeAi.requests).toHaveLength(2)
+
+    expect(promisesLater('I’ll check the plan to make sure it saved.')).toBe(true)
+    expect(promisesLater('Let me verify that for you.')).toBe(true)
+    // What a portal does, or what waits on the owner's next message, is no promise to come back.
+    expect(promisesLater("Tell me what you've had and I'll tick it off.")).toBe(false)
+    expect(promisesLater("Tell me when you're done and I'll check them off.")).toBe(false)
+    expect(promisesLater("I'll check in at 8 PM, as the plan says.")).toBe(false)
   })
 
   it(`stops tools after ${String(TOOL_ROUNDS)} rounds and asks for an answer without them`, async () => {
@@ -592,6 +623,35 @@ describe('chat memory and limits', () => {
         content: expect.stringMatching(/^\[Now: [^\]]+, via the hub\]\nthanks$/) as unknown,
       },
     ])
+  })
+
+  it("carries core's record of what an answer's tools did into the next message", async () => {
+    const t = await appWith(
+      script(
+        { content: [use('lights_set', { room: 'hall', on: true }), use('lights_status')] },
+        { text: 'The hall is on.' },
+      ),
+    )
+    await ask(t, 'hall on')
+    await ask(t, 'did that save?')
+    const record = `${RAN_HEAD} lights_set (a change): done; lights_status (a read): done.]`
+    expect(t.fakeAi.requests.at(-1)?.messages.at(-1)?.content).toEqual(
+      expect.stringMatching(/^\[Now: [^\]]+, via the hub\]\n/),
+    )
+    expect(t.fakeAi.requests.at(-1)?.messages.at(-1)?.content).toContain(
+      `\n${record}\n[The message:]\ndid that save?`,
+    )
+    // Kept in memory: the next turn still has it before that question, and none after an
+    // answer that ran nothing.
+    await ask(t, 'thanks')
+    const messages = t.fakeAi.requests.at(-1)?.messages ?? []
+    expect(messages[0]).toEqual({ role: 'user', content: asked('hall on') })
+    expect(messages[2]?.content).toEqual(
+      asked(
+        `${record.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n\\[The message:\\]\\ndid that save\\?`,
+      ),
+    )
+    expect(messages.at(-1)?.content).not.toContain(RAN_HEAD)
   })
 
   it('remembers the last N questions and answers of each chat, as text', async () => {
