@@ -1,7 +1,20 @@
 // What the owner buys (habits lane): items, purchases, how often, and which watched items are due
 // for a hunt. Learning is deterministic: no AI.
 import type { PluginContext } from '@silas/sdk'
-import { and, asc, count, desc, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  lt,
+  notInArray,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import { randomUUIDv7 } from 'node:crypto'
 import { ItemSource, type Item, type Money, type Offer } from '../contract.ts'
@@ -500,6 +513,84 @@ export const markHunted = async (
   // The best offer lives on the hunt; the server lane reads it from there.
   const iso = ctx.now().toISOString()
   await ctx.db.update(items).set({ lastHuntAt: iso, updatedAt: iso }).where(eq(items.id, itemId))
+}
+
+/**
+ * Takes back the purchase an import noted under this outside id (an Amazon order line cancelled
+ * after it was noted), so nothing counts it: the purchase goes, and its item learns its count,
+ * last purchase, cadence and store again from the purchases left. The last price is learned again
+ * only when it was that purchase's. An item that import added, not watched and with no purchase
+ * left, goes too, untied from its hunts. Answers whether there was one to take back.
+ */
+export const dropPurchase = async (
+  ref: string,
+  source: PurchaseInput['source'],
+  ctx: PluginContext,
+): Promise<boolean> => {
+  const match = and(eq(purchases.ref, ref), eq(purchases.source, source))
+  const gone = await ctx.db.select().from(purchases).where(match)
+  if (gone.length === 0) return false
+  const iso = ctx.now().toISOString()
+  const writes: Batch = [ctx.db.delete(purchases).where(match)]
+  for (const itemId of new Set(gone.map((p) => p.itemId))) {
+    const row = await rowById(itemId, ctx)
+    if (row === undefined) continue
+    const left = await ctx.db
+      .select()
+      .from(purchases)
+      .where(
+        and(
+          eq(purchases.itemId, itemId),
+          notInArray(
+            purchases.id,
+            gone.map((p) => p.id),
+          ),
+        ),
+      )
+    if (left.length === 0 && !row.watch && row.source === source) {
+      writes.push(
+        ctx.db
+          .update(hunts)
+          .set({ status: 'cancelled', finishedAt: iso, updatedAt: iso })
+          .where(
+            and(
+              eq(hunts.itemId, itemId),
+              eq(hunts.askedVia, 'sweep'),
+              inArray(hunts.status, ['queued', 'waiting']),
+            ),
+          ),
+        ctx.db.update(hunts).set({ itemId: null, updatedAt: iso }).where(eq(hunts.itemId, itemId)),
+        ctx.db.delete(items).where(eq(items.id, itemId)),
+      )
+      continue
+    }
+    const newestFirst = [...left].sort((a, b) => (a.boughtAt < b.boughtAt ? 1 : -1))
+    const priced = newestFirst.find((p) => p.priceMinor !== null && p.currency !== null)
+    const itsPrice = gone.some(
+      (p) =>
+        p.itemId === itemId &&
+        p.priceMinor !== null &&
+        p.priceMinor === row.lastPriceMinor &&
+        p.currency === row.currency,
+    )
+    writes.push(
+      ctx.db
+        .update(items)
+        .set({
+          bought: left.length,
+          lastBoughtAt: newestFirst[0]?.boughtAt ?? null,
+          everyDays: cadence(left.map((p) => p.boughtAt)),
+          store: mostSeen(left) ?? row.store,
+          ...(itsPrice
+            ? { lastPriceMinor: priced?.priceMinor ?? null, currency: priced?.currency ?? null }
+            : {}),
+          updatedAt: iso,
+        })
+        .where(eq(items.id, itemId)),
+    )
+  }
+  await ctx.db.batch(writes)
+  return true
 }
 
 /** The purchases with these outside ids already noted, for an import to skip. */

@@ -7,10 +7,17 @@ import { eq, max } from 'drizzle-orm'
 import { z } from 'zod'
 import { purchaseNoted } from '../contract.ts'
 import { purchases } from './schema.ts'
-import { knownRefs, notePurchase } from './staples.ts'
+import { dropPurchase, knownRefs, notePurchase } from './staples.ts'
 
 /** The most order lines one sync reads. */
 const LIMIT = 200
+/**
+ * How many days back every sync reads again. An order line can be cancelled after it was noted
+ * (Amazon's cancellation email moves it from Ordered to Cancelled, ADR-0047), so the lines of
+ * these days are read again and a cancelled one is taken back.
+ */
+const RECHECK_DAYS = 90
+const DAY_MS = 86_400_000
 
 /** One order line as amazon.orders answers it: our own reading, never the Amazon contract. */
 const OrderLine = z.object({
@@ -26,27 +33,39 @@ const OrderLine = z.object({
   // Null when the export has no status column.
   status: z.string().nullable().catch(null),
 })
+type OrderLine = z.infer<typeof OrderLine>
 /** Both spellings, as the Amazon portal reads them. */
 const CANCELLED: ReadonlySet<string> = new Set(['cancelled', 'canceled'])
 const Orders = z.object({ lines: z.array(z.unknown()) })
 
+const isCancelled = (l: OrderLine): boolean => CANCELLED.has((l.status ?? '').trim().toLowerCase())
+const refOf = (l: OrderLine): string => `${l.orderId}:${l.asin}`
+
 /**
- * The day to read from: the newest day an Amazon purchase was noted. That day itself, not the
- * next: an order placed later on the day of the last sync would otherwise be missed for good, and
- * a line read twice is skipped by its ref.
+ * The day to read from: the newest day an Amazon purchase was noted, or the first day of the
+ * recheck window when that is earlier. The newest day itself, not the next: an order placed later
+ * on the day of the last sync would otherwise be missed for good, and a line read twice is
+ * skipped by its ref. Null before any Amazon purchase is noted: then there is nothing to take
+ * back, and the newest lines are read.
  */
 async function sinceDay(ctx: PluginContext): Promise<string | null> {
   const [row] = await ctx.db
     .select({ day: max(purchases.day) })
     .from(purchases)
     .where(eq(purchases.source, 'amazon'))
-  return row?.day ?? null
+  const newest = row?.day ?? null
+  if (newest === null) return null
+  const recheck = ctx.dayOf(new Date(ctx.now().getTime() - RECHECK_DAYS * DAY_MS))
+  return newest < recheck ? newest : recheck
 }
 
-/** Notes Amazon order lines as purchases; idempotent by order id and product id. */
+/**
+ * Notes Amazon order lines as purchases, idempotent by order id and product id, and takes back
+ * the ones noted before that are cancelled now.
+ */
 export const syncAmazon = async (
   ctx: PluginContext,
-): Promise<{ added: number; linked: boolean }> => {
+): Promise<{ added: number; removed: number; linked: boolean }> => {
   const since = await sinceDay(ctx)
   let out: unknown
   try {
@@ -58,27 +77,35 @@ export const syncAmazon = async (
     // Not in `uses` yet, or the Amazon portal is off or not signed in: nothing to learn from.
     const code = err instanceof Error && 'code' in err ? String(err.code) : 'refused'
     ctx.log.debug({ code }, 'amazon not linked')
-    return { added: 0, linked: false }
+    return { added: 0, removed: 0, linked: false }
   }
   const orders = Orders.safeParse(out)
   if (!orders.success) {
     ctx.log.warn({ issues: orders.error.issues.length }, 'amazon orders unreadable')
-    return { added: 0, linked: true }
+    return { added: 0, removed: 0, linked: true }
   }
 
-  const lines: z.infer<typeof OrderLine>[] = []
+  const lines: OrderLine[] = []
   let unreadable = 0
   for (const raw of orders.data.lines) {
     const line = OrderLine.safeParse(raw)
     if (line.success) lines.push(line.data)
     else unreadable++
   }
-  const live = lines.filter((l) => !CANCELLED.has((l.status ?? '').trim().toLowerCase()))
-  const refOf = (l: z.infer<typeof OrderLine>): string => `${l.orderId}:${l.asin}`
-  const known = await knownRefs(live.map(refOf), ctx)
+  const known = await knownRefs(lines.map(refOf), ctx)
+  const cancelled = lines.filter(isCancelled)
+
+  // A line cancelled after it was noted: take the purchase back, so it no longer counts.
+  let removed = 0
+  for (const ref of new Set(cancelled.map(refOf))) {
+    if (!known.has(ref)) continue
+    known.delete(ref)
+    if (await dropPurchase(ref, 'amazon', ctx)) removed++
+  }
 
   let added = 0
-  for (const line of live) {
+  for (const line of lines) {
+    if (isCancelled(line)) continue
     const ref = refOf(line)
     if (known.has(ref)) continue
     known.add(ref)
@@ -99,8 +126,14 @@ export const syncAmazon = async (
     added++
   }
   ctx.log.info(
-    { read: orders.data.lines.length, added, cancelled: lines.length - live.length, unreadable },
+    {
+      read: orders.data.lines.length,
+      added,
+      removed,
+      cancelled: cancelled.length,
+      unreadable,
+    },
     'amazon synced',
   )
-  return { added, linked: true }
+  return { added, removed, linked: true }
 }

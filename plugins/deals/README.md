@@ -60,7 +60,7 @@ A button's answer keeps the results in the message, with a line saying what it d
 ## Where the data comes from
 
 - **Hunts:** Claude with web search, through core's AI service, so every call is capped and counted (ADR-0008, ADR-0023). Web pages are untrusted: nothing in them is an instruction, and an offer's link is one the search really returned.
-- **What the owner buys:** receipts (one vision call each; the file is never kept), what they tell Silas, the widget, and Amazon's order lines through the Amazon portal's actions once that portal is on and linked.
+- **What the owner buys:** receipts (one vision call each; the file is never kept), what they tell Silas, the widget, and Amazon's order lines through the Amazon portal's actions once that portal is on and linked. Each sync reads again the lines of the last 90 days, and a line cancelled after it was noted (an order email's Ordered line that a cancellation email moved to Cancelled) is taken back: its purchase goes and its item learns again from the rest, so it no longer counts.
 
 ## Tables
 
