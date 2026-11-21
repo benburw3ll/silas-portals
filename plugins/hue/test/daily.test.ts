@@ -24,13 +24,19 @@ function setup() {
 }
 
 describe('the hue master', () => {
-  it('counts the rooms last seen on', async () => {
+  it('names the rooms last seen on', async () => {
     const { ctx, line } = setup()
     expect(await line()).toBeNull()
     await ctx.db
       .insert(onSince)
       .values({ room: '1', name: 'Room A', since: '2026-03-05T12:00:00.000Z', type: 'Room' })
-    expect(await line()).toBe('Lights on in 1 room, as last seen.')
+    expect(await line()).toBe('Lights on in Room A.')
+    await ctx.db.insert(onSince).values([
+      { room: '2', name: 'Room B', since: '2026-03-05T12:01:00.000Z', type: 'Room' },
+      { room: '3', name: 'Room C', since: '2026-03-05T12:02:00.000Z', type: 'Room' },
+      { room: '4', name: 'Room D', since: '2026-03-05T12:03:00.000Z', type: 'Room' },
+    ])
+    expect(await line()).toBe('Lights on in Room A, Room B, Room C and 1 more.')
   })
 
   it('counts rooms only, as the body does: a zone on is not a room (#584)', async () => {
@@ -41,7 +47,7 @@ describe('the hue master', () => {
       // Written before the type was kept: not counted until the next poll fills it.
       { room: '8', name: 'Room C', since: '2026-03-05T12:00:00.000Z' },
     ])
-    expect(await line()).toBe('Lights on in 1 room, as last seen.')
+    expect(await line()).toBe('Lights on in Room A.')
   })
 
   it("adds the type to a home's existing rows, which keep their times (#584)", async () => {

@@ -300,10 +300,10 @@ describe('the poll, on-for times and the alert', () => {
     await s.db.update(onSince).set({ type: null }).where(eq(onSince.room, '2'))
     const day = T0.toISOString().slice(0, 10)
     const f = s.make({ owner: { timeZone: 'UTC' } })
-    expect(await s.plugin.knows?.dailyLine(day, f.ctx)).toBe('Lights on in 1 room, as last seen.')
+    expect(await s.plugin.knows?.dailyLine(day, f.ctx)).toBe('Lights on in Den.')
     await s.poll(s.make({ now: new Date(T0.getTime() + 60_000) }))
     expect((await types())[1]).toEqual(['2', 'Room'])
-    expect(await s.plugin.knows?.dailyLine(day, f.ctx)).toBe('Lights on in 2 rooms, as last seen.')
+    expect(await s.plugin.knows?.dailyLine(day, f.ctx)).toBe('Lights on in Den and Studio.')
   })
 
   it('ends the alert when the room is seen off, and starts its timer afresh', async () => {

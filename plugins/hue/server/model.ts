@@ -240,6 +240,7 @@ export function dashboardOf(input: DashboardInput): Dashboard {
     error: input.error,
     updatedAt: input.updatedAt,
     effects: [...(input.effects ?? [])],
+    restorable: 0,
   }
 }
 

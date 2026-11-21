@@ -37,6 +37,7 @@ export {
   GlanceDue,
   GlanceGraph,
   GlanceLine,
+  GlanceRings,
   GlanceStill,
   SlotCardFrame,
   type GlanceProps,

@@ -34,6 +34,7 @@ const ALL_SHAPES: readonly GlanceView[] = [
   { id: 'picture', label: 'An invented picture', shape: 'still' },
   { id: 'week', label: 'Notes this week', shape: 'graph' },
   { id: 'next', label: 'Next chore', shape: 'due' },
+  { id: 'scores', label: 'Invented scores', shape: 'rings' },
 ]
 
 /**
@@ -91,6 +92,13 @@ function payload(shape: GlanceShape, s: StandIn, now: Date): unknown {
     due: { title: 'Polish the Zorbulon', at: null, state: 'Due' },
     // A stand-in has no page to draw a card, so it declares none (ADR-0032); kept for the type.
     card: null,
+    rings: {
+      rings: [
+        { label: 'Shine', value: '72%', fraction: 0.72, tone: 'good' },
+        { label: 'Hum', value: '41%', fraction: 0.41, tone: 'warn' },
+        { label: 'Wobble', value: '8.4', fraction: 0.4, tone: 'info' },
+      ],
+    },
   }[shape]
   return GLANCE_PAYLOADS[shape].parse(raw)
 }

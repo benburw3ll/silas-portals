@@ -154,6 +154,32 @@ describe('glance renderers', () => {
       cleanup()
     }
   })
+
+  it('rings: each a gauge filled by its fraction, with its value and label (ADR-0048)', () => {
+    const rings = [
+      { label: 'Shine', value: '72%', fraction: 0.72, tone: 'good' as const },
+      { label: 'Wobble', value: '--', fraction: null, tone: 'neutral' as const },
+    ]
+    render(
+      <Glance
+        shape="rings"
+        state="ready"
+        payload={{ rings }}
+        portalName={PORTAL}
+        rect={RECT}
+        updatedAt={BEFORE}
+      />,
+    )
+    const meters = screen.getAllByRole('meter')
+    expect(meters.map((m) => m.getAttribute('aria-label'))).toEqual(['Shine: 72%', 'Wobble: --'])
+    expect(meters[0]?.getAttribute('aria-valuenow')).toBe('72')
+    expect(meters[1]?.hasAttribute('aria-valuenow')).toBe(false)
+    cleanup()
+    // No rings at all reads as empty, in the shape's own words.
+    expect(glanceStateOf({ shape: 'rings', state: 'ready', payload: { rings: [] } }, 'rings')).toBe(
+      'empty',
+    )
+  })
 })
 
 describe('the words of a line (#749)', () => {

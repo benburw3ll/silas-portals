@@ -257,6 +257,8 @@ export const Dashboard = z.object({
   updatedAt: z.iso.datetime().nullable(),
   /** The animations running now (#938). */
   effects: z.array(RunningEffect).default([]),
+  /** The lights hue.switchAll turned off and puts back as they were when switched on again. */
+  restorable: z.number().default(0),
 })
 export type Dashboard = z.output<typeof Dashboard>
 
@@ -286,6 +288,17 @@ export const apply = defineAction({
     ct: z.int().min(153).max(500).optional(),
     scene: z.string().min(1).max(64).optional(),
   }),
+  output: Dashboard,
+  mutates: true,
+  tool: false,
+})
+
+export const switchAll = defineAction({
+  name: 'hue.switchAll',
+  label: 'Turn every light off or back on',
+  description:
+    "The Lights card's all-lights switch: off saves each light that is on as it is, then turns every light off; on puts those lights back as they were (with none saved, every light comes on).",
+  input: z.object({ on: z.boolean() }),
   output: Dashboard,
   mutates: true,
   tool: false,

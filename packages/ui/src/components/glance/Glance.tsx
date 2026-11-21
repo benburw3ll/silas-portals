@@ -5,7 +5,15 @@
 // shell for the portal's focus view); nothing in a slot calls a portal.
 // A fifth shape, `card` (ADR-0032), is drawn by the portal's own page in a slot window under its
 // own token; SlotCardFrame is that page's frame, and GlanceCard the stand-in where it isn't.
-import type { DueGlance, GlanceShape, GraphGlance, LineGlance, StillGlance } from '@silas/sdk'
+// A sixth, `rings` (ADR-0048), is up to three ring gauges side by side, drawn here like the rest.
+import type {
+  DueGlance,
+  GlanceShape,
+  GraphGlance,
+  LineGlance,
+  RingsGlance,
+  StillGlance,
+} from '@silas/sdk'
 import { useState, type ReactNode } from 'react'
 import { cx } from '../../cx.ts'
 import { Chip } from '../Chip.tsx'
@@ -59,6 +67,9 @@ export interface GlanceGraphProps extends GlanceBase {
 export interface GlanceDueProps extends GlanceBase {
   payload: DueGlance | null
   onOpenLive?: Live
+}
+export interface GlanceRingsProps extends GlanceBase {
+  payload: RingsGlance | null
 }
 
 /** "3:05 PM" today, "Nov 4, 3:05 PM" another day, in this machine's zone. */
@@ -270,6 +281,80 @@ export function GlanceDue({ payload, onOpenLive, ...base }: GlanceDueProps) {
   )
 }
 
+/** A ring's size in the tile: it fits the 80 px console tile's body beside its value. */
+const RING_SIZE = 30
+const RING_STROKE = 4
+const RING_R = (RING_SIZE - RING_STROKE) / 2
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_R
+
+/**
+ * `rings` (ADR-0048): up to three ring gauges side by side, each filled by its fraction in its
+ * tone, with its value and label beside it, as a fitness band's app shows its scores.
+ */
+export function GlanceRings({ payload, ...base }: GlanceRingsProps) {
+  const rings = Array.isArray(payload?.rings) ? payload.rings : []
+  return (
+    <Frame shape="rings" base={base}>
+      {base.state === 'ready' && rings.length > 0 ? (
+        <div className={styles.rings}>
+          {rings.map((r, i) => {
+            const f = r.fraction === null ? 0 : Math.min(1, Math.max(0, r.fraction))
+            return (
+              <div
+                key={i}
+                className={styles.ring}
+                role="meter"
+                aria-label={`${r.label}: ${r.value}`}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                {...(r.fraction === null ? {} : { 'aria-valuenow': Math.round(f * 100) })}
+                data-ring-tone={r.tone}
+              >
+                <svg
+                  width={RING_SIZE}
+                  height={RING_SIZE}
+                  viewBox={`0 0 ${String(RING_SIZE)} ${String(RING_SIZE)}`}
+                  aria-hidden
+                >
+                  <circle
+                    className={styles.ringTrack}
+                    cx={RING_SIZE / 2}
+                    cy={RING_SIZE / 2}
+                    r={RING_R}
+                    strokeWidth={RING_STROKE}
+                  />
+                  {f > 0 && (
+                    <circle
+                      className={styles.ringArc}
+                      cx={RING_SIZE / 2}
+                      cy={RING_SIZE / 2}
+                      r={RING_R}
+                      strokeWidth={RING_STROKE}
+                      style={{
+                        stroke: `var(--wb-tone-${r.tone}-to)`,
+                        strokeDasharray: `${String(f * RING_CIRCUMFERENCE)} ${String(RING_CIRCUMFERENCE)}`,
+                      }}
+                    />
+                  )}
+                </svg>
+                <span className={styles.ringText}>
+                  <span className={styles.ringValue}>{r.value}</span>
+                  <span className={styles.ringLabel}>{r.label}</span>
+                </span>
+              </div>
+            )
+          })}
+        </div>
+      ) : (
+        <StateCard
+          shape="rings"
+          base={base.state === 'ready' ? { ...base, state: 'empty' } : base}
+        />
+      )}
+    </Frame>
+  )
+}
+
 /** What a card slot says where the portal's own card isn't running (ADR-0032). */
 export const CARD_NOTE = 'Opens in the app'
 
@@ -363,5 +448,7 @@ export function Glance({ shape, payload, src = null, onOpenLive, note, ...base }
       return <GlanceDue {...base} payload={p as DueGlance | null} onOpenLive={onOpenLive} />
     case 'card':
       return <GlanceCard {...base} note={note} />
+    case 'rings':
+      return <GlanceRings {...base} payload={p as RingsGlance | null} />
   }
 }

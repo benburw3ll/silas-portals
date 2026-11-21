@@ -7,7 +7,11 @@ export const manifest = defineManifest({
   description:
     "Recovery, strain and sleep from WHOOP's developer API (v2), with HRV, resting heart rate and a 7-day chart.",
   apiVersion: SDK_API_VERSION,
-  scene: { glyph: 'band' },
+  // The console tile's rings (ADR-0048): sleep, recovery and strain from the stored snapshot.
+  scene: {
+    glyph: 'band',
+    glance: [{ id: 'rings', label: 'Sleep, recovery and strain', shape: 'rings' }],
+  },
   keywords: ['recovery', 'strain', 'sleep', 'slept', 'hrv', 'heart rate', 'workout'],
   // WHOOP's registered redirect URI, http://localhost:8767/callback (ADR-0016).
   callbackPorts: [8767],
