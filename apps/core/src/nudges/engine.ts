@@ -852,7 +852,8 @@ export class NudgeEngine {
         })
     }
     if (ended.counted) {
-      const since = (iso: string) => Math.max(0, Math.round((now.getTime() - Date.parse(iso)) / 1000))
+      const since = (iso: string) =>
+        Math.max(0, Math.round((now.getTime() - Date.parse(iso)) / 1000))
       const seconds = since(row.startedAt)
       // How long a lock held the lights (#685): 0 when the lock step was skipped or refused.
       const lockedSeconds = ended.lockedAt === null ? 0 : since(ended.lockedAt)

@@ -375,6 +375,11 @@ async function startLocked(
           proposals,
           ruleChanges: { confirms, log },
           nudgeStats: new NudgeStatsReader({ db, timeZone }),
+          // Read and switched by asking Silas (#292); both are made below, read at call time.
+          automations: {
+            engine: () => automations,
+            mayFor: (name) => plugins.mayFor(name),
+          },
           // Reads only (#671): the tools file a proposal and never reach the masters' writes.
           lightRules: {
             plugins: () => registry.plugins,

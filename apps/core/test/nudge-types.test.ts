@@ -286,6 +286,7 @@ describe("core's nudge events", () => {
       outcome: 'expired',
       by: 'quiet',
       seconds: 60,
+      lockedSeconds: 0,
       at: '2030-01-02T22:00:00.000Z',
     })
     expect(ended?.success).toBe(true)

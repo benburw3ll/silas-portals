@@ -584,6 +584,7 @@ describe('/v1/assistant and assistant.rules', () => {
       ['usage_status', undefined],
       ['assistant_rules', true],
       ['assistant_propose', true],
+      ['assistant_automations', true],
     ])
     expect(view.system).toContain('- Usage: Claude and Codex limits and API spend: usage_status')
     expect(view.system).toBe(t.assistant.prompt().system)

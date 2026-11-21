@@ -9,8 +9,10 @@ import {
   defineAction,
   implement,
   MAX_NAME_LENGTH,
+  ownerOf,
   QUALIFIED_NAME,
   type ActionImpl,
+  type May,
   type PluginDef,
 } from '@silas/sdk'
 import { z } from 'zod'
@@ -25,7 +27,20 @@ import { toolName } from '../plugins/tools.ts'
 import type { Assistant } from './assistant.ts'
 import { TURN_STOPS } from './loop.ts'
 import { ProposalError, type ProposalService } from '../proposals/service.ts'
-import { LIGHT_RULE_ACTION, LIGHT_RULES_ACTION, PROPOSE_ACTION, RULES_ACTION } from './prompt.ts'
+import {
+  AUTOMATIONS_ACTION,
+  LIGHT_RULE_ACTION,
+  LIGHT_RULES_ACTION,
+  PROPOSE_ACTION,
+  RULES_ACTION,
+} from './prompt.ts'
+import { AutomationError } from '../automations/checks.ts'
+import {
+  NotAllowed,
+  NotFound,
+  type AutomationEngine,
+  type AutomationView,
+} from '../automations/engine.ts'
 import { ROUTE_REASONS } from './route.ts'
 import { SELECT_REASONS } from './select.ts'
 import { RULE_SOURCES } from './settings.ts'
@@ -122,6 +137,122 @@ export const nudgeStatsAction = defineAction({
   }),
   output: NudgeStats,
 })
+
+/** One automation as Silas reads it (#292), in the hub's words. */
+const AutomationLine = z.object({
+  n: z.int(),
+  id: z.string(),
+  title: z.string(),
+  summary: z.string(),
+  on: z.boolean(),
+  available: z.boolean(),
+  reason: z.string().nullable(),
+  lastRun: z.object({ at: z.string(), outcome: z.string() }).nullable(),
+})
+
+/**
+ * Silas's automations tool (#292): reads them and switches one on or off through the engine, with
+ * the hub's checks and reasons. It never creates, edits or deletes one, never changes `may` and
+ * calls no AI.
+ */
+export const automationsAction = defineAction({
+  name: AUTOMATIONS_ACTION,
+  label: 'See and switch automations',
+  description:
+    'The automations core runs on its own, with no chat and no AI: list them, show one, or ' +
+    'switch one on or off. "Turn off <an automation>" is this tool, never a rule. For show, on ' +
+    'and off pass its number n from the list. Switching on one that cannot run is refused with ' +
+    'the reason. When one calls an action set to ask or never, the answer names the step, which ' +
+    'only the owner takes. Nothing is made, edited or deleted here.',
+  input: z.object({
+    action: z.enum(['list', 'show', 'on', 'off']).describe('What to do'),
+    n: z.int().min(1).optional().describe("The automation's number n, for show, on and off"),
+  }),
+  output: z.object({
+    automations: z.array(AutomationLine).optional(),
+    automation: AutomationLine.extend({
+      values: z.record(z.string(), z.unknown()).optional(),
+      skips: z.record(z.string(), z.int()).optional(),
+      runs: z
+        .array(z.object({ at: z.string(), trigger: z.string(), outcome: z.string() }))
+        .optional(),
+    }).optional(),
+    /** Actions it calls that won't write until the owner sets them to auto. */
+    needsOk: z
+      .array(z.object({ action: z.string(), may: z.enum(['ask', 'never']), step: z.string() }))
+      .optional(),
+  }),
+  mutates: true,
+})
+
+/** What the automations tool reads and switches (#292). */
+export interface AutomationTools {
+  /** The engine; undefined while this core runs none. */
+  engine: () => Pick<AutomationEngine, 'list' | 'edit' | 'runs'> | undefined
+  /** An action's `may` as an automation's call meets it. */
+  mayFor: (action: string) => Promise<May>
+}
+
+function automationsTool(deps: AutomationTools): ActionImpl {
+  const line = (v: AutomationView): z.output<typeof AutomationLine> => ({
+    n: v.n,
+    id: v.id,
+    title: v.title,
+    summary: v.summary,
+    on: v.on,
+    available: v.available,
+    reason: v.reason,
+    lastRun: v.lastRun,
+  })
+  return implement(automationsAction, async ({ action, n }) => {
+    const engine = deps.engine()
+    if (engine === undefined) {
+      throw new ActionError('unavailable', 'Automations are not running in this core.', 503)
+    }
+    const all = await engine.list()
+    if (action === 'list') return { automations: all.filter((v) => !v.gone).map(line) }
+    const view = all.find((v) => v.n === n)
+    if (view === undefined) {
+      throw new ActionError('not_found', 'No automation has that number: list them first.', 404)
+    }
+    if (action === 'show') {
+      const runs = await engine.runs(view.id, 5)
+      return {
+        automation: {
+          ...line(view),
+          values: view.values,
+          skips: { ...view.skips },
+          runs: runs.map((r) => ({ at: r.at, trigger: r.trigger, outcome: r.outcome })),
+        },
+      }
+    }
+    let after: AutomationView
+    try {
+      after = await engine.edit(view.id, { on: action === 'on' })
+    } catch (err) {
+      // The engine's reason, in the hub's words, goes back to Silas to tell the owner.
+      if (err instanceof AutomationError || err instanceof NotAllowed || err instanceof NotFound) {
+        throw new ActionError('refused', err.message, 409)
+      }
+      throw err
+    }
+    const needsOk: { action: string; may: 'ask' | 'never'; step: string }[] = []
+    if (action === 'on') {
+      for (const step of after.spec?.actions ?? []) {
+        if (!('call' in step)) continue
+        const may = await deps.mayFor(step.call)
+        if (may === 'auto') continue
+        const portal = ownerOf(step.call)
+        needsOk.push({
+          action: step.call,
+          may,
+          step: `Set "${step.call}" to Auto on the ${portal} portal's master in the hub, or run: masters set ${portal} may.${step.call}=auto`,
+        })
+      }
+    }
+    return { automation: line(after), ...(needsOk.length === 0 ? {} : { needsOk }) }
+  })
+}
 
 /** At most this many goals and bulbs in `assistant.lightRules`. */
 const MAX_GOALS = 20
@@ -384,6 +515,8 @@ export class AssistantActions implements ActionSource {
     nudgeStats?: Pick<NudgeStatsReader, 'lastDays'>
     /** What a light's lock rule reads (#671): with it, Silas has its two light-rule tools. */
     lightRules?: LightRuleReads
+    /** The automations (#292): with them, Silas lists and switches them. */
+    automations?: AutomationTools
   }) {
     const { store, assistant, proposals } = deps
     const rules = implement(rulesAction, async ({ action, text, id }) => {
@@ -442,8 +575,9 @@ export class AssistantActions implements ActionSource {
         : [implement(nudgeStatsAction, ({ nudge, days }) => reader.lastDays(days ?? 30, nudge))]
     const lr = deps.lightRules
     const light = lr === undefined ? [] : lightRuleActions(lr, proposals)
+    const autos = deps.automations === undefined ? [] : [automationsTool(deps.automations)]
     this.#actions = new Map<string, ActionImpl>(
-      [rules, propose, ask, reset, ...stats, ...light].map((a) => [a.contract.name, a]),
+      [rules, propose, ask, reset, ...stats, ...light, ...autos].map((a) => [a.contract.name, a]),
     )
   }
 
