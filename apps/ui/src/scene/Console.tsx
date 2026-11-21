@@ -408,7 +408,7 @@ export function Console({
             <p>Open beside the console</p>
           </header>
           <div className={styles.hero}>
-            <span className={styles.cap}>On the stage</span>
+            <span className={styles.cap}>In its own window</span>
             <p className={styles.away}>
               It grew wider than this pane, so it opened in its own window. Everything is there.
               Bring it back to read it here, with its folds shut.
