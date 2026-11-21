@@ -308,7 +308,7 @@ export function GlanceRings({ payload, ...base }: GlanceRingsProps) {
                 aria-valuemin={0}
                 aria-valuemax={100}
                 {...(r.fraction === null ? {} : { 'aria-valuenow': Math.round(f * 100) })}
-                data-tone={r.tone}
+                data-ring-tone={r.tone}
               >
                 <svg
                   width={RING_SIZE}
