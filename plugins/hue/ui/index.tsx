@@ -5,8 +5,8 @@
 // at a time. The all-lights switch and the AI mood box sit folded at the bottom, so the resting
 // widget is rows. Given the room (STUDIO_FROM px of its own width, the hub screen's page), the
 // body is the studio instead (studio.tsx, #938). It follows hue.updated live. `cards.rooms` is
-// the Lights card for a glance slot (ADR-0032): the lights on per room and one switch for every
-// light, which turns them all off and puts them back as they were (hue.switchAll).
+// the Lights card for a glance slot (ADR-0032): every room as a pill that is its switch, and a
+// power button that turns every light off and puts them back as they were (hue.switchAll).
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
@@ -19,7 +19,16 @@ import {
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
-import { Fragment, useId, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from 'react'
 import { apply, dashboard, switchAll, updated, type Light, type Room } from '../contract.ts'
 import { isSetupStep } from '../steps.ts'
 import {
@@ -34,6 +43,7 @@ import {
   stateLine,
   statusLine,
   StepText,
+  UNSATURATED,
   useBox,
   useFocusRing,
   useNow,
@@ -583,35 +593,50 @@ function LightRow(props: {
   )
 }
 
-/** "Office 3 · Bedroom 2": the rooms with lights on, most lights first, each with its count. */
-export function litRoomsText(rooms: readonly Room[]): string {
-  return rooms
-    .filter((r) => r.type === 'Room' && r.lightsOn > 0)
-    .sort((a, b) => b.lightsOn - a.lightsOn)
-    .map((r) => `${r.name} ${String(r.lightsOn)}`)
-    .join(' · ')
-}
-
-const lightsWord = (n: number) => `${String(n)} ${n === 1 ? 'light' : 'lights'}`
+/** A pill's height; two rows of them fill the 80 px tile's body. */
+const PILL_H = 18
+const PILL_GAP = 4
 
 /**
- * The Lights card (ADR-0032): drawn in a glance slot's own window under this portal's token. How
- * many lights are on, and in which rooms ("10 lights on", "Office 5 · Bedroom 3 · Living room 2");
- * the words open the body under the slot, where each room has its switch. Beside them one switch
- * for every light: off saves the lights that are on and turns them all off, on puts those back
- * as they were (hue.switchAll). It shows switched until the next dashboard says. No bridge, or it
- * isn't answering: the widget's words, plain (the slot's frame says "Needs setup" before this
- * draws at all).
+ * The Lights card (ADR-0032): drawn in a glance slot's own window under this portal's token. Every
+ * room as a pill that is its switch: lit in its lights' own colour while on, a hollow dot in
+ * muted type while off, through hue.apply as a row's switch. The pills wrap into two rows at
+ * most; with rooms left over, the last place is "+N", which opens the body under the slot. Beside
+ * them a power button turns every light off and puts them back as they were (hue.switchAll). No
+ * bridge, or it isn't answering: the widget's words, plain (the slot's frame says "Needs setup"
+ * before this draws at all).
  */
 export function RoomsCard() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
   const { expand } = useSlotCard()
-  const change = useAction(switchAll, { invalidates: [dashboard] })
-  // What was asked, and the dashboard read it was asked against, as a room's switch keeps it.
-  const [asked, setAsked] = useState<{ on: boolean; at: number } | null>(null)
-  // The last switch that failed, in the widget's error words, on one line.
+  // The last switch that failed, in the widget's error words, on one line for a while.
   const [failed, setFailed] = useState<string | null>(null)
+  useEffect(() => {
+    if (failed === null) return
+    const t = setTimeout(() => {
+      setFailed(null)
+    }, 6_000)
+    return () => {
+      clearTimeout(t)
+    }
+  }, [failed])
+  const rooms = (query.data?.rooms ?? []).filter((r) => r.type === 'Room')
+  // How many pills fit in two rows, measured once per set of rooms; null while measuring.
+  const sig = rooms.map((r) => `${r.id}:${r.name}`).join('|')
+  const [fit, setFit] = useState<{ sig: string; count: number } | null>(null)
+  const list = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = list.current
+    if (el === null || fit?.sig === sig) return
+    // From the first pill, not the box: rows that overflow it are centred, so they start above.
+    const top = el.children[0]?.getBoundingClientRect().top ?? 0
+    let count = 0
+    for (const child of Array.from(el.children)) {
+      if (child.getBoundingClientRect().top - top < 2 * PILL_H + PILL_GAP) count++
+    }
+    setFit({ sig, count })
+  }, [sig, fit])
   const data = query.data
   const down = offline || query.error !== null || data?.error != null
   if (down || data === undefined) {
@@ -622,61 +647,242 @@ export function RoomsCard() {
         : 'Connecting…'
     return <p style={{ ...muted, fontSize: 12, margin: 0 }}>{words}</p>
   }
-  if (!data.rooms.some((r) => r.type === 'Room')) {
+  if (rooms.length === 0) {
     return <p style={{ ...muted, fontSize: 12, margin: 0 }}>{COMPACT_STATE_TEXT.empty}</p>
   }
+  const fits = fit?.sig === sig ? fit.count : rooms.length
+  const more = fits < rooms.length
+  const shown = more ? rooms.slice(0, Math.max(0, fits - 1)) : rooms
   const readAt = query.dataUpdatedAt
-  const anyOn = data.lightsOn > 0
-  const on = asked !== null && (change.isPending || asked.at === readAt) ? asked.on : anyOn
-  const headline = anyOn ? `${lightsWord(data.lightsOn)} on` : 'All lights off'
-  const detail = anyOn
-    ? litRoomsText(data.rooms)
-    : data.restorable > 0
-      ? `Switch on to bring ${lightsWord(data.restorable)} back`
-      : `${lightsWord(data.lightsTotal)}, none on`
-  const line: CSSProperties = {
-    display: 'block',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  }
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-      <button
-        type="button"
-        onClick={expand}
-        title={`${headline}: ${detail}`}
-        style={{ ...plain, flex: 1, minWidth: 0, textAlign: 'left', color: 'inherit' }}
+    <div
+      style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}
+    >
+      <div
+        ref={list}
+        style={{
+          display: 'flex',
+          flex: 1,
+          flexWrap: 'wrap',
+          alignContent: 'center',
+          gap: PILL_GAP,
+          minWidth: 0,
+          maxHeight: 2 * PILL_H + PILL_GAP,
+          overflow: 'hidden',
+        }}
       >
-        <span style={{ ...line, fontSize: 13, fontWeight: 600 }}>{headline}</span>
-        {failed === null ? (
-          <span style={{ ...line, ...muted, fontSize: 12 }}>{detail}</span>
-        ) : (
-          <span role="alert" style={{ ...line, ...warn, fontSize: 12 }}>
-            {failed}
-          </span>
+        {shown.map((r) => (
+          <RoomPill key={r.id} room={r} readAt={readAt} onFailed={setFailed} />
+        ))}
+        {more && (
+          <button
+            type="button"
+            onClick={expand}
+            title="Open Hue for every room"
+            style={{
+              ...plain,
+              ...pillBox,
+              padding: '0 8px',
+              border: '1px dashed var(--wb-control-border)',
+              color: 'var(--wb-text-muted)',
+              fontSize: 11.5,
+              fontWeight: 600,
+            }}
+          >
+            +{rooms.length - shown.length}
+          </button>
         )}
-      </button>
-      <Toggle
-        checked={on}
-        label="All lights on"
-        onChange={(next) => {
-          setAsked({ on: next, at: readAt })
-          change.mutate(
-            { on: next },
-            {
-              onSuccess: () => {
-                setFailed(null)
-              },
-              onError: (err) => {
-                setFailed(err.message)
-                setAsked(null)
-              },
+      </div>
+      <AllLights data={data} readAt={readAt} onFailed={setFailed} />
+      {failed !== null && (
+        <p
+          role="alert"
+          title={failed}
+          style={{
+            ...warn,
+            position: 'absolute',
+            inset: 'auto 0 -2px 0',
+            margin: 0,
+            padding: '2px 0',
+            background: 'var(--wb-window-bg)',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {failed}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** The shape every pill on the card shares. */
+const pillBox: CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  height: PILL_H,
+  borderRadius: PILL_H / 2,
+  flex: 'none',
+  maxWidth: '100%',
+  transition: 'background-color 160ms, border-color 160ms, color 160ms',
+}
+
+/**
+ * One room on the card: a pill that is its switch, through hue.apply. Its own action, so a click
+ * on another room never loses this one's answer; it shows the asked state while the call is out
+ * and until a dashboard read after it arrives, or goes back at once when the call fails.
+ */
+function RoomPill(props: {
+  room: Room
+  /** When the dashboard was last read (the query's own time): it moves on every read. */
+  readAt: number
+  onFailed: (message: string | null) => void
+}) {
+  const { room: r, onFailed } = props
+  const change = useAction(apply, { invalidates: [dashboard] })
+  const { ring, focus } = useFocusRing()
+  // What was asked, and the dashboard read it was asked against: a room the bridge took but
+  // didn't change (its lights cut at the wall) shows as it is once the next read comes.
+  const [asked, setAsked] = useState<{ on: boolean; at: number } | null>(null)
+  const on = asked !== null && (change.isPending || asked.at === props.readAt) ? asked.on : r.anyOn
+  const colour = r.colors[0] ?? UNSATURATED
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={`${r.name} on`}
+      title={`${r.name}: ${on ? 'on' : 'off'}`}
+      {...focus}
+      onClick={() => {
+        const next = !on
+        setAsked({ on: next, at: props.readAt })
+        change.mutate(
+          { kind: 'room', id: r.id, on: next },
+          {
+            onSuccess: () => {
+              onFailed(null)
             },
-          )
+            onError: (err) => {
+              onFailed(err.message)
+              setAsked(null)
+            },
+          },
+        )
+      }}
+      style={{
+        ...plain,
+        ...pillBox,
+        gap: 6,
+        padding: '0 9px 0 7px',
+        border: `1px solid ${on ? `color-mix(in srgb, ${colour} 42%, transparent)` : 'var(--wb-card-border)'}`,
+        backgroundColor: on
+          ? `color-mix(in srgb, ${colour} 15%, transparent)`
+          : 'var(--wb-card-bg)',
+        color: on ? 'var(--wb-text)' : 'var(--wb-text-muted)',
+        ...ring,
+      }}
+    >
+      <span
+        aria-hidden
+        style={{
+          width: 6,
+          height: 6,
+          borderRadius: 3,
+          flex: 'none',
+          background: on ? colour : 'transparent',
+          boxShadow: on ? `0 0 6px ${colour}` : 'inset 0 0 0 1px var(--wb-text-faint)',
+          transition: 'background 160ms, box-shadow 160ms',
         }}
       />
-    </div>
+      <span
+        style={{
+          minWidth: 0,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+          fontSize: 12,
+          fontWeight: 600,
+          lineHeight: `${String(PILL_H)}px`,
+        }}
+      >
+        {r.name}
+      </span>
+    </button>
+  )
+}
+
+/**
+ * The power button beside the rooms: every light off, saving how each was (hue.switchAll), and
+ * back as they were. Lit while any light is on; it shows the asked state until the next read.
+ */
+function AllLights(props: {
+  data: Dashboard
+  readAt: number
+  onFailed: (message: string | null) => void
+}) {
+  const { data, readAt, onFailed } = props
+  const change = useAction(switchAll, { invalidates: [dashboard] })
+  const { ring, focus } = useFocusRing()
+  const [asked, setAsked] = useState<{ on: boolean; at: number } | null>(null)
+  const anyOn = data.lightsOn > 0
+  const on = asked !== null && (change.isPending || asked.at === readAt) ? asked.on : anyOn
+  const back = data.restorable
+  const title = on
+    ? 'Turn every light off'
+    : back > 0
+      ? `Bring ${String(back)} ${back === 1 ? 'light' : 'lights'} back as they were`
+      : 'Turn every light on'
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label="All lights on"
+      title={title}
+      {...focus}
+      onClick={() => {
+        const next = !on
+        setAsked({ on: next, at: readAt })
+        change.mutate(
+          { on: next },
+          {
+            onSuccess: () => {
+              onFailed(null)
+            },
+            onError: (err) => {
+              onFailed(err.message)
+              setAsked(null)
+            },
+          },
+        )
+      }}
+      style={{
+        ...plain,
+        display: 'grid',
+        placeItems: 'center',
+        width: 26,
+        height: 26,
+        flex: 'none',
+        borderRadius: 13,
+        border: `1px solid ${on ? 'var(--wb-control-border)' : 'var(--wb-card-border)'}`,
+        backgroundColor: on ? 'var(--wb-control-hover-bg)' : 'transparent',
+        color: on ? 'var(--wb-text)' : 'var(--wb-text-faint)',
+        transition: 'background-color 160ms, border-color 160ms, color 160ms',
+        ...ring,
+      }}
+    >
+      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden>
+        <path
+          d="M8 1.75v5.5M4.4 3.9a5 5 0 1 0 7.2 0"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+        />
+      </svg>
+    </button>
   )
 }
 
