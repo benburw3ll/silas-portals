@@ -211,15 +211,16 @@ export async function sweep(ctx: PluginContext): Promise<number> {
 /** Learns how often the owner buys each item again, and reads new Amazon orders. */
 export async function learn(ctx: PluginContext): Promise<number> {
   const changed = await relearn(ctx)
-  let added = 0
+  let synced = 0
   try {
-    added = (await syncAmazon(ctx)).added
+    const { added, removed } = await syncAmazon(ctx)
+    synced = added + removed
   } catch (err) {
     if (!(err instanceof ActionError)) throw err
     ctx.log.warn({ code: err.code }, 'Amazon orders could not be read')
   }
-  if (changed + added > 0) await emitUpdated(ctx)
-  return changed + added
+  if (changed + synced > 0) await emitUpdated(ctx)
+  return changed + synced
 }
 
 export function huntJobs(deps: HuntDeps): JobDef[] {

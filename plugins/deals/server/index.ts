@@ -248,9 +248,11 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
     listeners: [
       defineListener({
         topic: 'amazon.imported',
-        description: 'Notes the new Amazon order lines as purchases after each Amazon import.',
+        description:
+          'Notes the new Amazon order lines as purchases after each Amazon import, and takes back the ones cancelled since.',
         run: async (_event, ctx) => {
-          if ((await syncAmazon(ctx)).added > 0) await emitUpdated(ctx)
+          const { added, removed } = await syncAmazon(ctx)
+          if (added + removed > 0) await emitUpdated(ctx)
         },
       }),
     ],
