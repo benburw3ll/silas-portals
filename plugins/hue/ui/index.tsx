@@ -30,6 +30,7 @@ import {
   onFor,
   Picker,
   plain,
+  RoomColourButton,
   stateLine,
   statusLine,
   StepText,
@@ -371,14 +372,14 @@ function RoomRow(props: {
             </>
           )}
           <ThemeChips room={r} />
-          <div style={{ marginTop: 8 }}>
-            <Button
-              onClick={() => {
+          <div style={{ marginTop: 10 }}>
+            <RoomColourButton
+              room={r}
+              open={picking?.kind === 'room'}
+              onToggle={() => {
                 setPicking(picking?.kind === 'room' ? null : { kind: 'room', id: r.id })
               }}
-            >
-              Room colour
-            </Button>
+            />
           </div>
           {picking?.kind === 'room' && (
             <Picker

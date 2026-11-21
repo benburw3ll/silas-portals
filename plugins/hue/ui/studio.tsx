@@ -22,6 +22,7 @@ import {
   Picker,
   plain,
   pressed,
+  RoomColourButton,
   stateLine,
   UNSATURATED,
   unpressed,
@@ -318,14 +319,13 @@ function Stage(props: {
         <span style={{ minWidth: 44, textAlign: 'right', fontSize: 15, fontWeight: 600 }}>
           <Num>{`${String(percent(bri))}%`}</Num>
         </span>
-        <Button
-          aria-expanded={picked === 'room'}
-          onClick={() => {
+        <RoomColourButton
+          room={r}
+          open={picked === 'room'}
+          onToggle={() => {
             setPicked(picked === 'room' ? null : 'room')
           }}
-        >
-          Room colour
-        </Button>
+        />
       </div>
       {running !== undefined && (
         <RunningLine effect={running} room={r} timeZone={owner?.timeZone} />
