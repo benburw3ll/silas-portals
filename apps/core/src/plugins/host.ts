@@ -424,12 +424,20 @@ export class PluginHost {
    * Telegram command or alert button (the owner's own). A context down a listener's chain, or in
    * a chain the assistant, MCP or an automation began, gets a ctx.ai that refuses with `no_ai`.
    * Its ctx.call reaches only the manifest's `uses`, one level deeper in the chain (#157).
+   * `site` names what runs when it serves no action (a job, a command, an alert's button), for
+   * the AI ledger's feature.
    */
-  context(pluginId: string, signal: AbortSignal, call?: CallSite, cause?: Cause): PluginContext {
+  context(
+    pluginId: string,
+    signal: AbortSignal,
+    call?: CallSite,
+    cause?: Cause,
+    site?: string,
+  ): PluginContext {
     const manifest = this.registry.plugins.find((p) => p.manifest.id === pluginId)?.manifest
     const log = this.#log.child({ plugin: pluginId })
     const chain = cause ?? freshCause(call?.via ?? 'command')
-    const ai = this.#ai.forPlugin(pluginId, signal, call)
+    const ai = this.#ai.forPlugin(pluginId, signal, call, site)
     const noAiWhy = noAiReason(chain, call)
     const callOther = async (name: string, input: object, opts?: { output?: z.ZodType }) => {
       const target = this.registry.resolveAction(name)
@@ -833,7 +841,7 @@ export class PluginHost {
       timeoutMs: job.timeoutMs,
       run: (signal, scheduledFor) =>
         job.run({
-          ...this.context(ownerOf(job.name), signal, undefined, freshCause('job')),
+          ...this.context(ownerOf(job.name), signal, undefined, freshCause('job'), job.name),
           scheduledFor,
         }),
     }))

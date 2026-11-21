@@ -3,7 +3,7 @@
 // commit the new folder under migrations/. Never edit a migration that has been merged.
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
-export const OUTCOMES = ['dodged', 'fixed', 'gave_up'] as const
+export const OUTCOMES = ['dodged', 'fixed', 'gave_up', 'unlit'] as const
 
 /**
  * One row per lock nudge and its day (#491): dodged (never started), open (started, outcome null),

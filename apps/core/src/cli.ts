@@ -5,11 +5,13 @@ import { raisesCaps } from './ai/caps.ts'
 import { ConfigError, loadConfig } from './config.ts'
 import {
   formatCaps,
+  formatSpend,
   formatVoice,
   importLedger,
   setCaps,
   setVoice,
   showCaps,
+  showSpend,
   showVoice,
 } from './ops/ai.ts'
 import {
@@ -153,6 +155,8 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   ai caps set <cap>=<value>...         Change them: daily=, monthly=, total= (or total=none),
                                        caller=, warn= (a percent). A running core uses them
                                        for its next call. The daily cap can't pass the monthly.
+  ai spend [YYYY-MM]                   A month's AI spend by caller and feature (this month by
+                                       default), most first. Read-only, safe while core runs.
   ai voice                             Voice notes: the transcriber (off by default), the
                                        language, the longest note, its key, and the steps.
   ai voice set <field>=<value>...      Change them: transcriber=off|groq, language=auto|<xx>,
@@ -517,6 +521,11 @@ async function run(args: readonly string[]): Promise<number> {
       console.log(line === was[i] ? line : `${line}   (was ${old})`)
     }
     if (raisesCaps(before, after)) console.log('\nA cap was raised. A running core uses it next.')
+    return 0
+  }
+
+  if (command === 'ai' && sub === 'spend' && rest.length <= 1) {
+    console.log(formatSpend(await showSpend(config, rest[0])).join('\n'))
     return 0
   }
 

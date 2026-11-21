@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
-import { ownerOf, type OwnerProfile, type PluginDef } from '@silas/sdk'
+import { ownerOf, type May, type OwnerProfile, type PluginDef } from '@silas/sdk'
 import type { Hono } from 'hono'
 import { pino } from 'pino'
 import examplePlugin from '../../../plugins/example/server/index.ts'
@@ -358,6 +358,11 @@ export async function testApp(
         assistant: () => assistant,
         proposals,
         ruleChanges: { confirms, log },
+        // Read at call time: the engine is made below, when the test asks for it (#292).
+        automations: {
+          engine: () => automations,
+          mayFor: (name): Promise<May> => host.mayFor(name),
+        },
       }),
     ],
     // The owner's `may`, read afresh as core does (#160: an automation's write needs `auto`).

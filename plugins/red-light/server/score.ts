@@ -6,7 +6,7 @@ import type { Bulb, RecordMeasure, Score } from '../contract.ts'
 export interface Run {
   day: string
   startedAt: string | null
-  outcome: 'dodged' | 'fixed' | 'gave_up' | null
+  outcome: 'dodged' | 'fixed' | 'gave_up' | 'unlit' | null
   seconds: number | null
 }
 
@@ -33,8 +33,8 @@ const redSeconds = (rows: readonly Run[]): number =>
  * A day's bulb: red for red seconds or a run still open, warm when a light was dodged and none went
  * red, grey when nothing was due or the day hasn't come. Today, an open run makes it red only while
  * a light is red now (`redNow`, #685): a run whose lock step was skipped holds no light. An open
- * run on an earlier day stays red, as before. A run's end still stores its whole length as red
- * seconds until core says how long a lock held (the rest of #685).
+ * run on an earlier day stays red, as before. A run's end stores how long its lock held as red
+ * seconds, and a run no lock held is `unlit` (#685).
  */
 export function bulbOf(rows: readonly Run[], day: string, today: string, redNow = true): Bulb {
   if (day > today) return 'grey'

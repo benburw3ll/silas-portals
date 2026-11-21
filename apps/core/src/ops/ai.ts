@@ -1,4 +1,5 @@
 // `cli ai caps [set ...]` shows and changes the home's AI caps (ai/caps.ts).
+// `cli ai spend [YYYY-MM]` shows a month's spend by caller and feature (read-only).
 // `cli ai voice [set ...]` shows and changes the home's voice-note setting (ADR-0028).
 // `cli ai import-ledger <file>...`: adds v0.1's AI cost logs to core's ledger, once, so the caps
 // keep counting v0.1's spend (ai/legacy-import.ts). Safe while core runs, and to run again.
@@ -10,6 +11,8 @@ import { GROQ_MIN_SECONDS, groqWhisperUsd } from '../ai/pricing.ts'
 import { GROQ_KEY_SECRETS, VoiceError, VoiceStore, type VoiceSettings } from '../ai/transcribe.ts'
 import { listSecrets } from './secrets.ts'
 import { importLegacyLedger, type LedgerImport } from '../ai/legacy-import.ts'
+import { SqliteLedger, type FeatureSpend } from '../ai/ledger.ts'
+import { dayKey } from '../time.ts'
 import type { Config } from '../config.ts'
 import { ProfileStore } from '../profile/store.ts'
 import { CliError, withDatabase } from './database.ts'
@@ -33,6 +36,37 @@ export async function importLedger(
     const profile = await ProfileStore.open(db, pino({ level: 'silent' }))
     return importLegacyLedger(db, logs, profile.timeZone())
   })
+}
+
+/** `cli ai spend [YYYY-MM]`: a month's AI spend by caller and feature, the owner's month by default. */
+export async function showSpend(
+  config: Config,
+  month?: string,
+  now: Date = new Date(),
+): Promise<{ month: string; rows: FeatureSpend[] }> {
+  if (month !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    throw new CliError(`"${month}" isn't a month: use YYYY-MM.`)
+  }
+  return await withDatabase(config, async (db) => {
+    const profile = await ProfileStore.open(db, pino({ level: 'silent' }))
+    const which = month ?? dayKey(now, profile.timeZone()).slice(0, 7)
+    return { month: which, rows: await new SqliteLedger(db).byFeature(which) }
+  })
+}
+
+/** `cli ai spend`'s lines: "core:gratitude  gratitude.prompts   12 calls  $0.0603". */
+export function formatSpend({ month, rows }: { month: string; rows: FeatureSpend[] }): string[] {
+  if (rows.length === 0) return [`No AI calls in ${month}.`]
+  const label = (r: FeatureSpend) => `${r.source}  ${r.feature ?? '(no feature)'}`
+  const width = Math.max(...rows.map((r) => label(r).length))
+  const total = rows.reduce((sum, r) => sum + r.usd, 0)
+  return [
+    `AI spend in ${month}: ${formatUsd(total)}`,
+    ...rows.map(
+      (r) =>
+        `  ${label(r).padEnd(width)}  ${String(r.calls).padStart(4)} calls  ${formatUsd(r.usd)}`,
+    ),
+  ]
 }
 
 /** `cli ai caps set` names for the caps' fields. */

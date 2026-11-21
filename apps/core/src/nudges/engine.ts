@@ -774,6 +774,13 @@ export class NudgeEngine {
           .set({
             lockPending: false,
             unlockOwed: sql`CASE WHEN ${nudges.state} = 'ended' THEN 1 ELSE ${nudges.unlockOwed} END`,
+            // The first time it held, while the run is open (#685): a lock landing after the end
+            // held nothing the run counts.
+            ...(locked
+              ? {
+                  lockedAt: sql`CASE WHEN ${nudges.state} = 'open' THEN COALESCE(${nudges.lockedAt}, ${at.toISOString()}) ELSE ${nudges.lockedAt} END`,
+                }
+              : {}),
           })
           .where(eq(nudges.id, row.id))
           .run()
@@ -845,10 +852,24 @@ export class NudgeEngine {
         })
     }
     if (ended.counted) {
-      const seconds = Math.max(0, Math.round((now.getTime() - Date.parse(row.startedAt)) / 1000))
+      const since = (iso: string) =>
+        Math.max(0, Math.round((now.getTime() - Date.parse(iso)) / 1000))
+      const seconds = since(row.startedAt)
+      // How long a lock held the lights (#685): 0 when the lock step was skipped or refused.
+      const lockedSeconds = ended.lockedAt === null ? 0 : since(ended.lockedAt)
       const { name: nudge, portal, day } = row
       const lock = row.locks
-      this.#publish(NUDGE_ENDED.topic, { nudge, portal, day, lock, outcome, by, seconds, at: now })
+      this.#publish(NUDGE_ENDED.topic, {
+        nudge,
+        portal,
+        day,
+        lock,
+        outcome,
+        by,
+        seconds,
+        lockedSeconds,
+        at: now,
+      })
     }
     return true
   }

@@ -298,7 +298,7 @@ describe("Silas's propose tool (#148)", () => {
     // Structurally: the assistant's own tools are these, and ctx.proposals only proposes.
     expect(
       tools.filter((a) => a.contract.name.startsWith('assistant.')).map((a) => a.contract.name),
-    ).toEqual(['assistant.rules', 'assistant.propose'])
+    ).toEqual(['assistant.rules', 'assistant.propose', 'assistant.automations'])
     expect(Object.keys(t.host.context('zorbulon', AbortSignal.timeout(1000)).proposals)).toEqual([
       'propose',
     ])

@@ -31,6 +31,14 @@ export interface Spend {
   todayBySource: Record<string, number>
 }
 
+/** One caller and feature's spend in a month. */
+export interface FeatureSpend {
+  source: string
+  feature: string | null
+  usd: number
+  calls: number
+}
+
 export interface Ledger {
   readonly kind: 'core'
   spend(now: Date, timeZone: string): Promise<Spend>
@@ -70,6 +78,20 @@ export class SqliteLedger implements Ledger {
       todayCalls: bySource.reduce((n, r) => n + r.calls, 0),
       todayBySource: Object.fromEntries(bySource.map((r) => [r.source, r.usd])),
     }
+  }
+
+  /**
+   * One month's spend by what paid for it (`cli ai spend`): each caller and feature, most first.
+   * A row with no feature is a call made before features were kept, or one that named none.
+   */
+  async byFeature(month: string): Promise<FeatureSpend[]> {
+    const usd = sql<number>`coalesce(sum(${aiUsage.usd}), 0)`.mapWith(Number)
+    const rows = await this.#db.orm
+      .select({ source: aiUsage.source, feature: aiUsage.feature, usd, calls: count() })
+      .from(aiUsage)
+      .where(like(aiUsage.day, `${month}-%`))
+      .groupBy(aiUsage.source, aiUsage.feature)
+    return rows.sort((a, b) => b.usd - a.usd || a.source.localeCompare(b.source))
   }
 
   async record(e: UsageEntry, timeZone: string): Promise<void> {

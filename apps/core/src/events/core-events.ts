@@ -79,12 +79,14 @@ export const NUDGE_STARTED = defineEvent({
 export const NUDGE_ENDED = defineEvent({
   topic: 'core.nudgeEnded',
   description:
-    'A nudge ended: acted, dismissed or expired, by its event, a button, its window, quiet hours or a switch, after how many seconds.',
+    'A nudge ended: acted, dismissed or expired, by its event, a button, its window, quiet hours or a switch, after how many seconds, and how many of them a lock held the lights.',
   payload: z.object({
     ...nudgeFields,
     outcome: z.enum(['acted', 'dismissed', 'expired']),
     by: z.enum(['event', 'button', 'window', 'quiet', 'off']),
     seconds: z.int().min(0),
+    /** Seconds a lock held the lights in the run (#685): 0 when none did. */
+    lockedSeconds: z.int().min(0),
     at: z.iso.datetime(),
   }),
   retain: false,
