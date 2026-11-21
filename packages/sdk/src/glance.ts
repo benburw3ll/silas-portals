@@ -32,9 +32,10 @@ export type Glyph = (typeof GLYPHS)[number]
 /**
  * The shapes a view may take; nothing else, so no projection can be a video or a control. The
  * fifth, `card` (ADR-0032), carries no payload: the portal's own page draws it in a slot window of
- * its own, under the portal's own token, so the scene page still calls nothing.
+ * its own, under the portal's own token, so the scene page still calls nothing. The sixth,
+ * `rings` (ADR-0048), is up to three ring gauges, each a label, a value and how full it is.
  */
-export const GLANCE_SHAPES = ['line', 'still', 'graph', 'due', 'card'] as const
+export const GLANCE_SHAPES = ['line', 'still', 'graph', 'due', 'card', 'rings'] as const
 export type GlanceShape = (typeof GLANCE_SHAPES)[number]
 
 /** A view's tone, as packages/ui's tokens name them. */
@@ -50,6 +51,8 @@ export const MAX_GLANCE_LABEL_CHARS = 40
 /** The longest text a payload field carries (a caption, a title, a value); longer is cut. */
 export const MAX_GLANCE_TEXT_CHARS = 80
 export const MAX_GRAPH_POINTS = 60
+/** The most rings a `rings` view carries (the first kept): three fill a console tile. */
+export const MAX_GLANCE_RINGS = 3
 /** How long a `glance` hook may take: the master's hooks' limit, as `dailyLine` has. */
 export const GLANCE_TIMEOUT_MS = MASTER_HOOK_TIMEOUT_MS
 
@@ -118,12 +121,31 @@ export const DuePayload = z.object({
 /** `card`: no payload; core answers the portal's state for it and nothing else (ADR-0032). */
 export const CardPayload = z.null()
 
+/**
+ * One ring of a `rings` view: its label ("Recovery"), its value as text ("64%"), how full it is
+ * (0 to 1, clamped; null draws an empty ring) and its tone.
+ */
+export const GlanceRing = z.object({
+  label: text(),
+  value: text(),
+  fraction: z
+    .number()
+    .nullable()
+    .transform((f) => (f === null || Number.isNaN(f) ? null : Math.min(1, Math.max(0, f)))),
+  tone: z.enum(GLANCE_TONES),
+})
+/** `rings` (ADR-0048): up to MAX_GLANCE_RINGS rings, the first kept; none reads as empty. */
+export const RingsPayload = z.object({
+  rings: z.array(GlanceRing).transform((r) => r.slice(0, MAX_GLANCE_RINGS)),
+})
+
 export const GLANCE_PAYLOADS = {
   line: LinePayload,
   still: StillPayload,
   graph: GraphPayload,
   due: DuePayload,
   card: CardPayload,
+  rings: RingsPayload,
 } as const
 
 export type GlancePayloads = { [S in GlanceShape]: z.input<(typeof GLANCE_PAYLOADS)[S]> }
@@ -131,6 +153,7 @@ export type LineGlance = GlancePayloads['line']
 export type StillGlance = GlancePayloads['still']
 export type GraphGlance = GlancePayloads['graph']
 export type DueGlance = GlancePayloads['due']
+export type RingsGlance = GlancePayloads['rings']
 export type GlancePayload = GlancePayloads[GlanceShape]
 
 /**

@@ -151,3 +151,62 @@
   border-radius: 0;
   box-shadow: none;
 }
+
+/* `rings` (ADR-0048): up to three gauges in a row, each a ring with its value and label beside
+   it, sized for the 80 px console tile's body; a long label is cut, never wrapped. */
+.rings {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+}
+
+.ring {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ring svg {
+  display: block;
+  flex: none;
+  transform: rotate(-90deg);
+}
+
+.ringTrack {
+  fill: none;
+  stroke: var(--wb-chart-empty);
+}
+
+.ringArc {
+  fill: none;
+  stroke-linecap: round;
+  transition: stroke-dasharray var(--wb-motion-bar) var(--wb-ease-out);
+}
+
+.ringText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.ringValue {
+  font-family: var(--wb-font-number);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ringLabel {
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--wb-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

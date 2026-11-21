@@ -18,6 +18,7 @@ import {
 import { useEffect, useState, type CSSProperties } from 'react'
 import type { z } from 'zod'
 import { connect, dashboard, refresh, updated, type Dashboard } from '../contract.ts'
+import { recoveryTone } from '../scores.ts'
 
 type View = z.output<typeof Dashboard>
 type Snap = NonNullable<View['snapshot']>
@@ -26,13 +27,8 @@ type Good = Extract<Snap, { status: 'ok' }>
 /** The widget's content width: the column's, as most widgets. */
 export const WIDTH = 340
 
-/** v0.1's recovery zones: green from 67, yellow from 34, red below. */
-export function recoveryTone(score: number | null): Tone {
-  if (score === null) return 'neutral'
-  if (score >= 67) return 'good'
-  if (score >= 34) return 'warn'
-  return 'bad'
-}
+/** v0.1's recovery zones (scores.ts, which the console tile's rings share). */
+export { recoveryTone }
 
 const n = (v: number | null, digits: number) => (v === null ? '--' : v.toFixed(digits))
 const pct = (v: number | null) => (v === null ? '--' : `${v.toFixed(0)}%`)

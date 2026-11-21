@@ -53,3 +53,4 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0045](0045-deals-hunts-with-capped-web-search.md)    | Deals hunts the web through core's capped AI service                      | Accepted 2026-11-20                                                        |
 | [0046](0046-a-kept-body-can-be-moved.md)              | A kept body can be moved, and a portal may ask for a larger one           | Accepted for building 2026-11-20; amends 0038                              |
 | [0047](0047-amazon-orders-from-gmail.md)              | Amazon: new orders from the order emails, through read-only Gmail         | Accepted for building; amends 0044                                         |
+| [0048](0048-a-rings-glance-shape.md)                  | A sixth glance shape: rings                                               | Accepted 2026-11-20; amends 0030 and 0032                                  |

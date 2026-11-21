@@ -39,7 +39,13 @@ describe('the stand-ins', () => {
     }
     expect(plugins).toHaveLength(12)
     const five = plugins.find((p) => p.id === 'example-05')
-    expect(five?.scene.glance.map((v) => v.shape)).toEqual(['line', 'still', 'graph', 'due'])
+    expect(five?.scene.glance.map((v) => v.shape)).toEqual([
+      'line',
+      'still',
+      'graph',
+      'due',
+      'rings',
+    ])
     const two = plugins.find((p) => p.id === 'example-02')
     expect([two?.widget, two?.scene.glance.map((v) => v.shape)]).toEqual([true, ['line']])
     for (const [path, shape] of [

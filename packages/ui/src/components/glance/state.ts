@@ -42,6 +42,7 @@ const EMPTY_HEADLINE: Record<GlanceShape, string> = {
   due: 'No meal planned',
   graph: 'No measurements yet',
   card: 'Nothing to show yet',
+  rings: 'No scores yet',
 }
 
 /** A state that isn't `ready` or `urgent`: the slot's headline and detail line in plain words. */
@@ -99,6 +100,10 @@ export function glanceStateOf(answer: GlanceAnswerLike, shape: GlanceShape): Gla
   if (shape === 'graph') {
     const points = field(p, 'points')
     if (!Array.isArray(points) || points.length === 0) return 'empty'
+  }
+  if (shape === 'rings') {
+    const rings = field(p, 'rings')
+    if (!Array.isArray(rings) || rings.length === 0) return 'empty'
   }
   return 'ready'
 }

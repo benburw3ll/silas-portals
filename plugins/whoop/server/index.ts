@@ -43,6 +43,7 @@ import {
   WhoopError,
   type Fetch,
 } from './api.ts'
+import { dataOf, ringsOf, RINGS_VIEW } from '../scores.ts'
 import { snapshots } from './schema.ts'
 import { snapshot } from './snapshot.ts'
 
@@ -229,6 +230,10 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    // The console tile's rings (ADR-0048), from the stored snapshot only: whoop.fetch keeps it
+    // every 15 minutes and its whoop.updated redraws the tile, so the tile asks WHOOP nothing.
+    glance: async (viewId, ctx) =>
+      viewId === RINGS_VIEW ? ringsOf(dataOf((await readStored(ctx))?.snapshot ?? null)) : null,
     status: whoopStatus,
     actions: [
       implement(data, async (_input, ctx) => {
