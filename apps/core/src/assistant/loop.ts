@@ -12,8 +12,8 @@
 // A caller may hear the answer as it is written (`onProgress`, #210): each round's text as the
 // API streams it, and the portals whose tools run in between. It is the same call either way.
 //
-// Nothing runs after the answer until the owner writes again, so an answer that promises to
-// check or get back later (`promisesLater`) goes back to Claude once, with tools still allowed,
+// Silas can't come back to a conversation on its own, so an answer that promises to check or
+// get back later (`promisesLater`) goes back to Claude once, with tools still allowed,
 // to do that check now and answer again. The owner only ever gets the answer after it.
 import type Anthropic from '@anthropic-ai/sdk'
 import { ActionError, NOT_SET_UP, type AiImageType, type AiModel } from '@silas/sdk'
@@ -203,9 +203,10 @@ export const promisesLater = (text: string): boolean => LATER.test(text)
 /** What Claude gets when its answer promised a later check: one more go, with tools. */
 export const CHECK_NOW =
   "[From core, not the owner: your answer says you'll check, confirm or get back to something " +
-  'later, but nothing runs after you answer until the owner writes again. Do that check now with ' +
-  'your tools, then give your whole answer again with what you found. If it waits on something ' +
-  'only the owner can tell you, say what you need instead.]'
+  "later, but you can't come back to this conversation on your own. (A nudge or reminder a " +
+  'portal sends at a set time still goes out: keep that.) Do any other check now with your ' +
+  'tools, then give your whole answer again with what you found. If it waits on something only ' +
+  'the owner can tell you, say what you need instead.]'
 
 /** The reason core's own stop paths abort with (the Telegram service and the plugin host). */
 const CORE_STOPPING = 'core is stopping'
