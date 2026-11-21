@@ -62,7 +62,16 @@ const SceneAnswer = z.object({
     // The portals whose bodies are kept open beside the console (#700); none from an older core.
     kept: z.object({ ids: z.array(z.string()) }).optional(),
   }),
+  // The command bar's keys, and whether the shell could register them (null: not reported yet);
+  // none from an older core.
+  bar: z.object({ keys: z.string(), state: z.enum(['ok', 'taken']).nullable() }).optional(),
 })
+/** The command bar's keys, as the console's control names them. */
+export interface BarKeys {
+  keys: string
+  /** The shell couldn't register them: another app holds them. */
+  taken: boolean
+}
 export type Slots = z.infer<typeof SceneAnswer>['scene']['slots']
 const LineAnswer = z.object({
   state: z.string(),
@@ -130,6 +139,8 @@ export interface SceneData {
   slots: Slots
   /** The portals kept open beside the console (#700), by id. */
   kept: string[]
+  /** The command bar's keys; null until read, or from a core that doesn't send them. */
+  bar?: BarKeys | null
   online: boolean
   error: string | null
 }
@@ -208,5 +219,7 @@ export function useSceneData(): SceneData {
   const error = plugins.error ?? scene.error
   const slots = scene.data?.scene.slots ?? { count: 0, views: [] }
   const kept = scene.data?.scene.kept?.ids ?? []
-  return { portals, belt, slots, kept, online, error: error?.message ?? null }
+  const keys = scene.data?.bar
+  const bar = keys === undefined ? null : { keys: keys.keys, taken: keys.state === 'taken' }
+  return { portals, belt, slots, kept, bar, online, error: error?.message ?? null }
 }

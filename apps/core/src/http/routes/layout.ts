@@ -62,7 +62,14 @@ export function layoutRoutes(
   const r = new Hono<{ Variables: AuthVariables }>()
 
   // The scene window's one read (#387, ADR-0030): its own scope or admin, before the admin gate.
-  r.get('/scene', requireScope(SCENE), async (c) => c.json({ scene: await store.scene(portals()) }))
+  // `bar` is the command bar's keys and whether the shell could register them, for the console's
+  // control to say (the owner's finding, 2026-11-20); `state` is null until the shell reports.
+  r.get('/scene', requireScope(SCENE), async (c) =>
+    c.json({
+      scene: await store.scene(portals()),
+      bar: { keys: (await store.hotkeys()).bar, state: (await store.hotkeyStatus()).bar },
+    }),
+  )
 
   r.use(requireScope(ADMIN))
 
@@ -105,9 +112,13 @@ export function layoutRoutes(
   )
 
   // #504: the owner's keys for the command bar (the hub), and the shell's report of each hotkey.
+  // A change to the bar's keys or to its report publishes the scene, so the console's command bar
+  // control reads them again.
   r.patch('/hotkeys', async (c) => {
     try {
-      return c.json({ hotkeys: await store.setHotkeys(await c.req.json().catch(() => null)) })
+      const hotkeys = await store.setHotkeys(await c.req.json().catch(() => null))
+      publishScene(bus, await store.scene(portals()), new Date(), true)
+      return c.json({ hotkeys })
     } catch (err) {
       if (err instanceof LayoutError) {
         return c.json({ error: 'invalid_request', issues: [{ message: err.message }] }, 400)
@@ -119,7 +130,11 @@ export function layoutRoutes(
   r.put('/hotkeys/status', async (c) => {
     const body = HotkeysReport.safeParse(await c.req.json().catch(() => null))
     if (!body.success) return c.json({ error: 'invalid_request', issues: body.error.issues }, 400)
-    return c.json({ status: await store.setHotkeyStatus(body.data) })
+    const before = (await store.hotkeyStatus()).bar
+    const status = await store.setHotkeyStatus(body.data)
+    // Only a changed report: the shell reports at every start.
+    if (status.bar !== before) publishScene(bus, await store.scene(portals()), new Date(), true)
+    return c.json({ status })
   })
 
   /**
