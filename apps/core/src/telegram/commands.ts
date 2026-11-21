@@ -159,7 +159,9 @@ export class PluginCommands {
       const limited = AbortSignal.any([AbortSignal.timeout(KEEP_PHOTO_TIMEOUT_MS), signal])
       const t0 = performance.now()
       try {
-        await abortable(keep(photo, this.#host.context(pluginId, limited)), limited)
+        const site = `${pluginId}.keepPhoto`
+        const ctx = this.#host.context(pluginId, limited, undefined, undefined, site)
+        await abortable(keep(photo, ctx), limited)
       } catch (err) {
         if (signal.aborted) throw err
         const error = timedOut(limited) ? 'timeout' : err instanceof Error ? err.name : typeof err
@@ -208,7 +210,10 @@ export class PluginCommands {
       const name = `/${def.command}`
       const call = { action: name, label: name, writes: true }
       reply = await this.#host.watched(call, limited, () =>
-        abortable(answer(this.#host.context(pluginId, limited)), limited),
+        abortable(
+          answer(this.#host.context(pluginId, limited, undefined, undefined, name)),
+          limited,
+        ),
       )
     } catch (err) {
       if (timedOut(limited)) {

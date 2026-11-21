@@ -441,6 +441,7 @@ export async function runTurn(
         },
         signal,
         hear(),
+        'chat',
       )
     } catch (err) {
       if (err instanceof ActionError && err.code === 'ai_cap_reached') {

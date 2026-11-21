@@ -90,7 +90,13 @@ const utf8 = new TextEncoder()
 
 /** What core and plugin code need of the plugin host, without importing it (no cycle). */
 export interface AlertHost {
-  context(pluginId: string, signal: AbortSignal): PluginContext
+  context(
+    pluginId: string,
+    signal: AbortSignal,
+    call?: undefined,
+    cause?: undefined,
+    site?: string,
+  ): PluginContext
   /** Notes the press like an action call, so one a crash cuts off is reported (#202). */
   watched?: PluginHost['watched']
 }
@@ -808,7 +814,10 @@ export class AlertService implements AlertButtons {
       const host = this.#host()
       const run = () =>
         abortable(
-          def.onButton({ key: row.key, button }, host.context(ownerOf(def.name), limited)),
+          def.onButton(
+            { key: row.key, button },
+            host.context(ownerOf(def.name), limited, undefined, undefined, `${def.name}.button`),
+          ),
           limited,
         )
       const call = { action: def.name, label: `“${button}” on an alert`, writes: true }

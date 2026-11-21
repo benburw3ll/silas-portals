@@ -350,8 +350,11 @@ export class AiService {
    * What a plugin's context gets: calls are charged to the plugin and end with `signal`. During
    * an action call made for an assistant tool, an MCP tool or an automation (`call`), ask and
    * askJson refuse before anything is reserved: that is a bug in the action, not the owner's.
+   * Every call's ledger row names what it was for: `site` (a job, a command, an alert's button)
+   * or the action it serves, so spend can be read by feature.
    */
-  forPlugin(pluginId: string, signal: AbortSignal, call?: CallSite): PluginAi {
+  forPlugin(pluginId: string, signal: AbortSignal, call?: CallSite, site?: string): PluginAi {
+    const feature = site ?? call?.action
     const during = call === undefined ? undefined : NO_AI[call.via]
     const allowed = () => {
       if (call !== undefined && during !== undefined) {
@@ -366,11 +369,11 @@ export class AiService {
     return {
       ask: async (request) => {
         allowed()
-        return await this.ask(pluginId, request, signal)
+        return await this.ask(pluginId, request, signal, feature)
       },
       askJson: async (schema, request) => {
         allowed()
-        return await this.askJson(pluginId, schema, request, signal)
+        return await this.askJson(pluginId, schema, request, signal, feature)
       },
       usage: async () => {
         const { spend, caps } = await this.#budget.status()
@@ -388,8 +391,14 @@ export class AiService {
     }
   }
 
-  ask(pluginId: string, request: AiRequest, signal: AbortSignal): Promise<AiReply> {
-    return this.#ask(pluginId, request, null, signal)
+  ask(
+    pluginId: string,
+    request: AiRequest,
+    signal: AbortSignal,
+    /** What the call is for, kept on its ledger row. */
+    feature?: string,
+  ): Promise<AiReply> {
+    return this.#ask(pluginId, request, null, signal, feature)
   }
 
   /**
@@ -403,6 +412,8 @@ export class AiService {
     request: ConverseRequest,
     signal: AbortSignal,
     onStream?: AiStreamListener,
+    /** What the call is for, kept on its ledger row. */
+    feature?: string,
   ): Promise<ConverseReply> {
     const checked = Converse.safeParse(request)
     if (!checked.success) {
@@ -424,6 +435,7 @@ export class AiService {
     }
     const { message, usd, usage } = await this.#call(caller, params, signal, {
       cache,
+      feature,
       onStream: onStream === undefined ? undefined : this.#guarded(onStream),
     })
     return {
