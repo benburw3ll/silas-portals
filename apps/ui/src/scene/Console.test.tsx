@@ -283,9 +283,47 @@ describe('the console (#697)', () => {
     expect(document.activeElement).toBe(nth(rows(), 20))
     fireEvent.keyDown(rail, { key: 'Home' })
     expect(document.activeElement).toBe(nth(rows(), 0))
-    for (const name of ['Open the command bar', 'Close the console']) {
-      expect(screen.getByRole('button', { name }).title).toBe(name)
-    }
+    expect(screen.getByRole('button', { name: 'Close the console' }).title).toBe(
+      'Close the console',
+    )
+    expect(screen.getByRole('button', { name: 'Open the command bar' }).title).toBe(
+      "Command bar: type to run a portal's command",
+    )
+  })
+
+  it('says in the pane where a body went once it outgrew it, with the way back and the way out', async () => {
+    const onStage = { ...rectsFor(true), focusOpen: 'portal-b', focusPlace: 'stage' }
+    const { shell } = renderConsole({ rects: onStage })
+    const pane = await screen.findByRole('region', { name: 'Portal B' })
+    expect(pane.textContent).toContain('Open beside the console')
+    expect(screen.queryByRole('region', { name: 'Overview' })).toBeNull()
+    fireEvent.click(within(pane).getByRole('button', { name: 'Bring it back' }))
+    expect(shell.focus).toHaveBeenLastCalledWith('portal-b')
+    fireEvent.click(within(pane).getByRole('button', { name: 'Close it' }))
+    expect(shell.focus).toHaveBeenLastCalledWith(null)
+    cleanup()
+    // A body in the pane covers it: the page draws nothing there.
+    renderConsole({ rects: { ...onStage, focusPlace: 'pane' } })
+    await waitFor(() => {
+      expect(rows()).toHaveLength(21)
+    })
+    expect(screen.queryByRole('region', { name: 'Portal B' })).toBeNull()
+  })
+
+  it('names the command bar control with its keys, and where to change keys another app holds', async () => {
+    const bar = () => screen.getByRole('button', { name: 'Open the command bar' })
+    renderConsole({ bar: { keys: 'Super+Shift+Space', state: 'ok' } })
+    await waitFor(() => {
+      expect(bar().title).toBe("Command bar: type to run a portal's command (Win+Shift+Space)")
+    })
+    cleanup()
+    renderConsole({ bar: { keys: 'Ctrl+Alt+K', state: 'taken' } })
+    await waitFor(() => {
+      expect(bar().title).toBe(
+        "Command bar: type to run a portal's command. Its keys, Ctrl+Alt+K, are held by another " +
+          "app: change them on the hub's Settings page.",
+      )
+    })
   })
 
   it('gives the ticker its whole line as a tooltip, and the clock a date a narrow strip can drop (#878)', async () => {

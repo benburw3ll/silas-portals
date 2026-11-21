@@ -278,6 +278,79 @@ export function dotStyle(r: Room, size = 22): CSSProperties {
   }
 }
 
+/**
+ * The "Room colour" control that opens the colour picker under a room (the owner's finding,
+ * 2026-11-20: the plain button read as pasted on). A quiet pill in the swatches' family: a small
+ * hue ring with the room's own colour at its centre, the words, and a chevron that says whether
+ * the picker is open. The same in the narrow body and the studio.
+ */
+export function RoomColourButton(props: { room: Room; open: boolean; onToggle: () => void }) {
+  const { room: r, open } = props
+  const ring = useFocusRing()
+  const [hover, setHover] = useState(false)
+  const lit = r.anyOn && r.colors.length > 0
+  const first = r.colors[0] ?? UNSATURATED
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      title={`Pick a colour or a white for ${r.name}`}
+      onClick={props.onToggle}
+      onMouseEnter={() => {
+        setHover(true)
+      }}
+      onMouseLeave={() => {
+        setHover(false)
+      }}
+      {...ring.focus}
+      style={{
+        ...plain,
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 8,
+        height: 30,
+        padding: '0 12px 0 5px',
+        borderRadius: 15,
+        border: '1px solid var(--wb-control-border)',
+        background: open || hover ? 'var(--wb-control-hover-bg)' : 'transparent',
+        color: open || hover ? 'var(--wb-text)' : 'var(--wb-text-secondary)',
+        fontSize: 12,
+        fontWeight: 600,
+        transition: 'background 120ms ease, color 120ms ease',
+        ...(open ? { borderColor: 'var(--wb-text-secondary)' } : {}),
+        ...ring.ring,
+      }}
+    >
+      <span
+        aria-hidden
+        style={{
+          display: 'grid',
+          placeItems: 'center',
+          width: 20,
+          height: 20,
+          borderRadius: 10,
+          flex: 'none',
+          background: `conic-gradient(${RAINBOW.join(', ')})`,
+          boxShadow: lit ? `0 0 8px ${glow(first, 45)}` : undefined,
+        }}
+      >
+        <span
+          style={{
+            ...dotStyle(r, 12),
+            boxSizing: 'border-box',
+            border: '1px solid var(--wb-track-border)',
+            boxShadow: 'none',
+          }}
+        />
+      </span>
+      Room colour
+      <span aria-hidden style={{ fontSize: 9, color: 'var(--wb-text-muted)' }}>
+        {open ? '▴' : '▾'}
+      </span>
+    </button>
+  )
+}
+
 /** A white in kelvin as the colour the widget paints it. */
 export const kelvinColour = (kelvin: number) => rgb(ctRgb(1e6 / kelvin))
 

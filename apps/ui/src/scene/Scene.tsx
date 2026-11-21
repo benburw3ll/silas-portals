@@ -14,6 +14,8 @@ export interface Rects {
   /** The console's own rects (#695, #697); none from a shell that sent none, or unreadable ones. */
   console?: ConsoleRects | undefined
   focusOpen: string | null
+  /** Where the open body is (the shell's `focusPlace`): "stage" once it outgrew the pane. */
+  focusPlace?: string | null | undefined
   /** The hub is open on the hub screen (ADR-0031), its own window beside the console. */
   hubOpen: boolean
 }
@@ -73,6 +75,7 @@ export function Scene({ rects, shell, core, clock }: SceneProps) {
     <Console
       rects={{
         focusOpen: rects?.focusOpen ?? null,
+        focusPlace: rects?.focusPlace ?? null,
         hubOpen: rects?.hubOpen ?? false,
         console: rects?.console ?? null,
       }}

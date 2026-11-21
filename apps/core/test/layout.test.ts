@@ -448,6 +448,31 @@ describe('/v1/layout/hotkeys (#504)', () => {
     ).toBe(400)
   })
 
+  it('gives the scene the bar keys and their report, and publishes the scene when either changes', async () => {
+    const t = await testApp()
+    const scene = t.tokens.createEphemeral('window:scene', [SCENE]).token
+    const read = async () =>
+      (
+        (await (await t.call('GET', '/v1/layout/scene', { token: scene })).json()) as {
+          bar: unknown
+        }
+      ).bar
+    expect(await read()).toEqual({ keys: 'Super+Shift+Space', state: null })
+    const seen: unknown[] = []
+    t.bus.subscribe([SCENE_CHANGED.topic], (e) => seen.push(e.payload))
+    const report = (bar: string) =>
+      t.call('PUT', '/v1/layout/hotkeys/status', { token: t.admin, body: { bar, toggle: 'ok' } })
+    await report('taken')
+    expect(await read()).toEqual({ keys: 'Super+Shift+Space', state: 'taken' })
+    expect(seen).toHaveLength(1)
+    // The same report again, as at every shell start: nothing to read again.
+    await report('taken')
+    expect(seen).toHaveLength(1)
+    await t.call('PATCH', '/v1/layout/hotkeys', { token: t.admin, body: { bar: 'Ctrl+Alt+K' } })
+    expect(await read()).toEqual({ keys: 'Ctrl+Alt+K', state: null })
+    expect(seen).toHaveLength(2)
+  })
+
   it('saves the finding box keys (#505), forgets only its report, and refuses the bar keys', async () => {
     const t = await testApp()
     const patch = async (body: unknown) =>

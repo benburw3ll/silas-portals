@@ -222,7 +222,11 @@ describe('the Lights widget', () => {
     const { mock } = show()
     const den = await screen.findByRole('region', { name: 'Den' })
     fireEvent.click(within(den).getByRole('button', { name: /^Den/ }))
-    fireEvent.click(within(den).getByRole('button', { name: 'Room colour' }))
+    const control = within(den).getByRole('button', { name: 'Room colour' })
+    expect(control.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(control)
+    // The control says the picker under it is open (the owner's finding, 2026-11-20).
+    expect(control.getAttribute('aria-expanded')).toBe('true')
     const picker = within(den).getByRole('group', { name: 'Colour for Den' })
     const bri = within(picker).getByLabelText('Brightness')
     fireEvent.change(bri, { target: { value: '100' } })

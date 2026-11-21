@@ -8,7 +8,7 @@ import { isFigure, KeepGlyph, LineText, Num, shortenWords } from '@silas/ui'
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import styles from './Console.module.css'
 import { consoleRects } from './console.ts'
-import { STATE_WORDS, type Portal, type SceneData } from './data.ts'
+import { STATE_WORDS, type BarKeys, type Portal, type SceneData } from './data.ts'
 import { useEntry } from './entry.ts'
 import { useFocusView } from './focus.ts'
 import { GlyphIcon } from './glyphs.tsx'
@@ -31,6 +31,20 @@ const dateText = (d: Date) =>
   `${DAYS[d.getDay()] ?? ''} ${String(d.getDate())} ${MONTHS[d.getMonth()] ?? ''}`
 /** "21:26:05", in this machine's zone. */
 const timeText = (d: Date) => `${clockTime(d)}:${pad(d.getSeconds())}`
+
+/**
+ * The command bar control's tooltip: what the bar is for and its keys, "Super" said as the
+ * Windows key, and where to change them when another app holds them (the owner's finding,
+ * 2026-11-20: the `>_` alone didn't say).
+ */
+export function barHint(bar: BarKeys | null | undefined): string {
+  const what = "Command bar: type to run a portal's command"
+  if (bar === null || bar === undefined) return what
+  const keys = bar.keys.replace(/\bSuper\b/g, 'Win')
+  return bar.taken
+    ? `${what}. Its keys, ${keys}, are held by another app: change them on the hub's Settings page.`
+    : `${what} (${keys})`
+}
 
 /** A row's value: the line's value while ready, else its state word ("Set up" for setup). */
 const rowValue = (p: Portal) =>
@@ -102,7 +116,7 @@ export function Console({
   clock,
 }: {
   /** The shell's rects; their `console` parts are null with no shell, or one it could not read. */
-  rects: Pick<Rects, 'focusOpen' | 'hubOpen'> & { console: ConsoleRects | null }
+  rects: Pick<Rects, 'focusOpen' | 'focusPlace' | 'hubOpen'> & { console: ConsoleRects | null }
   data: SceneData
   shell: SceneShell
   core: SlotCore | undefined
@@ -212,6 +226,12 @@ export function Console({
   // While core is away every tone is neutral, so nothing is listed as wanting the owner.
   const wants = wanting(rail)
   const next = nextDue(dues, now)
+  // The open body outgrew the pane and moved to the stage beside the console: the pane says where
+  // it went instead of standing empty (the owner's finding, 2026-11-20).
+  const staged =
+    rects.focusOpen !== null && rects.focusPlace === 'stage'
+      ? (data.portals.find((p) => p.id === rects.focusOpen) ?? null)
+      : null
   return (
     <div className={styles.root} data-wb-family="console" data-motion={reduced ? 'off' : 'on'}>
       <div className={styles.panel} style={place(c.panel)} data-open={open} />
@@ -256,7 +276,7 @@ export function Console({
           type="button"
           className={styles.kbd}
           aria-label="Open the command bar"
-          title="Open the command bar"
+          title={barHint(data.bar)}
           onClick={() => void shell.bar?.()}
         >
           &gt;_
@@ -379,6 +399,41 @@ export function Console({
               {next.state !== '' && <span>{next.state}</span>}
             </p>
           )}
+        </section>
+      )}
+      {open && staged !== null && (
+        <section className={styles.pane} style={place(c.pane)} aria-label={staged.name}>
+          <header className={styles.paneHead}>
+            <h2>{staged.name}</h2>
+            <p>Open beside the console</p>
+          </header>
+          <div className={styles.hero}>
+            <span className={styles.cap}>In its own window</span>
+            <p className={styles.away}>
+              It grew wider than this pane, so it opened in its own window. Everything is there.
+              Bring it back to read it here, with its folds shut.
+            </p>
+            <div className={styles.awayActions}>
+              <button
+                type="button"
+                className={styles.btn}
+                onClick={() => {
+                  shell.focus(staged.id)
+                }}
+              >
+                Bring it back
+              </button>
+              <button
+                type="button"
+                className={styles.ghost}
+                onClick={() => {
+                  shell.focus(null)
+                }}
+              >
+                Close it
+              </button>
+            </div>
+          </div>
         </section>
       )}
       <SlotRail

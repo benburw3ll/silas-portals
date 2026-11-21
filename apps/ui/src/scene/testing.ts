@@ -36,6 +36,8 @@ export interface SceneCoreOptions {
   dues?: Record<string, { title: string; at: string | null }>
   /** Portals kept open beside the console (#700). */
   kept?: string[]
+  /** The command bar's keys and the shell's report of them, as core's scene answer sends them. */
+  bar?: { keys: string; state: 'ok' | 'taken' | null }
   /** A line view of the portal's own under another id, by portal (#703): core lists no free
    * `line` for it and answers that path 404, as for the example's `today`. */
   lineViews?: Record<string, string>
@@ -87,6 +89,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
             slots: { count: slots, views: Array.from({ length: slots }, () => null) },
             ...(opts.kept === undefined ? {} : { kept: { ids: opts.kept } }),
           },
+          ...(opts.bar === undefined ? {} : { bar: opts.bar }),
         }),
       )
     }

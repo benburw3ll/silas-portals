@@ -7,10 +7,11 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use tauri::{
-    AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
-    WindowEvent,
+    AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Webview, WebviewUrl,
+    WebviewWindow, WindowEvent,
 };
 
 use crate::core_api::Core;
@@ -156,22 +157,79 @@ fn asked(w: &WebviewWindow, title: &str) {
     }
 }
 
+/// How long after it is built a blur may still be the bar's own opening: the console's click that
+/// opened it finishing in the scene, or its page's first load moving the focus about.
+const SETTLING: Duration = Duration::from_millis(1500);
+/// How long a blur waits before asking Windows which window has the foreground.
+const BLUR_CHECK: Duration = Duration::from_millis(120);
+
+/// What a blur does to the open bar.
+#[derive(Debug, PartialEq)]
+enum Blur {
+    /// Still the foreground window: the focus only moved inside it. It goes back to the page.
+    Keep,
+    /// Another window took the foreground while the bar was opening: the bar takes it back once.
+    TakeBack,
+    /// The owner went elsewhere: it closes.
+    Close,
+}
+
+fn blur(still_foreground: bool, since_built: Duration) -> Blur {
+    if still_foreground {
+        Blur::Keep
+    } else if since_built < SETTLING {
+        Blur::TakeBack
+    } else {
+        Blur::Close
+    }
+}
+
 /// Losing the focus closes it, once it has had it (a window may hear "unfocused" as it opens).
+/// The blur is checked against Windows first: WebView2 reports one while the page is still
+/// loading, and the console's click can take the foreground back to the scene just after the bar
+/// showed. Before that check, a click on the strip's control opened a bar that closed again at
+/// once (the owner's finding, 2026-11-20).
 fn close_on_blur(app: &AppHandle, w: &WebviewWindow) {
     let had = Arc::new(AtomicBool::new(false));
+    let built = Instant::now();
     let app = app.clone();
     w.on_window_event(move |e| match e {
         WindowEvent::Focused(true) => had.store(true, Ordering::SeqCst),
         WindowEvent::Focused(false) if had.load(Ordering::SeqCst) => {
             let app = app.clone();
-            thread::spawn(move || {
-                if let Some(w) = app.get_webview_window(BAR) {
-                    let _ = w.destroy();
-                }
-            });
+            thread::spawn(move || blurred(&app, built));
         }
         _ => {}
     });
+}
+
+/// After a blur: keeps the bar, takes the foreground back for it, or closes it (`blur`).
+fn blurred(app: &AppHandle, built: Instant) {
+    thread::sleep(BLUR_CHECK);
+    let Some(w) = app.get_webview_window(BAR) else {
+        return;
+    };
+    let h = windows::hwnd(&w);
+    let page = |w: &WebviewWindow| {
+        let page: &Webview = w.as_ref();
+        let _ = page.set_focus();
+    };
+    match blur(win::focus::foreground() == h, built.elapsed()) {
+        // The page gets the focus back, so the next blur is heard and the field takes the keys.
+        Blur::Keep => page(&w),
+        Blur::TakeBack => {
+            if windows::on_main(app, move || win::focus::force_foreground(h)) == Some(true) {
+                info!("the command bar took the focus back as it opened");
+                page(&w);
+            } else {
+                // Not in front and not focused: it would sit over everything, so it closes.
+                let _ = w.destroy();
+            }
+        }
+        Blur::Close => {
+            let _ = w.destroy();
+        }
+    }
 }
 
 /// The top-left that centres the open bar on the monitor under the pointer.
@@ -202,6 +260,19 @@ mod tests {
         assert_eq!(ask("Command bar (open)"), Ask::Open);
         assert_eq!(ask("Command bar (close)"), Ask::Close);
         assert_eq!(ask("anything else"), Ask::Small);
+    }
+
+    #[test]
+    fn a_blur_closes_the_bar_only_once_another_window_has_the_foreground_after_it_settled() {
+        let early = Duration::from_millis(200);
+        let late = SETTLING + Duration::from_millis(1);
+        // The focus moved inside the bar (its page loading): it stays, early or late.
+        assert_eq!(blur(true, early), Blur::Keep);
+        assert_eq!(blur(true, late), Blur::Keep);
+        // The scene took the foreground back just after the console's click opened it.
+        assert_eq!(blur(false, early), Blur::TakeBack);
+        // The owner went elsewhere.
+        assert_eq!(blur(false, late), Blur::Close);
     }
 
     #[test]
