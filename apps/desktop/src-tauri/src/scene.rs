@@ -269,6 +269,15 @@ fn home(console: bool, slot: Option<usize>) -> FocusPlace {
     }
 }
 
+/// Whether asking for the open body again opens it again rather than doing nothing: a body the
+/// console's pane sent to the stage (wider than the pane), asked for by the pane's "Bring it
+/// back". It closes and opens fresh in the pane, so a fold that made it too wide starts shut (the
+/// owner's finding, 2026-11-20: the stage left the pane blank). Not when the page is asked for,
+/// which moves the open body.
+fn opens_again(console: bool, page: bool, place: FocusPlace) -> bool {
+    console && !page && place == FocusPlace::Stage
+}
+
 /// Whether a body measured `width` logical pixels wide is wider than a pane window `pane` wide
 /// (`pane_window_width`): it goes to the stage (windows.rs, fit). The page rounds its measure up
 /// to a whole pixel (apps/ui/src/shell.ts, fitWindowTo), so a body that fills a pane window of
@@ -1161,7 +1170,7 @@ pub fn open_focus(
     // In the console every body opens in the pane, a slot's too (#695): there is no room under a
     // tile, so the portal open there is not elsewhere.
     let elsewhere = !console && slot.is_some_and(|i| place != FocusPlace::Slot(i));
-    if open.as_deref() == plugin && !elsewhere {
+    if open.as_deref() == plugin && !elsewhere && !opens_again(console, page, place) {
         if page && let Some(label) = focus_label(app) {
             move_to(app, &label, true);
         }
@@ -2972,6 +2981,18 @@ mod tests {
         assert_eq!(v["collection"], v["focus"]);
         assert_eq!(v["collectionOpen"], false);
         assert_eq!(rects(&State::default()), Value::Null);
+    }
+
+    #[test]
+    fn a_body_on_the_stage_asked_for_again_opens_again_in_the_pane_and_no_other_does() {
+        // The pane's "Bring it back": the body the pane sent to the stage opens again.
+        assert!(opens_again(true, false, FocusPlace::Stage));
+        // In the pane already, on the page, or asked for as the page: nothing more.
+        assert!(!opens_again(true, false, FocusPlace::Pane));
+        assert!(!opens_again(true, false, FocusPlace::Screen));
+        assert!(!opens_again(true, true, FocusPlace::Stage));
+        // Before the console is placed the stage is a body's home, not a place it was sent.
+        assert!(!opens_again(false, false, FocusPlace::Stage));
     }
 
     #[test]

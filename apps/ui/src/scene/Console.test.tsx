@@ -291,6 +291,25 @@ describe('the console (#697)', () => {
     )
   })
 
+  it('says in the pane where a body went once it outgrew it, with the way back and the way out', async () => {
+    const onStage = { ...rectsFor(true), focusOpen: 'portal-b', focusPlace: 'stage' }
+    const { shell } = renderConsole({ rects: onStage })
+    const pane = await screen.findByRole('region', { name: 'Portal B' })
+    expect(pane.textContent).toContain('Open beside the console')
+    expect(screen.queryByRole('region', { name: 'Overview' })).toBeNull()
+    fireEvent.click(within(pane).getByRole('button', { name: 'Bring it back' }))
+    expect(shell.focus).toHaveBeenLastCalledWith('portal-b')
+    fireEvent.click(within(pane).getByRole('button', { name: 'Close it' }))
+    expect(shell.focus).toHaveBeenLastCalledWith(null)
+    cleanup()
+    // A body in the pane covers it: the page draws nothing there.
+    renderConsole({ rects: { ...onStage, focusPlace: 'pane' } })
+    await waitFor(() => {
+      expect(rows()).toHaveLength(21)
+    })
+    expect(screen.queryByRole('region', { name: 'Portal B' })).toBeNull()
+  })
+
   it('names the command bar control with its keys, and where to change keys another app holds', async () => {
     const bar = () => screen.getByRole('button', { name: 'Open the command bar' })
     renderConsole({ bar: { keys: 'Super+Shift+Space', state: 'ok' } })

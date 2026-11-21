@@ -96,12 +96,17 @@ const input: CSSProperties = {
   font: 'inherit',
   fontSize: 12,
 }
+// A one-line text cut with an ellipsis, taking its row's room. Its length never counts in the
+// body's narrowest width (`contain`): in the console's pane that width decides whether the body
+// moves out to the stage, and a long "Lately" line once sent the whole body there when This week
+// opened (the owner's finding, 2026-11-20).
 const ellipsis: CSSProperties = {
   flex: 1,
   minWidth: 0,
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
+  contain: 'inline-size',
 }
 
 const WEEKDAY: Record<Day, string> = {

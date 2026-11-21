@@ -211,7 +211,8 @@ Checked end to end for #703 on 2026-11-20: the acceptance table (section 12) on 
 - **A portal's line view** is its first view of the line shape: the free `line`, or the portal's own when it declares one, which core lists in its place (#703).
 - **A long rail value** is shortened between words to 26 characters with the whole on hover, and a value too long to sit beside the name takes the row's second line (#749). A name and a figure are never cut; a sentence may end in "…".
 - **The strip on a narrow console** drops the clock's date before the ticker is cut, and the ticker's whole line is its tooltip (#878). The clock shows seconds. Offline, the ticker reads "Core is not answering. Trying again." (#835).
-- **The command bar's control** shows `>_`, with its name on hover, not the configured keys: the scene token cannot read the hotkeys.
+- **The command bar's control** shows `>_`. Its tooltip says what the bar is for and its keys, and where to change them when another app holds them: `GET /v1/layout/scene` answers the bar's keys and the shell's report (2026-11-20). A click opens the bar, and a blur closes it only once Windows says another window has the foreground: WebView2 reports a blur while the bar's page loads, which used to close it at once.
+- **A body on the stage:** while a body that outgrew the pane is on the stage, the pane says where it went, with "Bring it back" (the body opens again in the pane, its folds shut) and "Close it", instead of standing empty (2026-11-20). A body's one-line text cut with an ellipsis doesn't count in its narrowest width, so a long line never sends it out.
 - **The mark** reads `SILAS`, not the assistant's name from the owner's settings: the scene token reads no profile.
 - **The rail's keys:** Up and Down, and Home and End for its first and last row, the Overview row included (#835).
 - **The Overview** counts each state once and lists at most six portals that want something, then "and <n> more" (#823).

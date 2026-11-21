@@ -116,7 +116,7 @@ export function Console({
   clock,
 }: {
   /** The shell's rects; their `console` parts are null with no shell, or one it could not read. */
-  rects: Pick<Rects, 'focusOpen' | 'hubOpen'> & { console: ConsoleRects | null }
+  rects: Pick<Rects, 'focusOpen' | 'focusPlace' | 'hubOpen'> & { console: ConsoleRects | null }
   data: SceneData
   shell: SceneShell
   core: SlotCore | undefined
@@ -226,6 +226,12 @@ export function Console({
   // While core is away every tone is neutral, so nothing is listed as wanting the owner.
   const wants = wanting(rail)
   const next = nextDue(dues, now)
+  // The open body outgrew the pane and moved to the stage beside the console: the pane says where
+  // it went instead of standing empty (the owner's finding, 2026-11-20).
+  const staged =
+    rects.focusOpen !== null && rects.focusPlace === 'stage'
+      ? (data.portals.find((p) => p.id === rects.focusOpen) ?? null)
+      : null
   return (
     <div className={styles.root} data-wb-family="console" data-motion={reduced ? 'off' : 'on'}>
       <div className={styles.panel} style={place(c.panel)} data-open={open} />
@@ -393,6 +399,41 @@ export function Console({
               {next.state !== '' && <span>{next.state}</span>}
             </p>
           )}
+        </section>
+      )}
+      {open && staged !== null && (
+        <section className={styles.pane} style={place(c.pane)} aria-label={staged.name}>
+          <header className={styles.paneHead}>
+            <h2>{staged.name}</h2>
+            <p>Open beside the console</p>
+          </header>
+          <div className={styles.hero}>
+            <span className={styles.cap}>On the stage</span>
+            <p className={styles.away}>
+              It grew wider than this pane, so it opened in its own window. Everything is there.
+              Bring it back to read it here, with its folds shut.
+            </p>
+            <div className={styles.awayActions}>
+              <button
+                type="button"
+                className={styles.btn}
+                onClick={() => {
+                  shell.focus(staged.id)
+                }}
+              >
+                Bring it back
+              </button>
+              <button
+                type="button"
+                className={styles.ghost}
+                onClick={() => {
+                  shell.focus(null)
+                }}
+              >
+                Close it
+              </button>
+            </div>
+          </div>
         </section>
       )}
       <SlotRail

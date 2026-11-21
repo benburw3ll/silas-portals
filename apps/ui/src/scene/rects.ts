@@ -24,5 +24,7 @@ export const RectsAnswer = z.object({
   /** The console's parts (#697); parts it cannot read are dropped, and the page places itself. */
   console: ConsoleAnswer.optional().catch(undefined),
   focusOpen: z.string().nullable(),
+  /** Where the open body is: "pane", "stage" (wider than the pane), "page" or "slot". */
+  focusPlace: z.string().nullable().optional().catch(undefined),
   hubOpen: z.boolean(),
 })
