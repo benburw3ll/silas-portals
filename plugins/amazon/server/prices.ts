@@ -154,7 +154,8 @@ export interface PricesRead {
  * most PRICE_PAGES pages a day, from the page the last read stopped at, round to the first page
  * after the last. Nothing at all with no bought product known (the day stays open for the read
  * after the first orders), with no browser linked or the browser closed. Once today is read, it
- * reads again only when more bought products are known than at the last read.
+ * reads again only when more bought products are known than at the last read, from the first
+ * page and with the day's pages left, leaving the turn where it was.
  */
 export async function readPrices(
   ctx: PluginContext,
@@ -179,7 +180,9 @@ export async function readPrices(
   const from = PageNumber.safeParse(await getState(ctx, PRICES_FROM))
   const found: BuyAgainProduct[] = []
   const read = new Set<number>()
-  let n = from.success ? from.data : 1
+  // The day's first read goes on with the turn; a second one, for products orders just added,
+  // starts at the first page, where Buy Again lists the newest buys.
+  let n = done !== null ? 1 : from.success ? from.data : 1
   let pages = 0
   let why: string | null = null
   // Each page once a read, until the day's pages are spent or the turn comes back round.
@@ -237,7 +240,8 @@ export async function readPrices(
         ]),
     ctx.db.delete(prices).where(lt(prices.day, dayBefore(ctx, KEEP_DAYS))),
     stateWrite(ctx, PRICES_DAY, { day: today, pages: (done?.pages ?? 0) + pages, known }),
-    stateWrite(ctx, PRICES_FROM, n),
+    // Only the day's first read moves the turn on: a second one leaves it where it was.
+    ...(done === null ? [stateWrite(ctx, PRICES_FROM, n)] : []),
   ]
   await ctx.db.batch(writes as Batch)
   // A picture for each product that has none yet, kept on its order lines.

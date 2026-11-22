@@ -6,6 +6,7 @@
 import { masterProblems, type ActionContract, type PluginContext } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
+import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import { importOrders, prices as pricesAction, usual } from '../contract.ts'
@@ -204,10 +205,11 @@ const pageOf = (n: number) =>
       ? `<ul class="a-pagination"><li class="a-last"><a href="/gp/buyagain?page=${String(n + 1)}">Next</a></li></ul>`
       : ''
   }</body></html>`
-const long: Browser = {
-  ...linked,
-  page: (url) => ({ url, html: pageOf(Number(new URL(url).searchParams.get('page') ?? '1')) }),
-}
+const longPage = (url: string) => ({
+  url,
+  html: pageOf(Number(new URL(url).searchParams.get('page') ?? '1')),
+})
+const long: Browser = { ...linked, page: longPage }
 const pageUrl = (n: number) =>
   n === 1
     ? 'https://www.amazon.com/gp/buyagain'
@@ -237,6 +239,33 @@ describe('the day’s price read (#1039)', () => {
     await run(importOrders, { csv: CSV }, later.ctx)
     expect((await readPrices(later.ctx, await loadShop(later.ctx), noPictures)).pages).toBe(1)
     expect(await kept()).toEqual(['B0EXAMPLE1', 'B0EXAMPLE2', 'B0EXAMPLE3'])
+
+    // On a long list: the day's first read took two pages and the turn sits at page 9, then a
+    // new order's product (first on Buy Again, the newest) gets its price from page 1.
+    const NEWEST = 'B0PRICE001'
+    const db2 = testDb(plugin.migrations)
+    const seed = await home(new Date('2026-04-01T12:00:00.000Z'), long, db2)
+    const older = MANY.split('\n').filter((l) => !l.includes(NEWEST))
+    await run(importOrders, { csv: older.join('\n') }, seed.ctx)
+    const day1 = await home(new Date('2026-04-02T07:20:00.000Z'), long, db2)
+    await readPrices(day1.ctx, await loadShop(day1.ctx), noPictures)
+    const stops: Browser = {
+      ...long,
+      page: (url) => (url === pageUrl(9) ? 'too-many' : longPage(url)),
+    }
+    const day2 = await home(new Date('2026-04-03T07:20:00.000Z'), stops, db2)
+    expect((await readPrices(day2.ctx, await loadShop(day2.ctx), noPictures)).pages).toBe(2)
+    const ordered = await home(new Date('2026-04-03T10:00:00.000Z'), long, db2)
+    const csv = `${HEADER}\nAmazon.com,111-0000010-0000010,2026-04-03T09:00:00Z,USD,3.00,${NEWEST},1,Closed,Synthetic ${NEWEST}\n`
+    await run(importOrders, { csv }, ordered.ctx)
+    await readPrices(ordered.ctx, await loadShop(ordered.ctx), noPictures)
+    expect(ordered.fetched).toEqual([1, 2, 3, 4].map(pageUrl))
+    const newest = await db2.select({ day: prices.day }).from(prices).where(eq(prices.asin, NEWEST))
+    expect(newest).toEqual([{ day: '2026-04-03' }])
+    // The turn wasn't moved: the next day goes on from page 9.
+    const day3 = await home(new Date('2026-04-04T07:20:00.000Z'), long, db2)
+    await readPrices(day3.ctx, await loadShop(day3.ctx), noPictures)
+    expect(day3.fetched[0]).toBe(pageUrl(9))
   })
 
   it('goes on through a long list, at most six pages a day, so a week prices every product', async () => {
