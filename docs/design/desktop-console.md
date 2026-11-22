@@ -2,7 +2,7 @@
 
 **As built** (#703, 2026-11-20): section 15 lists where the console differs from this plan.
 
-What the desktop looks like (O22): one quiet instrument, the console, which since 2026-11-19 is the desktop's only look ([ADR-0039](../adr/0039-the-console-is-the-only-desktop.md)). The owner approved the direction on 2026-11-18 from a working mockup, [`console-concept.html`](console-concept.html) (open it in a browser: every number in it is synthetic), and added one thing: a body the owner always wants to see stays open on the desktop. This page turns that into decisions on the system the repo has. [`desktop-scene.md`](desktop-scene.md) is superseded and kept for history, and still describes the parts this page does not change (the glance views, the state words, the hub's screen); ADR-0038, ADR-0039 and ADR-0040 record the decisions.
+What the desktop looks like (O22): one quiet instrument, the console, which since 2026-11-19 is the desktop's only look ([ADR-0039](../adr/0039-the-console-is-the-only-desktop.md)). The owner approved the direction on 2026-11-18 from a working mockup, [`console-concept.html`](console-concept.html) (open it in a browser: every number in it is synthetic), and added one thing: a body the owner always wants to see stays open on the desktop. This page turns that into decisions on the system the repo has. [`desktop-scene.md`](desktop-scene.md) is superseded and kept for history, and still describes the parts this page does not change (the glance views, the state words, the hub's screen); ADR-0038, ADR-0039, ADR-0040 and ADR-0049 (the prompt) record the decisions.
 
 ## 1. Why, and what it replaces
 
@@ -13,15 +13,16 @@ What the desktop looks like (O22): one quiet instrument, the console, which sinc
 
 ## 2. Terms
 
-| Term          | Meaning                                                                                                                                                             |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Console**   | The scene's composition: the strip, the tiles and, while open, the rail and the pane. Anchored bottom left of the gate monitor.                                     |
-| **Strip**     | The one line that is always shown: the mark, the status chip, the ticker, the clock, the command bar's control, the hub's control and the open/close control.       |
-| **Rail**      | One row per portal with a widget: glyph, name, its line view's value, and its state when it is not ready. It is the belt and the collection in one, and it scrolls. |
-| **Pane**      | The rectangle beside the rail. Empty, it shows the summary; a portal's body opens in it as the one focus view.                                                      |
-| **Tile**      | A glance slot in the console's look, in a row above the strip. Same slots, same views, same rules as `desktop-scene.md` section 5.                                  |
-| **Kept body** | A portal's body the owner keeps open on the desktop, in a window of its own beside the console, back after a restart.                                               |
-| **Family**    | A set of design tokens in `packages/ui`: `glass`, `panel`, and now `console`.                                                                                       |
+| Term          | Meaning                                                                                                                                                               |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Console**   | The scene's composition: the prompt, the strip, the tiles and, while open, the rail and the pane. Anchored bottom left of the gate monitor.                           |
+| **Strip**     | The line above the prompt that is always shown: the mark, the status chip, the ticker, the clock, the prompt's control, the hub's control and the open/close control. |
+| **Prompt**    | The row at the console's foot, always there (ADR-0049): the command bar's own window, where a line after `/` is a command and any other line goes to Silas.           |
+| **Rail**      | One row per portal with a widget: glyph, name, its line view's value, and its state when it is not ready. It is the belt and the collection in one, and it scrolls.   |
+| **Pane**      | The rectangle beside the rail. Empty, it shows the summary; a portal's body opens in it as the one focus view.                                                        |
+| **Tile**      | A glance slot in the console's look, in a row above the strip. Same slots, same views, same rules as `desktop-scene.md` section 5.                                    |
+| **Kept body** | A portal's body the owner keeps open on the desktop, in a window of its own beside the console, back after a restart.                                                 |
+| **Family**    | A set of design tokens in `packages/ui`: `glass`, `panel`, and now `console`.                                                                                         |
 
 ## 3. The owner's decisions
 
@@ -63,20 +64,21 @@ Logical pixels. The shell computes every rectangle (ADR-0030, decision 6) in one
 | Surface | Rectangle                                                                                                                                                                                                                        |
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Console | 880 wide, 24 px inside the work area's left and bottom edges. On a work area narrower than 928 it is the work area's width less 48, never under 640.                                                                             |
-| Strip   | The console's full width, 44 tall. Closed, it is the console's whole panel. Open, it is the panel's top line.                                                                                                                    |
-| Body    | Under the strip while open: 632 tall, or less when the work area is short (never under 360). The rail is its left 224; the pane is the rest (656 at full width).                                                                 |
+| Prompt  | The console's full width, 44 tall, its lowest part: 24 px above the work area's bottom. The panel sits 8 px above it. A result grows the prompt's window upward over the strip and the tiles, to at most 480 (ADR-0049).         |
+| Strip   | The console's full width, 44 tall, above the prompt. Closed, it is the console's whole panel. Open, it is the panel's top line.                                                                                                  |
+| Body    | Under the strip while open: 632 tall, or less when the work area is short (never under 360, with the prompt's row counted). The rail is its left 224; the pane is the rest (656 at full width).                                  |
 | Tiles   | One row of up to three above the panel, 8 px clear of it and of each other, each a third of the console's width and 80 tall; further tiles make rows above, up to four rows and 12 tiles (section 14). They move with the panel. |
 | Pane    | The focus window's rectangle: the body's area right of the rail, inside the panel's border.                                                                                                                                      |
 | Kept    | Section 9.                                                                                                                                                                                                                       |
 | Hub     | `hub_screen` as today, with the console and its tiles as the zone: beside it when at least 960 by 600 is free, else above it, else over it.                                                                                      |
 
-- **The window region** is rectangles only: each tile, and the panel (the strip alone while closed). A body window has no region, as on the stage today.
+- **The window region** is rectangles only: each tile, and the panel (the strip alone while closed). A body window has no region, as on the stage today. The prompt is a window of its own, not a part of the scene window: it opens, hides and closes with the scene's windows, never takes the focus when they open, and stays as it is when another app takes the focus.
 - **The stage and the hub screen keep their rules.** A body too wide for the pane opens on the stage; "Open the full page" moves a body to the hub screen and back (#468).
 - **Open and closed** is the shell's state, asked for by the page through one scene command, `scene_console(open)`. It starts closed, a restart forgets it, as it forgets the focus, and closing it closes the body in the pane.
 
 ## 6. The strip
 
-Left to right: the mark (a violet diamond and the assistant's name in capitals), the status chip, the ticker, then at the right the clock, the command bar's control, "Open the hub" and the open/close control.
+Left to right: the mark (a violet diamond and the assistant's name in capitals), the status chip, the ticker, then at the right the clock, the prompt's control, "Open the hub" and the open/close control. The prompt is the row under the strip (section 17).
 
 - **The status rule** is computed by the scene page from what it reads today (each portal's state and its line view, and any `due` view a portal offers):
   1. A portal whose tone is `bad`, or whose state is failing: the chip is red and reads `<n> RED`. The ticker names the first one in rail order: its name, its line's state text, and, when it offers a `due` view whose time is in the past, `T+` and the time since, counting every second.
@@ -85,7 +87,7 @@ Left to right: the mark (a violet diamond and the assistant's name in capitals),
 - The red chip's dot pulses once every two seconds; under reduced motion it is still. Nothing else in the strip moves but the clock and the `T` time.
 - **The ticker is a button** when it names a portal: it opens the console and that portal's body.
 - **The clock** is the weekday, day, month and time in the number face, from the page's clock.
-- **The command bar's control** asks the shell to show the command bar (`scene_bar`, a new scene command; the bar keeps its own window, token and keys, #504; the shell shows it only while the scene has the foreground, which the owner's click gives it) and shows the configured keys when the page can read them.
+- **The prompt's control** (`>_`) asks the shell to give the prompt the keyboard (`scene_bar`; the prompt keeps its own window, token and keys, #504 and ADR-0049; the shell does it only while the scene has the foreground, which the owner's click gives it). Its tooltip says the prompt is below, with its keys when the page can read them.
 - **"Open the hub"** is `scene_enter` as today. Offline, the chip reads `OFFLINE` in the neutral tone and the hub's control still works.
 
 ## 7. The rail
@@ -239,3 +241,26 @@ The owner, 2026-11-20: a larger pane on the desktop that watches GitHub, switche
 | Moved and locked   | The body where it was left, there again after a restart                          |
 | Put back           | The body back in section 9's flow                                                |
 | The screen changed | A placed body moved just enough to be wholly inside the gate monitor's work area |
+
+## 17. The prompt
+
+The owner, 2026-11-21: the command bar is buggy as a floating window; it should be a prompt that is always at the bottom of the desktop, where a day typed in one go becomes a list that is saved only after it was seen and approved. [ADR-0049](../adr/0049-the-prompt-is-a-row-of-the-console.md) records the decisions.
+
+- **The row** is the bar's own window at the console's foot (section 5), in the `console` family: a text area of one line that grows to six and then scrolls, with the placeholder "Tell Silas about your day, or type / for commands".
+- **The keyboard.** The owner's click in it, its hotkey or the strip's control gives it the focus; the hotkey again gives the focus back to the window that had it. No page and nothing Silas does can focus it. Losing the focus changes nothing in it.
+- **A slash line** lists the commands that match, and Enter runs the picked one. It never spends AI.
+- **Any other line** goes to Silas on Enter, under the caps; Shift+Enter is a new line. While Silas works the row says so and the field is read-only. The line stays after a failure and clears after a run that worked.
+- **A result** (the command list, a reply, a plan) opens upward from the row, over the strip and the tiles, to at most 480 px. Escape closes it and gives the focus back.
+- **A plan** is Silas's read-back and then every entry it would make, grouped under each portal's name: a ticked box, the action's label and its exact input. Nothing is saved yet. "Save <n>" is the one gold button and writes what is left ticked, with no AI; Ctrl+Enter is the same press, and Escape cancels the plan. A plan runs once, within 30 minutes.
+- **The console's tiles** can be changed from the prompt ("show my to-do list down here"): the plan shows the tiles in order with "new", "moved" or "removed", and Save applies it. Kept bodies, the rail's order, hotkeys and themes are not reachable from the prompt.
+
+| State          | What the owner sees                                                              |
+| -------------- | -------------------------------------------------------------------------------- |
+| Empty          | The placeholder; the row never moves                                             |
+| A slash line   | The matching commands above the row, the picked one marked                       |
+| Silas working  | "Silas is working…" and a read-only field                                        |
+| An answer      | Silas's words and the cost                                                       |
+| A plan         | The checklist, "Save <n>" in gold, "Cancel", the cost and when the plan runs out |
+| Saved          | Each entry "Done" or its failure line in red; one left out reads "Left out"      |
+| A plan is gone | "That plan was already used or has run out." and "Ask again"                     |
+| Core offline   | "Offline" in the row, and nothing is sent                                        |

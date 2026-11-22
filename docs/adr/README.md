@@ -43,7 +43,7 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0035](0035-the-desktop-board.md)                     | The desktop board: every shown widget on one grouped, computed board      | Rejected 2026-11-19: the console replaced the board (0039)                 |
 | [0036](0036-what-silas-may-sense.md)                  | What Silas may sense, and how it is kept                                  | Proposed; amends 0020 (the class list), 0024 (a shared location)           |
 | [0037](0037-rules-from-a-portals-body.md)             | Rules made and managed from a portal's body                               | Proposed; amends 0025 and 0033 (a rule per bulb, 6 owner actions)          |
-| [0038](0038-the-console-and-pinned-bodies.md)         | The console gate style, and bodies kept open on the desktop               | Accepted for building; amends 0030; amended by 0039 and 0040               |
+| [0038](0038-the-console-and-pinned-bodies.md)         | The console gate style, and bodies kept open on the desktop               | Accepted for building; amends 0030; amended by 0039, 0040 and 0049         |
 | [0039](0039-the-console-is-the-only-desktop.md)       | The console is the only desktop                                           | Accepted 2026-11-19; supersedes 0010 as the owner-facing mode, amends 0038 |
 | [0040](0040-one-list-for-what-sits-on-the-desktop.md) | One list for what sits on the desktop                                     | Accepted for building; amends 0032 and 0038                                |
 | [0041](0041-photos-keeps-every-door-photo.md)         | Photos keeps every door photo, with a copy in a folder of its own         | Accepted 2026-11-19; narrows 0013 (a folder per portal) and #746           |
@@ -54,3 +54,4 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0046](0046-a-kept-body-can-be-moved.md)              | A kept body can be moved, and a portal may ask for a larger one           | Accepted for building 2026-11-20; amends 0038                              |
 | [0047](0047-amazon-orders-from-gmail.md)              | Amazon: new orders from the order emails, through read-only Gmail         | Accepted for building; amends 0044                                         |
 | [0048](0048-a-rings-glance-shape.md)                  | A sixth glance shape: rings                                               | Accepted 2026-11-20; amends 0030 and 0032                                  |
+| [0049](0049-the-prompt-is-a-row-of-the-console.md)    | The prompt is a row of the console, and what it plans waits for an OK     | Accepted for building 2026-11-21; narrows 0038, 0025 and #504              |
