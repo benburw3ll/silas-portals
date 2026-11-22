@@ -739,6 +739,7 @@ describe('Telegram in a running core', () => {
     expect(menu.map((c) => c.command)).toEqual([
       'ask',
       'think',
+      'hold',
       'rules',
       'day',
       'automations',

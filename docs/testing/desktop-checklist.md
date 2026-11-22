@@ -68,6 +68,9 @@ The scene is the only mode (ADR-0039): core reads every home as the scene in the
    - With a maximized app over the console, its keys bring the prompt up over that app with the focus; its keys again (or a click in the app) send the row back under it.
    - Win+Shift+W hides it with the console and shows it again.
    - A result grows it upward over the strip and the tiles, on top of other windows, and its bottom edge stays where the row's is; it stays on top, grown, when you click another app.
+   - **The chat** (#1001): a line without a slash opens a thread above the row with your line and Silas's answer, the newest in view. A second line adds to it; the list of what would be saved stays in one panel under the thread, with its numbers, Save and Cancel, and changes when you say so ("leave the second one out").
+   - The chat is never taller than the open console (the strip and the body) or wider than it, and stays open when you click another app. Its close control and Escape close it; the Chat control on the row, or the next line, brings the same thread and list back.
+   - After Quit and a start, the Chat control shows the same thread. "New chat" empties it, asking once first when a list waits.
    - `/` lists the commands; Enter on a free line reaches Silas; Shift+Enter adds a line.
 9. **Monitors:** with the gate monitor set to a second monitor (the hub's Desktop page), unplug it: the scene comes to the primary whole. Plug it back in: the scene returns.
 10. **Scaling:** at 100%, 125% and 150%, and with the taskbar on each side, the strip, the tiles, the open body and the kept bodies are on-screen, and none overlaps another.

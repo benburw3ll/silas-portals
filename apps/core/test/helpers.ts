@@ -17,11 +17,11 @@ import { VoiceStore } from '../src/ai/transcribe.ts'
 import { AlertService } from '../src/alerts/service.ts'
 import { NudgeEngine, nudgeAlerts } from '../src/nudges/engine.ts'
 import { NudgeSettingsStore } from '../src/nudges/settings.ts'
-import { AssistantActions, DESKTOP_CHAT } from '../src/assistant/actions.ts'
+import { AssistantActions } from '../src/assistant/actions.ts'
 import { desktopPlanHooks, desktopTools } from '../src/assistant/desktop.ts'
 import { ASSISTANT_PLUGIN } from '../src/assistant/prompt.ts'
 import { Plans } from '../src/confirm/plan.ts'
-import { Assistant } from '../src/assistant/assistant.ts'
+import { Assistant, type Channel } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
 import { DailySummary } from '../src/daily/summary.ts'
 import { AssistantStore } from '../src/assistant/store.ts'
@@ -374,6 +374,12 @@ export async function testApp(
         assistant: () => assistant,
         proposals,
         desktop,
+        // Silas reads back the days (#1000), as core wires it; `off` names what is switched off.
+        days: {
+          daily: (): DailySummary => daily,
+          off: () => new Map((opts.off ?? []).map((p) => [p.manifest.id, p.manifest.name])),
+          log,
+        },
         ruleChanges: { confirms, log },
         // Read at call time: the engine is made below, when the test asks for it (#292).
         automations: {
@@ -392,7 +398,7 @@ export async function testApp(
       ? { now: opts.now }
       : {}),
   })
-  const daily = new DailySummary({ db, host, log, timeZone, bus })
+  const daily: DailySummary = new DailySummary({ db, host, log, timeZone, bus })
   const nudgeSettings = opts.nudges === true ? new NudgeSettingsStore(db) : undefined
   if (nudgeSettings !== undefined) {
     nudges = new NudgeEngine({
@@ -410,11 +416,28 @@ export async function testApp(
     })
     nudges.start()
   }
+  const layout = new LayoutStore(db)
+  // The chats' open plans (#975, #999), on the test's clock, as core builds them.
+  const plans: Plans = new Plans({
+    db,
+    host,
+    may: (action) => assistant.may(action),
+    portalName: (id) =>
+      id === ASSISTANT_PLUGIN
+        ? assistantStore.get().name
+        : (registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id),
+    log,
+    noted: (chat, what, lines) =>
+      assistant.notePlan(chat.channel as Channel, chat.chat, what, lines),
+    ...desktopPlanHooks(desktop),
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
   const assistant: Assistant = new Assistant({
     store: assistantStore,
     masters,
     daily,
     memory: new ChatMemory(db),
+    plans,
     bus,
     host,
     ai,
@@ -453,23 +476,8 @@ export async function testApp(
       automationKind({ engine: automations, mayFor: (a) => host.mayFor(a) }),
     )
   }
-  const layout = new LayoutStore(db)
   // One for the bot and the command bar, as core builds it (#504).
   const commands = new PluginCommands(host, log)
-  // The desktop prompt's plans (#975), on the test's clock, as core builds them.
-  const plans = new Plans({
-    db,
-    host,
-    may: (action) => assistant.may(action),
-    portalName: (id) =>
-      id === ASSISTANT_PLUGIN
-        ? assistantStore.get().name
-        : (registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id),
-    log,
-    saved: (lines) => assistant.notePlan('desktop', DESKTOP_CHAT, lines),
-    ...desktopPlanHooks(desktop),
-    ...(opts.now === undefined ? {} : { now: opts.now }),
-  })
   // Its folder is made only when a capture is kept: a test that keeps one passes blobsDir.
   const findingBlobs = opts.blobsDir ?? join(tmpdir(), `silas-findings-${randomUUID()}`)
   const findings = new FindingsStore({

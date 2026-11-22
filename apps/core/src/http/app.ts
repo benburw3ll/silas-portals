@@ -186,7 +186,13 @@ export function createApp(deps: AppDeps): Hono {
   v1.route('/assistant', assistantRoutes(deps.assistant))
   v1.route(
     '/commands',
-    commandRoutes({ commands: deps.commands, host: deps.host, plans: deps.plans, log: deps.log }),
+    commandRoutes({
+      commands: deps.commands,
+      host: deps.host,
+      plans: deps.plans,
+      assistant: deps.assistant,
+      log: deps.log,
+    }),
   )
   v1.route('/telegram', telegramRoutes(deps.telegram))
   v1.route('/alerts', alertRoutes(deps.alerts))

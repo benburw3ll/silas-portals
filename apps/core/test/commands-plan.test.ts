@@ -16,6 +16,7 @@ import { z } from 'zod'
 import { gratitudePlugin } from '../../../plugins/gratitude/server/index.ts'
 import todoPlugin from '../../../plugins/todo/server/index.ts'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
+import { DESKTOP_PLAN_CHAT } from '../src/assistant/actions.ts'
 import { PLAN_LINE } from '../src/assistant/prompt.ts'
 import { planPortals } from '../src/assistant/select.ts'
 import { heldPayload } from '../src/confirm/held.ts'
@@ -230,13 +231,15 @@ describe('/v1/commands/plan (#975)', () => {
     expect(answer.plan?.items).toMatchObject([
       { n: 1, portalName: 'Example Portal', action: 'zorb.set', input: { level: 3 } },
     ])
-    // A plan with nothing held is no plan.
-    expect((await p.plan('How bright is it?')).plan).toBeNull()
+    // A turn that holds nothing leaves the list as it stands (#999).
+    expect((await p.plan('How bright is it?')).plan?.items).toHaveLength(1)
     // Cancel ends it: a Save after it runs nothing.
     const id = answer.plan?.id ?? 0
     expect(await (await p.cancel(id)).json()).toEqual({ cancelled: true })
     expect((await p.run(id, [1])).status).toBe(409)
     expect(set).toEqual([])
+    // With nothing waiting, a turn that holds nothing has no plan.
+    expect((await p.plan('And now?')).plan).toBeNull()
   })
 
   it('answers 409 for a plan past its time, and writes nothing', async () => {
@@ -277,7 +280,7 @@ describe('/v1/commands/plan (#975)', () => {
   it("answers a switched-off portal's own line for its item, and still runs the others", async () => {
     // The plan was made while the portal was on; by Save it is switched off in this home.
     const t = await testApp({ plugins: [lab], off: [zorb] })
-    const plan = await t.plans.create([
+    const { plan } = await t.plans.add(DESKTOP_PLAN_CHAT, [
       { tool: 'zorb_set', action: 'zorb.set', label: 'Set the glow', input: { level: 5 } },
       { tool: 'lab_set', action: 'lab.set', label: 'Set the glow', input: { level: 6 } },
     ])
@@ -301,7 +304,7 @@ describe('/v1/commands/plan (#975)', () => {
   it('checks may again at Save, and counts the owner’s Save and Cancel per action', async () => {
     const t = await testApp({ plugins: [zorb, lab] })
     const answered = vi.fn(() => Promise.resolve())
-    const saved = vi.fn(() => Promise.resolve())
+    const noted = vi.fn(() => Promise.resolve())
     const plans = new Plans({
       db: t.db,
       host: t.host,
@@ -310,14 +313,14 @@ describe('/v1/commands/plan (#975)', () => {
       portalName: (id) => id,
       log: silentLogger(),
       trust: { answered },
-      saved,
+      noted,
     })
     const held = [
       { tool: 'zorb_set', action: 'zorb.set', label: 'Set the glow', input: { level: 1 } },
       { tool: 'lab_set', action: 'lab.set', label: 'Set the lab', input: { level: 2 } },
       { tool: 'lab_set', action: 'lab.set', label: 'Set the lab', input: { level: 99 } },
     ]
-    const plan = await plans.create(held)
+    const { plan } = await plans.add(DESKTOP_PLAN_CHAT, held)
     const results = await plans.run(plan?.id ?? 0, [1, 2, 3], AbortSignal.timeout(5000))
     expect(results).toEqual([
       { n: 1, ok: false, message: NEVER_LINE },
@@ -329,14 +332,19 @@ describe('/v1/commands/plan (#975)', () => {
     expect(labbed).toEqual([{ level: 2 }])
     expect(answered).toHaveBeenCalledWith(['lab.set'], 'ok')
     // What chat memory is told: labels and outcomes, in core's words, never an input.
-    expect(saved).toHaveBeenCalledWith([
+    expect(noted).toHaveBeenCalledWith(DESKTOP_PLAN_CHAT, 'saved', [
       'Set the glow: not run, the owner set it to Never',
       'Set the lab: saved',
       'Set the lab: failed (invalid_input)',
     ])
-    const other = await plans.create(held.slice(0, 2))
+    const { plan: other } = await plans.add(DESKTOP_PLAN_CHAT, held.slice(0, 2))
     await plans.cancel(other?.id ?? 0)
     expect(answered).toHaveBeenLastCalledWith(['zorb.set', 'lab.set'], 'cancel')
+    // The chat's memory hears of a Cancel too: labels only, so nothing is offered again.
+    expect(noted).toHaveBeenLastCalledWith(DESKTOP_PLAN_CHAT, 'cancelled', [
+      'Set the glow',
+      'Set the lab',
+    ])
   })
 
   it('never presses a question that is not a plan', async () => {
@@ -357,6 +365,40 @@ describe('/v1/commands/plan (#975)', () => {
     }
     expect(set).toEqual([])
     expect((await store.byId(id))?.state).toBe('pending')
+  })
+
+  it('runs the lists of the rules and the automations, and holds only a change (#989)', async () => {
+    const t = await testApp({
+      plugins: [zorb],
+      respond: script(
+        { content: [use('assistant.automations', { action: 'list' })] },
+        { text: 'None yet.' },
+        {
+          content: [
+            use('assistant.rules', { action: 'list' }),
+            use('assistant.automations', { action: 'list' }),
+            use('assistant.rules', { action: 'add', text: 'Keep the blorp fed.' }),
+          ],
+        },
+        { text: 'One rule is on the list.' },
+      ),
+    })
+    await t.host.call('assistant.rules', { action: 'add', text: 'Keep the zorbulon dim.' })
+    const p = await prompt(t)
+    // A turn that only asks is an answer, with no plan to save.
+    expect((await p.plan('What automations do I have?')).plan).toBeNull()
+    const from = t.fakeAi.requests.length
+    const { plan } = await p.plan('What rules do you follow? Also keep the blorp fed.')
+    // Silas got both lists in the turn, and only the new rule waits.
+    const results = t.fakeAi.requests[from + 1]?.messages.at(-1)
+      ?.content as Anthropic.ToolResultBlockParam[]
+    expect(results[0]?.content as string).toContain('Keep the zorbulon dim.')
+    expect(JSON.parse(results[1]?.content as string)).not.toHaveProperty('held')
+    expect(JSON.parse(results[2]?.content as string)).toMatchObject({ held: true })
+    expect(plan?.items).toMatchObject([
+      { n: 1, action: 'assistant.rules', input: { action: 'add', text: 'Keep the blorp fed.' } },
+    ])
+    expect(JSON.stringify(t.assistant.store.get().rules)).not.toContain('Keep the blorp fed.')
   })
 
   it('says a rule change still waits, never that it is done', async () => {

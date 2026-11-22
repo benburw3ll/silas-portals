@@ -1,13 +1,21 @@
-// The prompt (#974, #976, ADR-0049): the command bar as a row at the console's foot, always
-// there. One text area that grows from one line to six. A line that starts with a slash lists the
-// running portals' commands that match its first word (name, then description; prefix, then
-// substring), and Enter runs the picked one with the rest of the line as its arg: never AI. Any
-// other line goes to Silas on Enter, under the caps; Shift+Enter is a new line. What Silas would
-// change comes back as a plan (Plan.tsx): a checklist the owner saves with one press, Ctrl+Enter,
-// or cancels with Escape. A result opens upward from the row, and Escape closes it and gives the
-// keyboard back. Its token holds the `commands` scope: GET /v1/commands, POST /v1/commands/run,
-// /plan, /plan/:id/run and /plan/:id/cancel, no more. Nothing typed or shown is logged or kept in
-// the browser's storage.
+// The prompt (#974, #976, #1001; ADR-0049, ADR-0050): the command bar as a row at the console's
+// foot, always there. One text area that grows from one line to six. A line that starts with a
+// slash lists the running portals' commands that match its first word (name, then description;
+// prefix, then substring), and Enter runs the picked one with the rest of the line as its arg:
+// never AI. Its reply shows above the row and never joins the chat.
+//
+// Any other line goes to Silas on Enter, under the caps; Shift+Enter is a new line. It opens the
+// chat: a thread above the row, oldest at the top, with what the owner said and what Silas
+// answered. What Silas would change is the chat's one open plan (Plan.tsx), pinned at the
+// thread's foot as core answers it after each turn: a checklist the owner saves with one press
+// or Ctrl+Enter, and changes by talking. The chat stays open while the owner types on and when
+// another app takes the focus; its close control and Escape close it, and the thread and the
+// plan come back on the next free line or from the row's Chat control. The thread is read from
+// core when the window opens, so it is there after a restart.
+//
+// Its token holds the `commands` scope: GET /v1/commands, POST /v1/commands/run, /plan,
+// /plan/:id/run and /plan/:id/cancel, GET /v1/commands/chat and POST /v1/commands/chat/reset, no
+// more. Nothing typed or shown is logged or kept in the browser's storage.
 import { Button } from '@silas/ui'
 import { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
@@ -23,7 +31,16 @@ import {
 } from 'react'
 import { z } from 'zod'
 import { LightMarkdown } from './markdown.tsx'
-import { PlanAnswer, PlanRun, PlanView, type PlanState } from './Plan.tsx'
+import {
+  cost,
+  nextPlan,
+  OpenPlan,
+  PlanAnswer,
+  PlanRun,
+  PlanView,
+  waiting,
+  type PlanState,
+} from './Plan.tsx'
 import styles from './Bar.module.css'
 
 export const Command = z.object({
@@ -41,14 +58,24 @@ const Reply = z.object({
   photo: z.string().startsWith('data:image/').nullable(),
 })
 const Cancelled = z.object({ cancelled: z.boolean() })
+/** The desktop chat as core remembers it: its turns, core's notes of a plan, and the open plan. */
+const ChatRead = z.object({
+  turns: z.array(
+    z.object({ who: z.enum(['owner', 'silas', 'core']), at: z.string(), text: z.string() }),
+  ),
+  plan: OpenPlan.nullable(),
+})
+const ChatReset = z.object({ cleared: z.boolean() })
 
 export const PLACEHOLDER = 'Tell Silas about your day, or type / for commands'
 export const NO_MATCH = 'No command matches. Type / to list them all.'
 export const OFFLINE = 'Offline'
+export const NEW_CHAT_ASK = 'Forget this chat and cancel the list that waits?'
 
 /** The row, and the window at its tallest, in logical pixels (layout.rs `PROMPT_H`, bar.rs). */
 export const ROW_H = 44
-export const MAX_H = 480
+/** The chat may be as tall as the open console's panel (layout.rs `PROMPT_MAX_H`, #1001). */
+export const MAX_H = 676
 /** The field: one line of text, and its padding and border, top and bottom together. */
 export const LINE_H = 20
 const FIELD_EDGE = 12
@@ -98,31 +125,39 @@ export function splitLine(line: string): { command: string; arg: string } {
 /** Whether a line is a command's: only a line that starts with a slash is (ADR-0049). */
 export const isSlash = (line: string): boolean => line.trimStart().startsWith('/')
 
-const cost = (n: number) => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`
-
+/** A command's result: above the row, in place of the chat until it goes, and never in the thread. */
 type Shown =
   | { kind: 'reply'; reply: z.infer<typeof Reply> }
-  | { kind: 'answer'; answer: { text: string; usd: number } }
-  /** What Silas would change (#976): nothing of it is saved until the owner's Save. */
-  | { kind: 'plan'; plan: PlanState }
   | { kind: 'note'; text: string }
   /** A request that failed (#833): shown in the failing tone, never as a hint. */
   | { kind: 'error'; text: string }
+
+/** One entry of the thread. `key` is the page's own, for React. */
+type Entry =
+  | {
+      key: number
+      /** `note`: core's own line, that a plan was saved or cancelled. */
+      kind: 'owner' | 'silas' | 'note'
+      text: string
+      /** What a turn of this session cost; a turn read back from core has none. */
+      usd?: number
+    }
+  /** A Save of this session, with each item's result. */
+  | { key: number; kind: 'saved'; plan: PlanState }
 
 /** Who is answering: a portal's command, or Silas. */
 type Busy = 'command' | 'silas'
 
 /**
- * Whether Ctrl+Enter is the open plan's Save: only while the field is empty or still holds the
- * line that made the plan. With anything else typed it is that line's Enter, a new turn, so a
- * correction typed under a plan is never answered by saving the old plan.
+ * Whether Ctrl+Enter is the open plan's Save: only while the field is empty. With anything typed
+ * it is that line's Enter, a new turn, so a correction typed under a plan is never answered by
+ * saving the plan as it stood.
  */
-export const savesPlan = (line: string, plan: PlanState): boolean =>
-  line.trim() === '' || line.trim() === plan.line
+export const savesPlan = (line: string): boolean => line.trim() === ''
 
 /** A plan the owner can still save: not saved, not gone. */
-const openPlan = (shown: Shown | null): PlanState | null =>
-  shown?.kind === 'plan' && shown.plan.results === null && !shown.plan.gone ? shown.plan : null
+const canSave = (plan: PlanState | null): plan is PlanState =>
+  plan !== null && plan.results === null && !plan.gone
 
 export function Bar({ shell }: { shell: BarShell }) {
   const client = useCore()
@@ -130,6 +165,15 @@ export function Bar({ shell }: { shell: BarShell }) {
     queryKey: ['bar', 'commands'],
     queryFn: ({ signal }) => client.request('GET', '/v1/commands', Commands, { signal }),
     // Core away: asked again until it answers, so "Offline" clears by itself.
+    refetchInterval: (q) => (q.state.status === 'error' ? 5000 : false),
+  })
+  // The chat as core remembers it (#1001), read once when the window opens: the thread is there
+  // after a restart, and nothing of it lives in the browser's storage.
+  const remembered = useQuery({
+    queryKey: ['bar', 'chat'],
+    queryFn: ({ signal }) => client.request('GET', '/v1/commands/chat', ChatRead, { signal }),
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
     refetchInterval: (q) => (q.state.status === 'error' ? 5000 : false),
   })
   const offline = list.error instanceof CoreError && list.error.status === 0
@@ -142,17 +186,52 @@ export function Bar({ shell }: { shell: BarShell }) {
   const [fieldH, setFieldH] = useState(FIELD_MIN)
   /** Bumped when a reply's photo has loaded, so the window is measured again. */
   const [, setLoaded] = useState(0)
+  const [entries, setEntries] = useState<Entry[]>([])
+  const [plan, setPlan] = useState<PlanState | null>(null)
+  const [chatOpen, setChatOpen] = useState(false)
+  /** A turn that failed: said at the thread's foot until the next one. */
+  const [chatError, setChatError] = useState<string | null>(null)
+  /** "New chat" with a plan open asks once before it forgets. */
+  const [confirmNew, setConfirmNew] = useState(false)
   const field = useRef<HTMLTextAreaElement>(null)
   const rows = useRef<HTMLUListElement>(null)
   const result = useRef<HTMLDivElement>(null)
+  const head = useRef<HTMLDivElement>(null)
+  const log = useRef<HTMLDivElement>(null)
+  const pinned = useRef<HTMLDivElement>(null)
   const asked = useRef<number | null | undefined>(undefined)
+  const keys = useRef(0)
+  const seeded = useRef(false)
+  const nextKey = () => ++keys.current
   const slash = isSlash(line)
   const matches = useMemo(
     () => (slash ? matching(list.data?.commands ?? [], line) : []),
     [list.data, line, slash],
   )
   const listed = busy === null && shown === null && !hidden && matches.length > 0
-  const pending = openPlan(shown)
+  const pending = canSave(plan) ? plan : null
+  /** The chat is what shows above the row: open, and no list or command's result in its place. */
+  const chatShown = chatOpen && !listed && shown === null
+  const hasChat = entries.length > 0 || plan !== null
+
+  // What core remembers is the thread the window opens with, once. If the owner already said
+  // something before the read came back, the page keeps what it has: core's read may hold that
+  // very turn, and a turn must never show twice. The older turns are back on the next open.
+  useEffect(() => {
+    const data = remembered.data
+    if (data === undefined || seeded.current) return
+    seeded.current = true
+    setEntries((now) =>
+      now.length > 0
+        ? now
+        : data.turns.map((t) => ({
+            key: nextKey(),
+            kind: t.who === 'core' ? ('note' as const) : t.who,
+            text: t.text,
+          })),
+    )
+    setPlan((now) => now ?? (data.plan === null ? null : nextPlan(data.plan, 0, null)))
+  }, [remembered.data])
 
   // The picked row stays in the list's view when the arrows move past its edge: every command
   // on a bare slash is taller than the window.
@@ -179,17 +258,32 @@ export function Bar({ shell }: { shell: BarShell }) {
     setFieldH(h)
   }, [line])
 
-  // The window is as tall as the row, its field and a result need, up to its most. Measured
-  // after every render: a result's height is its content's.
+  // The window is as tall as the row, its field and what is above them need, up to its most.
+  // Measured after every render: a result's height is its content's, and the chat's is its
+  // head, its whole thread and the pinned plan, each of which scrolls once the window is full.
   useLayoutEffect(() => {
-    const box = result.current
-    const above = box === null ? 0 : box.scrollHeight + GAP
+    let above = 0
+    if (chatShown) {
+      const parts =
+        (head.current?.offsetHeight ?? 0) +
+        (log.current?.scrollHeight ?? 0) +
+        (pinned.current?.scrollHeight ?? 0)
+      above = parts + GAP
+    } else if (result.current !== null) {
+      above = result.current.scrollHeight + GAP
+    }
     const h = ROW_H - FIELD_MIN + fieldH + above
     const want = h <= ROW_H ? null : Math.min(h, MAX_H)
     if (want === asked.current) return
     asked.current = want
     shell.grow(want)
   })
+
+  // The newest entry is in view: after a turn, a Save, and when the chat opens.
+  useEffect(() => {
+    const el = log.current
+    if (chatShown && el !== null) el.scrollTop = el.scrollHeight
+  }, [chatShown, entries.length, busy, chatError])
 
   // The window got the keyboard (the owner's click, the hotkey, the strip's control): typing
   // goes to the field.
@@ -203,26 +297,21 @@ export function Bar({ shell }: { shell: BarShell }) {
     }
   }, [])
 
-  /** Changes the plan shown, if it is still the one with this id. */
+  /** Changes the open plan, if it is still the one with this id. */
   const patchPlan = (id: number, patch: (p: PlanState) => PlanState) => {
-    setShown((s) =>
-      s?.kind === 'plan' && s.plan.id === id ? { kind: 'plan', plan: patch(s.plan) } : s,
-    )
-  }
-  /** Ends a plan in core: nothing of it can be saved after this. A failure changes nothing here. */
-  const drop = (plan: PlanState) => {
-    client
-      .request('POST', `/v1/commands/plan/${String(plan.id)}/cancel`, Cancelled, { body: {} })
-      .catch(() => undefined)
+    setPlan((p) => (p?.id === id ? patch(p) : p))
   }
 
-  /** One request. `clear` says whether the line goes after it worked: a failure keeps it. */
-  const send = async (who: Busy, load: () => Promise<Shown>, clear: (s: Shown) => boolean) => {
-    setBusy(who)
+  /** One command. `clear` says whether the line goes after it worked: a failure keeps it. */
+  const run = async (command: string, arg: string, typed: boolean) => {
+    setBusy('command')
     try {
-      const next = await load()
-      setShown(next)
-      if (clear(next)) setLine('')
+      const reply = await client.request('POST', '/v1/commands/run', Reply, {
+        body: { command, arg },
+      })
+      // The reply shows in the chat's place and never joins it; the chat and its plan are kept.
+      setShown({ kind: 'reply', reply })
+      if (typed) setLine('')
     } catch (err) {
       setShown({ kind: 'error', text: err instanceof CoreError ? err.message : String(err) })
     } finally {
@@ -231,97 +320,112 @@ export function Bar({ shell }: { shell: BarShell }) {
       setHidden(false)
     }
   }
-  const run = (command: string, arg: string, typed: boolean) => {
-    // A reply takes an open plan's place on screen, so the plan ends in core too.
-    if (pending !== null) drop(pending)
-    return send(
-      'command',
-      async () => ({
-        kind: 'reply',
-        reply: await client.request('POST', '/v1/commands/run', Reply, { body: { command, arg } }),
-      }),
-      () => typed,
-    )
-  }
-  /** One turn of Silas (#975): an answer, or a plan of what it would change. */
-  const ask = (text: string) => {
-    // A plan still open is replaced by this turn's: it must not be saved from elsewhere later.
-    if (pending !== null) drop(pending)
-    return send(
-      'silas',
-      async () => {
-        const a = await client.request('POST', '/v1/commands/plan', PlanAnswer, { body: { text } })
-        if (a.plan === null) return { kind: 'answer', answer: { text: a.text, usd: a.usd } }
-        return {
-          kind: 'plan',
-          plan: {
-            line: text,
-            text: a.text,
-            usd: a.usd,
-            id: a.plan.id,
-            expires: a.plan.expires,
-            items: a.plan.items,
-            // Every entry starts ticked: the owner unticks what to leave out.
-            ticked: a.plan.items.map((i) => i.n),
-            saving: false,
-            results: null,
-            gone: false,
-            error: null,
-          },
-        }
-      },
-      // The line stays under a plan until a Save has worked.
-      (s) => s.kind !== 'plan',
-    )
-  }
-  /** The owner's Save: the ticked items' numbers, and each one's result back. No AI. */
-  const save = async (plan: PlanState) => {
-    if (plan.saving || plan.ticked.length === 0) return
-    const keep = [...plan.ticked].sort((a, b) => a - b)
-    patchPlan(plan.id, (p) => ({ ...p, saving: true, error: null }))
+
+  /**
+   * One turn of Silas (#975, #1001): the line joins the thread at once, the answer after it, and
+   * the open plan is whatever core says it is now. A failure takes the line back out of the
+   * thread and leaves it in the field.
+   */
+  const ask = async (text: string) => {
+    const mine = nextKey()
+    setChatOpen(true)
+    setShown(null)
+    setChatError(null)
+    setConfirmNew(false)
+    setEntries((now) => [...now, { key: mine, kind: 'owner', text }])
+    setBusy('silas')
     try {
-      const path = `/v1/commands/plan/${String(plan.id)}/run`
+      const a = await client.request('POST', '/v1/commands/plan', PlanAnswer, { body: { text } })
+      setEntries((now) => [...now, { key: nextKey(), kind: 'silas', text: a.text, usd: a.usd }])
+      setPlan((before) =>
+        a.plan === null ? null : nextPlan(a.plan, a.usd, canSave(before) ? before : null),
+      )
+      setLine('')
+    } catch (err) {
+      setEntries((now) => now.filter((e) => e.key !== mine))
+      setChatError(err instanceof CoreError ? err.message : String(err))
+    } finally {
+      setBusy(null)
+      setPicked(0)
+      setHidden(false)
+    }
+  }
+
+  /** The owner's Save: the ticked items' numbers, and each one's result back. No AI. */
+  const save = async (p: PlanState) => {
+    if (p.saving || p.ticked.length === 0) return
+    const keep = [...p.ticked].sort((a, b) => a - b)
+    patchPlan(p.id, (now) => ({ ...now, saving: true, error: null }))
+    try {
+      const path = `/v1/commands/plan/${String(p.id)}/run`
       const { results } = await client.request('POST', path, PlanRun, { body: { keep } })
-      patchPlan(plan.id, (p) => ({
+      // Its results show in the thread, and the panel goes.
+      const saved: PlanState = {
         ...p,
         saving: false,
         results: new Map(results.map((r) => [r.n, { ok: r.ok, message: r.message }])),
-      }))
-      // Every kept item ran: the line has done its work. One that failed keeps it.
-      if (results.length === keep.length && results.every((r) => r.ok)) {
-        setLine((now) => (now.trim() === plan.line ? '' : now))
       }
+      setEntries((now) => [...now, { key: nextKey(), kind: 'saved', plan: saved }])
+      setPlan((now) => (now?.id === p.id ? null : now))
     } catch (err) {
-      // Used, cancelled or past its time: core has no such plan to run any more.
+      // Used, cancelled, changed or past its time: core has no such plan to run any more.
       const gone = err instanceof CoreError && (err.status === 409 || err.status === 404)
-      patchPlan(plan.id, (p) => ({
-        ...p,
+      patchPlan(p.id, (now) => ({
+        ...now,
         saving: false,
         gone,
         error: gone ? null : err instanceof CoreError ? err.message : String(err),
       }))
     }
   }
-  const cancel = (plan: PlanState) => {
-    drop(plan)
-    setShown(null)
+  /** The owner's Cancel: the plan ends in core, and nothing of it can be saved after this. */
+  const cancel = (p: PlanState) => {
+    client
+      .request('POST', `/v1/commands/plan/${String(p.id)}/cancel`, Cancelled, { body: {} })
+      .catch(() => undefined)
+    setPlan((now) => (now?.id === p.id ? null : now))
+    setEntries((now) => [
+      ...now,
+      { key: nextKey(), kind: 'note', text: 'Cancelled. Nothing was saved.' },
+    ])
   }
 
-  // Wherever the focus is, the field, a box or a button: Ctrl+Enter saves an open plan while
-  // the field still stands for it (savesPlan), and Escape cancels it, closes any result and gives
-  // the keyboard back. The line stays.
+  /** Closes what is above the row. The thread and the plan are kept, here and in core. */
+  const closeAbove = () => {
+    setShown(null)
+    setChatOpen(false)
+    setConfirmNew(false)
+    setHidden(true)
+  }
+
+  /** "New chat": core forgets the thread and cancels the plan that waits; the page follows. */
+  const newChat = async () => {
+    setConfirmNew(false)
+    try {
+      await client.request('POST', '/v1/commands/chat/reset', ChatReset, { body: {} })
+      setEntries([])
+      setPlan(null)
+      setChatError(null)
+      setChatOpen(false)
+    } catch (err) {
+      setChatError(err instanceof CoreError ? err.message : String(err))
+    }
+    field.current?.focus()
+  }
+
+  // Wherever the focus is, the field, a box or a button: Ctrl+Enter saves the open plan while
+  // the field is empty (savesPlan), and Escape closes what is above the row and gives the
+  // keyboard back. The line, the thread and the plan stay.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Enter' && e.ctrlKey && pending !== null && savesPlan(line, pending)) {
+      if (e.key === 'Enter' && e.ctrlKey && pending !== null && chatShown && savesPlan(line)) {
         e.preventDefault()
         void save(pending)
         return
       }
       if (e.key !== 'Escape') return
       e.preventDefault()
-      if (pending !== null) drop(pending)
-      setShown(null)
-      setHidden(true)
+      closeAbove()
       shell.close()
     }
     window.addEventListener('keydown', onKey)
@@ -343,16 +447,15 @@ export function Bar({ shell }: { shell: BarShell }) {
     // Shift+Enter is a new line, which the field adds by itself.
     if (e.key !== 'Enter' || e.shiftKey) return
     e.preventDefault()
-    // Ctrl+Enter under the plan this line made is its Save (above), never another turn.
-    if (e.ctrlKey && pending !== null && savesPlan(line, pending)) return
+    // Ctrl+Enter on an empty field under an open plan is its Save (above), never a turn.
+    if (e.ctrlKey && pending !== null && chatShown && savesPlan(line)) return
     const text = line.trim()
     // An empty field has nothing to run and nothing to say; a second Enter waits for the first.
     if (busy !== null || text === '') return
     // With no core nothing is sent, and the line stays.
     if (offline) return
     if (!slash) {
-      // The line under its own open plan is already asked: Enter again would only spend more.
-      if (pending?.line !== text) void ask(text)
+      void ask(text)
       return
     }
     const chosen = matches[Math.min(picked, matches.length - 1)]
@@ -402,32 +505,7 @@ export function Bar({ shell }: { shell: BarShell }) {
         ))}
       </ul>
     )
-  } else if (busy === null && shown?.kind === 'plan') {
-    const { plan } = shown
-    above = (
-      <PlanView
-        plan={plan}
-        onTick={(n, ticked) => {
-          patchPlan(plan.id, (p) => ({
-            ...p,
-            ticked: ticked
-              ? [...p.ticked.filter((t) => t !== n), n]
-              : p.ticked.filter((t) => t !== n),
-          }))
-        }}
-        onSave={() => void save(plan)}
-        onCancel={() => {
-          cancel(plan)
-          field.current?.focus()
-        }}
-        onAgain={() => {
-          field.current?.focus()
-          // The line that made the plan, sent again as a new turn.
-          void ask(plan.line)
-        }}
-      />
-    )
-  } else if (busy === null && shown !== null && shown.kind !== 'plan') {
+  } else if (busy === null && shown !== null) {
     above = (
       <Result
         shown={shown}
@@ -442,11 +520,89 @@ export function Bar({ shell }: { shell: BarShell }) {
         }}
       />
     )
+  } else if (chatShown) {
+    above = (
+      <section className={styles.chat} aria-label="Chat with Silas">
+        <div className={styles.chatHead} ref={head}>
+          <span className={styles.cap}>Silas</span>
+          {confirmNew ? (
+            <span className={styles.chatAsk} role="alert">
+              {NEW_CHAT_ASK}
+              <Button onClick={() => void newChat()}>Yes, new chat</Button>
+              <Button
+                onClick={() => {
+                  setConfirmNew(false)
+                }}
+              >
+                Keep it
+              </Button>
+            </span>
+          ) : (
+            <span className={styles.chatTools}>
+              <Button
+                disabled={busy !== null || !hasChat}
+                // One confirm when a list waits: forgetting the chat cancels it.
+                onClick={() => {
+                  if (pending !== null) setConfirmNew(true)
+                  else void newChat()
+                }}
+              >
+                New chat
+              </Button>
+              <Button
+                aria-label="Close"
+                title="Close (Esc)"
+                // Closes the chat without moving the keyboard anywhere; the thread is kept.
+                onClick={closeAbove}
+              >
+                ✕
+              </Button>
+            </span>
+          )}
+        </div>
+        <div className={styles.thread} role="log" aria-label="The conversation" ref={log}>
+          {entries.map((e) => (
+            <ThreadEntry key={e.key} entry={e} />
+          ))}
+          {chatError !== null && (
+            <p className={styles.error} role="alert">
+              {chatError}
+            </p>
+          )}
+        </div>
+        {plan !== null && (
+          <div className={styles.pinned} ref={pinned}>
+            <PlanView
+              plan={plan}
+              onTick={(n, ticked) => {
+                patchPlan(plan.id, (p) => ({
+                  ...p,
+                  ticked: ticked
+                    ? [...p.ticked.filter((t) => t !== n), n]
+                    : p.ticked.filter((t) => t !== n),
+                }))
+              }}
+              onSave={() => void save(plan)}
+              onCancel={() => {
+                cancel(plan)
+                field.current?.focus()
+              }}
+              onDismiss={() => {
+                setPlan(null)
+                field.current?.focus()
+              }}
+            />
+          </div>
+        )}
+      </section>
+    )
   }
 
+  // How many items wait for a Save, for the row's control while the chat is closed.
+  const toSave = pending === null ? 0 : waiting(pending.items).length
   return (
-    // The row comes first, so Tab goes from the field up into a plan's boxes; the page draws it
-    // at the foot (Bar.module.css).
+    // The row comes first, so Tab goes from the field up into the chat's boxes; the page draws
+    // it at the foot (Bar.module.css).
     <div className={styles.bar}>
       <div className={styles.row}>
         <textarea
@@ -464,8 +620,8 @@ export function Bar({ shell }: { shell: BarShell }) {
           onChange={(e) => {
             setLine(e.currentTarget.value)
             setPicked(0)
-            // A plan stays while the owner types on: only its own buttons and keys end it.
-            setShown((s) => (s?.kind === 'plan' ? s : null))
+            // A command's result goes when the owner types on; the chat stays as it is.
+            setShown(null)
             setHidden(false)
           }}
           onKeyDown={onKey}
@@ -475,12 +631,56 @@ export function Bar({ shell }: { shell: BarShell }) {
             {status}
           </span>
         )}
+        {!chatOpen && hasChat && (
+          <Button
+            title="Open the chat with Silas"
+            onClick={() => {
+              setChatOpen(true)
+              setShown(null)
+              setHidden(true)
+              field.current?.focus()
+            }}
+          >
+            {toSave > 0 ? `Chat · ${String(toSave)} to save` : 'Chat'}
+          </Button>
+        )}
       </div>
       {above !== null && (
-        <div className={styles.above} ref={result}>
+        <div className={styles.above} data-chat={chatShown} ref={result}>
           {above}
         </div>
       )}
+    </div>
+  )
+}
+
+/** One entry of the thread: who said it, and the words. */
+function ThreadEntry({ entry }: { entry: Entry }) {
+  if (entry.kind === 'saved') {
+    return (
+      <div className={styles.entry} data-who="core" role="article">
+        <PlanView plan={entry.plan} />
+      </div>
+    )
+  }
+  if (entry.kind === 'note') {
+    return (
+      <p className={styles.entry} data-who="core" role="article">
+        {entry.text}
+      </p>
+    )
+  }
+  if (entry.kind === 'owner') {
+    return (
+      <p className={styles.entry} data-who="owner" role="article" aria-label="You">
+        {entry.text}
+      </p>
+    )
+  }
+  return (
+    <div className={styles.entry} data-who="silas" role="article" aria-label="Silas">
+      <LightMarkdown text={entry.text} />
+      {entry.usd !== undefined && <p className={styles.cost}>Silas · {cost(entry.usd)}</p>}
     </div>
   )
 }
@@ -490,7 +690,7 @@ function Result({
   onButton,
   onLoad,
 }: {
-  shown: Exclude<Shown, { kind: 'plan' }>
+  shown: Shown
   onButton: (slash: string) => void
   onLoad: () => void
 }) {
@@ -500,15 +700,6 @@ function Result({
       <p className={styles.error} role="alert">
         {shown.text}
       </p>
-    )
-  }
-  if (shown.kind === 'answer') {
-    const { text, usd } = shown.answer
-    return (
-      <div className={styles.reply}>
-        <LightMarkdown text={text} />
-        <p className={styles.cost}>Silas · {cost(usd)}</p>
-      </div>
     )
   }
   const { reply } = shown

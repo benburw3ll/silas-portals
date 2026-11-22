@@ -8,6 +8,7 @@ export {
   defineAction,
   implement,
   namesDeletion,
+  onlyReads,
   type ActionContract,
   type ActionImpl,
   type ActionRisk,

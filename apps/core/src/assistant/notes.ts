@@ -42,7 +42,7 @@ export const NOTE_TTL_MS = 2 * 60 * 60_000
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
 /** One line, with no angle brackets, so a portal's words can't close the block they sit in. */
-const clean = (s: string): string =>
+export const clean = (s: string): string =>
   s
     .replace(/[<>]/g, (c) => (c === '<' ? '‹' : '›'))
     .replace(/\s*\n\s*/g, ' / ')

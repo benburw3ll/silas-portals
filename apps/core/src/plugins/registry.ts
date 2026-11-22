@@ -78,6 +78,7 @@ export const CORE_COMMANDS: ReadonlySet<string> = new Set([
   'help',
   'ask',
   'think',
+  'hold',
   'reset',
   'rules',
   'day',

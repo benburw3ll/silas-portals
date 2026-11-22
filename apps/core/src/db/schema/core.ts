@@ -161,7 +161,8 @@ export const alerts = sqliteTable(
  * hold ids and kinds only. A press claims a pending row before it runs, so it runs once. Rows
  * are pruned 7 days after they were made.
  */
-export const CONFIRM_STATES = ['pending', 'done', 'cancelled'] as const
+/** `replaced`: a plan's list that a later turn changed (ADR-0050); its new row carries on. */
+export const CONFIRM_STATES = ['pending', 'done', 'cancelled', 'replaced'] as const
 
 export const confirms = sqliteTable('confirms', {
   id: integer('id').primaryKey({ autoIncrement: true }),

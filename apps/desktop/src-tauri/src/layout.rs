@@ -280,11 +280,13 @@ pub mod scene {
         /// The most tiles: four rows (ADR-0040; core answers at most twelve).
         pub const MAX_TILES: usize = 4 * PER_ROW;
         /// The prompt (#974): a row the panel's width at the console's foot, SCENE_PAD above the
-        /// work area's bottom, with the panel PROMPT_GAP above it. Grown for a list or a result,
-        /// it is at most PROMPT_MAX_H tall, upward from the same bottom edge.
+        /// work area's bottom, with the panel PROMPT_GAP above it. Grown for a list, a reply or
+        /// the chat, it is at most PROMPT_MAX_H tall, upward from the same bottom edge: the open
+        /// console's own height (the strip and the body, #1001), so a chat is never taller than
+        /// the console it sits on, and never wider than it (the row's width).
         pub const PROMPT_H: f64 = 44.0;
         pub const PROMPT_GAP: f64 = 8.0;
-        pub const PROMPT_MAX_H: f64 = 480.0;
+        pub const PROMPT_MAX_H: f64 = STRIP_H + BODY_H;
 
         /// What the console is placed from.
         #[derive(Clone, Copy, Debug)]
@@ -979,16 +981,18 @@ mod tests {
     }
 
     #[test]
-    fn the_prompt_grows_upward_from_its_row_to_at_most_480_and_stays_inside() {
+    fn the_prompt_grows_upward_from_its_row_to_at_most_the_open_console_and_stays_inside() {
         let work = landscape();
         let row = console_at(work, 3, false).console.prompt;
         let at = |h: f64| xywh(&console::prompt_at(&work, &row, h));
         assert_eq!(at(312.0), [24.0, 1368.0 - 312.0, 880.0, 312.0]);
-        // Clamped to the row and to 480; anything that is not a number is the row.
+        // Clamped to the row and to the open console's height (the strip and the body, 676), at
+        // the console's own width; anything that is not a number is the row.
+        assert_eq!(console::PROMPT_MAX_H, 676.0);
         assert_eq!(at(10.0), xywh(&row));
-        assert_eq!(at(5000.0), [24.0, 1368.0 - 480.0, 880.0, 480.0]);
+        assert_eq!(at(5000.0), [24.0, 1368.0 - 676.0, 880.0, 676.0]);
         assert_eq!(at(f64::NAN), xywh(&row));
-        // A work area too short for 480: no higher than 24 under its top, never under the row.
+        // A work area too short for that: no higher than 24 under its top, never under the row.
         let short = LRect {
             x: 0.0,
             y: 0.0,
@@ -996,7 +1000,7 @@ mod tests {
             height: 400.0,
         };
         let row = console_at(short, 0, false).console.prompt;
-        let grown = console::prompt_at(&short, &row, 480.0);
+        let grown = console::prompt_at(&short, &row, 676.0);
         assert_eq!((grown.y, grown.bottom()), (24.0, 376.0));
         assert!(grown.inside(&short));
     }

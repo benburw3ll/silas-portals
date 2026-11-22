@@ -108,6 +108,8 @@ describe('lean context (#140)', () => {
       'assistant_automations',
       'assistant_desktop',
       'assistant_setTiles',
+      // Reading back the days (#1000): offered whatever portals a message touches.
+      'assistant_days',
     ]
     for (const [i, text] of ['turn the lamp off', 'are the ligfhts on?', 'den off'].entries()) {
       const r = await ask(`named-${String(i)}`, text)
@@ -123,6 +125,8 @@ describe('lean context (#140)', () => {
       'assistant_automations',
       'assistant_desktop',
       'assistant_setTiles',
+      // Reading back the days (#1000): offered whatever portals a message touches.
+      'assistant_days',
     ])
     // A room added later is known once the portal says it changed.
     rooms = ['Den', 'Attic']
@@ -148,6 +152,8 @@ describe('lean context (#140)', () => {
       'assistant_automations',
       'assistant_desktop',
       'assistant_setTiles',
+      // Reading back the days (#1000): offered whatever portals a message touches.
+      'assistant_days',
     ])
     expect(follow.portalReason).toBe('recent')
     expect(routerCalls()).toBe(0)
@@ -161,6 +167,8 @@ describe('lean context (#140)', () => {
       'assistant_automations',
       'assistant_desktop',
       'assistant_setTiles',
+      // Reading back the days (#1000): offered whatever portals a message touches.
+      'assistant_days',
     ])
     // A follow-up to a turn that left no portal has nothing to go on: every portal, on Haiku.
     at(20 * MINUTE)
@@ -192,6 +200,8 @@ describe('lean context (#140)', () => {
         'assistant_automations',
         'assistant_desktop',
         'assistant_setTiles',
+        // Reading back the days (#1000): offered whatever portals a message touches.
+        'assistant_days',
       ])
     }
   })
@@ -230,6 +240,8 @@ describe('lean context (#140)', () => {
       'assistant_automations',
       'assistant_desktop',
       'assistant_setTiles',
+      // Reading back the days (#1000): offered whatever portals a message touches.
+      'assistant_days',
     ])
     const router = app.fakeAi.requests.find(isRouter)
     expect(router).toMatchObject({ model: 'claude-haiku-5-5', max_tokens: 100 })
@@ -248,7 +260,7 @@ describe('lean context (#140)', () => {
       routed = bad
       const failed = await ask(`c${String(i)}`, 'how am I doing?')
       expect(failed).toMatchObject({ allPortals: true, portalReason: 'router-failed' })
-      expect(toolsOf(turns().at(-1))).toHaveLength(PORTALS.length + 5)
+      expect(toolsOf(turns().at(-1))).toHaveLength(PORTALS.length + 6)
     }
 
     // Over half the portals is no pick at all.

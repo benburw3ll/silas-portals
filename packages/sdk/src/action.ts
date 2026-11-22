@@ -48,6 +48,24 @@ export interface ActionContract<I extends z.ZodType = z.ZodType, O extends z.Zod
    * short name starts with a deleting word (ACTION_RISK_WORDS).
    */
   readonly risk?: ActionRisk
+  /**
+   * For an action that `mutates` and also reads through the same input (a list beside its
+   * writes): whether this input only reads. A turn that holds every change runs such a call and
+   * holds the rest (`onlyReads`). It gets input that passed the schema, and must be pure. Absent:
+   * every call of an action that `mutates` counts as a change.
+   */
+  reads?(input: z.output<I>): boolean
+}
+
+/**
+ * Whether one call changes nothing: the action doesn't `mutate`, or its contract says this input
+ * only reads. Input the schema refuses is never a read: it is answered as the action would.
+ */
+export function onlyReads(contract: ActionContract, input: unknown): boolean {
+  if (!contract.mutates) return true
+  if (contract.reads === undefined) return false
+  const parsed = contract.input.safeParse(input)
+  return parsed.success && contract.reads(parsed.data)
 }
 
 export const ACTION_RISKS = ['delete', 'money', 'secret'] as const
@@ -104,6 +122,7 @@ export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
   automatable?: boolean
   internal?: boolean
   risk?: ActionRisk
+  reads?: (input: z.output<I>) => boolean
 }): ActionContract<I, O> {
   assertQualifiedName('Action', def.name)
   for (const alias of def.aliases ?? []) assertQualifiedName('Action alias', alias)

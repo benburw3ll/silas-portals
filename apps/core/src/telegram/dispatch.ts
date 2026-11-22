@@ -6,6 +6,10 @@
 // - A voice note (#212, ADR-0028) becomes text through the AI service, is shown back in one line,
 //   and is then handled as typed words (spoken()), never as a command.
 // - /reset, /rules, /day, /start and /help are core's; then plugins' commands.
+// - A message that asks Silas for a second change, or one sent with /hold, ends as a plan
+//   (ADR-0050, #1002): one list message with Save and Cancel, edited in place as the
+//   conversation changes it. While it waits, every message in the chat adds to it or takes from
+//   it. Its buttons are core's question buttons ("wc:"), so a press runs once.
 // - Buttons whose data starts with "wb:" are core's, and carry a command (a plugin's, too).
 // - Buttons whose data starts with "wa:" are alerts' (ADR-0015), and go to the alert's plugin.
 // - Buttons whose data starts with "wc:" answer core's questions (confirm/service.ts), such as
@@ -28,13 +32,28 @@ import type { Assistant } from '../assistant/assistant.ts'
 import type { PhotoSender } from '../assistant/chat-photo.ts'
 import { cancelText, earlyEndText, type HeldCall, type ToolRun } from '../assistant/loop.ts'
 import { HELD_KIND, heldLines, heldPayload } from '../confirm/held.ts'
-import { CONFIRM_CALLBACK, type ConfirmService } from '../confirm/service.ts'
+import {
+  PLAN_KIND,
+  type Plan,
+  type PlanChat,
+  type PlanItem,
+  type PlanResult,
+  type Plans,
+} from '../confirm/plan.ts'
+import { CANCEL, CONFIRM_CALLBACK, type ConfirmService } from '../confirm/service.ts'
 import type { DailySummary } from '../daily/summary.ts'
 import { findingText, MAX_FINDING_CHARS, type FindingsStore } from '../findings/store.ts'
 import type { Logger } from '../log.ts'
 import type { PluginCommand } from '../plugins/registry.ts'
 import { addDays, ago, dayName, isDayKey } from '../time.ts'
-import type { TelegramClient, TgMessage, TgUpdate, TgVoice } from './client.ts'
+import {
+  TelegramError,
+  type Button,
+  type TelegramClient,
+  type TgMessage,
+  type TgUpdate,
+  type TgVoice,
+} from './client.ts'
 import { automationsReply, type AutomationsDoor } from './automations.ts'
 import type { PluginCommands } from './commands.ts'
 import { AnswerDrafts, type DraftOptions, type DraftSwitch } from './drafts.ts'
@@ -88,7 +107,73 @@ const FINDING_USAGE =
   'Usage: /finding &lt;text&gt; — or start a message with "Clunky:". Saves a finding about the app.'
 
 /** Core's commands that run a turn or change its chat memory, so they wait their turn (#194). */
-const TURN_COMMANDS: ReadonlySet<string> = new Set(['/ask', '/think', '/reset'])
+const TURN_COMMANDS: ReadonlySet<string> = new Set(['/ask', '/think', '/hold', '/reset'])
+
+/** A plan's buttons under its list message (ADR-0050): core's question buttons for its row. */
+export const PLAN_SAVE = 'save'
+const PLAN_BUTTONS = [
+  { id: PLAN_SAVE, text: '💾 Save' },
+  { id: CANCEL, text: '✖ Cancel' },
+] as const
+/** How much of an item's input a list message shows; shorter when the list is long. */
+const PLAN_SHOWN_INPUT = 120
+const PLAN_SHORT_INPUT = 40
+/** A list message stays one Telegram message, so it can be edited in place. */
+const PLAN_MESSAGE_CHARS = 3600
+export const PLAN_EMPTY_LINE = '✖ The list is empty now. Nothing was saved.'
+/** What a list ends with when it can't be shown whole: it has no Save until it can. */
+export const PLAN_TOO_LONG =
+  'Too long to show whole in one message, so it has no Save here: tell me what to leave out, or cancel it.'
+export const PLAN_CANCELLED_AFTER = '✖ Cancelled. Nothing more was saved.'
+
+const planItemLine = (i: PlanItem, max: number): string => {
+  const input = JSON.stringify(i.input ?? {})
+  const shown = input.length > max ? `${input.slice(0, max)}…` : input
+  const what = `${esc(i.portalName)} · ${esc(i.label)} <code>${esc(shown)}</code>`
+  return i.done === true ? `${String(i.n)}. ✅ ${what} (already done)` : `${String(i.n)}. ${what}`
+}
+
+/**
+ * The list message of a waiting plan: a numbered line per item with its portal, label and its
+ * input cut short, an item that already ran marked as done. It fits one message: a long list
+ * shows shorter inputs. One that still doesn't fit is not `whole`: it shows what fits and says
+ * how many more wait, and the door gives it no Save, so nothing unseen ever runs.
+ */
+export function planListText(plan: Pick<Plan, 'items'>): { text: string; whole: boolean } {
+  const waits = plan.items.filter((i) => i.done !== true).length
+  const head = `<b>To save</b> (${String(waits)} waiting, nothing of it is saved yet):`
+  const foot = 'Save runs what waits. Or tell me what to change: "leave out 2", "add …".'
+  for (const max of [PLAN_SHOWN_INPUT, PLAN_SHORT_INPUT]) {
+    const text = [head, ...plan.items.map((i) => planItemLine(i, max)), foot].join('\n')
+    if (text.length <= PLAN_MESSAGE_CHARS) return { text, whole: true }
+  }
+  const lines: string[] = []
+  let size = head.length + PLAN_TOO_LONG.length + 80
+  for (const i of plan.items) {
+    const line = planItemLine(i, PLAN_SHORT_INPUT)
+    if (size + line.length + 1 > PLAN_MESSAGE_CHARS) break
+    lines.push(line)
+    size += line.length + 1
+  }
+  const more = plan.items.length - lines.length
+  const text = [head, ...lines, `…and ${String(more)} more.`, PLAN_TOO_LONG].join('\n')
+  return { text, whole: false }
+}
+
+/** What replaces the list after Save: each item's result, in the list's order. */
+export function planSavedText(items: readonly PlanItem[], results: readonly PlanResult[]): string {
+  const by = new Map(results.map((r) => [r.n, r]))
+  const lines = items.map((i) => {
+    const what = `${esc(i.portalName)} · ${esc(i.label)}`
+    if (i.done === true) return `${String(i.n)}. ✅ ${what} (done before)`
+    const r = by.get(i.n)
+    if (r === undefined) return `${String(i.n)}. ➖ ${what}: left out`
+    return r.ok
+      ? `${String(i.n)}. ✅ ${what}${r.message === 'Done' ? '' : `: ${esc(r.message)}`}`
+      : `${String(i.n)}. ⚠️ ${what}: ${esc(r.message)}`
+  })
+  return ['💾 Saved:', ...lines].join('\n')
+}
 
 /** Where alerts' button presses go (alerts/service.ts). */
 export interface AlertButtons {
@@ -141,6 +226,7 @@ Just type what you want; I'll work out which portal it's for. For example:
 Commands:
 /ask &lt;question&gt; — same as just typing
 /think &lt;question&gt; — ask with the larger model
+/hold &lt;your day&gt; — I list what I would save first; you save it with one press
 /rules — the rules I follow. Say "from now on …" to teach me a new one
 /proposals — what I suggest, waiting for your yes
 /day [YYYY-MM-DD] — how a day went, a line from each portal
@@ -235,6 +321,12 @@ export interface AlbumFirst {
 export const albumMissedLine = (n: number): string =>
   `${String(n)} photo${n === 1 ? '' : 's'} of that album couldn't be read.`
 
+/** A reply that goes out after the answer; `sent` hears the id of the message it became. */
+type SentLater = Reply & { sent?: (messageId: number) => Promise<void> }
+
+/** A Telegram chat as its plan is keyed (ADR-0050). */
+const planChat = (chat: number): PlanChat => ({ channel: 'telegram', chat: String(chat) })
+
 /** How a late message or press is introduced. */
 const lateLead = (late: Late): string =>
   late.sentAt === null ? 'You pressed this while I was away' : `This came in ${ago(late.ageMs)} ago`
@@ -262,6 +354,11 @@ export interface DispatchDeps {
   automations?: { door: AutomationsDoor; timeZone: () => string } | null
   /** The owner's findings (#505), which "Clunky:" and /finding save; without them, neither. */
   findings?: FindingsStore | null
+  /**
+   * The chats' open plans (ADR-0050, #1002): with them and core's questions, a message's second
+   * change and a /hold end as one list with Save and Cancel. Without them a message runs as ever.
+   */
+  plans?: Pick<Plans, 'pressed' | 'cancelled' | 'sent' | 'belongs'> | null
 }
 
 export class TelegramDispatch {
@@ -276,6 +373,9 @@ export class TelegramDispatch {
   readonly #proposals: ProposalTelegram | null
   readonly #automations: { door: AutomationsDoor; timeZone: () => string } | null
   readonly #findings: FindingsStore | null
+  readonly #plans: Pick<Plans, 'sent'>
+  /** Whether this door plans (ADR-0050): it has the plans and the questions for their buttons. */
+  readonly #planning: boolean
   /** Off once Telegram refuses a draft, until core starts again (#210). */
   readonly #draftSwitch: DraftSwitch = { off: false }
 
@@ -293,13 +393,42 @@ export class TelegramDispatch {
     if (this.#confirms !== null) this.#proposals?.attach(this.#confirms)
     this.#automations = deps.automations ?? null
     this.#findings = deps.findings ?? null
+    const plans = deps.plans ?? null
+    this.#planning = plans !== null && this.#confirms !== null
+    // Never called while this door does not plan.
+    this.#plans = plans ?? { sent: () => Promise.resolve() }
+    // Save on a plan's list (ADR-0050): the press claimed the row, so it runs once, with no AI;
+    // the message becomes each item's result. Only this chat's own plan runs from here.
+    if (plans !== null) {
+      this.#confirms?.on(
+        PLAN_KIND,
+        async (payload, _button, { chat, signal }) => {
+          const ran = await plans.pressed(payload, planChat(chat), signal)
+          return ran === null
+            ? 'That button no longer works.'
+            : planSavedText(ran.items, ran.results)
+        },
+        PLAN_BUTTONS,
+        {
+          // A first change that ran before the list is never "nothing ran".
+          cancelled: async (payload, chat) =>
+            (await plans.cancelled(payload, planChat(chat)))?.ranBefore === true
+              ? PLAN_CANCELLED_AFTER
+              : undefined,
+          // Only the chat the plan belongs to may press it: checked before the row is claimed.
+          mine: (payload, chat) => plans.belongs(payload, planChat(chat)),
+        },
+      )
+    }
     // Run on a late command: the command, now, with its answer as a message of its own.
     this.#confirms?.on(COMMAND_KIND, async (payload, _button, { chat, signal }) => {
       const { command, arg } = CommandPayload.parse(payload)
       const t0 = performance.now()
       const name: LogName = { command: commandName(command), via: 'button' }
       try {
-        await this.#send(chat, await this.#run(chat, command, arg, signal))
+        const after: SentLater[] = []
+        await this.#send(chat, await this.#run(chat, command, arg, signal, after))
+        await this.#sendLater(chat, after)
       } catch (err) {
         await this.#failed(chat, name, err, t0, signal)
       }
@@ -458,7 +587,7 @@ export class TelegramDispatch {
     }
     let reply: Reply
     // Messages that go after the reply: an old question's held calls, with their buttons.
-    const after: Reply[] = []
+    const after: SentLater[] = []
     try {
       // The words after an Edit press (#148) go to Silas with the proposal attached; any next
       // message ends the window, and a command keeps its own meaning.
@@ -474,7 +603,7 @@ export class TelegramDispatch {
     // Whatever the send comes to, the command ran: a reply that can't go out is never a reason to
     // run it again, and deliver logs it.
     const sent = await this.#send(chat, reply)
-    for (const next of after) await deliver(this.#client, chat, next, this.#log)
+    await this.#sendLater(chat, after)
     this.#log.info(
       {
         ...name,
@@ -506,7 +635,7 @@ export class TelegramDispatch {
   ): Promise<void> {
     const t0 = performance.now()
     const name: LogName = { command: 'photo', via: 'photo' }
-    const after: Reply[] = []
+    const after: SentLater[] = []
     const got: { bytes: number; claim: AlbumClaim | null } = { bytes: 0, claim: null }
     let reply: Reply
     try {
@@ -520,7 +649,7 @@ export class TelegramDispatch {
     album?.outcome(got.claim)
     const held = got.claim !== null && album?.hold(reply) === true
     const landed = held ? false : await this.#send(chat, reply)
-    for (const next of after) await deliver(this.#client, chat, next, this.#log)
+    await this.#sendLater(chat, after)
     this.#log.info(
       {
         ...name,
@@ -619,7 +748,7 @@ export class TelegramDispatch {
     signal: AbortSignal,
     name: LogName,
     late: Late | null,
-    after: Reply[],
+    after: SentLater[],
     got: { bytes: number; claim: AlbumClaim | null },
   ): Promise<Reply> {
     // A finding in the caption (#505) is saved as typed words, before anything is fetched: the
@@ -797,7 +926,7 @@ export class TelegramDispatch {
   ): Promise<void> {
     const t0 = performance.now()
     const name: LogName = { command: 'ask', via: 'voice' }
-    const after: Reply[] = []
+    const after: SentLater[] = []
     let reply: Reply
     try {
       const commands = this.#commands
@@ -818,7 +947,7 @@ export class TelegramDispatch {
       return
     }
     const landed = await this.#send(chat, reply)
-    for (const next of after) await deliver(this.#client, chat, next, this.#log)
+    await this.#sendLater(chat, after)
     this.#log.info(
       {
         ...name,
@@ -891,7 +1020,7 @@ export class TelegramDispatch {
     name: LogName,
     quoted: string | undefined,
     late: Late | null,
-    after: Reply[],
+    after: SentLater[],
   ): Promise<Reply> {
     const trimmed = text.trim()
     const commands = this.#commands
@@ -927,17 +1056,32 @@ export class TelegramDispatch {
       }
       case '/ask':
       case '/think':
+      case '/hold':
         if (arg === '') {
           return {
             text:
               cmd === '/ask'
                 ? 'Usage: /ask &lt;question&gt; — or just type a question.'
-                : 'Usage: /think &lt;question&gt; — asks with the larger model.',
+                : cmd === '/think'
+                  ? 'Usage: /think &lt;question&gt; — asks with the larger model.'
+                  : 'Usage: /hold &lt;your day&gt; — I list what I would save, and you save it with one press.',
           }
         }
         // A press has no time to show Silas, so it is asked about like any other command.
         if (late?.sentAt === null) return await this.#askFirst(cmd, arg, trimmed, late)
-        return await this.#ask(chat, arg, signal, quoted, cmd === '/think', late, after)
+        // /hold holds every change of its turn; a late one stays #86's, with Run and Cancel.
+        return await this.#ask(
+          chat,
+          arg,
+          signal,
+          quoted,
+          cmd === '/think',
+          late,
+          after,
+          undefined,
+          false,
+          cmd === '/hold',
+        )
       case '/reset':
         if (late !== null) return await this.#askFirst(cmd, arg, trimmed, late)
         return await this.#run(chat, cmd, arg, signal)
@@ -971,16 +1115,35 @@ export class TelegramDispatch {
    * Runs a command that changes something: /reset, a plugin's, or (from a late press's Run)
    * /ask or /think, under the turn's deadline.
    */
-  async #run(chat: number, cmd: string, arg: string, signal: AbortSignal): Promise<Reply> {
+  async #run(
+    chat: number,
+    cmd: string,
+    arg: string,
+    signal: AbortSignal,
+    /** What follows the answer: a plan's list, after a late /hold or /ask is run (ADR-0050). */
+    after: SentLater[] = [],
+  ): Promise<Reply> {
     const commands = this.#commands
     switch (cmd) {
       case '/reset':
         await this.#assistant.reset('telegram', String(chat))
         return { text: '🧹 Conversation memory cleared.' }
       case '/ask':
-      case '/think': {
+      case '/think':
+      case '/hold': {
         const limited = AbortSignal.any([signal, AbortSignal.timeout(this.turnMs())])
-        return await this.#ask(chat, arg, limited, undefined, cmd === '/think', null, [])
+        return await this.#ask(
+          chat,
+          arg,
+          limited,
+          undefined,
+          cmd === '/think',
+          null,
+          after,
+          undefined,
+          false,
+          cmd === '/hold',
+        )
       }
       case '/automations': {
         // No AI: the engine's own list and switch (#159).
@@ -1046,11 +1209,13 @@ export class TelegramDispatch {
     quoted: string | undefined,
     think: boolean,
     late: Late | null,
-    after: Reply[],
+    after: SentLater[],
     /** A photo the owner sent (#211), for this turn only. */
     image?: TurnImage,
     /** The words were a voice note's (#212): Silas is told so. */
     spoken = false,
+    /** Sent with /hold (ADR-0050): every change of the turn is held for the list. */
+    planFirst = false,
   ): Promise<Reply> {
     const typing = () => {
       this.#client.sendChatAction(chat, 'typing').catch(() => undefined)
@@ -1083,16 +1248,81 @@ export class TelegramDispatch {
         ...(sentAt === null ? {} : { late: { sentAt } }),
         ...(image === undefined ? {} : { image }),
         ...(spoken ? { spoken } : {}),
+        // A fresh message plans (ADR-0050): everything with /hold or while a plan waits, else
+        // from its second change on. A late one never does: its changes stay #86's.
+        ...(late === null && this.#planning
+          ? { plan: planFirst ? (true as const) : ('second' as const) }
+          : {}),
         onProgress: drafts.update,
       })
       const held = result.held ?? []
-      if (held.length > 0) after.push(await this.#heldQuestion(held, late))
+      if (result.plan !== undefined) {
+        // What was held is on the chat's list: it is shown, or changed where it stands.
+        await this.#showPlan(chat, result.plan, result.planWas ?? null, after)
+      } else if (held.length > 0) {
+        after.push(await this.#heldQuestion(held, late))
+      }
       // A rule's edit or removal waits for Confirm (#290): its preview, with the buttons.
       for (const c of result.confirms ?? []) after.push(confirmReply(c))
       return { text: md2html(result.text) }
     } finally {
       clearInterval(timer)
       await drafts.stop()
+    }
+  }
+
+  /**
+   * The chat's plan after a turn (ADR-0050, #1002). A new list goes out as one message after the
+   * answer, with Save and Cancel, and its message is noted on the plan. A list the turn changed
+   * is edited where it stands, with the new row's buttons; one the turn emptied says so and
+   * loses its buttons. A list the turn left as it was is left alone.
+   */
+  async #showPlan(
+    chat: number,
+    plan: Plan | null,
+    was: Pick<Plan, 'id' | 'msg'> | null,
+    after: SentLater[],
+  ): Promise<void> {
+    const confirms = this.#confirms
+    if (confirms === null) return
+    if (plan === null) {
+      if (was?.msg === undefined) return
+      await this.#editPlan(chat, was.msg, PLAN_EMPTY_LINE)
+      return
+    }
+    if (plan.id === was?.id) return
+    const { text, whole } = planListText(plan)
+    // A list that can't be shown whole has no Save: what is shown is what runs.
+    const buttons = confirms.buttons(PLAN_KIND, plan.id, whole ? undefined : [CANCEL])
+    // Names and counts only: the list's words are the owner's.
+    this.#log.info(
+      { plan: plan.id, items: plan.items.length, edited: plan.msg !== undefined },
+      'a plan is shown in Telegram',
+    )
+    if (plan.msg !== undefined && (await this.#editPlan(chat, plan.msg, text, buttons))) return
+    after.push({
+      text,
+      buttons,
+      sent: (messageId) => this.#plans.sent(plan.id, messageId),
+    })
+  }
+
+  /** Puts new words (and buttons) in a plan's list message; false when it can't be edited. */
+  async #editPlan(chat: number, messageId: number, html: string, buttons?: Button[][]) {
+    const body = {
+      chat_id: chat,
+      message_id: messageId,
+      text: html,
+      ...(buttons === undefined ? {} : { reply_markup: { inline_keyboard: buttons } }),
+    }
+    try {
+      await this.#client.editMessage({ ...body, parse_mode: 'HTML' }, false)
+      return true
+    } catch (err) {
+      if (err instanceof TelegramError && /not modified/i.test(err.message)) return true
+      // The message is gone or too old to edit: the list goes out again as a new one.
+      this.#log.warn({ error: errorName(err) }, "could not edit a plan's list message")
+      return false
     }
   }
 
@@ -1230,6 +1460,24 @@ export class TelegramDispatch {
       await this.#assistant.noteSent('telegram', String(chat), reply.note)
     }
     return landed === 'yes'
+  }
+
+  /**
+   * Sends what follows an answer, in order, never throwing. One with `sent` (a plan's list) tells
+   * it which message it became, so a later change edits that message.
+   */
+  async #sendLater(chat: number, after: readonly SentLater[]): Promise<void> {
+    for (const { sent, ...reply } of after) {
+      if (sent === undefined) {
+        await deliver(this.#client, chat, reply, this.#log)
+        continue
+      }
+      try {
+        await sent(await sendReply(this.#client, chat, reply))
+      } catch (err) {
+        this.#log.warn({ error: errorName(err) }, 'a list message could not be sent')
+      }
+    }
   }
 
   async #failed(
