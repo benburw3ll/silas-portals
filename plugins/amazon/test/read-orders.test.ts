@@ -19,6 +19,7 @@ import {
 import { amazonPlugin, DRAWN_STEP } from '../server/index.ts'
 import { STOP_TEXT } from '../server/reading.ts'
 import { basket, lines, orders, state, wishes } from '../server/schema.ts'
+import { loadShop } from '../server/shop.ts'
 import type { SkeletonKind } from '../server/skeleton.ts'
 import { fixture } from './fixtures.ts'
 
@@ -253,6 +254,25 @@ describe('amazon.readOrders', () => {
     const read = await run(refresh, {}, off.ctx)
     expect(read.note).toBe(STOP_TEXT['drawn-not-granted'])
     expect(off.drawnReads).toEqual([])
+  })
+
+  it('reads the one store the owner allowed in the browser when no order or pick names one', async () => {
+    const storeWith = async (allowed: string[]) =>
+      (
+        await loadShop(
+          fakeContext({
+            now: NOW,
+            db,
+            browser: {
+              state: { linked: true, allowed, drawn: [] },
+              page: (url) => ({ url, html: '' }),
+            },
+          }).ctx,
+        )
+      ).store
+    expect(await storeWith([STORE])).toBe(STORE)
+    expect(await storeWith([STORE, 'www.amazon.de'])).toBeNull()
+    expect(await storeWith([])).toBeNull()
   })
 
   it('takes a list it does not know for a changed page, and keeps only its structure', async () => {

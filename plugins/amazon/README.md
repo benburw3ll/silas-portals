@@ -28,7 +28,7 @@ In `pnpm dev`, `SILAS_BROWSER_PAGES=<repo>/plugins/amazon/fixtures/pages` serves
 
 There are two ways in, and either makes the portal `ready`:
 
-1. **Link a browser** (`docs/browser-link.md`): on the hub's Settings page press **Link a browser**, load the Silas extension, and in its menu **Allow** your Amazon store. The store read is the one most of your orders came from; with no orders yet, pick it on the hub's Portals page (the master's **Amazon store**). For your orders, also turn on **Read pages after the browser draws them** under the store in the extension's menu: the body's Set-up says so while it is off.
+1. **Link a browser** (`docs/browser-link.md`): on the hub's Settings page press **Link a browser**, load the Silas extension, and in its menu **Allow** your Amazon store. The store read is the one most of your orders came from; with no orders yet, it is the one store you allowed in the extension's menu, and with several allowed, the one you pick on the hub's Portals page (the master's **Amazon store**). For your orders, also turn on **Read pages after the browser draws them** under the store in the extension's menu: the body's Set-up says so while it is off.
 2. **Import the export**, for your orders:
    1. On Amazon, open **Account > Request your data** (Privacy Central), choose **Your Orders** and submit. Amazon emails a download link, usually within a few days.
    2. Unzip it and find `Retail.OrderHistory.1/Retail.OrderHistory.1.csv` (a long history has `.2`, `.3` and so on).
