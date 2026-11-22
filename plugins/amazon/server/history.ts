@@ -50,6 +50,12 @@ const MAX_PAGE = 200
 
 /** Where the walk is: the filter's name and year, the page, and whether (and why) it ended. */
 const Cursor = z.object({
+  /**
+   * 2 since the store's page numbers were read right (#1084): a cursor without it was left by a
+   * walk that skipped every year past its first page, so it doesn't parse and the walk starts again
+   * from the newest year.
+   */
+  v: z.literal(2),
   name: z
     .string()
     .regex(FILTER_NAME)
@@ -178,6 +184,7 @@ export async function readHistory(
   let cursor = await cursorOf(ctx)
   if (cursor === null) {
     const begin = Cursor.safeParse({
+      v: 2,
       name: start.pager.name,
       filter: yearsOffered(start.pager)[0],
       page: 1,
