@@ -10,13 +10,24 @@ export const manifest = defineManifest({
   apiVersion: SDK_API_VERSION,
   // Words besides the name that mean this portal: a message with one of them gets its tools. The
   // owner's own product words ("broccoli", "oat milk") come from definePlugin's terms.
-  keywords: ['order', 'orders', 'cart', 'basket', 'reorder', 'groceries', 'grocery', 'shopping'],
+  keywords: [
+    'order',
+    'orders',
+    'cart',
+    'basket',
+    'reorder',
+    'groceries',
+    'grocery',
+    'shopping',
+    'shop',
+    'buy',
+  ],
   scene: { glyph: 'jar' },
   // Amazon's own stores (ADR-0051): the owner's browser fetches the store's pages once the owner
   // linked it and allowed that store in the Silas extension. Nothing is read before that.
   browserHosts: STORE_HOSTS,
-  // The portal master (ADR-0025): what it knows, and the basket writes ship as ask. It never
-  // buys: the basket only becomes an add-to-cart link the owner confirms on Amazon's own page.
+  // The portal master (ADR-0025): what it knows, and every write ships as ask. It never buys:
+  // the cart only becomes an add-to-cart link the owner confirms, opening Amazon's own page.
   master: defineMaster({
     knows: {
       catalog: [
@@ -24,6 +35,7 @@ export const manifest = defineManifest({
         'What is arriving and when, from Amazon pages read through the owner’s own browser',
         'The products the owner usually buys: in how many orders, how many in all, the last price',
         "The basket waiting for Amazon's cart, as an add-to-cart link the owner confirms on Amazon",
+        'The things the owner asked to shop for, and the cart waiting for their confirm',
       ],
     },
     wants: z.object({
@@ -38,6 +50,13 @@ export const manifest = defineManifest({
       'amazon.basketSet': 'ask',
       'amazon.basketClear': 'ask',
       'amazon.refresh': 'ask',
+      // The issue asked for auto: core ships no write as auto (ADR-0025), and the owner's own
+      // message is the OK an ask needs. The owner may set them to auto on the hub.
+      'amazon.shop': 'ask',
+      'amazon.wishPick': 'ask',
+      'amazon.wishDrop': 'ask',
+      // The one gate (#1019): never automatable, and its risk keeps Silas from offering auto.
+      'amazon.basketConfirm': 'ask',
     },
   }),
 })

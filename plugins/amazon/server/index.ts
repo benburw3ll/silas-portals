@@ -18,8 +18,23 @@ import {
   type PluginContext,
   type PortalStatus,
 } from '@silas/sdk'
-import { and, asc, count, countDistinct, desc, eq, gte, lt, max, min, sql, sum } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  count,
+  countDistinct,
+  desc,
+  eq,
+  gte,
+  inArray,
+  lt,
+  max,
+  min,
+  sql,
+  sum,
+} from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
+import type { z } from 'zod'
 import {
   arriving,
   Asin,
@@ -29,21 +44,27 @@ import {
   basketAdd,
   basketChanged,
   basketClear,
+  basketConfirm,
   basketSet,
   imported,
   importOrders,
   orders,
   overview,
   refresh,
+  shop as shopAction,
   updated,
   usual,
+  wishDrop,
+  wishes,
+  wishPick,
   type Basket,
   type BasketLine,
   type OrderLine,
   type Usual,
+  type Wish,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { amazonHost, cartUrl, ordersHost, productUrl, STORES } from './cart.ts'
+import { amazonHost, CART_LIMIT, cartUrl, currencyOf, productUrl } from './cart.ts'
 import { parseOrderCsv, type ParsedLine, type ParseResult } from './csv.ts'
 import { productTerms, rankUsual, type Product } from './match.ts'
 import {
@@ -54,10 +75,31 @@ import {
   listArriving,
   listOrders,
 } from './orders.ts'
+import { minorDigits } from './pages.ts'
 import type { FetchPicture } from './pictures.ts'
 import { sourceView, STOP_TEXT, type SourceView } from './reading.ts'
-import { basket as basketRows, lines, orders as orderRows } from './schema.ts'
+import { basket as basketRows, lines, orders as orderRows, wishes as wishRows } from './schema.ts'
+import {
+  aggregate,
+  loadShop,
+  moneyText,
+  mostBought,
+  notCancelled,
+  plural,
+  price,
+  toUsual,
+  type Shop,
+} from './shop.ts'
 import { attentionOf, readAtOf } from './state.ts'
+import {
+  OPEN_WISHES,
+  openWishes,
+  pickedCandidate,
+  pickedInfo,
+  searchWish,
+  toWish,
+  waitingWhy,
+} from './wishes.ts'
 
 type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
 
@@ -83,153 +125,159 @@ const COMMAND_TOP = 5
 /** The most basket lines /amazon spells out. */
 const COMMAND_LINES = 10
 
-/** Amazon's status for an order that never went out, in either spelling. */
-const CANCELLED = new Set(['cancelled', 'canceled'])
-const isCancelled = (status: string | null): boolean =>
-  status !== null && CANCELLED.has(status.trim().toLowerCase())
-/** The same test in SQL. */
-const notCancelled = sql`lower(trim(coalesce(${lines.status}, ''))) not in ('cancelled', 'canceled')`
-
-const plural = (n: number, one: string, many: string) => `${String(n)} ${n === 1 ? one : many}`
-
-/** A price for the contract: null unless it has whole minor units and a three-letter currency. */
-const price = (minor: number | null, currency: string | null) =>
-  minor !== null && Number.isInteger(minor) && currency?.length === 3 ? { minor, currency } : null
-
-// --- Products: the order lines summed per ASIN ---------------------------------------------
-
-interface Row {
-  orderId: string
-  asin: string
-  name: string
-  quantity: number
-  unitPriceMinor: number | null
-  currency: string | null
-  status: string | null
-  website: string | null
-  orderedAt: string
-  image: string | null
-}
-
-/** Sums lines, newest first, per ASIN: the newest line gives the name, the newest priced one the price. */
-const aggregate = (rows: readonly Row[]): Map<string, Product> => {
-  const out = new Map<string, Product>()
-  const seen = new Map<string, Set<string>>()
-  for (const r of rows) {
-    let p = out.get(r.asin)
-    let ids = seen.get(r.asin)
-    if (p === undefined || ids === undefined) {
-      p = {
-        asin: r.asin,
-        name: r.name,
-        times: 0,
-        units: 0,
-        lastAt: r.orderedAt,
-        lastPriceMinor: null,
-        currency: null,
-      }
-      ids = new Set()
-      out.set(r.asin, p)
-      seen.set(r.asin, ids)
-    }
-    ids.add(r.orderId)
-    p.times = ids.size
-    p.units += r.quantity
-    if (p.lastPriceMinor === null && price(r.unitPriceMinor, r.currency) !== null) {
-      p.lastPriceMinor = r.unitPriceMinor
-      p.currency = r.currency
-    }
-  }
-  return out
-}
-
-/** What every read starts from: all lines, newest first, and the products the owner bought. */
-interface Shop {
-  rows: Row[]
-  /** The store links go to: the one most orders came from, else the owner's pick, else amazon.com. */
-  host: string
-  /** The store the browser reads: the one most orders came from, else the owner's pick, or null. */
-  store: string | null
-  /** Each product's picture (a blob id), by ASIN. */
-  images: Map<string, string>
-  /** Products from lines that weren't cancelled, by ASIN. */
-  bought: Map<string, Product>
-  products: Product[]
-}
-
-/** The store the owner picked (the master's `store` want), as a host, or null. */
-const pickedStore = async (ctx: PluginContext): Promise<string | null> => {
-  const picked = (await ctx.wants()).store
-  return typeof picked === 'string' && STORES.has(picked) ? `www.${picked}` : null
-}
-
-const loadShop = async (ctx: PluginContext): Promise<Shop> => {
-  const rows = await ctx.db
-    .select({
-      orderId: lines.orderId,
-      asin: lines.asin,
-      name: lines.name,
-      quantity: lines.quantity,
-      unitPriceMinor: lines.unitPriceMinor,
-      currency: lines.currency,
-      status: lines.status,
-      website: lines.website,
-      orderedAt: lines.orderedAt,
-      image: lines.image,
-    })
-    .from(lines)
-    .orderBy(desc(lines.orderedAt), asc(lines.orderId), asc(lines.asin))
-  const bought = aggregate(rows.filter((r) => !isCancelled(r.status)))
-  const store = ordersHost(rows.map((r) => r.website)) ?? (await pickedStore(ctx))
-  const images = new Map<string, string>()
-  for (const r of rows) if (r.image !== null && !images.has(r.asin)) images.set(r.asin, r.image)
-  return {
-    rows,
-    host: store ?? amazonHost([]),
-    store,
-    images,
-    bought,
-    products: [...bought.values()],
-  }
-}
-
-const toUsual = (shop: Shop, p: Product): Usual => ({
-  asin: p.asin,
-  name: p.name,
-  times: p.times,
-  units: p.units,
-  lastAt: p.lastAt,
-  lastPrice: price(p.lastPriceMinor, p.currency),
-  url: productUrl(shop.host, p.asin),
-  image: shop.images.get(p.asin) ?? null,
-})
-
-/** Most orders first, then most units, then the newest. */
-const mostBought = (products: readonly Product[]): Product[] =>
-  [...products].sort(
-    (a, b) => b.times - a.times || b.units - a.units || b.lastAt.localeCompare(a.lastAt),
-  )
-
 // --- The basket -----------------------------------------------------------------------------
+
+type BasketRow = typeof basketRows.$inferSelect
+
+/** One basket row as the contract shows it, from the products bought or the row itself. */
+const lineOf = (
+  shop: Shop,
+  r: BasketRow,
+  everything: () => Map<string, Product>,
+  picked: Map<string, { image: string | null; from: number }>,
+): BasketLine => {
+  // A line whose orders were all cancelled by a later import still shows, from every line; a
+  // product picked from a search was never bought, and shows from its own row.
+  const p = shop.bought.get(r.asin) ?? everything().get(r.asin)
+  const base: Usual | Omit<BasketLine, 'quantity' | 'query' | 'price' | 'state' | 'why' | 'from'> =
+    p === undefined
+      ? {
+          asin: r.asin,
+          name: r.name,
+          times: 0,
+          units: 0,
+          lastAt: null,
+          lastPrice: null,
+          url: productUrl(shop.host, r.asin),
+          image: null,
+        }
+      : toUsual(shop, p)
+  const pick = picked.get(r.asin)
+  return {
+    ...base,
+    image: base.image ?? pick?.image ?? null,
+    quantity: r.quantity,
+    query: r.query,
+    price: price(r.priceMinor, r.currency) ?? base.lastPrice,
+    state: r.state as BasketLine['state'],
+    why: r.why as BasketLine['why'],
+    from: r.why === 'picked' ? (pick?.from ?? null) : null,
+  }
+}
+
+/** About what lines cost, in the first priced line's currency; null when none has a price. */
+const estimateOf = (lines: readonly BasketLine[]) => {
+  const priced = lines.filter((l) => l.price !== null)
+  const currency = priced[0]?.price?.currency
+  if (currency === undefined) return null
+  const minor = priced
+    .filter((l) => l.price?.currency === currency)
+    .reduce((n, l) => n + (l.price?.minor ?? 0) * l.quantity, 0)
+  return { minor, currency }
+}
 
 const basketView = async (ctx: PluginContext, shop: Shop): Promise<Basket> => {
   const rows = await ctx.db
     .select()
     .from(basketRows)
     .orderBy(asc(basketRows.createdAt), asc(basketRows.asin))
-  // A line whose orders were all cancelled by a later import still shows, from every line.
-  let everything: Map<string, Product> | undefined
-  const out: BasketLine[] = []
-  for (const r of rows) {
-    const p = shop.bought.get(r.asin) ?? (everything ??= aggregate(shop.rows)).get(r.asin)
-    if (p === undefined) continue
-    const usual = toUsual(shop, p)
-    out.push({ ...usual, quantity: r.quantity, query: r.query, price: usual.lastPrice })
-  }
+  let all: Map<string, Product> | undefined
+  const everything = () => (all ??= aggregate(shop.rows))
+  const picked = rows.some((r) => r.why === 'picked')
+    ? await pickedInfo(ctx)
+    : new Map<string, { image: string | null; from: number }>()
+  const out = rows.map((r) => lineOf(shop, r, everything, picked))
+  const sent = out.filter((l) => l.state === 'sent')
+  const sentAt = rows.reduce<string | null>(
+    (at, r) =>
+      r.state === 'sent' && r.sentAt !== null && (at === null || r.sentAt > at) ? r.sentAt : at,
+    null,
+  )
   return {
     lines: out,
     units: out.reduce((n, l) => n + l.quantity, 0),
-    cartUrl: cartUrl(shop.host, out),
+    // The link exists only once the owner confirmed: the confirm is the one gate (#1019).
+    cartUrl: sent.length === 0 ? null : cartUrl(shop.host, sent),
+    estimate: estimateOf(out.filter((l) => l.state !== 'sent')),
+    sentAt,
+  }
+}
+
+/**
+ * The write that puts a product in the basket, or adds to its amount up to 99. A line already
+ * sent to Amazon comes back to wait for the next confirm, with the new reason.
+ */
+const basketPut = (
+  ctx: PluginContext,
+  line: {
+    asin: string
+    name: string
+    quantity: number
+    query: string | null
+    state: 'added' | 'proposed'
+    why: BasketLine['why']
+    price: { minor: number; currency: string } | null
+  },
+) => {
+  const at = ctx.now().toISOString()
+  return ctx.db
+    .insert(basketRows)
+    .values({
+      asin: line.asin,
+      name: line.name,
+      quantity: line.quantity,
+      query: line.query,
+      state: line.state,
+      why: line.why,
+      priceMinor: line.price?.minor ?? null,
+      currency: line.price?.currency ?? null,
+      createdAt: at,
+      updatedAt: at,
+    })
+    .onConflictDoUpdate({
+      target: basketRows.asin,
+      set: {
+        name: line.name,
+        quantity: sql`min(${MAX_QUANTITY}, ${basketRows.quantity} + excluded.quantity)`,
+        query: sql`coalesce(excluded.query, ${basketRows.query})`,
+        state: sql`case when ${basketRows.state} = 'sent' then excluded.state else ${basketRows.state} end`,
+        why: sql`case when ${basketRows.state} = 'sent' then excluded.why else ${basketRows.why} end`,
+        priceMinor: sql`coalesce(excluded.price_minor, ${basketRows.priceMinor})`,
+        currency: sql`coalesce(excluded.currency, ${basketRows.currency})`,
+        sentAt: sql`case when ${basketRows.state} = 'sent' then null else ${basketRows.sentAt} end`,
+        updatedAt: at,
+      },
+    })
+}
+
+/**
+ * The one gate (#1019): Amazon's add-to-cart link for the lines not yet sent (at most
+ * CART_LIMIT), and those lines marked sent. Nothing is bought: the link opens Amazon's own page.
+ */
+const confirmBasket = async (ctx: PluginContext, shop: Shop) => {
+  const before = await basketView(ctx, shop)
+  const waiting = before.lines.filter((l) => l.state !== 'sent').slice(0, CART_LIMIT)
+  const link = cartUrl(shop.host, waiting)
+  if (link === null) {
+    throw new ActionError('nothing_to_confirm', 'Nothing in the cart waits for a confirm.', 409)
+  }
+  const at = ctx.now().toISOString()
+  await ctx.db
+    .update(basketRows)
+    .set({ state: 'sent', sentAt: at, updatedAt: at })
+    .where(
+      inArray(
+        basketRows.asin,
+        waiting.map((l) => l.asin),
+      ),
+    )
+  ctx.log.info({ lines: waiting.length }, 'cart confirmed')
+  await basketWritten(ctx, shop)
+  return {
+    cartUrl: link,
+    lines: waiting.map((l) => ({ ...l, state: 'sent' as const })),
+    units: waiting.reduce((n, l) => n + l.quantity, 0),
+    estimate: estimateOf(waiting),
   }
 }
 
@@ -466,6 +514,127 @@ const lineWrites = async (
   return { writes, added, moved, stored: rows.length, skipped }
 }
 
+// --- Shopping (#1019) -----------------------------------------------------------------------
+
+/** The product the owner's words mean among what they bought: an ASIN as it is, else the best match. */
+const matchWant = (shop: Shop, raw: string): { product: Product; query: string | null } | null => {
+  const words = raw.trim()
+  const asin = words.toUpperCase()
+  const exact = Asin.safeParse(asin).success ? shop.bought.get(asin) : undefined
+  if (exact !== undefined) return { product: exact, query: null }
+  const product = words === '' ? undefined : rankUsual(words, shop.products, 1)[0]
+  return product === undefined ? null : { product, query: words }
+}
+
+type ShopInput = z.output<typeof shopAction.input>['items']
+
+/**
+ * What the owner asked for, shopped: a thing bought before goes into the cart as proposed (your
+ * usual); anything else becomes a wish and one search of the store, one at a time.
+ */
+const shopFor = async (
+  ctx: PluginContext,
+  items: ShopInput,
+  via: 'widget' | 'silas' | 'telegram',
+  fetchPicture: FetchPicture,
+): Promise<{ carted: BasketLine[]; wishes: Wish[] }> => {
+  const shop = await loadShop(ctx)
+  const at = ctx.now().toISOString()
+  const currency = shop.store === null ? null : currencyOf(shop.store)
+  const carted: BasketLine[] = []
+  const puts = new Map<string, Parameters<typeof basketPut>[1]>()
+  const asked: (typeof wishRows.$inferInsert)[] = []
+  for (const item of items) {
+    const found = matchWant(shop, item.query)
+    if (found !== null) {
+      const usual = toUsual(shop, found.product)
+      const query = found.query ?? item.query.trim()
+      carted.push({
+        ...usual,
+        quantity: item.quantity,
+        query,
+        price: usual.lastPrice,
+        state: 'proposed',
+        why: 'usual',
+        from: null,
+      })
+      const prev = puts.get(usual.asin)
+      puts.set(usual.asin, {
+        asin: usual.asin,
+        name: usual.name,
+        quantity: Math.min(MAX_QUANTITY, (prev?.quantity ?? 0) + item.quantity),
+        query,
+        state: 'proposed',
+        why: 'usual',
+        price: usual.lastPrice,
+      })
+      continue
+    }
+    const maxCurrency = currency ?? 'USD'
+    asked.push({
+      words: item.query.trim(),
+      quantity: item.quantity,
+      maxMinor:
+        item.maxPrice === undefined
+          ? null
+          : Math.round(item.maxPrice * 10 ** minorDigits(maxCurrency)),
+      currency: item.maxPrice === undefined ? null : maxCurrency,
+      note: item.note ?? null,
+      state: 'looking',
+      candidates: '[]',
+      askedVia: via,
+      createdAt: at,
+      updatedAt: at,
+    })
+  }
+  if (puts.size > 0) {
+    const writes: BatchItem<'sqlite'>[] = [...puts.values()].map((p) => basketPut(ctx, p))
+    await ctx.db.batch(writes as Batch)
+  }
+  const ids: number[] = []
+  for (const row of asked) {
+    const [made] = await ctx.db.insert(wishRows).values(row).returning({ id: wishRows.id })
+    if (made !== undefined) ids.push(made.id)
+  }
+  // One search per new wish, one after another at the browser's pace; a stop leaves it looking.
+  for (const id of ids) await searchWish(ctx, id, shop.store, fetchPicture)
+  ctx.log.info({ carted: puts.size, wishes: ids.length, via }, 'shopped')
+  if (puts.size > 0) await basketWritten(ctx, shop)
+  else await emitUpdated(ctx)
+  const rows =
+    ids.length === 0
+      ? []
+      : await ctx.db
+          .select()
+          .from(wishRows)
+          .where(inArray(wishRows.id, ids))
+          .orderBy(asc(wishRows.id))
+  const waiting = await waitingWhy(ctx, shop.store)
+  return { carted, wishes: rows.map((r) => toWish(r, waiting)) }
+}
+
+/** The candidate the owner picked goes into the cart as proposed, and its wish is carted. */
+const pickWish = async (ctx: PluginContext, id: number, asin: string): Promise<Basket> => {
+  const picked = await pickedCandidate(ctx, id, asin)
+  const shop = await loadShop(ctx)
+  const at = ctx.now().toISOString()
+  const c = picked.candidate
+  await ctx.db.batch([
+    basketPut(ctx, {
+      asin: c.asin,
+      name: c.name,
+      quantity: picked.quantity,
+      query: picked.words,
+      state: 'proposed',
+      why: 'picked',
+      price: price(c.priceMinor, c.currency),
+    }),
+    ctx.db.update(wishRows).set({ state: 'carted', updatedAt: at }).where(eq(wishRows.id, id)),
+  ])
+  ctx.log.info({ wish: id }, 'wish picked')
+  return basketWritten(ctx, shop)
+}
+
 // --- /amazon --------------------------------------------------------------------------------
 
 const DAY_MS = 86_400_000
@@ -493,36 +662,156 @@ const arrivingLines = async (ctx: PluginContext): Promise<string[]> => {
   return out
 }
 
-const commandReply = async (arg: string, ctx: PluginContext): Promise<CommandReply> => {
+const WHY_WORDS: Record<BasketLine['why'], string> = {
+  owner: '',
+  usual: ' (your usual)',
+  picked: ' (picked)',
+}
+
+/** "$12.99 · ★4.6": a candidate's price and stars, for Telegram. */
+const candidateText = (c: Wish['candidates'][number]): string =>
+  [
+    c.name,
+    c.price === null ? null : moneyText(c.price),
+    c.rating === null ? null : `★${String(c.rating)}`,
+  ]
+    .filter((p): p is string => p !== null)
+    .join(' · ')
+
+/** The most candidates /amazon shows a wish with, each with a Pick button. */
+const COMMAND_PICKS = 3
+
+/** /amazon: what arrives, the cart and its confirm, and what Silas is shopping for. */
+const cartReply = async (ctx: PluginContext, lead: string): Promise<CommandReply> => {
   const shop = await loadShop(ctx)
   const coming = await arrivingLines(ctx)
-  if (shop.rows.length === 0) {
-    return { text: [`**Amazon:** ${SET_UP_STEP}`, ...coming].join('\n') }
+  const view = await basketView(ctx, shop)
+  const open = await openWishes(ctx, shop.store)
+  const head = ['**Amazon:**', ...coming, lead].filter((p) => p !== '').join(' ')
+  if (shop.rows.length === 0 && view.lines.length === 0 && open.length === 0) {
+    return { text: `${head} ${SET_UP_STEP}` }
   }
-  const cleared = arg.trim().toLowerCase() === 'clear'
-  const view = cleared ? await clearBasket(ctx, shop) : await basketView(ctx, shop)
-  const lead = [...coming, ''].join(' ').trimStart() + (cleared ? 'Emptied the basket. ' : '')
-  if (view.lines.length === 0 || view.cartUrl === null) {
-    const top = mostBought(shop.products).slice(0, COMMAND_TOP)
-    return {
-      text: [
-        `**Amazon:** ${lead}The basket is empty.${top.length > 0 ? ' You usually buy:' : ''}`,
-        ...top.map((p) => `${p.name} (${plural(p.times, 'order', 'orders')})`),
-      ].join('\n'),
+  const text: string[] = [head]
+  const buttons: CommandReply['buttons'] = []
+  const waiting = view.lines.filter((l) => l.state !== 'sent')
+  const sent = view.lines.filter((l) => l.state === 'sent')
+  if (waiting.length > 0) {
+    const shown = waiting.slice(0, COMMAND_LINES)
+    const more = waiting.length - shown.length
+    const about = view.estimate === null ? '' : `, about ${moneyText(view.estimate)}`
+    text.push(
+      `The cart waits for your confirm (${plural(
+        waiting.reduce((n, l) => n + l.quantity, 0),
+        'item',
+        'items',
+      )}${about}):`,
+      ...shown.map((l) => `${String(l.quantity)}x ${l.name}${WHY_WORDS[l.why]}`),
+      ...(more > 0 ? [`and ${plural(more, 'more product', 'more products')}.`] : []),
+    )
+    buttons.push([{ text: 'Confirm and open', command: '/amazon confirm' }])
+  }
+  if (sent.length > 0 && view.cartUrl !== null) {
+    text.push(`Sent to Amazon: finish the order there. ${view.cartUrl}`)
+  }
+  for (const w of open) {
+    if (w.state === 'looking') {
+      text.push(`Looking for ${w.words}…${w.waiting === null ? '' : ` ${w.waiting}`}`)
+    } else if (w.state === 'none') {
+      const under = w.maxPrice === null ? '' : ` under ${moneyText(w.maxPrice)}`
+      text.push(`Nothing${under} found for ${w.words}.`)
+      buttons.push([
+        { text: `Drop ${w.words}`.slice(0, 40), command: `/amazon drop ${String(w.id)}` },
+      ])
+    } else {
+      const top = w.candidates.slice(0, COMMAND_PICKS)
+      text.push(`For ${w.words}:`, ...top.map((c, i) => `${String(i + 1)}. ${candidateText(c)}`))
+      buttons.push(
+        top.map((c, i) => ({
+          text: `Pick ${String(i + 1)}`,
+          command: `/amazon pick ${String(w.id)} ${c.asin}`,
+        })),
+      )
     }
   }
-  const shown = view.lines.slice(0, COMMAND_LINES)
-  const more = view.lines.length - shown.length
-  return {
-    text: [
-      `**Amazon:** ${lead}The basket holds ${plural(view.units, 'item', 'items')}:`,
-      ...shown.map((l) => `${String(l.quantity)}x ${l.name}`),
-      ...(more > 0 ? [`and ${plural(more, 'more product', 'more products')}.`] : []),
-      `Open on Amazon to confirm: ${view.cartUrl}`,
-    ].join('\n'),
-    buttons: [[{ text: 'Empty the basket', command: '/amazon clear' }]],
+  if (view.lines.length === 0 && open.length === 0) {
+    const top = mostBought(shop.products).slice(0, COMMAND_TOP)
+    text.push(
+      `The cart is empty.${top.length > 0 ? ' You usually buy:' : ''}`,
+      ...top.map((p) => `${p.name} (${plural(p.times, 'order', 'orders')})`),
+    )
   }
+  if (view.lines.length > 0) buttons.push([{ text: 'Empty the cart', command: '/amazon clear' }])
+  return { text: text.join('\n'), ...(buttons.length > 0 ? { buttons } : {}) }
 }
+
+/** /amazon, /amazon shop <things>, /amazon confirm, /amazon pick <id> <asin>, /amazon drop <id>, /amazon clear. */
+const commandReply =
+  (fetchPicture: FetchPicture) =>
+  async (arg: string, ctx: PluginContext): Promise<CommandReply> => {
+    const [verb = '', ...rest] = arg.trim().split(/\s+/)
+    switch (verb.toLowerCase()) {
+      case 'shop': {
+        const things = rest
+          .join(' ')
+          .split(',')
+          .map((t) => t.trim().slice(0, 200))
+          .filter((t) => t !== '')
+          .slice(0, 20)
+        if (things.length === 0) {
+          return { text: '**Amazon:** Say what to shop for: /amazon shop oat drink, phone stand' }
+        }
+        const done = await shopFor(
+          ctx,
+          things.map((query) => ({ query, quantity: 1 })),
+          'telegram',
+          fetchPicture,
+        )
+        return cartReply(
+          ctx,
+          `In the cart: ${String(done.carted.length)}; shopping for ${String(done.wishes.length)}.`,
+        )
+      }
+      case 'confirm': {
+        try {
+          const sent = await confirmBasket(ctx, await loadShop(ctx))
+          return {
+            text: `**Amazon:** Sent ${plural(sent.units, 'item', 'items')} to Amazon's cart page. Finish the order there: ${sent.cartUrl}`,
+          }
+        } catch (err) {
+          if (err instanceof ActionError) return { text: `**Amazon:** ${err.message}` }
+          throw err
+        }
+      }
+      case 'pick': {
+        const id = Number(rest[0])
+        const asin = (rest[1] ?? '').toUpperCase()
+        try {
+          if (!Number.isInteger(id) || id < 1)
+            throw new ActionError('unknown_wish', 'No such wish.', 404)
+          await pickWish(ctx, id, asin)
+          return await cartReply(ctx, 'Picked: it waits in the cart for your confirm.')
+        } catch (err) {
+          if (err instanceof ActionError) return { text: `**Amazon:** ${err.message}` }
+          throw err
+        }
+      }
+      case 'drop': {
+        const id = Number(rest[0])
+        if (Number.isInteger(id) && id > 0) {
+          await ctx.db
+            .update(wishRows)
+            .set({ state: 'dropped', updatedAt: ctx.now().toISOString() })
+            .where(and(eq(wishRows.id, id), inArray(wishRows.state, [...OPEN_WISHES])))
+        }
+        return cartReply(ctx, 'Dropped it.')
+      }
+      case 'clear':
+        await clearBasket(ctx, await loadShop(ctx))
+        return cartReply(ctx, 'Emptied the cart.')
+      default:
+        return cartReply(ctx, '')
+    }
+  }
 
 // --- The retired mail source (ADR-0051) -----------------------------------------------------
 
@@ -558,7 +847,8 @@ export interface AmazonOptions {
   fetchPicture?: FetchPicture
 }
 
-export function amazonPlugin() {
+export function amazonPlugin(opts: AmazonOptions = {}) {
+  const fetchPicture: FetchPicture = opts.fetchPicture ?? ((url, init) => fetch(url, init))
   /**
    * The retired secrets are deleted once per start of core, at the portal's first state check:
    * core has no start hook for a portal without a service (ADR-0034), and the hub, the console
@@ -648,15 +938,29 @@ export function amazonPlugin() {
       implement(refresh, async (_input, ctx) => {
         const shop = await loadShop(ctx)
         const before = await sourceOf(ctx, shop)
-        // The reads that exist run here, each at the browser's pace (#1019, #1020). The order
-        // pages aren't read: that waits on the owner (ADR-0051).
-        const note = !before.linked
+        // The reads that exist run here, each at the browser's pace. The order pages aren't
+        // read: that waits on the owner (ADR-0051).
+        let pages = 0
+        let note: string | null = !before.linked
           ? STOP_TEXT['not-linked']
           : before.away
             ? STOP_TEXT.away
-            : 'Nothing to read yet: new orders come from the export.'
-        ctx.log.info({ pages: 0 }, 'refreshed')
-        return { pages: 0, source: await sourceOf(ctx, shop), note }
+            : null
+        if (note === null) {
+          // The owner's press: the things still waiting for a search get it (#1019).
+          for (const w of await openWishes(ctx, shop.store)) {
+            if (w.state !== 'looking') continue
+            const done = await searchWish(ctx, w.id, shop.store, fetchPicture)
+            if (!done.searched) {
+              note = done.why
+              break
+            }
+            pages += 1
+          }
+        }
+        if (pages === 0) note ??= 'Nothing to read now: new orders come from the export.'
+        ctx.log.info({ pages }, 'refreshed')
+        return { pages, source: await sourceOf(ctx, shop), note }
       }),
 
       implement(usual, async ({ query, limit }, ctx) => {
@@ -674,54 +978,40 @@ export function amazonPlugin() {
         if (shop.rows.length === 0) throw new NotSetUpError(IMPORT_STEP)
         const matched: BasketLine[] = []
         const unmatched: string[] = []
-        const adds = new Map<string, { name: string; quantity: number; query: string | null }>()
+        const adds = new Map<string, Parameters<typeof basketPut>[1]>()
         for (const want of items) {
-          const words = want.query.trim()
-          const asin = words.toUpperCase()
-          // An ASIN the owner has bought is taken as it is; anything else goes through the ranking.
-          const exact = Asin.safeParse(asin).success ? shop.bought.get(asin) : undefined
-          const product =
-            exact ?? (words === '' ? undefined : rankUsual(words, shop.products, 1)[0])
-          if (product === undefined) {
+          const found = matchWant(shop, want.query)
+          if (found === null) {
             unmatched.push(want.query)
             continue
           }
-          const query = exact === undefined ? words : null
+          const { product, query } = found
           const usual = toUsual(shop, product)
-          matched.push({ ...usual, quantity: want.quantity, query, price: usual.lastPrice })
+          matched.push({
+            ...usual,
+            quantity: want.quantity,
+            query,
+            price: usual.lastPrice,
+            state: 'added',
+            why: 'owner',
+            from: null,
+          })
           const prev = adds.get(product.asin)
           adds.set(product.asin, {
+            asin: product.asin,
             name: product.name,
             quantity: Math.min(MAX_QUANTITY, (prev?.quantity ?? 0) + want.quantity),
             query: query ?? prev?.query ?? null,
+            state: 'added',
+            why: 'owner',
+            price: usual.lastPrice,
           })
         }
         if (adds.size === 0)
           return { lines: matched, unmatched, basket: await basketView(ctx, shop) }
-        const at = ctx.now().toISOString()
         // One upsert per product: a product already in the basket adds to its amount, up to 99,
         // and keeps the words it came from unless these are newer words.
-        const writes: BatchItem<'sqlite'>[] = [...adds].map(([asin, a]) =>
-          ctx.db
-            .insert(basketRows)
-            .values({
-              asin,
-              name: a.name,
-              quantity: a.quantity,
-              query: a.query,
-              createdAt: at,
-              updatedAt: at,
-            })
-            .onConflictDoUpdate({
-              target: basketRows.asin,
-              set: {
-                name: a.name,
-                quantity: sql`min(${MAX_QUANTITY}, ${basketRows.quantity} + excluded.quantity)`,
-                query: sql`coalesce(excluded.query, ${basketRows.query})`,
-                updatedAt: at,
-              },
-            }),
-        )
+        const writes: BatchItem<'sqlite'>[] = [...adds.values()].map((a) => basketPut(ctx, a))
         await ctx.db.batch(writes as Batch)
         return { lines: matched, unmatched, basket: await basketWritten(ctx, shop) }
       }),
@@ -744,9 +1034,15 @@ export function amazonPlugin() {
         if (quantity === 0) {
           await ctx.db.delete(basketRows).where(eq(basketRows.asin, asin))
         } else if (held !== undefined) {
+          // A line changed after its confirm waits for the next one.
           await ctx.db
             .update(basketRows)
-            .set({ quantity, updatedAt: at })
+            .set({
+              quantity,
+              state: sql`case when ${basketRows.state} = 'sent' then 'added' else ${basketRows.state} end`,
+              sentAt: null,
+              updatedAt: at,
+            })
             .where(eq(basketRows.asin, asin))
         } else if (product !== undefined) {
           await ctx.db
@@ -756,6 +1052,8 @@ export function amazonPlugin() {
               name: product.name,
               quantity,
               query: null,
+              priceMinor: product.lastPriceMinor,
+              currency: product.currency,
               createdAt: at,
               updatedAt: at,
             })
@@ -765,6 +1063,26 @@ export function amazonPlugin() {
       }),
 
       implement(basketClear, async (_input, ctx) => clearBasket(ctx, await loadShop(ctx))),
+
+      implement(shopAction, async ({ items, via }, ctx) => shopFor(ctx, items, via, fetchPicture)),
+
+      implement(wishes, async (_input, ctx) => ({
+        wishes: await openWishes(ctx, (await loadShop(ctx)).store),
+      })),
+
+      implement(wishPick, async ({ id, asin }, ctx) => ({ basket: await pickWish(ctx, id, asin) })),
+
+      implement(wishDrop, async ({ id }, ctx) => {
+        const at = ctx.now().toISOString()
+        await ctx.db
+          .update(wishRows)
+          .set({ state: 'dropped', updatedAt: at })
+          .where(and(eq(wishRows.id, id), inArray(wishRows.state, [...OPEN_WISHES])))
+        await emitUpdated(ctx)
+        return { wishes: await openWishes(ctx, (await loadShop(ctx)).store) }
+      }),
+
+      implement(basketConfirm, async (_input, ctx) => confirmBasket(ctx, await loadShop(ctx))),
 
       implement(importOrders, async ({ csv }, ctx) => {
         let parsed: ParseResult
@@ -790,8 +1108,9 @@ export function amazonPlugin() {
     commands: [
       defineCommand({
         command: 'amazon',
-        description: 'The Amazon basket and its add-to-cart link; "/amazon clear" empties it.',
-        run: commandReply,
+        description:
+          'What arrives, the Amazon cart and its confirm; "/amazon shop oat drink, phone stand" shops for things.',
+        run: commandReply(fetchPicture),
       }),
     ],
     migrations: new URL('../migrations/', import.meta.url),

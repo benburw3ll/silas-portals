@@ -3,23 +3,40 @@
 // Amazon's add-to-cart page. Amazon shows its own page to confirm; nothing is bought here. A
 // press shows its result at once and goes back, with one quiet line, if core refuses.
 import { useAction } from '@silas/sdk/react'
-import { Button, Card } from '@silas/ui'
+import { Button, Card, formatAge } from '@silas/ui'
 import { useState, type CSSProperties } from 'react'
 import {
   basket as basketAction,
   basketClear,
+  basketConfirm,
   basketSet,
   overview,
   type Basket,
   type BasketLine,
 } from '../contract.ts'
-import { estimateOf, money } from './format.ts'
+import { counted, estimateOf, money } from './format.ts'
 import { Picture } from './picture.tsx'
 import { grow, list, muted, name, numbers, row } from './shared.tsx'
 
 const MAX = 99
 
 const step: CSSProperties = { minWidth: 28, padding: '2px 0' }
+
+const units = (lines: readonly { quantity: number }[]) => lines.reduce((n, l) => n + l.quantity, 0)
+
+/** "2 min ago", "just now": when the cart was sent. */
+function sentAgo(at: string, now = Date.now()): string {
+  const age = now - new Date(at).getTime()
+  return age < 60_000 ? 'just now' : `${formatAge(age)} ago`
+}
+
+/** Why Silas put a line in the cart. */
+export function whyText(line: BasketLine): string | null {
+  if (line.why === 'usual') return 'your usual'
+  if (line.why === 'picked')
+    return line.from === null ? 'picked' : `picked from ${String(line.from)}`
+  return null
+}
 
 /** Opens an Amazon page in the browser, without giving it this window. */
 export function openOnAmazon(url: string): void {
@@ -30,12 +47,14 @@ export function BasketCard({ basket }: { basket: Basket }) {
   const invalidates = [overview, basketAction]
   const set = useAction(basketSet, { invalidates })
   const clear = useAction(basketClear, { invalidates })
+  const confirm = useAction(basketConfirm, { invalidates })
   const [pending, setPending] = useState<Record<string, number>>({})
   const [refused, setRefused] = useState<string | null>(null)
   const shown = basket.lines.map((l) => ({ ...l, quantity: pending[l.asin] ?? l.quantity }))
-  const estimate = estimateOf(shown)
+  const waiting = shown.filter((l) => l.state !== 'sent' && l.quantity > 0)
+  const estimate = estimateOf(waiting)
   const empty = basket.lines.length === 0
-  const quiet = refused ?? clear.error?.message ?? null
+  const quiet = refused ?? (clear.error ?? confirm.error)?.message ?? null
   const onSet = (line: BasketLine, quantity: number) => {
     setRefused(null)
     setPending((p) => ({ ...p, [line.asin]: quantity }))
@@ -80,17 +99,52 @@ export function BasketCard({ basket }: { basket: Basket }) {
                 />
               ))}
           </ul>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+          {waiting.length > 0 && (
             <Button
               variant="primary"
-              disabled={basket.cartUrl === null}
+              style={{ marginTop: 10 }}
+              disabled={confirm.isPending}
               onClick={() => {
-                if (basket.cartUrl !== null) openOnAmazon(basket.cartUrl)
+                confirm.mutate(
+                  {},
+                  {
+                    onSuccess: (sent) => {
+                      openOnAmazon(sent.cartUrl)
+                    },
+                  },
+                )
               }}
             >
-              Open on Amazon to confirm
+              {`Confirm and open on Amazon · ${counted(units(waiting), 'item', 'items')}${estimate === null ? '' : ` · about ${money(estimate)}`}`}
             </Button>
+          )}
+          {basket.sentAt !== null && basket.cartUrl !== null && (
+            <div style={{ marginTop: 10 }} data-testid="amazon-sent">
+              <p style={{ margin: 0 }}>
+                {`Sent to Amazon ${sentAgo(basket.sentAt)}. Finish the order there.`}
+              </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+                <Button
+                  onClick={() => {
+                    if (basket.cartUrl !== null) openOnAmazon(basket.cartUrl)
+                  }}
+                >
+                  Open again
+                </Button>
+                <Button
+                  disabled={clear.isPending}
+                  onClick={() => {
+                    clear.mutate({})
+                  }}
+                >
+                  Clear
+                </Button>
+              </div>
+            </div>
+          )}
+          {basket.sentAt === null && (
             <Button
+              style={{ marginTop: 8 }}
               disabled={clear.isPending}
               onClick={() => {
                 clear.mutate({})
@@ -98,7 +152,7 @@ export function BasketCard({ basket }: { basket: Basket }) {
             >
               Empty the cart
             </Button>
-          </div>
+          )}
           <p style={{ ...muted, margin: '6px 0 0' }}>
             Amazon shows its own page to confirm; nothing is bought here.
           </p>
@@ -130,7 +184,13 @@ function BasketRow({
           {line.name}
         </div>
         <div style={muted}>
-          {line.price === null ? 'Price not known' : `${money(line.price)} each`}
+          {[
+            line.price === null ? 'Price not known' : `${money(line.price)} each`,
+            whyText(line),
+            line.state === 'sent' ? 'sent' : null,
+          ]
+            .filter((p) => p !== null)
+            .join(' · ')}
         </div>
       </div>
       <Button

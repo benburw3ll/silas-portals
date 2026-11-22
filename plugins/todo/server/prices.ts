@@ -143,7 +143,8 @@ export async function lookUpPrices(ctx: PluginContext): Promise<{ note: string; 
 
 /**
  * Puts the open lines whose cheapest price is Amazon's into the Amazon basket, with their
- * quantities. Answers what went in, what matched nothing and the cart link the owner confirms.
+ * quantities. Answers what went in and what matched nothing; the owner confirms in the Amazon
+ * cart, whose confirm alone makes the link (#1019).
  */
 export async function toAmazon(ctx: PluginContext): Promise<{
   added: { name: string; quantity: number }[]
@@ -167,7 +168,7 @@ export async function toAmazon(ctx: PluginContext): Promise<{
   const read = Basket.safeParse(out)
   if (!read.success)
     throw new ActionError('amazon_unreadable', "Amazon's answer couldn't be read.", 503)
-  const { lines, unmatched, basket } = read.data
+  const { lines, unmatched } = read.data
   ctx.log.info(
     { sent: want.length, added: lines.length, unmatched: unmatched.length },
     'sent to the Amazon basket',
@@ -175,6 +176,7 @@ export async function toAmazon(ctx: PluginContext): Promise<{
   return {
     added: lines.map((l) => ({ name: l.query ?? l.name, quantity: l.quantity })),
     unmatched,
-    cartUrl: basket.cartUrl,
+    // The cart link comes only from the Amazon cart's own confirm (#1019): never from here.
+    cartUrl: null,
   }
 }

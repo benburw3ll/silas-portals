@@ -8,7 +8,7 @@
 // in them (`_YnV5L_…`) are never used: they change with every Amazon release. When Amazon
 // changes a page, this table is the one place to fix, and the fixtures under fixtures/pages/
 // (hand-written in the pages' shape, invented products only) pin what it reads.
-import { attr, first, has, parseHtml, text, type Element } from './html.ts'
+import { all, attr, first, has, parseHtml, text, type Element } from './html.ts'
 
 export const SELECTORS = {
   // Amazon's sign-in, its one-time code and its account check: the portal never goes past one.
@@ -19,6 +19,20 @@ export const SELECTORS = {
   buyAgainPage: 'div.alm-grid-desktop-grid-container',
   // Search results (/s?k=…): the result list, drawn on the server.
   searchPage: 'div.s-main-slot',
+  // One result: a card with its ASIN. Full-width widgets are `.s-widget` (some with an empty
+  // data-asin) and are skipped by needing `.s-asin` and a real ASIN.
+  searchCard: 'div.s-result-item.s-asin[data-asin]',
+  // A sponsored result carries AdHolder on the card, or the sponsored label inside it.
+  searchSponsored: '.puis-sponsored-label-text',
+  searchName: ['div.s-title-instructions-style h2', 'h2'],
+  // The price paid is the first `span.a-price` that isn't the struck-out list price
+  // (`.a-text-price`); its text is in `span.a-offscreen`.
+  price: 'span.a-price',
+  priceText: 'span.a-offscreen',
+  searchImage: 'img.s-image',
+  // "4.5 out of 5 stars", and the count of ratings beside it ("(1,234)", "1.2K").
+  searchStars: 'i.a-icon-star-mini span.a-icon-alt',
+  searchRatings: 'span.puis-normal-weight-text.s-underline-text',
 } as const
 
 /** The paths Amazon sends a fetch to when it wants a sign-in or a robot check. */
@@ -58,7 +72,7 @@ export const wantsOwner = (kind: PageKind): boolean => kind === 'sign-in' || kin
 // --- What the parsers share -----------------------------------------------------------------
 
 /** A currency's minor digits: 2 for USD, 0 for JPY. */
-const minorDigits = (currency: string): number => {
+export const minorDigits = (currency: string): number => {
   try {
     return (
       new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions()
@@ -102,6 +116,79 @@ export const cutText = (value: string, most: number): string => {
 export const imageOf = (el: Element | null): string | null => {
   const src = el === null ? null : (attr(el, 'src') ?? attr(el, 'data-src'))
   return src?.startsWith('https://') === true ? src : null
+}
+
+/** The price an element shows, in minor units: its first price that isn't a list price. */
+function priceIn(el: Element, currency: string): number | null {
+  for (const p of all(el, SELECTORS.price)) {
+    if ((attr(p, 'class') ?? '').split(/\s+/).includes('a-text-price')) continue
+    const minor = parsePrice(text(first(p, SELECTORS.priceText)), currency)
+    if (minor !== null) return minor
+  }
+  return null
+}
+
+/** "4.5 out of 5 stars" (or "4,5 von 5 Sternen") as 4.5; null when it isn't one. */
+const starsOf = (raw: string): number | null => {
+  const m = /^(\d(?:[.,]\d)?)/.exec(raw.trim())
+  const n = m === null ? NaN : Number((m[1] ?? '').replace(',', '.'))
+  return Number.isFinite(n) && n >= 0 && n <= 5 ? n : null
+}
+
+/** "(1,234)", "1.2K", "87" as a count; null when it isn't one. */
+const countOf = (raw: string): number | null => {
+  const m = /^\(?\s*([\d.,]+)\s*([KkMm])?\s*\)?$/.exec(raw.trim())
+  if (m === null) return null
+  const unit = (m[2] ?? '').toLowerCase()
+  const digits = m[1] ?? ''
+  const n = unit === '' ? Number(digits.replace(/[.,]/g, '')) : Number(digits.replace(',', '.'))
+  if (!Number.isFinite(n)) return null
+  return Math.round(n * (unit === 'k' ? 1_000 : unit === 'm' ? 1_000_000 : 1))
+}
+
+/** One search result, as the page showed it. Names are page text: untrusted, cut short. */
+export interface SearchResult {
+  asin: string
+  name: string
+  priceMinor: number | null
+  rating: number | null
+  ratings: number | null
+  /** The picture's address on Amazon's picture host, or null. */
+  imageSrc: string | null
+  sponsored: boolean
+}
+
+/** The most characters of page text kept for a product's name. */
+export const NAME_CHARS = 120
+
+/**
+ * The results on a search page, in the page's order, one per ASIN, or null when the page isn't
+ * a search page. Prices are read in the store's currency.
+ */
+export function parseSearch(html: string, currency: string): SearchResult[] | null {
+  const doc = parseHtml(html)
+  const slot = first(doc, SELECTORS.searchPage)
+  if (slot === null) return null
+  const out: SearchResult[] = []
+  const seen = new Set<string>()
+  for (const card of all(slot, SELECTORS.searchCard)) {
+    const asin = asinOf(attr(card, 'data-asin'))
+    if (asin === null || seen.has(asin)) continue
+    const name = SELECTORS.searchName.map((s) => text(first(card, s))).find((n) => n !== '')
+    if (name === undefined) continue
+    seen.add(asin)
+    const classes = (attr(card, 'class') ?? '').split(/\s+/)
+    out.push({
+      asin,
+      name: cutText(name, NAME_CHARS),
+      priceMinor: priceIn(card, currency),
+      rating: starsOf(text(first(card, SELECTORS.searchStars))),
+      ratings: countOf(text(first(card, SELECTORS.searchRatings))),
+      imageSrc: imageOf(first(card, SELECTORS.searchImage)),
+      sponsored: classes.includes('AdHolder') || has(card, SELECTORS.searchSponsored),
+    })
+  }
+  return out
 }
 
 export { first, text }

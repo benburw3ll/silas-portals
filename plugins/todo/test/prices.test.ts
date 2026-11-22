@@ -147,7 +147,8 @@ describe("the shopping list's prices", () => {
     expect(out).toEqual({
       added: [{ name: 'oat milk', quantity: 2 }],
       unmatched: [],
-      cartUrl: 'https://example.test/cart',
+      // Never a link from here: the Amazon cart's confirm is the one gate (#1019).
+      cartUrl: null,
     })
   })
 

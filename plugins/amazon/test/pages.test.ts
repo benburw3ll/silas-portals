@@ -2,7 +2,7 @@
 // no real page saved), and the links and prices it builds on.
 import { describe, expect, it } from 'vitest'
 import { orderUrl, pictureUrl, searchUrl } from '../server/cart.ts'
-import { pageKind, parsePrice } from '../server/pages.ts'
+import { pageKind, parsePrice, parseSearch } from '../server/pages.ts'
 import { fixture } from './fixtures.ts'
 
 describe('pageKind', () => {
@@ -37,5 +37,28 @@ describe('the links and prices', () => {
     )
     expect(pictureUrl('https://evil.example/images/I/71exampleAB.jpg')).toBeNull()
     expect(pictureUrl('http://m.media-amazon.com/images/I/71exampleAB.jpg')).toBeNull()
+  })
+})
+
+describe('parseSearch', () => {
+  it('reads each result once, tells sponsored ones, and skips the list price', () => {
+    const html = fixture('search.html')
+    expect(pageKind(html)).toBe('search')
+    const results = parseSearch(html, 'USD') ?? []
+    expect(results.map((r) => [r.asin, r.priceMinor, r.sponsored])).toEqual([
+      ['B0EXSPON01', 999, true],
+      ['B0EXSTAND1', 1299, false],
+      ['B0EXSTAND2', 3450, false],
+      ['B0EXSTAND3', null, false],
+      ['B0EXSTAND4', 849, false],
+    ])
+    expect(results[1]).toMatchObject({
+      name: 'Example Aluminium Phone Stand, Adjustable',
+      rating: 4.6,
+      ratings: 1234,
+      imageSrc: 'https://m.media-amazon.com/images/I/71exStand01._AC_UL320_.jpg',
+    })
+    expect(results[2]?.ratings).toBe(2300)
+    expect(parseSearch(fixture('changed.html'), 'USD')).toBeNull()
   })
 })

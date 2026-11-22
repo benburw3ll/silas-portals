@@ -6,7 +6,15 @@ import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import type { z } from 'zod'
-import { basketAdd, basketSet, importOrders, orders, overview, usual } from '../contract.ts'
+import {
+  basketAdd,
+  basketConfirm,
+  basketSet,
+  importOrders,
+  orders,
+  overview,
+  usual,
+} from '../contract.ts'
 import plugin, { SET_UP_STEP } from '../server/index.ts'
 
 const NOW = new Date('2026-02-01T12:00:00.000Z')
@@ -70,7 +78,13 @@ describe('amazon on the server', () => {
     await expect(run(usual, { query: 'broccoli' }, ctx)).rejects.toMatchObject({
       code: 'not_set_up',
     })
-    expect((await run(overview, {}, ctx)).basket).toEqual({ lines: [], units: 0, cartUrl: null })
+    expect((await run(overview, {}, ctx)).basket).toEqual({
+      lines: [],
+      units: 0,
+      cartUrl: null,
+      estimate: null,
+      sentAt: null,
+    })
     await run(importOrders, { csv: CSV }, ctx)
     expect(await plugin.status?.(ctx)).toEqual({ state: 'ready' })
   })
@@ -102,7 +116,7 @@ describe('amazon on the server', () => {
     })
   })
 
-  it('puts 5 of the most bought broccoli in the basket, as an add-to-cart link', async () => {
+  it('puts 5 of the most bought broccoli in the basket; the confirm makes the add-to-cart link', async () => {
     const { ctx, emitted } = await imported()
     const out = await run(
       basketAdd,
@@ -119,11 +133,14 @@ describe('amazon on the server', () => {
     ])
     expect(out.lines[0]?.times).toBe(3)
     expect(out.unmatched).toEqual(['paper towels'])
+    expect(emitted.map((e) => e.topic)).toEqual(['amazon.basketChanged', 'amazon.updated'])
     expect(out.basket.units).toBe(5)
-    const link = new URL(out.basket.cartUrl ?? '')
+    // No link until the owner confirms (#1019).
+    expect(out.basket.cartUrl).toBeNull()
+    expect(out.basket.estimate).toEqual({ minor: 1745, currency: 'USD' })
+    const link = new URL((await run(basketConfirm, {}, ctx)).cartUrl)
     expect(link.searchParams.get('ASIN.1')).toBe('B0BROCCO01')
     expect(link.searchParams.get('Quantity.1')).toBe('5')
-    expect(emitted.map((e) => e.topic)).toEqual(['amazon.basketChanged', 'amazon.updated'])
 
     // The same product again adds to it, and keeps the words it came from.
     const again = await run(basketAdd, { items: [{ query: 'B0BROCCO01', quantity: 3 }] }, ctx)
@@ -139,6 +156,8 @@ describe('amazon on the server', () => {
       lines: [],
       units: 0,
       cartUrl: null,
+      estimate: null,
+      sentAt: null,
     })
     const set = run(basketSet, { asin: 'B0NOTHING1', quantity: 1 }, ctx)
     await expect(set).rejects.toBeInstanceOf(ActionError)
@@ -152,7 +171,7 @@ describe('amazon on the server', () => {
     expect(await plugin.knows?.dailyLine('2026-01-20', ctx)).toBeNull()
   })
 
-  it('answers /amazon with the basket and its link, and empties it on "clear"', async () => {
+  it('answers /amazon with the basket and its confirm, and empties it on "clear"', async () => {
     const empty = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
     expect((await plugin.commands[0]?.run('', empty.ctx))?.text).toContain(SET_UP_STEP)
 
@@ -160,11 +179,13 @@ describe('amazon on the server', () => {
     await run(basketAdd, { items: [{ query: 'broccoli', quantity: 5 }] }, ctx)
     const reply = await plugin.commands[0]?.run('', ctx)
     expect(reply?.text).toContain(`5x ${CROWNS}`)
-    expect(reply?.text).toContain('Open on Amazon to confirm: https://')
-    expect(reply?.buttons).toEqual([[{ text: 'Empty the basket', command: '/amazon clear' }]])
+    expect(reply?.buttons).toEqual([
+      [{ text: 'Confirm and open', command: '/amazon confirm' }],
+      [{ text: 'Empty the cart', command: '/amazon clear' }],
+    ])
 
     const cleared = await plugin.commands[0]?.run('clear', ctx)
-    expect(cleared?.text).toContain('Emptied the basket.')
+    expect(cleared?.text).toContain('Emptied the cart.')
     expect(cleared?.text).toContain(`${CROWNS} (3 orders)`)
     expect((await run(overview, {}, ctx)).basket.lines).toEqual([])
   })

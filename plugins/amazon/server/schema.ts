@@ -74,6 +74,38 @@ export const basket = sqliteTable('amazon_basket', {
   quantity: integer('quantity').notNull(),
   /** What the owner asked for, when the line came from words. */
   query: text('query'),
+  /** `added` (the owner's), `proposed` (Silas's, waiting for the confirm) or `sent` (confirmed). */
+  state: text('state').notNull().default('added'),
+  /** Why it is there: `owner`, `usual` (bought before) or `picked` (from a wish's candidates). */
+  why: text('why').notNull().default('owner'),
+  /** The price of one when it went in, in minor units, with its currency; null when not known. */
+  priceMinor: integer('price_minor'),
+  currency: text('currency'),
+  /** When the confirm sent it to Amazon's add-to-cart page. */
+  sentAt: text('sent_at'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+/**
+ * Things the owner asked to shop for that they never bought before (#1019): the words, and up
+ * to five candidates from one search of their store. Candidate names are page text: untrusted,
+ * cut to 120 characters. Class: finance.
+ */
+export const wishes = sqliteTable('amazon_wishes', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  words: text('words').notNull(),
+  quantity: integer('quantity').notNull(),
+  /** The most the owner wants to pay for one, in minor units, with its currency; null for any. */
+  maxMinor: integer('max_minor'),
+  currency: text('currency'),
+  note: text('note'),
+  /** `looking`, `pick`, `none`, `carted` or `dropped`. */
+  state: text('state').notNull(),
+  /** JSON: at most 5 of { asin, name, priceMinor, currency, rating, ratings, image }. */
+  candidates: text('candidates').notNull().default('[]'),
+  /** `widget`, `silas` or `telegram`. */
+  askedVia: text('asked_via').notNull(),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })

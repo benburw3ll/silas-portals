@@ -1,7 +1,8 @@
 // Amazon's widget in the panel family (#1018, docs/design/amazon.md), top to bottom: the state
-// line, Arriving, the cart, Buy again, Orders, and the Set-up fold at the foot. With nothing
+// line, Arriving, Shopping for you, the cart, Buy again, Orders, and the Set-up fold at the foot. With nothing
 // imported or read, only Set-up shows, open: no empty lists. On the portal's full page (#468) it
-// uses two columns: Arriving, the cart and Set-up on the left; Buy again and Orders on the right.
+// uses two columns: Arriving, Shopping for you, the cart and Set-up on the left; Buy again and
+// Orders on the right.
 import { useConnection, useQuery } from '@silas/sdk/react'
 import {
   COMPACT_STATE_TEXT,
@@ -21,6 +22,7 @@ import { counted } from './format.ts'
 import { OrdersCard } from './orders.tsx'
 import { needsSetup, SetupFold } from './setup.tsx'
 import type { Overview } from './shared.tsx'
+import { ShoppingSection } from './shopping.tsx'
 import { StateLine } from './state.tsx'
 import { UsualCard } from './usual.tsx'
 
@@ -75,6 +77,7 @@ function Body({ data, page }: { data: Overview; page: boolean }) {
   const left = (
     <>
       <ArrivingSection />
+      <ShoppingSection />
       <BasketCard basket={data.basket} />
     </>
   )

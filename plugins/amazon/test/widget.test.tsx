@@ -14,14 +14,18 @@ import type { z } from 'zod'
 import {
   arriving,
   basketAdd,
+  basketConfirm,
   basketSet,
   importOrders,
   orderList,
   overview,
+  wishes,
+  wishPick,
   type Basket,
   type Order,
   type Source,
   type Usual,
+  type Wish,
 } from '../contract.ts'
 import { splitCsv } from '../ui/format.ts'
 import Widget, { compactLine } from '../ui/index.tsx'
@@ -53,14 +57,32 @@ const oatMilk: Usual = {
   image: null,
 }
 
-const emptyBasket: Basket = { lines: [], units: 0, cartUrl: null }
+const emptyBasket: Basket = { lines: [], units: 0, cartUrl: null, estimate: null, sentAt: null }
 const fullBasket: Basket = {
   lines: [
-    { ...broccoli, quantity: 2, query: 'broccoli', price: broccoli.lastPrice },
-    { ...oatMilk, quantity: 1, query: null, price: null },
+    {
+      ...broccoli,
+      quantity: 2,
+      query: 'broccoli',
+      price: broccoli.lastPrice,
+      state: 'proposed',
+      why: 'usual',
+      from: null,
+    },
+    {
+      ...oatMilk,
+      quantity: 1,
+      query: null,
+      price: null,
+      state: 'added',
+      why: 'owner',
+      from: null,
+    },
   ],
   units: 3,
-  cartUrl: CART,
+  cartUrl: null,
+  estimate: { minor: 698, currency: 'USD' },
+  sentAt: null,
 }
 
 const linked: Source = {
@@ -152,6 +174,7 @@ function core(start: Overview): MockCore {
   return new MockCore()
     .handle(overview, () => start)
     .handle(arriving, () => ({ orders: ARRIVING }))
+    .handle(wishes, () => ({ wishes: [] }))
     .handle(orderList, (input) => ({
       orders: input.status === 'cancelled' ? [] : ARRIVING.slice(2, 3),
       more: false,
@@ -222,17 +245,28 @@ describe('the Amazon body', () => {
     })
   })
 
-  it('shows the cart with its estimate, opens its link, and steps a line', async () => {
+  it('shows the cart with its reasons and estimate, confirms it, and steps a line', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
-    const mock = core(overviewOf(fullBasket)).handle(basketSet, () => emptyBasket)
+    const mock = core(overviewOf(fullBasket))
+      .handle(basketSet, () => emptyBasket)
+      .handle(basketConfirm, () => ({
+        cartUrl: CART,
+        lines: fullBasket.lines,
+        units: 3,
+        estimate: { minor: 698, currency: 'USD' },
+      }))
     const { container } = show(mock, true)
     const cart = await screen.findByRole('list', { name: 'Cart' })
     expect(cart.textContent).toContain('Synthetic broccoli crowns')
-    expect(cart.textContent).toContain('$3.49 each')
+    expect(cart.textContent).toContain('$3.49 each · your usual')
     expect(screen.getByTestId('amazon-estimate').textContent).toBe('about $6.98')
     expect(container.querySelector('[data-testid="amazon-columns"]')).not.toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Open on Amazon to confirm' }))
-    expect(open).toHaveBeenCalledWith(CART, '_blank', 'noopener')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Confirm and open on Amazon · 3 items · about $6.98' }),
+    )
+    await waitFor(() => {
+      expect(open).toHaveBeenCalledWith(CART, '_blank', 'noopener')
+    })
     fireEvent.click(screen.getByRole('button', { name: 'One more Synthetic broccoli crowns' }))
     // The press shows at once.
     expect(screen.getByLabelText('Synthetic broccoli crowns: 3')).toBeTruthy()
@@ -244,9 +278,74 @@ describe('the Amazon body', () => {
     })
   })
 
+  it('says the cart was sent, with Open again', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const sent: Basket = {
+      ...fullBasket,
+      lines: fullBasket.lines.map((l) => ({ ...l, state: 'sent' as const })),
+      cartUrl: CART,
+      estimate: null,
+      sentAt: new Date(NOW.getTime() - 120_000).toISOString(),
+    }
+    show(core(overviewOf(sent)))
+    const note = await screen.findByTestId('amazon-sent')
+    expect(note.textContent).toContain('Finish the order there.')
+    expect(note.textContent).toMatch(/^Sent to Amazon 2 ?min/)
+    expect(screen.queryByRole('button', { name: /^Confirm and open/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open again' }))
+    expect(open).toHaveBeenCalledWith(CART, '_blank', 'noopener')
+  })
+
+  it("shows a wish's candidates and picks one", async () => {
+    const wish: Wish = {
+      id: 7,
+      words: 'phone stand',
+      quantity: 1,
+      maxPrice: { minor: 2000, currency: 'USD' },
+      note: null,
+      state: 'pick',
+      waiting: null,
+      candidates: [
+        {
+          asin: 'B0EXSTAND1',
+          name: 'Example Aluminium Phone Stand',
+          price: { minor: 1299, currency: 'USD' },
+          rating: 4.6,
+          ratings: 1234,
+          image: null,
+        },
+      ],
+      askedAt: NOW.toISOString(),
+    }
+    const mock = core(overviewOf(emptyBasket))
+      .handle(wishes, () => ({ wishes: [wish] }))
+      .handle(wishPick, () => ({ basket: emptyBasket }))
+    show(mock)
+    const found = await screen.findByRole('list', { name: 'Found for phone stand' })
+    expect(found.textContent).toContain('Example Aluminium Phone Stand')
+    expect(found.textContent).toContain('$12.99 · ★ 4.6 · 1234 ratings')
+    fireEvent.click(screen.getByRole('button', { name: 'Pick Example Aluminium Phone Stand' }))
+    await waitFor(() => {
+      expect(mock.calls.find((c) => c.action === 'amazon.wishPick')?.input).toEqual({
+        id: 7,
+        asin: 'B0EXSTAND1',
+      })
+    })
+  })
+
   it('adds a product from Buy again by its ASIN', async () => {
     const mock = core(overviewOf(emptyBasket)).handle(basketAdd, () => ({
-      lines: [{ ...oatMilk, quantity: 1, query: oatMilk.asin, price: null }],
+      lines: [
+        {
+          ...oatMilk,
+          quantity: 1,
+          query: oatMilk.asin,
+          price: null,
+          state: 'added' as const,
+          why: 'owner' as const,
+          from: null,
+        },
+      ],
       unmatched: [],
       basket: emptyBasket,
     }))

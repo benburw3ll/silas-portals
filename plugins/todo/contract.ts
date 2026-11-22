@@ -988,7 +988,7 @@ export const shopToAmazon = defineAction({
   name: 'todo.shopToAmazon',
   label: 'Add to the Amazon basket',
   description:
-    "Puts the shopping list's things that are cheapest on Amazon into the Amazon basket, with their quantities. Nothing is bought: give the owner the cart link, which opens Amazon's own page where they confirm. Returns what was added, what matched nothing and the link.",
+    "Puts the shopping list's things that are cheapest on Amazon into the Amazon basket, with their quantities. Nothing is bought: the owner confirms in the Amazon cart, whose confirm alone makes the link. Returns what was added and what matched nothing.",
   input: z.object({}),
   output: z.object({
     added: z.array(z.object({ name: z.string(), quantity: z.int().min(1) })),
@@ -996,7 +996,9 @@ export const shopToAmazon = defineAction({
     cartUrl: z
       .url()
       .nullable()
-      .describe("Amazon's add-to-cart link, or null when nothing went in."),
+      .describe(
+        "Always null: the link comes only from the Amazon cart's confirm (amazon.basketConfirm).",
+      ),
   }),
   mutates: true,
   // The widget's press only, as todo.shopLookUp: Silas calls amazon.basketAdd itself, which asks.

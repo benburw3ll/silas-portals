@@ -332,15 +332,8 @@ function PriceButtons({ prices }: { prices: ShopPrices }) {
         )}
       </div>
       {looking.data !== undefined && <p style={muted}>{looking.data.note}</p>}
-      {sent?.cartUrl != null && (
-        <a
-          href={sent.cartUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{ ...link, fontSize: 12 }}
-        >
-          Open Amazon to confirm
-        </a>
+      {sent !== undefined && sent.added.length > 0 && (
+        <p style={{ ...muted, margin: 0 }}>Confirm in the Amazon cart.</p>
       )}
       {sent !== undefined && sent.unmatched.length > 0 && (
         <p style={muted}>Not on Amazon before: {sent.unmatched.join(', ')}</p>
