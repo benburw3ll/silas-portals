@@ -40,8 +40,12 @@ describe("the Amazon cart's confirm", () => {
       commands: amazon.commands.map((c) => c.command),
     })
     expect(problems.join('\n')).toContain('a step is a message, a cue, a lock or a voice')
-    // And the portal ships no nudge at all.
-    expect(amazon.manifest.master?.nudges ?? []).toEqual([])
+    // And the nudges the portal ships (the price rise, #1039) only send a message.
+    const shipped = amazon.manifest.master?.nudges ?? []
+    expect(shipped.map((n) => n.name)).toEqual(['amazon.priceRose'])
+    expect(
+      shipped.flatMap((n) => (n.ladder as readonly { kind: string }[]).map((s) => s.kind)),
+    ).toEqual(['message'])
   })
 
   it('is never offered as auto by a may proposal', async () => {
