@@ -26,6 +26,7 @@ import type { ActionSource } from '../plugins/host.ts'
 import type { ProposalRow } from '../proposals/store.ts'
 import { toolName } from '../plugins/tools.ts'
 import type { Assistant } from './assistant.ts'
+import { desktopActions, type DesktopTools } from './desktop.ts'
 import { TURN_STOPS } from './loop.ts'
 import { ProposalError, type ProposalService } from '../proposals/service.ts'
 import {
@@ -548,6 +549,8 @@ export class AssistantActions implements ActionSource {
     lightRules?: LightRuleReads
     /** The automations (#292): with them, Silas lists and switches them. */
     automations?: AutomationTools
+    /** The console's tiles (#977): with them, Silas reads the desktop and sets its tiles. */
+    desktop?: DesktopTools
   }) {
     const { store, assistant, proposals } = deps
     const rules = implement(rulesAction, async ({ action, text, id }) => {
@@ -610,8 +613,9 @@ export class AssistantActions implements ActionSource {
     const lr = deps.lightRules
     const light = lr === undefined ? [] : lightRuleActions(lr, proposals)
     const autos = deps.automations === undefined ? [] : [automationsTool(deps.automations)]
+    const desktop = deps.desktop === undefined ? [] : desktopActions(deps.desktop)
     this.#actions = new Map<string, ActionImpl>(
-      [rules, propose, ask, plan, reset, ...stats, ...light, ...autos].map((a) => [
+      [rules, propose, ask, plan, reset, ...stats, ...light, ...autos, ...desktop].map((a) => [
         a.contract.name,
         a,
       ]),

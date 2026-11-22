@@ -585,6 +585,9 @@ describe('/v1/assistant and assistant.rules', () => {
       ['assistant_rules', true],
       ['assistant_propose', true],
       ['assistant_automations', true],
+      // The console's tiles (#977): the read takes no input.
+      ['assistant_desktop', undefined],
+      ['assistant_setTiles', true],
     ])
     expect(view.system).toContain('- Usage: Claude and Codex limits and API spend: usage_status')
     expect(view.system).toBe(t.assistant.prompt().system)

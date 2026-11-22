@@ -218,6 +218,9 @@ describe('the tool loop', () => {
       'assistant_rules',
       'assistant_propose',
       'assistant_automations',
+      // The console's tiles (#977).
+      'assistant_desktop',
+      'assistant_setTiles',
     ])
     expect(first?.tool_choice).toEqual({ type: 'auto' })
     // Claude's turn goes back exactly as it came, then both results together.

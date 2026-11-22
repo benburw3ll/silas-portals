@@ -18,6 +18,7 @@ import { AlertService } from '../src/alerts/service.ts'
 import { NudgeEngine, nudgeAlerts } from '../src/nudges/engine.ts'
 import { NudgeSettingsStore } from '../src/nudges/settings.ts'
 import { AssistantActions, DESKTOP_CHAT } from '../src/assistant/actions.ts'
+import { desktopPlanHooks, desktopTools } from '../src/assistant/desktop.ts'
 import { ASSISTANT_PLUGIN } from '../src/assistant/prompt.ts'
 import { Plans } from '../src/confirm/plan.ts'
 import { Assistant } from '../src/assistant/assistant.ts'
@@ -27,6 +28,7 @@ import { AssistantStore } from '../src/assistant/store.ts'
 import { MasterStore } from '../src/masters/masters.ts'
 import { ProfileStore } from '../src/profile/store.ts'
 import { dayKey } from '../src/time.ts'
+import { publishScene } from '../src/layout/scene.ts'
 import { LayoutStore } from '../src/layout/store.ts'
 import { ADMIN } from '../src/auth/scopes.ts'
 import { TokenRegistry } from '../src/auth/tokens.ts'
@@ -345,6 +347,16 @@ export async function testApp(
     ...(opts.now === undefined ? {} : { now: opts.now }),
     actionLabel: (name) => registry.action(name)?.contract.label,
   })
+  // Silas's desktop tools (#977), as core builds them; the layout store is made below.
+  const desktop = desktopTools({
+    store: () => layout,
+    plugins: () => registry.plugins,
+    widgets: opts.widgets ?? new Set(['example']),
+    publish: (scene) => {
+      publishScene(bus, scene, new Date())
+    },
+    log,
+  })
   const host = new PluginHost(registry, {
     bus,
     log,
@@ -361,6 +373,7 @@ export async function testApp(
         store: assistantStore,
         assistant: () => assistant,
         proposals,
+        desktop,
         ruleChanges: { confirms, log },
         // Read at call time: the engine is made below, when the test asks for it (#292).
         automations: {
@@ -454,6 +467,7 @@ export async function testApp(
         : (registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id),
     log,
     saved: (lines) => assistant.notePlan('desktop', DESKTOP_CHAT, lines),
+    ...desktopPlanHooks(desktop),
     ...(opts.now === undefined ? {} : { now: opts.now }),
   })
   // Its folder is made only when a capture is kept: a test that keeps one passes blobsDir.

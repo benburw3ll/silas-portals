@@ -5,7 +5,7 @@ import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { clock, GONE_LINE, LEFT_OUT } from './Plan.tsx'
+import { clock, GONE_LINE, LEFT_OUT, TILE_MARKS } from './Plan.tsx'
 import {
   Bar,
   LINE_H,
@@ -445,5 +445,74 @@ describe("Silas's plan under the prompt (#976)", () => {
       expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan', body: { text: LINE } })
     })
     expect(t.calls.filter((c) => c.path === '/v1/commands/plan')).toHaveLength(2)
+  })
+
+  it('draws a change of the desktop tiles as the tiles, with "new" and "removed" marks (#977)', async () => {
+    const tiles = [
+      { portal: 'zorb', view: 'glow' },
+      { portal: 'lab', view: 'line' },
+    ]
+    const t = await planned({
+      plan: () =>
+        json({
+          text: 'The tiles are on the list.',
+          usd: 0.004,
+          plan: {
+            id: 7,
+            expires: '2030-01-01T10:10:00.000Z',
+            items: [
+              {
+                n: 1,
+                portal: 'assistant',
+                portalName: 'Silas',
+                action: 'assistant.setTiles',
+                label: 'Desktop tiles',
+                input: { tiles },
+                show: {
+                  kind: 'tiles',
+                  tiles: [
+                    {
+                      portal: 'zorb',
+                      portalName: 'Example Portal',
+                      view: 'glow',
+                      viewTitle: 'Glow over time',
+                      mark: null,
+                    },
+                    {
+                      portal: 'lab',
+                      portalName: 'Example Lab',
+                      view: 'line',
+                      viewTitle: 'At a glance',
+                      mark: 'new',
+                    },
+                    {
+                      portal: 'blorp',
+                      portalName: 'Blorp',
+                      view: 'line',
+                      viewTitle: 'At a glance',
+                      mark: 'removed',
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        }),
+    })
+    expect(within(t.plan).getByRole('group', { name: 'Silas' })).toBeTruthy()
+    expect(within(t.plan).getByText('Desktop tiles')).toBeTruthy()
+    const rows = within(within(t.plan).getByRole('list')).getAllByRole('listitem')
+    expect(rows.map((r) => [r.textContent, r.dataset.mark])).toEqual([
+      ['Example PortalGlow over time', 'same'],
+      ['Example LabAt a glance' + TILE_MARKS.new, 'new'],
+      ['BlorpAt a glance' + TILE_MARKS.removed, 'removed'],
+    ])
+    // The tiles stand in for the raw rows of ids.
+    expect(within(t.plan).queryByText('tiles:')).toBeNull()
+    // Save sends the item's number, as for any other.
+    fireEvent.click(screen.getByRole('button', { name: 'Save 1' }))
+    await waitFor(() => {
+      expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan/7/run', body: { keep: [1] } })
+    })
   })
 })

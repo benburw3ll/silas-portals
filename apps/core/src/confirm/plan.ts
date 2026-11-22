@@ -37,6 +37,11 @@ export interface PlanItem {
   action: string
   label: string
   input: unknown
+  /**
+   * Core's picture of what the input would do, for an action whose input alone reads badly
+   * (#977: the desktop's tiles with what is new and what goes); absent for every other.
+   */
+  show?: unknown
 }
 
 export interface Plan {
@@ -82,6 +87,8 @@ export interface PlanDeps {
   saved?: (lines: readonly string[]) => Promise<void>
   /** A line about one action's result for `saved`, when the next turn needs more than "done". */
   remember?: (action: string, output: unknown) => string | null
+  /** Core's picture of a held call for the checklist (`PlanItem.show`); null for none. */
+  show?: (action: string, input: unknown) => Promise<unknown>
 }
 
 export class Plans {
@@ -104,21 +111,22 @@ export class Plans {
     const now = this.#now()
     const id = await this.#store.create(PLAN_KIND, payload, now, CONFIRM_TTL_MS)
     this.#log.info({ id, actions: payload.calls.map((c) => c.action) }, 'a plan waits for Save')
-    return {
-      id,
-      expires: new Date(now.getTime() + CONFIRM_TTL_MS).toISOString(),
-      items: payload.calls.map((c, i) => {
-        const portal = ownerOf(c.action)
-        return {
-          n: i + 1,
-          portal,
-          portalName: this.#deps.portalName(portal),
-          action: c.action,
-          label: c.label,
-          input: c.input,
-        }
-      }),
+    const items: PlanItem[] = []
+    for (const [i, c] of payload.calls.entries()) {
+      const portal = ownerOf(c.action)
+      // A picture that can't be made leaves the item as its input alone.
+      const show = await this.#deps.show?.(c.action, c.input).catch(() => null)
+      items.push({
+        n: i + 1,
+        portal,
+        portalName: this.#deps.portalName(portal),
+        action: c.action,
+        label: c.label,
+        input: c.input,
+        ...(show === undefined || show === null ? {} : { show }),
+      })
     }
+    return { id, expires: new Date(now.getTime() + CONFIRM_TTL_MS).toISOString(), items }
   }
 
   /** The plan's row, when it is one; a question of another kind is no plan. */

@@ -282,3 +282,47 @@
   margin: 0;
   color: var(--wb-tone-warn);
 }
+
+/* A change to the console's tiles (#977): the tiles after it, in order. Violet marks what is new
+   (a selection, not an alarm); a removed tile is struck and quiet. */
+.tiles {
+  margin: 4px 0 0 21px;
+  padding: 0;
+  list-style: none;
+}
+
+.tiles li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.tileName {
+  font-weight: 600;
+}
+
+.tileView {
+  flex: 1;
+  color: var(--wb-text-secondary);
+}
+
+.tileMark {
+  color: var(--wb-tone-info);
+  font-size: 10.5px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.tiles li[data-mark='removed'] .tileName,
+.tiles li[data-mark='removed'] .tileView {
+  color: var(--wb-text-muted);
+  text-decoration: line-through;
+}
+
+.tiles li[data-mark='removed'] .tileMark {
+  color: var(--wb-text-muted);
+}
+
+.tiles li[data-mark='unknown'] .tileMark {
+  color: var(--wb-tone-warn);
+}

@@ -8,6 +8,33 @@ import { z } from 'zod'
 import { LightMarkdown } from './markdown.tsx'
 import styles from './Bar.module.css'
 
+/**
+ * Core's picture of a change to the console's tiles (#977): the tiles the item would leave, then
+ * the ones it removes, each with what changes. Built by core from the item's exact input.
+ */
+const TilesShow = z.object({
+  kind: z.literal('tiles'),
+  tiles: z.array(
+    z.object({
+      portal: z.string(),
+      portalName: z.string(),
+      view: z.string(),
+      viewTitle: z.string(),
+      mark: z.enum(['new', 'moved', 'changed', 'removed', 'unknown']).nullable(),
+    }),
+  ),
+})
+type TilesShow = z.infer<typeof TilesShow>
+
+/** What each mark says beside its tile. */
+export const TILE_MARKS = {
+  new: 'new',
+  moved: 'moved',
+  changed: 'view changed',
+  removed: 'removed',
+  unknown: 'no such view',
+} as const
+
 export const PlanItem = z.object({
   n: z.number(),
   portal: z.string(),
@@ -15,6 +42,8 @@ export const PlanItem = z.object({
   action: z.string(),
   label: z.string(),
   input: z.unknown(),
+  // A picture this page doesn't know reads as none: the item shows its input's rows.
+  show: TilesShow.optional().catch(undefined),
 })
 export type PlanItem = z.infer<typeof PlanItem>
 
@@ -193,8 +222,26 @@ export function PlanView({
   )
 }
 
+/** The tiles a change would leave, in order, with "new" or "removed" beside the ones that change. */
+function Tiles({ show }: { show: TilesShow }) {
+  if (show.tiles.length === 0) return <p className={styles.note}>No tiles.</p>
+  return (
+    <ol className={styles.tiles} aria-label="The tiles after this change">
+      {show.tiles.map((t) => (
+        <li key={t.portal} data-mark={t.mark ?? 'same'}>
+          <span className={styles.tileName}>{t.portalName}</span>
+          <span className={styles.tileView}>{t.viewTitle}</span>
+          {t.mark !== null && <span className={styles.tileMark}>{TILE_MARKS[t.mark]}</span>}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
 /** An item's input, every field shown: a long value wraps and is never cut. */
 function ItemInput({ item }: { item: PlanItem }) {
+  // The tiles read better as tiles than as rows of ids; they are the same list.
+  if (item.show !== undefined) return <Tiles show={item.show} />
   const rows = inputRows(item.input)
   if (rows.length === 0) return null
   return (

@@ -21,6 +21,7 @@ import { ProposalService } from './proposals/service.ts'
 import { FindingsStore } from './findings/store.ts'
 import { ProposalStore } from './proposals/store.ts'
 import { AssistantActions, DESKTOP_CHAT, type ListedLight } from './assistant/actions.ts'
+import { desktopPlanHooks, desktopTools } from './assistant/desktop.ts'
 import { ASSISTANT_PLUGIN } from './assistant/prompt.ts'
 import { Plans } from './confirm/plan.ts'
 import { nudgeViews } from './http/routes/nudges.ts'
@@ -57,7 +58,7 @@ import { createApp } from './http/app.ts'
 import { EVENTS_PROTOCOL } from './http/routes/events.ts'
 import { coreJobs } from './jobs/core-jobs.ts'
 import { Scheduler } from './jobs/scheduler.ts'
-import { scenePortals, watchScene } from './layout/scene.ts'
+import { publishScene, scenePortals, watchScene } from './layout/scene.ts'
 import { standIns } from './plugins/stand-ins.ts'
 import { LayoutStore } from './layout/store.ts'
 import { createLogger, flushLogger, LogRotation, type Logger } from './log.ts'
@@ -352,6 +353,17 @@ async function startLocked(
       blobs: new BlobService({ dir: paths.blobs, log }).forCore(),
       log,
     })
+    // Silas's desktop tools (#977) and the plan's picture of them: the layout store is made below
+    // and read at call time.
+    const desktop = desktopTools({
+      store: () => layout,
+      plugins: () => registry.plugins,
+      widgets: opts.widgets ?? WIDGET_IDS,
+      publish: (scene) => {
+        publishScene(bus, scene, new Date())
+      },
+      log,
+    })
     plugins = new PluginHost(registry, {
       bus,
       log,
@@ -376,6 +388,7 @@ async function startLocked(
           store: assistantStore,
           assistant: () => assistant,
           proposals,
+          desktop,
           ruleChanges: { confirms, log },
           nudgeStats: new NudgeStatsReader({ db, timeZone }),
           // Read and switched by asking Silas (#292); both are made below, read at call time.
@@ -563,6 +576,7 @@ async function startLocked(
       log,
       trust,
       saved: (lines) => assistant.notePlan('desktop', DESKTOP_CHAT, lines),
+      ...desktopPlanHooks(desktop),
     })
     telegram = createTelegram({
       config,
