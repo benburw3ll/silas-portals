@@ -97,9 +97,7 @@ export function exactLines(spec: AutomationSpec): string[] {
   return [
     `When: ${json(spec.trigger)}`,
     ...spec.conditions.map((c) => `If: ${json(c)}`),
-    ...spec.actions.map((a) =>
-      'call' in a ? `Do: ${a.call} ${json(a.input ?? {})}` : `Do: ${json(a)}`,
-    ),
+    ...spec.actions.map((a) => ('call' in a ? `Do: ${a.call} ${json(a.input)}` : `Do: ${json(a)}`)),
     ...(Object.keys(spec.params).length === 0 ? [] : [`Params: ${json(spec.params)}`]),
   ]
 }
