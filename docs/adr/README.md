@@ -56,4 +56,4 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0048](0048-a-rings-glance-shape.md)                  | A sixth glance shape: rings                                               | Accepted 2026-11-20; amends 0030 and 0032                                  |
 | [0049](0049-the-prompt-is-a-row-of-the-console.md)    | The prompt is a row of the console, and what it plans waits for an OK     | Accepted for building 2026-11-21; narrows 0038, 0025 and #504              |
 | [0050](0050-a-conversation-keeps-one-plan-open.md)    | A conversation with Silas keeps one plan open, on both chat doors         | Accepted for building 2026-11-22; extends 0049, narrows 0025 (Telegram)    |
-| [0051](0051-amazon-orders-from-the-owners-browser.md) | Amazon: orders from the owner's own browser; the Gmail connection goes    | Accepted for building 2026-11-22; supersedes 0047, amends 0044             |
+| [0051](0051-amazon-orders-from-the-owners-browser.md) | Amazon: orders from the owner's own browser; the Gmail connection goes    | Accepted in part 2026-11-22: reading orders waits on the owner             |

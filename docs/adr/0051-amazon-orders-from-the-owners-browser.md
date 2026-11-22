@@ -1,6 +1,6 @@
 # 0051. Amazon: orders from the owner's own browser; the Gmail connection goes
 
-- Status: Accepted for building (2026-11-22, from the owner's direction of that day; the security review of the browser link is in the pull request that builds it)
+- Status: Accepted in part: reading the order pages waits on the owner (see Found on the first look)
 - Date: 2026-11-22
 - Deciders: Benny (owner: redo the Amazon portal without the mailbox, from Amazon's own order pages in the owner's own browser); drafted by Claude from the issues #1014 to #1020
 - Supersedes: [0047](0047-amazon-orders-from-gmail.md). Amends [0044](0044-amazon-orders-by-export-cart-by-link.md) (its point 1 and the line "never reads its pages").
@@ -31,6 +31,15 @@ What core has today: a portal declares capabilities in its manifest (`callbackPo
 6. **ADR-0044's points 2 to 5 stand:** the cart is a link the owner opens, the app never buys, matching is deterministic, the basket's writes are `ask`. Its point 1 is amended: the export is no longer the only source. Its line "never reads its pages" becomes: core never fetches an Amazon page itself and never holds an Amazon session; the owner's browser does, when the owner linked it.
 
 The screens, tables and contract names are the later issues of this outcome (#1015 to #1020); this record decides none of them.
+
+## Found on the first look (2026-11-22)
+
+A first look at the real pages, taking only their structure (tags and class names, no text and no values), as a fetch with the browser's own cookies gets them, found:
+
+- **The orders list arrives without its orders.** Each order card on the list page is an empty placeholder that Amazon's own scripts fill in after the page loads. The order's id, day, total, products and status are not in the fetched page, and the links to an order's details sit inside those placeholders, so they aren't there either.
+- **The Buy Again page and search results arrive whole.** Their products are in the fetched page, so a fetch can read them.
+- **So a fetch reads Buy Again and search, but not the orders.** Reading the orders would need the extension to read an order page after the browser has drawn it: still the owner's own browser, still read-only, with no click. Point 2 rules that out as written (no page scripts, no tabs).
+- **That is an open question for the owner.** Until it is answered, fresh orders come only from the export, and the order reader and what is built on it (#1017, #1018) wait. The browser link (#1015) is built fetch-only, as point 2 says.
 
 ## Consequences
 
