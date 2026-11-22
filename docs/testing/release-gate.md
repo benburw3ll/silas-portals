@@ -1,10 +1,12 @@
 # The two release gates
 
-v1 is the candidate the owner tests hands-on for about a week, then the fixes that week turns up. Two gates frame it. Each line is something a person or a script can check and answer yes or no to; a gate passes when every line is a yes or carries a written exception. An outcome is done when the owner has used it, not when its PRs merged.
+There is no testing week. Every build the owner installs goes into daily use, and testing is that use, every day, from 2026-11-16 on (the owner's word of 2026-11-22). v1 is what the owner uses every day, and the fixes that use turns up. Two gates frame it. Each line is something a person or a script can check and answer yes or no to; a gate passes when every line is a yes or carries a written exception. An outcome is done when the owner has used it, not when its PRs merged.
 
-## Gate 1: into the testing week
+## Gate 1: every build that goes into daily use
 
-**The experiences that must work** (on a dev home with the fake clients before the build is staged; on the real machine by the owner once installed):
+The session that stages a build from `main` runs this list before it installs (AGENTS.md, "Data, secrets and the real machine"). The boxes are a checklist for each build: tick them in the run's report, not here.
+
+**The experiences that must work** (on a dev home with the fake clients before the build is staged; on the real machine in the owner's daily use once installed):
 
 - [ ] Silas answers a plain question on Telegram in a few seconds on the small model, and says when it is back after a restart (N1).
 - [ ] A photo and a voice note reach Silas or a portal's claim; answers appear as they are written; nothing buzzes in quiet hours (N4; voice needs the owner's transcription key).
@@ -16,37 +18,41 @@ v1 is the candidate the owner tests hands-on for about a week, then the fixes th
 
 **The build:**
 
-- [ ] A fresh build is staged from the `main` this gate ends at (`pnpm desktop build`, or the worker's `build.sh`), and its one-line install is written in the report: `& "<stage>\install.cmd"`.
+- [ ] The build is staged from `main` (`pnpm desktop build`, or the worker's `build.sh`), and its one-line install is written in the report: `& "<stage>\install.cmd"`.
 - [ ] `pnpm check` and the desktop self-test pass on that commit; the CI gate "pnpm check" is green.
 - [ ] The install's rollback is known: `install.cmd --rollback`, and whether the build carries a migration (then there is no rollback once started, and a `premigrate` snapshot is taken).
 
 **Security checks** (each box is green, or carries a waiver written under it: the finding, why it is safe until then, and an end date; a dependency advisory that isn't fixed on the spot gets an issue from `.github/ISSUE_TEMPLATE/security.md`, and its waiver goes there, or in a private draft advisory when it is reachable):
 
-- [ ] `pnpm audit --prod` and `cargo deny check advisories` are clean, or each finding is waived. The Rust half is CI's job "cargo deny advisories" (config in `apps/desktop/src-tauri/deny.toml`, checked for the Windows target only). It is part of the "pnpm check" gate and runs on every push to `main`, so it is green on the gate's commit.
-- [ ] gitleaks is clean over the full history: CI's job "gitleaks (full history)" (`secrets` in `.github/workflows/ci.yml`) is green on the gate's commit.
+- [ ] `pnpm audit --prod` and `cargo deny check advisories` are clean, or each finding is waived. The Rust half is CI's job "cargo deny advisories" (config in `apps/desktop/src-tauri/deny.toml`, checked for the Windows target only). It is part of the "pnpm check" gate and runs on every push to `main`, so it is green on the build's commit.
+- [ ] gitleaks is clean over the full history: CI's job "gitleaks (full history)" (`secrets` in `.github/workflows/ci.yml`) is green on the build's commit.
 - [ ] The log-redaction test is green: fake secrets, chat text and health values seeded into a run leave nothing in `core.log` (`apps/core/test/log-redaction.test.ts`, #298).
 - [ ] The route-walk test is green: every `/v1` route but `/v1/health` answers 401 without a token and 403 with the wrong scope (`apps/core/test/route-walk.test.ts`, #312; `http.test.ts` covers the Host guard, `auth.test.ts` the token routes).
 - [ ] The staged build holds no `dev-master.key` and no source maps: `Get-ChildItem -Recurse -Force "<stage>" -Include *.map, dev-master*.key` lists nothing.
 - [ ] A backup round-trip on a dev home (`SILAS_HOME` set to it, never the real one): `pnpm silas backup now`, then `pnpm silas backup verify <snapshot>` passes. A file with one byte changed and a wrong key are refused (`apps/core/test/backup.test.ts`, "the sealed format"), and a restore onto a second home passes the drill (`apps/core/test/restore.test.ts`, "the restore drill"), both in `pnpm check`.
-- [ ] **The owner's box, on the owner's machine:** `cli doctor` shows disk encryption on, the recovery-key check passed, and Telegram answering one chat. The disk-encryption line is its "Disk encryption" (#296); the recovery-key line turns ✓ only after a passed `recovery-key check` (`docs/backups.md`).
-- [ ] The security items of the 2026-11-07 review that are v1 are merged or carry a written exception (the `security` label in N5).
+- [ ] **On the owner's machine, after the install:** the installed `cli doctor` shows disk encryption on, the recovery-key check passed, and Telegram answering one chat. The disk-encryption line is its "Disk encryption" (#296); the recovery-key line turns ✓ only after a passed `recovery-key check` (`docs/backups.md`).
+- [ ] The security items of the 2026-11-07 review that are v1 are merged or carry a written exception (the `security` label).
 
-**The owner's first steps** (nobody else can do these; the week starts when they are done and the owner's box under "Security checks" is ticked):
+## Set up once on the real machine
 
-- [ ] Install the staged build (`release-1628b8b` first if nothing after the rebrand build was ever installed; migrations from `release-8318c6b` on mean no rollback).
-- [ ] Set a backup folder and take the first backup; export the recovery key on a terminal and pass `recovery-key check`.
-- [ ] Reboot once and see the hub come back (#77's check).
-- [ ] Set the location; `masters set <portal> may.<action>=auto` for the automations wanted; register the WHOOP callback; free Win+Shift+W.
+Nobody but the owner can do these. They are done once, not per build; a tick carries the date it was seen done.
 
-**Known limits that are acceptable for the week:**
+- [x] A staged build installed with its one line (`docs/install.md`): in daily use since 2026-11-16.
+- [x] A backup folder set and the first backup verified; the recovery key exported on a terminal and `recovery-key check` passed (2026-11-07).
+- [x] Disk encryption on: the installed `cli doctor` reads "BitLocker on" (2026-11-22).
+- [ ] Reboot once and see the hub come back with no one logged in (#77, which waits on the owner's administrator test).
+- [ ] Set the location; `masters set <portal> may.<action>=auto` for the automations wanted; register the WHOOP callback.
 
-- Silas does not talk first beyond the nudges the owner switched on (O14), and has no long-term memory; briefs and memory are v1.1.
-- The low-budget mode, spend by feature and MCP wait for a few days of use (O3).
+**Known limits of v1:**
+
+- Silas does not talk first beyond the nudges the owner switched on (O14). The weekly brief (#147) waits on the owner's go, and long-term memory is v1.1.
+- The low-budget mode, spend by feature and MCP wait on the owner's word (O3).
+- The hub does not come back after a restart until someone logs in (#77).
 - The Mac, the phone's dashboard, themes and the relay are later.
 
 ## Gate 2: out to the v1 release
 
-**Bug severity rules** (every bug from the week gets one, with the `bug` label):
+**Bug severity rules** (every bug from daily use gets one, with the `bug` label):
 
 | Severity | Meaning                                                                                     | Rule                                                          |
 | -------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
@@ -66,7 +72,7 @@ v1 is the candidate the owner tests hands-on for about a week, then the fixes th
 **What the owner must have used successfully** (an outcome isn't done just because its PRs merged):
 
 - [ ] N1–N4: a week of Telegram use from the phone with no silent stop; a photo and a voice note understood.
-- [ ] N5: a rule and an automation each made, changed, switched and deleted by asking Silas; one proposal from Silas approved or rejected in the inbox.
+- [ ] N5 and #293 (now in O29): a rule and an automation each made, changed, switched and deleted by asking Silas; one proposal from Silas approved or rejected in the inbox.
 - [ ] O2: a first real backup verified, the recovery key checked, one reboot survived.
 - [ ] O4: the doorbell-after-dark automation seen to run on the real doorbell.
 - [ ] O3's built part: Silas on the small model within the daily cap; the owner has said whether the remaining O3 pieces start.
