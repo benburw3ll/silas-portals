@@ -1,8 +1,10 @@
 // What the extension's page says. Opened as the toolbar popup it lists every site; opened in a tab
 // with `?host=<site>` (core's `open`, ADR-0053) it shows that one site: what Silas may do there, a
 // big Allow (the browser's own prompt, from that click), then the drawn switch when a portal reads
-// the site drawn, and "You can close this tab". This file holds the words and the one-site page as
-// data, with no chrome.* and no DOM, so the tests run it in Node; popup.ts draws it.
+// the site drawn, and "You can close this tab". While the owner paused the extension, both say so
+// at their top, with Resume reading as the main button (#1031). This file holds the words, the
+// one-site page and the popup's order as data, with no chrome.* and no DOM, so the tests run it in
+// Node; popup.ts draws it.
 
 /** A site as the worker reports it. */
 export interface HostRow {
@@ -32,6 +34,72 @@ export const STARTING = 'The extension is starting, try again.'
 export const NOT_LINKED =
   'Not linked yet: press Connect in a portal’s Set-up (the Amazon portal’s, say), or Link a browser on the hub’s Settings page.'
 
+/** The status line while linked: reading on, or (the paused notice says the rest) only linked. */
+export const LINKED_ON = 'Linked to Silas Portals. Reading is on.'
+export const LINKED = 'Linked to Silas Portals.'
+
+/** The quiet control at the foot of the popup while reading is on (#1031). */
+export const PAUSE_BUTTON = 'Pause all reading'
+export const PAUSE_LINE =
+  'Stops every read through this browser until you resume. Your sites and switches stay as they are.'
+
+/** The notice at the top of the popup and the one-site page while paused (#1031). */
+export const PAUSED_TITLE = 'Reading is paused'
+export const PAUSED_LINE = 'Silas reads nothing through this browser until you resume.'
+export const RESUME_BUTTON = 'Resume reading'
+
+/** The popup's line when no portal declares a site. */
+export const NO_SITES = 'No portal asks for a page yet.'
+
+export interface PausedNotice {
+  title: string
+  line: string
+  resume: string
+}
+
+/** The pause control: the notice with Resume while paused, else the labelled Pause at the foot. */
+export type PauseControl =
+  ({ kind: 'paused' } & PausedNotice) | { kind: 'pause'; button: string; line: string }
+
+const PAUSED: PausedNotice = { title: PAUSED_TITLE, line: PAUSED_LINE, resume: RESUME_BUTTON }
+
+export function pauseControl(view: View): PauseControl {
+  return view.paused
+    ? { kind: 'paused', ...PAUSED }
+    : { kind: 'pause', button: PAUSE_BUTTON, line: PAUSE_LINE }
+}
+
+/** The popup's status line. */
+export function statusLine(view: View): string {
+  if (!view.connected) return NOT_LINKED
+  return view.paused ? LINKED : LINKED_ON
+}
+
+/** When a site was last read, in the browser's own date and time. */
+export const lastReadText = (at: string | null): string =>
+  at === null ? 'never read' : `read ${new Date(at).toLocaleString()}`
+
+/**
+ * The popup's sites: the allowed ones first, each shown whole; the rest folded under one line,
+ * open only while none is allowed (so the first Allow is in sight).
+ */
+export function siteList(view: View): {
+  allowed: HostRow[]
+  others: HostRow[]
+  othersSummary: string
+  othersOpen: boolean
+} {
+  const allowed = view.hosts.filter((h) => h.allowed)
+  const others = view.hosts.filter((h) => !h.allowed)
+  const n = others.length
+  return {
+    allowed,
+    others,
+    othersSummary: `${String(n)} other ${n === 1 ? 'site' : 'sites'} a portal can ask for`,
+    othersOpen: allowed.length === 0,
+  }
+}
+
 /** The extension's own page for one site. */
 export const pageUrl = (getURL: (path: string) => string, host: string): string =>
   getURL(`popup.html?host=${encodeURIComponent(host)}`)
@@ -49,24 +117,38 @@ export const isView = (v: unknown): v is View =>
   typeof (v as View).connected === 'boolean' &&
   Array.isArray((v as View).hosts)
 
+/** Every one-site page but `starting` carries the paused notice at its top, or null. */
 export type HostPage =
   | { kind: 'starting'; text: string }
-  | { kind: 'unknown'; text: string }
-  | { kind: 'ask'; title: string; lines: string[]; allow: string; note: string | null }
+  | { kind: 'unknown'; text: string; paused: PausedNotice | null }
+  | {
+      kind: 'ask'
+      title: string
+      lines: string[]
+      allow: string
+      note: string | null
+      paused: PausedNotice | null
+    }
   | {
       kind: 'allowed'
       title: string
       drawn: { on: boolean; label: string; sentence: string } | null
       done: string
       note: string | null
+      paused: PausedNotice | null
     }
 
 /** The one-site page for `host`, from the worker's view. */
 export function hostPage(view: unknown, host: string): HostPage {
   if (!isView(view)) return { kind: 'starting', text: STARTING }
+  const paused = view.paused ? PAUSED : null
   const row = view.hosts.find((h) => h.host === host)
   if (row === undefined) {
-    return { kind: 'unknown', text: `No portal reads ${host}, so there is nothing to allow there.` }
+    return {
+      kind: 'unknown',
+      text: `No portal reads ${host}, so there is nothing to allow there.`,
+      paused,
+    }
   }
   const note = view.connected ? null : NOT_LINKED
   if (!row.allowed) {
@@ -79,6 +161,7 @@ export function hostPage(view: unknown, host: string): HostPage {
       ],
       allow: 'Allow',
       note,
+      paused,
     }
   }
   return {
@@ -89,5 +172,6 @@ export function hostPage(view: unknown, host: string): HostPage {
       : null,
     done: 'You can close this tab.',
     note,
+    paused,
   }
 }

@@ -13,7 +13,15 @@ import {
   type PluginContext,
 } from '@silas/sdk'
 import { pageKind, wantsOwner, type PageKind } from './pages.ts'
-import { ATTENTION, attentionOf, KEYS, readAtOf, setState, type Attention } from './state.ts'
+import {
+  ATTENTION,
+  attentionOf,
+  KEYS,
+  ordersAtOf,
+  readAtOf,
+  setState,
+  type Attention,
+} from './state.ts'
 
 /** The browser link as the portal shows it: the overview's `source`. */
 export interface SourceView {
@@ -25,7 +33,11 @@ export interface SourceView {
   drawn: boolean
   /** Whether the extension is too old to read a drawn page: the owner presses Reload. */
   extensionOld: boolean
+  /** Whether the owner paused the extension: nothing is read until they resume it there. */
+  paused: boolean
   readAt: string | null
+  /** When the orders list was last read, or null while it never was. */
+  ordersAt: string | null
   attention: Attention | null
 }
 
@@ -35,6 +47,7 @@ const NO_LINK: BrowserState = {
   allowed: [],
   drawn: [],
   extensionOld: false,
+  paused: false,
   lastSeenAt: null,
 }
 
@@ -52,9 +65,10 @@ export async function linkState(ctx: PluginContext): Promise<BrowserState> {
 }
 
 export async function sourceView(ctx: PluginContext, store: string | null): Promise<SourceView> {
-  const [link, readAt, attention] = await Promise.all([
+  const [link, readAt, ordersAt, attention] = await Promise.all([
     linkState(ctx),
     readAtOf(ctx),
+    ordersAtOf(ctx),
     attentionOf(ctx),
   ])
   return {
@@ -63,7 +77,9 @@ export async function sourceView(ctx: PluginContext, store: string | null): Prom
     allowed: store !== null && link.allowed.includes(store),
     drawn: store !== null && link.drawn.includes(store),
     extensionOld: link.linked && link.extensionOld,
+    paused: link.linked && link.paused,
     readAt,
+    ordersAt,
     attention,
   }
 }
@@ -144,7 +160,7 @@ export const STOP_TEXT: Record<ReadStop, string> = {
   'host-not-declared': 'That page is not one the Amazon portal may read.',
   'host-not-allowed':
     'Allow your Amazon store first: the Amazon portal’s Set-up opens the Silas extension’s page for it.',
-  paused: 'The Silas extension is paused.',
+  paused: 'The Silas extension is paused: press Resume reading on its page.',
   'too-many': 'Amazon was read enough for now: it reads again later.',
   'too-big': 'Amazon’s page was too big to read.',
   'left-host': 'Amazon sent the page somewhere else.',

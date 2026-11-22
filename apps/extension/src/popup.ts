@@ -1,8 +1,11 @@
-// The extension's page (page.ts has its words). As the toolbar popup: linked or not, each host a
-// portal declares with Allow or Remove and when it last gave a page, and a Pause switch (core then
-// answers `paused`). Opened in a tab for one site (`?host=`, core's `open`, ADR-0053): that site
-// alone, with a big Allow, then its drawn switch, then "You can close this tab". Allow asks
-// through the browser's own permission prompt, which only a press on this page can open.
+// The extension's page (page.ts has its words). As the toolbar popup: linked or not, the allowed
+// sites first, each with Remove, when it was last read and its drawn switch, then the other sites
+// a portal declares folded under one line, each with Allow, and at the foot "Pause all reading"
+// with what it does (core then answers `paused`). While paused, a notice at the top says so, with
+// Resume reading as its main button (#1031). Opened in a tab for one site (`?host=`, core's
+// `open`, ADR-0053): that site alone, with a big Allow, then its drawn switch, then "You can close
+// this tab", under the same paused notice. Allow asks through the browser's own permission
+// prompt, which only a press on this page can open.
 //
 // A site a portal reads drawn (ADR-0052) gets, once allowed, one more switch, off until the owner
 // turns it on: "Read pages after the browser draws them". Turning it on asks the browser for
@@ -15,8 +18,14 @@ import {
   hostOfPage,
   hostPage,
   isView,
-  NOT_LINKED,
+  lastReadText,
+  NO_SITES,
+  pauseControl,
+  siteList,
   STARTING,
+  statusLine,
+  type HostRow,
+  type PausedNotice,
   type View,
 } from './page.ts'
 
@@ -37,6 +46,25 @@ function el(tag: string, text?: string): HTMLElement {
   const e = document.createElement(tag)
   if (text !== undefined) e.textContent = text
   return e
+}
+
+/** Pauses or resumes every read; the worker tells core. */
+function setPaused(paused: boolean): void {
+  void ask({ type: 'pause', paused }).then((next) => render(next))
+}
+
+/** The notice at the top while paused, Resume reading its main button. */
+function pausedNotice(n: PausedNotice): HTMLElement {
+  const box = el('div')
+  box.className = 'paused'
+  box.setAttribute('role', 'status')
+  const resume = el('button', n.resume)
+  resume.className = 'big'
+  resume.addEventListener('click', () => {
+    setPaused(false)
+  })
+  box.append(el('h2', n.title), el('p', n.line), resume)
+  return box
 }
 
 /** The drawn switch of one allowed site. */
@@ -77,8 +105,8 @@ function onePage(v: View | undefined, host: string): HTMLElement[] {
   all.textContent = 'All sites'
   all.className = 'all'
   if (page.kind === 'starting') return starting()
-  if (page.kind === 'unknown') return [el('p', page.text), all]
-  const out: HTMLElement[] = []
+  const out: HTMLElement[] = page.paused === null ? [] : [pausedNotice(page.paused)]
+  if (page.kind === 'unknown') return [...out, el('p', page.text), all]
   if (page.kind === 'ask') {
     out.push(el('h1', page.title), ...page.lines.map((line) => el('p', line)))
     const allow = el('button', page.allow)
@@ -97,31 +125,57 @@ function onePage(v: View | undefined, host: string): HTMLElement[] {
   return out
 }
 
+/** One site's row: an allowed one with Remove, its last read and its drawn switch; else Allow. */
+function siteRow(h: HostRow): HTMLElement {
+  const row = el('li')
+  row.append(el('span', h.allowed ? `${h.host} · ${lastReadText(h.lastFetchedAt)} ` : `${h.host} `))
+  const button = el('button', h.allowed ? 'Remove' : 'Allow')
+  button.addEventListener('click', () => {
+    const origins = [originOf(h.host)]
+    const change = h.allowed
+      ? chrome.permissions.remove({ origins })
+      : chrome.permissions.request({ origins })
+    void change.then(() => render())
+  })
+  row.append(button)
+  if (h.allowed && h.drawnDeclared) row.append(drawnSwitch(h.host, h.drawnOn))
+  return row
+}
+
+function listOf(rows: HostRow[]): HTMLElement {
+  const list = el('ul')
+  for (const h of rows) list.append(siteRow(h))
+  return list
+}
+
 /** Every site, as the toolbar popup shows it. */
 function fullList(v: View): HTMLElement[] {
-  const list = el('ul')
-  for (const h of v.hosts) {
-    const row = el('li')
-    const when = h.lastFetchedAt === null ? 'never read' : `read ${h.lastFetchedAt}`
-    row.append(el('span', `${h.host} · ${h.allowed ? when : 'not allowed'} `))
-    const button = el('button', h.allowed ? 'Remove' : 'Allow')
-    button.addEventListener('click', () => {
-      const origins = [originOf(h.host)]
-      const change = h.allowed
-        ? chrome.permissions.remove({ origins })
-        : chrome.permissions.request({ origins })
-      void change.then(() => render())
-    })
-    row.append(button)
-    if (h.allowed && h.drawnDeclared) row.append(drawnSwitch(h.host, h.drawnOn))
-    list.append(row)
+  const control = pauseControl(v)
+  const out: HTMLElement[] = control.kind === 'paused' ? [pausedNotice(control)] : []
+  out.push(el('p', statusLine(v)))
+  const sites = siteList(v)
+  if (sites.allowed.length > 0) out.push(listOf(sites.allowed))
+  if (sites.others.length > 0) {
+    const fold = document.createElement('details')
+    fold.open = sites.othersOpen
+    fold.append(el('summary', sites.othersSummary), listOf(sites.others))
+    out.push(fold)
   }
-  if (v.hosts.length === 0) list.append(el('li', 'No portal asks for a page yet.'))
-  const pause = el('button', v.paused ? 'Resume' : 'Pause')
-  pause.addEventListener('click', () => {
-    void ask({ type: 'pause', paused: !v.paused }).then((next) => render(next))
-  })
-  return [el('p', v.connected ? 'Linked to Silas Portals.' : NOT_LINKED), list, pause]
+  if (v.hosts.length === 0) out.push(el('p', NO_SITES))
+  if (control.kind === 'pause') {
+    const foot = el('div')
+    foot.className = 'foot'
+    const pause = el('button', control.button)
+    pause.className = 'quiet'
+    pause.addEventListener('click', () => {
+      setPaused(true)
+    })
+    const line = el('p', control.line)
+    line.className = 'muted'
+    foot.append(pause, line)
+    out.push(foot)
+  }
+  return out
 }
 
 async function render(view?: View): Promise<void> {

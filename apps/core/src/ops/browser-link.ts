@@ -496,10 +496,20 @@ export const extensionOlder = (s: Pick<BrowserLinkStatus, 'seen' | 'shippedVersi
   s.shippedVersion !== null &&
   compareVersions(s.seen.version, s.shippedVersion) < 0
 
-/** What the extension said of itself: its drawn sites (ADR-0052), and whether it needs a Reload. */
+/**
+ * What `cli browser status` and the doctor say while the extension last said it was paused
+ * (#1031): nothing is read until the owner resumes it there, which core can't do.
+ */
+export const PAUSED_IN_EXTENSION = 'paused in the extension: press Resume reading there'
+
+/**
+ * What the extension said of itself: whether it is paused, its drawn sites (ADR-0052), and
+ * whether it needs a Reload.
+ */
 export function extensionLines(s: Pick<BrowserLinkStatus, 'seen' | 'shippedVersion'>): string[] {
   if (s.seen === null) return ['The extension has not said hello yet.']
   const lines = [
+    ...(s.seen.paused ? [`Reading is ${PAUSED_IN_EXTENSION}.`] : []),
     s.seen.drawn.length === 0
       ? 'Reads drawn pages on no site (off until the owner turns it on in the extension).'
       : `Reads drawn pages on ${s.seen.drawn.join(', ')}.`,

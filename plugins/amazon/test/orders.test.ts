@@ -217,7 +217,9 @@ describe('the state and the browser', () => {
       allowed: true,
       drawn: false,
       extensionOld: false,
+      paused: false,
       readAt: null,
+      ordersAt: null,
       attention: 'Sign in to Amazon in your browser',
     })
     // A page of another shape: Amazon changed its pages.

@@ -119,7 +119,16 @@ export const Source = z.object({
   extensionOld: z
     .boolean()
     .describe('Whether the Silas extension in the browser is too old to read a drawn page.'),
+  paused: z
+    .boolean()
+    .describe(
+      'Whether the owner paused the Silas extension: nothing is read until they press Resume reading on its page.',
+    ),
   readAt: z.iso.datetime().nullable().describe('When a page was last read through the browser.'),
+  ordersAt: z.iso
+    .datetime()
+    .nullable()
+    .describe("When Amazon's orders list was last read, or null while it never was."),
   attention: z
     .enum(['Sign in to Amazon in your browser', 'Amazon changed its pages'])
     .nullable()

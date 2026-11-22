@@ -24,7 +24,7 @@ import { lines, orders } from './schema.ts'
 import type { Shop } from './shop.ts'
 import { closeSent } from './sent.ts'
 import { keepSkeleton, type WriteSkeleton } from './skeleton.ts'
-import { getState, stateWrite } from './state.ts'
+import { getState, KEYS, setState, stateWrite } from './state.ts'
 
 type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
 
@@ -118,9 +118,9 @@ export interface OrderReadDeps {
 
 /**
  * One read of the store's orders: the list once, drawn, and details for the orders with no lines
- * yet. Reads nothing while no store is known, the browser isn't linked or is closed, the store
- * isn't allowed, the extension is too old or drawn reading is off for the store: `why` says
- * which. Sends amazon.ordered for an order first seen and amazon.delivered when one arrives, for
+ * yet. Reads nothing while no store is known, the browser isn't linked or is closed, the owner
+ * paused the extension, the store isn't allowed, the extension is too old or drawn reading is off
+ * for the store: `why` says which. Each list it understood sets `ordersAt`. Sends amazon.ordered for an order first seen and amazon.delivered when one arrives, for
  * orders placed since reading began (the first read's older orders are history).
  */
 export async function readOrders(
@@ -133,6 +133,7 @@ export async function readOrders(
   const link = await linkState(ctx)
   if (!link.linked) return nothing(STOP_TEXT['not-linked'])
   if (link.away) return nothing(STOP_TEXT.away)
+  if (link.paused) return nothing(STOP_TEXT.paused)
   if (!link.allowed.includes(store)) return nothing(STOP_TEXT['host-not-allowed'])
   if (link.extensionOld) return nothing(STOP_TEXT['extension-too-old'])
   if (!link.drawn.includes(store)) return nothing(STOP_TEXT['drawn-not-granted'])
@@ -156,6 +157,8 @@ export async function readOrders(
   }
   if (list.unknown > 0) await keepSkeleton(ctx, deps.writeSkeleton, 'orders', listed.html)
   await pageGood(ctx)
+  // The list was read and understood, even with no order on it: the body's first read is done.
+  await setState(ctx, KEYS.ordersAt, ctx.now().toISOString())
 
   // What the portal holds of the listed orders already.
   const ids = list.orders.map((o) => o.orderId)

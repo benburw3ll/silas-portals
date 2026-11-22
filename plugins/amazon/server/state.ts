@@ -10,6 +10,8 @@ export const KEYS = {
   readAt: 'readAt',
   /** What Amazon wants from the owner before the next read, or nothing. */
   attention: 'attention',
+  /** When the orders list was last read and understood (an ISO time), even with no order on it. */
+  ordersAt: 'ordersAt',
 } as const
 
 /** What the body and /amazon say when Amazon wants something from the owner. */
@@ -46,10 +48,15 @@ export const setState = async (ctx: PluginContext, key: string, value: unknown):
   await stateWrite(ctx, key, value)
 }
 
-export const readAtOf = async (ctx: PluginContext): Promise<string | null> => {
-  const v = await getState(ctx, KEYS.readAt)
+const timeOf = async (ctx: PluginContext, key: string): Promise<string | null> => {
+  const v = await getState(ctx, key)
   return typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : null
 }
+
+export const readAtOf = (ctx: PluginContext): Promise<string | null> => timeOf(ctx, KEYS.readAt)
+
+/** When the orders list was last read, or null while it never was (#1031). */
+export const ordersAtOf = (ctx: PluginContext): Promise<string | null> => timeOf(ctx, KEYS.ordersAt)
 
 export const attentionOf = async (ctx: PluginContext): Promise<Attention | null> => {
   const v = await getState(ctx, KEYS.attention)
