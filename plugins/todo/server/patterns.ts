@@ -1,4 +1,5 @@
-// Patterns: deterministic, no AI. What the blocks in todo_sessions and the tasks say about how the
+// Patterns: deterministic, no AI (the list review, from the tasks alone, is review.ts). What the
+// blocks in todo_sessions and the tasks say about how the
 // owner works: findings (stuck, drift, repeats, quiet, choppy, best hours), time per area and
 // per hour. The findings look back over fixed windows of their own (LOOKBACK_DAYS at most), so
 // the board's one finding and the patterns' list agree whatever window the patterns show. Every
@@ -6,8 +7,8 @@
 import type { PluginContext } from '@silas/sdk'
 import { and, asc, eq, gte, max, min, or } from 'drizzle-orm'
 import {
-  FINDING_KINDS,
   MAX_BLOCK_MINUTES,
+  PATTERN_KINDS,
   type Finding,
   type FindingKind,
   type Patterns,
@@ -442,7 +443,7 @@ export async function findPatterns(ctx: PluginContext, days: number): Promise<Pa
 export async function topFinding(ctx: PluginContext, settings: Settings): Promise<Finding | null> {
   const today = ctx.dayOf()
   const muted = new Set(settings.muted.filter((m) => m.until >= today).map((m) => m.kind))
-  if (FINDING_KINDS.every((k) => muted.has(k))) return null
+  if (PATTERN_KINDS.every((k) => muted.has(k))) return null
   const data = await load(ctx, LOOKBACK_DAYS)
   return allFindings(data).find((f) => !muted.has(f.kind)) ?? null
 }

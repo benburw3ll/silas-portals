@@ -5,6 +5,7 @@
 //   is /todo and the photo claim.
 // - photo.ts, insights.ts, patterns.ts and notes.ts are the AI and the patterns: Claude is called
 //   only from the widget's buttons and a photo sent to the bot, never from a Silas tool (#138).
+// - review.ts looks the list over (no AI): todo.review for Silas and the body, and the weekly line.
 // Everything comes from ctx; logs carry ids and counts, never titles or notes.
 import {
   ActionError,
@@ -40,6 +41,7 @@ import {
   remove,
   removeArea,
   reopen,
+  review,
   setArea,
   setLanes,
   setSettings,
@@ -67,6 +69,7 @@ import { askForInsights, latestInsights, shrinkSteps } from './insights.ts'
 import { addNote, listNotes, removeNote } from './notes.ts'
 import { findPatterns } from './patterns.ts'
 import { adviseFromPhoto, markSuggestionAdded } from './photo.ts'
+import { listReviewAlert, reviewList, weeklyReview } from './review.ts'
 import { tasks } from './schema.ts'
 import { muteKind, updateSettings } from './settings.ts'
 import {
@@ -130,6 +133,7 @@ export default definePlugin({
     implement(areas, async (_input, ctx) => await areaList(ctx)),
     implement(patterns, async ({ days }, ctx) => await findPatterns(ctx, days)),
     implement(history, async ({ limit, status }, ctx) => await loadHistory(ctx, limit, status)),
+    implement(review, async (_input, ctx) => await reviewList(ctx)),
     implement(notes, async (_input, ctx) => await listNotes(ctx)),
     implement(insights, async (_input, ctx) => await latestInsights(ctx)),
 
@@ -226,7 +230,7 @@ export default definePlugin({
     implement(askInsights, async (_input, ctx) => await askForInsights(ctx)),
   ],
   events: [updated, added, taskDone, timerStarted, timeUp, timerEnded],
-  alerts: [timeUpAlert, nextUpAlert],
+  alerts: [timeUpAlert, nextUpAlert, listReviewAlert],
   automations,
   jobs: [
     defineJob({
@@ -238,6 +242,13 @@ export default definePlugin({
       catchUp: false,
       quiet: true,
       run: tick,
+    }),
+    defineJob({
+      name: 'todo.weeklyReview',
+      description:
+        'Sunday at 18:00: sends the one or two things that stand out about the list, as the alert todo.listReview. Does nothing while that alert is off, or when nothing stands out.',
+      schedule: '0 18 * * 0',
+      run: weeklyReview,
     }),
   ],
   commands: [todoCommand],

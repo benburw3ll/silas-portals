@@ -1,9 +1,10 @@
 // To-do's widget (#943): a list first, with a timer for the one task in hand. It reads todo.board
 // (again on every todo.updated) and lays the same parts out for its width, adding always first.
 // Narrow (a ~360 px body): add a task, the timer card, the tasks by category, the numbers in one
-// line, one finding, then folds for the Stuck shelf, the past tasks, the categories and photo to
-// list. From 520 px (the console's pane) two columns: adding, the timer and the numbers; then the
-// list and its folds. On the portal's page three: the same two, then patterns and the categories.
+// line, what the list review found and one finding (two lines between them), then folds for the
+// Stuck shelf, the past tasks, the categories and photo to list. From 520 px (the console's pane)
+// two columns: adding, the timer and the numbers; then the list and its folds. On the portal's
+// page three: the same two, then patterns and the categories.
 // The console card is `cards.card` (ui/card.tsx).
 import { useConnection, useOwner } from '@silas/sdk/react'
 import { COMPACT_STATE_TEXT, Num, StaleBadge, useWidgetPage, WidgetFrame } from '@silas/ui'
@@ -16,7 +17,7 @@ import { useBoard, useWidth } from './hooks.ts'
 import { AddTask, Fold, listed, StuckShelf, stuckOf, TaskList } from './list.tsx'
 import { NowCard, Today } from './now.tsx'
 import { Numbers, PastTasks } from './numbers.tsx'
-import { FindingCard, PatternsPanel } from './patterns.tsx'
+import { FindingCard, ListReview, PatternsPanel } from './patterns.tsx'
 import { PhotoPanel } from './photo.tsx'
 import { heading, muted, stack } from './styles.ts'
 import { timeOfDay } from './time.ts'
@@ -45,6 +46,11 @@ function Body({ b, cols, timeZone }: { b: Board; cols: 1 | 2 | 3; timeZone: stri
   const now = <NowCard b={b} wide={cols > 1} ring={cols === 3} timeZone={timeZone} />
   const finding =
     b.finding === null ? null : <FindingCard finding={b.finding} areas={b.areas} tasks={b.tasks} />
+  // Under the numbers: what the list review found. Two lines of findings at most in the body, so
+  // one when the board's own finding shows beside it.
+  const review = (most: number) => (
+    <ListReview areas={b.areas} tasks={b.tasks} muted={b.settings.muted} day={b.day} most={most} />
+  )
   const tasks = (
     <Part title="Tasks" count={listed(b).length}>
       <TaskList b={b} />
@@ -73,6 +79,7 @@ function Body({ b, cols, timeZone }: { b: Board; cols: 1 | 2 | 3; timeZone: stri
         {tasks}
         {shelf}
         <Numbers areas={b.areas} wide={false} />
+        {review(finding === null ? 2 : 1)}
         {finding}
         <div style={stack(0)}>
           {past}
@@ -99,6 +106,7 @@ function Body({ b, cols, timeZone }: { b: Board; cols: 1 | 2 | 3; timeZone: stri
           {adding}
           {now}
           <Numbers areas={b.areas} wide />
+          {review(finding === null ? 2 : 1)}
           {finding}
         </div>
         <div style={stack(18)} data-col="list">
@@ -118,6 +126,7 @@ function Body({ b, cols, timeZone }: { b: Board; cols: 1 | 2 | 3; timeZone: stri
         {adding}
         {now}
         <Numbers areas={b.areas} wide />
+        {review(2)}
         <Today b={b} />
       </div>
       <div style={stack(18)} data-col="list">

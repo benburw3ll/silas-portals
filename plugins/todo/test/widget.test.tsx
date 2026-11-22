@@ -14,10 +14,13 @@ import {
   add,
   board,
   history,
+  muteFinding,
   remove,
+  review,
   start,
   stop,
   type Board,
+  type Finding,
   type History,
   type Session,
   type Task,
@@ -228,6 +231,46 @@ describe('the To-do widget', () => {
     const tiles = container.querySelector('[data-panels]')?.textContent ?? ''
     expect(tiles).toContain('Done all time31')
     expect(container.querySelector('[data-tally="area-home"]')?.textContent).toContain('Home')
+  })
+
+  it('shows two of the list review findings under the numbers, and mutes one as Not useful', async () => {
+    const line = (kind: Finding['kind'], text: string): Finding => ({
+      kind,
+      text,
+      areaId: null,
+      taskId: null,
+      value: 1,
+    })
+    const core = coreWith()
+      .handle(review, () => ({
+        at: iso(NOW),
+        day: DAY,
+        doneDays: 30,
+        droppedDays: 60,
+        findings: [
+          line('split', 'Home holds 13 open tasks, a lot to scan.'),
+          line('merge', 'Admin holds one task.'),
+          line('mostDone', 'Most of what you finished lately was Home.'),
+        ],
+        byArea: [],
+      }))
+      .handle(muteFinding, ({ kind }) => ({
+        ...boardOf().settings,
+        muted: [{ kind, until: '2026-04-01' }],
+      }))
+    const { container } = show(core, createElement(Widget))
+    await screen.findByText('Home holds 13 open tasks, a lot to scan.')
+    const cards = () =>
+      [...container.querySelectorAll('[data-review] [data-finding]')].map((c) =>
+        c.getAttribute('data-finding'),
+      )
+    expect(cards()).toEqual(['split', 'merge'])
+    const [first] = screen.getAllByRole('button', { name: 'Not useful' })
+    if (first === undefined) throw new Error('no Not useful button')
+    fireEvent.click(first)
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.muteFinding')).toEqual([{ kind: 'split' }])
+    })
   })
 
   it('lays the page out in three columns, the timer with its ring', async () => {

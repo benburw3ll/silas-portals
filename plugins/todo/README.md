@@ -14,12 +14,13 @@ An ADHD-friendly to-do list in categories: add tasks, tell Silas what you are st
 - **The timer card:** while a timer runs, the countdown with Task done, Stop timer and +5 min; otherwise the task that is up next with Start timer and Skip. A timer stopped within its first minute is not kept as a block (a slip, not a pattern); its `todo.timerEnded` still goes out.
 - **Said in chat.** "Going to start sweeping the porch" is `todo.start` with the title and `untimed`: a block with no set length that counts up, with no time's-up (a forgotten one ends at four hours, as `ranLong`). "Done" is `todo.stop` with `done`: the task is marked done and the block's minutes stay with it. Silas passes the area the owner names, else the one of their areas the task plainly belongs in; a new task that still has none goes in "Other", from every door. The manifest's keywords ("going to start", "starting", "done", "finished") bring To-do's tools to those messages.
 - **The numbers and the past:** tiles for the tasks done today, in the last seven days and over all time, and still open; done per category; and "Done and dropped", the past tasks, each with the minutes its timers ran, with Put back. Nothing leaves the table when it leaves the list: a done task stays `done`, and `todo.remove` on an open task makes it `dropped` (`todo.reopen` puts either back). `todo.remove` on a done or dropped task deletes it.
+- **A look over the list** (`server/review.ts`, no AI): under the numbers, the first one or two things that stand out about the list itself, each one line with "Not useful" (that kind stays hidden for 30 days). Two lines of findings at most in the body, the board's own finding included. One finding of each kind at most, the ones to act on first: a task added and let go again and again (`comesBack`), a category with four or more tasks waiting three weeks and none done in that time (`backlog`), a category with more than twelve open tasks (`split`), tasks in no category or four or more left in "Other" (`loose`), categories that only ever held the one task open in them (`merge`), the category whose tasks were dropped most in 60 days (`mostDropped`) and the one with the most done in 30 (`mostDone`). Silas reads the same with `todo.review`.
 - **Today's trail** (the portal's page only): one dot per block, the minutes focused and the tasks done. "Done for today" closes the day; starting another block opens it again.
 - **Photo to list, patterns and notes** (`server/photo.ts`, `patterns.ts`, `insights.ts`, `notes.ts`): see below.
 
 ## Actions
 
-Reads (Silas's tools, `auto`): `todo.board` (the whole board), `todo.next` (the running block and up to three picks), `todo.areas`, `todo.history` (the past tasks, done and dropped, newest first, with the counts and the counts per area), `todo.patterns` (`days`, 7 to 90), `todo.notes`, and `todo.insights` (the last "what am I missing", the widget only).
+Reads (Silas's tools, `auto`): `todo.board` (the whole board), `todo.next` (the running block and up to three picks), `todo.areas`, `todo.history` (the past tasks, done and dropped, newest first, with the counts and the counts per area), `todo.patterns` (`days`, 7 to 90), `todo.review` (the look over the list: its findings and the counts per category), `todo.notes`, and `todo.insights` (the last "what am I missing", the widget only).
 
 Writes (Silas's tools, `ask` until the owner says otherwise):
 
@@ -42,16 +43,19 @@ Tasks added through an action are recorded with the source `widget`; the bot's a
   - `todo.timeUp`: `{ sessionId, kind, at }`, once when a running block's time runs out.
   - `todo.timerEnded`: `{ sessionId, kind, outcome, minutes, at }`, a block ended: `done`, `switched`, `stopped`, or `ranLong` when the tick ended it.
 
-## Job
+## Jobs
+
+`todo.weeklyReview`, Sunday at 18:00: sends the first two list review findings the owner has not muted, as the alert `todo.listReview`. Nothing while that alert is off, or when nothing stands out.
 
 `todo.tick`, every 30 seconds (quiet, no catch-up). A running block past its end gets its time-up (the alert and the light cue); ten minutes past it, one check-in; past twice its plan (an hour over at most) it ends by itself as `ranLong`. Each step is marked on the block's row first, so nothing sends twice, and a timer survives a restart: it lives in `todo_sessions`, not in memory.
 
 ## Alerts
 
-Both start on: the owner started the timer, so its end is news they asked for.
+The two timer alerts start on: the owner started the timer, so its end is news they asked for. The weekly look starts off.
 
 - `todo.timeUp`: "Time's up on **sort the mail** (15 min). Done, five more, or stop here?" with Done, +5 min and Stop here; ten minutes later "Still on ...?" once (key `<block id>/over`). A break's says "Break's over." with Start next and Done for today. The key is the block's id.
 - `todo.nextUp`: after Done or Stop here on a time-up, the next pick with Start, a break and Done for today. The key is the ended block's id.
+- `todo.listReview` (off until `cli alerts on todo.listReview` or the hub's Alerts page): once a week, "**Your list this week**" and one or two findings, sent without a sound, with no buttons. The key is the day it was sent.
 
 In quiet hours an alert does what its `quiet` setting says, and the default holds it until they end. To have the time-up anyway: `cli alerts set todo.timeUp quiet=send`.
 
