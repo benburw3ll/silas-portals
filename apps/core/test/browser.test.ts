@@ -23,7 +23,8 @@ import {
   type BrowserFetchRow,
   type ToExtension,
 } from '../src/plugins/browser.ts'
-import { piecesOf } from '../src/tools/browser-host.ts'
+import { piecesOf, provesCore } from '../src/tools/browser-host.ts'
+import { healthProof } from '../src/core-file.ts'
 import { testApp, type TestApp } from './helpers.ts'
 
 const HOST = 'shop.example.com'
@@ -234,6 +235,22 @@ describe('the browser token', () => {
     expect((await t.call('GET', '/v1/browser/socket', { token: t.admin })).status).toBe(403)
     // The screens listener (ADR-0019) must refuse it as it refuses admin.
     expect(HUB_ONLY_SCOPES).toEqual(expect.arrayContaining(['admin', BROWSER]))
+  })
+})
+
+describe('the host program', () => {
+  it('sends its token only to the core that proves the key in core.json', async () => {
+    const key = 'k'.repeat(43)
+    const answer = (proof: unknown) => () => Promise.resolve(Response.json({ ok: true, proof }))
+    // The real core answers the challenge it was sent; a stranger on the port can't.
+    const honest = (url: string) => {
+      const challenge = new URL(url).searchParams.get('challenge') ?? ''
+      return Promise.resolve(Response.json({ ok: true, proof: healthProof(key, challenge) }))
+    }
+    expect(await provesCore(45678, key, honest)).toBe(true)
+    expect(await provesCore(45678, key, answer(undefined))).toBe(false)
+    expect(await provesCore(45678, key, answer('00'.repeat(32)))).toBe(false)
+    expect(await provesCore(45678, key, () => Promise.reject(new Error('refused')))).toBe(false)
   })
 })
 

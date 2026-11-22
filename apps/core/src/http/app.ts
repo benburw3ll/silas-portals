@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { healthProof } from '../core-file.ts'
 import type { AlertService } from '../alerts/service.ts'
 import type { Assistant } from '../assistant/assistant.ts'
 import type { Budget } from '../ai/budget.ts'
@@ -114,11 +115,19 @@ export interface AppDeps {
   uiKey?: string | null
   /** The browser link (ADR-0051): the extension's socket, ctx.browser's source and the link. */
   browser?: { service: BrowserService | null; source: BrowserSource; link: BrowserLinkOps }
+  /** This start's key in core.json: /v1/health?challenge= answers its HMAC (core-file.ts). */
+  proofKey?: string
 }
 
 /** What /v1/health says of the browser link: null until one is linked; no host, no page. */
 const browserHealth = (view: BrowserLinkView | null) =>
   view?.linked === true ? { connected: view.connected, lastSeenAt: view.lastSeenAt } : null
+
+/** The HMAC of a well-formed challenge under this start's key, or nothing. */
+const proofOf = (key: string | undefined, challenge: string | undefined) =>
+  key === undefined || challenge === undefined || !/^[0-9a-f]{32,128}$/.test(challenge)
+    ? {}
+    : { proof: healthProof(key, challenge) }
 
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono()
@@ -156,6 +165,8 @@ export function createApp(deps: AppDeps): Hono {
       uptimeMs: Date.now() - deps.startedAt,
       // The browser link (ADR-0051) for `cli doctor`: connected or not and when last heard from.
       browser: browserHealth(deps.browser?.source.view() ?? null),
+      // Proves to the browser link's host that this is the core of its core.json (ADR-0051).
+      ...proofOf(deps.proofKey, c.req.query('challenge')),
     }),
   )
 

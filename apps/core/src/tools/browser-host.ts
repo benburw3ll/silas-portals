@@ -2,13 +2,16 @@
 // extension, through the .cmd and manifest `cli browser link` wrote. It passes messages between
 // the extension (native messaging: a 4-byte little-endian length, then UTF-8 JSON, on stdin and
 // stdout) and core (/v1/browser/socket on the port in <home>\core.json, with the link's token
-// from Credential Manager). It answers only the Silas extension (the browser passes the caller's
-// origin as the first argument), holds no state but the extension's last hello, logs nothing,
-// and never writes a page anywhere but on to core. A page goes to core in pieces under core's
-// socket limit. It ends when the browser closes its end.
+// from Credential Manager, sent only once core proved it is the core of that core.json: its
+// health answers a fresh challenge under the start's key). It answers only the Silas extension
+// (the browser passes the caller's origin as the first argument), holds no state but the
+// extension's last hello, logs nothing, and never writes a page anywhere but on to core. A page
+// goes to core in pieces under core's socket limit. It ends when the browser closes its end.
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AsyncEntry } from '@napi-rs/keyring'
+import { healthProof } from '../core-file.ts'
 import { KEYRING_SERVICE } from '../secrets/key-provider.ts'
 import { EXTENSION_ORIGIN, linkAccount, linkKeyFile } from '../ops/browser-names.ts'
 
@@ -110,12 +113,41 @@ async function readToken(home: string, keys: string): Promise<string | null> {
   return new AsyncEntry(KEYRING_SERVICE, linkAccount(home)).getPassword()
 }
 
-async function readPort(home: string): Promise<number | null> {
+/** The running core's port and this start's proof key, from core.json. */
+async function readCore(home: string): Promise<{ port: number; proofKey: string } | null> {
   try {
-    const info = JSON.parse(await readFile(join(home, 'core.json'), 'utf8')) as { port?: unknown }
-    return typeof info.port === 'number' ? info.port : null
+    const info = JSON.parse(await readFile(join(home, 'core.json'), 'utf8')) as {
+      port?: unknown
+      proofKey?: unknown
+    }
+    return typeof info.port === 'number' && typeof info.proofKey === 'string'
+      ? { port: info.port, proofKey: info.proofKey }
+      : null
   } catch {
     return null
+  }
+}
+
+/**
+ * Whether the process on the port is the core of core.json: its health answers a fresh challenge
+ * with the HMAC under this start's key, which only the owner can read. A stranger on a port left
+ * over from a crash can't, so the token is never sent to it.
+ */
+export async function provesCore(
+  port: number,
+  proofKey: string,
+  get: (url: string) => Promise<Response> = (url) => fetch(url),
+): Promise<boolean> {
+  const challenge = randomBytes(32).toString('hex')
+  try {
+    const res = await get(`http://127.0.0.1:${String(port)}/v1/health?challenge=${challenge}`)
+    const body = (await res.json()) as { proof?: unknown }
+    if (typeof body.proof !== 'string') return false
+    const want = Buffer.from(healthProof(proofKey, challenge), 'hex')
+    const got = Buffer.from(body.proof, 'hex')
+    return got.length === want.length && timingSafeEqual(got, want)
+  } catch {
+    return false
   }
 }
 
@@ -139,11 +171,18 @@ async function main(args: readonly string[]): Promise<void> {
 
   const connect = async (): Promise<void> => {
     if (ended) return
-    const [port, token] = await Promise.all([readPort(home), readToken(home, keys)])
-    if (port === null || token === null || token === '') {
+    const found = await readCore(home)
+    const token = found === null ? null : await readToken(home, keys)
+    if (
+      found === null ||
+      token === null ||
+      token === '' ||
+      !(await provesCore(found.port, found.proofKey))
+    ) {
       setTimeout(() => void connect(), RETRY_MS).unref()
       return
     }
+    const { port } = found
     const ws = new WebSocket(`ws://127.0.0.1:${String(port)}${SOCKET_PATH}`, [
       PROTOCOL,
       `bearer.${token}`,

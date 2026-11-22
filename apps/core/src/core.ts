@@ -1,6 +1,7 @@
 // Starts and stops one core instance. main.ts wires it to the process; tests drive it directly.
 import { serve, type ServerType, type WebSocketServerLike } from '@hono/node-server'
 import { ownerOf, type PluginDef } from '@silas/sdk'
+import { randomBytes } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { WebSocketServer } from 'ws'
 import { CapsStore } from './ai/caps.ts'
@@ -771,6 +772,8 @@ async function startLocked(
       'SILAS_SYNTHETIC_PORTALS needs the example portal on (SILAS_DEV_PLUGINS=1): none listed',
     )
   }
+  // This start's proof key (core-file.ts): the browser link's host checks it before its token.
+  const proofKey = randomBytes(32).toString('base64url')
   const app = createApp({
     log,
     tokens,
@@ -804,6 +807,7 @@ async function startLocked(
     build: opts.build ?? BUILD,
     uiKey: config.bootstrapToken,
     browser: { service: browserService, source: browser, link },
+    proofKey,
   })
   const wss = new WebSocketServer({
     noServer: true,
@@ -869,6 +873,7 @@ async function startLocked(
     apiVersion: API_VERSION,
     version: APP_VERSION,
     startedAt: new Date(startedAt).toISOString(),
+    proofKey,
   })
   log.info({ port, version: APP_VERSION, apiVersion: API_VERSION }, 'core listening')
 

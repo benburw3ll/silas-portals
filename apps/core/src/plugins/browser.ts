@@ -143,9 +143,13 @@ export interface BrowserSource {
 /**
  * Checks an ask before it leaves: the host it is for, or the refusal. A URL that doesn't parse,
  * isn't https, names a user, a password or a port, or is on a host the portal didn't declare
- * is `host-not-declared`.
+ * is `host-not-declared`. The URL that leaves is core's own parse of it (`href`), never the
+ * portal's string, so the extension checks the very URL core checked.
  */
-export function checkAsk(url: string, declared: readonly string[]): string | BrowserError {
+export function checkAsk(
+  url: string,
+  declared: readonly string[],
+): { host: string; href: string } | BrowserError {
   let u: URL
   try {
     u = new URL(url)
@@ -160,14 +164,20 @@ export function checkAsk(url: string, declared: readonly string[]): string | Bro
   if (!declared.includes(u.hostname)) {
     return new BrowserError('host-not-declared', "That host isn't one the portal declared.")
   }
-  return u.hostname
+  return { host: u.hostname, href: u.href }
 }
 
 /** Whether a final URL stayed on the host that was asked for, over https. */
 export function stayedOn(finalUrl: string, host: string): boolean {
   try {
     const u = new URL(finalUrl)
-    return u.protocol === 'https:' && u.hostname === host && u.username === '' && u.port === ''
+    return (
+      u.protocol === 'https:' &&
+      u.hostname === host &&
+      u.username === '' &&
+      u.password === '' &&
+      u.port === ''
+    )
   } catch {
     return false
   }
@@ -380,14 +390,15 @@ export class BrowserService implements BrowserSource {
     const t0 = this.#now()
     const checked = checkAsk(url, declared)
     // A refused host is audited by what the portal declared, never by the URL it asked for.
-    const host = typeof checked === 'string' ? checked : 'undeclared'
-    const finish = async (outcome: string, bytes: number) => {
+    const host = checked instanceof BrowserError ? 'undeclared' : checked.host
+    /** Logs and audits one outcome; `at` is when the ask left, for the pace after a restart. */
+    const finish = async (outcome: string, bytes: number, at = t0) => {
       const ms = this.#now() - t0
       this.#log.info({ plugin, host, outcome, bytes, ms }, 'browser page')
       if (this.#record === null) return
       try {
         await this.#record({
-          at: new Date(t0).toISOString(),
+          at: new Date(at).toISOString(),
           plugin,
           host,
           outcome,
@@ -402,9 +413,9 @@ export class BrowserService implements BrowserSource {
       await finish(err.code, 0)
       throw err
     }
-    if (typeof checked !== 'string') return refuse(checked)
+    if (checked instanceof BrowserError) return refuse(checked)
     signal.throwIfAborted()
-    const ready = this.#ready(checked)
+    const ready = this.#ready(host)
     if (ready !== null) return refuse(ready)
     const waiting = this.#waiting.get(plugin) ?? 0
     if (waiting >= PACE.waitingPerPortal) {
@@ -412,7 +423,7 @@ export class BrowserService implements BrowserSource {
     }
     this.#waiting.set(plugin, waiting + 1)
     try {
-      const queue = await this.#queue(checked)
+      const queue = await this.#queue(host)
       const now = this.#now()
       queue.starts = queue.starts.filter((t) => t > now - DAY_MS)
       const lastHour = queue.starts.filter((t) => t > now - HOUR_MS).length
@@ -424,17 +435,18 @@ export class BrowserService implements BrowserSource {
       queue.starts.push(startAt)
       await this.#sleep(startAt - now, signal)
       // The browser may have gone or paused while this ask waited its turn.
-      const still = this.#ready(checked)
+      const still = this.#ready(host)
       if (still !== null) return await refuse(still)
       let page: BrowserPage
       try {
-        page = await this.#ask(checked, url, signal)
+        page = await this.#ask(host, checked.href, signal)
       } catch (err) {
-        if (err instanceof BrowserError) return await refuse(err)
-        await finish('aborted', 0)
+        // It left, so it counts toward the pace even when the browser went away under it.
+        const code = err instanceof BrowserError ? err.code : 'aborted'
+        await finish(BEFORE_LEAVING.includes(code as BrowserErrorCode) ? 'gone' : code, 0, startAt)
         throw err
       }
-      await finish(String(page.status), Buffer.byteLength(page.html, 'utf8'))
+      await finish(String(page.status), Buffer.byteLength(page.html, 'utf8'), startAt)
       return page
     } finally {
       this.#waiting.set(plugin, (this.#waiting.get(plugin) ?? 1) - 1)

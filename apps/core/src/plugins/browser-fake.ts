@@ -48,8 +48,9 @@ export class FakeBrowser implements BrowserSource {
           lastSeenAt: this.#seen?.toISOString() ?? null,
         }),
       get: async (url) => {
-        const host = checkAsk(url, declared)
-        if (typeof host !== 'string') throw host
+        const checked = checkAsk(url, declared)
+        if (checked instanceof BrowserError) throw checked
+        const { host } = checked
         this.#seen = this.#now()
         const page = await this.#page(url)
         this.#log.info({ plugin: id, host, status: page.status }, 'fake browser page')

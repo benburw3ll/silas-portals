@@ -51,6 +51,22 @@ describe('the Silas extension', () => {
     expect(away).toMatchObject({ type: 'page', url: 'https://elsewhere.example.net/', html: '' })
   })
 
+  it('refuses a page past 5 MB even with no content-length, reading no further', async () => {
+    const big = new ReadableStream<Uint8Array>({
+      pull(c) {
+        c.enqueue(new Uint8Array(1024 * 1024))
+      },
+    })
+    const out = await answerAsk(
+      { type: 'ask', id: 'c1', url: `https://${HOST}/big` },
+      deps(
+        [HOST],
+        vi.fn<AskDeps['fetch']>(() => Promise.resolve(new Response(big))),
+      ),
+    )
+    expect(out).toEqual({ type: 'refused', id: 'c1', code: 'too-big' })
+  })
+
   it('asks for nativeMessaging, alarms and the optional hosts only', () => {
     const m = manifestOf({ version: '0.1.0', key: 'example', hosts: [HOST] })
     expect(m.permissions).toEqual([...PERMISSIONS])

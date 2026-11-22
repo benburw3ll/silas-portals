@@ -44,6 +44,30 @@ const isAsk = (m: unknown): m is { type: 'ask'; id: string; url: string } =>
   typeof (m as { id?: unknown }).id === 'string' &&
   typeof (m as { url?: unknown }).url === 'string'
 
+/**
+ * The body as text (UTF-8, as fetch's text() reads it), or null once it passes MAX_PAGE_BYTES:
+ * read piece by piece, so a page with no content-length can't fill the worker's memory.
+ */
+export async function readCapped(res: Response): Promise<string | null> {
+  if (res.body === null) return ''
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  const parts: string[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > MAX_PAGE_BYTES) {
+      await reader.cancel()
+      return null
+    }
+    parts.push(decoder.decode(value, { stream: true }))
+  }
+  parts.push(decoder.decode())
+  return parts.join('')
+}
+
 /** The answer to one ask, or null for a message that isn't one. */
 export async function answerAsk(message: unknown, deps: AskDeps): Promise<Answer | null> {
   if (!isAsk(message)) return null
@@ -70,14 +94,12 @@ export async function answerAsk(message: unknown, deps: AskDeps): Promise<Answer
   if (hostOf(final) !== host) return { type: 'page', id, status: res.status, url: final, html: '' }
   const length = Number(res.headers.get('content-length') ?? '0')
   if (length > MAX_PAGE_BYTES) return { type: 'refused', id, code: 'too-big' }
-  let html: string
+  let html: string | null
   try {
-    html = await res.text()
+    html = await readCapped(res)
   } catch {
     return { type: 'refused', id, code: 'timeout' }
   }
-  if (new TextEncoder().encode(html).length > MAX_PAGE_BYTES) {
-    return { type: 'refused', id, code: 'too-big' }
-  }
+  if (html === null) return { type: 'refused', id, code: 'too-big' }
   return { type: 'page', id, status: res.status, url: final, html }
 }
