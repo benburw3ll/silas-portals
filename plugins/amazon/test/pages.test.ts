@@ -2,7 +2,7 @@
 // no real page saved), and the links and prices it builds on.
 import { describe, expect, it } from 'vitest'
 import { orderUrl, pictureUrl, searchUrl } from '../server/cart.ts'
-import { pageKind, parsePrice, parseSearch } from '../server/pages.ts'
+import { pageKind, parseBuyAgain, parsePrice, parseSearch } from '../server/pages.ts'
 import { fixture } from './fixtures.ts'
 
 describe('pageKind', () => {
@@ -60,5 +60,25 @@ describe('parseSearch', () => {
     })
     expect(results[2]?.ratings).toBe(2300)
     expect(parseSearch(fixture('changed.html'), 'USD')).toBeNull()
+  })
+})
+
+describe('parseBuyAgain next page', () => {
+  it('takes only a path on the same store, never another host', () => {
+    const page = (href: string) =>
+      parseBuyAgain(
+        fixture('buy-again.html').replace(
+          '</body>',
+          `<ul class="a-pagination"><li class="a-last"><a href="${href}">Next</a></li></ul></body>`,
+        ),
+        'USD',
+      )?.next
+    expect(page('/gp/buyagain?page=2')).toBe('/gp/buyagain?page=2')
+    expect(page('//evil.example/x')).toBeNull()
+    expect(page('https://evil.example/x')).toBeNull()
+    // A URL parser reads "/\host" as "//host": refused as well.
+    expect(new URL(page('/\\evil.example/x') ?? '/', 'https://www.amazon.com').host).toBe(
+      'www.amazon.com',
+    )
   })
 })

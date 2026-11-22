@@ -149,9 +149,11 @@ export const toUsual = (shop: Shop, p: Product): Usual => ({
 
 /**
  * The lowest of what was paid and seen for a product in the last 12 months, in the currency of
- * its last price (else of today's), or null when neither is known.
+ * its last price (else of today's). Null until a Buy Again read saw a price for it: with nothing
+ * read, amazon.usual answers as before (#1020).
  */
 export function lowestOf(shop: Shop, p: Product): { minor: number; currency: string } | null {
+  if (!shop.facts.lowSeen.has(p.asin)) return null
   const currency = p.currency ?? shop.facts.now.get(p.asin)?.currency ?? null
   if (currency === null) return null
   const since = shop.yearAgo

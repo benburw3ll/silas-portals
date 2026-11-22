@@ -138,15 +138,15 @@ describe('amazon on the server', () => {
     // No link until the owner confirms (#1019).
     expect(out.basket.cartUrl).toBeNull()
     expect(out.basket.estimate).toEqual({ minor: 1745, currency: 'USD' })
-    const link = new URL((await run(basketConfirm, {}, ctx)).cartUrl)
-    expect(link.searchParams.get('ASIN.1')).toBe('B0BROCCO01')
-    expect(link.searchParams.get('Quantity.1')).toBe('5')
 
     // The same product again adds to it, and keeps the words it came from.
     const again = await run(basketAdd, { items: [{ query: 'B0BROCCO01', quantity: 3 }] }, ctx)
     expect(again.basket.lines.map((l) => [l.asin, l.quantity, l.query])).toEqual([
       ['B0BROCCO01', 8, 'broccoli'],
     ])
+    const link = new URL((await run(basketConfirm, {}, ctx)).cartUrl)
+    expect(link.searchParams.get('ASIN.1')).toBe('B0BROCCO01')
+    expect(link.searchParams.get('Quantity.1')).toBe('8')
   })
 
   it('takes a line out at 0, and refuses a product never ordered', async () => {

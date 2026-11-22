@@ -5,15 +5,15 @@
 // pace. Candidate names are page text: untrusted, cut short, and passed to Silas as data. The
 // portal makes no AI call. Logs hold ids and counts, never the owner's words or a product name.
 import { ActionError, type PluginContext } from '@silas/sdk'
-import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, like, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Candidate, Wish } from '../contract.ts'
 import { currencyOf, searchUrl } from './cart.ts'
 import { parseSearch } from './pages.ts'
 import { keepPictures, type FetchPicture } from './pictures.ts'
 import { pageChanged, pageGood, readPage, STOP_TEXT } from './reading.ts'
-import { lines, wishes } from './schema.ts'
-import { getState, setState } from './state.ts'
+import { lines, state, wishes } from './schema.ts'
+import { getState } from './state.ts'
 
 /** The most searches of Amazon a day, whoever asked. */
 export const MAX_SEARCHES_PER_DAY = 10
@@ -71,11 +71,32 @@ export const toWish = (r: Row, waiting: string | null): Wish => ({
   askedAt: r.createdAt,
 })
 
+/** The day's search count's key: one per owner's day. */
+export const searchesKey = (day: string) => `${SEARCHES}:${day}`
+
 /** How many searches went out today (the owner's day). */
 export async function searchesToday(ctx: PluginContext): Promise<number> {
-  const v = await getState(ctx, SEARCHES)
-  const ok = z.object({ day: z.string(), n: z.int() }).safeParse(v)
-  return ok.success && ok.data.day === ctx.dayOf() ? ok.data.n : 0
+  const v = await getState(ctx, searchesKey(ctx.dayOf()))
+  return typeof v === 'number' && Number.isInteger(v) ? v : 0
+}
+
+/**
+ * Counts one search against today, in one statement so two asks at once can't both slip under
+ * the limit; answers the count with this one in. Earlier days' counts go.
+ */
+async function countSearch(ctx: PluginContext): Promise<number> {
+  const key = searchesKey(ctx.dayOf())
+  const at = ctx.now().toISOString()
+  const [row] = await ctx.db
+    .insert(state)
+    .values({ key, value: '1', updatedAt: at })
+    .onConflictDoUpdate({
+      target: state.key,
+      set: { value: sql`cast(cast(${state.value} as integer) + 1 as text)`, updatedAt: at },
+    })
+    .returning({ value: state.value })
+  await ctx.db.delete(state).where(and(like(state.key, `${SEARCHES}:%`), ne(state.key, key)))
+  return Number(row?.value ?? '0')
 }
 
 /** Why a wish still looking waits, or null when nothing holds it back. */
@@ -144,7 +165,9 @@ export async function searchWish(
   const why = await waitingWhy(ctx, store)
   if (why !== null || store === null) return { searched: false, why: why ?? '' }
   // Counted before the page goes out, so a failed page still counts against the day.
-  await setState(ctx, SEARCHES, { day: ctx.dayOf(), n: (await searchesToday(ctx)) + 1 })
+  if ((await countSearch(ctx)) > MAX_SEARCHES_PER_DAY) {
+    return { searched: false, why: (await waitingWhy(ctx, store)) ?? '' }
+  }
   const read = await readPage(ctx, searchUrl(store, row.words), 'search')
   if (!read.ok) return { searched: false, why: STOP_TEXT[read.stop] }
   const currency = currencyOf(store)

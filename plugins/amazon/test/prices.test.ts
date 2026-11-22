@@ -165,16 +165,14 @@ describe('amazon.readPrices', () => {
 
   it('answers null for priceNow and lowest with no price read, and nothing else changes', async () => {
     const fake = await home(new Date('2026-04-02T07:20:00.000Z'), linked)
-    await run(
-      importOrders,
-      { csv: CSV.replace(/,2\.49,/g, ',,').replace(/,9\.99,/g, ',,') },
-      fake.ctx,
-    )
+    await run(importOrders, { csv: CSV }, fake.ctx)
     const found = await run(usual, { query: 'oat drink' }, fake.ctx)
+    // Prices paid are there; with no Buy Again read, both new fields are null.
     expect(found.products[0]).toMatchObject({
       asin: 'B0EXAMPLE1',
       times: 2,
-      lastPrice: null,
+      units: 2,
+      lastPrice: { minor: 249, currency: 'USD' },
       priceNow: null,
       lowest: null,
     })

@@ -125,6 +125,8 @@ const IMPORT_CHUNK = 500
 /** The most products the overview lists, and /amazon lists when the basket is empty. */
 const OVERVIEW_TOP = 10
 const COMMAND_TOP = 5
+/** The most searches one ask runs; the rest wait for the owner's Refresh. */
+const SEARCHES_PER_ASK = 3
 /** The most basket lines /amazon spells out. */
 const COMMAND_LINES = 10
 
@@ -243,7 +245,8 @@ const basketPut = (
       target: basketRows.asin,
       set: {
         name: line.name,
-        quantity: sql`min(${MAX_QUANTITY}, ${basketRows.quantity} + excluded.quantity)`,
+        // A sent line starts again from the new amount: the old one went to Amazon already.
+        quantity: sql`case when ${basketRows.state} = 'sent' then excluded.quantity else min(${MAX_QUANTITY}, ${basketRows.quantity} + excluded.quantity) end`,
         query: sql`coalesce(excluded.query, ${basketRows.query})`,
         state: sql`case when ${basketRows.state} = 'sent' then excluded.state else ${basketRows.state} end`,
         why: sql`case when ${basketRows.state} = 'sent' then excluded.why else ${basketRows.why} end`,
@@ -601,11 +604,21 @@ const shopFor = async (
     const [made] = await ctx.db.insert(wishRows).values(row).returning({ id: wishRows.id })
     if (made !== undefined) ids.push(made.id)
   }
-  // One search per new wish, one after another at the browser's pace; a stop leaves it looking.
-  for (const id of ids) await searchWish(ctx, id, shop.store, fetchPicture)
-  ctx.log.info({ carted: puts.size, wishes: ids.length, via }, 'shopped')
+  // What is saved is said at once, before any search can take its time or fail.
   if (puts.size > 0) await basketWritten(ctx, shop)
   else await emitUpdated(ctx)
+  // One search per new wish, one after another at the browser's pace, at most SEARCHES_PER_ASK
+  // of them: the rest wait, looking, for the owner's Refresh. A stop leaves a wish looking.
+  for (const id of ids.slice(0, SEARCHES_PER_ASK)) {
+    try {
+      await searchWish(ctx, id, shop.store, fetchPicture)
+    } catch (err) {
+      if (ctx.signal.aborted) break
+      ctx.log.warn({ wish: id, err: err instanceof Error ? err.name : 'unknown' }, 'search failed')
+    }
+  }
+  if (ids.length > 0) await emitUpdated(ctx)
+  ctx.log.info({ carted: puts.size, wishes: ids.length, via }, 'shopped')
   const rows =
     ids.length === 0
       ? []

@@ -14,6 +14,31 @@ export const MAX_PICTURE_BYTES = 256 * 1024
 export const PICTURES_PER_READ = 24
 const PICTURE_TIMEOUT_MS = 10_000
 
+/** The body, read until it passes MAX_PICTURE_BYTES (then null, and the rest is never read). */
+async function readCapped(res: Response): Promise<Uint8Array | null> {
+  if (res.body === null) return null
+  const reader: ReadableStreamDefaultReader<Uint8Array> = res.body.getReader()
+  const parts: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.length
+    if (total > MAX_PICTURE_BYTES) {
+      await reader.cancel()
+      return null
+    }
+    parts.push(value)
+  }
+  const out = new Uint8Array(total)
+  let at = 0
+  for (const p of parts) {
+    out.set(p, at)
+    at += p.length
+  }
+  return out
+}
+
 async function fetchOne(fetchPicture: FetchPicture, src: string, ctx: PluginContext) {
   const url = pictureUrl(src)
   if (url === null) return null
@@ -22,8 +47,8 @@ async function fetchOne(fetchPicture: FetchPicture, src: string, ctx: PluginCont
   if (!res.ok) return null
   const length = Number(res.headers.get('content-length') ?? '0')
   if (length > MAX_PICTURE_BYTES) return null
-  const bytes = new Uint8Array(await res.arrayBuffer())
-  if (bytes.length === 0 || bytes.length > MAX_PICTURE_BYTES) return null
+  const bytes = await readCapped(res)
+  if (bytes === null || bytes.length === 0) return null
   const blob = await ctx.blobs.put(bytes, { types: IMAGE_BLOB_TYPES })
   return blob.id
 }

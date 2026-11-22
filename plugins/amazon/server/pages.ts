@@ -244,7 +244,8 @@ export function parseBuyAgain(
   }
   const href = attr(first(doc, SELECTORS.nextPage) ?? grid, 'href')
   // A path on the same store only: never another host, nor a protocol-relative address.
-  const next = href !== null && href.startsWith('/') && !href.startsWith('//') ? href : null
+  // A URL parser reads "/\host" as "//host", so a backslash second is another host too.
+  const next = href !== null && /^\/(?![/\\])/.test(href) ? href : null
   return { products, next }
 }
 

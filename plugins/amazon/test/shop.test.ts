@@ -99,7 +99,7 @@ describe('amazon.shop', () => {
     expect(away.fetched).toEqual([])
 
     const busy = await home()
-    await setState(busy.ctx, 'searches', { day: '2026-04-02', n: 10 })
+    await setState(busy.ctx, 'searches:2026-04-02', 10)
     const refused = await run(shop, { items: [{ query: 'phone stand' }] }, busy.ctx)
     expect(refused.wishes[0]?.state).toBe('looking')
     expect(refused.wishes[0]?.waiting).toBe(
@@ -143,7 +143,18 @@ describe('amazon.wishPick and amazon.basketConfirm', () => {
     })
   })
 
-  it('keeps the confirm out of automations and away from auto', () => {
+  it('starts a sent line again from the new amount, so the next link holds only that', async () => {
+    const fake = await home()
+    await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, fake.ctx)
+    expect((await run(basketConfirm, {}, fake.ctx)).cartUrl).toContain('Quantity.1=2')
+    const again = await run(shop, { items: [{ query: 'oat drink' }] }, fake.ctx)
+    expect(again.carted.map((l) => l.quantity)).toEqual([1])
+    expect((await run(basketConfirm, {}, fake.ctx)).cartUrl).toBe(
+      'https://www.amazon.com/gp/aws/cart/add.html?ASIN.1=B0EXAMPLE1&Quantity.1=1',
+    )
+  })
+
+  it('marks the confirm never automatable, risky with money, and shipped as ask', () => {
     // An automation can't call it (#109), and a nudge's steps (message, cue, lock, voice) call no
     // portal's action: the confirm runs only on the owner's own say-so.
     expect(basketConfirm.automatable).toBe(false)
