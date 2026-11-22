@@ -2,32 +2,16 @@
 // The add-to-cart form (https://<host>/gp/aws/cart/add.html?ASIN.1=..&Quantity.1=..) opens
 // Amazon's own page, where the owner confirms the items go into their cart; nothing is bought.
 // Hosts come from an allow-list: no other host ever ends up in a link, whatever the export says.
+import { STORE_LIST, STORES } from '../stores.ts'
+
+export { STORE_HOSTS, STORE_NAMES, STORES, type StoreName } from '../stores.ts'
 
 const DEFAULT_HOST = 'www.amazon.com'
 
-/** Amazon's stores, by the export's Website value without "www." (lowercase). */
-export const STORES: ReadonlySet<string> = new Set([
-  'amazon.com',
-  'amazon.co.uk',
-  'amazon.ca',
-  'amazon.de',
-  'amazon.fr',
-  'amazon.it',
-  'amazon.es',
-  'amazon.co.jp',
-  'amazon.com.au',
-  'amazon.in',
-  'amazon.com.mx',
-  'amazon.nl',
-  'amazon.se',
-  'amazon.pl',
-  'amazon.com.be',
-  'amazon.sg',
-  'amazon.ae',
-  'amazon.sa',
-  'amazon.com.br',
-  'amazon.com.tr',
-])
+const CURRENCY: ReadonlyMap<string, string> = new Map(STORE_LIST.map(([s, c]) => [`www.${s}`, c]))
+
+/** The currency a store's pages show prices in, by its host ("www.amazon.de" is EUR). */
+export const currencyOf = (host: string): string => CURRENCY.get(host) ?? 'USD'
 
 /** The allowed host for a Website value or host ("Amazon.co.uk", "www.amazon.de"), or null. */
 export const storeHost = (value: string | null): string | null => {
@@ -46,14 +30,18 @@ const safeHost = (host: string): string => storeHost(host) ?? DEFAULT_HOST
 export const CART_LIMIT = 50
 
 /** The Amazon store most of the owner's orders came from ("www.amazon.co.uk"); amazon.com when unknown. */
-export const amazonHost = (websites: readonly (string | null)[]): string => {
+export const amazonHost = (websites: readonly (string | null)[]): string =>
+  ordersHost(websites) ?? DEFAULT_HOST
+
+/** The Amazon store most of the owner's orders came from, or null when no order names one. */
+export const ordersHost = (websites: readonly (string | null)[]): string | null => {
   const counts = new Map<string, number>()
   for (const w of websites) {
     // Values that aren't a store ("panda01", the export's internal names) and nulls don't count.
     const host = storeHost(w)
     if (host !== null) counts.set(host, (counts.get(host) ?? 0) + 1)
   }
-  let best = DEFAULT_HOST
+  let best: string | null = null
   let most = 0
   // Map keeps first-seen order, so a tie goes to the store seen first.
   for (const [host, n] of counts) {
@@ -68,6 +56,50 @@ export const amazonHost = (websites: readonly (string | null)[]): string => {
 /** A product's page on that store. */
 export const productUrl = (host: string, asin: string): string =>
   `https://${safeHost(host)}/dp/${encodeURIComponent(asin)}`
+
+/** An order id as Amazon writes them ("111-2223334-4445556", "D01-…"). */
+const ORDER_ID = /^[A-Za-z0-9][A-Za-z0-9-]{4,39}$/
+
+/** An order's own page on that store, or null for an id that isn't one. */
+export const orderUrl = (host: string, orderId: string): string | null =>
+  ORDER_ID.test(orderId)
+    ? `https://${safeHost(host)}/gp/your-account/order-details?orderID=${encodeURIComponent(orderId)}`
+    : null
+
+/** The store's Buy Again page: the products the owner bought before, with today's prices. */
+export const buyAgainUrl = (host: string): string => `https://${safeHost(host)}/gp/buyagain`
+
+/** A search of the store for the owner's words. */
+export const searchUrl = (host: string, words: string): string =>
+  `https://${safeHost(host)}/s?k=${encodeURIComponent(words.trim()).replace(/%20/g, '+')}`
+
+/** Amazon's own picture hosts: public files, fetched by core with no session (ADR-0051). */
+export const PICTURE_HOSTS: ReadonlySet<string> = new Set([
+  'm.media-amazon.com',
+  'images-na.ssl-images-amazon.com',
+  'images-eu.ssl-images-amazon.com',
+  'images-fe.ssl-images-amazon.com',
+])
+
+/**
+ * A product picture's address at 96 px on its longest side, or null when it isn't on one of
+ * Amazon's picture hosts. Amazon sizes a picture by the modifier before its extension
+ * (`…/images/I/<id>._AC_UL320_.jpg`): it is swapped for `._SL96_`.
+ */
+export const pictureUrl = (src: string): string | null => {
+  let url: URL
+  try {
+    url = new URL(src)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:' || !PICTURE_HOSTS.has(url.hostname) || url.port !== '') return null
+  const m = /^(\/images\/[A-Za-z0-9/_+%-]+?)(?:\._[^/]*_)?\.(jpg|jpeg|png|webp)$/i.exec(
+    url.pathname,
+  )
+  if (m === null) return null
+  return `https://${url.hostname}${m[1] ?? ''}._SL96_.${(m[2] ?? 'jpg').toLowerCase()}`
+}
 
 /**
  * The add-to-cart link for every line, or null for none. The same ASIN twice is one line with

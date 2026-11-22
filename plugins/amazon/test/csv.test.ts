@@ -74,6 +74,7 @@ describe('parseOrderCsv', () => {
           currency: 'USD',
           status: 'Closed',
           website: 'Amazon.com',
+          totalMinor: null,
         },
       ],
       skipped: 0,
@@ -134,6 +135,7 @@ describe('parseOrderCsv', () => {
         currency: null,
         status: null,
         website: null,
+        totalMinor: null,
       },
     ])
   })

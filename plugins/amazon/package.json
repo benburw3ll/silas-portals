@@ -12,6 +12,7 @@
     "@silas/sdk": "workspace:*",
     "@silas/ui": "workspace:*",
     "drizzle-orm": "catalog:",
+    "parse5": "catalog:",
     "react": "catalog:",
     "zod": "catalog:"
   },

@@ -18,6 +18,8 @@ export interface ParsedLine {
   status: string | null
   /** The Website column ("Amazon.com"), or null. */
   website: string | null
+  /** What the line cost in all (the export's Total Owed: tax and shipping in), or null. */
+  totalMinor: number | null
 }
 
 export interface ParseResult {
@@ -211,6 +213,7 @@ export const parseOrderCsv = (text: string): ParseResult => {
     currency: column(header, 'Currency'),
     status: column(header, 'Order Status'),
     website: column(header, 'Website'),
+    total: column(header, 'Total Owed'),
   }
   if (col.orderId < 0 || col.asin < 0) throw new Error(NOT_ORDERS)
 
@@ -237,6 +240,7 @@ export const parseOrderCsv = (text: string): ParseResult => {
     const unitPriceMinor = toMinor(cell(row, col.price), currency)
     const status = cell(row, col.status)
     const website = cell(row, col.website)
+    const totalMinor = toMinor(cell(row, col.total), currency)
     // Amazon writes one row per shipment item: the same item in one order is one line.
     const key = `${orderId}\u0000${asin}`
     const seen = merged.get(key)
@@ -251,6 +255,7 @@ export const parseOrderCsv = (text: string): ParseResult => {
         currency,
         status,
         website,
+        totalMinor,
       })
     } else {
       seen.quantity += quantity
@@ -258,6 +263,7 @@ export const parseOrderCsv = (text: string): ParseResult => {
       seen.currency ??= currency
       seen.status ??= status
       seen.website ??= website
+      if (totalMinor !== null) seen.totalMinor = (seen.totalMinor ?? 0) + totalMinor
     }
   }
   return { lines: [...merged.values()], skipped }

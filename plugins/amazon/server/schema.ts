@@ -21,11 +21,51 @@ export const lines = sqliteTable(
     website: text('website'),
     orderedAt: text('ordered_at').notNull(),
     day: text('day').notNull(),
+    /** Where the line came from: `export` or `browser` (ADR-0051). The export corrects all. */
+    source: text('source').notNull().default('export'),
+    /** The product's picture, a blob id (ctx.blobs), or null. The same on every line of an ASIN. */
+    image: text('image'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
   (t) => [primaryKey({ columns: [t.orderId, t.asin] })],
 )
+
+/**
+ * One row per order (ADR-0051): its total, its status in the portal's words (ORDER_STATUSES),
+ * when it is expected and when it came. Never an address, a recipient, a payment method, a
+ * tracking number or a gift note.
+ */
+export const orders = sqliteTable('amazon_orders', {
+  orderId: text('order_id').primaryKey(),
+  orderedAt: text('ordered_at').notNull(),
+  day: text('day').notNull(),
+  /** The order's total in minor units, with its currency; null when the source had none. */
+  totalMinor: integer('total_minor'),
+  currency: text('currency'),
+  status: text('status').notNull(),
+  /** The owner's day it is expected, and the day it came; null when not known. */
+  expectedDay: text('expected_day'),
+  deliveredDay: text('delivered_day'),
+  /** The store's host ("www.amazon.co.uk"), or null when the source didn't say. */
+  store: text('store'),
+  /** Who first saw it: `export` or `browser`. */
+  source: text('source').notNull(),
+  /** When a source last said anything about it. */
+  seenAt: text('seen_at').notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+/**
+ * The portal's own small state, by key: when the browser was last read, what Amazon wants from
+ * the owner (the attention text), and the day's counters. Never a page, a URL or the owner's words.
+ */
+export const state = sqliteTable('amazon_state', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
 
 /** The basket: one row per product waiting for Amazon's cart. */
 export const basket = sqliteTable('amazon_basket', {

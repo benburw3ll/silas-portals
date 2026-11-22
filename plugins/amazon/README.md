@@ -1,20 +1,34 @@
 # Amazon
 
-The owner's Amazon orders, and a basket built from what they usually buy. "I need 5 broccoli" to Silas puts 5 of the broccoli product the owner has ordered most into the basket; the basket becomes one Amazon add-to-cart link, and the owner confirms on Amazon's own page. Nothing is ever bought here, and the portal never signs in to Amazon or reads its pages (ADR-0044). The orders come from Amazon's export. No AI: Silas turns the words into tool calls, and the portal's matching is deterministic.
+The owner's Amazon orders, what is on its way, and a basket built from what they usually buy. "I need 5 broccoli" to Silas puts 5 of the broccoli product the owner has ordered most into the basket; the basket becomes one Amazon add-to-cart link, and the owner confirms on Amazon's own page. Nothing is ever bought here. No AI: Silas turns the words into tool calls, and the portal's matching is deterministic.
+
+## Where the data comes from
+
+- **Amazon's export** (ADR-0044): the orders, years of them, and the correction for everything else. **New orders come from the export for now.** A fetch of Amazon's order list gets empty placeholders that Amazon's own scripts fill in after the page loads, so the portal can't read orders from it; how the order pages are read is the owner's call and isn't made yet (ADR-0051, "Found on the first look").
+- **The owner's own browser** (ADR-0051), once linked: the Silas extension fetches the store's pages that arrive whole, at a person's pace, with the browser's own cookies. Core never signs in to Amazon, never holds its session and never fetches a signed-in page itself. The page's HTML goes to the portal's reader (`server/pages.ts`), is parsed and dropped: never stored, never logged.
+- **Product pictures**: a small copy (96 px) of each product's picture, fetched once per ASIN from Amazon's public picture host by core's own fetch (no session), kept through `ctx.blobs`. A failure leaves the picture out.
+
+What is kept: the order id, the time, the ASIN, the product name, the quantity, the price of one and the status of each line; per order its total, its status, the day it is expected and the day it came; a picture per product. **Never kept:** an address, a recipient, a payment method, a tracking number or a gift note, from the export or a page.
 
 ## Setting it up
 
-Amazon has no API for a shopper's own orders, so the orders come from Amazon's own export:
+There are two ways in, and either makes the portal `ready`:
 
-1. On Amazon, open **Account > Request your data** (Privacy Central), choose **Your Orders** and submit. Amazon emails a download link, usually within a few days.
-2. Unzip it and find `Retail.OrderHistory.1/Retail.OrderHistory.1.csv` (a long history has `.2`, `.3` and so on).
-3. In the Amazon portal, choose **Import** and pick the file (or several). The widget sends a large file in pieces.
+1. **Link a browser** (`docs/browser-link.md`): on the hub's Settings page press **Link a browser**, load the Silas extension, and in its menu **Allow** your Amazon store. The store read is the one most of your orders came from; with no orders yet, pick it on the hub's Portals page (the master's **Amazon store**).
+2. **Import the export**, for your orders:
+   1. On Amazon, open **Account > Request your data** (Privacy Central), choose **Your Orders** and submit. Amazon emails a download link, usually within a few days.
+   2. Unzip it and find `Retail.OrderHistory.1/Retail.OrderHistory.1.csv` (a long history has `.2`, `.3` and so on).
+   3. In the Amazon portal, choose **Import** and pick the file (or several). The widget sends a large file in pieces.
 
-Importing again later is safe: a line already imported is updated, never doubled. Until the first import the portal's state is `needs-setup` with that step, and Silas gets none of its tools.
+Importing again later is safe: a line already imported is updated, never doubled. Until either is done the portal's state is `needs-setup` and names both ways in.
 
-Only the order id, the date, the ASIN, the product name, the quantity, the price of one and the order status are kept. The export's addresses, payment method, tracking numbers and gift columns are never read.
+## States
 
-### If you had connected Gmail
+- `needs-setup`, naming both ways in, until anything was imported or read; while Amazon wants a sign-in, the step is "Sign in to Amazon in your browser".
+- `ready` once anything was imported or read through the browser.
+- **Attention**: a sign-in page or a robot check stops the reading at once and shows "Sign in to Amazon in your browser"; the portal never tries to get past one, and the next good read clears it. A page that doesn't read as the page it should be shows "Amazon changed its pages" until the reader is fixed by a core install.
+
+## If you had connected Gmail
 
 The portal no longer reads Amazon's order emails (ADR-0051 supersedes ADR-0047): Amazon stopped naming products in them. Its stored Google client and Gmail tokens are deleted at the portal's first state check after the update, and its two tables are dropped. If you had connected it:
 
@@ -36,7 +50,9 @@ The add-to-cart link is Amazon's add-to-cart form, `https://<store>/gp/aws/cart/
 | Name                 | What                                                                                                                                                               |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `amazon.overview`    | Counts, the date range, when the order lines last changed, the 10 products bought most and the basket. A tool.                                                     |
-| `amazon.orders`      | The order lines, newest first, filtered by words in the name and by day. A tool.                                                                                   |
+| `amazon.orders`      | The order lines, newest first, filtered by words in the name and by day, each with its order's status and days. A tool.                                            |
+| `amazon.arriving`    | The orders on the way, soonest first, with their status, expected day and products; `today` adds the ones delivered today. A tool.                                 |
+| `amazon.refresh`     | Reads the store's pages again through the owner's browser now, and answers where the reading stands. A tool, not automatable; `may: ask`.                          |
 | `amazon.usual`       | The owner's products matching a few words, best match and most bought first. A tool.                                                                               |
 | `amazon.basket`      | The basket and its add-to-cart link. A tool.                                                                                                                       |
 | `amazon.basketAdd`   | Adds wishes (`{ query, quantity }`) to the basket, each matched to the owner's usual product; returns the matches, the unmatched and the link. A tool; `may: ask`. |
@@ -53,7 +69,7 @@ The add-to-cart link is Amazon's add-to-cart form, `https://<store>/gp/aws/cart/
 
 ## Telegram
 
-`/amazon` shows the basket and its link, with **Empty the basket**; with an empty basket it shows the products bought most. `/amazon clear` empties it.
+`/amazon` opens with what arrives today and tomorrow, then shows the basket and its link, with **Empty the basket**; with an empty basket it shows the products bought most. `/amazon clear` empties it.
 
 ## Silas
 
@@ -61,5 +77,7 @@ The manifest's keywords (order, cart, basket, groceries, shopping…) and the wo
 
 ## Data
 
-- `amazon_lines`: one row per product per order (the key is the order id and the ASIN), with the name, quantity, the price of one in minor units and its currency, the status, the export's Website value, when it was ordered and the owner's day. Sensitivity: `finance`.
+- `amazon_lines`: one row per product per order (the key is the order id and the ASIN), with the name, quantity, the price of one in minor units and its currency, the status, the export's Website value, when it was ordered and the owner's day, where it came from (`export` or `browser`) and the product's picture (a blob id). Sensitivity: `finance`.
+- `amazon_orders`: one row per order, with its total, its status in the portal's words (`ordered`, `shipped`, `out-for-delivery`, `delivered`, `cancelled`, `returned`, `unknown`), the day it is expected and the day it came, the store and its source. The export fills it on import (the total from Total Owed; an exported order is delivered, cancelled or returned, never on the way). Sensitivity: `finance`.
+- `amazon_state`: when the browser was last read, the attention text and the day's counters. Never a page, a URL or the owner's words.
 - `amazon_basket`: one row per product waiting for the cart, with its amount and the words it came from. Sensitivity: `finance`.

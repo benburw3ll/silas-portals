@@ -4,9 +4,11 @@
 // from each field's .describe(): say what an action returns or changes, and when to use it.
 //
 // Where the data comes from: Amazon has no API for a shopper's own orders, so the owner imports
-// the "Your Orders" CSV from Amazon's "Request your data" export (amazon.import). The cart is
-// never filled by the app: the basket becomes an Amazon add-to-cart link, and the owner confirms
-// on Amazon's own page. Nothing is ever bought here.
+// the "Your Orders" CSV from Amazon's "Request your data" export (amazon.import). With a browser
+// linked (ADR-0051), the owner's own browser fetches the pages that arrive whole (Buy Again,
+// search); the order pages don't, so orders come from the export until the owner decides how
+// those are read. The cart is never filled by the app: the basket becomes an Amazon add-to-cart
+// link, and the owner confirms on Amazon's own page. Nothing is ever bought here.
 import { defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
@@ -24,6 +26,30 @@ export const Price = z
   })
   .nullable()
 
+/** An order's status in the portal's words, whatever words the source used. */
+export const ORDER_STATUSES = [
+  'ordered',
+  'shipped',
+  'out-for-delivery',
+  'delivered',
+  'cancelled',
+  'returned',
+  'unknown',
+] as const
+export const OrderStatus = z
+  .enum(ORDER_STATUSES)
+  .describe(
+    'Where the order stands: ordered, shipped, out-for-delivery, delivered, cancelled, returned or unknown.',
+  )
+export type OrderStatus = z.infer<typeof OrderStatus>
+
+/** A product picture the portal keeps (ctx.blobs): amazon.picture answers its bytes. */
+export const PictureId = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/)
+  .nullable()
+  .describe('The id of the product picture the portal keeps, or null when it has none.')
+
 /** One line of one order, as imported. */
 export const OrderLine = z.object({
   orderId: z.string().describe("Amazon's order id."),
@@ -34,8 +60,54 @@ export const OrderLine = z.object({
   quantity: z.int().min(1),
   unitPrice: Price.describe('The price of one, when the export had it.'),
   status: z.string().nullable().describe('The order status, such as Closed or Cancelled.'),
+  orderStatus: OrderStatus.nullable().describe("The whole order's status, when the portal has it."),
+  expectedDay: z.iso
+    .date()
+    .nullable()
+    .describe("The owner's day the order is expected, when known."),
+  deliveredDay: z.iso.date().nullable().describe("The owner's day the order came, when known."),
+  image: PictureId,
 })
 export type OrderLine = z.infer<typeof OrderLine>
+
+/** One product of an order on the way. */
+export const ArrivingItem = z.object({
+  asin: Asin,
+  name: z.string(),
+  quantity: z.int().min(1),
+  image: PictureId,
+})
+
+/** An order not yet delivered or cancelled. */
+export const ArrivingOrder = z.object({
+  orderId: z.string(),
+  status: OrderStatus,
+  expectedDay: z.iso
+    .date()
+    .nullable()
+    .describe("The owner's day it is expected, when Amazon gave one."),
+  deliveredDay: z.iso
+    .date()
+    .nullable()
+    .describe('The day it came: only on an order delivered today.'),
+  items: z.array(ArrivingItem),
+})
+export type ArrivingOrder = z.infer<typeof ArrivingOrder>
+
+/** The owner's browser as the portal reads Amazon through it (ADR-0051). */
+export const Source = z.object({
+  linked: z.boolean().describe('Whether a browser is linked to this home.'),
+  away: z.boolean().describe('Whether the linked browser is closed now.'),
+  allowed: z
+    .boolean()
+    .describe("Whether the owner allowed the store's site in the Silas extension."),
+  readAt: z.iso.datetime().nullable().describe('When a page was last read through the browser.'),
+  attention: z
+    .enum(['Sign in to Amazon in your browser', 'Amazon changed its pages'])
+    .nullable()
+    .describe('What Amazon wants from the owner before the next read, or null.'),
+})
+export type Source = z.infer<typeof Source>
 
 /** One product the owner has bought, with how often: what "usual" ranks. */
 export const Usual = z.object({
@@ -103,7 +175,41 @@ export const overview = defineAction({
     importedAt: z.iso.datetime().nullable().describe('When the order lines last changed.'),
     top: z.array(Usual).describe('The most bought products, most first, at most 10.'),
     basket: Basket,
+    arriving: z.int().min(0).describe('How many orders are on the way.'),
+    source: Source,
+    store: z
+      .string()
+      .nullable()
+      .describe(
+        'The Amazon store read and linked to ("www.amazon.co.uk"), or null when not known yet.',
+      ),
   }),
+})
+
+export const arriving = defineAction({
+  name: 'amazon.arriving',
+  label: 'Show what is arriving',
+  description:
+    'What is on its way from Amazon: the orders not yet delivered or cancelled, soonest first, each with its status, the day it is expected and its products. Call it when the owner asks what is arriving, when a delivery comes, or whether something has shipped.',
+  input: z.object({
+    today: z.boolean().default(false).describe('Also the orders delivered today. Leave out.'),
+  }),
+  output: z.object({ orders: z.array(ArrivingOrder) }),
+})
+
+export const refresh = defineAction({
+  name: 'amazon.refresh',
+  label: 'Read Amazon again',
+  description:
+    "Reads the owner's Amazon pages again through their own browser now, at a person's pace, and answers where the reading stands. Call it when the owner asks to refresh or update Amazon.",
+  input: z.object({}),
+  output: z.object({
+    pages: z.int().min(0).describe('How many pages were read.'),
+    source: Source,
+    note: z.string().nullable().describe('Why nothing more was read, in plain words, or null.'),
+  }),
+  mutates: true,
+  automatable: false,
 })
 
 export const orders = defineAction({

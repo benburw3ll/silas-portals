@@ -53,6 +53,12 @@ const fullBasket: Basket = {
   cartUrl: CART,
 }
 
+const reading = {
+  arriving: 0,
+  source: { linked: false, away: false, allowed: false, readAt: null, attention: null },
+  store: 'www.amazon.com',
+}
+
 function overviewOf(basket: Basket): Overview {
   return {
     orders: 12,
@@ -62,6 +68,7 @@ function overviewOf(basket: Basket): Overview {
     importedAt: '2026-06-12T12:00:00.000Z',
     top: [broccoli, oatMilk],
     basket,
+    ...reading,
   }
 }
 
@@ -73,6 +80,7 @@ const empty: Overview = {
   importedAt: null,
   top: [],
   basket: emptyBasket,
+  ...reading,
 }
 
 let client: CoreClient | undefined
@@ -111,6 +119,10 @@ function core(start: Overview): MockCore {
           quantity: 2,
           unitPrice: { minor: 349, currency: 'USD' },
           status: 'Closed',
+          orderStatus: 'delivered' as const,
+          expectedDay: null,
+          deliveredDay: null,
+          image: null,
         },
       ],
       total: 20,

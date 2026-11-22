@@ -1,8 +1,10 @@
-// Amazon on the server: the order lines, the products the owner usually buys, and the basket
-// that becomes Amazon's add-to-cart link. Everything comes from ctx: ctx.now(), ctx.dayOf(),
-// ctx.emit(), ctx.db and ctx.secrets. It never signs in to Amazon, never fetches an Amazon page
-// and never buys: the order lines come from Amazon's own export, which the owner imports; the
-// owner confirms the cart on Amazon's own page.
+// Amazon on the server: the orders and their lines, what is arriving, the products the owner
+// usually buys, and the basket that becomes Amazon's add-to-cart link. Everything comes from ctx:
+// ctx.now(), ctx.dayOf(), ctx.emit(), ctx.db, ctx.secrets, ctx.blobs and ctx.browser. Core never
+// signs in to Amazon or holds its session: the owner's own browser fetches the pages that arrive
+// whole, when the owner linked it (ADR-0051), and the orders come from Amazon's own export until
+// the owner decides how the order pages are read. It never buys: the owner confirms the cart on
+// Amazon's own page.
 import {
   ActionError,
   defineCommand,
@@ -18,6 +20,7 @@ import {
 import { and, asc, count, countDistinct, desc, eq, gte, lt, max, min, sql, sum } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import {
+  arriving,
   Asin,
   basket,
   basketAdd,
@@ -28,6 +31,7 @@ import {
   importOrders,
   orders,
   overview,
+  refresh,
   updated,
   usual,
   type Basket,
@@ -36,15 +40,22 @@ import {
   type Usual,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { amazonHost, cartUrl, productUrl } from './cart.ts'
+import { amazonHost, cartUrl, ordersHost, productUrl, STORES } from './cart.ts'
 import { parseOrderCsv, type ParsedLine, type ParseResult } from './csv.ts'
 import { productTerms, rankUsual, type Product } from './match.ts'
-import { basket as basketRows, lines } from './schema.ts'
+import { arrivingCount, deliveredOn, exportOrderWrites, listArriving } from './orders.ts'
+import type { FetchPicture } from './pictures.ts'
+import { sourceView, STOP_TEXT, type SourceView } from './reading.ts'
+import { basket as basketRows, lines, orders as orderRows } from './schema.ts'
+import { attentionOf, readAtOf } from './state.ts'
 
 type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
 
-/** The one step that sets the portal up: the same words in its status, its errors and /amazon. */
-export const SET_UP_STEP = "Import Amazon's Your Orders export in the Amazon portal."
+/** The two ways in (ADR-0051): the words of the portal's status while it has nothing yet. */
+export const SET_UP_STEP =
+  "Link a browser on the hub's Settings page, or import Amazon's Your Orders export in the Amazon portal."
+/** What the actions that need orders say: orders come from the export for now. */
+export const IMPORT_STEP = "Import Amazon's Your Orders export in the Amazon portal."
 
 /**
  * The secrets the retired mail source left (ADR-0051 supersedes ADR-0047), by their short
@@ -124,10 +135,19 @@ const aggregate = (rows: readonly Row[]): Map<string, Product> => {
 /** What every read starts from: all lines, newest first, and the products the owner bought. */
 interface Shop {
   rows: Row[]
+  /** The store links go to: the one most orders came from, else the owner's pick, else amazon.com. */
   host: string
+  /** The store the browser reads: the one most orders came from, else the owner's pick, or null. */
+  store: string | null
   /** Products from lines that weren't cancelled, by ASIN. */
   bought: Map<string, Product>
   products: Product[]
+}
+
+/** The store the owner picked (the master's `store` want), as a host, or null. */
+const pickedStore = async (ctx: PluginContext): Promise<string | null> => {
+  const picked = (await ctx.wants()).store
+  return typeof picked === 'string' && STORES.has(picked) ? `www.${picked}` : null
 }
 
 const loadShop = async (ctx: PluginContext): Promise<Shop> => {
@@ -146,9 +166,11 @@ const loadShop = async (ctx: PluginContext): Promise<Shop> => {
     .from(lines)
     .orderBy(desc(lines.orderedAt), asc(lines.orderId), asc(lines.asin))
   const bought = aggregate(rows.filter((r) => !isCancelled(r.status)))
+  const store = ordersHost(rows.map((r) => r.website)) ?? (await pickedStore(ctx))
   return {
     rows,
-    host: amazonHost(rows.map((r) => r.website)),
+    host: store ?? amazonHost([]),
+    store,
     bought,
     products: [...bought.values()],
   }
@@ -253,7 +275,10 @@ const hasOrders = async (ctx: PluginContext): Promise<boolean> =>
       .limit(1)
   ).length > 0
 
-/** The portal master's daily line (ADR-0025): what was ordered that day, cancelled lines left out. */
+/**
+ * The portal master's daily line (ADR-0025): what was ordered that day, cancelled lines left out,
+ * and how many orders came.
+ */
 const dailyLine = async (day: string, ctx: PluginContext): Promise<string | null> => {
   const [r] = await ctx.db
     .select({ items: sum(lines.quantity), orders: countDistinct(lines.orderId) })
@@ -261,15 +286,23 @@ const dailyLine = async (day: string, ctx: PluginContext): Promise<string | null
     .where(and(eq(lines.day, day), notCancelled))
   const n = Number(r?.items ?? 0)
   const m = r?.orders ?? 0
-  return m === 0
-    ? null
-    : `Ordered ${plural(n, 'item', 'items')} in ${plural(m, 'order', 'orders')}.`
+  const came = await deliveredOn(ctx, day)
+  const parts = [
+    ...(m === 0
+      ? []
+      : [`Ordered ${plural(n, 'item', 'items')} in ${plural(m, 'order', 'orders')}.`]),
+    ...(came === 0 ? [] : [`${plural(came, 'order', 'orders')} delivered.`]),
+  ]
+  return parts.length === 0 ? null : parts.join(' ')
 }
 
 /** LIKE's own characters, escaped with a backslash. */
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`)
 
-const toOrderLine = (r: typeof lines.$inferSelect): OrderLine => ({
+const toOrderLine = (
+  r: typeof lines.$inferSelect,
+  o: typeof orderRows.$inferSelect | null,
+): OrderLine => ({
   orderId: r.orderId,
   orderedAt: r.orderedAt,
   day: r.day,
@@ -278,32 +311,37 @@ const toOrderLine = (r: typeof lines.$inferSelect): OrderLine => ({
   quantity: r.quantity,
   unitPrice: price(r.unitPriceMinor, r.currency),
   status: r.status,
+  orderStatus: (o?.status as OrderLine['orderStatus'] | undefined) ?? null,
+  expectedDay: o?.expectedDay ?? null,
+  deliveredDay: o?.deliveredDay ?? null,
+  image: r.image,
 })
 
 // --- Writing order lines --------------------------------------------------------------------
 
-/** How strong a status from an email is: a later email may move a line up, never down. */
+/** How strong a status from a lesser source is: a later read may move a line up, never down. */
 const RANK: Record<string, number> = { Ordered: 1, Shipped: 2, Cancelled: 3 }
 const stronger = (a: string | null, b: string | null): string | null =>
   (RANK[b ?? ''] ?? 0) > (RANK[a ?? ''] ?? 0) ? b : a
-/** Whether an email's status moves a stored line: the same rule as the `mail` upsert's setWhere. */
+/** Whether a read's status moves a stored line: the same rule as the `browser` upsert's setWhere. */
 const movesUp = (stored: string | null, next: string | null): boolean =>
   (next === 'Cancelled' && !['cancelled', 'canceled'].includes((stored ?? '').toLowerCase())) ||
   (next === 'Shipped' && stored === 'Ordered')
 
 /**
  * The writes that store parsed order lines, one row per (order id, ASIN), how many are new and,
- * under `mail`, how many stored lines move to a stronger status (#963).
+ * under `browser`, how many stored lines move to a stronger status (#963).
  * A line the contract couldn't show back is skipped, not stored.
  * - `export`: the export is the full record, so it overwrites every field of a line it names.
- * - `mail`: an email never overwrites: a product already stored keeps its stored name (an
- *   email's may be cut short), an order already stored keeps its time, and a stored line only
- *   moves up from Ordered to Shipped, or to Cancelled.
+ * - `browser`: a page never overwrites: a product already stored keeps its stored name (a
+ *   page's may be cut short), an order already stored keeps its time, and a stored line only
+ *   moves up from Ordered to Shipped, or to Cancelled. No reader of the order pages uses it yet:
+ *   that waits on the owner (ADR-0051, "Found on the first look").
  */
 const lineWrites = async (
   ctx: PluginContext,
   parsed: readonly ParsedLine[],
-  policy: 'export' | 'mail',
+  policy: 'export' | 'browser',
 ) => {
   if (parsed.length === 0) return { writes: [], added: 0, moved: 0, stored: 0, skipped: 0 }
   const at = ctx.now().toISOString()
@@ -323,7 +361,7 @@ const lineWrites = async (
     }
     const key = `${l.orderId}\u0000${l.asin}`
     const prev = fresh.get(key)
-    if (policy === 'mail' && prev !== undefined) {
+    if (policy === 'browser' && prev !== undefined) {
       // The same line in two emails of one check: the first one's facts, the strongest status.
       prev.status = stronger(prev.status ?? null, l.status)
       if (prev.name === prev.asin && l.name.trim() !== '') prev.name = l.name.trim()
@@ -341,6 +379,7 @@ const lineWrites = async (
       website: l.website,
       orderedAt: when.toISOString(),
       day: ctx.dayOf(when),
+      source: policy,
       createdAt: at,
       updatedAt: at,
     })
@@ -356,7 +395,7 @@ const lineWrites = async (
     })
     .from(lines)
   const had = new Map(known.map((k) => [`${k.orderId}\u0000${k.asin}`, k.status]))
-  if (policy === 'mail') {
+  if (policy === 'browser') {
     const named = new Map<string, { name: string; at: string }>()
     const placed = new Map<string, { orderedAt: string; day: string }>()
     for (const k of known) {
@@ -373,7 +412,7 @@ const lineWrites = async (
   }
   const added = [...fresh.keys()].filter((k) => !had.has(k)).length
   const moved =
-    policy === 'mail'
+    policy === 'browser'
       ? [...fresh].filter(
           ([k, row]) => had.has(k) && movesUp(had.get(k) ?? null, row.status ?? null),
         ).length
@@ -410,12 +449,40 @@ const lineWrites = async (
 
 // --- /amazon --------------------------------------------------------------------------------
 
+const DAY_MS = 86_400_000
+
+/** "Example Oat Drink 1 L and 2 more": an order's first product and how many others. */
+const orderText = (items: readonly { name: string }[]): string => {
+  const [head, ...rest] = items
+  if (head === undefined) return 'An order'
+  return rest.length === 0 ? head.name : `${head.name} and ${String(rest.length)} more`
+}
+
+/** What arrives today and tomorrow, one line each, for /amazon's opening. */
+const arrivingLines = async (ctx: PluginContext): Promise<string[]> => {
+  const today = ctx.dayOf()
+  const tomorrow = ctx.dayOf(new Date(ctx.now().getTime() + DAY_MS))
+  const open = await listArriving(ctx, false)
+  const out: string[] = []
+  for (const [day, word] of [
+    [today, 'Arriving today'],
+    [tomorrow, 'Arriving tomorrow'],
+  ] as const) {
+    const due = open.filter((o) => o.expectedDay === day)
+    if (due.length > 0) out.push(`${word}: ${due.map((o) => orderText(o.items)).join('; ')}.`)
+  }
+  return out
+}
+
 const commandReply = async (arg: string, ctx: PluginContext): Promise<CommandReply> => {
   const shop = await loadShop(ctx)
-  if (shop.rows.length === 0) return { text: `**Amazon:** ${SET_UP_STEP}` }
+  const coming = await arrivingLines(ctx)
+  if (shop.rows.length === 0) {
+    return { text: [`**Amazon:** ${SET_UP_STEP}`, ...coming].join('\n') }
+  }
   const cleared = arg.trim().toLowerCase() === 'clear'
   const view = cleared ? await clearBasket(ctx, shop) : await basketView(ctx, shop)
-  const lead = cleared ? 'Emptied the basket. ' : ''
+  const lead = [...coming, ''].join(' ').trimStart() + (cleared ? 'Emptied the basket. ' : '')
   if (view.lines.length === 0 || view.cartUrl === null) {
     const top = mostBought(shop.products).slice(0, COMMAND_TOP)
     return {
@@ -454,9 +521,23 @@ export const forgetRetiredSecrets = async (ctx: PluginContext): Promise<string[]
   return gone
 }
 
-/** The portal's state (#206): needs setup until it has orders. */
-const portalStatus = async (ctx: PluginContext): Promise<PortalStatus> =>
-  (await hasOrders(ctx)) ? READY : needsSetup(SET_UP_STEP)
+/**
+ * The portal's state (#206): ready once anything was imported or read through the browser;
+ * until then it names both ways in, or what Amazon wants from the owner (a sign-in).
+ */
+const portalStatus = async (ctx: PluginContext): Promise<PortalStatus> => {
+  if ((await hasOrders(ctx)) || (await readAtOf(ctx)) !== null) return READY
+  return needsSetup((await attentionOf(ctx)) ?? SET_UP_STEP)
+}
+
+/** What the overview and the body show of the browser link and the store. */
+const sourceOf = async (ctx: PluginContext, shop: Shop): Promise<SourceView> =>
+  sourceView(ctx, shop.store)
+
+export interface AmazonOptions {
+  /** How product pictures are fetched from Amazon's picture host; the global fetch by default. */
+  fetchPicture?: FetchPicture
+}
 
 export function amazonPlugin() {
   /**
@@ -501,6 +582,9 @@ export function amazonPlugin() {
             .slice(0, OVERVIEW_TOP)
             .map((p) => toUsual(shop.host, p)),
           basket: await basketView(ctx, shop),
+          arriving: await arrivingCount(ctx),
+          source: await sourceOf(ctx, shop),
+          store: shop.store,
         }
       }),
 
@@ -513,17 +597,37 @@ export function amazonPlugin() {
         )
         const [total] = await ctx.db.select({ n: count() }).from(lines).where(where)
         const rows = await ctx.db
-          .select()
+          .select({ line: lines, order: orderRows })
           .from(lines)
+          .leftJoin(orderRows, eq(orderRows.orderId, lines.orderId))
           .where(where)
           .orderBy(desc(lines.orderedAt), asc(lines.orderId), asc(lines.asin))
           .limit(limit)
-        return { lines: rows.map(toOrderLine), total: total?.n ?? 0 }
+        return {
+          lines: rows.map((r) => toOrderLine(r.line, r.order)),
+          total: total?.n ?? 0,
+        }
+      }),
+
+      implement(arriving, async ({ today }, ctx) => ({ orders: await listArriving(ctx, today) })),
+
+      implement(refresh, async (_input, ctx) => {
+        const shop = await loadShop(ctx)
+        const before = await sourceOf(ctx, shop)
+        // The reads that exist run here, each at the browser's pace (#1019, #1020). The order
+        // pages aren't read: that waits on the owner (ADR-0051).
+        const note = !before.linked
+          ? STOP_TEXT['not-linked']
+          : before.away
+            ? STOP_TEXT.away
+            : 'Nothing to read yet: new orders come from the export.'
+        ctx.log.info({ pages: 0 }, 'refreshed')
+        return { pages: 0, source: await sourceOf(ctx, shop), note }
       }),
 
       implement(usual, async ({ query, limit }, ctx) => {
         const shop = await loadShop(ctx)
-        if (shop.rows.length === 0) throw new NotSetUpError(SET_UP_STEP)
+        if (shop.rows.length === 0) throw new NotSetUpError(IMPORT_STEP)
         const words = query.trim()
         const found = words === '' ? [] : rankUsual(words, shop.products, limit)
         return { products: found.map((p) => toUsual(shop.host, p)) }
@@ -533,7 +637,7 @@ export function amazonPlugin() {
 
       implement(basketAdd, async ({ items }, ctx) => {
         const shop = await loadShop(ctx)
-        if (shop.rows.length === 0) throw new NotSetUpError(SET_UP_STEP)
+        if (shop.rows.length === 0) throw new NotSetUpError(IMPORT_STEP)
         const matched: BasketLine[] = []
         const unmatched: string[] = []
         const adds = new Map<string, { name: string; quantity: number; query: string | null }>()
@@ -637,8 +741,9 @@ export function amazonPlugin() {
         }
         const at = ctx.now().toISOString()
         const { writes, added, stored, skipped } = await lineWrites(ctx, parsed.lines, 'export')
-        // The whole file lands, or none of it.
-        if (writes.length > 0) await ctx.db.batch(writes as Batch)
+        // The whole file lands, or none of it: its lines and its orders together.
+        const all = [...writes, ...exportOrderWrites(ctx, parsed.lines)]
+        if (all.length > 0) await ctx.db.batch(all as Batch)
         const counted = { added, updated: stored - added, skipped: skipped + parsed.skipped }
         ctx.log.info(counted, 'orders imported')
         const c = await emitUpdated(ctx)

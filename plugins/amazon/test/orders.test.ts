@@ -1,0 +1,223 @@
+// Orders as a whole (ADR-0051): the export fills them, a home from before gets them at the
+// migration, what is arriving is read from them, and the portal's state names both ways in.
+// Invented products, order ids and values only; browser orders are written straight into the
+// table, since no reader of Amazon's order pages exists yet (it waits on the owner).
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import type { ActionContract, PluginContext } from '@silas/sdk'
+import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
+import { describe, expect, it } from 'vitest'
+import type { z } from 'zod'
+import { arriving, importOrders, overview } from '../contract.ts'
+import { amazonPlugin, SET_UP_STEP } from '../server/index.ts'
+import { pageGood, readPage } from '../server/reading.ts'
+import { basket, lines, orders, state } from '../server/schema.ts'
+import { fixture } from './fixtures.ts'
+
+const NOW = new Date('2026-03-10T12:00:00.000Z')
+const plugin = amazonPlugin()
+
+const run = async <I extends z.ZodType, O extends z.ZodType>(
+  contract: ActionContract<I, O>,
+  input: z.input<I>,
+  ctx: PluginContext,
+): Promise<z.output<O>> => {
+  const found = plugin.actions.find((a) => a.contract === contract)
+  if (found === undefined) throw new Error(`no action ${contract.name}`)
+  return contract.output.parse(await found.run(contract.input.parse(input), ctx))
+}
+
+const home = (opts: FakeContextOptions = {}) =>
+  fakeContext({ now: NOW, db: testDb(plugin.migrations), ...opts })
+
+// Values the export holds that the portal must never keep.
+const PRIVATE = ['Zorbulon Lane 1', 'Example Card 0000', 'EXAMPLETRACK000', 'Example gift note']
+const HEADER =
+  'Website,Order ID,Order Date,Currency,Unit Price,Total Owed,ASIN,Quantity,Payment Instrument Type,Order Status,Shipping Address,Billing Address,Carrier Name & Tracking Number,Product Name,Gift Message'
+const csvRow = (order: string, asin: string, total: string, status: string, name: string) =>
+  [
+    'Amazon.com',
+    order,
+    '2026-03-01T15:00:00Z',
+    'USD',
+    '2.49',
+    total,
+    asin,
+    '1',
+    PRIVATE[1],
+    status,
+    PRIVATE[0],
+    PRIVATE[0],
+    PRIVATE[2],
+    name,
+    PRIVATE[3],
+  ].join(',')
+const CSV = [
+  HEADER,
+  csvRow('111-0000001-0000001', 'B0EXAMPLE1', '2.69', 'Closed', 'Example Oat Drink 1 L'),
+  csvRow('111-0000001-0000001', 'B0EXAMPLE2', '5.38', 'Closed', 'Example Phone Stand'),
+  csvRow('111-0000002-0000002', 'B0EXAMPLE3', '1.00', 'Cancelled', 'Example Dish Soap'),
+  '',
+].join('\n')
+
+const T = '2026-03-01T15:00:00.000Z'
+/** An order as a read of Amazon's pages would leave it. */
+const browserOrder = (
+  orderId: string,
+  status: string,
+  expectedDay: string | null,
+  deliveredDay: string | null = null,
+) => ({
+  orderId,
+  orderedAt: T,
+  day: '2026-03-01',
+  totalMinor: 499,
+  currency: 'USD',
+  status,
+  expectedDay,
+  deliveredDay,
+  store: 'www.amazon.com',
+  source: 'browser',
+  seenAt: T,
+  createdAt: T,
+  updatedAt: T,
+})
+const browserLine = (orderId: string, asin: string, name: string) => ({
+  orderId,
+  asin,
+  name,
+  quantity: 1,
+  unitPriceMinor: 249,
+  currency: 'USD',
+  status: null,
+  website: 'Amazon.com',
+  orderedAt: T,
+  day: '2026-03-01',
+  source: 'browser',
+  image: null,
+  createdAt: T,
+  updatedAt: T,
+})
+
+describe('orders', () => {
+  it('fills the orders from the export and keeps none of its private columns', async () => {
+    const fake = home()
+    await run(importOrders, { csv: CSV }, fake.ctx)
+    const rows = await fake.ctx.db.select().from(orders).orderBy(orders.orderId)
+    expect(rows.map((r) => [r.orderId, r.totalMinor, r.status, r.store, r.source])).toEqual([
+      ['111-0000001-0000001', 807, 'delivered', 'www.amazon.com', 'export'],
+      ['111-0000002-0000002', 100, 'cancelled', 'www.amazon.com', 'export'],
+    ])
+    // Every column of every table the portal has.
+    const kept = JSON.stringify([
+      await fake.ctx.db.select().from(lines),
+      rows,
+      await fake.ctx.db.select().from(state),
+      await fake.ctx.db.select().from(basket),
+    ])
+    for (const value of PRIVATE) expect(kept).not.toContain(value)
+    // An export never makes an order arrive.
+    expect((await run(arriving, {}, fake.ctx)).orders).toEqual([])
+  })
+
+  it('lists what is arriving soonest first, and the one delivered today with today', async () => {
+    const fake = home()
+    await fake.ctx.db
+      .insert(orders)
+      .values([
+        browserOrder('112-0000001-0000001', 'shipped', '2026-03-12'),
+        browserOrder('112-0000002-0000002', 'out-for-delivery', '2026-03-10'),
+        browserOrder('112-0000003-0000003', 'delivered', '2026-03-10', '2026-03-10'),
+        browserOrder('112-0000004-0000004', 'cancelled', null),
+      ])
+    await fake.ctx.db
+      .insert(lines)
+      .values([
+        browserLine('112-0000001-0000001', 'B0EXAMPLE1', 'Example Oat Drink 1 L'),
+        browserLine('112-0000002-0000002', 'B0EXAMPLE2', 'Example Phone Stand'),
+        browserLine('112-0000003-0000003', 'B0EXAMPLE3', 'Example Dish Soap'),
+      ])
+    const open = await run(arriving, {}, fake.ctx)
+    expect(open.orders.map((o) => [o.orderId, o.status, o.expectedDay])).toEqual([
+      ['112-0000002-0000002', 'out-for-delivery', '2026-03-10'],
+      ['112-0000001-0000001', 'shipped', '2026-03-12'],
+    ])
+    expect(open.orders[0]?.items).toEqual([
+      { asin: 'B0EXAMPLE2', name: 'Example Phone Stand', quantity: 1, image: null },
+    ])
+    const today = await run(arriving, { today: true }, fake.ctx)
+    expect(today.orders.map((o) => [o.orderId, o.deliveredDay])).toEqual([
+      ['112-0000002-0000002', null],
+      ['112-0000001-0000001', null],
+      ['112-0000003-0000003', '2026-03-10'],
+    ])
+    expect((await run(overview, {}, fake.ctx)).arriving).toBe(2)
+    expect(await plugin.knows?.dailyLine('2026-03-10', fake.ctx)).toBe('1 order delivered.')
+  })
+
+  it('gives a home from before its orders at the migration', async () => {
+    const from = fileURLToPath(new URL('../migrations/', import.meta.url))
+    const dir = mkdtempSync(join(tmpdir(), 'amazon-orders-'))
+    cpSync(from, dir, { recursive: true })
+    mkdirSync(join(dir, '20261122000000_seed'))
+    writeFileSync(
+      join(dir, '20261122000000_seed', 'migration.sql'),
+      [
+        `INSERT INTO amazon_lines VALUES ('111-0000009-0000009', 'B0EXAMPLE1', 'Example Oat Drink 1 L', 1, 249, 'USD', 'Closed', 'Amazon.com', '${T}', '2026-03-01', '${T}', '${T}');`,
+        `INSERT INTO amazon_lines VALUES ('111-0000008-0000008', 'B0EXAMPLE2', 'Example Phone Stand', 1, 999, 'USD', 'Cancelled', 'Amazon.com', '${T}', '2026-03-01', '${T}', '${T}');`,
+      ].join('\n'),
+    )
+    try {
+      const fake = fakeContext({ now: NOW, db: testDb(pathToFileURL(`${dir}/`)) })
+      const rows = await fake.ctx.db.select().from(orders).orderBy(orders.orderId)
+      expect(rows.map((r) => [r.orderId, r.status, r.source])).toEqual([
+        ['111-0000008-0000008', 'cancelled', 'export'],
+        ['111-0000009-0000009', 'delivered', 'export'],
+      ])
+      expect((await fake.ctx.db.select().from(lines)).map((l) => l.source)).toEqual([
+        'export',
+        'export',
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('the state and the browser', () => {
+  it('names both ways in, says when Amazon wants a sign-in, and is ready after a good read', async () => {
+    const page = { html: fixture('sign-in.html') }
+    const fake = home({
+      browser: { state: { linked: true, allowed: ['www.amazon.co.uk'] }, page: () => page },
+      wants: { store: 'amazon.co.uk' },
+    })
+    expect(await plugin.status?.(fake.ctx)).toEqual({ state: 'needs-setup', step: SET_UP_STEP })
+    const read = await readPage(fake.ctx, 'https://www.amazon.co.uk/gp/buyagain', 'buy-again')
+    expect(read).toEqual({ ok: false, stop: 'sign-in' })
+    expect(await plugin.status?.(fake.ctx)).toEqual({
+      state: 'needs-setup',
+      step: 'Sign in to Amazon in your browser',
+    })
+    const view = await run(overview, {}, fake.ctx)
+    expect(view.store).toBe('www.amazon.co.uk')
+    expect(view.source).toEqual({
+      linked: true,
+      away: false,
+      allowed: true,
+      readAt: null,
+      attention: 'Sign in to Amazon in your browser',
+    })
+    // A page of another shape: Amazon changed its pages.
+    page.html = fixture('changed.html')
+    expect(await readPage(fake.ctx, 'https://www.amazon.co.uk/gp/buyagain', 'buy-again')).toEqual({
+      ok: false,
+      stop: 'changed',
+    })
+    await pageGood(fake.ctx)
+    expect(await plugin.status?.(fake.ctx)).toEqual({ state: 'ready' })
+    expect((await run(overview, {}, fake.ctx)).source.attention).toBeNull()
+  })
+})

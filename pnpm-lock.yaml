@@ -218,6 +218,9 @@ catalogs:
     lefthook:
       specifier: 2.2.2
       version: 2.2.2
+    parse5:
+      specifier: 8.0.1
+      version: 8.0.1
     prettier:
       specifier: 3.9.10
       version: 3.9.10
@@ -572,6 +575,9 @@ importers:
       drizzle-orm:
         specifier: 'catalog:'
         version: 1.0.0-rc.5(@opentelemetry/api@1.10.0)(zod@4.6.7)
+      parse5:
+        specifier: 'catalog:'
+        version: 8.0.1
       react:
         specifier: 'catalog:'
         version: 19.3.1
