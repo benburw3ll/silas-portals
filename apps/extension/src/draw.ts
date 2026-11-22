@@ -18,8 +18,11 @@
 // text (core refuses it, `left-host`); the size cap is the fetch's.
 import { hostOf, MAX_PAGE_BYTES, originOf, type Answer } from './fetch.ts'
 
-/** The hello's protocol: 2 draws pages as well as fetching them (core's DRAWN_PROTOCOL). */
-export const PROTOCOL = 2
+/**
+ * The hello's protocol: 2 draws pages as well as fetching them (core's DRAWN_PROTOCOL); 3 also
+ * opens its own page for a site when core asks (core's OPEN_PROTOCOL, ADR-0053, open.ts).
+ */
+export const PROTOCOL = 3
 /** The whole drawn read, from opening the tab to reading it, inside core's 30 seconds. */
 export const DRAW_TIMEOUT_MS = 25_000
 /** How often the tab is looked at while it loads and draws. */

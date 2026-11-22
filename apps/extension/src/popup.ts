@@ -1,34 +1,36 @@
-// The extension's popup: linked or not, each host a portal declares with Allow or Remove and when
-// it last gave a page, and a Pause switch (core then answers `paused`). Allow asks through the
-// browser's own permission prompt, which only a press in the popup can open.
+// The extension's page (page.ts has its words). As the toolbar popup: linked or not, each host a
+// portal declares with Allow or Remove and when it last gave a page, and a Pause switch (core then
+// answers `paused`). Opened in a tab for one site (`?host=`, core's `open`, ADR-0053): that site
+// alone, with a big Allow, then its drawn switch, then "You can close this tab". Allow asks
+// through the browser's own permission prompt, which only a press on this page can open.
 //
 // A site a portal reads drawn (ADR-0052) gets, once allowed, one more switch, off until the owner
 // turns it on: "Read pages after the browser draws them". Turning it on asks the browser for
 // `scripting` from that click; turning it off stops drawn reads there, and the last one off gives
 // `scripting` back (the worker does that).
 import { originOf } from './fetch.ts'
-
-interface View {
-  connected: boolean
-  paused: boolean
-  hosts: {
-    host: string
-    allowed: boolean
-    lastFetchedAt: string | null
-    drawnDeclared: boolean
-    drawnOn: boolean
-  }[]
-}
-
-/** The switch's words: what drawn reading is, in one sentence. */
-const DRAWN_LABEL = 'Read pages after the browser draws them'
-const DRAWN_SENTENCE =
-  'The extension opens the page in a background tab of its own, reads its text once the browser drew it and closes the tab; it still never clicks, types or posts.'
+import {
+  DRAWN_LABEL,
+  DRAWN_SENTENCE,
+  hostOfPage,
+  hostPage,
+  isView,
+  NOT_LINKED,
+  STARTING,
+  type View,
+} from './page.ts'
 
 const root = document.getElementById('root')
+const onlyHost = hostOfPage(location.search)
 
-async function ask(message: object): Promise<View> {
-  return (await chrome.runtime.sendMessage(message)) as View
+/** The worker's view, or undefined while it gives none (it is starting). */
+async function ask(message: object): Promise<View | undefined> {
+  try {
+    const answer: unknown = await chrome.runtime.sendMessage(message)
+    return isView(answer) ? answer : undefined
+  } catch {
+    return undefined
+  }
 }
 
 function el(tag: string, text?: string): HTMLElement {
@@ -60,18 +62,43 @@ function drawnSwitch(host: string, on: boolean): HTMLElement {
   return box
 }
 
-async function render(view?: View): Promise<void> {
-  const v = view ?? (await ask({ type: 'view' }))
-  if (root === null) return
-  root.replaceChildren()
-  root.append(
-    el(
-      'p',
-      v.connected
-        ? 'Linked to Silas Portals.'
-        : 'Not linked: run "cli browser link" on the hub, or link it on the hub\'s Settings page.',
-    ),
-  )
+/** The worker gave no answer: say so, with Try again. */
+function starting(): HTMLElement[] {
+  const again = el('button', 'Try again')
+  again.addEventListener('click', () => void render())
+  return [el('p', STARTING), again]
+}
+
+/** The page for one site, opened in a tab by core's `open`. */
+function onePage(v: View | undefined, host: string): HTMLElement[] {
+  const page = hostPage(v, host)
+  const all = document.createElement('a')
+  all.href = 'popup.html'
+  all.textContent = 'All sites'
+  all.className = 'all'
+  if (page.kind === 'starting') return starting()
+  if (page.kind === 'unknown') return [el('p', page.text), all]
+  const out: HTMLElement[] = []
+  if (page.kind === 'ask') {
+    out.push(el('h1', page.title), ...page.lines.map((line) => el('p', line)))
+    const allow = el('button', page.allow)
+    allow.className = 'big'
+    allow.addEventListener('click', () => {
+      void chrome.permissions.request({ origins: [originOf(host)] }).then(() => render())
+    })
+    out.push(allow)
+  } else {
+    out.push(el('h1', page.title))
+    if (page.drawn !== null) out.push(drawnSwitch(host, page.drawn.on))
+    out.push(el('p', page.done))
+  }
+  if (page.note !== null) out.push(el('p', page.note))
+  out.push(all)
+  return out
+}
+
+/** Every site, as the toolbar popup shows it. */
+function fullList(v: View): HTMLElement[] {
   const list = el('ul')
   for (const h of v.hosts) {
     const row = el('li')
@@ -90,12 +117,20 @@ async function render(view?: View): Promise<void> {
     list.append(row)
   }
   if (v.hosts.length === 0) list.append(el('li', 'No portal asks for a page yet.'))
-  root.append(list)
   const pause = el('button', v.paused ? 'Resume' : 'Pause')
   pause.addEventListener('click', () => {
     void ask({ type: 'pause', paused: !v.paused }).then((next) => render(next))
   })
-  root.append(pause)
+  return [el('p', v.connected ? 'Linked to Silas Portals.' : NOT_LINKED), list, pause]
 }
 
+async function render(view?: View): Promise<void> {
+  const v = view ?? (await ask({ type: 'view' }))
+  if (root === null) return
+  root.replaceChildren(
+    ...(onlyHost !== null ? onePage(v, onlyHost) : v === undefined ? starting() : fullList(v)),
+  )
+}
+
+if (onlyHost !== null) document.body.classList.add('page')
 void render()
