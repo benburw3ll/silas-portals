@@ -5,11 +5,27 @@ export const manifest = defineManifest({
   name: 'To-do',
   version: '0.1.0',
   description:
-    'An ADHD-friendly to-do list: colour-coded areas, one task at a time on a timer, photos turned into tips and tasks, and patterns from what you did.',
+    'An ADHD-friendly to-do list in categories: add tasks, tell Silas what you are starting and when you are done and it times and logs it, see what you finished, turn photos into tasks, and patterns from what you did.',
   apiVersion: SDK_API_VERSION,
   // Words besides the name that mean this portal; the owner's area names come from `terms`.
   // Never a word another portal owns (Presence has "home").
-  keywords: ['list', 'task', 'chore', 'timer', 'do next', 'focus', 'todo', 'to-do'],
+  // "going to start ..." and "done" are how the owner opens and closes an untimed block by chat.
+  keywords: [
+    'list',
+    'task',
+    'chore',
+    'timer',
+    'do next',
+    'focus',
+    'todo',
+    'to-do',
+    'category',
+    'going to start',
+    'about to start',
+    'starting',
+    'done',
+    'finished',
+  ],
   // The light automations (server/automations.ts, shipped off) set a room through the lights
   // portal when a block or a break starts, and list its rooms for their room setting.
   uses: ['hue.apply', 'hue.rooms'],
@@ -30,9 +46,10 @@ export const manifest = defineManifest({
       catalog: [
         "The owner's to-do areas, each with a colour, and the open tasks in them",
         'Repeating chores and when each comes back',
-        'The running timer: the task, its length and when it ends',
+        'The running timer: the task, when it started, and its length and end when it has one',
         "Today's lanes: the areas the rotation draws from today",
         'Every timed block, work or break, and how it ended',
+        'Every past task: the ones done and the ones dropped, with their category and day',
         'Tasks put off on several days, on the Stuck shelf',
         'Notes on how the owner works best',
       ],

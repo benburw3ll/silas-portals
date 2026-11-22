@@ -7,6 +7,7 @@ import { randomUUIDv7 } from 'node:crypto'
 import {
   added,
   AREA_COLORS,
+  DEFAULT_AREA_NAME,
   MAX_AREAS,
   taskDone,
   updated,
@@ -31,6 +32,9 @@ export function changed(ctx: PluginContext): void {
   ctx.emit(updated, { at: ctx.now().toISOString() })
 }
 
+/** A done or dropped task asked to do what only an open one can. */
+export const notOpen = () =>
+  new ActionError('task_not_open', 'That task is not on the list. Put it back first.', 409)
 const notFound = () =>
   new ActionError('not_found', 'No task with that id. Read the board first.', 404)
 
@@ -46,12 +50,13 @@ export function toTask(row: TaskRow, today: string): Task {
     note: row.note,
     repeatDays: row.repeatDays,
     notBefore: row.notBefore,
-    status: row.status === 'done' ? 'done' : 'open',
+    status: row.status === 'done' ? 'done' : row.status === 'dropped' ? 'dropped' : 'open',
     notNowToday: row.notNowOn === today,
     stuck: row.stuck !== 0,
     source: row.source as TaskSource,
     createdAt: row.createdAt,
     doneAt: row.doneAt,
+    droppedAt: row.droppedAt,
   }
 }
 
@@ -79,6 +84,7 @@ export function toSession(row: SessionRow): Session {
     endedAt: row.endedAt,
     outcome: row.outcome as Session['outcome'],
     timeUpAt: row.timeUpAt,
+    untimed: row.untimed !== 0,
   }
 }
 
@@ -287,6 +293,20 @@ async function areaIdOf(ctx: PluginContext, ref: string | null | undefined) {
     : (await resolveArea(ctx, ref)).id
 }
 
+const hasArea = (ref: string | null | undefined) =>
+  ref !== undefined && ref !== null && ref.trim() !== ''
+
+/**
+ * The category of a new task that named none: "Other", made the first time. Null only when the
+ * areas are full and none is called Other, so adding a task never fails over its category.
+ */
+async function otherAreaId(ctx: PluginContext): Promise<string | null> {
+  const list = await allAreas(ctx)
+  const found = list.find((a) => sameName(a.name, DEFAULT_AREA_NAME))
+  if (found !== undefined) return found.id
+  return list.length >= MAX_AREAS ? null : (await resolveArea(ctx, DEFAULT_AREA_NAME)).id
+}
+
 /** Adds tasks in one batch, in the order given (each a millisecond apart, so the order holds). */
 export async function addTasks(
   ctx: PluginContext,
@@ -300,7 +320,7 @@ export async function addTasks(
     rows.push({
       id: randomUUIDv7(),
       title: cleanTitle(t.title),
-      areaId: await areaIdOf(ctx, t.area),
+      areaId: hasArea(t.area) ? await areaIdOf(ctx, t.area) : await otherAreaId(ctx),
       minutes: t.minutes ?? null,
       note: t.note?.trim() ?? '',
       repeatDays: t.repeatDays ?? null,
@@ -314,6 +334,7 @@ export async function addTasks(
       createdAt: at,
       updatedAt: at,
       doneAt: null,
+      droppedAt: null,
     })
   }
   const [first, ...rest] = rows.map((r) => ctx.db.insert(tasks).values(r))
@@ -373,6 +394,7 @@ export async function completeTask(
 ): Promise<{ task: TaskRow; repeat: TaskRow | null }> {
   const row = await mustTask(ctx, id)
   if (row.status === 'done') return { task: row, repeat: null }
+  if (row.status === 'dropped') throw notOpen()
   const at = ctx.now().toISOString()
   const repeat: TaskRow | null =
     row.repeatDays === null
@@ -423,7 +445,7 @@ export async function reopenTask(ctx: PluginContext, id: string): Promise<TaskRo
         and(eq(tasks.status, 'open'), eq(tasks.createdAt, row.doneAt), eq(tasks.title, row.title)),
       )
   }
-  return await save(ctx, id, { status: 'open', doneAt: null })
+  return await save(ctx, id, { status: 'open', doneAt: null, droppedAt: null })
 }
 
 /**
@@ -444,17 +466,29 @@ export async function snoozeTask(ctx: PluginContext, id: string, until?: string)
 /** "Not now" (rotation.ts has the rules). */
 export async function skipTask(ctx: PluginContext, id: string): Promise<TaskRow> {
   const row = await mustTask(ctx, id)
-  if (row.status !== 'open') throw new ActionError('task_done', 'That task is already done.', 409)
+  if (row.status !== 'open') throw notOpen()
   const today = ctx.dayOf()
   const next = notNow({ ...row, stuck: row.stuck !== 0 }, today, addDays(today, 1))
   ctx.log.info({ task: row.id, stuck: next.stuck }, 'task put off')
   return await save(ctx, id, { ...next, stuck: next.stuck ? 1 : 0 })
 }
 
-export async function deleteTask(ctx: PluginContext, id: string): Promise<boolean> {
-  const gone = await ctx.db.delete(tasks).where(eq(tasks.id, id)).returning({ id: tasks.id })
-  if (gone.length === 0) return false
-  ctx.log.info({ task: id }, 'task deleted')
+/**
+ * Takes a task off the list. An open one is kept as dropped, so the history shows what was let
+ * go and reopen can put it back; one already done or dropped is deleted from the history.
+ */
+export async function dropTask(ctx: PluginContext, id: string): Promise<boolean> {
+  const at = ctx.now().toISOString()
+  const dropped = await ctx.db
+    .update(tasks)
+    .set({ status: 'dropped', droppedAt: at, stuck: 0, updatedAt: at })
+    .where(and(eq(tasks.id, id), eq(tasks.status, 'open')))
+    .returning({ id: tasks.id })
+  if (dropped.length === 0) {
+    const gone = await ctx.db.delete(tasks).where(eq(tasks.id, id)).returning({ id: tasks.id })
+    if (gone.length === 0) return false
+  }
+  ctx.log.info({ task: id, kept: dropped.length > 0 }, 'task dropped')
   changed(ctx)
   return true
 }

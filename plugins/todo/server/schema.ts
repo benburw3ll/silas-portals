@@ -29,7 +29,7 @@ export const tasks = sqliteTable(
     repeatDays: integer('repeat_days'),
     /** Resting until this owner day (YYYY-MM-DD). */
     notBefore: text('not_before'),
-    /** 'open' or 'done'. */
+    /** 'open', 'done' or 'dropped' (taken off the list, kept for the history). */
     status: text('status').notNull(),
     /** The owner day of the last "Not now", and how many there were that day. */
     notNowOn: text('not_now_on'),
@@ -43,6 +43,8 @@ export const tasks = sqliteTable(
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
     doneAt: text('done_at'),
+    /** When it was dropped; null unless its status is 'dropped'. */
+    droppedAt: text('dropped_at'),
   },
   (t) => [index('todo_tasks_status').on(t.status)],
 )
@@ -69,6 +71,12 @@ export const sessions = sqliteTable(
     timeUpAt: text('time_up_at'),
     /** When the overtime check-in went out. */
     overAt: text('over_at'),
+    /**
+     * 1 for a block with no set length: it counts up until it is stopped. While it runs, its
+     * planned minutes and end are only the cap a forgotten one ends at; once ended, they are
+     * what it actually took.
+     */
+    untimed: integer('untimed').notNull().default(0),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },

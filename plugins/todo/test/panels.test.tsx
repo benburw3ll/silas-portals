@@ -51,6 +51,7 @@ const task = (id: string, title: string, over: Partial<Task> = {}): Task => ({
   source: 'widget',
   createdAt: AT,
   doneAt: null,
+  droppedAt: null,
   ...over,
 })
 

@@ -1,9 +1,10 @@
-// To-do's widget (#943): one task at a time on a timer. It reads todo.board (again on every
-// todo.updated) and lays the same parts out for its width. Narrow (a ~360 px body), most important
-// first: the Now card, up next, quick add, today's trail, one finding, then folds for all tasks,
-// the Stuck shelf, photo to list and the areas. From 520 px (the console's pane) two columns: the
-// timer side and the list. On the portal's page three: the timer side with a ring, the list and
-// the Stuck shelf, then patterns and the areas. The console card is `cards.card` (ui/card.tsx).
+// To-do's widget (#943): a list first, with a timer for the one task in hand. It reads todo.board
+// (again on every todo.updated) and lays the same parts out for its width, adding always first.
+// Narrow (a ~360 px body): add a task, the timer card, the tasks by category, the numbers in one
+// line, one finding, then folds for the Stuck shelf, the past tasks, the categories and photo to
+// list. From 520 px (the console's pane) two columns: adding, the timer and the numbers; then the
+// list and its folds. On the portal's page three: the same two, then patterns and the categories.
+// The console card is `cards.card` (ui/card.tsx).
 import { useConnection, useOwner } from '@silas/sdk/react'
 import { COMPACT_STATE_TEXT, Num, StaleBadge, useWidgetPage, WidgetFrame } from '@silas/ui'
 import type { CSSProperties, ReactNode } from 'react'
@@ -12,12 +13,13 @@ import { manifest } from '../manifest.ts'
 import { AreasPanel } from './areas.tsx'
 import { TimerCard } from './card.tsx'
 import { useBoard, useWidth } from './hooks.ts'
-import { Fold, listed, QuickAdd, StuckShelf, stuckOf, TaskList } from './list.tsx'
-import { NowCard, Today, UpNext } from './now.tsx'
+import { AddTask, Fold, listed, StuckShelf, stuckOf, TaskList } from './list.tsx'
+import { NowCard, Today } from './now.tsx'
+import { Numbers, PastTasks } from './numbers.tsx'
 import { FindingCard, PatternsPanel } from './patterns.tsx'
 import { PhotoPanel } from './photo.tsx'
 import { heading, muted, stack } from './styles.ts'
-import { blocksWord, durationWords, timeOfDay, workBlocks } from './time.ts'
+import { timeOfDay } from './time.ts'
 
 /** Two columns from this body width (the console's pane is 656). */
 const TWO_FROM = 520
@@ -39,34 +41,43 @@ function Part(props: { title: string; count?: number; children: ReactNode }) {
 
 function Body({ b, cols, timeZone }: { b: Board; cols: 1 | 2 | 3; timeZone: string | undefined }) {
   const stuck = stuckOf(b).length
+  const adding = <AddTask b={b} />
+  const now = <NowCard b={b} wide={cols > 1} ring={cols === 3} timeZone={timeZone} />
   const finding =
     b.finding === null ? null : <FindingCard finding={b.finding} areas={b.areas} tasks={b.tasks} />
+  const tasks = (
+    <Part title="Tasks" count={listed(b).length}>
+      <TaskList b={b} />
+    </Part>
+  )
+  const shelf = stuck > 0 && (
+    <Part title="Stuck" count={stuck}>
+      <StuckShelf b={b} />
+    </Part>
+  )
+  const past = <Fold label="Done and dropped">{() => <PastTasks areas={b.areas} />}</Fold>
+  const categories = (
+    <Fold label="Categories" count={b.areas.length}>
+      {() => <AreasPanel areas={b.areas} />}
+    </Fold>
+  )
   const photo = (
     <Fold label="Photo to list">{(close) => <PhotoPanel areas={b.areas} onDone={close} />}</Fold>
   )
-  const now = <NowCard b={b} wide={cols > 1} ring={cols === 3} timeZone={timeZone} />
 
   if (cols === 1)
     return (
       <div style={stack(16)} data-col="only">
+        {adding}
         {now}
-        <UpNext b={b} count={1} />
-        <QuickAdd b={b} />
-        <Today b={b} />
+        {tasks}
+        {shelf}
+        <Numbers areas={b.areas} wide={false} />
         {finding}
         <div style={stack(0)}>
-          <Fold label="All tasks" count={listed(b).length}>
-            {() => <TaskList b={b} grouped={false} />}
-          </Fold>
-          {stuck > 0 && (
-            <Fold label="Stuck" count={stuck}>
-              {() => <StuckShelf b={b} />}
-            </Fold>
-          )}
+          {past}
+          {categories}
           {photo}
-          <Fold label="Areas" count={b.areas.length}>
-            {() => <AreasPanel areas={b.areas} />}
-          </Fold>
         </div>
       </div>
     )
@@ -81,56 +92,47 @@ function Body({ b, cols, timeZone }: { b: Board; cols: 1 | 2 | 3; timeZone: stri
     alignItems: 'start',
     minWidth: 0,
   }
-  const tasks = (
-    <Part title="Tasks" count={listed(b).length}>
-      <TaskList b={b} grouped />
-    </Part>
-  )
-  const shelf = stuck > 0 && (
-    <Part title="Stuck" count={stuck}>
-      <StuckShelf b={b} />
-    </Part>
-  )
   if (cols === 2)
     return (
       <div style={columns}>
         <div style={stack(16)} data-col="timer">
+          {adding}
           {now}
-          <UpNext b={b} count={2} />
-          <QuickAdd b={b} />
-          <Today b={b} />
+          <Numbers areas={b.areas} wide />
           {finding}
-          {photo}
         </div>
         <div style={stack(18)} data-col="list">
           {tasks}
           {shelf}
-          <Fold label="Areas" count={b.areas.length}>
-            {() => <AreasPanel areas={b.areas} />}
-          </Fold>
+          <div style={stack(0)}>
+            {past}
+            {categories}
+            {photo}
+          </div>
         </div>
       </div>
     )
   return (
     <div style={columns}>
       <div style={stack(16)} data-col="timer">
+        {adding}
         {now}
-        <UpNext b={b} count={2} />
+        <Numbers areas={b.areas} wide />
         <Today b={b} />
-        <QuickAdd b={b} />
-        {photo}
       </div>
       <div style={stack(18)} data-col="list">
         {tasks}
         {shelf}
+        {past}
       </div>
       <div style={stack(18)} data-col="patterns">
         <Part title="Patterns">
           <PatternsPanel areas={b.areas} />
         </Part>
-        <Part title="Areas">
+        <Part title="Categories">
           <AreasPanel areas={b.areas} />
         </Part>
+        {photo}
       </div>
     </div>
   )
@@ -152,15 +154,17 @@ export default function Widget() {
       : 1
   const b = q.data
   const s = b?.running ?? null
-  const work = b === undefined ? 0 : workBlocks(b.today.blocks).length
+  const open = b === undefined ? 0 : listed(b).length + stuckOf(b).length
   const subtitle =
     s !== null
-      ? `${s.kind === 'break' ? 'Break' : 'Block'} until ${timeOfDay(s.endsAt, owner?.timeZone)}`
-      : b !== undefined && work > 0
-        ? `${blocksWord(work)} · ${durationWords(b.today.focusMinutes)} today`
-        : b === undefined
-          ? 'Loading…'
-          : 'One thing at a time'
+      ? s.untimed
+        ? `Timer since ${timeOfDay(s.startedAt, owner?.timeZone)}`
+        : `${s.kind === 'break' ? 'Break' : 'Timer'} until ${timeOfDay(s.endsAt, owner?.timeZone)}`
+      : b === undefined
+        ? 'Loading…'
+        : open === 0 && b.today.done === 0
+          ? 'One thing at a time'
+          : `${String(open)} open · ${String(b.today.done)} done today`
   return (
     <WidgetFrame
       family="glass"
