@@ -30,6 +30,7 @@ import {
 import { stageSnapshot } from '../src/backup/stage.ts'
 import { startCore } from '../src/core.ts'
 import { openDatabase, type Db } from '../src/db/client.ts'
+import { copyDatabase } from '../src/db/copy.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { doctor, syncedFolderOf } from '../src/ops/doctor.ts'
@@ -228,6 +229,36 @@ describe('a backup run', () => {
       'hourly',
       'weekly',
     ])
+  })
+
+  it('makes its snapshot while the live connection is inside a write transaction', async () => {
+    // The flaky empty-home failure: a job's transaction was open when the copy's first step ran,
+    // and node:sqlite rejected it with "not an error" instead of trying again.
+    db.sqlite.exec(
+      "BEGIN IMMEDIATE; UPDATE settings SET value = '\"mid-write\"' WHERE owner = 'example'",
+    )
+    const committed = new Promise<void>((resolve) =>
+      setTimeout(() => {
+        db.sqlite.exec('COMMIT')
+        resolve()
+      }, 60),
+    )
+    const run = await runBackup({ db, paths, key, log }, 'manual')
+    await committed
+    expect(run.outcome.made).toBe(true)
+  })
+
+  it('still fails, and leaves no copy, when the live connection stays busy writing', async () => {
+    db.sqlite.exec('BEGIN IMMEDIATE')
+    const file = join(home, 'copy.db')
+    try {
+      await expect(copyDatabase(db.sqlite, file, { waitsMs: [1, 1] })).rejects.toThrow(
+        'the database stayed busy with a write; the copy gave up after 3 tries',
+      )
+    } finally {
+      db.sqlite.exec('ROLLBACK')
+    }
+    expect(existsSync(file)).toBe(false)
   })
 
   it('takes an encrypted premigrate snapshot before core applies a migration', async () => {

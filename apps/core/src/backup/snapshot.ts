@@ -14,8 +14,9 @@ import { BLOB_ID, BLOB_TYPES, blobExtension, PLUGIN_ID, type BlobType } from '@s
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { backup, type DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
+import { copyDatabase } from '../db/copy.ts'
 import { APP_VERSION, BUILD } from '../version.ts'
 import { checkCopy } from './db-check.ts'
 import {
@@ -315,7 +316,7 @@ export async function makeSnapshot(input: SnapshotInput): Promise<SnapshotOutcom
   const copy = join(input.workDir, `${randomUUID()}.db`)
   try {
     const at = input.now()
-    await backup(input.sqlite, copy, { rate: 256 })
+    await copyDatabase(input.sqlite, copy, { rate: 256, signal })
     signal?.throwIfAborted()
     const checked = await checkCopy(copy, { prepare: true })
     if (!checked.ok) {
