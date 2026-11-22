@@ -112,6 +112,14 @@ type Shown =
 /** Who is answering: a portal's command, or Silas. */
 type Busy = 'command' | 'silas'
 
+/**
+ * Whether Ctrl+Enter is the open plan's Save: only while the field is empty or still holds the
+ * line that made the plan. With anything else typed it is that line's Enter, a new turn, so a
+ * correction typed under a plan is never answered by saving the old plan.
+ */
+export const savesPlan = (line: string, plan: PlanState): boolean =>
+  line.trim() === '' || line.trim() === plan.line
+
 /** A plan the owner can still save: not saved, not gone. */
 const openPlan = (shown: Shown | null): PlanState | null =>
   shown?.kind === 'plan' && shown.plan.results === null && !shown.plan.gone ? shown.plan : null
@@ -223,8 +231,10 @@ export function Bar({ shell }: { shell: BarShell }) {
       setHidden(false)
     }
   }
-  const run = (command: string, arg: string, typed: boolean) =>
-    send(
+  const run = (command: string, arg: string, typed: boolean) => {
+    // A reply takes an open plan's place on screen, so the plan ends in core too.
+    if (pending !== null) drop(pending)
+    return send(
       'command',
       async () => ({
         kind: 'reply',
@@ -232,6 +242,7 @@ export function Bar({ shell }: { shell: BarShell }) {
       }),
       () => typed,
     )
+  }
   /** One turn of Silas (#975): an answer, or a plan of what it would change. */
   const ask = (text: string) => {
     // A plan still open is replaced by this turn's: it must not be saved from elsewhere later.
@@ -296,11 +307,12 @@ export function Bar({ shell }: { shell: BarShell }) {
     setShown(null)
   }
 
-  // Wherever the focus is, the field, a box or a button: Ctrl+Enter saves an open plan, and
-  // Escape cancels it, closes any result and gives the keyboard back. The line stays.
+  // Wherever the focus is, the field, a box or a button: Ctrl+Enter saves an open plan while
+  // the field still stands for it (savesPlan), and Escape cancels it, closes any result and gives
+  // the keyboard back. The line stays.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Enter' && e.ctrlKey && pending !== null) {
+      if (e.key === 'Enter' && e.ctrlKey && pending !== null && savesPlan(line, pending)) {
         e.preventDefault()
         void save(pending)
         return
@@ -331,8 +343,8 @@ export function Bar({ shell }: { shell: BarShell }) {
     // Shift+Enter is a new line, which the field adds by itself.
     if (e.key !== 'Enter' || e.shiftKey) return
     e.preventDefault()
-    // Ctrl+Enter under an open plan is its Save (above), never another turn.
-    if (e.ctrlKey && pending !== null) return
+    // Ctrl+Enter under the plan this line made is its Save (above), never another turn.
+    if (e.ctrlKey && pending !== null && savesPlan(line, pending)) return
     const text = line.trim()
     // An empty field has nothing to run and nothing to say; a second Enter waits for the first.
     if (busy !== null || text === '') return

@@ -430,6 +430,39 @@ describe("Silas's plan under the prompt (#976)", () => {
     expect(t.asked).toContain('close')
   })
 
+  it('sends a correction typed under a plan to Silas on Ctrl+Enter, and never saves the old plan', async () => {
+    const t = await planned()
+    type(t.field, 'Make the glow five, not three.')
+    // The plan stays while the owner types on.
+    expect(screen.getByRole('button', { name: 'Save 3' })).toBeTruthy()
+    fireEvent.keyDown(t.field, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => {
+      expect(t.calls.at(-1)).toEqual({
+        path: '/v1/commands/plan',
+        body: { text: 'Make the glow five, not three.' },
+      })
+    })
+    // The old plan was ended in core, never run.
+    expect(t.calls.map((c) => c.path)).toEqual([
+      '/v1/commands/plan',
+      '/v1/commands/plan/7/cancel',
+      '/v1/commands/plan',
+    ])
+  })
+
+  it('ends an open plan in core when a command takes its place', async () => {
+    const t = await planned()
+    type(t.field, '/glow 2')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    expect(await screen.findByText('Glowing')).toBeTruthy()
+    expect(t.calls.map((c) => c.path)).toEqual([
+      '/v1/commands/plan',
+      '/v1/commands/plan/7/cancel',
+      '/v1/commands/run',
+    ])
+    expect(screen.queryByRole('region', { name: 'Silas’s plan' })).toBeNull()
+  })
+
   it('offers "Ask again" for a plan that is gone, and shows no item as done', async () => {
     const t = await planned({
       run: () => json({ error: 'not_pending', message: 'That plan was already saved.' }, 409),

@@ -18,8 +18,9 @@ import todoPlugin from '../../../plugins/todo/server/index.ts'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
 import { PLAN_LINE } from '../src/assistant/prompt.ts'
 import { planPortals } from '../src/assistant/select.ts'
-import { DONE_LINE, NEVER_LINE, Plans, type Plan } from '../src/confirm/plan.ts'
-import { CONFIRM_TTL_MS } from '../src/confirm/store.ts'
+import { heldPayload } from '../src/confirm/held.ts'
+import { DONE_LINE, NEVER_LINE, Plans, WAITS_LINE, type Plan } from '../src/confirm/plan.ts'
+import { CONFIRM_TTL_MS, ConfirmStore } from '../src/confirm/store.ts'
 import { toolName } from '../src/plugins/tools.ts'
 import { silentLogger, testApp, type TestApp } from './helpers.ts'
 
@@ -336,6 +337,44 @@ describe('/v1/commands/plan (#975)', () => {
     const other = await plans.create(held.slice(0, 2))
     await plans.cancel(other?.id ?? 0)
     expect(answered).toHaveBeenLastCalledWith(['zorb.set', 'lab.set'], 'cancel')
+  })
+
+  it('never presses a question that is not a plan', async () => {
+    const t = await testApp({ plugins: [zorb] })
+    // An old message's held call (#86), as Telegram asks it: only its own Run may run it.
+    const store = new ConfirmStore(t.db)
+    const id = await store.create(
+      'held',
+      heldPayload([
+        { tool: 'zorb_set', action: 'zorb.set', label: 'Set the glow', input: { level: 3 } },
+      ]),
+      new Date(),
+    )
+    const p = await prompt(t)
+    for (const res of [await p.run(id, [1]), await p.cancel(id)]) {
+      expect(res.status).toBe(404)
+      expect(await res.json()).toMatchObject({ error: 'unknown_plan' })
+    }
+    expect(set).toEqual([])
+    expect((await store.byId(id))?.state).toBe('pending')
+  })
+
+  it('says a rule change still waits, never that it is done', async () => {
+    const t = await testApp({
+      plugins: [zorb],
+      respond: script(
+        { content: [use('assistant.rules', { action: 'remove', id: '1' })] },
+        { text: 'One change is on the list.' },
+      ),
+    })
+    await t.host.call('assistant.rules', { action: 'add', text: 'Keep the zorbulon dim.' })
+    const p = await prompt(t)
+    const { plan } = await p.plan('Drop the rule about the zorbulon.')
+    const res = await p.run(plan?.id ?? 0, [1])
+    expect(await res.json()).toEqual({ results: [{ n: 1, ok: true, message: WAITS_LINE }] })
+    // The rule is still there: only its own Confirm removes it.
+    const rules = await t.host.call('assistant.rules', { action: 'list' })
+    expect(JSON.stringify(rules)).toContain('Keep the zorbulon dim.')
   })
 })
 

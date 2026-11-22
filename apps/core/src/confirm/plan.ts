@@ -70,6 +70,14 @@ export class PlanError extends Error {
 }
 
 export const DONE_LINE = 'Done'
+/** For a call that ran but only asked: a rule's edit or removal waits for its own Confirm (#290). */
+export const WAITS_LINE = 'Waits for your Confirm in the hub or in Telegram.'
+
+/** Whether an action's output says nothing changed yet (`assistant.rules` edit and remove). */
+const stillWaits = (output: unknown): boolean =>
+  typeof output === 'object' &&
+  output !== null &&
+  (output as { pending?: unknown }).pending === true
 export const NEVER_LINE = 'Not run: you set this to Never.'
 
 export interface PlanDeps {
@@ -182,9 +190,15 @@ export class Plans {
       })
       if (outcome.ok) {
         ran.push(call.action)
-        results.push({ n, ok: true, message: DONE_LINE })
+        // Never "Done" or "saved" for a change that has not happened yet.
+        const waits = stillWaits(outcome.output)
+        results.push({ n, ok: true, message: waits ? WAITS_LINE : DONE_LINE })
         const more = this.#deps.remember?.(call.action, outcome.output) ?? null
-        lines.push(`${call.label}: saved${more === null ? '' : ` (${more})`}`)
+        lines.push(
+          waits
+            ? `${call.label}: not changed yet, it waits for the owner's Confirm`
+            : `${call.label}: saved${more === null ? '' : ` (${more})`}`,
+        )
       } else {
         const message = outcome.message ?? `Failed (${outcome.error}).`
         results.push({ n, ok: false, message })
