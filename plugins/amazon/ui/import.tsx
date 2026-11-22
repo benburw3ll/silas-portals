@@ -10,8 +10,14 @@ import { muted } from './shared.tsx'
 
 type Note = { kind: 'busy' | 'done'; text: string } | { kind: 'error'; text: string }
 
-/** The file input and its result line. `label` is the button's words. */
-export function ImportButton({ label }: { label: string }) {
+/** The file input and its result line. `label` is the button's words; primary by default. */
+export function ImportButton({
+  label,
+  variant = 'primary',
+}: {
+  label: string
+  variant?: 'primary' | 'default'
+}) {
   const run = useAction(importOrders, {
     invalidates: [overview, orders, orderList, arriving, basket],
   })
@@ -62,7 +68,7 @@ export function ImportButton({ label }: { label: string }) {
         }}
       />
       <Button
-        variant="primary"
+        variant={variant}
         disabled={busy}
         onClick={() => {
           picker.current?.click()

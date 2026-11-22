@@ -28,17 +28,24 @@ In `pnpm dev`, `SILAS_BROWSER_PAGES=<repo>/plugins/amazon/fixtures/pages` serves
 
 There are two ways in, and either makes the portal `ready`:
 
-1. **Link a browser** (`docs/browser-link.md`): on the hub's Settings page press **Link a browser**, load the Silas extension, and in its menu **Allow** your Amazon store. The store read is the one most of your orders came from; with no orders yet, it is the one store you allowed in the extension's menu, and with several allowed, the one you pick on the hub's Portals page (the master's **Amazon store**). For your orders, also turn on **Read pages after the browser draws them** under the store in the extension's menu: the body's Set-up says so while it is off.
+1. **Connect your browser**, in the body's **Set-up** (ADR-0053, `docs/browser-link.md`), four steps, one at a time, the status line saying which ("Step 2 of 4: connect your browser"):
+   1. **Your store**: the select is saved as the master's **Amazon store** want. It starts at the store you saved, else the one store you allowed in the extension, else a guess from the browser's language, else "Choose your store". The store read is the one most of your orders came from; with no orders yet, this one.
+   2. **Connect with the extension** saves the store, links this home (once), copies the extension's folder to the clipboard, opens core's guide page in your browser and asks the extension to show its page for your store as soon as it is loaded. The four clicks that load it are yours (the browser lets no program add an extension): the Set-up lists them as the guide does, with the folder and the extensions page's address to copy, **Open the guide again**, and **Use Edge instead** / **Use Chrome instead** when both are installed.
+   3. **Allow your store**: the extension's own page for the store opens by itself; press **Allow** there (**Open it again** if you closed it).
+   4. **The first read** starts by itself, once; after a stop it says why, with **Read again**. A sign-in or a robot check gets **Open Amazon**.
+
+   For your orders, also turn on **Read pages after the browser draws them** for the store on the extension's page: the body says so while it is off, with **Open the extension's page**.
+
 2. **Import the export**, for your orders:
    1. On Amazon, open **Account > Request your data** (Privacy Central), choose **Your Orders** and submit. Amazon emails a download link, usually within a few days.
    2. Unzip it and find `Retail.OrderHistory.1/Retail.OrderHistory.1.csv` (a long history has `.2`, `.3` and so on).
-   3. In the Amazon portal, choose **Import** and pick the file (or several). The widget sends a large file in pieces.
+   3. In the Amazon portal's Set-up, under **Orders from before**, choose **Import orders** and pick the file (or several). The widget sends a large file in pieces.
 
 Importing again later is safe: a line already imported is updated, never doubled. Until either is done the portal's state is `needs-setup` and names both ways in.
 
 ## States
 
-- `needs-setup`, naming both ways in, until anything was imported or read; while Amazon wants a sign-in, the step is "Sign in to Amazon in your browser"; with the browser linked and the store allowed but drawn reading off, the step is that switch (or the export).
+- `needs-setup`, naming the body's Set-up and the export, until anything was imported or read; while Amazon wants a sign-in, the step is "Sign in to Amazon in your browser"; with the browser linked and the store allowed but drawn reading off, the step is that switch (or the export).
 - `ready` once anything was imported or read through the browser.
 - **Attention**: a sign-in page or a robot check stops the reading at once and shows "Sign in to Amazon in your browser"; the portal never tries to get past one, and the next good read clears it. A page that doesn't read as the page it should be shows "Amazon changed its pages" until the reader is fixed by a core install.
 
@@ -51,7 +58,7 @@ The portal no longer reads Amazon's order emails (ADR-0051 supersedes ADR-0047):
 
 ## The widget
 
-`ui/`, in the panel family, one file per section (`docs/design/amazon.md` has the rules): the state line (when the browser last read, with **Refresh**; amber when Amazon wants a sign-in), **Arriving** (soonest first, a row opens the order), the cart (pictures, steppers, the "about" total and **Open on Amazon to confirm**), **Buy again** (the products bought most with **Add**, and a search over everything bought), **Orders** (by order, with All, Arriving, Delivered and Cancelled, a search, and Show more) and the **Set-up** fold, open only while the portal has nothing. With nothing imported or read, only Set-up shows. On the portal's full page: Arriving, the cart and Set-up on the left, Buy again and Orders on the right. The console tile says the attention text, what arrives today, the cart or the last order, in that order. Pictures come from the portal's own copies (`amazon.picture`), never from Amazon.
+`ui/`, in the panel family, one file per section (`docs/design/amazon.md` has the rules): the state line (when the browser last read, with **Refresh**; amber when Amazon wants a sign-in, with **Open Amazon**), **Arriving** (soonest first, a row opens the order), the cart (pictures, steppers, the "about" total and **Open on Amazon to confirm**), **Buy again** (the products bought most with **Add**, and a search over everything bought), **Orders** (by order, with All, Arriving, Delivered and Cancelled, a search, and Show more) and the **Set-up** fold (its four steps, then the export under "Orders from before"), open only while the portal has nothing. With nothing imported or read, only Set-up shows. On the portal's full page: Arriving, the cart and Set-up on the left, Buy again and Orders on the right. The console tile says the attention text, what arrives today, the cart or the last order, in that order. Pictures come from the portal's own copies (`amazon.picture`), never from Amazon.
 
 ## Matching
 

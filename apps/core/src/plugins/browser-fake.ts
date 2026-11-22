@@ -10,17 +10,24 @@
 // declared host, no user or port; a drawn read's host in `browserDrawnHosts` and its selectors),
 // every declared host counts as allowed and every declared drawn host as turned on, and a URL the
 // folder doesn't list answers 404.
+//
+// SILAS_BROWSER=fake-setup (ADR-0053) starts it where a new owner starts, so a portal's Set-up
+// can be walked on a dev home: linked only once the home's link is made (`setup.linked`), its
+// extension connected only once the fake launcher "opened" the guide (`extensionLoaded`), and a
+// site allowed only once `open(host)` showed its page (the owner's Allow). Then pages read as in
+// `fake`, drawn reading on for every allowed drawn site.
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BrowserError, type BrowserPage, type PluginBrowser } from '@silas/sdk'
+import { BrowserError, type BrowserPage, type BrowserState, type PluginBrowser } from '@silas/sdk'
 import { z } from 'zod'
 import type { Logger } from '../log.ts'
 import {
   checkAsk,
   checkSelectors,
-  DRAWN_PROTOCOL,
+  OPEN_PROTOCOL,
   type BrowserLinkView,
   type BrowserSource,
+  type OpenResult,
 } from './browser.ts'
 
 const FileName = z.string().regex(/^[\w.-]+$/)
@@ -29,11 +36,22 @@ const PagesFile = z.record(
   z.union([FileName, z.strictObject({ fetched: FileName.optional(), drawn: FileName.optional() })]),
 )
 
+/** The Set-up walk's state: what the owner has done so far. */
+interface Walk {
+  linked: () => boolean
+  loaded: boolean
+  allowed: Set<string>
+  opening: string | null
+  /** How long each step the owner would take waits, so the screens between can be seen. */
+  stepMs: number
+}
+
 export class FakeBrowser implements BrowserSource {
   readonly #dir: string | null
   readonly #log: Logger
   readonly #now: () => Date
   readonly #drawnSites: readonly string[]
+  readonly #walk: Walk | null
   #seen: Date | null = null
 
   constructor(opts: {
@@ -41,25 +59,89 @@ export class FakeBrowser implements BrowserSource {
     log: Logger
     now?: () => Date
     drawnSites?: readonly string[]
+    /** Start not linked and walk the Set-up (SILAS_BROWSER=fake-setup). */
+    setup?: { linked: () => boolean; stepMs?: number }
   }) {
     this.#dir = opts.dir
     this.#log = opts.log.child({ part: 'browser-fake' })
     this.#now = opts.now ?? (() => new Date())
     this.#drawnSites = [...(opts.drawnSites ?? [])]
+    this.#walk =
+      opts.setup === undefined
+        ? null
+        : {
+            linked: opts.setup.linked,
+            loaded: false,
+            allowed: new Set(),
+            opening: null,
+            stepMs: opts.setup.stepMs ?? 0,
+          }
+  }
+
+  /** Runs a step the owner would take: at once, or after the walk's wait. */
+  #step(w: Walk, act: () => void): void {
+    if (w.stepMs <= 0) act()
+    else setTimeout(act, w.stepMs).unref()
+  }
+
+  /** Whether the fake extension is connected: always, unless walking the Set-up. */
+  #connected(): boolean {
+    const w = this.#walk
+    return w === null || (w.linked() && w.loaded)
   }
 
   view(): BrowserLinkView {
+    const w = this.#walk
+    const allowed = w === null ? [] : [...w.allowed].sort()
     return {
-      linked: true,
-      connected: true,
+      linked: w === null ? true : w.linked(),
+      connected: this.#connected(),
       version: 'fake',
-      protocol: DRAWN_PROTOCOL,
+      protocol: OPEN_PROTOCOL,
       paused: false,
-      allowed: [],
-      drawn: [],
+      allowed,
+      drawn: allowed.filter((h) => this.#drawnSites.includes(h)),
       drawnSites: [...this.#drawnSites],
       lastSeenAt: this.#seen?.toISOString() ?? null,
+      opening: w?.opening ?? null,
     }
+  }
+
+  /** The fake launcher opened the guide: the owner loaded the extension, which connects. */
+  extensionLoaded(): void {
+    const w = this.#walk
+    if (w?.linked() !== true) return
+    this.#step(w, () => {
+      w.loaded = true
+      this.#log.info({}, 'fake extension connected')
+      // Its page opens on the waiting site, and the owner presses Allow there.
+      const host = w.opening
+      if (host !== null) {
+        this.#step(w, () => {
+          this.#allow(w, host)
+        })
+      }
+    })
+  }
+
+  open(host: string): OpenResult {
+    const w = this.#walk
+    if (w === null) return 'sent'
+    if (!this.#connected()) {
+      w.opening = host
+      return 'waiting'
+    }
+    // Its page opened, and the owner presses Allow there.
+    w.opening = host
+    this.#step(w, () => {
+      this.#allow(w, host)
+    })
+    return 'sent'
+  }
+
+  #allow(w: Walk, host: string): void {
+    w.allowed.add(host)
+    if (w.opening === host) w.opening = null
   }
 
   forPlugin(
@@ -71,25 +153,41 @@ export class FakeBrowser implements BrowserSource {
   ): PluginBrowser {
     const declared = [...hosts]
     const declaredDrawn = drawnHosts.filter((h) => declared.includes(h))
+    const allowedNow = () => {
+      const w = this.#walk
+      return w === null ? declared : declared.filter((h) => w.allowed.has(h))
+    }
     const serve = async (url: string, drawn: boolean): Promise<BrowserPage> => {
       const checked = checkAsk(url, declared)
       if (checked instanceof BrowserError) throw checked
       const { host } = checked
+      const w = this.#walk
+      if (w !== null) {
+        if (!w.linked()) throw new BrowserError('not-linked', 'No browser is linked.')
+        if (!this.#connected()) throw new BrowserError('away', 'The browser is not running.')
+        if (!w.allowed.has(host)) {
+          throw new BrowserError('host-not-allowed', "The owner hasn't allowed that host.")
+        }
+      }
       this.#seen = this.#now()
       const page = await this.#page(url, drawn)
       this.#log.info({ plugin: id, host, drawn, status: page.status }, 'fake browser page')
       return page
     }
     return {
-      state: () =>
-        Promise.resolve({
-          linked: true,
-          away: false,
-          allowed: declared,
-          drawn: declaredDrawn,
+      state: () => {
+        const linked = this.#walk === null ? true : this.#walk.linked()
+        const allowed = allowedNow()
+        const state: BrowserState = {
+          linked,
+          away: linked && !this.#connected(),
+          allowed,
+          drawn: declaredDrawn.filter((h) => allowed.includes(h)),
           extensionOld: false,
           lastSeenAt: this.#seen?.toISOString() ?? null,
-        }),
+        }
+        return Promise.resolve(state)
+      },
       get: (url) => serve(url, false),
       getDrawn: async (url, opts) => {
         const checked = checkAsk(url, declared)

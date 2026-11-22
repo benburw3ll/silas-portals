@@ -116,7 +116,7 @@ type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
 
 /** The two ways in (ADR-0051): the words of the portal's status while it has nothing yet. */
 export const SET_UP_STEP =
-  "Link a browser on the hub's Settings page, or import Amazon's Your Orders export in the Amazon portal."
+  "Follow the Amazon portal's Set-up: choose your store and connect your browser, or import Amazon's Your Orders export there."
 /** What the actions that need orders say while the portal has none. */
 export const IMPORT_STEP = "Import Amazon's Your Orders export in the Amazon portal."
 /**
@@ -124,7 +124,7 @@ export const IMPORT_STEP = "Import Amazon's Your Orders export in the Amazon por
  * extension. Buy Again, search and prices work without it; orders then come from the export.
  */
 export const DRAWN_STEP =
-  'Turn on “Read pages after the browser draws them” for your Amazon store in the Silas extension’s menu, or import Amazon’s Your Orders export.'
+  'Turn on “Read pages after the browser draws them” for your store: the Amazon portal’s Set-up opens that switch, or import Amazon’s export.'
 
 /**
  * The secrets the retired mail source left (ADR-0051 supersedes ADR-0047), by their short

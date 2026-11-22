@@ -9,10 +9,12 @@
 //      Credential Manager beside the master key (a file in the home for a dev home);
 //   3. writes the native messaging host's manifest and its .cmd into <home>\browser\, with
 //      `allowed_origins` naming only this extension's id;
-//   4. registers the manifest for Chrome and Edge under the current user's NativeMessagingHosts
+//   4. writes the guide page, <home>\browser\connect.html (ADR-0053): the four clicks that load
+//      the extension and its folder, the one page core may open in a browser (browser-launcher.ts);
+//   5. registers the manifest for Chrome and Edge under the current user's NativeMessagingHosts
 //      keys (HKCU only, never the machine's).
-// A step that fails undoes the ones before it. Unlinking removes the keys, the folder, the
-// token and what the extension last said of itself.
+// A step that fails undoes the ones before it. Unlinking removes the keys, the folder (the guide
+// with it), the token and what the extension last said of itself.
 //
 // The extension's copy is refreshed at link and again at every core start while linked
 // (refreshExtensionCopy, called from core.ts) whenever the staged version differs: a core install
@@ -26,6 +28,13 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { AsyncEntry } from '@napi-rs/keyring'
+import {
+  CONNECT_LAST,
+  CONNECT_STEPS,
+  CONNECT_TITLE,
+  CONNECT_WHY,
+  EXTENSIONS_ADDRESS,
+} from '@silas/sdk'
 import { BROWSER } from '../auth/scopes.ts'
 import { TokenRegistry } from '../auth/tokens.ts'
 import type { Config } from '../config.ts'
@@ -86,6 +95,8 @@ export interface BrowserLinkOps {
   status(): Promise<BrowserLinkStatus>
   link(): Promise<BrowserLinkStatus>
   unlink(): Promise<BrowserLinkStatus>
+  /** Writes the guide page again (ADR-0053) and answers its path; linked homes only. */
+  writeGuide(): Promise<string>
 }
 
 export interface BrowserLinkDeps {
@@ -108,6 +119,80 @@ export interface BrowserLinkDeps {
 export const hostManifestPath = (home: string): string =>
   join(linkFolder(home), `${HOST_NAME}.json`)
 const hostCmdPath = (home: string): string => join(linkFolder(home), 'host.cmd')
+/** The guide page core opens in a browser (ADR-0053): the four clicks and the folder. */
+export const guidePath = (home: string): string => join(linkFolder(home), 'connect.html')
+/** The folder the owner loads in the browser. */
+export const extensionCopyPath = (home: string): string => join(linkFolder(home), 'extension')
+
+const escapeHtml = (s: string): string =>
+  s.replace(/[&<>"']/g, (c) => `&#${String(c.charCodeAt(0))};`)
+
+/**
+ * The guide page: static, self-contained and dark, with no network, no token and nothing of the
+ * home but the extension's folder. Its one small script copies a line and, in Edge, shows Edge's
+ * address. The words are the SDK's, so a portal's Set-up says the same.
+ */
+export function guideHtml(folder: string): string {
+  const [first, ...rest] = CONNECT_STEPS
+  const copy = (id: string, text: string) =>
+    `<div class="copy"><code id="${id}">${escapeHtml(text)}</code><button type="button" data-copy="${id}">Copy</button></div>`
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>${escapeHtml(CONNECT_TITLE)}</title>
+<style>
+:root { color-scheme: dark; }
+body { margin: 0; background: #111114; color: #e8e8ec; font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 640px; margin: 48px auto; padding: 0 16px; }
+h1 { font-size: 22px; font-weight: 600; margin: 0 0 20px; }
+ol { padding-left: 22px; margin: 0 0 20px; }
+li { margin: 0 0 14px; }
+.copy { display: flex; gap: 8px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+code { background: #1d1d23; border: 1px solid #2c2c34; border-radius: 6px; padding: 4px 8px; word-break: break-all; font-size: 13px; }
+button { background: #26262e; color: #e8e8ec; border: 1px solid #3a3a44; border-radius: 6px; padding: 4px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+button:hover { background: #2f2f38; }
+.last { color: #f0b429; }
+.why { color: #9a9aa6; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+<h1>${escapeHtml(CONNECT_TITLE)}</h1>
+<ol>
+<li>${escapeHtml(first ?? '')}${copy('address', EXTENSIONS_ADDRESS.chrome)}</li>
+${rest.map((s, i) => `<li>${escapeHtml(s)}${i === rest.length - 1 ? copy('folder', folder) : ''}</li>`).join('\n')}
+</ol>
+<p class="last">${escapeHtml(CONNECT_LAST)}</p>
+<p class="why">${escapeHtml(CONNECT_WHY)}</p>
+</main>
+<script>
+if (/\\bEdg\\//.test(navigator.userAgent)) document.getElementById('address').textContent = ${JSON.stringify(EXTENSIONS_ADDRESS.edge)}
+for (const b of document.querySelectorAll('button[data-copy]')) {
+  b.addEventListener('click', () => {
+    const el = document.getElementById(b.dataset.copy)
+    const done = () => { b.textContent = 'Copied' }
+    navigator.clipboard.writeText(el.textContent).then(done, () => {
+      getSelection().selectAllChildren(el)
+      if (document.execCommand('copy')) done()
+    })
+  })
+}
+</script>
+</body>
+</html>
+`
+}
+
+/** Writes the guide page into the link's folder; answers its path. */
+export async function writeGuide(home: string): Promise<string> {
+  await mkdir(linkFolder(home), { recursive: true })
+  const path = guidePath(home)
+  await writeFile(path, guideHtml(extensionCopyPath(home)))
+  return path
+}
 
 const exists = (path: string): Promise<boolean> =>
   stat(path).then(
@@ -180,7 +265,7 @@ export function browserLink(deps: BrowserLinkDeps): BrowserLinkOps {
     return {
       linked,
       registered,
-      extensionFolder: join(linkFolder(deps.home), 'extension'),
+      extensionFolder: extensionCopyPath(deps.home),
       extensionId: EXTENSION_ID,
       seen: linked ? ((await deps.seen?.read()) ?? null) : null,
       shippedVersion: await extensionVersion(deps.stagedExtension),
@@ -235,6 +320,7 @@ export function browserLink(deps: BrowserLinkDeps): BrowserLinkOps {
       }
       await writeFile(hostCmdPath(deps.home), hostCmd(deps))
       await writeFile(manifestPath, hostManifest(deps.home))
+      await writeGuide(deps.home)
       await deps.registry.set(REGISTRY_KEYS.chrome, manifestPath)
       await deps.registry.set(REGISTRY_KEYS.edge, manifestPath)
     } catch (err) {
@@ -244,7 +330,44 @@ export function browserLink(deps: BrowserLinkDeps): BrowserLinkOps {
     return status()
   }
 
-  return { status, link, unlink }
+  const guide = async (): Promise<string> => {
+    if (linkTokens().length === 0) throw new CliError('No browser is linked yet.')
+    return writeGuide(deps.home)
+  }
+
+  return { status, link, unlink, writeGuide: guide }
+}
+
+/** A registry that lives in memory: the dev fake browser's, so a dev Link writes no key. */
+export function memoryRegistry(): UserRegistry {
+  const keys = new Map<string, string>()
+  return {
+    get: (key) => Promise.resolve(keys.get(key) ?? null),
+    set: (key, value) => {
+      keys.set(key, value)
+      return Promise.resolve()
+    },
+    remove: (key) => {
+      keys.delete(key)
+      return Promise.resolve()
+    },
+  }
+}
+
+/** A key store that lives in memory: the dev fake browser's, so a dev Link writes no credential. */
+export function memoryKeys(): LinkKeyStore {
+  const keys = new Map<string, string>()
+  return {
+    get: (account) => Promise.resolve(keys.get(account) ?? null),
+    set: (account, value) => {
+      keys.set(account, value)
+      return Promise.resolve()
+    },
+    delete: (account) => {
+      keys.delete(account)
+      return Promise.resolve()
+    },
+  }
 }
 
 /**

@@ -19,6 +19,7 @@ import {
   importOrders,
   orderList,
   overview,
+  refresh,
   wishes,
   wishPick,
   type Basket,
@@ -198,8 +199,8 @@ describe('the Amazon body', () => {
     show(mock)
     const setup = await screen.findByTestId('amazon-setup')
     expect((setup as HTMLDetailsElement).open).toBe(true)
-    expect(setup.textContent).toContain('Link a browser in Settings')
-    expect(screen.queryByRole('list')).toBeNull()
+    expect(setup.textContent).toContain('Connect your browser')
+    expect(screen.queryByRole('list', { name: 'Arriving' })).toBeNull()
     expect(screen.queryByText('Nothing on the way')).toBeNull()
     const csv = 'Order ID,ASIN\n111-0000001-0000001,B0TEST0001\n'
     fireEvent.change(screen.getByLabelText('Choose the orders CSV'), {
@@ -211,15 +212,17 @@ describe('the Amazon body', () => {
     ])
   })
 
-  it('asks in Set-up for the drawn switch while drawn reading is off for the store', async () => {
+  it('says at the top of the body why orders are not read while drawn reading is off, with the way to the switch', async () => {
     show(core({ ...overviewOf(emptyBasket), source: { ...linked, drawn: false } }))
-    const setup = await screen.findByTestId('amazon-setup')
-    expect(setup.textContent).toContain(
-      'Turn on “Read pages after the browser draws them” for your store',
+    const note = await screen.findByTestId('amazon-drawn-step')
+    expect(note.textContent).toContain('Your orders are not read yet')
+    expect(note.textContent).toContain(
+      '“Read pages after the browser draws them” is on for your store',
     )
-    expect(screen.getByTestId('amazon-drawn-step').textContent).toContain(
-      "Buy again, search and today's prices work without it",
-    )
+    expect(note.textContent).toContain("Buy again, search and today's prices work without it")
+    expect(within(note).getByRole('button', { name: 'Open the extension’s page' })).toBeTruthy()
+    // Above the orders, not folded away in Set-up.
+    expect(screen.getByTestId('amazon-setup').contains(note)).toBe(false)
   })
 
   it('lists what is arriving soonest first, ticks a delivered order, and opens one', async () => {
@@ -394,6 +397,151 @@ describe('the Amazon body', () => {
     show(core(overviewOf(emptyBasket, { ...linked, attention: 'Amazon changed its pages' })))
     const line = await screen.findByTestId('amazon-state')
     expect((line.firstElementChild as HTMLElement).style.color).toBe('var(--wb-tone-warn)')
+  })
+})
+
+/** GET /v1/browser-link's answer, as core gives a portal's window (synthetic folder). */
+function linkView(over: { linked?: boolean; connected?: boolean | null; protocol?: number }) {
+  const live =
+    over.connected === null || over.connected === undefined
+      ? null
+      : {
+          connected: over.connected,
+          paused: false,
+          lastSeenAt: null,
+          version: '0.3.0',
+          protocol: over.protocol ?? 3,
+          allowed: [],
+          drawn: [],
+          drawnSites: [],
+          opening: null,
+        }
+  return {
+    linked: over.linked ?? false,
+    registered: { chrome: true, edge: true },
+    extensionFolder: 'C:\\Example\\home\\browser\\extension',
+    extensionId: 'a'.repeat(32),
+    shippedVersion: '0.3.0',
+    browsers: { chrome: true, edge: true, default: 'chrome' as 'chrome' | 'edge' | null },
+    live,
+  }
+}
+
+/** A core for Set-up: the overview, the link's routes, the store's want and the first read. */
+function setupCore(start: Overview, link: ReturnType<typeof linkView>) {
+  let view = link
+  const mock = core(start)
+    .route('GET', '/v1/browser-link', () => view)
+    .route('POST', '/v1/browser-link', () => {
+      view = { ...view, linked: true }
+      return view
+    })
+    .route('POST', '/v1/browser-link/guide', (body) => ({
+      opened: (body as { browser?: string }).browser ?? 'chrome',
+    }))
+    .route('POST', '/v1/browser-link/extension', () => ({ open: 'waiting' }))
+    .route('PATCH', '/v1/masters/amazon', (body) => body)
+  const writes = () => mock.requests.filter((r) => r.method !== 'GET')
+  return { mock, writes }
+}
+
+const stored = { ...empty, store: 'www.amazon.com' }
+
+describe('the Amazon Set-up (ADR-0053)', () => {
+  it('starts at the store, guessed from the language, and Connect does every step in order', async () => {
+    const { mock, writes } = setupCore(empty, linkView({}))
+    show(mock)
+    expect(await screen.findByText('Step 1 of 4: choose your store')).toBeTruthy()
+    // jsdom's language is en-US: a starting value only.
+    expect(screen.getByLabelText<HTMLSelectElement>('Amazon store').value).toBe('amazon.com')
+    await waitFor(() => {
+      expect(mock.requests.some((r) => r.path === '/v1/browser-link')).toBe(true)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect with the extension' }))
+    await waitFor(() => {
+      expect(writes()).toEqual([
+        { method: 'PATCH', path: '/v1/masters/amazon', body: { wants: { store: 'amazon.com' } } },
+        { method: 'POST', path: '/v1/browser-link', body: undefined },
+        { method: 'POST', path: '/v1/browser-link/guide', body: {} },
+        { method: 'POST', path: '/v1/browser-link/extension', body: { host: 'www.amazon.com' } },
+      ])
+    })
+  })
+
+  it('lists the four clicks with the folder and the address to copy, and opens the guide in Edge', async () => {
+    const { mock, writes } = setupCore(stored, linkView({ linked: true, connected: false }))
+    show(mock)
+    expect(await screen.findByText('Step 2 of 4: connect your browser')).toBeTruthy()
+    expect(await screen.findByText('Press Load unpacked.')).toBeTruthy()
+    expect(screen.getByLabelText('Extension folder').textContent).toBe(
+      'C:\\Example\\home\\browser\\extension',
+    )
+    expect(screen.getByLabelText('Extensions page').textContent).toBe('chrome://extensions')
+    expect(screen.getByText(/no program add an extension by itself/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Use Edge instead' }))
+    await waitFor(() => {
+      expect(writes()).toContainEqual({
+        method: 'POST',
+        path: '/v1/browser-link/guide',
+        body: { browser: 'edge' },
+      })
+    })
+    expect(await screen.findByLabelText('Extensions page')).toHaveProperty(
+      'textContent',
+      'edge://extensions',
+    )
+  })
+
+  it('says so with neither browser installed, and offers no Connect', async () => {
+    const view = { ...linkView({}), browsers: { chrome: false, edge: false, default: null } }
+    show(setupCore(stored, view).mock)
+    expect(await screen.findByText(/neither is on this PC/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Connect with the extension' })).toBeNull()
+  })
+
+  it('asks for Allow on the extension’s page once it connected, and opens it again', async () => {
+    const source = { ...unlinked, linked: true }
+    const { mock, writes } = setupCore(
+      { ...stored, source },
+      linkView({ linked: true, connected: true }),
+    )
+    show(mock)
+    expect(await screen.findByText('Step 3 of 4: allow your store')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Open it again' }))
+    await waitFor(() => {
+      expect(writes()).toEqual([
+        { method: 'POST', path: '/v1/browser-link/extension', body: { host: 'www.amazon.com' } },
+      ])
+    })
+  })
+
+  it('reads once by itself when the store is allowed, and after a stop waits for Read again', async () => {
+    const source = { ...unlinked, linked: true, allowed: true }
+    const { mock } = setupCore({ ...stored, source }, linkView({ linked: true, connected: true }))
+    mock.handle(refresh, () => ({ pages: 0, source, note: 'Amazon’s page did not load.' }))
+    show(mock)
+    expect(await screen.findByText('Amazon’s page did not load.')).toBeTruthy()
+    const reads = () => mock.calls.filter((c) => c.action === 'amazon.refresh').length
+    expect(reads()).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Read again' }))
+    await waitFor(() => {
+      expect(reads()).toBe(2)
+    })
+  })
+
+  it('offers Open Amazon when Amazon wants a sign-in, and reads nothing by itself', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const source = {
+      ...unlinked,
+      linked: true,
+      allowed: true,
+      attention: 'Sign in to Amazon in your browser' as const,
+    }
+    const { mock } = setupCore({ ...stored, source }, linkView({ linked: true, connected: true }))
+    show(mock)
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Amazon' }))
+    expect(open).toHaveBeenCalledWith('https://www.amazon.com/', '_blank', 'noopener')
+    expect(mock.calls.some((c) => c.action === 'amazon.refresh')).toBe(false)
   })
 })
 

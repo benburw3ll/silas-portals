@@ -139,10 +139,11 @@ export async function pageChanged(ctx: PluginContext): Promise<void> {
 
 /** A plain reason for a stop, for an action's answer and the body. */
 export const STOP_TEXT: Record<ReadStop, string> = {
-  'not-linked': 'No browser is linked: link one on the hub’s Settings page.',
+  'not-linked': 'No browser is connected yet: press Connect in the Amazon portal’s Set-up.',
   away: 'The browser is closed: open it and try again.',
   'host-not-declared': 'That page is not one the Amazon portal may read.',
-  'host-not-allowed': 'Allow your Amazon store in the Silas extension first.',
+  'host-not-allowed':
+    'Allow your Amazon store first: the Amazon portal’s Set-up opens the Silas extension’s page for it.',
   paused: 'The Silas extension is paused.',
   'too-many': 'Amazon was read enough for now: it reads again later.',
   'too-big': 'Amazon’s page was too big to read.',
@@ -150,7 +151,7 @@ export const STOP_TEXT: Record<ReadStop, string> = {
   timeout: 'The browser gave no answer in time.',
   'drawn-not-declared': 'That page is not one the Amazon portal may read drawn.',
   'drawn-not-granted':
-    'Turn on “Read pages after the browser draws them” for your Amazon store in the Silas extension.',
+    'Turn on “Read pages after the browser draws them” for your Amazon store: the Amazon portal’s Set-up opens the Silas extension’s page for it.',
   'extension-too-old':
     'The Silas extension is out of date: press Reload on the browser’s extensions page.',
   'bad-selector': 'The Amazon portal asked for a page in a way the extension refuses.',

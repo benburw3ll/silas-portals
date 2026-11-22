@@ -1,64 +1,600 @@
-// Set-up, a fold at the foot of the body, open only while the portal has nothing yet: the
-// browser link with the one step that is missing, the store, and Import for the export. Orders
-// are read from Amazon's own list once the owner turns on drawn reading for the store's site in
-// the Silas extension (ADR-0052); without it they come from the export.
-import type { CSSProperties } from 'react'
+// Set-up, a fold at the foot of the body, open only while the portal has nothing yet (ADR-0053).
+// Four steps, one at a time, the current one's button the only primary: choose your store;
+// connect your browser (Connect saves the store, links this home, copies the extension's folder,
+// opens core's guide page in the browser and asks the extension to show its own page for the
+// store as soon as it is loaded; the four clicks that load it are the owner's, and are listed
+// here as in the guide); allow your store on the extension's own page; then the first read, which
+// starts by itself once. Under them, the orders switch's note while it is off (OrdersSwitchNote:
+// here during Set-up, at the top of the body after it), and the export for the orders from before. Orders are read from Amazon's own list once the owner turns on drawn
+// reading for the store in the Silas extension (ADR-0052); without it they come from the export.
+import {
+  CONNECT_LAST,
+  CONNECT_STEPS,
+  CONNECT_WHY,
+  EXTENSIONS_ADDRESS,
+  type BrowserLinkView,
+  type LinkBrowser,
+} from '@silas/sdk'
+import { useAction, useBrowserLink, useCore } from '@silas/sdk/react'
+import { Button } from '@silas/ui'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { z } from 'zod'
+import { arriving, overview, refresh } from '../contract.ts'
+import { STORE_HOSTS, STORE_NAMES, storeOfLanguage } from '../stores.ts'
+import { openOnAmazon } from './basket.tsx'
 import { ImportButton } from './import.tsx'
-import { muted, type Overview } from './shared.tsx'
+import { input, muted, type Overview } from './shared.tsx'
 
 const fold: CSSProperties = {
   border: '1px solid var(--wb-control-border)',
   borderRadius: 'var(--wb-control-radius)',
   padding: '8px 10px',
 }
+const steps: CSSProperties = {
+  listStyle: 'none',
+  margin: '8px 0 0',
+  padding: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 10,
+}
+const body: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 6,
+  margin: '6px 0 0 22px',
+  minWidth: 0,
+}
+const line: CSSProperties = { margin: 0 }
+const buttons: CSSProperties = { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }
+const code: CSSProperties = {
+  fontFamily: 'var(--wb-font-number)',
+  fontSize: 11,
+  wordBreak: 'break-all',
+  padding: '2px 6px',
+  border: '1px solid var(--wb-control-border)',
+  borderRadius: 'var(--wb-control-radius)',
+  background: 'var(--wb-control-bg)',
+}
+const linkish: CSSProperties = {
+  background: 'none',
+  border: 'none',
+  padding: 0,
+  color: 'var(--wb-text-secondary)',
+  textDecoration: 'underline',
+  cursor: 'pointer',
+  font: 'inherit',
+  fontSize: 11,
+}
 
-/** The switch in the Silas extension's menu that lets the orders list be read (ADR-0052). */
+/** The switch in the Silas extension's page that lets the orders list be read (ADR-0052). */
 export const DRAWN_SWITCH = 'Read pages after the browser draws them'
 
-/** The one browser step still missing, or null when the link is ready. */
-export function missingStep(data: Overview): string | null {
-  const s = data.source
-  if (!s.linked) return 'Link a browser in Settings'
-  if (s.attention === 'Sign in to Amazon in your browser') return s.attention
-  if (data.store !== null && !s.allowed) return 'Allow the Amazon host in the extension'
-  if (s.extensionOld) return 'Reload the Silas extension on the browser’s extensions page'
-  if (data.store !== null && !s.drawn) {
-    return `Turn on “${DRAWN_SWITCH}” for your store in the Silas extension’s menu`
-  }
-  return null
-}
+/** Set-up's steps, in order, with the words the status line says. */
+export const SETUP_STEPS = [
+  ['store', 'choose your store'],
+  ['connect', 'connect your browser'],
+  ['allow', 'allow your store'],
+  ['read', 'the first read'],
+] as const
+export type SetupStep = (typeof SETUP_STEPS)[number][0]
+
+/** How often the overview is read again while Set-up waits on the browser. */
+export const SETUP_POLL_MS = 2_000
 
 /** Whether the portal is still needs-setup: nothing imported and nothing read. */
 export const needsSetup = (data: Overview): boolean =>
   data.lines === 0 && data.source.readAt === null
 
-export function SetupFold({ data }: { data: Overview }) {
-  const step = missingStep(data)
+/** The step Set-up is at. */
+export function setupStep(data: Overview): SetupStep {
+  const s = data.source
+  if (data.store === null) return 'store'
+  if (!s.linked || s.away) return 'connect'
+  if (!s.allowed) return 'allow'
+  return 'read'
+}
+
+/** "Step 2 of 4: connect your browser": the body's status line while Set-up is open. */
+export function stepLine(data: Overview): string {
+  const step = setupStep(data)
+  const at = SETUP_STEPS.findIndex(([s]) => s === step)
+  return `Step ${String(at + 1)} of ${String(SETUP_STEPS.length)}: ${SETUP_STEPS[at]?.[1] ?? ''}`
+}
+
+/** Whether Set-up waits on the browser now, so the body reads again every 2 s. */
+export const setupWaits = (data: Overview): boolean => {
+  if (!needsSetup(data)) return false
+  const step = setupStep(data)
+  return step === 'connect' || step === 'allow'
+}
+
+/** The store's name without "www.", when it is one of Amazon's. */
+const storeName = (host: string | null): string | null => {
+  const name = host?.replace(/^www\./, '') ?? null
+  return name !== null && (STORE_NAMES as readonly string[]).includes(name) ? name : null
+}
+
+/** Writes `text` to the clipboard, in the press; where there is none, the Copy button stays. */
+function copyText(text: string): void {
+  try {
+    navigator.clipboard.writeText(text).catch(() => undefined)
+  } catch {
+    // No clipboard in this window.
+  }
+}
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+type StepState = 'done' | 'now' | 'later'
+
+/**
+ * One step's row: its number and words, coloured by its state, its content while current, and
+ * what it always shows (the store's select).
+ */
+function Step(props: {
+  n: number
+  title: string
+  state: StepState
+  always?: ReactNode
+  children?: ReactNode
+}) {
+  const colour =
+    props.state === 'done'
+      ? 'var(--wb-tone-good)'
+      : props.state === 'now'
+        ? 'var(--wb-text)'
+        : 'var(--wb-text-muted)'
   return (
-    <details open={needsSetup(data)} style={fold} data-testid="amazon-setup">
-      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Set-up</summary>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
-        <p style={{ margin: 0 }}>
-          <strong>Browser:</strong> {step ?? 'linked'}
-          {data.source.linked && data.source.away ? ' (closed now)' : ''}
-        </p>
-        <p style={{ margin: 0 }}>
-          <strong>Store:</strong>{' '}
-          {data.store ?? 'none yet: pick your Amazon store on the hub’s Portals page'}
-        </p>
-        {data.source.linked && !data.source.drawn && (
-          <p style={{ ...muted, margin: 0 }} data-testid="amazon-drawn-step">
-            New orders and what is arriving are read from Amazon's own orders page once “
-            {DRAWN_SWITCH}” is on for your store in the Silas extension's menu. Buy again, search
-            and today's prices work without it, and your orders then come from Amazon's export.
-          </p>
+    <li data-testid={`amazon-step-${String(props.n)}`} aria-current={props.state === 'now'}>
+      <div style={{ display: 'flex', gap: 8, color: colour, fontWeight: 600 }}>
+        <span style={{ width: 14, textAlign: 'center' }}>
+          {props.state === 'done' ? '✓' : String(props.n)}
+        </span>
+        <span>{props.title}</span>
+      </div>
+      {props.always !== undefined && <div style={body}>{props.always}</div>}
+      {props.state === 'now' && props.children !== undefined && (
+        <div style={body}>{props.children}</div>
+      )}
+    </li>
+  )
+}
+
+/** A line to copy: the text, and Copy. */
+function CopyLine({ label, text }: { label: string; text: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <div style={{ ...buttons, flexWrap: 'nowrap', minWidth: 0 }}>
+      <code style={code} aria-label={label}>
+        {text}
+      </code>
+      <Button
+        onClick={() => {
+          copyText(text)
+          setCopied(true)
+        }}
+      >
+        {copied ? 'Copied' : 'Copy'}
+      </Button>
+    </div>
+  )
+}
+
+/** The four clicks, as the guide page says them, with the address and the folder to copy. */
+function LoadSteps(props: {
+  view: BrowserLinkView
+  browser: LinkBrowser
+  /** Whether the guide opened from this body: else Open the guide is the step's button. */
+  opened: boolean
+  onAgain: (browser?: LinkBrowser) => void
+  busy: boolean
+}) {
+  const { view, browser } = props
+  const both = view.browsers?.chrome === true && view.browsers.edge
+  const other: LinkBrowser = browser === 'chrome' ? 'edge' : 'chrome'
+  const name = browser === 'chrome' ? 'Chrome' : 'Edge'
+  return (
+    <>
+      <p style={line}>
+        {props.opened
+          ? `The guide opened in ${name}. Load the Silas extension there:`
+          : `Load the Silas extension in ${name}:`}
+      </p>
+      <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4 }}>
+        {CONNECT_STEPS.map((s, i) => (
+          <li key={s}>
+            {s}
+            {i === 0 && <CopyLine label="Extensions page" text={EXTENSIONS_ADDRESS[browser]} />}
+            {i === CONNECT_STEPS.length - 1 && (
+              <CopyLine label="Extension folder" text={view.extensionFolder} />
+            )}
+          </li>
+        ))}
+      </ol>
+      <p style={line}>{CONNECT_LAST}</p>
+      <p style={{ ...muted, margin: 0 }}>{CONNECT_WHY}</p>
+      <div style={buttons}>
+        <Button
+          variant={props.opened ? 'default' : 'primary'}
+          disabled={props.busy}
+          onClick={() => {
+            props.onAgain(browser)
+          }}
+        >
+          {props.opened ? 'Open the guide again' : 'Open the guide'}
+        </Button>
+        {both && (
+          <button
+            type="button"
+            style={linkish}
+            disabled={props.busy}
+            onClick={() => {
+              props.onAgain(other)
+            }}
+          >
+            Use {other === 'chrome' ? 'Chrome' : 'Edge'} instead
+          </button>
         )}
-        <p style={{ ...muted, margin: 0 }}>
-          For the orders from before, import Amazon's export: on Amazon, open Account, then Request
-          your data, and ask for Your Orders. When the email arrives, download and unzip it, then
-          pick Retail.OrderHistory.1.csv here.
+      </div>
+    </>
+  )
+}
+
+/** The first read: once by itself when the store is allowed, then Read again after a stop. */
+function FirstRead({ data, host }: { data: Overview; host: string | null }) {
+  const run = useAction(refresh, { invalidates: [overview, arriving] })
+  const fired = useRef(false)
+  const attention = data.source.attention
+  useEffect(() => {
+    // Once per mount: a failure shows its words and waits for Read again, never a loop.
+    if (fired.current || attention !== null) return
+    fired.current = true
+    run.mutate({})
+  }, [attention, run])
+  const note = run.error?.message ?? run.data?.note ?? null
+  const signIn = attention === 'Sign in to Amazon in your browser'
+  const again = (primary: boolean) => (
+    <Button
+      variant={primary ? 'primary' : 'default'}
+      disabled={run.isPending}
+      onClick={() => {
+        run.mutate({})
+      }}
+    >
+      Read again
+    </Button>
+  )
+  if (attention !== null) {
+    return (
+      <>
+        <p style={{ ...line, color: 'var(--wb-tone-warn)' }}>{attention}</p>
+        <div style={buttons}>
+          {signIn && host !== null && (
+            <Button
+              variant="primary"
+              onClick={() => {
+                openOnAmazon(`https://${host}/`)
+              }}
+            >
+              Open Amazon
+            </Button>
+          )}
+          {again(!signIn)}
+        </div>
+      </>
+    )
+  }
+  if (run.isPending || !run.isSuccess) {
+    return note === null ? (
+      <p style={{ ...muted, margin: 0 }} aria-live="polite">
+        Reading your store for the first time…
+      </p>
+    ) : (
+      <>
+        <p style={line} role="alert">
+          {note}
         </p>
-        <ImportButton label={data.lines === 0 ? 'Import orders' : 'Import a newer export'} />
+        {again(true)}
+      </>
+    )
+  }
+  return note === null ? null : (
+    <>
+      <p style={line} aria-live="polite">
+        {note}
+      </p>
+      {again(true)}
+    </>
+  )
+}
+
+/** How long the note watches for the switch after the owner opened the extension's page. */
+export const SWITCH_WAIT_MS = 180_000
+
+const noteBox: CSSProperties = {
+  ...fold,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 6,
+}
+
+/**
+ * While drawn reading is off for an allowed store: why Arriving and Orders stay empty, and the
+ * way to the switch (ADR-0052). In Set-up it sits under the steps; once the portal has read
+ * something it sits at the top of the body, where the owner looks for their orders. After the
+ * press it watches the link for the switch, then reads the orders once by itself.
+ */
+export function OrdersSwitchNote({ data, inFold }: { data: Overview; inFold?: boolean }) {
+  const saved = storeName(data.store)
+  const host = saved !== null ? `www.${saved}` : null
+  const off = data.source.linked && data.source.allowed && !data.source.drawn
+  const shown = off && (inFold === true || !needsSetup(data))
+  const [waiting, setWaiting] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const link = useBrowserLink({ poll: shown && waiting })
+  const run = useAction(refresh, { invalidates: [overview, arriving] })
+  const on = host !== null && link.view.data?.live?.drawn?.includes(host) === true
+  const read = useRef(false)
+  useEffect(() => {
+    if (!waiting) return undefined
+    const stop = setTimeout(() => {
+      setWaiting(false)
+    }, SWITCH_WAIT_MS)
+    return () => {
+      clearTimeout(stop)
+    }
+  }, [waiting])
+  useEffect(() => {
+    // The owner turned the switch on: read the orders once; the overview then drops this note.
+    if (!shown || !waiting || !on || read.current) return
+    read.current = true
+    setWaiting(false)
+    run.mutate({})
+  }, [shown, waiting, on, run])
+  if (!shown) return null
+  return (
+    <div
+      style={inFold === true ? { ...body, margin: '10px 0 0' } : noteBox}
+      data-testid="amazon-drawn-step"
+    >
+      {inFold !== true && (
+        <p style={{ margin: 0, fontWeight: 600 }}>Your orders are not read yet</p>
+      )}
+      <p style={{ ...muted, margin: 0 }}>
+        New orders and what is arriving are read from Amazon's own orders page once “{DRAWN_SWITCH}”
+        is on for your store on the Silas extension's page. Buy again, search and today's prices
+        work without it, and your orders then come from Amazon's export.
+      </p>
+      {host !== null && (
+        <div style={buttons}>
+          <Button
+            variant={inFold === true ? 'default' : 'primary'}
+            disabled={link.busy || run.isPending}
+            onClick={() => {
+              setProblem(null)
+              read.current = false
+              setWaiting(true)
+              link.openExtension(host).catch((err: unknown) => {
+                setProblem(errorText(err))
+              })
+            }}
+          >
+            Open the extension’s page
+          </Button>
+          {waiting && (
+            <span style={muted} aria-live="polite">
+              Waiting for the switch…
+            </span>
+          )}
+          {run.isPending && (
+            <span style={muted} aria-live="polite">
+              Reading your orders…
+            </span>
+          )}
+        </div>
+      )}
+      {problem !== null && (
+        <p role="alert" style={{ margin: 0 }}>
+          {problem}
+        </p>
+      )}
+    </div>
+  )
+}
+
+export function SetupFold({ data, reload }: { data: Overview; reload?: () => void }) {
+  const client = useCore()
+  const open = needsSetup(data)
+  const step = setupStep(data)
+  const link = useBrowserLink({ poll: setupWaits(data) })
+  const view = link.view.data
+  const saved = storeName(data.store)
+  // The saved store, else a first guess from the browser's language: a starting value only.
+  const [chosen, setChosen] = useState(() => saved ?? storeOfLanguage(navigator.language) ?? '')
+  const [acted, setActed] = useState(false)
+  if (saved !== null && !acted && chosen !== saved) setChosen(saved)
+  const [guideIn, setGuideIn] = useState<LinkBrowser | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const host = saved !== null ? `www.${saved}` : null
+  // Past the last step once anything was read; the rest by where Set-up is.
+  const at =
+    !open && step === 'read' ? SETUP_STEPS.length : SETUP_STEPS.findIndex(([s]) => s === step)
+  const stateOf = (n: number): StepState => {
+    if (n < at) return 'done'
+    // Connect saves the store too: it shows as soon as a store is chosen, even a first guess.
+    if (n === at || (n === 1 && at === 0 && chosen !== '')) return 'now'
+    return 'later'
+  }
+  const browsers = view?.browsers
+  const none = browsers !== undefined && !browsers.chrome && !browsers.edge
+  const shownIn = guideIn ?? browsers?.default ?? (browsers?.edge === true ? 'edge' : 'chrome')
+
+  const saveStore = (store: string) =>
+    client.request('PATCH', '/v1/masters/amazon', z.unknown(), { body: { wants: { store } } })
+
+  /** Runs one press: its error shows under the steps. */
+  const press = async (run: () => Promise<void>) => {
+    setProblem(null)
+    setBusy(true)
+    try {
+      await run()
+    } catch (err) {
+      setProblem(errorText(err))
+    } finally {
+      setBusy(false)
+      reload?.()
+    }
+  }
+
+  /** Connect: the store, the link, the folder copied, the guide, and the store's page asked for. */
+  const connect = (browser?: LinkBrowser) => {
+    const store = chosen
+    if (!(STORE_NAMES as readonly string[]).includes(store)) return
+    // In the press itself, so the browser lets the clipboard be written.
+    if (view !== undefined) copyText(view.extensionFolder)
+    void press(async () => {
+      await saveStore(store)
+      if (view?.linked !== true) {
+        const next = await link.link()
+        if (view === undefined) copyText(next.extensionFolder)
+      }
+      const guide = await link.openGuide(browser)
+      setGuideIn(guide.opened)
+      if (guide.opened === null) {
+        setProblem('The guide did not open: open Chrome or Edge, then press Open the guide again.')
+      }
+      const storeHost = `www.${store}`
+      if (STORE_HOSTS.includes(storeHost)) await link.openExtension(storeHost)
+    })
+  }
+
+  const tooOld =
+    data.source.extensionOld ||
+    (typeof view?.live?.protocol === 'number' && view.live.connected && view.live.protocol < 3)
+
+  return (
+    <details open={open} style={fold} data-testid="amazon-setup">
+      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Set-up</summary>
+      <ol style={steps}>
+        <Step
+          n={1}
+          title="Your store"
+          state={stateOf(0)}
+          always={
+            <select
+              aria-label="Amazon store"
+              style={{ ...input, flex: 'none', maxWidth: 240 }}
+              value={chosen}
+              disabled={busy}
+              onChange={(e) => {
+                const store = e.currentTarget.value
+                setActed(true)
+                setChosen(store)
+                if (store !== '') void press(() => saveStore(store).then(() => undefined))
+              }}
+            >
+              {chosen === '' && <option value="">Choose your store</option>}
+              {STORE_NAMES.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          }
+        />
+        <Step n={2} title="Connect your browser" state={stateOf(1)}>
+          {none ? (
+            <p style={line}>
+              Silas reads Amazon through Chrome or Edge, and neither is on this PC. Install one,
+              then come back here.
+            </p>
+          ) : view?.linked === true && view.live?.connected !== true ? (
+            <LoadSteps
+              view={view}
+              browser={shownIn}
+              opened={guideIn !== null}
+              busy={busy || link.busy || chosen === ''}
+              onAgain={(b) => {
+                // As Connect: the store saved, the folder copied, the guide, the store's page.
+                connect(b)
+              }}
+            />
+          ) : (
+            <>
+              <p style={line}>
+                Silas reads your Amazon pages through your own browser, with your sign-in. Connect
+                opens a short guide there to add the Silas extension.
+              </p>
+              <div style={buttons}>
+                <Button
+                  variant="primary"
+                  disabled={busy || link.busy || chosen === ''}
+                  onClick={() => {
+                    connect()
+                  }}
+                >
+                  Connect with the extension
+                </Button>
+              </div>
+            </>
+          )}
+        </Step>
+        <Step n={3} title="Allow your store" state={stateOf(2)}>
+          {tooOld ? (
+            <p style={line}>
+              The Silas extension in your browser is out of date: on the browser’s extensions page,
+              press Reload under Silas Portals.
+            </p>
+          ) : (
+            <>
+              <p style={line}>
+                Press Allow on the Silas extension’s page for {host ?? 'your store'}, which opens in
+                your browser by itself.
+              </p>
+              {host !== null && (
+                <div style={buttons}>
+                  <Button
+                    variant="primary"
+                    disabled={busy || link.busy}
+                    onClick={() => {
+                      void press(() => link.openExtension(host).then(() => undefined))
+                    }}
+                  >
+                    Open it again
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+        </Step>
+        <Step n={4} title="First read" state={stateOf(3)}>
+          {open ? <FirstRead data={data} host={host} /> : undefined}
+        </Step>
+      </ol>
+      {problem !== null && (
+        <p role="alert" style={{ margin: '8px 0 0' }}>
+          {problem}
+        </p>
+      )}
+      {link.view.error !== null && step === 'connect' && (
+        <p role="alert" style={{ margin: '8px 0 0' }}>
+          {link.view.error.message}
+        </p>
+      )}
+      {open && <OrdersSwitchNote data={data} inFold />}
+      <div style={{ ...body, margin: '12px 0 0' }}>
+        <p style={{ margin: 0, fontWeight: 600 }}>Orders from before</p>
+        <p style={{ ...muted, margin: 0 }}>
+          Import Amazon's export: on Amazon, open Account, then Request your data, and ask for Your
+          Orders. When the email arrives, download and unzip it, then pick Retail.OrderHistory.1.csv
+          here.
+        </p>
+        <ImportButton
+          variant="default"
+          label={data.lines === 0 ? 'Import orders' : 'Import a newer export'}
+        />
       </div>
     </details>
   )

@@ -2,11 +2,15 @@
 // host core registered when the owner linked this browser, says hello with its version, its
 // protocol, the hosts the owner allowed, the sites drawn reading is on for and whether it is
 // paused, then answers core's asks one at a time: a fetch (fetch.ts) or a drawn read (draw.ts,
-// ADR-0052). A dropped connection is tried again every minute (alarms). It keeps no page and logs
-// nothing. Its popup is the only page that may change a switch.
+// ADR-0052). Core's `open` shows the extension's own page for one declared site (open.ts,
+// ADR-0053). A dropped connection is tried again every minute (alarms). It keeps no page and logs
+// nothing. Its own pages (the popup, or that page in a tab) are the only ones that may change a
+// switch (sender.ts).
 import { BROWSER_HOSTS, DRAWN_HOSTS } from './hosts.gen.ts'
 import { drawer, drawnSites, prune, PROTOCOL, setSwitch, type DrawChrome } from './draw.ts'
 import { answerAsk, HOST_NAME, originOf } from './fetch.ts'
+import { opener } from './open.ts'
+import { fromOwnPage } from './sender.ts'
 import { load, save } from './store.ts'
 
 let port: ChromePort | null = null
@@ -14,6 +18,7 @@ let paused = false
 let lastFetched: Record<string, string> = {}
 const browser: DrawChrome = chrome
 const drawn = drawer(browser, { declared: DRAWN_HOSTS, paused: () => paused })
+const open = opener(chrome, { declared: BROWSER_HOSTS })
 
 /** The declared hosts the owner allowed in the browser's own prompt. */
 async function allowedHosts(): Promise<string[]> {
@@ -59,6 +64,11 @@ async function onCoreMessage(p: ChromePort, message: unknown): Promise<void> {
     chrome.runtime.reload()
     return
   }
+  if (type === 'open') {
+    // Its own page for one declared site; it answers nothing and grants nothing.
+    await open(message)
+    return
+  }
   const answer =
     type === 'draw'
       ? await drawn.answer(message)
@@ -93,9 +103,12 @@ async function view() {
   }
 }
 
-/** What the popup asks for and changes. A message from a tab (a page's script) is ignored. */
+/**
+ * What the extension's own pages ask for and change: the popup, and its page in a tab (ADR-0053).
+ * Anything else is ignored, a script the extension ran in a site's tab included (sender.ts).
+ */
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if ((sender as { tab?: unknown } | null)?.tab !== undefined) return
+  if (!fromOwnPage(sender, chrome.runtime)) return
   const m = message as { type?: unknown; paused?: unknown; host?: unknown; on?: unknown }
   void (async () => {
     if (m.type === 'pause' && typeof m.paused === 'boolean') {

@@ -5,16 +5,27 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BrowserError, type BrowserPage } from '@silas/sdk'
+import { pathToFileURL } from 'node:url'
+import {
+  BrowserError,
+  defineManifest,
+  definePlugin,
+  SDK_API_VERSION,
+  type BrowserPage,
+} from '@silas/sdk'
 import { pino } from 'pino'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { BROWSER, HUB_ONLY_SCOPES } from '../src/auth/scopes.ts'
+import { fakeLauncher, windowsLauncher, type ProcessRunner } from '../src/ops/browser-launcher.ts'
 import {
   browserLink,
   EXTENSION_ID,
   extensionLines,
   formatLinkStatus,
+  guidePath,
   hostManifestPath,
+  memoryKeys,
+  memoryRegistry,
   REGISTRY_KEYS,
   type LinkTokens,
 } from '../src/ops/browser-link.ts'
@@ -22,6 +33,7 @@ import {
   auditAction,
   BrowserService,
   DRAWN_PROTOCOL,
+  OPEN_PROTOCOL,
   PACE,
   PIECE_CHARS,
   type BrowserFetchRow,
@@ -535,6 +547,258 @@ describe('cli browser link and unlink', () => {
     expect(made).toEqual([])
     expect(seen).toBeNull()
     await expect(stat(join(home, 'browser'))).rejects.toThrow()
+  })
+})
+
+/** The link's tokens, in memory. */
+function memoryTokens() {
+  let made: { id: string; name: string; scopes: readonly string[] }[] = []
+  const tokens: LinkTokens = {
+    create: (name, scopes) => {
+      const row = { id: `tok_${String(made.length)}`, name, scopes }
+      made.push(row)
+      return Promise.resolve({ id: row.id, token: `example-${row.id}` })
+    },
+    list: () => made,
+    revoke: (id) => {
+      made = made.filter((t) => t.id !== id)
+      return Promise.resolve(true)
+    },
+  }
+  return tokens
+}
+
+const portalWith = (id: string, browserHosts?: string[]) =>
+  definePlugin({
+    manifest: defineManifest({
+      id,
+      name: id,
+      version: '0.1.0',
+      description: `The ${id} portal for the tests.`,
+      apiVersion: SDK_API_VERSION,
+      ...(browserHosts === undefined ? {} : { browserHosts }),
+    }),
+  })
+
+describe('a portal’s Set-up through /v1/browser-link (ADR-0053)', () => {
+  let home: string
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true })
+  })
+
+  it('links, opens the guide through the launcher, and the extension opens its page once it connects', async () => {
+    home = await mkdtemp(join(tmpdir(), 'silas-setup-'))
+    const staged = join(home, 'staged')
+    await mkdir(staged)
+    await writeFile(join(staged, 'manifest.json'), JSON.stringify({ version: '0.3.0' }))
+    const tokens = memoryTokens()
+    const service = new BrowserService({
+      log: pino({ level: 'silent' }),
+      linked: () => tokens.list().length > 0,
+    })
+    const link = browserLink({
+      home,
+      tokens,
+      registry: memoryRegistry(),
+      keys: memoryKeys(),
+      keyProvider: 'keyring',
+      stagedExtension: staged,
+      node: 'C:\\Example\\node.exe',
+      hostScript: 'C:\\Example\\core\\browser-host.mjs',
+      platform: 'win32',
+    })
+    const opened: string[] = []
+    let links = 0
+    const counted = {
+      ...link,
+      link: () => {
+        links += 1
+        return link.link()
+      },
+    }
+    const t = await testApp({
+      plugins: [portalWith('shop', [HOST]), portalWith('plain')],
+      browser: {
+        service,
+        source: service,
+        link: counted,
+        launcher: fakeLauncher((b) => opened.push(b)),
+      },
+    })
+    // The shop portal's own window: its Set-up.
+    const shop = (await t.tokens.create('window:shop', ['plugin:shop'])).token
+    const plain = (await t.tokens.create('window:plain', ['plugin:plain'])).token
+    const call = (method: string, path: string, body?: unknown, token = shop) =>
+      t.call(method, `/v1/browser-link${path}`, { token, ...(body === undefined ? {} : { body }) })
+
+    // A portal that reads no site has no say here, and only an admin unlinks.
+    expect((await call('GET', '', undefined, plain)).status).toBe(403)
+    expect((await call('DELETE', '')).status).toBe(403)
+    const first = (await (await call('GET', '')).json()) as Record<string, unknown>
+    expect(first).toMatchObject({
+      linked: false,
+      browsers: { chrome: true, edge: true, default: 'chrome' },
+    })
+    expect((await call('POST', '/guide', {})).status).toBe(409)
+
+    // Connect: link, open the guide in the browser the owner picked, ask for the store's page.
+    // Two presses at once link once: a second link would revoke the first one's token.
+    const [pressed, again] = await Promise.all([call('POST', ''), call('POST', '')])
+    expect(await pressed.json()).toMatchObject({ linked: true })
+    expect(await again.json()).toMatchObject({ linked: true })
+    expect(links).toBe(1)
+    const guide = await readFile(guidePath(home), 'utf8')
+    expect(guide).toContain(`<code id="folder">${join(home, 'browser', 'extension')}</code>`)
+    expect(guide).not.toContain('example-tok_')
+    expect(guide).not.toMatch(/https?:\/\//)
+    expect(await (await call('POST', '/guide', { browser: 'edge' })).json()).toEqual({
+      opened: 'edge',
+    })
+    expect(opened).toEqual(['edge'])
+    expect((await call('POST', '/guide', { browser: 'chrome://extensions' })).status).toBe(400)
+    expect((await call('POST', '/extension', { host: 'other.example.net' })).status).toBe(400)
+    expect(await (await call('POST', '/extension', { host: HOST })).json()).toEqual({
+      open: 'waiting',
+    })
+    expect(await (await call('GET', '')).json()).toMatchObject({ live: { opening: HOST } })
+
+    // The owner loads the extension: its hello brings the waiting open, once.
+    const sent: ToExtension[] = []
+    service.attach({ send: (m) => sent.push(m), close: () => undefined }).receive(
+      JSON.stringify({
+        type: 'hello',
+        version: '0.3.0',
+        protocol: OPEN_PROTOCOL,
+        allowed: [],
+        paused: false,
+      }),
+    )
+    expect(sent).toEqual([{ type: 'open', host: HOST }])
+    expect(await (await call('GET', '')).json()).toMatchObject({ live: { opening: null } })
+    // Connected now: an open goes at once.
+    expect(await (await call('POST', '/extension', { host: HOST })).json()).toEqual({
+      open: 'sent',
+    })
+    expect(sent).toHaveLength(2)
+  })
+
+  it('drops a waiting open the hello already allows, and holds one for an extension too old', () => {
+    const service = new BrowserService({
+      log: pino({ level: 'silent' }),
+      linked: () => true,
+      stagedVersion: '0.3.0',
+    })
+    const sent: ToExtension[] = []
+    const hello = (version: string, protocol: number, allowed: string[]) => {
+      service
+        .attach({ send: (m) => sent.push(m), close: () => undefined })
+        .receive(JSON.stringify({ type: 'hello', version, protocol, allowed, paused: false }))
+    }
+    expect(service.open(HOST)).toBe('waiting')
+    hello('0.3.0', OPEN_PROTOCOL, [HOST])
+    expect(sent).toEqual([])
+    expect(service.view().opening).toBeNull()
+    // An extension from before ADR-0053: told to reload; the open goes after its next hello.
+    hello('0.2.0', DRAWN_PROTOCOL, [])
+    expect(service.open(HOST)).toBe('too-old')
+    expect(sent.filter((m) => m.type === 'open')).toEqual([])
+    hello('0.3.0', OPEN_PROTOCOL, [])
+    expect(sent.filter((m) => m.type === 'open')).toEqual([{ type: 'open', host: HOST }])
+  })
+})
+
+describe('the launcher (ADR-0053)', () => {
+  const guide = 'C:\\Example\\home\\browser\\connect.html'
+  const chrome = 'C:\\Example\\Chrome\\Application\\chrome.exe'
+  const edge = 'C:\\Example\\Edge\\Application\\msedge.exe'
+
+  /** A fake reg.exe, process list and Explorer: Chrome the default, Edge not running. */
+  function machine(opts: { edgeStarts: boolean; otherEdge?: boolean }) {
+    const calls: [string, string[]][] = []
+    let edgeUp = false
+    const run: ProcessRunner = (file, args) => {
+      calls.push([file, [...args]])
+      const key = args[1] ?? ''
+      if (file === 'reg.exe') {
+        if (key === `HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe`) {
+          return Promise.resolve(`\r\n    (Default)    REG_SZ    ${chrome}\r\n`)
+        }
+        if (key === `HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\msedge.exe`) {
+          return Promise.resolve(`\r\n    (Default)    REG_SZ    "${edge}"\r\n`)
+        }
+        if (key.endsWith('\\https\\UserChoice')) {
+          return Promise.resolve('\r\n    ProgId    REG_SZ    ChromeHTML\r\n')
+        }
+        return Promise.reject(new Error('The system was unable to find the specified key.'))
+      }
+      if (file === 'powershell.exe') {
+        // Each running process's path: a test browser of the same name sits elsewhere.
+        const paths = [
+          ...(opts.otherEdge === true ? ['C:\\Example\\Test\\msedge.exe'] : []),
+          ...(edgeUp ? [edge] : []),
+        ]
+        return Promise.resolve(paths.map((p) => `${p}\r\n`).join(''))
+      }
+      if (file === 'explorer.exe' && args[0] === edge && opts.edgeStarts) edgeUp = true
+      // Explorer answers 1 even when it worked.
+      if (file === 'explorer.exe') return Promise.reject(new Error('exit code 1'))
+      return Promise.resolve('')
+    }
+    const launcher = windowsLauncher({
+      guide,
+      run,
+      sleep: () => Promise.resolve(),
+      platform: 'win32',
+    })
+    /** What it started: anything but the registry and the process list. */
+    const started = () => calls.filter(([f]) => f !== 'reg.exe' && f !== 'powershell.exe')
+    return { launcher, calls, started }
+  }
+
+  it('opens only the guide: through Explorer in the default browser, the other started by Explorer first', async () => {
+    const m = machine({ edgeStarts: true })
+    expect(await m.launcher.installed()).toEqual({ chrome: true, edge: true, default: 'chrome' })
+    expect(await m.launcher.openGuide()).toBe('chrome')
+    expect(m.started()).toEqual([['explorer.exe', [guide]]])
+
+    m.calls.length = 0
+    expect(await m.launcher.openGuide('edge')).toBe('edge')
+    expect(m.started()).toEqual([
+      ['explorer.exe', [edge]],
+      [edge, [pathToFileURL(guide).href]],
+    ])
+    // It looked for Edge's process before running the exe, which only hands the page over.
+    const exeAt = m.calls.findIndex(([f]) => f === edge)
+    expect(m.calls.slice(0, exeAt).some(([f]) => f === 'powershell.exe')).toBe(true)
+    // Only the guide's path or address, or a browser's exe for Explorer, is ever passed.
+    for (const [, args] of m.calls.filter(([f]) => f !== 'reg.exe' && f !== 'powershell.exe')) {
+      expect([guide, pathToFileURL(guide).href, edge, chrome]).toEqual(expect.arrayContaining(args))
+    }
+  })
+
+  it('does not take a process that only shares the name for the browser', async () => {
+    const m = machine({ edgeStarts: false, otherEdge: true })
+    expect(await m.launcher.openGuide('edge')).toBeNull()
+    // Explorer was asked to start the owner's Edge; core never ran its exe.
+    expect(m.started()).toEqual([['explorer.exe', [edge]]])
+  })
+
+  it('opens nothing when the browser never shows its process, or off Windows', async () => {
+    const m = machine({ edgeStarts: false })
+    expect(await m.launcher.openGuide('edge')).toBeNull()
+    expect(m.started()).toEqual([['explorer.exe', [edge]]])
+    const calls: string[] = []
+    const elsewhere = windowsLauncher({
+      guide,
+      run: (file) => {
+        calls.push(file)
+        return Promise.resolve('')
+      },
+      platform: 'linux',
+    })
+    expect(await elsewhere.installed()).toEqual({ chrome: false, edge: false, default: null })
+    expect(await elsewhere.openGuide()).toBeNull()
+    expect(calls).toEqual([])
   })
 })
 

@@ -12,6 +12,9 @@
 //   SILAS_BROWSER          "extension" for a browser linked with `cli browser link` (default
 //                          "fake": ctx.browser serves the pages in SILAS_BROWSER_PAGES, a
 //                          folder with a pages.json, and nothing reaches a real page; ADR-0051)
+//                          "fake-setup": the same, but not linked yet, to walk a Set-up (ADR-0053);
+//                          SILAS_BROWSER_STEP_MS makes each step the owner would take (loading
+//                          the extension, Allow) wait that long, to see the screens between
 //   SILAS_DEV_FRESH        "1" empties the data home first (the e2e tests use it)
 //   SILAS_DEV_UI           "served": no UI dev server; the UI is built and core serves it, as
 //                          the app's windows get it (#204). Needs SILAS_PORT, and the page needs

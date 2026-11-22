@@ -50,7 +50,10 @@ export class MockCore {
   }
   /** Every action call that reached a handler, in order. */
   readonly calls: { action: string; input: unknown }[] = []
+  /** Every call to a route answered by `route()`, in order, with its JSON body. */
+  readonly requests: { method: string; path: string; body: unknown }[] = []
   readonly #handlers = new Map<string, Handler>()
+  readonly #routes = new Map<string, (body: unknown) => unknown>()
   readonly #retained = new Map<string, Retained>()
   readonly #sockets = new Set<MockSocket>()
   #seq = 0
@@ -66,6 +69,19 @@ export class MockCore {
     run: (input: z.output<C['input']>) => z.input<C['output']> | Promise<z.input<C['output']>>,
   ): this {
     this.#handlers.set(action.name, { contract: action, run: run as (input: unknown) => unknown })
+    return this
+  }
+
+  /**
+   * Answers one of core's own routes, such as `GET /v1/browser-link`: the handler gets the JSON
+   * body and its value is the answer; a MockActionError is answered as core's error.
+   */
+  route(
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    path: string,
+    run: (body: unknown) => unknown,
+  ): this {
+    this.#routes.set(`${method} ${path}`, run)
     return this
   }
 
@@ -105,6 +121,21 @@ export class MockCore {
     }
     if ((init?.method ?? 'GET') === 'GET' && url.pathname === '/v1/profile') {
       return json(200, { profile: this.owner, updatedAt: null })
+    }
+    const method = init?.method ?? 'GET'
+    const route = this.#routes.get(`${method} ${url.pathname}`)
+    if (route !== undefined) {
+      const raw = typeof init?.body === 'string' ? init.body : ''
+      const body: unknown = raw === '' ? undefined : JSON.parse(raw)
+      this.requests.push({ method, path: url.pathname, body })
+      try {
+        return json(200, await route(body))
+      } catch (err) {
+        if (err instanceof MockActionError) {
+          return json(err.status, { error: err.code, message: err.message })
+        }
+        return json(500, { error: 'internal' })
+      }
     }
     const name = /^\/v1\/actions\/([^/]+)$/.exec(url.pathname)?.[1]
     if (init?.method !== 'POST' || name === undefined) return json(404, { error: 'not_found' })

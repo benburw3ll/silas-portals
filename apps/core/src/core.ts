@@ -78,14 +78,19 @@ import { clearSeen, readSeen, writeSeen } from './plugins/browser-seen.ts'
 import {
   browserLink,
   extensionVersion,
+  guidePath,
   hostScriptPath,
   keyringStore,
+  memoryKeys,
+  memoryRegistry,
   refreshExtensionCopy,
   STAGED_EXTENSION,
   watchBrowserLink,
   windowsRegistry,
+  writeGuide,
   type BrowserLinkOps,
 } from './ops/browser-link.ts'
+import { fakeLauncher, windowsLauncher, type BrowserLauncher } from './ops/browser-launcher.ts'
 import { BROWSER } from './auth/scopes.ts'
 import { tokens as tokenRows } from './db/schema/core.ts'
 import { ExportService } from './plugins/exports.ts'
@@ -233,6 +238,8 @@ async function startLocked(
   /** The extension's end of the link, when it is the real one. */
   let browserService: BrowserService | null = null
   let link: BrowserLinkOps
+  /** What opens core's guide page in a browser (ADR-0053): Explorer's, or the dev fake. */
+  let launcher: BrowserLauncher
   let automations: AutomationEngine
   let nudgeEngine: NudgeEngine
   const nudgeSettings = new NudgeSettingsStore(db)
@@ -335,14 +342,33 @@ async function startLocked(
     const drawnSites = [
       ...new Set(registry.plugins.flatMap((p) => p.manifest.browserDrawnHosts ?? [])),
     ].sort()
-    if (config.browserClient === 'fake') {
-      browser = new FakeBrowser({ dir: config.browserPages, log, drawnSites })
+    // The fake browser's link never touches this machine: its registry keys and token stay in
+    // memory, and its launcher opens nothing (ADR-0053).
+    const fakeBrowser = config.browserClient !== 'extension'
+    if (fakeBrowser) {
+      const fake = new FakeBrowser({
+        dir: config.browserPages,
+        log,
+        drawnSites,
+        ...(config.browserClient === 'fake-setup'
+          ? { setup: { linked, stepMs: config.browserStepMs } }
+          : {}),
+      })
+      browser = fake
+      launcher = fakeLauncher(() => {
+        fake.extensionLoaded()
+      })
     } else {
       if (linked()) {
         await refreshExtensionCopy(config.home, STAGED_EXTENSION).catch((err: unknown) => {
           log.warn({ err: err instanceof Error ? err.name : 'unknown' }, 'extension copy kept')
         })
+        // The guide page follows the build's words (ADR-0053).
+        await writeGuide(config.home).catch((err: unknown) => {
+          log.warn({ err: err instanceof Error ? err.name : 'unknown' }, 'guide page kept')
+        })
       }
+      launcher = windowsLauncher({ guide: guidePath(config.home) })
       browserService = new BrowserService({
         log,
         linked,
@@ -368,8 +394,8 @@ async function startLocked(
     link = browserLink({
       home: config.home,
       tokens,
-      registry: windowsRegistry,
-      keys: keyringStore,
+      registry: fakeBrowser ? memoryRegistry() : windowsRegistry,
+      keys: fakeBrowser ? memoryKeys() : keyringStore,
       keyProvider: config.keyProvider,
       stagedExtension: STAGED_EXTENSION,
       node: process.execPath,
@@ -815,7 +841,7 @@ async function startLocked(
     startedAt,
     build: opts.build ?? BUILD,
     uiKey: config.bootstrapToken,
-    browser: { service: browserService, source: browser, link },
+    browser: { service: browserService, source: browser, link, launcher },
     proofKey,
   })
   const wss = new WebSocketServer({

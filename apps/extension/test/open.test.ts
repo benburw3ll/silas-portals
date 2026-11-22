@@ -1,0 +1,127 @@
+// The extension's own page for one site (ADR-0053), with a fake chrome: core's `open` shows it only
+// for a declared site, in a foreground tab whose window comes forward, reusing one already open,
+// and ignores a second within 5 seconds; only the extension's own pages reach the worker; and the
+// one-site page asks, then shows the drawn switch and "You can close this tab". Synthetic hosts.
+import { describe, expect, it } from 'vitest'
+import { opener, OPEN_GAP_MS, type OpenChrome } from '../src/open.ts'
+import { hostOfPage, hostPage, NOT_LINKED, STARTING, type View } from '../src/page.ts'
+import { fromOwnPage } from '../src/sender.ts'
+
+const HOST = 'shop.example.com'
+const ID = 'a'.repeat(32)
+const BASE = `chrome-extension://${ID}/`
+const runtime = { id: ID, getURL: (path: string) => `${BASE}${path}` }
+
+function fakeChrome(open: ChromeContext[] = []) {
+  const calls: string[] = []
+  const c: OpenChrome = {
+    runtime: {
+      getURL: runtime.getURL,
+      getContexts: () => Promise.resolve(open),
+    },
+    tabs: {
+      create: (p) => {
+        calls.push(`create ${p.url} ${String(p.active)}`)
+        return Promise.resolve({ id: 7, windowId: 3 })
+      },
+      update: (tabId, p) => {
+        calls.push(`update ${String(tabId)} ${p.url ?? ''} ${String(p.active)}`)
+        return Promise.resolve({ id: tabId })
+      },
+    },
+    windows: {
+      update: (windowId, p) => {
+        calls.push(`focus ${String(windowId)} ${String(p.focused)}`)
+        return Promise.resolve()
+      },
+      create: (p) => {
+        calls.push(`window ${p.url}`)
+        return Promise.resolve()
+      },
+    },
+  }
+  return { c, calls }
+}
+
+describe('core’s open', () => {
+  it('opens only the extension’s own page, for a declared site, in front, once in 5 seconds', async () => {
+    let now = 1_000_000
+    const { c, calls } = fakeChrome()
+    const open = opener(c, { declared: [HOST], now: () => now })
+    expect(await open({ type: 'open', host: 'other.example.net' })).toBe(false)
+    expect(await open({ type: 'open', host: 'https://evil.example.org/' })).toBe(false)
+    expect(calls).toEqual([])
+
+    expect(await open({ type: 'open', host: HOST })).toBe(true)
+    expect(calls).toEqual([`create ${BASE}popup.html?host=${HOST} true`, 'focus 3 true'])
+    now += OPEN_GAP_MS - 1
+    expect(await open({ type: 'open', host: HOST })).toBe(false)
+    expect(calls).toHaveLength(2)
+    now += 1
+    expect(await open({ type: 'open', host: HOST })).toBe(true)
+  })
+
+  it('brings the page already open to the front instead of opening another', async () => {
+    const shown: ChromeContext = {
+      contextType: 'TAB',
+      documentUrl: `${BASE}popup.html?host=${HOST}`,
+      tabId: 12,
+      windowId: 4,
+    }
+    const { c, calls } = fakeChrome([shown])
+    expect(await opener(c, { declared: [HOST] })({ type: 'open', host: HOST })).toBe(true)
+    expect(calls).toEqual([`update 12 ${BASE}popup.html?host=${HOST} true`, 'focus 4 true'])
+  })
+})
+
+describe('who may change a switch', () => {
+  it('takes the popup and the extension’s page in a tab, never a script in a site’s tab', () => {
+    // The toolbar popup: no tab.
+    expect(
+      fromOwnPage({ id: ID, url: `${BASE}popup.html`, origin: BASE.slice(0, -1) }, runtime),
+    ).toBe(true)
+    // Its page opened in a tab by core's open.
+    const inTab = { id: ID, url: `${BASE}popup.html?host=${HOST}`, tab: { id: 12 } }
+    expect(fromOwnPage({ ...inTab, origin: BASE.slice(0, -1) }, runtime)).toBe(true)
+    // A script the extension ran in a site's tab: its id, the site's address.
+    const injected = {
+      id: ID,
+      url: `https://${HOST}/orders`,
+      origin: `https://${HOST}`,
+      tab: { id: 13 },
+    }
+    expect(fromOwnPage(injected, runtime)).toBe(false)
+    expect(fromOwnPage({ ...inTab, origin: `https://${HOST}` }, runtime)).toBe(false)
+    expect(fromOwnPage({ ...inTab, id: 'b'.repeat(32) }, runtime)).toBe(false)
+    expect(fromOwnPage(undefined, runtime)).toBe(false)
+  })
+})
+
+describe('the page for one site', () => {
+  const view = (allowed: boolean, drawnDeclared = true): View => ({
+    connected: true,
+    paused: false,
+    hosts: [{ host: HOST, allowed, lastFetchedAt: null, drawnDeclared, drawnOn: false }],
+  })
+
+  it('asks with a big Allow, then shows the drawn switch and that the tab can close', () => {
+    expect(hostOfPage(`?host=${HOST}`)).toBe(HOST)
+    expect(hostOfPage('')).toBeNull()
+    const ask = hostPage(view(false), HOST)
+    expect(ask).toMatchObject({ kind: 'ask', allow: 'Allow', note: null })
+    expect(ask.kind === 'ask' && ask.lines.join(' ')).toMatch(/never clicks, types, posts or buys/)
+    const allowed = hostPage(view(true), HOST)
+    expect(allowed).toMatchObject({
+      kind: 'allowed',
+      drawn: { on: false },
+      done: 'You can close this tab.',
+    })
+    expect(hostPage(view(true, false), HOST)).toMatchObject({ kind: 'allowed', drawn: null })
+  })
+
+  it('says a site no portal reads, a worker still starting, and a browser not linked yet', () => {
+    expect(hostPage(view(false), 'other.example.net').kind).toBe('unknown')
+    expect(hostPage(undefined, HOST)).toEqual({ kind: 'starting', text: STARTING })
+    expect(hostPage({ ...view(false), connected: false }, HOST)).toMatchObject({ note: NOT_LINKED })
+  })
+})

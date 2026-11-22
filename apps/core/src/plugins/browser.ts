@@ -15,6 +15,12 @@
 // `browserDrawnHosts`, that the extension said the owner turned drawn reading on for, to an
 // extension whose hello says it can draw (DRAWN_PROTOCOL); one at a time, in the same queue and
 // pace as a fetch. Its selectors are data, length-capped and checked here and in the extension.
+//
+// A portal's Set-up may ask the extension to show its own page for one declared site (`open`,
+// ADR-0053), where the owner presses Allow in the browser's own prompt. It goes to an extension
+// whose hello says it can (OPEN_PROTOCOL); with none connected yet it waits, one at a time, for
+// 15 minutes, and goes right after the next hello unless that hello already allows the site. It
+// opens nothing but the extension's own page and grants nothing.
 import { randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
@@ -48,6 +54,15 @@ export const PACE = Object.freeze({
  * from before ADR-0052, which only fetches, so core never sends it a drawn ask.
  */
 export const DRAWN_PROTOCOL = 2
+
+/** The extension's protocol that can open its own page for one site when core asks (ADR-0053). */
+export const OPEN_PROTOCOL = 3
+
+/** How long an `open` waits for the extension to connect (the owner loading it, ADR-0053). */
+export const OPEN_WAIT_MS = 15 * 60_000
+
+/** What `open(host)` did: sent now, waiting for the extension, or waiting for its Reload. */
+export type OpenResult = 'sent' | 'waiting' | 'too-old'
 
 const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
@@ -126,12 +141,14 @@ type RefusedCode = Extract<FromExtension, { type: 'refused' }>['code']
 
 /**
  * What core sends the extension: a fetch (`ask`), a drawn read (`draw`, which an extension from
- * before ADR-0052 ignores rather than fetches), or to reload itself when a newer one is staged.
+ * before ADR-0052 ignores rather than fetches), to reload itself when a newer one is staged, or
+ * to show its own page for one declared site (`open`, ADR-0053: the owner's Allow is there).
  */
 export type ToExtension =
   | { type: 'ask'; id: string; url: string }
   | { type: 'draw'; id: string; url: string; ready: string | null; gone: string | null }
   | { type: 'reload' }
+  | { type: 'open'; host: string }
 
 /** The extension's end, as the socket route gives it. */
 export interface ExtensionLink {
@@ -194,6 +211,8 @@ export interface BrowserLinkView {
   /** The sites a loaded portal declares drawn (`browserDrawnHosts`). */
   drawnSites: readonly string[]
   lastSeenAt: string | null
+  /** The site whose page the extension opens as soon as it connects (ADR-0053), or null. */
+  opening: string | null
 }
 
 /** Something that gives each portal its ctx.browser: the extension, or the dev fake. */
@@ -206,6 +225,11 @@ export interface BrowserSource {
     drawnHosts?: readonly string[],
   ): PluginBrowser
   view(): BrowserLinkView
+  /**
+   * Has the extension show its own page for `host` (ADR-0053), where the owner presses Allow.
+   * The caller checked that a portal declares the host.
+   */
+  open(host: string): OpenResult
 }
 
 /**
@@ -324,6 +348,8 @@ export class BrowserService implements BrowserSource {
   #drawn: readonly string[] = []
   #paused = false
   #lastSeen: number | null = null
+  /** The one `open` waiting for the extension, until when (ADR-0053). */
+  #opening: { host: string; until: number } | null = null
   readonly #pending = new Map<string, Pending>()
   readonly #queues = new Map<string, HostQueue>()
   readonly #waiting = new Map<string, number>()
@@ -353,7 +379,46 @@ export class BrowserService implements BrowserSource {
       drawn: this.#drawnNow(),
       drawnSites: [...this.#drawnSites],
       lastSeenAt: this.#lastSeen === null ? null : new Date(this.#lastSeen).toISOString(),
+      opening: this.#waitingOpen(),
     }
+  }
+
+  /** The host of the `open` still waiting, or null once it went or its 15 minutes passed. */
+  #waitingOpen(): string | null {
+    if (this.#opening !== null && this.#now() > this.#opening.until) this.#opening = null
+    return this.#opening?.host ?? null
+  }
+
+  open(host: string): OpenResult {
+    const link = this.#link
+    if (link !== null && this.#version !== null && this.#protocol >= OPEN_PROTOCOL) {
+      this.#opening = null
+      link.send({ type: 'open', host })
+      this.#log.info({ host }, 'asked the extension to open its page')
+      return 'sent'
+    }
+    // One at a time: the latest press wins. It goes at the next hello that can take it.
+    this.#opening = { host, until: this.#now() + OPEN_WAIT_MS }
+    if (link === null || this.#version === null) return 'waiting'
+    // An extension from before ADR-0053: the Reload the hello asked for brings one that can.
+    if (this.#staged !== null && compareVersions(this.#version, this.#staged) < 0) {
+      link.send({ type: 'reload' })
+    }
+    return 'too-old'
+  }
+
+  /** After a hello or a state: the waiting `open` goes, or is dropped once its site is allowed. */
+  #sendOpening(link: ExtensionLink): void {
+    const host = this.#waitingOpen()
+    if (host === null) return
+    if (this.#allowed.includes(host)) {
+      this.#opening = null
+      return
+    }
+    if (this.#protocol < OPEN_PROTOCOL) return
+    this.#opening = null
+    link.send({ type: 'open', host })
+    this.#log.info({ host }, 'asked the extension to open its page')
   }
 
   /** The sites drawn reading is on for now: granted, and still allowed. */
@@ -420,12 +485,16 @@ export class BrowserService implements BrowserSource {
         if (this.#staged !== null && compareVersions(message.version, this.#staged) < 0) {
           link.send({ type: 'reload' })
         }
+        this.#sendOpening(link)
         this.#tellSeen()
         return
       case 'state':
         this.#allowed = message.allowed
         this.#drawn = this.#protocol >= DRAWN_PROTOCOL ? (message.drawn ?? []) : []
         this.#paused = message.paused
+        if (this.#opening !== null && this.#allowed.includes(this.#opening.host)) {
+          this.#opening = null
+        }
         this.#tellSeen()
         return
       case 'refused': {

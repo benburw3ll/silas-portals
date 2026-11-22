@@ -6,6 +6,8 @@ import { useAction, useOwner } from '@silas/sdk/react'
 import { Button, formatAge } from '@silas/ui'
 import type { CSSProperties } from 'react'
 import { arriving, overview, refresh, type Source } from '../contract.ts'
+import { STORE_HOSTS } from '../stores.ts'
+import { openOnAmazon } from './basket.tsx'
 import { clockOf } from './format.ts'
 import { muted } from './shared.tsx'
 
@@ -32,12 +34,17 @@ export function stateText(
   return { text: age < 60_000 ? 'Read just now' : `Read ${formatAge(age)} ago`, amber: false }
 }
 
-export function StateLine({ source }: { source: Source }) {
+export function StateLine({ source, store }: { source: Source; store: string | null }) {
   const timeZone = useOwner()?.timeZone
   const run = useAction(refresh, { invalidates: [overview, arriving] })
   if (!source.linked) return null
   const { text, amber } = stateText(source, timeZone)
   const note = run.error?.message ?? run.data?.note ?? null
+  // A sign-in or a robot check is the owner's, in their own browser: Open Amazon takes them there.
+  const signIn =
+    source.attention === 'Sign in to Amazon in your browser' &&
+    store !== null &&
+    STORE_HOSTS.includes(store)
   return (
     <div>
       <div style={line} data-testid="amazon-state">
@@ -48,6 +55,15 @@ export function StateLine({ source }: { source: Source }) {
         >
           {text}
         </span>
+        {signIn && (
+          <Button
+            onClick={() => {
+              openOnAmazon(`https://${store}/`)
+            }}
+          >
+            Open Amazon
+          </Button>
+        )}
         {!source.away && (
           <Button
             disabled={run.isPending}
