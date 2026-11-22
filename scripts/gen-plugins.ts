@@ -27,17 +27,23 @@ for (const id of widgets) {
   const { manifest } = (await import(url)) as { manifest: { scene?: SceneDeclaration } }
   scenes[id] = sceneOf(manifest.scene, true)
 }
-// Every host a portal declares in `browserHosts`: the extension's optional host permissions.
+// Every host a portal declares in `browserHosts`: the extension's optional host permissions. And
+// every one it reads drawn (`browserDrawnHosts`, ADR-0052): the sites the extension's drawn
+// switch is offered for, and with any at all, `scripting` as an optional permission.
 const hosts = new Set<string>()
+const drawnHosts = new Set<string>()
 for (const id of await findPlugins(pluginsDir)) {
   const url = pathToFileURL(join(pluginsDir, id, 'manifest.ts')).href
-  const { manifest } = (await import(url)) as { manifest: { browserHosts?: readonly string[] } }
+  const { manifest } = (await import(url)) as {
+    manifest: { browserHosts?: readonly string[]; browserDrawnHosts?: readonly string[] }
+  }
   for (const h of manifest.browserHosts ?? []) hosts.add(h)
+  for (const h of manifest.browserDrawnHosts ?? []) drawnHosts.add(h)
 }
 const files = [
   { path: PLUGINS_MODULE, expected: renderPluginsModule(await findPlugins(pluginsDir), widgets) },
   { path: WIDGETS_MODULE, expected: renderWidgetsModule(widgets, scenes) },
-  { path: HOSTS_MODULE, expected: renderHostsModule([...hosts]) },
+  { path: HOSTS_MODULE, expected: renderHostsModule([...hosts], [...drawnHosts]) },
 ]
 
 let stale = false

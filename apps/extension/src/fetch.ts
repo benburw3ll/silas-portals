@@ -1,7 +1,8 @@
 // What the extension does with one of core's asks (ADR-0051, decision 2): GET the page with the
 // browser's own cookies, only over https and only on a host the owner allowed in the browser's
 // own permission prompt, and answer its status, final URL and text. It never clicks, fills,
-// posts or runs anything on the page. No chrome.* here, so the tests run it in Node.
+// posts or runs anything on the page. No chrome.* here, so the tests run it in Node. A page read
+// after the browser drew it is draw.ts (ADR-0052).
 
 /** The native messaging host core registers when the owner links a browser. */
 export const HOST_NAME = 'com.silasportals.browser'
@@ -12,7 +13,19 @@ export const FETCH_TIMEOUT_MS = 25_000
 
 export type Answer =
   | { type: 'page'; id: string; status: number; url: string; html: string }
-  | { type: 'refused'; id: string; code: 'host-not-allowed' | 'paused' | 'timeout' | 'too-big' }
+  | {
+      type: 'refused'
+      id: string
+      /** The last three only for a drawn read (draw.ts, ADR-0052). */
+      code:
+        | 'host-not-allowed'
+        | 'paused'
+        | 'timeout'
+        | 'too-big'
+        | 'drawn-not-granted'
+        | 'too-many'
+        | 'bad-selector'
+    }
 
 export interface AskDeps {
   /** Whether the owner allowed this host (chrome.permissions.contains). */

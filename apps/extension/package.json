@@ -1,8 +1,8 @@
 {
   "name": "@silas/extension",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "The Silas browser extension: fetches the signed-in pages a portal asks for, read-only (ADR-0051).",
+  "description": "The Silas browser extension: reads the signed-in pages a portal asks for, read-only (ADR-0051, ADR-0052).",
   "type": "module",
   "scripts": {
     "build": "node build.ts",
