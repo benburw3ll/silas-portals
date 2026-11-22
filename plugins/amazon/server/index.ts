@@ -71,6 +71,7 @@ import {
 import { manifest } from '../manifest.ts'
 import { amazonHost, CART_LIMIT, cartUrl, currencyOf, productUrl } from './cart.ts'
 import { parseOrderCsv, type ParseResult } from './csv.ts'
+import { amazonGlance } from './glance.ts'
 import { lineWrites } from './lines.ts'
 import { productTerms, rankUsual, type Product } from './match.ts'
 import {
@@ -864,6 +865,7 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    glance: amazonGlance(dailyLine),
     status: async (ctx) => {
       await forgetOnce(ctx)
       return portalStatus(ctx)
