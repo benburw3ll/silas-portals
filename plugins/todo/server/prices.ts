@@ -13,6 +13,8 @@ const MAX_COMPARE = 50
 const MAX_LOOK_UP = 30
 const MAX_BASKET = 30
 
+/** Only a web page is a link the owner opens: never javascript: or data:. */
+const WEB = /^https?$/
 const Money = z.object({ minor: z.int(), currency: z.string().length(3) })
 /** deals.compare's answer as we read it: never the Deals contract. */
 const Compare = z.object({
@@ -23,7 +25,7 @@ const Compare = z.object({
         .object({
           store: z.string().min(1),
           landed: Money,
-          url: z.url().nullable().catch(null),
+          url: z.url({ protocol: WEB }).nullable().catch(null),
           source: z.enum(SHOP_PRICE_SOURCES),
           seenAt: z.iso.datetime({ offset: true }),
         })
@@ -48,7 +50,7 @@ const Basket = z.object({
     }),
   ),
   unmatched: z.array(z.string()),
-  basket: z.object({ cartUrl: z.url().nullable().catch(null) }),
+  basket: z.object({ cartUrl: z.url({ protocol: WEB }).nullable().catch(null) }),
 })
 
 const quantity = (row: ShopRow) => Math.min(Math.max(row.quantity, 1), MAX_SHOP_QUANTITY)

@@ -313,7 +313,7 @@ const ItemBought = z.object({
 })
 /** One line of todo.shopping, as we read it. */
 const ShopLine = z.object({ id: z.string(), name: z.string().min(1) })
-const ShoppingAnswer = z.object({ items: z.array(z.unknown()), bought: z.array(z.unknown()) })
+const ShoppingAnswer = z.object({ bought: z.array(z.unknown()) })
 
 /**
  * Notes a purchase for a shopping line ticked bought: its name read from todo.shopping by the
@@ -335,7 +335,8 @@ export async function noteListPurchase(event: ListenerEvent, ctx: PluginContext)
   }
   const answer = ShoppingAnswer.safeParse(out)
   if (!answer.success) return false
-  const line = [...answer.data.bought, ...answer.data.items]
+  // Still bought when read: a line put back in the meantime was not a purchase.
+  const line = answer.data.bought
     .map((l) => ShopLine.safeParse(l))
     .find((l) => l.success && l.data.id === bought.data.itemId)
   if (line?.success !== true) return false

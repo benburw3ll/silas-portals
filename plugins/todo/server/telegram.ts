@@ -207,7 +207,7 @@ async function shopReply(ctx: PluginContext, lead = ''): Promise<CommandReply> {
     .map((i) => [
       { text: `✓ ${shopName(i.name, i.quantity).slice(0, 40)}`, command: `/todo shop got ${i.id}` },
     ])
-  const unpriced = prices.lines.some((l) => l.cheapest === null && !l.looking)
+  const unpriced = prices.lines.some((l) => !l.fresh && !l.looking)
   if (prices.available && unpriced) {
     buttons.push([{ text: 'Look up prices', command: '/todo shop lookup' }])
   }

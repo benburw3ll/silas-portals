@@ -962,7 +962,7 @@ export const shopPrices = defineAction({
   name: 'todo.shopPrices',
   label: 'Price the shopping list',
   description:
-    "Where each thing on the owner's shopping list is cheapest and for how much, read from the Deals portal at the time (its hunts, the owner's receipts and Amazon), whether that price is fresh or being looked up, and the stores to buy at with their subtotals, cheapest first. Call it when the owner asks where their shopping list is cheapest or what it costs. available is false when the Deals portal is off.",
+    "Where each thing on the owner's shopping list is cheapest and for how much, read from the Deals portal at the time (its hunts, the owner's receipts and Amazon), whether that price is fresh or being looked up, and the stores to buy at with their subtotals, cheapest first. Call it when the owner asks where their shopping list is cheapest or what it costs. available is false when the Deals portal is off. To look up the lines with no fresh price, call deals_findMany with their names; to fill the Amazon basket, call amazon_basketAdd with the names and quantities of the lines whose cheapest source is amazon.",
   input: z.object({}),
   output: ShopPrices,
 })
@@ -978,6 +978,10 @@ export const shopLookUp = defineAction({
     queued: z.int().min(0).describe('How many look-ups were queued.'),
   }),
   mutates: true,
+  // The widget's and the bot's press only: core runs another portal's ask write only in a chain
+  // the owner started there, so Silas calls deals.findMany itself, which asks first.
+  tool: false,
+  automatable: false,
 })
 
 export const shopToAmazon = defineAction({
@@ -995,6 +999,9 @@ export const shopToAmazon = defineAction({
       .describe("Amazon's add-to-cart link, or null when nothing went in."),
   }),
   mutates: true,
+  // The widget's press only, as todo.shopLookUp: Silas calls amazon.basketAdd itself, which asks.
+  tool: false,
+  automatable: false,
 })
 
 // ---------------------------------------------------------------------------------------------

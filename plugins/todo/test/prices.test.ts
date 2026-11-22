@@ -5,7 +5,7 @@ import { ActionError, type PluginDb } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { shopAdd, ShopPrices, shopPrices, shopToAmazon } from '../contract.ts'
+import { shopAdd, shopLookUp, ShopPrices, shopPrices, shopToAmazon } from '../contract.ts'
 import plugin from '../server/index.ts'
 
 const NOW = new Date('2026-03-02T09:00:00.000Z')
@@ -149,6 +149,33 @@ describe("the shopping list's prices", () => {
       unmatched: [],
       cartUrl: 'https://example.test/cart',
     })
+  })
+
+  it('asks Deals to look up only the lines with no fresh price and none under way', async () => {
+    const stale = {
+      ...COMPARED,
+      items: [COMPARED.items[0], { ...COMPARED.items[1], fresh: false, hunt: null }],
+    }
+    const note = 'Looking up 1 thing: the prices show on the list in a few minutes.'
+    const { ctx, called, emitted } = ctxWith({
+      'deals.compare': () => stale,
+      'deals.findMany': () => ({
+        queued: [{ name: 'bread', huntId: 'hunt-2' }],
+        skipped: [],
+        note,
+      }),
+    })
+    expect(await action(shopLookUp).run({}, ctx)).toEqual({ note, queued: 1 })
+    expect(called.find((c) => c.name === 'deals.findMany')?.input).toEqual({ items: ['bread'] })
+    expect(emitted.map((e) => e.topic)).toContain('todo.updated')
+
+    const off = ctxWith({
+      'deals.compare': () => stale,
+      'deals.findMany': () => {
+        throw new ActionError('portal_off', 'Deals is switched off.', 409)
+      },
+    })
+    await expect(action(shopLookUp).run({}, off.ctx)).rejects.toMatchObject({ code: 'deals_off' })
   })
 
   it('reads the section again when a Deals look-up ends', async () => {

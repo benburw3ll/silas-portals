@@ -201,6 +201,8 @@ export async function setBought(
   const row = await findRow(ctx, ref, ['bought'])
   if (row === undefined) throw notFound()
   if (row.status === 'open') return row
+  // Only a bought line comes back: a removed one (perhaps joined into a twin) stays off.
+  if (row.status !== 'bought') throw notFound()
   const key = shopKey(row.name)
   const twin = (await openShopRows(ctx)).find((r) => shopKey(r.name) === key)
   if (twin !== undefined) {

@@ -205,6 +205,32 @@ describe('deals.findMany', () => {
     expect(emitted.some((e) => e.topic === 'deals.huntDone')).toBe(true)
     expect(raised.filter((r) => r.alert === 'deals.found')).toEqual([])
   })
+
+  it('counts the hunts already waiting to run against today’s room', async () => {
+    await queueHunt(
+      {
+        query: 'Wibble jam',
+        baseline: { price: null, store: null, size: null },
+        depth: 'quick',
+        generics: true,
+        askedVia: 'widget',
+      },
+      at(T0).ctx,
+    )
+    const room = huntCeilingUsd('quick', true) * 2.5
+    const { ctx } = fakeContext({
+      now: new Date(T0),
+      db,
+      usage: {
+        caps: { dailyUsd: 1, monthlyUsd: 15, totalUsd: null, callerDailyUsd: room, warnPct: 80 },
+      },
+    })
+    const out = findMany.output.parse(
+      await action(findMany).run({ items: ['apples', 'bread'] }, ctx),
+    )
+    expect(out.queued.map((q) => q.name)).toEqual(['apples'])
+    expect(out.skipped).toEqual([{ name: 'bread', why: 'budget' }])
+  })
 })
 
 describe('a shopping line ticked bought', () => {
