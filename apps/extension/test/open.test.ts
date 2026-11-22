@@ -1,10 +1,22 @@
 // The extension's own page for one site (ADR-0053), with a fake chrome: core's `open` shows it only
 // for a declared site, in a foreground tab whose window comes forward, reusing one already open,
 // and ignores a second within 5 seconds; only the extension's own pages reach the worker; and the
-// one-site page asks, then shows the drawn switch and "You can close this tab". Synthetic hosts.
+// one-site page asks, then shows the drawn switch and "You can close this tab"; and the paused
+// notice and the popup's order (#1031). Synthetic hosts.
 import { describe, expect, it } from 'vitest'
 import { opener, OPEN_GAP_MS, type OpenChrome } from '../src/open.ts'
-import { hostOfPage, hostPage, NOT_LINKED, STARTING, type View } from '../src/page.ts'
+import {
+  hostOfPage,
+  hostPage,
+  lastReadText,
+  NOT_LINKED,
+  pauseControl,
+  siteList,
+  STARTING,
+  statusLine,
+  type HostRow,
+  type View,
+} from '../src/page.ts'
 import { fromOwnPage } from '../src/sender.ts'
 
 const HOST = 'shop.example.com'
@@ -123,5 +135,68 @@ describe('the page for one site', () => {
     expect(hostPage(view(false), 'other.example.net').kind).toBe('unknown')
     expect(hostPage(undefined, HOST)).toEqual({ kind: 'starting', text: STARTING })
     expect(hostPage({ ...view(false), connected: false }, HOST)).toMatchObject({ note: NOT_LINKED })
+  })
+
+  it('says at its top that reading is paused, with Resume reading, and nothing while on (#1031)', () => {
+    const paused = { title: 'Reading is paused', resume: 'Resume reading' }
+    for (const allowed of [false, true]) {
+      expect(hostPage({ ...view(allowed), paused: true }, HOST)).toMatchObject({ paused })
+      expect(hostPage(view(allowed), HOST)).toMatchObject({ paused: null })
+    }
+  })
+})
+
+describe('the popup (#1031)', () => {
+  const row = (host: string, allowed: boolean, lastFetchedAt: string | null = null): HostRow => ({
+    host,
+    allowed,
+    lastFetchedAt,
+    drawnDeclared: false,
+    drawnOn: false,
+  })
+  const popup = (paused: boolean, hosts: HostRow[]): View => ({ connected: true, paused, hosts })
+
+  it('shows Resume reading at the top while paused, and a labelled Pause all reading while on', () => {
+    expect(pauseControl(popup(true, []))).toEqual({
+      kind: 'paused',
+      title: 'Reading is paused',
+      line: 'Silas reads nothing through this browser until you resume.',
+      resume: 'Resume reading',
+    })
+    const on = pauseControl(popup(false, []))
+    expect(on).toMatchObject({ kind: 'pause', button: 'Pause all reading' })
+    expect(on.kind === 'pause' && on.line).toMatch(/^Stops every read through this browser/)
+    expect(statusLine(popup(false, []))).toBe('Linked to Silas Portals. Reading is on.')
+    expect(statusLine(popup(true, []))).toBe('Linked to Silas Portals.')
+    expect(statusLine({ ...popup(false, []), connected: false })).toBe(NOT_LINKED)
+  })
+
+  it('lists the allowed sites first and folds the rest, open only while none is allowed', () => {
+    const at = '2026-01-01T09:00:00.000Z'
+    const hosts = [
+      row('a.example.com', false),
+      row(HOST, true, at),
+      row('b.example.com', false),
+      row('c.example.com', false),
+    ]
+    const sites = siteList(popup(false, hosts))
+    expect(sites.allowed.map((h) => h.host)).toEqual([HOST])
+    expect(sites.others.map((h) => h.host)).toEqual([
+      'a.example.com',
+      'b.example.com',
+      'c.example.com',
+    ])
+    expect(sites).toMatchObject({
+      othersSummary: '3 other sites a portal can ask for',
+      othersOpen: false,
+    })
+    expect(siteList(popup(false, [row(HOST, false)]))).toMatchObject({
+      othersSummary: '1 other site a portal can ask for',
+      othersOpen: true,
+    })
+    // The browser's own date and time, never the stored ISO string.
+    expect(lastReadText(at)).toBe(`read ${new Date(at).toLocaleString()}`)
+    expect(lastReadText(at)).not.toContain(at)
+    expect(lastReadText(null)).toBe('never read')
   })
 })
