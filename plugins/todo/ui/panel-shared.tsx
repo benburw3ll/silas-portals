@@ -24,6 +24,15 @@ export const field: CSSProperties = {
   fontSize: 12,
   minWidth: 0,
 }
+/** A select in the widget's look: its size and shape; its colours come from the one select rule. */
+export const choose: CSSProperties = {
+  padding: '5px 8px',
+  borderRadius: 8,
+  border: '1px solid var(--wb-control-border)',
+  font: 'inherit',
+  fontSize: 12,
+  minWidth: 0,
+}
 /** A plain text control (the shared Button, drawn quiet): Rename, Delete, Not useful. */
 export const quiet: CSSProperties = {
   background: 'transparent',

@@ -184,13 +184,11 @@
   color: var(--wb-text-secondary);
 }
 
-/* Opaque, as the hub's other fields (Hub.module.css, .field), so its open list is dark too. */
+/* Its colours come from the one select rule (@silas/ui styles, the menu tokens). */
 .line select {
   min-width: 0;
   padding: 5px 8px;
   border: 1px solid var(--wb-control-border);
   border-radius: var(--wb-control-radius);
-  background: #15151a;
-  color: var(--wb-text);
   font: inherit;
 }

@@ -48,8 +48,16 @@ import { addDays, blockMinutes, isResting } from './time.ts'
 /** The category select's value for "make a new one". */
 const NEW = '+new'
 
-/** A select in the body's look. */
-const select: CSSProperties = { ...field, padding: '6px 8px', maxWidth: '100%' }
+/** A select in the body's look: its size and shape; its colours come from the one select rule. */
+const select: CSSProperties = {
+  padding: '6px 8px',
+  borderRadius: 8,
+  border: '1px solid var(--wb-control-border)',
+  font: 'inherit',
+  fontSize: 13,
+  minWidth: 0,
+  maxWidth: '100%',
+}
 
 /**
  * Add a task: what to do, and the category it goes in. The category is asked for every time: a

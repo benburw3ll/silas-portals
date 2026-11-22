@@ -127,6 +127,29 @@ export const insights = sqliteTable('todo_insights', {
   updatedAt: text('updated_at').notNull(),
 })
 
+/**
+ * The shopping list: things to buy, never tasks (no timer, no area, no rotation). A line stays
+ * when it is bought or taken off, so the Bought fold can put it back.
+ */
+export const shopping = sqliteTable(
+  'todo_shopping',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    /** How many, 1 to 99. */
+    quantity: integer('quantity').notNull().default(1),
+    note: text('note').notNull().default(''),
+    /** 'open', 'bought' or 'removed' (taken off without buying). */
+    status: text('status').notNull(),
+    /** 'widget', 'silas' or 'telegram'. */
+    source: text('source').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+    boughtAt: text('bought_at'),
+  },
+  (t) => [index('todo_shopping_status').on(t.status)],
+)
+
 /** The owner's timer settings: one row, id 1. Missing until the owner changes one. */
 export const settings = sqliteTable('todo_settings', {
   id: integer('id').primaryKey(),

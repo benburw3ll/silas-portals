@@ -285,12 +285,11 @@ function EffectCard(props: {
   )
 }
 
+/** A select: its size and shape only; its colours come from the one select rule (the menu tokens). */
 const select: CSSProperties = {
   padding: '5px 8px',
   borderRadius: 'var(--wb-control-radius)',
   border: '1px solid var(--wb-control-border)',
-  background: 'var(--wb-control-bg)',
-  color: 'var(--wb-text)',
   font: 'inherit',
   fontSize: 12,
 }

@@ -46,6 +46,15 @@ const field: CSSProperties = {
   color: 'inherit',
   font: 'inherit',
 }
+/** A select: its size and shape only; its colours come from the one select rule (the menu tokens). */
+const choose: CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  padding: '6px 10px',
+  border: '1px solid var(--wb-control-border)',
+  borderRadius: 12,
+  font: 'inherit',
+}
 
 /** "1 h 5 min", "12 min". */
 export const minutesText = (m: number): string =>
@@ -206,7 +215,7 @@ export default function ActivityWidget() {
                 <select
                   aria-label="Group"
                   value={group}
-                  style={field}
+                  style={choose}
                   onChange={(e) => {
                     setGroup(e.currentTarget.value)
                   }}

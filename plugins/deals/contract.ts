@@ -93,7 +93,8 @@ export const HUNT_STATUSES = [
 export const HuntStatus = z.enum(HUNT_STATUSES)
 export type HuntStatus = z.infer<typeof HuntStatus>
 
-export const ASKED_VIA = ['widget', 'silas', 'telegram', 'photo', 'sweep'] as const
+/** list: looked up for a shopping list (deals.findMany); the list shows it, so no message per hunt. */
+export const ASKED_VIA = ['widget', 'silas', 'telegram', 'photo', 'sweep', 'list'] as const
 export const AskedVia = z.enum(ASKED_VIA)
 export type AskedVia = z.infer<typeof AskedVia>
 
@@ -126,7 +127,16 @@ export const Hunt = z.object({
 })
 export type Hunt = z.infer<typeof Hunt>
 
-export const ITEM_SOURCES = ['manual', 'chat', 'receipt', 'photo', 'amazon', 'hunt'] as const
+/** list: ticked bought on the To-do portal's shopping list (todo.itemBought). */
+export const ITEM_SOURCES = [
+  'manual',
+  'chat',
+  'receipt',
+  'photo',
+  'amazon',
+  'hunt',
+  'list',
+] as const
 export const ItemSource = z.enum(ITEM_SOURCES)
 export type ItemSource = z.infer<typeof ItemSource>
 
@@ -361,6 +371,117 @@ export const readReceipt = defineAction({
   tool: false,
   automatable: false,
   timeoutMs: 120_000,
+})
+
+// A list of things (the To-do portal's shopping list, #982): what each costs where, from what the
+// portal knows, and a capped look-up for the rest.
+
+/** Where a list price comes from: a hunt's find, what the owner last paid, or the last Amazon price. */
+export const PRICE_SOURCES = ['hunt', 'purchase', 'amazon'] as const
+/** A list price counts as fresh when it was seen within this many days. */
+export const FRESH_DAYS = 7
+/** The most quantity a list line takes. */
+export const MAX_LIST_QUANTITY = 99
+
+/** One thing's price at one store. */
+export const ListPrice = z.object({
+  store: z.string().describe('The store or site, such as Amazon or costco.com.'),
+  landed: Money.describe('What one pack costs in the end.'),
+  unitPrice: UnitPrice.nullable().describe('The price per unit, when the size is known.'),
+  url: z.url().nullable().describe("The product's page, when known: a link the owner opens."),
+  source: z
+    .enum(PRICE_SOURCES)
+    .describe(
+      'hunt: a hunt found it; purchase: what the owner last paid there; amazon: the last Amazon price.',
+    ),
+  seenAt: z.iso.datetime().describe('When the price was seen or paid.'),
+})
+export type ListPrice = z.infer<typeof ListPrice>
+
+/** One thing on a list, priced. */
+export const PricedItem = z.object({
+  name: z.string(),
+  quantity: z.int().min(1).max(MAX_LIST_QUANTITY),
+  itemId: z.string().nullable().describe('The item the portal knows it as, or null.'),
+  cheapest: ListPrice.nullable().describe("The lowest price in the list's currency, or null."),
+  others: z.array(ListPrice).describe('The other prices known, lowest first.'),
+  fresh: z.boolean().describe('Whether the cheapest was seen in the last 7 days.'),
+  hunt: z
+    .object({ id: z.string(), status: HuntStatus })
+    .nullable()
+    .describe('A look-up for it that is queued, running or waiting for budget, or null.'),
+})
+export type PricedItem = z.infer<typeof PricedItem>
+
+/** A store that is cheapest for at least one thing on the list. */
+export const StoreTotal = z.object({
+  store: z.string(),
+  names: z.array(z.string()).describe('The things it is cheapest for.'),
+  totals: z
+    .array(Money)
+    .describe("What they cost there, each pack's price times how many, per currency."),
+})
+export type StoreTotal = z.infer<typeof StoreTotal>
+
+export const compare = defineAction({
+  name: 'deals.compare',
+  label: 'Price a list',
+  description:
+    "Prices a list of things, such as a shopping list, from what the portal already knows, with no web search and no AI: for each, its cheapest store and price among the last hunt's find, what the owner last paid and where, and the last Amazon price; whether that price is fresh (seen in the last 7 days); and a look-up under way. Also the stores that are cheapest for something, with their totals, cheapest first, and the AI budget left. Call it when the owner asks where their list is cheapest or what the things on it cost.",
+  input: z.object({
+    items: z
+      .array(
+        z.object({
+          name: z
+            .string()
+            .min(1)
+            .max(200)
+            .describe('The thing, as on the list, such as "oat milk".'),
+          quantity: z.int().min(1).max(MAX_LIST_QUANTITY).default(1).describe('How many.'),
+        }),
+      )
+      .min(1)
+      .max(50)
+      .describe('The list, one entry per thing.'),
+  }),
+  output: z.object({
+    items: z.array(PricedItem).describe("The list's things, in its order."),
+    stores: z
+      .array(StoreTotal)
+      .describe('The stores cheapest for something, cheapest total first.'),
+    budget: Budget,
+  }),
+})
+
+export const LIST_SKIPS = ['fresh', 'running', 'budget'] as const
+
+export const findMany = defineAction({
+  name: 'deals.findMany',
+  label: 'Look up a list',
+  description:
+    "Queues a quick look-up (a hunt, generics on) for each thing on a list that has no fresh price and none under way, in the list's order, and only as many as today's AI budget holds. It only queues: the prices show in deals.compare within minutes, with no message per thing. Returns what was queued, what was skipped and why, and a note to pass on.",
+  input: z.object({
+    items: z
+      .array(z.string().min(1).max(200))
+      .min(1)
+      .max(30)
+      .describe('The things to look up, as on the list.'),
+  }),
+  output: z.object({
+    queued: z.array(z.object({ name: z.string(), huntId: z.string() })),
+    skipped: z.array(
+      z.object({
+        name: z.string(),
+        why: z
+          .enum(LIST_SKIPS)
+          .describe(
+            'fresh: priced lately; running: a look-up is under way; budget: no room today.',
+          ),
+      }),
+    ),
+    note: z.string().describe('What happens next, to tell the owner.'),
+  }),
+  mutates: true,
 })
 
 /** For the portal's own widget. */

@@ -20,6 +20,7 @@ import {
 } from '../contract.ts'
 import { AREA_HEX } from './palette.ts'
 import {
+  choose,
   cut,
   failure,
   field,
@@ -263,7 +264,7 @@ function AreaRow(props: {
                 const v = e.currentTarget.value
                 save.mutate({ area: area.id, minutes: v === '' ? null : Number(v) })
               }}
-              style={{ ...field, padding: '3px 6px' }}
+              style={{ ...choose, padding: '3px 6px' }}
             >
               <option value="">Default timer</option>
               {presets.map((m) => (

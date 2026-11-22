@@ -147,12 +147,11 @@
   min-width: 0;
 }
 
+/* Its colours come from the one select rule (@silas/ui styles, the menu tokens). */
 .row select {
   padding: 6px 10px;
   border: 1px solid rgb(255 255 255 / 0.15);
   border-radius: 6px;
-  background: #0c0910;
-  color: #f5f1ea;
   font: inherit;
   font-size: 13px;
 }

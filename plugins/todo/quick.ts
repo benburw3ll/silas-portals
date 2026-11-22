@@ -3,7 +3,7 @@
 // Nothing here blocks: no minutes takes the default, no tag leaves it in no area, and an unknown
 // tag makes the area (the server's job). Durations count only at the end of the line, so "take 2
 // mins to breathe" keeps its words. No Node imports: the widget uses it too.
-import { MAX_BLOCK_MINUTES, MAX_TITLE_CHARS } from './contract.ts'
+import { MAX_BLOCK_MINUTES, MAX_SHOP_ADD, MAX_SHOP_QUANTITY, MAX_TITLE_CHARS } from './contract.ts'
 
 export interface QuickAdd {
   title: string
@@ -28,6 +28,47 @@ export const areaKey = (name: string): string =>
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[\s_-]+/g, '')
+
+/** One thing to buy, as a line of the shopping list's quick add gives it. */
+export interface ShopLine {
+  name: string
+  quantity: number
+}
+
+/** "eggs x2", "eggs ×2", "eggs 2x"; and "2x eggs", "2 x eggs" before the name. */
+const QTY_AFTER = /^(.*?)\s+(?:[x×]\s*(\d{1,3})|(\d{1,3})\s*[x×])$/iu
+const QTY_BEFORE = /^(\d{1,3})\s*[x×]\s+(.+)$/iu
+
+/** One thing's words and quantity; null when no name is left. */
+function shopLine(part: string): ShopLine | null {
+  let name = part.replace(/\s+/g, ' ').trim()
+  let quantity = 1
+  const after = QTY_AFTER.exec(name)
+  const before = after === null ? QTY_BEFORE.exec(name) : null
+  if (after !== null) {
+    name = after[1] ?? ''
+    quantity = Number(after[2] ?? after[3])
+  } else if (before !== null) {
+    name = before[2] ?? ''
+    quantity = Number(before[1])
+  }
+  name = name.trim().slice(0, MAX_TITLE_CHARS).trimEnd()
+  if (name === '') return null
+  return { name, quantity: Math.min(Math.max(quantity, 1), MAX_SHOP_QUANTITY) }
+}
+
+/**
+ * Reads one line of the shopping list's quick add, shared by the widget and "/todo shop add":
+ * "milk, eggs x2" is milk and two eggs. A comma (or a semicolon or a new line) is between things;
+ * "x2" or "2x" says how many. At most MAX_SHOP_ADD things; empty when nothing is named.
+ */
+export function parseShopAdd(line: string): ShopLine[] {
+  return line
+    .split(/[,;\n]+/u)
+    .map(shopLine)
+    .filter((l): l is ShopLine => l !== null)
+    .slice(0, MAX_SHOP_ADD)
+}
 
 /** Reads one line of quick add; null when nothing is left for a title. */
 export function parseQuickAdd(line: string): QuickAdd | null {

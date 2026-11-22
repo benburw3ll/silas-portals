@@ -35,6 +35,8 @@ A frame has no window chrome: no pin and no drag (ADR-0039).
 
 `src/tokens.ts` is the reference and `src/styles/tokens.css` holds the same values as CSS variables. A static file keeps the strict CSP (no injected styles). `tokens.test.ts` fails if the two drift apart, so change both together.
 
+**Menus (#981):** each family has six menu tokens, `--wb-menu-bg` (opaque, darker than the card), `--wb-menu-border`, `--wb-menu-text` (7 to 1 or more on the background), `--wb-menu-muted` (a placeholder row such as "Category…", 4.5 to 1 or more), `--wb-menu-hover` and `--wb-menu-chosen`; `tokens.test.ts` checks the ratios. `src/styles/index.css` holds the one rule for every `select`, `option` and `optgroup` under `[data-wb-family]`, with `color-scheme: dark` on every window, and the customizable select where the WebView has it. A file never sets a select's background or text colour: only its size and shape (padding, border, radius, font).
+
 ## Gallery
 
 `pnpm --filter @silas/ui gallery` serves http://127.0.0.1:5180. It shows v0.1's widgets rebuilt with made-up data, three of them again inside the console override, every component in each family, and the tokens, over a choice of backdrops for judging the glass. A dev build of the hub mounts the same `Gallery` at `#/gallery` (`@silas/ui/gallery`); a built hub leaves it out (#587).

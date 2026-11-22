@@ -38,6 +38,19 @@ interface FamilyTokens {
     trackBorder: string
     fill: string
   }
+  /**
+   * An open dropdown's list (#981), and every select's box: opaque and darker than the card, the
+   * text bright (7:1 or more on the background), a placeholder row muted (4.5:1 or more), the
+   * hovered row lighter and the chosen row marked. index.css's one select rule reads these.
+   */
+  menu: {
+    background: string
+    border: string
+    text: string
+    muted: string
+    hover: string
+    chosen: string
+  }
   /** Series colours in a fixed order: the first series always gets the first colour. */
   chart: { grid: string; empty: string; fillAlpha: number; series: readonly string[] }
 }
@@ -85,6 +98,14 @@ export const tokens: Readonly<Record<Family, FamilyTokens>> = {
       trackBorder: 'rgb(255 255 255 / 0.15)',
       fill: 'rgb(255 255 255 / 0.85)',
     },
+    menu: {
+      background: '#1a1a1f',
+      border: '#3a3a43',
+      text: '#ffffff',
+      muted: '#a7a7b1',
+      hover: '#2b2b32',
+      chosen: '#35353d',
+    },
     chart: {
       grid: 'rgb(255 255 255 / 0.08)',
       empty: 'rgb(255 255 255 / 0.18)',
@@ -120,6 +141,14 @@ export const tokens: Readonly<Record<Family, FamilyTokens>> = {
       track: '#22252b',
       trackBorder: '#2a2d35',
       fill: '#5794f2',
+    },
+    menu: {
+      background: '#0d0e12',
+      border: '#2a2d35',
+      text: '#ffffff',
+      muted: '#9a9aab',
+      hover: '#1f2228',
+      chosen: '#2a2e36',
     },
     // v0.1's weight panel: daily green, the average yellow, bars blue, then orange.
     chart: {
@@ -171,6 +200,14 @@ export const tokens: Readonly<Record<Family, FamilyTokens>> = {
       track: 'rgb(255 255 255 / 0.1)',
       trackBorder: 'rgb(255 255 255 / 0.06)',
       fill: '#ececf1',
+    },
+    menu: {
+      background: '#111115',
+      border: '#2e2e36',
+      text: '#f4f4f7',
+      muted: '#a5a5b0',
+      hover: '#222228',
+      chosen: '#2c2c34',
     },
     chart: {
       grid: 'rgb(255 255 255 / 0.06)',
@@ -227,6 +264,12 @@ export function cssVariables(family: Family): Record<string, string> {
     '--wb-track': t.control.track,
     '--wb-track-border': t.control.trackBorder,
     '--wb-fill': t.control.fill,
+    '--wb-menu-bg': t.menu.background,
+    '--wb-menu-border': t.menu.border,
+    '--wb-menu-text': t.menu.text,
+    '--wb-menu-muted': t.menu.muted,
+    '--wb-menu-hover': t.menu.hover,
+    '--wb-menu-chosen': t.menu.chosen,
     '--wb-chart-grid': t.chart.grid,
     '--wb-chart-empty': t.chart.empty,
     '--wb-chart-fill-alpha': String(t.chart.fillAlpha),
