@@ -2,13 +2,16 @@
 // for a declared site, in a foreground tab whose window comes forward, reusing one already open,
 // and ignores a second within 5 seconds; only the extension's own pages reach the worker; and the
 // one-site page asks, then shows the drawn switch and "You can close this tab"; and the paused
-// notice and the popup's order (#1031). Synthetic hosts.
+// notice and the popup's order (#1031), and the line while another browser holds the link (#1033).
+// Synthetic hosts.
 import { describe, expect, it } from 'vitest'
 import { opener, OPEN_GAP_MS, type OpenChrome } from '../src/open.ts'
 import {
+  HELD_ELSEWHERE,
   hostOfPage,
   hostPage,
   lastReadText,
+  LINKED_ON,
   NOT_LINKED,
   pauseControl,
   siteList,
@@ -169,6 +172,15 @@ describe('the popup (#1031)', () => {
     expect(statusLine(popup(false, []))).toBe('Linked to Silas Portals. Reading is on.')
     expect(statusLine(popup(true, []))).toBe('Linked to Silas Portals.')
     expect(statusLine({ ...popup(false, []), connected: false })).toBe(NOT_LINKED)
+  })
+
+  it('says another browser holds the link, and how to move it here (#1033)', () => {
+    const refused = { ...popup(false, [row(HOST, false)]), elsewhere: true }
+    expect(statusLine(refused)).toBe(HELD_ELSEWHERE)
+    expect(HELD_ELSEWHERE).toMatch(/^Another browser holds the link/)
+    expect(HELD_ELSEWHERE).toMatch(/turn Silas Portals off .* or quit that browser/)
+    expect(hostPage(refused, HOST)).toMatchObject({ kind: 'ask', note: HELD_ELSEWHERE })
+    expect(statusLine({ ...refused, elsewhere: false })).toBe(LINKED_ON)
   })
 
   it('lists the allowed sites first and folds the rest, open only while none is allowed', () => {

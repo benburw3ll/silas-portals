@@ -15,6 +15,7 @@ Nothing is on by default. No registry key, no token and no site permission exist
 - **The page is never kept.** It goes to the portal that asked and nowhere else: not the database, the logs, the audit or a backup. The log and the audit hold the portal, the site, whether it was drawn, the status, the size and the time, never the address's path or query.
 - It works **only while the browser runs**. With the browser closed, a portal shows what it last read. A drawn read also needs a browser window open (the tab opens in it).
 - It works with **Chrome and Edge** on the hub machine.
+- **One browser holds the link** (#1033). The link is one per Windows user, and every browser of that user can reach it, so the extension loaded in a second one (Edge beside Chrome, a second profile, a test Chromium) connects too. The first to connect holds the link for as long as it runs. Any other is refused: its menu says another browser holds the link, and it tries again once a minute. To move the link, turn Silas Portals off on the holding browser's extensions page, or quit that browser; the other takes the link within a minute. Silas reads only through the browser that holds the link, and only what that browser says of itself (its sites, its drawn switches, paused) is kept and shown by `cli browser status`, `cli doctor`, the Settings card and a portal's Set-up. Two browsers' sites are never merged.
 
 ## Linking a browser (once)
 
