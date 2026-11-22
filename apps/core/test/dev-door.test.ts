@@ -92,6 +92,18 @@ describe('terminal chat', () => {
         caption: 'A chart',
       })
       expect(lines.at(-1)).toBe('◂ [photo: PNG, 2.0 KB] A chart')
+      // An album shows as a line per photo, in order, each with its caption (#1035).
+      await chat.client.sendMediaGroup({
+        chat_id: 1,
+        photos: [
+          { photo: { mediaType: 'image/jpeg', data: new Uint8Array(1024) }, caption: 'Kettle A' },
+          { photo: { mediaType: 'image/png', data: new Uint8Array(512) }, caption: '' },
+        ],
+      })
+      expect(lines.slice(-2)).toEqual([
+        '◂ [photo 1/2: JPEG, 1.0 KB] Kettle A',
+        '◂ [photo 2/2: PNG, 0.5 KB]',
+      ])
     } finally {
       await chat.stop()
     }

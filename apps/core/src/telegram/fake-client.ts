@@ -5,6 +5,7 @@ import type {
   BotCommand,
   EditMessage,
   MessageDraft,
+  SendMediaGroup,
   SendMessage,
   SendPhoto,
   TelegramClient,
@@ -27,6 +28,7 @@ export type FakeCall =
   | { method: 'sendChatAction'; chatId: number }
   | { method: 'answerCallbackQuery'; id: string }
   | { method: 'sendPhoto'; body: SendPhoto }
+  | { method: 'sendMediaGroup'; body: SendMediaGroup }
   | { method: 'sendMessageDraft'; body: MessageDraft }
   | { method: 'editMessage'; body: EditMessage; caption: boolean }
   | { method: 'setMyName'; name: string }
@@ -141,6 +143,13 @@ export class FakeTelegramClient implements TelegramClient {
     this.calls.push({ method: 'sendPhoto', body })
     this.#failure('sendPhoto')
     return Promise.resolve({ message_id: this.#nextMessageId++ })
+  }
+
+  /** An album: one message per photo, as Telegram answers it. */
+  sendMediaGroup(body: SendMediaGroup): Promise<{ message_id: number }[]> {
+    this.calls.push({ method: 'sendMediaGroup', body })
+    this.#failure('sendMediaGroup')
+    return Promise.resolve(body.photos.map(() => ({ message_id: this.#nextMessageId++ })))
   }
 
   sendMessageDraft(body: MessageDraft): Promise<void> {
