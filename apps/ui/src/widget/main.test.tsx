@@ -3,7 +3,7 @@
 // chrome. Booted is replaced by a mock core, so the page renders the example portal's real body.
 import { cleanup, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../Booted.tsx', async () => {
   const { createElement } = await import('react')
@@ -14,6 +14,15 @@ vi.mock('../Booted.tsx', async () => {
       createElement(CoreProvider, { client: new MockCore().client({ plugin }), children }),
   }
 })
+
+// The example portal's body is a lazy chunk (widgets.gen.ts). Its first load can outlast findBy's
+// 1 s on a loaded CI runner, as the hub's lazy gallery did, so it loads here, with room, into the
+// module graph the body test runs in: findBy then waits only for the body to leave its Suspense.
+beforeAll(async () => {
+  const load = (await import('../widgets.gen.ts')).WIDGETS.example
+  if (load === undefined) throw new Error('the generated list has no example portal')
+  await load()
+}, 60_000)
 
 afterEach(() => {
   cleanup()
@@ -33,7 +42,10 @@ describe('a body with no view=focus (#727)', () => {
     root.id = 'root'
     document.body.append(root)
     await import('./main.tsx')
-    const body = await screen.findByRole('region', { name: 'Example' })
+    // React keeps the Suspense fallback up at least 300 ms before it shows the body (React 19's
+    // FALLBACK_THROTTLE_MS), which leaves a loaded runner 0.7 s of findBy's 1 s default to draw
+    // it: 3 s, in a test given 15 s for its first import of the page too.
+    const body = await screen.findByRole('region', { name: 'Example' }, { timeout: 3000 })
     // The example declares a compact line; the frame draws the body whole under one header
     // with the title and no fold (#793).
     expect(screen.getByLabelText('Text to echo')).toBeTruthy()
@@ -50,7 +62,7 @@ describe('a body with no view=focus (#727)', () => {
       screen.queryByRole('button', { name: /^Close |Open the full page|Keep open/ }),
     ).toBeNull()
     vi.unstubAllGlobals()
-  })
+  }, 15_000)
 })
 
 // Last: it needs no core, and the body test above needs the modules as first loaded.

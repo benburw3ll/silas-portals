@@ -4,7 +4,7 @@
 // each card of the design's inventory table on its new page.
 import { CoreClient } from '@silas/sdk/client'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { hubRoute, OWNER_PAGE_IDS } from './route.ts'
 
 const json = (body: unknown, status = 200) =>
@@ -45,12 +45,24 @@ function client(waiting = 0) {
   return new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
 }
 
+// The hub's pages and the dev hub's lazy gallery are transformed once, here, with room: on a
+// loaded CI runner the first test, which made the hub's first import, took 3.1 s of its 5 s, and
+// the gallery's first load outlasted findBy's 1 s. Each test's import after vi.resetModules then
+// only runs the transformed code.
+beforeAll(async () => {
+  await import('./Hub.tsx')
+  await import('@silas/ui/gallery')
+}, 60_000)
+
 async function renderHub(hash: string, { dev = false, waiting = 0 } = {}) {
   vi.stubEnv('DEV', dev)
   vi.resetModules()
   // After the reset, the provider must come from the same module graph as the hub's hooks.
   const { Hub, sceneFromHash } = await import('./Hub.tsx')
   const { CoreProvider } = await import('@silas/sdk/react')
+  // The dev hub's Design page is lazy: its chunk is loaded into this graph first, so findBy waits
+  // only for the page to come out from behind its Suspense, never for the chunk itself.
+  if (dev) await import('@silas/ui/gallery')
   location.hash = hash
   render(
     <CoreProvider client={client(waiting)}>
@@ -80,9 +92,17 @@ describe('the hub rail', () => {
     const nav = await renderHub('#/gallery', { dev: true })
     expect(nav.getAllByRole('link').map((a) => a.textContent)).toEqual([...RAIL, 'Design'])
     expect(nav.getByRole('link', { name: 'Design' }).getAttribute('aria-current')).toBe('page')
-    // The lazy gallery loads behind its Suspense.
-    expect(await screen.findByRole('heading', { name: 'Silas Portals design system' })).toBeTruthy()
-  })
+    // The lazy gallery loads behind its Suspense. React keeps a fallback up at least 300 ms before
+    // it shows what loaded (React 19's FALLBACK_THROTTLE_MS), which left a loaded runner 0.7 s of
+    // findBy's 1 s default to draw the gallery: 3 s, in a test given 15 s.
+    expect(
+      await screen.findByRole(
+        'heading',
+        { name: 'Silas Portals design system' },
+        { timeout: 3000 },
+      ),
+    ).toBeTruthy()
+  }, 15_000)
 
   it('shows the waiting count on the Automations link, and none with nothing waiting', async () => {
     let nav = await renderHub('#/usage', { waiting: 2 })
