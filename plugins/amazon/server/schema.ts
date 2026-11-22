@@ -63,6 +63,25 @@ export const orders = sqliteTable('amazon_orders', {
 })
 
 /**
+ * Orders Amazon's orders list showed that the reader could not read (#1034): the id, the day and
+ * the store, so Orders shows a row the owner opens on Amazon, and the reason word (UnreadReason in
+ * pages.ts). Never a product, a price or any page text. A later read or import of the order
+ * makes it an order like the others: an id in amazon_orders is never shown from here.
+ */
+export const unread = sqliteTable('amazon_unread', {
+  orderId: text('order_id').primaryKey(),
+  /** A time inside the owner's day it was placed (the list gives the day, not the hour). */
+  orderedAt: text('ordered_at').notNull(),
+  day: text('day').notNull(),
+  store: text('store'),
+  reason: text('reason').notNull(),
+  /** When a read last left it out. */
+  seenAt: text('seen_at').notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+/**
  * The portal's own small state, by key: when the browser was last read, what Amazon wants from
  * the owner (the attention text), and the day's counters. Never a page, a URL or the owner's words.
  */

@@ -81,6 +81,7 @@ import {
   exportOrderWrites,
   listArriving,
   listOrders,
+  listUnread,
   orderById,
 } from './orders.ts'
 import { readOrders, type OrdersRead } from './order-read.ts'
@@ -915,6 +916,8 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
         return {
           lines: rows.map((r) => toOrderLine(r.line, r.order)),
           total: total?.n ?? 0,
+          // The orders in those days the reader could not read (#1034): a link each.
+          unread: await listUnread(ctx, { since, before, limit }, (await loadShop(ctx)).host),
         }
       }),
 

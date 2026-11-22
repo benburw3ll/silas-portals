@@ -3,12 +3,12 @@
 // delivered, cancelled or returned, never on the way, so only a read of Amazon's own pages can
 // make an order arrive. Pure reads and writes through ctx.db; no I/O beyond it.
 import type { PluginContext } from '@silas/sdk'
-import { and, asc, desc, eq, inArray, lt, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, lt, notExists, or, sql, type SQL } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
-import type { ORDER_FILTERS, Order, OrderStatus } from '../contract.ts'
+import type { ORDER_FILTERS, Order, OrderStatus, UnreadOrder } from '../contract.ts'
 import { orderUrl, storeHost } from './cart.ts'
 import type { ParsedLine } from './csv.ts'
-import { lines, orders } from './schema.ts'
+import { lines, orders, unread } from './schema.ts'
 import { productLink } from './shop.ts'
 
 type OrderFilter = (typeof ORDER_FILTERS)[number]
@@ -179,6 +179,7 @@ async function toOrders(
     day: r.day,
     total: priceOf(r.totalMinor, r.currency),
     status: r.status as OrderStatus,
+    read: true,
     expectedDay: r.expectedDay,
     deliveredDay: r.deliveredDay,
     // The order's own store when it is an allowed one, else the portal's; never another host.
@@ -229,8 +230,58 @@ const FILTER: Record<OrderFilter, readonly OrderStatus[] | null> = {
 }
 
 /**
+ * The orders Amazon's list showed that the reader could not read (amazon_unread), newest first:
+ * only those the portal holds no order of from either source.
+ */
+const unreadRows = (ctx: PluginContext, where: SQL | undefined, limit: number) =>
+  ctx.db
+    .select()
+    .from(unread)
+    .where(
+      and(
+        where,
+        notExists(
+          ctx.db
+            .select({ id: orders.orderId })
+            .from(orders)
+            .where(eq(orders.orderId, unread.orderId)),
+        ),
+      ),
+    )
+    .orderBy(desc(unread.orderedAt), asc(unread.orderId))
+    .limit(limit)
+
+/** A not-read order for the contract: its day and its page on the store, nothing more. */
+const unreadOrder = (r: typeof unread.$inferSelect, host: string): UnreadOrder => ({
+  orderId: r.orderId,
+  orderedAt: r.orderedAt,
+  day: r.day,
+  url: orderUrl(r.store ?? host, r.orderId),
+  read: false,
+})
+
+/** The not-read orders placed in a span of days (amazon.orders), newest first. */
+export async function listUnread(
+  ctx: PluginContext,
+  input: { since?: string | undefined; before?: string | undefined; limit: number },
+  host: string,
+): Promise<UnreadOrder[]> {
+  const rows = await unreadRows(
+    ctx,
+    and(
+      input.since === undefined ? undefined : gte(unread.day, input.since),
+      input.before === undefined ? undefined : lt(unread.day, input.before),
+    ),
+    input.limit,
+  )
+  return rows.map((r) => unreadOrder(r, host))
+}
+
+/**
  * Whole orders, newest first: those with a product whose name has every word, in the filter's
  * statuses, placed before `before`. One more than the limit is read to tell whether there is more.
+ * With every status and no words, the orders the reader could not read come too, in their place,
+ * with `read: false`, no products and an unknown status (#1034).
  */
 export async function listOrders(
   ctx: PluginContext,
@@ -268,9 +319,48 @@ export async function listOrders(
     )
     .orderBy(desc(orders.orderedAt), asc(orders.orderId))
     .limit(input.limit + 1)
+  const notRead =
+    statuses === null && words.length === 0
+      ? await unreadRows(
+          ctx,
+          input.before === undefined ? undefined : lt(unread.orderedAt, input.before),
+          input.limit + 1,
+        )
+      : []
+  // Both lists newest first, merged in place; the first `limit` of them are this page.
+  type Row = { at: string; id: string } & (
+    | { read: (typeof rows)[number]; unread?: undefined }
+    | { read?: undefined; unread: (typeof notRead)[number] }
+  )
+  const merged: Row[] = [
+    ...rows.map((r): Row => ({ at: r.orderedAt, id: r.orderId, read: r })),
+    ...notRead.map((r): Row => ({ at: r.orderedAt, id: r.orderId, unread: r })),
+  ].sort((a, b) => (a.at === b.at ? a.id.localeCompare(b.id) : a.at < b.at ? 1 : -1))
+  const page = merged.slice(0, input.limit)
+  const read = await toOrders(
+    ctx,
+    page.flatMap((m) => (m.read === undefined ? [] : [m.read])),
+    host,
+  )
+  const byId = new Map(read.map((o) => [o.orderId, o]))
   return {
-    orders: await toOrders(ctx, rows.slice(0, input.limit), host),
-    more: rows.length > input.limit,
+    orders: page.flatMap((m): Order[] => {
+      if (m.unread !== undefined) {
+        return [
+          {
+            ...unreadOrder(m.unread, host),
+            total: null,
+            status: 'unknown',
+            expectedDay: null,
+            deliveredDay: null,
+            items: [],
+          },
+        ]
+      }
+      const o = byId.get(m.id)
+      return o === undefined ? [] : [o]
+    }),
+    more: merged.length > input.limit,
   }
 }
 

@@ -103,8 +103,27 @@ export const Order = z.object({
     .nullable()
     .describe("The order's own page on the owner's Amazon store, a link the owner opens."),
   items: z.array(ArrivingItem),
+  read: z
+    .boolean()
+    .optional()
+    .describe(
+      "false for an order Amazon's orders list showed that the portal could not read: only its day and its page on Amazon are known (status unknown, no total, no products); give the owner the link. true (or absent) for every other order.",
+    ),
 })
 export type Order = z.infer<typeof Order>
+
+/** An order Amazon's orders list showed that the portal could not read (#1034). */
+export const UnreadOrder = z.object({
+  orderId: z.string().describe("Amazon's order id."),
+  orderedAt: z.iso.datetime().describe('A time on the day the order was placed, in UTC.'),
+  day: z.iso.date().describe("The owner's day the order was placed on."),
+  url: z
+    .url()
+    .nullable()
+    .describe("The order's own page on the owner's Amazon store, where the owner sees it."),
+  read: z.literal(false).describe('Always false: its products and prices are not known.'),
+})
+export type UnreadOrder = z.infer<typeof UnreadOrder>
 
 /** An order not yet delivered or cancelled (or, asked for, delivered today). */
 export const ArrivingOrder = Order
@@ -315,7 +334,7 @@ export const orderList = defineAction({
   name: 'amazon.orderList',
   label: 'List whole orders',
   description:
-    "Lists the owner's Amazon orders as whole orders, newest first: each with its day, total, status, expected and delivered day, its page on Amazon and its products with quantity and price. Filter by words in a product's name and by where the order stands. Use it to answer what an order held or cost; amazon.orders lists single lines.",
+    "Lists the owner's Amazon orders as whole orders, newest first: each with its day, total, status, expected and delivered day, its page on Amazon and its products with quantity and price. Filter by words in a product's name and by where the order stands. With status all and no words, an order on Amazon's list the portal could not read comes too, with read false: its day and its page on Amazon only. Use it to answer what an order held or cost; amazon.orders lists single lines.",
   input: z.object({
     query: z
       .string()
@@ -397,7 +416,7 @@ export const orders = defineAction({
   name: 'amazon.orders',
   label: 'List orders',
   description:
-    "Lists the owner's imported Amazon order lines, newest first: product, ASIN, quantity, price, date and status. Use it to answer what they ordered, when, or how much it cost; filter by words in the product name and by date.",
+    "Lists the owner's imported Amazon order lines, newest first: product, ASIN, quantity, price, date and status. Use it to answer what they ordered, when, or how much it cost; filter by words in the product name and by date. `unread` lists the orders in those days that Amazon's orders list showed but the portal could not read, whatever the words: their products aren't known, so give the owner the link to see them on Amazon.",
   input: z.object({
     query: z
       .string()
@@ -411,6 +430,12 @@ export const orders = defineAction({
   output: z.object({
     lines: z.array(OrderLine),
     total: z.int().min(0).describe('How many lines match, before the limit.'),
+    unread: z
+      .array(UnreadOrder)
+      .default([])
+      .describe(
+        'Orders in the same days that the portal could not read from Amazon, newest first, at most the limit.',
+      ),
   }),
 })
 

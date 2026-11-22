@@ -38,7 +38,10 @@ export const SELECTORS = {
   // A shipment's products, in one of three layouts: a list (`item-box`, a title link), a grid
   // of pictures (`yo-enhanced-grid-cell`: the name only in the picture's alt text, a quantity
   // badge only above 1, and some with no product link but the ASIN in the link's `ingressAsin`)
-  // and a carousel (`a-carousel-card`, a title link).
+  // and a carousel (`a-carousel-card`, a title link). A grocery card is a grid card with a
+  // `div.brand-info-box` (the store's logo) after its shipment; a same-day service's cards link
+  // a storefront (`ingressAction`, `ingressAsin`) and may name no product at all, and its badge
+  // may be a weight ("0.5"): one line, sold by weight.
   orderItem: ['div.item-box', 'div.yo-enhanced-grid-cell', 'li.a-carousel-card'],
   orderItemTitle: ['div.yohtmlc-product-title', 'div.yo-enhanced-title'],
   orderItemQuantity: 'span.product-image__qty',
@@ -55,6 +58,32 @@ export const SELECTORS = {
   detailsChargeRow: 'div.od-line-item-row',
   detailsChargeLabel: '.od-line-item-row-label',
   detailsChargeValue: '.od-line-item-row-content',
+  // The details page's second layout (grocery and same-day orders): every block named `ufpo-…`,
+  // all of it inside a `div.hide` the page's scripts show (read anyway). One table of products:
+  // a header row, then a row per product with its picture (no link), its name's link, a quantity
+  // column (empty for one), a weight column (a thing sold by weight), the price paid, and under a
+  // substituted or missing product a status box. A carousel repeats them with a quantity bubble.
+  // The "buy it again" widget, the ads, the address, the delivery notes and payment are never
+  // read. The id and the day sit in two small grey lines above the charges.
+  detailsUfpoPage: ['div.ufpo-order-details-page-only', 'div.ufpo-item-list-table'],
+  ufpoTable: 'div.ufpo-item-list-table',
+  // A product's row; the header row is `a-spacing-small`, so it never matches.
+  ufpoRow: 'div.a-spacing-top-base.a-grid-center',
+  ufpoImage: 'div.ufpo-item-image-column img',
+  ufpoLink: 'a.a-text-normal',
+  // The quantity column; the weight column has `a-text-center` too and is told apart in code.
+  ufpoCenter: 'div.a-text-center',
+  ufpoWeight: 'div.ufpo-item-weight-column',
+  ufpoPrice: 'div.a-text-left.a-span-last',
+  ufpoStatus: 'div.ufpo-item-status',
+  ufpoBubbleItem: 'li.ufpo-carousel-item',
+  ufpoBubble: 'span.line-item-quantity-bubble',
+  ufpoSection: 'div.ufpo-order-details-page-only',
+  ufpoCharges: 'dl.ufpo-charge-breakdown',
+  ufpoChargeRow: 'div.a-row',
+  ufpoChargeLabel: 'dt',
+  ufpoChargeValue: 'dd',
+  ufpoNotes: 'span.a-color-tertiary',
   // Amazon's sign-in, its one-time code and its account check: the portal never goes past one.
   signIn: ['form[name=signIn]', 'input#ap_email', 'input#ap_password', 'form#auth-mfa-form'],
   // The robot check ("enter the characters you see"): never solved, never retried at once.
@@ -120,6 +149,7 @@ export function pageKind(html: string, url?: string): PageKind {
   if (has(doc, SELECTORS.buyAgainPage)) return 'buy-again'
   if (has(doc, SELECTORS.searchPage)) return 'search'
   if (has(doc, SELECTORS.detailsOrderId)) return 'order-details'
+  if (SELECTORS.detailsUfpoPage.some((s) => has(doc, s))) return 'order-details'
   if (isOrdersPage(doc)) return 'orders'
   return 'other'
 }
@@ -317,25 +347,37 @@ function outermost(els: readonly Element[]): Element[] {
 const unitsOf = (root: Element, selectors: readonly string[], most: number): Element[] =>
   outermost([...new Set(selectors.flatMap((s) => all(root, s)))].slice(0, most))
 
-/** A product link's ASIN: `/dp/<ASIN>`, `/gp/product/<ASIN>`, or the `ingressAsin` query value. */
-const DP = /\/(?:dp|gp\/product)\/([A-Za-z0-9]{10})(?=[/?#]|$)/
+/**
+ * A product link's ASIN: `/dp/<ASIN>`, `/gp/product/<ASIN>`, `/gp/aw/d/<ASIN>`, or the
+ * `ingressAsin`, `asin` or `asins` query value (the first of a list).
+ */
+const DP = /\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Za-z0-9]{10})(?=[/?#]|$)/
 function asinFromHref(href: string | null): string | null {
   if (href === null) return null
   const cut = href.slice(0, 2000)
   const m = DP.exec(cut)
   if (m !== null) return asinOf(m[1] ?? null)
   try {
-    return asinOf(new URL(cut, 'https://page.invalid').searchParams.get('ingressAsin'))
+    const query = new URL(cut, 'https://page.invalid').searchParams
+    for (const key of ['ingressAsin', 'asin', 'asins']) {
+      const asin = asinOf((query.get(key) ?? '').split(',')[0] ?? null)
+      if (asin !== null) return asin
+    }
+    return null
   } catch {
     return null
   }
 }
 
-/** The first ASIN any link under `root` names, or null. */
+/** The first ASIN any link under `root` names, or its own or a child's `data-asin`, or null. */
 function firstAsin(root: Element | null): string | null {
   if (root === null) return null
   for (const a of all(root, 'a[href]').slice(0, 20)) {
     const asin = asinFromHref(attr(a, 'href'))
+    if (asin !== null) return asin
+  }
+  for (const el of [root, ...all(root, '[data-asin]').slice(0, 20)]) {
+    const asin = asinOf(attr(el, 'data-asin'))
     if (asin !== null) return asin
   }
   return null
@@ -348,11 +390,12 @@ const orderIdIn = (line: string): string | null => {
   return id !== undefined && isOrderId(id) ? id : null
 }
 
-/** A details link's `orderID` value, checked against its shape, or null. */
+/** A link's `orderID` (or `orderId`) value, checked against its shape, or null. */
 function orderIdFromHref(href: string | null): string | null {
   if (href === null) return null
   try {
-    const id = new URL(href.slice(0, 2000), 'https://page.invalid').searchParams.get('orderID')
+    const query = new URL(href.slice(0, 2000), 'https://page.invalid').searchParams
+    const id = query.get('orderID') ?? query.get('orderId')
     return id !== null && isOrderId(id) ? id : null
   } catch {
     return null
@@ -364,6 +407,38 @@ function quantityOf(line: string): number | null {
   const m = /\d{1,4}/.exec(line.slice(0, 40))
   const n = m === null ? NaN : Number(m[0])
   return Number.isInteger(n) && n >= 1 && n <= 999 ? n : null
+}
+
+/** Whether a quantity a page writes is a weight or a part ("0.5", "1,2 kg"): sold by weight. */
+const isWeight = (line: string): boolean => /\d[.,]\d/.test(line.slice(0, 40))
+
+/**
+ * Why an order was left out, one word each: the log says it, and an order's not-read row keeps
+ * it. Never page text. The list card's: `no-id`, `no-shipment`, `status` (a shipment's words the
+ * reader doesn't know), `no-items`, `too-many`, `duplicate`. The details page's: `no-id`,
+ * `no-items`, `too-many`, `item-asin` (a product with no ASIN), `quantity`. The reader's:
+ * `details-other` (a page of another kind), `details-failed`, `other-id`, `no-day`, `no-url`.
+ */
+export type UnreadReason =
+  | 'no-id'
+  | 'no-shipment'
+  | 'status'
+  | 'no-items'
+  | 'too-many'
+  | 'duplicate'
+  | 'item-asin'
+  | 'quantity'
+  | 'details-other'
+  | 'details-failed'
+  | 'other-id'
+  | 'no-day'
+  | 'no-url'
+
+/** An order left out: why, and its id and day when the page gave them. */
+export interface LeftOut {
+  reason: UnreadReason
+  orderId: string | null
+  day: string | null
 }
 
 /** Where one shipment stands, from a line in Amazon's words, and the day it names. */
@@ -401,7 +476,10 @@ export interface ListedItem {
   /** The title's text, or the picture's alt text in the grid layout; null when neither. */
   name: string | null
   imageSrc: string | null
-  /** The quantity badge's number (shown only above 1), or null when the card shows none. */
+  /**
+   * The quantity badge's number (shown only above 1), or null when the card shows none or its
+   * badge is a weight (a thing sold by weight is one line).
+   */
   quantity: number | null
 }
 
@@ -414,15 +492,21 @@ export interface ListedOrder {
   status: Exclude<OrderStatus, 'unknown'>
   expectedDay: string | null
   deliveredDay: string | null
+  /**
+   * Its products with an ASIN. Empty when the card names none (a same-day service's links): its
+   * details page then gives them, as it does for every new order.
+   */
   items: ListedItem[]
 }
 
-/** A list page as read: its cards, the orders understood, and how many cards were not. */
+/** A list page as read: its cards, the orders understood, and the cards that were not. */
 export interface OrderList {
   cards: number
   orders: ListedOrder[]
-  /** Cards in a shape the reader doesn't know: never written, only counted. */
+  /** Cards in a shape the reader doesn't know: never written as an order, only counted. */
   unknown: number
+  /** Each of them, with why, and its id and day when the card gave them (`unknown` of them). */
+  unread: LeftOut[]
 }
 
 /** A card's order id: the header's, the details link's, both the same when both are there. */
@@ -447,13 +531,14 @@ function cardOrderId(card: Element): string | null {
   return fromText ?? fromLink
 }
 
-/** One product of a card, or null when it names no ASIN or its badge isn't a number. */
+/** One product of a card, or null when it names no ASIN. */
 function listedItem(unit: Element): ListedItem | null {
   const asin = firstAsin(unit)
   if (asin === null) return null
   const badge = first(unit, SELECTORS.orderItemQuantity)
-  const quantity = badge === null ? null : quantityOf(text(badge, 40))
-  if (badge !== null && quantity === null) return null
+  const said = badge === null ? '' : text(badge, 40)
+  // A badge that is a weight, or no number at all, is a thing sold by weight: one line.
+  const quantity = badge === null || isWeight(said) ? null : quantityOf(said)
   const img = first(unit, 'img')
   const title = SELECTORS.orderItemTitle
     .map((s) => text(first(unit, s), ORDER_NAME_CHARS * 2))
@@ -501,10 +586,13 @@ function orderStatus(ships: readonly ShipmentStatus[]): {
   return { status, expectedDay: days(open)[0] ?? null, deliveredDay: null }
 }
 
-/** One card, or null when any part of it is in a shape the reader doesn't know. */
-function listedOrder(card: Element, today: string, currency: string): ListedOrder | null {
+/**
+ * One card, or why it is left out when its id, a shipment's status or its products are in a
+ * shape the reader doesn't know. A product with no ASIN is left out of the card, not the card
+ * out of the list: the card's details page names its products.
+ */
+function listedOrder(card: Element, today: string, currency: string): ListedOrder | LeftOut {
   const orderId = cardOrderId(card)
-  if (orderId === null) return null
   let day: string | null = null
   let totalMinor: number | null = null
   for (const li of all(card, SELECTORS.orderHeaderItem).slice(0, 10)) {
@@ -513,21 +601,25 @@ function listedOrder(card: Element, today: string, currency: string): ListedOrde
     if (label === 'order placed') day = calendarDay(value)
     else if (label === 'total') totalMinor = parsePrice(value, currency)
   }
+  const left = (reason: UnreadReason): LeftOut => ({ reason, orderId, day })
+  if (orderId === null) return left('no-id')
   const boxes = unitsOf(card, [SELECTORS.shipment], 10)
-  if (boxes.length === 0) return null
+  if (boxes.length === 0) return left('no-shipment')
   const ships: ShipmentStatus[] = []
   const items = new Map<string, ListedItem>()
+  let found = 0
   for (const box of boxes) {
     const ship =
       shipmentStatus(text(first(box, SELECTORS.shipmentPrimary), 200), today) ??
       shipmentStatus(text(first(box, SELECTORS.shipmentSecondary), 200), today)
-    if (ship === null) return null
+    if (ship === null) return left('status')
     ships.push(ship)
     const units = unitsOf(box, SELECTORS.orderItem, MAX_ORDER_ITEMS + 1)
-    if (units.length === 0 || units.length > MAX_ORDER_ITEMS) return null
+    if (units.length > MAX_ORDER_ITEMS) return left('too-many')
+    found += units.length
     for (const unit of units) {
       const item = listedItem(unit)
-      if (item === null) return null
+      if (item === null) continue
       const had = items.get(item.asin)
       // The same product in two shipments: one line, its badges added.
       items.set(
@@ -543,16 +635,17 @@ function listedOrder(card: Element, today: string, currency: string): ListedOrde
       )
     }
   }
-  if (items.size > MAX_ORDER_ITEMS) return null
+  if (found === 0) return left('no-items')
+  if (items.size > MAX_ORDER_ITEMS) return left('too-many')
   return { orderId, day, totalMinor, ...orderStatus(ships), items: [...items.values()] }
 }
 
 /**
  * The orders on a list page, as the browser drew it, in the page's order (newest first), or null
  * when the page isn't the orders list. `today` is the owner's day, for the days a status names;
- * prices are read in the store's currency. A card the reader doesn't know whole (no order id of
- * the known shape, a shipment whose status it can't read, a product with no ASIN) is counted in
- * `unknown` and left out: never a half-read order.
+ * prices are read in the store's currency. A card the reader doesn't know (no order id of the
+ * known shape, a shipment whose status it can't read, no product at all) is left out with why,
+ * in `unread`, and counted in `unknown`: never a half-read order.
  */
 export function parseOrderList(
   html: string,
@@ -565,18 +658,20 @@ export function parseOrderList(
     MAX_ORDER_CARDS,
   )
   const orders: ListedOrder[] = []
+  const unread: LeftOut[] = []
   const seen = new Set<string>()
-  let unknown = 0
   for (const card of cards) {
     const order = listedOrder(card, opts.today, opts.currency)
-    if (order === null || seen.has(order.orderId)) {
-      unknown += 1
-      continue
+    if ('reason' in order) {
+      unread.push(order)
+    } else if (seen.has(order.orderId)) {
+      unread.push({ reason: 'duplicate', orderId: order.orderId, day: order.day })
+    } else {
+      seen.add(order.orderId)
+      orders.push(order)
     }
-    seen.add(order.orderId)
-    orders.push(order)
   }
-  return { cards: cards.length, orders, unknown }
+  return { cards: cards.length, orders, unknown: unread.length, unread }
 }
 
 /** One product on an order's details page. */
@@ -597,39 +692,59 @@ export interface OrderDetails {
   items: DetailItem[]
 }
 
-/**
- * An order's details page: its id, the day it was placed, its grand total and each product with
- * its quantity and price of one. Null when the page isn't one, or any product on it is in a shape
- * the reader doesn't know (no ASIN, a quantity that isn't a number).
- */
-export function parseOrderDetails(html: string, currency: string): OrderDetails | null {
-  const doc = parseHtml(html)
-  const orderId = orderIdIn(text(first(doc, SELECTORS.detailsOrderId), 100))
-  if (orderId === null) return null
-  const blocks = outermost(all(doc, SELECTORS.detailsItem).slice(0, MAX_ORDER_ITEMS * 2))
-  if (blocks.length === 0 || blocks.length > MAX_ORDER_ITEMS) return null
+/** Why a details page gave no order: one of the words UnreadReason holds. */
+export interface DetailsLeft {
+  reason: Extract<UnreadReason, 'no-id' | 'no-items' | 'too-many' | 'item-asin' | 'quantity'>
+}
+
+/** The products of a page, one per ASIN: quantities added, the first name, price and picture. */
+function mergeItems(rows: readonly DetailItem[]): DetailItem[] {
   const items = new Map<string, DetailItem>()
+  for (const row of rows) {
+    const had = items.get(row.asin)
+    items.set(row.asin, {
+      asin: row.asin,
+      name: had?.name ?? row.name,
+      quantity: (had?.quantity ?? 0) + row.quantity,
+      unitPriceMinor: had?.unitPriceMinor ?? row.unitPriceMinor,
+      imageSrc: had?.imageSrc ?? row.imageSrc,
+    })
+  }
+  return [...items.values()]
+}
+
+/** A product's name from page text, cut short, or null for none. */
+const nameOf = (raw: string): string | null => (raw === '' ? null : cutText(raw, ORDER_NAME_CHARS))
+
+/** The first layout: blocks named by `data-component`. */
+function readDataComponents(
+  doc: ReturnType<typeof parseHtml>,
+  currency: string,
+): OrderDetails | DetailsLeft {
+  const orderId = orderIdIn(text(first(doc, SELECTORS.detailsOrderId), 100))
+  if (orderId === null) return { reason: 'no-id' }
+  const blocks = outermost(all(doc, SELECTORS.detailsItem).slice(0, MAX_ORDER_ITEMS * 2))
+  if (blocks.length === 0) return { reason: 'no-items' }
+  if (blocks.length > MAX_ORDER_ITEMS) return { reason: 'too-many' }
+  const rows: DetailItem[] = []
   for (const block of blocks) {
     const title = first(block, SELECTORS.detailsItemTitle)
     const asin = firstAsin(title) ?? firstAsin(first(block, SELECTORS.detailsItemImage))
-    if (asin === null) return null
+    if (asin === null) return { reason: 'item-asin' }
     // Amazon leaves the quantity empty for one.
     const said = text(first(block, SELECTORS.detailsQuantity), 40)
     const quantity = said === '' ? 1 : quantityOf(said)
-    if (quantity === null) return null
+    if (quantity === null) return { reason: 'quantity' }
     const priceBox = first(block, SELECTORS.detailsUnitPrice)
-    const unitPriceMinor =
-      priceBox === null
-        ? null
-        : parsePrice(text(first(priceBox, SELECTORS.priceText), 60), currency)
-    const name = text(title, ORDER_NAME_CHARS * 2)
-    const had = items.get(asin)
-    items.set(asin, {
+    rows.push({
       asin,
-      name: had?.name ?? (name === '' ? null : cutText(name, ORDER_NAME_CHARS)),
-      quantity: (had?.quantity ?? 0) + quantity,
-      unitPriceMinor: had?.unitPriceMinor ?? unitPriceMinor,
-      imageSrc: had?.imageSrc ?? imageOf(first(block, 'img')),
+      name: nameOf(text(title, ORDER_NAME_CHARS * 2)),
+      quantity,
+      unitPriceMinor:
+        priceBox === null
+          ? null
+          : parsePrice(text(first(priceBox, SELECTORS.priceText), 60), currency),
+      imageSrc: imageOf(first(block, 'img')),
     })
   }
   let totalMinor: number | null = null
@@ -642,8 +757,186 @@ export function parseOrderDetails(html: string, currency: string): OrderDetails 
     orderId,
     day: calendarDay(text(first(doc, SELECTORS.detailsOrderDate), 100)),
     totalMinor,
-    items: [...items.values()],
+    items: mergeItems(rows),
   }
+}
+
+/** Whether an element carries a class. */
+const hasClass = (el: Element, name: string): boolean =>
+  (attr(el, 'class') ?? '').split(/\s+/).includes(name)
+
+/**
+ * The price an element shows in plain text, skipping a struck-out one: `{ minor }` (null when it
+ * shows none), or `struck` when its only price is struck out (a thing not charged).
+ */
+function plainPrice(
+  el: Element | null,
+  currency: string,
+): { minor: number | null; struck: boolean } {
+  if (el === null) return { minor: null, struck: false }
+  const spans = all(el, 'span').slice(0, 20)
+  const struck = new Set(spans.filter((s) => hasClass(s, 'a-text-strike')))
+  const leaves = spans.filter((s) => !has(s, 'span'))
+  if (leaves.length === 0) return { minor: parsePrice(text(el, 60), currency), struck: false }
+  let sawStruck = false
+  for (const leaf of leaves) {
+    if (struck.has(leaf) || within(leaf, struck, 10)) {
+      sawStruck ||= parsePrice(text(leaf, 60), currency) !== null
+      continue
+    }
+    const minor = parsePrice(text(leaf, 60), currency)
+    if (minor !== null) return { minor, struck: false }
+  }
+  return { minor: null, struck: sawStruck }
+}
+
+/**
+ * A product's status box in the second layout, in English: whether the thing did not come.
+ * A substitution keeps its row: the row is the thing that came. (Inferred: the box's words have
+ * not been seen; a box the reader doesn't know keeps the row.)
+ */
+const NOT_CAME =
+  /\b(?:unavailable|not available|out of stock|refunded|not delivered|undelivered|missing|cancell?ed|removed|could ?n[o']t|was ?n[o']t|not included)\b/
+const SWAPPED = /\b(?:substitut\w*|replac\w*)\b/
+
+/** The second layout (`ufpo-…`): one table of products, the charges as a list of terms. */
+function readUfpo(doc: ReturnType<typeof parseHtml>, currency: string): OrderDetails | DetailsLeft {
+  // The id and the day: the small grey lines first, then a link's `orderID`; one id, or none.
+  const notes = all(doc, SELECTORS.ufpoNotes)
+    .slice(0, 40)
+    .map((s) => text(s, 100))
+  let ids = new Set(notes.map(orderIdIn).filter((id): id is string => id !== null))
+  if (ids.size === 0) {
+    const section = first(doc, SELECTORS.ufpoSection)
+    const roots = section === null ? [doc] : [section, doc]
+    for (const root of roots) {
+      ids = new Set(
+        all(root, 'a[href]')
+          .slice(0, root === doc ? 300 : 100)
+          .map((a) => orderIdFromHref(attr(a, 'href')))
+          .filter((id): id is string => id !== null),
+      )
+      if (ids.size > 0) break
+    }
+  }
+  const [orderId] = ids
+  if (ids.size !== 1 || orderId === undefined) return { reason: 'no-id' }
+  const day = notes.map(calendarDay).find((d) => d !== null) ?? null
+
+  const table = first(doc, SELECTORS.ufpoTable)
+  const rowEls =
+    table === null ? [] : outermost(all(table, SELECTORS.ufpoRow).slice(0, MAX_ORDER_ITEMS * 2))
+  if (rowEls.length === 0) return { reason: 'no-items' }
+  if (rowEls.length > MAX_ORDER_ITEMS) return { reason: 'too-many' }
+  // The carousel's bubbles, used only when it holds one picture per row.
+  const bubbles = all(doc, SELECTORS.ufpoBubbleItem).slice(0, MAX_ORDER_ITEMS + 1)
+  const bubbleOf = (i: number): number | null => {
+    if (bubbles.length !== rowEls.length) return null
+    const at = bubbles[i]
+    return at === undefined ? null : quantityOf(text(first(at, SELECTORS.ufpoBubble), 40))
+  }
+
+  const rows: { row: DetailItem; paid: number | null }[] = []
+  for (const [i, rowEl] of rowEls.entries()) {
+    const status = all(rowEl, SELECTORS.ufpoStatus)
+    const statusSet = new Set(status)
+    const statusWords = status
+      .map((s) => text(s, 200))
+      .join(' ')
+      .toLowerCase()
+    // A thing that did not come is left out; a substitution came, whatever else its box says.
+    if (NOT_CAME.test(statusWords) && !SWAPPED.test(statusWords)) continue
+    const price = plainPrice(all(rowEl, SELECTORS.ufpoPrice).at(-1) ?? null, currency)
+    if (price.struck) continue
+    // The row's own name link, never one in its status box (a substitution may name the other).
+    const link = all(rowEl, SELECTORS.ufpoLink).find((a) => !within(a, statusSet, 20)) ?? null
+    const asin =
+      (link === null ? null : asinFromHref(attr(link, 'href'))) ??
+      firstAsin(link) ??
+      asinOf(attr(rowEl, 'data-asin'))
+    if (asin === null) return { reason: 'item-asin' }
+    const weight = first(rowEl, SELECTORS.ufpoWeight)
+    const byWeight = weight !== null && /\d/.test(text(weight, 60))
+    const centre = all(rowEl, SELECTORS.ufpoCenter).find(
+      (c) => !hasClass(c, 'ufpo-item-weight-column'),
+    )
+    const said = centre === undefined ? '' : text(centre, 40)
+    let quantity: number | null
+    if (byWeight || isWeight(said)) quantity = 1
+    else if (said === '') quantity = bubbleOf(i) ?? 1
+    else quantity = quantityOf(said)
+    if (quantity === null) return { reason: 'quantity' }
+    rows.push({
+      row: {
+        asin,
+        name: nameOf(text(link, ORDER_NAME_CHARS * 2)),
+        quantity,
+        unitPriceMinor: null,
+        imageSrc: imageOf(first(rowEl, SELECTORS.ufpoImage)),
+      },
+      paid: price.minor,
+    })
+  }
+  if (rows.length === 0) return { reason: 'no-items' }
+
+  // The charges: the subtotal (its label, else the first row) and the total (the bold row, else a
+  // label with "total" that isn't the subtotal or a before-tax line).
+  const charges = first(doc, SELECTORS.ufpoCharges)
+  const terms = (charges === null ? [] : all(charges, SELECTORS.ufpoChargeRow).slice(0, 20)).map(
+    (r) => {
+      const dd = first(r, SELECTORS.ufpoChargeValue)
+      return {
+        label: text(first(r, SELECTORS.ufpoChargeLabel), 60).toLowerCase(),
+        value: plainPrice(dd, currency).minor,
+        bold: dd !== null && has(dd, 'span.a-text-bold'),
+      }
+    },
+  )
+  const subtotal = (terms.find((t) => t.label.includes('subtotal')) ?? terms[0])?.value ?? null
+  const total =
+    [...terms].reverse().find((t) => t.bold)?.value ??
+    terms.find(
+      (t) =>
+        /\btotal\b/.test(t.label) && !t.label.includes('subtotal') && !t.label.includes('before'),
+    )?.value ??
+    null
+
+  // Whether the prices are per line or per one: whichever adds up to the subtotal. Unknown, and
+  // more than one of anything, is no price of one rather than a guess.
+  const priced = rows.every((r) => r.paid !== null)
+  const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((n, r) => n + f(r), 0)
+  const lineTotals = priced && subtotal !== null && sum((r) => r.paid ?? 0) === subtotal
+  const perOne =
+    priced &&
+    !lineTotals &&
+    ((subtotal !== null && sum((r) => (r.paid ?? 0) * r.row.quantity) === subtotal) ||
+      rows.every((r) => r.row.quantity === 1))
+  const items = rows.map(({ row, paid }) => ({
+    ...row,
+    unitPriceMinor:
+      paid === null ? null : lineTotals ? Math.round(paid / row.quantity) : perOne ? paid : null,
+  }))
+  return { orderId, day, totalMinor: total, items: mergeItems(items) }
+}
+
+/**
+ * An order's details page, in either layout: its id, the day it was placed, its total and each
+ * product with its quantity and price of one; or why not, when the page isn't one or a product on
+ * it is in a shape the reader doesn't know (no ASIN, a quantity that isn't a number). In the
+ * second layout a thing sold by weight is one, at the price paid; a thing that did not come is
+ * left out; a substitution is the thing that came.
+ */
+export function readOrderDetails(html: string, currency: string): OrderDetails | DetailsLeft {
+  const doc = parseHtml(html)
+  if (has(doc, SELECTORS.detailsOrderId)) return readDataComponents(doc, currency)
+  if (SELECTORS.detailsUfpoPage.some((s) => has(doc, s))) return readUfpo(doc, currency)
+  return { reason: 'no-id' }
+}
+
+/** An order's details page as readOrderDetails() reads it, or null when it gives no order. */
+export function parseOrderDetails(html: string, currency: string): OrderDetails | null {
+  const read = readOrderDetails(html, currency)
+  return 'reason' in read ? null : read
 }
 
 export { first, text }

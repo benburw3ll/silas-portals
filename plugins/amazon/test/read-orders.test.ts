@@ -12,13 +12,14 @@ import {
   basket as basketAction,
   importOrders,
   order as orderAction,
+  orderList,
   orders as ordersAction,
   overview,
   refresh,
 } from '../contract.ts'
 import { amazonPlugin, DRAWN_STEP, SET_UP_STEP } from '../server/index.ts'
 import { STOP_TEXT } from '../server/reading.ts'
-import { basket, lines, orders, state, wishes } from '../server/schema.ts'
+import { basket, lines, orders, state, unread, wishes } from '../server/schema.ts'
 import { loadShop } from '../server/shop.ts'
 import type { SkeletonKind } from '../server/skeleton.ts'
 import { fixture } from './fixtures.ts'
@@ -154,8 +155,83 @@ describe('amazon.readOrders', () => {
       await db.select().from(state),
       await db.select().from(basket),
       await db.select().from(wishes),
+      await db.select().from(unread),
     ])
     for (const value of PRIVATE) expect(kept).not.toContain(value)
+  })
+
+  it('reads a grocery order from its second-layout page, and keeps the rest as not read (#1034)', async () => {
+    const said: { fields: unknown; msg: string }[] = []
+    const keep = (fields: unknown, msg: string) => {
+      said.push({ fields, msg })
+    }
+    const log = { debug: keep, info: keep, warn: keep, error: keep }
+    const grocery = (at: Date, ufpo: Record<string, string>) =>
+      fakeContext({
+        now: at,
+        db,
+        log,
+        wants: { store: 'amazon.com' },
+        browser: browser(
+          fixture('orders-grocery.html'),
+          (url) => ufpo[new URL(url).searchParams.get('orderID') ?? ''] ?? null,
+        ),
+      })
+    const UFPO = fixture('order-details-ufpo.html')
+    const fake = grocery(NOW, { '113-0000013-0000013': UFPO })
+    await readJob(fake.ctx)
+    // Order 13's card named no product; its details page did. 11 and 12's pages failed, and 14's
+    // card is in words the reader doesn't know: each a row with its day and its link.
+    const list = await run(orderList, {}, fake.ctx)
+    expect(list.orders.map((o) => [o.orderId, o.day, o.read, o.items.length])).toEqual([
+      ['113-0000011-0000011', '2026-03-09', false, 0],
+      ['113-0000012-0000012', '2026-03-08', false, 0],
+      ['113-0000013-0000013', '2026-03-07', true, 3],
+      ['113-0000014-0000014', '2026-03-06', false, 0],
+    ])
+    expect(list.orders[0]?.url).toBe(
+      `https://${STORE}/gp/your-account/order-details?orderID=113-0000011-0000011`,
+    )
+    expect(list.orders[2]?.items.map((i) => [i.asin, i.quantity, i.unitPrice?.minor])).toEqual([
+      ['B0EXAPPLE1', 2, 399],
+      ['B0EXBANAN1', 1, 359],
+      ['B0EXSPIN02', 1, 349],
+    ])
+    // Only every order and no words: a not-read order has no products to match or status to sort.
+    expect((await run(orderList, { status: 'delivered' }, fake.ctx)).orders).toHaveLength(1)
+    const lineList = await run(ordersAction, {}, fake.ctx)
+    expect(lineList.lines.map((l) => l.orderId)).toEqual(Array(3).fill('113-0000013-0000013'))
+    expect(lineList.unread.map((u) => [u.orderId, u.day, u.read])).toEqual([
+      ['113-0000011-0000011', '2026-03-09', false],
+      ['113-0000012-0000012', '2026-03-08', false],
+      ['113-0000014-0000014', '2026-03-06', false],
+    ])
+    // One reason word per order left out, and nothing of the pages.
+    expect(said.filter((l) => l.msg === 'order not read').map((l) => l.fields)).toEqual([
+      { step: 'list', reason: 'status' },
+      { step: 'details', reason: 'details-failed' },
+      { step: 'details', reason: 'details-failed' },
+    ])
+    for (const value of ['113-', 'Example', 'B0EX', 'Zorbulon']) {
+      expect(JSON.stringify(said)).not.toContain(value)
+    }
+
+    // A later read that can read order 11 makes it an order like the others.
+    const later = grocery(new Date(NOW.getTime() + HOUR), {
+      '113-0000011-0000011': UFPO.replaceAll('113-0000013-0000013', '113-0000011-0000011'),
+    })
+    await readJob(later.ctx)
+    const again = await run(orderList, {}, later.ctx)
+    expect(again.orders.map((o) => [o.orderId, o.read])).toEqual([
+      ['113-0000011-0000011', true],
+      ['113-0000012-0000012', false],
+      ['113-0000013-0000013', true],
+      ['113-0000014-0000014', false],
+    ])
+    expect((await db.select().from(unread)).map((u) => u.orderId).sort()).toEqual([
+      '113-0000012-0000012',
+      '113-0000014-0000014',
+    ])
   })
 
   it('shares one read between the hourly job and a Refresh at the same time (#1031)', async () => {
