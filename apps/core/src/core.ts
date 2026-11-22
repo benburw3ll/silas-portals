@@ -74,6 +74,7 @@ import { adoptLegacyHome, adoptLegacyKey, legacyLines, type Keyring } from './op
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { BlobService } from './plugins/blobs.ts'
 import {
+  actAuditAction,
   auditAction,
   BEFORE_LEAVING,
   BrowserService,
@@ -348,6 +349,10 @@ async function startLocked(
     const drawnSites = [
       ...new Set(registry.plugins.flatMap((p) => p.manifest.browserDrawnHosts ?? [])),
     ].sort()
+    // And the sites they click and type on (ADR-0054).
+    const actSites = [
+      ...new Set(registry.plugins.flatMap((p) => p.manifest.browserActHosts ?? [])),
+    ].sort()
     // The fake browser's link never touches this machine: its registry keys and token stay in
     // memory, and its launcher opens nothing (ADR-0053).
     const fakeBrowser = config.browserClient !== 'extension'
@@ -356,6 +361,7 @@ async function startLocked(
         dir: config.browserPages,
         log,
         drawnSites,
+        actSites,
         ...(config.browserClient === 'fake-setup'
           ? { setup: { linked, stepMs: config.browserStepMs } }
           : {}),
@@ -380,19 +386,27 @@ async function startLocked(
         linked,
         stagedVersion: await extensionVersion(STAGED_EXTENSION),
         drawnSites,
+        actSites,
         record: (row) =>
           callAudit.record({
             at: row.at,
             callerKind: 'plugin',
             callerId: row.plugin,
-            action: auditAction(row.host, row.drawn),
+            action:
+              row.kind === undefined
+                ? auditAction(row.host, row.drawn)
+                : actAuditAction(row.host, row.kind),
             outcome: row.outcome,
             ms: row.ms,
             causeId: row.causeId,
             depth: 0,
           }),
         pastFetches: (host, since) =>
-          callAudit.timesOf([auditAction(host), auditAction(host, true)], since, BEFORE_LEAVING),
+          callAudit.timesOf(
+            [auditAction(host), auditAction(host, true), actAuditAction(host, 'act')],
+            since,
+            BEFORE_LEAVING,
+          ),
         remember: (seen) => writeSeen(db, seen),
       })
       browser = browserService

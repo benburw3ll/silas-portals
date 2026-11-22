@@ -155,6 +155,8 @@ export function browserLinkRoutes(deps: {
               allowed: mine(live.allowed),
               drawn: mine(live.drawn),
               drawnSites: mine(live.drawnSites),
+              acting: mine(live.acting),
+              actSites: mine(live.actSites),
               opening: live.opening !== null && sites.includes(live.opening) ? live.opening : null,
             },
     }

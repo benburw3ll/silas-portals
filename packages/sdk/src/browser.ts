@@ -47,6 +47,33 @@ export const BROWSER_ERROR_CODES = [
   'extension-too-old',
   /** A drawn read's `ready` or `gone` selector is empty, too long or holds a control character. */
   'bad-selector',
+  // An act (ADR-0054): clicking and typing in the owner's browser, and the owner's Buy now.
+  /** An act on a host the portal's manifest doesn't list in `browserActHosts`. */
+  'act-not-declared',
+  /** The owner hasn't turned on "Let Silas click and type on this site" for the site. */
+  'act-not-granted',
+  /** An act outside a chain the owner started: a job, an automation, a nudge, a listener, MCP. */
+  'not-owners',
+  /** A place outside the owner's press: a press in the body or a Telegram button, nothing else. */
+  'not-pressed',
+  /** An act's steps aren't ones the extension takes (see ActStep and the caps). */
+  'bad-step',
+  /** A sign-in, one-time code or robot check showed: the owner's to do. */
+  'needs-sign-in',
+  /** A step's control, or what a `wait` waited for, wasn't on the page. */
+  'control-not-found',
+  /** A click on a buy, payment, address, gift card, membership or sign-in control was refused. */
+  'buy-control',
+  /** Typing into a password, one-time code or card field was refused. */
+  'refused-field',
+  /** The ticket is no checkout the extension holds now (it was placed, released or expired). */
+  'not-held',
+  /** The page no longer shows what the check saw: nothing was pressed. */
+  'changed',
+  /** The extension placed its most orders for today. */
+  'place-limit',
+  /** The control a place named isn't one the extension knows as a place-order control. */
+  'not-a-place-control',
 ] as const
 export type BrowserErrorCode = (typeof BROWSER_ERROR_CODES)[number]
 
@@ -89,6 +116,16 @@ export interface BrowserState {
    * `extension-too-old` until the owner presses Reload on the browser's extensions page.
    */
   extensionOld: boolean
+  /**
+   * Which of this portal's `browserActHosts` the owner let Silas click and type on (and turned
+   * drawn reading on for): `act` runs only on these (ADR-0054).
+   */
+  acting: readonly string[]
+  /**
+   * The connected extension is from before acting, so `act` answers `extension-too-old` until the
+   * owner presses Reload on the browser's extensions page.
+   */
+  actOld: boolean
   /**
    * The owner paused the extension (its last hello or state said so): every ask answers `paused`
    * until they press Resume reading on its page. Their switch, in the browser; core can't resume.
@@ -141,6 +178,195 @@ export interface PluginBrowser {
    * page's `status` is the navigation's, or 200 when the browser doesn't say.
    */
   getDrawn(url: string, opts?: DrawnOptions): Promise<BrowserPage>
+  /**
+   * Clicks and types in the owner's browser (ADR-0054): the extension runs `steps` in a
+   * background tab of its own on one host of `browserActHosts` the owner switched acting on for
+   * (`state().acting`). Only from code that runs for the owner (an action their press or message
+   * called, a Telegram command or button): never a job, a listener or an automation
+   * (`not-owners`). Rejects with a BrowserError when nothing ran (a refusal); resolves with how
+   * far it got, its `stop` code when a step stopped it, and how its tab ended. The extension
+   * itself never types a secret or presses a buy control, whatever the steps say.
+   */
+  act(steps: readonly ActStep[], opts?: ActOptions): Promise<ActResult>
+  /**
+   * The owner's Buy now (ADR-0054): presses the place-order control `control` names in the tab
+   * an act held under `ticket`, once, only while every `expect` still reads exactly so, and only
+   * from code that runs for the owner's press (a press in the body or a Telegram button under
+   * the portal's own message; `not-pressed` otherwise). Answers the page the press led to; the
+   * tab comes to the front. Rejects with a BrowserError when nothing was pressed.
+   */
+  place(ticket: string, opts: PlaceOptions): Promise<PlaceResult>
+  /**
+   * Ends a hold: `hand-over` brings the tab to the front for the owner (Edit), `close` closes it
+   * (Cancel). Answers false when the hold was already gone. Only from code that runs for the owner.
+   */
+  release(
+    ticket: string,
+    how: 'hand-over' | 'close',
+    opts?: { signal?: AbortSignal },
+  ): Promise<boolean>
+}
+
+/** The most steps one act may have. */
+export const MAX_ACT_STEPS = 12
+/** The longest text one `type` step may type. */
+export const MAX_ACT_TEXT_CHARS = 200
+/** The most `never` selectors one act may carry. */
+export const MAX_ACT_NEVER = 20
+/** The most `expect` texts one place may check. */
+export const MAX_PLACE_EXPECT = 4
+/** How long an act may take once it left, before it is `timeout`: the extension's 90 s and some. */
+export const ACT_TIMEOUT_MS = 100_000
+/** How long a held tab waits for the owner's Buy now, Edit or Cancel, in the extension. */
+export const ACT_HOLD_MS = 15 * 60_000
+
+/** One step of an act: data the extension's own constant functions run, never code. */
+export type ActStep =
+  /** Opens an https address on the act's host: the first step always does. */
+  | { kind: 'open'; url: string }
+  /** Waits until a CSS selector matches (about 20 seconds at most). */
+  | { kind: 'wait'; selector: string }
+  /** Clicks the first element a selector matches, then lets its page load. */
+  | { kind: 'click'; selector: string }
+  /** Types text into the first input a selector matches (never a password, code or card field). */
+  | { kind: 'type'; selector: string; text: string }
+  /** Reads the page's HTML: the last step only. Parse it and drop it. */
+  | { kind: 'read' }
+
+export interface ActOptions {
+  /** Selectors no click may touch, on top of the extension's own list: the portal's buy buttons. */
+  never?: readonly string[]
+  /** How the tab ends when every step ran: closed (the default), handed over, or held. */
+  end?: 'close' | 'hand-over' | 'hold'
+  /** How the tab ends when a step stopped it: closed (the default) or handed over as it is. */
+  onStop?: 'close' | 'hand-over'
+  signal?: AbortSignal
+}
+
+/** What a stop of an act may say: the act ran, then this stopped it. */
+export const ACT_STOP_CODES = [
+  'needs-sign-in',
+  'control-not-found',
+  'buy-control',
+  'refused-field',
+  'left-host',
+  'timeout',
+  'too-big',
+  'paused',
+  'act-not-granted',
+  'host-not-allowed',
+] as const satisfies readonly BrowserErrorCode[]
+export type ActStopCode = (typeof ACT_STOP_CODES)[number]
+
+export interface ActResult {
+  /** How many steps ran (the first `open` included). */
+  ran: number
+  /** How its tab ended. */
+  end: 'closed' | 'handed-over' | 'held'
+  /** The hold's ticket, for `place` or `release`, when `end` is `held`. */
+  ticket: string | null
+  /** The page a last `read` step read, or null. Parse it and drop it. */
+  page: BrowserPage | null
+  /** What stopped it, or null when every step ran. */
+  stop: ActStopCode | null
+}
+
+export interface PlaceOptions {
+  /** The place-order control's selector; the extension presses it only if it knows it as one. */
+  control: string
+  /** Texts the page must still show exactly (spaces folded): the total, the card's last four. */
+  expect: readonly { selector: string; text: string }[]
+  signal?: AbortSignal
+}
+
+export interface PlaceResult {
+  /** The page the press led to (the store's own "order placed" page), or null when none came. */
+  page: BrowserPage | null
+}
+
+const plainText = (text: string, max: number): boolean => {
+  if (text.length > max) return false
+  for (const ch of text) {
+    const code = ch.charCodeAt(0)
+    if (code < 0x20 || code === 0x7f) return false
+  }
+  return true
+}
+
+/**
+ * The act's host and the address of each `open`, or why its steps can't be sent: at most
+ * MAX_ACT_STEPS, the first an `open`, every `open` an https address of one host the portal
+ * declares for acting, a `read` only last, selectors as a drawn read's, text of at most
+ * MAX_ACT_TEXT_CHARS with no control characters.
+ */
+export function actStepsProblem(
+  steps: readonly ActStep[],
+  actHosts: readonly string[],
+): { host: string } | { problem: string; code: 'bad-step' | 'act-not-declared' } {
+  const bad = (problem: string) => ({ problem, code: 'bad-step' as const })
+  if (!Array.isArray(steps) || steps.length === 0) return bad('an act needs steps')
+  if (steps.length > MAX_ACT_STEPS) return bad(`at most ${String(MAX_ACT_STEPS)} steps`)
+  let host: string | null = null
+  for (const [i, step] of steps.entries()) {
+    const kind = (step as { kind?: unknown }).kind
+    if (i === 0 && kind !== 'open') return bad('the first step opens an address')
+    if (kind === 'open') {
+      let u: URL
+      try {
+        u = new URL((step as { url: string }).url)
+      } catch {
+        return bad('an open step needs an https address')
+      }
+      if (u.protocol !== 'https:' || u.username !== '' || u.password !== '' || u.port !== '') {
+        return bad('an open step needs a plain https address')
+      }
+      if (!actHosts.includes(u.hostname)) {
+        return { problem: "that host isn't one the portal acts on", code: 'act-not-declared' }
+      }
+      if (host !== null && u.hostname !== host) return bad('an act stays on one host')
+      host = u.hostname
+    } else if (kind === 'wait' || kind === 'click' || kind === 'type') {
+      const { selector } = step as { selector?: unknown }
+      if (typeof selector !== 'string' || drawnSelectorProblem(selector) !== null) {
+        return bad('a selector must be plain text of at most 200 characters')
+      }
+      if (kind === 'type') {
+        const { text } = step as { text?: unknown }
+        if (typeof text !== 'string' || !plainText(text, MAX_ACT_TEXT_CHARS)) {
+          return bad(`typed text is plain and at most ${String(MAX_ACT_TEXT_CHARS)} characters`)
+        }
+      }
+    } else if (kind === 'read') {
+      if (i !== steps.length - 1) return bad('a read step comes last')
+    } else {
+      return bad('a step is open, wait, click, type or read')
+    }
+  }
+  return host === null ? bad('an act needs an address') : { host }
+}
+
+/** Why an act's `never` list or a place's `expect` list can't be sent, or null when it can. */
+export function actListsProblem(
+  never: readonly string[] | undefined,
+  expect: readonly { selector: string; text: string }[] | undefined,
+): string | null {
+  const neverList = never ?? []
+  if (neverList.length > MAX_ACT_NEVER) return `at most ${String(MAX_ACT_NEVER)} never selectors`
+  if (neverList.some((s) => typeof s !== 'string' || drawnSelectorProblem(s) !== null)) {
+    return 'a never selector must be plain text of at most 200 characters'
+  }
+  const expectList = expect ?? []
+  if (expectList.length > MAX_PLACE_EXPECT)
+    return `at most ${String(MAX_PLACE_EXPECT)} expect texts`
+  for (const e of expectList) {
+    if (typeof e.selector !== 'string' || drawnSelectorProblem(e.selector) !== null) {
+      return 'an expect selector must be plain text of at most 200 characters'
+    }
+    if (typeof e.text !== 'string' || !plainText(e.text, MAX_ACT_TEXT_CHARS)) {
+      return 'an expect text is plain and at most 200 characters'
+    }
+  }
+  return null
 }
 
 /** Why a drawn read's selector can't be sent, or null when it can. */

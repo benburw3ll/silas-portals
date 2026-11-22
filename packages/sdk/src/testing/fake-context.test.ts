@@ -111,3 +111,52 @@ describe('ctx.browser in fakeContext (ADR-0052)', () => {
     expect((await paused.ctx.browser.state()).paused).toBe(true)
   })
 })
+
+describe('ctx.browser.act in fakeContext (ADR-0054)', () => {
+  const host = 'shop.example.com'
+  const steps = [
+    { kind: 'open' as const, url: 'https://shop.example.com/cart' },
+    { kind: 'click' as const, selector: 'input[name=proceed]' },
+    { kind: 'read' as const },
+  ]
+  it('records an act and answers it from a fixture page, as core lets it go', async () => {
+    const review = '<div id="review">Zorbulon lamp</div>'
+    const f = fakeContext({
+      browser: {
+        state: { linked: true, acting: [host] },
+        act: (s) => ({
+          end: 'held',
+          ticket: 't-1',
+          page: { status: 200, url: 'https://shop.example.com/checkout', html: review },
+          ran: s.length,
+        }),
+        place: () => ({ page: null }),
+      },
+    })
+    const out = await f.ctx.browser.act(steps, { end: 'hold', never: ['#buy'] })
+    expect(out).toMatchObject({ ran: 3, end: 'held', ticket: 't-1', stop: null })
+    expect(out.page?.html).toBe(review)
+    expect(f.acts).toEqual([{ steps, opts: { end: 'hold', never: ['#buy'] } }])
+    expect(await f.ctx.browser.place('t-1', { control: '#placeOrder', expect: [] })).toEqual({
+      page: null,
+    })
+    expect(f.places).toHaveLength(1)
+    expect(await f.ctx.browser.release('t-1', 'close')).toBe(true)
+    expect(f.releases).toEqual([{ ticket: 't-1', how: 'close' }])
+  })
+
+  it('refuses as core: outside the owner chain, without the press, off, or with bad steps', async () => {
+    const play = { state: { linked: true, acting: [host] }, act: () => ({}), place: () => ({}) }
+    const job = fakeContext({ browser: { ...play, owners: false } })
+    await expect(job.ctx.browser.act(steps)).rejects.toMatchObject({ code: 'not-owners' })
+    const chat = fakeContext({ browser: { ...play, pressed: false } })
+    await expect(chat.ctx.browser.place('t', { control: '#p', expect: [] })).rejects.toMatchObject({
+      code: 'not-pressed',
+    })
+    const off = fakeContext({ browser: { ...play, state: { linked: true } } })
+    await expect(off.ctx.browser.act(steps)).rejects.toMatchObject({ code: 'act-not-granted' })
+    const f = fakeContext({ browser: play })
+    await expect(f.ctx.browser.act([{ kind: 'read' }])).rejects.toMatchObject({ code: 'bad-step' })
+    expect(f.acts).toEqual([])
+  })
+})

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  browserActHostsCheck,
   browserDrawnHostsCheck,
   browserHostsCheck,
   checkDefinition,
@@ -427,5 +428,15 @@ describe('browserHosts (ADR-0051)', () => {
     expect(browserDrawnHostsCheck(['shop.example.com'], undefined)).toHaveLength(1)
     expect(browserDrawnHostsCheck(['shop.example.com', 'shop.example.com'], hosts)).toHaveLength(1)
     expect(browserDrawnHostsCheck('shop.example.com', hosts)).toHaveLength(1)
+  })
+
+  it('takes an act host only when it is one of browserDrawnHosts (ADR-0054)', () => {
+    const drawn = ['shop.example.com']
+    expect(browserActHostsCheck(undefined, drawn)).toEqual([])
+    expect(browserActHostsCheck(['shop.example.com'], drawn)).toEqual([])
+    // A host fetched but not drawn can't be acted on.
+    expect(browserActHostsCheck(['www.example.co.uk'], drawn)).toHaveLength(1)
+    expect(browserActHostsCheck(['shop.example.com'], undefined)).toHaveLength(1)
+    expect(browserActHostsCheck('shop.example.com', drawn)).toHaveLength(1)
   })
 })

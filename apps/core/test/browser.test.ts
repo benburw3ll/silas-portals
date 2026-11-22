@@ -944,4 +944,19 @@ describe('the extension a browser runs (ADR-0052)', () => {
       'Reads drawn pages on no site (off until the owner turns it on in the extension).',
     ])
   })
+
+  it('names the sites the owner let Silas click and type on (ADR-0054)', () => {
+    const seen = {
+      at: '',
+      version: '0.4.0',
+      protocol: 4,
+      allowed: ['shop.example.com'],
+      drawn: ['shop.example.com'],
+      acting: ['shop.example.com'],
+      paused: false,
+    }
+    expect(extensionLines({ seen, shippedVersion: '0.4.0' })).toContain(
+      "Clicks and types on shop.example.com (only the owner's Buy now places an order).",
+    )
+  })
 })

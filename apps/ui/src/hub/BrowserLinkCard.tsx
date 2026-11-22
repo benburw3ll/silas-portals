@@ -4,8 +4,9 @@
 // for Chrome and Edge for this Windows user, makes its token and writes core's guide page; the
 // card then opens that guide in the browser and shows the folder to load, with Copy. Nothing is
 // written until the owner presses Link. For each allowed site a portal reads drawn (ADR-0052), it
-// says whether drawn reading is on; the switch itself is the extension's, behind the browser's
-// own permission prompt, never here.
+// says whether drawn reading is on, and for each a portal acts on (ADR-0054) whether Silas may
+// click and type there; the switches themselves are the extension's, behind the browser's own
+// permission prompt, never here.
 import type { BrowserLinkView } from '@silas/sdk'
 import { useBrowserLink } from '@silas/sdk/react'
 import { Button, Card } from '@silas/ui'
@@ -17,7 +18,7 @@ type View = Pick<BrowserLinkView, 'linked' | 'live' | 'shippedVersion'>
 
 /** What drawn reading means, in one sentence, as the extension's switch says it. */
 export const DRAWN_SENTENCE =
-  'The extension opens the page in a background tab of its own, reads its text once the browser drew it and closes the tab; it still never clicks, types or posts.'
+  'The extension opens the page in a background tab of its own, reads its text once the browser drew it and closes the tab. Reading never clicks or types.'
 
 /** One line of where the link stands. */
 export function linkLine(v: View): string {
@@ -36,13 +37,20 @@ export function drawnLines(v: View): string[] {
   if (!v.linked || live === null) return []
   const allowed = live.allowed ?? []
   const drawn = live.drawn ?? []
+  const acting = live.acting ?? []
+  const actSites = live.actSites ?? []
   return (live.drawnSites ?? [])
     .filter((site) => allowed.includes(site))
-    .map((site) =>
-      drawn.includes(site)
+    .map((site) => {
+      const read = drawn.includes(site)
         ? `${site}: reads pages after the browser draws them.`
-        : `${site}: fetches only (drawn reading is off in the extension).`,
-    )
+        : `${site}: fetches only (drawn reading is off in the extension).`
+      if (!actSites.includes(site)) return read
+      // The third switch (ADR-0054): only the owner's Buy now ever places an order.
+      return acting.includes(site)
+        ? `${read} Silas may click and type there; only your Buy now places an order.`
+        : `${read} Clicking and typing is off in the extension.`
+    })
 }
 
 /** Whether the browser runs an extension older than this build's: Reload picks the new one up. */

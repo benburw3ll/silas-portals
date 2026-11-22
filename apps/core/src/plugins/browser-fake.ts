@@ -16,21 +16,45 @@
 // extension connected only once the fake launcher "opened" the guide (`extensionLoaded`), and a
 // site allowed only once `open(host)` showed its page (the owner's Allow). Then pages read as in
 // `fake`, drawn reading on for every allowed drawn site.
+//
+// An act (ADR-0054) runs over the same pages, acting on for every allowed act site: `open` goes to
+// a listed page, `click` follows `acts.json`'s `clicks` (a selector to the address it leads to;
+// any other click stays on the page), `wait` and `type` pass, `read` reads the current page's drawn
+// file. As the extension does, a click on a portal's `never` selector, or on one that names a buy
+// control, stops it (`buy-control`), and typing into a secret field is refused. A held act's
+// `place` follows `clicks` for its control and reads the page there; nothing is ever bought.
+import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BrowserError, type BrowserPage, type BrowserState, type PluginBrowser } from '@silas/sdk'
+import {
+  actListsProblem,
+  actStepsProblem,
+  BrowserError,
+  type ActResult,
+  type ActStep,
+  type BrowserPage,
+  type BrowserState,
+  type PluginBrowser,
+} from '@silas/sdk'
 import { z } from 'zod'
 import type { Logger } from '../log.ts'
 import {
   checkAsk,
   checkSelectors,
-  OPEN_PROTOCOL,
+  ACT_PROTOCOL,
+  NO_ACT,
+  type ActGrant,
   type BrowserLinkView,
   type BrowserSource,
   type OpenResult,
 } from './browser.ts'
 
 const FileName = z.string().regex(/^[\w.-]+$/)
+const ActsFile = z.object({ clicks: z.record(z.string(), z.string()).default({}) })
+/** A click on a selector that names one of these is a buy control, as the extension says. */
+const FAKE_BUY = /place|buy|pyo|one-?click|1-?click|payment|address|prime|gift/i
+const FAKE_SECRET = /pass|otp|card|cvv|cvc|code/i
+
 const PagesFile = z.record(
   z.string(),
   z.union([FileName, z.strictObject({ fetched: FileName.optional(), drawn: FileName.optional() })]),
@@ -51,7 +75,10 @@ export class FakeBrowser implements BrowserSource {
   readonly #log: Logger
   readonly #now: () => Date
   readonly #drawnSites: readonly string[]
+  readonly #actSites: readonly string[]
   readonly #walk: Walk | null
+  /** The checkouts an act held, by ticket. */
+  readonly #holds = new Map<string, { plugin: string; url: string }>()
   #seen: Date | null = null
 
   constructor(opts: {
@@ -59,6 +86,7 @@ export class FakeBrowser implements BrowserSource {
     log: Logger
     now?: () => Date
     drawnSites?: readonly string[]
+    actSites?: readonly string[]
     /** Start not linked and walk the Set-up (SILAS_BROWSER=fake-setup). */
     setup?: { linked: () => boolean; stepMs?: number }
   }) {
@@ -66,6 +94,7 @@ export class FakeBrowser implements BrowserSource {
     this.#log = opts.log.child({ part: 'browser-fake' })
     this.#now = opts.now ?? (() => new Date())
     this.#drawnSites = [...(opts.drawnSites ?? [])]
+    this.#actSites = [...(opts.actSites ?? [])]
     this.#walk =
       opts.setup === undefined
         ? null
@@ -97,11 +126,13 @@ export class FakeBrowser implements BrowserSource {
       linked: w === null ? true : w.linked(),
       connected: this.#connected(),
       version: 'fake',
-      protocol: OPEN_PROTOCOL,
+      protocol: ACT_PROTOCOL,
       paused: false,
       allowed,
       drawn: allowed.filter((h) => this.#drawnSites.includes(h)),
       drawnSites: [...this.#drawnSites],
+      acting: allowed.filter((h) => this.#actSites.includes(h)),
+      actSites: [...this.#actSites],
       lastSeenAt: this.#seen?.toISOString() ?? null,
       opening: w?.opening ?? null,
     }
@@ -150,9 +181,11 @@ export class FakeBrowser implements BrowserSource {
     _signal?: AbortSignal,
     _causeId?: string,
     drawnHosts: readonly string[] = [],
+    act: ActGrant = NO_ACT,
   ): PluginBrowser {
     const declared = [...hosts]
     const declaredDrawn = drawnHosts.filter((h) => declared.includes(h))
+    const declaredAct = act.hosts.filter((h) => declaredDrawn.includes(h))
     const allowedNow = () => {
       const w = this.#walk
       return w === null ? declared : declared.filter((h) => w.allowed.has(h))
@@ -184,6 +217,8 @@ export class FakeBrowser implements BrowserSource {
           allowed,
           drawn: declaredDrawn.filter((h) => allowed.includes(h)),
           extensionOld: false,
+          acting: declaredAct.filter((h) => allowed.includes(h)),
+          actOld: false,
           paused: false,
           lastSeenAt: this.#seen?.toISOString() ?? null,
         }
@@ -203,7 +238,106 @@ export class FakeBrowser implements BrowserSource {
         if (selectors instanceof BrowserError) throw selectors
         return serve(url, true)
       },
+      act: async (steps, opts = {}) => {
+        if (!act.owners) {
+          throw new BrowserError('not-owners', 'An act runs only in a chain the owner started.')
+        }
+        const shape = actStepsProblem(steps, declaredAct)
+        if ('problem' in shape) throw new BrowserError(shape.code, shape.problem)
+        const lists = actListsProblem(opts.never, undefined)
+        if (lists !== null) throw new BrowserError('bad-step', lists)
+        if (!allowedNow().includes(shape.host)) {
+          throw new BrowserError('act-not-granted', "The owner hasn't let Silas act there.")
+        }
+        this.#seen = this.#now()
+        const out = await this.#run(steps, opts.never ?? [])
+        const ended = (how: 'close' | 'hand-over' | 'hold') =>
+          how === 'hold' ? 'held' : how === 'hand-over' ? 'handed-over' : 'closed'
+        const result: ActResult =
+          out.stop === null
+            ? {
+                ran: out.ran,
+                page: out.page,
+                stop: null,
+                end: ended(opts.end ?? 'close'),
+                ticket: null,
+              }
+            : {
+                ran: out.ran,
+                page: null,
+                stop: out.stop,
+                end: ended(opts.onStop ?? 'close'),
+                ticket: null,
+              }
+        if (result.end === 'held') {
+          const ticket = randomBytes(16).toString('hex')
+          this.#holds.set(ticket, { plugin: id, url: out.url })
+          result.ticket = ticket
+        }
+        this.#log.info(
+          { plugin: id, host: shape.host, outcome: result.stop ?? result.end, ran: result.ran },
+          'fake browser act',
+        )
+        return result
+      },
+      place: async (ticket, opts) => {
+        if (!act.pressed || !act.owners) {
+          throw new BrowserError('not-pressed', "Only the owner's own Buy now places an order.")
+        }
+        const held = this.#holds.get(ticket)
+        if (held?.plugin !== id) throw new BrowserError('not-held', 'That checkout is not held.')
+        if (actListsProblem(undefined, opts.expect) !== null) {
+          throw new BrowserError('bad-step', 'The place was refused: its selectors.')
+        }
+        this.#holds.delete(ticket)
+        const next = (await this.#clicks())[opts.control] ?? held.url
+        this.#log.info({ plugin: id }, 'fake browser place: nothing is bought')
+        return { page: await this.#page(next, true) }
+      },
+      release: (ticket) => {
+        if (!act.owners) {
+          return Promise.reject(new BrowserError('not-owners', 'Only for the owner.'))
+        }
+        const held = this.#holds.get(ticket)
+        this.#holds.delete(ticket)
+        return Promise.resolve(held?.plugin === id)
+      },
     }
+  }
+
+  /** Where the fake's clicks lead: `acts.json` beside `pages.json`, or none. */
+  async #clicks(): Promise<Record<string, string>> {
+    if (this.#dir === null) return {}
+    const raw = await readFile(join(this.#dir, 'acts.json'), 'utf8').catch(() => null)
+    return raw === null ? {} : ActsFile.parse(JSON.parse(raw) as unknown).clicks
+  }
+
+  /** Runs an act's steps over the fixture pages, as the extension would stop them. */
+  async #run(
+    steps: readonly ActStep[],
+    never: readonly string[],
+  ): Promise<{ ran: number; page: BrowserPage | null; stop: ActResult['stop']; url: string }> {
+    const clicks = await this.#clicks()
+    let url = ''
+    let ran = 0
+    let page: BrowserPage | null = null
+    const stop = (code: NonNullable<ActResult['stop']>) => ({ ran, page: null, stop: code, url })
+    for (const step of steps) {
+      if (step.kind === 'open') {
+        url = step.url
+        if ((await this.#page(url, true)).status !== 200) return stop('control-not-found')
+      } else if (step.kind === 'click') {
+        if (never.includes(step.selector) || FAKE_BUY.test(step.selector))
+          return stop('buy-control')
+        url = clicks[step.selector] ?? url
+      } else if (step.kind === 'type') {
+        if (FAKE_SECRET.test(step.selector)) return stop('refused-field')
+      } else if (step.kind === 'read') {
+        page = await this.#page(url, true)
+      }
+      ran += 1
+    }
+    return { ran, page, stop: null, url }
   }
 
   async #page(url: string, drawn: boolean): Promise<BrowserPage> {

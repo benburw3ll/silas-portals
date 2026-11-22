@@ -47,6 +47,8 @@ const NO_LINK: BrowserState = {
   allowed: [],
   drawn: [],
   extensionOld: false,
+  acting: [],
+  actOld: false,
   paused: false,
   lastSeenAt: null,
 }
@@ -171,6 +173,20 @@ export const STOP_TEXT: Record<ReadStop, string> = {
   'extension-too-old':
     'The Silas extension is out of date: press Reload on the browser’s extensions page.',
   'bad-selector': 'The Amazon portal asked for a page in a way the extension refuses.',
+  // An act's codes (ADR-0054): a read never gives them, but a checkout says them in these words.
+  'act-not-declared': 'That page is not one the Amazon portal may click and type on.',
+  'act-not-granted':
+    'Turn on “Let Silas click and type on this site” for your Amazon store: the Amazon portal’s Connection tab opens the Silas extension’s page for it.',
+  'not-owners': 'Silas clicks and types on Amazon only when you ask.',
+  'not-pressed': 'Only your own Buy now press places an order.',
+  'bad-step': 'The Amazon portal asked the extension for something it refuses.',
+  'needs-sign-in': ATTENTION.signIn,
+  'control-not-found': 'A button Silas needed wasn’t on Amazon’s page.',
+  'buy-control': 'The extension refused to press a buy, payment or address button.',
+  'refused-field': 'The extension refused to type there.',
+  'not-held': 'That checkout is no longer ready: confirm the cart again.',
+  'place-limit': 'The extension placed its most orders for today.',
+  'not-a-place-control': 'Amazon’s place-order button wasn’t where Silas expected it.',
   'sign-in': ATTENTION.signIn,
   changed: ATTENTION.changed,
   failed: 'Amazon’s page did not load.',
