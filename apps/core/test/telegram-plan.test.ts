@@ -1,0 +1,394 @@
+// #1002 (ADR-0050): Telegram talks a day through the same way. A message sent with /hold, or a
+// plain one from its second change on, ends as one list message with Save and Cancel; the
+// conversation after it changes the list where it stands, and Save runs what is left, once. The
+// fake Telegram and AI clients, one synthetic portal and invented words only.
+import type Anthropic from '@anthropic-ai/sdk'
+import { defineAction, defineManifest, definePlugin, implement, SDK_API_VERSION } from '@silas/sdk'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
+import { DESKTOP_PLAN_CHAT } from '../src/assistant/actions.ts'
+import { PLAN_EDIT_ACTION } from '../src/assistant/prompt.ts'
+import { HELD_KIND, heldHandler } from '../src/confirm/held.ts'
+import { ConfirmService, REPLACED_LINE } from '../src/confirm/service.ts'
+import type { TgUpdate } from '../src/telegram/client.ts'
+import { PluginCommands } from '../src/telegram/commands.ts'
+import {
+  PLAN_CANCELLED_AFTER,
+  PLAN_EMPTY_LINE,
+  planListText,
+  TelegramDispatch,
+} from '../src/telegram/dispatch.ts'
+import type { FakeTelegramClient } from '../src/telegram/fake-client.ts'
+import { TelegramJournal } from '../src/telegram/journal.ts'
+import { TelegramService } from '../src/telegram/service.ts'
+import { TelegramStore } from '../src/telegram/store.ts'
+import { TerminalTelegramClient } from '../src/telegram/terminal.ts'
+import { toolName } from '../src/plugins/tools.ts'
+import { silentLogger, testApp } from './helpers.ts'
+
+const CHAT = 4242
+const PHONE = { channel: 'telegram', chat: String(CHAT) }
+
+/** What the synthetic portal was asked to do. */
+let set: unknown[] = []
+
+const zorb = definePlugin({
+  manifest: defineManifest({
+    id: 'zorb',
+    name: 'Example Portal',
+    version: '0.1.0',
+    description: 'An invented portal.',
+    apiVersion: SDK_API_VERSION,
+  }),
+  actions: [
+    implement(
+      defineAction({
+        name: 'zorb.set',
+        label: 'Set the glow',
+        description: 'Sets how bright the zorbulon is.',
+        input: z.object({ level: z.int().min(0).max(9) }),
+        output: z.object({ ok: z.boolean() }),
+        mutates: true,
+      }),
+      (input) => {
+        set.push(input)
+        return { ok: true }
+      },
+    ),
+  ],
+})
+
+let ids = 0
+const use = (action: string, input: unknown = {}): Anthropic.ToolUseBlock => ({
+  type: 'tool_use',
+  id: `toolu_${String(++ids)}`,
+  name: toolName(action),
+  input,
+  caller: { type: 'direct' },
+})
+const glow = (level: number) => use('zorb.set', { level })
+const script =
+  (...replies: FakeReply[]): FakeResponder =>
+  () =>
+    replies.shift() ?? { text: 'Done.' }
+
+let next = 1000
+const message = (text: string, sentMs = Date.now()): TgUpdate => ({
+  update_id: next++,
+  message: {
+    message_id: next,
+    chat: { id: CHAT, type: 'private' },
+    text,
+    date: Math.floor(sentMs / 1000),
+  },
+})
+const press = (data: string, messageId: number): TgUpdate => ({
+  update_id: next++,
+  callback_query: {
+    id: `cb${String(next)}`,
+    data,
+    message: { message_id: messageId, chat: { id: CHAT, type: 'private' } },
+  },
+})
+
+let running: TelegramService[] = []
+afterEach(async () => {
+  for (const s of running) await s.stop()
+  running = []
+  set = []
+})
+
+/** Core's Telegram door as core wires it: the assistant with the plans, and their buttons. */
+async function door(respond: FakeResponder, terminal?: (line: string) => void) {
+  const t = await testApp({ plugins: [zorb], respond })
+  const log = silentLogger()
+  // The terminal chat's client (pnpm dev:chat) prints what the phone would show.
+  const client: FakeTelegramClient =
+    terminal === undefined ? t.fakeTelegram : new TerminalTelegramClient(terminal)
+  const confirms = new ConfirmService({ db: t.db, client, log })
+  confirms.on(HELD_KIND, heldHandler({ host: t.host, may: () => Promise.resolve('ask'), log }))
+  const store = new TelegramStore(t.db)
+  await store.update({ mode: 'on', chatId: CHAT })
+  const service = new TelegramService({
+    bot: { key: 'dev', client: 'fake' },
+    client,
+    store,
+    dispatch: new TelegramDispatch({
+      client,
+      assistant: t.assistant,
+      log,
+      commands: new PluginCommands(t.host, log),
+      confirms,
+      plans: t.plans,
+    }),
+    journal: new TelegramJournal(t.db),
+    log,
+    sleep: () => Promise.resolve(),
+  })
+  running.push(service)
+  await service.start()
+  const polls = () => client.calls.filter((c) => c.method === 'getUpdates').length
+  await vi.waitFor(() => {
+    expect(service.caughtUp()).toBe(true)
+    expect(polls()).toBeGreaterThan(1)
+  })
+  await service.idle()
+  /** Sends updates in and waits until each is answered. */
+  const send = async (...updates: TgUpdate[]) => {
+    const before = polls()
+    for (const u of updates) client.push(u)
+    await vi.waitFor(() => {
+      expect(polls()).toBeGreaterThan(before)
+    })
+    await service.idle()
+  }
+  const edits = () => client.calls.flatMap((c) => (c.method === 'editMessage' ? [c.body] : []))
+  const texts = () => client.delivered.map((m) => m.text)
+  /** The chat's waiting plan, with the message that shows it. */
+  const plan = async () => {
+    const open = await t.plans.open(PHONE)
+    if (open === null) throw new Error('no plan waits')
+    return { ...open, msg: open.msg ?? 0 }
+  }
+  return { t, client, send, edits, texts, plan }
+}
+
+const line = (n: number, level: number, done = false) =>
+  `${String(n)}. ${done ? '✅ ' : ''}Example Portal · Set the glow <code>{"level":${String(level)}}</code>${done ? ' (already done)' : ''}`
+
+describe('Telegram plans first (#1002)', () => {
+  it('holds every change of a /hold message and sends one list with Save and Cancel', async () => {
+    const d = await door(
+      script({ content: [glow(1), glow(2), glow(3)] }, { text: 'Three are on the list.' }),
+    )
+    await d.send(message('/hold Glow at one, two and three.'))
+    // No portal has a new row, and the list is one message after the answer.
+    expect(set).toEqual([])
+    const plan = await d.plan()
+    expect(d.texts()).toEqual([
+      'Three are on the list.',
+      [
+        '<b>To save</b> (3 waiting, nothing of it is saved yet):',
+        line(1, 1),
+        line(2, 2),
+        line(3, 3),
+        'Save runs what waits. Or tell me what to change: "leave out 2", "add …".',
+      ].join('\n'),
+    ])
+    expect(d.client.delivered[1]?.reply_markup?.inline_keyboard).toEqual([
+      [
+        { text: '💾 Save', callback_data: `wc:${String(plan.id)}:save` },
+        { text: '✖ Cancel', callback_data: `wc:${String(plan.id)}:cancel` },
+      ],
+    ])
+    // The turn planned: the words of the message without the command, and the list's own tool.
+    const first = d.t.fakeAi.requests[0]
+    expect(JSON.stringify(first?.messages)).toContain('Glow at one, two and three.')
+    expect((first?.tools ?? []).map((x) => ('name' in x ? x.name : ''))).toContain(
+      toolName(PLAN_EDIT_ACTION),
+    )
+    // Cancel ends it: nothing ran, and the message says so.
+    await d.send(press(`wc:${String(plan.id)}:cancel`, plan.msg))
+    expect(d.edits().at(-1)).toMatchObject({
+      message_id: plan.msg,
+      text: '✖ Cancelled. Nothing ran.',
+    })
+    expect(await d.t.plans.open(PHONE)).toBeNull()
+    expect(set).toEqual([])
+    // /hold with nothing after it says how it is used, and asks Silas nothing.
+    const asked = d.t.fakeAi.requests.length
+    await d.send(message('/hold'))
+    expect(d.texts().at(-1)).toContain('Usage: /hold')
+    expect(d.t.fakeAi.requests).toHaveLength(asked)
+  })
+
+  it('runs a plain message of one change at once, with no list', async () => {
+    const d = await door(script({ content: [glow(1)] }, { text: 'Glow is at one.' }))
+    await d.send(message('Glow at one.'))
+    expect(set).toEqual([{ level: 1 }])
+    expect(d.texts()).toEqual(['Glow is at one.'])
+    expect(d.client.delivered[0]?.reply_markup).toBeUndefined()
+    expect(await d.t.plans.open(PHONE)).toBeNull()
+  })
+
+  it('runs the first of three changes, holds two, and changes the list by talking', async () => {
+    const d = await door(
+      script(
+        { content: [glow(1), glow(2), glow(3)] },
+        { text: 'One is done; two wait.' },
+        { content: [use(PLAN_EDIT_ACTION, { drop: [2] })] },
+        { text: 'Two is off the list.' },
+        { text: 'All settled.' },
+      ),
+    )
+    await d.send(message('Glow at one, two and three.'))
+    // The first ran as a quick log does; the list says so, and holds the other two.
+    expect(set).toEqual([{ level: 1 }])
+    const first = await d.plan()
+    expect(d.texts()[1]).toBe(
+      [
+        '<b>To save</b> (2 waiting, nothing of it is saved yet):',
+        line(1, 1, true),
+        line(2, 2),
+        line(3, 3),
+        'Save runs what waits. Or tell me what to change: "leave out 2", "add …".',
+      ].join('\n'),
+    )
+    // Silas was told why the second and third did not run.
+    const told = d.t.fakeAi.requests[1]?.messages.at(-1)
+      ?.content as Anthropic.ToolResultBlockParam[]
+    expect(JSON.parse(told[0]?.content as string)).toEqual({ ok: true })
+    expect(JSON.parse(told[1]?.content as string)).toMatchObject({
+      held: true,
+      reason: expect.stringMatching(/^this message asks for more than one change/) as unknown,
+    })
+
+    // "Leave out 2": while a plan waits the message is a plan turn, and the list is edited in
+    // place, with the new list's buttons.
+    await d.send(message('Leave out 2.'))
+    const second = await d.plan()
+    expect(second.id).not.toBe(first.id)
+    expect(second.msg).toBe(first.msg)
+    expect(d.texts()).toHaveLength(3)
+    expect(d.edits().at(-1)).toMatchObject({
+      message_id: first.msg,
+      text: [
+        '<b>To save</b> (1 waiting, nothing of it is saved yet):',
+        line(1, 1, true),
+        line(3, 3),
+        'Save runs what waits. Or tell me what to change: "leave out 2", "add …".',
+      ].join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '💾 Save', callback_data: `wc:${String(second.id)}:save` },
+            { text: '✖ Cancel', callback_data: `wc:${String(second.id)}:cancel` },
+          ],
+        ],
+      },
+    })
+    // A press on the list as it was runs nothing: it changed.
+    await d.send(press(`wc:${String(first.id)}:save`, first.msg))
+    expect(d.texts().at(-1)).toBe(REPLACED_LINE)
+    expect(set).toEqual([{ level: 1 }])
+
+    // Save writes the rest, once, with no AI; the message shows each item's result.
+    const asked = d.t.fakeAi.requests.length
+    await d.send(press(`wc:${String(second.id)}:save`, second.msg))
+    await d.send(press(`wc:${String(second.id)}:save`, second.msg))
+    expect(set).toEqual([{ level: 1 }, { level: 3 }])
+    expect(d.edits().at(-1)).toEqual({
+      chat_id: CHAT,
+      message_id: second.msg,
+      text: '💾 Saved:\n1. ✅ Example Portal · Set the glow (done before)\n3. ✅ Example Portal · Set the glow',
+      parse_mode: 'HTML',
+    })
+    expect(d.texts().at(-1)).toBe('That already ran.')
+    expect(d.t.fakeAi.requests).toHaveLength(asked)
+    expect(await d.t.plans.open(PHONE)).toBeNull()
+    // The next turn knows what the Save ran, and plans nothing: it is a plain message again.
+    await d.send(message('Anything left?'))
+    expect(JSON.stringify(d.t.fakeAi.requests.at(-1)?.messages)).toContain(
+      'the owner pressed Save on your plan: Set the glow: saved',
+    )
+  })
+
+  it('says nothing more was saved when a list whose first change ran is cancelled or emptied', async () => {
+    const d = await door(
+      script(
+        { content: [glow(1), glow(2)] },
+        { text: 'One is done; one waits.' },
+        { content: [glow(4), glow(5)] },
+        { text: 'One is done; one waits.' },
+        { content: [use(PLAN_EDIT_ACTION, { clear: true })] },
+        { text: 'The list is empty.' },
+      ),
+    )
+    await d.send(message('Glow at one, then two.'))
+    const plan = await d.plan()
+    await d.send(press(`wc:${String(plan.id)}:cancel`, plan.msg))
+    expect(d.edits().at(-1)?.text).toBe(PLAN_CANCELLED_AFTER)
+    expect(set).toEqual([{ level: 1 }])
+    // Emptied by talking: the list message says so and loses its buttons.
+    await d.send(message('Glow at four, then five.'))
+    const again = await d.plan()
+    await d.send(message('Drop everything.'))
+    expect(d.edits().at(-1)).toMatchObject({ message_id: again.msg, text: PLAN_EMPTY_LINE })
+    expect(d.edits().at(-1)?.reply_markup).toBeUndefined()
+    expect(await d.t.plans.open(PHONE)).toBeNull()
+    expect(set).toEqual([{ level: 1 }, { level: 4 }])
+  })
+
+  it('keeps the desktop’s open plan and the Telegram chat’s apart', async () => {
+    const d = await door(script({ content: [glow(1), glow(2)] }, { text: 'Two are on the list.' }))
+    const { plan: desk } = await d.t.plans.add(DESKTOP_PLAN_CHAT, [
+      { tool: 'zorb_set', action: 'zorb.set', label: 'Set the glow', input: { level: 9 } },
+    ])
+    await d.send(message('/hold Glow at one, then two.'))
+    const phone = await d.plan()
+    expect(phone.id).not.toBe(desk?.id)
+    expect(phone.items.map((i) => i.input)).toEqual([{ level: 1 }, { level: 2 }])
+    // The phone's Save runs its own list only; the desktop's still waits, unchanged.
+    await d.send(press(`wc:${String(phone.id)}:save`, phone.msg))
+    expect(set).toEqual([{ level: 1 }, { level: 2 }])
+    expect(await d.t.plans.open(DESKTOP_PLAN_CHAT)).toMatchObject({
+      id: desk?.id,
+      items: [{ n: 1, input: { level: 9 } }],
+    })
+  })
+
+  it('leaves a late message to its Run button, and never opens a plan for it', async () => {
+    const d = await door(
+      script({ content: [glow(1), glow(2)] }, { text: 'They wait for your OK.' }),
+    )
+    await d.send(message('/hold Glow at one, then two.', Date.now() - 3 * 60 * 60_000))
+    expect(set).toEqual([])
+    expect(await d.t.plans.open(PHONE)).toBeNull()
+    expect(d.texts()[1]).toContain('so I held what would change something')
+    expect(d.client.delivered[1]?.reply_markup?.inline_keyboard[0]?.[0]?.text).toBe('▶ Run')
+  })
+
+  it('shows the list and its buttons in the terminal chat (pnpm dev:chat)', async () => {
+    const lines: string[] = []
+    const d = await door(
+      script(
+        { content: [glow(1), glow(2)] },
+        { text: 'Two are on the list.' },
+        { content: [use(PLAN_EDIT_ACTION, { drop: [1] })] },
+        { text: 'One is off the list.' },
+      ),
+      (l) => lines.push(l),
+    )
+    await d.send(message('/hold Glow at one, then two.'))
+    const plan = await d.plan()
+    const shown = lines.join('\n')
+    expect(shown).toContain('To save (2 waiting, nothing of it is saved yet):')
+    expect(shown).toContain('1. Example Portal · Set the glow {"level":1}')
+    expect(shown).toMatch(new RegExp(`\\[\\d+\\] 💾 Save \\(wc:${String(plan.id)}:save\\)`))
+    expect(shown).toMatch(new RegExp(`\\[\\d+\\] ✖ Cancel \\(wc:${String(plan.id)}:cancel\\)`))
+    // A change shows as the edited message, with the new list's buttons.
+    await d.send(message('Leave out the first.'))
+    const edited = lines.join('\n')
+    expect(edited).toContain('✎ (edited) To save (1 waiting, nothing of it is saved yet):')
+    expect(edited).toContain(`(wc:${String((await d.plan()).id)}:save)`)
+  })
+})
+
+describe('planListText', () => {
+  it('fits one message however long the list is, and says what it left out', () => {
+    const items = Array.from({ length: 100 }, (_, i) => ({
+      n: i + 1,
+      portal: 'zorb',
+      portalName: 'Example Portal',
+      action: 'zorb.note',
+      label: 'Save a note',
+      input: { text: 'the quiet zorbulon '.repeat(20) },
+    }))
+    const text = planListText({ items })
+    expect(text.length).toBeLessThanOrEqual(3900)
+    expect(text).toMatch(/…and \d+ more that Save would run too\./)
+    // A short list shows every item whole.
+    expect(planListText({ items: items.slice(0, 2) })).not.toContain('more that Save')
+  })
+})

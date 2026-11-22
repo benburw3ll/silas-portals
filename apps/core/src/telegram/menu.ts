@@ -20,6 +20,7 @@ const MAX_COMMANDS = 100
 const CORE_MENU: readonly BotCommand[] = [
   { command: 'ask', description: 'Ask me anything (or just type it)' },
   { command: 'think', description: 'Ask with the larger model' },
+  { command: 'hold', description: 'Tell me your day: I list what I would save first' },
   { command: 'rules', description: 'The rules I follow' },
   { command: 'day', description: 'How a day went: a line from each portal' },
   { command: 'automations', description: 'Your automations: see and switch them' },

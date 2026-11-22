@@ -539,7 +539,7 @@ export class Assistant {
     const planning =
       opts.late === undefined &&
       (opts.plan === true || (opts.plan === 'second' && waiting !== null))
-    const second = opts.late === undefined && opts.plan === 'second' && !planning
+    const second = book !== undefined && opts.plan === 'second' && !planning
     const planned = planning ? await this.#selectPlan(text, settings, statuses) : null
     const picked =
       planned?.picked ?? (await this.#select(channel, chat, text, opts, settings, at, signal))

@@ -16,7 +16,7 @@ What is true today:
 - `ChatMemory` keeps each chat's last few questions and answers as text. The desktop prompt is one chat on its own channel.
 - A Telegram message runs `auto` and `ask` writes at once (ADR-0025). Only a late message holds its writes (#86).
 - A turn carries the last seven days' daily lines of the few portals its message touches (`DailySummary.forTurn`, #108). Silas has no way to ask for more days or for every portal. `mayGoToAi()` is the placeholder for consent by class (#112).
-- `assistant.plan` is already an action's name: the prompt's turn (ADR-0049).
+- `assistant.plan` is already an action's name: the prompt's turn (ADR-0049). `/plan` is already a Telegram command: the Meals portal's ("change the meal plan").
 
 ## Decision
 
@@ -33,7 +33,7 @@ What is true today:
 11. **When Telegram plans first.**
     - A message that makes one change runs it as today.
     - A message whose turn asks for a second change: the first has run; the second and every later one of that turn are held, and the turn ends as a plan whose list shows the first as done.
-    - A message sent with `/plan` is a plan turn: every change is held.
+    - A message sent with `/hold` is a plan turn: every change is held. The command is not `/plan`, as the issues have it: that one is the Meals portal's, and a portal's command is never taken from it. "Hold" is the word core already uses for a change that waits.
     - While a chat has a plan waiting, every message in it is a plan turn, so "add the walk too" joins the list and "leave out 2" takes from it.
     - A late message stays #86's: everything held, asked about with Run and Cancel, and never part of a plan.
 12. **Telegram's list is one message.** The open plan is one message: a numbered line per item, then Save and Cancel, which are core's question buttons (`wc:<id>:…`) for the row of decision 2. A turn that changes the list edits that message in place, with the new row's buttons. Save runs every item still waiting, with no AI and with the checks every held call gets (its contract, its portal on, `may` not `never`), edits the message to each item's result and removes the buttons; a second press runs nothing. A press takes the turn lane, as every answer to core's questions does, so it never runs beside a turn. `/reset` leaves a waiting plan standing: its message and buttons are still in the chat.

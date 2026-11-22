@@ -176,6 +176,16 @@ export class ConfirmService {
     return { id, buttons: buttonsFor(id, k.buttons) }
   }
 
+  /**
+   * The buttons of a registered kind for a row made elsewhere (ADR-0050: a plan's row, which the
+   * plan engine stores and replaces), for the message that shows it.
+   */
+  buttons(kind: string, id: number): Button[][] {
+    const k = this.#kinds.get(kind)
+    if (k === undefined) throw new Error(`no confirm kind "${kind}"`)
+    return buttonsFor(id, k.buttons)
+  }
+
   /** The pending questions the hub may list (#290): of kinds registered with `hub`. */
   async pendingForHub(): Promise<PendingConfirm[]> {
     const kinds = [...this.#kinds].filter(([, k]) => k.describe !== null).map(([name]) => name)

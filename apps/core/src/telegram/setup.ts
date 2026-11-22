@@ -6,6 +6,7 @@ import type { DailySummary } from '../daily/summary.ts'
 import type { FindingsStore } from '../findings/store.ts'
 import type { MayTrust } from '../coach/trust.ts'
 import { registerHeld } from '../confirm/held.ts'
+import type { Plans } from '../confirm/plan.ts'
 import { ConfirmService } from '../confirm/service.ts'
 import type { Db } from '../db/client.ts'
 import type { EventBus } from '../events/bus.ts'
@@ -69,6 +70,8 @@ export function createTelegram(deps: {
   bus?: EventBus
   /** Counts the owner's Run and Cancel on held calls per action (#515). */
   trust?: Pick<MayTrust, 'answered'>
+  /** The chats' open plans (ADR-0050, #1002): a Telegram chat's list, its Save and its Cancel. */
+  plans?: Pick<Plans, 'pressed' | 'cancelled' | 'sent'>
 }): TelegramService {
   const { config } = deps
   const client = deps.client ?? createTelegramClient(config, deps.secrets, deps.scrubber)
@@ -125,6 +128,7 @@ export function createTelegram(deps: {
       ...(deps.findings === undefined ? {} : { findings: deps.findings }),
       confirms,
       proposals,
+      ...(deps.plans === undefined ? {} : { plans: deps.plans }),
     }),
     log: deps.log,
   })

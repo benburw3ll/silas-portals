@@ -612,6 +612,7 @@ async function startLocked(
       findings,
       bus,
       trust,
+      plans,
     })
 
     const own = [
