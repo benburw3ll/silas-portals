@@ -35,6 +35,7 @@ const NO_LINK: BrowserState = {
   allowed: [],
   drawn: [],
   extensionOld: false,
+  paused: false,
   lastSeenAt: null,
 }
 

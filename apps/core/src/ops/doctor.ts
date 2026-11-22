@@ -17,7 +17,12 @@ import { SqliteLedger } from '../ai/ledger.ts'
 import type { AiService } from '../ai/service.ts'
 import { BROWSER } from '../auth/scopes.ts'
 import { readSeen } from '../plugins/browser-seen.ts'
-import { extensionOlder, extensionVersion, STAGED_EXTENSION } from './browser-link.ts'
+import {
+  extensionOlder,
+  extensionVersion,
+  PAUSED_IN_EXTENSION,
+  STAGED_EXTENSION,
+} from './browser-link.ts'
 import { isRealHome, type Config } from '../config.ts'
 import { probeCore, type CoreProbe } from '../core-file.ts'
 import { hasTable, openDatabase, type Db } from '../db/client.ts'
@@ -748,7 +753,8 @@ async function checkKeyAndData(
 /**
  * The browser link (ADR-0051, #1015): not linked, or linked and when the running core last heard
  * from the extension, or that the browser is away. A fact, never a fault: reading needs the
- * browser open, and a closed one is the owner's choice.
+ * browser open, and a closed one is the owner's choice. A paused extension (#1031) or one older
+ * than the build's warns, since nothing (or nothing drawn) is read until the owner acts there.
  */
 async function checkBrowserLink(
   db: Db,
@@ -768,9 +774,11 @@ async function checkBrowserLink(
   if (live === undefined) detail = 'linked'
   else if (live.connected === true) detail = `linked, seen ${seen ?? 'just now'}`
   else detail = `linked and away${seen === null ? '' : `, last seen ${seen}`}`
-  // What the extension last said (ADR-0052): the drawn sites, and whether it needs a Reload.
+  // What the extension last said (ADR-0052): paused (#1031), the drawn sites, and whether it
+  // needs a Reload.
   const said = { seen: await readSeen(db), shippedVersion: shipped }
   if (said.seen !== null) {
+    if (said.seen.paused) detail += `; ${PAUSED_IN_EXTENSION}`
     detail +=
       said.seen.drawn.length === 0
         ? '; reads drawn pages on no site'
@@ -782,6 +790,9 @@ async function checkBrowserLink(
       'warn',
       `${detail}; the extension in the browser is ${said.seen?.version ?? ''}, older than this build's ${String(shipped)}: press Reload on the browser's extensions page`,
     )
+  } else if (said.seen?.paused === true) {
+    // The owner's switch, never a fault; a warning, because nothing is read until they resume.
+    add('Browser link', 'warn', detail)
   } else add('Browser link', 'ok', detail)
 }
 

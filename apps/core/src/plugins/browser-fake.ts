@@ -184,6 +184,7 @@ export class FakeBrowser implements BrowserSource {
           allowed,
           drawn: declaredDrawn.filter((h) => allowed.includes(h)),
           extensionOld: false,
+          paused: false,
           lastSeenAt: this.#seen?.toISOString() ?? null,
         }
         return Promise.resolve(state)

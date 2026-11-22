@@ -105,5 +105,9 @@ describe('ctx.browser in fakeContext (ADR-0052)', () => {
       browser: { state: { drawn: ['shop.example.com'], extensionOld: true }, page: () => ({}) },
     })
     await expect(old.ctx.browser.getDrawn(url)).rejects.toMatchObject({ code: 'extension-too-old' })
+    // The owner's pause (#1031): off unless the test says so.
+    expect((await f.ctx.browser.state()).paused).toBe(false)
+    const paused = fakeContext({ browser: { state: { linked: true, paused: true } } })
+    expect((await paused.ctx.browser.state()).paused).toBe(true)
   })
 })

@@ -588,6 +588,8 @@ export class BrowserService implements BrowserSource {
           allowed: declared.filter((h) => this.#allowed.includes(h)),
           drawn: declaredDrawn.filter((h) => drawnNow.includes(h)),
           extensionOld: connected && this.#version !== null && this.#protocol < DRAWN_PROTOCOL,
+          // As its last hello or state said: the owner's switch, kept while the browser is away.
+          paused: linked && this.#paused,
           lastSeenAt: this.#lastSeen === null ? null : new Date(this.#lastSeen).toISOString(),
         }
         return Promise.resolve(state)

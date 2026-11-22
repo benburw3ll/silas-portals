@@ -178,6 +178,9 @@ describe('ctx.browser through the extension', () => {
     const paused = setUp({ paused: true })
     paused.connect()
     expect(await codeOf(paused.browser.get(URL_ASKED))).toBe('paused')
+    // The portal sees the owner's pause (#1031); a browser reading is not paused.
+    expect(await paused.browser.state()).toMatchObject({ linked: true, paused: true })
+    expect(await t.browser.state()).toMatchObject({ paused: false })
   })
 
   it('keeps a person’s pace: 3 seconds between pages, 60 an hour on a host', async () => {
@@ -809,5 +812,15 @@ describe('the extension a browser runs (ADR-0052)', () => {
       /0.1.0, older than this build's 0.2.0: press Reload/,
     )
     expect(extensionLines({ seen, shippedVersion: '0.1.0' }).join(' ')).not.toMatch(/Reload/)
+  })
+
+  it('says when the owner paused it, and where Resume is (#1031)', () => {
+    const seen = { at: '', version: '0.3.1', protocol: 3, allowed: [], drawn: [], paused: true }
+    expect(extensionLines({ seen, shippedVersion: '0.3.1' })[0]).toBe(
+      'Reading is paused in the extension: press Resume reading there.',
+    )
+    expect(extensionLines({ seen: { ...seen, paused: false }, shippedVersion: '0.3.1' })).toEqual([
+      'Reads drawn pages on no site (off until the owner turns it on in the extension).',
+    ])
   })
 })

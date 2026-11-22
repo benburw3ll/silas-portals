@@ -251,6 +251,7 @@ function fakeBrowser(
     allowed: [],
     drawn: [],
     extensionOld: false,
+    paused: false,
     lastSeenAt: null,
     ...play?.state,
   }

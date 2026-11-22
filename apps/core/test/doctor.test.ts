@@ -450,5 +450,21 @@ describe('doctor: browser link (ADR-0052)', () => {
     const current = await doctor(config, { ...opts, stagedExtension: null })
     expect(levels(current)['Browser link']).toBe('ok')
     expect(detail(current, 'Browser link')).toMatch(/reads drawn pages on shop.example.com$/)
+    // The owner paused it (#1031): nothing is read until they resume it there.
+    const again = openDatabase(resolvePaths(home).db)
+    await writeSeen(again, {
+      at: '2026-01-01T09:05:00.000Z',
+      version: '0.2.0',
+      protocol: 3,
+      allowed: ['shop.example.com'],
+      drawn: ['shop.example.com'],
+      paused: true,
+    })
+    again.close()
+    const paused = await doctor(config, { ...opts, stagedExtension: null })
+    expect(levels(paused)['Browser link']).toBe('warn')
+    expect(detail(paused, 'Browser link')).toMatch(
+      /paused in the extension: press Resume reading there/,
+    )
   })
 })

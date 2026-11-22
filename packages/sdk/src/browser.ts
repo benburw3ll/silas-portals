@@ -89,6 +89,11 @@ export interface BrowserState {
    * `extension-too-old` until the owner presses Reload on the browser's extensions page.
    */
   extensionOld: boolean
+  /**
+   * The owner paused the extension (its last hello or state said so): every ask answers `paused`
+   * until they press Resume reading on its page. Their switch, in the browser; core can't resume.
+   */
+  paused: boolean
   /** When the extension last answered, or null. */
   lastSeenAt: string | null
 }
