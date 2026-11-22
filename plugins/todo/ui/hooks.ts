@@ -1,9 +1,9 @@
-// The widget's hooks: the board (its one read), the actions that change it, the clock the timer
-// runs on, the body's width and the chime.
+// The widget's hooks: the board (its main read), the shopping list, the actions that change them,
+// the clock the timer runs on, the body's width and the chime.
 import { useAction, useQuery } from '@silas/sdk/react'
 import type { ActionContract } from '@silas/sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { board, updated, type Session } from '../contract.ts'
+import { board, shopping, updated, type Session } from '../contract.ts'
 import { chime } from './chime.ts'
 
 /** The board, read again on every todo.updated and every five minutes besides. */
@@ -14,6 +14,16 @@ export function useBoard() {
 /** An action that changes the list: the board is read again once it lands. */
 export function useChange<C extends ActionContract>(action: C) {
   return useAction(action, { invalidates: [board] })
+}
+
+/** The shopping list, read again on every todo.updated. */
+export function useShopping() {
+  return useQuery(shopping, {}, { refreshOn: [updated], refetchIntervalMs: 5 * 60_000 })
+}
+
+/** An action that changes the shopping list: it is read again once it lands. */
+export function useShopChange<C extends ActionContract>(action: C) {
+  return useAction(action, { invalidates: [shopping] })
 }
 
 /**

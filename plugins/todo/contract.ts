@@ -342,6 +342,36 @@ export const PhotoAdvice = z.object({
 })
 export type PhotoAdvice = z.infer<typeof PhotoAdvice>
 
+/** The most of one thing a shopping line holds. */
+export const MAX_SHOP_QUANTITY = 99
+/** The most lines one add takes. */
+export const MAX_SHOP_ADD = 30
+/** How many bought lines the list answers, newest first. */
+export const SHOP_BOUGHT_SHOWN = 20
+/** `removed`: taken off without buying it. It is kept, but nothing shows it. */
+export const SHOP_STATUSES = ['open', 'bought', 'removed'] as const
+export const SHOP_SOURCES = ['widget', 'silas', 'telegram'] as const
+
+/** One line of the shopping list: a thing to buy, never a task. */
+export const ShopItem = z.object({
+  id: z.string(),
+  name: z.string(),
+  quantity: z.int().min(1).max(MAX_SHOP_QUANTITY),
+  note: z.string(),
+  status: z.enum(SHOP_STATUSES),
+  createdAt: z.iso.datetime(),
+  boughtAt: z.iso.datetime().nullable(),
+})
+export type ShopItem = z.infer<typeof ShopItem>
+
+export const Shopping = z.object({
+  /** The open lines, oldest first. */
+  items: z.array(ShopItem),
+  /** The last SHOP_BOUGHT_SHOWN bought, newest first. */
+  bought: z.array(ShopItem),
+})
+export type Shopping = z.infer<typeof Shopping>
+
 // ---------------------------------------------------------------------------------------------
 // Inputs Silas fills
 
@@ -795,6 +825,88 @@ export const forget = defineAction({
 })
 
 // ---------------------------------------------------------------------------------------------
+// The shopping list: things to buy, kept apart from the tasks (no timer, area or rotation)
+
+const shopRef = {
+  id: z.string().min(1).max(64).optional().describe('The line id, from todo_shopping.'),
+  name: z
+    .string()
+    .min(1)
+    .max(MAX_TITLE_CHARS)
+    .optional()
+    .describe('The line by its name ("milk"), when there is no id.'),
+}
+
+export const shopping = defineAction({
+  name: 'todo.shopping',
+  label: 'Show the shopping list',
+  description:
+    "The owner's shopping list: the things to buy, oldest first, with how many, and the last 20 bought, newest first. Call it when the owner asks what is on their shopping list or what they need to buy. Things to buy are never tasks.",
+  input: z.object({}),
+  output: Shopping,
+})
+
+export const shopAdd = defineAction({
+  name: 'todo.shopAdd',
+  label: 'Add to the shopping list',
+  description:
+    'Adds things to the shopping list, several at once: "add milk and two cartons of eggs to the shopping list" is one call with milk and eggs (quantity 2). A thing already on the list gets its quantity added instead of a second line. Returns the lines added or grown. Use it for things to buy, never todo_add.',
+  input: z.object({
+    items: z
+      .array(
+        z.object({
+          name: z
+            .string()
+            .min(1)
+            .max(MAX_TITLE_CHARS)
+            .describe('The thing to buy, in a few words, such as "oat milk".'),
+          quantity: z
+            .int()
+            .min(1)
+            .max(MAX_SHOP_QUANTITY)
+            .optional()
+            .describe('How many; 1 when not given.'),
+          note: z
+            .string()
+            .max(MAX_NOTE_CHARS)
+            .optional()
+            .describe('Anything else worth keeping with it, such as a brand.'),
+        }),
+      )
+      .min(1)
+      .max(MAX_SHOP_ADD)
+      .describe('The things to buy, one entry each.'),
+    via: z.enum(['widget']).optional().describe('Set only by the widget; leave it out.'),
+  }),
+  output: z.object({ added: z.array(ShopItem) }),
+  mutates: true,
+})
+
+export const shopBought = defineAction({
+  name: 'todo.shopBought',
+  label: 'Tick it bought',
+  description:
+    'Ticks a shopping line bought, by id or by name; bought false puts a bought line back on the list. Returns the line.',
+  input: z.object({
+    ...shopRef,
+    bought: z.boolean().default(true).describe('false puts a bought line back on the list.'),
+  }),
+  output: ShopItem,
+  mutates: true,
+})
+
+export const shopRemove = defineAction({
+  name: 'todo.shopRemove',
+  label: 'Take off the shopping list',
+  description:
+    'Takes a line off the shopping list without buying it, by id or by name. Returns whether one was taken off.',
+  input: z.object(shopRef),
+  output: z.object({ removed: z.boolean() }),
+  mutates: true,
+  risk: 'delete',
+})
+
+// ---------------------------------------------------------------------------------------------
 // The widget's AI buttons: never Silas's tools (core refuses ctx.ai inside a tool call, #138)
 
 export const PHOTO_TYPES = AI_IMAGE_TYPES
@@ -857,8 +969,24 @@ export const askInsights = defineAction({
 /** For the portal's own widget: something changed, so read the board again. */
 export const updated = defineEvent({
   topic: 'todo.updated',
-  description: 'Sent when the list, the areas or the timer change.',
+  description: 'Sent when the list, the areas or the timer change, or the shopping list.',
   payload: z.object({ at: z.iso.datetime() }),
+})
+
+/**
+ * A shopping line ticked bought. Its name is not here: a named event holds ids, numbers and times
+ * only (ADR-0026), so a listener reads the line's name from todo.shopping by its id.
+ */
+export const itemBought = defineEvent({
+  topic: 'todo.itemBought',
+  description:
+    'Sent when a shopping line is ticked bought, with its id and how many; todo.shopping has its name.',
+  payload: z.object({
+    itemId: EventId,
+    quantity: z.int().min(1).max(MAX_SHOP_QUANTITY),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
 })
 
 // Named events (ADR-0026): ids, numbers, enums and times only.

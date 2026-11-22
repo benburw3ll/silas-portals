@@ -7,7 +7,7 @@ import {
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { Board, board } from '../contract.ts'
+import { Board, board, Shopping, shopping } from '../contract.ts'
 import plugin from '../server/index.ts'
 import { adviseFromPhoto } from '../server/photo.ts'
 import { claimsText, photoQuestion } from '../server/telegram.ts'
@@ -74,6 +74,28 @@ describe('/todo', () => {
     expect(fits(reply)).toBe(true)
     const started = await send(reply.buttons?.[0]?.[0]?.command.replace('/todo ', '') ?? '')
     expect(started.text).toBe("On it with you: **sort the mail**, 15 min. I'll ping at 09:15.")
+  })
+
+  it('adds to the shopping list in one line, then lists it with a tick button per line', async () => {
+    const added = await send('shop add milk, eggs x2')
+    expect(added.text).toContain('Added: milk, eggs ×2.')
+    const found = plugin.actions.find((a) => a.contract === shopping)
+    const list = Shopping.parse(await found?.run({}, fakeContext({ now: NOW, db }).ctx))
+    expect(list.items.map((i) => [i.name, i.quantity])).toEqual([
+      ['milk', 1],
+      ['eggs', 2],
+    ])
+    // "shopping list" sent alone answers /todo shop.
+    expect(await command?.claim?.('Shopping list', fakeContext({ now: NOW, db }).ctx)).toBe('shop')
+    const reply = await send('shop')
+    expect(reply.text).toContain('- eggs ×2')
+    expect(reply.buttons?.flat().map((b) => b.command)).toEqual(
+      list.items.map((i) => `/todo shop got ${i.id}`),
+    )
+    expect(fits(reply)).toBe(true)
+    const got = await send(reply.buttons?.[0]?.[0]?.command.replace('/todo ', '') ?? '')
+    expect(got.text).toContain('✅ Got **milk**.')
+    expect(got.buttons?.flat().map((b) => b.text)).toEqual(['✓ eggs ×2'])
   })
 
   it('claims only the bare words, never a sentence', () => {

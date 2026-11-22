@@ -6,6 +6,7 @@
 // - photo.ts, insights.ts, patterns.ts and notes.ts are the AI and the patterns: Claude is called
 //   only from the widget's buttons and a photo sent to the bot, never from a Silas tool (#138).
 // - review.ts looks the list over (no AI): todo.review for Silas and the body, and the weekly line.
+// - shopping.ts is the shopping list (#980): things to buy, in their own table, never tasks.
 // Everything comes from ctx; logs carry ids and counts, never titles or notes.
 import {
   ActionError,
@@ -32,6 +33,7 @@ import {
   fromPhoto,
   history,
   insights,
+  itemBought,
   MAX_BLOCK_MINUTES,
   muteFinding,
   next,
@@ -45,6 +47,10 @@ import {
   setArea,
   setLanes,
   setSettings,
+  shopAdd,
+  shopBought,
+  shopping,
+  shopRemove,
   shrink,
   skip,
   snooze,
@@ -72,6 +78,7 @@ import { adviseFromPhoto, markSuggestionAdded } from './photo.ts'
 import { listReviewAlert, reviewList, weeklyReview } from './review.ts'
 import { tasks } from './schema.ts'
 import { muteKind, updateSettings } from './settings.ts'
+import { addShopItems, removeShopItem, setBought, shoppingList, toShopItem } from './shopping.ts'
 import {
   addTask,
   addTasks,
@@ -136,6 +143,7 @@ export default definePlugin({
     implement(review, async (_input, ctx) => await reviewList(ctx)),
     implement(notes, async (_input, ctx) => await listNotes(ctx)),
     implement(insights, async (_input, ctx) => await latestInsights(ctx)),
+    implement(shopping, async (_input, ctx) => await shoppingList(ctx)),
 
     // Tasks
     implement(add, async (input, ctx) =>
@@ -174,6 +182,15 @@ export default definePlugin({
       if (running?.taskId === id) await endSession(ctx, running, 'stopped')
       return { removed: await dropTask(ctx, id) }
     }),
+
+    // The shopping list: never tasks
+    implement(shopAdd, async ({ items: list, via }, ctx) => ({
+      added: (await addShopItems(ctx, list, via ?? 'silas')).map(toShopItem),
+    })),
+    implement(shopBought, async ({ bought, ...ref }, ctx) =>
+      toShopItem(await setBought(ctx, ref, bought)),
+    ),
+    implement(shopRemove, async (ref, ctx) => ({ removed: await removeShopItem(ctx, ref) })),
 
     // Areas
     implement(setArea, async (input, ctx) => await saveArea(ctx, input)),
@@ -229,7 +246,7 @@ export default definePlugin({
     implement(shrink, async ({ id }, ctx) => await shrinkTask(ctx, id)),
     implement(askInsights, async (_input, ctx) => await askForInsights(ctx)),
   ],
-  events: [updated, added, taskDone, timerStarted, timeUp, timerEnded],
+  events: [updated, added, taskDone, timerStarted, timeUp, timerEnded, itemBought],
   alerts: [timeUpAlert, nextUpAlert, listReviewAlert],
   automations,
   jobs: [
