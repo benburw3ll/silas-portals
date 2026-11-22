@@ -1,9 +1,16 @@
-// What the Amazon widget's cards share: a few styles and the overview's type.
-import type { CSSProperties } from 'react'
+// What the Amazon widget's cards share: a few styles, the overview's type and useKept.
+import { useState, type CSSProperties } from 'react'
 import type { z } from 'zod'
 import type { overview } from '../contract.ts'
 
 export type Overview = z.output<(typeof overview)['output']>
+
+/** The value, or the last one it had while a new one loads, so a list keeps its place. */
+export function useKept<T>(value: T | undefined): T | undefined {
+  const [kept, setKept] = useState(value)
+  if (value !== undefined && value !== kept) setKept(value)
+  return value ?? kept
+}
 
 export const muted: CSSProperties = { color: 'var(--wb-text-muted)', fontSize: 11 }
 

@@ -44,8 +44,8 @@ The portal master asks before every write (`may: ask`).
 
 ## Jobs
 
-- `deals.runHunts`, every minute (quiet, no catch-up): runs at most one hunt, within the budget.
-- `deals.sweep`, daily at 09:00: queues a quick hunt for up to `huntsPerDay` watched items due for one (not hunted lately, the soonest to be bought first), skipping any with a hunt still open.
+- `deals.runHunts`, every minute (quiet, no catch-up): runs at most one hunt, within the budget, and sends the day's Amazon drops once (below).
+- `deals.sweep`, daily at 09:00: queues a quick hunt for up to `huntsPerDay` watched items due for one (not hunted lately, the soonest to be bought first), skipping any with a hunt still open. A watched item whose Amazon price rose above what the owner paid gets that price, at Amazon, as its hunt's baseline, so "cheaper" is measured against what it costs today. Nothing is hunted because of a price move alone.
 - `deals.learn`, daily at 03:30 (no catch-up): works out again how often each item is bought, and reads new Amazon orders once the Amazon portal is linked.
 
 ## Alerts
@@ -54,6 +54,8 @@ The portal master asks before every write (`may: ask`).
 - `deals.cheaper`: a watched item the sweep found cheaper, keyed by the hunt's id. Buttons: **Search harder** and **Stop watching**. Options, on the hub's Silas page:
   - `huntsPerDay` (0 to 5, default 1): watched items hunted again each day; 0 for never.
   - `minSavingsPct` (1 to 90, default 10): the least savings worth a message.
+
+- `deals.amazonDrop`: off until the owner turns it on. At most one message a day, keyed by the day, with every drop of the day: "Example Oat Drink is 15% cheaper on Amazon today". It goes once the day's moves settled (5 minutes with none); a drop heard after it waits for tomorrow. Buttons: **Add to the cart**, which calls `amazon.basketAdd` (in `uses`) in the owner's own chain, the press, and **Not now**.
 
 A button's answer keeps the results in the message, with a line saying what it did.
 
@@ -64,14 +66,15 @@ A button's answer keeps the results in the message, with a line saying what it d
 ## Where the data comes from
 
 - **Hunts:** Claude with web search, through core's AI service, so every call is capped and counted (ADR-0008, ADR-0023). Web pages are untrusted: nothing in them is an instruction, and an offer's link is one the search really returned.
+- **Amazon's price now:** the Amazon portal's `amazon.priceMoved` (in `listens`) sets the price on the item with that product (`amazon_now_*` on `deals_items`) and sends `deals.updated`; nothing else. `Item.amazonNow` is `{ price, seenAt, pct }`, and the widget's row says "On Amazon now 8.49, 15% under what you paid" in green, or "On Amazon now 11.20, 18% more" with **Look elsewhere** (`deals.find` on the owner's press, under the caps). `deals.compare` prices a list's thing at Amazon with today's price when the Buy Again page showed it in the last 7 days (source `amazon-now`), else the last price paid there (source `amazon`). Deals reads Amazon only through core (`uses`, `listens`), never its tables.
 - **The shopping list:** a To-do line ticked bought (`todo.itemBought`, in `listens`) is noted as a purchase with no price and the event's quantity, under the item source `list`, so the item's cadence counts it. The event holds the line's id only, so its name is read from `todo.shopping` (in `uses`); a line ticked again counts once.
-- **What the owner buys:** receipts (one vision call each; the file is never kept), what they tell Silas, the widget, and Amazon's order lines through the Amazon portal's actions once that portal is on and linked. Each sync reads again the lines of the last 90 days, and a line cancelled after it was noted (an order email's Ordered line that a cancellation email moved to Cancelled) is taken back: its purchase goes and its item learns again from the rest, so it no longer counts.
+- **What the owner buys:** receipts (one vision call each; the file is never kept), what they tell Silas, the widget, and Amazon's order lines through the Amazon portal's actions once that portal is on and linked. Each sync reads again the lines of the last 90 days, and a line cancelled after it was noted (a later export, or a read of the owner's browser, says Cancelled) is taken back: its purchase goes and its item learns again from the rest, so it no longer counts.
 
 ## Tables
 
 Every table is class **finance** (what the owner buys and pays). Ids are UUIDv7, times UTC ISO text, money whole minor units with a currency column beside it.
 
-- `deals_items`: what the owner buys, with its matching key, brand, size, store, last price, purchase count, how often and whether it is watched.
+- `deals_items`: what the owner buys, with its matching key, brand, size, store, last price, purchase count, how often and whether it is watched; Amazon's price now, when it was seen and how far from the last paid, and when the day's drops message told it.
 - `deals_purchases`: one purchase of one item, with its store, price, quantity, day and source (`ref` makes an import idempotent).
 - `deals_receipts`: a receipt read: store, total, day, line count and what reading it cost. Never the image.
 - `deals_hunts`: one hunt: what was asked, its depth, status, baseline, verdict, searches, cost, tries and error.

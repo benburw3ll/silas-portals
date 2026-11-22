@@ -21,6 +21,10 @@ export const lines = sqliteTable(
     website: text('website'),
     orderedAt: text('ordered_at').notNull(),
     day: text('day').notNull(),
+    /** Where the line came from: `export` or `browser` (ADR-0051). The export corrects all. */
+    source: text('source').notNull().default('export'),
+    /** The product's picture, a blob id (ctx.blobs), or null. The same on every line of an ASIN. */
+    image: text('image'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -28,25 +32,39 @@ export const lines = sqliteTable(
 )
 
 /**
- * The Gmail messages already read (ADR-0047), so none is fetched twice: its id, when Gmail got
- * it and how many order lines it named. Rows older than the search window are pruned. No
- * subject, sender or words of the email are kept.
+ * One row per order (ADR-0051): its total, its status in the portal's words (ORDER_STATUSES),
+ * when it is expected and when it came. Never an address, a recipient, a payment method, a
+ * tracking number or a gift note.
  */
-export const mailSeen = sqliteTable('amazon_mail_seen', {
-  messageId: text('message_id').primaryKey(),
-  receivedAt: text('received_at').notNull(),
-  lines: integer('lines').notNull(),
+export const orders = sqliteTable('amazon_orders', {
+  orderId: text('order_id').primaryKey(),
+  orderedAt: text('ordered_at').notNull(),
+  day: text('day').notNull(),
+  /** The order's total in minor units, with its currency; null when the source had none. */
+  totalMinor: integer('total_minor'),
+  currency: text('currency'),
+  status: text('status').notNull(),
+  /** The owner's day it is expected, and the day it came; null when not known. */
+  expectedDay: text('expected_day'),
+  deliveredDay: text('delivered_day'),
+  /** The store's host ("www.amazon.co.uk"), or null when the source didn't say. */
+  store: text('store'),
+  /** Who first saw it: `export` or `browser`. */
+  source: text('source').notNull(),
+  /** When a source last said anything about it. */
   seenAt: text('seen_at').notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
 })
 
-/** The last Gmail check, one row (id 1): when, what it added, and what went wrong. */
-export const mailCheck = sqliteTable('amazon_mail_check', {
-  id: integer('id').primaryKey(),
-  checkedAt: text('checked_at').notNull(),
-  added: integer('added').notNull(),
-  error: text('error'),
-  /** Google refused the stored sign-in: only a new one fixes it. */
-  reauth: integer('reauth', { mode: 'boolean' }).notNull(),
+/**
+ * The portal's own small state, by key: when the browser was last read, what Amazon wants from
+ * the owner (the attention text), and the day's counters. Never a page, a URL or the owner's words.
+ */
+export const state = sqliteTable('amazon_state', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+  updatedAt: text('updated_at').notNull(),
 })
 
 /** The basket: one row per product waiting for Amazon's cart. */
@@ -56,6 +74,57 @@ export const basket = sqliteTable('amazon_basket', {
   quantity: integer('quantity').notNull(),
   /** What the owner asked for, when the line came from words. */
   query: text('query'),
+  /** `added` (the owner's), `proposed` (Silas's, waiting for the confirm) or `sent` (confirmed). */
+  state: text('state').notNull().default('added'),
+  /** Why it is there: `owner`, `usual` (bought before) or `picked` (from a wish's candidates). */
+  why: text('why').notNull().default('owner'),
+  /** The price of one when it went in, in minor units, with its currency; null when not known. */
+  priceMinor: integer('price_minor'),
+  currency: text('currency'),
+  /** When the confirm sent it to Amazon's add-to-cart page. */
+  sentAt: text('sent_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })
+
+/**
+ * Things the owner asked to shop for that they never bought before (#1019): the words, and up
+ * to five candidates from one search of their store. Candidate names are page text: untrusted,
+ * cut to 120 characters. Class: finance.
+ */
+export const wishes = sqliteTable('amazon_wishes', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  words: text('words').notNull(),
+  quantity: integer('quantity').notNull(),
+  /** The most the owner wants to pay for one, in minor units, with its currency; null for any. */
+  maxMinor: integer('max_minor'),
+  currency: text('currency'),
+  note: text('note'),
+  /** `looking`, `pick`, `none`, `carted` or `dropped`. */
+  state: text('state').notNull(),
+  /** JSON: at most 5 of { asin, name, priceMinor, currency, rating, ratings, image }. */
+  candidates: text('candidates').notNull().default('[]'),
+  /** `widget`, `silas` or `telegram`. */
+  askedVia: text('asked_via').notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+/**
+ * Today's price of what the owner buys (#1020), from their own Buy Again page, read once a day:
+ * one row per product per day, kept 400 days. A price the owner paid is not copied in: it is on
+ * the order line. Only products the owner bought. Class: finance.
+ */
+export const prices = sqliteTable(
+  'amazon_prices',
+  {
+    asin: text('asin').notNull(),
+    day: text('day').notNull(),
+    /** The price now in minor units, with its currency; null when the page showed none. */
+    priceMinor: integer('price_minor'),
+    currency: text('currency'),
+    inStock: integer('in_stock', { mode: 'boolean' }).notNull(),
+    seenAt: text('seen_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.asin, t.day] })],
+)

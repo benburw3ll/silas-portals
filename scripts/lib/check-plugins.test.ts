@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  browserHostsCheck,
   checkDefinition,
   checkFiles,
   coreTablesNamed,
@@ -397,5 +398,23 @@ describe('experimentalProblems', () => {
     )
     expect(experimentalProblems('')).toHaveLength(1)
     expect(experimentalProblems(`${'x'.repeat(300)}.`)).toHaveLength(1)
+  })
+})
+
+describe('browserHosts (ADR-0051)', () => {
+  it('takes exact lower-case hosts and refuses a wildcard, a path, a port or capitals', () => {
+    expect(browserHostsCheck(undefined)).toEqual([])
+    expect(browserHostsCheck(['shop.example.com', 'www.example.co.uk'])).toEqual([])
+    for (const bad of [
+      '*.example.com',
+      'shop.example.com/orders',
+      'shop.example.com:443',
+      'Shop.Example.com',
+      'https://shop.example.com',
+      'localhost',
+    ]) {
+      expect(browserHostsCheck([bad]), bad).toHaveLength(1)
+    }
+    expect(browserHostsCheck(['shop.example.com', 'shop.example.com'])).toHaveLength(1)
   })
 })

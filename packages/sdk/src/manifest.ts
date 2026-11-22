@@ -1,3 +1,4 @@
+import { browserHostProblem } from './browser.ts'
 import { isNamedEvent } from './event.ts'
 import { sceneProblems, type SceneDeclaration } from './glance.ts'
 import type { PortalMaster } from './master.ts'
@@ -31,6 +32,12 @@ export interface PluginManifest {
    * WHOOP's registered redirect URI. Each port belongs to one plugin.
    */
   callbackPorts?: readonly number[]
+  /**
+   * The exact https hosts whose signed-in pages the portal reads through the owner's own browser
+   * (`ctx.browser`, ADR-0051), such as "shop.example.com": lower-case, no wildcard, path or
+   * port. Nothing is read until the owner linked a browser and allowed the host there.
+   */
+  browserHosts?: readonly string[]
   /**
    * Set when the plugin depends on something unofficial that can break without notice (Ring's
    * private API): one sentence on why, shown wherever plugins are listed.
@@ -145,6 +152,24 @@ export function listensProblems(id: string, listens: readonly string[]): string[
   return problems
 }
 
+/** Problems with a manifest's `browserHosts`: each an exact lower-case host name, once. */
+export function browserHostsProblems(hosts: readonly string[]): string[] {
+  const problems: string[] = []
+  const seen = new Set<string>()
+  for (const host of hosts) {
+    const why = browserHostProblem(host)
+    if (why !== null) {
+      problems.push(
+        `"${host}" in browserHosts has ${why}; give an exact host like "shop.example.com"`,
+      )
+    } else if (seen.has(host)) {
+      problems.push(`"${host}" is in browserHosts twice`)
+    }
+    seen.add(host)
+  }
+  return problems
+}
+
 export function defineManifest(manifest: PluginManifest): PluginManifest {
   if (!PLUGIN_ID.test(manifest.id)) {
     throw new Error(
@@ -156,6 +181,7 @@ export function defineManifest(manifest: PluginManifest): PluginManifest {
     ...usesProblems(manifest.id, manifest.uses ?? []),
     ...sceneProblems(manifest.scene),
     ...keptProblems(manifest.kept),
+    ...browserHostsProblems(manifest.browserHosts ?? []),
   ]
   if (problems.length > 0) throw new Error(`Plugin "${manifest.id}": ${problems.join('; ')}`)
   return manifest

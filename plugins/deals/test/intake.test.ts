@@ -90,6 +90,7 @@ const item = (p: PurchaseInput): Item => ({
   source: 'receipt',
   lastHuntAt: null,
   best: null,
+  amazonNow: null,
 })
 
 const receiptReply = {

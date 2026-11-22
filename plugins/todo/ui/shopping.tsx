@@ -8,6 +8,7 @@
 import { Button, Num } from '@silas/ui'
 import { useState, type CSSProperties } from 'react'
 import {
+  isAmazonPrice,
   MAX_TITLE_CHARS,
   shopAdd,
   shopBought,
@@ -304,7 +305,7 @@ function PriceButtons({ prices }: { prices: ShopPrices }) {
   const looking = useShopChange(shopLookUp)
   const sending = useShopChange(shopToAmazon)
   const need = prices.lines.filter((l) => !l.fresh && !l.looking).length
-  const onAmazon = prices.lines.filter((l) => l.cheapest?.source === 'amazon').length
+  const onAmazon = prices.lines.filter((l) => isAmazonPrice(l.cheapest?.source)).length
   const sent = sending.data
   if (need === 0 && onAmazon === 0 && sent === undefined) return null
   return (
@@ -332,15 +333,8 @@ function PriceButtons({ prices }: { prices: ShopPrices }) {
         )}
       </div>
       {looking.data !== undefined && <p style={muted}>{looking.data.note}</p>}
-      {sent?.cartUrl != null && (
-        <a
-          href={sent.cartUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{ ...link, fontSize: 12 }}
-        >
-          Open Amazon to confirm
-        </a>
+      {sent !== undefined && sent.added.length > 0 && (
+        <p style={{ ...muted, margin: 0 }}>Confirm in the Amazon cart.</p>
       )}
       {sent !== undefined && sent.unmatched.length > 0 && (
         <p style={muted}>Not on Amazon before: {sent.unmatched.join(', ')}</p>

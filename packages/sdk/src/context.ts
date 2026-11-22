@@ -4,6 +4,7 @@ import type { z } from 'zod'
 import type { PluginAi } from './ai.ts'
 import type { PluginAlerts } from './alert.ts'
 import type { PluginBlobs } from './blobs.ts'
+import type { PluginBrowser } from './browser.ts'
 import type { EventContract } from './event.ts'
 import type { PluginExports } from './exports.ts'
 import type { PluginLoopback } from './loopback.ts'
@@ -97,6 +98,11 @@ export interface PluginContext {
   readonly blobs: PluginBlobs
   /** A one-time OAuth callback on a port the manifest declares in `callbackPorts` (ADR-0016). */
   readonly loopback: PluginLoopback
+  /**
+   * Signed-in pages on the hosts the manifest declares in `browserHosts`, fetched by the owner's
+   * own browser once they linked it (ADR-0051). The HTML is the caller's alone: never store it.
+   */
+  readonly browser: PluginBrowser
   /** The plugin's own alerts, sent to the owner over Telegram (ADR-0015). */
   readonly alerts: PluginAlerts
   /** Suggestions for the owner's inbox (#148): nothing applies until the owner approves. */

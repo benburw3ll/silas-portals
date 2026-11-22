@@ -1,0 +1,229 @@
+// The native messaging host (ADR-0051, #1015): the program the browser starts for the Silas
+// extension, through the .cmd and manifest `cli browser link` wrote. It passes messages between
+// the extension (native messaging: a 4-byte little-endian length, then UTF-8 JSON, on stdin and
+// stdout) and core (/v1/browser/socket on the port in <home>\core.json, with the link's token
+// from Credential Manager, sent only once core proved it is the core of that core.json: its
+// health answers a fresh challenge under the start's key). It answers only the Silas extension
+// (the browser passes the caller's origin as the first argument), holds no state but the
+// extension's last hello, logs nothing, and never writes a page anywhere but on to core. A page
+// goes to core in pieces under core's socket limit. It ends when the browser closes its end.
+import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { AsyncEntry } from '@napi-rs/keyring'
+import { healthProof } from '../core-file.ts'
+import { KEYRING_SERVICE } from '../secrets/key-provider.ts'
+import { EXTENSION_ORIGIN, linkAccount, linkKeyFile } from '../ops/browser-names.ts'
+
+/** core's end: the socket's path and subprotocol. */
+const SOCKET_PATH = '/v1/browser/socket'
+const PROTOCOL = 'silas.browser.v1'
+/** The largest piece of a page in one socket message (core's PIECE_CHARS). */
+export const PIECE_CHARS = 8_192
+/** The largest frame taken from the extension: a 5 MB page with room for its JSON. */
+export const MAX_FRAME_BYTES = 12 * 1024 * 1024
+/** How long to wait before trying core again. */
+const RETRY_MS = 5_000
+
+/** One native messaging frame. */
+export function encodeFrame(message: unknown): Buffer {
+  const body = Buffer.from(JSON.stringify(message), 'utf8')
+  const head = Buffer.alloc(4)
+  head.writeUInt32LE(body.length, 0)
+  return Buffer.concat([head, body])
+}
+
+/** Reads frames from chunks of stdin. A frame over MAX_FRAME_BYTES is skipped, unread. */
+export class FrameReader {
+  #buf: Buffer = Buffer.alloc(0)
+  #skip = 0
+
+  push(chunk: Buffer): unknown[] {
+    let data = Buffer.concat([this.#buf, chunk])
+    const out: unknown[] = []
+    for (;;) {
+      if (this.#skip > 0) {
+        const n = Math.min(this.#skip, data.length)
+        this.#skip -= n
+        data = data.subarray(n)
+        if (this.#skip > 0) break
+      }
+      if (data.length < 4) break
+      const len = data.readUInt32LE(0)
+      if (len > MAX_FRAME_BYTES) {
+        this.#skip = len
+        data = data.subarray(4)
+        continue
+      }
+      if (data.length < 4 + len) break
+      try {
+        out.push(JSON.parse(data.subarray(4, 4 + len).toString('utf8')))
+      } catch {
+        // Not JSON: dropped, never printed.
+      }
+      data = data.subarray(4 + len)
+    }
+    this.#buf = Buffer.from(data)
+    return out
+  }
+}
+
+/** What the extension sends: a page whole; everything else passes on as it is. */
+interface PageMessage {
+  type: 'page'
+  id: string
+  status: number
+  url: string
+  html: string
+}
+
+const isPage = (m: unknown): m is PageMessage =>
+  typeof m === 'object' &&
+  m !== null &&
+  (m as { type?: unknown }).type === 'page' &&
+  typeof (m as { id?: unknown }).id === 'string' &&
+  typeof (m as { status?: unknown }).status === 'number' &&
+  typeof (m as { url?: unknown }).url === 'string' &&
+  typeof (m as { html?: unknown }).html === 'string'
+
+/** A page as core takes it: pieces, the first with the status and the final URL. */
+export function piecesOf(page: PageMessage): object[] {
+  const pieces: object[] = []
+  const { html } = page
+  const count = Math.max(1, Math.ceil(html.length / PIECE_CHARS))
+  for (let seq = 0; seq < count; seq++) {
+    pieces.push({
+      type: 'piece',
+      id: page.id,
+      seq,
+      ...(seq === 0 ? { status: page.status, url: page.url } : {}),
+      text: html.slice(seq * PIECE_CHARS, (seq + 1) * PIECE_CHARS),
+      done: seq === count - 1,
+    })
+  }
+  return pieces
+}
+
+/** The messages core gets for one from the extension. */
+export const toCore = (m: unknown): object[] =>
+  isPage(m) ? piecesOf(m) : typeof m === 'object' && m !== null ? [m] : []
+
+async function readToken(home: string, keys: string): Promise<string | null> {
+  if (keys === 'file') return (await readFile(linkKeyFile(home), 'utf8').catch(() => '')).trim()
+  return new AsyncEntry(KEYRING_SERVICE, linkAccount(home)).getPassword()
+}
+
+/** The running core's port and this start's proof key, from core.json. */
+async function readCore(home: string): Promise<{ port: number; proofKey: string } | null> {
+  try {
+    const info = JSON.parse(await readFile(join(home, 'core.json'), 'utf8')) as {
+      port?: unknown
+      proofKey?: unknown
+    }
+    return typeof info.port === 'number' && typeof info.proofKey === 'string'
+      ? { port: info.port, proofKey: info.proofKey }
+      : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether the process on the port is the core of core.json: its health answers a fresh challenge
+ * with the HMAC under this start's key, which only the owner can read. A stranger on a port left
+ * over from a crash can't, so the token is never sent to it.
+ */
+export async function provesCore(
+  port: number,
+  proofKey: string,
+  get: (url: string) => Promise<Response> = (url) => fetch(url),
+): Promise<boolean> {
+  const challenge = randomBytes(32).toString('hex')
+  try {
+    const res = await get(`http://127.0.0.1:${String(port)}/v1/health?challenge=${challenge}`)
+    const body = (await res.json()) as { proof?: unknown }
+    if (typeof body.proof !== 'string') return false
+    const want = Buffer.from(healthProof(proofKey, challenge), 'hex')
+    const got = Buffer.from(body.proof, 'hex')
+    return got.length === want.length && timingSafeEqual(got, want)
+  } catch {
+    return false
+  }
+}
+
+function argOf(args: readonly string[], name: string): string | undefined {
+  const i = args.indexOf(name)
+  return i < 0 ? undefined : args[i + 1]
+}
+
+async function main(args: readonly string[]): Promise<void> {
+  const home = argOf(args, '--home')
+  const keys = argOf(args, '--keys') ?? 'keyring'
+  // The browser names its caller; a stranger's manifest pointing here gets nothing.
+  if (home === undefined || !args.includes(EXTENSION_ORIGIN)) process.exit(1)
+  let socket: WebSocket | null = null
+  let hello: unknown = null
+  let ended = false
+
+  const write = (message: unknown) => {
+    process.stdout.write(encodeFrame(message))
+  }
+
+  const connect = async (): Promise<void> => {
+    if (ended) return
+    const found = await readCore(home)
+    const token = found === null ? null : await readToken(home, keys)
+    if (
+      found === null ||
+      token === null ||
+      token === '' ||
+      !(await provesCore(found.port, found.proofKey))
+    ) {
+      setTimeout(() => void connect(), RETRY_MS).unref()
+      return
+    }
+    const { port } = found
+    const ws = new WebSocket(`ws://127.0.0.1:${String(port)}${SOCKET_PATH}`, [
+      PROTOCOL,
+      `bearer.${token}`,
+    ])
+    ws.addEventListener('open', () => {
+      socket = ws
+      if (hello !== null) ws.send(JSON.stringify(hello))
+    })
+    ws.addEventListener('message', (evt) => {
+      if (typeof evt.data === 'string') {
+        try {
+          write(JSON.parse(evt.data))
+        } catch {
+          // Not JSON: dropped.
+        }
+      }
+    })
+    ws.addEventListener('close', () => {
+      if (socket === ws) socket = null
+      if (!ended) setTimeout(() => void connect(), RETRY_MS).unref()
+    })
+    ws.addEventListener('error', () => undefined)
+  }
+
+  const reader = new FrameReader()
+  process.stdin.on('data', (chunk: Buffer) => {
+    for (const m of reader.push(chunk)) {
+      const type = (m as { type?: unknown }).type
+      if (type === 'hello') hello = m
+      for (const out of toCore(m)) {
+        if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(out))
+      }
+    }
+  })
+  process.stdin.on('end', () => {
+    ended = true
+    socket?.close(1000, 'browser closed')
+    process.exit(0)
+  })
+  await connect()
+}
+
+// Run only as the program (the .cmd passes --home), never when a test imports it.
+if (process.argv.includes('--home')) await main(process.argv.slice(2))

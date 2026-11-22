@@ -30,6 +30,20 @@ export const COMMANDS = 'commands'
  */
 export const ACTIVITY = 'activity'
 
+/**
+ * The browser link's (ADR-0051, #1015): the native messaging host's token, made when the owner
+ * links a browser, which can only take core's page asks and answer them (/v1/browser/socket) and
+ * nothing else: no action, event, setting or admin route. Exact only, so admin can't stand in for
+ * it either. No colon, so no wildcard grants it.
+ */
+export const BROWSER = 'browser'
+
+/**
+ * Scopes the screens listener (ADR-0019, not built yet) must refuse: they belong to programs on
+ * the hub machine itself, never to a paired screen.
+ */
+export const HUB_ONLY_SCOPES: readonly string[] = Object.freeze([ADMIN, BROWSER])
+
 export const Scope = z
   .string()
   .regex(/^(admin|[a-z][a-z0-9-]*(:([a-z0-9][a-z0-9.-]*|\*))*)$/, 'invalid scope')

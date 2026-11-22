@@ -2,7 +2,7 @@
 // automation made to another portal's action, and one per call of core's actions a portal names
 // (ADR-0037), refusals and door calls included. Metadata only, never the input, the output or an
 // error's message, so nothing personal can land here. Rows go after 30 days (`core.auditTrim`).
-import { desc, getTableColumns, lt } from 'drizzle-orm'
+import { and, asc, desc, eq, getTableColumns, gte, lt, notInArray } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { callAudit } from '../db/schema/core.ts'
 import type { CallerKind } from './host.ts'
@@ -57,6 +57,25 @@ export class CallAudit {
       .orderBy(desc(callAudit.id))
       .limit(Math.min(Math.max(1, Math.trunc(limit)), MAX_AUDIT_ROWS))
     return rows as AuditRow[]
+  }
+
+  /**
+   * When each row of `action` since `since` was written, oldest first, leaving out the outcomes
+   * in `except`: the browser link's pace reads its past pages here, so a restart keeps it.
+   */
+  async timesOf(action: string, since: string, except: readonly string[]): Promise<number[]> {
+    const rows = await this.#db.orm
+      .select({ at: callAudit.at })
+      .from(callAudit)
+      .where(
+        and(
+          eq(callAudit.action, action),
+          gte(callAudit.at, since),
+          except.length === 0 ? undefined : notInArray(callAudit.outcome, [...except]),
+        ),
+      )
+      .orderBy(asc(callAudit.at))
+    return rows.map((r) => new Date(r.at).getTime())
   }
 
   /** Drops the rows older than AUDIT_DAYS; answers how many went. */

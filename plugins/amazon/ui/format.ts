@@ -50,6 +50,90 @@ export const monthOf = (iso: string, timeZone: string | undefined) =>
 export const counted = (n: number, one: string, many: string) =>
   `${String(n)} ${n === 1 ? one : many}`
 
+/** Today's date (YYYY-MM-DD) in the owner's time zone, or the machine's when it isn't known. */
+export function todayIn(timeZone: string | undefined, now = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', timeZone === undefined ? {} : { timeZone }).format(now)
+  } catch {
+    return new Intl.DateTimeFormat('en-CA').format(now)
+  }
+}
+
+const DAY_MS = 86_400_000
+const noon = (day: string) => new Date(`${day}T12:00:00.000Z`)
+const daysBetween = (from: string, to: string) =>
+  Math.round((noon(to).getTime() - noon(from).getTime()) / DAY_MS)
+
+/** An order's status in plain words, for a row with no day. */
+export const STATUS_WORDS: Record<string, string> = {
+  ordered: 'Ordered',
+  shipped: 'Shipped',
+  'out-for-delivery': 'Out for delivery',
+  delivered: 'Delivered',
+  cancelled: 'Cancelled',
+  returned: 'Returned',
+  unknown: 'On the way',
+}
+
+/** How a row says when an order comes, and its colour rule: green, amber or plain. */
+export interface When {
+  text: string
+  tone: 'good' | 'warn' | null
+  done: boolean
+}
+
+/**
+ * "Today", "Tomorrow", a weekday, a date, or Amazon's status when there is no day. Out for
+ * delivery is green; a day that has passed is amber; a delivered order carries a tick.
+ */
+export function whenOf(order: { status: string; expectedDay: string | null }, today: string): When {
+  if (order.status === 'delivered') return { text: 'Delivered', tone: null, done: true }
+  const tone = order.status === 'out-for-delivery' ? 'good' : null
+  if (order.expectedDay === null) {
+    return { text: STATUS_WORDS[order.status] ?? 'On the way', tone, done: false }
+  }
+  const days = daysBetween(today, order.expectedDay)
+  const day = noon(order.expectedDay)
+  if (days < 0) {
+    const on = day.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+    return { text: `Expected ${on}`, tone: 'warn', done: false }
+  }
+  if (days === 0) return { text: 'Today', tone, done: false }
+  if (days === 1) return { text: 'Tomorrow', tone, done: false }
+  if (days < 7) {
+    return {
+      text: day.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' }),
+      tone,
+      done: false,
+    }
+  }
+  const on = day.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  return { text: on, tone, done: false }
+}
+
+/** "09:40": a time of day in the owner's time zone. */
+export function clockOf(iso: string, timeZone: string | undefined): string {
+  const opts: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hour12: false }
+  try {
+    return new Date(iso).toLocaleTimeString('en-GB', { ...opts, ...(timeZone ? { timeZone } : {}) })
+  } catch {
+    return new Date(iso).toLocaleTimeString('en-GB', opts)
+  }
+}
+
+/** "about $12.40" for the lines with a price, in the first priced line's currency; null for none. */
+export function estimateOf(
+  lines: readonly { quantity: number; price: Money | null }[],
+): Money | null {
+  const priced = lines.filter((l) => l.price !== null)
+  const currency = priced[0]?.price?.currency
+  if (currency === undefined) return null
+  const minor = priced
+    .filter((l) => l.price?.currency === currency)
+    .reduce((n, l) => n + (l.price?.minor ?? 0) * l.quantity, 0)
+  return { minor, currency }
+}
+
 /** A file over this many bytes goes to core in pieces: one call per piece. */
 export const PIECE_BYTES = 4 * 1024 * 1024
 

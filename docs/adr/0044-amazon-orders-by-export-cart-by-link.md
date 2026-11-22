@@ -1,6 +1,6 @@
 # 0044. Amazon: orders from the export, the cart by a link
 
-- Status: Accepted
+- Status: Accepted; point 1 amended by [0051](0051-amazon-orders-from-the-owners-browser.md)
 - Date: 2026-11-20
 - Deciders: Benny (owner), drafted by Claude
 

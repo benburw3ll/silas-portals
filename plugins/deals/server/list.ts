@@ -35,6 +35,14 @@ const Usual = z.object({
   lastAt: z.iso.datetime({ offset: true }),
   lastPrice: z.object({ minor: z.int().min(0), currency: z.string().length(3) }).nullable(),
   url: z.url().nullable().catch(null),
+  priceNow: z
+    .object({
+      minor: z.int().min(0),
+      currency: z.string().length(3),
+      seenAt: z.iso.datetime({ offset: true }),
+    })
+    .nullable()
+    .catch(null),
 })
 const UsualAnswer = z.object({ products: z.array(z.unknown()) })
 
@@ -103,7 +111,11 @@ async function huntPrice(
   }
 }
 
-/** The last Amazon price, when the product's name has every word of the list's name. */
+/**
+ * Amazon's price, when the product's name has every word of the list's name: today's from the
+ * owner's Buy Again page when it was seen in the last FRESH_DAYS (source amazon-now), else the
+ * last price paid there (source amazon).
+ */
 async function amazonPrice(
   name: string,
   look: Lookup,
@@ -122,9 +134,22 @@ async function amazonPrice(
   }
   const answer = UsualAnswer.safeParse(out)
   const product = answer.success ? Usual.safeParse(answer.data.products[0]) : null
-  if (product?.success !== true || product.data.lastPrice === null) return null
+  if (product?.success !== true) return null
   const has = new Set(words(product.data.name))
   if (!words(name).every((w) => has.has(w))) return null
+  const now = product.data.priceNow
+  const fresh = now !== null && ctx.now().getTime() - Date.parse(now.seenAt) <= FRESH_DAYS * DAY_MS
+  if (fresh) {
+    return {
+      store: 'Amazon',
+      landed: { minor: now.minor, currency: now.currency },
+      unitPrice: null,
+      url: product.data.url,
+      source: 'amazon-now',
+      seenAt: new Date(now.seenAt).toISOString(),
+    }
+  }
+  if (product.data.lastPrice === null) return null
   return {
     store: 'Amazon',
     landed: product.data.lastPrice,

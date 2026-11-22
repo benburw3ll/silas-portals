@@ -6,6 +6,7 @@ import { access, readdir, readFile } from 'node:fs/promises'
 import { join, posix, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isNamedEvent } from '../../packages/sdk/src/event.ts'
+import { browserHostsProblems } from '../../packages/sdk/src/manifest.ts'
 import { sceneProblems } from '../../packages/sdk/src/glance.ts'
 import { ACTION_RISKS, namesDeletion } from '../../packages/sdk/src/action.ts'
 import { PHOTO_KEEPERS } from '../../packages/sdk/src/plugin.ts'
@@ -311,6 +312,7 @@ export interface LoadedPlugin {
     master?: unknown
     noNamedEvents?: unknown
     scene?: unknown
+    browserHosts?: unknown
   }
   knows?: { dailyLine?: unknown } | null
   status?: unknown
@@ -375,6 +377,18 @@ export function toolProblems(pluginName: string, tools: readonly ToolView[]): st
 
 /** The most an `experimental` note may say: one sentence, shown wherever plugins are listed. */
 export const MAX_EXPERIMENTAL_CHARS = 300
+
+/**
+ * Problems with a manifest's `browserHosts` (ADR-0051), when it has them: exact lower-case https
+ * host names, no wildcard, path or port, so the extension's permissions stay exact.
+ */
+export function browserHostsCheck(hosts: unknown): string[] {
+  if (hosts === undefined) return []
+  if (!Array.isArray(hosts) || !hosts.every((h) => typeof h === 'string')) {
+    return ['the manifest\'s "browserHosts" must be a list of host names']
+  }
+  return browserHostsProblems(hosts)
+}
 
 /** Problems with a manifest's `experimental` note, when it has one. */
 export const experimentalProblems = (value: unknown): string[] =>
@@ -567,6 +581,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   }
   problems.push(...experimentalProblems(def.manifest?.experimental))
   problems.push(...keywordProblems(def.manifest?.keywords))
+  problems.push(...browserHostsCheck(def.manifest?.browserHosts))
   problems.push(...masterPresenceProblems(def))
   problems.push(...statusPresenceProblems(def))
   problems.push(...namedEventPresenceProblems(def))

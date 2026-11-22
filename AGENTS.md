@@ -114,6 +114,7 @@ The app is for one owner now. A second person later should mean packaging, not a
   - `doctor` checks a data home end to end (read-only, safe while core runs), with the running core's live Telegram poller, or a `getMe` token check when none runs;
   - `secrets set <name>` stores a key or token, reading the value from stdin and printing only the name: core's own (`anthropic.api-key`, `anthropic.dev-api-key`, `telegram.bot-token`) or a plugin's (`hue.bridge`, `whoop.client`); `secrets list` prints names only;
   - `telegram status|enable|disable` shows and switches core's Telegram bot (ADR-0011);
+  - `browser link|unlink|status` links the owner's own browser for the portals that read signed-in pages, the owner's command (ADR-0051, `docs/browser-link.md`); never run `link` against the real home from a session;
   - `backup now|list|verify|folder` makes, lists and checks the encrypted backups, and shows or sets the backup folder, which is the owner's command (`docs/backups.md`, ADR-0021); `backup restore <snapshot> [--replace]` puts one back with core quit;
   - `recovery-key export|check|import` shows the home's recovery key (on a terminal only, the one command that prints a secret), checks a copy, or puts it back in the keyring; never run `export` from a session;
   - `ai caps` shows the home's AI caps; `ai caps set` changes them, and is the owner's command (hard rule 3);
@@ -131,7 +132,7 @@ The app is for one owner now. A second person later should mean packaging, not a
 - **CI runners:** while the repo is private, CI runs on the owner's Windows runners; what they need, the owner's steps and a session's are in `docs/ci-runners.md`.
 - **Dependencies:** add shared ones to the `catalog:` in `pnpm-workspace.yaml` with an exact version, and reference them as `"catalog:"`. Only add a dependency when it clearly earns its place.
 - **TypeScript:** stays on 6.0 until typescript-eslint supports 7. Code runs directly as `.ts` under Node (type stripping), so use only erasable syntax: no `enum`, no `namespace`, no parameter properties. Import local files with their `.ts` extension.
-- **Ports:** core binds a free port and writes it to `<home>\core.json`. Don't hard-code core's port. 8767 is WHOOP's OAuth callback (`plugins/whoop`), 8768 the Amazon portal's Gmail sign-in (`plugins/amazon`, ADR-0047). A plugin's OAuth callback port is declared in its manifest's `callbackPorts`, and core listens on it only while a sign-in waits (`ctx.loopback`, ADR-0016). UDP 5540 (with mDNS on 5353) is the Echo bridge on the home network, open only while the Echo portal is on (ADR-0034); tests bind it and close it in `finally`.
+- **Ports:** core binds a free port and writes it to `<home>\core.json`. Don't hard-code core's port. 8767 is WHOOP's OAuth callback (`plugins/whoop`). A plugin's OAuth callback port is declared in its manifest's `callbackPorts`, and core listens on it only while a sign-in waits (`ctx.loopback`, ADR-0016). UDP 5540 (with mDNS on 5353) is the Echo bridge on the home network, open only while the Echo portal is on (ADR-0034); tests bind it and close it in `finally`.
 - **Plugin secrets and files:** `ctx.secrets` stores a plugin's secrets as `<id>.<name>`; `ctx.blobs` keeps its images and MP4 clips in `<home>\blobs\<id>\`, which every backup seals too (ADR-0016, ADR-0021).
 
 ## Data, secrets and the real machine

@@ -27,6 +27,17 @@ export const items = sqliteTable(
     watch: integer('watch', { mode: 'boolean' }).notNull().default(false),
     source: text('source').notNull(),
     lastHuntAt: text('last_hunt_at'),
+    /**
+     * Amazon's price now (#1020), from the Amazon portal's amazon.priceMoved: the price in minor
+     * units with its currency, when it was seen, and how far it was from the last price paid there
+     * (percent, negative when lower). Null until a move was heard.
+     */
+    amazonNowMinor: integer('amazon_now_minor'),
+    amazonNowCurrency: text('amazon_now_currency'),
+    amazonNowAt: text('amazon_now_at'),
+    amazonNowPct: integer('amazon_now_pct'),
+    /** When the day's Amazon drops message told this item's drop, at most one message a day. */
+    amazonToldAt: text('amazon_told_at'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },

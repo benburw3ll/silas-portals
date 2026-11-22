@@ -1,5 +1,6 @@
-// Writes the compiled-in plugin lists: core's servers and the UI app's widgets. With --check it
-// only reports whether they are current; pnpm check runs it that way.
+// Writes the compiled-in plugin lists: core's servers, the UI app's widgets and the hosts the
+// browser extension may ask the owner for (ADR-0051). With --check it only reports whether they
+// are current; pnpm check runs it that way.
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -7,7 +8,9 @@ import { sceneOf, type SceneDeclaration } from '../packages/sdk/src/glance.ts'
 import {
   findPlugins,
   findWidgets,
+  HOSTS_MODULE,
   PLUGINS_MODULE,
+  renderHostsModule,
   renderPluginsModule,
   renderWidgetsModule,
   WIDGETS_MODULE,
@@ -24,9 +27,17 @@ for (const id of widgets) {
   const { manifest } = (await import(url)) as { manifest: { scene?: SceneDeclaration } }
   scenes[id] = sceneOf(manifest.scene, true)
 }
+// Every host a portal declares in `browserHosts`: the extension's optional host permissions.
+const hosts = new Set<string>()
+for (const id of await findPlugins(pluginsDir)) {
+  const url = pathToFileURL(join(pluginsDir, id, 'manifest.ts')).href
+  const { manifest } = (await import(url)) as { manifest: { browserHosts?: readonly string[] } }
+  for (const h of manifest.browserHosts ?? []) hosts.add(h)
+}
 const files = [
   { path: PLUGINS_MODULE, expected: renderPluginsModule(await findPlugins(pluginsDir), widgets) },
   { path: WIDGETS_MODULE, expected: renderWidgetsModule(widgets, scenes) },
+  { path: HOSTS_MODULE, expected: renderHostsModule([...hosts]) },
 ]
 
 let stale = false

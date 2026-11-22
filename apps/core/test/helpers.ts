@@ -111,6 +111,9 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     telegramKey: 'dev',
     switchSettleMs: 3_000,
     syntheticPortals: 0,
+    // The real service: with no link and no extension connected, it reaches no browser.
+    browserClient: 'extension',
+    browserPages: null,
     ...overrides,
   }
 }
