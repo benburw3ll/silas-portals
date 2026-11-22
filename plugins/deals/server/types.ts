@@ -85,7 +85,7 @@ export interface PurchaseInput {
   price?: Money | null
   quantity?: number
   boughtAt?: string
-  source: 'manual' | 'chat' | 'receipt' | 'photo' | 'amazon'
+  source: 'manual' | 'chat' | 'receipt' | 'photo' | 'amazon' | 'list'
   ref?: string | null
   receiptId?: string | null
 }

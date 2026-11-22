@@ -97,6 +97,14 @@ const field: CSSProperties = {
   font: 'inherit',
   minWidth: 0,
 }
+/** A select: its size and shape only; its colours come from the one select rule (the menu tokens). */
+const choose: CSSProperties = {
+  padding: '5px 8px',
+  borderRadius: 8,
+  border: '1px solid var(--wb-control-border)',
+  font: 'inherit',
+  minWidth: 0,
+}
 const number: CSSProperties = { ...field, width: 52 }
 const alert: CSSProperties = { ...muted, color: 'var(--wb-tone-warn-to)' }
 
@@ -1010,7 +1018,7 @@ function BenefitEditor({
               />
               <select
                 aria-label={`Benefit ${String(i + 1)}: unit`}
-                style={field}
+                style={choose}
                 value={after.unit}
                 onChange={(e) => {
                   set(i, { afterMinutes: toMinutes(after.value, e.currentTarget.value as Unit) })
@@ -1024,7 +1032,7 @@ function BenefitEditor({
               </select>
               <select
                 aria-label={`Benefit ${String(i + 1)}: kind`}
-                style={field}
+                style={choose}
                 value={b.kind}
                 onChange={(e) => {
                   set(i, { kind: e.currentTarget.value === 'physical' ? 'physical' : 'mental' })
@@ -1086,7 +1094,7 @@ function AmountFields({
           <select
             aria-label="Limit counts"
             value={limitBy}
-            style={field}
+            style={choose}
             onChange={(e) => {
               onLimitBy(e.currentTarget.value === 'amount' ? 'amount' : 'uses')
             }}
@@ -1354,7 +1362,7 @@ function Settings({
           aria-label="Cue with"
           value={habit.cueLadder}
           disabled={busy}
-          style={field}
+          style={choose}
           onChange={(e) => {
             const cueLadder = e.currentTarget.value === 'cue' ? 'cue' : 'message'
             save.mutate({ habit: habit.id, cueLadder }, { onError: failed })

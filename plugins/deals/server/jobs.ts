@@ -48,6 +48,13 @@ export interface HuntDeps {
 
 const pct = (n: number | null | undefined) => Math.min(100, Math.max(0, n ?? 0))
 
+/**
+ * A hunt the owner didn't ask for one by one: the sweep's, and a list's (deals.findMany), which
+ * the list shows. Neither sends deals.found; both still emit deals.huntDone.
+ */
+const unasked = (row: { askedVia: string }): boolean =>
+  row.askedVia === 'sweep' || row.askedVia === 'list'
+
 /** Core's AI service refused for a cap: the hunt waits instead of failing. */
 const isCap = (err: unknown): err is ActionError =>
   err instanceof ActionError && err.code === 'ai_cap_reached'
@@ -57,14 +64,13 @@ async function hold(row: HuntRow, reason: string, ctx: PluginContext): Promise<v
   if (row.status === 'waiting' && row.error === reason) return
   await holdHunt(row.id, reason, ctx)
   if (row.status === 'waiting') return
-  if (row.askedVia !== 'sweep')
-    await ctx.alerts.raise(found, row.id, waitingMessage(row.query, reason))
+  if (!unasked(row)) await ctx.alerts.raise(found, row.id, waitingMessage(row.query, reason))
   await emitUpdated(ctx)
 }
 
 /** A hunt that failed for good: the owner hears of it when they asked for it. */
 async function tellFailed(row: HuntRow, error: string, ctx: PluginContext): Promise<void> {
-  if (row.askedVia === 'sweep') return
+  if (unasked(row)) return
   await ctx.alerts.resolve(found, row.id)
   await ctx.alerts.raise(found, row.id, failedMessage(row.query, error))
 }
@@ -86,6 +92,8 @@ async function finished(hunt: Hunt, ctx: PluginContext): Promise<void> {
     at,
   })
   await emitUpdated(ctx)
+  // A list's look-up: the list reads the price again on deals.huntDone, so no message.
+  if (hunt.askedVia === 'list') return
   if (hunt.askedVia !== 'sweep') {
     // A waiting notice may still be open under this key: end it, so the results go out.
     await ctx.alerts.resolve(found, hunt.id)

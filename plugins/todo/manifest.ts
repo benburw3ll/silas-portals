@@ -10,6 +10,7 @@ export const manifest = defineManifest({
   // Words besides the name that mean this portal; the owner's area names come from `terms`.
   // Never a word another portal owns (Presence has "home").
   // "going to start ..." and "done" are how the owner opens and closes an untimed block by chat.
+  // "shopping list" brings the shopping list's tools; the Amazon portal keeps "shopping" (#980).
   keywords: [
     'list',
     'task',
@@ -27,10 +28,14 @@ export const manifest = defineManifest({
     'starting',
     'done',
     'finished',
+    'shopping list',
   ],
   // The light automations (server/automations.ts, shipped off) set a room through the lights
   // portal when a block or a break starts, and list its rooms for their room setting.
-  uses: ['hue.apply', 'hue.rooms'],
+  // The shopping list (#983) reads its prices from Deals, asks Deals to look up the rest, and fills
+  // the Amazon basket; a Deals look-up that ends makes the list read its prices again.
+  uses: ['hue.apply', 'hue.rooms', 'deals.compare', 'deals.findMany', 'amazon.basketAdd'],
+  listens: ['deals.huntDone'],
   // Its face in the desktop scene (#388): the console's strip reads the first `due` view, so
   // `now` (what is on now or next, ../glance.ts) comes first; `card` is the widget's own timer
   // card (ADR-0032), drawn by ui/index.tsx's `cards.card`.
@@ -55,6 +60,7 @@ export const manifest = defineManifest({
         'Tasks put off on several days, on the Stuck shelf',
         'A look over the list: the category most done and most dropped, backlogs, and categories to split or merge',
         'Notes on how the owner works best',
+        'The shopping list: what to buy, how many, and what was bought',
       ],
     },
     nudges: [
@@ -70,7 +76,14 @@ export const manifest = defineManifest({
       },
     ],
     // Reads are auto and writes ask, the defaults; the deletes are listed to say so.
-    may: { 'todo.remove': 'ask', 'todo.removeArea': 'ask', 'todo.forget': 'ask' },
+    may: {
+      'todo.remove': 'ask',
+      'todo.removeArea': 'ask',
+      'todo.forget': 'ask',
+      'todo.shopRemove': 'ask',
+      'todo.shopLookUp': 'ask',
+      'todo.shopToAmazon': 'ask',
+    },
     learns: { memory: true, outcomes: ['todo.timeUpCue'] },
   }),
 })

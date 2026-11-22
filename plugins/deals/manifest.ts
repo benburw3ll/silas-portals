@@ -23,9 +23,11 @@ export const manifest = defineManifest({
     'save money',
   ],
   scene: { glyph: 'scale' },
-  // What the owner buys on Amazon, read through core (ADR-0026): the orders, after each import.
-  uses: ['amazon.orders'],
-  listens: ['amazon.imported'],
+  // What the owner buys on Amazon, read through core (ADR-0026): the orders, after each import,
+  // and the last Amazon price of a list's thing. The To-do portal's shopping list: a line ticked
+  // bought is a purchase, its name read from todo.shopping.
+  uses: ['amazon.orders', 'amazon.usual', 'todo.shopping'],
+  listens: ['amazon.imported', 'todo.itemBought'],
   // The portal master (ADR-0025). Hunting spends AI money, so starting one asks; nothing is ever
   // bought here: a deal is a link the owner opens.
   master: defineMaster({
@@ -35,10 +37,12 @@ export const manifest = defineManifest({
         'Each offer found: price, store, link, coupon, unit price, savings and why it holds up',
         'What the owner buys again and again, from receipts, Amazon and what they said',
         'How often they buy each item, the last price and when they will likely buy it next',
+        'What each thing on a list costs where, from hunts, receipts and Amazon',
       ],
     },
     may: {
       'deals.find': 'ask',
+      'deals.findMany': 'ask',
       'deals.cancel': 'ask',
       'deals.watch': 'ask',
       'deals.bought': 'ask',

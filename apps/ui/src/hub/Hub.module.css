@@ -222,11 +222,16 @@
   padding: 7px 10px;
   border: 1px solid rgb(255 255 255 / 0.15);
   border-radius: 8px;
-  background: #15151a;
-  color: #eeeeee;
   font: inherit;
   font-size: 13px;
   min-width: 0;
+}
+
+/* A select takes its colours from the one select rule (@silas/ui styles, the menu tokens). */
+.field input,
+.field textarea {
+  background: #15151a;
+  color: #eeeeee;
 }
 
 .field textarea {
@@ -254,7 +259,7 @@
 /* The Silas page's "Try it" row: the message, the model, Ask and Forget. In a card's column it
    was too narrow for the four, so the message box shrank to a sliver and "Forget the chat" broke
    onto three lines past the card's edge: the message takes its own line when the row is narrow,
-   and the model's select is dark like the hub's other fields. */
+   and the model's select is dark like every select (the menu tokens). */
 .ask {
   flex-wrap: wrap;
 }
@@ -268,8 +273,6 @@
   padding: 7px 10px;
   border: 1px solid rgb(255 255 255 / 0.15);
   border-radius: 8px;
-  background: #15151a;
-  color: #eeeeee;
   font: inherit;
   font-size: 13px;
 }

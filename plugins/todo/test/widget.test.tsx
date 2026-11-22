@@ -280,6 +280,8 @@ describe('the To-do widget', () => {
     expect(container.querySelector('[data-cols="3"]')).not.toBeNull()
     for (const col of ['timer', 'list', 'patterns'])
       expect(container.querySelector(`[data-col="${col}"]`)).not.toBeNull()
+    // The shopping list sits in the second column, under the tasks.
+    expect(container.querySelector('[data-col="list"] [data-shopping]')).not.toBeNull()
     expect(container.querySelector('[data-ring]')).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy()
   })

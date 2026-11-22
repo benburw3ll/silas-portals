@@ -63,6 +63,7 @@ An area is a shape and a state is a colour. The twelve area keys are `rose`, `cl
 | Console card, 288 by 80     | The title, the countdown or the next pick, and one **Done**.                                                        |
 | Body, about 400 px          | The Now card, up next, quick add, the trail, one finding, then folded: All tasks, Stuck, Photo to list, Areas.      |
 | Full page, in three columns | Now, up next, trail, quick add and photo. Tasks by area and Stuck. Findings, notes, "What am I missing?" and areas. |
+| Shopping, under the tasks   | The add field, a line per thing to buy with its tick box and how many, then the Bought fold (section 11).           |
 
 ## 8. Photo to list
 
@@ -94,9 +95,29 @@ Patterns are deterministic and free. They read the blocks only:
 ## 10. Silas
 
 - Every action is a tool, except the AI buttons: core refuses an AI call inside a tool (#138), so `fromPhoto`, `shrink` and `askInsights` are widget-only, and `muteFinding` is too.
+- The shopping list's **Look up prices** and **Add to the Amazon basket** (`shopLookUp`, `shopToAmazon`) are the body's and the bot's presses only: core runs another portal's `ask` write only in a chain the owner started there. Silas answers "where is my shopping list cheapest" from `todo.shopPrices`, and looks up or fills the basket with `deals.findMany` and `amazon.basketAdd` itself, each asking first.
 - The portal master's writes ship as `ask`. The owner sets them to `auto` in the hub.
 - The nudge that ends in a light, and the light automations, ship off. The owner turns them on.
 
-## 11. Changing this
+## 11. Shopping
+
+A thing to buy is not a task: it has no timer, no area and no place in the rotation, so the shopping list is its own section of the body (#980), in the second column under the tasks on the wider layouts.
+
+- **The section:** "Shopping" with its count, one add field ("Milk, eggs x2": Enter adds; a comma between things, `x2` or `2x` for how many), then a line per thing with a tick box, its name and "×2" when more than one. "⋯" opens Remove (taken off without buying it).
+- **Bought:** a fold with the last 20 bought, newest first, each with **Put back**.
+- **Kept apart:** a line is never in the tasks, the rotation, the timer, patterns, the review, the history, the insights or the daily line. Adding a name already open adds to its quantity.
+- **Colour:** the body's rules (section 6): no red, and nothing counts what was missed or how long a line has waited.
+- **Telegram:** `/todo shop` lists the open lines with a button each that ticks it bought; `/todo shop add milk, eggs x2` adds. "shopping list" sent alone answers the same.
+
+**Prices** (#983) come from the Deals portal at the time (`todo.shopPrices` calls `deals.compare`): To-do keeps no prices of its own.
+
+- **Each line:** its cheapest store and price (times the quantity when more than one), the store's name opening its page in the browser, and a quiet age ("seen 3 days ago"); "No price yet" when there is none; "Looking…" while a look-up runs.
+- **Where to buy:** under the lines, each store that is cheapest for something, with how many things and the subtotal, cheapest first, one line each.
+- **Look up prices:** when some lines have no fresh price, saying how many fit in today's AI budget ("Look up 5 · 3 wait for tomorrow"), off when none fit. The owner's press is the OK; it only queues look-ups (`deals.findMany`), within the caps.
+- **Add 3 to the Amazon basket:** when some lines are cheapest on Amazon; after it, "Open Amazon to confirm" with the cart link, and the lines that matched nothing named. Nothing is bought: the owner confirms on Amazon's own page.
+- **Deals off:** the list works as before, and one quiet line says "Turn on Deals to see prices".
+- **Telegram:** `/todo shop` adds each line's cheapest store and price when known, and a "Look up prices" button when some have none.
+
+## 12. Changing this
 
 These rules are the portal's contract with the owner. A change that adds guilt, choices or red needs its reason in the PR: a count of what was missed, a task that nags, one more thing to set up in the morning, or a state that looks like failing.

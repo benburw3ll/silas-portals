@@ -4,6 +4,9 @@
 // - /todo start [<id> [<minutes>] | <line>], done [<id>], skip <id>, stop [done], more [<n>],
 //   break [<n>], close, addphoto <suggestion id> [go]: the buttons' commands. They carry ids only.
 // - The words "todo", "to do", "to-do" or "tasks" sent alone are claimed: they answer /todo.
+// - /todo shop: the shopping list, each line's cheapest store and price from Deals when known, a
+//   tick button per line (/todo shop got <id>) and "Look up prices" (/todo shop lookup) when some
+//   have none; /todo shop add milk, eggs x2 adds (quick.ts). "shopping list" alone answers it.
 // - A photo captioned "todo ..." (or "to do", "to-do", "tasks") is claimed: the rest of the
 //   caption is the question, Claude reads the photo (capped), and the reply lists tips and tasks
 //   with "Add these" and "Start the first one".
@@ -14,11 +17,14 @@ import {
   type CommandReply,
   type PluginContext,
 } from '@silas/sdk'
-import { MAX_BLOCK_MINUTES, STARTER_MINUTES } from '../contract.ts'
-import { parseQuickAdd } from '../quick.ts'
+import { MAX_BLOCK_MINUTES, STARTER_MINUTES, type ShopPriceLine } from '../contract.ts'
+import { formatMoney, times } from '../money.ts'
+import { parseQuickAdd, parseShopAdd } from '../quick.ts'
 import { blockOf, pickedRows, rotationState } from './board.ts'
 import { dailyLine } from './daily.ts'
+import { lookUpPrices, shopPrices } from './prices.ts'
 import { getSettings } from './settings.ts'
+import { addShopItems, setBought, shoppingList } from './shopping.ts'
 import { adviseFromPhoto, markSuggestionAdded, suggestionById } from './photo.ts'
 import { addTask, addTasks, allAreas, skipTask, type AreaRow, type TaskRow } from './store.ts'
 import { clock, duration } from './time.ts'
@@ -29,10 +35,15 @@ import { dot, nextWords, startedText } from './words.ts'
 const CAPTION = /^(?:todo|to do|to-do|tasks)(?![\p{L}\p{N}_-])[\s:,.!?-]*(.*)$/isu
 /** The words claimed alone. */
 const CLAIMED = new Set(['todo', 'to do', 'to-do', 'tasks'])
+/** The words claimed alone for the shopping list. */
+const CLAIMED_SHOP = new Set(['shopping list', 'my shopping list'])
 const ID = /^[0-9a-f-]{36}$/i
 const MINUTES = /^\d{1,3}$/
 
 const ADD_HINT = 'Add one like this: `/todo add sort the mail 15m #home`'
+const SHOP_HINT = 'Add some like this: `/todo shop add milk, eggs x2`'
+/** The most tick buttons one reply carries. */
+const MAX_SHOP_BUTTONS = 20
 const PHOTO_FAILED = "⚠️ Couldn't read that photo. Try again in a moment."
 
 /** The question a photo's caption asks, or null when the photo isn't To-do's. */
@@ -42,8 +53,14 @@ export function photoQuestion(caption: string): string | null {
 }
 
 /** Whether a whole message is one of the words To-do answers. */
-export const claimsText = (text: string): boolean =>
-  CLAIMED.has(text.trim().toLowerCase().replace(/\s+/g, ' '))
+export const claimsText = (text: string): boolean => CLAIMED.has(bare(text))
+
+/** Whether a whole message asks for the shopping list. */
+export const claimsShopping = (text: string): boolean => CLAIMED_SHOP.has(bare(text))
+
+function bare(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, ' ')
+}
 
 const minutesArg = (s: string | undefined): number | undefined => {
   if (s === undefined || !MINUTES.test(s)) return undefined
@@ -159,6 +176,73 @@ async function quickAdd(ctx: PluginContext, line: string): Promise<CommandReply>
   }
 }
 
+/** A line's name with how many: "eggs ×2". */
+const shopName = (name: string, quantity: number) =>
+  quantity > 1 ? `${name} ×${String(quantity)}` : name
+
+/** " · Amazon $5.58" when the line's cheapest price is known (times how many). */
+const priceText = (line: ShopPriceLine | undefined): string =>
+  line?.cheapest == null
+    ? ''
+    : ` · ${line.cheapest.store} ${formatMoney(times(line.cheapest.landed, line.quantity))}`
+
+/**
+ * /todo shop: the open lines with their cheapest store and price when Deals knows one, a button
+ * each that ticks it bought, and "Look up prices" when some have none.
+ */
+async function shopReply(ctx: PluginContext, lead = ''): Promise<CommandReply> {
+  const { items } = await shoppingList(ctx)
+  const head = lead === '' ? [] : [lead]
+  if (items.length === 0) {
+    return { text: [...head, `🛒 The shopping list is empty. ${SHOP_HINT}`].join('\n') }
+  }
+  const prices = await shopPrices(ctx)
+  const priced = new Map(prices.lines.map((l) => [l.id, l]))
+  const lines = [
+    '🛒 **Shopping list**',
+    ...items.map((i) => `- ${shopName(i.name, i.quantity)}${priceText(priced.get(i.id))}`),
+  ]
+  const buttons: CommandButton[][] = items
+    .slice(0, MAX_SHOP_BUTTONS)
+    .map((i) => [
+      { text: `✓ ${shopName(i.name, i.quantity).slice(0, 40)}`, command: `/todo shop got ${i.id}` },
+    ])
+  const unpriced = prices.lines.some((l) => !l.fresh && !l.looking)
+  if (prices.available && unpriced) {
+    buttons.push([{ text: 'Look up prices', command: '/todo shop lookup' }])
+  }
+  return { text: [...head, ...lines].join('\n'), buttons }
+}
+
+/** /todo shop's words: the list, add, and a tick button's "got <id>". */
+async function shop(ctx: PluginContext, arg: string): Promise<CommandReply> {
+  const trimmed = arg.trim()
+  const [verb = '', ...words] = trimmed.split(/\s+/)
+  switch (verb.toLowerCase()) {
+    case '':
+      return await shopReply(ctx)
+    case 'add': {
+      const lines = parseShopAdd(trimmed.slice(verb.length))
+      if (lines.length === 0) return { text: `Add what? ${SHOP_HINT}` }
+      const rows = await addShopItems(ctx, lines, 'telegram')
+      const names = rows.map((r) => shopName(r.name, r.quantity)).join(', ')
+      return await shopReply(ctx, `Added: ${names}.`)
+    }
+    case 'got': {
+      const id = words[0]
+      if (id === undefined || !ID.test(id)) return await shopReply(ctx)
+      const row = await setBought(ctx, { id }, true)
+      return await shopReply(ctx, `✅ Got **${row.name}**.`)
+    }
+    case 'lookup': {
+      const { note } = await lookUpPrices(ctx)
+      return await shopReply(ctx, note)
+    }
+    default:
+      return await shopReply(ctx, `I didn't get that. ${SHOP_HINT}`)
+  }
+}
+
 /** "/todo addphoto <id> [go]": a photo's tasks onto the list, and with "go" the first started. */
 async function addPhoto(ctx: PluginContext, id: string, go: boolean): Promise<CommandReply> {
   const s = await suggestionById(ctx, id)
@@ -196,6 +280,8 @@ async function run(arg: string, ctx: PluginContext): Promise<CommandReply> {
       return await nowReply(ctx)
     case 'add':
       return await quickAdd(ctx, trimmed.slice(verb.length))
+    case 'shop':
+      return await shop(ctx, trimmed.slice(verb.length))
     case 'start': {
       if (first === undefined) {
         const row = await startBlock(ctx, { source: 'telegram' })
@@ -279,10 +365,11 @@ async function answering(work: () => Promise<CommandReply>): Promise<CommandRepl
 
 export const todoCommand = defineCommand({
   command: 'todo',
-  description: 'To-do: what is on now and next, with a timer. Sending "todo" alone works too.',
+  description:
+    'To-do: what is on now and next, with a timer, and the shopping list (/todo shop). Sending "todo" alone works too.',
   // A photo's tips take one Claude call.
   timeoutMs: 90_000,
-  claim: (text) => (claimsText(text) ? '' : null),
+  claim: (text) => (claimsText(text) ? '' : claimsShopping(text) ? 'shop' : null),
   run: async (arg, ctx) => await answering(() => run(arg, ctx)),
   photo: {
     claim: (photo) => photoQuestion(photo.caption),

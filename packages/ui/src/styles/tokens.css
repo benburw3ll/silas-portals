@@ -27,6 +27,12 @@
   --wb-track: rgb(0 0 0 / 0.22);
   --wb-track-border: rgb(255 255 255 / 0.15);
   --wb-fill: rgb(255 255 255 / 0.85);
+  --wb-menu-bg: #1a1a1f;
+  --wb-menu-border: #3a3a43;
+  --wb-menu-text: #ffffff;
+  --wb-menu-muted: #a7a7b1;
+  --wb-menu-hover: #2b2b32;
+  --wb-menu-chosen: #35353d;
   --wb-chart-grid: rgb(255 255 255 / 0.08);
   --wb-chart-empty: rgb(255 255 255 / 0.18);
   --wb-chart-fill-alpha: 0.18;
@@ -71,6 +77,12 @@
   --wb-track: #22252b;
   --wb-track-border: #2a2d35;
   --wb-fill: #5794f2;
+  --wb-menu-bg: #0d0e12;
+  --wb-menu-border: #2a2d35;
+  --wb-menu-text: #ffffff;
+  --wb-menu-muted: #9a9aab;
+  --wb-menu-hover: #1f2228;
+  --wb-menu-chosen: #2a2e36;
   --wb-chart-grid: #262a31;
   --wb-chart-empty: #22252b;
   --wb-chart-fill-alpha: 0.13;
@@ -115,6 +127,12 @@
   --wb-track: rgb(255 255 255 / 0.1);
   --wb-track-border: rgb(255 255 255 / 0.06);
   --wb-fill: #ececf1;
+  --wb-menu-bg: #111115;
+  --wb-menu-border: #2e2e36;
+  --wb-menu-text: #f4f4f7;
+  --wb-menu-muted: #a5a5b0;
+  --wb-menu-hover: #222228;
+  --wb-menu-chosen: #2c2c34;
   --wb-chart-grid: rgb(255 255 255 / 0.06);
   --wb-chart-empty: rgb(255 255 255 / 0.12);
   --wb-chart-fill-alpha: 0.1;
