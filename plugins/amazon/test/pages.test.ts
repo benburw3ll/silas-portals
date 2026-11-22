@@ -285,6 +285,15 @@ describe('parseSearch', () => {
       imageSrc: 'https://m.media-amazon.com/images/I/71exStand01._AC_UL320_.jpg',
     })
     expect(results[2]?.ratings).toBe(2300)
+    // A struck list price and a deal badge (#1040); a price per unit is no regular price.
+    expect(results.map((r) => [r.asin, r.listMinor, r.deal])).toEqual([
+      ['B0EXSPON01', null, null],
+      ['B0EXSTAND1', 1999, 'Limited time deal'],
+      ['B0EXSTAND2', null, null],
+      ['B0EXSTAND3', null, null],
+      ['B0EXSTAND4', null, null],
+    ])
+    expect(results[1]?.delivery).toBe('Delivery Example day')
     expect(parseSearch(fixture('changed.html'), 'USD')).toBeNull()
   })
 })

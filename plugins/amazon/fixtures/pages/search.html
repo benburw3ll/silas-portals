@@ -2,7 +2,10 @@
 <!--
   Hand-written in the shape of an Amazon search result page (/s?k=…): a sponsored full-width
   widget, a results header, one sponsored card and five organic ones. Invented products, prices
-  and ratings; no real page was saved.
+  and ratings; no real page was saved. The first organic card has a struck list price, a deal
+  badge and a delivery line (#1040): the badge's words and its classes (`a-badge-text`) were
+  never recorded on a real page, so that badge is a reasonable guess at Amazon's usual one. The
+  second has a price per unit beside its price, which is not a regular price.
 -->
 <html lang="en">
   <head>
@@ -87,6 +90,17 @@
                 data-component-type="s-search-result"
               >
                 <div class="puis-card-container s-card-container">
+                  <div class="a-row a-badge-region">
+                    <span class="a-badge" data-a-badge-type="deal"
+                      ><span class="a-badge-label"
+                        ><span class="a-badge-label-inner a-text-ellipsis"
+                          ><span class="a-badge-text" data-a-badge-color="sx-red-mvt"
+                            >Limited time deal</span
+                          ></span
+                        ></span
+                      ></span
+                    >
+                  </div>
                   <div class="s-product-image-container">
                     <a class="a-link-normal s-no-outline" href="/Example-Stand/dp/B0EXSTAND1">
                       <img
@@ -191,6 +205,12 @@
                     class="a-section a-spacing-none a-spacing-top-small s-price-instructions-style"
                   >
                     <span class="a-price"><span class="a-offscreen">$34.50</span></span>
+                    <span class="a-size-base a-color-secondary"
+                      >(<span class="a-price a-text-price"
+                        ><span class="a-offscreen">$69.00</span
+                        ><span aria-hidden="true">$69.00</span></span
+                      >/lb)</span
+                    >
                   </div>
                 </div>
               </div>

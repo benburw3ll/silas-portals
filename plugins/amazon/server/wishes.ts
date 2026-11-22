@@ -4,16 +4,16 @@
 // Refresh), never from a job, and at most MAX_SEARCHES_PER_DAY a day on top of the browser's own
 // pace. Candidate names are page text: untrusted, cut short, and passed to Silas as data. The
 // portal makes no AI call. Logs hold ids and counts, never the owner's words or a product name.
-import { ActionError, type PluginContext } from '@silas/sdk'
+import { ActionError, CHAT_PHOTOS_FIELD, type ChatPhoto, type PluginContext } from '@silas/sdk'
 import { and, asc, eq, inArray, isNotNull, like, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Candidate, Wish } from '../contract.ts'
 import { currencyOf, searchUrl } from './cart.ts'
-import { parseSearch } from './pages.ts'
-import { keepPictures, type FetchPicture } from './pictures.ts'
+import { DEAL_CHARS, DELIVERY_CHARS, parseSearch } from './pages.ts'
+import { chatPhotosOf, keepPictures, type FetchPicture } from './pictures.ts'
 import { linkState, pageChanged, pageGood, readPage, STOP_TEXT } from './reading.ts'
 import { lines, state, wishes } from './schema.ts'
-import { productLink } from './shop.ts'
+import { moneyText, productLink } from './shop.ts'
 import { getState } from './state.ts'
 
 /** The most searches of Amazon a day, whoever asked. */
@@ -25,14 +25,17 @@ export const OPEN_WISHES = ['looking', 'pick', 'none'] as const
 
 const SEARCHES = 'searches'
 
-/** A candidate as amazon_wishes keeps it. */
+/** A candidate as amazon_wishes keeps it; one kept before #1040 has no regular price or words. */
 const Stored = z.object({
   asin: z.string(),
   name: z.string(),
   priceMinor: z.int().nullable(),
   currency: z.string().nullable(),
+  listMinor: z.int().nullable().default(null),
+  deal: z.string().max(DEAL_CHARS).nullable().default(null),
   rating: z.number().nullable(),
   ratings: z.int().nullable(),
+  delivery: z.string().max(DELIVERY_CHARS).nullable().default(null),
   image: z.string().nullable(),
 })
 type Stored = z.infer<typeof Stored>
@@ -53,8 +56,11 @@ const toCandidate = (c: Stored, store: string | null): Candidate => ({
   asin: c.asin,
   name: c.name,
   price: money(c.priceMinor, c.currency),
+  listPrice: money(c.listMinor, c.currency),
+  deal: c.deal,
   rating: c.rating,
   ratings: c.ratings,
+  delivery: c.delivery,
   image: c.image,
   url: productLink(store, c.asin),
 })
@@ -123,6 +129,36 @@ export async function openWishes(ctx: PluginContext, store: string | null): Prom
     .orderBy(asc(wishes.createdAt), asc(wishes.id))
   const waiting = rows.some((r) => r.state === 'looking') ? await waitingWhy(ctx, store) : null
   return rows.map((r) => toWish(r, waiting, store))
+}
+
+/**
+ * The candidates' kept pictures for the owner's chat (#1040), in the wishes' order, at most five:
+ * each captioned with its number in its wish, its name and its price ("2. Example Lamp · $24.99").
+ * With candidates of more than one wish, the wish's words go first, so the numbers stay plain.
+ */
+export async function candidatePhotos(
+  ctx: PluginContext,
+  open: readonly Wish[],
+): Promise<ChatPhoto[]> {
+  const shown = open.filter((w) => w.candidates.some((c) => c.image !== null))
+  const wanted = shown.flatMap((w) =>
+    w.candidates.map((c, i) => {
+      const price = c.price === null ? '' : ` · ${moneyText(c.price)}`
+      const lead = shown.length > 1 ? `${w.words}, ` : ''
+      return { image: c.image, caption: `${lead}${String(i + 1)}. ${c.name}${price}` }
+    }),
+  )
+  return chatPhotosOf(ctx, wanted)
+}
+
+/** An answer with its wishes' candidate pictures for the chat, when any was kept (#1040). */
+export async function withPhotos<T extends { wishes: Wish[] }>(
+  ctx: PluginContext,
+  out: T,
+): Promise<T & { [CHAT_PHOTOS_FIELD]?: ChatPhoto[] }> {
+  const photos = await candidatePhotos(ctx, out.wishes)
+  if (photos.length > 0) ctx.log.info({ photos: photos.length }, 'pictures for the chat')
+  return photos.length === 0 ? out : { ...out, [CHAT_PHOTOS_FIELD]: photos }
 }
 
 /** The ASINs that have a picture already: on an order line, or on a candidate. */
@@ -196,8 +232,11 @@ export async function searchWish(
     name: r.name,
     priceMinor: r.priceMinor,
     currency: r.priceMinor === null ? null : currency,
+    listMinor: r.priceMinor === null ? null : r.listMinor,
+    deal: r.deal,
     rating: r.rating,
     ratings: r.ratings,
+    delivery: r.delivery,
     image: kept.get(r.asin) ?? already.get(r.asin) ?? null,
   }))
   await ctx.db

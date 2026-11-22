@@ -29,7 +29,7 @@ export const thingsOf = (text: string): string[] =>
     .slice(0, 20)
 
 export function ShoppingSection() {
-  const query = useQuery(wishes, {}, { refreshOn: [updated] })
+  const query = useQuery(wishes, { via: 'widget' }, { refreshOn: [updated] })
   const data = useKept(query.data)
   const invalidates = [overview, wishes, basket]
   const ask = useAction(shop, { invalidates })

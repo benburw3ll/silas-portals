@@ -56,6 +56,7 @@ import {
   overview,
   priceMoved,
   prices,
+  product,
   refresh,
   shop as shopAction,
   updated,
@@ -90,6 +91,7 @@ import { readOrders, type OrdersRead } from './order-read.ts'
 import { minorDigits } from './pages.ts'
 import { priceChanges, readPrices, risesOn } from './prices.ts'
 import type { FetchPicture } from './pictures.ts'
+import { readProducts } from './product-page.ts'
 import { sourceView, STOP_TEXT, type SourceView } from './reading.ts'
 import { basket as basketRows, lines, orders as orderRows, wishes as wishRows } from './schema.ts'
 import {
@@ -114,6 +116,7 @@ import {
   searchWish,
   toWish,
   waitingWhy,
+  withPhotos,
 } from './wishes.ts'
 
 type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
@@ -1066,11 +1069,20 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
 
       implement(basketClear, async (_input, ctx) => clearBasket(ctx, await loadShop(ctx))),
 
-      implement(shopAction, async ({ items, via }, ctx) => shopFor(ctx, items, via, fetchPicture)),
+      // Answering Silas, the candidates' pictures go to the chat too (#1040); the body has its own.
+      implement(shopAction, async ({ items, via }, ctx) => {
+        const done = await shopFor(ctx, items, via, fetchPicture)
+        return via === 'silas' ? withPhotos(ctx, done) : done
+      }),
 
-      implement(wishes, async (_input, ctx) => ({
-        wishes: await openWishes(ctx, (await loadShop(ctx)).store),
-      })),
+      implement(product, async ({ asins }, ctx) =>
+        readProducts(ctx, (await loadShop(ctx)).store, asins),
+      ),
+
+      implement(wishes, async ({ via }, ctx) => {
+        const open = { wishes: await openWishes(ctx, (await loadShop(ctx)).store) }
+        return via === 'silas' ? withPhotos(ctx, open) : open
+      }),
 
       implement(wishPick, async ({ id, asin }, ctx) => ({ basket: await pickWish(ctx, id, asin) })),
 

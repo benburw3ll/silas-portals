@@ -117,6 +117,42 @@ export const SELECTORS = {
   // "4.5 out of 5 stars", and the count of ratings beside it ("(1,234)", "1.2K").
   searchStars: 'i.a-icon-star-mini span.a-icon-alt',
   searchRatings: 'span.puis-normal-weight-text.s-underline-text',
+  // The regular price (#1040): a `.a-text-price` beside the price now ("List: $19.99"), struck
+  // through. A price per unit ("($4.25/count)") wears the same class and is told apart in code.
+  searchListPrice: 'span.a-price.a-text-price',
+  // The deal badge and a coupon line. Their words were never recorded on a real page: these are
+  // Amazon's usual badge classes, and only deal-like words are kept (a "Best Seller" badge isn't).
+  searchDeal: ['span.a-badge-text', 'span.s-coupon-unclipped'],
+  searchDelivery: 'div.udm-primary-delivery-message',
+  // A product's own page (/dp/<ASIN>, #1040), whole by a plain fetch. Written from Amazon's
+  // well-known public product page: no real page was saved, so every selector below is
+  // unverified on a real page (product-page.ts reads them; fixtures/pages/product.html pins them).
+  productPage: ['span#productTitle', 'div#dp-container'],
+  productTitle: 'span#productTitle',
+  // "About this item": one `li` per line; a hidden one (`aok-hidden`) is skipped in code.
+  productAbout: 'div#feature-bullets li',
+  // "Visit the Example Store" or "Brand: Example" under the name.
+  productByline: 'a#bylineInfo',
+  // The buy box's price block, by its names over the years; the price now is its first
+  // `span.a-price` that isn't struck, and the regular price its "List Price" (`basisPrice`).
+  productBuyBox: [
+    'div#corePriceDisplay_desktop_feature_div',
+    'div#corePrice_feature_div',
+    'div#corePrice_desktop',
+  ],
+  productBasis: 'span.basisPrice span.a-offscreen',
+  productListPrice: 'span.a-price.a-text-price',
+  // The deal badge ("Limited time deal"), else the saving in percent ("-23%").
+  productDeal: ['div#dealBadge_feature_div span.a-badge-text', 'span.savingsPercentage'],
+  productStars: 'span#acrPopover span.a-icon-alt',
+  productStarsBox: 'span#acrPopover',
+  productRatings: 'span#acrCustomerReviewText',
+  productAvailability: 'div#availability',
+  productAddToCart: 'input#add-to-cart-button',
+  productDelivery: [
+    'div#mir-layout-DELIVERY_BLOCK-slot-PRIMARY_DELIVERY_MESSAGE_LARGE',
+    'div#mir-layout-DELIVERY_BLOCK',
+  ],
   // Buy Again: one grid cell per product (`gridCell-<ASIN>`); the hidden skeleton template and
   // the recommendation tiles above the grid have no such id. Only the first batch is drawn on
   // the server; the rest load by script, so a fetch reads what the page held.
@@ -135,7 +171,14 @@ const SIGN_IN_PATHS = ['/ap/signin', '/ap/mfa', '/ap/cvf', '/ax/claim']
 const ROBOT_PATHS = ['/errors/validateCaptcha']
 
 export type PageKind =
-  'sign-in' | 'robot-check' | 'buy-again' | 'search' | 'orders' | 'order-details' | 'other'
+  | 'sign-in'
+  | 'robot-check'
+  | 'buy-again'
+  | 'search'
+  | 'orders'
+  | 'order-details'
+  | 'product'
+  | 'other'
 
 const pathOf = (url: string | undefined): string => {
   if (url === undefined) return ''
@@ -162,6 +205,7 @@ export function pageKind(html: string, url?: string): PageKind {
   if (has(doc, SELECTORS.detailsOrderId)) return 'order-details'
   if (SELECTORS.detailsUfpoPage.some((s) => has(doc, s))) return 'order-details'
   if (isOrdersPage(doc)) return 'orders'
+  if (SELECTORS.productPage.some((s) => has(doc, s))) return 'product'
   return 'other'
 }
 
@@ -221,7 +265,7 @@ export const imageOf = (el: Element | null): string | null => {
 }
 
 /** The price an element shows, in minor units: its first price that isn't a list price. */
-function priceIn(el: Element, currency: string): number | null {
+export function priceIn(el: Element, currency: string): number | null {
   for (const p of all(el, SELECTORS.price)) {
     if ((attr(p, 'class') ?? '').split(/\s+/).includes('a-text-price')) continue
     const minor = parsePrice(text(first(p, SELECTORS.priceText)), currency)
@@ -231,14 +275,14 @@ function priceIn(el: Element, currency: string): number | null {
 }
 
 /** "4.5 out of 5 stars" (or "4,5 von 5 Sternen") as 4.5; null when it isn't one. */
-const starsOf = (raw: string): number | null => {
+export const starsOf = (raw: string): number | null => {
   const m = /^(\d(?:[.,]\d)?)/.exec(raw.trim())
   const n = m === null ? NaN : Number((m[1] ?? '').replace(',', '.'))
   return Number.isFinite(n) && n >= 0 && n <= 5 ? n : null
 }
 
 /** "(1,234)", "1.2K", "87" as a count; null when it isn't one. */
-const countOf = (raw: string): number | null => {
+export const countOf = (raw: string): number | null => {
   const m = /^\(?\s*([\d.,]+)\s*([KkMm])?\s*\)?$/.exec(raw.trim())
   if (m === null) return null
   const unit = (m[2] ?? '').toLowerCase()
@@ -253,8 +297,14 @@ export interface SearchResult {
   asin: string
   name: string
   priceMinor: number | null
+  /** The regular price, struck through above the price now, or null (#1040). */
+  listMinor: number | null
+  /** The card's deal words, cut to DEAL_CHARS, or null. Untrusted page text. */
+  deal: string | null
   rating: number | null
   ratings: number | null
+  /** The card's delivery line, cut to DELIVERY_CHARS, or null. Untrusted page text. */
+  delivery: string | null
   /** The picture's address on Amazon's picture host, or null. */
   imageSrc: string | null
   sponsored: boolean
@@ -262,6 +312,54 @@ export interface SearchResult {
 
 /** The most characters of page text kept for a product's name. */
 export const NAME_CHARS = 120
+/** The most characters kept of a deal's words, and of a delivery line (#1040). */
+export const DEAL_CHARS = 40
+export const DELIVERY_CHARS = 60
+
+/** Words a deal badge or a coupon line says, in English; other badges ("Best Seller") aren't. */
+const DEAL_WORDS = /\b(?:deals?|sale|save|savings|coupon|off)\b|%/i
+
+/** An element's text as one cut line, or null when it has none. */
+export const lineOf = (el: Element | null, most: number): string | null => {
+  const t = text(el, most * 4)
+  return t === '' ? null : cutText(t, most)
+}
+
+/**
+ * The regular price beside the price now, in minor units: a `.a-text-price` that is struck
+ * (`data-a-strike`), or whose line holds no "/" (a price per unit does), kept only when it is
+ * above the price now. Null without a price now: a regular price alone says no saving.
+ */
+export function listPriceIn(
+  el: Element,
+  selector: string,
+  nowMinor: number | null,
+  currency: string,
+): number | null {
+  if (nowMinor === null) return null
+  for (const p of all(el, selector).slice(0, 10)) {
+    const parent = p.parentNode
+    const line = parent !== null && 'tagName' in parent ? text(parent, 200) : ''
+    if (attr(p, 'data-a-strike') !== 'true' && line.includes('/')) continue
+    const minor = parsePrice(text(first(p, SELECTORS.priceText), 60), currency)
+    if (minor !== null && minor > nowMinor) return minor
+  }
+  return null
+}
+
+/** The first deal-like words under `root` that the selectors find, cut short, or null. */
+export function dealIn(
+  root: Parameters<typeof all>[0],
+  selectors: readonly string[],
+): string | null {
+  for (const s of selectors) {
+    for (const found of all(root, s).slice(0, 10)) {
+      const words = lineOf(found, DEAL_CHARS)
+      if (words !== null && DEAL_WORDS.test(words)) return words
+    }
+  }
+  return null
+}
 
 /**
  * The results on a search page, in the page's order, one per ASIN, or null when the page isn't
@@ -280,12 +378,16 @@ export function parseSearch(html: string, currency: string): SearchResult[] | nu
     if (name === undefined) continue
     seen.add(asin)
     const classes = (attr(card, 'class') ?? '').split(/\s+/)
+    const priceMinor = priceIn(card, currency)
     out.push({
       asin,
       name: cutText(name, NAME_CHARS),
-      priceMinor: priceIn(card, currency),
+      priceMinor,
+      listMinor: listPriceIn(card, SELECTORS.searchListPrice, priceMinor, currency),
+      deal: dealIn(card, SELECTORS.searchDeal),
       rating: starsOf(text(first(card, SELECTORS.searchStars))),
       ratings: countOf(text(first(card, SELECTORS.searchRatings))),
+      delivery: lineOf(first(card, SELECTORS.searchDelivery), DELIVERY_CHARS),
       imageSrc: imageOf(first(card, SELECTORS.searchImage)),
       sponsored: classes.includes('AdHolder') || has(card, SELECTORS.searchSponsored),
     })

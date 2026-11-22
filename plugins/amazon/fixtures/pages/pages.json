@@ -14,5 +14,6 @@
   "https://www.amazon.com/your-orders/order-details?orderID=113-0000003-0000003": "order-details-3.html",
   "https://www.amazon.com/your-orders/order-details?orderID=113-0000004-0000004": "order-details-4.html",
   "https://www.amazon.com/gp/buyagain": "buy-again.html",
-  "https://www.amazon.com/s": "search.html"
+  "https://www.amazon.com/s": "search.html",
+  "https://www.amazon.com/dp/B0EXSTAND1": "product.html"
 }

@@ -34,14 +34,14 @@ export const manifest = defineManifest({
   browserDrawnHosts: STORE_HOSTS,
   // The portal master (ADR-0025): what it knows, and every write ships as ask. It never buys:
   // the cart only becomes an add-to-cart link the owner confirms, opening Amazon's own page.
+  // With many portals loaded core keeps each master's first 480 characters, cut at a line end,
+  // and the catalog is the last line: kept short, the confirm rule first, so it survives the cut
+  // with the store set and every ask listed (#1040; apps/core/test/amazon-confirm.test.ts).
   master: defineMaster({
     knows: {
       catalog: [
-        'Every Amazon order line from the export: product, ASIN, quantity, price, day and status',
-        'What is arriving and when, from Amazon pages read through the owner’s own browser',
-        'The products the owner usually buys: in how many orders, how many in all, the last price',
-        "The basket waiting for Amazon's cart, as an add-to-cart link the owner confirms on Amazon",
-        'The things the owner asked to shop for, and the cart waiting for their confirm',
+        'A cart line is only a proposal until the owner confirms on Amazon; nothing is bought here',
+        'Orders, deliveries, usual buys, prices and shopping wishes',
       ],
     },
     wants: z.object({
