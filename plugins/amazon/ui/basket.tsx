@@ -15,6 +15,7 @@ import {
   type Basket,
   type BasketLine,
 } from '../contract.ts'
+import { CheckoutPanel } from './checkout.tsx'
 import { counted, estimateOf, money } from './format.ts'
 import { Picture } from './picture.tsx'
 import { grow, list, muted, name, numbers, row } from './shared.tsx'
@@ -99,7 +100,7 @@ export function ProductLink({
   )
 }
 
-export function BasketCard({ basket }: { basket: Basket }) {
+export function BasketCard({ basket, acting = false }: { basket: Basket; acting?: boolean }) {
   const invalidates = [overview, basketAction]
   const set = useAction(basketSet, { invalidates })
   const clear = useAction(basketClear, { invalidates })
@@ -162,19 +163,26 @@ export function BasketCard({ basket }: { basket: Basket }) {
               disabled={confirm.isPending}
               onClick={() => {
                 confirm.mutate(
-                  {},
+                  { via: 'widget' },
                   {
                     onSuccess: (sent) => {
-                      openOnAmazon(sent.cartUrl)
+                      // With a checkout reached, its buttons are here; else Amazon's page opens.
+                      if (sent.checkout === undefined) openOnAmazon(sent.cartUrl)
                     },
                   },
                 )
               }}
             >
-              {`Confirm and open on Amazon · ${counted(units(waiting), 'item', 'items')}${estimate === null ? '' : ` · about ${money(estimate)}`}`}
+              {`${acting ? 'Confirm and get it ready' : 'Confirm and open on Amazon'} · ${counted(units(waiting), 'item', 'items')}${estimate === null ? '' : ` · about ${money(estimate)}`}`}
             </Button>
           )}
-          {basket.sentAt !== null && basket.cartUrl !== null && (
+          {confirm.isPending && acting && (
+            <p style={{ ...muted, margin: '6px 0 0' }} role="status">
+              Getting your order ready at Amazon’s checkout…
+            </p>
+          )}
+          {basket.checkout !== undefined && <CheckoutPanel checkout={basket.checkout} />}
+          {basket.sentAt !== null && basket.cartUrl !== null && basket.checkout === undefined && (
             <div style={{ marginTop: 10 }} data-testid="amazon-sent">
               <p style={{ margin: 0 }}>
                 {`Sent to Amazon ${sentAgo(basket.sentAt)}. Finish the order there.`}
@@ -209,9 +217,13 @@ export function BasketCard({ basket }: { basket: Basket }) {
               Empty the cart
             </Button>
           )}
-          <p style={{ ...muted, margin: '6px 0 0' }}>
-            Amazon shows its own page to confirm; nothing is bought here.
-          </p>
+          {basket.checkout === undefined && (
+            <p style={{ ...muted, margin: '6px 0 0' }}>
+              {acting
+                ? 'Silas takes the cart to Amazon’s checkout; only your Buy now places the order.'
+                : 'Amazon shows its own page to confirm; nothing is bought here.'}
+            </p>
+          )}
         </>
       )}
       {quiet !== null && (

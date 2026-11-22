@@ -46,6 +46,11 @@ import {
   basketChanged,
   basketClear,
   basketConfirm,
+  checkoutBuy,
+  checkoutCancel,
+  checkoutEdit,
+  checkoutUsual,
+  checkoutUsualView,
   basketSet,
   delivered,
   imported,
@@ -72,6 +77,17 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { amazonHost, CART_LIMIT, cartUrl, currencyOf, productUrl } from './cart.ts'
+import {
+  buyNow,
+  cancelCheckout,
+  checkoutReady,
+  currentCheckout,
+  editOnAmazon,
+  readyMessage,
+  setUsual,
+  startCheckout,
+  usualView,
+} from './checkout.ts'
 import { parseOrderCsv, type ParseResult } from './csv.ts'
 import { amazonGlance } from './glance.ts'
 import { historyView, readHistory, type HistoryView } from './history.ts'
@@ -226,6 +242,7 @@ const basketView = async (ctx: PluginContext, shop: Shop): Promise<Basket> => {
     cartUrl: sent.length === 0 ? null : cartUrl(shop.host, sent),
     estimate: estimateOf(out.filter((l) => l.state !== 'sent')),
     sentAt,
+    ...(await currentCheckout(ctx).then((c) => (c === null ? {} : { checkout: c }))),
   }
 }
 
@@ -281,7 +298,11 @@ const basketPut = (
  * The one gate (#1019): Amazon's add-to-cart link for the lines not yet sent (at most
  * CART_LIMIT), and those lines marked sent. Nothing is bought: the link opens Amazon's own page.
  */
-const confirmBasket = async (ctx: PluginContext, shop: Shop) => {
+const confirmBasket = async (
+  ctx: PluginContext,
+  shop: Shop,
+  via: 'widget' | 'silas' | 'telegram' = 'silas',
+) => {
   const before = await basketView(ctx, shop)
   const waiting = before.lines.filter((l) => l.state !== 'sent').slice(0, CART_LIMIT)
   const link = cartUrl(shop.host, waiting)
@@ -300,12 +321,36 @@ const confirmBasket = async (ctx: PluginContext, shop: Shop) => {
     )
   ctx.log.info({ lines: waiting.length }, 'cart confirmed')
   await basketWritten(ctx, shop)
+  const units = waiting.reduce((n, l) => n + l.quantity, 0)
+  const estimate = estimateOf(waiting)
+  // With acting on for the store (ADR-0054), Silas fills the cart and takes it to checkout; the
+  // owner then presses Buy now, Edit or Cancel. With it off, the link is the owner's, as before.
+  const checkout = await startCheckout(ctx, {
+    host: shop.host,
+    addUrl: link,
+    units,
+    estimate,
+    currency: currencyOf(shop.host),
+  })
+  // The Telegram message with the same buttons answers a confirm from the chat, never the body's.
+  if (checkout !== null && via !== 'widget') {
+    await ctx.alerts.raise(checkoutReady, String(checkout.id), readyMessage(checkout))
+  }
+  if (checkout !== null) await emitUpdated(ctx)
   return {
     cartUrl: link,
     lines: waiting.map((l) => ({ ...l, state: 'sent' as const })),
-    units: waiting.reduce((n, l) => n + l.quantity, 0),
-    estimate: estimateOf(waiting),
+    units,
+    estimate,
+    ...(checkout === null ? {} : { checkout }),
   }
+}
+
+/** After a press in the body: the Telegram message, if one was sent, says what happened. */
+const settled = async <V extends { id: number; line: string }>(ctx: PluginContext, view: V): Promise<V> => {
+  await ctx.alerts.resolve(checkoutReady, String(view.id), { text: `**Amazon:** ${view.line}` })
+  await emitUpdated(ctx)
+  return view
 }
 
 // --- Events ---------------------------------------------------------------------------------
@@ -684,7 +729,11 @@ const commandReply =
       }
       case 'confirm': {
         try {
-          const sent = await confirmBasket(ctx, await loadShop(ctx))
+          const sent = await confirmBasket(ctx, await loadShop(ctx), 'telegram')
+          if (sent.checkout !== undefined) {
+            // The message with Buy now, Edit and Cancel follows as its own.
+            return { text: `**Amazon:** ${sent.checkout.line}` }
+          }
           return {
             text: `**Amazon:** Sent ${plural(sent.units, 'item', 'items')} to Amazon's cart page. Finish the order there: ${sent.cartUrl}`,
           }
@@ -1120,7 +1169,21 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
         return { wishes: await openWishes(ctx, (await loadShop(ctx)).store) }
       }),
 
-      implement(basketConfirm, async (_input, ctx) => confirmBasket(ctx, await loadShop(ctx))),
+      implement(basketConfirm, async (input, ctx) =>
+        confirmBasket(ctx, await loadShop(ctx), input.via),
+      ),
+      // The owner's own presses (ADR-0054): none is a tool, none is automatable.
+      implement(checkoutBuy, async ({ id }, ctx) => settled(ctx, await buyNow(ctx, id))),
+      implement(checkoutEdit, async ({ id }, ctx) => settled(ctx, await editOnAmazon(ctx, id))),
+      implement(checkoutCancel, async ({ id }, ctx) =>
+        settled(ctx, await cancelCheckout(ctx, id)),
+      ),
+      implement(checkoutUsual, async (input, ctx) =>
+        setUsual(ctx, currencyOf((await loadShop(ctx)).host), input),
+      ),
+      implement(checkoutUsualView, async (_input, ctx) =>
+        usualView(ctx, currencyOf((await loadShop(ctx)).host)),
+      ),
 
       implement(importOrders, async ({ csv }, ctx) => {
         let parsed: ParseResult
@@ -1143,6 +1206,7 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
       }),
     ],
     events: [updated, imported, basketChanged, priceMoved, ordered, delivered],
+    alerts: [checkoutReady],
     jobs: [
       defineJob({
         name: 'amazon.readOrders',

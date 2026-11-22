@@ -574,6 +574,14 @@ describe('the page functions, on their own', () => {
     const page =
       '<input type="submit" name="placeYourOrder1" value="Place your order"><button id="b">Buy now</button>'
     expect(run(page, at('/x'), checkPlace, 'input', [], LISTS)).toMatchObject({ outcome: 'ok' })
+    // The portal's parser joins text runs with a space; the check takes spaces out on both sides.
+    const split = page + '<p class="t"><span>$</span><span>12.34</span></p>'
+    expect(
+      run(split, at('/x'), checkPlace, 'input', [{ selector: '.t', text: '$ 12.34' }], LISTS),
+    ).toMatchObject({ outcome: 'ok' })
+    expect(
+      run(split, at('/x'), checkPlace, 'input', [{ selector: '.t', text: '$ 12.35' }], LISTS),
+    ).toMatchObject({ outcome: 'changed' })
     expect(run(page, at('/x'), checkPlace, '#b', [], LISTS)).toMatchObject({
       outcome: 'not-a-place-control',
     })

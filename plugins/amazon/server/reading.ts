@@ -31,6 +31,8 @@ export interface SourceView {
   allowed: boolean
   /** Whether the owner turned drawn reading on for the store's host (ADR-0052). */
   drawn: boolean
+  /** Whether the owner let Silas click and type on the store's host (ADR-0054). */
+  acting: boolean
   /** Whether the extension is too old to read a drawn page: the owner presses Reload. */
   extensionOld: boolean
   /** Whether the owner paused the extension: nothing is read until they resume it there. */
@@ -78,6 +80,7 @@ export async function sourceView(ctx: PluginContext, store: string | null): Prom
     away: link.linked && link.away,
     allowed: store !== null && link.allowed.includes(store),
     drawn: store !== null && link.drawn.includes(store),
+    acting: store !== null && link.acting.includes(store),
     extensionOld: link.linked && link.extensionOld,
     paused: link.linked && link.paused,
     readAt,

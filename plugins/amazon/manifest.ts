@@ -63,6 +63,22 @@ export const manifest = defineManifest({
         .nullable()
         .default(null)
         .describe('Years of orders to read back, 1 to 10 (3 unless set)'),
+      // The owner's ceilings for Buy now (ADR-0054), in the store's currency: about 150 and 300
+      // US dollars there unless set (server/checkout.ts).
+      buyCeiling: z
+        .number()
+        .positive()
+        .max(1_000_000)
+        .nullable()
+        .default(null)
+        .describe('Most one Buy now order may cost, in the store currency'),
+      buyDayCeiling: z
+        .number()
+        .positive()
+        .max(1_000_000)
+        .nullable()
+        .default(null)
+        .describe('Most Buy now may spend in a day, in the store currency'),
     }),
     may: {
       'amazon.basketAdd': 'ask',

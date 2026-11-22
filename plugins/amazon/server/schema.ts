@@ -152,3 +152,37 @@ export const prices = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.asin, t.day] })],
 )
+
+/**
+ * The checkouts Silas reached for the owner's confirm (ADR-0054, #1048, #1049): how far the cart
+ * act got, the checkout check's marks and the total, and how it settled. Never an address, a card
+ * digit, a page or a selector: the check's address fingerprint and last four live in ctx.secrets.
+ * The ticket is the extension's hold, good for 15 minutes. Class: finance.
+ */
+export const checkouts = sqliteTable('amazon_checkouts', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  /** The store's host the act ran on. */
+  host: text('host').notNull(),
+  /** ready, stopped, placed, edited, cancelled or expired. */
+  state: text('state').notNull(),
+  /** The extension's hold for Buy now, Edit and Cancel, while ready. */
+  ticket: text('ticket'),
+  /** How many of the act's steps ran, and the code that stopped it. */
+  ran: integer('ran').notNull(),
+  stop: text('stop'),
+  /** What the owner confirmed: items, and about what they cost. */
+  units: integer('units').notNull(),
+  estimateMinor: integer('estimate_minor'),
+  currency: text('currency'),
+  /** What the checkout showed: its total and its count of items. */
+  totalMinor: integer('total_minor'),
+  count: integer('count'),
+  /** The check's marks: usual, differs, unknown or unlearned; matches, differs or unknown. */
+  cardCheck: text('card_check'),
+  addressCheck: text('address_check'),
+  countCheck: text('count_check'),
+  /** Amazon's order id, when the page after Buy now showed one. */
+  orderId: text('order_id'),
+  createdAt: text('created_at').notNull(),
+  settledAt: text('settled_at'),
+})

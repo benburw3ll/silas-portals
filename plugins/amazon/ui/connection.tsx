@@ -7,6 +7,7 @@ import { useAction } from '@silas/sdk/react'
 import { Button, Card, formatAge } from '@silas/ui'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { arriving, overview, refresh } from '../contract.ts'
+import { ActingLine, UsualSettings } from './checkout.tsx'
 import { ImportButton } from './import.tsx'
 import {
   DRAWN_SWITCH,
@@ -226,6 +227,20 @@ export function ConnectionPanel({ data, reload }: { data: Overview; reload?: () 
               {(state === 'connected' || state === 'closed') && extensionButton}
             </>
           )}
+        </Item>
+
+        <Item label="Checkout" testId="amazon-connection-acting">
+          <p style={word}>{s.linked && s.acting ? 'On' : 'Off'}</p>
+          <p style={line}>Let Silas click and type on Amazon</p>
+          <ActingLine
+            acting={s.linked && s.acting}
+            drawn={drawn}
+            button={(state === 'connected' || state === 'closed') && extensionButton}
+          />
+        </Item>
+
+        <Item label="Usual ones" testId="amazon-connection-usual">
+          <UsualSettings />
         </Item>
 
         <Item label="Last read" testId="amazon-connection-read">

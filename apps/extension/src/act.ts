@@ -414,7 +414,8 @@ export function typeInto(
 /**
  * Whether `place` may press `control` now: it is a place-order control (PLACE_IDS by id or name,
  * or PLACE_WORDS as its whole words), no sign-in shows, and every `expect` selector's text, with
- * its spaces folded, is exactly what the portal's check saw.
+ * its spaces taken out (the portal's parser joins text runs with one), is exactly what the
+ * portal's check saw.
  */
 export function checkPlace(
   control: string,
@@ -471,7 +472,8 @@ export function checkPlace(
     } catch {
       shown = null
     }
-    if (shown === null || fold(shown.textContent) !== fold(e.text)) return state('changed')
+    const bare = (t: string | null) => (t ?? '').replace(/\s+/g, '')
+    if (shown === null || bare(shown.textContent) !== bare(e.text)) return state('changed')
   }
   return state('ok')
 }

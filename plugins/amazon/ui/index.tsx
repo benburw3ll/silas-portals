@@ -152,7 +152,7 @@ function Tabbed({ data, page, reload }: { data: Overview; page: boolean; reload:
   const shop = (
     <>
       <ShoppingSection />
-      <BasketCard basket={data.basket} />
+      <BasketCard basket={data.basket} acting={data.source.acting} />
     </>
   )
   const orders = (

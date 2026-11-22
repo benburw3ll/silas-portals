@@ -16,6 +16,9 @@ import {
   basketAdd,
   basketConfirm,
   basketSet,
+  checkoutBuy,
+  checkoutUsual,
+  checkoutUsualView,
   importOrders,
   orderList,
   overview,
@@ -23,6 +26,7 @@ import {
   wishes,
   wishPick,
   type Basket,
+  type Checkout,
   type Order,
   type Source,
   type Usual,
@@ -95,6 +99,7 @@ const linked: Source = {
   away: false,
   allowed: true,
   drawn: true,
+  acting: false,
   extensionOld: false,
   paused: false,
   readAt: NOW.toISOString(),
@@ -863,5 +868,96 @@ describe('splitCsv', () => {
     const a2 = 'Amazon.com,111-1,B000000001\n'
     const pieces = splitCsv(header + a1 + b + a2, header.length + a1.length * 2)
     expect(pieces).toEqual([header + a1 + a2, header + b])
+  })
+})
+
+describe('the checkout in the body (ADR-0054)', () => {
+  const ready: Checkout = {
+    id: 3,
+    state: 'ready',
+    line: 'Your order is ready at Amazon’s checkout: Buy now, Edit or Cancel.',
+    checks: [
+      'First checkout: delivery to 12 Example Lane, the card ending in 4242. If these are your usual ones, press These are my usual ones.',
+      'It holds 3 items, as you confirmed.',
+    ],
+    passed: false,
+    canBuy: false,
+    whyNot: 'The check did not pass: press Edit to look at it on Amazon.',
+    learn: true,
+    total: { minor: 1234, currency: 'USD' },
+    units: 3,
+    count: 3,
+    cartUrl: 'https://www.amazon.com/gp/cart/view.html',
+    expiresAt: NOW.toISOString(),
+    at: NOW.toISOString(),
+  }
+  const usualView = (card: string | null) => ({
+    card,
+    address: card === null ? null : '12 Example Lane',
+    ceilings: { order: 150, day: 300, currency: 'USD', own: false },
+  })
+  const sentWith = (checkout: Checkout): Basket => ({
+    ...fullBasket,
+    lines: fullBasket.lines.map((l) => ({ ...l, state: 'sent' as const })),
+    cartUrl: CART,
+    estimate: null,
+    sentAt: NOW.toISOString(),
+    checkout,
+  })
+
+  it('shows the first checkout with its check, offers These are my usual ones, and Buy now waits', async () => {
+    const mock = core(overviewOf(sentWith(ready), { ...linked, acting: true }))
+      .handle(checkoutUsual, () => usualView('4242'))
+      .handle(checkoutUsualView, () => usualView(null))
+    show(mock)
+    const panel = await screen.findByTestId('amazon-checkout')
+    expect(panel.textContent).toContain('Your order is ready at Amazon’s checkout')
+    expect(within(panel).getByRole('list', { name: 'Checkout check' }).textContent).toContain(
+      'the card ending in 4242',
+    )
+    const buy = within(panel).getByRole('button', { name: 'Buy now · $12.34' })
+    expect((buy as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(panel).getByRole('button', { name: 'These are my usual ones' }))
+    await waitFor(() => {
+      expect(mock.calls.find((c) => c.action === 'amazon.checkoutUsual')?.input).toEqual({
+        learn: 3,
+      })
+    })
+    // A checkout that passed: Buy now is the owner's press.
+    cleanup()
+    client?.close()
+    const passed: Checkout = { ...ready, passed: true, canBuy: true, whyNot: null, learn: false }
+    const next = core(overviewOf(sentWith(passed), { ...linked, acting: true }))
+      .handle(checkoutBuy, () => ({ ...passed, state: 'placed' as const, line: 'Ordered.' }))
+      .handle(checkoutUsualView, () => usualView('4242'))
+    show(next)
+    fireEvent.click(await screen.findByRole('button', { name: 'Buy now · $12.34' }))
+    await waitFor(() => {
+      expect(next.calls.find((c) => c.action === 'amazon.checkoutBuy')?.input).toEqual({ id: 3 })
+    })
+  })
+
+  it('says in Connection whether Silas may take the cart to checkout, and changes the usual ones', async () => {
+    const mock = core(overviewOf(emptyBasket))
+      .handle(checkoutUsualView, () => usualView('4242'))
+      .handle(checkoutUsual, () => usualView('9876'))
+      .route('GET', '/v1/browser-link', () => linkView({ linked: true, connected: true }))
+    show(mock)
+    await openTab(/^Connection/)
+    const acting = await screen.findByTestId('amazon-connection-acting')
+    expect(acting.textContent).toContain('Off')
+    expect(acting.textContent).toContain('Let Silas click and type on Amazon')
+    expect(acting.textContent).toContain('a confirmed cart is then a link you open on Amazon')
+    const usual = await screen.findByTestId('amazon-usual')
+    expect(usual.textContent).toContain('Card ending in 4242 · 12 Example Lane')
+    fireEvent.change(within(usual).getByLabelText('Usual card’s last four digits'), {
+      target: { value: '9876' },
+    })
+    fireEvent.click(within(usual).getByRole('button', { name: 'Change the card' }))
+    await waitFor(() => {
+      expect(mock.calls.find((c) => c.action === 'amazon.checkoutUsual')?.input).toEqual({
+        card: '9876',
+      })
+    })
   })
 })

@@ -32,6 +32,7 @@ const view: Overview = {
     away: false,
     allowed: true,
     drawn: true,
+    acting: false,
     extensionOld: false,
     paused: false,
     readAt: '2026-04-02T07:20:00.000Z',
