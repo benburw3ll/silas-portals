@@ -110,8 +110,13 @@ async function startedOnce(name: string): Promise<Home> {
   const paths = resolvePaths(home)
   const db = new DatabaseSync(paths.db)
   try {
-    // The one row of status a portal keeps by itself from its first start, as Ring's does.
-    db.prepare("INSERT INTO ring_state (id, connection) VALUES (1, 'needs-setup')").run()
+    // The one row of status a portal keeps by itself from its first start, as Ring's does. Ring
+    // may have written it already before core stopped (it did once on a busy runner, PR #1058):
+    // either way the home has the row, with this value.
+    db.prepare(
+      "INSERT INTO ring_state (id, connection) VALUES (1, 'needs-setup') " +
+        "ON CONFLICT (id) DO UPDATE SET connection = 'needs-setup'",
+    ).run()
   } finally {
     db.close()
   }

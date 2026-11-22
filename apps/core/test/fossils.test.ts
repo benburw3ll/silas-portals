@@ -58,5 +58,7 @@ describe('the fossils migration', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
-  })
+    // It copies every earlier migration to disk first: on a runner busy with five other jobs
+    // that alone passed the default 5 s once (5,018 ms, PR #1058).
+  }, 20_000)
 })
