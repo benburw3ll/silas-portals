@@ -61,8 +61,8 @@ pub fn open_in_browser(url: &str) -> bool {
     done as isize > 32
 }
 
-/// Makes a window a tool window, out of the taskbar and Alt+Tab, once it is shown (the command
-/// bar, #504). Main thread only. Whether it took.
+/// Makes a window a tool window, out of the taskbar and Alt+Tab, once it is shown (the finding
+/// box, #505). Main thread only. Whether it took.
 pub fn tool_window(hwnd: Hwnd) -> bool {
     unsafe {
         let ex = GetWindowLongPtrW(h(hwnd), GWL_EXSTYLE) as u32;

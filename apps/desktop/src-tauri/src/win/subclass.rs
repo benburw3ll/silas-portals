@@ -6,7 +6,10 @@
 // The scene's windows are all owned by the scene window, so they stay above it and among
 // themselves the one sent to the bottom last is lowest. While the scene's hub is open, each time
 // it goes to the bottom the scene's other pinned windows go after it, so no tile, kept body or
-// the console covers the hub screen (#748).
+// the console covers the hub screen (#748). One pinned window may be lifted on top of every
+// window for a while (lift): the prompt while it is grown or has the focus (#974); it stays a
+// tool window, and goes back to the bottom when it is let down. One pinned window may have its
+// activation heard (watch_activation): the prompt's rule hears when it gains or loses the focus.
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::Sender;
@@ -14,11 +17,11 @@ use std::sync::mpsc::Sender;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, PostMessageW, SPI_SETWORKAREA, STYLESTRUCT,
-    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOWPOS, WM_ACTIVATE, WM_APP, WM_DISPLAYCHANGE,
-    WM_NCDESTROY, WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, HWND_TOPMOST, PostMessageW, SPI_SETWORKAREA,
+    STYLESTRUCT, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, WA_INACTIVE, WINDOWPOS, WM_ACTIVATE, WM_APP,
+    WM_DISPLAYCHANGE, WM_NCDESTROY, WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED,
+    WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 use super::{Hwnd, h};
@@ -26,6 +29,24 @@ use super::{Hwnd, h};
 const SUBCLASS_ID: usize = 0x5742;
 /// Posted to a widget to put it back at the bottom once the current change has finished.
 const WM_REBOTTOM: u32 = WM_APP + 0x57;
+/// Posted to the watched window (watch_activation) once its activation has changed: wparam 1 when
+/// it is the active window now, 0 when it is not.
+const WM_ACTIVATED: u32 = WM_APP + 0x58;
+/// The one window whose activation is heard, and what hears it (on the main thread, after the
+/// activation has finished), else None. Cleared when its window is destroyed.
+type Heard = (Hwnd, fn(Hwnd, bool));
+static WATCHED: Mutex<Option<Heard>> = Mutex::new(None);
+
+fn watched() -> Option<Heard> {
+    *WATCHED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Hears a pinned window's activation (the prompt, #974): `heard(hwnd, active)` runs on the main
+/// thread each time it becomes the active window or stops being it, a real activation change and
+/// never the page moving the focus inside it. One window at a time; the latest call wins.
+pub fn watch_activation(hwnd: Hwnd, heard: fn(Hwnd, bool)) {
+    *WATCHED.lock().unwrap_or_else(|e| e.into_inner()) = Some((hwnd, heard));
+}
 /// Set while a widget moves itself to the bottom, so that move doesn't post another one. Every
 /// widget window belongs to the main thread, so one flag covers them all.
 static REBOTTOMING: AtomicBool = AtomicBool::new(false);
@@ -33,6 +54,47 @@ static REBOTTOMING: AtomicBool = AtomicBool::new(false);
 static HUB: AtomicIsize = AtomicIsize::new(0);
 /// Every window pinned here and not yet destroyed (pin_to_desktop, WM_NCDESTROY).
 static PINNED: Mutex<Vec<Hwnd>> = Mutex::new(Vec::new());
+/// The one pinned window lifted on top of every window (lift), else 0: the subclass leaves its
+/// place in the z-order alone. Cleared when it is let down or destroyed.
+static LIFTED: AtomicIsize = AtomicIsize::new(0);
+
+fn lifted(hwnd: Hwnd) -> bool {
+    hwnd != 0 && LIFTED.load(Ordering::Relaxed) == hwnd
+}
+
+/// Lifts a pinned window on top of every window (`on`), out of the subclass's hold on the
+/// bottom, or lets it down to the bottom again, which drops its topmost flag. Still a tool window
+/// either way, and never activated. Main thread only. Whether it took.
+pub fn lift(hwnd: Hwnd, on: bool) -> bool {
+    unsafe {
+        if on {
+            LIFTED.store(hwnd, Ordering::Relaxed);
+            SetWindowPos(
+                h(hwnd),
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        } else {
+            let _ = LIFTED.compare_exchange(hwnd, 0, Ordering::Relaxed, Ordering::Relaxed);
+            // To the bottom, as every pinned window: a topmost window sent there loses the flag.
+            SetWindowPos(
+                h(hwnd),
+                HWND_BOTTOM,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        let topmost = GetWindowLongPtrW(h(hwnd), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
+        topmost == on
+    }
+}
 
 /// The windows to send to the bottom after `window` went there (#748): every other pinned window
 /// when it is the open hub, so they end up below it; none for any other window, so a window
@@ -89,15 +151,29 @@ unsafe extern "system" fn desktop_proc(
     _data: usize,
 ) -> LRESULT {
     unsafe {
+        // The watched window's activation changed: heard once the change has finished, before the
+        // rebottom the arm below posts, so a window lifted for it stays lifted.
+        if msg == WM_ACTIVATE && watched().is_some_and(|(w, _)| w == hwnd as Hwnd) {
+            let active = (wparam & 0xffff) as u32 != WA_INACTIVE;
+            PostMessageW(hwnd, WM_ACTIVATED, usize::from(active), 0);
+        }
         match msg {
+            WM_ACTIVATED => {
+                // Copied out first: what hears it moves the window, which comes back here.
+                if let Some((w, heard)) = watched().filter(|(w, _)| *w == hwnd as Hwnd) {
+                    heard(w, wparam != 0);
+                }
+                return 0;
+            }
             // Whoever changes the extended style (tao on show/hide, or anything else), the window
             // stays a tool window: no taskbar button, not in Alt+Tab or Task View.
             WM_STYLECHANGING if wparam as i32 == GWL_EXSTYLE => {
                 let s = &mut *(lparam as *mut STYLESTRUCT);
                 s.styleNew = (s.styleNew | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW;
             }
-            // Every move, resize, show or activation keeps the window at the bottom.
-            WM_WINDOWPOSCHANGING => {
+            // Every move, resize, show or activation keeps the window at the bottom, unless it is
+            // the one lifted on top (lift).
+            WM_WINDOWPOSCHANGING if !lifted(hwnd as Hwnd) => {
                 let p = &mut *(lparam as *mut WINDOWPOS);
                 p.hwndInsertAfter = HWND_BOTTOM;
                 p.flags &= !SWP_NOZORDER;
@@ -106,9 +182,13 @@ unsafe extern "system" fn desktop_proc(
             // window higher up. Afterwards, go back to the bottom, once the change has finished.
             // Without this, a widget raised while another app had the focus went above it in 3 of
             // 3 spike runs.
-            WM_WINDOWPOSCHANGED | WM_ACTIVATE if !REBOTTOMING.load(Ordering::Relaxed) => {
+            WM_WINDOWPOSCHANGED | WM_ACTIVATE
+                if !REBOTTOMING.load(Ordering::Relaxed) && !lifted(hwnd as Hwnd) =>
+            {
                 PostMessageW(hwnd, WM_REBOTTOM, 0, 0);
             }
+            // Posted before it was lifted: it stays on top.
+            WM_REBOTTOM if lifted(hwnd as Hwnd) => return 0,
             WM_REBOTTOM => {
                 REBOTTOMING.store(true, Ordering::Relaxed);
                 SetWindowPos(
@@ -132,6 +212,11 @@ unsafe extern "system" fn desktop_proc(
                     .unwrap_or_else(|e| e.into_inner())
                     .retain(|w| *w != me);
                 let _ = HUB.compare_exchange(me, 0, Ordering::Relaxed, Ordering::Relaxed);
+                let _ = LIFTED.compare_exchange(me, 0, Ordering::Relaxed, Ordering::Relaxed);
+                let mut w = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+                if w.is_some_and(|(at, _)| at == me) {
+                    *w = None;
+                }
             }
             WM_DISPLAYCHANGE => send(Event::DisplayChanged),
             WM_SETTINGCHANGE if wparam as u32 == SPI_SETWORKAREA => send(Event::DisplayChanged),

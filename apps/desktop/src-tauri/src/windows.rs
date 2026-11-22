@@ -1,6 +1,7 @@
 // The windows (ADR-0001, ADR-0010): the hub, and the scene's (ADR-0030, scene.rs), the only
 // desktop (ADR-0039): the scene window, its focus window and kept bodies (widget windows owned by
-// it), its slot windows and the scene's hub. No widget window opens on its own.
+// it), its slot windows, the prompt (bar.rs, #974) and the scene's hub. No widget window opens on
+// its own.
 // - Their pages come from core, through the app's own protocol (ui.rs, #204), or are the fallback
 //   page while core is down.
 // - Each window gets a token of its own from core, scoped to what it shows, in an init script
@@ -31,6 +32,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 };
 use webview2_com::ProcessFailedEventHandler;
 
+use crate::bar;
 use crate::config::Config;
 use crate::core_api::Core;
 use crate::layout;
@@ -1166,6 +1168,11 @@ fn reopen(app: &AppHandle, label: &str, exited: bool) {
         // hub, which the last arm below would make of any other label.
         if scene::card_slot(&label).is_some() {
             scene::reopen_card(&app, &label, crashed);
+            return;
+        }
+        // The prompt comes back as the prompt with a fresh token (#974), never as the hub.
+        if label == bar::BAR {
+            scene::reopen_prompt(&app, crashed);
             return;
         }
         if label == HUB && (scene_hub || scene::hub_open(&app)) {

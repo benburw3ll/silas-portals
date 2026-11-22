@@ -249,9 +249,10 @@ pub mod scene {
 
     /// The console (#695, docs/design/desktop-console.md section 5): a panel at the bottom left
     /// whose top line is the strip and whose body, while open, holds the rail and the pane a
-    /// portal's body opens in; the glance slots as tiles in rows of three above it. Its rectangle
-    /// never changes with the number of portals. scene.rs sends the parts to the page and sets the
-    /// window region from `console_region`.
+    /// portal's body opens in; the glance slots as tiles in rows of three above it; and under the
+    /// panel, its lowest part, the prompt's row (#974), the command bar's own window. Its
+    /// rectangle never changes with the number of portals. scene.rs sends the parts to the page
+    /// and sets the window region from `console_region`; bar.rs places the prompt.
     pub mod console {
         use super::super::{Monitor, Rect};
         use super::{
@@ -278,6 +279,12 @@ pub mod scene {
         pub const PER_ROW: usize = 3;
         /// The most tiles: four rows (ADR-0040; core answers at most twelve).
         pub const MAX_TILES: usize = 4 * PER_ROW;
+        /// The prompt (#974): a row the panel's width at the console's foot, SCENE_PAD above the
+        /// work area's bottom, with the panel PROMPT_GAP above it. Grown for a list or a result,
+        /// it is at most PROMPT_MAX_H tall, upward from the same bottom edge.
+        pub const PROMPT_H: f64 = 44.0;
+        pub const PROMPT_GAP: f64 = 8.0;
+        pub const PROMPT_MAX_H: f64 = 480.0;
 
         /// What the console is placed from.
         #[derive(Clone, Copy, Debug)]
@@ -291,7 +298,8 @@ pub mod scene {
 
         /// The console's own rects: what `rects()` sends as `console`. `panel` and `tiles` are
         /// where they are now; `strip`, `body`, `rail` and `pane` are always the open state's, so
-        /// the page can lay out before it opens.
+        /// the page can lay out before it opens. `prompt` is the prompt's row, open or closed: its
+        /// own window (bar.rs), never part of the scene window's region.
         #[derive(Clone, Debug, PartialEq)]
         pub struct ConsoleParts {
             pub panel: LRect,
@@ -300,14 +308,16 @@ pub mod scene {
             pub rail: LRect,
             pub pane: LRect,
             pub tiles: Vec<LRect>,
+            pub prompt: LRect,
             pub open: bool,
         }
 
         /// The console's placement: the scene's usual plan, with `gate` the panel now and
         /// `entered` the open panel, `interior` and each slot's body the pane, `slots` the tiles,
-        /// `zone` the open panel with its tiles (also while closed, so the hub screen and the
-        /// stage never move when it opens), `focus` and `collection` the stage on the hub screen,
-        /// no orbs and no labels; and the console's own parts.
+        /// `zone` the open panel with its tiles and the prompt's row (also while closed, so the
+        /// hub screen, the stage and the kept bodies never move when it opens, and nothing covers
+        /// the prompt), `focus` and `collection` the stage on the hub screen, no orbs and no
+        /// labels; and the console's own parts.
         #[derive(Clone, Debug, PartialEq)]
         pub struct ConsolePlan {
             pub plan: ScenePlan,
@@ -335,12 +345,17 @@ pub mod scene {
         pub fn place_console(input: &ConsoleInput) -> ConsolePlan {
             let work = &input.work;
             let width = PANEL_W.min(work.width - 2.0 * SCENE_PAD).max(0.0);
-            // The body takes 632, or what a short work area leaves under the tile rows; while
-            // that is under 360, the top row of tiles goes.
+            // The body takes 632, or what a short work area leaves under the tile rows and over
+            // the prompt's row; while that is under 360, the top row of tiles goes.
             let wanted = input.slots.min(MAX_TILES);
             let mut rows = wanted.div_ceil(PER_ROW);
             let room_h = |rows: usize| {
-                work.height - 2.0 * SCENE_PAD - STRIP_H - rows as f64 * (TILE_H + TILE_GAP)
+                work.height
+                    - 2.0 * SCENE_PAD
+                    - PROMPT_H
+                    - PROMPT_GAP
+                    - STRIP_H
+                    - rows as f64 * (TILE_H + TILE_GAP)
             };
             while rows > 0 && room_h(rows) < BODY_MIN_H {
                 rows -= 1;
@@ -349,7 +364,14 @@ pub mod scene {
             let body_h = BODY_H.min(room_h(rows)).max(0.0);
 
             let x = work.x + SCENE_PAD;
-            let bottom = work.bottom() - SCENE_PAD;
+            // The prompt is the lowest part; the panel stands PROMPT_GAP above it.
+            let prompt = LRect {
+                x,
+                y: work.bottom() - SCENE_PAD - PROMPT_H,
+                width,
+                height: PROMPT_H,
+            };
+            let bottom = prompt.y - PROMPT_GAP;
             let open_panel = LRect {
                 x,
                 y: bottom - STRIP_H - body_h,
@@ -384,7 +406,7 @@ pub mod scene {
             let open_tiles = tiles(x, width, open_panel.y, shown);
             let now_tiles = tiles(x, width, panel.y, shown);
 
-            let mut all = vec![open_panel];
+            let mut all = vec![open_panel, prompt];
             all.extend(open_tiles.iter().copied());
             let zone = bounding(&all);
             // No slot rail along the top: the hub screen may start 24 px under the work area's top.
@@ -418,14 +440,34 @@ pub mod scene {
                     rail,
                     pane,
                     tiles: now_tiles,
+                    prompt,
                     open: input.open,
                 },
             }
         }
 
+        /// The prompt grown to `height` logical px (#974): the row's bottom edge and width, at
+        /// least PROMPT_H and at most PROMPT_MAX_H tall, upward over the strip and the tiles, and
+        /// never higher than SCENE_PAD under the work area's top. Anything that is not a number
+        /// is the row.
+        pub fn prompt_at(work: &LRect, row: &LRect, height: f64) -> LRect {
+            let room = (row.bottom() - work.y - SCENE_PAD).max(PROMPT_H);
+            let h = if height.is_nan() {
+                PROMPT_H
+            } else {
+                height.clamp(PROMPT_H, PROMPT_MAX_H).min(room)
+            };
+            LRect {
+                y: row.bottom() - h,
+                height: h,
+                ..*row
+            }
+        }
+
         /// The console's window region: rectangles only, each tile and the panel (the strip
         /// alone while closed), and the stage while a body is open on it. A body window has
-        /// none. In physical px from the window's top-left.
+        /// none, and the prompt is its own window, never in it. In physical px from the window's
+        /// top-left.
         pub fn console_region(
             m: &Monitor,
             parts: &ConsoleParts,
@@ -558,8 +600,8 @@ pub mod scene {
         /// that doesn't fit the row it reaches starts the next. One that fits no fresh row
         /// either takes the room left at the end of an earlier row, under the row above it; one
         /// that fits nowhere, or has no size yet, is `None` (not shown), and the bodies after it
-        /// carry on. `zone` is the console's open panel with its tiles (`ScenePlan::zone`), the
-        /// same open or closed, so opening the console never moves them. Each size is capped by
+        /// carry on. `zone` is the console's open panel with its tiles and the prompt's row
+        /// (`ScenePlan::zone`), the same open or closed, so opening the console never moves them. Each size is capped by
         /// kept_cap: its portal's own, else KEPT_MAX_W by KEPT_MAX_H, never past the work area.
         /// The hub screen may cover them while it is open.
         pub fn place_kept(work: &LRect, zone: &LRect, sizes: &[KeptSize]) -> Vec<Option<LRect>> {
@@ -848,34 +890,40 @@ mod tests {
     fn the_console_has_the_design_pages_numbers_on_both_monitors() {
         let open = console_at(landscape(), 3, true);
         let c = &open.console;
-        assert_eq!(xywh(&c.panel), [24.0, 692.0, 880.0, 676.0]);
-        assert_eq!(xywh(&c.strip), [24.0, 692.0, 880.0, 44.0]);
-        assert_eq!(xywh(&c.body), [24.0, 736.0, 880.0, 632.0]);
-        assert_eq!(xywh(&c.rail), [24.0, 736.0, 224.0, 632.0]);
+        // The prompt (#974): the console's width, 44 tall, 24 px above the work area's bottom;
+        // the panel 8 px above it.
+        assert_eq!(xywh(&c.prompt), [24.0, 1324.0, 880.0, 44.0]);
+        assert_eq!(xywh(&c.panel), [24.0, 640.0, 880.0, 676.0]);
+        assert_eq!(c.panel.bottom(), c.prompt.y - 8.0);
+        assert_eq!(xywh(&c.strip), [24.0, 640.0, 880.0, 44.0]);
+        assert_eq!(xywh(&c.body), [24.0, 684.0, 880.0, 632.0]);
+        assert_eq!(xywh(&c.rail), [24.0, 684.0, 224.0, 632.0]);
         // The rest of the body, inside the panel's 1 px border on the right and bottom.
-        assert_eq!(xywh(&c.pane), [248.0, 736.0, 655.0, 631.0]);
+        assert_eq!(xywh(&c.pane), [248.0, 684.0, 655.0, 631.0]);
         let tiles: Vec<_> = c.tiles.iter().map(xywh).collect();
         assert_eq!(
             tiles,
             [
-                [24.0, 604.0, 288.0, 80.0],
-                [320.0, 604.0, 288.0, 80.0],
-                [616.0, 604.0, 288.0, 80.0]
+                [24.0, 552.0, 288.0, 80.0],
+                [320.0, 552.0, 288.0, 80.0],
+                [616.0, 552.0, 288.0, 80.0]
             ]
         );
         assert!(c.open);
         assert_eq!(open.plan.interior, c.pane);
         assert!(open.plan.orbs.is_empty() && open.plan.labels.is_empty());
+        // The zone holds the prompt's row, so nothing beside the console covers it.
+        assert_eq!(xywh(&open.plan.zone), [24.0, 552.0, 880.0, 816.0]);
 
         // Closed: the strip alone on the same bottom, the tiles moving with its top; the open
-        // state's parts unchanged.
+        // state's parts and the prompt unchanged.
         let shut = console_at(landscape(), 3, false);
         let s = &shut.console;
-        assert_eq!(xywh(&s.panel), [24.0, 1324.0, 880.0, 44.0]);
-        assert!(s.tiles.iter().all(|t| t.y == 1236.0));
+        assert_eq!(xywh(&s.panel), [24.0, 1272.0, 880.0, 44.0]);
+        assert!(s.tiles.iter().all(|t| t.y == 1184.0));
         assert_eq!(
-            (s.strip, s.body, s.rail, s.pane),
-            (c.strip, c.body, c.rail, c.pane)
+            (s.strip, s.body, s.rail, s.pane, s.prompt),
+            (c.strip, c.body, c.rail, c.pane, c.prompt)
         );
         assert!(!s.open);
         // The zone, the hub screen and the stage do not move when it opens.
@@ -884,13 +932,73 @@ mod tests {
         assert_eq!(xywh(&open.plan.screen), [928.0, 408.0, 1440.0, 960.0]);
 
         let tall = console_at(portrait(), 3, true);
-        assert_eq!(xywh(&tall.console.panel), [24.0, 1812.0, 880.0, 676.0]);
+        assert_eq!(xywh(&tall.console.panel), [24.0, 1760.0, 880.0, 676.0]);
+        assert_eq!(xywh(&tall.console.prompt), [24.0, 2444.0, 880.0, 44.0]);
         // Six slots make a second row 8 px above the first.
         let six = console_at(portrait(), 6, true);
         assert_eq!(six.console.tiles.len(), 6);
-        assert_eq!(six.console.tiles[0].y, 1724.0);
-        assert_eq!(xywh(&six.console.tiles[3]), [24.0, 1636.0, 288.0, 80.0]);
-        assert_eq!(xywh(&six.plan.screen), [24.0, 652.0, 1392.0, 960.0]);
+        assert_eq!(six.console.tiles[0].y, 1672.0);
+        assert_eq!(xywh(&six.console.tiles[3]), [24.0, 1584.0, 288.0, 80.0]);
+        assert_eq!(xywh(&six.plan.screen), [24.0, 600.0, 1392.0, 960.0]);
+    }
+
+    #[test]
+    fn the_prompt_is_the_lowest_part_inside_the_work_area_whatever_the_tiles() {
+        let wa = |width: f64, height: f64| LRect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        };
+        // Full, short and narrow work areas, with no tiles, one row and four.
+        for work in [landscape(), wa(1280.0, 600.0), wa(800.0, 1200.0)] {
+            for slots in [0, 3, 12] {
+                for open in [false, true] {
+                    let c = console_at(work, slots, open).console;
+                    let case = format!("{work:?} {slots} slots, open {open}");
+                    let p = c.prompt;
+                    assert!(p.inside(&work), "{case}: {p:?}");
+                    assert_eq!(p.bottom(), work.bottom() - 24.0, "{case}");
+                    assert_eq!((p.x, p.width, p.height), (c.panel.x, c.panel.width, 44.0));
+                    // Every other part is above it: the panel 8 px clear, the tiles over that.
+                    assert_eq!(c.panel.bottom(), p.y - 8.0, "{case}");
+                    for r in [c.panel, c.strip, c.body, c.rail, c.pane]
+                        .iter()
+                        .chain(&c.tiles)
+                    {
+                        assert!(r.bottom() <= p.y - 8.0, "{case}: {r:?} over the prompt");
+                    }
+                }
+            }
+        }
+        // The narrow one is the work area less 48, as the panel is.
+        assert_eq!(
+            console_at(wa(800.0, 1200.0), 3, true).console.prompt.width,
+            752.0
+        );
+    }
+
+    #[test]
+    fn the_prompt_grows_upward_from_its_row_to_at_most_480_and_stays_inside() {
+        let work = landscape();
+        let row = console_at(work, 3, false).console.prompt;
+        let at = |h: f64| xywh(&console::prompt_at(&work, &row, h));
+        assert_eq!(at(312.0), [24.0, 1368.0 - 312.0, 880.0, 312.0]);
+        // Clamped to the row and to 480; anything that is not a number is the row.
+        assert_eq!(at(10.0), xywh(&row));
+        assert_eq!(at(5000.0), [24.0, 1368.0 - 480.0, 880.0, 480.0]);
+        assert_eq!(at(f64::NAN), xywh(&row));
+        // A work area too short for 480: no higher than 24 under its top, never under the row.
+        let short = LRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 400.0,
+        };
+        let row = console_at(short, 0, false).console.prompt;
+        let grown = console::prompt_at(&short, &row, 480.0);
+        assert_eq!((grown.y, grown.bottom()), (24.0, 376.0));
+        assert!(grown.inside(&short));
     }
 
     #[test]
@@ -904,13 +1012,15 @@ mod tests {
                             let s = console_at(wa, slots, open);
                             let (p, c) = (&s.plan, &s.console);
                             let case = format!("{wa:?} {slots} slots, open {open}");
-                            let parts = [c.panel, c.strip, c.body, c.rail, c.pane, p.screen];
+                            let parts =
+                                [c.panel, c.strip, c.body, c.rail, c.pane, c.prompt, p.screen];
                             for r in parts.iter().chain(&c.tiles).chain([&p.focus]) {
                                 assert!(r.inside(&wa), "{case}: {r:?} leaves the work area");
                             }
-                            // The tiles, the strip, the rail and the pane: none over another.
+                            // The tiles, the strip, the rail, the pane and the prompt: none over
+                            // another.
                             let mut cells = c.tiles.clone();
-                            cells.extend([c.panel]);
+                            cells.extend([c.prompt, c.panel]);
                             if open {
                                 cells.pop();
                                 cells.extend([c.strip, c.rail, c.pane]);
@@ -948,21 +1058,22 @@ mod tests {
         assert_eq!(n.panel.width, 752.0);
         assert!((n.tiles[0].width - 736.0 / 3.0).abs() < 1e-9);
         assert_eq!(n.rail.width, 224.0);
-        // Short: the body takes what is left, then the top row goes while it is under 360.
+        // Short: the body takes what is left over the prompt's row (44 and its 8 px gap), then
+        // the top row goes while it is under 360.
         let s = console_at(wa(1280.0, 700.0), 6, true);
         assert_eq!(s.console.tiles.len(), 6);
-        assert_eq!(s.console.body.height, 700.0 - 48.0 - 44.0 - 176.0);
+        assert_eq!(s.console.body.height, 700.0 - 48.0 - 52.0 - 44.0 - 176.0);
         let s = console_at(wa(1280.0, 600.0), 6, true);
         assert_eq!(s.console.tiles.len(), 3);
-        assert_eq!(s.console.body.height, 600.0 - 48.0 - 44.0 - 88.0);
+        assert_eq!(s.console.body.height, 600.0 - 48.0 - 52.0 - 44.0 - 88.0);
         assert_eq!(s.plan.switched, 4);
         // The bottom row is the one kept, 8 px above the panel.
         let top = s.console.panel.y;
         assert!(s.console.tiles.iter().all(|t| t.y == top - 88.0));
         let s = console_at(wa(1280.0, 400.0), 3, true);
         assert!(s.console.tiles.is_empty());
-        assert_eq!(s.console.body.height, 400.0 - 48.0 - 44.0);
-        for r in [s.console.panel, s.console.pane] {
+        assert_eq!(s.console.body.height, 400.0 - 48.0 - 52.0 - 44.0);
+        for r in [s.console.panel, s.console.pane, s.console.prompt] {
             assert!(r.inside(&wa(1280.0, 400.0)));
         }
     }
@@ -979,7 +1090,7 @@ mod tests {
         assert_eq!(
             ys,
             [
-                604.0, 604.0, 604.0, 516.0, 516.0, 516.0, 428.0, 428.0, 428.0
+                552.0, 552.0, 552.0, 464.0, 464.0, 464.0, 376.0, 376.0, 376.0
             ]
         );
         let xs: Vec<f64> = nine.console.tiles.iter().map(|t| t.x).collect();
@@ -987,8 +1098,8 @@ mod tests {
         assert!(nine.console.tiles.iter().all(|t| t.width == 288.0));
         assert_eq!((nine.console.body.height, nine.plan.switched), (632.0, 0));
         let (twelve, ys) = rows(12);
-        assert_eq!(ys[9..], [340.0, 340.0, 340.0]);
-        assert_eq!(xywh(&twelve.console.tiles[11]), [616.0, 340.0, 288.0, 80.0]);
+        assert_eq!(ys[9..], [288.0, 288.0, 288.0]);
+        assert_eq!(xywh(&twelve.console.tiles[11]), [616.0, 288.0, 288.0, 80.0]);
         assert_eq!(
             (twelve.console.body.height, twelve.plan.switched),
             (632.0, 0)
@@ -1020,14 +1131,15 @@ mod tests {
                 c.plan.switched,
             )
         };
-        // Four rows while the body has 360 or more under them: 1000 tall leaves it 556 of 632.
-        assert_eq!(at(1000.0), (12, 1000.0 - 48.0 - 44.0 - 352.0, 0));
-        assert_eq!(at(804.0), (12, 360.0, 0));
+        // Four rows while the body has 360 or more under them and over the prompt's row (44 and
+        // its 8 px gap): 1000 tall leaves it 504 of 632.
+        assert_eq!(at(1000.0), (12, 1000.0 - 48.0 - 52.0 - 44.0 - 352.0, 0));
+        assert_eq!(at(856.0), (12, 360.0, 0));
         // A pixel less and the top row goes: nine tiles, the body back to what three rows leave,
         // and the last tile a switcher over the four views left.
-        assert_eq!(at(803.0), (9, 803.0 - 48.0 - 44.0 - 264.0, 4));
+        assert_eq!(at(855.0), (9, 855.0 - 48.0 - 52.0 - 44.0 - 264.0, 4));
         // Then the next: 600 tall keeps one row; the switcher shares its last place with ten.
-        assert_eq!(at(600.0), (3, 600.0 - 48.0 - 44.0 - 88.0, 10));
+        assert_eq!(at(600.0), (3, 600.0 - 48.0 - 52.0 - 44.0 - 88.0, 10));
         let c = console_at(
             LRect {
                 x: 0.0,
@@ -1175,8 +1287,8 @@ mod tests {
     #[test]
     fn kept_bodies_fill_a_row_right_of_the_console_then_a_row_above_it() {
         let (zone, at) = kept_at(landscape(), 3, &[(400.0, 300.0); 4]);
-        // The console: 880 wide from 24, its tiles from 604, its bottom at 1368.
-        assert_eq!(xywh(&zone), [24.0, 604.0, 880.0, 764.0]);
+        // The console: 880 wide from 24, its tiles from 552, its bottom (the prompt's) at 1368.
+        assert_eq!(xywh(&zone), [24.0, 552.0, 880.0, 816.0]);
         let at: Vec<[f64; 4]> = at.iter().map(|r| xywh(&r.expect("shown"))).collect();
         assert_eq!(
             at,
@@ -1185,7 +1297,7 @@ mod tests {
                 [1336.0, 1068.0, 400.0, 300.0],
                 [1752.0, 1068.0, 400.0, 300.0],
                 // 2168 + 400 passes 2536: the next row, 16 over the tiles, from the left.
-                [24.0, 288.0, 400.0, 300.0],
+                [24.0, 236.0, 400.0, 300.0],
             ]
         );
         // The same open or closed, so opening the console moves none of them.
@@ -1232,7 +1344,7 @@ mod tests {
                 [920.0, 1268.0, 656.0, 100.0],
                 [1592.0, 1268.0, 656.0, 100.0],
                 // Too wide for the first row: the row above the console's tiles.
-                [24.0, 488.0, 600.0, 100.0],
+                [24.0, 436.0, 600.0, 100.0],
                 // Too tall for that row or a third: the end of the first, under the tiles' top.
                 [2264.0, 768.0, 250.0, 600.0],
             ]
@@ -1260,7 +1372,7 @@ mod tests {
                     for slots in [0, 3, 6] {
                         let c = console_at(wa, slots, true);
                         let mut taken: Vec<LRect> = c.console.tiles.clone();
-                        taken.push(c.console.panel);
+                        taken.extend([c.console.panel, c.console.prompt]);
                         for sizes in sets {
                             let case = format!("{wa:?} {slots} slots, {} kept", sizes.len());
                             let (zone, at) = kept_at(wa, slots, sizes);

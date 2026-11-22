@@ -17,7 +17,7 @@ The Silas Portals web UI. Core serves its build (`apps/core/src/http/ui.ts`) and
   The old `#/widgets` and `#/assistant` land on Portals and Silas.
 
 - **`scene.html`:** the desktop console (ADR-0039, `docs/design/desktop-console.md`): the strip, the tiles, the rail and the pane, placed by the shell; in a browser it places itself.
-- **`bar.html`:** the command bar (#504): the portals' commands by typing, Silas on Ctrl+Enter.
+- **`bar.html`:** the prompt (#974, ADR-0049; #504's command bar): the row at the console's foot. A line after `/` runs a portal's command; any other line goes to Silas on Enter, and Shift+Enter is a new line. It asks its window for room through its title: `Prompt` is the row, `Prompt (<height>)` a taller window for a longer line or a result, `Prompt (close)` gives the keyboard back.
 - **`finding.html`:** the finding box (#505): one line that saves a finding with the shell's capture of its windows.
 - **`widget.html#/<plugin>`:** every widget page (a body in the console's pane, on the stage, on the hub screen, in a slot or kept open). It loads only that plugin's `plugins/<id>/ui/index.tsx`, from the generated `src/widgets.gen.ts` (`pnpm gen:plugins`).
 

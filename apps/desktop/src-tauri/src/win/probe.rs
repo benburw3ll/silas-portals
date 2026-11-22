@@ -11,7 +11,7 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GW_HWNDNEXT, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetWindow, GetWindowLongPtrW, GetWindowRect,
     GetWindowThreadProcessId, HWND_TOP, IsIconic, IsWindowVisible, SWP_NOMOVE, SWP_NOSIZE,
-    SetWindowLongPtrW, SetWindowPos, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    SetWindowLongPtrW, SetWindowPos, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 use super::{Hwnd, h};
@@ -51,6 +51,11 @@ pub fn is_tool_window(hwnd: Hwnd) -> bool {
 
 pub fn is_app_window(hwnd: Hwnd) -> bool {
     ex_style(hwnd) & WS_EX_APPWINDOW != 0
+}
+
+/// On top of every window: the grown prompt (#974, subclass::lift).
+pub fn is_topmost(hwnd: Hwnd) -> bool {
+    ex_style(hwnd) & WS_EX_TOPMOST != 0
 }
 
 pub fn is_visible(hwnd: Hwnd) -> bool {

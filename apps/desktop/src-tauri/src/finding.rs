@@ -1,7 +1,7 @@
 // The finding box (#505). The finding hotkey (shortcuts.rs: core's `hotkeys.finding`,
 // Super+Shift+F unless the owner picks others) first captures the Silas Portals desktop windows
 // that are showing (win/capture.rs): the scene window, the widget windows (a focus view is one) and
-// the slot windows, taken by their own handles, never the hub, the command bar or the box, never
+// the slot windows, taken by their own handles, never the hub, the prompt or the box, never
 // another app's window, never the monitor. The capture covers the gate monitor's work area (with
 // no scene, the monitor holding most of the widgets) with everything else transparent. Then it
 // opens a small window on finding.html, with no core token: Enter sends the line to
@@ -157,7 +157,7 @@ fn build(app: &AppHandle, n: u64) -> Result<WebviewWindow, String> {
 }
 
 /// This shell's own desktop windows that show: the scene, the widgets and the slots. Never the
-/// hub, the command bar or the box.
+/// hub, the prompt or the box.
 fn own_windows(app: &AppHandle) -> Vec<WebviewWindow> {
     app.webview_windows()
         .into_iter()

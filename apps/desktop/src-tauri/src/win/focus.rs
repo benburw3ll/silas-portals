@@ -3,13 +3,19 @@
 // self-test's simulated click, attaches to the foreground thread's input first, as a click does.
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
+    GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
 };
 
 use super::{Hwnd, h};
 
 pub fn foreground() -> Hwnd {
     unsafe { GetForegroundWindow() as Hwnd }
+}
+
+/// Whether a window handle still names a window (the prompt gives the focus back only to one
+/// that does, #974).
+pub fn exists(hwnd: Hwnd) -> bool {
+    hwnd != 0 && unsafe { IsWindow(h(hwnd)) != 0 }
 }
 
 /// Makes the window the foreground window, even past the foreground lock. Must run on the thread

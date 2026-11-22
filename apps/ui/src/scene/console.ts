@@ -7,6 +7,9 @@ import type { ConsoleRects } from './rects.ts'
 const PAD = 24
 const PANEL_W = 880
 export const STRIP_H = 44
+/** The prompt's row under the panel, and the gap above it (layout.rs `PROMPT_H`, `PROMPT_GAP`, #974). */
+export const PROMPT_H = 44
+const PROMPT_GAP = 8
 const BODY_H = 632
 const BODY_MIN_H = 360
 const RAIL_W = 224
@@ -26,12 +29,15 @@ export function consoleRects(
 ): ConsoleRects {
   const w = Math.max(0, Math.min(PANEL_W, width - 2 * PAD))
   const wanted = Math.min(slots, MAX_TILES)
-  const room = (rows: number) => height - 2 * PAD - STRIP_H - rows * (TILE_H + TILE_GAP)
+  const room = (rows: number) =>
+    height - 2 * PAD - PROMPT_H - PROMPT_GAP - STRIP_H - rows * (TILE_H + TILE_GAP)
   let rows = Math.ceil(wanted / PER_ROW)
   while (rows > 0 && room(rows) < BODY_MIN_H) rows--
   const shown = Math.min(wanted, rows * PER_ROW)
   const bodyH = Math.max(0, Math.min(BODY_H, room(rows)))
-  const bottom = height - PAD
+  // The prompt is the console's lowest part; the panel sits above it.
+  const prompt = { x: PAD, y: height - PAD - PROMPT_H, width: w, height: PROMPT_H }
+  const bottom = prompt.y - PROMPT_GAP
   const openPanel = { x: PAD, y: bottom - STRIP_H - bodyH, width: w, height: STRIP_H + bodyH }
   const strip = { ...openPanel, height: STRIP_H }
   const body = { ...openPanel, y: openPanel.y + STRIP_H, height: bodyH }
@@ -50,5 +56,5 @@ export function consoleRects(
     width: tileW,
     height: TILE_H,
   }))
-  return { panel, strip, body, rail, pane, tiles, open }
+  return { panel, strip, body, rail, pane, tiles, prompt, open }
 }

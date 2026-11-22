@@ -57,7 +57,7 @@ const shell: SceneShell = {
     }
     return ask('scene_enter', { page: hubPage, keyboard })
   },
-  // The console (#695): the shell opens or closes its body, and shows the command bar only while
+  // The console (#695): the shell opens or closes its body, and gives the prompt the keyboard only while
   // the owner's click has given the scene the foreground. With no shell, both do nothing.
   console: (open) => ask('scene_console', { open }),
   bar: () => ask('scene_bar'),

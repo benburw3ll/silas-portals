@@ -250,7 +250,7 @@ The owner, 2026-11-21: the command bar is buggy as a floating window; it should 
 - **The keyboard.** The owner's click in it, its hotkey or the strip's control gives it the focus; the hotkey again gives the focus back to the window that had it. No page and nothing Silas does can focus it. Losing the focus changes nothing in it.
 - **A slash line** lists the commands that match, and Enter runs the picked one. It never spends AI.
 - **Any other line** goes to Silas on Enter, under the caps; Shift+Enter is a new line. While Silas works the row says so and the field is read-only. The line stays after a failure and clears after a run that worked.
-- **A result** (the command list, a reply, a plan) opens upward from the row, over the strip and the tiles, to at most 480 px. Escape closes it and gives the focus back.
+- **A result** (the command list, a reply, a plan) opens upward from the row, over the strip and the tiles, to at most 480 px. Escape closes it and gives the focus back. The prompt is on top of other apps only while a result is open or it has the keyboard.
 - **A plan** is Silas's read-back and then every entry it would make, grouped under each portal's name: a ticked box, the action's label and its exact input. Nothing is saved yet. "Save <n>" is the one gold button and writes what is left ticked, with no AI; Ctrl+Enter is the same press, and Escape cancels the plan. A plan runs once, within 30 minutes.
 - **The console's tiles** can be changed from the prompt ("show my to-do list down here"): the plan shows the tiles in order with "new", "moved" or "removed", and Save applies it. Kept bodies, the rail's order, hotkeys and themes are not reachable from the prompt.
 

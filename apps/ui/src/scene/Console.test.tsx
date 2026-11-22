@@ -93,7 +93,7 @@ describe('the console (#697)', () => {
     expect(screen.queryByRole('region', { name: 'The gate' })).toBeNull()
     expect(document.querySelector('[data-shelf], [data-plate], button[aria-pressed]')).toBeNull()
     expect(screen.getByRole('region', { name: 'Overview' }).textContent).toContain('20 portals')
-    fireEvent.click(screen.getByRole('button', { name: 'Open the command bar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Type in the prompt' }))
     expect(shell.bar).toHaveBeenCalledOnce()
   })
 
@@ -286,8 +286,8 @@ describe('the console (#697)', () => {
     expect(screen.getByRole('button', { name: 'Close the console' }).title).toBe(
       'Close the console',
     )
-    expect(screen.getByRole('button', { name: 'Open the command bar' }).title).toBe(
-      "Command bar: type to run a portal's command",
+    expect(screen.getByRole('button', { name: 'Type in the prompt' }).title).toBe(
+      "The prompt is below: tell Silas about your day, or type / for a portal's command",
     )
   })
 
@@ -310,17 +310,19 @@ describe('the console (#697)', () => {
     expect(screen.queryByRole('region', { name: 'Portal B' })).toBeNull()
   })
 
-  it('names the command bar control with its keys, and where to change keys another app holds', async () => {
-    const bar = () => screen.getByRole('button', { name: 'Open the command bar' })
+  it('names the prompt control with its keys, and where to change keys another app holds', async () => {
+    const bar = () => screen.getByRole('button', { name: 'Type in the prompt' })
     renderConsole({ bar: { keys: 'Super+Shift+Space', state: 'ok' } })
     await waitFor(() => {
-      expect(bar().title).toBe("Command bar: type to run a portal's command (Win+Shift+Space)")
+      expect(bar().title).toBe(
+        "The prompt is below: tell Silas about your day, or type / for a portal's command (Win+Shift+Space)",
+      )
     })
     cleanup()
     renderConsole({ bar: { keys: 'Ctrl+Alt+K', state: 'taken' } })
     await waitFor(() => {
       expect(bar().title).toBe(
-        "Command bar: type to run a portal's command. Its keys, Ctrl+Alt+K, are held by another " +
+        "The prompt is below: tell Silas about your day, or type / for a portal's command. Its keys, Ctrl+Alt+K, are held by another " +
           "app: change them on the hub's Settings page.",
       )
     })

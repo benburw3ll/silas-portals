@@ -1,10 +1,21 @@
 // @vitest-environment jsdom
-// The command bar (#504) against a mock core: invented portals and words only.
+// The prompt (#974, #504's command bar) against a mock core: invented portals and words only.
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
-import { Bar, matching, NO_MATCH, type BarShell, type Command } from './Bar.tsx'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  Bar,
+  LINE_H,
+  matching,
+  MAX_LINES,
+  NO_MATCH,
+  OFFLINE,
+  PLACEHOLDER,
+  ROW_H,
+  type BarShell,
+  type Command,
+} from './Bar.tsx'
 
 const COMMANDS: Command[] = [
   {
@@ -17,11 +28,20 @@ const COMMANDS: Command[] = [
   { command: 'aglow', description: 'Says hello.', portal: 'zap', portalName: 'Example Lab' },
 ]
 
-function mockCore() {
+interface Mock {
+  /** Core is away: every request fails before it is answered. */
+  down?: boolean
+  /** What `/v1/commands/ask` answers; a Response to fail it. */
+  ask?: () => Response
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+function mockCore(mock: Mock = {}) {
   const calls: { path: string; body: unknown }[] = []
-  const json = (body: unknown) =>
-    new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
   const fetch: typeof globalThis.fetch = (input, init) => {
+    if (mock.down === true) return Promise.reject(new TypeError('fetch failed'))
     const path = new URL(input instanceof Request ? input.url : String(input)).pathname
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
     if (path === '/v1/commands') return Promise.resolve(json({ commands: COMMANDS }))
@@ -36,16 +56,16 @@ function mockCore() {
         }),
       )
     }
-    return Promise.resolve(json({ text: 'Purple, mostly.', usd: 0.0021, asks: 0 }))
+    return Promise.resolve(mock.ask?.() ?? json({ text: 'Purple, mostly.', usd: 0.0021, asks: 0 }))
   }
   return { client: new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch }), calls }
 }
 
-function show() {
-  const core = mockCore()
-  const asked: string[] = []
+function show(mock: Mock = {}) {
+  const core = mockCore(mock)
+  const asked: (number | null | 'close')[] = []
   const shell: BarShell = {
-    grow: (open) => asked.push(open ? 'open' : 'small'),
+    grow: (height) => asked.push(height),
     close: () => asked.push('close'),
   }
   render(
@@ -53,36 +73,51 @@ function show() {
       <Bar shell={shell} />
     </CoreProvider>,
   )
-  return { ...core, asked, field: screen.getByRole('textbox', { name: 'Command' }) }
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' })
+  return { ...core, asked, field }
 }
 
 const type = (field: HTMLElement, value: string) => {
   fireEvent.change(field, { target: { value } })
 }
 
-afterEach(cleanup)
+// jsdom lays nothing out: a text area's content is as tall as its lines, and a result as its
+// text's lines, so the heights the page asks for can be told apart.
+beforeEach(() => {
+  vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get').mockImplementation(function (
+    this: HTMLTextAreaElement,
+  ) {
+    return this.value.split('\n').length * LINE_H + 10
+  })
+  vi.spyOn(HTMLDivElement.prototype, 'scrollHeight', 'get').mockReturnValue(100)
+})
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 describe('matching', () => {
   it('ranks name prefix, name substring, description prefix, then description substring', () => {
     expect(matching(COMMANDS, '/glo').map((c) => c.command)).toEqual(['glow', 'aglow', 'zap'])
-    expect(matching(COMMANDS, 'says hi').map((c) => c.command)).toEqual(['aglow'])
+    expect(matching(COMMANDS, '/says hi').map((c) => c.command)).toEqual(['aglow'])
     expect(matching(COMMANDS, '  ')).toEqual([])
     expect(matching(COMMANDS, '/')).toEqual(COMMANDS)
   })
 })
 
-describe('the command bar', () => {
-  it('lists matches as the owner types and runs the picked one on Enter, with the arg', async () => {
+describe('the prompt', () => {
+  it('lists the matches of a slash line and runs the picked one on Enter, with the arg', async () => {
     const t = show()
-    expect(t.field.getAttribute('placeholder')).toBe(
-      'Type a command, or / to list them. Ctrl+Enter asks Silas',
-    )
-    type(t.field, 'glo  zorbulon')
+    expect(t.field.getAttribute('placeholder')).toBe(PLACEHOLDER)
+    // The row alone: nothing above it, and one line.
+    expect(t.asked).toEqual([null])
+    type(t.field, '/glo  zorbulon')
     const list = await screen.findByRole('list', { name: 'Matching commands' })
     expect(list.textContent).toContain('Example Portal')
     // A row's description is cut to one line, so the whole of it is the row's tooltip (#882).
     expect(within(list).getAllByRole('listitem')[0]?.title).toBe('Glows the zorbulon.')
-    expect(t.asked.at(-1)).toBe('open')
+    // The list opens upward: the row, a gap and the list's own height.
+    expect(t.asked.at(-1)).toBe(ROW_H + 8 + 100)
     // Down twice and Up once picks the second match, aglow.
     fireEvent.keyDown(t.field, { key: 'ArrowDown' })
     fireEvent.keyDown(t.field, { key: 'ArrowDown' })
@@ -98,18 +133,28 @@ describe('the command bar', () => {
     expect(screen.getByText('one').tagName).toBe('CODE')
     expect(screen.getByText('<b>raw</b>')).toBeTruthy()
     expect(document.querySelector('b')).toBeNull()
+    // The run worked, so the line is gone and the reply stays.
+    expect(t.field.value).toBe('')
+  })
 
-    // A reply's button runs its slash line.
-    fireEvent.click(screen.getByRole('button', { name: 'Dim' }))
+  it("runs a reply's button and keeps what is typed meanwhile", async () => {
+    const t = show()
+    type(t.field, '/glow 3')
+    await screen.findByRole('list', { name: 'Matching commands' })
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Dim' }))
     await waitFor(() => {
       expect(t.calls.at(-1)).toEqual({
         path: '/v1/commands/run',
         body: { command: 'glow', arg: 'dim 2' },
       })
     })
+    // An empty field under a reply runs nothing again.
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    expect(t.calls).toHaveLength(2)
   })
 
-  it('lists every command on a bare slash, runs a clicked row and shows the line that ran (#831)', async () => {
+  it('lists every command on a bare slash and runs a clicked row (#831)', async () => {
     const t = show()
     type(t.field, '/')
     await screen.findByRole('list', { name: 'Matching commands' })
@@ -117,7 +162,6 @@ describe('the command bar', () => {
     type(t.field, '')
     fireEvent.keyDown(t.field, { key: 'Enter' })
     expect(screen.queryByText(NO_MATCH)).toBeNull()
-    expect(screen.queryByText(/Loading the commands/)).toBeNull()
     expect(t.calls).toEqual([])
     type(t.field, '/')
     const list = await screen.findByRole('list', { name: 'Matching commands' })
@@ -136,41 +180,87 @@ describe('the command bar', () => {
     await waitFor(() => {
       expect(t.calls).toEqual([{ path: '/v1/commands/run', body: { command: 'zap', arg: '' } }])
     })
-    expect((t.field as HTMLInputElement).value).toBe('/zap')
-  })
-
-  it('runs the line shown again on Enter under a reply, whatever the arrows did there', async () => {
-    const t = show()
-    type(t.field, 'glow 3')
-    await screen.findByRole('list', { name: 'Matching commands' })
-    fireEvent.keyDown(t.field, { key: 'Enter' })
-    expect(await screen.findByText('Glowing')).toBeTruthy()
-    // The list is hidden under the reply, so the arrows have no row to move to.
-    fireEvent.keyDown(t.field, { key: 'ArrowDown' })
-    fireEvent.keyDown(t.field, { key: 'Enter' })
-    await waitFor(() => {
-      expect(t.calls).toHaveLength(2)
-    })
-    expect(t.calls.map((c) => c.body)).toEqual([
-      { command: 'glow', arg: '3' },
-      { command: 'glow', arg: '3' },
-    ])
-  })
-
-  it('asks Silas only on Ctrl+Enter, and Enter with no match says so', async () => {
-    const t = show()
-    // The list has loaded: a first word in no name or description matches nothing.
-    type(t.field, 'glo')
-    await screen.findByRole('list', { name: 'Matching commands' })
-    type(t.field, 'blorp colour?')
+    // A slash line no command matches says so, and never reaches Silas.
+    type(t.field, '/blorp')
     fireEvent.keyDown(t.field, { key: 'Enter' })
     expect(await screen.findByText(NO_MATCH)).toBeTruthy()
+    expect(t.calls).toHaveLength(1)
+  })
+
+  it('sends a line without a slash to Silas on Enter, and adds a line on Shift+Enter', async () => {
+    const t = show()
+    // The commands have loaded.
+    type(t.field, '/')
+    await screen.findByRole('list', { name: 'Matching commands' })
+    // "glows" is in two commands' descriptions: without a slash it lists and runs none.
+    type(t.field, 'glows the day was fine')
+    expect(screen.queryByRole('list', { name: 'Matching commands' })).toBeNull()
+    // Shift+Enter is the field's own new line: nothing is sent.
+    expect(fireEvent.keyDown(t.field, { key: 'Enter', shiftKey: true })).toBe(true)
     expect(t.calls).toEqual([])
-    fireEvent.keyDown(t.field, { key: 'Enter', ctrlKey: true })
+    expect(fireEvent.keyDown(t.field, { key: 'Enter' })).toBe(false)
+    // While Silas works the row says so and the field can't be changed.
+    expect(screen.getByRole('status').textContent).toBe('Silas is working…')
+    expect(t.field.readOnly).toBe(true)
     expect(await screen.findByText('Purple, mostly.')).toBeTruthy()
     expect(screen.getByText('Silas · $0.0021')).toBeTruthy()
-    expect(t.calls).toEqual([{ path: '/v1/commands/ask', body: { text: 'blorp colour?' } }])
+    expect(t.calls).toEqual([
+      { path: '/v1/commands/ask', body: { text: 'glows the day was fine' } },
+    ])
+    expect(t.field.value).toBe('')
+    expect(t.field.readOnly).toBe(false)
+    // Escape closes the answer and gives the keyboard back.
     fireEvent.keyDown(t.field, { key: 'Escape' })
-    expect(t.asked.at(-1)).toBe('close')
+    expect(screen.queryByText('Purple, mostly.')).toBeNull()
+    expect(t.asked.slice(-2)).toEqual(['close', null])
+  })
+
+  it('grows from one line to six, then scrolls, and asks its window for the room', () => {
+    const t = show()
+    const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${String(i)}`).join('\n')
+    expect(t.field.style.height).toBe(`${String(LINE_H + 12)}px`)
+    type(t.field, lines(3))
+    expect(t.field.style.height).toBe(`${String(3 * LINE_H + 12)}px`)
+    expect(t.field.style.overflowY).toBe('hidden')
+    // The window grows by the field's two more lines.
+    expect(t.asked.at(-1)).toBe(ROW_H + 2 * LINE_H)
+    type(t.field, lines(MAX_LINES))
+    expect(t.field.style.height).toBe(`${String(MAX_LINES * LINE_H + 12)}px`)
+    expect(t.field.style.overflowY).toBe('hidden')
+    // A seventh line and a twentieth leave it at six, scrolling.
+    for (const n of [MAX_LINES + 1, 20]) {
+      type(t.field, lines(n))
+      expect(t.field.style.height).toBe(`${String(MAX_LINES * LINE_H + 12)}px`)
+      expect(t.field.style.overflowY).toBe('auto')
+    }
+    expect(t.asked.at(-1)).toBe(ROW_H + (MAX_LINES - 1) * LINE_H)
+    type(t.field, '')
+    expect(t.asked.at(-1)).toBeNull()
+  })
+
+  it('keeps the line after a failure, so nothing typed is lost', async () => {
+    const t = show({
+      ask: () => json({ error: 'ai_cap_reached', message: 'The daily AI cap is reached.' }, 429),
+    })
+    type(t.field, 'a long day, typed once')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('The daily AI cap is reached.')
+    expect(t.field.value).toBe('a long day, typed once')
+    expect(t.field.readOnly).toBe(false)
+  })
+
+  it('says Offline with no core, and sends nothing', async () => {
+    const t = show({ down: true })
+    await waitFor(
+      () => {
+        expect(screen.getByRole('status').textContent).toBe(OFFLINE)
+      },
+      { timeout: 5000 },
+    )
+    type(t.field, 'still here')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    expect(t.calls).toEqual([])
+    expect(t.field.value).toBe('still here')
   })
 })
