@@ -157,6 +157,18 @@ export const Item = z.object({
   source: ItemSource,
   lastHuntAt: z.iso.datetime().nullable(),
   best: Offer.nullable().describe('The best offer its last hunt found, if any.'),
+  amazonNow: z
+    .object({
+      price: Money.describe("Amazon's price for one now, from the owner's Buy Again page."),
+      seenAt: z.iso.datetime(),
+      pct: z
+        .int()
+        .describe(
+          'How far it is from what the owner last paid on Amazon, in percent: negative is less.',
+        ),
+    })
+    .nullable()
+    .describe("Amazon's price now, once the Amazon portal said it moved; else null."),
 })
 export type Item = z.infer<typeof Item>
 
@@ -377,7 +389,7 @@ export const readReceipt = defineAction({
 // portal knows, and a capped look-up for the rest.
 
 /** Where a list price comes from: a hunt's find, what the owner last paid, or the last Amazon price. */
-export const PRICE_SOURCES = ['hunt', 'purchase', 'amazon'] as const
+export const PRICE_SOURCES = ['hunt', 'purchase', 'amazon', 'amazon-now'] as const
 /** A list price counts as fresh when it was seen within this many days. */
 export const FRESH_DAYS = 7
 /** The most quantity a list line takes. */
@@ -392,7 +404,7 @@ export const ListPrice = z.object({
   source: z
     .enum(PRICE_SOURCES)
     .describe(
-      'hunt: a hunt found it; purchase: what the owner last paid there; amazon: the last Amazon price.',
+      "hunt: a hunt found it; purchase: what the owner last paid there; amazon: the last price paid on Amazon; amazon-now: Amazon's price today, from the owner's Buy Again page in the last 7 days.",
     ),
   seenAt: z.iso.datetime().describe('When the price was seen or paid.'),
 })

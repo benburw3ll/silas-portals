@@ -11,6 +11,7 @@ import {
   foundMessage,
   waitingMessage,
 } from './alerts.ts'
+import { tellAmazonDrops } from './amazon-now.ts'
 import { syncAmazon } from './amazon.ts'
 import { bestOffer, rankOffers } from './money.ts'
 import { dueForHunt, markHunted, relearn } from './staples.ts'
@@ -192,6 +193,24 @@ export function queryOf(item: Item): string {
   return `${brand}${name}${size}`.slice(0, 300)
 }
 
+/**
+ * What a watched item's next hunt measures "cheaper" against: what the owner paid, or Amazon's
+ * price now when it rose above that (#1020), so the hunt beats what it costs today.
+ */
+export function baselineNow(item: Item): { price: Item['lastPrice']; store: string | null } {
+  const now = item.amazonNow
+  const paid = item.lastPrice
+  if (
+    now !== null &&
+    paid !== null &&
+    now.price.currency === paid.currency &&
+    now.price.minor > paid.minor
+  ) {
+    return { price: now.price, store: 'Amazon' }
+  }
+  return { price: paid, store: item.store }
+}
+
 /** Queues a quick hunt for each watched item that is due; answers how many. */
 export async function sweep(ctx: PluginContext): Promise<number> {
   const { huntsPerDay } = await ctx.alerts.options(cheaper)
@@ -202,7 +221,7 @@ export async function sweep(ctx: PluginContext): Promise<number> {
     await queueHunt(
       {
         query: queryOf(item),
-        baseline: { price: item.lastPrice, store: item.store, size: item.size },
+        baseline: { ...baselineNow(item), size: item.size },
         depth: 'quick',
         generics: true,
         askedVia: 'sweep',
@@ -235,12 +254,15 @@ export function huntJobs(deps: HuntDeps): JobDef[] {
   return [
     defineJob({
       name: 'deals.runHunts',
-      description: 'Runs the next queued hunt when the AI budget has room for it.',
+      description:
+        "Runs the next queued hunt when the AI budget has room for it, and sends the day's Amazon drops once.",
       schedule: '* * * * *',
       catchUp: false,
       quiet: true,
       run: async (ctx) => {
         await runNextHunt(deps, ctx)
+        // The day's Amazon drops, in one message once they settled (#1020).
+        await tellAmazonDrops(ctx)
       },
     }),
     defineJob({

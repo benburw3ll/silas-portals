@@ -1,11 +1,11 @@
 // The owner's products, from their order lines: every read of the basket, the usual products and
 // the overview starts from loadShop(). Reads through ctx.db only.
 import type { PluginContext } from '@silas/sdk'
-import { asc, desc, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, isNotNull, max, min, sql } from 'drizzle-orm'
 import type { Usual } from '../contract.ts'
 import { amazonHost, ordersHost, productUrl, STORES } from './cart.ts'
 import type { Product } from './match.ts'
-import { lines } from './schema.ts'
+import { lines, prices } from './schema.ts'
 /** Amazon's status for an order that never went out, in either spelling. */
 export const CANCELLED = new Set(['cancelled', 'canceled'])
 export const isCancelled = (status: string | null): boolean =>
@@ -90,6 +90,10 @@ export interface Shop {
   /** Products from lines that weren't cancelled, by ASIN. */
   bought: Map<string, Product>
   products: Product[]
+  /** A year before now, as a time: "the last 12 months" starts there. */
+  yearAgo: string
+  /** Today's prices from Buy Again and the lowest seen in a year (#1020). */
+  facts: Awaited<ReturnType<typeof priceFacts>>
 }
 
 /** The store the owner picked (the master's `store` want), as a host, or null. */
@@ -125,6 +129,8 @@ export const loadShop = async (ctx: PluginContext): Promise<Shop> => {
     images,
     bought,
     products: [...bought.values()],
+    yearAgo: new Date(ctx.now().getTime() - 365 * 86_400_000).toISOString(),
+    facts: await priceFacts(ctx),
   }
 }
 
@@ -137,10 +143,82 @@ export const toUsual = (shop: Shop, p: Product): Usual => ({
   lastPrice: price(p.lastPriceMinor, p.currency),
   url: productUrl(shop.host, p.asin),
   image: shop.images.get(p.asin) ?? null,
+  priceNow: shop.facts.now.get(p.asin) ?? null,
+  lowest: lowestOf(shop, p),
 })
+
+/**
+ * The lowest of what was paid and seen for a product in the last 12 months, in the currency of
+ * its last price (else of today's), or null when neither is known.
+ */
+export function lowestOf(shop: Shop, p: Product): { minor: number; currency: string } | null {
+  const currency = p.currency ?? shop.facts.now.get(p.asin)?.currency ?? null
+  if (currency === null) return null
+  const since = shop.yearAgo
+  const paid = shop.rows
+    .filter(
+      (r) =>
+        r.asin === p.asin &&
+        r.orderedAt >= since &&
+        !isCancelled(r.status) &&
+        r.currency === currency &&
+        r.unitPriceMinor !== null,
+    )
+    .map((r) => r.unitPriceMinor ?? 0)
+  const seen = (shop.facts.lowSeen.get(p.asin) ?? [])
+    .filter((l) => l.currency === currency)
+    .map((l) => l.minor)
+  const all = [...paid, ...seen]
+  return all.length === 0 ? null : { minor: Math.min(...all), currency }
+}
 
 /** Most orders first, then most units, then the newest. */
 export const mostBought = (products: readonly Product[]): Product[] =>
   [...products].sort(
     (a, b) => b.times - a.times || b.units - a.units || b.lastAt.localeCompare(a.lastAt),
   )
+
+const DAY_MS = 86_400_000
+/** How far back "the last 12 months" reaches. */
+const YEAR_DAYS = 365
+const dayBefore = (ctx: PluginContext, days: number) =>
+  ctx.dayOf(new Date(ctx.now().getTime() - days * DAY_MS))
+
+/** Each product's latest price with one shown, and the lowest seen in a year, for amazon.usual. */
+export async function priceFacts(ctx: PluginContext): Promise<{
+  now: Map<string, { minor: number; currency: string; seenAt: string }>
+  lowSeen: Map<string, { minor: number; currency: string }[]>
+}> {
+  const latest = ctx.db
+    .select({ asin: prices.asin, day: max(prices.day).as('latest_day') })
+    .from(prices)
+    .where(isNotNull(prices.priceMinor))
+    .groupBy(prices.asin)
+    .as('latest')
+  const rows = await ctx.db
+    .select({
+      asin: prices.asin,
+      minor: prices.priceMinor,
+      currency: prices.currency,
+      seenAt: prices.seenAt,
+    })
+    .from(prices)
+    .innerJoin(latest, and(eq(prices.asin, latest.asin), eq(prices.day, latest.day)))
+  const now = new Map<string, { minor: number; currency: string; seenAt: string }>()
+  for (const r of rows) {
+    if (r.minor !== null && r.currency?.length === 3) {
+      now.set(r.asin, { minor: r.minor, currency: r.currency, seenAt: r.seenAt })
+    }
+  }
+  const low = await ctx.db
+    .select({ asin: prices.asin, currency: prices.currency, minor: min(prices.priceMinor) })
+    .from(prices)
+    .where(and(gte(prices.day, dayBefore(ctx, YEAR_DAYS)), isNotNull(prices.priceMinor)))
+    .groupBy(prices.asin, prices.currency)
+  const lowSeen = new Map<string, { minor: number; currency: string }[]>()
+  for (const r of low) {
+    if (r.minor === null || r.currency?.length !== 3) continue
+    lowSeen.set(r.asin, [...(lowSeen.get(r.asin) ?? []), { minor: r.minor, currency: r.currency }])
+  }
+  return { now, lowSeen }
+}

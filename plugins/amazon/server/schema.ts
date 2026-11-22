@@ -109,3 +109,22 @@ export const wishes = sqliteTable('amazon_wishes', {
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })
+
+/**
+ * Today's price of what the owner buys (#1020), from their own Buy Again page, read once a day:
+ * one row per product per day, kept 400 days. A price the owner paid is not copied in: it is on
+ * the order line. Only products the owner bought. Class: finance.
+ */
+export const prices = sqliteTable(
+  'amazon_prices',
+  {
+    asin: text('asin').notNull(),
+    day: text('day').notNull(),
+    /** The price now in minor units, with its currency; null when the page showed none. */
+    priceMinor: integer('price_minor'),
+    currency: text('currency'),
+    inStock: integer('in_stock', { mode: 'boolean' }).notNull(),
+    seenAt: text('seen_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.asin, t.day] })],
+)

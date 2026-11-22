@@ -33,6 +33,17 @@ export const SELECTORS = {
   // "4.5 out of 5 stars", and the count of ratings beside it ("(1,234)", "1.2K").
   searchStars: 'i.a-icon-star-mini span.a-icon-alt',
   searchRatings: 'span.puis-normal-weight-text.s-underline-text',
+  // Buy Again: one grid cell per product (`gridCell-<ASIN>`); the hidden skeleton template and
+  // the recommendation tiles above the grid have no such id. Only the first batch is drawn on
+  // the server; the rest load by script, so a fetch reads what the page held.
+  buyAgainCell: 'div[id^=gridCell-]',
+  buyAgainAsin: 'div.almGridDesktopAsinInfoSummary[data-asin]',
+  buyAgainName: ['a[id^=title-] span.a-truncate-full', 'a[id^=title-]'],
+  buyAgainImage: 'div.a-dynamic-image-container img',
+  // A product that can go in the cart has its add-to-cart form; one out of stock has none.
+  buyAgainInStock: 'div.atc-faceout-container',
+  // Amazon's usual pagination, when a page has one (the Buy Again page seen had none).
+  nextPage: 'ul.a-pagination li.a-last a[href]',
 } as const
 
 /** The paths Amazon sends a fetch to when it wants a sign-in or a robot check. */
@@ -189,6 +200,52 @@ export function parseSearch(html: string, currency: string): SearchResult[] | nu
     })
   }
   return out
+}
+
+/** One product on the Buy Again page, with today's price. */
+export interface BuyAgainProduct {
+  asin: string
+  name: string
+  /** The price now in minor units of the store's currency, or null when the page showed none. */
+  priceMinor: number | null
+  inStock: boolean
+  imageSrc: string | null
+}
+
+/**
+ * The products on a Buy Again page, one per ASIN, and the next page's path when the page has
+ * one; null when the page isn't a Buy Again page.
+ */
+export function parseBuyAgain(
+  html: string,
+  currency: string,
+): { products: BuyAgainProduct[]; next: string | null } | null {
+  const doc = parseHtml(html)
+  const grid = first(doc, SELECTORS.buyAgainPage)
+  if (grid === null) return null
+  const products: BuyAgainProduct[] = []
+  const seen = new Set<string>()
+  for (const cell of all(grid, SELECTORS.buyAgainCell)) {
+    const info = first(cell, SELECTORS.buyAgainAsin)
+    const asin =
+      asinOf(info === null ? null : attr(info, 'data-asin')) ??
+      asinOf((attr(cell, 'id') ?? '').replace(/^gridCell-/, ''))
+    if (asin === null || seen.has(asin)) continue
+    const name = SELECTORS.buyAgainName.map((s) => text(first(cell, s))).find((n) => n !== '')
+    if (name === undefined) continue
+    seen.add(asin)
+    products.push({
+      asin,
+      name: cutText(name, NAME_CHARS),
+      priceMinor: priceIn(cell, currency),
+      inStock: has(cell, SELECTORS.buyAgainInStock),
+      imageSrc: imageOf(first(cell, SELECTORS.buyAgainImage)),
+    })
+  }
+  const href = attr(first(doc, SELECTORS.nextPage) ?? grid, 'href')
+  // A path on the same store only: never another host, nor a protocol-relative address.
+  const next = href !== null && href.startsWith('/') && !href.startsWith('//') ? href : null
+  return { products, next }
 }
 
 export { first, text }

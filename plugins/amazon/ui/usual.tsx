@@ -95,7 +95,9 @@ function Products({
             <div style={muted}>
               {`bought ${counted(p.times, 'time', 'times')}`}
               {p.lastPrice === null ? '' : ` · ${money(p.lastPrice)}`}
+              {p.priceNow === null ? '' : ` · ${money(p.priceNow)} now`}
             </div>
+            <PriceNow product={p} />
           </div>
           <Button
             aria-label={`Add ${p.name}`}
@@ -110,4 +112,22 @@ function Products({
       ))}
     </ul>
   )
+}
+
+/**
+ * Today's price against the last one paid: green with "12% less than last time" when lower,
+ * nothing when it is the same or higher (the price itself is on the line above).
+ */
+export function lessText(p: Usual): string | null {
+  const was = p.lastPrice
+  const now = p.priceNow
+  if (was === null || now?.currency !== was.currency || was.minor <= 0) return null
+  const pct = Math.round(((was.minor - now.minor) / was.minor) * 100)
+  return pct > 0 ? `${String(pct)}% less than last time` : null
+}
+
+function PriceNow({ product }: { product: Usual }) {
+  const less = lessText(product)
+  if (less === null) return null
+  return <div style={{ fontSize: 11, color: 'var(--wb-tone-good)' }}>{less}</div>
 }

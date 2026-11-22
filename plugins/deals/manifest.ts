@@ -24,10 +24,11 @@ export const manifest = defineManifest({
   ],
   scene: { glyph: 'scale' },
   // What the owner buys on Amazon, read through core (ADR-0026): the orders, after each import,
-  // and the last Amazon price of a list's thing. The To-do portal's shopping list: a line ticked
+  // and the last Amazon price of a list's thing; Amazon's price now when it moved, and the day's
+  // drops put in the Amazon cart on the owner's press. The To-do portal's shopping list: a line ticked
   // bought is a purchase, its name read from todo.shopping.
-  uses: ['amazon.orders', 'amazon.usual', 'todo.shopping'],
-  listens: ['amazon.imported', 'todo.itemBought'],
+  uses: ['amazon.orders', 'amazon.usual', 'amazon.basketAdd', 'todo.shopping'],
+  listens: ['amazon.imported', 'amazon.priceMoved', 'todo.itemBought'],
   // The portal master (ADR-0025). Hunting spends AI money, so starting one asks; nothing is ever
   // bought here: a deal is a link the owner opens.
   master: defineMaster({

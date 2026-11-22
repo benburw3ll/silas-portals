@@ -45,6 +45,8 @@ const broccoli: Usual = {
   lastPrice: { minor: 349, currency: 'USD' },
   url: 'https://www.amazon.com/dp/B0TEST0001',
   image: null,
+  priceNow: { minor: 307, currency: 'USD', seenAt: '2026-06-15T07:20:00.000Z' },
+  lowest: { minor: 307, currency: 'USD' },
 }
 const oatMilk: Usual = {
   asin: 'B0TEST0002',
@@ -55,6 +57,8 @@ const oatMilk: Usual = {
   lastPrice: null,
   url: 'https://www.amazon.com/dp/B0TEST0002',
   image: null,
+  priceNow: null,
+  lowest: null,
 }
 
 const emptyBasket: Basket = { lines: [], units: 0, cartUrl: null, estimate: null, sentAt: null }
@@ -351,9 +355,12 @@ describe('the Amazon body', () => {
     }))
     show(mock)
     await screen.findByText('Your cart is empty. Add from Buy again, or ask Silas.')
-    expect(screen.getByRole('list', { name: 'Bought most' }).textContent).toContain(
-      'bought 6 times · $3.49',
-    )
+    const most = screen.getByRole('list', { name: 'Bought most' })
+    expect(most.textContent).toContain('bought 6 times · $3.49 · $3.07 now')
+    // Lower than last time is green; the oat milk has no price now and says nothing.
+    const less = within(most).getByText('12% less than last time')
+    expect(less.style.color).toBe('var(--wb-tone-good)')
+    expect(within(most).getAllByText(/less than last time/)).toHaveLength(1)
     fireEvent.click(await screen.findByRole('button', { name: 'Add Synthetic oat milk' }))
     await waitFor(() => {
       expect(mock.calls.find((c) => c.action === 'amazon.basketAdd')?.input).toEqual({

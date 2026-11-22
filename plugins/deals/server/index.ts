@@ -34,6 +34,7 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { cheaper, found } from './alerts.ts'
+import { amazonDrop, notePriceMoved } from './amazon-now.ts'
 import { syncAmazon } from './amazon.ts'
 import { budgetOf, fits, huntCeilingUsd } from './budget.ts'
 import { runHunt } from './hunt.ts'
@@ -250,7 +251,7 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
         return { ...read, items: await withBest(read.items, ctx) }
       }),
     ],
-    alerts: [found, cheaper],
+    alerts: [found, cheaper, amazonDrop],
     listeners: [
       defineListener({
         topic: 'amazon.imported',
@@ -259,6 +260,14 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
         run: async (_event, ctx) => {
           const { added, removed } = await syncAmazon(ctx)
           if (added + removed > 0) await emitUpdated(ctx)
+        },
+      }),
+      defineListener({
+        topic: 'amazon.priceMoved',
+        description:
+          "Notes Amazon's price now on the item with that product, when the Amazon portal says it moved. Queues no hunt.",
+        run: async (event, ctx) => {
+          await notePriceMoved(event, ctx)
         },
       }),
       defineListener({

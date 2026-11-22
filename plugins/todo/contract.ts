@@ -379,8 +379,12 @@ export const ShopMoney = z.object({
 })
 export type ShopMoney = z.infer<typeof ShopMoney>
 
-/** Where a price comes from: a Deals hunt, what the owner last paid, or the last Amazon price. */
-export const SHOP_PRICE_SOURCES = ['hunt', 'purchase', 'amazon'] as const
+/** Where a price comes from: a Deals hunt, what the owner last paid, the last Amazon price paid, or Amazon's price today. */
+export const SHOP_PRICE_SOURCES = ['hunt', 'purchase', 'amazon', 'amazon-now'] as const
+
+/** Whether a price is Amazon's: the last paid there, or today's (#1020). */
+export const isAmazonPrice = (source: string | undefined): boolean =>
+  source === 'amazon' || source === 'amazon-now'
 
 /** A line's cheapest price, read from the Deals portal at the time: To-do keeps no prices. */
 export const ShopPrice = z.object({

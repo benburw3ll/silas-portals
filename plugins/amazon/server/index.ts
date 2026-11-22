@@ -8,6 +8,7 @@
 import {
   ActionError,
   defineCommand,
+  defineJob,
   definePlugin,
   implement,
   isImageBlobType,
@@ -50,6 +51,7 @@ import {
   importOrders,
   orders,
   overview,
+  priceMoved,
   refresh,
   shop as shopAction,
   updated,
@@ -76,6 +78,7 @@ import {
   listOrders,
 } from './orders.ts'
 import { minorDigits } from './pages.ts'
+import { readPrices } from './prices.ts'
 import type { FetchPicture } from './pictures.ts'
 import { sourceView, STOP_TEXT, type SourceView } from './reading.ts'
 import { basket as basketRows, lines, orders as orderRows, wishes as wishRows } from './schema.ts'
@@ -150,6 +153,8 @@ const lineOf = (
           lastPrice: null,
           url: productUrl(shop.host, r.asin),
           image: null,
+          priceNow: null,
+          lowest: null,
         }
       : toUsual(shop, p)
   const pick = picked.get(r.asin)
@@ -958,6 +963,12 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
             pages += 1
           }
         }
+        if (note === null) {
+          // Today's prices, when the daily read hasn't happened yet (#1020).
+          const read = await readPrices(ctx, shop, fetchPicture)
+          pages += read.pages
+          note = read.why
+        }
         if (pages === 0) note ??= 'Nothing to read now: new orders come from the export.'
         ctx.log.info({ pages }, 'refreshed')
         return { pages, source: await sourceOf(ctx, shop), note }
@@ -1104,7 +1115,19 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
         return { ...counted, orders: c.orders }
       }),
     ],
-    events: [updated, imported, basketChanged],
+    events: [updated, imported, basketChanged, priceMoved],
+    jobs: [
+      defineJob({
+        name: 'amazon.readPrices',
+        description:
+          "Reads today's prices of what the owner buys from their Buy Again page, through their browser: at most two pages, once a day, nothing with the browser closed.",
+        schedule: '20 7 * * *',
+        catchUp: true,
+        run: async (ctx) => {
+          await readPrices(ctx, await loadShop(ctx), fetchPicture)
+        },
+      }),
+    ],
     commands: [
       defineCommand({
         command: 'amazon',

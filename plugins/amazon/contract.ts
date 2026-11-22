@@ -9,7 +9,7 @@
 // search); the order pages don't, so orders come from the export until the owner decides how
 // those are read. The cart is never filled by the app: the basket becomes an Amazon add-to-cart
 // link, and the owner confirms on Amazon's own page. Nothing is ever bought here.
-import { defineAction, defineEvent } from '@silas/sdk'
+import { defineAction, defineEvent, EventId } from '@silas/sdk'
 import { z } from 'zod'
 
 /** An Amazon product id: ten letters and digits (a book's ISBN-10 counts). */
@@ -128,6 +128,15 @@ export const Usual = z.object({
   lastPrice: Price.describe('The price of one in the last order that had a price.'),
   url: z.url().describe("The product's page on Amazon."),
   image: PictureId,
+  priceNow: z
+    .object({
+      minor: z.int(),
+      currency: z.string().length(3),
+      seenAt: z.iso.datetime().describe('When the Buy Again page showed it.'),
+    })
+    .nullable()
+    .describe("Today's price on the owner's Buy Again page, when it was read; else null."),
+  lowest: Price.describe('The lowest price paid or seen in the last 12 months, or null.'),
 })
 export type Usual = z.infer<typeof Usual>
 
@@ -549,4 +558,22 @@ export const basketChanged = defineEvent({
     units: z.int().min(0),
     at: z.iso.datetime(),
   }),
+})
+
+export const priceMoved = defineEvent({
+  topic: 'amazon.priceMoved',
+  description:
+    'Sent when the Buy Again page shows a product the owner ordered at least twice in 12 months 10% or more under the last price paid (down) or 15% or more over it (up). Once per move: not again until the price moves 5 more points or the owner orders it. Ids, money and times only: amazon.usual has the name.',
+  payload: z.object({
+    asin: EventId,
+    wasMinor: z.int().describe('The last price paid for one, in minor units.'),
+    nowMinor: z.int().describe('The price now, in minor units.'),
+    currency: EventId.describe('The currency of both, such as USD.'),
+    pct: z
+      .int()
+      .describe('How far the price moved from the last paid, in percent: negative is down.'),
+    direction: z.enum(['down', 'up']),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
 })

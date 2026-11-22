@@ -605,6 +605,7 @@ function Coupon({ code }: { code: string }) {
 function ItemsCard({ timeZone }: { timeZone: string | undefined }) {
   const q = useQuery(items, {}, { refreshOn: [updated] })
   const setWatch = useAction(watchItem, { invalidates: [items, overview] })
+  const hunt = useAction(find, { invalidates: [items, overview] })
   const receipt = useReceipt()
   const rows = q.data?.items
   return (
@@ -631,6 +632,9 @@ function ItemsCard({ timeZone }: { timeZone: string | undefined }) {
               onWatch={(on) => {
                 setWatch.mutate({ name: item.name, watch: on })
               }}
+              onFind={() => {
+                hunt.mutate({ query: item.name, ...paidNow(item), generics: true })
+              }}
             />
           ))}
         </ul>
@@ -645,12 +649,57 @@ function ItemsCard({ timeZone }: { timeZone: string | undefined }) {
   )
 }
 
+/** What the owner pays now for an item, for a hunt: Amazon's price now when it is known. */
+function paidNow(item: Item): { paid?: number; currency?: string; store?: string } {
+  const p = item.amazonNow?.price ?? item.lastPrice
+  if (p === null) return {}
+  return {
+    paid:
+      p.minor /
+      10 **
+        (new Intl.NumberFormat('en', { style: 'currency', currency: p.currency }).resolvedOptions()
+          .maximumFractionDigits ?? 2),
+    currency: p.currency,
+    ...(item.amazonNow !== null ? { store: 'Amazon' } : {}),
+  }
+}
+
+/**
+ * Amazon's price now (#1020): "On Amazon now 8.49, 15% under what you paid" in green, or "On
+ * Amazon now 11.20, 18% more" plain with Look elsewhere, a hunt on the owner's press.
+ */
+function AmazonNow({ item, busy, onFind }: { item: Item; busy: boolean; onFind: () => void }) {
+  const now = item.amazonNow
+  if (now === null) return null
+  if (now.pct < 0) {
+    return (
+      <div style={{ ...muted, ...tone('good') }}>
+        On Amazon now {money(now.price)}, {String(-now.pct)}% under what you paid
+      </div>
+    )
+  }
+  return (
+    <div style={{ ...between, alignItems: 'center' }}>
+      <span style={muted}>
+        On Amazon now {money(now.price)}
+        {now.pct > 0 ? `, ${String(now.pct)}% more` : ''}
+      </span>
+      {now.pct > 0 && (
+        <Button disabled={busy} onClick={onFind}>
+          Look elsewhere
+        </Button>
+      )}
+    </div>
+  )
+}
+
 function ItemRow(props: {
   item: Item
   first: boolean
   timeZone: string | undefined
   busy: boolean
   onWatch: (on: boolean) => void
+  onFind: () => void
 }) {
   const { item, timeZone } = props
   const facts = [
@@ -674,6 +723,7 @@ function ItemRow(props: {
         />
       </div>
       {facts.length > 0 && <div style={muted}>{facts.join(' · ')}</div>}
+      <AmazonNow item={item} busy={props.busy} onFind={props.onFind} />
       {saves(best) && (
         <div style={chips}>
           <Chip tone="good">

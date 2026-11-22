@@ -4,7 +4,12 @@
 // bought: the basket is a link the owner confirms on Amazon. Logs carry counts and codes only.
 import { ActionError, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
-import { MAX_SHOP_QUANTITY, SHOP_PRICE_SOURCES, type ShopPrices } from '../contract.ts'
+import {
+  isAmazonPrice,
+  MAX_SHOP_QUANTITY,
+  SHOP_PRICE_SOURCES,
+  type ShopPrices,
+} from '../contract.ts'
 import { openShopRows, type ShopRow } from './shopping.ts'
 import { changed } from './store.ts'
 
@@ -152,7 +157,7 @@ export async function toAmazon(ctx: PluginContext): Promise<{
   cartUrl: string | null
 }> {
   const prices = await shopPrices(ctx)
-  const want = prices.lines.filter((l) => l.cheapest?.source === 'amazon').slice(0, MAX_BASKET)
+  const want = prices.lines.filter((l) => isAmazonPrice(l.cheapest?.source)).slice(0, MAX_BASKET)
   if (want.length === 0) return { added: [], unmatched: [], cartUrl: null }
   let out: unknown
   try {

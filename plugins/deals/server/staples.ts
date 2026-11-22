@@ -203,6 +203,24 @@ function toItem(row: ItemRow): Item {
     source: ItemSource.safeParse(row.source).data ?? 'manual',
     lastHuntAt: row.lastHuntAt,
     best: null,
+    amazonNow: amazonNowOf(row),
+  }
+}
+
+/** Amazon's price now, when the Amazon portal said it moved (#1020). */
+function amazonNowOf(row: ItemRow): Item['amazonNow'] {
+  if (
+    row.amazonNowMinor === null ||
+    row.amazonNowCurrency?.length !== 3 ||
+    row.amazonNowAt === null ||
+    row.amazonNowPct === null
+  ) {
+    return null
+  }
+  return {
+    price: { minor: row.amazonNowMinor, currency: row.amazonNowCurrency },
+    seenAt: row.amazonNowAt,
+    pct: row.amazonNowPct,
   }
 }
 
