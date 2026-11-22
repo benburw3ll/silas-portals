@@ -160,7 +160,12 @@ describe('amazon.wishPick and amazon.basketConfirm', () => {
     expect(basketConfirm.automatable).toBe(false)
     expect(basketConfirm.risk).toBe('money')
     expect(manifest.master?.may?.['amazon.basketConfirm']).toBe('ask')
-    expect(manifest.master?.nudges ?? []).toEqual([])
+    // Its one nudge (amazon.priceRose, #1039) only sends a message; no check-in runs a command.
+    const nudges = manifest.master?.nudges ?? []
+    expect(nudges.some((n) => 'checkIn' in n)).toBe(false)
+    expect(
+      nudges.flatMap((n) => ('ladder' in n ? (n.ladder ?? []) : [])).map((s) => s.kind),
+    ).toEqual(['message'])
   })
 })
 

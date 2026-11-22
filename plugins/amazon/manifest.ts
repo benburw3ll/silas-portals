@@ -72,5 +72,18 @@ export const manifest = defineManifest({
       // The one gate (#1019): never automatable, and its risk keeps Silas from offering auto.
       'amazon.basketConfirm': 'ask',
     },
+    // Ships off, as every nudge does; the owner turns it on (#1039). server/prices.ts starts it
+    // when the Buy Again page shows a rise worth amazon.priceMoved (bought twice in a year, 15%
+    // over the last price paid), at most once a day.
+    nudges: [
+      {
+        name: 'amazon.priceRose',
+        title: 'Something you buy costs more',
+        description:
+          'A quiet message when something bought twice in a year costs 15% more than last paid.',
+        text: 'Something you buy often costs more on Amazon today than you last paid. The Amazon portal’s Prices list says what and by how much.',
+        ladder: [{ kind: 'message', afterMinutes: 0, silent: true }],
+      },
+    ],
   }),
 })

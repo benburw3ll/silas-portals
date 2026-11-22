@@ -1,17 +1,21 @@
-// Today's prices (#1020) from the hand-written Buy Again page, with a fake browser and a fake
-// clock: the parser, one read a day of at most two pages, nothing with the browser closed, and
-// amazon.priceMoved once per move. Invented products and prices only.
-import type { ActionContract, PluginContext } from '@silas/sdk'
+// Today's prices (#1020, #1039) from the hand-written Buy Again page, with a fake browser and a
+// fake clock: the parser, the day's read (left open with nothing bought, read again once orders
+// add products, at most six pages a day going on through a long list), nothing with the browser
+// closed, amazon.priceMoved once per move, amazon.prices, the daily line and the rise nudge.
+// Invented products and prices only.
+import { masterProblems, type ActionContract, type PluginContext } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import type { z } from 'zod'
-import { importOrders, usual } from '../contract.ts'
+import { importOrders, prices as pricesAction, usual } from '../contract.ts'
+import { manifest } from '../manifest.ts'
 import { amazonPlugin } from '../server/index.ts'
 import { parseBuyAgain } from '../server/pages.ts'
-import { readPrices } from '../server/prices.ts'
+import { PRICE_PAGES, readPrices } from '../server/prices.ts'
 import { prices } from '../server/schema.ts'
 import { loadShop } from '../server/shop.ts'
+import { getState } from '../server/state.ts'
 import { fixture } from './fixtures.ts'
 
 const plugin = amazonPlugin({ fetchPicture: () => Promise.reject(new Error('no pictures here')) })
@@ -70,11 +74,11 @@ describe('parseBuyAgain', () => {
 })
 
 describe('amazon.readPrices', () => {
-  it('reads once a day, at most two pages, only what the owner bought, and nothing while away', async () => {
+  it('reads once a day, only what the owner bought, and nothing while away', async () => {
     const db = testDb(plugin.migrations)
     const day1 = await home(new Date('2026-04-02T07:20:00.000Z'), linked, db)
     await run(importOrders, { csv: CSV }, day1.ctx)
-    // With a next page every time, the read still stops at two.
+    // A next link that doesn't go on (page 2 names page 2 again) ends the list: two pages.
     const paged = await home(
       new Date('2026-04-02T07:20:00.000Z'),
       {
@@ -176,5 +180,128 @@ describe('amazon.readPrices', () => {
       priceNow: null,
       lowest: null,
     })
+  })
+})
+
+const HEADER =
+  'Website,Order ID,Order Date,Currency,Unit Price,ASIN,Quantity,Order Status,Product Name'
+
+// Twenty products bought once each, and a Buy Again list of twenty pages, one product a page.
+const ASINS = Array.from({ length: 20 }, (_, i) => `B0PRICE${String(i + 1).padStart(3, '0')}`)
+const MANY = [
+  HEADER,
+  ...ASINS.map(
+    (a) =>
+      `Amazon.com,111-0000009-0000009,2026-03-01T15:00:00Z,USD,3.00,${a},1,Closed,Synthetic ${a}`,
+  ),
+  '',
+].join('\n')
+const cell = (asin: string) =>
+  `<div id="gridCell-${asin}"><div class="almGridDesktopAsinInfoSummary" data-asin="${asin}"><a id="title-${asin}"><span class="a-truncate-full">Synthetic ${asin}</span></a><span class="a-price"><span class="a-offscreen">$3.10</span></span><div class="atc-faceout-container"></div></div></div>`
+const pageOf = (n: number) =>
+  `<html><body><div class="alm-grid-desktop-grid-container">${cell(ASINS[n - 1] ?? '')}</div>${
+    n < ASINS.length
+      ? `<ul class="a-pagination"><li class="a-last"><a href="/gp/buyagain?page=${String(n + 1)}">Next</a></li></ul>`
+      : ''
+  }</body></html>`
+const long: Browser = {
+  ...linked,
+  page: (url) => ({ url, html: pageOf(Number(new URL(url).searchParams.get('page') ?? '1')) }),
+}
+const pageUrl = (n: number) =>
+  n === 1
+    ? 'https://www.amazon.com/gp/buyagain'
+    : `https://www.amazon.com/gp/buyagain?page=${String(n)}`
+
+describe('the day’s price read (#1039)', () => {
+  it('leaves the day open with nothing bought, and reads again once orders add products', async () => {
+    const db = testDb(plugin.migrations)
+    const early = await home(new Date('2026-04-02T07:20:00.000Z'), linked, db)
+    expect(await readPrices(early.ctx, await loadShop(early.ctx), noPictures)).toEqual({
+      pages: 0,
+      why: null,
+    })
+    expect(early.fetched).toEqual([])
+    expect(await getState(early.ctx, 'pricesDay')).toBeNull()
+
+    // Minutes later the first order arrives: its product gets today's price.
+    const later = await home(new Date('2026-04-02T07:30:00.000Z'), linked, db)
+    await run(importOrders, { csv: [HEADER, CSV.split('\n')[5], ''].join('\n') }, later.ctx)
+    expect((await readPrices(later.ctx, await loadShop(later.ctx), noPictures)).pages).toBe(1)
+    const kept = async () =>
+      (await later.ctx.db.select({ asin: prices.asin }).from(prices)).map((r) => r.asin).sort()
+    expect(await kept()).toEqual(['B0EXAMPLE3'])
+    // Nothing new bought: today stays read.
+    expect((await readPrices(later.ctx, await loadShop(later.ctx), noPictures)).pages).toBe(0)
+    // An import adds products: today's prices are read once more.
+    await run(importOrders, { csv: CSV }, later.ctx)
+    expect((await readPrices(later.ctx, await loadShop(later.ctx), noPictures)).pages).toBe(1)
+    expect(await kept()).toEqual(['B0EXAMPLE1', 'B0EXAMPLE2', 'B0EXAMPLE3'])
+  })
+
+  it('goes on through a long list, at most six pages a day, so a week prices every product', async () => {
+    const db = testDb(plugin.migrations)
+    const seed = await home(new Date('2026-04-01T12:00:00.000Z'), long, db)
+    await run(importOrders, { csv: MANY }, seed.ctx)
+    const fetched: string[][] = []
+    for (let d = 0; d < 7; d += 1) {
+      const day = await home(new Date(Date.UTC(2026, 3, 2 + d, 7, 20)), long, db)
+      await readPrices(day.ctx, await loadShop(day.ctx), noPictures)
+      expect(day.fetched.length).toBeLessThanOrEqual(PRICE_PAGES)
+      fetched.push(day.fetched)
+    }
+    // Each day starts where the last stopped, and after the last page comes the first again.
+    expect(fetched[0]).toEqual([1, 2, 3, 4, 5, 6].map(pageUrl))
+    expect(fetched[1]).toEqual([7, 8, 9, 10, 11, 12].map(pageUrl))
+    expect(fetched[3]).toEqual([19, 20, 1, 2, 3, 4].map(pageUrl))
+    const kept = await db.selectDistinct({ asin: prices.asin }).from(prices)
+    expect(kept.map((r) => r.asin).sort()).toEqual(ASINS)
+  })
+
+  it('lists the moves rises first, counts the day’s rises in the daily line, and starts the nudge', async () => {
+    const db = testDb(plugin.migrations)
+    const fake = await home(new Date('2026-04-02T07:20:00.000Z'), linked, db)
+    await run(importOrders, { csv: CSV }, fake.ctx)
+    await readPrices(fake.ctx, await loadShop(fake.ctx), noPictures)
+    // The phone stand 9.99 to 11.99 (+20%); the soap 5.00 to 3.99 (-20%); the oat drink 2.49 to
+    // 2.19 (-12%).
+    const listed = await run(pricesAction, {}, fake.ctx)
+    expect(listed.today).toBe('2026-04-02')
+    expect(listed.moves.map((m) => [m.asin, m.direction, m.pct])).toEqual([
+      ['B0EXAMPLE2', 'up', 20],
+      ['B0EXAMPLE3', 'down', -20],
+      ['B0EXAMPLE1', 'down', -12],
+    ])
+    expect(listed.moves[0]).toMatchObject({
+      name: 'Example Phone Stand',
+      paid: { minor: 999, currency: 'USD' },
+      paidDay: '2026-03-01',
+      now: { minor: 1199, currency: 'USD' },
+      nowDay: '2026-04-02',
+      times: 2,
+      url: 'https://www.amazon.com/dp/B0EXAMPLE2',
+    })
+
+    expect(await plugin.knows?.dailyLine('2026-04-02', fake.ctx)).toBe(
+      '1 thing you buy costs more today.',
+    )
+    expect(await plugin.knows?.dailyLine('2026-04-03', fake.ctx)).toBeNull()
+
+    // The rise (bought twice, 20% up) starts the nudge, once for the day; core holds it while
+    // the owner has it off, as it ships.
+    expect(fake.nudgesStarted.map((n) => [n.nudge, n.key])).toEqual([['amazon.priceRose', 'rise']])
+    const master = manifest.master
+    if (master === undefined) throw new Error('no master')
+    expect(master.nudges?.map((n) => n.name)).toEqual(['amazon.priceRose'])
+    expect(
+      masterProblems('amazon', master, {
+        actions: plugin.actions.map((a) => ({
+          name: a.contract.name,
+          mutates: a.contract.mutates,
+        })),
+        commands: plugin.commands.map((c) => c.command),
+        events: plugin.events.map((e) => e.topic),
+      }),
+    ).toEqual([])
   })
 })
