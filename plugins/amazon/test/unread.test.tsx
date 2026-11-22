@@ -29,6 +29,7 @@ const read: Order = {
       quantity: 1,
       unitPrice: { minor: 349, currency: 'USD' },
       image: null,
+      url: null,
     },
   ],
 }
