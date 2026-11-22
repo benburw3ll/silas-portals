@@ -37,7 +37,7 @@ The portal no longer reads Amazon's order emails (ADR-0051 supersedes ADR-0047):
 
 ## The widget
 
-`ui/`, in the panel family: the counts and the date range, the basket with its amounts and **Open on Amazon to confirm**, the products bought most with **Add**, a search over what the owner has bought, the recent orders and **Import**. On the portal's full page the basket and the usual products sit beside the orders.
+`ui/`, in the panel family, one file per section (`docs/design/amazon.md` has the rules): the state line (when the browser last read, with **Refresh**; amber when Amazon wants a sign-in), **Arriving** (soonest first, a row opens the order), the cart (pictures, steppers, the "about" total and **Open on Amazon to confirm**), **Buy again** (the products bought most with **Add**, and a search over everything bought), **Orders** (by order, with All, Arriving, Delivered and Cancelled, a search, and Show more) and the **Set-up** fold, open only while the portal has nothing. With nothing imported or read, only Set-up shows. On the portal's full page: Arriving, the cart and Set-up on the left, Buy again and Orders on the right. The console tile says the attention text, what arrives today, the cart or the last order, in that order. Pictures come from the portal's own copies (`amazon.picture`), never from Amazon.
 
 ## Matching
 
@@ -47,18 +47,20 @@ The add-to-cart link is Amazon's add-to-cart form, `https://<store>/gp/aws/cart/
 
 ## Actions
 
-| Name                 | What                                                                                                                                                               |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `amazon.overview`    | Counts, the date range, when the order lines last changed, the 10 products bought most and the basket. A tool.                                                     |
-| `amazon.orders`      | The order lines, newest first, filtered by words in the name and by day, each with its order's status and days. A tool.                                            |
-| `amazon.arriving`    | The orders on the way, soonest first, with their status, expected day and products; `today` adds the ones delivered today. A tool.                                 |
-| `amazon.refresh`     | Reads the store's pages again through the owner's browser now, and answers where the reading stands. A tool, not automatable; `may: ask`.                          |
-| `amazon.usual`       | The owner's products matching a few words, best match and most bought first. A tool.                                                                               |
-| `amazon.basket`      | The basket and its add-to-cart link. A tool.                                                                                                                       |
-| `amazon.basketAdd`   | Adds wishes (`{ query, quantity }`) to the basket, each matched to the owner's usual product; returns the matches, the unmatched and the link. A tool; `may: ask`. |
-| `amazon.basketSet`   | Sets one product's amount; 0 takes it out. A tool; `may: ask`.                                                                                                     |
-| `amazon.basketClear` | Empties the basket. A tool; `may: ask`.                                                                                                                            |
-| `amazon.import`      | Imports one `Retail.OrderHistory` CSV's text. The widget's only; not a tool, not automatable.                                                                      |
+| Name                 | What                                                                                                                                                                                                                  |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `amazon.overview`    | Counts, the date range, when the order lines last changed, the 10 products bought most and the basket. A tool.                                                                                                        |
+| `amazon.orders`      | The order lines, newest first, filtered by words in the name and by day, each with its order's status and days. A tool.                                                                                               |
+| `amazon.arriving`    | The orders on the way, soonest first, with their status, expected day and products; `today` adds the ones delivered today. A tool.                                                                                    |
+| `amazon.orderList`   | Whole orders, newest first, each with its day, total, status, days, its page on the store and its products; by words, by status (`arriving`, `delivered`, `cancelled`, `all`) and `before` for the next page. A tool. |
+| `amazon.picture`     | A kept product picture's bytes. The widget's only; not a tool, not automatable.                                                                                                                                       |
+| `amazon.refresh`     | Reads the store's pages again through the owner's browser now, and answers where the reading stands. A tool, not automatable; `may: ask`.                                                                             |
+| `amazon.usual`       | The owner's products matching a few words, best match and most bought first. A tool.                                                                                                                                  |
+| `amazon.basket`      | The basket and its add-to-cart link. A tool.                                                                                                                                                                          |
+| `amazon.basketAdd`   | Adds wishes (`{ query, quantity }`) to the basket, each matched to the owner's usual product; returns the matches, the unmatched and the link. A tool; `may: ask`.                                                    |
+| `amazon.basketSet`   | Sets one product's amount; 0 takes it out. A tool; `may: ask`.                                                                                                                                                        |
+| `amazon.basketClear` | Empties the basket. A tool; `may: ask`.                                                                                                                                                                               |
+| `amazon.import`      | Imports one `Retail.OrderHistory` CSV's text. The widget's only; not a tool, not automatable.                                                                                                                         |
 
 ## Events
 

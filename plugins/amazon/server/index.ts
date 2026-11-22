@@ -10,6 +10,7 @@ import {
   defineCommand,
   definePlugin,
   implement,
+  isImageBlobType,
   needsSetup,
   NotSetUpError,
   READY,
@@ -22,6 +23,8 @@ import type { BatchItem } from 'drizzle-orm/batch'
 import {
   arriving,
   Asin,
+  orderList,
+  picture,
   basket,
   basketAdd,
   basketChanged,
@@ -43,7 +46,14 @@ import { manifest } from '../manifest.ts'
 import { amazonHost, cartUrl, ordersHost, productUrl, STORES } from './cart.ts'
 import { parseOrderCsv, type ParsedLine, type ParseResult } from './csv.ts'
 import { productTerms, rankUsual, type Product } from './match.ts'
-import { arrivingCount, deliveredOn, exportOrderWrites, listArriving } from './orders.ts'
+import {
+  arrivingCount,
+  arrivingOn,
+  deliveredOn,
+  exportOrderWrites,
+  listArriving,
+  listOrders,
+} from './orders.ts'
 import type { FetchPicture } from './pictures.ts'
 import { sourceView, STOP_TEXT, type SourceView } from './reading.ts'
 import { basket as basketRows, lines, orders as orderRows } from './schema.ts'
@@ -98,6 +108,7 @@ interface Row {
   status: string | null
   website: string | null
   orderedAt: string
+  image: string | null
 }
 
 /** Sums lines, newest first, per ASIN: the newest line gives the name, the newest priced one the price. */
@@ -139,6 +150,8 @@ interface Shop {
   host: string
   /** The store the browser reads: the one most orders came from, else the owner's pick, or null. */
   store: string | null
+  /** Each product's picture (a blob id), by ASIN. */
+  images: Map<string, string>
   /** Products from lines that weren't cancelled, by ASIN. */
   bought: Map<string, Product>
   products: Product[]
@@ -162,28 +175,33 @@ const loadShop = async (ctx: PluginContext): Promise<Shop> => {
       status: lines.status,
       website: lines.website,
       orderedAt: lines.orderedAt,
+      image: lines.image,
     })
     .from(lines)
     .orderBy(desc(lines.orderedAt), asc(lines.orderId), asc(lines.asin))
   const bought = aggregate(rows.filter((r) => !isCancelled(r.status)))
   const store = ordersHost(rows.map((r) => r.website)) ?? (await pickedStore(ctx))
+  const images = new Map<string, string>()
+  for (const r of rows) if (r.image !== null && !images.has(r.asin)) images.set(r.asin, r.image)
   return {
     rows,
     host: store ?? amazonHost([]),
     store,
+    images,
     bought,
     products: [...bought.values()],
   }
 }
 
-const toUsual = (host: string, p: Product): Usual => ({
+const toUsual = (shop: Shop, p: Product): Usual => ({
   asin: p.asin,
   name: p.name,
   times: p.times,
   units: p.units,
   lastAt: p.lastAt,
   lastPrice: price(p.lastPriceMinor, p.currency),
-  url: productUrl(host, p.asin),
+  url: productUrl(shop.host, p.asin),
+  image: shop.images.get(p.asin) ?? null,
 })
 
 /** Most orders first, then most units, then the newest. */
@@ -205,7 +223,8 @@ const basketView = async (ctx: PluginContext, shop: Shop): Promise<Basket> => {
   for (const r of rows) {
     const p = shop.bought.get(r.asin) ?? (everything ??= aggregate(shop.rows)).get(r.asin)
     if (p === undefined) continue
-    out.push({ ...toUsual(shop.host, p), quantity: r.quantity, query: r.query })
+    const usual = toUsual(shop, p)
+    out.push({ ...usual, quantity: r.quantity, query: r.query, price: usual.lastPrice })
   }
   return {
     lines: out,
@@ -462,7 +481,7 @@ const orderText = (items: readonly { name: string }[]): string => {
 const arrivingLines = async (ctx: PluginContext): Promise<string[]> => {
   const today = ctx.dayOf()
   const tomorrow = ctx.dayOf(new Date(ctx.now().getTime() + DAY_MS))
-  const open = await listArriving(ctx, false)
+  const open = await listArriving(ctx, false, amazonHost([]))
   const out: string[] = []
   for (const [day, word] of [
     [today, 'Arriving today'],
@@ -580,9 +599,10 @@ export function amazonPlugin() {
           importedAt: c.importedAt,
           top: mostBought(shop.products)
             .slice(0, OVERVIEW_TOP)
-            .map((p) => toUsual(shop.host, p)),
+            .map((p) => toUsual(shop, p)),
           basket: await basketView(ctx, shop),
           arriving: await arrivingCount(ctx),
+          arrivingToday: await arrivingOn(ctx, ctx.dayOf()),
           source: await sourceOf(ctx, shop),
           store: shop.store,
         }
@@ -609,7 +629,21 @@ export function amazonPlugin() {
         }
       }),
 
-      implement(arriving, async ({ today }, ctx) => ({ orders: await listArriving(ctx, today) })),
+      implement(arriving, async ({ today }, ctx) => ({
+        orders: await listArriving(ctx, today, (await loadShop(ctx)).host),
+      })),
+
+      implement(orderList, async (input, ctx) =>
+        listOrders(ctx, input, (await loadShop(ctx)).host),
+      ),
+
+      implement(picture, async ({ id }, ctx) => {
+        const blob = await ctx.blobs.get(id)
+        if (blob === null || !isImageBlobType(blob.type)) {
+          throw new ActionError('not_found', 'That picture is gone.', 404)
+        }
+        return { type: blob.type, data: Buffer.from(blob.data).toString('base64') }
+      }),
 
       implement(refresh, async (_input, ctx) => {
         const shop = await loadShop(ctx)
@@ -630,7 +664,7 @@ export function amazonPlugin() {
         if (shop.rows.length === 0) throw new NotSetUpError(IMPORT_STEP)
         const words = query.trim()
         const found = words === '' ? [] : rankUsual(words, shop.products, limit)
-        return { products: found.map((p) => toUsual(shop.host, p)) }
+        return { products: found.map((p) => toUsual(shop, p)) }
       }),
 
       implement(basket, async (_input, ctx) => basketView(ctx, await loadShop(ctx))),
@@ -653,7 +687,8 @@ export function amazonPlugin() {
             continue
           }
           const query = exact === undefined ? words : null
-          matched.push({ ...toUsual(shop.host, product), quantity: want.quantity, query })
+          const usual = toUsual(shop, product)
+          matched.push({ ...usual, quantity: want.quantity, query, price: usual.lastPrice })
           const prev = adds.get(product.asin)
           adds.set(product.asin, {
             name: product.name,

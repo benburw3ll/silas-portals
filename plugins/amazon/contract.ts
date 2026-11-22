@@ -70,29 +70,38 @@ export const OrderLine = z.object({
 })
 export type OrderLine = z.infer<typeof OrderLine>
 
-/** One product of an order on the way. */
+/** One product of an order. */
 export const ArrivingItem = z.object({
   asin: Asin,
   name: z.string(),
   quantity: z.int().min(1),
+  unitPrice: Price.describe('The price of one, when known.'),
   image: PictureId,
 })
 
-/** An order not yet delivered or cancelled. */
-export const ArrivingOrder = z.object({
-  orderId: z.string(),
+/** One order as a whole: its days, its total, where it stands and its products. */
+export const Order = z.object({
+  orderId: z.string().describe("Amazon's order id."),
+  orderedAt: z.iso.datetime().describe('When the order was placed, in UTC.'),
+  day: z.iso.date().describe("The owner's day the order was placed on."),
+  total: Price.describe('What the order cost in all, when the source had it.'),
   status: OrderStatus,
   expectedDay: z.iso
     .date()
     .nullable()
     .describe("The owner's day it is expected, when Amazon gave one."),
-  deliveredDay: z.iso
-    .date()
+  deliveredDay: z.iso.date().nullable().describe("The owner's day it came, when known."),
+  url: z
+    .url()
     .nullable()
-    .describe('The day it came: only on an order delivered today.'),
+    .describe("The order's own page on the owner's Amazon store, a link the owner opens."),
   items: z.array(ArrivingItem),
 })
-export type ArrivingOrder = z.infer<typeof ArrivingOrder>
+export type Order = z.infer<typeof Order>
+
+/** An order not yet delivered or cancelled (or, asked for, delivered today). */
+export const ArrivingOrder = Order
+export type ArrivingOrder = Order
 
 /** The owner's browser as the portal reads Amazon through it (ADR-0051). */
 export const Source = z.object({
@@ -118,6 +127,7 @@ export const Usual = z.object({
   lastAt: z.iso.datetime().describe('When it was last ordered.'),
   lastPrice: Price.describe('The price of one in the last order that had a price.'),
   url: z.url().describe("The product's page on Amazon."),
+  image: PictureId,
 })
 export type Usual = z.infer<typeof Usual>
 
@@ -125,6 +135,7 @@ export type Usual = z.infer<typeof Usual>
 export const BasketLine = Usual.extend({
   quantity: z.int().min(1).max(99).describe('How many go in the cart.'),
   query: z.string().nullable().describe('What the owner asked for, when the line came from words.'),
+  price: Price.describe('The price of one the estimate counts: the last price paid.'),
 })
 export type BasketLine = z.infer<typeof BasketLine>
 
@@ -176,6 +187,7 @@ export const overview = defineAction({
     top: z.array(Usual).describe('The most bought products, most first, at most 10.'),
     basket: Basket,
     arriving: z.int().min(0).describe('How many orders are on the way.'),
+    arrivingToday: z.int().min(0).describe('How many of them are expected today.'),
     source: Source,
     store: z
       .string()
@@ -195,6 +207,49 @@ export const arriving = defineAction({
     today: z.boolean().default(false).describe('Also the orders delivered today. Leave out.'),
   }),
   output: z.object({ orders: z.array(ArrivingOrder) }),
+})
+
+/** The Orders section's chips: what an order list keeps. */
+export const ORDER_FILTERS = ['all', 'arriving', 'delivered', 'cancelled'] as const
+
+export const orderList = defineAction({
+  name: 'amazon.orderList',
+  label: 'List whole orders',
+  description:
+    "Lists the owner's Amazon orders as whole orders, newest first: each with its day, total, status, expected and delivered day, its page on Amazon and its products with quantity and price. Filter by words in a product's name and by where the order stands. Use it to answer what an order held or cost; amazon.orders lists single lines.",
+  input: z.object({
+    query: z
+      .string()
+      .max(200)
+      .optional()
+      .describe('Words that must appear in one of the products\' names, such as "coffee".'),
+    status: z
+      .enum(ORDER_FILTERS)
+      .default('all')
+      .describe('arriving: on the way; delivered; cancelled (or returned); all.'),
+    before: z.iso
+      .datetime()
+      .optional()
+      .describe('Only orders placed before this time: the last one shown, for the next page.'),
+    limit: z.int().min(1).max(50).default(20).describe('The most orders to return.'),
+  }),
+  output: z.object({
+    orders: z.array(Order),
+    more: z.boolean().describe('Whether older orders match beyond the limit.'),
+  }),
+})
+
+export const picture = defineAction({
+  name: 'amazon.picture',
+  label: 'Show a product picture',
+  description: "A product picture the portal keeps, as base64 bytes. The widget's only.",
+  input: z.object({ id: z.string().regex(/^[0-9a-f]{64}$/) }),
+  output: z.object({
+    type: z.enum(['image/jpeg', 'image/png', 'image/gif', 'image/webp']),
+    data: z.base64(),
+  }),
+  tool: false,
+  automatable: false,
 })
 
 export const refresh = defineAction({

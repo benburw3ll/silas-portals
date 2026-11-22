@@ -1,10 +1,12 @@
-// What the owner usually buys: the most bought products with an Add each, and a search over
-// them (amazon.usual). Add puts one of that product in the basket by its ASIN.
+// Buy again: the products the owner bought most, each with its picture, "bought 6 times", the
+// last price and Add, and a search over everything ever bought (amazon.usual). Add puts one of
+// that product in the cart by its ASIN.
 import { useAction, useQuery } from '@silas/sdk/react'
 import { Button, Card } from '@silas/ui'
 import { useState } from 'react'
 import { basket, basketAdd, overview, usual, type Usual } from '../contract.ts'
 import { counted, money } from './format.ts'
+import { Picture } from './picture.tsx'
 import { grow, input, list, muted, name, row } from './shared.tsx'
 
 export function UsualCard({ top }: { top: Usual[] }) {
@@ -17,7 +19,7 @@ export function UsualCard({ top }: { top: Usual[] }) {
   }
   const unmatched = add.data?.unmatched ?? []
   return (
-    <Card title="Usual">
+    <Card title="Buy again">
       <form
         style={{ display: 'flex', gap: 6, marginBottom: 8 }}
         onSubmit={(e) => {
@@ -26,8 +28,8 @@ export function UsualCard({ top }: { top: Usual[] }) {
         }}
       >
         <input
-          aria-label="Search what you usually buy"
-          placeholder="Search what you buy"
+          aria-label="Search what you have bought"
+          placeholder="Search everything you bought"
           value={text}
           maxLength={200}
           style={input}
@@ -58,10 +60,14 @@ export function UsualCard({ top }: { top: Usual[] }) {
       {top.length === 0 ? (
         <p style={muted}>Nothing to show yet.</p>
       ) : (
-        <Products label="Most bought" products={top} busy={add.isPending} onAdd={onAdd} />
+        <Products label="Bought most" products={top} busy={add.isPending} onAdd={onAdd} />
       )}
       {unmatched.length > 0 && <p role="alert">Not in your orders: {unmatched.join(', ')}</p>}
-      {add.error !== null && <p role="alert">{add.error.message}</p>}
+      {add.error !== null && (
+        <p style={muted} role="status">
+          Couldn't add it: {add.error.message}
+        </p>
+      )}
     </Card>
   )
 }
@@ -81,12 +87,13 @@ function Products({
     <ul style={list} aria-label={label}>
       {products.map((p) => (
         <li key={p.asin} style={row}>
+          <Picture id={p.image} />
           <div style={grow}>
             <div style={name} title={p.name}>
               {p.name}
             </div>
             <div style={muted}>
-              {counted(p.times, 'order', 'orders')}
+              {`bought ${counted(p.times, 'time', 'times')}`}
               {p.lastPrice === null ? '' : ` · ${money(p.lastPrice)}`}
             </div>
           </div>

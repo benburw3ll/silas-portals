@@ -1,10 +1,10 @@
 // The import: the owner picks one or more "Your Orders" CSVs from Amazon's data export, and each
 // goes to amazon.import as text. A file over 4 MB goes in pieces, each with the header row, one
-// call per piece. With nothing imported yet the widget shows the setup card: how to get the file.
+// call per piece. The Set-up fold (setup.tsx) holds it, with how to get the file.
 import { useAction } from '@silas/sdk/react'
-import { Button, Card } from '@silas/ui'
+import { Button } from '@silas/ui'
 import { useRef, useState } from 'react'
-import { basket, importOrders, orders, overview } from '../contract.ts'
+import { arriving, basket, importOrders, orderList, orders, overview } from '../contract.ts'
 import { counted, PIECE_BYTES, splitCsv } from './format.ts'
 import { muted } from './shared.tsx'
 
@@ -12,7 +12,9 @@ type Note = { kind: 'busy' | 'done'; text: string } | { kind: 'error'; text: str
 
 /** The file input and its result line. `label` is the button's words. */
 export function ImportButton({ label }: { label: string }) {
-  const run = useAction(importOrders, { invalidates: [overview, orders, basket] })
+  const run = useAction(importOrders, {
+    invalidates: [overview, orders, orderList, arriving, basket],
+  })
   const picker = useRef<HTMLInputElement>(null)
   const [note, setNote] = useState<Note | null>(null)
 
@@ -79,19 +81,5 @@ export function ImportButton({ label }: { label: string }) {
           </p>
         ))}
     </div>
-  )
-}
-
-/** Nothing imported yet: how to get the file, and the button. */
-export function SetupCard() {
-  return (
-    <Card title="Import your orders" accent="info">
-      <p style={{ marginTop: 0 }}>
-        Amazon has no way to share your orders directly, so they come from its data export. On
-        Amazon, open Account, then Request your data, and ask for Your Orders. When the email
-        arrives, download and unzip it, then pick Retail.OrderHistory.1.csv here.
-      </p>
-      <ImportButton label="Import orders" />
-    </Card>
   )
 }

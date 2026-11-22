@@ -1,26 +1,31 @@
 // @vitest-environment jsdom
-// The Amazon widget against MockCore, with synthetic orders only: the setup state and an import,
-// the basket and its "Open on Amazon to confirm" link, Add from the usual products, and the CSV
-// splitter that sends a big export in pieces.
+// The Amazon body against MockCore, with synthetic orders only (invented products and order
+// ids): Set-up while nothing is in, Arriving soonest first with a delivered order's tick, an order
+// opening its lines, Orders by chip and by word, the cart's estimate and its link, Add from Buy
+// again, the state line, the console tile's line, and the CSV splitter.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { WidgetPageContext } from '@silas/ui'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import {
+  arriving,
   basketAdd,
   basketSet,
   importOrders,
-  orders,
+  orderList,
   overview,
   type Basket,
+  type Order,
+  type Source,
   type Usual,
 } from '../contract.ts'
 import { splitCsv } from '../ui/format.ts'
-import Widget from '../ui/index.tsx'
+import Widget, { compactLine } from '../ui/index.tsx'
+import { stateText } from '../ui/state.tsx'
 
 type Overview = z.input<(typeof overview)['output']>
 
@@ -35,6 +40,7 @@ const broccoli: Usual = {
   lastAt: '2026-06-01T15:00:00.000Z',
   lastPrice: { minor: 349, currency: 'USD' },
   url: 'https://www.amazon.com/dp/B0TEST0001',
+  image: null,
 }
 const oatMilk: Usual = {
   asin: 'B0TEST0002',
@@ -44,44 +50,81 @@ const oatMilk: Usual = {
   lastAt: '2026-05-20T15:00:00.000Z',
   lastPrice: null,
   url: 'https://www.amazon.com/dp/B0TEST0002',
+  image: null,
 }
 
 const emptyBasket: Basket = { lines: [], units: 0, cartUrl: null }
 const fullBasket: Basket = {
-  lines: [{ ...broccoli, quantity: 2, query: 'broccoli' }],
-  units: 2,
+  lines: [
+    { ...broccoli, quantity: 2, query: 'broccoli', price: broccoli.lastPrice },
+    { ...oatMilk, quantity: 1, query: null, price: null },
+  ],
+  units: 3,
   cartUrl: CART,
 }
 
-const reading = {
-  arriving: 0,
-  source: { linked: false, away: false, allowed: false, readAt: null, attention: null },
-  store: 'www.amazon.com',
+const linked: Source = {
+  linked: true,
+  away: false,
+  allowed: true,
+  readAt: NOW.toISOString(),
+  attention: null,
 }
+const unlinked: Source = { ...linked, linked: false, allowed: false, readAt: null }
 
-function overviewOf(basket: Basket): Overview {
+function overviewOf(basket: Basket, source: Source = linked): Overview {
   return {
     orders: 12,
     lines: 20,
     firstAt: '2025-03-02T10:00:00.000Z',
-    lastAt: '2026-06-01T15:00:00.000Z',
+    lastAt: '2026-06-11T12:00:00.000Z',
     importedAt: '2026-06-12T12:00:00.000Z',
     top: [broccoli, oatMilk],
     basket,
-    ...reading,
+    arriving: 2,
+    arrivingToday: 0,
+    source,
+    store: 'www.amazon.com',
   }
 }
 
 const empty: Overview = {
+  ...overviewOf(emptyBasket, unlinked),
   orders: 0,
   lines: 0,
   firstAt: null,
   lastAt: null,
   importedAt: null,
   top: [],
-  basket: emptyBasket,
-  ...reading,
+  arriving: 0,
+  store: null,
 }
+
+const order = (id: string, status: Order['status'], day: string | null, name: string): Order => ({
+  orderId: id,
+  orderedAt: '2026-06-10T15:00:00.000Z',
+  day: '2026-06-10',
+  total: { minor: 698, currency: 'USD' },
+  status,
+  expectedDay: status === 'delivered' ? null : day,
+  deliveredDay: status === 'delivered' ? day : null,
+  url: `https://www.amazon.com/gp/your-account/order-details?orderID=${id}`,
+  items: [
+    {
+      asin: 'B0TEST0003',
+      name,
+      quantity: 2,
+      unitPrice: { minor: 349, currency: 'USD' },
+      image: null,
+    },
+  ],
+})
+
+const ARRIVING = [
+  order('111-0000002-0000002', 'out-for-delivery', '2026-06-15', 'Synthetic phone stand'),
+  order('111-0000001-0000001', 'shipped', '2026-06-16', 'Synthetic dish soap'),
+  order('111-0000003-0000003', 'delivered', '2026-06-15', 'Synthetic paper towels'),
+]
 
 let client: CoreClient | undefined
 beforeEach(() => {
@@ -108,29 +151,15 @@ function show(mock: MockCore, page = false) {
 function core(start: Overview): MockCore {
   return new MockCore()
     .handle(overview, () => start)
-    .handle(orders, () => ({
-      lines: [
-        {
-          orderId: '111-0000001-0000001',
-          orderedAt: '2026-06-01T15:00:00.000Z',
-          day: '2026-06-01',
-          asin: broccoli.asin,
-          name: broccoli.name,
-          quantity: 2,
-          unitPrice: { minor: 349, currency: 'USD' },
-          status: 'Closed',
-          orderStatus: 'delivered' as const,
-          expectedDay: null,
-          deliveredDay: null,
-          image: null,
-        },
-      ],
-      total: 20,
+    .handle(arriving, () => ({ orders: ARRIVING }))
+    .handle(orderList, (input) => ({
+      orders: input.status === 'cancelled' ? [] : ARRIVING.slice(2, 3),
+      more: false,
     }))
 }
 
-describe('the Amazon widget', () => {
-  it('shows the setup state when nothing is imported, and imports a picked CSV', async () => {
+describe('the Amazon body', () => {
+  it('shows only Set-up, open, while nothing is in, and imports a picked CSV', async () => {
     const mock = core(empty).handle(importOrders, () => ({
       added: 2,
       updated: 1,
@@ -138,8 +167,11 @@ describe('the Amazon widget', () => {
       orders: 2,
     }))
     show(mock)
-    await screen.findByText('Import your orders')
-    expect(screen.getByRole('button', { name: 'Import orders' })).toBeTruthy()
+    const setup = await screen.findByTestId('amazon-setup')
+    expect((setup as HTMLDetailsElement).open).toBe(true)
+    expect(setup.textContent).toContain('Link a browser in Settings')
+    expect(screen.queryByRole('list')).toBeNull()
+    expect(screen.queryByText('Nothing on the way')).toBeNull()
     const csv = 'Order ID,ASIN\n111-0000001-0000001,B0TEST0001\n'
     fireEvent.change(screen.getByLabelText('Choose the orders CSV'), {
       target: { files: [new File([csv], 'Retail.OrderHistory.1.csv', { type: 'text/csv' })] },
@@ -150,20 +182,60 @@ describe('the Amazon widget', () => {
     ])
   })
 
-  it('lists the basket and opens its cart link on Amazon, and steps a line', async () => {
+  it('lists what is arriving soonest first, ticks a delivered order, and opens one', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    show(core(overviewOf(emptyBasket)))
+    const list = await screen.findByRole('list', { name: 'Arriving' })
+    const rows = within(list).getAllByRole('button')
+    expect(rows.map((r) => r.textContent)).toEqual([
+      'Synthetic phone standToday',
+      'Synthetic dish soapTomorrow',
+      'Synthetic paper towels✓ Delivered',
+    ])
+    expect((rows[0]?.lastElementChild as HTMLElement).style.color).toBe('var(--wb-tone-good)')
+    fireEvent.click(within(list).getByText('Synthetic dish soap'))
+    const lines = await screen.findByRole('list', { name: 'Order 111-0000001-0000001' })
+    expect(lines.textContent).toContain('2 × $3.49')
+    expect(screen.getByText('Total $6.98')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Open on Amazon' }))
+    expect(open).toHaveBeenCalledWith(
+      'https://www.amazon.com/gp/your-account/order-details?orderID=111-0000001-0000001',
+      '_blank',
+      'noopener',
+    )
+  })
+
+  it('filters Orders by chip and by a word', async () => {
+    const mock = core(overviewOf(emptyBasket))
+    show(mock, true)
+    await screen.findByRole('list', { name: 'Orders' })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelled' }))
+    await screen.findByText('No orders here.')
+    fireEvent.change(screen.getByLabelText('Search orders by product'), {
+      target: { value: 'towels' },
+    })
+    fireEvent.click(within(screen.getByRole('region', { name: 'Orders' })).getByText('Search'))
+    await waitFor(() => {
+      const asked = mock.calls.filter((c) => c.action === 'amazon.orderList').map((c) => c.input)
+      expect(asked).toContainEqual({ status: 'cancelled', limit: 20 })
+      expect(asked).toContainEqual({ status: 'cancelled', limit: 20, query: 'towels' })
+    })
+  })
+
+  it('shows the cart with its estimate, opens its link, and steps a line', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const mock = core(overviewOf(fullBasket)).handle(basketSet, () => emptyBasket)
     const { container } = show(mock, true)
-    const basket = await screen.findByRole('list', { name: 'Basket' })
-    expect(basket.textContent).toContain('Synthetic broccoli crowns')
-    expect(basket.textContent).toContain('Bought 6 times · $3.49 last')
+    const cart = await screen.findByRole('list', { name: 'Cart' })
+    expect(cart.textContent).toContain('Synthetic broccoli crowns')
+    expect(cart.textContent).toContain('$3.49 each')
+    expect(screen.getByTestId('amazon-estimate').textContent).toBe('about $6.98')
     expect(container.querySelector('[data-testid="amazon-columns"]')).not.toBeNull()
-    const list = await screen.findByRole('list', { name: 'Orders' })
-    expect(list.textContent).toContain('Jun 1, 2026 · Closed')
-    expect(list.textContent).toContain('2 × $3.49')
     fireEvent.click(screen.getByRole('button', { name: 'Open on Amazon to confirm' }))
     expect(open).toHaveBeenCalledWith(CART, '_blank', 'noopener')
     fireEvent.click(screen.getByRole('button', { name: 'One more Synthetic broccoli crowns' }))
+    // The press shows at once.
+    expect(screen.getByLabelText('Synthetic broccoli crowns: 3')).toBeTruthy()
     await waitFor(() => {
       expect(mock.calls.find((c) => c.action === 'amazon.basketSet')?.input).toEqual({
         asin: 'B0TEST0001',
@@ -172,24 +244,52 @@ describe('the Amazon widget', () => {
     })
   })
 
-  it('adds a usual product to the basket by its ASIN', async () => {
+  it('adds a product from Buy again by its ASIN', async () => {
     const mock = core(overviewOf(emptyBasket)).handle(basketAdd, () => ({
-      lines: [{ ...oatMilk, quantity: 1, query: oatMilk.asin }],
+      lines: [{ ...oatMilk, quantity: 1, query: oatMilk.asin, price: null }],
       unmatched: [],
-      basket: {
-        lines: [{ ...oatMilk, quantity: 1, query: oatMilk.asin }],
-        units: 1,
-        cartUrl: CART,
-      },
+      basket: emptyBasket,
     }))
     show(mock)
-    await screen.findByText('The basket is empty. Ask Silas: I need 5 broccoli.')
+    await screen.findByText('Your cart is empty. Add from Buy again, or ask Silas.')
+    expect(screen.getByRole('list', { name: 'Bought most' }).textContent).toContain(
+      'bought 6 times · $3.49',
+    )
     fireEvent.click(await screen.findByRole('button', { name: 'Add Synthetic oat milk' }))
     await waitFor(() => {
       expect(mock.calls.find((c) => c.action === 'amazon.basketAdd')?.input).toEqual({
         items: [{ query: 'B0TEST0002', quantity: 1 }],
       })
     })
+  })
+
+  it('says when it read, what Amazon wants, and that the browser is closed', async () => {
+    const now = NOW.getTime()
+    expect(stateText(linked, 'UTC', now)).toEqual({ text: 'Read just now', amber: false })
+    expect(
+      stateText({ ...linked, attention: 'Sign in to Amazon in your browser' }, 'UTC', now),
+    ).toEqual({ text: 'Sign in to Amazon in your browser', amber: true })
+    expect(
+      stateText({ ...linked, away: true, readAt: '2026-06-15T09:40:00.000Z' }, 'UTC', now),
+    ).toEqual({ text: 'Browser closed, showing what was read at 09:40', amber: false })
+    show(core(overviewOf(emptyBasket, { ...linked, attention: 'Amazon changed its pages' })))
+    const line = await screen.findByTestId('amazon-state')
+    expect((line.firstElementChild as HTMLElement).style.color).toBe('var(--wb-tone-warn)')
+  })
+})
+
+describe('compactLine', () => {
+  it('says the attention text, then arriving today, then the cart, then the last order', () => {
+    const base = overviewOf(fullBasket)
+    const at = (o: Overview) => compactLine(overview.output.parse(o), false, false, NOW.getTime())
+    const changed = { ...linked, attention: 'Amazon changed its pages' as const }
+    expect(at({ ...base, arrivingToday: 2, source: changed })).toEqual({
+      state: 'Amazon changed its pages',
+      tone: 'warn',
+    })
+    expect(at({ ...base, arrivingToday: 2 })).toEqual({ state: '2 arriving today', tone: 'good' })
+    expect(at(base)).toEqual({ state: 'Cart: 2 things', tone: 'info' })
+    expect(at(overviewOf(emptyBasket)).state).toMatch(/^Last order 4 ?d(ays?)? ago$/)
   })
 })
 

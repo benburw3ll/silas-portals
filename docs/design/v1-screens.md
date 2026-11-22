@@ -42,6 +42,7 @@ One line, 40 px tall, the full widget's width: a tone dot for the portal's state
 | Quit That | the longest streak, as "28 days"              | the first habit's amount today                    |
 | Gratitude | entries today, as "1 of 3"                    | the day streak                                    |
 | Usage     | the 5-hour window left, as "34%"              | "Resets 10:15 PM"                                 |
+| Amazon    | the state alone ([amazon.md](amazon.md))      | attention, arriving today, the cart, last order   |
 
 Every value comes from what the widget already fetches: no new endpoints. When a value has no data, the slot shows "--" (the `Stat` convention).
 

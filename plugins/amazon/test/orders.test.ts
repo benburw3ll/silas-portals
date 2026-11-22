@@ -11,7 +11,7 @@ import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import type { z } from 'zod'
-import { arriving, importOrders, overview } from '../contract.ts'
+import { arriving, importOrders, orderList, overview } from '../contract.ts'
 import { amazonPlugin, SET_UP_STEP } from '../server/index.ts'
 import { pageGood, readPage } from '../server/reading.ts'
 import { basket, lines, orders, state } from '../server/schema.ts'
@@ -146,7 +146,13 @@ describe('orders', () => {
       ['112-0000001-0000001', 'shipped', '2026-03-12'],
     ])
     expect(open.orders[0]?.items).toEqual([
-      { asin: 'B0EXAMPLE2', name: 'Example Phone Stand', quantity: 1, image: null },
+      {
+        asin: 'B0EXAMPLE2',
+        name: 'Example Phone Stand',
+        quantity: 1,
+        unitPrice: { minor: 249, currency: 'USD' },
+        image: null,
+      },
     ])
     const today = await run(arriving, { today: true }, fake.ctx)
     expect(today.orders.map((o) => [o.orderId, o.deliveredDay])).toEqual([
@@ -219,5 +225,86 @@ describe('the state and the browser', () => {
     await pageGood(fake.ctx)
     expect(await plugin.status?.(fake.ctx)).toEqual({ state: 'ready' })
     expect((await run(overview, {}, fake.ctx)).source.attention).toBeNull()
+  })
+})
+
+describe('amazon.orderList', () => {
+  /** Four orders, a day apart, the newest first: on the way, delivered, cancelled, delivered. */
+  const seeded = async () => {
+    const fake = home()
+    const at = (day: string) => `${day}T15:00:00.000Z`
+    const order = (id: string, day: string, status: string, store: string | null) => ({
+      ...browserOrder(id, status, null),
+      orderedAt: at(day),
+      day,
+      store,
+    })
+    await fake.ctx.db
+      .insert(orders)
+      .values([
+        order('113-0000004-0000004', '2026-03-04', 'shipped', 'www.amazon.co.uk'),
+        order('113-0000003-0000003', '2026-03-03', 'delivered', null),
+        order('113-0000002-0000002', '2026-03-02', 'cancelled', 'www.evil.example'),
+        order('113-0000001-0000001', '2026-03-01', 'delivered', 'www.amazon.com'),
+      ])
+    await fake.ctx.db
+      .insert(lines)
+      .values([
+        browserLine('113-0000004-0000004', 'B0EXAMPLE1', 'Example Oat Drink 1 L'),
+        browserLine('113-0000004-0000004', 'B0EXAMPLE2', 'Example Phone Stand'),
+        browserLine('113-0000003-0000003', 'B0EXAMPLE1', 'Example Oat Drink 1 L'),
+        browserLine('113-0000002-0000002', 'B0EXAMPLE3', 'Example Dish Soap'),
+        browserLine('113-0000001-0000001', 'B0EXAMPLE2', 'Example Phone Stand'),
+      ])
+    return fake
+  }
+  const ids = (out: { orders: { orderId: string }[] }) => out.orders.map((o) => o.orderId)
+
+  it('groups lines by order, newest first, and filters by status and by word', async () => {
+    const fake = await seeded()
+    const all = await run(orderList, {}, fake.ctx)
+    expect(ids(all)).toEqual([
+      '113-0000004-0000004',
+      '113-0000003-0000003',
+      '113-0000002-0000002',
+      '113-0000001-0000001',
+    ])
+    expect(all.orders[0]?.items.map((i) => i.name)).toEqual([
+      'Example Oat Drink 1 L',
+      'Example Phone Stand',
+    ])
+    expect(all.orders[0]?.total).toEqual({ minor: 499, currency: 'USD' })
+    expect(ids(await run(orderList, { status: 'arriving' }, fake.ctx))).toEqual([
+      '113-0000004-0000004',
+    ])
+    expect(ids(await run(orderList, { status: 'delivered' }, fake.ctx))).toEqual([
+      '113-0000003-0000003',
+      '113-0000001-0000001',
+    ])
+    expect(ids(await run(orderList, { status: 'cancelled' }, fake.ctx))).toEqual([
+      '113-0000002-0000002',
+    ])
+    expect(ids(await run(orderList, { query: 'phone' }, fake.ctx))).toEqual([
+      '113-0000004-0000004',
+      '113-0000001-0000001',
+    ])
+  })
+
+  it('pages by the last order shown, and links only to an allowed Amazon host', async () => {
+    const fake = await seeded()
+    const first = await run(orderList, { limit: 2 }, fake.ctx)
+    expect(ids(first)).toEqual(['113-0000004-0000004', '113-0000003-0000003'])
+    expect(first.more).toBe(true)
+    const before = first.orders.at(-1)?.orderedAt ?? ''
+    const second = await run(orderList, { limit: 2, before }, fake.ctx)
+    expect(ids(second)).toEqual(['113-0000002-0000002', '113-0000001-0000001'])
+    expect(second.more).toBe(false)
+    const hosts = [...first.orders, ...second.orders].map((o) => new URL(o.url ?? '').host)
+    expect(hosts).toEqual([
+      'www.amazon.co.uk',
+      'www.amazon.com',
+      'www.amazon.com',
+      'www.amazon.com',
+    ])
   })
 })
