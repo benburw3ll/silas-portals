@@ -5,6 +5,7 @@
 // holds the portal, the host, the result and the step count, never a selector or a typed value.
 // Synthetic hosts and invented products only.
 import { BrowserError, type ActResult, type ActStep } from '@silas/sdk'
+import { fileURLToPath } from 'node:url'
 import { pino } from 'pino'
 import { describe, expect, it } from 'vitest'
 import {
@@ -18,6 +19,8 @@ import {
 import { actGrantOf } from '../src/plugins/host.ts'
 import { freshCause, deeper } from '../src/events/cause.ts'
 import { piecesOf } from '../src/tools/browser-host.ts'
+import { FakeBrowser } from '../src/plugins/browser-fake.ts'
+import { cartSteps, NEVER, SELECTORS } from '../../../plugins/amazon/server/checkout.ts'
 
 const HOST = 'shop.example.com'
 const REVIEW = '<html><body><span class="total">$12.34</span>Zorbulon lamp</body></html>'
@@ -265,5 +268,37 @@ describe('who may act and who may place (the plugin host)', () => {
     expect(
       actGrantOf([HOST], { ...freshCause('http'), depth: 1 }, http, undefined, undefined).pressed,
     ).toBe(false)
+  })
+})
+
+describe('the dev fake browser acts over the Amazon fixture pages (ADR-0054)', () => {
+  const dir = fileURLToPath(new URL('../../../plugins/amazon/fixtures/pages/', import.meta.url))
+  const store = 'www.amazon.com'
+  const grant: ActGrant = { hosts: [store], owners: true, pressed: true }
+  const fake = () => new FakeBrowser({ dir, log: pino({ level: 'silent' }), actSites: [store] })
+
+  it('takes a cart to its checkout, holds it, and places nothing but a page on Buy now', async () => {
+    const b = fake().forPlugin('amazon', [store], undefined, undefined, [store], grant)
+    const add = `https://${store}/gp/aws/cart/add.html?ASIN.1=B0EXAMPLE1&Quantity.1=2`
+    const out = await b.act(cartSteps(store, add), {
+      never: NEVER,
+      end: 'hold',
+      onStop: 'hand-over',
+    })
+    expect(out).toMatchObject({ ran: 8, end: 'held', stop: null })
+    expect(out.page?.html).toContain('grand-total-price')
+    const placed = await b.place(out.ticket ?? '', { control: SELECTORS.place, expect: [] })
+    expect(placed.page?.html).toContain('113-0000009-0000009')
+    // Never for a chat message, and never twice.
+    const chat = fake().forPlugin('amazon', [store], undefined, undefined, [store], {
+      ...grant,
+      pressed: false,
+    })
+    expect(await codeOf(chat.place('x', { control: SELECTORS.place, expect: [] }))).toBe(
+      'not-pressed',
+    )
+    expect(await codeOf(b.place(out.ticket ?? '', { control: SELECTORS.place, expect: [] }))).toBe(
+      'not-held',
+    )
   })
 })
