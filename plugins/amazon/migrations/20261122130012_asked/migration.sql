@@ -1,0 +1,1 @@
+ALTER TABLE `amazon_lines` ADD `asked` text;

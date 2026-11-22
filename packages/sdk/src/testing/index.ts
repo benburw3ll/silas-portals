@@ -2,6 +2,7 @@
 export {
   fakeContext,
   fakeEvent,
+  type FakeBrowserAsk,
   type FakeContext,
   type FakeContextOptions,
   type FakeRaise,

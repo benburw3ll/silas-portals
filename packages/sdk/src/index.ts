@@ -100,12 +100,16 @@ export {
   BROWSER_ERROR_CODES,
   BROWSER_TIMEOUT_MS,
   BrowserError,
+  browserDrawnHostsProblems,
   browserHostProblem,
+  drawnSelectorProblem,
   isBrowserError,
   MAX_BROWSER_PAGE_BYTES,
+  MAX_DRAWN_SELECTOR_CHARS,
   type BrowserErrorCode,
   type BrowserPage,
   type BrowserState,
+  type DrawnOptions,
   type PluginBrowser,
 } from './browser.ts'
 export {

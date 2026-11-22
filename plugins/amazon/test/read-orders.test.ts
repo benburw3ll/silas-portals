@@ -1,0 +1,393 @@
+// The order reader (#1017) with the fake browser playing the owner's: the orders list read once,
+// drawn, and an order's details page fetched for a new order only, on a fake clock; and what a
+// later order does to the lines the cart sent (#1019). Invented
+// orders, products, people and prices only (the hand-written fixtures under fixtures/pages/).
+import type { ActionContract, JobContext, PluginContext, PluginDb } from '@silas/sdk'
+import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { z } from 'zod'
+import {
+  arriving,
+  basket as basketAction,
+  importOrders,
+  order as orderAction,
+  orders as ordersAction,
+  overview,
+  refresh,
+} from '../contract.ts'
+import { amazonPlugin, DRAWN_STEP, SET_UP_STEP } from '../server/index.ts'
+import { STOP_TEXT } from '../server/reading.ts'
+import { basket, lines, orders, state, wishes } from '../server/schema.ts'
+import { loadShop } from '../server/shop.ts'
+import type { SkeletonKind } from '../server/skeleton.ts'
+import { fixture } from './fixtures.ts'
+
+// A Tuesday, at noon.
+const NOW = new Date('2026-03-10T12:00:00.000Z')
+const HOUR = 3_600_000
+const STORE = 'www.amazon.com'
+const LIST = `https://${STORE}/your-orders/orders`
+const details = (id: string) => `https://${STORE}/your-orders/order-details?orderID=${id}`
+const DETAILS: Record<string, string> = {
+  '113-0000001-0000001': 'order-details-1.html',
+  '113-0000002-0000002': 'order-details-2.html',
+  '113-0000003-0000003': 'order-details-3.html',
+  '113-0000004-0000004': 'order-details-4.html',
+}
+// What the pages hold that the portal must never keep.
+const PRIVATE = [
+  'Example Person',
+  'Zorbulon Lane 1',
+  'Example Town',
+  'EXAMPLETRACK',
+  'Example Card 0000',
+  'Example gift note',
+]
+
+const skeletons: { kind: SkeletonKind; text: string }[] = []
+const plugin = amazonPlugin({
+  fetchPicture: () => Promise.resolve(new Response(null, { status: 404 })),
+  writeSkeleton: (_ctx, kind, text) => {
+    skeletons.push({ kind, text })
+    return Promise.resolve()
+  },
+})
+
+const run = async <I extends z.ZodType, O extends z.ZodType>(
+  contract: ActionContract<I, O>,
+  input: z.input<I>,
+  ctx: PluginContext,
+): Promise<z.output<O>> => {
+  const found = plugin.actions.find((a) => a.contract === contract)
+  if (found === undefined) throw new Error(`no action ${contract.name}`)
+  return contract.output.parse(await found.run(contract.input.parse(input), ctx))
+}
+
+const readJob = async (ctx: PluginContext) => {
+  const job = plugin.jobs.find((j) => j.name === 'amazon.readOrders')
+  if (job === undefined) throw new Error('no amazon.readOrders')
+  const run: JobContext = { ...ctx, scheduledFor: ctx.now() }
+  await job.run(run)
+}
+
+let db: PluginDb
+beforeEach(() => {
+  db = testDb(plugin.migrations)
+  skeletons.length = 0
+})
+
+/**
+ * The owner's browser, linked, with the store allowed and drawn reading on: the drawn list, the
+ * fetched list's empty cards, and each order's details page.
+ */
+const browser = (
+  list = fixture('orders-drawn.html'),
+  page: (url: string) => string | null = () => null,
+): NonNullable<FakeContextOptions['browser']> => ({
+  state: { linked: true, allowed: [STORE], drawn: [STORE] },
+  page: (url, how) => {
+    const own = page(url)
+    if (own !== null) return { url, html: own }
+    if (url === LIST) return { url, html: how.drawn ? list : fixture('orders-fetched.html') }
+    const file = DETAILS[new URL(url).searchParams.get('orderID') ?? '']
+    return file === undefined
+      ? { url, status: 404, html: '<html><body></body></html>' }
+      : { url, html: fixture(file) }
+  },
+})
+
+const home = (at: Date, play = browser()) =>
+  fakeContext({ now: at, db, browser: play, wants: { store: 'amazon.com' } })
+
+const topics = (fake: ReturnType<typeof home>, topic: string) =>
+  fake.emitted.filter((e) => e.topic === topic).map((e) => e.payload)
+
+describe('amazon.readOrders', () => {
+  it('reads the list once, drawn, and the details of each new order, open ones first', async () => {
+    const fake = home(NOW)
+    await readJob(fake.ctx)
+    expect(fake.drawnReads).toEqual([LIST])
+    expect(fake.fetched).toEqual([
+      details('113-0000001-0000001'),
+      details('113-0000003-0000003'),
+      details('113-0000002-0000002'),
+      details('113-0000004-0000004'),
+    ])
+    const open = await run(arriving, {}, fake.ctx)
+    expect(open.orders.map((o) => [o.orderId, o.status, o.expectedDay])).toEqual([
+      ['113-0000001-0000001', 'shipped', '2026-03-11'],
+      ['113-0000003-0000003', 'shipped', '2026-03-12'],
+    ])
+    expect(open.orders[0]?.items).toEqual([
+      {
+        asin: 'B0EXOAT001',
+        name: 'Example Oat Drink 1 L',
+        quantity: 2,
+        unitPrice: { minor: 249, currency: 'USD' },
+        image: null,
+      },
+    ])
+    expect(open.orders[0]?.total).toEqual({ minor: 498, currency: 'USD' })
+    const view = await run(overview, {}, fake.ctx)
+    expect([view.orders, view.lines, view.arriving, view.store]).toEqual([4, 8, 2, STORE])
+    // Only the order placed since reading began is news; the older ones are history.
+    expect(topics(fake, 'amazon.ordered')).toEqual([
+      { orderId: '113-0000001-0000001', items: 1, units: 2, at: NOW.toISOString() },
+    ])
+    expect(topics(fake, 'amazon.delivered')).toEqual([])
+    expect(topics(fake, 'amazon.imported')).toEqual([
+      { added: 8, orders: 4, at: NOW.toISOString() },
+    ])
+    // The card it didn't know is counted, and its structure kept for the fix: no text of it.
+    expect(skeletons.map((s) => s.kind)).toEqual(['orders'])
+    for (const value of ['113-0000005', 'Example', 'B0EX']) {
+      expect(skeletons[0]?.text).not.toContain(value)
+    }
+    // No address, recipient, payment, gift note or tracking value reaches any column.
+    const kept = JSON.stringify([
+      await db.select().from(lines),
+      await db.select().from(orders),
+      await db.select().from(state),
+      await db.select().from(basket),
+      await db.select().from(wishes),
+    ])
+    for (const value of PRIVATE) expect(kept).not.toContain(value)
+  })
+
+  it('reads one page an hour when nothing is new, and tells a delivery once', async () => {
+    await readJob(home(NOW).ctx)
+    const quiet = home(new Date(NOW.getTime() + HOUR))
+    await readJob(quiet.ctx)
+    expect(quiet.drawnReads).toEqual([LIST])
+    expect(quiet.fetched).toEqual([])
+    expect(quiet.emitted.filter((e) => e.topic !== 'amazon.updated')).toEqual([])
+
+    const came = fixture('orders-drawn.html').replace('>Arriving tomorrow<', '>Delivered today<')
+    const later = home(new Date(NOW.getTime() + 2 * HOUR), browser(came))
+    await readJob(later.ctx)
+    expect(later.fetched).toEqual([])
+    expect(topics(later, 'amazon.delivered')).toEqual([
+      {
+        orderId: '113-0000001-0000001',
+        items: 1,
+        units: 1,
+        at: new Date(NOW.getTime() + 2 * HOUR).toISOString(),
+      },
+    ])
+    const again = home(new Date(NOW.getTime() + 3 * HOUR), browser(came))
+    await readJob(again.ctx)
+    expect(topics(again, 'amazon.delivered')).toEqual([])
+    expect(topics(again, 'amazon.ordered')).toEqual([])
+  })
+
+  it('keeps the name and price the export gave a line while its order moves to delivered', async () => {
+    const setup = home(NOW)
+    await run(
+      importOrders,
+      {
+        csv: [
+          'Website,Order ID,Order Date,Currency,Unit Price,ASIN,Quantity,Order Status,Product Name',
+          'Amazon.com,113-0000001-0000001,2026-03-09T15:00:00Z,USD,2.29,B0EXOAT001,2,Shipped,"Example Oat Drink 1 L, Barista"',
+          '',
+        ].join('\n'),
+      },
+      setup.ctx,
+    )
+    const came = fixture('orders-drawn.html').replace('>Arriving tomorrow<', '>Delivered today<')
+    const fake = home(new Date(NOW.getTime() + HOUR), browser(came))
+    await readJob(fake.ctx)
+    // It holds the order's lines already: no details page for it.
+    expect(fake.fetched).not.toContain(details('113-0000001-0000001'))
+    const out = await run(ordersAction, { query: 'oat' }, fake.ctx)
+    expect(
+      out.lines.map((l) => [l.name, l.unitPrice?.minor, l.orderStatus, l.deliveredDay]),
+    ).toEqual([['Example Oat Drink 1 L, Barista', 229, 'delivered', '2026-03-10']])
+    // An order the export brought isn't news to anyone.
+    expect(topics(fake, 'amazon.ordered')).toEqual([])
+  })
+
+  it('stops at a sign-in, reads nothing past it, and clears it at the next good read', async () => {
+    const signIn = home(NOW, browser(fixture('sign-in.html')))
+    const read = await run(refresh, {}, signIn.ctx)
+    expect(signIn.drawnReads).toEqual([LIST])
+    // No search, no Buy Again: nothing more goes to Amazon while it wants a sign-in.
+    expect(signIn.fetched).toEqual([])
+    expect(read.note).toBe(STOP_TEXT['sign-in'])
+    expect(read.source.attention).toBe('Sign in to Amazon in your browser')
+    expect(await plugin.status?.(signIn.ctx)).toEqual({
+      state: 'needs-setup',
+      step: 'Sign in to Amazon in your browser',
+    })
+    // A details page that is a sign-in stops the read too.
+    const half = home(
+      new Date(NOW.getTime() + HOUR),
+      browser(undefined, (url) =>
+        url === details('113-0000001-0000001') ? fixture('sign-in.html') : null,
+      ),
+    )
+    await readJob(half.ctx)
+    expect(half.fetched).toEqual([details('113-0000001-0000001')])
+    expect((await run(overview, {}, half.ctx)).source.attention).toBe(
+      'Sign in to Amazon in your browser',
+    )
+    const good = home(new Date(NOW.getTime() + 2 * HOUR))
+    await readJob(good.ctx)
+    expect((await run(overview, {}, good.ctx)).source.attention).toBeNull()
+    expect(await plugin.status?.(good.ctx)).toEqual({ state: 'ready' })
+  })
+
+  it('reads nothing with drawn reading off, and says what to switch on', async () => {
+    const off = fakeContext({
+      now: NOW,
+      db,
+      browser: {
+        state: { linked: true, allowed: [STORE], drawn: [] },
+        page: (url) => ({ url, html: fixture('buy-again.html') }),
+      },
+      wants: { store: 'amazon.com' },
+    })
+    await readJob(off.ctx)
+    expect([off.drawnReads, off.fetched]).toEqual([[], []])
+    expect((await run(overview, {}, off.ctx)).source).toMatchObject({ allowed: true, drawn: false })
+    expect(await plugin.status?.(off.ctx)).toEqual({ state: 'needs-setup', step: DRAWN_STEP })
+    const read = await run(refresh, {}, off.ctx)
+    expect(read.note).toBe(STOP_TEXT['drawn-not-granted'])
+    expect(off.drawnReads).toEqual([])
+  })
+
+  it('reads the one store the owner allowed in the browser when no order or pick names one', async () => {
+    const storeWith = async (allowed: string[]) =>
+      (
+        await loadShop(
+          fakeContext({
+            now: NOW,
+            db,
+            browser: {
+              state: { linked: true, allowed, drawn: [] },
+              page: (url) => ({ url, html: '' }),
+            },
+          }).ctx,
+        )
+      ).store
+    expect(await storeWith([STORE])).toBe(STORE)
+    expect(await storeWith([STORE, 'www.amazon.de'])).toBeNull()
+    expect(await storeWith([])).toBeNull()
+  })
+
+  it('answers needs-setup, not a failure, where the process has no browser link at all', async () => {
+    // What cli doctor has with core stopped: asking the link throws.
+    const none = new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error('This core gives plugins no browser link.')
+        },
+      },
+    ) as never
+    const ctx: PluginContext = { ...fakeContext({ now: NOW, db }).ctx, browser: none }
+    expect(await plugin.status?.(ctx)).toEqual({ state: 'needs-setup', step: SET_UP_STEP })
+    expect((await loadShop(ctx)).store).toBeNull()
+  })
+
+  it('takes a list it does not know for a changed page, and keeps only its structure', async () => {
+    const fake = home(NOW, browser(fixture('orders-unknown.html')))
+    await readJob(fake.ctx)
+    expect(fake.fetched).toEqual([])
+    expect((await run(overview, {}, fake.ctx)).source.attention).toBe('Amazon changed its pages')
+    expect(skeletons.map((s) => s.kind)).toEqual(['orders'])
+    expect(skeletons[0]?.text).toContain(':article.example-order-tile')
+    for (const value of ['Example', '113-', '$2.49', 'Coming soon', 'data-order']) {
+      expect(skeletons[0]?.text).not.toContain(value)
+    }
+    expect(await db.select().from(orders)).toEqual([])
+  })
+
+  it('takes a sent line a later order holds out of the cart, closes its wish, and tells it', async () => {
+    const sent = (asin: string, query: string, why: string, sentAt: string) => ({
+      asin,
+      name: asin,
+      quantity: 1,
+      query,
+      state: 'sent',
+      why,
+      priceMinor: null,
+      currency: null,
+      sentAt,
+      createdAt: sentAt,
+      updatedAt: sentAt,
+    })
+    await db.insert(basket).values([
+      // Order 3, placed March 4, holds it: an old order, but the cart's news.
+      sent('B0EXSTAND1', 'phone stand', 'picked', '2026-03-03T18:00:00.000Z'),
+      // Order 4 holding it was placed before it was sent: it waits.
+      sent('B0EXTEA001', 'green tea', 'usual', '2026-03-05T18:00:00.000Z'),
+      // Sent 15 days ago, and no order answers it: cleared.
+      sent('B0EXOLD001', 'old thing', 'usual', '2026-02-23T11:00:00.000Z'),
+    ])
+    const candidate = { asin: 'B0EXSTAND1', name: 'Example Phone Stand', priceMinor: 1299 }
+    await db.insert(wishes).values({
+      words: 'phone stand',
+      quantity: 1,
+      state: 'carted',
+      candidates: JSON.stringify([
+        { ...candidate, currency: 'USD', rating: null, ratings: null, image: null },
+      ]),
+      askedVia: 'silas',
+      createdAt: '2026-03-03T17:00:00.000Z',
+      updatedAt: '2026-03-03T17:00:00.000Z',
+    })
+    const fake = home(NOW)
+    await readJob(fake.ctx)
+    const cart = await run(basketAction, {}, fake.ctx)
+    expect(cart.lines.map((l) => l.asin)).toEqual(['B0EXTEA001'])
+    expect((await db.select().from(wishes)).map((w) => w.state)).toEqual(['ordered'])
+    expect(topics(fake, 'amazon.ordered').map((p) => (p as { orderId: string }).orderId)).toEqual([
+      '113-0000001-0000001',
+      '113-0000003-0000003',
+    ])
+    expect(topics(fake, 'amazon.basketChanged')).toHaveLength(1)
+    // The words reach a listener through the action, never through the event.
+    const held = await run(orderAction, { orderId: '113-0000003-0000003' }, fake.ctx)
+    expect(held.order?.items.map((i) => [i.asin, i.asked])).toEqual([
+      ['B0EXCABLE1', null],
+      ['B0EXSTAND1', 'phone stand'],
+    ])
+    expect((await run(orderAction, { orderId: '113-0000009-0000009' }, fake.ctx)).order).toBeNull()
+  })
+
+  it('takes one odd details page for that order alone, and reads the orders after it', async () => {
+    const odd = home(
+      NOW,
+      browser(undefined, (url) =>
+        url === details('113-0000001-0000001') ? fixture('changed.html') : null,
+      ),
+    )
+    await readJob(odd.ctx)
+    expect(odd.fetched).toHaveLength(4)
+    expect((await run(overview, {}, odd.ctx)).source.attention).toBeNull()
+    expect(skeletons.map((s) => s.kind)).toEqual(['orders', 'order-details'])
+    const stored = (await db.select().from(orders)).map((o) => o.orderId).sort()
+    expect(stored).toEqual(['113-0000002-0000002', '113-0000003-0000003', '113-0000004-0000004'])
+  })
+
+  it('never closes a sent line on an order the portal held before the confirm', async () => {
+    // Order 1 placed today, read before the cart was sent with the same product again.
+    const today = fixture('orders-drawn.html').replace('>March 9, 2026<', '>March 10, 2026<')
+    await readJob(home(NOW, browser(today)).ctx)
+    const sentAt = new Date(NOW.getTime() + HOUR).toISOString()
+    await db.insert(basket).values({
+      asin: 'B0EXOAT001',
+      name: 'Example Oat Drink 1 L',
+      quantity: 1,
+      query: 'oat drink',
+      state: 'sent',
+      why: 'usual',
+      sentAt,
+      createdAt: sentAt,
+      updatedAt: sentAt,
+    })
+    await readJob(home(new Date(NOW.getTime() + 2 * HOUR), browser(today)).ctx)
+    expect((await db.select().from(basket)).map((b) => b.state)).toEqual(['sent'])
+  })
+})

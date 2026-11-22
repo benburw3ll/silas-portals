@@ -67,10 +67,11 @@ describe('the Silas extension', () => {
     expect(out).toEqual({ type: 'refused', id: 'c1', code: 'too-big' })
   })
 
-  it('asks for nativeMessaging, alarms and the optional hosts only', () => {
+  it('asks for nativeMessaging, alarms, storage and the optional hosts only', () => {
     const m = manifestOf({ version: '0.1.0', key: 'example', hosts: [HOST] })
     expect(m.permissions).toEqual([...PERMISSIONS])
-    expect(m.permissions).toEqual(['nativeMessaging', 'alarms'])
+    // storage (ADR-0052): the drawn switches, and the drawn tabs' ids for this session only.
+    expect(m.permissions).toEqual(['nativeMessaging', 'alarms', 'storage'])
     expect(m.optional_host_permissions).toEqual([`https://${HOST}/*`])
     expect(m).not.toHaveProperty('host_permissions')
     expect(m).not.toHaveProperty('content_scripts')

@@ -12,18 +12,24 @@ import { BROWSER, HUB_ONLY_SCOPES } from '../src/auth/scopes.ts'
 import {
   browserLink,
   EXTENSION_ID,
+  extensionLines,
+  formatLinkStatus,
   hostManifestPath,
   REGISTRY_KEYS,
   type LinkTokens,
 } from '../src/ops/browser-link.ts'
 import {
+  auditAction,
   BrowserService,
+  DRAWN_PROTOCOL,
   PACE,
   PIECE_CHARS,
   type BrowserFetchRow,
+  type ExtensionSeen,
   type ToExtension,
 } from '../src/plugins/browser.ts'
-import { piecesOf, provesCore } from '../src/tools/browser-host.ts'
+import { FakeBrowser } from '../src/plugins/browser-fake.ts'
+import { nextHello, piecesOf, provesCore } from '../src/tools/browser-host.ts'
 import { healthProof } from '../src/core-file.ts'
 import { testApp, type TestApp } from './helpers.ts'
 
@@ -31,8 +37,21 @@ const HOST = 'shop.example.com'
 const PAGE = '<html><body><p>Zorbulon order list</p></body></html>'
 const URL_ASKED = `https://${HOST}/orders/list?filter=zorbulon-words`
 
-/** A fake extension that answers each ask with `answer(url)`. */
-function setUp(opts: { linked?: boolean; allowed?: string[]; paused?: boolean } = {}) {
+/**
+ * A fake extension that answers each ask (a fetch or a drawn read) with `answer(url)`. Its hello
+ * says `protocol` and `drawn` only when given: without them it is an extension from before
+ * drawn reading (ADR-0052).
+ */
+function setUp(
+  opts: {
+    linked?: boolean
+    allowed?: string[]
+    paused?: boolean
+    protocol?: number
+    drawn?: string[]
+    drawnHosts?: string[]
+  } = {},
+) {
   let clock = Date.parse('2026-01-01T09:00:00.000Z')
   const waits: number[] = []
   const lines: string[] = []
@@ -52,6 +71,7 @@ function setUp(opts: { linked?: boolean; allowed?: string[]; paused?: boolean } 
     },
   })
   const asks: string[] = []
+  const sent: ToExtension[] = []
   let answer: (url: string) => { status: number; url: string; html: string } = (url) => ({
     status: 200,
     url,
@@ -61,7 +81,8 @@ function setUp(opts: { linked?: boolean; allowed?: string[]; paused?: boolean } 
   const connect = () => {
     handle.current = service.attach({
       send: (m: ToExtension) => {
-        if (m.type !== 'ask') return
+        sent.push(m)
+        if (m.type !== 'ask' && m.type !== 'draw') return
         asks.push(m.url)
         const page = answer(m.url)
         queueMicrotask(() => {
@@ -76,17 +97,26 @@ function setUp(opts: { linked?: boolean; allowed?: string[]; paused?: boolean } 
       JSON.stringify({
         type: 'hello',
         version: '0.1.0',
+        ...(opts.protocol === undefined ? {} : { protocol: opts.protocol }),
         allowed: opts.allowed ?? [HOST],
+        ...(opts.drawn === undefined ? {} : { drawn: opts.drawn }),
         paused: opts.paused ?? false,
       }),
     )
   }
-  const browser = service.forPlugin('example', [HOST], new AbortController().signal, 'cause-1')
+  const browser = service.forPlugin(
+    'example',
+    [HOST],
+    new AbortController().signal,
+    'cause-1',
+    opts.drawnHosts ?? [],
+  )
   return {
     service,
     browser,
     connect,
     asks,
+    sent,
     waits,
     lines,
     rows,
@@ -224,6 +254,124 @@ describe('ctx.browser through the extension', () => {
   })
 })
 
+describe('a drawn read through the extension (ADR-0052)', () => {
+  const granted = { protocol: DRAWN_PROTOCOL, drawn: [HOST], drawnHosts: [HOST] }
+
+  it('leaves only when declared drawn, granted and asked of an extension that can draw', async () => {
+    const t = setUp(granted)
+    t.connect()
+    const page = await t.browser.getDrawn(URL_ASKED, { gone: '.card:empty' })
+    expect(page).toEqual({ status: 200, url: URL_ASKED, html: PAGE })
+    expect(t.sent.filter((m) => m.type === 'draw')).toEqual([
+      {
+        type: 'draw',
+        id: expect.any(String) as string,
+        url: URL_ASKED,
+        ready: null,
+        gone: '.card:empty',
+      },
+    ])
+    expect(await t.browser.state()).toMatchObject({ drawn: [HOST], extensionOld: false })
+
+    // Not declared drawn by this portal, though another declares it and the owner granted it.
+    const undeclared = t.service.forPlugin('other', [HOST], new AbortController().signal, 'c-2')
+    expect(await codeOf(undeclared.getDrawn(URL_ASKED))).toBe('drawn-not-declared')
+    expect(await codeOf(t.browser.getDrawn(URL_ASKED, { ready: 'x'.repeat(201) }))).toBe(
+      'bad-selector',
+    )
+    // The owner hasn't turned drawn reading on for the site.
+    const off = setUp({ ...granted, drawn: [] })
+    off.connect()
+    expect(await codeOf(off.browser.getDrawn(URL_ASKED))).toBe('drawn-not-granted')
+    expect(off.sent.some((m) => m.type === 'draw')).toBe(false)
+
+    // An extension from before drawn reading: a clean refusal, and its fetches still work.
+    const old = setUp({ drawnHosts: [HOST] })
+    old.connect()
+    expect(await codeOf(old.browser.getDrawn(URL_ASKED))).toBe('extension-too-old')
+    expect(await old.browser.state()).toMatchObject({ drawn: [], extensionOld: true })
+    expect(old.sent.some((m) => m.type === 'draw')).toBe(false)
+    expect(await codeOf(old.browser.get(URL_ASKED))).toBe('ok')
+    // An old hello that claims drawn sites anyway is taken as drawing nothing.
+    const claims = setUp({ drawn: [HOST], drawnHosts: [HOST] })
+    claims.connect()
+    expect(await codeOf(claims.browser.getDrawn(URL_ASKED))).toBe('extension-too-old')
+  })
+
+  it('keeps what the extension said only while linked', async () => {
+    let linked = true
+    const kept: ExtensionSeen[] = []
+    const service = new BrowserService({
+      log: pino({ level: 'silent' }),
+      linked: () => linked,
+      remember: (seen) => {
+        kept.push(seen)
+        return Promise.resolve()
+      },
+    })
+    const h = service.attach({ send: () => undefined, close: () => undefined })
+    h.receive(
+      JSON.stringify({
+        type: 'hello',
+        version: '0.2.0',
+        protocol: 2,
+        allowed: [HOST],
+        drawn: [HOST],
+        paused: false,
+      }),
+    )
+    expect(kept.map((k) => k.drawn)).toEqual([[HOST]])
+    // Unlinked while the socket stays open: a later state must not write the cleared row back.
+    linked = false
+    h.receive(JSON.stringify({ type: 'state', allowed: [HOST], drawn: [], paused: false }))
+    await Promise.resolve()
+    expect(kept).toHaveLength(1)
+  })
+
+  it('shares the pace with fetches, and audits the flag without the path, query or page', async () => {
+    const t = setUp(granted)
+    t.connect()
+    await t.browser.get(`https://${HOST}/1`)
+    await t.browser.getDrawn(URL_ASKED, { ready: '.card-list', gone: '.card:empty' })
+    expect(t.waits.slice(0, 2)).toEqual([0, PACE.gapMs])
+    expect(t.rows.map((r) => [r.host, r.drawn, r.outcome])).toEqual([
+      [HOST, false, '200'],
+      [HOST, true, '200'],
+    ])
+    expect(auditAction(HOST, true)).toBe(`browser-drawn:${HOST}`)
+    const kept = JSON.stringify([t.lines.map((l) => JSON.parse(l) as unknown), t.rows])
+    expect(kept).toContain('"drawn":true')
+    for (const leak of ['/orders', 'filter', 'zorbulon', 'Zorbulon', '.card']) {
+      expect(kept).not.toContain(leak)
+    }
+  })
+})
+
+describe('the dev fake browser (ADR-0052)', () => {
+  let dir: string
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  it('serves a fetch the empty cards and a drawn read the full ones', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'silas-fake-browser-'))
+    await writeFile(join(dir, 'orders.html'), '<div class="card"></div>')
+    await writeFile(join(dir, 'orders-drawn.html'), '<div class="card">Zorbulon lamp</div>')
+    await writeFile(
+      join(dir, 'pages.json'),
+      JSON.stringify({
+        [`https://${HOST}/orders`]: { fetched: 'orders.html', drawn: 'orders-drawn.html' },
+      }),
+    )
+    const fake = new FakeBrowser({ dir, log: pino({ level: 'silent' }) })
+    const b = fake.forPlugin('example', [HOST], undefined, undefined, [HOST])
+    expect((await b.get(`https://${HOST}/orders`)).html).toBe('<div class="card"></div>')
+    expect((await b.getDrawn(`https://${HOST}/orders`)).html).toContain('Zorbulon lamp')
+    const plain = fake.forPlugin('example', [HOST])
+    expect(await codeOf(plain.getDrawn(`https://${HOST}/orders`))).toBe('drawn-not-declared')
+  })
+})
+
 describe('the browser token', () => {
   let t: TestApp
   let token: string
@@ -257,6 +405,21 @@ describe('the browser token', () => {
 })
 
 describe('the host program', () => {
+  it('sends a reconnected core the latest state, not the first hello (ADR-0052)', () => {
+    const hello = {
+      type: 'hello',
+      version: '0.2.0',
+      protocol: 2,
+      allowed: [HOST],
+      drawn: [HOST],
+      paused: false,
+    }
+    const state = { type: 'state', allowed: [HOST], drawn: [], paused: true }
+    expect(nextHello(nextHello(null, hello), state)).toEqual({ ...hello, drawn: [], paused: true })
+    expect(nextHello(null, state)).toBeNull()
+    expect(nextHello(hello, { type: 'page', id: 'a' })).toBe(hello)
+  })
+
   it('sends its token only to the core that proves the key in core.json', async () => {
     const key = 'k'.repeat(43)
     const answer = (proof: unknown) => () => Promise.resolve(Response.json({ ok: true, proof }))
@@ -298,6 +461,7 @@ describe('cli browser link and unlink', () => {
     const registry = new Map<string, string>()
     const keys = new Map<string, string>()
     let made: { id: string; name: string; scopes: readonly string[] }[] = []
+    let seen: ExtensionSeen | null = null
     const tokens: LinkTokens = {
       create: (name, scopes) => {
         const row = { id: `tok_${String(made.length)}`, name, scopes }
@@ -340,6 +504,13 @@ describe('cli browser link and unlink', () => {
       node: 'C:\\Example\\node.exe',
       hostScript: 'C:\\Example\\core\\browser-host.mjs',
       platform: 'win32',
+      seen: {
+        read: () => Promise.resolve(seen),
+        clear: () => {
+          seen = null
+          return Promise.resolve()
+        },
+      },
     })
     expect((await ops.status()).linked).toBe(false)
     expect(registry.size).toBe(0)
@@ -354,11 +525,25 @@ describe('cli browser link and unlink', () => {
     expect(manifest.allowed_origins).toEqual([`chrome-extension://${EXTENSION_ID}/`])
     expect(made.map((t) => t.scopes)).toEqual([[BROWSER]])
     expect(keys.size).toBe(1)
+    // What the extension said of itself names its drawn sites (ADR-0052).
+    seen = { at: '', version: '0.1.0', protocol: 2, allowed: [HOST], drawn: [HOST], paused: false }
+    expect(formatLinkStatus(await ops.status())).toContain(`Reads drawn pages on ${HOST}.`)
 
     await ops.unlink()
     expect(registry.size).toBe(0)
     expect(keys.size).toBe(0)
     expect(made).toEqual([])
+    expect(seen).toBeNull()
     await expect(stat(join(home, 'browser'))).rejects.toThrow()
+  })
+})
+
+describe('the extension a browser runs (ADR-0052)', () => {
+  it('says when it is older than the one this build ships, so the owner presses Reload', () => {
+    const seen = { at: '', version: '0.1.0', protocol: 1, allowed: [], drawn: [], paused: false }
+    expect(extensionLines({ seen, shippedVersion: '0.2.0' }).join(' ')).toMatch(
+      /0.1.0, older than this build's 0.2.0: press Reload/,
+    )
+    expect(extensionLines({ seen, shippedVersion: '0.1.0' }).join(' ')).not.toMatch(/Reload/)
   })
 })

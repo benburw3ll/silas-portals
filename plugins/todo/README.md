@@ -92,4 +92,6 @@ In core's database only (ADR-0013); nothing is exported unless the owner sets a 
 
 **Prices** are never kept here: `server/prices.ts` reads them from Deals (`deals.compare`, in `uses`) each time, with To-do's own schemas, and `deals.huntDone` (in `listens`) only sends `todo.updated`, so the section reads them again when a look-up ends.
 
+**Ordered on Amazon** (#1019): `amazon.ordered` (in `listens`) carries an order's id and counts only. The listener reads that order through `amazon.order` (in `uses`) and ticks each open shopping line whose name is the words a product the cart sent was asked for, as `todo.shopBought` does by name; a line already ticked stays as it is, so the same order never ticks twice.
+
 Nothing to connect: an empty home is ready.

@@ -12,7 +12,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import { arriving, importOrders, orderList, overview } from '../contract.ts'
-import { amazonPlugin, SET_UP_STEP } from '../server/index.ts'
+import { amazonPlugin, DRAWN_STEP, SET_UP_STEP } from '../server/index.ts'
 import { pageGood, readPage } from '../server/reading.ts'
 import { basket, lines, orders, state } from '../server/schema.ts'
 import { fixture } from './fixtures.ts'
@@ -200,7 +200,9 @@ describe('the state and the browser', () => {
       browser: { state: { linked: true, allowed: ['www.amazon.co.uk'] }, page: () => page },
       wants: { store: 'amazon.co.uk' },
     })
-    expect(await plugin.status?.(fake.ctx)).toEqual({ state: 'needs-setup', step: SET_UP_STEP })
+    expect(await plugin.status?.(home().ctx)).toEqual({ state: 'needs-setup', step: SET_UP_STEP })
+    // Linked and allowed, with drawn reading off: the switch, or the export (ADR-0052).
+    expect(await plugin.status?.(fake.ctx)).toEqual({ state: 'needs-setup', step: DRAWN_STEP })
     const read = await readPage(fake.ctx, 'https://www.amazon.co.uk/gp/buyagain', 'buy-again')
     expect(read).toEqual({ ok: false, stop: 'sign-in' })
     expect(await plugin.status?.(fake.ctx)).toEqual({
@@ -213,6 +215,8 @@ describe('the state and the browser', () => {
       linked: true,
       away: false,
       allowed: true,
+      drawn: false,
+      extensionOld: false,
       readAt: null,
       attention: 'Sign in to Amazon in your browser',
     })

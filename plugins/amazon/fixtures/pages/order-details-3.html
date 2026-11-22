@@ -1,0 +1,113 @@
+<!doctype html>
+<!--
+  Hand-written in the shape of an Amazon order's details page: two shipments, one product each,
+  the quantity left empty for one. Invented order, products and prices; no real page was saved.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Example Order Details</title>
+  </head>
+  <body>
+    <div id="a-page">
+      <div data-component="default">
+        <div data-component="briefOrderInfoInvoice">
+          <div data-component="orderDate"><span>March 4, 2026</span></div>
+          <div data-component="orderId"><span>113-0000003-0000003</span></div>
+        </div>
+        <div data-component="orderSummary">
+          <div data-component="shippingAddress">
+            <h5>Ship to</h5>
+            <span>Example Person</span><span>Zorbulon Lane 1</span>
+          </div>
+          <div data-component="chargeSummary">
+            <ul class="a-unordered-list a-nostyle a-vertical">
+              <li>
+                <span class="a-list-item"
+                  ><div class="a-row od-line-item-row">
+                    <div class="a-column od-line-item-row-label">
+                      <span class="a-size-base"><span>Item(s) Subtotal:</span></span>
+                    </div>
+                    <div class="a-column od-line-item-row-content a-span-last">
+                      <span class="a-size-base a-color-base">$35.98</span>
+                    </div>
+                  </div></span
+                >
+              </li>
+              <li>
+                <span class="a-list-item"
+                  ><div class="a-row od-line-item-row">
+                    <div class="a-column od-line-item-row-label">
+                      <span class="a-size-base"><span>Grand Total:</span></span>
+                    </div>
+                    <div class="a-column od-line-item-row-content a-span-last">
+                      <span class="a-size-base a-color-base">$35.98</span>
+                    </div>
+                  </div></span
+                >
+              </li>
+            </ul>
+          </div>
+        </div>
+        <div data-component="orderCard">
+          <div data-component="shipments">
+            <div data-component="shipmentStatus">
+              <h4 class="od-status-message"><span>Delivered March 6</span></h4>
+            </div>
+            <div data-component="purchasedItems">
+              <div data-component="itemImage">
+                <a class="a-link-normal" href="/dp/B0EXSTAND1?ref=example"
+                  ><img
+                    src="https://m.media-amazon.com/images/I/71exStandA1._AC_SY90_.jpg"
+                    alt="Example Phone Stand"
+                /></a>
+              </div>
+              <div data-component="itemTitle">
+                <a class="a-link-normal" href="/dp/B0EXSTAND1?ref=example">Example Phone Stand</a>
+              </div>
+              <div data-component="quantity"></div>
+              <div data-component="unitPrice">
+                <span class="a-price a-text-price"><span class="a-offscreen">$12.99</span></span>
+              </div>
+            </div>
+            <div data-component="shipmentConnections">
+              <a
+                href="/progress-tracker/package?orderId=113-0000003-0000003&amp;shipmentId=EXAMPLETRACK001"
+                >Track package</a
+              >
+            </div>
+          </div>
+          <div data-component="shipments">
+            <div data-component="shipmentStatus">
+              <h4 class="od-status-message"><span>Arriving Thursday</span></h4>
+            </div>
+            <div data-component="purchasedItems">
+              <div data-component="itemImage">
+                <a class="a-link-normal" href="/dp/B0EXCABLE1?ref=example"
+                  ><img
+                    src="https://m.media-amazon.com/images/I/71exCableA1._AC_SY90_.jpg"
+                    alt="Example USB-C Cable 2 m"
+                /></a>
+              </div>
+              <div data-component="itemTitle">
+                <a class="a-link-normal" href="/dp/B0EXCABLE1?ref=example"
+                  >Example USB-C Cable 2 m</a
+                >
+              </div>
+              <div data-component="quantity"><span class="a-size-small"></span></div>
+              <div data-component="unitPrice">
+                <span class="a-price a-text-price"><span class="a-offscreen">$22.99</span></span>
+              </div>
+            </div>
+            <div data-component="shipmentConnections">
+              <a
+                href="/progress-tracker/package?orderId=113-0000003-0000003&amp;shipmentId=EXAMPLETRACK002"
+                >Track package</a
+              >
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

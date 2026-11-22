@@ -2,3 +2,6 @@
 
 /** Every host a portal declares in `browserHosts` (ADR-0051), sorted. */
 export const BROWSER_HOSTS: readonly string[] = ["www.amazon.ae", "www.amazon.ca", "www.amazon.co.jp", "www.amazon.co.uk", "www.amazon.com", "www.amazon.com.au", "www.amazon.com.be", "www.amazon.com.br", "www.amazon.com.mx", "www.amazon.com.tr", "www.amazon.de", "www.amazon.es", "www.amazon.fr", "www.amazon.in", "www.amazon.it", "www.amazon.nl", "www.amazon.pl", "www.amazon.sa", "www.amazon.se", "www.amazon.sg"]
+
+/** Every host a portal reads drawn, in `browserDrawnHosts` (ADR-0052), sorted. */
+export const DRAWN_HOSTS: readonly string[] = ["www.amazon.ae", "www.amazon.ca", "www.amazon.co.jp", "www.amazon.co.uk", "www.amazon.com", "www.amazon.com.au", "www.amazon.com.be", "www.amazon.com.br", "www.amazon.com.mx", "www.amazon.com.tr", "www.amazon.de", "www.amazon.es", "www.amazon.fr", "www.amazon.in", "www.amazon.it", "www.amazon.nl", "www.amazon.pl", "www.amazon.sa", "www.amazon.se", "www.amazon.sg"]

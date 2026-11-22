@@ -1,7 +1,9 @@
 import { defineManifest, definePlugin, needsSetup, READY } from '@silas/sdk'
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BROWSER } from '../src/auth/scopes.ts'
+import { TokenRegistry } from '../src/auth/tokens.ts'
 import { runBackup } from '../src/backup/run.ts'
 import { keyIdOf } from '../src/backup/format.ts'
 import { writeExported, writeFolder } from '../src/backup/settings.ts'
@@ -13,7 +15,9 @@ import { diskProbeCommands, doctor, type Check, type RunCommand } from '../src/o
 import { CliError } from '../src/ops/database.ts'
 import { listSecrets, setSecret } from '../src/ops/secrets.ts'
 import { resolvePaths } from '../src/paths.ts'
+import { writeSeen } from '../src/plugins/browser-seen.ts'
 import { ProfileStore } from '../src/profile/store.ts'
+import { Scrubber } from '../src/secrets/scrubber.ts'
 import { TelegramError } from '../src/telegram/client.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
 import { TelegramStore } from '../src/telegram/store.ts'
@@ -419,5 +423,32 @@ describe('cli secrets', () => {
 
     const checks = await run({ ...config, aiClient: 'anthropic' })
     expect(levels(checks).Claude).toBe('ok')
+  })
+})
+
+describe('doctor: browser link (ADR-0052)', () => {
+  it('names the drawn sites, and warns when the browser runs an older extension', async () => {
+    const config = await preparedHome()
+    const db = openDatabase(resolvePaths(home).db)
+    await (await TokenRegistry.open(db, new Scrubber())).create('browser-link', [BROWSER])
+    await writeSeen(db, {
+      at: '2026-01-01T09:00:00.000Z',
+      version: '0.1.0',
+      protocol: 2,
+      allowed: ['shop.example.com'],
+      drawn: ['shop.example.com'],
+      paused: false,
+    })
+    db.close()
+    const staged = join(home, 'staged-extension')
+    await mkdir(staged)
+    await writeFile(join(staged, 'manifest.json'), JSON.stringify({ version: '0.2.0' }))
+    const opts = { plugins: [examplePlugin], nodeVersion: '26.13.0', platform: 'linux' as const }
+    const old = await doctor(config, { ...opts, stagedExtension: staged })
+    expect(levels(old)['Browser link']).toBe('warn')
+    expect(detail(old, 'Browser link')).toMatch(/drawn pages on shop.example.com.*press Reload/)
+    const current = await doctor(config, { ...opts, stagedExtension: null })
+    expect(levels(current)['Browser link']).toBe('ok')
+    expect(detail(current, 'Browser link')).toMatch(/reads drawn pages on shop.example.com$/)
   })
 })

@@ -3,8 +3,10 @@
 import type { PluginContext } from '@silas/sdk'
 import { and, asc, desc, eq, gte, isNotNull, max, min, sql } from 'drizzle-orm'
 import type { Usual } from '../contract.ts'
+import { STORE_HOSTS } from '../stores.ts'
 import { amazonHost, ordersHost, productUrl, STORES } from './cart.ts'
 import type { Product } from './match.ts'
+import { linkState } from './reading.ts'
 import { lines, prices } from './schema.ts'
 /** Amazon's status for an order that never went out, in either spelling. */
 export const CANCELLED = new Set(['cancelled', 'canceled'])
@@ -83,7 +85,10 @@ export interface Shop {
   rows: Row[]
   /** The store links go to: the one most orders came from, else the owner's pick, else amazon.com. */
   host: string
-  /** The store the browser reads: the one most orders came from, else the owner's pick, or null. */
+  /**
+   * The store the browser reads: the one most orders came from, else the owner's pick, else the
+   * one store they allowed in the browser, or null.
+   */
   store: string | null
   /** Each product's picture (a blob id), by ASIN. */
   images: Map<string, string>
@@ -100,6 +105,16 @@ export interface Shop {
 export const pickedStore = async (ctx: PluginContext): Promise<string | null> => {
   const picked = (await ctx.wants()).store
   return typeof picked === 'string' && STORES.has(picked) ? `www.${picked}` : null
+}
+
+/**
+ * The store the owner allowed in the browser's own prompt, when it is exactly one of Amazon's:
+ * with no order and no pick, that click already says which store is theirs. Null with none
+ * allowed, or with several (then the pick decides).
+ */
+export const allowedStore = async (ctx: PluginContext): Promise<string | null> => {
+  const allowed = (await linkState(ctx)).allowed.filter((h) => STORE_HOSTS.includes(h))
+  return allowed.length === 1 ? (allowed[0] ?? null) : null
 }
 
 export const loadShop = async (ctx: PluginContext): Promise<Shop> => {
@@ -119,7 +134,8 @@ export const loadShop = async (ctx: PluginContext): Promise<Shop> => {
     .from(lines)
     .orderBy(desc(lines.orderedAt), asc(lines.orderId), asc(lines.asin))
   const bought = aggregate(rows.filter((r) => !isCancelled(r.status)))
-  const store = ordersHost(rows.map((r) => r.website)) ?? (await pickedStore(ctx))
+  const store =
+    ordersHost(rows.map((r) => r.website)) ?? (await pickedStore(ctx)) ?? (await allowedStore(ctx))
   const images = new Map<string, string>()
   for (const r of rows) if (r.image !== null && !images.has(r.asin)) images.set(r.asin, r.image)
   return {

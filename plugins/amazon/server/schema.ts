@@ -25,6 +25,11 @@ export const lines = sqliteTable(
     source: text('source').notNull().default('export'),
     /** The product's picture, a blob id (ctx.blobs), or null. The same on every line of an ASIN. */
     image: text('image'),
+    /**
+     * The owner's words for it when the cart sent it to Amazon and this order then held it
+     * (#1019): what amazon.order answers, so the shopping list can tick it. Else null.
+     */
+    asked: text('asked'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -100,7 +105,7 @@ export const wishes = sqliteTable('amazon_wishes', {
   maxMinor: integer('max_minor'),
   currency: text('currency'),
   note: text('note'),
-  /** `looking`, `pick`, `none`, `carted` or `dropped`. */
+  /** `looking`, `pick`, `none`, `carted`, `dropped` or `ordered` (a later order held it). */
   state: text('state').notNull(),
   /** JSON: at most 5 of { asin, name, priceMinor, currency, rating, ratings, image }. */
   candidates: text('candidates').notNull().default('[]'),

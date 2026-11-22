@@ -4,7 +4,14 @@
 // read at once and is never got past: the owner signs in in their own browser, and a later read
 // clears the text. The page's HTML goes to the caller's parser and is dropped. Logs hold the page
 // kind, the status and the size, never a URL (a search holds the owner's words) or the page.
-import { isBrowserError, type BrowserErrorCode, type PluginContext } from '@silas/sdk'
+import {
+  isBrowserError,
+  type BrowserErrorCode,
+  type BrowserPage,
+  type BrowserState,
+  type DrawnOptions,
+  type PluginContext,
+} from '@silas/sdk'
 import { pageKind, wantsOwner, type PageKind } from './pages.ts'
 import { ATTENTION, attentionOf, KEYS, readAtOf, setState, type Attention } from './state.ts'
 
@@ -14,13 +21,39 @@ export interface SourceView {
   away: boolean
   /** Whether the owner allowed the store's host in the extension; false with no store. */
   allowed: boolean
+  /** Whether the owner turned drawn reading on for the store's host (ADR-0052). */
+  drawn: boolean
+  /** Whether the extension is too old to read a drawn page: the owner presses Reload. */
+  extensionOld: boolean
   readAt: string | null
   attention: Attention | null
 }
 
+const NO_LINK: BrowserState = {
+  linked: false,
+  away: false,
+  allowed: [],
+  drawn: [],
+  extensionOld: false,
+  lastSeenAt: null,
+}
+
+/**
+ * The browser link's state, or "not linked" where this process has no link at all: `cli doctor`
+ * with core stopped builds the portals without one, and asking it throws. The portal's state
+ * check and every read of the shop start here, so neither fails for want of a link.
+ */
+export async function linkState(ctx: PluginContext): Promise<BrowserState> {
+  try {
+    return await ctx.browser.state()
+  } catch {
+    return NO_LINK
+  }
+}
+
 export async function sourceView(ctx: PluginContext, store: string | null): Promise<SourceView> {
   const [link, readAt, attention] = await Promise.all([
-    ctx.browser.state(),
+    linkState(ctx),
     readAtOf(ctx),
     attentionOf(ctx),
   ])
@@ -28,6 +61,8 @@ export async function sourceView(ctx: PluginContext, store: string | null): Prom
     linked: link.linked,
     away: link.linked && link.away,
     allowed: store !== null && link.allowed.includes(store),
+    drawn: store !== null && link.drawn.includes(store),
+    extensionOld: link.linked && link.extensionOld,
     readAt,
     attention,
   }
@@ -38,32 +73,54 @@ export type ReadStop = BrowserErrorCode | 'sign-in' | 'changed' | 'failed'
 
 export type PageRead = { ok: true; html: string } | { ok: false; stop: ReadStop }
 
+/** How a page is read: drawn (ADR-0052), and what a changed page's HTML is handed to. */
+export interface ReadHow {
+  drawn?: Omit<DrawnOptions, 'signal'>
+  /** Gets the HTML of a page of another kind, for its skeleton (skeleton.ts), and nothing else. */
+  onChanged?: (html: string) => Promise<void>
+  /**
+   * A page of another kind doesn't set "Amazon changed its pages" by itself: the caller decides,
+   * as the order reader does for one order's details page among several.
+   */
+  quiet?: boolean
+}
+
 /**
- * Fetches one page through the browser and checks it is the kind expected. A sign-in or a robot
- * check sets the attention text; a page of another kind sets "Amazon changed its pages".
+ * Fetches one page through the browser, or with `drawn` reads it after the browser drew it
+ * (ADR-0052), and checks it is the kind expected. A sign-in or a robot check sets the attention
+ * text; a page of another kind sets "Amazon changed its pages".
  */
 export async function readPage(
   ctx: PluginContext,
   url: string,
   expect: PageKind,
+  how: ReadHow = {},
 ): Promise<PageRead> {
-  let page
+  const { drawn } = how
+  let page: BrowserPage
   try {
-    page = await ctx.browser.get(url, { signal: ctx.signal })
+    page =
+      drawn === undefined
+        ? await ctx.browser.get(url, { signal: ctx.signal })
+        : await ctx.browser.getDrawn(url, { ...drawn, signal: ctx.signal })
   } catch (err) {
     if (!isBrowserError(err)) throw err
-    ctx.log.info({ code: err.code, expect }, 'page not read')
+    ctx.log.info({ code: err.code, expect, drawn: drawn !== undefined }, 'page not read')
     return { ok: false, stop: err.code }
   }
   const kind = pageKind(page.html, page.url)
-  ctx.log.info({ kind, expect, status: page.status, bytes: page.html.length }, 'page read')
+  ctx.log.info(
+    { kind, expect, drawn: drawn !== undefined, status: page.status, bytes: page.html.length },
+    'page read',
+  )
   if (wantsOwner(kind)) {
     await setState(ctx, KEYS.attention, ATTENTION.signIn)
     return { ok: false, stop: 'sign-in' }
   }
   if (page.status >= 400) return { ok: false, stop: 'failed' }
   if (kind !== expect) {
-    await setState(ctx, KEYS.attention, ATTENTION.changed)
+    if (how.quiet !== true) await setState(ctx, KEYS.attention, ATTENTION.changed)
+    await how.onChanged?.(page.html)
     return { ok: false, stop: 'changed' }
   }
   return { ok: true, html: page.html }
@@ -91,6 +148,12 @@ export const STOP_TEXT: Record<ReadStop, string> = {
   'too-big': 'Amazon’s page was too big to read.',
   'left-host': 'Amazon sent the page somewhere else.',
   timeout: 'The browser gave no answer in time.',
+  'drawn-not-declared': 'That page is not one the Amazon portal may read drawn.',
+  'drawn-not-granted':
+    'Turn on “Read pages after the browser draws them” for your Amazon store in the Silas extension.',
+  'extension-too-old':
+    'The Silas extension is out of date: press Reload on the browser’s extensions page.',
+  'bad-selector': 'The Amazon portal asked for a page in a way the extension refuses.',
   'sign-in': ATTENTION.signIn,
   changed: ATTENTION.changed,
   failed: 'Amazon’s page did not load.',

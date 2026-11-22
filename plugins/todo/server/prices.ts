@@ -10,7 +10,7 @@ import {
   SHOP_PRICE_SOURCES,
   type ShopPrices,
 } from '../contract.ts'
-import { openShopRows, type ShopRow } from './shopping.ts'
+import { openShopRows, setBought, shopKey, type ShopRow } from './shopping.ts'
 import { changed } from './store.ts'
 
 /** The most lines deals.compare takes at once, and deals.findMany and amazon.basketAdd. */
@@ -144,6 +144,47 @@ export async function lookUpPrices(ctx: PluginContext): Promise<{ note: string; 
   // The lines now read "Looking…".
   changed(ctx)
   return { note: read.data.note, queued: read.data.queued.length }
+}
+
+/** amazon.ordered's payload as we read it: only the order's id. */
+const Ordered = z.object({ orderId: z.string().min(1).max(64) })
+/** amazon.order's answer as we read it: the words each product the cart sent was asked for. */
+const OrderWords = z.object({
+  order: z
+    .object({ items: z.array(z.object({ asked: z.string().nullable().catch(null) })) })
+    .nullable(),
+})
+
+/**
+ * After amazon.ordered (#1019): the order's words, read through amazon.order, tick each open line
+ * named so, as todo.shopBought does by name. A line already ticked stays as it is, so the same
+ * order ticks nothing twice. Answers how many it ticked; logs counts only.
+ */
+export async function tickOrdered(ctx: PluginContext, payload: unknown): Promise<number> {
+  const event = Ordered.safeParse(payload)
+  if (!event.success) return 0
+  let out: unknown
+  try {
+    out = await ctx.call('amazon.order', { orderId: event.data.orderId })
+  } catch (err) {
+    ctx.log.debug({ code: codeOf(err) }, 'amazon order not read')
+    return 0
+  }
+  const read = OrderWords.safeParse(out)
+  if (!read.success || read.data.order === null) return 0
+  const asked = new Set(
+    read.data.order.items.map((i) => i.asked).filter((w): w is string => w !== null),
+  )
+  const open = new Set((await openShopRows(ctx)).map((r) => shopKey(r.name)))
+  let ticked = 0
+  for (const words of asked) {
+    if (!open.has(shopKey(words))) continue
+    await setBought(ctx, { name: words }, true)
+    open.delete(shopKey(words))
+    ticked += 1
+  }
+  if (ticked > 0) ctx.log.info({ ticked }, 'shopping lines ticked from an Amazon order')
+  return ticked
 }
 
 /**

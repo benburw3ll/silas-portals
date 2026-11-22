@@ -11,7 +11,7 @@ import type { Candidate, Wish } from '../contract.ts'
 import { currencyOf, searchUrl } from './cart.ts'
 import { parseSearch } from './pages.ts'
 import { keepPictures, type FetchPicture } from './pictures.ts'
-import { pageChanged, pageGood, readPage, STOP_TEXT } from './reading.ts'
+import { linkState, pageChanged, pageGood, readPage, STOP_TEXT } from './reading.ts'
 import { lines, state, wishes } from './schema.ts'
 import { getState } from './state.ts'
 
@@ -102,7 +102,7 @@ async function countSearch(ctx: PluginContext): Promise<number> {
 /** Why a wish still looking waits, or null when nothing holds it back. */
 export async function waitingWhy(ctx: PluginContext, store: string | null): Promise<string | null> {
   if (store === null) return 'Pick your Amazon store first, on the hub’s Portals page.'
-  const link = await ctx.browser.state()
+  const link = await linkState(ctx)
   if (!link.linked) return STOP_TEXT['not-linked']
   if (link.away) return 'The browser is closed: it searches when you press Refresh.'
   if ((await searchesToday(ctx)) >= MAX_SEARCHES_PER_DAY) {

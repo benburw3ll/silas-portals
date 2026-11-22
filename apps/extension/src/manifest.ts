@@ -1,17 +1,29 @@
 // The extension's manifest (Manifest V3), built by build.ts. Its permissions are exactly
-// `nativeMessaging` (to reach core's host) and `alarms` (to reconnect), and every host a portal
-// declares is an optional host permission, so the browser asks the owner before the first page
-// of each. No content scripts, and none of cookies, tabs, scripting, webRequest or history.
+// `nativeMessaging` (to reach core's host), `alarms` (to reconnect) and `storage` (the drawn
+// switches, and the ids of the tabs a drawn read opened, which must not outlive the browser's
+// session), and every host a portal declares is an optional host permission, so the browser asks
+// the owner before the first page of each. When a portal declares a host drawn (ADR-0052),
+// `scripting` is an optional permission, asked for only when the owner turns drawn reading on for
+// a site. No content scripts, no externally_connectable, and none of cookies, tabs, webRequest,
+// history or declarativeNetRequest.
 import { originOf } from './fetch.ts'
 
-export const PERMISSIONS = ['nativeMessaging', 'alarms'] as const
+export const PERMISSIONS = ['nativeMessaging', 'alarms', 'storage'] as const
+/** Asked for in the owner's click on a site's drawn switch, never at load (ADR-0052). */
+export const OPTIONAL_PERMISSIONS = ['scripting'] as const
 
-export function manifestOf(opts: { version: string; key: string; hosts: readonly string[] }) {
+export function manifestOf(opts: {
+  version: string
+  key: string
+  hosts: readonly string[]
+  /** The hosts a portal reads drawn: with none, `scripting` isn't even optional. */
+  drawnHosts?: readonly string[]
+}) {
   return {
     manifest_version: 3,
     name: 'Silas Portals',
     version: opts.version,
-    description: 'Fetches the signed-in pages your Silas portals ask for. Read-only.',
+    description: 'Reads the signed-in pages your Silas portals ask for. Read-only.',
     // The public half of a key pair whose private half was never kept: it fixes the unpacked
     // extension's id, which the native host is bound to.
     key: opts.key,
@@ -19,6 +31,9 @@ export function manifestOf(opts: { version: string; key: string; hosts: readonly
     background: { service_worker: 'worker.js', type: 'module' },
     action: { default_title: 'Silas Portals', default_popup: 'popup.html' },
     permissions: [...PERMISSIONS],
+    ...((opts.drawnHosts ?? []).length > 0
+      ? { optional_permissions: [...OPTIONAL_PERMISSIONS] }
+      : {}),
     optional_host_permissions: opts.hosts.map(originOf),
   }
 }

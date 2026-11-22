@@ -33,9 +33,17 @@ export const manifest = defineManifest({
   // The light automations (server/automations.ts, shipped off) set a room through the lights
   // portal when a block or a break starts, and list its rooms for their room setting.
   // The shopping list (#983) reads its prices from Deals, asks Deals to look up the rest, and fills
-  // the Amazon basket; a Deals look-up that ends makes the list read its prices again.
-  uses: ['hue.apply', 'hue.rooms', 'deals.compare', 'deals.findMany', 'amazon.basketAdd'],
-  listens: ['deals.huntDone'],
+  // the Amazon basket; a Deals look-up that ends makes the list read its prices again. An Amazon
+  // order that holds what the cart sent ticks its line (#1019), its words read through amazon.order.
+  uses: [
+    'hue.apply',
+    'hue.rooms',
+    'deals.compare',
+    'deals.findMany',
+    'amazon.basketAdd',
+    'amazon.order',
+  ],
+  listens: ['deals.huntDone', 'amazon.ordered'],
   // Its face in the desktop scene (#388): the console's strip reads the first `due` view, so
   // `now` (what is on now or next, ../glance.ts) comes first; `card` is the widget's own timer
   // card (ADR-0032), drawn by ui/index.tsx's `cards.card`.

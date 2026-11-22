@@ -78,3 +78,32 @@ describe('fakeContext', () => {
     ).rejects.toMatchObject({ code: 'timeout' })
   })
 })
+
+describe('ctx.browser in fakeContext (ADR-0052)', () => {
+  it('answers a fetch and a drawn read apart, and checks a drawn read’s selectors', async () => {
+    const empty = '<div class="card"></div>'
+    const full = '<div class="card">Zorbulon lamp</div>'
+    const f = fakeContext({
+      browser: {
+        state: { linked: true, allowed: ['shop.example.com'], drawn: ['shop.example.com'] },
+        page: (_url, how) => ({ html: how.drawn ? full : empty }),
+      },
+    })
+    const url = 'https://shop.example.com/orders'
+    expect((await f.ctx.browser.get(url)).html).toBe(empty)
+    expect((await f.ctx.browser.getDrawn(url, { gone: '.card:empty' })).html).toBe(full)
+    expect(f.fetched).toEqual([url])
+    expect(f.drawnReads).toEqual([url])
+    expect((await f.ctx.browser.state()).drawn).toEqual(['shop.example.com'])
+    await expect(f.ctx.browser.getDrawn(url, { ready: 'x'.repeat(201) })).rejects.toMatchObject({
+      code: 'bad-selector',
+    })
+    // As core: off where the owner hasn't turned drawn reading on, and with an old extension.
+    const off = fakeContext({ browser: { state: { linked: true }, page: () => ({ html: full }) } })
+    await expect(off.ctx.browser.getDrawn(url)).rejects.toMatchObject({ code: 'drawn-not-granted' })
+    const old = fakeContext({
+      browser: { state: { drawn: ['shop.example.com'], extensionOld: true }, page: () => ({}) },
+    })
+    await expect(old.ctx.browser.getDrawn(url)).rejects.toMatchObject({ code: 'extension-too-old' })
+  })
+})

@@ -114,16 +114,65 @@ export const has = (root: Parent, selector: string): boolean => first(root, sele
 
 const SKIP = new Set(['script', 'style', 'noscript', 'template'])
 
-/** An element's text, its runs of white space made one space, trimmed. Scripts are skipped. */
-export function text(el: Element | null): string {
+/** The most characters text() reads by default: more than any name or price a reader keeps. */
+export const TEXT_CHARS = 4000
+
+/**
+ * An element's text, its runs of white space made one space, trimmed, at most `most` characters.
+ * Scripts are skipped. It walks with a stack of its own, so no page, however deep, overflows the
+ * call stack, and it stops reading once it has enough.
+ */
+export function text(el: Element | null, most = TEXT_CHARS): string {
   if (el === null) return ''
   const parts: string[] = []
-  const walk = (n: DefaultTreeAdapterMap['childNode']) => {
-    if (n.nodeName === '#text') parts.push((n as DefaultTreeAdapterMap['textNode']).value)
-    else if (isElement(n) && !SKIP.has(n.tagName)) n.childNodes.forEach(walk)
+  let length = 0
+  const stack: DefaultTreeAdapterMap['childNode'][] = [...el.childNodes].reverse()
+  while (stack.length > 0 && length <= most) {
+    const n = stack.pop()
+    if (n === undefined) continue
+    if (n.nodeName === '#text') {
+      const value = (n as DefaultTreeAdapterMap['textNode']).value
+      parts.push(value)
+      length += value.length + 1
+    } else if (isElement(n) && !SKIP.has(n.tagName)) {
+      for (let i = n.childNodes.length - 1; i >= 0; i -= 1) {
+        const kid = n.childNodes[i]
+        if (kid !== undefined) stack.push(kid)
+      }
+    }
   }
-  el.childNodes.forEach(walk)
-  return parts.join(' ').replace(/\s+/g, ' ').trim()
+  return parts.join(' ').replace(/\s+/g, ' ').trim().slice(0, most)
+}
+
+/** Every element under `root` with its depth below it (1 for a child), in document order. */
+export function* walk(root: Parent): Generator<{ el: Element; depth: number }> {
+  const stack: { node: DefaultTreeAdapterMap['childNode']; depth: number }[] = []
+  for (let i = root.childNodes.length - 1; i >= 0; i -= 1) {
+    const kid = root.childNodes[i]
+    if (kid !== undefined) stack.push({ node: kid, depth: 1 })
+  }
+  while (stack.length > 0) {
+    const top = stack.pop()
+    if (top === undefined || !isElement(top.node)) continue
+    yield { el: top.node, depth: top.depth }
+    if (SKIP.has(top.node.tagName)) continue
+    for (let i = top.node.childNodes.length - 1; i >= 0; i -= 1) {
+      const kid = top.node.childNodes[i]
+      if (kid !== undefined) stack.push({ node: kid, depth: top.depth + 1 })
+    }
+  }
+}
+
+/** Whether `el` lies inside an element `inside` holds, walking up at most `most` parents. */
+export function within(el: Element, inside: ReadonlySet<Element>, most = 10_000): boolean {
+  let at: unknown = el.parentNode
+  for (let i = 0; i < most; i += 1) {
+    // The document, a template's content or nothing: the top.
+    if (typeof at !== 'object' || at === null || !('tagName' in at)) return false
+    if (inside.has(at as Element)) return true
+    at = (at as Element).parentNode
+  }
+  return false
 }
 
 /** The page as a tree. parse5 never throws on bad HTML: it repairs it as a browser would. */

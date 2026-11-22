@@ -11,8 +11,14 @@
 //      `allowed_origins` naming only this extension's id;
 //   4. registers the manifest for Chrome and Edge under the current user's NativeMessagingHosts
 //      keys (HKCU only, never the machine's).
-// A step that fails undoes the ones before it. Unlinking removes the keys, the folder and the
-// token. Only one home per Windows user can be linked: the host's name is fixed, so linking a
+// A step that fails undoes the ones before it. Unlinking removes the keys, the folder, the
+// token and what the extension last said of itself.
+//
+// The extension's copy is refreshed at link and again at every core start while linked
+// (refreshExtensionCopy, called from core.ts) whenever the staged version differs: a core install
+// carries a new extension into <home>\browser\extension, and core tells an older one that says
+// hello to reload itself from there. When the browser still runs an older one, the doctor and
+// `cli browser status` say so, and the owner presses Reload on the browser's extensions page. Only one home per Windows user can be linked: the host's name is fixed, so linking a
 // second home is refused until the first is unlinked.
 import { execFile } from 'node:child_process'
 import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -27,6 +33,8 @@ import { KEYRING_SERVICE } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { EXTENSION_ID, HOST_NAME, linkAccount, linkFolder, linkKeyFile } from './browser-names.ts'
 import { CliError, withDatabase } from './database.ts'
+import { compareVersions, type ExtensionSeen } from '../plugins/browser.ts'
+import { clearSeen, readSeen } from '../plugins/browser-seen.ts'
 
 export { EXTENSION_ID, HOST_NAME, linkAccount, linkFolder, linkKeyFile }
 
@@ -68,6 +76,10 @@ export interface BrowserLinkStatus {
   /** The folder to load in the browser (developer mode, Load unpacked). */
   extensionFolder: string
   extensionId: string
+  /** What the extension last said of itself (ADR-0052): its version and the drawn sites. */
+  seen: ExtensionSeen | null
+  /** The version of the extension this build ships, or null when none was built. */
+  shippedVersion: string | null
 }
 
 export interface BrowserLinkOps {
@@ -89,6 +101,8 @@ export interface BrowserLinkDeps {
   node: string
   hostScript: string
   platform?: NodeJS.Platform
+  /** What the extension last said of itself, kept in the database; none when not given. */
+  seen?: { read: () => Promise<ExtensionSeen | null>; clear: () => Promise<void> }
 }
 
 export const hostManifestPath = (home: string): string =>
@@ -162,11 +176,14 @@ export function browserLink(deps: BrowserLinkDeps): BrowserLinkOps {
       registered.chrome = (await deps.registry.get(REGISTRY_KEYS.chrome)) === manifestPath
       registered.edge = (await deps.registry.get(REGISTRY_KEYS.edge)) === manifestPath
     }
+    const linked = linkTokens().length > 0
     return {
-      linked: linkTokens().length > 0,
+      linked,
       registered,
       extensionFolder: join(linkFolder(deps.home), 'extension'),
       extensionId: EXTENSION_ID,
+      seen: linked ? ((await deps.seen?.read()) ?? null) : null,
+      shippedVersion: await extensionVersion(deps.stagedExtension),
     }
   }
 
@@ -179,6 +196,7 @@ export function browserLink(deps: BrowserLinkDeps): BrowserLinkOps {
     }
     if (deps.keyProvider === 'keyring') await deps.keys.delete(account)
     for (const t of linkTokens()) await deps.tokens.revoke(t.id)
+    await deps.seen?.clear()
     await rm(linkFolder(deps.home), { recursive: true, force: true })
     return status()
   }
@@ -329,6 +347,7 @@ export async function browserLinkCommand(
       stagedExtension: (await exists(STAGED_EXTENSION)) ? STAGED_EXTENSION : null,
       node: process.execPath,
       hostScript: hostScriptPath(),
+      seen: { read: () => readSeen(db), clear: () => clearSeen(db) },
     })
     return ops[sub]()
   })
@@ -344,5 +363,28 @@ export function formatLinkStatus(s: BrowserLinkStatus): string[] {
     `Linked${where === '' ? ', but no browser has the host registered: link again' : ` for ${where}`}.`,
     `Load the extension once (developer mode, Load unpacked): ${s.extensionFolder}`,
     `Its id is ${s.extensionId}.`,
+    ...extensionLines(s),
   ]
+}
+
+/** Whether the extension that last said hello is older than the one this build ships. */
+export const extensionOlder = (s: Pick<BrowserLinkStatus, 'seen' | 'shippedVersion'>): boolean =>
+  s.seen !== null &&
+  s.shippedVersion !== null &&
+  compareVersions(s.seen.version, s.shippedVersion) < 0
+
+/** What the extension said of itself: its drawn sites (ADR-0052), and whether it needs a Reload. */
+export function extensionLines(s: Pick<BrowserLinkStatus, 'seen' | 'shippedVersion'>): string[] {
+  if (s.seen === null) return ['The extension has not said hello yet.']
+  const lines = [
+    s.seen.drawn.length === 0
+      ? 'Reads drawn pages on no site (off until the owner turns it on in the extension).'
+      : `Reads drawn pages on ${s.seen.drawn.join(', ')}.`,
+  ]
+  if (extensionOlder(s)) {
+    lines.push(
+      `The extension in the browser is ${s.seen.version}, older than this build's ${String(s.shippedVersion)}: press Reload on the browser's extensions page.`,
+    )
+  }
+  return lines
 }

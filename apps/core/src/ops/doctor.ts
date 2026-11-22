@@ -16,6 +16,8 @@ import { GROQ_KEY_SECRETS, VoiceStore } from '../ai/transcribe.ts'
 import { SqliteLedger } from '../ai/ledger.ts'
 import type { AiService } from '../ai/service.ts'
 import { BROWSER } from '../auth/scopes.ts'
+import { readSeen } from '../plugins/browser-seen.ts'
+import { extensionOlder, extensionVersion, STAGED_EXTENSION } from './browser-link.ts'
 import { isRealHome, type Config } from '../config.ts'
 import { probeCore, type CoreProbe } from '../core-file.ts'
 import { hasTable, openDatabase, type Db } from '../db/client.ts'
@@ -70,6 +72,8 @@ export interface DoctorOptions {
   runCommand?: RunCommand
   /** Defaults to this process's platform; the probe runs only on Windows. */
   platform?: NodeJS.Platform
+  /** The extension this build ships (its folder), or null for none; the build's own by default. */
+  stagedExtension?: string | null
 }
 
 /** What a finished command said. A command that can't start or times out rejects instead. */
@@ -432,7 +436,10 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   else add('Disk encryption', 'warn', 'BitLocker off: see docs/backups.md (Disk encryption)')
 
   try {
-    const secrets = await checkKeyAndData(config, db, add, log, probe, opts.telegramClient)
+    const shipped = await extensionVersion(
+      opts.stagedExtension === undefined ? STAGED_EXTENSION : opts.stagedExtension,
+    )
+    const secrets = await checkKeyAndData(config, db, add, log, probe, opts.telegramClient, shipped)
     if (db !== null && secrets !== null && registry !== null) {
       await checkPortals(config, db, secrets, portals, add, log)
     }
@@ -620,6 +627,7 @@ async function checkKeyAndData(
   log: Logger,
   probe: CoreProbe,
   telegramClient: TelegramClient | undefined,
+  shipped: string | null,
 ): Promise<SecretStore | null> {
   const paths = resolvePaths(config.home)
   const provider =
@@ -702,7 +710,7 @@ async function checkKeyAndData(
   }
 
   await checkTelegram(config, db, secrets, add, probe, telegramClient)
-  await checkBrowserLink(db, add, probe)
+  await checkBrowserLink(db, add, probe, shipped)
 
   const profile = await ProfileStore.open(db, log)
   if (profile.updatedAt === null) {
@@ -742,7 +750,12 @@ async function checkKeyAndData(
  * from the extension, or that the browser is away. A fact, never a fault: reading needs the
  * browser open, and a closed one is the owner's choice.
  */
-async function checkBrowserLink(db: Db, add: Add, probe: CoreProbe): Promise<void> {
+async function checkBrowserLink(
+  db: Db,
+  add: Add,
+  probe: CoreProbe,
+  shipped: string | null,
+): Promise<void> {
   const rows = await db.orm.select({ scopes: tokenRows.scopes }).from(tokenRows)
   if (!rows.some((r) => r.scopes.includes(BROWSER))) {
     add('Browser link', 'ok', 'not linked (cli browser link links one)')
@@ -751,9 +764,25 @@ async function checkBrowserLink(db: Db, add: Add, probe: CoreProbe): Promise<voi
   const live = (probe?.health as { browser?: { connected?: unknown; lastSeenAt?: unknown } } | null)
     ?.browser
   const seen = typeof live?.lastSeenAt === 'string' ? live.lastSeenAt : null
-  if (live === undefined) add('Browser link', 'ok', 'linked')
-  else if (live.connected === true) add('Browser link', 'ok', `linked, seen ${seen ?? 'just now'}`)
-  else add('Browser link', 'ok', `linked and away${seen === null ? '' : `, last seen ${seen}`}`)
+  let detail: string
+  if (live === undefined) detail = 'linked'
+  else if (live.connected === true) detail = `linked, seen ${seen ?? 'just now'}`
+  else detail = `linked and away${seen === null ? '' : `, last seen ${seen}`}`
+  // What the extension last said (ADR-0052): the drawn sites, and whether it needs a Reload.
+  const said = { seen: await readSeen(db), shippedVersion: shipped }
+  if (said.seen !== null) {
+    detail +=
+      said.seen.drawn.length === 0
+        ? '; reads drawn pages on no site'
+        : `; reads drawn pages on ${said.seen.drawn.join(', ')}`
+  }
+  if (extensionOlder(said)) {
+    add(
+      'Browser link',
+      'warn',
+      `${detail}; the extension in the browser is ${said.seen?.version ?? ''}, older than this build's ${String(shipped)}: press Reload on the browser's extensions page`,
+    )
+  } else add('Browser link', 'ok', detail)
 }
 
 async function checkTelegram(

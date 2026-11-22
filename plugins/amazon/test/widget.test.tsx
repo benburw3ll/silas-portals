@@ -93,10 +93,12 @@ const linked: Source = {
   linked: true,
   away: false,
   allowed: true,
+  drawn: true,
+  extensionOld: false,
   readAt: NOW.toISOString(),
   attention: null,
 }
-const unlinked: Source = { ...linked, linked: false, allowed: false, readAt: null }
+const unlinked: Source = { ...linked, linked: false, allowed: false, drawn: false, readAt: null }
 
 function overviewOf(basket: Basket, source: Source = linked): Overview {
   return {
@@ -207,6 +209,17 @@ describe('the Amazon body', () => {
     expect(mock.calls.filter((c) => c.action === 'amazon.import')).toEqual([
       { action: 'amazon.import', input: { csv } },
     ])
+  })
+
+  it('asks in Set-up for the drawn switch while drawn reading is off for the store', async () => {
+    show(core({ ...overviewOf(emptyBasket), source: { ...linked, drawn: false } }))
+    const setup = await screen.findByTestId('amazon-setup')
+    expect(setup.textContent).toContain(
+      'Turn on “Read pages after the browser draws them” for your store',
+    )
+    expect(screen.getByTestId('amazon-drawn-step').textContent).toContain(
+      "Buy again, search and today's prices work without it",
+    )
   })
 
   it('lists what is arriving soonest first, ticks a delivered order, and opens one', async () => {

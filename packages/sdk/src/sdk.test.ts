@@ -123,3 +123,20 @@ describe('named events (ADR-0026)', () => {
     ])
   })
 })
+
+describe('browserDrawnHosts (ADR-0052)', () => {
+  it('takes a drawn host only when it is one of browserHosts', () => {
+    const manifest = (drawn: string[]) =>
+      defineManifest({
+        id: 'zorb',
+        name: 'Zorb',
+        version: '0.1.0',
+        description: 'x',
+        apiVersion: SDK_API_VERSION,
+        browserHosts: ['shop.example.com'],
+        browserDrawnHosts: drawn,
+      })
+    expect(manifest(['shop.example.com']).browserDrawnHosts).toEqual(['shop.example.com'])
+    expect(() => manifest(['other.example.com'])).toThrow(/browserDrawnHosts/)
+  })
+})
