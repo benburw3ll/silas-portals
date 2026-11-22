@@ -13,6 +13,7 @@ import { parseSearch } from './pages.ts'
 import { keepPictures, type FetchPicture } from './pictures.ts'
 import { linkState, pageChanged, pageGood, readPage, STOP_TEXT } from './reading.ts'
 import { lines, state, wishes } from './schema.ts'
+import { productLink } from './shop.ts'
 import { getState } from './state.ts'
 
 /** The most searches of Amazon a day, whoever asked. */
@@ -48,18 +49,20 @@ export const storedCandidates = (json: string): Stored[] => {
 const money = (minor: number | null, currency: string | null) =>
   minor !== null && currency?.length === 3 ? { minor, currency } : null
 
-const toCandidate = (c: Stored): Candidate => ({
+const toCandidate = (c: Stored, store: string | null): Candidate => ({
   asin: c.asin,
   name: c.name,
   price: money(c.priceMinor, c.currency),
   rating: c.rating,
   ratings: c.ratings,
   image: c.image,
+  url: productLink(store, c.asin),
 })
 
 type Row = typeof wishes.$inferSelect
 
-export const toWish = (r: Row, waiting: string | null): Wish => ({
+/** A wish for the contract; its candidates link to `store`, the one the owner's links go to. */
+export const toWish = (r: Row, waiting: string | null, store: string | null): Wish => ({
   id: r.id,
   words: r.words,
   quantity: r.quantity,
@@ -67,7 +70,7 @@ export const toWish = (r: Row, waiting: string | null): Wish => ({
   note: r.note,
   state: r.state as Wish['state'],
   waiting: r.state === 'looking' ? waiting : null,
-  candidates: storedCandidates(r.candidates).map(toCandidate),
+  candidates: storedCandidates(r.candidates).map((c) => toCandidate(c, store)),
   askedAt: r.createdAt,
 })
 
@@ -119,7 +122,7 @@ export async function openWishes(ctx: PluginContext, store: string | null): Prom
     .where(inArray(wishes.state, [...OPEN_WISHES]))
     .orderBy(asc(wishes.createdAt), asc(wishes.id))
   const waiting = rows.some((r) => r.state === 'looking') ? await waitingWhy(ctx, store) : null
-  return rows.map((r) => toWish(r, waiting))
+  return rows.map((r) => toWish(r, waiting, store))
 }
 
 /** The ASINs that have a picture already: on an order line, or on a candidate. */

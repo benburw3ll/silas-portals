@@ -9,6 +9,7 @@ import type { ORDER_FILTERS, Order, OrderStatus } from '../contract.ts'
 import { orderUrl, storeHost } from './cart.ts'
 import type { ParsedLine } from './csv.ts'
 import { lines, orders } from './schema.ts'
+import { productLink } from './shop.ts'
 
 type OrderFilter = (typeof ORDER_FILTERS)[number]
 
@@ -120,10 +121,14 @@ export function browserOrderWrites(
 const priceOf = (minor: number | null, currency: string | null) =>
   minor !== null && Number.isInteger(minor) && currency?.length === 3 ? { minor, currency } : null
 
-/** Each order's products, in the order they were stored. */
+/**
+ * Each order's products, in the order they were stored, each linking to its page on the store
+ * `hostOf` gives for its order (#1036).
+ */
 export async function itemsOf(
   ctx: PluginContext,
   orderIds: readonly string[],
+  hostOf: (orderId: string) => string | null,
 ): Promise<Map<string, Order['items']>> {
   const out = new Map<string, Order['items']>()
   if (orderIds.length === 0) return out
@@ -148,6 +153,7 @@ export async function itemsOf(
       quantity: r.quantity,
       unitPrice: priceOf(r.unitPriceMinor, r.currency),
       image: r.image,
+      url: productLink(hostOf(r.orderId), r.asin),
     })
     out.set(r.orderId, items)
   }
@@ -160,9 +166,12 @@ async function toOrders(
   rows: readonly (typeof orders.$inferSelect)[],
   host: string,
 ): Promise<Order[]> {
+  // A product links to its order's own store when it is an allowed one, else the portal's.
+  const stores = new Map(rows.map((r) => [r.orderId, storeHost(r.store) ?? host]))
   const items = await itemsOf(
     ctx,
     rows.map((r) => r.orderId),
+    (id) => stores.get(id) ?? null,
   )
   return rows.map((r) => ({
     orderId: r.orderId,

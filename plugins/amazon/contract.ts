@@ -78,6 +78,12 @@ export const ArrivingItem = z.object({
   quantity: z.int().min(1),
   unitPrice: Price.describe('The price of one, when known.'),
   image: PictureId,
+  url: z
+    .url()
+    .nullable()
+    .describe(
+      "The product's page on the order's Amazon store, a link the owner opens; null for an id that isn't a product's.",
+    ),
 })
 
 /** One order as a whole: its days, its total, where it stands and its products. */
@@ -216,6 +222,12 @@ export const Candidate = z.object({
   rating: z.number().min(0).max(5).nullable().describe('The stars, out of 5, when shown.'),
   ratings: z.int().min(0).nullable().describe('How many ratings, when shown.'),
   image: PictureId,
+  url: z
+    .url()
+    .nullable()
+    .describe(
+      "The product's page on the owner's Amazon store, built from its ASIN (never a link from the page); null while no store is known.",
+    ),
 })
 export type Candidate = z.infer<typeof Candidate>
 

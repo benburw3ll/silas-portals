@@ -510,7 +510,7 @@ const shopFor = async (
           .where(inArray(wishRows.id, ids))
           .orderBy(asc(wishRows.id))
   const waiting = await waitingWhy(ctx, shop.store)
-  return { carted, wishes: rows.map((r) => toWish(r, waiting)) }
+  return { carted, wishes: rows.map((r) => toWish(r, waiting, shop.store)) }
 }
 
 /** The candidate the owner picked goes into the cart as proposed, and its wish is carted. */

@@ -1,8 +1,9 @@
-// One order opened: its lines with quantity and price, its total, and Open on Amazon. Shared by
-// Arriving and Orders. Every Amazon link opens in the browser, never inside the body.
+// One order opened: its lines with quantity and price, each name opening its product's page, its
+// total, and Open on Amazon. Shared by Arriving and Orders. Every Amazon link opens in the
+// browser, never inside the body.
 import { Button } from '@silas/ui'
 import type { Order } from '../contract.ts'
-import { openOnAmazon } from './basket.tsx'
+import { openOnAmazon, ProductLink } from './basket.tsx'
 import { counted, money } from './format.ts'
 import { grow, list, muted, name, numbers, row } from './shared.tsx'
 
@@ -12,9 +13,11 @@ export function OrderDetails({ order }: { order: Order }) {
       <ul style={list} aria-label={`Order ${order.orderId}`}>
         {order.items.map((it) => (
           <li key={it.asin} style={row}>
-            <span style={{ ...grow, ...name }} title={it.name}>
-              {it.name}
-            </span>
+            <ProductLink url={it.url} name={it.name}>
+              <span style={{ ...grow, ...name }} title={it.name}>
+                {it.name}
+              </span>
+            </ProductLink>
             <span style={{ ...numbers, whiteSpace: 'nowrap' }}>
               {it.unitPrice === null
                 ? counted(it.quantity, 'item', 'items')

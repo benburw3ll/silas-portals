@@ -1,7 +1,7 @@
 // Shopping for you (#1019): an add field ("Ask Silas to shop for…", a comma between things) and
 // one row per open wish: "Looking…" and why it waits, its candidates (picture, name, price and
 // stars) each with Pick, or "Nothing under 20 found" with Drop. Candidate names are text from
-// Amazon's search page, shown as plain text.
+// Amazon's search page, shown as plain text; a candidate's picture and name open its page.
 import { useAction, useQuery } from '@silas/sdk/react'
 import { Button, Card } from '@silas/ui'
 import { useState } from 'react'
@@ -15,6 +15,7 @@ import {
   wishPick,
   type Wish,
 } from '../contract.ts'
+import { ProductLink } from './basket.tsx'
 import { counted, money } from './format.ts'
 import { Picture } from './picture.tsx'
 import { grow, input, list, muted, name, row, useKept } from './shared.tsx'
@@ -133,21 +134,23 @@ function WishRow({
         <ul style={{ ...list, marginTop: 4 }} aria-label={`Found for ${wish.words}`}>
           {wish.candidates.map((c) => (
             <li key={c.asin} style={row}>
-              <Picture id={c.image} />
-              <div style={grow}>
-                <div style={name} title={c.name}>
-                  {c.name}
+              <ProductLink url={c.url} name={c.name}>
+                <Picture id={c.image} />
+                <div style={grow}>
+                  <div style={name} title={c.name}>
+                    {c.name}
+                  </div>
+                  <div style={muted}>
+                    {[
+                      c.price === null ? 'No price shown' : money(c.price),
+                      c.rating === null ? null : `★ ${String(c.rating)}`,
+                      c.ratings === null ? null : counted(c.ratings, 'rating', 'ratings'),
+                    ]
+                      .filter((p) => p !== null)
+                      .join(' · ')}
+                  </div>
                 </div>
-                <div style={muted}>
-                  {[
-                    c.price === null ? 'No price shown' : money(c.price),
-                    c.rating === null ? null : `★ ${String(c.rating)}`,
-                    c.ratings === null ? null : counted(c.ratings, 'rating', 'ratings'),
-                  ]
-                    .filter((p) => p !== null)
-                    .join(' · ')}
-                </div>
-              </div>
+              </ProductLink>
               <Button
                 aria-label={`Pick ${c.name}`}
                 disabled={busy}

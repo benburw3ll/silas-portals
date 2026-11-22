@@ -2,7 +2,7 @@
 // the overview starts from loadShop(). Reads through ctx.db only.
 import type { PluginContext } from '@silas/sdk'
 import { and, asc, desc, eq, gte, isNotNull, max, min, sql } from 'drizzle-orm'
-import type { Usual } from '../contract.ts'
+import { Asin, type Usual } from '../contract.ts'
 import { STORE_HOSTS } from '../stores.ts'
 import { amazonHost, ordersHost, productUrl, STORES } from './cart.ts'
 import type { Product } from './match.ts'
@@ -149,6 +149,13 @@ export const loadShop = async (ctx: PluginContext): Promise<Shop> => {
     facts: await priceFacts(ctx),
   }
 }
+
+/**
+ * A product's page on a store (#1036), or null while no store is known or for an id that isn't an
+ * ASIN: always productUrl()'s link from the id, never an address a page gave.
+ */
+export const productLink = (store: string | null, asin: string): string | null =>
+  store === null || !Asin.safeParse(asin).success ? null : productUrl(store, asin)
 
 export const toUsual = (shop: Shop, p: Product): Usual => ({
   asin: p.asin,

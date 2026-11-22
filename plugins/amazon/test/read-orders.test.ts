@@ -126,6 +126,7 @@ describe('amazon.readOrders', () => {
         quantity: 2,
         unitPrice: { minor: 249, currency: 'USD' },
         image: null,
+        url: 'https://www.amazon.com/dp/B0EXOAT001',
       },
     ])
     expect(open.orders[0]?.total).toEqual({ minor: 498, currency: 'USD' })
