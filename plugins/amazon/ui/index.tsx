@@ -13,14 +13,14 @@ import {
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
-import type { CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { overview, updated } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { ArrivingSection } from './arriving.tsx'
 import { BasketCard } from './basket.tsx'
 import { counted } from './format.ts'
 import { OrdersCard } from './orders.tsx'
-import { needsSetup, SetupFold } from './setup.tsx'
+import { needsSetup, SETUP_POLL_MS, SetupFold, setupWaits, stepLine } from './setup.tsx'
 import type { Overview } from './shared.tsx'
 import { ShoppingSection } from './shopping.tsx'
 import { StateLine } from './state.tsx'
@@ -66,14 +66,9 @@ export function compactLine(
   return { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
 }
 
-function Body({ data, page }: { data: Overview; page: boolean }) {
-  if (needsSetup(data)) {
-    return (
-      <div style={column}>
-        <SetupFold data={data} />
-      </div>
-    )
-  }
+function Body({ data, page, reload }: { data: Overview; page: boolean; reload: () => void }) {
+  const setup = <SetupFold data={data} reload={reload} />
+  if (needsSetup(data)) return <div style={column}>{setup}</div>
   const left = (
     <>
       <ArrivingSection />
@@ -90,23 +85,23 @@ function Body({ data, page }: { data: Overview; page: boolean }) {
   if (!page) {
     return (
       <div style={column}>
-        <StateLine source={data.source} />
+        <StateLine source={data.source} store={data.store} />
         {left}
         {right}
-        <SetupFold data={data} />
+        {setup}
       </div>
     )
   }
   return (
     <div style={column}>
-      <StateLine source={data.source} />
+      <StateLine source={data.source} store={data.store} />
       <div
         data-testid="amazon-columns"
         style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', alignItems: 'start', gap: 12 }}
       >
         <div style={column}>
           {left}
-          <SetupFold data={data} />
+          {setup}
         </div>
         <div style={column}>{right}</div>
       </div>
@@ -115,10 +110,19 @@ function Body({ data, page }: { data: Overview; page: boolean }) {
 }
 
 export default function Widget() {
-  const query = useQuery(overview, {}, { refreshOn: [updated] })
+  // Read again every 2 s while Set-up waits on the browser (the extension loaded, the store
+  // allowed): those come from the extension, which announces no event.
+  const [polling, setPolling] = useState(false)
+  const query = useQuery(
+    overview,
+    {},
+    { refreshOn: [updated], ...(polling ? { refetchIntervalMs: SETUP_POLL_MS } : {}) },
+  )
   const offline = useConnection() === 'offline'
   const { page } = useWidgetPage()
   const data = query.data
+  const waits = data !== undefined && setupWaits(data)
+  if (waits !== polling) setPolling(waits)
   return (
     <WidgetFrame
       family="panel"
@@ -130,7 +134,7 @@ export default function Widget() {
         data === undefined
           ? 'Loading…'
           : needsSetup(data)
-            ? 'Not set up yet'
+            ? stepLine(data)
             : `${counted(data.arriving, 'order', 'orders')} on the way · ${counted(data.basket.units, 'item', 'items')} in the cart`
       }
       actions={
@@ -142,7 +146,15 @@ export default function Widget() {
       }
     >
       {query.error !== null && <p role="alert">{query.error.message}</p>}
-      {data !== undefined && <Body data={data} page={page} />}
+      {data !== undefined && (
+        <Body
+          data={data}
+          page={page}
+          reload={() => {
+            void query.refetch()
+          }}
+        />
+      )}
     </WidgetFrame>
   )
 }

@@ -34,3 +34,44 @@ export const STORES: ReadonlySet<string> = new Set(STORE_NAMES)
 
 /** Every store's host, as the browser link reads them (the manifest's `browserHosts`). */
 export const STORE_HOSTS: readonly string[] = STORE_NAMES.map((s) => `www.${s}`)
+
+/**
+ * The store of a country (its region code, as `Intl.Locale` gives it): Set-up's first guess at
+ * the owner's store, only a starting value until they choose (ADR-0053).
+ */
+export const STORE_OF_REGION: Readonly<Partial<Record<string, StoreName>>> = Object.freeze({
+  US: 'amazon.com',
+  GB: 'amazon.co.uk',
+  IE: 'amazon.co.uk',
+  CA: 'amazon.ca',
+  DE: 'amazon.de',
+  AT: 'amazon.de',
+  FR: 'amazon.fr',
+  IT: 'amazon.it',
+  ES: 'amazon.es',
+  JP: 'amazon.co.jp',
+  AU: 'amazon.com.au',
+  NZ: 'amazon.com.au',
+  IN: 'amazon.in',
+  MX: 'amazon.com.mx',
+  NL: 'amazon.nl',
+  SE: 'amazon.se',
+  PL: 'amazon.pl',
+  BE: 'amazon.com.be',
+  SG: 'amazon.sg',
+  AE: 'amazon.ae',
+  SA: 'amazon.sa',
+  BR: 'amazon.com.br',
+  TR: 'amazon.com.tr',
+})
+
+/** The store a language tag's region points to ("en-GB": amazon.co.uk), or null. */
+export function storeOfLanguage(tag: string | undefined): StoreName | null {
+  if (tag === undefined || tag === '') return null
+  try {
+    const region = new Intl.Locale(tag).region
+    return region === undefined ? null : (STORE_OF_REGION[region] ?? null)
+  } catch {
+    return null
+  }
+}
