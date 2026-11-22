@@ -1123,12 +1123,14 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
       defineJob({
         name: 'amazon.readOrders',
         description:
-          "Reads the owner's Amazon orders list once an hour through their browser, after the browser drew it, and an order's details page for each new order (at most five a read); then a few older list pages back through the years the owner chose (at most 3 list and 12 details pages an hour, 150 a day): nothing with the browser closed or drawn reading off for the store.",
-        schedule: '40 * * * *',
+          "Reads the owner's Amazon orders list once a day, in the morning, through their browser, after the browser drew it, and an order's details page for each new order (at most five a read); then older list pages back through the years the owner chose (at most 8 list and 30 details pages a day): nothing with the browser closed or drawn reading off for the store. Refresh reads the list at any other time.",
+        // Once a day (the owner's word, 2026-11-22): an hourly read was too often. Before the
+        // price read, so the day's new products get today's price in the same morning.
+        schedule: '40 7 * * *',
         catchUp: true,
         run: async (ctx) => {
           const read = await orderRead(ctx)
-          // The walk back (#1038), only from the hourly job: its orders are history, so one
+          // The walk back (#1038), only from the daily job: its orders are history, so one
           // amazon.imported says what it added, and never amazon.ordered or amazon.delivered.
           const walked = await readHistory(ctx, await loadShop(ctx), read.walk, {
             fetchPicture,
@@ -1148,10 +1150,10 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
       defineJob({
         name: 'amazon.readPrices',
         description:
-          "Reads today's prices of what the owner buys from their Buy Again page, through their browser: at most six pages a day, going on through the list from where the day before stopped, and once more when orders added products. Checked hourly; nothing with the browser closed or nothing bought yet.",
-        // Hourly (#1039): a read only when today's isn't done yet or orders added products since,
-        // so the products of orders read or imported after the day's read still get today's price.
-        schedule: '20 * * * *',
+          "Reads today's prices of what the owner buys from their Buy Again page, through their browser, once a day after the morning's orders read: at most six pages, going on through the list from where the day before stopped. Nothing with the browser closed or nothing bought yet; Refresh and an import read today's prices once more.",
+        // Once a day (the owner's word, 2026-11-22), ten minutes after the orders read. A day with
+        // nothing bought known yet stays unread (#1039), so the next morning tries again.
+        schedule: '50 7 * * *',
         catchUp: true,
         run: async (ctx) => {
           const read = await readPrices(ctx, await loadShop(ctx), fetchPicture)

@@ -37,9 +37,12 @@ import { getState, KEYS, stateWrite } from './state.ts'
 
 /** How many years back the orders are read while the owner set no `historyYears`. */
 export const HISTORY_YEARS = 3
-/** The most list pages, and details pages, one hourly run of the walk asks for. */
-export const LISTS_PER_RUN = 3
-export const DETAILS_PER_RUN = 12
+/**
+ * The most list pages, and details pages, one daily run of the walk asks for. With the first
+ * page, its five details and the price read, a morning stays under the link's 60 pages an hour.
+ */
+export const LISTS_PER_RUN = 8
+export const DETAILS_PER_RUN = 30
 /** The most pages the walk asks for in one of the owner's days. */
 export const PAGES_PER_DAY = 150
 /** The most pages of one year the walk counts to: past it, that year is taken as read. */
