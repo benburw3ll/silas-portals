@@ -121,6 +121,9 @@ export class PlanError extends Error {
 
 export const DONE_LINE = 'Done'
 export const NEVER_LINE = 'Not run: you set this to Never.'
+/** A save of core's own that failed where it can't be told whether the write landed. */
+export const UNSURE_LINE =
+  'Failed, and it may have been saved all the same: check before asking again.'
 
 /** How long a portal's line for an item may be (#992). */
 export const PLAN_LINE_CHARS = 200
@@ -150,6 +153,8 @@ export interface PlanApplied {
  * and never through the plugin host, where the question would come back a second time.
  */
 export interface PlanOwn {
+  /** Whether the call is one of these: its Save is `apply`, never the plugin host. */
+  owns: (action: string, input: unknown) => boolean
   /**
    * What the call rests on as it joins the list (the rule as it reads, the automation it
    * replaces), kept with it; undefined when the call is none of these.
@@ -184,7 +189,7 @@ export interface PlanEdit {
 
 export interface PlanDeps {
   db: Db
-  host: Pick<PluginHost, 'call' | 'action'>
+  host: Pick<PluginHost, 'call' | 'action' | 'watched'>
   /** What the owner lets the action do now (ADR-0025); a stored tool switch-off is `never`. */
   may: (action: string) => Promise<May>
   /** The name the owner knows an action's portal by; Silas's own tools are under its name. */
@@ -211,6 +216,7 @@ export interface PlanDeps {
 /** Several parts' own calls as one: the first part that knows a call answers for it. */
 export function ownOf(...parts: readonly PlanOwn[]): PlanOwn {
   return {
+    owns: (action, input) => parts.some((p) => p.owns(action, input)),
     pin: async (action, input) => {
       for (const p of parts) {
         const pin = await p.pin(action, input)
@@ -555,19 +561,31 @@ export class Plans {
         lines.push(`${call.label}: not run, the owner set it to Never`)
         continue
       }
-      // One of core's own calls is applied here: the Save is its one OK (#293, #1054).
-      let mine: PlanApplied | undefined
-      try {
-        mine = await this.#deps.own?.apply(call.action, call.input, call.pin, signal)
-      } catch (err) {
-        // Its name only: the message could hold the owner's words.
-        this.#log.warn({ action: call.action, error: (err as Error).name }, 'a save failed')
-        mine = {
-          ok: false,
-          message: err instanceof ActionError ? err.message : 'Failed: nothing was saved.',
+      // One of core's own calls is applied here: the Save is its one OK (#293, #1054). Watched
+      // as a call through the host is (#202), so a Save cut off halfway is told to the owner.
+      const own = this.#deps.own
+      if (own?.owns(call.action, call.input) === true) {
+        let mine: PlanApplied
+        try {
+          mine = await this.#deps.host.watched(
+            { action: call.action, label: call.label, writes: true },
+            signal,
+            async () =>
+              (await own.apply(call.action, call.input, call.pin, signal)) ?? {
+                ok: false,
+                message: 'Not saved: ask me again.',
+              },
+          )
+        } catch (err) {
+          // Its name only: the message could hold the owner's words.
+          this.#log.warn({ action: call.action, error: (err as Error).name }, 'a save failed')
+          // An error that is no refusal may have come after the write: never "nothing was saved".
+          mine = {
+            ok: false,
+            message: err instanceof ActionError ? err.message : UNSURE_LINE,
+            ...(err instanceof ActionError ? {} : { note: 'unclear, it may have been saved' }),
+          }
         }
-      }
-      if (mine !== undefined) {
         if (mine.ok) ran.push(call.action)
         results.push({ n, ok: mine.ok, message: mine.message })
         const more = mine.note === undefined ? '' : ` (${mine.note})`

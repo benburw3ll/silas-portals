@@ -67,7 +67,17 @@ export function catalogRead(catalog: Catalog, portal?: string): unknown {
       note: `Pass portal for one portal's event topics, alerts and actions; "${CORE}" for core's own events.`,
     }
     if (size(answer) <= CATALOG_RESULT_CHARS) return answer
-    return { ...answer, portals: Object.keys(portals) }
+    // The kinds are never cut (a spec can't be written without them): the portals go to their
+    // ids, and then to as many ids as fit, with what was left out said.
+    const ids = Object.keys(portals)
+    const cut = (kept: readonly string[]) => ({
+      ...answer,
+      portals: kept,
+      note: `${answer.note} Cut to fit: the portals are ids alone${kept.length < ids.length ? `, and ${String(ids.length - kept.length)} more are left out` : ''}.`,
+    })
+    let kept = ids
+    while (kept.length > 0 && size(cut(kept)) > CATALOG_RESULT_CHARS) kept = kept.slice(0, -1)
+    return cut(kept)
   }
   if (portal === CORE) return { portal: CORE, events: catalog.coreEvents.map(eventOf) }
   const entry = running.find((p) => p.id === portal)
@@ -80,17 +90,27 @@ export function catalogRead(catalog: Catalog, portal?: string): unknown {
     )
   }
   const may = entry.actions.filter((a) => a.automatable)
-  const build = (detail: Detail) => ({
+  const build = (detail: Detail, actions = may.length) => ({
     portal: entry.id,
     name: entry.name,
     events: entry.events.map(eventOf),
     alerts: entry.alerts,
-    actions: may.map((a) => actionOf(a, detail)),
-    ...(detail === 'schema' ? {} : { note: CUT[detail] }),
+    actions: may.slice(0, actions).map((a) => actionOf(a, detail)),
+    ...(detail === 'schema'
+      ? {}
+      : {
+          note:
+            actions < may.length
+              ? `${CUT[detail]} ${String(may.length - actions)} more actions are left out.`
+              : CUT[detail],
+        }),
   })
-  for (const detail of ['schema', 'fields'] as const) {
+  for (const detail of ['schema', 'fields', 'names'] as const) {
     const answer = build(detail)
     if (size(answer) <= CATALOG_RESULT_CHARS) return answer
   }
-  return build('names')
+  // Even the names are too many: as many as fit, and how many more there are.
+  let actions = may.length
+  while (actions > 0 && size(build('names', actions)) > CATALOG_RESULT_CHARS) actions--
+  return build('names', actions)
 }

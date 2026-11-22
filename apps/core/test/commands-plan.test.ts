@@ -3,6 +3,7 @@
 // and To-do portals, a synthetic portal, and invented words only.
 import type Anthropic from '@anthropic-ai/sdk'
 import {
+  ACTION_DESCRIBE_TIMEOUT_MS,
   defineAction,
   defineManifest,
   defineMaster,
@@ -493,6 +494,19 @@ describe('/v1/commands/plan (#975)', () => {
             },
           },
         ),
+        implement(
+          defineAction({
+            name: 'glim.slow',
+            label: 'Slow a glim',
+            description: 'Slows one glim.',
+            input: z.object({ id: z.string() }),
+            output: z.object({ ok: z.boolean() }),
+            mutates: true,
+          }),
+          () => ({ ok: true }),
+          // Never answers: core stops waiting at its time limit.
+          { describe: () => new Promise<string>(() => undefined) },
+        ),
       ],
     })
     const replies: FakeReply[] = []
@@ -512,6 +526,12 @@ describe('/v1/commands/plan (#975)', () => {
       { n: 2, action: 'glim.dim', input: { id: 'g1' } },
     ])
     expect(plan?.items[1]).not.toHaveProperty('line')
+    // One that passes its time limit is left out the same way, and nothing ran.
+    const t0 = Date.now()
+    expect(await t.host.describe('glim.slow', { id: 'g1' })).toBeNull()
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(ACTION_DESCRIBE_TIMEOUT_MS - 100)
+    expect(await t.host.describe('todo.remove', { id })).toBe('Feed the blorp')
+    expect(await t.host.describe('todo.add', { title: 'No describe here' })).toBeNull()
   })
 })
 

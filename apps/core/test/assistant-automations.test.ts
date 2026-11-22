@@ -165,7 +165,8 @@ describe('assistant.automations: catalog, draft, save and remove (#293)', () => 
         ok: true,
         output: { pending: true, confirm: { kind: 'automation-change' } },
       })
-      return (asked as { output: { confirm: { id: number; title: string } } }).output.confirm
+      return (asked as { output: { confirm: { id: number; title: string; detail: string } } })
+        .output.confirm
     }
     const press = (id: number, button: string) =>
       t.confirms.pressFromHub(id, button, AbortSignal.timeout(5000))
@@ -234,6 +235,9 @@ describe('assistant.automations: catalog, draft, save and remove (#293)', () => 
     // Cancel, and a press after its ten minutes, save nothing.
     const first = await ask({ action: 'save', title: 'Bell paints twice', spec: bellSpec(2) })
     expect(first.title).toBe('Make an automation: Bell paints twice')
+    // The summary names no value, so the question shows the call's input as it would run.
+    expect(first.detail).toContain('Do: zorbulon.paint {"coats":2}')
+    expect(first.detail).toContain('When: {"event":"zorbulon.ding"}')
     await press(first.id, 'cancel')
     const late = await ask({ action: 'save', title: 'Bell paints twice', spec: bellSpec(2) })
     later(11 * 60_000)
@@ -268,6 +272,16 @@ describe('assistant.automations: catalog, draft, save and remove (#293)', () => 
       title: 'Bell paints thrice',
       on: true,
       spec: { actions: [{ call: 'zorbulon.paint', input: { coats: 3 } }] },
+    })
+
+    // One too long to show whole in a message is not asked at all.
+    const wordy = JSON.stringify({
+      trigger: { event: 'zorbulon.ding' },
+      actions: Array.from({ length: 10 }, () => ({ alert: { text: 'zorbulon '.repeat(50) } })),
+    })
+    expect(await run({ action: 'save', title: 'Ten long alerts', spec: wordy })).toMatchObject({
+      ok: false,
+      error: 'too_long',
     })
 
     // A portal's default is never replaced or removed.
@@ -387,6 +401,8 @@ describe('an automation asked for in a chat (#293)', () => {
     expect(lines[0]).toContain('paint a wall')
     expect(lines[1]).toMatch(/^Dry run: /)
     expect(lines[2]).toContain('Needs: Set "zorbulon.paint" to Auto')
+    // And the spec's parts with their values: two specs that differ only there read apart.
+    expect(lines).toContain('Do: zorbulon.paint {"coats":2}')
     // Nothing is saved or asked before the Save.
     expect(await t.automations?.get('core.chat1')).toBeUndefined()
     expect(await t.confirms.pendingForHub()).toEqual([])
@@ -430,6 +446,13 @@ describe('an automation asked for in a chat (#293)', () => {
 
   it('has no call that saves or removes one without the owner’s press', async () => {
     const t = await chat([])
+    // One of the owner's own, so a change and a removal have something they could reach.
+    const own = await t.automations?.create({
+      slug: 'mine',
+      title: 'Bell paints once',
+      spec: JSON.parse(bellSpec(1)) as unknown,
+      source: 'owner',
+    })
     const before = (await t.automations?.list())?.length
     const mine = { action: 'save', title: 'Bell paints twice', spec: bellSpec(2) }
     // Every action of the tool, straight through the plugin host as Silas's loop calls it.
@@ -440,10 +463,10 @@ describe('an automation asked for in a chat (#293)', () => {
       { action: 'catalog', portal: 'zorbulon' },
       { action: 'draft', spec: bellSpec(2) },
       mine,
-      { ...mine, replaces: 1 },
-      { action: 'remove', n: 1 },
+      { ...mine, replaces: own?.n },
+      { action: 'remove', n: own?.n },
     ]) {
-      await t.host.call(AUTOMATIONS_ACTION, input)
+      expect(await t.host.call(AUTOMATIONS_ACTION, input)).toMatchObject({ ok: true })
     }
     // And Silas's other tools that could: a proposal waits in the inbox, a rule is no automation.
     await t.host.call('assistant.propose', {
@@ -453,12 +476,17 @@ describe('an automation asked for in a chat (#293)', () => {
       payload: JSON.stringify({
         slug: 'bell',
         title: 'Bell paints',
-        spec: JSON.parse(bellSpec(2)),
+        spec: JSON.parse(bellSpec(2)) as unknown,
       }),
     })
     await t.host.call('assistant.rules', { action: 'add', text: 'When the bell rings, paint.' })
     const after = await t.automations?.list()
     expect(after).toHaveLength(before ?? -1)
-    expect(after?.every((a) => a.source === 'default')).toBe(true)
+    // The owner's own is as it was: neither replaced nor removed by the asking.
+    expect(await t.automations?.get('core.mine')).toMatchObject({
+      title: 'Bell paints once',
+      spec: { actions: [{ call: 'zorbulon.paint', input: { coats: 1 } }] },
+    })
+    expect(after?.filter((a) => a.source !== 'default').map((a) => a.id)).toEqual(['core.mine'])
   })
 })

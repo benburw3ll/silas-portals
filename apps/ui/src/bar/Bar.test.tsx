@@ -631,11 +631,15 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     })
     const [first, second, third] = within(t.plan)
       .getAllByRole('checkbox')
-      .map((box) => box.closest('div') as HTMLElement)
+      .flatMap((box): HTMLElement[] => {
+        const row = box.closest('div')
+        return row === null ? [] : [row]
+      })
     // The line comes before the rows, and the rows stay: they are what runs.
     expect(first?.textContent).toMatch(/Feed the blorp.*id:.*g1/)
     expect(second?.textContent).toMatch(/Change rule 2: Keep it dim\. → Keep it bright\..*text:/)
-    expect(within(third as HTMLElement).getByRole('alert').textContent).toBe(
+    expect(third?.textContent).toContain('Glow at dawn')
+    expect(within(third ?? t.plan).getByRole('alert').textContent).toBe(
       'Can’t be saved: spec.trigger: Required',
     )
   })

@@ -171,6 +171,7 @@ export function rulePlanHooks(
   const held = (name: string, input: unknown) =>
     name === action ? (HeldChange.safeParse(input).data ?? null) : null
   return {
+    owns: (name, input) => held(name, input) !== null,
     pin: (name, input) => {
       const h = held(name, input)
       if (h === null) return Promise.resolve(undefined)

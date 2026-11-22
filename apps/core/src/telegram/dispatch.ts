@@ -140,7 +140,9 @@ const planItemLine = (i: PlanItem, max: number): string => {
   const text = PlanText.safeParse(i.show).data
   let what: string
   if (text !== undefined) {
-    what = `${head}: ${esc(cutTo(text.problem ?? text.lines.join(' · '), max * 3))}`
+    // Never cut: these words are all the owner sees of a spec or a rule before the Save. A list
+    // they make too long for one message gets no Save (PLAN_TOO_LONG), as any long list does.
+    what = `${head}: ${esc(text.problem ?? text.lines.join(' · '))}`
   } else {
     const line = i.line === undefined ? '' : ` ${esc(cutTo(i.line, max))}`
     what = `${head}${line} <code>${esc(cutTo(JSON.stringify(i.input ?? {}), max))}</code>`

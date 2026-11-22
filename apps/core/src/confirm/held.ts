@@ -41,6 +41,12 @@ export function heldActions(payload: unknown): string[] {
   return parsed.success ? parsed.data.calls.map((c) => c.action) : []
 }
 
+/** Whether a call's output says it only asked: its change waits for a question of its own. */
+const asksAgain = (output: unknown): boolean =>
+  typeof output === 'object' &&
+  output !== null &&
+  (output as { pending?: unknown }).pending === true
+
 export function heldHandler(deps: {
   host: Pick<PluginHost, 'call'>
   /** What the owner lets the action do now (ADR-0025); a stored tool switch-off is `never`. */
@@ -67,7 +73,13 @@ export function heldHandler(deps: {
         signal,
         caller: { kind: 'assistant', id: 'held' },
       })
-      if (outcome.ok) {
+      if (outcome.ok && asksAgain(outcome.output)) {
+        // A rule's change or an automation's only asked (#290, #293): nothing changed, and its
+        // own question waits in the hub. Never "done", and no count toward trust.
+        lines.push(
+          `⏳ ${label}: not done yet. It asks for its own Confirm, which waits 10 minutes on the hub's Silas page; or send the message again.`,
+        )
+      } else if (outcome.ok) {
         ran.push(call.action)
         lines.push(`✅ ${label}`)
       } else {

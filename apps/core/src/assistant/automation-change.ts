@@ -81,6 +81,27 @@ export interface Preview {
   needs: Need[]
   /** Why it can't be saved, each naming its field; empty when it can. */
   problems: string[]
+  /**
+   * The spec itself, a line per part, every value whole: the summary names no value (two specs
+   * that differ only in a call's input read the same), so these are what the owner approves.
+   */
+  exact: string[]
+}
+
+/** A question whose text would pass this can't be shown whole in one message, so it isn't asked. */
+export const MAX_QUESTION_CHARS = 3000
+
+/** The spec's parts as they would run: the trigger, each condition, each action, the params. */
+export function exactLines(spec: AutomationSpec): string[] {
+  const json = (v: unknown): string => JSON.stringify(v)
+  return [
+    `When: ${json(spec.trigger)}`,
+    ...spec.conditions.map((c) => `If: ${json(c)}`),
+    ...spec.actions.map((a) =>
+      'call' in a ? `Do: ${a.call} ${json(a.input ?? {})}` : `Do: ${json(a)}`,
+    ),
+    ...(Object.keys(spec.params).length === 0 ? [] : [`Params: ${json(spec.params)}`]),
+  ]
 }
 
 const engineOf = (deps: AutomationChanges): ChangeEngine => {
@@ -114,7 +135,7 @@ export async function previewOf(deps: AutomationChanges, spec: unknown): Promise
     dry = await engine.dryRun({ spec })
   } catch (err) {
     if (!(err instanceof AutomationError)) throw err
-    return { summary: null, dryRun: null, needs: [], problems: [...err.problems] }
+    return { summary: null, dryRun: null, needs: [], problems: [...err.problems], exact: [] }
   }
   // The dry run read it, so it parses.
   const parsed = AutomationSpec.parse(spec)
@@ -131,6 +152,7 @@ export async function previewOf(deps: AutomationChanges, spec: unknown): Promise
     dryRun: dryLine(dry, deps.clock),
     needs,
     problems: [...dry.problems],
+    exact: exactLines(parsed),
   }
 }
 
@@ -330,7 +352,12 @@ function describe(
         ? `Make an automation: ${change.title}`
         : `Change automation ${String(change.replaces.n)}: ${change.title}`,
     change: preview?.summary ?? change.title,
-    detail: [`Dry run: ${preview?.dryRun ?? 'not tried'}`, ...needs].join(' '),
+    // The exact parts last, a line each: they are what the press saves.
+    detail: [
+      `Dry run: ${preview?.dryRun ?? 'not tried'}`,
+      ...needs,
+      ...(preview?.exact ?? []),
+    ].join('\n'),
   }
 }
 
@@ -349,12 +376,13 @@ export function registerAutomationChange(confirms: ConfirmService, deps: Automat
         const change = Change.parse(payload)
         const d = describe(change, null)
         if (change.op === 'remove') return { title: d.title, change: d.change }
-        // The summary again, from the spec and the contracts alone (no AI, no values).
+        // The summary again, from the spec and the contracts alone (no AI), then the spec's
+        // parts with their values, so the hub's press is made on what would run.
         const spec = AutomationSpec.safeParse(change.spec)
         const engine = deps.engine()
-        const summary =
-          spec.success && engine !== undefined ? summarize(spec.data, engine.targets) : d.change
-        return { title: d.title, change: summary }
+        if (!spec.success || engine === undefined) return { title: d.title, change: d.change }
+        const parts = exactLines(spec.data).join(' · ')
+        return { title: d.title, change: `${summarize(spec.data, engine.targets)} · ${parts}` }
       },
     },
   )
@@ -377,12 +405,26 @@ export async function askAutomationChange(
       throw new ActionError('refused', `Can't be saved: ${preview.problems.join('; ')}`, 409)
     }
   }
+  const d = describe(change, preview)
+  // A question shows the whole of what its Confirm saves, or it isn't asked.
+  if (d.title.length + d.change.length + d.detail.length > MAX_QUESTION_CHARS) {
+    throw new ActionError(
+      'too_long',
+      'Too long to show whole in one message, so it can’t be confirmed here: make it shorter, or ask from the desktop prompt, which shows every line.',
+      409,
+    )
+  }
   const { id, buttons } = await confirms.question(AUTOMATION_CHANGE_KIND, change)
   const target = change.op === 'remove' ? change.target : change.replaces
   deps.log.info({ id, op: change.op, automation: target?.id ?? null }, 'automation change asked')
-  const d = describe(change, preview)
+  // What Silas tells the owner: a new one whose call isn't `auto` is saved switched off, so it
+  // never "waits for an OK" at its time; it doesn't run until the owner takes the step.
+  const off =
+    change.op === 'save' && change.replaces === undefined && (preview?.needs.length ?? 0) > 0
+      ? ' Once confirmed it is saved switched off, and it does not run until the owner takes that step and switches it on.'
+      : ''
   return {
-    preview: `${d.title}. ${d.change}. ${d.detail} Nothing is saved yet: only when the owner presses Confirm within 10 minutes.`,
+    preview: `${d.title}. ${d.change}. ${d.detail}${off} Nothing is saved yet: only when the owner presses Confirm within 10 minutes.`,
     confirm: { id, kind: AUTOMATION_CHANGE_KIND, ...d, buttons },
   }
 }
@@ -405,6 +447,7 @@ export function automationPlanHooks(action: string, deps: AutomationChanges): Pl
     return 'problem' in p ? { problem: p.problem } : { target: p }
   }
   return {
+    owns: (name, input) => held(name, input) !== null,
     pin: async (name, input) => {
       const h = held(name, input)
       const n = h === null ? undefined : h.action === 'remove' ? h.n : h.replaces
@@ -438,6 +481,7 @@ export function automationPlanHooks(action: string, deps: AutomationChanges): Pl
           ...(preview.summary === null ? [] : [preview.summary]),
           ...(preview.dryRun === null ? [] : [`Dry run: ${preview.dryRun}`]),
           ...preview.needs.map((n) => `Needs: ${n.step}`),
+          ...preview.exact,
         ]
         return preview.problems.length === 0
           ? { lines }

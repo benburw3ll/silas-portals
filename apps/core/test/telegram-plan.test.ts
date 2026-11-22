@@ -443,6 +443,8 @@ describe('an automation asked for in Telegram (#293)', () => {
     const asked = d.client.delivered.at(-1)
     expect(asked?.text).toContain('<b>Make an automation: Glow at dawn</b>')
     expect(asked?.text).toContain('Dry run: ')
+    // The call's input as it would run, since the summary names no value.
+    expect(asked?.text).toContain('Do: zorb.set {"level":3}')
     const [confirm, cancel] = asked?.reply_markup?.inline_keyboard[0] ?? []
     expect(confirm?.callback_data).toMatch(/^wc:\d+:confirm$/)
     expect(cancel?.callback_data).toMatch(/^wc:\d+:cancel$/)
@@ -469,12 +471,35 @@ describe('an automation asked for in Telegram (#293)', () => {
     expect(shown).toContain(line(1, 1))
     expect(shown).toMatch(/\n2\. \S+ · See, switch and make automations: .*set the glow/i)
     expect(shown).toContain('Dry run: ')
-    expect(shown).not.toContain('trigger')
+    expect(shown).toContain('When: {"at":"07:30"}')
+    expect(shown).toContain('Do: zorb.set {"level":3}')
     expect(await d.t.automations?.get('core.chat1')).toBeUndefined()
     await d.send(press(`wc:${String(plan.id)}:save`, plan.msg))
     expect(set).toEqual([{ level: 1 }])
     expect(await d.t.automations?.get('core.chat1')).toMatchObject({ title: 'Glow at dawn' })
     expect((d.edits().at(-1) as { text: string }).text).toContain('Saved')
+  })
+})
+
+describe('a late message’s held call that only asks (#293)', () => {
+  it('is never reported as done, and counts nothing toward trust', async () => {
+    const answered: string[][] = []
+    const run = heldHandler({
+      host: { call: () => Promise.resolve({ ok: true, output: { pending: true } }) },
+      may: () => Promise.resolve('ask'),
+      log: silentLogger(),
+      answered: (actions) => {
+        answered.push([...actions])
+        return Promise.resolve()
+      },
+    })
+    const payload = {
+      calls: [{ tool: 'x', action: 'assistant.automations', label: 'Make one', input: {} }],
+    }
+    const said = await run(payload, 'run', { chat: CHAT, signal: AbortSignal.timeout(5000) })
+    expect(said).toContain('⏳ Make one: not done yet.')
+    expect(said).not.toContain('✅')
+    expect(answered).toEqual([[]])
   })
 })
 

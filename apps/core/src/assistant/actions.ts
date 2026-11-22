@@ -10,7 +10,6 @@ import {
   defineAction,
   implement,
   MAX_NAME_LENGTH,
-  ownerOf,
   QUALIFIED_NAME,
   type ActionImpl,
   type May,
