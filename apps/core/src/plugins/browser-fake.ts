@@ -116,7 +116,11 @@ export class FakeBrowser implements BrowserSource {
       this.#log.info({}, 'fake extension connected')
       // Its page opens on the waiting site, and the owner presses Allow there.
       const host = w.opening
-      if (host !== null) this.#step(w, () => this.#allow(w, host))
+      if (host !== null) {
+        this.#step(w, () => {
+          this.#allow(w, host)
+        })
+      }
     })
   }
 
@@ -129,7 +133,9 @@ export class FakeBrowser implements BrowserSource {
     }
     // Its page opened, and the owner presses Allow there.
     w.opening = host
-    this.#step(w, () => this.#allow(w, host))
+    this.#step(w, () => {
+      this.#allow(w, host)
+    })
     return 'sent'
   }
 
