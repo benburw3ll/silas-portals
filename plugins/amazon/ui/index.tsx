@@ -20,7 +20,14 @@ import { ArrivingSection } from './arriving.tsx'
 import { BasketCard } from './basket.tsx'
 import { counted } from './format.ts'
 import { OrdersCard } from './orders.tsx'
-import { needsSetup, SETUP_POLL_MS, SetupFold, setupWaits, stepLine } from './setup.tsx'
+import {
+  needsSetup,
+  OrdersSwitchNote,
+  SETUP_POLL_MS,
+  SetupFold,
+  setupWaits,
+  stepLine,
+} from './setup.tsx'
 import type { Overview } from './shared.tsx'
 import { ShoppingSection } from './shopping.tsx'
 import { StateLine } from './state.tsx'
@@ -86,6 +93,7 @@ function Body({ data, page, reload }: { data: Overview; page: boolean; reload: (
     return (
       <div style={column}>
         <StateLine source={data.source} store={data.store} />
+        <OrdersSwitchNote data={data} />
         {left}
         {right}
         {setup}
@@ -95,6 +103,7 @@ function Body({ data, page, reload }: { data: Overview; page: boolean; reload: (
   return (
     <div style={column}>
       <StateLine source={data.source} store={data.store} />
+      <OrdersSwitchNote data={data} />
       <div
         data-testid="amazon-columns"
         style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', alignItems: 'start', gap: 12 }}

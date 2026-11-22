@@ -4,8 +4,8 @@
 // opens core's guide page in the browser and asks the extension to show its own page for the
 // store as soon as it is loaded; the four clicks that load it are the owner's, and are listed
 // here as in the guide); allow your store on the extension's own page; then the first read, which
-// starts by itself once. Under them, the drawn switch's line while it is off, and the export for
-// the orders from before. Orders are read from Amazon's own list once the owner turns on drawn
+// starts by itself once. Under them, the orders switch's note while it is off (OrdersSwitchNote:
+// here during Set-up, at the top of the body after it), and the export for the orders from before. Orders are read from Amazon's own list once the owner turns on drawn
 // reading for the store in the Silas extension (ADR-0052); without it they come from the export.
 import {
   CONNECT_LAST,
@@ -309,6 +309,100 @@ function FirstRead({ data, host }: { data: Overview; host: string | null }) {
   )
 }
 
+/** How long the note watches for the switch after the owner opened the extension's page. */
+export const SWITCH_WAIT_MS = 180_000
+
+const noteBox: CSSProperties = {
+  ...fold,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 6,
+}
+
+/**
+ * While drawn reading is off for an allowed store: why Arriving and Orders stay empty, and the
+ * way to the switch (ADR-0052). In Set-up it sits under the steps; once the portal has read
+ * something it sits at the top of the body, where the owner looks for their orders. After the
+ * press it watches the link for the switch, then reads the orders once by itself.
+ */
+export function OrdersSwitchNote({ data, inFold }: { data: Overview; inFold?: boolean }) {
+  const saved = storeName(data.store)
+  const host = saved !== null ? `www.${saved}` : null
+  const off = data.source.linked && data.source.allowed && !data.source.drawn
+  const shown = off && (inFold === true || !needsSetup(data))
+  const [waiting, setWaiting] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const link = useBrowserLink({ poll: shown && waiting })
+  const run = useAction(refresh, { invalidates: [overview, arriving] })
+  const on = host !== null && link.view.data?.live?.drawn?.includes(host) === true
+  const read = useRef(false)
+  useEffect(() => {
+    if (!waiting) return undefined
+    const stop = setTimeout(() => {
+      setWaiting(false)
+    }, SWITCH_WAIT_MS)
+    return () => {
+      clearTimeout(stop)
+    }
+  }, [waiting])
+  useEffect(() => {
+    // The owner turned the switch on: read the orders once; the overview then drops this note.
+    if (!shown || !waiting || !on || read.current) return
+    read.current = true
+    setWaiting(false)
+    run.mutate({})
+  }, [shown, waiting, on, run])
+  if (!shown) return null
+  return (
+    <div
+      style={inFold === true ? { ...body, margin: '10px 0 0' } : noteBox}
+      data-testid="amazon-drawn-step"
+    >
+      {inFold !== true && (
+        <p style={{ margin: 0, fontWeight: 600 }}>Your orders are not read yet</p>
+      )}
+      <p style={{ ...muted, margin: 0 }}>
+        New orders and what is arriving are read from Amazon's own orders page once “{DRAWN_SWITCH}”
+        is on for your store on the Silas extension's page. Buy again, search and today's prices
+        work without it, and your orders then come from Amazon's export.
+      </p>
+      {host !== null && (
+        <div style={buttons}>
+          <Button
+            variant={inFold === true ? 'default' : 'primary'}
+            disabled={link.busy || run.isPending}
+            onClick={() => {
+              setProblem(null)
+              read.current = false
+              setWaiting(true)
+              link.openExtension(host).catch((err: unknown) => {
+                setProblem(errorText(err))
+              })
+            }}
+          >
+            Open the extension’s page
+          </Button>
+          {waiting && (
+            <span style={muted} aria-live="polite">
+              Waiting for the switch…
+            </span>
+          )}
+          {run.isPending && (
+            <span style={muted} aria-live="polite">
+              Reading your orders…
+            </span>
+          )}
+        </div>
+      )}
+      {problem !== null && (
+        <p role="alert" style={{ margin: 0 }}>
+          {problem}
+        </p>
+      )}
+    </div>
+  )
+}
+
 export function SetupFold({ data, reload }: { data: Overview; reload?: () => void }) {
   const client = useCore()
   const open = needsSetup(data)
@@ -489,27 +583,7 @@ export function SetupFold({ data, reload }: { data: Overview; reload?: () => voi
           {link.view.error.message}
         </p>
       )}
-      {data.source.linked && data.source.allowed && !data.source.drawn && (
-        <div style={{ ...body, margin: '10px 0 0' }} data-testid="amazon-drawn-step">
-          <p style={{ ...muted, margin: 0 }}>
-            New orders and what is arriving are read from Amazon's own orders page once “
-            {DRAWN_SWITCH}” is on for your store on the Silas extension's page. Buy again, search
-            and today's prices work without it, and your orders then come from Amazon's export.
-          </p>
-          {host !== null && (
-            <div style={buttons}>
-              <Button
-                disabled={busy || link.busy}
-                onClick={() => {
-                  void press(() => link.openExtension(host).then(() => undefined))
-                }}
-              >
-                Open the extension’s page
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
+      {open && <OrdersSwitchNote data={data} inFold />}
       <div style={{ ...body, margin: '12px 0 0' }}>
         <p style={{ margin: 0, fontWeight: 600 }}>Orders from before</p>
         <p style={{ ...muted, margin: 0 }}>

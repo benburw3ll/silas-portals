@@ -212,15 +212,17 @@ describe('the Amazon body', () => {
     ])
   })
 
-  it('asks in Set-up for the drawn switch while drawn reading is off for the store', async () => {
+  it('says at the top of the body why orders are not read while drawn reading is off, with the way to the switch', async () => {
     show(core({ ...overviewOf(emptyBasket), source: { ...linked, drawn: false } }))
-    const setup = await screen.findByTestId('amazon-setup')
-    expect(setup.textContent).toContain(
+    const note = await screen.findByTestId('amazon-drawn-step')
+    expect(note.textContent).toContain('Your orders are not read yet')
+    expect(note.textContent).toContain(
       '“Read pages after the browser draws them” is on for your store',
     )
-    expect(screen.getByTestId('amazon-drawn-step').textContent).toContain(
-      "Buy again, search and today's prices work without it",
-    )
+    expect(note.textContent).toContain("Buy again, search and today's prices work without it")
+    expect(within(note).getByRole('button', { name: 'Open the extension’s page' })).toBeTruthy()
+    // Above the orders, not folded away in Set-up.
+    expect(screen.getByTestId('amazon-setup').contains(note)).toBe(false)
   })
 
   it('lists what is arriving soonest first, ticks a delivered order, and opens one', async () => {
@@ -420,7 +422,7 @@ function linkView(over: { linked?: boolean; connected?: boolean | null; protocol
     extensionFolder: 'C:\\Example\\home\\browser\\extension',
     extensionId: 'a'.repeat(32),
     shippedVersion: '0.3.0',
-    browsers: { chrome: true, edge: true, default: 'chrome' },
+    browsers: { chrome: true, edge: true, default: 'chrome' as 'chrome' | 'edge' | null },
     live,
   }
 }
