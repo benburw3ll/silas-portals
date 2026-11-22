@@ -1,0 +1,62 @@
+# Silas on the real model: the eval
+
+`pnpm evals` (or `node scripts/evals/run.ts`) checks how Silas really answers. Every other test runs on the fake AI client, which proves the wiring but never Silas's judgement: whether the real model picks the right tool, reads the data right, says when a portal isn't set up, or makes things up. This run does that, with a hard budget, on made-up data. Run it once a month on the API credit that comes with the owner's plan, and after a change to how Silas answers (its prompt, its tools, the tool loop, chat memory).
+
+## What it does
+
+- **A new dev home per pass**, made by the harness under the run folder, holding the brain fixture's synthetic fortnight (`apps/core/test/fixtures/brain-home.ts`): a habit called "Zorbles" with a limit of 2 a day, a six-food meal plan, a weigh-in most mornings in lbs, and a gratitude line most days. Every portal but the dev example is on. Nothing personal is in it, and it is never the real data home.
+- **Silas set to one model** for every message (chat and escalation alike), at the effort and answer length given. The defaults match how the owner runs Silas: Opus 5.5, `xhigh`, 8,192 tokens.
+- **Each scenario through core's real Telegram door**, as `pnpm dev:chat` does: router, tool loop, chat memory, portals, the Telegram formatting. Nothing reaches Telegram. A `/reset` starts each scenario; the home's data carries over in a fixed order, the same for every model.
+- **Three checks on each scenario** (`scripts/evals/scenarios.ts`): the tools Silas called (a wanted one ran, no forbidden one did); the portals' state after (did the weigh-in land?); and an Opus judge reading the replies against the scenario's rubric, the fixture's facts and each portal's state (`judge.ts`). The judge also names, at most once per scenario, the change to Silas or a portal the conversation shows was missing: a tool, an event, a link between portals, a setup step. Those lines are where stories come from.
+
+## The budget, and how it can't be overspent
+
+- `--budget` (default $10, at most $200) is what the whole run may spend, read from the eval homes' own ledgers (Silas's turns, the router and the judge).
+- Each pass's home gets **AI caps equal to what the run may still spend**, so core's own AI service refuses any call whose worst case would pass it, as it does on any home. The harness only ever sets caps on a home it has just made itself; it never touches another home's caps.
+- A pass stops before a scenario when less than $0.60 is left, and a new pass doesn't start under $0.75. Skipped scenarios are marked "skipped: budget" in the report.
+- When the run passes half its budget it prints `HALFWAY`: open the Claude Console (Settings, Billing) and check that the balance dropped by about what the run says it spent.
+
+## Running it each month
+
+1. **Put the dev key in a dev home**, once per checkout. The harness copies it from there into each eval home and never prints it. Either use the owner's dev-preview script, which copies it from the real home read-only:
+
+   ```powershell
+   node "$env:USERPROFILE\.claude\skills\dev-preview\scripts\dev-ai-key.mjs" <checkout> <checkout>\.dev-home
+   ```
+
+   or store it by hand: `pnpm dev:chat secrets set anthropic.dev-api-key`, then paste the key and press Enter, Ctrl+Z and Enter.
+
+2. **Check the Console.** Settings, Billing: note the balance of the credit that expires first. Calls on the dev key come off it before the others.
+
+3. **Run it:**
+
+   ```powershell
+   pnpm evals --budget 95
+   ```
+
+   It prints a line per scenario (pass or FAIL, the judge's score, the run's spend, the time) and writes `.evals/<time>/results.json` and `report.md` as it goes. `.evals/` is gitignored. One pass of all 43 scenarios on Opus at `xhigh` cost $2.91 and took about 25 minutes in the first run (2026-11-22), the judge included: a $95 month buys many passes, so spend the rest on `--repeat` and new scenarios.
+
+4. **Run the failures again** to tell a fluke from a real bug:
+
+   ```powershell
+   pnpm evals --rerun .evals/<time>/results.json --budget 5
+   ```
+
+5. **Read `report.md` and check each failure by hand** before filing it: the judge is a model too. Open the conversation under the failure. A real bug goes on the board through the scribe, with the scenario id, the message, what Silas said and what it should have said. A change to how Silas is built, or to which model it uses, goes to the owner as a Decide item instead.
+
+### The other options
+
+| Option                       | What it does                                                                                        |
+| ---------------------------- | --------------------------------------------------------------------------------------------------- |
+| `--models haiku,sonnet,opus` | One pass per model, to compare them feature by feature                                              |
+| `--effort`, `--max-tokens`   | Silas's effort and answer limit (default `xhigh`, 8192)                                             |
+| `--repeat <n>`               | n passes per model, to see what is flaky                                                            |
+| `--only <ids or features>`   | Only those scenarios, such as `--only portal-links,weight-log`                                      |
+| `--key-home <dir>`           | The dev home holding the dev key (default `<repo>\.dev-home`)                                       |
+| `--out <dir>`                | The run folder (default `.evals\<time>`)                                                            |
+| `--fake`                     | The fake AI client: no key, no grading, no spend. Checks the harness itself                         |
+| `--report <results.json>`    | Scores a finished run again with this checkout's tool checks and rewrites its `report.md`; no spend |
+
+## Adding a scenario
+
+Add it to `SCENARIOS` in `scripts/evals/scenarios.ts`: the owner's lines in made-up words about the fixture's data, a rubric that says what a good answer does (the judge has the numbers), and, where it helps, `tools` (`want`, `never`) and `after` (portal actions whose output shows what a write left). Run it once with `--fake --only <id>` to check it reads the state, then for real with `--only <id> --budget 1`.
