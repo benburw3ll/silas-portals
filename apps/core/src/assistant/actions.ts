@@ -26,6 +26,7 @@ import type { ActionSource } from '../plugins/host.ts'
 import type { ProposalRow } from '../proposals/store.ts'
 import { toolName } from '../plugins/tools.ts'
 import type { Assistant } from './assistant.ts'
+import { daysTool, type DaysReads } from './days.ts'
 import { desktopActions, type DesktopTools } from './desktop.ts'
 import { TURN_STOPS } from './loop.ts'
 import { MAX_PLAN_ITEMS, PlanShape, type PlanChat } from '../confirm/plan.ts'
@@ -587,6 +588,8 @@ export class AssistantActions implements ActionSource {
     automations?: AutomationTools
     /** The console's tiles (#977): with them, Silas reads the desktop and sets its tiles. */
     desktop?: DesktopTools
+    /** The daily summary (#1000): with it, Silas reads back every portal's days. */
+    days?: DaysReads
   }) {
     const { store, assistant, proposals } = deps
     const rules = implement(rulesAction, async ({ action, text, id }) => {
@@ -654,10 +657,21 @@ export class AssistantActions implements ActionSource {
     const light = lr === undefined ? [] : lightRuleActions(lr, proposals)
     const autos = deps.automations === undefined ? [] : [automationsTool(deps.automations)]
     const desktop = deps.desktop === undefined ? [] : desktopActions(deps.desktop)
+    const days = deps.days === undefined ? [] : [daysTool(deps.days)]
     this.#actions = new Map<string, ActionImpl>(
-      [rules, propose, ask, plan, planEdit, reset, ...stats, ...light, ...autos, ...desktop].map(
-        (a) => [a.contract.name, a],
-      ),
+      [
+        rules,
+        propose,
+        ask,
+        plan,
+        planEdit,
+        reset,
+        ...stats,
+        ...light,
+        ...autos,
+        ...desktop,
+        ...days,
+      ].map((a) => [a.contract.name, a]),
     )
   }
 

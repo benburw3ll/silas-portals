@@ -374,6 +374,12 @@ export async function testApp(
         assistant: () => assistant,
         proposals,
         desktop,
+        // Silas reads back the days (#1000), as core wires it; `off` names what is switched off.
+        days: {
+          daily: (): DailySummary => daily,
+          off: () => new Map((opts.off ?? []).map((p) => [p.manifest.id, p.manifest.name])),
+          log,
+        },
         ruleChanges: { confirms, log },
         // Read at call time: the engine is made below, when the test asks for it (#292).
         automations: {
@@ -392,7 +398,7 @@ export async function testApp(
       ? { now: opts.now }
       : {}),
   })
-  const daily = new DailySummary({ db, host, log, timeZone, bus })
+  const daily: DailySummary = new DailySummary({ db, host, log, timeZone, bus })
   const nudgeSettings = opts.nudges === true ? new NudgeSettingsStore(db) : undefined
   if (nudgeSettings !== undefined) {
     nudges = new NudgeEngine({

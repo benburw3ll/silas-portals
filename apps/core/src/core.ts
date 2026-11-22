@@ -389,6 +389,17 @@ async function startLocked(
           assistant: () => assistant,
           proposals,
           desktop,
+          // Silas reads back every portal's days (#1000); the summary is made below.
+          days: {
+            daily: () => daily,
+            off: () =>
+              new Map(
+                compiled
+                  .filter((p) => !registry.plugins.includes(p))
+                  .map((p) => [p.manifest.id, p.manifest.name]),
+              ),
+            log,
+          },
           ruleChanges: { confirms, log },
           nudgeStats: new NudgeStatsReader({ db, timeZone }),
           // Read and switched by asking Silas (#292); both are made below, read at call time.

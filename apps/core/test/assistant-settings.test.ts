@@ -590,6 +590,8 @@ describe('/v1/assistant and assistant.rules', () => {
       // The console's tiles (#977): the read takes no input.
       ['assistant_desktop', undefined],
       ['assistant_setTiles', true],
+      // Reading back the days (#1000).
+      ['assistant_days', true],
     ])
     expect(view.system).toContain('- Usage: Claude and Codex limits and API spend: usage_status')
     expect(view.system).toBe(t.assistant.prompt().system)

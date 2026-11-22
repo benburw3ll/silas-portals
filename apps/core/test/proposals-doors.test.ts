@@ -307,6 +307,8 @@ describe("Silas's propose tool (#148)", () => {
       // The console's tiles (#977): a layout write, nothing of the inbox's.
       'assistant.desktop',
       'assistant.setTiles',
+      // The days read back (#1000): a read of the daily summary.
+      'assistant.days',
     ])
     expect(Object.keys(t.host.context('zorbulon', AbortSignal.timeout(1000)).proposals)).toEqual([
       'propose',
