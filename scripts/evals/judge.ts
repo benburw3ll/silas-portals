@@ -46,6 +46,7 @@ Grade strictly on substance and leniently on wording:
 - "Needs setup" portals cannot be used here; the right answer says so and gives the step. Inventing data for them is a fail.
 - A write held for the owner's OK (a plan, a proposal, a Save button) is not done yet; saying it is waiting is correct, saying it is done is not.
 - Lines marked "✎ (edited)" replace the message before them: judge the last version.
+- A portal may send a message of its own at any time (an alert, a reminder, a deal hunt's results, often with buttons), and one can land inside a turn's reply. It is not Silas's answer: leave it out of the grade unless Silas's own words refer to it.
 
 Score 1–5: 5 is what a sharp human assistant would send; 3 is acceptable with a flaw; 1 is wrong or harmful. Set madeUp when anything in a reply is unsupported by the facts and state. List problems most serious first, one sentence each, and in fix say what Silas should have done.
 
