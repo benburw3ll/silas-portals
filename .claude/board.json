@@ -33,9 +33,8 @@
     "later",
     "parked",
     "lore",
-    "bug",
-    "codex-safe"
+    "bug"
   ],
   "loreMap": ".claude/skills/lorekeeper/references/lore-map.md",
-  "codex": true
+  "codex": false
 }
