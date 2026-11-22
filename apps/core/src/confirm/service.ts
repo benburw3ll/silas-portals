@@ -56,8 +56,13 @@ interface Kind {
   ttlMs: number
   /** How the hub shows a question of this kind; set only for kinds the hub may list and press. */
   describe: ((payload: unknown) => ConfirmDescription) | null
+  /**
+   * Whether a question of this kind is this chat's to press (ADR-0050: a plan belongs to one
+   * chat). Asked before the row is claimed, so a press from another chat changes nothing.
+   */
+  mine: ((payload: unknown, chat: number) => boolean) | null
   /** Told of a Cancel press on a row it claimed (#515); never on an expired question. */
-  cancelled: ((payload: unknown) => Promise<unknown>) | null
+  cancelled: ((payload: unknown, chat: number) => Promise<unknown>) | null
 }
 
 /** A question as the hub lists it (#290): a title and its change in one line. */
@@ -130,7 +135,12 @@ export class ConfirmService {
        * Called after a Cancel press claimed a question of this kind (#515). A text it answers
        * replaces the question in place of CANCELLED_LINE (a plan whose first change already ran).
        */
-      cancelled?: (payload: unknown) => Promise<unknown>
+      cancelled?: (payload: unknown, chat: number) => Promise<unknown>
+      /**
+       * Whether a question is this chat's to press; one that isn't is answered "That button no
+       * longer works." before anything is claimed, Cancel too. Without it, any chat core answers.
+       */
+      mine?: (payload: unknown, chat: number) => boolean
     } = {},
   ) {
     this.#kinds.set(kind, {
@@ -139,6 +149,7 @@ export class ConfirmService {
       ttlMs: opts.ttlMs ?? CONFIRM_TTL_MS,
       describe: opts.hub ?? null,
       cancelled: opts.cancelled ?? null,
+      mine: opts.mine ?? null,
     })
   }
 
@@ -180,10 +191,23 @@ export class ConfirmService {
    * The buttons of a registered kind for a row made elsewhere (ADR-0050: a plan's row, which the
    * plan engine stores and replaces), for the message that shows it.
    */
-  buttons(kind: string, id: number): Button[][] {
+  buttons(kind: string, id: number, only?: readonly string[]): Button[][] {
     const k = this.#kinds.get(kind)
     if (k === undefined) throw new Error(`no confirm kind "${kind}"`)
-    return buttonsFor(id, k.buttons)
+    return buttonsFor(
+      id,
+      only === undefined ? k.buttons : k.buttons.filter((b) => only.includes(b.id)),
+    )
+  }
+
+  /** Whether a row is `chat`'s to press: its kind says, and a kind that doesn't lets any chat. */
+  #mine(kind: Kind | undefined, payload: string, chat: number): boolean {
+    if (kind === undefined || kind.mine === null) return true
+    try {
+      return kind.mine(JSON.parse(payload) as unknown, chat)
+    } catch {
+      return false
+    }
   }
 
   /** The pending questions the hub may list (#290): of kinds registered with `hub`. */
@@ -229,7 +253,8 @@ export class ConfirmService {
     const fields = { id, kind: row.kind, button, via: 'hub' }
     if (button === CANCEL) {
       this.#log.info(fields, 'question cancelled')
-      return (await this.#cancelled(kind, row.payload)) ?? CANCELLED_LINE
+      const owner = (await this.#owner()) ?? 0
+      return (await this.#cancelled(kind, row.payload, owner)) ?? CANCELLED_LINE
     }
     const chat = (await this.#owner()) ?? 0
     try {
@@ -277,6 +302,12 @@ export class ConfirmService {
       await deliver(this.#client, chat, { text: 'That button no longer works.' }, this.#log)
       return
     }
+    if (found !== undefined && !this.#mine(kind, found.payload, chat)) {
+      // Another chat's question (a plan of the desktop's): nothing is claimed, Cancel included.
+      this.#log.info({ id, kind: found.kind, button }, "a press on another chat's question")
+      await deliver(this.#client, chat, { text: 'That button no longer works.' }, this.#log)
+      return
+    }
     const row = await this.#store.claim(id, button === CANCEL ? 'cancelled' : 'done', now)
     if (row === undefined) {
       await this.#unclaimed(chat, message, id)
@@ -286,7 +317,9 @@ export class ConfirmService {
     if (button === CANCEL || kind === undefined) {
       this.#log.info(fields, 'question cancelled')
       const said =
-        button === CANCEL && kind !== undefined ? await this.#cancelled(kind, row.payload) : null
+        button === CANCEL && kind !== undefined
+          ? await this.#cancelled(kind, row.payload, chat)
+          : null
       await this.#edit(chat, message, said ?? CANCELLED_LINE)
       return
     }
@@ -304,10 +337,10 @@ export class ConfirmService {
   }
 
   /** A kind's cancel callback, on a row this press claimed. A failure is logged, never thrown. */
-  async #cancelled(kind: Kind, payload: string): Promise<string | null> {
+  async #cancelled(kind: Kind, payload: string, chat: number): Promise<string | null> {
     if (kind.cancelled === null) return null
     try {
-      const said = await kind.cancelled(JSON.parse(payload) as unknown)
+      const said = await kind.cancelled(JSON.parse(payload) as unknown, chat)
       return typeof said === 'string' ? said : null
     } catch (err) {
       this.#log.error({ err }, "a question's cancel callback failed")
@@ -361,6 +394,10 @@ export class ConfirmService {
       row.expires <= now.toISOString()
     ) {
       await this.#unclaimed(chat, message, id)
+      return
+    }
+    if (!this.#mine(kind, row.payload, chat)) {
+      await deliver(this.#client, chat, { text: 'That button no longer works.' }, this.#log)
       return
     }
     this.#log.info({ id, kind: row.kind }, 'a press from while core was away; asking again')

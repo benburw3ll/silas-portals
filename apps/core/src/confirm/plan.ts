@@ -346,6 +346,12 @@ export class Plans {
     }
   }
 
+  /** Whether a stored question is a plan of `chat`: asked before a press may claim it. */
+  belongs(payload: unknown, chat: PlanChat): boolean {
+    const parsed = Payload.safeParse(payload)
+    return parsed.success && sameChat(parsed.data, chat)
+  }
+
   /** Notes which Telegram message shows a waiting plan, so a later change edits it in place. */
   async sent(id: number, msg: number): Promise<void> {
     const payload = this.#payload(await this.#store.byId(id))
@@ -391,9 +397,10 @@ export class Plans {
     for (const n of kept) {
       if (!waiting.some((c) => c.n === n)) throw new PlanError('bad_keep')
     }
-    // A row's calls never change, so what was read above is what the claimed row holds.
-    await this.#claim(id, 'done')
-    return await this.#execute(id, found.payload, kept, signal)
+    // A row's calls never change, so the claimed row holds what was read above; what runs is
+    // the row this press claimed all the same.
+    const claimed = this.#payload(await this.#claim(id, 'done')) ?? found.payload
+    return await this.#execute(id, claimed, kept, signal)
   }
 
   /**
@@ -507,11 +514,12 @@ export class Plans {
   /**
    * A Cancel pressed on one of core's question buttons (Telegram), which claimed the row before
    * it came here. Answers whether an item had already run before the list was made, so the door
-   * never says nothing ran.
+   * never says nothing ran. A payload that is no plan of `chat` is told to no one.
    */
-  async cancelled(payload: unknown): Promise<{ ranBefore: boolean } | null> {
+  async cancelled(payload: unknown, chat: PlanChat): Promise<{ ranBefore: boolean } | null> {
     const parsed = Payload.safeParse(payload)
-    if (!parsed.success) return null
+    // Another chat's plan tells neither trust nor that chat's memory anything.
+    if (!parsed.success || !sameChat(parsed.data, chat)) return null
     await this.#ended(parsed.data)
     return { ranBefore: parsed.data.calls.some((c) => c.done === true) }
   }

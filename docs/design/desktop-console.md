@@ -256,13 +256,15 @@ The owner, 2026-11-21: the command bar is buggy as a floating window; it should 
 - **A plan** is one panel pinned at the thread's foot, above the field: every entry Silas would make, grouped under each portal's name, each a ticked box, the action's label and its exact input, with their numbers as core gives them. Nothing is saved yet. It is the one open plan of the chat: a later line adds to it or takes from it ("leave the second one out"), and the panel shows the list as core answers it after each turn, with its cost and the time it has left. What Silas recommends is in its answer, never on the list, until the owner says yes. "Save <n>" is the one gold button and writes what is left ticked, with no AI; Ctrl+Enter is the same press while the field is empty. Cancel ends the plan; Escape only closes the chat, and the plan waits. After Save its results show in the thread and the panel goes. A plan runs once, within 30 minutes of the chat's last turn.
 - **The console's tiles** can be changed from the prompt ("show my to-do list down here"): the plan shows the tiles after the change with "new", "view changed" or "removed" (section 14, point 12), and Save applies it. Kept bodies, the rail's order, hotkeys and themes are not reachable from the prompt.
 
-| State          | What the owner sees                                                              |
-| -------------- | -------------------------------------------------------------------------------- |
-| Empty          | The placeholder; the row never moves                                             |
-| A slash line   | The matching commands above the row, the picked one marked                       |
-| Silas working  | "Silas is working…" and a read-only field                                        |
-| An answer      | Silas's words and the cost                                                       |
-| A plan         | The checklist, "Save <n>" in gold, "Cancel", the cost and when the plan runs out |
-| Saved          | Each entry "Done" or its failure line in red; one left out reads "Left out"      |
-| A plan is gone | "That plan was already used or has run out." and "Ask again"                     |
-| Core offline   | "Offline" in the row, and nothing is sent                                        |
+| State          | What the owner sees                                                             |
+| -------------- | ------------------------------------------------------------------------------- |
+| Empty          | The placeholder; the row never moves                                            |
+| A slash line   | The matching commands above the row, the picked one marked                      |
+| Silas working  | The line in the thread, "Silas is working…" and a read-only field               |
+| An answer      | Silas's words under the owner's line in the thread, and the cost                |
+| A plan         | The checklist pinned under the thread, numbered: "Save <n>", "Cancel", the cost |
+| Saved          | In the thread: each entry "Done" or its failure in red; one left out "Left out" |
+| A plan is gone | "That plan was already used or has run out." and "Close"                        |
+| Chat closed    | The row alone; "Chat", or "Chat · <n> to save", brings the thread back          |
+| New chat       | With a list waiting: one question first, "Yes, new chat" or "Keep it"           |
+| Core offline   | "Offline" in the row, and nothing is sent                                       |

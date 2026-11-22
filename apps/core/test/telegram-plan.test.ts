@@ -16,6 +16,7 @@ import { PluginCommands } from '../src/telegram/commands.ts'
 import {
   PLAN_CANCELLED_AFTER,
   PLAN_EMPTY_LINE,
+  PLAN_TOO_LONG,
   planListText,
   TelegramDispatch,
 } from '../src/telegram/dispatch.ts'
@@ -329,6 +330,14 @@ describe('Telegram plans first (#1002)', () => {
     const phone = await d.plan()
     expect(phone.id).not.toBe(desk?.id)
     expect(phone.items.map((i) => i.input)).toEqual([{ level: 1 }, { level: 2 }])
+    // A press from the phone that names the desktop's plan changes nothing: not Save, and not
+    // Cancel either. It is checked before the row is claimed, so the desktop's plan still waits.
+    for (const button of ['save', 'cancel']) {
+      await d.send(press(`wc:${String(desk?.id)}:${button}`, phone.msg))
+      expect(d.texts().at(-1)).toBe('That button no longer works.')
+    }
+    expect(set).toEqual([])
+    expect(await d.t.plans.open(DESKTOP_PLAN_CHAT)).toMatchObject({ id: desk?.id })
     // The phone's Save runs its own list only; the desktop's still waits, unchanged.
     await d.send(press(`wc:${String(phone.id)}:save`, phone.msg))
     expect(set).toEqual([{ level: 1 }, { level: 2 }])
@@ -375,6 +384,31 @@ describe('Telegram plans first (#1002)', () => {
   })
 })
 
+describe('a list too long for one message', () => {
+  it('has no Save, only Cancel, so nothing unseen runs', async () => {
+    const d = await door(script({ content: [glow(1)] }, { text: 'One more is on the list.' }))
+    const held = Array.from({ length: 80 }, (_, i) => ({
+      tool: 'zorb_set',
+      action: 'zorb.set',
+      label: `Set the glow, a long label to fill the line, number ${String(i)}`,
+      // Each its own call: the same call twice would be on the list once.
+      input: { level: i % 10, slot: i },
+    }))
+    const { plan } = await d.t.plans.add(PHONE, held)
+    // A turn that changes the list shows it as it stands.
+    await d.send(message('/hold And glow at one.'))
+    const shown = d.client.delivered.at(-1)
+    expect(shown?.text).toContain(PLAN_TOO_LONG)
+    const now = await d.plan()
+    expect(now.id).not.toBe(plan?.id)
+    expect(shown?.reply_markup?.inline_keyboard).toEqual([
+      [{ text: '✖ Cancel', callback_data: `wc:${String(now.id)}:cancel` }],
+    ])
+    // Nothing ran, and nothing can from this message.
+    expect(set).toEqual([])
+  })
+})
+
 describe('planListText', () => {
   it('fits one message however long the list is, and says what it left out', () => {
     const items = Array.from({ length: 100 }, (_, i) => ({
@@ -385,10 +419,15 @@ describe('planListText', () => {
       label: 'Save a note',
       input: { text: 'the quiet zorbulon '.repeat(20) },
     }))
-    const text = planListText({ items })
-    expect(text.length).toBeLessThanOrEqual(3900)
-    expect(text).toMatch(/…and \d+ more that Save would run too\./)
+    const long = planListText({ items })
+    expect(long.text.length).toBeLessThanOrEqual(3900)
+    // What can't be shown whole says so, and is not `whole`: the door gives it no Save.
+    expect(long.whole).toBe(false)
+    expect(long.text).toMatch(/…and \d+ more\./)
+    expect(long.text).toContain(PLAN_TOO_LONG)
     // A short list shows every item whole.
-    expect(planListText({ items: items.slice(0, 2) })).not.toContain('more that Save')
+    const short = planListText({ items: items.slice(0, 2) })
+    expect(short.whole).toBe(true)
+    expect(short.text).not.toContain(PLAN_TOO_LONG)
   })
 })

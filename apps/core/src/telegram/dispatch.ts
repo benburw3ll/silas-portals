@@ -121,6 +121,9 @@ const PLAN_SHORT_INPUT = 40
 /** A list message stays one Telegram message, so it can be edited in place. */
 const PLAN_MESSAGE_CHARS = 3600
 export const PLAN_EMPTY_LINE = '✖ The list is empty now. Nothing was saved.'
+/** What a list ends with when it can't be shown whole: it has no Save until it can. */
+export const PLAN_TOO_LONG =
+  'Too long to show whole in one message, so it has no Save here: tell me what to leave out, or cancel it.'
 export const PLAN_CANCELLED_AFTER = '✖ Cancelled. Nothing more was saved.'
 
 const planItemLine = (i: PlanItem, max: number): string => {
@@ -133,18 +136,19 @@ const planItemLine = (i: PlanItem, max: number): string => {
 /**
  * The list message of a waiting plan: a numbered line per item with its portal, label and its
  * input cut short, an item that already ran marked as done. It fits one message: a long list
- * shows shorter inputs, and one that still doesn't fit says how many more Save would run.
+ * shows shorter inputs. One that still doesn't fit is not `whole`: it shows what fits and says
+ * how many more wait, and the door gives it no Save, so nothing unseen ever runs.
  */
-export function planListText(plan: Pick<Plan, 'items'>): string {
+export function planListText(plan: Pick<Plan, 'items'>): { text: string; whole: boolean } {
   const waits = plan.items.filter((i) => i.done !== true).length
   const head = `<b>To save</b> (${String(waits)} waiting, nothing of it is saved yet):`
   const foot = 'Save runs what waits. Or tell me what to change: "leave out 2", "add …".'
   for (const max of [PLAN_SHOWN_INPUT, PLAN_SHORT_INPUT]) {
     const text = [head, ...plan.items.map((i) => planItemLine(i, max)), foot].join('\n')
-    if (text.length <= PLAN_MESSAGE_CHARS) return text
+    if (text.length <= PLAN_MESSAGE_CHARS) return { text, whole: true }
   }
   const lines: string[] = []
-  let size = head.length + foot.length + 80
+  let size = head.length + PLAN_TOO_LONG.length + 80
   for (const i of plan.items) {
     const line = planItemLine(i, PLAN_SHORT_INPUT)
     if (size + line.length + 1 > PLAN_MESSAGE_CHARS) break
@@ -152,7 +156,8 @@ export function planListText(plan: Pick<Plan, 'items'>): string {
     size += line.length + 1
   }
   const more = plan.items.length - lines.length
-  return [head, ...lines, `…and ${String(more)} more that Save would run too.`, foot].join('\n')
+  const text = [head, ...lines, `…and ${String(more)} more.`, PLAN_TOO_LONG].join('\n')
+  return { text, whole: false }
 }
 
 /** What replaces the list after Save: each item's result, in the list's order. */
@@ -353,7 +358,7 @@ export interface DispatchDeps {
    * The chats' open plans (ADR-0050, #1002): with them and core's questions, a message's second
    * change and a /hold end as one list with Save and Cancel. Without them a message runs as ever.
    */
-  plans?: Pick<Plans, 'pressed' | 'cancelled' | 'sent'> | null
+  plans?: Pick<Plans, 'pressed' | 'cancelled' | 'sent' | 'belongs'> | null
 }
 
 export class TelegramDispatch {
@@ -368,7 +373,7 @@ export class TelegramDispatch {
   readonly #proposals: ProposalTelegram | null
   readonly #automations: { door: AutomationsDoor; timeZone: () => string } | null
   readonly #findings: FindingsStore | null
-  readonly #plans: Pick<Plans, 'pressed' | 'cancelled' | 'sent'>
+  readonly #plans: Pick<Plans, 'sent'>
   /** Whether this door plans (ADR-0050): it has the plans and the questions for their buttons. */
   readonly #planning: boolean
   /** Off once Telegram refuses a draft, until core starts again (#210). */
@@ -391,11 +396,7 @@ export class TelegramDispatch {
     const plans = deps.plans ?? null
     this.#planning = plans !== null && this.#confirms !== null
     // Never called while this door does not plan.
-    this.#plans = plans ?? {
-      pressed: () => Promise.resolve(null),
-      cancelled: () => Promise.resolve(null),
-      sent: () => Promise.resolve(),
-    }
+    this.#plans = plans ?? { sent: () => Promise.resolve() }
     // Save on a plan's list (ADR-0050): the press claimed the row, so it runs once, with no AI;
     // the message becomes each item's result. Only this chat's own plan runs from here.
     if (plans !== null) {
@@ -410,8 +411,12 @@ export class TelegramDispatch {
         PLAN_BUTTONS,
         {
           // A first change that ran before the list is never "nothing ran".
-          cancelled: async (payload) =>
-            (await plans.cancelled(payload))?.ranBefore === true ? PLAN_CANCELLED_AFTER : undefined,
+          cancelled: async (payload, chat) =>
+            (await plans.cancelled(payload, planChat(chat)))?.ranBefore === true
+              ? PLAN_CANCELLED_AFTER
+              : undefined,
+          // Only the chat the plan belongs to may press it: checked before the row is claimed.
+          mine: (payload, chat) => plans.belongs(payload, planChat(chat)),
         },
       )
     }
@@ -1286,8 +1291,9 @@ export class TelegramDispatch {
       return
     }
     if (plan.id === was?.id) return
-    const text = planListText(plan)
-    const buttons = confirms.buttons(PLAN_KIND, plan.id)
+    const { text, whole } = planListText(plan)
+    // A list that can't be shown whole has no Save: what is shown is what runs.
+    const buttons = confirms.buttons(PLAN_KIND, plan.id, whole ? undefined : [CANCEL])
     // Names and counts only: the list's words are the owner's.
     this.#log.info(
       { plan: plan.id, items: plan.items.length, edited: plan.msg !== undefined },

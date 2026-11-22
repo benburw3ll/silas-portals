@@ -136,7 +136,8 @@ type Shown =
 type Entry =
   | {
       key: number
-      kind: 'owner' | 'silas' | 'core'
+      /** `note`: core's own line, that a plan was saved or cancelled. */
+      kind: 'owner' | 'silas' | 'note'
       text: string
       /** What a turn of this session cost; a turn read back from core has none. */
       usd?: number
@@ -213,15 +214,22 @@ export function Bar({ shell }: { shell: BarShell }) {
   const chatShown = chatOpen && !listed && shown === null
   const hasChat = entries.length > 0 || plan !== null
 
-  // What core remembers comes first, once; what was said meanwhile stays after it.
+  // What core remembers is the thread the window opens with, once. If the owner already said
+  // something before the read came back, the page keeps what it has: core's read may hold that
+  // very turn, and a turn must never show twice. The older turns are back on the next open.
   useEffect(() => {
     const data = remembered.data
     if (data === undefined || seeded.current) return
     seeded.current = true
-    setEntries((now) => [
-      ...data.turns.map((t) => ({ key: nextKey(), kind: t.who, text: t.text })),
-      ...now,
-    ])
+    setEntries((now) =>
+      now.length > 0
+        ? now
+        : data.turns.map((t) => ({
+            key: nextKey(),
+            kind: t.who === 'core' ? ('note' as const) : t.who,
+            text: t.text,
+          })),
+    )
     setPlan((now) => now ?? (data.plan === null ? null : nextPlan(data.plan, 0, null)))
   }, [remembered.data])
 
@@ -378,7 +386,7 @@ export function Bar({ shell }: { shell: BarShell }) {
     setPlan((now) => (now?.id === p.id ? null : now))
     setEntries((now) => [
       ...now,
-      { key: nextKey(), kind: 'core', text: 'Cancelled. Nothing was saved.' },
+      { key: nextKey(), kind: 'note', text: 'Cancelled. Nothing was saved.' },
     ])
   }
 
@@ -655,7 +663,7 @@ function ThreadEntry({ entry }: { entry: Entry }) {
       </div>
     )
   }
-  if (entry.kind === 'core') {
+  if (entry.kind === 'note') {
     return (
       <p className={styles.entry} data-who="core" role="article">
         {entry.text}

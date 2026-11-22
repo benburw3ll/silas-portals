@@ -65,7 +65,7 @@ export function onlyReads(contract: ActionContract, input: unknown): boolean {
   if (!contract.mutates) return true
   if (contract.reads === undefined) return false
   const parsed = contract.input.safeParse(input)
-  return parsed.success && contract.reads(parsed.data) === true
+  return parsed.success && contract.reads(parsed.data)
 }
 
 export const ACTION_RISKS = ['delete', 'money', 'secret'] as const
