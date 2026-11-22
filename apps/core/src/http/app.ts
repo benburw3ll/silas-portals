@@ -24,6 +24,7 @@ import { activityRoutes } from './routes/activity.ts'
 import { browserLinkRoutes, browserOnly, browserSocketRoutes } from './routes/browser.ts'
 import type { BrowserLinkView, BrowserService, BrowserSource } from '../plugins/browser.ts'
 import type { BrowserLinkOps } from '../ops/browser-link.ts'
+import { NO_LAUNCHER, type BrowserLauncher } from '../ops/browser-launcher.ts'
 import { aiRoutes } from './routes/ai.ts'
 import { alertRoutes } from './routes/alerts.ts'
 import { masterRoutes } from './routes/masters.ts'
@@ -113,8 +114,16 @@ export interface AppDeps {
   uiDir?: string
   /** The shell's bootstrap token, which signs the UI's answers for it (ui.ts); null without one. */
   uiKey?: string | null
-  /** The browser link (ADR-0051): the extension's socket, ctx.browser's source and the link. */
-  browser?: { service: BrowserService | null; source: BrowserSource; link: BrowserLinkOps }
+  /**
+   * The browser link (ADR-0051): the extension's socket, ctx.browser's source, the link, and what
+   * opens core's guide page (ADR-0053; none: nothing is installed).
+   */
+  browser?: {
+    service: BrowserService | null
+    source: BrowserSource
+    link: BrowserLinkOps
+    launcher?: BrowserLauncher
+  }
   /** This start's key in core.json: /v1/health?challenge= answers its HMAC (core-file.ts). */
   proofKey?: string
 }
@@ -176,7 +185,15 @@ export function createApp(deps: AppDeps): Hono {
   v1.use(browserOnly())
   v1.route('/browser', browserSocketRoutes(deps.browser?.service ?? null, deps.log))
   if (deps.browser !== undefined) {
-    v1.route('/browser-link', browserLinkRoutes(deps.browser.link, deps.browser.source))
+    v1.route(
+      '/browser-link',
+      browserLinkRoutes({
+        link: deps.browser.link,
+        source: deps.browser.source,
+        launcher: deps.browser.launcher ?? NO_LAUNCHER,
+        plugins: deps.host.registry.plugins,
+      }),
+    )
   }
   v1.route('/auth', authRoutes(deps.tokens))
   v1.route(

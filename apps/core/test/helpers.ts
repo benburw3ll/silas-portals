@@ -44,7 +44,7 @@ import {
   AUTOMATION_STOPPED,
   AutomationEngine,
 } from '../src/automations/engine.ts'
-import { createApp } from '../src/http/app.ts'
+import { createApp, type AppDeps } from '../src/http/app.ts'
 import { QuietSwitch } from '../src/coach/quiet.ts'
 import { automationKind, checkinKind, ruleKind } from '../src/proposals/appliers.ts'
 import { ProposalService } from '../src/proposals/service.ts'
@@ -271,6 +271,8 @@ export async function testApp(
     standIns?: readonly StandIn[]
     /** Where plugins keep their blobs (ctx.blobs); without it, a plugin that asks gets an error. */
     blobsDir?: string
+    /** The browser link's routes (ADR-0051, ADR-0053), on fakes the test gives; none otherwise. */
+    browser?: AppDeps['browser']
   } = {},
 ): Promise<TestApp> {
   const log = opts.log ?? silentLogger()
@@ -551,6 +553,7 @@ export async function testApp(
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
     port: () => TEST_PORT,
     startedAt: Date.now(),
+    ...(opts.browser === undefined ? {} : { browser: opts.browser }),
   })
   const call: TestApp['call'] = async (method, path, opts = {}) =>
     await app.request(`http://${opts.host ?? TEST_HOST}${path}`, {

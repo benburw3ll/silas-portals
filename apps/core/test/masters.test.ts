@@ -180,6 +180,28 @@ describe('the owner’s side', () => {
     expect(await app.assistant.may('lights.set')).toBe('ask')
   })
 
+  it('lets a portal’s own window set that portal’s wants, and nothing else (ADR-0053)', async () => {
+    const master = defineMaster({
+      wants: z.object({
+        goal: z.int().min(1).max(9).nullable().default(null).describe('Zorbulons a day'),
+      }),
+    })
+    const { app } = await setup([portal('lights', master), portal('locks', master)])
+    const widget = (await app.tokens.create('widget:lights', ['plugin:lights'])).token
+    const want = { wants: { goal: 5 } }
+    const saved = await app.call('PATCH', '/v1/masters/lights', { token: widget, body: want })
+    expect(saved.status).toBe(200)
+    expect(await saved.json()).toEqual({ wants: [expect.objectContaining({ value: 5 })] })
+    // Another portal's wants, or this one's `may` alongside: refused, nothing written.
+    for (const [path, body] of [
+      ['/v1/masters/locks', want],
+      ['/v1/masters/lights', { ...want, may: { 'lights.status': 'auto' } }],
+    ] as const) {
+      expect((await app.call('PATCH', path, { token: widget, body })).status).toBe(403)
+    }
+    expect(app.masters.values('locks').wants).toEqual({})
+  })
+
   it('leaves out a late or failing hook, logging its plugin id only', async () => {
     const warn = vi.fn()
     const log = { warn } as unknown as Logger
