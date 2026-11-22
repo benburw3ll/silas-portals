@@ -11,6 +11,7 @@ import {
   parseSearch,
   readOrderDetails,
   shipmentStatus,
+  statusWords,
 } from '../server/pages.ts'
 import { skeletonOf } from '../server/skeleton.ts'
 import { fixture } from './fixtures.ts'
@@ -91,6 +92,8 @@ describe('parseOrderList', () => {
       ['113-0000011-0000011', '2026-03-09', 1247, 'delivered'],
       ['113-0000012-0000012', '2026-03-08', 618, 'delivered'],
       ['113-0000013-0000013', '2026-03-07', 1866, 'delivered'],
+      // Status words the reader doesn't know: read all the same, its status unknown.
+      ['113-0000014-0000014', '2026-03-06', 420, 'unknown'],
     ])
     // A "0.5" badge is a thing sold by weight: one line, no count.
     expect(list?.orders[0]?.items.map((i) => [i.asin, i.quantity])).toEqual([
@@ -102,9 +105,14 @@ describe('parseOrderList', () => {
     // the card is kept with no product, for its details page to name.
     expect(list?.orders[1]?.items.map((i) => i.asin)).toEqual(['B0EXGRAPE1'])
     expect(list?.orders[2]?.items).toEqual([])
-    expect(list?.unread).toEqual([
-      { reason: 'status', orderId: '113-0000014-0000014', day: '2026-03-06' },
+    expect(list?.unread).toEqual([])
+    // Its words, masked for the log: lower case, no digit, no sign, at most 40 characters.
+    expect(list?.newWords).toEqual([
+      { orderId: '113-0000014-0000014', words: 'example sameday being packed by example' },
     ])
+    expect(statusWords('Ready 3:45 PM — Fresh-Example, Zone 7!')).toBe(
+      'ready ### pm freshexample zone #',
+    )
   })
 
   it("reads Amazon's words for where a shipment stands, and the day they name", () => {

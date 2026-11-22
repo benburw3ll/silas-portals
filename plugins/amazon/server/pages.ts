@@ -425,8 +425,9 @@ const isWeight = (line: string): boolean => /\d[.,]\d/.test(line.slice(0, 40))
 
 /**
  * Why an order was left out, one word each: the log says it, and an order's not-read row keeps
- * it. Never page text. The list card's: `no-id`, `no-shipment`, `status` (a shipment's words the
- * reader doesn't know), `no-items`, `too-many`, `duplicate`. The details page's: `no-id`,
+ * it. Never page text. The list card's: `no-id`, `no-shipment`, `no-items`, `too-many`,
+ * `duplicate`; `status` (a shipment's words the reader didn't know) only on rows kept before such
+ * a card was read with its status unknown (#1034). The details page's: `no-id`,
  * `no-items`, `too-many`, `item-asin` (a product with no ASIN), `quantity`. The reader's:
  * `details-other` (a page of another kind), `details-failed`, `other-id`, `no-day`, `no-url`.
  */
@@ -500,7 +501,8 @@ export interface ListedOrder {
   /** The day it was placed, from the header; null when the header's words aren't read. */
   day: string | null
   totalMinor: number | null
-  status: Exclude<OrderStatus, 'unknown'>
+  /** Where it stands; `unknown` when a shipment's words are new to the reader. */
+  status: OrderStatus
   expectedDay: string | null
   deliveredDay: string | null
   /**
@@ -518,7 +520,27 @@ export interface OrderList {
   unknown: number
   /** Each of them, with why, and its id and day when the card gave them (`unknown` of them). */
   unread: LeftOut[]
+  /**
+   * Each order read with its status unknown, and its status words masked (statusWords()) for the
+   * log: what the reader should learn next. The id is for the caller to match, never to log.
+   */
+  newWords: { orderId: string; words: string }[]
 }
+
+/**
+ * Status words as the log may keep them: lower case, each digit a `#`, nothing but letters,
+ * spaces and `#`, at most 40 characters. A status says where a parcel is, never who or what.
+ */
+export const statusWords = (line: string): string =>
+  line
+    .slice(0, 400)
+    .toLowerCase()
+    .replace(/\d/g, '#')
+    .replace(/[^a-z #]/g, '')
+    .replace(/ {2,}/g, ' ')
+    .trim()
+    .slice(0, 40)
+    .trimEnd()
 
 /** A card's order id: the header's, the details link's, both the same when both are there. */
 function cardOrderId(card: Element): string | null {
@@ -598,11 +620,16 @@ function orderStatus(ships: readonly ShipmentStatus[]): {
 }
 
 /**
- * One card, or why it is left out when its id, a shipment's status or its products are in a
- * shape the reader doesn't know. A product with no ASIN is left out of the card, not the card
- * out of the list: the card's details page names its products.
+ * One card, or why it is left out when its id or its products are in a shape the reader doesn't
+ * know. A product with no ASIN is left out of the card, not the card out of the list: the card's
+ * details page names its products. A shipment in words the reader doesn't know makes the order's
+ * status unknown, with those words (masked) for the log; a later read moves it on (#1034).
  */
-function listedOrder(card: Element, today: string, currency: string): ListedOrder | LeftOut {
+function listedOrder(
+  card: Element,
+  today: string,
+  currency: string,
+): { order: ListedOrder; words: string | null } | LeftOut {
   const orderId = cardOrderId(card)
   let day: string | null = null
   let totalMinor: number | null = null
@@ -617,14 +644,15 @@ function listedOrder(card: Element, today: string, currency: string): ListedOrde
   const boxes = unitsOf(card, [SELECTORS.shipment], 10)
   if (boxes.length === 0) return left('no-shipment')
   const ships: ShipmentStatus[] = []
+  let words: string | null = null
   const items = new Map<string, ListedItem>()
   let found = 0
   for (const box of boxes) {
-    const ship =
-      shipmentStatus(text(first(box, SELECTORS.shipmentPrimary), 200), today) ??
-      shipmentStatus(text(first(box, SELECTORS.shipmentSecondary), 200), today)
-    if (ship === null) return left('status')
-    ships.push(ship)
+    const primary = text(first(box, SELECTORS.shipmentPrimary), 200)
+    const secondary = text(first(box, SELECTORS.shipmentSecondary), 200)
+    const ship = shipmentStatus(primary, today) ?? shipmentStatus(secondary, today)
+    if (ship === null) words ??= statusWords(`${primary} ${secondary}`)
+    else ships.push(ship)
     const units = unitsOf(box, SELECTORS.orderItem, MAX_ORDER_ITEMS + 1)
     if (units.length > MAX_ORDER_ITEMS) return left('too-many')
     found += units.length
@@ -648,15 +676,19 @@ function listedOrder(card: Element, today: string, currency: string): ListedOrde
   }
   if (found === 0) return left('no-items')
   if (items.size > MAX_ORDER_ITEMS) return left('too-many')
-  return { orderId, day, totalMinor, ...orderStatus(ships), items: [...items.values()] }
+  const where =
+    words === null
+      ? orderStatus(ships)
+      : { status: 'unknown' as const, expectedDay: null, deliveredDay: null }
+  return { order: { orderId, day, totalMinor, ...where, items: [...items.values()] }, words }
 }
 
 /**
  * The orders on a list page, as the browser drew it, in the page's order (newest first), or null
  * when the page isn't the orders list. `today` is the owner's day, for the days a status names;
  * prices are read in the store's currency. A card the reader doesn't know (no order id of the
- * known shape, a shipment whose status it can't read, no product at all) is left out with why,
- * in `unread`, and counted in `unknown`: never a half-read order.
+ * known shape, no product at all) is left out with why, in `unread`, and counted in `unknown`:
+ * never a half-read order. A card whose status words are new is read, its status unknown.
  */
 export function parseOrderList(
   html: string,
@@ -670,19 +702,21 @@ export function parseOrderList(
   )
   const orders: ListedOrder[] = []
   const unread: LeftOut[] = []
+  const newWords: OrderList['newWords'] = []
   const seen = new Set<string>()
   for (const card of cards) {
-    const order = listedOrder(card, opts.today, opts.currency)
-    if ('reason' in order) {
-      unread.push(order)
-    } else if (seen.has(order.orderId)) {
-      unread.push({ reason: 'duplicate', orderId: order.orderId, day: order.day })
+    const read = listedOrder(card, opts.today, opts.currency)
+    if ('reason' in read) {
+      unread.push(read)
+    } else if (seen.has(read.order.orderId)) {
+      unread.push({ reason: 'duplicate', orderId: read.order.orderId, day: read.order.day })
     } else {
-      seen.add(order.orderId)
-      orders.push(order)
+      seen.add(read.order.orderId)
+      orders.push(read.order)
+      if (read.words !== null) newWords.push({ orderId: read.order.orderId, words: read.words })
     }
   }
-  return { cards: cards.length, orders, unknown: unread.length, unread }
+  return { cards: cards.length, orders, unknown: unread.length, unread, newWords }
 }
 
 /** The time filter's query name as the page names it: letters only, short. */

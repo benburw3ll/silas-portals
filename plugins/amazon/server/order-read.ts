@@ -56,7 +56,10 @@ export const ORDERS_DRAWN = { gone: '.csd-encrypted-sensitive' } as const
 /** The day the reader first read the orders list: what came before is history, not news. */
 const SINCE = 'ordersSince'
 
-/** A line's status in the export's words, from its order's: the rule lineWrites() moves by. */
+/**
+ * A line's status in the export's words, from its order's: the rule lineWrites() moves by. An
+ * order whose status words are new (#1034) starts at the weakest, for a later read to move up.
+ */
 const LINE_STATUS: Record<ListedOrder['status'], string> = {
   ordered: 'Ordered',
   shipped: 'Shipped',
@@ -64,6 +67,7 @@ const LINE_STATUS: Record<ListedOrder['status'], string> = {
   delivered: 'Shipped',
   cancelled: 'Cancelled',
   returned: 'Returned',
+  unknown: 'Ordered',
 }
 
 const OPEN = new Set<ListedOrder['status']>(['ordered', 'shipped', 'out-for-delivery'])
@@ -356,6 +360,8 @@ export async function readListed(
     const asins = held.get(order.orderId)
     const was = before.get(order.orderId)
     if (asins === undefined || was === undefined) continue
+    // Words the reader doesn't know say nothing new of an order whose status it knew (#1034).
+    if (order.status === 'unknown' && was.status !== 'unknown') continue
     rows.push(row(order, was.orderedAt, was.day, order.totalMinor))
     const final = was.status === 'cancelled' || was.status === 'returned'
     const status = final ? (was.status as ListedOrder['status']) : order.status
@@ -444,6 +450,12 @@ export async function readListed(
     await ctx.db.update(lines).set({ image: id }).where(eq(lines.asin, asin))
   }
   logLeft(ctx, left)
+  // One line per order read with its status unknown: its status words, masked, never its id.
+  const ids = new Set(listed.map((o) => o.orderId))
+  for (const n of list.newWords) {
+    if (!ids.has(n.orderId)) continue
+    ctx.log.info({ step: 'list', reason: 'status-unknown', words: n.words }, 'order status unknown')
+  }
   return {
     asked: asks,
     pages,
