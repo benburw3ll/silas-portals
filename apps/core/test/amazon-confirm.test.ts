@@ -44,7 +44,7 @@ describe("the Amazon cart's confirm", () => {
     const shipped = amazon.manifest.master?.nudges ?? []
     expect(shipped.map((n) => n.name)).toEqual(['amazon.priceRose'])
     expect(
-      shipped.flatMap((n) => (n.ladder as readonly { kind: string }[]).map((s) => s.kind)),
+      shipped.flatMap((n) => ('ladder' in n ? n.ladder.map((s) => s.kind) : ['check-in'])),
     ).toEqual(['message'])
   })
 
