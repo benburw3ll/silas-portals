@@ -4,8 +4,7 @@
 // from each field's .describe(): say what an action returns or changes, and when to use it.
 //
 // Where the data comes from: Amazon has no API for a shopper's own orders, so the owner imports
-// the "Your Orders" CSV from Amazon's "Request your data" export (amazon.import) and, once they
-// connect Gmail, new orders come from Amazon's order emails (amazon.mail*, ADR-0047). The cart is
+// the "Your Orders" CSV from Amazon's "Request your data" export (amazon.import). The cart is
 // never filled by the app: the basket becomes an Amazon add-to-cart link, and the owner confirms
 // on Amazon's own page. Nothing is ever bought here.
 import { defineAction, defineEvent } from '@silas/sdk'
@@ -101,12 +100,7 @@ export const overview = defineAction({
     lines: z.int().min(0).describe('How many order lines are imported.'),
     firstAt: z.iso.datetime().nullable().describe('The first imported order.'),
     lastAt: z.iso.datetime().nullable().describe('The newest imported order.'),
-    importedAt: z.iso
-      .datetime()
-      .nullable()
-      .describe(
-        'When the order lines last changed: an import, or a Gmail check that added or moved one.',
-      ),
+    importedAt: z.iso.datetime().nullable().describe('When the order lines last changed.'),
     top: z.array(Usual).describe('The most bought products, most first, at most 10.'),
     basket: Basket,
   }),
@@ -218,77 +212,6 @@ export const importOrders = defineAction({
   timeoutMs: 120_000,
 })
 
-// Gmail (ADR-0047): new orders from Amazon's order emails, read-only, so the history stays fresh
-// between exports. All four are the widget's: a sign-in and a secret are the owner's alone.
-
-/** The Gmail connection, as the widget shows it. */
-export const MailState = z.object({
-  connected: z.boolean().describe('Whether Gmail is signed in.'),
-  client: z.boolean().describe("Whether the owner's Google OAuth client is stored."),
-  step: z
-    .string()
-    .nullable()
-    .describe('The one step before Gmail can be read, or null when it is connected.'),
-  checkedAt: z.iso.datetime().nullable().describe('When Gmail was last checked.'),
-  added: z.int().min(0).describe('Order lines the last check added.'),
-  error: z.string().nullable().describe('What went wrong in the last check, or null.'),
-  emails: z
-    .int()
-    .min(0)
-    .describe('Amazon emails that gave order lines, within the 90 days Gmail is searched.'),
-})
-export type MailState = z.infer<typeof MailState>
-
-export const mail = defineAction({
-  name: 'amazon.mail',
-  label: 'Show the Gmail connection',
-  description:
-    "The Gmail connection that reads Amazon's order emails: whether it is signed in, when it last checked and what it added.",
-  input: z.object({}),
-  output: MailState,
-  tool: false,
-})
-
-export const mailConnect = defineAction({
-  name: 'amazon.mailConnect',
-  label: 'Connect Gmail',
-  description:
-    "Signs in to Gmail, read-only, in the browser and stores the tokens, then reads Amazon's order emails. Waits up to 10 minutes for the sign-in.",
-  input: z.object({}),
-  output: z.object({ connected: z.boolean(), message: z.string() }),
-  mutates: true,
-  // A browser sign-in, for the owner alone (#109).
-  automatable: false,
-  tool: false,
-  timeoutMs: 11 * 60_000,
-})
-
-export const mailCheck = defineAction({
-  name: 'amazon.mailCheck',
-  label: 'Check Gmail now',
-  description:
-    'Reads new Amazon order emails in Gmail now instead of waiting for the hourly check, and adds their order lines.',
-  input: z.object({}),
-  output: MailState,
-  mutates: true,
-  automatable: false,
-  tool: false,
-  timeoutMs: 5 * 60_000,
-})
-
-export const mailDisconnect = defineAction({
-  name: 'amazon.mailDisconnect',
-  label: 'Disconnect Gmail',
-  description:
-    'Forgets the Gmail sign-in, so no more emails are read. The orders already added stay. Revoke the grant in the Google account too.',
-  input: z.object({}),
-  output: MailState,
-  mutates: true,
-  automatable: false,
-  tool: false,
-  risk: 'delete',
-})
-
 /** For the portal's own widget. */
 export const updated = defineEvent({
   topic: 'amazon.updated',
@@ -306,7 +229,7 @@ export const updated = defineEvent({
 export const imported = defineEvent({
   topic: 'amazon.imported',
   description:
-    'Sent after an import, or a Gmail check that added lines or moved one to Shipped or Cancelled, with how many lines it added (0 when it only moved some) and how many orders there are.',
+    'Sent after an import, with how many lines it added (0 when it only refreshed some) and how many orders there are.',
   payload: z.object({
     added: z.int().min(0),
     orders: z.int().min(0),

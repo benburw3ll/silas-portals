@@ -14,12 +14,9 @@ import {
   basketAdd,
   basketSet,
   importOrders,
-  mail,
-  mailConnect,
   orders,
   overview,
   type Basket,
-  type MailState,
   type Usual,
 } from '../contract.ts'
 import { splitCsv } from '../ui/format.ts'
@@ -181,30 +178,6 @@ describe('the Amazon widget', () => {
         items: [{ query: 'B0TEST0002', quantity: 1 }],
       })
     })
-  })
-
-  it('connects Gmail, then says when it checked and what it added (ADR-0047)', async () => {
-    const off: MailState = {
-      connected: false,
-      client: true,
-      step: 'Open Amazon in the console and press Connect Gmail to sign in.',
-      checkedAt: null,
-      added: 0,
-      error: null,
-      emails: 0,
-    }
-    let state = off
-    const mock = core(overviewOf(emptyBasket))
-      .handle(mail, () => state)
-      .handle(mailConnect, () => {
-        state = { ...off, connected: true, step: null, checkedAt: NOW.toISOString(), added: 3 }
-        return { connected: true, message: 'Gmail is connected.' }
-      })
-    show(mock)
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect Gmail' }))
-    await screen.findByText('Checked just now, added 3 order lines. Checks every hour.')
-    expect(screen.getByRole('button', { name: 'Check now' })).toBeTruthy()
-    expect(mock.calls.filter((c) => c.action === 'amazon.mailConnect')).toHaveLength(1)
   })
 })
 

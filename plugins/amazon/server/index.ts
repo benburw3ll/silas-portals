@@ -1,16 +1,12 @@
 // Amazon on the server: the order lines, the products the owner usually buys, and the basket
 // that becomes Amazon's add-to-cart link. Everything comes from ctx: ctx.now(), ctx.dayOf(),
 // ctx.emit(), ctx.db and ctx.secrets. It never signs in to Amazon, never fetches an Amazon page
-// and never buys: the order lines come from Amazon's own export, which the owner imports, and,
-// once the owner connects Gmail, from Amazon's order emails (ADR-0047); the owner confirms the
-// cart on Amazon's own page.
-import { setTimeout as sleep } from 'node:timers/promises'
+// and never buys: the order lines come from Amazon's own export, which the owner imports; the
+// owner confirms the cart on Amazon's own page.
 import {
   ActionError,
   defineCommand,
-  defineJob,
   definePlugin,
-  failing,
   implement,
   needsSetup,
   NotSetUpError,
@@ -19,23 +15,8 @@ import {
   type PluginContext,
   type PortalStatus,
 } from '@silas/sdk'
-import {
-  and,
-  asc,
-  count,
-  countDistinct,
-  desc,
-  eq,
-  gt,
-  gte,
-  lt,
-  max,
-  min,
-  sql,
-  sum,
-} from 'drizzle-orm'
+import { and, asc, count, countDistinct, desc, eq, gte, lt, max, min, sql, sum } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
-import { z } from 'zod'
 import {
   Asin,
   basket,
@@ -45,60 +26,31 @@ import {
   basketSet,
   imported,
   importOrders,
-  mail,
-  mailCheck,
-  mailConnect,
-  mailDisconnect,
   orders,
   overview,
   updated,
   usual,
   type Basket,
   type BasketLine,
-  type MailState,
   type OrderLine,
   type Usual,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { amazonHost, cartUrl, productUrl, STORES } from './cart.ts'
+import { amazonHost, cartUrl, productUrl } from './cart.ts'
 import { parseOrderCsv, type ParsedLine, type ParseResult } from './csv.ts'
-import {
-  CALLBACK_PORT,
-  exchangeCode,
-  gmail,
-  GmailError,
-  pkce,
-  readClient,
-  readTokens,
-  SCOPE,
-  signInUrl,
-  TOKENS_SECRET,
-  type Fetch,
-  type GmailMessage,
-} from './gmail.ts'
-import { amazonSender, authenticated, mailQuery, parseOrderEmail } from './mail.ts'
 import { productTerms, rankUsual, type Product } from './match.ts'
-import { basket as basketRows, lines, mailCheck as checkRow, mailSeen } from './schema.ts'
+import { basket as basketRows, lines } from './schema.ts'
 
 type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
 
 /** The one step that sets the portal up: the same words in its status, its errors and /amazon. */
-export const SET_UP_STEP =
-  "Import Amazon's Your Orders export in the Amazon portal, or connect Gmail there to read Amazon's order emails."
+export const SET_UP_STEP = "Import Amazon's Your Orders export in the Amazon portal."
 
-/** The steps before Gmail can be read (ADR-0047), and the cause when Google refuses it. */
-export const STORE_CLIENT_STEP =
-  'Store your Google OAuth desktop client with `cli secrets set amazon.gmail-client`.'
-export const CONNECT_STEP = 'Open Amazon in the console and press Connect Gmail to sign in.'
-export const RECONNECT_CAUSE =
-  'Google refused the Gmail sign-in. Open Amazon in the console and press Connect Gmail again.'
-
-/** How far back Gmail is searched: older orders come from the export. */
-export const MAIL_DAYS = 90
-/** The most messages one check lists, and reads: the rest wait for the next check. */
-const MAIL_LIST_MAX = 1000
-const MAIL_READ_MAX = 150
-const DAY_MS = 86_400_000
+/**
+ * The secrets the retired mail source left (ADR-0051 supersedes ADR-0047), by their short
+ * names: the owner's Google OAuth client and the tokens that could read all of their mail.
+ */
+export const RETIRED_SECRETS = ['gmail-client', 'gmail-tokens'] as const
 
 /** The most of one product in the basket, as the contract allows. */
 const MAX_QUANTITY = 99
@@ -486,212 +438,49 @@ const commandReply = async (arg: string, ctx: PluginContext): Promise<CommandRep
   }
 }
 
-// --- Gmail (ADR-0047) ----------------------------------------------------------------------
-
-/** The step before Gmail can be read, or null when it is signed in. Reads secrets only. */
-const mailStep = async (ctx: PluginContext): Promise<string | null> => {
-  if ((await readTokens(ctx))?.refresh_token != null) return null
-  return (await readClient(ctx)) === null ? STORE_CLIENT_STEP : CONNECT_STEP
-}
-
-const lastCheck = async (ctx: PluginContext) =>
-  (await ctx.db.select().from(checkRow).where(eq(checkRow.id, 1)))[0] ?? null
-
-const mailState = async (ctx: PluginContext): Promise<MailState> => {
-  const step = await mailStep(ctx)
-  const check = await lastCheck(ctx)
-  const [read] = await ctx.db.select({ n: count() }).from(mailSeen).where(gt(mailSeen.lines, 0))
-  return {
-    connected: step === null,
-    client: step !== STORE_CLIENT_STEP,
-    step,
-    checkedAt: check?.checkedAt ?? null,
-    added: check?.added ?? 0,
-    error: check?.error ?? null,
-    emails: read?.n ?? 0,
-  }
-}
-
-const recordCheck = (ctx: PluginContext, row: Omit<typeof checkRow.$inferInsert, 'id'>) =>
-  ctx.db
-    .insert(checkRow)
-    .values({ id: 1, ...row })
-    .onConflictDoUpdate({ target: checkRow.id, set: row })
-
-/** One Gmail message that couldn't be read is marked read and passed over, not retried forever. */
-const unreadable = (err: unknown): boolean =>
-  err instanceof z.ZodError || (err instanceof GmailError && err.status === 404)
+// --- The retired mail source (ADR-0051) -----------------------------------------------------
 
 /**
- * A refusal worth one more try after a pause: Gmail now and then answers a message's fetch with
- * a 403 (its rate limits), a 429 or a 5xx, and the same fetch works a moment later.
+ * Deletes the secrets the retired mail source left (ADR-0047): the stored client and the tokens
+ * that could read all of the owner's mail. Logs the names it deleted, never a value. With none
+ * stored it does nothing, so running it again is harmless.
  */
-const transient = (err: unknown): boolean =>
-  err instanceof GmailError &&
-  !err.reauth &&
-  (err.status === 403 || err.status === 429 || err.status >= 500)
-
-/** What a failed check tells the widget and the status, never a token or an email's words. */
-const failureOf = (err: unknown) => {
-  const g = err instanceof GmailError ? err : null
-  const reauth = g?.reauth ?? false
-  const message = reauth
-    ? RECONNECT_CAUSE
-    : (g?.message ??
-      (err instanceof z.ZodError
-        ? 'Gmail sent data in an unexpected shape'
-        : "Couldn't reach Gmail"))
-  return { http: g?.status ?? null, reauth, message, kind: (err as Error).name }
+export const forgetRetiredSecrets = async (ctx: PluginContext): Promise<string[]> => {
+  const gone: string[] = []
+  for (const name of RETIRED_SECRETS) {
+    if (await ctx.secrets.delete(name)) gone.push(`${manifest.id}.${name}`)
+  }
+  if (gone.length > 0) ctx.log.info({ secrets: gone }, 'retired secrets deleted')
+  return gone
 }
 
-/** The portal's state (#206): needs setup until it has orders; failing while Google refuses Gmail. */
-const portalStatus = async (ctx: PluginContext): Promise<PortalStatus> => {
-  if (!(await hasOrders(ctx))) return needsSetup(SET_UP_STEP)
-  if ((await lastCheck(ctx))?.reauth === true && (await ctx.secrets.has(TOKENS_SECRET))) {
-    return failing(RECONNECT_CAUSE)
-  }
-  return READY
-}
+/** The portal's state (#206): needs setup until it has orders. */
+const portalStatus = async (ctx: PluginContext): Promise<PortalStatus> =>
+  (await hasOrders(ctx)) ? READY : needsSetup(SET_UP_STEP)
 
-export function amazonPlugin(opts: { fetch?: Fetch; retryMs?: readonly number[] } = {}) {
-  const http: Fetch = opts.fetch ?? ((input, init) => fetch(input, init))
-  /** The pauses before each new try of a message Gmail refused for a moment. */
-  const retryMs = opts.retryMs ?? [2_000, 8_000]
-  /** One Gmail check at a time. */
-  let inflight: Promise<void> | null = null
-
-  /** One message, tried again after each pause while Gmail's refusal looks passing. */
-  async function fetchMessage(
-    ctx: PluginContext,
-    api: ReturnType<typeof gmail>,
-    id: string,
-  ): Promise<GmailMessage> {
-    for (let i = 0; ; i += 1) {
-      try {
-        return await api.message(id)
-      } catch (err) {
-        const pause = retryMs[i]
-        if (!transient(err) || pause === undefined) throw err
-        await sleep(pause, undefined, { signal: ctx.signal })
-      }
-    }
-  }
-
+export function amazonPlugin() {
   /**
-   * Reads the Amazon emails of the last MAIL_DAYS days that aren't read yet, oldest first, and
-   * stores their lines with the messages marked read, in one batch. Only an email Gmail vouches
-   * for (`authenticated`) is parsed. When Gmail keeps refusing a message, the check stops there
-   * and still stores what it read before it, so the next check goes on from that message
-   * instead of starting over. A failure is recorded for the widget and the status.
+   * The retired secrets are deleted once per start of core, at the portal's first state check:
+   * core has no start hook for a portal without a service (ADR-0034), and the hub, the console
+   * and `cli doctor` ask every portal's state as soon as they open. A failure is tried again at
+   * the next check.
    */
-  async function checkOnce(ctx: PluginContext): Promise<void> {
-    const tokens = await readTokens(ctx)
-    if (tokens?.refresh_token == null) return
-    const at = ctx.now().toISOString()
-    try {
-      const api = gmail(ctx, http, tokens)
-      const ids = await api.search(mailQuery([...STORES], MAIL_DAYS), MAIL_LIST_MAX)
-      const seen = new Set(
-        (await ctx.db.select({ id: mailSeen.messageId }).from(mailSeen)).map((r) => r.id),
-      )
-      // Gmail lists newest first: the oldest unread go first, so an order's confirmation is read
-      // before its shipment even when a first check leaves a backlog for the next one.
-      const todo = ids
-        .filter((id) => !seen.has(id))
-        .reverse()
-        .slice(0, MAIL_READ_MAX)
-      const parsed: ParsedLine[] = []
-      const read: (typeof mailSeen.$inferInsert)[] = []
-      let refused = 0
-      let unread = 0
-      let stop: ReturnType<typeof failureOf> | null = null
-      for (const id of todo) {
-        let got: ParsedLine[] = []
-        let receivedAt = at
-        let msg: GmailMessage | null = null
-        try {
-          msg = await fetchMessage(ctx, api, id)
-        } catch (err) {
-          if (ctx.signal.aborted) throw err
-          if (!unreadable(err)) {
-            // Kept unread: the next check starts from it, with what came before already stored.
-            stop = failureOf(err)
-            break
-          }
-          unread += 1
-        }
-        if (msg !== null) {
-          // One email the parser can't take is marked read with no lines, never retried forever.
-          try {
-            receivedAt = msg.receivedAt.toISOString()
-            const sender = amazonSender(msg.from)
-            if (sender !== null && authenticated(msg.authResults, sender.store)) {
-              got = parseOrderEmail(msg).lines
-            } else {
-              refused += 1
-            }
-          } catch {
-            got = []
-            unread += 1
-          }
-        }
-        parsed.push(...got)
-        read.push({ messageId: id, receivedAt, lines: got.length, seenAt: at })
-      }
-      const { writes, added, moved } = await lineWrites(ctx, parsed, 'mail')
-      const cutoff = new Date(ctx.now().getTime() - (MAIL_DAYS + 7) * DAY_MS).toISOString()
-      await ctx.db.batch([
-        ...writes,
-        ...(read.length > 0 ? [ctx.db.insert(mailSeen).values(read).onConflictDoNothing()] : []),
-        ctx.db.delete(mailSeen).where(lt(mailSeen.receivedAt, cutoff)),
-        recordCheck(ctx, {
-          checkedAt: at,
-          added,
-          error: stop?.message ?? null,
-          reauth: stop?.reauth ?? false,
-        }),
-      ])
-      ctx.log.info(
-        {
-          emails: read.length,
-          left: todo.length - read.length,
-          lines: parsed.length,
-          added,
-          moved,
-          refused,
-          unread,
-        },
-        'Gmail checked',
-      )
-      if (stop !== null) {
-        ctx.log.warn(
-          { http: stop.http, reauth: stop.reauth, kind: stop.kind },
-          'Gmail check stopped early',
-        )
-      }
-      const c = await emitUpdated(ctx)
-      // A check that only moved a line to Shipped or Cancelled still tells the listeners (#963).
-      if (added + moved > 0) ctx.emit(imported, { added, orders: c.orders, at })
-    } catch (err) {
-      if (ctx.signal.aborted) throw err
-      const f = failureOf(err)
-      await recordCheck(ctx, { checkedAt: at, added: 0, error: f.message, reauth: f.reauth })
-      ctx.log.warn({ http: f.http, reauth: f.reauth, kind: f.kind }, 'Gmail check failed')
-      await emitUpdated(ctx)
-    }
-  }
-
-  const checkNow = (ctx: PluginContext): Promise<void> => {
-    inflight ??= checkOnce(ctx).finally(() => {
-      inflight = null
+  let forgotten: Promise<unknown> | null = null
+  const forgetOnce = (ctx: PluginContext): Promise<unknown> => {
+    forgotten ??= forgetRetiredSecrets(ctx).catch((err: unknown) => {
+      forgotten = null
+      ctx.log.warn({ err: err instanceof Error ? err.name : 'unknown' }, 'retired secrets kept')
     })
-    return inflight
+    return forgotten
   }
 
   return definePlugin({
     manifest,
     knows: { dailyLine },
-    status: portalStatus,
+    status: async (ctx) => {
+      await forgetOnce(ctx)
+      return portalStatus(ctx)
+    },
     // A message with one of the owner's product words ("broccoli") gets this portal's tools (#140).
     terms: async (ctx) =>
       productTerms(
@@ -856,74 +645,8 @@ export function amazonPlugin(opts: { fetch?: Fetch; retryMs?: readonly number[] 
         ctx.emit(imported, { added, orders: c.orders, at })
         return { ...counted, orders: c.orders }
       }),
-
-      implement(mail, async (_input, ctx) => mailState(ctx)),
-
-      implement(mailConnect, async (_input, ctx) => {
-        const client = await readClient(ctx)
-        if (client === null) throw new NotSetUpError(STORE_CLIENT_STEP)
-        const { verifier, challenge } = pkce()
-        const result = await ctx.loopback.receive({
-          port: CALLBACK_PORT,
-          path: '/',
-          url: (state) => signInUrl(client, state, challenge),
-          handle: async (query) => {
-            const error = query.get('error')
-            if (error !== null) return { ok: false, message: `Google said: ${error}` }
-            const code = query.get('code')
-            if (code === null || code === '') {
-              return { ok: false, message: 'Google sent no sign-in code. Try again.' }
-            }
-            // Google lets the owner untick a scope on its page: without Gmail there is nothing to read.
-            const granted = query.get('scope')
-            if (granted !== null && !granted.split(' ').includes(SCOPE)) {
-              return {
-                ok: false,
-                message: 'Gmail read access was not allowed. Connect again and tick it.',
-              }
-            }
-            try {
-              await exchangeCode(ctx, http, client, code, verifier)
-            } catch (err) {
-              if (err instanceof GmailError) return { ok: false, message: err.message }
-              throw err
-            }
-            return {
-              ok: true,
-              message:
-                'Gmail is connected. You can close this tab: Amazon reads your order emails now.',
-            }
-          },
-        })
-        if (result.ok) await checkNow(ctx)
-        return { connected: result.ok, message: result.message }
-      }),
-
-      implement(mailCheck, async (_input, ctx) => {
-        await checkNow(ctx)
-        return mailState(ctx)
-      }),
-
-      implement(mailDisconnect, async (_input, ctx) => {
-        await ctx.secrets.delete(TOKENS_SECRET)
-        await ctx.db.delete(checkRow)
-        ctx.log.info({}, 'Gmail sign-in forgotten')
-        await emitUpdated(ctx)
-        return mailState(ctx)
-      }),
     ],
     events: [updated, imported, basketChanged],
-    jobs: [
-      defineJob({
-        name: 'amazon.readMail',
-        description:
-          'Reads new Amazon order emails in Gmail, when Gmail is connected, and adds their order lines.',
-        schedule: '23 * * * *',
-        catchUp: true,
-        timeoutMs: 5 * 60_000,
-        run: checkNow,
-      }),
-    ],
     commands: [
       defineCommand({
         command: 'amazon',
