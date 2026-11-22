@@ -39,7 +39,7 @@ A first look at the real pages, taking only their structure (tags and class name
 - **The orders list arrives without its orders.** Each order card on the list page is an empty placeholder that Amazon's own scripts fill in after the page loads. The order's id, day, total, products and status are not in the fetched page, and the links to an order's details sit inside those placeholders, so they aren't there either.
 - **The Buy Again page and search results arrive whole.** Their products are in the fetched page, so a fetch can read them.
 - **So a fetch reads Buy Again and search, but not the orders.** Reading the orders would need the extension to read an order page after the browser has drawn it: still the owner's own browser, still read-only, with no click. Point 2 rules that out as written (no page scripts, no tabs).
-- **That is an open question for the owner.** Until it is answered, fresh orders come only from the export, and the order reader and what is built on it (#1017, #1018) wait. The browser link (#1015) is built fetch-only, as point 2 says.
+- **That is an open question for the owner.** Until it is answered, fresh orders come only from the export. What waits: the order reader (the list and details parsers, the hourly read and its events, the rest of #1017) and the closing of a sent cart line when its order shows up (#1019). What is built on fetch alone: the browser link (#1015, fetch-only, as point 2 says), the body (#1018, whose Arriving section stays empty until orders are read), shopping from search results (#1019) and today's prices from Buy Again (#1020).
 
 ## Consequences
 
