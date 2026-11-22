@@ -809,6 +809,23 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
   }
 
   /** Refresh: every read, each at the browser's pace. */
+  /**
+   * The walk back (#1038) after a read of the first page: its orders are history, so one
+   * amazon.imported says what it added, and never amazon.ordered or amazon.delivered.
+   */
+  const walkBack = async (ctx: PluginContext, walk: OrdersRead['walk']) => {
+    const walked = await readHistory(ctx, await loadShop(ctx), walk, {
+      fetchPicture,
+      writeSkeleton,
+    })
+    if (walked.written > 0) await emitUpdated(ctx)
+    if (walked.added > 0 || walked.moved > 0) {
+      const c = await counts(ctx)
+      ctx.emit(imported, { added: walked.added, orders: c.orders, at: ctx.now().toISOString() })
+    }
+    return walked
+  }
+
   const refreshOnce = async (ctx: PluginContext) => {
     let shop = await loadShop(ctx)
     const before = await sourceOf(ctx, shop)
@@ -832,6 +849,13 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
       if (read.why === STOP_TEXT['sign-in']) note = read.why
       // What the orders added counts for the searches and today's prices.
       if (read.written > 0) shop = await loadShop(ctx)
+      // The owner's press goes on with the walk back too (#1084), within one run's budget.
+      if (note === null) {
+        const walked = await walkBack(ctx, read.walk)
+        pages += walked.lists + walked.details
+        if (walked.why === STOP_TEXT['sign-in']) note = walked.why
+        if (walked.written > 0) shop = await loadShop(ctx)
+      }
     }
     if (note === null) {
       // The owner's press: the things still waiting for a search get it (#1019).
@@ -1130,21 +1154,7 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
         catchUp: true,
         run: async (ctx) => {
           const read = await orderRead(ctx)
-          // The walk back (#1038), only from the daily job: its orders are history, so one
-          // amazon.imported says what it added, and never amazon.ordered or amazon.delivered.
-          const walked = await readHistory(ctx, await loadShop(ctx), read.walk, {
-            fetchPicture,
-            writeSkeleton,
-          })
-          if (walked.written > 0) await emitUpdated(ctx)
-          if (walked.added > 0 || walked.moved > 0) {
-            const c = await counts(ctx)
-            ctx.emit(imported, {
-              added: walked.added,
-              orders: c.orders,
-              at: ctx.now().toISOString(),
-            })
-          }
+          await walkBack(ctx, read.walk)
         },
       }),
       defineJob({
