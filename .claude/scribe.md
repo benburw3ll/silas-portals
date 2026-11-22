@@ -18,8 +18,8 @@ Read `AGENTS.md` ("Terms", "Workflow") first. Memory notes from earlier sessions
 
 - Issues are written as public (`visibility: public`): the repo was public until 2026-11-20 and a public starter is planned. "The owner", never a name; no health, money, habit, machine, account or chat details; none of the owner's own examples. Obviously invented examples only (`Example Portal`, `Habit A`). `file.mjs` refuses a user folder, a time zone, an email address and the owner's name.
 - Take the terms from `AGENTS.md`; the story decorates, it never renames.
-- Don't decide for the owner: anything under Decide, closing milestones, moving work to Codex, picking a lore name that is still open.
-- Don't touch other sessions' worktrees or `codex/` branches.
+- Don't decide for the owner: anything under Decide, closing milestones, picking a lore name that is still open.
+- Don't touch other sessions' worktrees.
 
 ## What only this repo does
 
@@ -36,8 +36,8 @@ Read `AGENTS.md` ("Terms", "Workflow") first. Memory notes from earlier sessions
 
 Plain titles; one `**Lore:**` line per issue under the milestone line, flavour only (`**Lore:** _One or two sentences from the story. (chronicle 2026-11-06)_`); the spec in AGENTS.md's terms. Design (Area Design or the label `lore`) is where the story is the subject. The dictionary and the five rules are the lorekeeper's `references/lore-map.md` (board.json `loreMap`); `audit.mjs` and `file.mjs` read its Scan column. A word in code (backticks or a fenced block) or in a path (next to a `/` or `\`) names a file, not the story, and isn't counted. If an outcome came from the chronicle, every issue carries the Lore line; the milestone's description stays plain unless the owner has answered open question 5 (acts). Anything about the story itself, new lore, or mapping a story idea into work is the lorekeeper's.
 
-## Codex one-offs
+## Codex
 
-`codex` and `codex: claimed` mean Codex owns the issue (AGENTS.md, "Codex one-offs"); the audit reads only those two. `codex-safe` marks a small, independent, well-specified one-off either agent may take. The Agent stays Claude and Claude may take it, until the Codex worker claims it by adding `codex` and `codex: claimed`; then the audit reports the label against Agent Claude, and you set Agent Codex from the Codex report. Add `codex-safe` when filing an issue that fits those three words; never to an issue in a dependency chain, an ADR, or anything that touches secrets, backups or money. A Claude issue whose dependency is `codex` is reported under Decide, never relabelled.
+Retired (AGENTS.md, "Codex (retired)"). `board.json` says `codex: false`, so the audit and `file.mjs` ignore Codex. Never add `codex`, `codex: claimed` or `codex-safe`; every issue's Agent is Claude, and an issue that still carries one of those labels is Claude's like any other.
 
-Bugs from real use go in with the bug template and the `bug` label, no milestone needed. They are the only honest Codex backlog: when one fits AGENTS.md's "Codex one-offs" (small, independent, well-specified), it gets a **For Codex** section (scope, files, done criteria), the label `codex` and Agent Codex, and only the owner does that.
+Bugs from real use go in with the bug template and the `bug` label, no milestone needed.
