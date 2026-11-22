@@ -257,7 +257,7 @@ describe('no tool edits or removes a rule without a Confirm (#290)', () => {
     const system = t.assistant.prompt().system
     expect(system).toContain('"Change the rule about …" is assistant_rules edit')
     expect(system).toContain('"forget the rule about …" is assistant_rules remove')
-    expect(system).toContain('the rule changes only when')
+    expect(system).toContain("the rule changes only on the owner's press")
   })
 })
 
