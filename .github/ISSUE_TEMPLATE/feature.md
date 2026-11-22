@@ -24,7 +24,10 @@ What this changes for the owner, and why now.
 
 **Done when**
 
+<!-- Only what the PR can prove when it merges: GitHub closes the issue then. The PR body repeats these boxes ticked, and the merge copies the ticks here. No "The owner sees…" boxes: what the owner must try goes in the outcome's Check: draft or docs/testing/release-gate.md. -->
+
 - [ ] A checkable result.
+- [ ] Tests use synthetic data only.
 - [ ] `pnpm check` passes.
 
 **Depends on** #
