@@ -19,15 +19,21 @@ import { NudgeEngine, nudgeAlerts } from '../src/nudges/engine.ts'
 import { NudgeSettingsStore } from '../src/nudges/settings.ts'
 import { AssistantActions } from '../src/assistant/actions.ts'
 import { desktopPlanHooks, desktopTools } from '../src/assistant/desktop.ts'
-import { ASSISTANT_PLUGIN } from '../src/assistant/prompt.ts'
-import { Plans } from '../src/confirm/plan.ts'
+import {
+  automationPlanHooks,
+  registerAutomationChange,
+  type AutomationChanges,
+} from '../src/assistant/automation-change.ts'
+import { ASSISTANT_PLUGIN, AUTOMATIONS_ACTION, RULES_ACTION } from '../src/assistant/prompt.ts'
+import { CatalogService, type Catalog } from '../src/catalog/service.ts'
+import { ownOf, Plans } from '../src/confirm/plan.ts'
 import { Assistant, type Channel } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
 import { DailySummary } from '../src/daily/summary.ts'
 import { AssistantStore } from '../src/assistant/store.ts'
 import { MasterStore } from '../src/masters/masters.ts'
 import { ProfileStore } from '../src/profile/store.ts'
-import { dayKey } from '../src/time.ts'
+import { clockTime, dayKey } from '../src/time.ts'
 import { publishScene } from '../src/layout/scene.ts'
 import { LayoutStore } from '../src/layout/store.ts'
 import { ADMIN } from '../src/auth/scopes.ts'
@@ -48,7 +54,7 @@ import { createApp, type AppDeps } from '../src/http/app.ts'
 import { QuietSwitch } from '../src/coach/quiet.ts'
 import { automationKind, checkinKind, ruleKind } from '../src/proposals/appliers.ts'
 import { ProposalService } from '../src/proposals/service.ts'
-import { registerRuleChange } from '../src/assistant/rule-change.ts'
+import { registerRuleChange, rulePlanHooks } from '../src/assistant/rule-change.ts'
 import { ConfirmService } from '../src/confirm/service.ts'
 import { ProposalStore } from '../src/proposals/store.ts'
 import { Scheduler } from '../src/jobs/scheduler.ts'
@@ -314,6 +320,14 @@ export async function testApp(
     ...(opts.now === undefined ? {} : { now: opts.now }),
   })
   registerRuleChange(confirms, assistantStore, log)
+  // An automation asked for in a chat (#293), wired as core wires it.
+  const automationChanges: AutomationChanges = {
+    engine: () => automations,
+    mayFor: (name): Promise<May> => host.mayFor(name),
+    clock: (at) => clockTime(at, timeZone(), (opts.now ?? (() => new Date()))()),
+    log,
+  }
+  registerAutomationChange(confirms, automationChanges)
   let nudges: NudgeEngine | undefined
   const nudgeDefs =
     opts.nudges === true
@@ -391,6 +405,16 @@ export async function testApp(
         automations: {
           engine: () => automations,
           mayFor: (name): Promise<May> => host.mayFor(name),
+          catalog: (): Promise<Catalog> => {
+            if (automations === undefined) throw new Error('no automations in this test app')
+            return new CatalogService({
+              registry,
+              statuses: () => assistant.portals.all(),
+              mayFor: (name): Promise<May> => host.mayFor(name),
+              engine: automations,
+            }).catalog()
+          },
+          changes: { confirms, deps: automationChanges },
         },
       }),
     ],
@@ -436,6 +460,11 @@ export async function testApp(
     noted: (chat, what, lines) =>
       assistant.notePlan(chat.channel as Channel, chat.chat, what, lines),
     ...desktopPlanHooks(desktop),
+    describe: (action, input) => host.describe(action, input),
+    own: ownOf(
+      rulePlanHooks(RULES_ACTION, assistantStore, log),
+      automationPlanHooks(AUTOMATIONS_ACTION, automationChanges),
+    ),
     ...(opts.now === undefined ? {} : { now: opts.now }),
   })
   const assistant: Assistant = new Assistant({

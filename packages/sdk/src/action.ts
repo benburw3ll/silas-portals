@@ -140,18 +140,39 @@ export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
   }
 }
 
+/** How long core waits for an action's `describe` before it shows the input alone. */
+export const ACTION_DESCRIBE_TIMEOUT_MS = 2_000
+
+/**
+ * One plain line saying what a call with this input would change ("Example task"), or null when
+ * there is nothing to add. Core asks it for a call that waits for the owner's OK, so an input that
+ * is only an id can be read (#992). It only reads, calls no AI, and never replaces the input shown.
+ */
+export type ActionDescribe<I extends z.ZodType = z.ZodType> = (
+  input: z.output<I>,
+  ctx: ActionContext,
+) => string | null | Promise<string | null>
+
 /** A contract plus the server code that runs it. */
 export interface ActionImpl<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
   readonly contract: ActionContract<I, O>
   /** Gets input that already passed the contract's schema; its result is checked too. */
   run(input: z.output<I>, ctx: ActionContext): Promise<z.input<O>>
+  /** What a call with this input would change, in one line (#992); absent for most actions. */
+  describe?(input: z.output<I>, ctx: ActionContext): Promise<string | null>
 }
 
 export function implement<I extends z.ZodType, O extends z.ZodType>(
   contract: ActionContract<I, O>,
   run: (input: z.output<I>, ctx: ActionContext) => z.input<O> | Promise<z.input<O>>,
+  hooks: { describe?: ActionDescribe<I> } = {},
 ): ActionImpl<I, O> {
-  return { contract, run: async (input, ctx) => run(input, ctx) }
+  const { describe } = hooks
+  return {
+    contract,
+    run: async (input, ctx) => run(input, ctx),
+    ...(describe === undefined ? {} : { describe: async (input, ctx) => describe(input, ctx) }),
+  }
 }
 
 /**

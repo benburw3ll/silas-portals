@@ -12,6 +12,10 @@
 // never Silas's words. The desktop prompt presses through its routes; a Telegram chat presses
 // core's question buttons, which claim the row and hand it here (`pressed`).
 //
+// An item says in words what it would change, beside the input that runs: its portal's own line
+// (#992) or core's picture. A rule's change and an automation's are core's own calls (`PlanOwn`,
+// #293, #1054): the Save applies them itself, so it is their one OK.
+//
 // Logs hold the plan's id, the actions' names, counts and times: never an input or a result.
 import type { May } from '@silas/sdk'
 import { ActionError, ownerOf } from '@silas/sdk'
@@ -45,6 +49,8 @@ const Call = z.object({
   input: z.unknown(),
   /** It ran in the turn that opened the plan (Telegram's first change): shown, never run again. */
   done: z.literal(true).optional(),
+  /** What one of core's own calls rested on as it joined the list (`PlanOwn.pin`). */
+  pin: z.unknown().optional(),
 })
 type Call = z.output<typeof Call>
 
@@ -70,8 +76,14 @@ export const PlanItemShape = z.object({
   label: z.string(),
   input: z.unknown(),
   /**
+   * The portal's own line for what the input would change (#992: a task's title for an input that
+   * is only its id); absent when the action has none. It never replaces the input.
+   */
+  line: z.string().optional(),
+  /**
    * Core's picture of what the input would do, for an action whose input alone reads badly
-   * (#977: the desktop's tiles with what is new and what goes); absent for every other.
+   * (#977: the desktop's tiles with what is new and what goes; #293, #1054: a `PlanText`);
+   * absent for every other.
    */
   show: z.unknown().optional(),
   /** It already ran, before the list was made; a Save leaves it alone. */
@@ -108,15 +120,59 @@ export class PlanError extends Error {
 }
 
 export const DONE_LINE = 'Done'
-/** For a call that ran but only asked: a rule's edit or removal waits for its own Confirm (#290). */
-export const WAITS_LINE = 'Waits for your Confirm in the hub or in Telegram.'
-
-/** Whether an action's output says nothing changed yet (`assistant.rules` edit and remove). */
-const stillWaits = (output: unknown): boolean =>
-  typeof output === 'object' &&
-  output !== null &&
-  (output as { pending?: unknown }).pending === true
 export const NEVER_LINE = 'Not run: you set this to Never.'
+/** A save of core's own that failed where it can't be told whether the write landed. */
+export const UNSURE_LINE =
+  'Failed, and it may have been saved all the same: check before asking again.'
+
+/** How long a portal's line for an item may be (#992). */
+export const PLAN_LINE_CHARS = 200
+
+/**
+ * Core's picture of one of its own held calls in words (#293, #1054): what the call would change,
+ * line by line, or why it can't be saved. Built by core from the stored input and what was
+ * pinned, never from Silas's words.
+ */
+export const PlanText = z.object({
+  lines: z.array(z.string()),
+  problem: z.string().optional(),
+})
+export type PlanText = z.output<typeof PlanText>
+
+/** What a Save of one of core's own calls came to; `note` is for the chat's memory. */
+export interface PlanApplied {
+  ok: boolean
+  message: string
+  note?: string
+}
+
+/**
+ * Core's own held calls that a Save applies itself (#293, #1054): a rule's change and an
+ * automation's are standing changes whose tools ask with a question of their own. In a plan the
+ * owner's Save is that one OK, and an action can't see its caller, so the Save reaches them here
+ * and never through the plugin host, where the question would come back a second time.
+ */
+export interface PlanOwn {
+  /** Whether the call is one of these: its Save is `apply`, never the plugin host. */
+  owns: (action: string, input: unknown) => boolean
+  /**
+   * What the call rests on as it joins the list (the rule as it reads, the automation it
+   * replaces), kept with it; undefined when the call is none of these.
+   */
+  pin: (action: string, input: unknown) => Promise<unknown>
+  /** The picture from the input and what was pinned; null when the call is none of these. */
+  show: (action: string, input: unknown, pin: unknown) => Promise<PlanText | null>
+  /**
+   * Applies the call as the owner's Save, after checking that what was pinned still holds;
+   * undefined when the call is none of these, and it runs through the plugin host as ever.
+   */
+  apply: (
+    action: string,
+    input: unknown,
+    pin: unknown,
+    signal: AbortSignal,
+  ) => Promise<PlanApplied | undefined>
+}
 
 /** An item on one line: its number, portal, label and, briefly, its input. */
 export function planLine(item: PlanItem, max = PLAN_INPUT_CHARS): string {
@@ -133,7 +189,7 @@ export interface PlanEdit {
 
 export interface PlanDeps {
   db: Db
-  host: Pick<PluginHost, 'call' | 'action'>
+  host: Pick<PluginHost, 'call' | 'action' | 'watched'>
   /** What the owner lets the action do now (ADR-0025); a stored tool switch-off is `never`. */
   may: (action: string) => Promise<May>
   /** The name the owner knows an action's portal by; Silas's own tools are under its name. */
@@ -151,6 +207,47 @@ export interface PlanDeps {
   remember?: (action: string, output: unknown) => string | null
   /** Core's picture of a held call for the checklist (`PlanItem.show`); null for none. */
   show?: (action: string, input: unknown) => Promise<unknown>
+  /** The portal's own line for a held call (`PlanItem.line`, #992); null for none. */
+  describe?: (action: string, input: unknown) => Promise<string | null>
+  /** Core's own held calls, which a Save applies itself (#293, #1054). */
+  own?: PlanOwn
+}
+
+/** Several parts' own calls as one: the first part that knows a call answers for it. */
+export function ownOf(...parts: readonly PlanOwn[]): PlanOwn {
+  return {
+    owns: (action, input) => parts.some((p) => p.owns(action, input)),
+    pin: async (action, input) => {
+      for (const p of parts) {
+        const pin = await p.pin(action, input)
+        if (pin !== undefined) return pin
+      }
+      return undefined
+    },
+    show: async (action, input, pin) => {
+      for (const p of parts) {
+        const show = await p.show(action, input, pin)
+        if (show !== null) return show
+      }
+      return null
+    },
+    apply: async (action, input, pin, signal) => {
+      for (const p of parts) {
+        const applied = await p.apply(action, input, pin, signal)
+        if (applied !== undefined) return applied
+      }
+      return undefined
+    },
+  }
+}
+
+/** One line of at most PLAN_LINE_CHARS, with no angle brackets; '' for none. */
+const lineOf = (s: string | null | undefined): string => {
+  const one = (s ?? '')
+    .replace(/[<>]/g, (c) => (c === '<' ? '‹' : '›'))
+    .replace(/\s+/g, ' ')
+    .trim()
+  return one.length > PLAN_LINE_CHARS ? `${one.slice(0, PLAN_LINE_CHARS - 1)}…` : one
 }
 
 const sameChat = (p: Payload, chat: PlanChat): boolean =>
@@ -195,22 +292,32 @@ export class Plans {
 
   /** The plan as a door shows it. A picture that can't be made leaves the item as its input. */
   async #plan(id: number, expires: string, payload: Payload): Promise<Plan> {
-    const items: PlanItem[] = []
-    for (const c of payload.calls) {
-      const portal = ownerOf(c.action)
-      const show =
-        c.done === true ? null : await this.#deps.show?.(c.action, c.input).catch(() => null)
-      items.push({
-        n: c.n,
-        portal,
-        portalName: this.#deps.portalName(portal),
-        action: c.action,
-        label: c.label,
-        input: c.input,
-        ...(show === undefined || show === null ? {} : { show }),
-        ...(c.done === true ? { done: true as const } : {}),
-      })
-    }
+    const { own, show: other, describe } = this.#deps
+    const none = (): null => null
+    // Each item's picture and line are read at once: a slow hook holds only its own item back.
+    const items = await Promise.all(
+      payload.calls.map(async (c): Promise<PlanItem> => {
+        const portal = ownerOf(c.action)
+        const waits = c.done !== true
+        const [mine, line] = await Promise.all([
+          waits ? (own?.show(c.action, c.input, c.pin).catch(none) ?? null) : null,
+          describe?.(c.action, c.input).catch(none) ?? null,
+        ])
+        const show = mine ?? (waits ? await other?.(c.action, c.input).catch(none) : null)
+        const said = lineOf(line)
+        return {
+          n: c.n,
+          portal,
+          portalName: this.#deps.portalName(portal),
+          action: c.action,
+          label: c.label,
+          input: c.input,
+          ...(said === '' ? {} : { line: said }),
+          ...(show === undefined || show === null ? {} : { show }),
+          ...(c.done === true ? { done: true as const } : {}),
+        }
+      }),
+    )
     return { id, expires, items, ...(payload.msg === undefined ? {} : { msg: payload.msg }) }
   }
 
@@ -265,7 +372,15 @@ export class Plans {
         skipped++
         continue
       }
-      calls.push({ n: next++, action: h.action, label: h.label, input: h.input })
+      // What one of core's own calls rests on is kept with it, so its Save can tell a change.
+      const pin = await this.#deps.own?.pin(h.action, h.input).catch(() => undefined)
+      calls.push({
+        n: next++,
+        action: h.action,
+        label: h.label,
+        input: h.input,
+        ...(pin === undefined ? {} : { pin }),
+      })
       added++
     }
     if (skipped > 0) this.#log.warn({ skipped }, 'a plan is full; held calls were left off it')
@@ -446,6 +561,37 @@ export class Plans {
         lines.push(`${call.label}: not run, the owner set it to Never`)
         continue
       }
+      // One of core's own calls is applied here: the Save is its one OK (#293, #1054). Watched
+      // as a call through the host is (#202), so a Save cut off halfway is told to the owner.
+      const own = this.#deps.own
+      if (own?.owns(call.action, call.input) === true) {
+        let mine: PlanApplied
+        try {
+          mine = await this.#deps.host.watched(
+            { action: call.action, label: call.label, writes: true },
+            signal,
+            async () =>
+              (await own.apply(call.action, call.input, call.pin, signal)) ?? {
+                ok: false,
+                message: 'Not saved: ask me again.',
+              },
+          )
+        } catch (err) {
+          // Its name only: the message could hold the owner's words.
+          this.#log.warn({ action: call.action, error: (err as Error).name }, 'a save failed')
+          // An error that is no refusal may have come after the write: never "nothing was saved".
+          mine = {
+            ok: false,
+            message: err instanceof ActionError ? err.message : UNSURE_LINE,
+            ...(err instanceof ActionError ? {} : { note: 'unclear, it may have been saved' }),
+          }
+        }
+        if (mine.ok) ran.push(call.action)
+        results.push({ n, ok: mine.ok, message: mine.message })
+        const more = mine.note === undefined ? '' : ` (${mine.note})`
+        lines.push(`${call.label}: ${mine.ok ? 'saved' : 'not saved'}${more}`)
+        continue
+      }
       const outcome = await this.#deps.host.call(call.action, call.input, {
         via: 'assistant',
         signal,
@@ -453,15 +599,9 @@ export class Plans {
       })
       if (outcome.ok) {
         ran.push(call.action)
-        // Never "Done" or "saved" for a change that has not happened yet.
-        const waits = stillWaits(outcome.output)
-        results.push({ n, ok: true, message: waits ? WAITS_LINE : DONE_LINE })
+        results.push({ n, ok: true, message: DONE_LINE })
         const more = this.#deps.remember?.(call.action, outcome.output) ?? null
-        lines.push(
-          waits
-            ? `${call.label}: not changed yet, it waits for the owner's Confirm`
-            : `${call.label}: saved${more === null ? '' : ` (${more})`}`,
-        )
+        lines.push(`${call.label}: saved${more === null ? '' : ` (${more})`}`)
       } else {
         const message = outcome.message ?? `Failed (${outcome.error}).`
         results.push({ n, ok: false, message })

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
 import { DESKTOP_PLAN_CHAT } from '../src/assistant/actions.ts'
+import { registerAutomationChange } from '../src/assistant/automation-change.ts'
 import { PLAN_EDIT_ACTION } from '../src/assistant/prompt.ts'
 import { HELD_KIND, heldHandler } from '../src/confirm/held.ts'
 import { ConfirmService, REPLACED_LINE } from '../src/confirm/service.ts'
@@ -101,14 +102,25 @@ afterEach(async () => {
 })
 
 /** Core's Telegram door as core wires it: the assistant with the plans, and their buttons. */
-async function door(respond: FakeResponder, terminal?: (line: string) => void) {
-  const t = await testApp({ plugins: [zorb], respond })
+async function door(
+  respond: FakeResponder,
+  terminal?: (line: string) => void,
+  app: { automations?: boolean } = {},
+) {
+  const t = await testApp({ plugins: [zorb], respond, ...app })
   const log = silentLogger()
   // The terminal chat's client (pnpm dev:chat) prints what the phone would show.
   const client: FakeTelegramClient =
     terminal === undefined ? t.fakeTelegram : new TerminalTelegramClient(terminal)
   const confirms = new ConfirmService({ db: t.db, client, log })
   confirms.on(HELD_KIND, heldHandler({ host: t.host, may: () => Promise.resolve('ask'), log }))
+  // An automation's own question (#293) is pressed in this chat, so this door knows its kind.
+  registerAutomationChange(confirms, {
+    engine: () => t.automations,
+    mayFor: (name) => t.host.mayFor(name),
+    clock: (at) => at.toISOString(),
+    log,
+  })
   const store = new TelegramStore(t.db)
   await store.update({ mode: 'on', chatId: CHAT })
   const service = new TelegramService({
@@ -409,7 +421,153 @@ describe('a list too long for one message', () => {
   })
 })
 
+describe('an automation asked for in Telegram (#293)', () => {
+  const spec = JSON.stringify({
+    trigger: { at: '07:30' },
+    conditions: [],
+    actions: [{ call: 'zorb.set', input: { level: 3 } }],
+    params: {},
+  })
+  const saveIt = () => use('assistant.automations', { action: 'save', title: 'Glow at dawn', spec })
+
+  it('asks with Confirm and Cancel for a one-change message, and saves only on Confirm', async () => {
+    const d = await door(
+      script(
+        { content: [saveIt()] },
+        { text: 'Press Confirm to save it.' },
+        { content: [saveIt()] },
+        { text: 'Press Confirm to save it.' },
+      ),
+      undefined,
+      { automations: true },
+    )
+    // Cancel saves nothing.
+    await d.send(message('Every day at 07:30 set the glow to three.'))
+    const first = d.client.delivered.at(-1)?.reply_markup?.inline_keyboard[0] ?? []
+    await d.send(press(first[1]?.callback_data ?? '', 4999))
+    expect(await d.t.automations?.get('core.chat1')).toBeUndefined()
+    await d.send(message('Every day at 07:30 set the glow to three.'))
+    // Nothing is saved, and one change opens no list: the question is its own message.
+    expect(await d.t.automations?.get('core.chat1')).toBeUndefined()
+    expect(await d.t.plans.open(PHONE)).toBeNull()
+    const asked = d.client.delivered.at(-1)
+    expect(asked?.text).toContain('<b>Make an automation: Glow at dawn</b>')
+    expect(asked?.text).toContain('Dry run: ')
+    // The call's input as it would run, since the summary names no value.
+    expect(asked?.text).toContain('Do: zorb.set {"level":3}')
+    const [confirm, cancel] = asked?.reply_markup?.inline_keyboard[0] ?? []
+    expect(confirm?.callback_data).toMatch(/^wc:\d+:confirm$/)
+    expect(cancel?.callback_data).toMatch(/^wc:\d+:cancel$/)
+    await d.send(press(confirm?.callback_data ?? '', 5000))
+    expect(d.edits().at(-1)).toMatchObject({ message_id: 5000 })
+    expect((d.edits().at(-1) as { text: string }).text).toContain('Saved')
+    expect(await d.t.automations?.get('core.chat1')).toMatchObject({
+      title: 'Glow at dawn',
+      source: 'owner',
+    })
+    expect(set).toEqual([])
+  })
+
+  it('joins the list while a plan waits, and the list’s Save makes it', async () => {
+    const d = await door(
+      script(
+        { content: [glow(1)] },
+        { text: 'One is on the list.' },
+        { content: [saveIt()] },
+        { text: 'Two are on the list.' },
+      ),
+      undefined,
+      { automations: true },
+    )
+    await d.send(message('/hold Glow at one.'))
+    // A plain message while the list waits: its one change joins the list, with no question.
+    await d.send(message('And every day at 07:30 set the glow to three.'))
+    expect(await d.t.confirms.pendingForHub()).toEqual([])
+    const plan = await d.plan()
+    // The automation's line is core's summary of the spec and its parts, not the spec's JSON.
+    const shown = planListText(plan).text
+    expect((d.edits().at(-1) as { text: string }).text).toBe(shown)
+    expect(shown).toContain(line(1, 1))
+    expect(shown).toMatch(/\n2\. \S+ · See, switch and make automations: .*set the glow/i)
+    expect(shown).toContain('Dry run: ')
+    expect(shown).toContain('When: {"at":"07:30"}')
+    expect(shown).toContain('Do: zorb.set {"level":3}')
+    expect(await d.t.automations?.get('core.chat1')).toBeUndefined()
+    await d.send(press(`wc:${String(plan.id)}:save`, plan.msg))
+    expect(set).toEqual([{ level: 1 }])
+    expect(await d.t.automations?.get('core.chat1')).toMatchObject({ title: 'Glow at dawn' })
+    expect((d.edits().at(-1) as { text: string }).text).toContain('Saved')
+  })
+})
+
+describe('a rule changed from Telegram’s list (#1054)', () => {
+  it('is changed by the list’s Save, with no second Confirm', async () => {
+    const replies: FakeReply[] = []
+    const d = await door(() => replies.shift() ?? { text: 'Done.' })
+    await d.t.host.call('assistant.rules', { action: 'add', text: 'Keep the zorbulon dim.' })
+    const n = d.t.assistant.store.get().rules.findIndex((r) => r.text.includes('zorbulon')) + 1
+    replies.push(
+      {
+        content: [
+          use('assistant.rules', {
+            action: 'edit',
+            id: String(n),
+            text: 'Keep the zorbulon bright.',
+          }),
+        ],
+      },
+      { text: 'One change is on the list.' },
+    )
+    await d.send(message('/hold Change the rule about the zorbulon.'))
+    const plan = await d.plan()
+    // The list shows the rule as it is and as it would be.
+    expect(d.texts().at(-1)).toContain(
+      `Change rule ${String(n)}: Keep the zorbulon dim. → Keep the zorbulon bright.`,
+    )
+    await d.send(press(`wc:${String(plan.id)}:save`, plan.msg))
+    expect(JSON.stringify(d.t.assistant.store.get().rules)).toContain('Keep the zorbulon bright.')
+    expect(await d.t.confirms.pendingForHub()).toEqual([])
+  })
+})
+
+describe('a late message’s held call that only asks (#293)', () => {
+  it('is never reported as done, and counts nothing toward trust', async () => {
+    const answered: string[][] = []
+    const run = heldHandler({
+      host: { call: () => Promise.resolve({ ok: true, output: { pending: true } }) },
+      may: () => Promise.resolve('ask'),
+      log: silentLogger(),
+      answered: (actions) => {
+        answered.push([...actions])
+        return Promise.resolve()
+      },
+    })
+    const payload = {
+      calls: [{ tool: 'x', action: 'assistant.automations', label: 'Make one', input: {} }],
+    }
+    const said = await run(payload, 'run', { chat: CHAT, signal: AbortSignal.timeout(5000) })
+    expect(said).toContain('⏳ Make one: not done yet.')
+    expect(said).not.toContain('✅')
+    expect(answered).toEqual([[]])
+  })
+})
+
 describe('planListText', () => {
+  it('shows a portal’s own line beside the label, before the input (#992)', () => {
+    const item = {
+      n: 1,
+      portal: 'zorb',
+      portalName: 'Example Portal',
+      action: 'zorb.drop',
+      label: 'Drop a glow',
+      line: 'The <quiet> zorbulon',
+      input: { id: 'g1' },
+    }
+    expect(planListText({ items: [item] }).text).toContain(
+      '1. Example Portal · Drop a glow The &lt;quiet&gt; zorbulon <code>{"id":"g1"}</code>',
+    )
+  })
+
   it('fits one message however long the list is, and says what it left out', () => {
     const items = Array.from({ length: 100 }, (_, i) => ({
       n: i + 1,

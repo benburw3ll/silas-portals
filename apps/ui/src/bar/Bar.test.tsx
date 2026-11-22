@@ -594,6 +594,55 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
       expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan/7/run', body: { keep: [1] } })
     })
   })
+
+  it('says in words what an item changes, above the input that runs (#992, #293, #1054)', async () => {
+    const item = (n: number, more: object) => ({
+      n,
+      portal: 'assistant',
+      portalName: 'Silas',
+      action: 'assistant.example',
+      label: `Change ${String(n)}`,
+      ...more,
+    })
+    const t = await planned({
+      plan: () =>
+        json({
+          text: 'Three are on the list.',
+          usd: 0.004,
+          plan: {
+            id: 8,
+            expires: '2030-01-01T10:10:00.000Z',
+            items: [
+              // A portal's own line for an input that is only an id.
+              item(1, { input: { id: 'g1' }, line: 'Feed the blorp' }),
+              // Core's words for a rule's change.
+              item(2, {
+                input: { action: 'edit', id: '2', text: 'Keep it bright.' },
+                show: { lines: ['Change rule 2: Keep it dim. → Keep it bright.'] },
+              }),
+              // And for an automation that can't be saved as it stands.
+              item(3, {
+                input: { action: 'save', title: 'Glow at dawn', spec: '{}' },
+                show: { lines: [], problem: 'Can’t be saved: spec.trigger: Required' },
+              }),
+            ],
+          },
+        }),
+    })
+    const [first, second, third] = within(t.plan)
+      .getAllByRole('checkbox')
+      .flatMap((box): HTMLElement[] => {
+        const row = box.closest('div')
+        return row === null ? [] : [row]
+      })
+    // The line comes before the rows, and the rows stay: they are what runs.
+    expect(first?.textContent).toMatch(/Feed the blorp.*id:.*g1/)
+    expect(second?.textContent).toMatch(/Change rule 2: Keep it dim\. → Keep it bright\..*text:/)
+    expect(third?.textContent).toContain('Glow at dawn')
+    expect(within(third ?? t.plan).getByRole('alert').textContent).toBe(
+      'Can’t be saved: spec.trigger: Required',
+    )
+  })
 })
 
 /** A plan as core answers it, with these items of PLAN's. */

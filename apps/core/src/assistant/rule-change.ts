@@ -6,6 +6,7 @@
 // Logs hold rule ids and the operation, never a rule's text.
 import { ActionError } from '@silas/sdk'
 import { z } from 'zod'
+import type { PlanOwn } from '../confirm/plan.ts'
 import { CANCEL, type ConfirmButton, type ConfirmService } from '../confirm/service.ts'
 import type { Button } from '../telegram/client.ts'
 import type { Logger } from '../log.ts'
@@ -80,7 +81,7 @@ export function registerRuleChange(
       // A stale button: the rule went, or changed since the preview.
       if (r?.text !== p.before) {
         log.info({ id: p.id, op: p.op }, 'rule change stale')
-        return 'That rule changed since, so nothing was done. Ask me again.'
+        return RULE_STALE
       }
       const n = p.n
       log.info({ id: p.id, op: p.op }, 'rule change confirmed')
@@ -117,6 +118,106 @@ export function findRule(store: Pick<AssistantStore, 'get'>, ref: string): Rule 
   return r
 }
 
+/** A change as it is asked: the rule as it reads now and, for an edit, as it would read. */
+function changeOf(
+  store: Pick<AssistantStore, 'get'>,
+  op: 'edit' | 'remove',
+  ref: string,
+  text?: string,
+): { rule: Rule; payload: Payload } {
+  const r = findRule(store, ref)
+  // Cleaned as editRule cleans it, so the preview shows exactly what would be saved.
+  const after = op === 'edit' ? oneLine(text ?? '').slice(0, MAX_RULE_LEN) : undefined
+  if (op === 'edit' && after === '') throw new ActionError('empty_rule', 'Empty rule')
+  if (op === 'edit' && after === r.text) {
+    throw new ActionError('unchanged_rule', 'The rule already reads like that.')
+  }
+  return {
+    rule: r,
+    payload: {
+      op,
+      id: r.id,
+      n: numberOf(store, r.id),
+      before: r.text,
+      ...(after === undefined ? {} : { after }),
+    },
+  }
+}
+
+/** A stale button or a stale list: the rule went, or changed since it was shown. */
+export const RULE_STALE = 'That rule changed since, so nothing was done. Ask me again.'
+
+/** What a held call of the rules tool asks for, when it is an edit or a removal. */
+const HeldChange = z.object({
+  action: z.enum(['edit', 'remove']),
+  id: z.string().trim().min(1),
+  text: z.string().optional(),
+})
+
+/** A pinned change, or why none could be made of the call. */
+const Pinned = z.union([Payload, z.object({ problem: z.string() })])
+
+/**
+ * A rule's edit or removal held in a chat's plan (#1054): the plan's Save is the owner's one OK,
+ * so the change is pinned as it joins the list (the rule as it read then), shown from that, and
+ * applied by the Save itself after the check the question's handler makes. Any other call of the
+ * rules tool is none of these: it runs through the plugin host as ever.
+ */
+export function rulePlanHooks(
+  action: string,
+  store: Pick<AssistantStore, 'get' | 'editRule' | 'removeRule'>,
+  log: Logger,
+): PlanOwn {
+  const held = (name: string, input: unknown) =>
+    name === action ? (HeldChange.safeParse(input).data ?? null) : null
+  return {
+    owns: (name, input) => held(name, input) !== null,
+    pin: (name, input) => {
+      const h = held(name, input)
+      if (h === null) return Promise.resolve(undefined)
+      try {
+        return Promise.resolve(changeOf(store, h.action, h.id, h.text).payload)
+      } catch (err) {
+        if (!(err instanceof ActionError)) throw err
+        return Promise.resolve({ problem: err.message })
+      }
+    },
+    show: (name, input, pin) => {
+      if (held(name, input) === null) return Promise.resolve(null)
+      const p = Pinned.safeParse(pin).data
+      if (p === undefined) return Promise.resolve({ lines: [], problem: RULE_STALE })
+      if ('problem' in p) return Promise.resolve({ lines: [], problem: p.problem })
+      const builtIn = store.get().rules.find((x) => x.id === p.id)?.from === 'default'
+      const d = describeChange(p, p.n, builtIn)
+      const what = p.op === 'remove' && builtIn ? `Switch off rule ${String(p.n)}` : d.title
+      return Promise.resolve({ lines: [`${what}: ${d.detail}`] })
+    },
+    apply: async (name, input, pin) => {
+      if (held(name, input) === null) return undefined
+      const p = Pinned.safeParse(pin).data
+      if (p === undefined) return { ok: false, message: RULE_STALE }
+      if ('problem' in p) return { ok: false, message: p.problem }
+      if (store.get().rules.find((x) => x.id === p.id)?.text !== p.before) {
+        log.info({ id: p.id, op: p.op }, 'rule change stale')
+        return { ok: false, message: RULE_STALE, note: 'the rule had changed since' }
+      }
+      log.info({ id: p.id, op: p.op }, 'rule change saved from a plan')
+      if (p.op === 'edit') {
+        await store.editRule(p.id, p.after ?? '')
+        return { ok: true, message: `Rule ${String(p.n)} changed.` }
+      }
+      const out = await store.removeRule(p.id)
+      return out.removed
+        ? { ok: true, message: `Rule ${String(p.n)} removed.` }
+        : {
+            ok: true,
+            message: `Rule ${String(p.n)} is a built-in rule, so it is switched off instead.`,
+            note: 'switched off, a built-in rule is never removed',
+          }
+    },
+  }
+}
+
 /**
  * Asks for a change: the preview and a pending `rule-change` question, applying nothing.
  * The door that asked shows the preview with Confirm and Cancel.
@@ -129,20 +230,8 @@ export async function askRuleChange(
   ref: string,
   text?: string,
 ): Promise<{ preview: string; confirm: TurnConfirm }> {
-  const r = findRule(store, ref)
-  // Cleaned as editRule cleans it, so the preview shows exactly what would be saved.
-  const after = op === 'edit' ? oneLine(text ?? '').slice(0, MAX_RULE_LEN) : undefined
-  if (op === 'edit' && after === '') throw new ActionError('empty_rule', 'Empty rule')
-  if (op === 'edit' && after === r.text) {
-    throw new ActionError('unchanged_rule', 'The rule already reads like that.')
-  }
-  const payload: Payload = {
-    op,
-    id: r.id,
-    n: numberOf(store, r.id),
-    before: r.text,
-    ...(after === undefined ? {} : { after }),
-  }
+  const { rule: r, payload } = changeOf(store, op, ref, text)
+  const after = payload.after
   const { id, buttons } = await confirms.question(RULE_CHANGE_KIND, payload)
   log.info({ id: r.id, op }, 'rule change asked')
   const d = describeChange(payload, payload.n, r.from === 'default')

@@ -98,6 +98,7 @@ import {
   findArea,
   mustTask,
   openTaskByTitle,
+  taskById,
   putDay,
   reopenTask,
   runningRow,
@@ -126,6 +127,16 @@ const ACTION_SOURCE = 'widget'
 const glance: GlanceHook = async (viewId, ctx) => {
   if (viewId !== NOW_VIEW) return null
   return nowGlance(await loadBoard(ctx, { finding: false }), ctx.now())
+}
+
+/**
+ * What a call that names a task by its id would change, in one line: the task's title (#992), so
+ * a call that waits for the owner's OK reads as the task and not as an id. Null when the call
+ * names no id or the task is gone: the input is then all there is to show.
+ */
+const byTitle = {
+  describe: async ({ id }: { id?: string | undefined }, ctx: PluginContext) =>
+    id === undefined ? null : ((await taskById(ctx, id))?.title ?? null),
 }
 
 export default definePlugin({
@@ -163,33 +174,53 @@ export default definePlugin({
       const today = ctx.dayOf()
       return { added: rows.map((r) => toTask(r, today)) }
     }),
-    implement(update, async ({ id, ...patch }, ctx) =>
-      toTask(await changeTask(ctx, id, patch), ctx.dayOf()),
+    implement(
+      update,
+      async ({ id, ...patch }, ctx) => toTask(await changeTask(ctx, id, patch), ctx.dayOf()),
+      byTitle,
     ),
-    implement(done, async ({ id, title }, ctx) => {
-      const { task, repeat } = await finishTask(ctx, await taskIdOf(ctx, id, title))
-      const today = ctx.dayOf()
-      return { task: toTask(task, today), repeat: repeat === null ? null : toTask(repeat, today) }
-    }),
-    implement(reopen, async ({ id }, ctx) => toTask(await reopenTask(ctx, id), ctx.dayOf())),
-    implement(snooze, async ({ id, until }, ctx) =>
-      toTask(await snoozeTask(ctx, id, until), ctx.dayOf()),
+    implement(
+      done,
+      async ({ id, title }, ctx) => {
+        const { task, repeat } = await finishTask(ctx, await taskIdOf(ctx, id, title))
+        const today = ctx.dayOf()
+        return { task: toTask(task, today), repeat: repeat === null ? null : toTask(repeat, today) }
+      },
+      byTitle,
     ),
-    implement(skip, async ({ id }, ctx) => {
-      const task = await skipTask(ctx, id)
-      const state = await rotationState(ctx)
-      const pick = pickedRows(state).find((t) => t.id !== id)
-      return {
-        task: toTask(task, state.today),
-        next: pick === undefined ? null : toTask(pick, state.today),
-      }
-    }),
-    implement(remove, async ({ id }, ctx) => {
-      // Its block, if it runs, just stops. The task is kept as dropped (store.ts).
-      const running = await runningRow(ctx)
-      if (running?.taskId === id) await endSession(ctx, running, 'stopped')
-      return { removed: await dropTask(ctx, id) }
-    }),
+    implement(
+      reopen,
+      async ({ id }, ctx) => toTask(await reopenTask(ctx, id), ctx.dayOf()),
+      byTitle,
+    ),
+    implement(
+      snooze,
+      async ({ id, until }, ctx) => toTask(await snoozeTask(ctx, id, until), ctx.dayOf()),
+      byTitle,
+    ),
+    implement(
+      skip,
+      async ({ id }, ctx) => {
+        const task = await skipTask(ctx, id)
+        const state = await rotationState(ctx)
+        const pick = pickedRows(state).find((t) => t.id !== id)
+        return {
+          task: toTask(task, state.today),
+          next: pick === undefined ? null : toTask(pick, state.today),
+        }
+      },
+      byTitle,
+    ),
+    implement(
+      remove,
+      async ({ id }, ctx) => {
+        // Its block, if it runs, just stops. The task is kept as dropped (store.ts).
+        const running = await runningRow(ctx)
+        if (running?.taskId === id) await endSession(ctx, running, 'stopped')
+        return { removed: await dropTask(ctx, id) }
+      },
+      byTitle,
+    ),
 
     // The shopping list: never tasks
     implement(shopAdd, async ({ items: list, via }, ctx) => ({
@@ -207,8 +238,10 @@ export default definePlugin({
     implement(removeArea, async ({ area }, ctx) => ({ removed: await deleteArea(ctx, area) })),
 
     // Timers and the rotation
-    implement(start, async (input, ctx) =>
-      toSession(await startBlock(ctx, { ...input, source: ACTION_SOURCE })),
+    implement(
+      start,
+      async (input, ctx) => toSession(await startBlock(ctx, { ...input, source: ACTION_SOURCE })),
+      byTitle,
     ),
     implement(takeBreak, async ({ minutes }, ctx) => toSession(await breakNow(ctx, minutes))),
     implement(stop, async ({ outcome }, ctx) => {

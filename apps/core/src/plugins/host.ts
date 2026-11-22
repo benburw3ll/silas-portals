@@ -3,6 +3,7 @@
 // output under a time limit, and turns plugin jobs into scheduler jobs. The HTTP route, the
 // assistant, Telegram and other portals' ctx.call (#157) all call actions through here.
 import {
+  ACTION_DESCRIBE_TIMEOUT_MS,
   ActionError,
   checkPayload,
   cleanStatus,
@@ -683,6 +684,36 @@ export class PluginHost {
   async mayFor(name: string): Promise<May> {
     const action = this.action(this.registry.resolveAction(name))
     return action === undefined ? 'never' : await this.#may(action)
+  }
+
+  /**
+   * An action's own line for what a call with this input would change (#992), within
+   * ACTION_DESCRIBE_TIMEOUT_MS: null when it has none, the input doesn't fit its contract, or the
+   * hook is late or fails. Asked as a call for the assistant, so a hook that asks for AI is
+   * refused (#138). It runs nothing: the action itself is never called.
+   */
+  async describe(name: string, input: unknown): Promise<string | null> {
+    const action = this.action(this.registry.resolveAction(name))
+    if (action?.describe === undefined) return null
+    const parsed = action.contract.input.safeParse(input)
+    if (!parsed.success) return null
+    const full = action.contract.name
+    const signal = AbortSignal.any([
+      AbortSignal.timeout(ACTION_DESCRIBE_TIMEOUT_MS),
+      this.#stopping.signal,
+    ])
+    try {
+      const ctx = this.context(ownerOf(full), signal, { action: full, via: 'assistant' })
+      const line = await abortable(action.describe(parsed.data, ctx), signal)
+      return typeof line === 'string' ? line : null
+    } catch (err) {
+      // The action's name and the error's name only: what a hook reads is the owner's data.
+      this.#log.warn(
+        { action: full, err: err instanceof Error ? err.name : 'unknown' },
+        'an action’s describe was left out',
+      )
+      return null
+    }
   }
 
   /**

@@ -10,7 +10,6 @@ import {
   defineAction,
   implement,
   MAX_NAME_LENGTH,
-  ownerOf,
   QUALIFIED_NAME,
   type ActionImpl,
   type May,
@@ -50,6 +49,18 @@ import { ROUTE_REASONS } from './route.ts'
 import { SELECT_REASONS } from './select.ts'
 import { RULE_SOURCES } from './settings.ts'
 import type { AssistantStore } from './store.ts'
+import {
+  askAutomationChange,
+  ChangeInput,
+  MAX_SPEC_CHARS,
+  mayStep,
+  previewOf,
+  readSpec,
+  type AutomationChanges,
+  type ChangeEngine,
+} from './automation-change.ts'
+import { catalogRead } from './catalog-read.ts'
+import type { Catalog } from '../catalog/service.ts'
 import { askRuleChange, TurnConfirm } from './rule-change.ts'
 import type { ConfirmService } from '../confirm/service.ts'
 import type { Logger } from '../log.ts'
@@ -73,8 +84,8 @@ export const rulesAction = defineAction({
     '"always ...", "never ...", "stop ..."), written as one short instruction in their words. ' +
     'Never for "remember ...": that is a fact to keep, not a rule. For on, off, edit and ' +
     "remove, pass the rule's number or id from the list. Edit and remove change nothing yet: " +
-    'they show the owner a preview with Confirm and Cancel, and the change applies only on ' +
-    'Confirm. Tell the owner to press Confirm.',
+    'the change applies only on the owner’s press, the list’s Save when it is held for a ' +
+    'list, and otherwise Confirm on the preview they are shown. Tell the owner which to press.',
   input: z.object({
     action: z
       .enum(['list', 'add', 'on', 'off', 'edit', 'remove'])
@@ -157,25 +168,58 @@ const AutomationLine = z.object({
   lastRun: z.object({ at: z.string(), outcome: z.string() }).nullable(),
 })
 
+/** What `draft` answers of an unsaved spec (#293): the engine's words, nothing saved. */
+const DraftOut = z.object({
+  summary: z.string().nullable(),
+  dryRun: z.string().nullable(),
+  needs: z.array(z.object({ action: z.string(), may: z.enum(['ask', 'never']), step: z.string() })),
+  problems: z.array(z.string()),
+})
+
 /**
- * Silas's automations tool (#292): reads them and switches one on or off through the engine, with
- * the hub's checks and reasons. It never creates, edits or deletes one, never changes `may` and
- * calls no AI.
+ * Silas's automations tool (#292, #293): reads them and switches one on or off through the
+ * engine, with the hub's checks and reasons; reads what an automation may name (`catalog`) and
+ * what the engine says of a spec (`draft`); and asks to make, change or remove one of the owner's
+ * own (`save`, `remove`), which changes nothing before the owner's press. It never changes `may`,
+ * never touches a portal's default and calls no AI.
  */
 export const automationsAction = defineAction({
   name: AUTOMATIONS_ACTION,
-  label: 'See and switch automations',
+  label: 'See, switch and make automations',
   description:
     'The automations core runs on its own, with no chat and no AI: list them, show one, or ' +
     'switch one on or off. "Turn off <an automation>" is this tool, never a rule. For show, on ' +
     'and off pass its number n from the list. Switching on one that cannot run is refused with ' +
     'the reason. When one calls an action set to ask or never, the answer names the step, which ' +
-    'only the owner takes. Nothing is made, edited or deleted here.',
+    'only the owner takes. To make one the owner asks for: catalog first (the kinds a spec is ' +
+    'made of and the portals; then catalog with portal for that portal’s event topics, alerts ' +
+    'and actions), then draft with the spec as JSON ({ trigger, conditions, actions, params }) ' +
+    'for the engine’s summary, dry run and problems, then save with a short title and the same ' +
+    'spec. Pass replaces with the number of one of the owner’s own to change it, and remove ' +
+    'with n to delete one. Save and remove change nothing by themselves: the owner presses ' +
+    'Save or Confirm first. A portal’s default is never replaced or removed: switch it off.',
   input: z.object({
-    action: z.enum(['list', 'show', 'on', 'off']).describe('What to do'),
-    n: z.int().min(1).optional().describe("The automation's number n, for show, on and off"),
+    action: z
+      .enum(['list', 'show', 'on', 'off', 'catalog', 'draft', 'save', 'remove'])
+      .describe('What to do'),
+    n: z
+      .int()
+      .min(1)
+      .optional()
+      .describe("The automation's number n, for show, on, off and remove"),
+    portal: z.string().max(40).optional().describe('For catalog: one portal’s id, or "core"'),
+    title: z.string().max(80).optional().describe('For save: a short name the owner will see'),
+    spec: z.string().max(MAX_SPEC_CHARS).optional().describe('For draft and save: the spec, JSON'),
+    replaces: z.int().min(1).optional().describe('For save: the number of the one it replaces'),
   }),
   output: z.object({
+    /** `catalog`: the kinds and the portals, or one portal's names (catalog-read.ts). */
+    catalog: z.unknown().optional(),
+    draft: DraftOut.optional(),
+    /** `save` and `remove` with no plan to hold them: nothing changed yet; the owner confirms. */
+    pending: z.literal(true).optional(),
+    preview: z.string().optional(),
+    confirm: TurnConfirm.optional(),
     automations: z.array(AutomationLine).optional(),
     automation: AutomationLine.extend({
       values: z.record(z.string(), z.unknown()).optional(),
@@ -190,19 +234,27 @@ export const automationsAction = defineAction({
       .optional(),
   }),
   mutates: true,
-  // List and show change nothing (#989); on and off do.
-  reads: ({ action }) => action === 'list' || action === 'show',
+  // List, show, the catalog and a draft change nothing (#989, #293); the rest do.
+  reads: ({ action }) => AUTOMATION_READS.has(action),
 })
 
-/** What the automations tool reads and switches (#292). */
+const AUTOMATION_READS: ReadonlySet<string> = new Set(['list', 'show', 'catalog', 'draft'])
+
+/** What the automations tool reads, switches and asks to change (#292, #293). */
 export interface AutomationTools {
   /** The engine; undefined while this core runs none. */
-  engine: () => Pick<AutomationEngine, 'list' | 'edit' | 'runs'> | undefined
+  engine: () => (Pick<AutomationEngine, 'runs'> & ChangeEngine) | undefined
   /** An action's `may` as an automation's call meets it. */
   mayFor: (action: string) => Promise<May>
+  /** What an automation may name (#291); with it, Silas has `catalog`. */
+  catalog?: () => Promise<Catalog>
+  /** Core's questions and what a change needs (#293); with them, Silas has `save` and `remove`. */
+  changes?: { confirms: ConfirmService; deps: AutomationChanges }
 }
 
 function automationsTool(deps: AutomationTools): ActionImpl {
+  const cannot = (what: string) =>
+    new ActionError('unavailable', `Automations can't be ${what} from a chat in this core.`, 503)
   const line = (v: AutomationView): z.output<typeof AutomationLine> => ({
     n: v.n,
     id: v.id,
@@ -213,10 +265,35 @@ function automationsTool(deps: AutomationTools): ActionImpl {
     reason: v.reason,
     lastRun: v.lastRun,
   })
-  return implement(automationsAction, async ({ action, n }) => {
+  return implement(automationsAction, async (input) => {
+    const { action, n } = input
     const engine = deps.engine()
     if (engine === undefined) {
       throw new ActionError('unavailable', 'Automations are not running in this core.', 503)
+    }
+    if (action === 'catalog') {
+      if (deps.catalog === undefined) throw cannot('read')
+      return { catalog: catalogRead(await deps.catalog(), input.portal) }
+    }
+    if (action === 'draft' || action === 'save' || action === 'remove') {
+      const changes = deps.changes
+      if (changes === undefined) throw cannot('made or removed')
+      if (action === 'draft') {
+        if (input.spec === undefined) throw new ActionError('missing_spec', 'Pass the spec.')
+        return { draft: await previewOf(changes.deps, readSpec(input.spec)) }
+      }
+      const asked = ChangeInput.safeParse(input)
+      if (!asked.success) {
+        throw new ActionError(
+          'bad_request',
+          action === 'save'
+            ? 'save needs a title and the spec as JSON.'
+            : 'remove needs the number n from the list.',
+        )
+      }
+      // Reached only with no plan to hold it: a question of its own, and nothing saved.
+      const question = await askAutomationChange(changes.confirms, changes.deps, asked.data)
+      return { pending: true as const, ...question }
     }
     const all = await engine.list()
     if (action === 'list') return { automations: all.filter((v) => !v.gone).map(line) }
@@ -251,12 +328,7 @@ function automationsTool(deps: AutomationTools): ActionImpl {
         if (!('call' in step)) continue
         const may = await deps.mayFor(step.call)
         if (may === 'auto') continue
-        const portal = ownerOf(step.call)
-        needsOk.push({
-          action: step.call,
-          may,
-          step: `Set "${step.call}" to Auto on the ${portal} portal's master in the hub, or run: masters set ${portal} may.${step.call}=auto`,
-        })
+        needsOk.push({ action: step.call, may, step: mayStep(step.call) })
       }
     }
     return { automation: line(after), ...(needsOk.length === 0 ? {} : { needsOk }) }

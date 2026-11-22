@@ -33,7 +33,14 @@ import {
 import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.ts'
 import type { Remembered } from './memory.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
-import { ASSISTANT_PLUGIN, offeredTools, RULES_ACTION, SET_TILES_ACTION } from './prompt.ts'
+import { AUTOMATION_CHANGE_KIND, changesAutomation } from './automation-change.ts'
+import {
+  ASSISTANT_PLUGIN,
+  AUTOMATIONS_ACTION,
+  offeredTools,
+  RULES_ACTION,
+  SET_TILES_ACTION,
+} from './prompt.ts'
 import type { AssistantSettings } from './settings.ts'
 import { resultText, toolError, type ToolError } from './tool-result.ts'
 
@@ -177,11 +184,18 @@ export const STARTED_HOLD =
   "for this after your answer. Don't call this tool again: say what is waiting for them."
 
 /**
- * Tools that are only for what the owner asks in a message (#977: the desktop is the owner's):
- * in a turn Silas started they are refused, not held, so no Run button of its own making asks to
- * change the desktop.
+ * Calls that are only for what the owner asks in a message (#977: the desktop is the owner's;
+ * #293: so is an automation made, changed or removed): in a turn Silas started they are refused,
+ * not held, so no Run button of its own making asks for them.
  */
-const OWNER_ASKED_ONLY: ReadonlySet<string> = new Set([SET_TILES_ACTION])
+const ownerAskedOnly = (action: string, input: unknown): boolean =>
+  action === SET_TILES_ACTION || changesAutomation(action, input)
+
+/** The tools that may leave a question of core's, each with the one kind it may leave. */
+const ASKING: ReadonlyMap<string, string> = new Map([
+  [RULES_ACTION, RULE_CHANGE_KIND],
+  [AUTOMATIONS_ACTION, AUTOMATION_CHANGE_KIND],
+])
 
 /** Each name once, with a count when it ran more than once. */
 function named(runs: readonly ToolRun[]): string {
@@ -405,7 +419,7 @@ export async function runTurn(
       tool !== undefined &&
       tool.may !== 'never' &&
       !reads &&
-      !(input.started === true && OWNER_ASKED_ONLY.has(tool.action)) &&
+      !(input.started === true && ownerAskedOnly(tool.action, call.input)) &&
       (impl?.contract.input.safeParse(call.input).success ?? true)
     ) {
       if (holdAfter.left > 0) {
@@ -455,7 +469,7 @@ export async function runTurn(
           } satisfies ToolError
         }
       }
-    } else if (input.started === true && OWNER_ASKED_ONLY.has(tool.action)) {
+    } else if (input.started === true && ownerAskedOnly(tool.action, call.input)) {
       failed = true
       result = {
         error: 'failed',
@@ -500,7 +514,13 @@ export async function runTurn(
         caller: { kind: 'assistant', id: 'loop' },
       })
       failed = !outcome.ok
-      if (outcome.ok && first) {
+      // The tool's own question, of its one kind: nothing has changed yet.
+      const kind = ASKING.get(tool.action)
+      const parsedAsk = outcome.ok && kind !== undefined ? Asked.safeParse(outcome.output) : null
+      const asked =
+        parsedAsk?.success === true && parsedAsk.data.confirm.kind === kind ? parsedAsk.data : null
+      // A change that only asked isn't one that ran: a list made later never shows it as done.
+      if (outcome.ok && first && asked === null) {
         wrote.push({ tool: call.name, action: tool.action, label: tool.label, input: call.input })
       }
       if (outcome.ok) run.outcome = 'done'
@@ -515,11 +535,11 @@ export async function runTurn(
           input.sendAlbum ?? null,
         )
         result = photo.output ?? null
-        // Only the rules tool's own question, with its buttons built here from its id: no other
-        // tool's output can put a button of core's into the chat.
-        const asked = tool.action === RULES_ACTION ? Asked.safeParse(outcome.output) : null
-        if (asked?.success === true && asked.data.confirm.kind === RULE_CHANGE_KIND) {
-          const c = asked.data.confirm
+        // Only the rules tool's and the automations tool's own question, each of its one kind,
+        // with its buttons built here from its id: no other tool's output can put a button of
+        // core's into the chat.
+        if (asked !== null) {
+          const c = asked.confirm
           confirms.push({ ...c, buttons: ruleChangeButtons(c.id) })
         }
       } else {
