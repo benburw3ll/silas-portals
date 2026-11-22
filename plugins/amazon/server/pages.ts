@@ -45,6 +45,17 @@ export const SELECTORS = {
   orderItem: ['div.item-box', 'div.yo-enhanced-grid-cell', 'li.a-carousel-card'],
   orderItemTitle: ['div.yohtmlc-product-title', 'div.yo-enhanced-title'],
   orderItemQuantity: 'span.product-image__qty',
+  // The list's time filter and pager (#1038). The filter is a `select` (id `time-filter`, in
+  // `form.js-time-filter-form`; the nav bar has a select of its own) whose options name a span
+  // of time; the pager after the last card has `li.a-selected` for the page shown and `li.a-last`
+  // holding a link while a next page exists (on the last page it holds none: inferred). Only the
+  // select's name, its options' values and those two items are read: no address on the page is
+  // ever followed.
+  timeFilter: ['select#time-filter', 'form.js-time-filter-form select'],
+  timeFilterOption: 'option[value]',
+  pager: 'ul.a-pagination',
+  pagerShown: 'li.a-selected',
+  pagerNext: 'li.a-last a',
   // An order's details page (/your-orders/order-details?orderID=…), whole by a plain fetch: its
   // blocks are named by `data-component`. The address, payment and tracking blocks are never read.
   detailsOrderId: '[data-component=orderId]',
@@ -106,6 +117,50 @@ export const SELECTORS = {
   // "4.5 out of 5 stars", and the count of ratings beside it ("(1,234)", "1.2K").
   searchStars: 'i.a-icon-star-mini span.a-icon-alt',
   searchRatings: 'span.puis-normal-weight-text.s-underline-text',
+  // The regular price (#1040): a `.a-text-price` beside the price now ("List: $19.99"), struck
+  // through. A price per unit ("($4.25/count)") wears the same class and is told apart in code.
+  searchListPrice: 'span.a-price.a-text-price',
+  // The deal badge and a coupon line. Their words were never recorded on a real page: these are
+  // Amazon's usual badge classes, and only deal-like words are kept (a "Best Seller" badge isn't).
+  searchDeal: ['span.a-badge-text', 'span.s-coupon-unclipped'],
+  searchDelivery: 'div.udm-primary-delivery-message',
+  // A product's own page (/dp/<ASIN>, #1040), whole by a plain fetch. Written from Amazon's
+  // well-known public product page: no real page was saved, so every selector below is
+  // unverified on a real page (product-page.ts reads them; fixtures/pages/product.html pins them).
+  productPage: ['span#productTitle', 'div#dp-container'],
+  productTitle: 'span#productTitle',
+  // "About this item": one `li` per line; a hidden one (`aok-hidden`) is skipped in code.
+  productAbout: 'div#feature-bullets li',
+  // "Visit the Example Store" or "Brand: Example" under the name.
+  productByline: 'a#bylineInfo',
+  // The buy box's price block, by its names over the years; the price now is its first
+  // `span.a-price` that isn't struck, and the regular price its "List Price" (`basisPrice`).
+  productBuyBox: [
+    'div#corePriceDisplay_desktop_feature_div',
+    'div#corePrice_feature_div',
+    'div#corePrice_desktop',
+  ],
+  productBasis: 'span.basisPrice span.a-offscreen',
+  productListPrice: 'span.a-price.a-text-price',
+  // The deal badge ("Limited time deal"), else the saving in percent ("-23%").
+  productDeal: ['div#dealBadge_feature_div span.a-badge-text', 'span.savingsPercentage'],
+  productStars: 'span#acrPopover span.a-icon-alt',
+  productStarsBox: 'span#acrPopover',
+  productRatings: 'span#acrCustomerReviewText',
+  productAvailability: 'div#availability',
+  productAddToCart: 'input#add-to-cart-button',
+  productDelivery: [
+    'div#mir-layout-DELIVERY_BLOCK-slot-PRIMARY_DELIVERY_MESSAGE_LARGE',
+    'div#mir-layout-DELIVERY_BLOCK',
+  ],
+  // Where things go ("Deliver to <name> - <city> <postcode>"): the buy box's and the header's
+  // location blocks, and the whole header bar. Taken out of the page before anything is read.
+  productLocation: [
+    '#nav-belt',
+    '#glow-ingress-block',
+    '#nav-global-location-popover-link',
+    '#contextualIngressPt',
+  ],
   // Buy Again: one grid cell per product (`gridCell-<ASIN>`); the hidden skeleton template and
   // the recommendation tiles above the grid have no such id. Only the first batch is drawn on
   // the server; the rest load by script, so a fetch reads what the page held.
@@ -124,7 +179,14 @@ const SIGN_IN_PATHS = ['/ap/signin', '/ap/mfa', '/ap/cvf', '/ax/claim']
 const ROBOT_PATHS = ['/errors/validateCaptcha']
 
 export type PageKind =
-  'sign-in' | 'robot-check' | 'buy-again' | 'search' | 'orders' | 'order-details' | 'other'
+  | 'sign-in'
+  | 'robot-check'
+  | 'buy-again'
+  | 'search'
+  | 'orders'
+  | 'order-details'
+  | 'product'
+  | 'other'
 
 const pathOf = (url: string | undefined): string => {
   if (url === undefined) return ''
@@ -151,6 +213,7 @@ export function pageKind(html: string, url?: string): PageKind {
   if (has(doc, SELECTORS.detailsOrderId)) return 'order-details'
   if (SELECTORS.detailsUfpoPage.some((s) => has(doc, s))) return 'order-details'
   if (isOrdersPage(doc)) return 'orders'
+  if (SELECTORS.productPage.some((s) => has(doc, s))) return 'product'
   return 'other'
 }
 
@@ -210,7 +273,7 @@ export const imageOf = (el: Element | null): string | null => {
 }
 
 /** The price an element shows, in minor units: its first price that isn't a list price. */
-function priceIn(el: Element, currency: string): number | null {
+export function priceIn(el: Element, currency: string): number | null {
   for (const p of all(el, SELECTORS.price)) {
     if ((attr(p, 'class') ?? '').split(/\s+/).includes('a-text-price')) continue
     const minor = parsePrice(text(first(p, SELECTORS.priceText)), currency)
@@ -220,14 +283,14 @@ function priceIn(el: Element, currency: string): number | null {
 }
 
 /** "4.5 out of 5 stars" (or "4,5 von 5 Sternen") as 4.5; null when it isn't one. */
-const starsOf = (raw: string): number | null => {
+export const starsOf = (raw: string): number | null => {
   const m = /^(\d(?:[.,]\d)?)/.exec(raw.trim())
   const n = m === null ? NaN : Number((m[1] ?? '').replace(',', '.'))
   return Number.isFinite(n) && n >= 0 && n <= 5 ? n : null
 }
 
 /** "(1,234)", "1.2K", "87" as a count; null when it isn't one. */
-const countOf = (raw: string): number | null => {
+export const countOf = (raw: string): number | null => {
   const m = /^\(?\s*([\d.,]+)\s*([KkMm])?\s*\)?$/.exec(raw.trim())
   if (m === null) return null
   const unit = (m[2] ?? '').toLowerCase()
@@ -242,8 +305,14 @@ export interface SearchResult {
   asin: string
   name: string
   priceMinor: number | null
+  /** The regular price, struck through above the price now, or null (#1040). */
+  listMinor: number | null
+  /** The card's deal words, cut to DEAL_CHARS, or null. Untrusted page text. */
+  deal: string | null
   rating: number | null
   ratings: number | null
+  /** The card's delivery line, cut to DELIVERY_CHARS, or null. Untrusted page text. */
+  delivery: string | null
   /** The picture's address on Amazon's picture host, or null. */
   imageSrc: string | null
   sponsored: boolean
@@ -251,6 +320,82 @@ export interface SearchResult {
 
 /** The most characters of page text kept for a product's name. */
 export const NAME_CHARS = 120
+/** The most characters kept of a deal's words, and of a delivery line (#1040). */
+export const DEAL_CHARS = 40
+export const DELIVERY_CHARS = 60
+
+/** Words a deal badge or a coupon line says, in English; other badges ("Best Seller") aren't. */
+const DEAL_WORDS = /\b(?:deals?|sale|save|savings|coupon|off)\b|%/i
+
+/** An element's text as one cut line, or null when it has none. */
+export const lineOf = (el: Element | null, most: number): string | null => {
+  const t = text(el, most * 4)
+  return t === '' ? null : cutText(t, most)
+}
+
+/** Words that name where a delivery goes ("Deliver to …", "Ships to …"), and a postcode. */
+const WHERE_TO = /\b(?:deliver(?:s|y|ing)?|ship(?:s|ping)?|sends?)\s+to\b/i
+// "00000", "1012", "100-0001": four digits or more in a row, or three, a dash and four. A year in
+// a delivery line ("2026") drops its piece too: a place never gets through, a date may not.
+const POSTCODE = /\d{3}-\d{4}|\d{4,}/
+
+/**
+ * A delivery line with its when and cost words only, never where it goes: split at a full stop,
+ * a bar or a dot, each piece is cut where it starts naming a place ("Deliver to …"), a piece with
+ * a postcode's shape (POSTCODE) is left out, and so is "Details"; then cut to DELIVERY_CHARS.
+ * Null when nothing is left.
+ */
+export function deliveryOf(raw: string): string | null {
+  const kept = raw
+    .slice(0, DELIVERY_CHARS * 8)
+    .split(/(?:\.(?=\s|$)|[|·•])+/)
+    .map((piece) => {
+      const at = piece.search(WHERE_TO)
+      return (at === -1 ? piece : piece.slice(0, at)).trim()
+    })
+    .filter((piece) => piece !== '' && !POSTCODE.test(piece) && !/^details$/i.test(piece))
+  return kept.length === 0 ? null : cutText(kept.join('. '), DELIVERY_CHARS)
+}
+
+/** An element's delivery line (deliveryOf), or null. */
+export const deliveryIn = (el: Element | null): string | null =>
+  deliveryOf(text(el, DELIVERY_CHARS * 8))
+
+/**
+ * The regular price beside the price now, in minor units: a `.a-text-price` that is struck
+ * (`data-a-strike`), or whose line holds no "/" (a price per unit does), kept only when it is
+ * above the price now. Null without a price now: a regular price alone says no saving.
+ */
+export function listPriceIn(
+  el: Element,
+  selector: string,
+  nowMinor: number | null,
+  currency: string,
+): number | null {
+  if (nowMinor === null) return null
+  for (const p of all(el, selector).slice(0, 10)) {
+    const parent = p.parentNode
+    const line = parent !== null && 'tagName' in parent ? text(parent, 200) : ''
+    if (attr(p, 'data-a-strike') !== 'true' && line.includes('/')) continue
+    const minor = parsePrice(text(first(p, SELECTORS.priceText), 60), currency)
+    if (minor !== null && minor > nowMinor) return minor
+  }
+  return null
+}
+
+/** The first deal-like words under `root` that the selectors find, cut short, or null. */
+export function dealIn(
+  root: Parameters<typeof all>[0],
+  selectors: readonly string[],
+): string | null {
+  for (const s of selectors) {
+    for (const found of all(root, s).slice(0, 10)) {
+      const words = lineOf(found, DEAL_CHARS)
+      if (words !== null && DEAL_WORDS.test(words)) return words
+    }
+  }
+  return null
+}
 
 /**
  * The results on a search page, in the page's order, one per ASIN, or null when the page isn't
@@ -269,12 +414,16 @@ export function parseSearch(html: string, currency: string): SearchResult[] | nu
     if (name === undefined) continue
     seen.add(asin)
     const classes = (attr(card, 'class') ?? '').split(/\s+/)
+    const priceMinor = priceIn(card, currency)
     out.push({
       asin,
       name: cutText(name, NAME_CHARS),
-      priceMinor: priceIn(card, currency),
+      priceMinor,
+      listMinor: listPriceIn(card, SELECTORS.searchListPrice, priceMinor, currency),
+      deal: dealIn(card, SELECTORS.searchDeal),
       rating: starsOf(text(first(card, SELECTORS.searchStars))),
       ratings: countOf(text(first(card, SELECTORS.searchRatings))),
+      delivery: deliveryIn(first(card, SELECTORS.searchDelivery)),
       imageSrc: imageOf(first(card, SELECTORS.searchImage)),
       sponsored: classes.includes('AdHolder') || has(card, SELECTORS.searchSponsored),
     })
@@ -414,8 +563,9 @@ const isWeight = (line: string): boolean => /\d[.,]\d/.test(line.slice(0, 40))
 
 /**
  * Why an order was left out, one word each: the log says it, and an order's not-read row keeps
- * it. Never page text. The list card's: `no-id`, `no-shipment`, `status` (a shipment's words the
- * reader doesn't know), `no-items`, `too-many`, `duplicate`. The details page's: `no-id`,
+ * it. Never page text. The list card's: `no-id`, `no-shipment`, `no-items`, `too-many`,
+ * `duplicate`; `status` (a shipment's words the reader didn't know) only on rows kept before such
+ * a card was read with its status unknown (#1034). The details page's: `no-id`,
  * `no-items`, `too-many`, `item-asin` (a product with no ASIN), `quantity`. The reader's:
  * `details-other` (a page of another kind), `details-failed`, `other-id`, `no-day`, `no-url`.
  */
@@ -489,7 +639,8 @@ export interface ListedOrder {
   /** The day it was placed, from the header; null when the header's words aren't read. */
   day: string | null
   totalMinor: number | null
-  status: Exclude<OrderStatus, 'unknown'>
+  /** Where it stands; `unknown` when a shipment's words are new to the reader. */
+  status: OrderStatus
   expectedDay: string | null
   deliveredDay: string | null
   /**
@@ -507,7 +658,34 @@ export interface OrderList {
   unknown: number
   /** Each of them, with why, and its id and day when the card gave them (`unknown` of them). */
   unread: LeftOut[]
+  /**
+   * Each order read with its status unknown, and its status words masked (statusWords()) for the
+   * log: what the reader should learn next. The id is for the caller to match, never to log.
+   */
+  newWords: { orderId: string; words: string }[]
 }
+
+/**
+ * Status words as the log may keep them. Every word after the first that starts with a capital
+ * (a name, a place) and every word mixing letters and digits (a tracking or locker id) becomes
+ * `*`; words are cut at any sign, so "(Jane)" or "to:Jane" are words too. Then lower case, each
+ * digit a `#`, nothing but letters, spaces, `#` and `*`, at most 40 characters.
+ */
+export const statusWords = (line: string): string =>
+  line
+    .slice(0, 400)
+    .trim()
+    .split(/[^A-Za-z0-9]+/)
+    .filter((w) => w !== '')
+    .map((w, i) => ((i > 0 && /^[A-Z]/.test(w)) || (/\d/.test(w) && /[A-Za-z]/.test(w)) ? '*' : w))
+    .join(' ')
+    .toLowerCase()
+    .replace(/\d/g, '#')
+    .replace(/[^a-z #*]/g, '')
+    .replace(/ {2,}/g, ' ')
+    .trim()
+    .slice(0, 40)
+    .trimEnd()
 
 /** A card's order id: the header's, the details link's, both the same when both are there. */
 function cardOrderId(card: Element): string | null {
@@ -587,11 +765,16 @@ function orderStatus(ships: readonly ShipmentStatus[]): {
 }
 
 /**
- * One card, or why it is left out when its id, a shipment's status or its products are in a
- * shape the reader doesn't know. A product with no ASIN is left out of the card, not the card
- * out of the list: the card's details page names its products.
+ * One card, or why it is left out when its id or its products are in a shape the reader doesn't
+ * know. A product with no ASIN is left out of the card, not the card out of the list: the card's
+ * details page names its products. A shipment in words the reader doesn't know makes the order's
+ * status unknown, with those words (masked) for the log; a later read moves it on (#1034).
  */
-function listedOrder(card: Element, today: string, currency: string): ListedOrder | LeftOut {
+function listedOrder(
+  card: Element,
+  today: string,
+  currency: string,
+): { order: ListedOrder; words: string | null } | LeftOut {
   const orderId = cardOrderId(card)
   let day: string | null = null
   let totalMinor: number | null = null
@@ -606,14 +789,16 @@ function listedOrder(card: Element, today: string, currency: string): ListedOrde
   const boxes = unitsOf(card, [SELECTORS.shipment], 10)
   if (boxes.length === 0) return left('no-shipment')
   const ships: ShipmentStatus[] = []
+  let words: string | null = null
   const items = new Map<string, ListedItem>()
   let found = 0
   for (const box of boxes) {
-    const ship =
-      shipmentStatus(text(first(box, SELECTORS.shipmentPrimary), 200), today) ??
-      shipmentStatus(text(first(box, SELECTORS.shipmentSecondary), 200), today)
-    if (ship === null) return left('status')
-    ships.push(ship)
+    const primary = text(first(box, SELECTORS.shipmentPrimary), 200)
+    const secondary = text(first(box, SELECTORS.shipmentSecondary), 200)
+    const ship = shipmentStatus(primary, today) ?? shipmentStatus(secondary, today)
+    // Only the first line's words reach the log: the second may name who took the parcel.
+    if (ship === null) words ??= statusWords(primary)
+    else ships.push(ship)
     const units = unitsOf(box, SELECTORS.orderItem, MAX_ORDER_ITEMS + 1)
     if (units.length > MAX_ORDER_ITEMS) return left('too-many')
     found += units.length
@@ -637,15 +822,25 @@ function listedOrder(card: Element, today: string, currency: string): ListedOrde
   }
   if (found === 0) return left('no-items')
   if (items.size > MAX_ORDER_ITEMS) return left('too-many')
-  return { orderId, day, totalMinor, ...orderStatus(ships), items: [...items.values()] }
+  // A shipment in new words makes the order unknown, still expected on the day its known
+  // shipments name: orders.ts keeps it on the way only while that day is to come.
+  const where =
+    words === null
+      ? orderStatus(ships)
+      : {
+          status: 'unknown' as const,
+          expectedDay: ships.length > 0 ? orderStatus(ships).expectedDay : null,
+          deliveredDay: null,
+        }
+  return { order: { orderId, day, totalMinor, ...where, items: [...items.values()] }, words }
 }
 
 /**
  * The orders on a list page, as the browser drew it, in the page's order (newest first), or null
  * when the page isn't the orders list. `today` is the owner's day, for the days a status names;
  * prices are read in the store's currency. A card the reader doesn't know (no order id of the
- * known shape, a shipment whose status it can't read, no product at all) is left out with why,
- * in `unread`, and counted in `unknown`: never a half-read order.
+ * known shape, no product at all) is left out with why, in `unread`, and counted in `unknown`:
+ * never a half-read order. A card whose status words are new is read, its status unknown.
  */
 export function parseOrderList(
   html: string,
@@ -659,19 +854,73 @@ export function parseOrderList(
   )
   const orders: ListedOrder[] = []
   const unread: LeftOut[] = []
+  const newWords: OrderList['newWords'] = []
   const seen = new Set<string>()
   for (const card of cards) {
-    const order = listedOrder(card, opts.today, opts.currency)
-    if ('reason' in order) {
-      unread.push(order)
-    } else if (seen.has(order.orderId)) {
-      unread.push({ reason: 'duplicate', orderId: order.orderId, day: order.day })
+    const read = listedOrder(card, opts.today, opts.currency)
+    if ('reason' in read) {
+      unread.push(read)
+    } else if (seen.has(read.order.orderId)) {
+      unread.push({ reason: 'duplicate', orderId: read.order.orderId, day: read.order.day })
     } else {
-      seen.add(order.orderId)
-      orders.push(order)
+      seen.add(read.order.orderId)
+      orders.push(read.order)
+      if (read.words !== null) newWords.push({ orderId: read.order.orderId, words: read.words })
     }
   }
-  return { cards: cards.length, orders, unknown: unread.length, unread }
+  return { cards: cards.length, orders, unknown: unread.length, unread, newWords }
+}
+
+/** The time filter's query name as the page names it: letters only, short. */
+export const FILTER_NAME = /^[A-Za-z]{1,20}$/
+/** The filter values taken, by shape: a year, some months, some days. Nothing else is kept. */
+const FILTER_VALUE = /^(?:year-\d{4}|months-\d{1,2}|last\d{1,3})$/
+/** A year's filter value ("year-2025"): the walk back goes through these. */
+export const YEAR_FILTER = /^year-(\d{4})$/
+/** The most options read from the filter (Amazon shows about fifteen). */
+const MAX_FILTER_OPTIONS = 40
+
+/** The list's own time filter and pager, as a list page drew them (#1038). */
+export interface ListPager {
+  /** The filter's query name ("timeFilter"), or null when the page has none of that shape. */
+  name: string | null
+  /** The filter's values of a known shape, once each, in the page's order. */
+  filters: string[]
+  /** The value the page shows (its one selected option), or null when it doesn't say. */
+  selected: string | null
+  /** The page number the pager shows, or null when it shows none. */
+  page: number | null
+  /** Whether the pager offers a next page: its last item holds a link. */
+  next: boolean
+}
+
+/**
+ * The orders list's time filter and pager, or null when the page isn't the orders list. Every
+ * value is checked against its shape and the rest dropped; the caller builds each address from
+ * the store's own host and these values, never from a link on the page.
+ */
+export function parseListPager(html: string): ListPager | null {
+  const doc = parseHtml(html)
+  if (!isOrdersPage(doc)) return null
+  const select = SELECTORS.timeFilter.map((s) => first(doc, s)).find((el) => el !== null) ?? null
+  const name = select === null ? null : attr(select, 'name')
+  const options =
+    select === null ? [] : all(select, SELECTORS.timeFilterOption).slice(0, MAX_FILTER_OPTIONS)
+  const value = (o: Element) => (attr(o, 'value') ?? '').trim()
+  const filters = [...new Set(options.map(value).filter((v) => FILTER_VALUE.test(v)))]
+  const chosen = options.filter((o) => attr(o, 'selected') !== null).map(value)
+  const [one] = chosen
+  const selected = chosen.length === 1 && one !== undefined && FILTER_VALUE.test(one) ? one : null
+  const main = first(doc, SELECTORS.ordersPage[0]) ?? doc
+  const pager = first(main, SELECTORS.pager)
+  const shown = pager === null ? '' : text(first(pager, SELECTORS.pagerShown), 10)
+  return {
+    name: name !== null && FILTER_NAME.test(name) ? name : null,
+    filters,
+    selected,
+    page: /^\d{1,3}$/.test(shown) ? Number(shown) : null,
+    next: pager !== null && has(pager, SELECTORS.pagerNext),
+  }
 }
 
 /** One product on an order's details page. */

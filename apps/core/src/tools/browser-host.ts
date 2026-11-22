@@ -7,6 +7,8 @@
 // (the browser passes the caller's origin as the first argument), holds no state but the
 // extension's last hello with its later state folded in (nextHello), logs nothing, and never writes a page anywhere but on to core. A page
 // goes to core in pieces under core's socket limit. It ends when the browser closes its end.
+// When core refuses it because another browser holds the link (#1033), it passes the refusal on
+// to the extension, whose menu says so, and tries again in a minute instead of 5 seconds.
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -24,6 +26,18 @@ export const PIECE_CHARS = 8_192
 export const MAX_FRAME_BYTES = 12 * 1024 * 1024
 /** How long to wait before trying core again. */
 const RETRY_MS = 5_000
+/** How long to wait while another browser holds the link: core refused this one (#1033). */
+export const HELD_RETRY_MS = 60_000
+
+/**
+ * What core's `link` message says (#1033): true when this browser holds the link, false when
+ * another one does (refused, or the link was taken by one that allows more), null for any other
+ * message. The last one said sets how long the host waits after the socket closes.
+ */
+export function linkHolder(m: unknown): boolean | null {
+  if (typeof m !== 'object' || m === null || (m as { type?: unknown }).type !== 'link') return null
+  return (m as { holder?: unknown }).holder === true
+}
 
 /** One native messaging frame. */
 export function encodeFrame(message: unknown): Buffer {
@@ -202,6 +216,8 @@ async function main(args: readonly string[]): Promise<void> {
       PROTOCOL,
       `bearer.${token}`,
     ])
+    // Whether core last said another browser holds the link: the next try then waits a minute.
+    let refused = false
     ws.addEventListener('open', () => {
       socket = ws
       if (hello !== null) ws.send(JSON.stringify(hello))
@@ -209,7 +225,10 @@ async function main(args: readonly string[]): Promise<void> {
     ws.addEventListener('message', (evt) => {
       if (typeof evt.data === 'string') {
         try {
-          write(JSON.parse(evt.data))
+          const m: unknown = JSON.parse(evt.data)
+          const holder = linkHolder(m)
+          if (holder !== null) refused = !holder
+          write(m)
         } catch {
           // Not JSON: dropped.
         }
@@ -217,7 +236,7 @@ async function main(args: readonly string[]): Promise<void> {
     })
     ws.addEventListener('close', () => {
       if (socket === ws) socket = null
-      if (!ended) setTimeout(() => void connect(), RETRY_MS).unref()
+      if (!ended) setTimeout(() => void connect(), refused ? HELD_RETRY_MS : RETRY_MS).unref()
     })
     ws.addEventListener('error', () => undefined)
   }

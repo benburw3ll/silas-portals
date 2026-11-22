@@ -34,14 +34,14 @@ export const manifest = defineManifest({
   browserDrawnHosts: STORE_HOSTS,
   // The portal master (ADR-0025): what it knows, and every write ships as ask. It never buys:
   // the cart only becomes an add-to-cart link the owner confirms, opening Amazon's own page.
+  // With many portals loaded core keeps each master's first 480 characters, cut at a line end,
+  // and the catalog is the last line: kept short, the confirm rule first, so it survives the cut
+  // with the store set and every ask listed (#1040; apps/core/test/amazon-confirm.test.ts).
   master: defineMaster({
     knows: {
       catalog: [
-        'Every Amazon order line from the export: product, ASIN, quantity, price, day and status',
-        'What is arriving and when, from Amazon pages read through the owner’s own browser',
-        'The products the owner usually buys: in how many orders, how many in all, the last price',
-        "The basket waiting for Amazon's cart, as an add-to-cart link the owner confirms on Amazon",
-        'The things the owner asked to shop for, and the cart waiting for their confirm',
+        'A cart line is only a proposal until the owner confirms on Amazon; nothing is bought here',
+        'Orders, deliveries, usual buys, prices and shopping wishes',
       ],
     },
     wants: z.object({
@@ -50,6 +50,14 @@ export const manifest = defineManifest({
         .nullable()
         .default(null)
         .describe('Amazon store, when no order says which'),
+      // How far back the orders are read through the browser (#1038): 1 to 10 years, 3 unset.
+      historyYears: z
+        .int()
+        .min(1)
+        .max(10)
+        .nullable()
+        .default(null)
+        .describe('Years of orders to read back, 1 to 10 (3 unless set)'),
     }),
     may: {
       'amazon.basketAdd': 'ask',
@@ -64,5 +72,18 @@ export const manifest = defineManifest({
       // The one gate (#1019): never automatable, and its risk keeps Silas from offering auto.
       'amazon.basketConfirm': 'ask',
     },
+    // Ships off, as every nudge does; the owner turns it on (#1039). server/prices.ts starts it
+    // when the Buy Again page shows a rise worth amazon.priceMoved (bought twice in a year, 15%
+    // over the last price paid), at most once a day.
+    nudges: [
+      {
+        name: 'amazon.priceRose',
+        title: 'Something you buy costs more',
+        description:
+          'A quiet message when something bought twice in a year costs 15% more than last paid.',
+        text: 'Something you buy often costs more on Amazon today than you last paid. The Amazon portal’s Prices list says what and by how much.',
+        ladder: [{ kind: 'message', afterMinutes: 0, silent: true }],
+      },
+    ],
   }),
 })

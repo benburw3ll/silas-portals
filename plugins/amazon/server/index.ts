@@ -55,6 +55,8 @@ import {
   orders,
   overview,
   priceMoved,
+  prices,
+  product,
   refresh,
   shop as shopAction,
   updated,
@@ -72,6 +74,7 @@ import { manifest } from '../manifest.ts'
 import { amazonHost, CART_LIMIT, cartUrl, currencyOf, productUrl } from './cart.ts'
 import { parseOrderCsv, type ParseResult } from './csv.ts'
 import { amazonGlance } from './glance.ts'
+import { historyView, readHistory, type HistoryView } from './history.ts'
 import { lineWrites } from './lines.ts'
 import { productTerms, rankUsual, type Product } from './match.ts'
 import {
@@ -86,8 +89,9 @@ import {
 } from './orders.ts'
 import { readOrders, type OrdersRead } from './order-read.ts'
 import { minorDigits } from './pages.ts'
-import { readPrices } from './prices.ts'
+import { priceChanges, readPrices, risesOn } from './prices.ts'
 import type { FetchPicture } from './pictures.ts'
+import { readProducts } from './product-page.ts'
 import { sourceView, STOP_TEXT, type SourceView } from './reading.ts'
 import { basket as basketRows, lines, orders as orderRows, wishes as wishRows } from './schema.ts'
 import {
@@ -112,6 +116,7 @@ import {
   searchWish,
   toWish,
   waitingWhy,
+  withPhotos,
 } from './wishes.ts'
 
 type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
@@ -366,7 +371,7 @@ const hasOrders = async (ctx: PluginContext): Promise<boolean> =>
 
 /**
  * The portal master's daily line (ADR-0025): what was ordered that day, cancelled lines left out,
- * and how many orders came.
+ * how many orders came, and how many things the owner buys cost more than they last paid (#1039).
  */
 const dailyLine = async (day: string, ctx: PluginContext): Promise<string | null> => {
   const [r] = await ctx.db
@@ -376,11 +381,15 @@ const dailyLine = async (day: string, ctx: PluginContext): Promise<string | null
   const n = Number(r?.items ?? 0)
   const m = r?.orders ?? 0
   const came = await deliveredOn(ctx, day)
+  const rose = await risesOn(ctx, day)
   const parts = [
     ...(m === 0
       ? []
       : [`Ordered ${plural(n, 'item', 'items')} in ${plural(m, 'order', 'orders')}.`]),
     ...(came === 0 ? [] : [`${plural(came, 'order', 'orders')} delivered.`]),
+    ...(rose === 0
+      ? []
+      : [`${plural(rose, 'thing you buy costs', 'things you buy cost')} more today.`]),
   ]
   return parts.length === 0 ? null : parts.join(' ')
 }
@@ -746,9 +755,17 @@ const portalStatus = async (ctx: PluginContext): Promise<PortalStatus> => {
   return needsSetup(SET_UP_STEP)
 }
 
-/** What the overview and the body show of the browser link and the store. */
-const sourceOf = async (ctx: PluginContext, shop: Shop): Promise<SourceView> =>
-  sourceView(ctx, shop.store)
+/**
+ * What the overview and the body show of the browser link and the store, and how far back the
+ * orders go once the walk back began (#1038).
+ */
+const sourceOf = async (
+  ctx: PluginContext,
+  shop: Shop,
+): Promise<SourceView & { history?: HistoryView }> => {
+  const [view, history] = await Promise.all([sourceView(ctx, shop.store), historyView(ctx)])
+  return history === null ? view : { ...view, history }
+}
 
 export interface AmazonOptions {
   /** How product pictures are fetched from Amazon's picture host; the global fetch by default. */
@@ -829,10 +846,12 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
       }
     }
     if (note === null) {
-      // Today's prices, when the daily read hasn't happened yet (#1020).
+      // Today's prices, when today's read hasn't happened yet or the orders just added products
+      // (#1020, #1039); the body's Prices list hears of new ones.
       const read = await readPrices(ctx, shop, fetchPicture)
       pages += read.pages
       note = read.why
+      if (read.pages > 0) await emitUpdated(ctx)
     }
     note ??= orderNote
     if (pages === 0) note ??= 'Nothing new to read now.'
@@ -951,6 +970,12 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
         return { products: found.map((p) => toUsual(shop, p)) }
       }),
 
+      implement(prices, async ({ limit }, ctx) => {
+        const shop = await loadShop(ctx)
+        if (shop.rows.length === 0) throw new NotSetUpError(IMPORT_STEP)
+        return priceChanges(ctx, shop, limit)
+      }),
+
       implement(basket, async (_input, ctx) => basketView(ctx, await loadShop(ctx))),
 
       implement(basketAdd, async ({ items }, ctx) => {
@@ -1044,11 +1069,20 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
 
       implement(basketClear, async (_input, ctx) => clearBasket(ctx, await loadShop(ctx))),
 
-      implement(shopAction, async ({ items, via }, ctx) => shopFor(ctx, items, via, fetchPicture)),
+      // Answering Silas, the candidates' pictures go to the chat too (#1040); the body has its own.
+      implement(shopAction, async ({ items, via }, ctx) => {
+        const done = await shopFor(ctx, items, via, fetchPicture)
+        return via === 'silas' ? withPhotos(ctx, done) : done
+      }),
 
-      implement(wishes, async (_input, ctx) => ({
-        wishes: await openWishes(ctx, (await loadShop(ctx)).store),
-      })),
+      implement(product, async ({ asins }, ctx) =>
+        readProducts(ctx, (await loadShop(ctx)).store, asins),
+      ),
+
+      implement(wishes, async ({ via }, ctx) => {
+        const open = { wishes: await openWishes(ctx, (await loadShop(ctx)).store) }
+        return via === 'silas' ? withPhotos(ctx, open) : open
+      }),
 
       implement(wishPick, async ({ id, asin }, ctx) => ({ basket: await pickWish(ctx, id, asin) })),
 
@@ -1089,21 +1123,39 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
       defineJob({
         name: 'amazon.readOrders',
         description:
-          "Reads the owner's Amazon orders list once an hour through their browser, after the browser drew it, and an order's details page for each new order (at most five a read): nothing with the browser closed or drawn reading off for the store.",
+          "Reads the owner's Amazon orders list once an hour through their browser, after the browser drew it, and an order's details page for each new order (at most five a read); then a few older list pages back through the years the owner chose (at most 3 list and 12 details pages an hour, 150 a day): nothing with the browser closed or drawn reading off for the store.",
         schedule: '40 * * * *',
         catchUp: true,
         run: async (ctx) => {
-          await orderRead(ctx)
+          const read = await orderRead(ctx)
+          // The walk back (#1038), only from the hourly job: its orders are history, so one
+          // amazon.imported says what it added, and never amazon.ordered or amazon.delivered.
+          const walked = await readHistory(ctx, await loadShop(ctx), read.walk, {
+            fetchPicture,
+            writeSkeleton,
+          })
+          if (walked.written > 0) await emitUpdated(ctx)
+          if (walked.added > 0 || walked.moved > 0) {
+            const c = await counts(ctx)
+            ctx.emit(imported, {
+              added: walked.added,
+              orders: c.orders,
+              at: ctx.now().toISOString(),
+            })
+          }
         },
       }),
       defineJob({
         name: 'amazon.readPrices',
         description:
-          "Reads today's prices of what the owner buys from their Buy Again page, through their browser: at most two pages, once a day, nothing with the browser closed.",
-        schedule: '20 7 * * *',
+          "Reads today's prices of what the owner buys from their Buy Again page, through their browser: at most six pages a day, going on through the list from where the day before stopped, and once more when orders added products. Checked hourly; nothing with the browser closed or nothing bought yet.",
+        // Hourly (#1039): a read only when today's isn't done yet or orders added products since,
+        // so the products of orders read or imported after the day's read still get today's price.
+        schedule: '20 * * * *',
         catchUp: true,
         run: async (ctx) => {
-          await readPrices(ctx, await loadShop(ctx), fetchPicture)
+          const read = await readPrices(ctx, await loadShop(ctx), fetchPicture)
+          if (read.pages > 0) await emitUpdated(ctx)
         },
       }),
     ],

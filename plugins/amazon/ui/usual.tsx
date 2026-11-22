@@ -8,6 +8,7 @@ import { basket, basketAdd, overview, usual, type Usual } from '../contract.ts'
 import { ProductLink } from './basket.tsx'
 import { counted, money } from './format.ts'
 import { Picture } from './picture.tsx'
+import { PricesList } from './prices.tsx'
 import { grow, input, list, muted, name, row } from './shared.tsx'
 
 export function UsualCard({ top }: { top: Usual[] }) {
@@ -63,6 +64,7 @@ export function UsualCard({ top }: { top: Usual[] }) {
       ) : (
         <Products label="Bought most" products={top} busy={add.isPending} onAdd={onAdd} />
       )}
+      <PricesList />
       {unmatched.length > 0 && <p role="alert">Not in your orders: {unmatched.join(', ')}</p>}
       {add.error !== null && (
         <p style={muted} role="status">

@@ -11,6 +11,7 @@ import {
   parseSearch,
   readOrderDetails,
   shipmentStatus,
+  statusWords,
 } from '../server/pages.ts'
 import { skeletonOf } from '../server/skeleton.ts'
 import { fixture } from './fixtures.ts'
@@ -91,6 +92,8 @@ describe('parseOrderList', () => {
       ['113-0000011-0000011', '2026-03-09', 1247, 'delivered'],
       ['113-0000012-0000012', '2026-03-08', 618, 'delivered'],
       ['113-0000013-0000013', '2026-03-07', 1866, 'delivered'],
+      // Status words the reader doesn't know: read all the same, its status unknown.
+      ['113-0000014-0000014', '2026-03-06', 420, 'unknown'],
     ])
     // A "0.5" badge is a thing sold by weight: one line, no count.
     expect(list?.orders[0]?.items.map((i) => [i.asin, i.quantity])).toEqual([
@@ -102,9 +105,37 @@ describe('parseOrderList', () => {
     // the card is kept with no product, for its details page to name.
     expect(list?.orders[1]?.items.map((i) => i.asin)).toEqual(['B0EXGRAPE1'])
     expect(list?.orders[2]?.items).toEqual([])
-    expect(list?.unread).toEqual([
-      { reason: 'status', orderId: '113-0000014-0000014', day: '2026-03-06' },
-    ])
+    expect(list?.unread).toEqual([])
+    // Its first line's words, masked for the log: a capital word after the first is `*`.
+    expect(list?.newWords).toEqual([{ orderId: '113-0000014-0000014', words: 'example * *' }])
+    // No name, no id: lower case, each digit a #, no sign, at most 40 characters.
+    expect(statusWords('Ready 3:45 PM — Fresh-Example, Zone 7!')).toBe('ready # ## * * * * #')
+    expect(statusWords('Signed by: J. DOE')).toBe('signed by * *')
+    expect(statusWords('Delivered to (Jane), locker TBA123 and to:Jane')).toBe(
+      'delivered to * locker * and to *',
+    )
+  })
+
+  it('keeps the day a known shipment names when another is in new words (#1034)', () => {
+    const shipment = (status: string, asin: string) => `
+      <div class="delivery-box"><span class="delivery-box__primary-text">${status}</span>
+        <div class="item-box"><a href="/dp/${asin}">Example thing</a></div>
+      </div>`
+    const html = `<div class="js-yo-main-content"><div class="order-card">
+      <ul><li class="order-header__header-list-item">
+        <span class="a-text-caps">Order placed</span><span class="a-size-base">March 9, 2026</span>
+      </li><li class="order-header__header-list-item"><div class="yohtmlc-order-id">
+        <span class="a-color-secondary a-text-caps">Order #</span>
+        <span class="a-color-secondary">113-0000041-0000041</span>
+      </div></li></ul>
+      ${shipment('Arriving Friday', 'B0EXHIST01')}
+      ${shipment('Handed to Jane at locker TBA123', 'B0EXHIST02')}
+    </div></div>`
+    const list = parseOrderList(html, { today: TODAY, currency: 'USD' })
+    expect(
+      list?.orders.map((o) => [o.status, o.expectedDay, o.deliveredDay, o.items.length]),
+    ).toEqual([['unknown', '2026-03-13', null, 2]])
+    expect(list?.newWords.map((n) => n.words)).toEqual(['handed to * at locker *'])
   })
 
   it("reads Amazon's words for where a shipment stands, and the day they name", () => {
@@ -277,6 +308,15 @@ describe('parseSearch', () => {
       imageSrc: 'https://m.media-amazon.com/images/I/71exStand01._AC_UL320_.jpg',
     })
     expect(results[2]?.ratings).toBe(2300)
+    // A struck list price and a deal badge (#1040); a price per unit is no regular price.
+    expect(results.map((r) => [r.asin, r.listMinor, r.deal])).toEqual([
+      ['B0EXSPON01', null, null],
+      ['B0EXSTAND1', 1999, 'Limited time deal'],
+      ['B0EXSTAND2', null, null],
+      ['B0EXSTAND3', null, null],
+      ['B0EXSTAND4', null, null],
+    ])
+    expect(results[1]?.delivery).toBe('Delivery Example day')
     expect(parseSearch(fixture('changed.html'), 'USD')).toBeNull()
   })
 })

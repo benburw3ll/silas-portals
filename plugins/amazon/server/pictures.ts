@@ -2,8 +2,15 @@
 // Amazon's own picture host by core's own fetch (public files: no session, no cookie) and kept
 // through ctx.blobs, so the body never loads anything from Amazon. A failure leaves the picture
 // out; the next read tries again. Logs hold counts only, never an address or a product.
-import { IMAGE_BLOB_TYPES, type PluginContext } from '@silas/sdk'
+import {
+  IMAGE_BLOB_TYPES,
+  MAX_CHAT_PHOTO_CAPTION,
+  MAX_CHAT_PHOTOS,
+  type ChatPhoto,
+  type PluginContext,
+} from '@silas/sdk'
 import { pictureUrl } from './cart.ts'
+import { cutText } from './pages.ts'
 
 /** How a picture is fetched: the global fetch, or a test's stand-in. */
 export type FetchPicture = (url: string, init: RequestInit) => Promise<Response>
@@ -78,4 +85,28 @@ export async function keepPictures(
   }
   if (kept.size + failed > 0) ctx.log.info({ kept: kept.size, failed }, 'pictures kept')
   return kept
+}
+
+/**
+ * Kept pictures for the owner's chat (#1040), in order, each with its caption, at most
+ * MAX_CHAT_PHOTOS: the bytes come from the portal's own blobs, never from a fetched address. A
+ * picture that is gone, or isn't a JPEG or a PNG (the chat's two kinds), is left out.
+ */
+export async function chatPhotosOf(
+  ctx: PluginContext,
+  wanted: readonly { image: string | null; caption: string }[],
+): Promise<ChatPhoto[]> {
+  const out: ChatPhoto[] = []
+  for (const { image, caption } of wanted) {
+    if (out.length >= MAX_CHAT_PHOTOS) break
+    if (image === null) continue
+    const blob = await ctx.blobs.get(image).catch(() => null)
+    if (blob === null || (blob.type !== 'image/jpeg' && blob.type !== 'image/png')) continue
+    out.push({
+      type: blob.type,
+      data: Buffer.from(blob.data).toString('base64'),
+      caption: cutText(caption, MAX_CHAT_PHOTO_CAPTION),
+    })
+  }
+  return out
 }

@@ -83,6 +83,19 @@ describe('amazon.shop', () => {
       ['B0EXSTAND4', 849, 4.1, 87],
     ])
     expect(wish?.candidates.every((c) => c.image !== null)).toBe(true)
+    // The struck price, the deal badge and the delivery line (#1040); the second card has none.
+    expect(wish?.candidates.map((c) => [c.listPrice?.minor ?? null, c.deal, c.delivery])).toEqual([
+      [1999, 'Limited time deal', 'Delivery Example day'],
+      [null, null, null],
+    ])
+    // Answering Silas, the kept pictures go to the chat, each with its number, name and price.
+    expect(out.chatPhotos?.map((p) => [p.type, p.caption])).toEqual([
+      ['image/png', '1. Example Aluminium Phone Stand, Adjustable · $12.99'],
+      ['image/png', '2. Example Mini Phone Stand, 2 Pack · $8.49'],
+    ])
+    expect(Buffer.from(out.chatPhotos?.[0]?.data ?? '', 'base64')).toEqual(Buffer.from(PNG))
+    expect((await run(wishes, {}, fake.ctx)).chatPhotos).toHaveLength(2)
+    expect((await run(wishes, { via: 'widget' }, fake.ctx)).chatPhotos).toBeUndefined()
     expect(fake.fetched).toEqual(['https://www.amazon.com/s?k=phone+stand'])
     expect(pictures.every((u) => u.startsWith('https://m.media-amazon.com/images/I/'))).toBe(true)
     // The cart has no link until the owner confirms.
@@ -160,7 +173,12 @@ describe('amazon.wishPick and amazon.basketConfirm', () => {
     expect(basketConfirm.automatable).toBe(false)
     expect(basketConfirm.risk).toBe('money')
     expect(manifest.master?.may?.['amazon.basketConfirm']).toBe('ask')
-    expect(manifest.master?.nudges ?? []).toEqual([])
+    // Its one nudge (amazon.priceRose, #1039) only sends a message; no check-in runs a command.
+    const nudges = manifest.master?.nudges ?? []
+    expect(nudges.some((n) => 'checkIn' in n)).toBe(false)
+    expect(
+      nudges.flatMap((n) => ('ladder' in n ? (n.ladder ?? []) : [])).map((s) => s.kind),
+    ).toEqual(['message'])
   })
 })
 

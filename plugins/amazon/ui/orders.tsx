@@ -1,14 +1,22 @@
 // Orders, by order and not by line: the day, the total, a status chip and the pictures; a row
 // opens its lines. An order Silas could not read from Amazon's page shows its day and "Not read",
 // and opens on Amazon. Chips filter All, Arriving, Delivered and Cancelled; a search finds orders
-// by a product's words; "Show more" reads the next 20, older than the last one shown.
+// by a product's words; "Show more" reads the next 20, older than the last one shown. Once Silas
+// reads back through older orders (#1038), one line says how far back they go.
 import { useOwner, useQuery } from '@silas/sdk/react'
 import { Button, Card, Chip } from '@silas/ui'
 import { useEffect, useState, type CSSProperties } from 'react'
-import { ORDER_FILTERS, orderList, updated, type Order } from '../contract.ts'
+import {
+  ORDER_FILTERS,
+  orderList,
+  overview,
+  updated,
+  type Order,
+  type Source,
+} from '../contract.ts'
 import { rowButton } from './arriving.tsx'
 import { openOnAmazon } from './basket.tsx'
-import { dayOf, money, STATUS_WORDS } from './format.ts'
+import { dateText, dayOf, money, STATUS_WORDS } from './format.ts'
 import { OrderDetails } from './order.tsx'
 import { Picture, Pictures } from './picture.tsx'
 import { grow, input, list, muted, numbers, useKept } from './shared.tsx'
@@ -37,7 +45,24 @@ const TONE: Record<string, 'good' | 'warn' | 'bad' | 'info' | 'neutral'> = {
 const pressed = (on: boolean): CSSProperties =>
   on ? { borderColor: 'var(--wb-text)', fontWeight: 600 } : {}
 
+/**
+ * How far back the orders go: "Orders back to March 2025, still reading older ones", or without
+ * the reading once it ended; null before Silas began reading older orders.
+ */
+export function historyLine(
+  history: Source['history'],
+  timeZone: string | undefined,
+): string | null {
+  if (history === undefined) return null
+  if (history.backTo === null) return history.reading ? 'Reading your older orders…' : null
+  const month = dateText(history.backTo, timeZone, { month: 'long', year: 'numeric' })
+  return `Orders back to ${month}${history.reading ? ', still reading older ones' : ''}`
+}
+
 export function OrdersCard() {
+  const timeZone = useOwner()?.timeZone
+  const view = useQuery(overview, {}, { refreshOn: [updated] })
+  const back = historyLine(view.data?.source.history, timeZone)
   const [filter, setFilter] = useState<Filter>('all')
   const [text, setText] = useState('')
   const [query, setQuery] = useState('')
@@ -51,6 +76,11 @@ export function OrdersCard() {
   }
   return (
     <Card title="Orders">
+      {back !== null && (
+        <p style={{ ...muted, margin: '0 0 8px' }} data-testid="amazon-history">
+          {back}
+        </p>
+      )}
       <div
         style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}
         role="group"

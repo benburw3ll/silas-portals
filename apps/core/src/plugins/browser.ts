@@ -21,6 +21,13 @@
 // whose hello says it can (OPEN_PROTOCOL); with none connected yet it waits, one at a time, for
 // 15 minutes, and goes right after the next hello unless that hello already allows the site. It
 // opens nothing but the extension's own page and grants nothing.
+//
+// One browser holds the link (#1033). Every browser of the owner's Windows user reaches the same
+// native host and token, so the extension in a second one (Edge beside Chrome, another profile)
+// connects too. The first to connect holds the link until it goes away; another is told why
+// (`link`, `holder: false`) and closed, and its host tries again each minute, unless its hello
+// allows every site the holder allows and more: then it takes the link once. Only the holder is
+// asked, and only what it says is kept and shown.
 import { randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
@@ -63,6 +70,15 @@ export const OPEN_WAIT_MS = 15 * 60_000
 
 /** What `open(host)` did: sent now, waiting for the extension, or waiting for its Reload. */
 export type OpenResult = 'sent' | 'waiting' | 'too-old'
+
+/** Why core refused a connection (#1033): another browser holds the link. */
+export type LinkRefusal = 'another-browser'
+
+/**
+ * How long a refused connection has to say hello before it is closed: its version is all core
+ * reads of it, so one older than this build's is told to reload and comes back able to say why.
+ */
+export const REFUSED_HELLO_MS = 5_000
 
 const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
@@ -142,18 +158,30 @@ type RefusedCode = Extract<FromExtension, { type: 'refused' }>['code']
 /**
  * What core sends the extension: a fetch (`ask`), a drawn read (`draw`, which an extension from
  * before ADR-0052 ignores rather than fetches), to reload itself when a newer one is staged, or
- * to show its own page for one declared site (`open`, ADR-0053: the owner's Allow is there).
+ * to show its own page for one declared site (`open`, ADR-0053: the owner's Allow is there). And,
+ * as it connects, whether this browser holds the link (`link`, #1033): the holder hears `true`, a
+ * second browser `false` with the reason, then the socket closes. An older extension ignores
+ * `link` (no protocol is needed for it: it asks nothing of the extension).
  */
 export type ToExtension =
   | { type: 'ask'; id: string; url: string }
   | { type: 'draw'; id: string; url: string; ready: string | null; gone: string | null }
   | { type: 'reload' }
   | { type: 'open'; host: string }
+  | { type: 'link'; holder: true }
+  | { type: 'link'; holder: false; reason: LinkRefusal }
 
 /** The extension's end, as the socket route gives it. */
 export interface ExtensionLink {
   send(message: ToExtension): void
+  /** Closes it: another browser holds the link, or took it (#1033). */
   close(): void
+}
+
+/** What the socket hands each message to, and what it calls when the socket closes. */
+export interface LinkHandle {
+  receive: (raw: string) => void
+  detach: () => void
 }
 
 /** One fetch or drawn read, for the audit: no path, no query, no page. */
@@ -292,6 +320,19 @@ export function stayedOn(finalUrl: string, host: string): boolean {
   }
 }
 
+/**
+ * A hello's version and sites, or null for any other message: all core reads of a refused
+ * connection, to compare its sites with the holder's and tell an older one to reload.
+ */
+function helloOf(raw: string): { version: string; allowed: readonly string[] } | null {
+  try {
+    const message = FromExtension.parse(JSON.parse(raw))
+    return message.type === 'hello' ? { version: message.version, allowed: message.allowed } : null
+  } catch {
+    return null
+  }
+}
+
 /** -1, 0 or 1, comparing dotted versions such as "0.1.2" by number. */
 export function compareVersions(a: string, b: string): number {
   const pa = a.split('.').map(Number)
@@ -348,6 +389,8 @@ export class BrowserService implements BrowserSource {
   #drawn: readonly string[] = []
   #paused = false
   #lastSeen: number | null = null
+  /** How many connections were refused while this holder held the link (#1033): a count only. */
+  #refused = 0
   /** The one `open` waiting for the extension, until when (ADR-0053). */
   #opening: { host: string; until: number } | null = null
   readonly #pending = new Map<string, Pending>()
@@ -427,20 +470,24 @@ export class BrowserService implements BrowserSource {
   }
 
   /**
-   * An extension connected: it takes over from any other (one at a time). Answers what the
-   * socket hands each message to, and what it calls when the socket closes.
+   * An extension connected. The first to connect holds the link until it goes away, and hears so
+   * (#1033; one link per Windows user, ADR-0051); one that connects while another holds it is
+   * refused (#refuse), unless its hello allows more sites. Answers what the socket hands each
+   * message to, and what it calls when the socket closes.
    */
-  attach(link: ExtensionLink): { receive: (raw: string) => void; detach: () => void } {
-    const old = this.#link
+  attach(link: ExtensionLink): LinkHandle {
+    return this.#link === null ? this.#hold(link) : this.#refuse(link)
+  }
+
+  /** `link` holds the link now, and hears so; until its hello it is taken to fetch only. */
+  #hold(link: ExtensionLink): LinkHandle {
     this.#link = link
+    this.#refused = 0
     // Until this one says hello, it is taken to be one that only fetches.
     this.#version = null
     this.#protocol = 1
     this.#drawn = []
-    if (old !== null) {
-      this.#failAll('away', 'Another browser connection took over.')
-      old.close()
-    }
+    link.send({ type: 'link', holder: true })
     this.#log.info({}, 'browser extension connected')
     return {
       receive: (raw) => {
@@ -450,9 +497,90 @@ export class BrowserService implements BrowserSource {
         if (this.#link !== link) return
         this.#link = null
         this.#failAll('away', 'The browser went away.')
-        this.#log.info({}, 'browser extension went away')
+        this.#log.info({ refused: this.#refused }, 'browser extension went away')
       },
     }
+  }
+
+  /**
+   * Another browser holds the link: this one hears why and waits for its hello. A hello that
+   * allows every site the holder allows and more takes the link once (#handOver): the browser the
+   * owner allowed sites in, say, after a second one with nothing allowed connected first. Any
+   * other is closed, and its host tries again in a minute: it is sent nothing of the holder's, and
+   * nothing it says is kept, shown or logged. Core reads only its hello's sites, to compare them,
+   * and version, so one older than this build's is told to reload (and comes back able to say why
+   * in its menu). Without a hello in REFUSED_HELLO_MS it is closed anyway. The log has the first
+   * refusal while one browser holds the link, and the count when it goes.
+   */
+  #refuse(link: ExtensionLink): LinkHandle {
+    link.send({ type: 'link', holder: false, reason: 'another-browser' })
+    this.#refused += 1
+    if (this.#refused === 1) this.#log.info({}, 'another browser was refused the link')
+    let open = true
+    let held: LinkHandle | null = null
+    const end = () => {
+      if (!open) return
+      open = false
+      clearTimeout(timer)
+      link.close()
+    }
+    const timer = setTimeout(end, REFUSED_HELLO_MS)
+    timer.unref()
+    return {
+      receive: (raw) => {
+        if (held !== null) {
+          held.receive(raw)
+          return
+        }
+        if (!open) return
+        const hello = helloOf(raw)
+        if (hello === null) return
+        if (this.#link === null || this.#allowsMore(hello.allowed)) {
+          open = false
+          clearTimeout(timer)
+          held = this.#handOver(link)
+          // Its hello is the holder's word now.
+          held.receive(raw)
+          return
+        }
+        if (this.#staged !== null && compareVersions(hello.version, this.#staged) < 0) {
+          link.send({ type: 'reload' })
+        }
+        end()
+      },
+      detach: () => {
+        open = false
+        clearTimeout(timer)
+        held?.detach()
+      },
+    }
+  }
+
+  /**
+   * Whether a refused hello's sites hold every site the holder allows and at least one more. A
+   * holder that has not said hello yet allows none. Equal or fewer: the first keeps the link.
+   */
+  #allowsMore(allowed: readonly string[]): boolean {
+    const theirs = new Set(allowed)
+    const holders = this.#version === null ? [] : this.#allowed
+    return holders.every((h) => theirs.has(h)) && [...theirs].some((h) => !holders.includes(h))
+  }
+
+  /**
+   * Hands the link to `link` (#1033): the holder hears it no longer holds it, its asks fail as
+   * `away`, and it is closed; its host tries again in a minute, and is refused while it allows
+   * less. With the holder already gone, `link` simply takes the link.
+   */
+  #handOver(link: ExtensionLink): LinkHandle {
+    const old = this.#link
+    if (old !== null) {
+      this.#link = null
+      old.send({ type: 'link', holder: false, reason: 'another-browser' })
+      this.#failAll('away', 'A browser that allows more sites took the link.')
+      old.close()
+      this.#log.info({ refused: this.#refused }, 'a browser that allows more sites took the link')
+    }
+    return this.#hold(link)
   }
 
   #receive(link: ExtensionLink, raw: string): void {

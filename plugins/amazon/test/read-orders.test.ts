@@ -180,8 +180,9 @@ describe('amazon.readOrders', () => {
     const UFPO = fixture('order-details-ufpo.html')
     const fake = grocery(NOW, { '113-0000013-0000013': UFPO })
     await readJob(fake.ctx)
-    // Order 13's card named no product; its details page did. 11 and 12's pages failed, and 14's
-    // card is in words the reader doesn't know: each a row with its day and its link.
+    // Order 13's card named no product; its details page did. 11, 12 and 14's pages failed (14's
+    // card is in status words the reader doesn't know, read all the same): each a row with its
+    // day and its link.
     const list = await run(orderList, {}, fake.ctx)
     expect(list.orders.map((o) => [o.orderId, o.day, o.read, o.items.length])).toEqual([
       ['113-0000011-0000011', '2026-03-09', false, 0],
@@ -208,9 +209,13 @@ describe('amazon.readOrders', () => {
     ])
     // One reason word per order left out, and nothing of the pages.
     expect(said.filter((l) => l.msg === 'order not read').map((l) => l.fields)).toEqual([
-      { step: 'list', reason: 'status' },
       { step: 'details', reason: 'details-failed' },
       { step: 'details', reason: 'details-failed' },
+      { step: 'details', reason: 'details-failed' },
+    ])
+    // Order 14's new status words, masked: one line, never its id, a name or a price.
+    expect(said.filter((l) => l.msg === 'order status unknown').map((l) => l.fields)).toEqual([
+      { step: 'list', reason: 'status-unknown', words: 'example * *' },
     ])
     for (const value of ['113-', 'Example', 'B0EX', 'Zorbulon']) {
       expect(JSON.stringify(said)).not.toContain(value)
@@ -232,6 +237,32 @@ describe('amazon.readOrders', () => {
       '113-0000012-0000012',
       '113-0000014-0000014',
     ])
+  })
+
+  it('reads an order whose status words are new, its status unknown, and moves it on later (#1034)', async () => {
+    const ID = '113-0000014-0000014'
+    const page = fixture('orders-grocery.html')
+    const ufpo = fixture('order-details-ufpo.html').replaceAll('113-0000013-0000013', ID)
+    const grocery = (at: Date, list: string) =>
+      home(
+        at,
+        browser(list, (url) => (url === details(ID) ? ufpo : null)),
+      )
+    const statusOf = async (ctx: PluginContext) =>
+      (await run(orderAction, { orderId: ID }, ctx)).order
+    const first = grocery(NOW, page)
+    await readJob(first.ctx)
+    const read = await statusOf(first.ctx)
+    expect([read?.status, read?.items.length]).toEqual(['unknown', 3])
+    // A later read in words the reader knows moves it on, as any order.
+    const came = page.replace('>Being packed by Example Store<', '>Delivered March 7<')
+    const later = grocery(new Date(NOW.getTime() + HOUR), came)
+    await readJob(later.ctx)
+    expect((await statusOf(later.ctx))?.status).toBe('delivered')
+    // New words again say nothing new of an order whose status is known.
+    const again = grocery(new Date(NOW.getTime() + 2 * HOUR), page)
+    await readJob(again.ctx)
+    expect((await statusOf(again.ctx))?.status).toBe('delivered')
   })
 
   it('shares one read between the hourly job and a Refresh at the same time (#1031)', async () => {

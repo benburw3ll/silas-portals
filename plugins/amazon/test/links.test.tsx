@@ -77,8 +77,11 @@ const wish = (url: string | null): Wish => ({
       asin: 'B0TESTLMP1',
       name: 'Example Clamp Desk Lamp',
       price: { minor: 2499, currency: 'USD' },
+      listPrice: null,
+      deal: null,
       rating: 4.4,
       ratings: 210,
+      delivery: null,
       image: null,
       url,
     },
@@ -141,6 +144,8 @@ afterEach(() => {
   client?.close()
   vi.useRealTimers()
   vi.restoreAllMocks()
+  // The tab last chosen is kept for the window (#1041): each test starts on Shop.
+  localStorage.clear()
 })
 
 function show(open: Wish) {
@@ -207,6 +212,7 @@ describe('a product in the Amazon body', () => {
   it('opens a Buy again product’s page, and Add stays its own button', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const mock = show(wish(null))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Buy again' }))
     const link = await linkTo('Synthetic kettle descaler', page('B0TESTKET1'))
     fireEvent.click(link)
     expect(open).toHaveBeenCalledWith(page('B0TESTKET1'), '_blank', 'noopener')
@@ -239,6 +245,7 @@ describe('a product in the Amazon body', () => {
   it('opens the page of an order’s line, not the order’s', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     show(wish(null))
+    fireEvent.click(await screen.findByRole('tab', { name: /^Orders/ }))
     const list = await screen.findByRole('list', { name: 'Arriving' })
     fireEvent.click(within(list).getByRole('button', { expanded: false }))
     const lines = await screen.findByRole('list', { name: 'Order 111-0000007-0000007' })

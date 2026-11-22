@@ -76,7 +76,7 @@ export function browserSocketRoutes(
                 if (ws.readyState === 1) ws.send(JSON.stringify(message))
               },
               close: () => {
-                ws.close(1000, 'replaced')
+                ws.close(1000, 'another browser holds the link')
               },
             })
           },

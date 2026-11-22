@@ -2,7 +2,8 @@
 // with `?host=<site>` (core's `open`, ADR-0053) it shows that one site: what Silas may do there, a
 // big Allow (the browser's own prompt, from that click), then the drawn switch when a portal reads
 // the site drawn, and "You can close this tab". While the owner paused the extension, both say so
-// at their top, with Resume reading as the main button (#1031). This file holds the words, the
+// at their top, with Resume reading as the main button (#1031); while another browser holds the
+// link, both say so and how to move it here (#1033). This file holds the words, the
 // one-site page and the popup's order as data, with no chrome.* and no DOM, so the tests run it in
 // Node; popup.ts draws it.
 
@@ -18,6 +19,8 @@ export interface HostRow {
 /** The worker's answer to the page's `view`. */
 export interface View {
   connected: boolean
+  /** Another browser holds the link (#1033): core refused this one, which tries each minute. */
+  elsewhere?: boolean
   paused: boolean
   hosts: HostRow[]
 }
@@ -33,6 +36,13 @@ export const STARTING = 'The extension is starting, try again.'
 /** The page's line while no core answers: where the link is made. */
 export const NOT_LINKED =
   'Not linked yet: press Connect in a portal’s Set-up (the Amazon portal’s, say), or Link a browser on the hub’s Settings page.'
+
+/**
+ * The page's line while another browser holds the link (#1033): Silas reads through one browser
+ * at a time, the first to connect, and how to move it here.
+ */
+export const HELD_ELSEWHERE =
+  'Another browser holds the link: Silas reads through one browser at a time. To read through this one, turn Silas Portals off on the other browser’s extensions page, or quit that browser; this one takes the link within a minute.'
 
 /** The status line while linked: reading on, or (the paused notice says the rest) only linked. */
 export const LINKED_ON = 'Linked to Silas Portals. Reading is on.'
@@ -72,6 +82,7 @@ export function pauseControl(view: View): PauseControl {
 /** The popup's status line. */
 export function statusLine(view: View): string {
   if (!view.connected) return NOT_LINKED
+  if (view.elsewhere === true) return HELD_ELSEWHERE
   return view.paused ? LINKED : LINKED_ON
 }
 
@@ -150,7 +161,7 @@ export function hostPage(view: unknown, host: string): HostPage {
       paused,
     }
   }
-  const note = view.connected ? null : NOT_LINKED
+  const note = !view.connected ? NOT_LINKED : view.elsewhere === true ? HELD_ELSEWHERE : null
   if (!row.allowed) {
     return {
       kind: 'ask',

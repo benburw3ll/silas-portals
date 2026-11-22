@@ -5,7 +5,8 @@
 // ADR-0052). Core's `open` shows the extension's own page for one declared site (open.ts,
 // ADR-0053). A dropped connection is tried again every minute (alarms). It keeps no page and logs
 // nothing. Its own pages (the popup, or that page in a tab) are the only ones that may change a
-// switch (sender.ts).
+// switch (sender.ts). Core's `link` says whether this browser holds the link: while another one
+// does (#1033), the menu says so and the host tries core again each minute.
 import { BROWSER_HOSTS, DRAWN_HOSTS } from './hosts.gen.ts'
 import { drawer, drawnSites, prune, PROTOCOL, setSwitch, type DrawChrome } from './draw.ts'
 import { answerAsk, HOST_NAME, originOf } from './fetch.ts'
@@ -14,6 +15,8 @@ import { fromOwnPage } from './sender.ts'
 import { load, save } from './store.ts'
 
 let port: ChromePort | null = null
+/** Whether core said another browser holds the link (#1033), until it says this one does. */
+let elsewhere = false
 let paused = false
 let lastFetched: Record<string, string> = {}
 const browser: DrawChrome = chrome
@@ -48,7 +51,9 @@ function connect(): void {
   const p = chrome.runtime.connectNative(HOST_NAME)
   port = p
   p.onDisconnect.addListener(() => {
-    if (port === p) port = null
+    if (port !== p) return
+    port = null
+    elsewhere = false
   })
   p.onMessage.addListener((message) => {
     void onCoreMessage(p, message)
@@ -58,6 +63,11 @@ function connect(): void {
 
 async function onCoreMessage(p: ChromePort, message: unknown): Promise<void> {
   const type = (message as { type?: unknown } | null)?.type
+  if (type === 'link') {
+    // Whether this browser holds the link; a refused one's host tries again in a minute.
+    elsewhere = (message as { holder?: unknown }).holder === false
+    return
+  }
   if (type === 'reload') {
     // Not in the middle of a drawn read: a reload clears the ids of the tabs it must close.
     await drawn.whenIdle()
@@ -92,6 +102,7 @@ async function view() {
   const on = await drawnSites(browser, DRAWN_HOSTS)
   return {
     connected: port !== null,
+    elsewhere: port !== null && elsewhere,
     paused,
     hosts: BROWSER_HOSTS.map((host) => ({
       host,
