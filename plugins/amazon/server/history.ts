@@ -50,6 +50,12 @@ const MAX_PAGE = 200
 
 /** Where the walk is: the filter's name and year, the page, and whether (and why) it ended. */
 const Cursor = z.object({
+  /**
+   * 2 since the store's page numbers were read right (#1084): a cursor without it was left by a
+   * walk that skipped every year past its first page, so it doesn't parse and the walk starts again
+   * from the newest year.
+   */
+  v: z.literal(2),
   name: z
     .string()
     .regex(FILTER_NAME)
@@ -92,9 +98,13 @@ export const yearsBefore = (today: string, years: number): string =>
 const ended = (c: Cursor, years: number): boolean =>
   c.done === 'end' || (c.done === 'years' && years <= c.years)
 
-/** A list page's address: the store's own host, the filter's name and year, and the page. */
+/**
+ * A list page's address: the store's own host, the filter's name and year, and the page. The
+ * cursor counts pages as the pager shows them (from 1); the store's `page` value counts from 0
+ * (its pager links page 2 as `page=1`, seen on the real list on 2026-11-22, #1084).
+ */
 export const historyUrl = (store: string, c: Pick<Cursor, 'name' | 'filter' | 'page'>): string =>
-  `${ordersUrl(store)}?${new URLSearchParams({ [c.name]: c.filter, page: String(c.page) }).toString()}`
+  `${ordersUrl(store)}?${new URLSearchParams({ [c.name]: c.filter, page: String(c.page - 1) }).toString()}`
 
 /** How far back the orders go, as the overview's `source` says it. */
 export interface HistoryView {
@@ -174,6 +184,7 @@ export async function readHistory(
   let cursor = await cursorOf(ctx)
   if (cursor === null) {
     const begin = Cursor.safeParse({
+      v: 2,
       name: start.pager.name,
       filter: yearsOffered(start.pager)[0],
       page: 1,
@@ -239,6 +250,12 @@ export async function readHistory(
     await pageGood(ctx)
     // Another page than the one asked for: that year's pages aren't read as the walk thinks.
     const samePage = pager.page === null || pager.page === cursor.page
+    // Numbers only (#1084): a page the store answers with another number than asked is dropped.
+    if (!samePage) ctx.log.info({ asked: cursor.page, shown: pager.page }, 'history page not asked')
+    ctx.log.info(
+      { page: cursor.page, cards: list.orders.length + list.unread.length, next: pager.next },
+      'history page read',
+    )
     const older = (day: string | null) => day !== null && day < cutoff
     const reaches = list.orders.some((o) => older(o.day)) || list.unread.some((u) => older(u.day))
     const inRange: OrderList = {
