@@ -19,7 +19,7 @@ import { lineWrites } from './lines.ts'
 import { browserOrderWrites } from './orders.ts'
 import { parseOrderDetails, parseOrderList, type ListedOrder, type OrderDetails } from './pages.ts'
 import { keepPictures, type FetchPicture } from './pictures.ts'
-import { pageChanged, pageGood, readPage, STOP_TEXT, type ReadStop } from './reading.ts'
+import { linkState, pageChanged, pageGood, readPage, STOP_TEXT, type ReadStop } from './reading.ts'
 import { lines, orders } from './schema.ts'
 import type { Shop } from './shop.ts'
 import { closeSent } from './sent.ts'
@@ -130,7 +130,7 @@ export async function readOrders(
 ): Promise<OrdersRead> {
   const store = shop.store
   if (store === null) return nothing('No Amazon store is known yet.')
-  const link = await ctx.browser.state()
+  const link = await linkState(ctx)
   if (!link.linked) return nothing(STOP_TEXT['not-linked'])
   if (link.away) return nothing(STOP_TEXT.away)
   if (!link.allowed.includes(store)) return nothing(STOP_TEXT['host-not-allowed'])

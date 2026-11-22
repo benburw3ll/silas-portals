@@ -12,7 +12,7 @@ import { priceMoved } from '../contract.ts'
 import { buyAgainUrl, currencyOf } from './cart.ts'
 import { parseBuyAgain, type BuyAgainProduct } from './pages.ts'
 import { keepPictures, type FetchPicture } from './pictures.ts'
-import { pageChanged, pageGood, readPage, STOP_TEXT } from './reading.ts'
+import { linkState, pageChanged, pageGood, readPage, STOP_TEXT } from './reading.ts'
 import { lines, prices } from './schema.ts'
 import { isCancelled, type Shop } from './shop.ts'
 import { getState, stateWrite } from './state.ts'
@@ -109,7 +109,7 @@ export async function readPrices(
   if (store === null) return { pages: 0, why: 'No Amazon store is known yet.' }
   const today = ctx.dayOf()
   if ((await getState(ctx, PRICES_DAY)) === today) return { pages: 0, why: null }
-  const link = await ctx.browser.state()
+  const link = await linkState(ctx)
   if (!link.linked) return { pages: 0, why: STOP_TEXT['not-linked'] }
   if (link.away) return { pages: 0, why: STOP_TEXT.away }
   const currency = currencyOf(store)

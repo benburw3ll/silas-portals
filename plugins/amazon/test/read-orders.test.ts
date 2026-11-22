@@ -16,7 +16,7 @@ import {
   overview,
   refresh,
 } from '../contract.ts'
-import { amazonPlugin, DRAWN_STEP } from '../server/index.ts'
+import { amazonPlugin, DRAWN_STEP, SET_UP_STEP } from '../server/index.ts'
 import { STOP_TEXT } from '../server/reading.ts'
 import { basket, lines, orders, state, wishes } from '../server/schema.ts'
 import { loadShop } from '../server/shop.ts'
@@ -273,6 +273,21 @@ describe('amazon.readOrders', () => {
     expect(await storeWith([STORE])).toBe(STORE)
     expect(await storeWith([STORE, 'www.amazon.de'])).toBeNull()
     expect(await storeWith([])).toBeNull()
+  })
+
+  it('answers needs-setup, not a failure, where the process has no browser link at all', async () => {
+    // What cli doctor has with core stopped: asking the link throws.
+    const none = new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error('This core gives plugins no browser link.')
+        },
+      },
+    ) as never
+    const ctx: PluginContext = { ...fakeContext({ now: NOW, db }).ctx, browser: none }
+    expect(await plugin.status?.(ctx)).toEqual({ state: 'needs-setup', step: SET_UP_STEP })
+    expect((await loadShop(ctx)).store).toBeNull()
   })
 
   it('takes a list it does not know for a changed page, and keeps only its structure', async () => {

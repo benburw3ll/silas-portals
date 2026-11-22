@@ -8,6 +8,7 @@ import {
   isBrowserError,
   type BrowserErrorCode,
   type BrowserPage,
+  type BrowserState,
   type DrawnOptions,
   type PluginContext,
 } from '@silas/sdk'
@@ -28,9 +29,31 @@ export interface SourceView {
   attention: Attention | null
 }
 
+const NO_LINK: BrowserState = {
+  linked: false,
+  away: false,
+  allowed: [],
+  drawn: [],
+  extensionOld: false,
+  lastSeenAt: null,
+}
+
+/**
+ * The browser link's state, or "not linked" where this process has no link at all: `cli doctor`
+ * with core stopped builds the portals without one, and asking it throws. The portal's state
+ * check and every read of the shop start here, so neither fails for want of a link.
+ */
+export async function linkState(ctx: PluginContext): Promise<BrowserState> {
+  try {
+    return await ctx.browser.state()
+  } catch {
+    return NO_LINK
+  }
+}
+
 export async function sourceView(ctx: PluginContext, store: string | null): Promise<SourceView> {
   const [link, readAt, attention] = await Promise.all([
-    ctx.browser.state(),
+    linkState(ctx),
     readAtOf(ctx),
     attentionOf(ctx),
   ])
