@@ -1,6 +1,6 @@
 ---
 name: create-plugin
-description: How to build a Silas Portals plugin (plugins/<id>/ with a contract, server actions, events and jobs, a React widget and tests). Use whenever asked to add a widget, a plugin or a feature area.
+description: How to build a Silas Portals portal (a plugin - plugins/<id>/ with a contract, server actions, events and jobs, a React widget and tests). Use whenever asked to add a widget, a plugin, a portal or a feature area - I want a widget where..., make a widget for that, a new portal that..., an app inside Silas for tracking something, let Silas do X through a new portal - or to add an action, event, job, table or nudge to an existing portal, even if they don't name the skill. Not for only planning or filing a portal's stories (scribe), a body or console look pass with no server change (silas-console-designer) or Silas's own chat behaviour in core.
 ---
 
 # Create a plugin

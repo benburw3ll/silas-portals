@@ -1,0 +1,6 @@
+[
+  {"query":"what are some milestones or issues in our planning you think ive forgotten about that would be quick for an opus agent to do, give me the top 6","should_trigger":true},
+  {"query":"what other things did you find that are even older and forgotten and important to what we are doing now","should_trigger":true},
+  {"query":"take a step back and look at our planning to make sure what we are doing makes sense","should_trigger":true},
+  {"query":"is the newest build running on my computer","should_trigger":false}
+]
