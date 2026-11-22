@@ -6,7 +6,10 @@ import { access, readdir, readFile } from 'node:fs/promises'
 import { join, posix, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isNamedEvent } from '../../packages/sdk/src/event.ts'
-import { browserDrawnHostsProblems } from '../../packages/sdk/src/browser.ts'
+import {
+  browserActHostsProblems,
+  browserDrawnHostsProblems,
+} from '../../packages/sdk/src/browser.ts'
 import { browserHostsProblems } from '../../packages/sdk/src/manifest.ts'
 import { sceneProblems } from '../../packages/sdk/src/glance.ts'
 import { ACTION_RISKS, namesDeletion } from '../../packages/sdk/src/action.ts'
@@ -315,6 +318,7 @@ export interface LoadedPlugin {
     scene?: unknown
     browserHosts?: unknown
     browserDrawnHosts?: unknown
+    browserActHosts?: unknown
   }
   knows?: { dailyLine?: unknown } | null
   status?: unknown
@@ -403,6 +407,19 @@ export function browserDrawnHostsCheck(drawn: unknown, hosts: unknown): string[]
   }
   const declared = Array.isArray(hosts) ? hosts.filter((h) => typeof h === 'string') : []
   return browserDrawnHostsProblems(drawn, declared)
+}
+
+/**
+ * Problems with a manifest's `browserActHosts` (ADR-0054), when it has them: each one also in
+ * `browserDrawnHosts`, so an act is never wider than the drawn read the owner turned on.
+ */
+export function browserActHostsCheck(act: unknown, drawn: unknown): string[] {
+  if (act === undefined) return []
+  if (!Array.isArray(act) || !act.every((h) => typeof h === 'string')) {
+    return ['the manifest\'s "browserActHosts" must be a list of host names']
+  }
+  const declared = Array.isArray(drawn) ? drawn.filter((h) => typeof h === 'string') : []
+  return browserActHostsProblems(act, declared)
 }
 
 /** Problems with a manifest's `experimental` note, when it has one. */
@@ -599,6 +616,9 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(...browserHostsCheck(def.manifest?.browserHosts))
   problems.push(
     ...browserDrawnHostsCheck(def.manifest?.browserDrawnHosts, def.manifest?.browserHosts),
+  )
+  problems.push(
+    ...browserActHostsCheck(def.manifest?.browserActHosts, def.manifest?.browserDrawnHosts),
   )
   problems.push(...masterPresenceProblems(def))
   problems.push(...statusPresenceProblems(def))

@@ -170,20 +170,37 @@ export function browserHostProblem(host: string): string | null {
   return null
 }
 
-/** Problems with a manifest's `browserDrawnHosts`: each one of its `browserHosts`, once. */
-export function browserDrawnHostsProblems(
-  drawn: readonly string[],
-  hosts: readonly string[],
+/** Problems with a list of hosts that must each be one of a wider list, once. */
+function subsetProblems(
+  field: string,
+  wider: string,
+  list: readonly string[],
+  of: readonly string[],
 ): string[] {
   const problems: string[] = []
   const seen = new Set<string>()
-  for (const host of drawn) {
-    if (!hosts.includes(host)) {
-      problems.push(`"${host}" in browserDrawnHosts isn't in browserHosts; declare it there too`)
+  for (const host of list) {
+    if (!of.includes(host)) {
+      problems.push(`"${host}" in ${field} isn't in ${wider}; declare it there too`)
     } else if (seen.has(host)) {
-      problems.push(`"${host}" is in browserDrawnHosts twice`)
+      problems.push(`"${host}" is in ${field} twice`)
     }
     seen.add(host)
   }
   return problems
 }
+
+/** Problems with a manifest's `browserDrawnHosts`: each one of its `browserHosts`, once. */
+export const browserDrawnHostsProblems = (
+  drawn: readonly string[],
+  hosts: readonly string[],
+): string[] => subsetProblems('browserDrawnHosts', 'browserHosts', drawn, hosts)
+
+/**
+ * Problems with a manifest's `browserActHosts` (ADR-0054): each one of its `browserDrawnHosts`,
+ * once, so an act is never wider than the drawn read the owner turned on.
+ */
+export const browserActHostsProblems = (
+  act: readonly string[],
+  drawn: readonly string[],
+): string[] => subsetProblems('browserActHosts', 'browserDrawnHosts', act, drawn)

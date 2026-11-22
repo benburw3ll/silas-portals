@@ -1,4 +1,8 @@
-import { browserDrawnHostsProblems, browserHostProblem } from './browser.ts'
+import {
+  browserActHostsProblems,
+  browserDrawnHostsProblems,
+  browserHostProblem,
+} from './browser.ts'
 import { isNamedEvent } from './event.ts'
 import { sceneProblems, type SceneDeclaration } from './glance.ts'
 import type { PortalMaster } from './master.ts'
@@ -45,6 +49,13 @@ export interface PluginManifest {
    * reading on for the site in the extension; it ships off.
    */
   browserDrawnHosts?: readonly string[]
+  /**
+   * Which of `browserDrawnHosts` the portal clicks and types on in the owner's browser
+   * (`ctx.browser.act`, ADR-0054): exact hosts, each one also in `browserDrawnHosts`. Nothing is
+   * clicked or typed until the owner turns "Let Silas click and type on this site" on for the
+   * site in the extension; it ships off. An act runs only in a chain the owner started.
+   */
+  browserActHosts?: readonly string[]
   /**
    * Set when the plugin depends on something unofficial that can break without notice (Ring's
    * private API): one sentence on why, shown wherever plugins are listed.
@@ -190,6 +201,7 @@ export function defineManifest(manifest: PluginManifest): PluginManifest {
     ...keptProblems(manifest.kept),
     ...browserHostsProblems(manifest.browserHosts ?? []),
     ...browserDrawnHostsProblems(manifest.browserDrawnHosts ?? [], manifest.browserHosts ?? []),
+    ...browserActHostsProblems(manifest.browserActHosts ?? [], manifest.browserDrawnHosts ?? []),
   ]
   if (problems.length > 0) throw new Error(`Plugin "${manifest.id}": ${problems.join('; ')}`)
   return manifest

@@ -32,6 +32,11 @@ export const manifest = defineManifest({
   // read after the browser drew it (ADR-0052): only once the owner turned on "Read pages after
   // the browser draws them" for the store's site in the extension. Every store, as above.
   browserDrawnHosts: STORE_HOSTS,
+  // After the owner's confirm, the portal fills the cart and takes it to checkout in the owner's
+  // browser (ADR-0054): only once the owner turned "Let Silas click and type on this site" on
+  // for the store, and only from the owner's own chain. It never presses a buy control: only the
+  // owner's Buy now places the order. Every store, as above.
+  browserActHosts: STORE_HOSTS,
   // The portal master (ADR-0025): what it knows, and every write ships as ask. It never buys:
   // the cart only becomes an add-to-cart link the owner confirms, opening Amazon's own page.
   // With many portals loaded core keeps each master's first 480 characters, cut at a line end,

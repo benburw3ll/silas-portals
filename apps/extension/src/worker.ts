@@ -6,9 +6,12 @@
 // ADR-0053). A dropped connection is tried again every minute (alarms). It keeps no page and logs
 // nothing. Its own pages (the popup, or that page in a tab) are the only ones that may change a
 // switch (sender.ts). Core's `link` says whether this browser holds the link: while another one
-// does (#1033), the menu says so and the host tries core again each minute.
-import { BROWSER_HOSTS, DRAWN_HOSTS } from './hosts.gen.ts'
-import { drawer, drawnSites, prune, PROTOCOL, setSwitch, type DrawChrome } from './draw.ts'
+// does (#1033), the menu says so and the host tries core again each minute. An `act`, `place` or
+// `release` (act.ts, ADR-0054) clicks and types in a tab of its own on a site the owner turned
+// "Let Silas click and type on this site" on for; one act, place or drawn read at a time.
+import { actingSites, actor, pruneActs, setActSwitch } from './act.ts'
+import { ACT_HOSTS, BROWSER_HOSTS, DRAWN_HOSTS } from './hosts.gen.ts'
+import { drawer, drawnSites, prune, PROTOCOL, setSwitch, type Gate } from './draw.ts'
 import { answerAsk, HOST_NAME, originOf } from './fetch.ts'
 import { opener } from './open.ts'
 import { fromOwnPage } from './sender.ts'
@@ -19,8 +22,19 @@ let port: ChromePort | null = null
 let elsewhere = false
 let paused = false
 let lastFetched: Record<string, string> = {}
-const browser: DrawChrome = chrome
-const drawn = drawer(browser, { declared: DRAWN_HOSTS, paused: () => paused })
+const browser = chrome
+const gate: Gate = { busy: false }
+const drawn = drawer(browser, { declared: DRAWN_HOSTS, paused: () => paused, gate })
+const acts = actor(browser, {
+  declared: ACT_HOSTS,
+  drawn: () => drawnSites(browser, DRAWN_HOSTS),
+  paused: () => paused,
+  gate,
+})
+
+/** The sites acting is on for now. */
+const actingNow = async () =>
+  actingSites(browser, ACT_HOSTS, await drawnSites(browser, DRAWN_HOSTS))
 const open = opener(chrome, { declared: BROWSER_HOSTS })
 
 /** The declared hosts the owner allowed in the browser's own prompt. */
@@ -41,6 +55,7 @@ async function tellState(type: 'hello' | 'state'): Promise<void> {
       : {}),
     allowed: await allowedHosts(),
     drawn: await drawnSites(browser, DRAWN_HOSTS),
+    acting: await actingNow(),
     paused,
   }
   port.postMessage(message)
@@ -69,7 +84,7 @@ async function onCoreMessage(p: ChromePort, message: unknown): Promise<void> {
     return
   }
   if (type === 'reload') {
-    // Not in the middle of a drawn read: a reload clears the ids of the tabs it must close.
+    // Not in the middle of a drawn read or an act: a reload clears the ids of the tabs it must close.
     await drawn.whenIdle()
     chrome.runtime.reload()
     return
@@ -77,6 +92,11 @@ async function onCoreMessage(p: ChromePort, message: unknown): Promise<void> {
   if (type === 'open') {
     // Its own page for one declared site; it answers nothing and grants nothing.
     await open(message)
+    return
+  }
+  if (type === 'act' || type === 'place' || type === 'release') {
+    // The act's answer, then the page it read, if it read one: the host sends it in pieces.
+    for (const out of (await acts.answer(message)) ?? []) p.postMessage(out)
     return
   }
   const answer =
@@ -96,10 +116,11 @@ async function onCoreMessage(p: ChromePort, message: unknown): Promise<void> {
   p.postMessage(answer)
 }
 
-/** What the popup shows: each declared host, allowed or not, and its drawn switch. */
+/** What the popup shows: each declared host, allowed or not, its drawn and its act switch. */
 async function view() {
   const allowed = await allowedHosts()
   const on = await drawnSites(browser, DRAWN_HOSTS)
+  const acting = await actingSites(browser, ACT_HOSTS, on)
   return {
     connected: port !== null,
     elsewhere: port !== null && elsewhere,
@@ -110,6 +131,8 @@ async function view() {
       lastFetchedAt: lastFetched[host] ?? null,
       drawnDeclared: DRAWN_HOSTS.includes(host),
       drawnOn: on.includes(host),
+      actDeclared: ACT_HOSTS.includes(host),
+      actOn: acting.includes(host),
     })),
   }
 }
@@ -130,6 +153,15 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     // The popup asked the browser for `scripting` in the owner's click before turning one on.
     if (m.type === 'drawn' && typeof m.host === 'string' && typeof m.on === 'boolean') {
       await setSwitch(browser, DRAWN_HOSTS, m.host, m.on)
+      // Acting is on only while drawn reading is: it goes with it, and so does a held checkout.
+      await pruneActs(browser, await drawnSites(browser, DRAWN_HOSTS))
+      await acts.expire()
+      await tellState('state')
+    }
+    // The third switch (ADR-0054): on only while drawn reading is on for the site.
+    if (m.type === 'acting' && typeof m.host === 'string' && typeof m.on === 'boolean') {
+      await setActSwitch(browser, ACT_HOSTS, await drawnSites(browser, DRAWN_HOSTS), m.host, m.on)
+      await acts.expire()
       await tellState('state')
     }
     reply(await view())
@@ -139,10 +171,17 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 
 chrome.permissions.onAdded.addListener(() => void tellState('state'))
 chrome.permissions.onRemoved.addListener(() => {
-  void prune(browser, DRAWN_HOSTS).then(() => tellState('state'))
+  void (async () => {
+    await prune(browser, DRAWN_HOSTS)
+    await pruneActs(browser, await drawnSites(browser, DRAWN_HOSTS))
+    await acts.expire()
+    await tellState('state')
+  })()
 })
 chrome.alarms.onAlarm.addListener(() => {
   connect()
+  // A held checkout past its 15 minutes is closed.
+  void acts.expire()
 })
 chrome.runtime.onStartup.addListener(() => {
   connect()
@@ -153,8 +192,9 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.alarms.create('reconnect', { periodInMinutes: 1 })
 
 void (async () => {
-  // A worker that died mid-read left its tab open: close it before anything else.
+  // A worker that died mid-read or mid-act left its tab open: close it before anything else.
   await drawn.sweep()
+  await acts.sweep()
   paused = await load('paused', false)
   lastFetched = await load('lastFetched', {})
   connect()

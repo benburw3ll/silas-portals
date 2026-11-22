@@ -1,7 +1,8 @@
 // What the extension's page says. Opened as the toolbar popup it lists every site; opened in a tab
 // with `?host=<site>` (core's `open`, ADR-0053) it shows that one site: what Silas may do there, a
 // big Allow (the browser's own prompt, from that click), then the drawn switch when a portal reads
-// the site drawn, and "You can close this tab". While the owner paused the extension, both say so
+// the site drawn, under it the act switch when a portal acts there (ADR-0054), and "You can close
+// this tab". While the owner paused the extension, both say so
 // at their top, with Resume reading as the main button (#1031); while another browser holds the
 // link, both say so and how to move it here (#1033). This file holds the words, the
 // one-site page and the popup's order as data, with no chrome.* and no DOM, so the tests run it in
@@ -14,6 +15,9 @@ export interface HostRow {
   lastFetchedAt: string | null
   drawnDeclared: boolean
   drawnOn: boolean
+  /** A portal clicks and types on this site (ADR-0054), and whether the owner let it. */
+  actDeclared?: boolean
+  actOn?: boolean
 }
 
 /** The worker's answer to the page's `view`. */
@@ -28,7 +32,14 @@ export interface View {
 /** The switch's words: what drawn reading is, in one sentence. */
 export const DRAWN_LABEL = 'Read pages after the browser draws them'
 export const DRAWN_SENTENCE =
-  'The extension opens the page in a background tab of its own, reads its text once the browser drew it and closes the tab; it still never clicks, types or posts.'
+  'The extension opens the page in a background tab of its own, reads its text once the browser drew it and closes the tab. Reading never clicks or types.'
+
+/** The third switch's words (ADR-0054): what acting is, and what is never done. */
+export const ACT_LABEL = 'Let Silas click and type on this site'
+export const ACT_SENTENCE =
+  'When you ask, Silas opens pages here in a tab of its own and clicks and types for you, such as filling your cart and taking it to checkout. It never types a password, code or card number, never changes a card or an address, and never presses buy, place order or one-click: only your own Buy now places an order.'
+/** Under the act switch while drawn reading is off for the site. */
+export const ACT_NEEDS_DRAWN = 'Turn on reading pages after the browser draws them first.'
 
 /** While the worker gives no answer (it is starting, or was just reloaded). */
 export const STARTING = 'The extension is starting, try again.'
@@ -144,6 +155,14 @@ export type HostPage =
       kind: 'allowed'
       title: string
       drawn: { on: boolean; label: string; sentence: string } | null
+      /** The act switch, when a portal acts on the site; usable only while drawn reading is on. */
+      act: {
+        on: boolean
+        label: string
+        sentence: string
+        usable: boolean
+        note: string | null
+      } | null
       done: string
       note: string | null
       paused: PausedNotice | null
@@ -168,7 +187,7 @@ export function hostPage(view: unknown, host: string): HostPage {
       title: `Allow Silas Portals on ${host}`,
       lines: [
         `Silas reads pages on ${host} with your sign-in, at a person’s pace, for the portal that asked.`,
-        'It never clicks, types, posts or buys.',
+        'Reading never clicks or types. Clicking and typing have a switch of their own, and no order is placed without your own Buy now.',
       ],
       allow: 'Allow',
       note,
@@ -181,8 +200,23 @@ export function hostPage(view: unknown, host: string): HostPage {
     drawn: row.drawnDeclared
       ? { on: row.drawnOn, label: DRAWN_LABEL, sentence: DRAWN_SENTENCE }
       : null,
+    act: actSwitch(row),
     done: 'You can close this tab.',
     note,
     paused,
+  }
+}
+
+/** The act switch of an allowed site, or null when no portal acts there (ADR-0054). */
+export function actSwitch(
+  row: HostRow,
+): { on: boolean; label: string; sentence: string; usable: boolean; note: string | null } | null {
+  if (row.actDeclared !== true) return null
+  return {
+    on: row.actOn === true,
+    label: ACT_LABEL,
+    sentence: ACT_SENTENCE,
+    usable: row.drawnOn,
+    note: row.drawnOn ? null : ACT_NEEDS_DRAWN,
   }
 }
