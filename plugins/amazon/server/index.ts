@@ -764,7 +764,7 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
    * amazon.updated when anything was written, and amazon.imported when lines were added or a
    * status moved, with the same payload as an import's.
    */
-  const orderRead = async (ctx: PluginContext): Promise<OrdersRead> => {
+  const orderReadOnce = async (ctx: PluginContext): Promise<OrdersRead> => {
     const shop = await loadShop(ctx)
     const read = await readOrders(ctx, shop, { fetchPicture, writeSkeleton })
     // A sent cart line no order answered in 14 days goes, whether or not the orders were read.
@@ -777,6 +777,75 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
     }
     return read
   }
+  /**
+   * One read of the orders at a time (#1031): Refresh during the hourly job, or two Refreshes,
+   * share the read that is running, so no order is written and no event sent twice.
+   */
+  let ordersReading: Promise<OrdersRead> | null = null
+  const orderRead = (ctx: PluginContext): Promise<OrdersRead> => {
+    ordersReading ??= orderReadOnce(ctx).finally(() => {
+      ordersReading = null
+    })
+    return ordersReading
+  }
+
+  /** Refresh: every read, each at the browser's pace. */
+  const refreshOnce = async (ctx: PluginContext) => {
+    let shop = await loadShop(ctx)
+    const before = await sourceOf(ctx, shop)
+    // Every read runs here, each at the browser's pace: the orders first (ADR-0052), then
+    // the wishes still waiting for a search, then today's prices.
+    let pages = 0
+    let note: string | null = !before.linked
+      ? STOP_TEXT['not-linked']
+      : before.away
+        ? STOP_TEXT.away
+        : before.paused
+          ? STOP_TEXT.paused
+          : null
+    // With drawn reading off, orders come from the export: the rest still reads.
+    let orderNote: string | null = null
+    if (note === null) {
+      const read = await orderRead(ctx)
+      pages += read.pages
+      orderNote = read.why
+      // A sign-in or a robot check stops everything: no other page goes to Amazon now.
+      if (read.why === STOP_TEXT['sign-in']) note = read.why
+      // What the orders added counts for the searches and today's prices.
+      if (read.written > 0) shop = await loadShop(ctx)
+    }
+    if (note === null) {
+      // The owner's press: the things still waiting for a search get it (#1019).
+      for (const w of await openWishes(ctx, shop.store)) {
+        if (w.state !== 'looking') continue
+        const done = await searchWish(ctx, w.id, shop.store, fetchPicture)
+        if (!done.searched) {
+          note = done.why
+          break
+        }
+        pages += 1
+      }
+    }
+    if (note === null) {
+      // Today's prices, when the daily read hasn't happened yet (#1020).
+      const read = await readPrices(ctx, shop, fetchPicture)
+      pages += read.pages
+      note = read.why
+    }
+    note ??= orderNote
+    if (pages === 0) note ??= 'Nothing new to read now.'
+    ctx.log.info({ pages }, 'refreshed')
+    return { pages, source: await sourceOf(ctx, shop), note }
+  }
+  /** One Refresh at a time: a second caller while it runs gets the same answer (#1031). */
+  let refreshing: ReturnType<typeof refreshOnce> | null = null
+  const refreshShared = (ctx: PluginContext): ReturnType<typeof refreshOnce> => {
+    refreshing ??= refreshOnce(ctx).finally(() => {
+      refreshing = null
+    })
+    return refreshing
+  }
+
   /**
    * The retired secrets are deleted once per start of core, at the portal's first state check:
    * core has no start hook for a portal without a service (ADR-0034), and the hub, the console
@@ -867,53 +936,7 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
         return { type: blob.type, data: Buffer.from(blob.data).toString('base64') }
       }),
 
-      implement(refresh, async (_input, ctx) => {
-        let shop = await loadShop(ctx)
-        const before = await sourceOf(ctx, shop)
-        // Every read runs here, each at the browser's pace: the orders first (ADR-0052), then
-        // the wishes still waiting for a search, then today's prices.
-        let pages = 0
-        let note: string | null = !before.linked
-          ? STOP_TEXT['not-linked']
-          : before.away
-            ? STOP_TEXT.away
-            : before.paused
-              ? STOP_TEXT.paused
-              : null
-        // With drawn reading off, orders come from the export: the rest still reads.
-        let orderNote: string | null = null
-        if (note === null) {
-          const read = await orderRead(ctx)
-          pages += read.pages
-          orderNote = read.why
-          // A sign-in or a robot check stops everything: no other page goes to Amazon now.
-          if (read.why === STOP_TEXT['sign-in']) note = read.why
-          // What the orders added counts for the searches and today's prices.
-          if (read.written > 0) shop = await loadShop(ctx)
-        }
-        if (note === null) {
-          // The owner's press: the things still waiting for a search get it (#1019).
-          for (const w of await openWishes(ctx, shop.store)) {
-            if (w.state !== 'looking') continue
-            const done = await searchWish(ctx, w.id, shop.store, fetchPicture)
-            if (!done.searched) {
-              note = done.why
-              break
-            }
-            pages += 1
-          }
-        }
-        if (note === null) {
-          // Today's prices, when the daily read hasn't happened yet (#1020).
-          const read = await readPrices(ctx, shop, fetchPicture)
-          pages += read.pages
-          note = read.why
-        }
-        note ??= orderNote
-        if (pages === 0) note ??= 'Nothing new to read now.'
-        ctx.log.info({ pages }, 'refreshed')
-        return { pages, source: await sourceOf(ctx, shop), note }
-      }),
+      implement(refresh, (_input, ctx) => refreshShared(ctx)),
 
       implement(usual, async ({ query, limit }, ctx) => {
         const shop = await loadShop(ctx)

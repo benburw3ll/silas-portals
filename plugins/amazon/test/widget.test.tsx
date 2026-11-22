@@ -621,6 +621,30 @@ describe('the Amazon Set-up (ADR-0053)', () => {
     })
   })
 
+  it('reads Amazon once when Set-up’s first read ends Set-up with the orders still unread (#1031)', async () => {
+    // Drawn reading is on in Set-up. The first read stops on the orders list, but its prices
+    // read set readAt: Set-up ends and the body mounts with the list never read.
+    const inSetup: Source = {
+      ...unlinked,
+      linked: true,
+      allowed: true,
+      drawn: true,
+      ordersAt: null,
+    }
+    const after: Source = { ...inSetup, readAt: '2026-06-12T09:00:00.000Z' }
+    let current: Overview = { ...stored, source: inSetup }
+    const { mock } = setupCore(() => current, linkView({ linked: true, connected: true }))
+    mock.handle(refresh, () => {
+      current = { ...stored, source: after }
+      return { pages: 1, source: after, note: 'The browser gave no answer in time.' }
+    })
+    show(mock)
+    // The body is up, past Set-up; give its own read the time it would take to start.
+    await screen.findByTestId('amazon-state')
+    await new Promise((done) => setTimeout(done, 100))
+    expect(mock.calls.filter((c) => c.action === 'amazon.refresh').length).toBe(1)
+  })
+
   it('offers Open Amazon when Amazon wants a sign-in, and reads nothing by itself', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const source = {

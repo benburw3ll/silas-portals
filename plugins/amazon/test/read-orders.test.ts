@@ -157,6 +157,16 @@ describe('amazon.readOrders', () => {
     for (const value of PRIVATE) expect(kept).not.toContain(value)
   })
 
+  it('shares one read between the hourly job and a Refresh at the same time (#1031)', async () => {
+    const fake = home(NOW)
+    await Promise.all([readJob(fake.ctx), run(refresh, {}, fake.ctx)])
+    // The list was read once, and every order was told once.
+    expect(fake.drawnReads).toEqual([LIST])
+    const told = topics(fake, 'amazon.ordered').map((p) => (p as { orderId: string }).orderId)
+    expect(told.length).toBeGreaterThan(0)
+    expect(new Set(told).size).toBe(told.length)
+  })
+
   it('reads one page an hour when nothing is new, and tells a delivery once', async () => {
     await readJob(home(NOW).ctx)
     const quiet = home(new Date(NOW.getTime() + HOUR))

@@ -273,6 +273,13 @@ function LoadSteps(props: {
 }
 
 /**
+ * The cores whose window already read the orders by itself: in Set-up's first read with drawn
+ * reading on, or from the body (#1031). Set-up's first read ends Set-up, the body mounts anew,
+ * and a guard kept in a component would let it read Amazon a second time.
+ */
+const ordersReadStarted = new WeakSet<object>()
+
+/**
  * The first read: once by itself when the store is allowed, then Read again after a stop. Not
  * while the extension is paused: the paused note says so, and the read starts once it resumes.
  */
@@ -281,12 +288,16 @@ function FirstRead({ data, host }: { data: Overview; host: string | null }) {
   const fired = useRef(false)
   const attention = data.source.attention
   const paused = data.source.paused
+  const drawn = data.source.drawn
+  const client = useCore()
   useEffect(() => {
     // Once per mount: a failure shows its words and waits for Read again, never a loop.
     if (fired.current || attention !== null || paused) return
     fired.current = true
+    // With drawn reading on, this read takes the orders too: the body won't read them again.
+    if (drawn) ordersReadStarted.add(client)
     run.mutate({})
-  }, [attention, paused, run])
+  }, [attention, paused, drawn, client, run])
   if (paused && run.isIdle) return null
   const note = run.error?.message ?? run.data?.note ?? null
   const signIn = attention === 'Sign in to Amazon in your browser'
@@ -405,6 +416,7 @@ export function OrdersSwitchNote({ data, inFold }: { data: Overview; inFold?: bo
   const run = useAction(refresh, { invalidates: [overview, arriving] })
   const on = host !== null && link.view.data?.live?.drawn?.includes(host) === true
   const read = useRef(false)
+  const client = useCore()
   useEffect(() => {
     if (!waiting) return undefined
     const stop = setTimeout(() => {
@@ -422,11 +434,13 @@ export function OrdersSwitchNote({ data, inFold }: { data: Overview; inFold?: bo
     run.mutate({})
   }, [shown, waiting, on, run])
   useEffect(() => {
-    // The switch is on and the list never read: once per mount, never again after a stop.
-    if (!due || read.current) return
+    // The switch is on and the list never read: once per window, never again after a stop,
+    // and not after Set-up's first read already took the orders.
+    if (!due || read.current || ordersReadStarted.has(client)) return
     read.current = true
+    ordersReadStarted.add(client)
     run.mutate({})
-  }, [due, run])
+  }, [due, client, run])
   if (!shown) {
     return inFold === true ? null : <OrdersReadLine run={run} attention={data.source.attention} />
   }
