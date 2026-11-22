@@ -185,17 +185,21 @@ function CopyLine({ label, text }: { label: string; text: string }) {
 function LoadSteps(props: {
   view: BrowserLinkView
   browser: LinkBrowser
+  /** Whether the guide opened from this body: else Open the guide is the step's button. */
+  opened: boolean
   onAgain: (browser?: LinkBrowser) => void
   busy: boolean
 }) {
   const { view, browser } = props
   const both = view.browsers?.chrome === true && view.browsers.edge
   const other: LinkBrowser = browser === 'chrome' ? 'edge' : 'chrome'
+  const name = browser === 'chrome' ? 'Chrome' : 'Edge'
   return (
     <>
       <p style={line}>
-        The guide opened in {browser === 'chrome' ? 'Chrome' : 'Edge'}. Load the Silas extension
-        there:
+        {props.opened
+          ? `The guide opened in ${name}. Load the Silas extension there:`
+          : `Load the Silas extension in ${name}:`}
       </p>
       <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4 }}>
         {CONNECT_STEPS.map((s, i) => (
@@ -212,12 +216,13 @@ function LoadSteps(props: {
       <p style={{ ...muted, margin: 0 }}>{CONNECT_WHY}</p>
       <div style={buttons}>
         <Button
+          variant={props.opened ? 'default' : 'primary'}
           disabled={props.busy}
           onClick={() => {
             props.onAgain(browser)
           }}
         >
-          Open the guide again
+          {props.opened ? 'Open the guide again' : 'Open the guide'}
         </Button>
         {both && (
           <button
@@ -415,13 +420,11 @@ export function SetupFold({ data, reload }: { data: Overview; reload?: () => voi
             <LoadSteps
               view={view}
               browser={shownIn}
-              busy={busy || link.busy}
+              opened={guideIn !== null}
+              busy={busy || link.busy || chosen === ''}
               onAgain={(b) => {
-                void press(async () => {
-                  const guide = await link.openGuide(b)
-                  setGuideIn(guide.opened)
-                  if (host !== null) await link.openExtension(host)
-                })
+                // As Connect: the store saved, the folder copied, the guide, the store's page.
+                connect(b)
               }}
             />
           ) : (
