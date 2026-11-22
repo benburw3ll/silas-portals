@@ -6,9 +6,10 @@
 // Where the data comes from: Amazon has no API for a shopper's own orders, so the owner imports
 // the "Your Orders" CSV from Amazon's "Request your data" export (amazon.import). With a browser
 // linked (ADR-0051), the owner's own browser fetches the pages that arrive whole (Buy Again,
-// search); the order pages don't, so orders come from the export until the owner decides how
-// those are read. The cart is never filled by the app: the basket becomes an Amazon add-to-cart
-// link, and the owner confirms on Amazon's own page. Nothing is ever bought here.
+// search, an order's details); the orders list is read after the browser drew it, once the
+// owner turned that on for the store's site (ADR-0052). The cart is never filled by the app: the
+// basket becomes an Amazon add-to-cart link, and the owner confirms on Amazon's own page.
+// Nothing is ever bought here.
 import { defineAction, defineEvent, EventId } from '@silas/sdk'
 import { z } from 'zod'
 
@@ -110,6 +111,14 @@ export const Source = z.object({
   allowed: z
     .boolean()
     .describe("Whether the owner allowed the store's site in the Silas extension."),
+  drawn: z
+    .boolean()
+    .describe(
+      "Whether the owner turned on reading pages after the browser draws them for the store's site: the orders list needs it (ADR-0052).",
+    ),
+  extensionOld: z
+    .boolean()
+    .describe('Whether the Silas extension in the browser is too old to read a drawn page.'),
   readAt: z.iso.datetime().nullable().describe('When a page was last read through the browser.'),
   attention: z
     .enum(['Sign in to Amazon in your browser', 'Amazon changed its pages'])
@@ -334,6 +343,8 @@ export const refresh = defineAction({
   }),
   mutates: true,
   automatable: false,
+  // The orders list, an order's details pages, searches and prices, each at a person's pace.
+  timeoutMs: 120_000,
 })
 
 export const orders = defineAction({
@@ -560,6 +571,32 @@ export const basketChanged = defineEvent({
     units: z.int().min(0),
     at: z.iso.datetime(),
   }),
+})
+
+export const ordered = defineEvent({
+  topic: 'amazon.ordered',
+  description:
+    "Sent once when the order reader first sees an order the owner placed since it began reading: its id, how many products and items it holds. Ids, counts and times only: amazon.orderList has the products' names.",
+  payload: z.object({
+    orderId: EventId.describe("Amazon's order id."),
+    items: z.int().min(0).describe('How many products the order holds.'),
+    units: z.int().min(0).describe('How many items in all.'),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})
+
+export const delivered = defineEvent({
+  topic: 'amazon.delivered',
+  description:
+    "Sent once when an order the owner placed since the reader began reading shows as delivered on Amazon's orders list: its id and how many products and items it held. Ids, counts and times only: amazon.orderList has the names.",
+  payload: z.object({
+    orderId: EventId.describe("Amazon's order id."),
+    items: z.int().min(0).describe('How many products the order held.'),
+    units: z.int().min(0).describe('How many items in all.'),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
 })
 
 export const priceMoved = defineEvent({

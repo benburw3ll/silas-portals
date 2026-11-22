@@ -26,6 +26,10 @@ export const manifest = defineManifest({
   // Amazon's own stores (ADR-0051): the owner's browser fetches the store's pages once the owner
   // linked it and allowed that store in the Silas extension. Nothing is read before that.
   browserHosts: STORE_HOSTS,
+  // The orders list fills its cards in with Amazon's own scripts after the page loads, so it is
+  // read after the browser drew it (ADR-0052): only once the owner turned on "Read pages after
+  // the browser draws them" for the store's site in the extension. Every store, as above.
+  browserDrawnHosts: STORE_HOSTS,
   // The portal master (ADR-0025): what it knows, and every write ships as ask. It never buys:
   // the cart only becomes an add-to-cart link the owner confirms, opening Amazon's own page.
   master: defineMaster({

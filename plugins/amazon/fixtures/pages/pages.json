@@ -1,0 +1,12 @@
+{
+  "https://www.amazon.com/your-orders/orders": {
+    "fetched": "orders-fetched.html",
+    "drawn": "orders-drawn.html"
+  },
+  "https://www.amazon.com/your-orders/order-details?orderID=113-0000001-0000001": "order-details-1.html",
+  "https://www.amazon.com/your-orders/order-details?orderID=113-0000002-0000002": "order-details-2.html",
+  "https://www.amazon.com/your-orders/order-details?orderID=113-0000003-0000003": "order-details-3.html",
+  "https://www.amazon.com/your-orders/order-details?orderID=113-0000004-0000004": "order-details-4.html",
+  "https://www.amazon.com/gp/buyagain": "buy-again.html",
+  "https://www.amazon.com/s": "search.html"
+}

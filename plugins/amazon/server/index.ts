@@ -2,9 +2,9 @@
 // usually buys, and the basket that becomes Amazon's add-to-cart link. Everything comes from ctx:
 // ctx.now(), ctx.dayOf(), ctx.emit(), ctx.db, ctx.secrets, ctx.blobs and ctx.browser. Core never
 // signs in to Amazon or holds its session: the owner's own browser fetches the pages that arrive
-// whole, when the owner linked it (ADR-0051), and the orders come from Amazon's own export until
-// the owner decides how the order pages are read. It never buys: the owner confirms the cart on
-// Amazon's own page.
+// whole, when the owner linked it (ADR-0051), and reads the orders list after drawing it once the
+// owner turned that on for the store's site (ADR-0052, order-read.ts); Amazon's export is the
+// history and the correction. It never buys: the owner confirms the cart on Amazon's own page.
 import {
   ActionError,
   defineCommand,
@@ -47,8 +47,10 @@ import {
   basketClear,
   basketConfirm,
   basketSet,
+  delivered,
   imported,
   importOrders,
+  ordered,
   orders,
   overview,
   priceMoved,
@@ -67,7 +69,8 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { amazonHost, CART_LIMIT, cartUrl, currencyOf, productUrl } from './cart.ts'
-import { parseOrderCsv, type ParsedLine, type ParseResult } from './csv.ts'
+import { parseOrderCsv, type ParseResult } from './csv.ts'
+import { lineWrites } from './lines.ts'
 import { productTerms, rankUsual, type Product } from './match.ts'
 import {
   arrivingCount,
@@ -77,6 +80,7 @@ import {
   listArriving,
   listOrders,
 } from './orders.ts'
+import { readOrders, type OrdersRead } from './order-read.ts'
 import { minorDigits } from './pages.ts'
 import { readPrices } from './prices.ts'
 import type { FetchPicture } from './pictures.ts'
@@ -93,6 +97,7 @@ import {
   toUsual,
   type Shop,
 } from './shop.ts'
+import { writeSkeletonFile, type WriteSkeleton } from './skeleton.ts'
 import { attentionOf, readAtOf } from './state.ts'
 import {
   OPEN_WISHES,
@@ -109,8 +114,14 @@ type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
 /** The two ways in (ADR-0051): the words of the portal's status while it has nothing yet. */
 export const SET_UP_STEP =
   "Link a browser on the hub's Settings page, or import Amazon's Your Orders export in the Amazon portal."
-/** What the actions that need orders say: orders come from the export for now. */
+/** What the actions that need orders say while the portal has none. */
 export const IMPORT_STEP = "Import Amazon's Your Orders export in the Amazon portal."
+/**
+ * The one step for reading orders from Amazon's own pages (ADR-0052): the owner's switch in the
+ * extension. Buy Again, search and prices work without it; orders then come from the export.
+ */
+export const DRAWN_STEP =
+  'Turn on “Read pages after the browser draws them” for your Amazon store in the Silas extension’s menu, or import Amazon’s Your Orders export.'
 
 /**
  * The secrets the retired mail source left (ADR-0051 supersedes ADR-0047), by their short
@@ -120,8 +131,6 @@ export const RETIRED_SECRETS = ['gmail-client', 'gmail-tokens'] as const
 
 /** The most of one product in the basket, as the contract allows. */
 const MAX_QUANTITY = 99
-/** Rows per insert on import: 12 columns each keeps a statement well under SQLite's 32,766 values. */
-const IMPORT_CHUNK = 500
 /** The most products the overview lists, and /amazon lists when the basket is empty. */
 const OVERVIEW_TOP = 10
 const COMMAND_TOP = 5
@@ -391,136 +400,6 @@ const toOrderLine = (
   deliveredDay: o?.deliveredDay ?? null,
   image: r.image,
 })
-
-// --- Writing order lines --------------------------------------------------------------------
-
-/** How strong a status from a lesser source is: a later read may move a line up, never down. */
-const RANK: Record<string, number> = { Ordered: 1, Shipped: 2, Cancelled: 3 }
-const stronger = (a: string | null, b: string | null): string | null =>
-  (RANK[b ?? ''] ?? 0) > (RANK[a ?? ''] ?? 0) ? b : a
-/** Whether a read's status moves a stored line: the same rule as the `browser` upsert's setWhere. */
-const movesUp = (stored: string | null, next: string | null): boolean =>
-  (next === 'Cancelled' && !['cancelled', 'canceled'].includes((stored ?? '').toLowerCase())) ||
-  (next === 'Shipped' && stored === 'Ordered')
-
-/**
- * The writes that store parsed order lines, one row per (order id, ASIN), how many are new and,
- * under `browser`, how many stored lines move to a stronger status (#963).
- * A line the contract couldn't show back is skipped, not stored.
- * - `export`: the export is the full record, so it overwrites every field of a line it names.
- * - `browser`: a page never overwrites: a product already stored keeps its stored name (a
- *   page's may be cut short), an order already stored keeps its time, and a stored line only
- *   moves up from Ordered to Shipped, or to Cancelled. No reader of the order pages uses it yet:
- *   that waits on the owner (ADR-0051, "Found on the first look").
- */
-const lineWrites = async (
-  ctx: PluginContext,
-  parsed: readonly ParsedLine[],
-  policy: 'export' | 'browser',
-) => {
-  if (parsed.length === 0) return { writes: [], added: 0, moved: 0, stored: 0, skipped: 0 }
-  const at = ctx.now().toISOString()
-  let skipped = 0
-  const fresh = new Map<string, typeof lines.$inferInsert>()
-  for (const l of parsed) {
-    const when = new Date(l.orderedAt)
-    if (
-      !Asin.safeParse(l.asin).success ||
-      l.orderId === '' ||
-      !Number.isInteger(l.quantity) ||
-      l.quantity < 1 ||
-      Number.isNaN(when.getTime())
-    ) {
-      skipped += 1
-      continue
-    }
-    const key = `${l.orderId}\u0000${l.asin}`
-    const prev = fresh.get(key)
-    if (policy === 'browser' && prev !== undefined) {
-      // The same line in two emails of one check: the first one's facts, the strongest status.
-      prev.status = stronger(prev.status ?? null, l.status)
-      if (prev.name === prev.asin && l.name.trim() !== '') prev.name = l.name.trim()
-      continue
-    }
-    const hasPrice = l.unitPriceMinor !== null && Number.isInteger(l.unitPriceMinor)
-    fresh.set(key, {
-      orderId: l.orderId,
-      asin: l.asin,
-      name: l.name.trim() === '' ? l.asin : l.name.trim(),
-      quantity: l.quantity,
-      unitPriceMinor: hasPrice ? l.unitPriceMinor : null,
-      currency: hasPrice ? l.currency : null,
-      status: l.status,
-      website: l.website,
-      orderedAt: when.toISOString(),
-      day: ctx.dayOf(when),
-      source: policy,
-      createdAt: at,
-      updatedAt: at,
-    })
-  }
-  const known = await ctx.db
-    .select({
-      orderId: lines.orderId,
-      asin: lines.asin,
-      name: lines.name,
-      orderedAt: lines.orderedAt,
-      day: lines.day,
-      status: lines.status,
-    })
-    .from(lines)
-  const had = new Map(known.map((k) => [`${k.orderId}\u0000${k.asin}`, k.status]))
-  if (policy === 'browser') {
-    const named = new Map<string, { name: string; at: string }>()
-    const placed = new Map<string, { orderedAt: string; day: string }>()
-    for (const k of known) {
-      const n = named.get(k.asin)
-      if (n === undefined || k.orderedAt > n.at)
-        named.set(k.asin, { name: k.name, at: k.orderedAt })
-      if (!placed.has(k.orderId)) placed.set(k.orderId, { orderedAt: k.orderedAt, day: k.day })
-    }
-    for (const row of fresh.values()) {
-      row.name = named.get(row.asin)?.name ?? row.name
-      const order = placed.get(row.orderId)
-      if (order !== undefined) Object.assign(row, order)
-    }
-  }
-  const added = [...fresh.keys()].filter((k) => !had.has(k)).length
-  const moved =
-    policy === 'browser'
-      ? [...fresh].filter(
-          ([k, row]) => had.has(k) && movesUp(had.get(k) ?? null, row.status ?? null),
-        ).length
-      : 0
-  const rows = [...fresh.values()]
-  const writes: BatchItem<'sqlite'>[] = []
-  for (let i = 0; i < rows.length; i += IMPORT_CHUNK) {
-    const insert = ctx.db.insert(lines).values(rows.slice(i, i + IMPORT_CHUNK))
-    writes.push(
-      policy === 'export'
-        ? insert.onConflictDoUpdate({
-            target: [lines.orderId, lines.asin],
-            set: {
-              name: sql`excluded.name`,
-              quantity: sql`excluded.quantity`,
-              unitPriceMinor: sql`excluded.unit_price_minor`,
-              currency: sql`excluded.currency`,
-              status: sql`excluded.status`,
-              website: sql`excluded.website`,
-              orderedAt: sql`excluded.ordered_at`,
-              day: sql`excluded.day`,
-              updatedAt: sql`excluded.updated_at`,
-            },
-          })
-        : insert.onConflictDoUpdate({
-            target: [lines.orderId, lines.asin],
-            set: { status: sql`excluded.status`, updatedAt: sql`excluded.updated_at` },
-            setWhere: sql`(excluded.status = 'Cancelled' and lower(coalesce(${lines.status}, '')) not in ('cancelled', 'canceled')) or (excluded.status = 'Shipped' and ${lines.status} = 'Ordered')`,
-          }),
-    )
-  }
-  return { writes, added, moved, stored: rows.length, skipped }
-}
 
 // --- Shopping (#1019) -----------------------------------------------------------------------
 
@@ -853,7 +732,13 @@ export const forgetRetiredSecrets = async (ctx: PluginContext): Promise<string[]
  */
 const portalStatus = async (ctx: PluginContext): Promise<PortalStatus> => {
   if ((await hasOrders(ctx)) || (await readAtOf(ctx)) !== null) return READY
-  return needsSetup((await attentionOf(ctx)) ?? SET_UP_STEP)
+  const attention = await attentionOf(ctx)
+  if (attention !== null) return needsSetup(attention)
+  // A browser linked with the store allowed, but drawn reading off: the one step left for orders.
+  const shop = await loadShop(ctx)
+  const source = await sourceView(ctx, shop.store)
+  if (source.linked && source.allowed && !source.drawn) return needsSetup(DRAWN_STEP)
+  return needsSetup(SET_UP_STEP)
 }
 
 /** What the overview and the body show of the browser link and the store. */
@@ -863,10 +748,29 @@ const sourceOf = async (ctx: PluginContext, shop: Shop): Promise<SourceView> =>
 export interface AmazonOptions {
   /** How product pictures are fetched from Amazon's picture host; the global fetch by default. */
   fetchPicture?: FetchPicture
+  /** Where a changed page's skeleton goes; the home's log folder by default. */
+  writeSkeleton?: WriteSkeleton
 }
 
 export function amazonPlugin(opts: AmazonOptions = {}) {
   const fetchPicture: FetchPicture = opts.fetchPicture ?? ((url, init) => fetch(url, init))
+  const writeSkeleton = opts.writeSkeleton ?? writeSkeletonFile
+
+  /**
+   * One read of the orders (order-read.ts), then what the widget and the other portals hear:
+   * amazon.updated when anything was written, and amazon.imported when lines were added or a
+   * status moved, with the same payload as an import's.
+   */
+  const orderRead = async (ctx: PluginContext): Promise<OrdersRead> => {
+    const read = await readOrders(ctx, await loadShop(ctx), { fetchPicture, writeSkeleton })
+    if (read.written > 0) {
+      const c = await emitUpdated(ctx)
+      if (read.added > 0 || read.moved > 0) {
+        ctx.emit(imported, { added: read.added, orders: c.orders, at: ctx.now().toISOString() })
+      }
+    }
+    return read
+  }
   /**
    * The retired secrets are deleted once per start of core, at the portal's first state check:
    * core has no start hook for a portal without a service (ADR-0034), and the hub, the console
@@ -954,16 +858,27 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
       }),
 
       implement(refresh, async (_input, ctx) => {
-        const shop = await loadShop(ctx)
+        let shop = await loadShop(ctx)
         const before = await sourceOf(ctx, shop)
-        // The reads that exist run here, each at the browser's pace. The order pages aren't
-        // read: that waits on the owner (ADR-0051).
+        // Every read runs here, each at the browser's pace: the orders first (ADR-0052), then
+        // the wishes still waiting for a search, then today's prices.
         let pages = 0
         let note: string | null = !before.linked
           ? STOP_TEXT['not-linked']
           : before.away
             ? STOP_TEXT.away
             : null
+        // With drawn reading off, orders come from the export: the rest still reads.
+        let orderNote: string | null = null
+        if (note === null) {
+          const read = await orderRead(ctx)
+          pages += read.pages
+          orderNote = read.why
+          // A sign-in or a robot check stops everything: no other page goes to Amazon now.
+          if (read.why === STOP_TEXT['sign-in']) note = read.why
+          // What the orders added counts for the searches and today's prices.
+          if (read.written > 0) shop = await loadShop(ctx)
+        }
         if (note === null) {
           // The owner's press: the things still waiting for a search get it (#1019).
           for (const w of await openWishes(ctx, shop.store)) {
@@ -982,7 +897,8 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
           pages += read.pages
           note = read.why
         }
-        if (pages === 0) note ??= 'Nothing to read now: new orders come from the export.'
+        note ??= orderNote
+        if (pages === 0) note ??= 'Nothing new to read now.'
         ctx.log.info({ pages }, 'refreshed')
         return { pages, source: await sourceOf(ctx, shop), note }
       }),
@@ -1128,8 +1044,18 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
         return { ...counted, orders: c.orders }
       }),
     ],
-    events: [updated, imported, basketChanged, priceMoved],
+    events: [updated, imported, basketChanged, priceMoved, ordered, delivered],
     jobs: [
+      defineJob({
+        name: 'amazon.readOrders',
+        description:
+          "Reads the owner's Amazon orders list once an hour through their browser, after the browser drew it, and an order's details page for each new order (at most five a read): nothing with the browser closed or drawn reading off for the store.",
+        schedule: '40 * * * *',
+        catchUp: true,
+        run: async (ctx) => {
+          await orderRead(ctx)
+        },
+      }),
       defineJob({
         name: 'amazon.readPrices',
         description:

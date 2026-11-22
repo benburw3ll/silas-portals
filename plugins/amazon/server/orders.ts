@@ -85,6 +85,37 @@ export function exportOrderWrites(
   return writes
 }
 
+/**
+ * The writes that store orders as Amazon's own orders list showed them (ADR-0052). A new order
+ * is stored whole. One already stored keeps its time, its day, its total and its store (the
+ * export corrects those), and takes the page's status and days: the export never says what is
+ * on the way. A cancelled or returned order stays so, whatever a later page says.
+ */
+export function browserOrderWrites(
+  ctx: PluginContext,
+  rows: readonly (typeof orders.$inferInsert)[],
+): BatchItem<'sqlite'>[] {
+  if (rows.length === 0) return []
+  return [
+    ctx.db
+      .insert(orders)
+      .values([...rows])
+      .onConflictDoUpdate({
+        target: orders.orderId,
+        set: {
+          status: sql`case when ${orders.status} in ('cancelled', 'returned') then ${orders.status} else excluded.status end`,
+          expectedDay: sql`excluded.expected_day`,
+          deliveredDay: sql`coalesce(excluded.delivered_day, ${orders.deliveredDay})`,
+          totalMinor: sql`coalesce(${orders.totalMinor}, excluded.total_minor)`,
+          currency: sql`coalesce(${orders.currency}, excluded.currency)`,
+          store: sql`coalesce(${orders.store}, excluded.store)`,
+          seenAt: sql`excluded.seen_at`,
+          updatedAt: sql`excluded.updated_at`,
+        },
+      }),
+  ]
+}
+
 /** A price for the contract: null unless it has whole minor units and a three-letter currency. */
 const priceOf = (minor: number | null, currency: string | null) =>
   minor !== null && Number.isInteger(minor) && currency?.length === 3 ? { minor, currency } : null

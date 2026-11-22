@@ -1,0 +1,48 @@
+<!doctype html>
+<!--
+  Hand-written in the shape of Amazon's orders list (/your-orders/orders) as a plain fetch gets
+  it: each order card is one empty placeholder that Amazon's own scripts fill in after the page
+  loads, so it holds no order id, day, total or product. Invented; no real page was saved.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Example Your Orders</title>
+  </head>
+  <body>
+    <div id="a-page">
+      <section class="your-orders-content-container aok-relative js-yo-container">
+        <div class="your-orders-content-container__content js-yo-main-content">
+          <div class="a-dropdown-container">
+            <select id="time-filter" name="timeFilter">
+              <option value="months-3" selected>past 3 months</option>
+            </select>
+          </div>
+          <div class="order-card js-order-card" data-csa-c-type="widget">
+            <div class="a-box-group a-spacing-base">
+              <div id="00000000-0000-0000-0000-000000000001" class="csd-encrypted-sensitive"></div>
+            </div>
+          </div>
+          <div class="order-card js-order-card" data-csa-c-type="widget">
+            <div class="a-box-group a-spacing-base">
+              <div id="00000000-0000-0000-0000-000000000002" class="csd-encrypted-sensitive"></div>
+            </div>
+          </div>
+          <div class="order-card js-order-card" data-csa-c-type="widget">
+            <div class="a-box-group a-spacing-base">
+              <div id="00000000-0000-0000-0000-000000000003" class="csd-encrypted-sensitive"></div>
+            </div>
+          </div>
+          <div class="a-text-center">
+            <ul class="a-pagination">
+              <li class="a-disabled"><span>Previous</span></li>
+              <li class="a-selected"><a href="/your-orders/orders?page=1">1</a></li>
+              <li class="a-normal"><a href="/your-orders/orders?page=2">2</a></li>
+              <li class="a-last"><a href="/your-orders/orders?page=2&amp;ref_=example">Next</a></li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </div>
+  </body>
+</html>

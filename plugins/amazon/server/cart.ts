@@ -66,6 +66,25 @@ export const orderUrl = (host: string, orderId: string): string | null =>
     ? `https://${safeHost(host)}/gp/your-account/order-details?orderID=${encodeURIComponent(orderId)}`
     : null
 
+/**
+ * An order id in the shape Amazon's order pages show it, the only shape that goes into a URL the
+ * portal reads: three digits (or "D" and two digits, a digital order), then 7 and 7 digits.
+ */
+const READ_ORDER_ID = /^(?:\d{3}|D\d{2})-\d{7}-\d{7}$/
+export const isOrderId = (value: string): boolean => READ_ORDER_ID.test(value)
+
+/** The store's orders list (ADR-0052: read after the browser drew it). */
+export const ordersUrl = (host: string): string => `https://${safeHost(host)}/your-orders/orders`
+
+/**
+ * An order's details page on that store, for the browser to fetch, built from an id checked
+ * against its shape: never an address taken from a page. Null for an id that isn't one.
+ */
+export const orderDetailsUrl = (host: string, orderId: string): string | null =>
+  isOrderId(orderId)
+    ? `https://${safeHost(host)}/your-orders/order-details?orderID=${orderId}`
+    : null
+
 /** The store's Buy Again page: the products the owner bought before, with today's prices. */
 export const buyAgainUrl = (host: string): string => `https://${safeHost(host)}/gp/buyagain`
 
