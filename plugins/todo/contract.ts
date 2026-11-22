@@ -399,7 +399,7 @@ export const add = defineAction({
   name: 'todo.add',
   label: 'Add a task',
   description:
-    'Adds one task to the to-do list, in an area (the owner calls it a category), with an optional timer length, note, repeat and start day. Returns the task. Use it when the owner says to add or remember to do something. Pass the area the owner names; when they name none, leave it out and the task goes in "Other". When the owner says they are starting on something now, call todo_start instead.',
+    'Adds one task to the to-do list, in an area (the owner calls it a category), with an optional timer length, note, repeat and start day. Returns the task. Use it when the owner says to add or remember to do something. Pass the area the owner names. When they name none, read todo_areas and pass the one the task plainly belongs in ("water the tomatoes" is Garden); only when none plainly fits, leave it out and the task goes in "Other". Never ask which. When the owner says they are starting on something now, call todo_start instead.',
   input: z.object({
     title: z.string().min(1).max(MAX_TITLE_CHARS).describe('What to do, in a few words.'),
     area: areaRef.optional(),
@@ -593,7 +593,7 @@ export const start = defineAction({
   name: 'todo.start',
   label: 'Start a timer',
   description:
-    'Starts the timer on a task: by id, by its title (one is added if no open task has it), or on the rotation\'s next pick when neither is given. When the owner says they are starting something now ("going to sweep the porch", "starting the laundry"), call it with that as the title and untimed true, plus the area if they named one (the task goes in "Other" when they did not): it counts up until they say they are done, and then todo_stop with outcome done marks it done and keeps the time. Pass minutes instead only when they give a length ("sort the mail for 15 minutes"). A running block ends first, as switched. Returns the block.',
+    'Starts the timer on a task: by id, by its title (one is added if no open task has it), or on the rotation\'s next pick when neither is given. When the owner says they are starting something now ("going to sweep the porch", "starting the laundry"), call it with that as the title and untimed true, plus its area: the one they named, else the one from todo_areas it plainly belongs in, else none (it then goes in "Other"; never ask which): it counts up until they say they are done, and then todo_stop with outcome done marks it done and keeps the time. Pass minutes instead only when they give a length ("sort the mail for 15 minutes"). A running block ends first, as switched. Returns the block.',
   input: z.object({
     id: taskId.optional(),
     title: z

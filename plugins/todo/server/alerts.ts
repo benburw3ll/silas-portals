@@ -182,8 +182,12 @@ async function onTimeUp({ key, button }: AlertPress, ctx: PluginContext): Promis
 async function onNextUp({ button }: AlertPress, ctx: PluginContext): Promise<AlertAnswer> {
   const running = await runningRow(ctx)
   if (running !== undefined) {
-    const until = clock(running.endsAt, ctx.owner().timeZone)
-    return { text: `Already on **${running.title}**, until ${until}.`, resolve: true }
+    const tz = ctx.owner().timeZone
+    const when =
+      running.untimed !== 0
+        ? `since ${clock(running.startedAt, tz)}`
+        : `until ${clock(running.endsAt, tz)}`
+    return { text: `Already on **${running.title}**, ${when}.`, resolve: true }
   }
   switch (button) {
     case 'start':

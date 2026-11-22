@@ -293,6 +293,20 @@ async function areaIdOf(ctx: PluginContext, ref: string | null | undefined) {
     : (await resolveArea(ctx, ref)).id
 }
 
+const hasArea = (ref: string | null | undefined) =>
+  ref !== undefined && ref !== null && ref.trim() !== ''
+
+/**
+ * The category of a new task that named none: "Other", made the first time. Null only when the
+ * areas are full and none is called Other, so adding a task never fails over its category.
+ */
+async function otherAreaId(ctx: PluginContext): Promise<string | null> {
+  const list = await allAreas(ctx)
+  const found = list.find((a) => sameName(a.name, DEFAULT_AREA_NAME))
+  if (found !== undefined) return found.id
+  return list.length >= MAX_AREAS ? null : (await resolveArea(ctx, DEFAULT_AREA_NAME)).id
+}
+
 /** Adds tasks in one batch, in the order given (each a millisecond apart, so the order holds). */
 export async function addTasks(
   ctx: PluginContext,
@@ -306,8 +320,7 @@ export async function addTasks(
     rows.push({
       id: randomUUIDv7(),
       title: cleanTitle(t.title),
-      // A new task always has a category: "Other" when none was named.
-      areaId: await areaIdOf(ctx, t.area ?? DEFAULT_AREA_NAME),
+      areaId: hasArea(t.area) ? await areaIdOf(ctx, t.area) : await otherAreaId(ctx),
       minutes: t.minutes ?? null,
       note: t.note?.trim() ?? '',
       repeatDays: t.repeatDays ?? null,
