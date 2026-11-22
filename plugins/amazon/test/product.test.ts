@@ -73,6 +73,10 @@ describe('amazon.product', () => {
       'Delivery Example day',
     )
     expect(deliveryOf('Springfield 00000')).toBeNull()
+    // Shorter postcodes too: four digits, and three, a dash and four.
+    expect(deliveryOf('FREE delivery Example day | Exampledam 1012 | Exampleshi 100-0001')).toBe(
+      'FREE delivery Example day',
+    )
   })
 
   it('stops at a sign-in or a robot check, and reads no page after it', async () => {

@@ -335,13 +335,15 @@ export const lineOf = (el: Element | null, most: number): string | null => {
 
 /** Words that name where a delivery goes ("Deliver to …", "Ships to …"), and a postcode. */
 const WHERE_TO = /\b(?:deliver(?:s|y|ing)?|ship(?:s|ping)?|sends?)\s+to\b/i
-const POSTCODE = /\d{5,}/
+// "00000", "1012", "100-0001": four digits or more in a row, or three, a dash and four. A year in
+// a delivery line ("2026") drops its piece too: a place never gets through, a date may not.
+const POSTCODE = /\d{3}-\d{4}|\d{4,}/
 
 /**
  * A delivery line with its when and cost words only, never where it goes: split at a full stop,
  * a bar or a dot, each piece is cut where it starts naming a place ("Deliver to …"), a piece with
- * a run of five digits or more (a postcode) is left out, and so is "Details"; then cut to
- * DELIVERY_CHARS. Null when nothing is left.
+ * a postcode's shape (POSTCODE) is left out, and so is "Details"; then cut to DELIVERY_CHARS.
+ * Null when nothing is left.
  */
 export function deliveryOf(raw: string): string | null {
   const kept = raw
