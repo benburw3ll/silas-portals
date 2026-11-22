@@ -50,6 +50,14 @@ export const manifest = defineManifest({
         .nullable()
         .default(null)
         .describe('Amazon store, when no order says which'),
+      // How far back the orders are read through the browser (#1038): 1 to 10 years, 3 unset.
+      historyYears: z
+        .int()
+        .min(1)
+        .max(10)
+        .nullable()
+        .default(null)
+        .describe('Years of orders to read back, 1 to 10 (3 unless set)'),
     }),
     may: {
       'amazon.basketAdd': 'ask',

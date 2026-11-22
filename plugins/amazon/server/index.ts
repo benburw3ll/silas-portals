@@ -72,6 +72,7 @@ import { manifest } from '../manifest.ts'
 import { amazonHost, CART_LIMIT, cartUrl, currencyOf, productUrl } from './cart.ts'
 import { parseOrderCsv, type ParseResult } from './csv.ts'
 import { amazonGlance } from './glance.ts'
+import { historyView, readHistory, type HistoryView } from './history.ts'
 import { lineWrites } from './lines.ts'
 import { productTerms, rankUsual, type Product } from './match.ts'
 import {
@@ -746,9 +747,17 @@ const portalStatus = async (ctx: PluginContext): Promise<PortalStatus> => {
   return needsSetup(SET_UP_STEP)
 }
 
-/** What the overview and the body show of the browser link and the store. */
-const sourceOf = async (ctx: PluginContext, shop: Shop): Promise<SourceView> =>
-  sourceView(ctx, shop.store)
+/**
+ * What the overview and the body show of the browser link and the store, and how far back the
+ * orders go once the walk back began (#1038).
+ */
+const sourceOf = async (
+  ctx: PluginContext,
+  shop: Shop,
+): Promise<SourceView & { history?: HistoryView }> => {
+  const [view, history] = await Promise.all([sourceView(ctx, shop.store), historyView(ctx)])
+  return history === null ? view : { ...view, history }
+}
 
 export interface AmazonOptions {
   /** How product pictures are fetched from Amazon's picture host; the global fetch by default. */
@@ -1089,11 +1098,26 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
       defineJob({
         name: 'amazon.readOrders',
         description:
-          "Reads the owner's Amazon orders list once an hour through their browser, after the browser drew it, and an order's details page for each new order (at most five a read): nothing with the browser closed or drawn reading off for the store.",
+          "Reads the owner's Amazon orders list once an hour through their browser, after the browser drew it, and an order's details page for each new order (at most five a read); then a few older list pages back through the years the owner chose (at most 3 list and 12 details pages an hour, 150 a day): nothing with the browser closed or drawn reading off for the store.",
         schedule: '40 * * * *',
         catchUp: true,
         run: async (ctx) => {
-          await orderRead(ctx)
+          const read = await orderRead(ctx)
+          // The walk back (#1038), only from the hourly job: its orders are history, so one
+          // amazon.imported says what it added, and never amazon.ordered or amazon.delivered.
+          const walked = await readHistory(ctx, await loadShop(ctx), read.walk, {
+            fetchPicture,
+            writeSkeleton,
+          })
+          if (walked.written > 0) await emitUpdated(ctx)
+          if (walked.added > 0 || walked.moved > 0) {
+            const c = await counts(ctx)
+            ctx.emit(imported, {
+              added: walked.added,
+              orders: c.orders,
+              at: ctx.now().toISOString(),
+            })
+          }
         },
       }),
       defineJob({

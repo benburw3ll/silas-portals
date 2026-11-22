@@ -11,6 +11,8 @@
 // An order the reader leaves out is logged with one reason word (UnreadReason) and, when the page
 // gave its id and day, kept as a not-read row (amazon_unread, #1034) the body shows with a link to
 // Amazon, until a later read or import has the order.
+// The walk back through older list pages (history.ts, #1038) reads each of its pages' orders
+// through readListed() too: as history, never news, and leaving an order the portal holds as it is.
 import type { PluginContext } from '@silas/sdk'
 import { eq, inArray, sql } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
@@ -21,11 +23,14 @@ import { addDays } from './days.ts'
 import { lineWrites } from './lines.ts'
 import { browserOrderWrites } from './orders.ts'
 import {
+  parseListPager,
   parseOrderList,
   readOrderDetails,
   type LeftOut,
   type ListedOrder,
+  type ListPager,
   type OrderDetails,
+  type OrderList,
   type UnreadReason,
 } from './pages.ts'
 import { keepPictures, type FetchPicture } from './pictures.ts'
@@ -70,6 +75,13 @@ interface News {
   units: number
 }
 
+/** Where the walk back may start (#1038): the first page's pager, and the orders it listed. */
+export interface WalkStart {
+  pager: ListPager
+  /** The first page's orders: the hourly read's to tell, so the walk leaves them alone. */
+  ids: ReadonlySet<string>
+}
+
 /** What a read did. */
 export interface OrdersRead {
   /** Pages the browser answered: the list, and each details page. */
@@ -89,6 +101,8 @@ export interface OrdersRead {
   waiting: number
   /** Sent cart lines a later order held, now out of the cart (#1019). */
   cartClosed: number
+  /** Where the walk back may start: null unless the list was read with nothing stopping it. */
+  walk: WalkStart | null
 }
 
 const nothing = (why: string | null, pages = 0): OrdersRead => ({
@@ -101,6 +115,7 @@ const nothing = (why: string | null, pages = 0): OrdersRead => ({
   kept: 0,
   waiting: 0,
   cartClosed: 0,
+  walk: null,
 })
 
 /** An order left out, and at which step: the list's card or its details page. */
@@ -137,62 +152,75 @@ export interface OrderReadDeps {
   writeSkeleton: WriteSkeleton
 }
 
-/**
- * One read of the store's orders: the list once, drawn, and details for the orders with no lines
- * yet. Reads nothing while no store is known, the browser isn't linked or is closed, the owner
- * paused the extension, the store isn't allowed, the extension is too old or drawn reading is off
- * for the store: `why` says which. Each list it understood sets `ordersAt`. Sends amazon.ordered for an order first seen and amazon.delivered when one arrives, for
- * orders placed since reading began (the first read's older orders are history).
- */
-export async function readOrders(
-  ctx: PluginContext,
-  shop: Shop,
-  deps: OrderReadDeps,
-): Promise<OrdersRead> {
-  const store = shop.store
-  if (store === null) return nothing('No Amazon store is known yet.')
-  const link = await linkState(ctx)
-  if (!link.linked) return nothing(STOP_TEXT['not-linked'])
-  if (link.away) return nothing(STOP_TEXT.away)
-  if (link.paused) return nothing(STOP_TEXT.paused)
-  if (!link.allowed.includes(store)) return nothing(STOP_TEXT['host-not-allowed'])
-  if (link.extensionOld) return nothing(STOP_TEXT['extension-too-old'])
-  if (!link.drawn.includes(store)) return nothing(STOP_TEXT['drawn-not-granted'])
+/** How one list page's orders are read. */
+export interface ListedOpts {
+  /**
+   * A page of the walk back (#1038): its orders are history, never news, and an order the portal
+   * holds already is left as it is.
+   */
+  history: boolean
+  /** The most details pages to ask for. */
+  most: number
+  /** Orders left alone: on the walk, the first page's, which are the hourly read's to tell. */
+  skip?: ReadonlySet<string>
+}
 
+/** What reading one list page's orders did. */
+export interface ListedRead {
+  /** Details pages asked of the browser, and the ones Amazon answered. */
+  asked: number
+  pages: number
+  /** A stop that ended the read (a sign-in, a robot check, the link's own), in words, or null. */
+  stop: string | null
+  added: number
+  moved: number
+  written: number
+  /** Orders left out, and how many of them are kept as not-read rows. */
+  unknown: number
+  kept: number
+  /** New orders left for a later read, past `most`. */
+  waiting: number
+  /** Details pages read whole. */
+  details: number
+  /** Orders first seen, and whether each is news by its day (never on the walk). */
+  firstSeen: (News & { day: string; news: boolean })[]
+  /** Orders the page shows delivered that weren't before (never on the walk). */
+  arrived: News[]
+  /** The products that got a picture now. */
+  pictured: string[]
+}
+
+/**
+ * The orders one list page gave, read: details for the orders with no lines yet (open ones first,
+ * at most `opts.most`), then the orders, their lines and the not-read rows written together, and
+ * a picture for each new product (`pictured` holds the products that have one). Off the walk, a
+ * stored order takes the list's status and days.
+ */
+export async function readListed(
+  ctx: PluginContext,
+  store: string,
+  deps: OrderReadDeps,
+  list: OrderList,
+  opts: ListedOpts,
+  pictured: ReadonlySet<string>,
+): Promise<ListedRead> {
   const currency = currencyOf(store)
   const today = ctx.dayOf()
-  const listed = await readPage(ctx, ordersUrl(store), 'orders', {
-    drawn: ORDERS_DRAWN,
-    onChanged: (html) => keepSkeleton(ctx, deps.writeSkeleton, 'orders', html),
-  })
-  if (!listed.ok) {
-    return nothing(STOP_TEXT[listed.stop], ANSWERED.has(listed.stop) ? 1 : 0)
-  }
-  const list = parseOrderList(listed.html, { today, currency })
-  if (list === null || (list.cards > 0 && list.orders.length === 0)) {
-    // An orders page that gives no order while it has cards: Amazon changed its pages.
-    await pageChanged(ctx)
-    await keepSkeleton(ctx, deps.writeSkeleton, 'orders', listed.html)
-    logLeft(
-      ctx,
-      (list?.unread ?? []).map((u) => ({ ...u, step: 'list' })),
-    )
-    ctx.log.info({ cards: list?.cards ?? 0 }, 'orders not understood')
-    return { ...nothing(STOP_TEXT.changed, 1), unknown: list?.unknown ?? 0 }
-  }
-  if (list.unknown > 0) await keepSkeleton(ctx, deps.writeSkeleton, 'orders', listed.html)
-  await pageGood(ctx)
-  // The list was read and understood, even with no order on it: the body's first read is done.
-  await setState(ctx, KEYS.ordersAt, ctx.now().toISOString())
-  const left: Left[] = list.unread.map((u) => ({ ...u, step: 'list' }))
+  const skip = opts.skip ?? new Set<string>()
+  const left: Left[] = list.unread
+    .filter((u) => u.orderId === null || !skip.has(u.orderId))
+    .map((u) => ({ ...u, step: 'list' }))
   const leave = (order: ListedOrder, reason: UnreadReason) => {
     left.push({ step: 'details', reason, orderId: order.orderId, day: order.day })
   }
+  const listed = list.orders.filter((o) => !skip.has(o.orderId))
 
   // What the portal holds of the listed orders, and of the ones it couldn't read, already.
-  const ids = list.orders.map((o) => o.orderId)
   const asked = [
-    ...new Set([...ids, ...list.unread.flatMap((u) => (u.orderId === null ? [] : [u.orderId]))]),
+    ...new Set([
+      ...listed.map((o) => o.orderId),
+      ...left.flatMap((u) => (u.orderId === null ? [] : [u.orderId])),
+    ]),
   ]
   const before = new Map(
     (asked.length === 0
@@ -209,16 +237,17 @@ export async function readOrders(
         .where(inArray(lines.orderId, asked))) {
     held.set(l.orderId, (held.get(l.orderId) ?? new Set()).add(l.asin))
   }
-  const since = await sinceDay(ctx)
-  const isNews = (day: string) => day >= addDays(since ?? today, -1)
+  const since = opts.history ? null : await sinceDay(ctx)
+  const isNews = (day: string) => !opts.history && day >= addDays(since ?? today, -1)
 
   // The orders with no lines yet get their details page: the ones on their way first.
-  const fresh = list.orders
+  const fresh = listed
     .filter((o) => !held.has(o.orderId))
     .sort((a, b) => Number(OPEN.has(b.status)) - Number(OPEN.has(a.status)))
-  const toRead = fresh.slice(0, DETAILS_PER_RUN)
-  let pages = 1
-  let why: string | null = null
+  const toRead = fresh.slice(0, Math.max(0, opts.most))
+  let asks = 0
+  let pages = 0
+  let stop: string | null = null
   let detailsChanged = 0
   const read: { order: ListedOrder; details: OrderDetails }[] = []
   for (const order of toRead) {
@@ -229,6 +258,7 @@ export async function readOrders(
     }
     // One order's odd page (a digital order's, say) is that order's alone: it doesn't say
     // Amazon changed its pages, nor holds back the orders after it.
+    asks += 1
     const page = await readPage(ctx, url, 'order-details', {
       quiet: true,
       onChanged: (html) => keepSkeleton(ctx, deps.writeSkeleton, 'order-details', html),
@@ -241,7 +271,7 @@ export async function readOrders(
         continue
       }
       // A sign-in, a robot check or the link's own stop ends the read here.
-      why = STOP_TEXT[page.stop]
+      stop = STOP_TEXT[page.stop]
       break
     }
     pages += 1
@@ -254,13 +284,14 @@ export async function readOrders(
     }
     read.push({ order, details })
   }
-  if (detailsChanged > 0 && read.length === 0) await pageChanged(ctx)
+  // Old orders' odd pages (digital ones, say) on the walk don't say Amazon changed its pages.
+  if (!opts.history && detailsChanged > 0 && read.length === 0) await pageChanged(ctx)
 
   const at = ctx.now().toISOString()
   const rows: (typeof orders.$inferInsert)[] = []
   const parsed: ParsedLine[] = []
   const pictures: { asin: string; src: string | null }[] = []
-  const firstSeen: (News & { day: string })[] = []
+  const firstSeen: ListedRead['firstSeen'] = []
   const arrived: News[] = []
   const row = (order: ListedOrder, orderedAt: string, day: string, total: number | null) => ({
     orderId: order.orderId,
@@ -306,20 +337,22 @@ export async function readOrders(
         src: item.imageSrc ?? onList.get(item.asin)?.imageSrc ?? null,
       })
     }
+    if (opts.history) continue
     const items = details.items.length
     const units = details.items.reduce((n, i) => n + i.quantity, 0)
     const was = before.get(order.orderId)
     // An order cancelled before the reader first saw it is no news.
     if (was === undefined && order.status !== 'cancelled') {
-      firstSeen.push({ orderId: order.orderId, items, units, day })
+      firstSeen.push({ orderId: order.orderId, items, units, day, news: isNews(day) })
     }
     if (isNews(day) && order.status === 'delivered' && was?.status !== 'delivered') {
       arrived.push({ orderId: order.orderId, items, units })
     }
   }
 
-  // Orders the portal holds: the list's status and days; their lines' status moves up.
-  for (const order of list.orders) {
+  // Orders the portal holds: the list's status and days; their lines' status moves up. The walk
+  // leaves them as they are.
+  for (const order of opts.history ? [] : listed) {
     const asins = held.get(order.orderId)
     const was = before.get(order.orderId)
     if (asins === undefined || was === undefined) continue
@@ -400,43 +433,116 @@ export async function readOrders(
     ...browserOrderWrites(ctx, rows),
     ...writes,
     ...unreadWrites,
-    ...(since === null ? [stateWrite(ctx, SINCE, today)] : []),
+    ...(!opts.history && since === null ? [stateWrite(ctx, SINCE, today)] : []),
   ]
   // The orders and their lines land together, or not at all.
   if (batch.length > 0) await ctx.db.batch(batch as Batch)
 
   // A small picture of each new product, kept on its lines.
-  const kept = await keepPictures(ctx, deps.fetchPicture, pictures, new Set(shop.images.keys()))
+  const kept = await keepPictures(ctx, deps.fetchPicture, pictures, pictured)
   for (const [asin, id] of kept) {
     await ctx.db.update(lines).set({ image: id }).where(eq(lines.asin, asin))
   }
+  logLeft(ctx, left)
+  return {
+    asked: asks,
+    pages,
+    stop,
+    added,
+    moved,
+    written: rows.length,
+    unknown: left.length,
+    kept: keep.size,
+    waiting: fresh.length - toRead.length,
+    details: read.length,
+    firstSeen,
+    arrived,
+    pictured: [...kept.keys()],
+  }
+}
+
+/**
+ * One read of the store's orders: the list once, drawn, and details for the orders with no lines
+ * yet. Reads nothing while no store is known, the browser isn't linked or is closed, the owner
+ * paused the extension, the store isn't allowed, the extension is too old or drawn reading is off
+ * for the store: `why` says which. Each list it understood sets `ordersAt`. Sends amazon.ordered for an order first seen and amazon.delivered when one arrives, for
+ * orders placed since reading began (the first read's older orders are history).
+ */
+export async function readOrders(
+  ctx: PluginContext,
+  shop: Shop,
+  deps: OrderReadDeps,
+): Promise<OrdersRead> {
+  const store = shop.store
+  if (store === null) return nothing('No Amazon store is known yet.')
+  const link = await linkState(ctx)
+  if (!link.linked) return nothing(STOP_TEXT['not-linked'])
+  if (link.away) return nothing(STOP_TEXT.away)
+  if (link.paused) return nothing(STOP_TEXT.paused)
+  if (!link.allowed.includes(store)) return nothing(STOP_TEXT['host-not-allowed'])
+  if (link.extensionOld) return nothing(STOP_TEXT['extension-too-old'])
+  if (!link.drawn.includes(store)) return nothing(STOP_TEXT['drawn-not-granted'])
+
+  const currency = currencyOf(store)
+  const today = ctx.dayOf()
+  const listed = await readPage(ctx, ordersUrl(store), 'orders', {
+    drawn: ORDERS_DRAWN,
+    onChanged: (html) => keepSkeleton(ctx, deps.writeSkeleton, 'orders', html),
+  })
+  if (!listed.ok) {
+    return nothing(STOP_TEXT[listed.stop], ANSWERED.has(listed.stop) ? 1 : 0)
+  }
+  const list = parseOrderList(listed.html, { today, currency })
+  if (list === null || (list.cards > 0 && list.orders.length === 0)) {
+    // An orders page that gives no order while it has cards: Amazon changed its pages.
+    await pageChanged(ctx)
+    await keepSkeleton(ctx, deps.writeSkeleton, 'orders', listed.html)
+    logLeft(
+      ctx,
+      (list?.unread ?? []).map((u) => ({ ...u, step: 'list' })),
+    )
+    ctx.log.info({ cards: list?.cards ?? 0 }, 'orders not understood')
+    return { ...nothing(STOP_TEXT.changed, 1), unknown: list?.unknown ?? 0 }
+  }
+  if (list.unknown > 0) await keepSkeleton(ctx, deps.writeSkeleton, 'orders', listed.html)
+  await pageGood(ctx)
+  // The list was read and understood, even with no order on it: the body's first read is done.
+  await setState(ctx, KEYS.ordersAt, ctx.now().toISOString())
+
+  const done = await readListed(
+    ctx,
+    store,
+    deps,
+    list,
+    { history: false, most: DETAILS_PER_RUN },
+    new Set(shop.images.keys()),
+  )
 
   // A sent cart line a later order holds leaves the cart (#1019): that order is news too, to the
   // shopping list that sent it, however old the reader thinks it is.
+  const at = ctx.now().toISOString()
   const cart = await closeSent(ctx)
-  const news = firstSeen.filter((o) => isNews(o.day) || cart.orders.has(o.orderId))
+  const news = done.firstSeen.filter((o) => o.news || cart.orders.has(o.orderId))
   for (const n of news) {
     ctx.emit(ordered, { orderId: n.orderId, items: n.items, units: n.units, at })
   }
-  for (const n of arrived) {
+  for (const n of done.arrived) {
     ctx.emit(delivered, { orderId: n.orderId, items: n.items, units: n.units, at })
   }
-  const waiting = fresh.length - toRead.length
-  const unknown = left.length
-  logLeft(ctx, left)
+  const unknown = done.unknown
   ctx.log.info(
     {
       cards: list.cards,
       orders: list.orders.length,
-      details: read.length,
-      written: rows.length,
-      added,
-      moved,
+      details: done.details,
+      written: done.written,
+      added: done.added,
+      moved: done.moved,
       unknown,
-      kept: keep.size,
-      waiting,
+      kept: done.kept,
+      waiting: done.waiting,
       ordered: news.length,
-      delivered: arrived.length,
+      delivered: done.arrived.length,
       cart: cart.closed,
     },
     'orders read',
@@ -444,16 +550,23 @@ export async function readOrders(
   const notUnderstood =
     unknown === 0
       ? null
-      : `${String(unknown)} ${unknown === 1 ? 'order' : 'orders'} on Amazon's page could not be read.${keep.size === 0 ? '' : ' Orders shows them as not read, to open on Amazon.'}`
+      : `${String(unknown)} ${unknown === 1 ? 'order' : 'orders'} on Amazon's page could not be read.${done.kept === 0 ? '' : ' Orders shows them as not read, to open on Amazon.'}`
+  // The walk back starts from this page's filter, unless something stopped the read (#1038).
+  const pager = done.stop === null ? parseListPager(listed.html) : null
+  const ids = new Set([
+    ...list.orders.map((o) => o.orderId),
+    ...list.unread.flatMap((u) => (u.orderId === null ? [] : [u.orderId])),
+  ])
   return {
-    pages,
-    why: why ?? notUnderstood,
-    added,
-    moved,
-    written: rows.length,
+    pages: 1 + done.pages,
+    why: done.stop ?? notUnderstood,
+    added: done.added,
+    moved: done.moved,
+    written: done.written,
     unknown,
-    kept: keep.size,
-    waiting,
+    kept: done.kept,
+    waiting: done.waiting,
     cartClosed: cart.closed,
+    walk: pager === null ? null : { pager, ids },
   }
 }

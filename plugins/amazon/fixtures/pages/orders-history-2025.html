@@ -1,0 +1,221 @@
+<!doctype html>
+<!--
+  Hand-written in the shape of Amazon's orders list (/your-orders/orders) as the owner's browser
+  draws it (ADR-0052), for the walk back through older orders (#1038): the year 2025 chosen in the
+  time filter, its first and only page. Three cards in the list layout, all delivered, the last
+  placed in February: a test that reads back one year from March 2026 stops at it. The pager
+  shows page 1 and a disabled "Next" with no link (inferred). The filter offers no older year: the
+  list's end. Invented orders, products, days and prices; no real page was saved.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Example Your Orders</title>
+  </head>
+  <body>
+    <div id="a-page">
+      <section class="your-orders-content-container aok-relative js-yo-container">
+        <div class="your-orders-content-container__content js-yo-main-content">
+          <div class="a-row a-spacing-base">
+            <form class="js-time-filter-form" method="get" action="/your-orders/orders">
+              <label class="time-filter__label" for="time-filter"><b>3 orders</b> placed in</label>
+              <span class="a-dropdown-container">
+                <select id="time-filter" name="timeFilter" class="a-native-dropdown">
+                  <option value="last30" data-ref="example">past 30 days</option>
+                  <option value="months-3" data-ref="example">past 3 months</option>
+                  <option value="year-2026" data-ref="example">2026</option>
+                  <option value="year-2025" data-ref="example" selected>2025</option>
+                </select>
+              </span>
+            </form>
+          </div>
+
+          <div class="order-card js-order-card">
+            <div class="a-box-group a-spacing-base">
+              <div class="a-box a-color-offset-background order-header">
+                <ul class="order-header__header-list">
+                  <li class="order-header__header-list-item">
+                    <div class="a-row a-size-mini">
+                      <span class="a-color-secondary a-text-caps">Order placed</span>
+                    </div>
+                    <div class="a-row">
+                      <span class="a-size-base a-color-secondary">November 3, 2025</span>
+                    </div>
+                  </li>
+                  <li class="order-header__header-list-item">
+                    <div class="a-row a-size-mini">
+                      <span class="a-color-secondary a-text-caps">Total</span>
+                    </div>
+                    <div class="a-row">
+                      <span class="a-size-base a-color-secondary">$8.25</span>
+                    </div>
+                  </li>
+                  <li class="order-header__header-list-item">
+                    <div class="yohtmlc-order-id">
+                      <span class="a-color-secondary a-text-caps">Order #</span>
+                      <span class="a-color-secondary">113-0000033-0000033</span>
+                    </div>
+                  </li>
+                  <li class="order-header__header-list-item yohtmlc-order-level-connections">
+                    <a
+                      class="a-link-normal"
+                      href="/your-orders/order-details?orderID=113-0000033-0000033&amp;ref=example"
+                      >View order details</a
+                    >
+                    <a
+                      class="a-link-normal"
+                      href="/gp/css/summary/print.html?orderID=113-0000033-0000033&amp;ref=example"
+                      >View invoice</a
+                    >
+                  </li>
+                </ul>
+              </div>
+              <div class="a-box delivery-box">
+                <div class="a-box-inner">
+                  <span class="a-size-medium delivery-box__primary-text a-text-bold"
+                    >Delivered November 5, 2025</span
+                  >
+                  <div class="a-fixed-left-grid item-box">
+                    <div class="yohtmlc-product-title">
+                      <a class="a-link-normal" href="/dp/B0EXHIST03?ref=example"
+                        >Example Beeswax Candle</a
+                      >
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="order-card js-order-card">
+            <div class="a-box-group a-spacing-base">
+              <div class="a-box a-color-offset-background order-header">
+                <ul class="order-header__header-list">
+                  <li class="order-header__header-list-item">
+                    <div class="a-row a-size-mini">
+                      <span class="a-color-secondary a-text-caps">Order placed</span>
+                    </div>
+                    <div class="a-row">
+                      <span class="a-size-base a-color-secondary">June 2, 2025</span>
+                    </div>
+                  </li>
+                  <li class="order-header__header-list-item">
+                    <div class="a-row a-size-mini">
+                      <span class="a-color-secondary a-text-caps">Total</span>
+                    </div>
+                    <div class="a-row">
+                      <span class="a-size-base a-color-secondary">$6.49</span>
+                    </div>
+                  </li>
+                  <li class="order-header__header-list-item">
+                    <div class="yohtmlc-order-id">
+                      <span class="a-color-secondary a-text-caps">Order #</span>
+                      <span class="a-color-secondary">113-0000034-0000034</span>
+                    </div>
+                  </li>
+                  <li class="order-header__header-list-item yohtmlc-order-level-connections">
+                    <a
+                      class="a-link-normal"
+                      href="/your-orders/order-details?orderID=113-0000034-0000034&amp;ref=example"
+                      >View order details</a
+                    >
+                    <a
+                      class="a-link-normal"
+                      href="/gp/css/summary/print.html?orderID=113-0000034-0000034&amp;ref=example"
+                      >View invoice</a
+                    >
+                  </li>
+                </ul>
+              </div>
+              <div class="a-box delivery-box">
+                <div class="a-box-inner">
+                  <span class="a-size-medium delivery-box__primary-text a-text-bold"
+                    >Delivered June 4, 2025</span
+                  >
+                  <div class="a-fixed-left-grid item-box">
+                    <div class="yohtmlc-product-title">
+                      <a class="a-link-normal" href="/dp/B0EXHIST01?ref=example"
+                        >Example Rye Crackers 200 g</a
+                      >
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="order-card js-order-card">
+            <div class="a-box-group a-spacing-base">
+              <div class="a-box a-color-offset-background order-header">
+                <ul class="order-header__header-list">
+                  <li class="order-header__header-list-item">
+                    <div class="a-row a-size-mini">
+                      <span class="a-color-secondary a-text-caps">Order placed</span>
+                    </div>
+                    <div class="a-row">
+                      <span class="a-size-base a-color-secondary">February 14, 2025</span>
+                    </div>
+                  </li>
+                  <li class="order-header__header-list-item">
+                    <div class="a-row a-size-mini">
+                      <span class="a-color-secondary a-text-caps">Total</span>
+                    </div>
+                    <div class="a-row">
+                      <span class="a-size-base a-color-secondary">$15.80</span>
+                    </div>
+                  </li>
+                  <li class="order-header__header-list-item">
+                    <div class="yohtmlc-order-id">
+                      <span class="a-color-secondary a-text-caps">Order #</span>
+                      <span class="a-color-secondary">113-0000035-0000035</span>
+                    </div>
+                  </li>
+                  <li class="order-header__header-list-item yohtmlc-order-level-connections">
+                    <a
+                      class="a-link-normal"
+                      href="/your-orders/order-details?orderID=113-0000035-0000035&amp;ref=example"
+                      >View order details</a
+                    >
+                    <a
+                      class="a-link-normal"
+                      href="/gp/css/summary/print.html?orderID=113-0000035-0000035&amp;ref=example"
+                      >View invoice</a
+                    >
+                  </li>
+                </ul>
+              </div>
+              <div class="a-box delivery-box">
+                <div class="a-box-inner">
+                  <span class="a-size-medium delivery-box__primary-text a-text-bold"
+                    >Delivered February 18, 2025</span
+                  >
+                  <div class="a-fixed-left-grid item-box">
+                    <div class="yohtmlc-product-title">
+                      <a class="a-link-normal" href="/dp/B0EXHIST04?ref=example"
+                        >Example Linen Tea Towels</a
+                      >
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="a-row">
+            <div class="a-text-center">
+              <ul class="a-pagination">
+                <li class="a-disabled">
+                  Previous<span class="a-letter-space"></span><span class="a-letter-space"></span>
+                </li>
+                <li class="a-selected"><a href="/your-orders/orders?page=1">1</a></li>
+                <li class="a-disabled a-last">
+                  Next<span class="a-letter-space"></span><span class="a-letter-space"></span>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </body>
+</html>

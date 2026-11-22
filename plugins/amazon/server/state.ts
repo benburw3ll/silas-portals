@@ -12,6 +12,13 @@ export const KEYS = {
   attention: 'attention',
   /** When the orders list was last read and understood (an ISO time), even with no order on it. */
   ordersAt: 'ordersAt',
+  /**
+   * The walk back through older orders (#1038): the filter's name and value, the page reached,
+   * and whether it ended (at the years asked for, or at the list's end).
+   */
+  history: 'history',
+  /** The pages the walk asked the browser for on one of the owner's days: `{ day, pages }`. */
+  historyDay: 'historyDay',
 } as const
 
 /** What the body and /amazon say when Amazon wants something from the owner. */

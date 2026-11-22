@@ -45,6 +45,17 @@ export const SELECTORS = {
   orderItem: ['div.item-box', 'div.yo-enhanced-grid-cell', 'li.a-carousel-card'],
   orderItemTitle: ['div.yohtmlc-product-title', 'div.yo-enhanced-title'],
   orderItemQuantity: 'span.product-image__qty',
+  // The list's time filter and pager (#1038). The filter is a `select` (id `time-filter`, in
+  // `form.js-time-filter-form`; the nav bar has a select of its own) whose options name a span
+  // of time; the pager after the last card has `li.a-selected` for the page shown and `li.a-last`
+  // holding a link while a next page exists (on the last page it holds none: inferred). Only the
+  // select's name, its options' values and those two items are read: no address on the page is
+  // ever followed.
+  timeFilter: ['select#time-filter', 'form.js-time-filter-form select'],
+  timeFilterOption: 'option[value]',
+  pager: 'ul.a-pagination',
+  pagerShown: 'li.a-selected',
+  pagerNext: 'li.a-last a',
   // An order's details page (/your-orders/order-details?orderID=…), whole by a plain fetch: its
   // blocks are named by `data-component`. The address, payment and tracking blocks are never read.
   detailsOrderId: '[data-component=orderId]',
@@ -672,6 +683,58 @@ export function parseOrderList(
     }
   }
   return { cards: cards.length, orders, unknown: unread.length, unread }
+}
+
+/** The time filter's query name as the page names it: letters only, short. */
+export const FILTER_NAME = /^[A-Za-z]{1,20}$/
+/** The filter values taken, by shape: a year, some months, some days. Nothing else is kept. */
+const FILTER_VALUE = /^(?:year-\d{4}|months-\d{1,2}|last\d{1,3})$/
+/** A year's filter value ("year-2025"): the walk back goes through these. */
+export const YEAR_FILTER = /^year-(\d{4})$/
+/** The most options read from the filter (Amazon shows about fifteen). */
+const MAX_FILTER_OPTIONS = 40
+
+/** The list's own time filter and pager, as a list page drew them (#1038). */
+export interface ListPager {
+  /** The filter's query name ("timeFilter"), or null when the page has none of that shape. */
+  name: string | null
+  /** The filter's values of a known shape, once each, in the page's order. */
+  filters: string[]
+  /** The value the page shows (its one selected option), or null when it doesn't say. */
+  selected: string | null
+  /** The page number the pager shows, or null when it shows none. */
+  page: number | null
+  /** Whether the pager offers a next page: its last item holds a link. */
+  next: boolean
+}
+
+/**
+ * The orders list's time filter and pager, or null when the page isn't the orders list. Every
+ * value is checked against its shape and the rest dropped; the caller builds each address from
+ * the store's own host and these values, never from a link on the page.
+ */
+export function parseListPager(html: string): ListPager | null {
+  const doc = parseHtml(html)
+  if (!isOrdersPage(doc)) return null
+  const select = SELECTORS.timeFilter.map((s) => first(doc, s)).find((el) => el !== null) ?? null
+  const name = select === null ? null : attr(select, 'name')
+  const options =
+    select === null ? [] : all(select, SELECTORS.timeFilterOption).slice(0, MAX_FILTER_OPTIONS)
+  const value = (o: Element) => (attr(o, 'value') ?? '').trim()
+  const filters = [...new Set(options.map(value).filter((v) => FILTER_VALUE.test(v)))]
+  const chosen = options.filter((o) => attr(o, 'selected') !== null).map(value)
+  const [one] = chosen
+  const selected = chosen.length === 1 && one !== undefined && FILTER_VALUE.test(one) ? one : null
+  const main = first(doc, SELECTORS.ordersPage[0]) ?? doc
+  const pager = first(main, SELECTORS.pager)
+  const shown = pager === null ? '' : text(first(pager, SELECTORS.pagerShown), 10)
+  return {
+    name: name !== null && FILTER_NAME.test(name) ? name : null,
+    filters,
+    selected,
+    page: /^\d{1,3}$/.test(shown) ? Number(shown) : null,
+    next: pager !== null && has(pager, SELECTORS.pagerNext),
+  }
 }
 
 /** One product on an order's details page. */

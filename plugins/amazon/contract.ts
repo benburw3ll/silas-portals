@@ -158,6 +158,27 @@ export const Source = z.object({
     .enum(['Sign in to Amazon in your browser', 'Amazon changed its pages'])
     .nullable()
     .describe('What Amazon wants from the owner before the next read, or null.'),
+  history: z
+    .object({
+      years: z
+        .int()
+        .min(1)
+        .max(10)
+        .describe('How many years back the orders are read: 3 unless the owner chose otherwise.'),
+      backTo: z.iso
+        .datetime()
+        .nullable()
+        .describe('When the oldest order the portal holds was placed, in UTC, or null with none.'),
+      reading: z
+        .boolean()
+        .describe(
+          'Whether the reading back through older orders goes on: false once it reached those years or the start of the list.',
+        ),
+    })
+    .optional()
+    .describe(
+      "How far back the owner's orders go, once the portal began reading older orders through the browser; absent before.",
+    ),
 })
 export type Source = z.infer<typeof Source>
 
