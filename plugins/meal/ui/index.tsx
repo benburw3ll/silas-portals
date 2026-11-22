@@ -1,5 +1,5 @@
 // Meal's widget (#358, ADR-0043): the day's list in one card, a loose food as a row and a folder
-// as a header with its foods under it, the pins due last as "Supplements", and the day's bar.
+// as a header with its foods under it, the pins due last as "Pins", and the day's bar.
 // A food's circle ticks it; a folder's circle ticks every food in it, one cell at a time; a food
 // dragged onto a folder moves into it, and onto "Not in a folder" out of it. Everything else
 // waits behind four folded lines at the bottom: This week (the week strip, the training split
@@ -477,7 +477,7 @@ function FoodRow(props: {
   )
 }
 
-/** A folder on the day (or the pins as "Supplements"): its header, then its foods when open. */
+/** A folder on the day (or the pins as "Pins"): its header, then its foods when open. */
 function FolderRow(props: {
   folder: Folder
   day: Day

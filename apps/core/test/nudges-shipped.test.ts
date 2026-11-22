@@ -170,7 +170,7 @@ describe('the meal reminder', () => {
     expect(text).toContain('3 of 5 left')
     expect(text).toContain('rice (200 g)')
     expect(text).toContain('chicken (150 g)')
-    expect(text).toContain('Supplements: fish oil (2 caps)')
+    expect(text).toContain('Pins: fish oil (2 caps)')
     expect(text).not.toContain('oats')
     expect(JSON.stringify(sent()[0])).toMatch(/Done.*Snooze.*Not today/)
     at('20:10')

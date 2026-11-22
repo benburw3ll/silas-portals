@@ -104,7 +104,7 @@ describe('nudgeText', () => {
         '- Oats (1 cup)',
         '- Eggs (3)',
         '- Chicken (6 oz)',
-        'Supplements: Vitamin D (1 cap)',
+        'Pins: Vitamin D (1 cap)',
         '/check <food> ticks one; /meal shows the day.',
       ].join('\n'),
     )
@@ -188,7 +188,7 @@ describe('the text builder', () => {
     expect(more).not.toBeNull()
     // Every entry is either listed or counted: the pins line went with the cut.
     expect(shown + Number(more?.[1])).toBe(61)
-    expect(text).not.toContain('Supplements')
+    expect(text).not.toContain('Pins:')
     expect(text.endsWith('/check <food> ticks one; /meal shows the day.')).toBe(true)
   })
 })

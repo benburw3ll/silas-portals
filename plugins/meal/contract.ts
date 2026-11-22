@@ -10,10 +10,12 @@ export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
 export const Day = z.enum(DAYS)
 export type Day = z.output<typeof Day>
 
-/** The group v0.1 shows pinned items (supplements, medication) under, in the exports. */
+/**
+ * The pins' one heading: the group v0.1's exports write them under, and the heading the pins due
+ * get on the day's list (the widget, the glance, /meal and the reminder). No folder can take it;
+ * any other name, "Supplements" too, is free for a folder.
+ */
 export const PINS = 'Pins'
-/** The heading the pins due get on the day's list: the widget, the glance and /meal. */
-export const PINS_HEADING = 'Supplements'
 
 /** A pin as the plan files keep it: a supplement or a medication with its schedule. */
 const Pin = z.object({
@@ -39,7 +41,7 @@ const Result = z.object({ ok: z.boolean(), result: z.string() })
 export const today = defineAction({
   name: 'meal.today',
   description:
-    'A coach\'s meal plan: the checklist for the meal day in progress, every food on the day\'s list (in a folder or not) and every supplement and medication pin due, each done or not done. Use for "what have I eaten", "what\'s left today", "did I take my meds".',
+    'A coach\'s meal plan: the checklist for the meal day in progress, every food on the day\'s list (in a folder or not, a folder of supplements too) and every pin due (an item on a schedule of its own, such as a medication), each done or not done. Use for "what have I eaten", "what\'s left today", "did I take my meds".',
   input: z.object({}),
   output: z.object({
     ok: z.boolean(),
@@ -63,7 +65,7 @@ export const today = defineAction({
 export const plan = defineAction({
   name: 'meal.plan',
   description:
-    'Meal plan: the whole plan. The list of foods with their amounts, each in a folder (a meal the owner made) or not; the folders in order; the training split; and the pinned items (supplements and medication) with their schedule.',
+    'Meal plan: the whole plan. The list of foods with their amounts, each in a folder (a meal the owner made) or not; the folders in order; the training split; and the pins (items on a schedule of their own, such as medication, listed under "Pins") with their schedule.',
   input: z.object({}),
   output: z.object({
     ok: z.boolean(),
@@ -124,7 +126,7 @@ const Name = z.string().min(1).max(200)
 export const changePlan = defineAction({
   name: 'meal.change_plan',
   description:
-    'Meal plan: change the plan itself, one or more changes saved together (all or none). Name a food by its text as meal_plan shows it, or "Folder: text" for one in a folder, and a pin or a folder by its name; a distinctive part is enough when only one matches. A food or pin may be named by its id (as meal_today gives it) in place of item, which matches that one only. Fields per op: add_item (text; folder to put it in a folder, else it goes on the list), remove_item (item), rename_item (item, text: the new text, amount included), move_item (item; folder to move it into a folder, none to take it out of its folder), add_folder (folder), rename_folder (folder, text: the new name), remove_folder (folder: its foods stay on the list), set_split (split: the training split\'s day names in order), add_pin (text, then days or everyDays, counted from today), remove_pin (item), reschedule_pin (item, then days or everyDays, counted from today). add_group and remove_group mean add_folder and remove_folder, and group means folder. A swap is a rename_item. Returns a one-line summary.',
+    'Meal plan: change the plan itself, one or more changes saved together (all or none). Name a food by its text as meal_plan shows it, or "Folder: text" for one in a folder, and a pin or a folder by its name; a distinctive part is enough when only one matches. A food or pin may be named by its id (as meal_today gives it) in place of item, which matches that one only. Fields per op: add_item (text; folder to put it in a folder, else it goes on the list), remove_item (item), rename_item (item, text: the new text, amount included), move_item (item; folder to move it into a folder, none to take it out of its folder), add_folder (folder: any name but "Pins", the heading of the pins), rename_folder (folder, text: the new name), remove_folder (folder: its foods stay on the list), set_split (split: the training split\'s day names in order), add_pin (text, then days or everyDays, counted from today), remove_pin (item), reschedule_pin (item, then days or everyDays, counted from today). add_group and remove_group mean add_folder and remove_folder, and group means folder. A swap is a rename_item. Returns a one-line summary.',
   input: z.object({
     changes: z
       .array(

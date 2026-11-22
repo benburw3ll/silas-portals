@@ -255,13 +255,13 @@ describe('the list of foods (ADR-0043)', () => {
     await expect(
       s.run('meal.change_plan', { changes: [{ op: 'remove_folder', folder: 'Meal 1' }] }),
     ).rejects.toMatchObject({ code: 'exists', message: 'The list already has "Oats (1 cup)".' })
-    // A folder keeps its name in any case; the pins' headings are no folder's.
+    // A folder keeps its name in any case; the pins' heading is no folder's, in any case.
     expect(
       await s.run('meal.change_plan', {
         changes: [{ op: 'rename_folder', folder: 'Meal 1', text: 'MEAL 1' }],
       }),
     ).toEqual({ ok: true, result: 'Renamed the folder Meal 1 to MEAL 1.' })
-    for (const folder of ['Supplements', 'pins']) {
+    for (const folder of ['Pins', 'pins']) {
       await expect(
         s.run('meal.change_plan', { changes: [{ op: 'add_folder', folder }] }),
       ).rejects.toMatchObject({ code: 'exists' })
@@ -430,7 +430,7 @@ describe('the list of foods (ADR-0043)', () => {
     expect(tracker.checks['Mon|Meal 1|Eggs (3)']).toBe(false)
   })
 
-  it('/meal prints a folder’s name as a heading, loose foods with none, Supplements last', async () => {
+  it('/meal prints a folder’s name as a heading, loose foods with none, Pins last', async () => {
     const s = await setup()
     await s.run('meal.change_plan', {
       changes: [
@@ -448,7 +448,37 @@ describe('the list of foods (ADR-0043)', () => {
       '✅ Rice (1 cup)',
       '⬜ Greens (optional)',
       '⬜ Water (2 l)',
+      '**Pins**',
+      '✅ Vitamin D (1 cap)',
+    ])
+  })
+
+  it('a folder may be named Supplements; the pins stay apart under Pins', async () => {
+    const s = await setup()
+    expect(
+      await s.run('meal.change_plan', {
+        changes: [
+          { op: 'add_folder', folder: 'Supplements' },
+          { op: 'move_item', item: 'oats', folder: 'Supplements' },
+          { op: 'move_item', item: 'rice', folder: 'Supplements' },
+        ],
+      }),
+    ).toEqual({
+      ok: true,
+      result:
+        'Added the folder Supplements; moved Oats (1 cup) to Supplements; moved Rice (1 cup) to Supplements.',
+    })
+    expect((await s.command('meal').run('', s.make().ctx)).text.split('\n')).toEqual([
+      '**Meals — Wed** (2026-03-04) · 2/6 checked',
+      '**Meal 1**',
+      '⬜ Eggs (3)',
+      '**Meal 2**',
+      '⬜ Chicken (6 oz)',
+      '⬜ Greens (optional)',
       '**Supplements**',
+      '⬜ Oats (1 cup)',
+      '✅ Rice (1 cup)',
+      '**Pins**',
       '✅ Vitamin D (1 cap)',
     ])
   })
