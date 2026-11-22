@@ -63,7 +63,7 @@ The words themselves are defined in `AGENTS.md` ("Terms"), and those definitions
 
 | Where                       | Plain                                                                | With the story                                       |
 | --------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------- |
-| The morning brief's heading | "Morning brief"                                                      | "Morning brief: fresh from the portals"              |
+| The weekly brief's heading  | "Weekly brief"                                                       | "Weekly brief: fresh from the portals"               |
 | A loading state             | "Loading…"                                                           | "Silas is out on a run…"                             |
 | An empty proposals inbox    | "No proposals."                                                      | "No experiments waiting for your yes."               |
 | The gratitude portal, empty | "No entries yet."                                                    | "The jar is empty. Your first good thing goes here." |
