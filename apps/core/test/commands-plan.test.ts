@@ -1,0 +1,371 @@
+// #975 (ADR-0049): the desktop prompt's plan. One message becomes a list of held calls across
+// portals, and nothing is written before the owner's Save. The fake AI client, the real Gratitude
+// and To-do portals, a synthetic portal, and invented words only.
+import type Anthropic from '@anthropic-ai/sdk'
+import {
+  defineAction,
+  defineManifest,
+  defineMaster,
+  definePlugin,
+  implement,
+  SDK_API_VERSION,
+} from '@silas/sdk'
+import { pino } from 'pino'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import { gratitudePlugin } from '../../../plugins/gratitude/server/index.ts'
+import todoPlugin from '../../../plugins/todo/server/index.ts'
+import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
+import { PLAN_LINE } from '../src/assistant/prompt.ts'
+import { planPortals } from '../src/assistant/select.ts'
+import { DONE_LINE, NEVER_LINE, Plans, type Plan } from '../src/confirm/plan.ts'
+import { CONFIRM_TTL_MS } from '../src/confirm/store.ts'
+import { toolName } from '../src/plugins/tools.ts'
+import { silentLogger, testApp, type TestApp } from './helpers.ts'
+
+/** What the synthetic portals were asked to do. */
+let set: unknown[] = []
+let read = 0
+let labbed: unknown[] = []
+
+const portal = (id: string, name: string, onSet: (input: unknown) => void) =>
+  definePlugin({
+    manifest: defineManifest({
+      id,
+      name,
+      version: '0.1.0',
+      description: 'An invented portal.',
+      apiVersion: SDK_API_VERSION,
+      // `wipe` is never Silas's to call; `set` ships as ask, and a test sets it to auto.
+      master: defineMaster({ may: { [`${id}.wipe`]: 'never' } }),
+    }),
+    actions: [
+      implement(
+        defineAction({
+          name: `${id}.status`,
+          description: 'How bright the zorbulon is.',
+          input: z.object({}),
+          output: z.object({ level: z.int() }),
+        }),
+        () => {
+          read++
+          return { level: 2 }
+        },
+      ),
+      implement(
+        defineAction({
+          name: `${id}.set`,
+          label: 'Set the glow',
+          description: 'Sets how bright the zorbulon is.',
+          input: z.object({ level: z.int().min(0).max(9) }),
+          output: z.object({ ok: z.boolean() }),
+          mutates: true,
+        }),
+        (input) => {
+          onSet(input)
+          return { ok: true }
+        },
+      ),
+      implement(
+        defineAction({
+          name: `${id}.wipe`,
+          label: 'Wipe the glow',
+          description: 'Forgets every level.',
+          input: z.object({}),
+          output: z.object({ ok: z.boolean() }),
+          mutates: true,
+        }),
+        () => ({ ok: true }),
+      ),
+    ],
+  })
+const zorb = portal('zorb', 'Example Portal', (input) => set.push(input))
+const lab = portal('lab', 'Example Lab', (input) => labbed.push(input))
+
+let ids = 0
+const use = (action: string, input: unknown = {}): Anthropic.ToolUseBlock => ({
+  type: 'tool_use',
+  id: `toolu_${String(++ids)}`,
+  name: toolName(action),
+  input,
+  caller: { type: 'direct' },
+})
+const script =
+  (...replies: FakeReply[]): FakeResponder =>
+  () =>
+    replies.shift() ?? { text: 'Listed.' }
+
+interface PlanAnswer {
+  text: string
+  usd: number
+  model: string | null
+  plan: Plan | null
+}
+
+async function prompt(t: TestApp) {
+  const token = (await t.tokens.create('bar', ['commands'])).token
+  const post = (path: string, body: unknown) => t.call('POST', path, { token, body })
+  return {
+    plan: async (text: string) => {
+      const res = await post('/v1/commands/plan', { text })
+      expect(res.status).toBe(200)
+      return (await res.json()) as PlanAnswer
+    },
+    run: (id: number, keep: number[]) => post(`/v1/commands/plan/${String(id)}/run`, { keep }),
+    cancel: (id: number) => post(`/v1/commands/plan/${String(id)}/cancel`, {}),
+  }
+}
+
+const count = (t: TestApp, table: string): number =>
+  (t.db.sqlite.prepare(`select count(*) as c from ${table}`).get() as { c: number }).c
+
+const texts = (req: Anthropic.MessageCreateParamsNonStreaming): string =>
+  JSON.stringify(req.messages)
+
+beforeEach(() => {
+  set = []
+  read = 0
+  labbed = []
+})
+
+describe('/v1/commands/plan (#975)', () => {
+  it('lists the entries one message asks for across two portals, and saves only what is kept', async () => {
+    const lines: string[] = []
+    const log = pino({ level: 'debug' }, { write: (s: string) => lines.push(s) })
+    const tasks = [{ title: 'Polish the zorbulon' }, { title: 'Feed the blorp' }]
+    const t = await testApp({
+      plugins: [gratitudePlugin(), todoPlugin],
+      respond: script(
+        {
+          content: [
+            use('gratitude.add', { text: 'the quiet zorbulon' }),
+            use('todo.addMany', { tasks }),
+          ],
+        },
+        { text: 'Two entries are on the list.' },
+      ),
+      log,
+    })
+    const p = await prompt(t)
+    const answer = await p.plan('Grateful for the quiet zorbulon. Polish it, and feed the blorp.')
+    expect(answer.text).toBe('Two entries are on the list.')
+    expect(typeof answer.usd).toBe('number')
+    expect(answer.plan?.items).toEqual([
+      {
+        n: 1,
+        portal: 'gratitude',
+        portalName: 'Gratitude',
+        action: 'gratitude.add',
+        label: 'gratitude.add',
+        input: { text: 'the quiet zorbulon' },
+      },
+      {
+        n: 2,
+        portal: 'todo',
+        portalName: todoPlugin.manifest.name,
+        action: 'todo.addMany',
+        label: 'Add tasks',
+        input: { tasks },
+      },
+    ])
+    // Nothing is written before Save, and nothing went to Telegram.
+    expect(count(t, 'gratitude_entries')).toBe(0)
+    expect(count(t, 'todo_tasks')).toBe(0)
+    expect(t.fakeTelegram.sent).toEqual([])
+    // Claude knew it was planning before its first call, and came in through the desktop.
+    const first = t.fakeAi.requests[0]
+    if (first === undefined) throw new Error('no AI request')
+    expect(texts(first)).toContain(PLAN_LINE.slice(0, 40))
+    expect(texts(first)).toContain('via the desktop')
+
+    // Save with one item kept writes that one only, and spends no AI.
+    const asked = t.fakeAi.requests.length
+    const id = answer.plan?.id ?? 0
+    // A number the plan doesn't have refuses the press and leaves the plan standing.
+    expect((await p.run(id, [3])).status).toBe(400)
+    expect((await p.run(id, [])).status).toBe(400)
+    const saved = await p.run(id, [2])
+    expect(saved.status).toBe(200)
+    expect(await saved.json()).toEqual({ results: [{ n: 2, ok: true, message: DONE_LINE }] })
+    expect(count(t, 'todo_tasks')).toBe(2)
+    expect(count(t, 'gratitude_entries')).toBe(0)
+    expect(t.fakeAi.requests).toHaveLength(asked)
+    // The same plan runs once: again, or cancelled after, answers 409 and writes nothing.
+    const again = await p.run(id, [1])
+    expect(again.status).toBe(409)
+    expect(await again.json()).toMatchObject({ error: 'not_pending' })
+    expect((await p.cancel(id)).status).toBe(409)
+    expect((await p.run(id + 100, [1])).status).toBe(404)
+    expect(count(t, 'gratitude_entries')).toBe(0)
+    // The log holds the plan's id, the actions' names and counts: never the text or an input.
+    const logged = lines.join('\n')
+    expect(logged).toContain('"actions":["todo.addMany"]')
+    expect(logged).not.toContain('zorbulon')
+    expect(logged).not.toContain('blorp')
+  })
+
+  it('holds an auto write, never offers a never one, and runs a read', async () => {
+    const t = await testApp({
+      plugins: [zorb],
+      respond: script(
+        { content: [use('zorb.status'), use('zorb.set', { level: 3 })] },
+        // Asked for again, it is still on the list once.
+        { content: [use('zorb.set', { level: 3 }), use('zorb.wipe')] },
+        { text: 'One change is on the list.' },
+      ),
+    })
+    // The owner lets this write run without asking; from the prompt it is held all the same.
+    await t.masters.update(zorb, { may: { 'zorb.set': 'auto' } })
+    expect(await t.assistant.may('zorb.set')).toBe('auto')
+    const p = await prompt(t)
+    const answer = await p.plan('Glow at three.')
+    const offered = (t.fakeAi.requests[0]?.tools ?? []).map((tool) =>
+      'name' in tool ? tool.name : '',
+    )
+    expect(offered).toContain(toolName('zorb.set'))
+    expect(offered).not.toContain(toolName('zorb.wipe'))
+    expect(read).toBe(1)
+    expect(set).toEqual([])
+    expect(answer.plan?.items).toMatchObject([
+      { n: 1, portalName: 'Example Portal', action: 'zorb.set', input: { level: 3 } },
+    ])
+    // A plan with nothing held is no plan.
+    expect((await p.plan('How bright is it?')).plan).toBeNull()
+    // Cancel ends it: a Save after it runs nothing.
+    const id = answer.plan?.id ?? 0
+    expect(await (await p.cancel(id)).json()).toEqual({ cancelled: true })
+    expect((await p.run(id, [1])).status).toBe(409)
+    expect(set).toEqual([])
+  })
+
+  it('answers 409 for a plan past its time, and writes nothing', async () => {
+    const clock = { ms: Date.UTC(2030, 0, 1, 9, 40) }
+    const t = await testApp({
+      plugins: [zorb],
+      now: () => new Date(clock.ms),
+      respond: script({ content: [use('zorb.set', { level: 4 })] }, { text: 'Listed.' }),
+    })
+    const p = await prompt(t)
+    const { plan } = await p.plan('Glow at four.')
+    expect(plan?.expires).toBe(new Date(clock.ms + CONFIRM_TTL_MS).toISOString())
+    clock.ms += CONFIRM_TTL_MS + 1
+    const late = await p.run(plan?.id ?? 0, [1])
+    expect(late.status).toBe(409)
+    expect(await late.json()).toMatchObject({ error: 'expired' })
+    expect((await p.cancel(plan?.id ?? 0)).status).toBe(409)
+    expect(set).toEqual([])
+  })
+
+  it('keeps the desktop chat apart from the hub chat', async () => {
+    const t = await testApp({ plugins: [zorb], respond: () => ({ text: 'Noted.' }) })
+    const p = await prompt(t)
+    await p.plan('The zorbulon hummed all morning.')
+    const hub = await t.host.call('assistant.ask', { text: 'What did I say earlier?' })
+    expect(hub.ok).toBe(true)
+    const asHub = t.fakeAi.requests.at(-1)
+    if (asHub === undefined) throw new Error('no AI request')
+    expect(texts(asHub)).not.toContain('hummed all morning')
+    // The desktop's next turn has its own earlier message, and not the hub's.
+    await p.plan('And then it stopped.')
+    const asDesktop = t.fakeAi.requests.at(-1)
+    if (asDesktop === undefined) throw new Error('no AI request')
+    expect(texts(asDesktop)).toContain('hummed all morning')
+    expect(texts(asDesktop)).not.toContain('What did I say earlier?')
+  })
+
+  it("answers a switched-off portal's own line for its item, and still runs the others", async () => {
+    // The plan was made while the portal was on; by Save it is switched off in this home.
+    const t = await testApp({ plugins: [lab], off: [zorb] })
+    const plan = await t.plans.create([
+      { tool: 'zorb_set', action: 'zorb.set', label: 'Set the glow', input: { level: 5 } },
+      { tool: 'lab_set', action: 'lab.set', label: 'Set the glow', input: { level: 6 } },
+    ])
+    const p = await prompt(t)
+    const res = await p.run(plan?.id ?? 0, [1, 2])
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      results: [
+        {
+          n: 1,
+          ok: false,
+          message: expect.stringContaining('Example Portal portal is off') as unknown,
+        },
+        { n: 2, ok: true, message: DONE_LINE },
+      ],
+    })
+    expect(set).toEqual([])
+    expect(labbed).toEqual([{ level: 6 }])
+  })
+
+  it('checks may again at Save, and counts the owner’s Save and Cancel per action', async () => {
+    const t = await testApp({ plugins: [zorb, lab] })
+    const answered = vi.fn(() => Promise.resolve())
+    const saved = vi.fn(() => Promise.resolve())
+    const plans = new Plans({
+      db: t.db,
+      host: t.host,
+      // The owner set one of them to Never after the plan was made.
+      may: (action) => Promise.resolve(action === 'zorb.set' ? 'never' : 'ask'),
+      portalName: (id) => id,
+      log: silentLogger(),
+      trust: { answered },
+      saved,
+    })
+    const held = [
+      { tool: 'zorb_set', action: 'zorb.set', label: 'Set the glow', input: { level: 1 } },
+      { tool: 'lab_set', action: 'lab.set', label: 'Set the lab', input: { level: 2 } },
+      { tool: 'lab_set', action: 'lab.set', label: 'Set the lab', input: { level: 99 } },
+    ]
+    const plan = await plans.create(held)
+    const results = await plans.run(plan?.id ?? 0, [1, 2, 3], AbortSignal.timeout(5000))
+    expect(results).toEqual([
+      { n: 1, ok: false, message: NEVER_LINE },
+      { n: 2, ok: true, message: DONE_LINE },
+      // The contract is checked again as it runs.
+      { n: 3, ok: false, message: expect.stringContaining('invalid_input') as unknown },
+    ])
+    expect(set).toEqual([])
+    expect(labbed).toEqual([{ level: 2 }])
+    expect(answered).toHaveBeenCalledWith(['lab.set'], 'ok')
+    // What chat memory is told: labels and outcomes, in core's words, never an input.
+    expect(saved).toHaveBeenCalledWith([
+      'Set the glow: not run, the owner set it to Never',
+      'Set the lab: saved',
+      'Set the lab: failed (invalid_input)',
+    ])
+    const other = await plans.create(held.slice(0, 2))
+    await plans.cancel(other?.id ?? 0)
+    expect(answered).toHaveBeenLastCalledWith(['zorb.set', 'lab.set'], 'cancel')
+  })
+})
+
+describe('planPortals (#975)', () => {
+  const info = (id: string, tools: number) => ({
+    id,
+    name: id.toUpperCase(),
+    about: 'an invented portal',
+    keywords: [] as string[],
+    tools,
+  })
+  const portals = [info('alpha', 8), info('beta', 8), info('gamma', 8)]
+  const base = { portals, terms: new Map<string, string[]>(), ownTools: 4 }
+
+  it('carries every portal in the plugins’ order while the strict tools hold them', () => {
+    const { picked, left } = planPortals({ ...base, text: 'gamma glows', strictTools: 40 })
+    expect(picked).toMatchObject({ ids: ['alpha', 'beta', 'gamma'], all: false, reason: 'plan' })
+    expect(picked.named).toEqual(['gamma'])
+    expect(left).toEqual([])
+  })
+
+  it('puts the portals the message names first past the strict tools, and leaves out past the most', () => {
+    const { picked } = planPortals({ ...base, text: 'gamma glows', strictTools: 20 })
+    expect(picked.ids).toEqual(['gamma', 'alpha', 'beta'])
+    const capped = planPortals({ ...base, text: 'gamma glows', strictTools: 20, maxTools: 20 })
+    expect(capped.picked.ids).toEqual(['gamma', 'alpha'])
+    expect(capped.left).toEqual(['beta'])
+    // A portal the message names goes even past the most.
+    const named = planPortals({ ...base, text: 'alpha beta gamma', strictTools: 20, maxTools: 12 })
+    expect(named.picked.ids).toEqual(['alpha', 'beta', 'gamma'])
+    expect(named.left).toEqual([])
+  })
+})

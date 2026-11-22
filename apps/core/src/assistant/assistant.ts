@@ -2,7 +2,8 @@
 // profile and every action core offers, and answering a message with it. The hub's Silas page
 // shows the prompt with every portal's tools; a message carries only the tools of the portals it
 // touches (select.ts, #140). Telegram and the hub's "Try it" box are channels; each chat in a
-// channel has its own memory, and the daily limit counts them all.
+// channel has its own memory, and the daily limit counts them all. The desktop prompt is a third
+// channel (ADR-0049): its turn plans, so every change is held for the owner's Save.
 import type Anthropic from '@anthropic-ai/sdk'
 import type { AiImageType, AiModel, May, OwnerProfile, PluginDef, PortalStatus } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
@@ -32,8 +33,10 @@ import {
   coreRules,
   holdReason,
   isAttached,
+  MAX_STRICT_TOOLS,
   lateNote,
   offeredTools,
+  planReason,
   sentStamp,
   toolGroups,
   userTurn,
@@ -44,6 +47,7 @@ import { routeTurn, shouldRetry, startsSticky, type Route, type RouteReason } fr
 import {
   aiRouter,
   leftForFollowUp,
+  planPortals,
   PortalTermsCache,
   RECENT_MS,
   touchedPortals,
@@ -80,13 +84,29 @@ export interface AskResult extends TurnResult {
   portals: string[]
   allPortals: boolean
   portalReason: SelectReason | null
+  /**
+   * A plan turn only (#975): the names of the portals with a write tool that the turn could not
+   * carry, which the answer names too; absent when none.
+   */
+  leftOut?: string[]
 }
 
-/** Where a message came from: a Telegram chat, or the hub's "Try it" box. */
-export type Channel = 'telegram' | 'hub'
+/** Where a message came from: a Telegram chat, the hub's "Try it" box, or the desktop prompt. */
+export type Channel = 'telegram' | 'hub' | 'desktop'
 
 /** Each channel's door as its user turn names it (#144); the system prompt never does. */
-export const DOORS: Readonly<Record<Channel, string>> = { telegram: 'Telegram', hub: 'the hub' }
+export const DOORS: Readonly<Record<Channel, string>> = {
+  telegram: 'Telegram',
+  hub: 'the hub',
+  desktop: 'the desktop',
+}
+
+/** What a plan turn's answer ends with when it could not carry every portal (#975). */
+export const leftOutLine = (names: readonly string[]): string =>
+  `Not on this plan's list of portals: ${names.join(', ')}. Name one in your message to include it.`
+
+/** How much of a saved plan's line chat memory keeps per item. */
+const PLAN_NOTE_CHARS = 300
 
 export interface AssistantDeps {
   store: AssistantStore
@@ -261,7 +281,13 @@ export class Assistant {
   ): AssistantPrompt {
     const all = withStatuses(this.#groups(settings), statuses)
     const attached = picked === null || picked.all ? null : new Set(picked.ids)
-    const groups = all.filter((g) => isAttached(g.key, attached))
+    // In the picked order: the plugins' own, but for a plan turn that puts the named ones first.
+    const at = (key: string) => (picked === null || picked.all ? -1 : picked.ids.indexOf(key))
+    const groups = all
+      .filter((g) => isAttached(g.key, attached))
+      .map((g, i) => ({ g, i, k: g.key === ASSISTANT_PLUGIN ? Infinity : at(g.key) }))
+      .sort((a, b) => a.k - b.k || a.i - b.i)
+      .map(({ g }) => g)
     return {
       groups,
       system: buildSystem(
@@ -328,6 +354,36 @@ export class Assistant {
   }
 
   /**
+   * The portals of a plan turn (#975, select.ts `planPortals`): every portal that is on, set up
+   * and has a tool that changes something; no router call. `left` are the names of those it
+   * could not carry.
+   */
+  async #selectPlan(
+    text: string,
+    settings: AssistantSettings,
+    statuses: ReadonlyMap<string, PortalStatus>,
+  ): Promise<{ picked: Selection; left: string[] }> {
+    const groups = withStatuses(this.#groups(settings), statuses)
+    const writes = (g: ToolGroup) =>
+      g.setup === undefined &&
+      g.tools.some((t) => t.on && (this.#host.action(t.action)?.contract.mutates ?? false))
+    const counts = new Map(groups.map((g) => [g.key, offeredTools([g]).length]))
+    const portals = portalsOf(groups.filter(writes), this.#host.registry.plugins).map((p) => ({
+      ...p,
+      tools: counts.get(p.id) ?? 0,
+    }))
+    const { picked, left } = planPortals({
+      text,
+      portals,
+      terms: await this.#terms.get(),
+      ownTools: counts.get(ASSISTANT_PLUGIN) ?? 0,
+      strictTools: MAX_STRICT_TOOLS,
+    })
+    const name = new Map(portals.map((p) => [p.id, p.name]))
+    return { picked, left: left.map((id) => name.get(id) ?? id) }
+  }
+
+  /**
    * Answers one message: the daily limit first, then the tool loop over this chat's memory, and
    * the question and answer remembered. `sendPhoto` takes tools' chat photos to the chat
    * (Telegram); without it, Claude is told there's no chat to send them to.
@@ -374,6 +430,12 @@ export class Assistant {
       image?: { mediaType: AiImageType; data: Uint8Array }
       /** The words are a voice note's text (#212): Claude is told names may be misheard. */
       spoken?: boolean
+      /**
+       * A turn from the desktop prompt (ADR-0049, #975): every call of an action that changes
+       * something is held (`held`), whatever `may` says, and reads run. It carries the tools of
+       * every portal with a write tool, and no router call picks them.
+       */
+      plan?: boolean
     } = {},
   ): Promise<AskResult> {
     const settings = this.store.get()
@@ -405,7 +467,9 @@ export class Assistant {
     // Once per message, before the first round: neither the portals nor the model change inside
     // a message. Only the portals the owner's own words name may move it up a model: not a
     // follow-up's, a quoted message's or a fallback's.
-    const picked = await this.#select(channel, chat, text, opts, settings, at, signal)
+    const planned = opts.plan === true ? await this.#selectPlan(text, settings, statuses) : null
+    const picked =
+      planned?.picked ?? (await this.#select(channel, chat, text, opts, settings, at, signal))
     // #141 (low-budget mode) isn't built yet: off.
     const route = routeTurn({
       text,
@@ -464,6 +528,7 @@ export class Assistant {
         noted,
         DOORS[channel],
         opts.spoken === true,
+        opts.plan === true,
       ),
       image:
         opts.image === undefined
@@ -476,7 +541,13 @@ export class Assistant {
       signal,
       onProgress: opts.onProgress ?? null,
       sendPhoto,
-      hold: opts.late === undefined ? null : holdReason(at.getTime() - opts.late.sentAt.getTime()),
+      // An old message holds its writes (#86), and so does a plan turn (ADR-0049).
+      hold:
+        opts.late !== undefined
+          ? holdReason(at.getTime() - opts.late.sentAt.getTime())
+          : opts.plan === true
+            ? planReason()
+            : null,
     }
     let result = await runTurn(deps, { ...input, model: route.model })
     let answered: Route = route
@@ -544,8 +615,14 @@ export class Assistant {
       'assistant answered',
     )
     const late = opts.late
+    const left = planned?.left ?? []
+    if (left.length > 0) {
+      // After chat memory kept the answer: the line is about this request, not the conversation.
+      result = { ...result, text: `${result.text}\n\n${leftOutLine(left)}` }
+    }
     return {
       ...result,
+      ...(left.length === 0 ? {} : { leftOut: left }),
       ...(late === undefined
         ? {}
         : {
@@ -558,6 +635,25 @@ ${result.text}`,
       portals: picked.ids,
       allPortals: picked.all,
       portalReason: picked.reason,
+    }
+  }
+
+  /**
+   * Keeps a note in a chat of what the owner's Save of a plan ran (#975), so the next turn knows
+   * what went through and what was left out. `lines` are core's own words, one per item. No AI
+   * call. Never throws; the log has the count, never the words.
+   */
+  async notePlan(channel: Channel, chat: string, lines: readonly string[]): Promise<void> {
+    if (lines.length === 0) return
+    const text = `the owner pressed Save on your plan: ${lines
+      .map((l) => (l.length > PLAN_NOTE_CHARS ? `${l.slice(0, PLAN_NOTE_CHARS - 1)}…` : l))
+      .join('; ')}`
+    try {
+      const turns = this.store.get().limits.memoryTurns
+      await this.#memory.note(channel, chat, text, turns, this.#now(), null)
+    } catch (err) {
+      const error = err instanceof Error ? err.name : typeof err
+      this.#log.warn({ channel, items: lines.length, error }, 'could not note what a plan saved')
     }
   }
 

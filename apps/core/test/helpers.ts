@@ -17,7 +17,9 @@ import { VoiceStore } from '../src/ai/transcribe.ts'
 import { AlertService } from '../src/alerts/service.ts'
 import { NudgeEngine, nudgeAlerts } from '../src/nudges/engine.ts'
 import { NudgeSettingsStore } from '../src/nudges/settings.ts'
-import { AssistantActions } from '../src/assistant/actions.ts'
+import { AssistantActions, DESKTOP_CHAT } from '../src/assistant/actions.ts'
+import { ASSISTANT_PLUGIN } from '../src/assistant/prompt.ts'
+import { Plans } from '../src/confirm/plan.ts'
 import { Assistant } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
 import { DailySummary } from '../src/daily/summary.ts'
@@ -220,6 +222,8 @@ export interface TestApp {
   delivery?: Delivery
   /** Core's questions (#86, #290), on the test's clock. */
   confirms: ConfirmService
+  /** The desktop prompt's plans (#975), on the test's clock. */
+  plans: Plans
   /** The owner's findings (#505), their captures under `blobsDir` (a fresh temp path otherwise). */
   findings: FindingsStore
   /** The proposals inbox (#148) on the test's clock: rules always, automations with the engine. */
@@ -439,6 +443,19 @@ export async function testApp(
   const layout = new LayoutStore(db)
   // One for the bot and the command bar, as core builds it (#504).
   const commands = new PluginCommands(host, log)
+  // The desktop prompt's plans (#975), on the test's clock, as core builds them.
+  const plans = new Plans({
+    db,
+    host,
+    may: (action) => assistant.may(action),
+    portalName: (id) =>
+      id === ASSISTANT_PLUGIN
+        ? assistantStore.get().name
+        : (registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id),
+    log,
+    saved: (lines) => assistant.notePlan('desktop', DESKTOP_CHAT, lines),
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
   // Its folder is made only when a capture is kept: a test that keeps one passes blobsDir.
   const findingBlobs = opts.blobsDir ?? join(tmpdir(), `silas-findings-${randomUUID()}`)
   const findings = new FindingsStore({
@@ -482,6 +499,7 @@ export async function testApp(
     layout,
     assistant,
     commands,
+    plans,
     telegram,
     alerts,
     masters,
@@ -545,6 +563,7 @@ export async function testApp(
     masters,
     proposals,
     confirms,
+    plans,
     findings,
     fakeTelegram,
     admin,

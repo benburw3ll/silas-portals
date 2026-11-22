@@ -20,7 +20,9 @@ import { automationKind, checkinKind, mayKind, nudgeKind, ruleKind } from './pro
 import { ProposalService } from './proposals/service.ts'
 import { FindingsStore } from './findings/store.ts'
 import { ProposalStore } from './proposals/store.ts'
-import { AssistantActions, type ListedLight } from './assistant/actions.ts'
+import { AssistantActions, DESKTOP_CHAT, type ListedLight } from './assistant/actions.ts'
+import { ASSISTANT_PLUGIN } from './assistant/prompt.ts'
+import { Plans } from './confirm/plan.ts'
 import { nudgeViews } from './http/routes/nudges.ts'
 import { Assistant } from './assistant/assistant.ts'
 import { ChatMemory } from './assistant/memory.ts'
@@ -196,6 +198,7 @@ async function startLocked(
   let assistant: Assistant
   let telegram: TelegramService
   let commands: PluginCommands
+  let plans: Plans
   let telegramClient: TelegramClient
   let alerts: AlertService
   let masters: MasterStore
@@ -548,6 +551,19 @@ async function startLocked(
     })
     // Once, for the bot and the command bar (#504), so a home with no bot still has the bar.
     commands = new PluginCommands(plugins, log)
+    // The desktop prompt's plans (ADR-0049, #975): held by a plan turn, run on the owner's Save.
+    plans = new Plans({
+      db,
+      host: plugins,
+      may: (action) => assistant.may(action),
+      portalName: (id) =>
+        id === ASSISTANT_PLUGIN
+          ? assistantStore.get().name
+          : (registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id),
+      log,
+      trust,
+      saved: (lines) => assistant.notePlan('desktop', DESKTOP_CHAT, lines),
+    })
     telegram = createTelegram({
       config,
       db,
@@ -670,6 +686,7 @@ async function startLocked(
     layout,
     assistant,
     commands,
+    plans,
     telegram,
     alerts,
     masters,

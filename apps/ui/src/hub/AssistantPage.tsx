@@ -719,6 +719,7 @@ const PORTAL_REASON_TEXT: Record<string, string> = {
   'low-budget': 'low-budget mode',
   'router-failed': 'the quick check failed',
   'router-wide': 'the quick check picked over half',
+  plan: 'a plan from the desktop prompt',
 }
 
 /** Which portals' tools a message carried, and why (#140). */
