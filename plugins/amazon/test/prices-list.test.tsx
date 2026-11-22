@@ -75,6 +75,8 @@ afterEach(() => {
   cleanup()
   client?.close()
   vi.restoreAllMocks()
+  // The tab last chosen is kept for the window (#1041): each test starts on Shop.
+  localStorage.clear()
 })
 
 function show(moves: PriceMove[]) {
@@ -98,6 +100,7 @@ describe('the Prices list', () => {
   it('lists the moves rises first, and each row opens its product', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     show(MOVES)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Buy again' }))
     const list = await screen.findByRole('list', { name: 'Prices' })
     const rows = within(list).getAllByRole('listitem')
     expect(rows.map((r) => r.textContent)).toEqual([

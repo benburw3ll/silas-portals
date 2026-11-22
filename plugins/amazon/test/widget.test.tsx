@@ -175,7 +175,14 @@ afterEach(() => {
   client?.close()
   vi.useRealTimers()
   vi.restoreAllMocks()
+  // The tab last chosen is kept for the window (#1041): each test starts on Shop.
+  localStorage.clear()
 })
+
+/** Chooses one of the body's tabs (#1041): its sections show one tab at a time. */
+async function openTab(name: RegExp) {
+  fireEvent.click(await screen.findByRole('tab', { name }))
+}
 
 function show(mock: MockCore, page = false) {
   client = mock.client({ plugin: 'amazon' })
@@ -233,13 +240,15 @@ describe('the Amazon body', () => {
     )
     expect(note.textContent).toContain("Buy again, search and today's prices work without it")
     expect(within(note).getByRole('button', { name: 'Open the extension’s page' })).toBeTruthy()
-    // Above the orders, not folded away in Set-up.
-    expect(screen.getByTestId('amazon-setup').contains(note)).toBe(false)
+    // Above the tabs, not inside Connection.
+    const tabs = screen.getByRole('tablist')
+    expect(note.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('lists what is arriving soonest first, ticks a delivered order, and opens one', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     show(core(overviewOf(emptyBasket)))
+    await openTab(/^Orders/)
     const list = await screen.findByRole('list', { name: 'Arriving' })
     const rows = within(list).getAllByRole('button')
     expect(rows.map((r) => r.textContent)).toEqual([
@@ -387,6 +396,7 @@ describe('the Amazon body', () => {
     }))
     show(mock)
     await screen.findByText('Your cart is empty. Add from Buy again, or ask Silas.')
+    await openTab(/^Buy again/)
     const most = screen.getByRole('list', { name: 'Bought most' })
     expect(most.textContent).toContain('bought 6 times · $3.49 · $3.07 now')
     // Lower than last time is green; the oat milk has no price now and says nothing.
@@ -480,6 +490,7 @@ describe('a paused extension, and the orders read by themselves (#1031)', () => 
     for (const source of [paused, linked]) {
       const mock = answering(core(overviewOf(emptyBasket, source)), source)
       show(mock)
+      await openTab(/^Orders/)
       await screen.findByRole('list', { name: 'Arriving' })
       expect(reads(mock)).toBe(0)
       cleanup()
@@ -663,6 +674,139 @@ describe('the Amazon Set-up (ADR-0053)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Open Amazon' }))
     expect(open).toHaveBeenCalledWith('https://www.amazon.com/', '_blank', 'noopener')
     expect(mock.calls.some((c) => c.action === 'amazon.refresh')).toBe(false)
+  })
+})
+
+describe('the tabs and Connection (#1041)', () => {
+  const pickWaits: Wish = {
+    id: 9,
+    words: 'desk lamp',
+    quantity: 1,
+    maxPrice: null,
+    note: null,
+    state: 'pick',
+    waiting: null,
+    candidates: [],
+    askedAt: NOW.toISOString(),
+  }
+  const names = () => screen.getAllByRole('tab').map((t) => t.getAttribute('aria-label'))
+
+  it('shows four tabs with their counts, one panel at a time, and Shop beside Orders on the page', async () => {
+    const mock = core(overviewOf(fullBasket)).handle(wishes, () => ({ wishes: [pickWaits] }))
+    show(mock)
+    await screen.findByRole('tab', { name: 'Shop, 3 in the cart, a pick waits for you' })
+    expect(names()).toEqual([
+      'Shop, 3 in the cart, a pick waits for you',
+      'Orders, 2 on the way',
+      'Buy again',
+      'Connection',
+    ])
+    expect(screen.getByTestId('amazon-tab-mark')).toBeTruthy()
+    // One panel shows; the others are hidden, the paused note, state line and orders note above.
+    expect(screen.getAllByRole('tabpanel')).toHaveLength(1)
+    expect(screen.getByRole('list', { name: 'Cart' })).toBeTruthy()
+    expect(screen.queryByRole('list', { name: 'Arriving' })).toBeNull()
+    await openTab(/^Orders/)
+    expect(await screen.findByRole('list', { name: 'Arriving' })).toBeTruthy()
+    expect(screen.queryByRole('list', { name: 'Cart' })).toBeNull()
+    expect(screen.getAllByRole('tabpanel')).toHaveLength(1)
+    cleanup()
+    client?.close()
+    show(core(overviewOf(fullBasket)), true)
+    await screen.findByRole('list', { name: 'Arriving' })
+    expect(names()).toEqual([
+      'Shop and orders, 3 in the cart, 2 on the way',
+      'Buy again',
+      'Connection',
+    ])
+    expect(screen.getByRole('list', { name: 'Cart' })).toBeTruthy()
+    expect(screen.getByTestId('amazon-columns')).toBeTruthy()
+  })
+
+  it('shows the store, the browser, order reading, the last read and Import in Connection, with no steps', async () => {
+    const { mock } = setupCore(overviewOf(emptyBasket), linkView({ linked: true, connected: true }))
+    mock.handle(refresh, () => ({ pages: 1, source: linked, note: null }))
+    show(mock)
+    await openTab(/^Connection/)
+    const panel = await screen.findByTestId('amazon-connection')
+    expect(within(panel).getByLabelText<HTMLSelectElement>('Amazon store').value).toBe('amazon.com')
+    expect(within(panel).getByTestId('amazon-connection-browser').textContent).toContain(
+      'Connected',
+    )
+    expect(within(panel).getByTestId('amazon-connection-orders').textContent).toMatch(
+      /^Order reading\s*On/,
+    )
+    expect(within(panel).getByTestId('amazon-connection-read').textContent).toContain('Just now')
+    expect(within(panel).getByRole('button', { name: 'Import a newer export' })).toBeTruthy()
+    expect(panel.textContent).not.toContain('✓')
+    expect(screen.queryByTestId('amazon-setup')).toBeNull()
+    expect(screen.queryByTestId('amazon-step-1')).toBeNull()
+    fireEvent.click(within(panel).getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => {
+      expect(mock.calls.some((c) => c.action === 'amazon.refresh')).toBe(true)
+    })
+  })
+
+  it('says a closed browser and order reading off, with the way to the extension’s page', async () => {
+    const source = { ...linked, away: true, drawn: false }
+    const { mock, writes } = setupCore(
+      overviewOf(emptyBasket, source),
+      linkView({ linked: true, connected: false }),
+    )
+    show(mock)
+    await openTab(/^Connection/)
+    const browser = await screen.findByTestId('amazon-connection-browser')
+    expect(browser.textContent).toContain('Closed')
+    expect(within(browser).getByText('Add the extension again')).toBeTruthy()
+    const orders = screen.getByTestId('amazon-connection-orders')
+    expect(orders.textContent).toMatch(/^Order reading\s*Off/)
+    fireEvent.click(within(orders).getByRole('button', { name: 'Open the extension’s page' }))
+    await waitFor(() => {
+      expect(writes()).toEqual([
+        { method: 'POST', path: '/v1/browser-link/extension', body: { host: 'www.amazon.com' } },
+      ])
+    })
+  })
+
+  it('shows Set-up alone while nothing is in: no tabs', async () => {
+    show(core(empty))
+    await screen.findByTestId('amazon-setup')
+    expect(screen.queryByRole('tablist')).toBeNull()
+  })
+
+  it('remembers the chosen tab, and the arrow keys move between tabs', async () => {
+    show(core(overviewOf(emptyBasket)))
+    await openTab(/^Buy again/)
+    cleanup()
+    client?.close()
+    show(core(overviewOf(emptyBasket)))
+    const buy = await screen.findByRole('tab', { name: 'Buy again' })
+    expect(buy.getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('list', { name: 'Bought most' })).toBeTruthy()
+    const list = screen.getByRole('tablist')
+    fireEvent.keyDown(list, { key: 'ArrowRight' })
+    const connection = screen.getByRole('tab', { name: 'Connection' })
+    expect(connection.getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(connection)
+    fireEvent.keyDown(list, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: /^Shop/ }))
+    fireEvent.keyDown(list, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(connection)
+    expect(localStorage.getItem('silas.amazon.tab')).toBe('connection')
+    // A window with no storage still opens, on Shop.
+    cleanup()
+    client?.close()
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('No storage here.')
+    })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('No storage here.')
+    })
+    show(core(overviewOf(emptyBasket)))
+    const shop = await screen.findByRole('tab', { name: /^Shop/ })
+    expect(shop.getAttribute('aria-selected')).toBe('true')
+    await openTab(/^Orders/)
+    expect(screen.getByRole('tab', { name: /^Orders/ }).getAttribute('aria-selected')).toBe('true')
   })
 })
 
