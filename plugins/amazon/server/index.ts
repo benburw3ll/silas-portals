@@ -4,6 +4,7 @@
 // and never buys: the order lines come from Amazon's own export, which the owner imports, and,
 // once the owner connects Gmail, from Amazon's order emails (ADR-0047); the owner confirms the
 // cart on Amazon's own page.
+import { setTimeout as sleep } from 'node:timers/promises'
 import {
   ActionError,
   defineCommand,
@@ -521,6 +522,28 @@ const recordCheck = (ctx: PluginContext, row: Omit<typeof checkRow.$inferInsert,
 const unreadable = (err: unknown): boolean =>
   err instanceof z.ZodError || (err instanceof GmailError && err.status === 404)
 
+/**
+ * A refusal worth one more try after a pause: Gmail now and then answers a message's fetch with
+ * a 403 (its rate limits), a 429 or a 5xx, and the same fetch works a moment later.
+ */
+const transient = (err: unknown): boolean =>
+  err instanceof GmailError &&
+  !err.reauth &&
+  (err.status === 403 || err.status === 429 || err.status >= 500)
+
+/** What a failed check tells the widget and the status, never a token or an email's words. */
+const failureOf = (err: unknown) => {
+  const g = err instanceof GmailError ? err : null
+  const reauth = g?.reauth ?? false
+  const message = reauth
+    ? RECONNECT_CAUSE
+    : (g?.message ??
+      (err instanceof z.ZodError
+        ? 'Gmail sent data in an unexpected shape'
+        : "Couldn't reach Gmail"))
+  return { http: g?.status ?? null, reauth, message, kind: (err as Error).name }
+}
+
 /** The portal's state (#206): needs setup until it has orders; failing while Google refuses Gmail. */
 const portalStatus = async (ctx: PluginContext): Promise<PortalStatus> => {
   if (!(await hasOrders(ctx))) return needsSetup(SET_UP_STEP)
@@ -530,16 +553,36 @@ const portalStatus = async (ctx: PluginContext): Promise<PortalStatus> => {
   return READY
 }
 
-export function amazonPlugin(opts: { fetch?: Fetch } = {}) {
+export function amazonPlugin(opts: { fetch?: Fetch; retryMs?: readonly number[] } = {}) {
   const http: Fetch = opts.fetch ?? ((input, init) => fetch(input, init))
+  /** The pauses before each new try of a message Gmail refused for a moment. */
+  const retryMs = opts.retryMs ?? [2_000, 8_000]
   /** One Gmail check at a time. */
   let inflight: Promise<void> | null = null
+
+  /** One message, tried again after each pause while Gmail's refusal looks passing. */
+  async function fetchMessage(
+    ctx: PluginContext,
+    api: ReturnType<typeof gmail>,
+    id: string,
+  ): Promise<GmailMessage> {
+    for (let i = 0; ; i += 1) {
+      try {
+        return await api.message(id)
+      } catch (err) {
+        const pause = retryMs[i]
+        if (!transient(err) || pause === undefined) throw err
+        await sleep(pause, undefined, { signal: ctx.signal })
+      }
+    }
+  }
 
   /**
    * Reads the Amazon emails of the last MAIL_DAYS days that aren't read yet, oldest first, and
    * stores their lines with the messages marked read, in one batch. Only an email Gmail vouches
-   * for (`authenticated`) is parsed. A failure is recorded for the widget and the status, and
-   * the next check tries again.
+   * for (`authenticated`) is parsed. When Gmail keeps refusing a message, the check stops there
+   * and still stores what it read before it, so the next check goes on from that message
+   * instead of starting over. A failure is recorded for the widget and the status.
    */
   async function checkOnce(ctx: PluginContext): Promise<void> {
     const tokens = await readTokens(ctx)
@@ -561,14 +604,20 @@ export function amazonPlugin(opts: { fetch?: Fetch } = {}) {
       const read: (typeof mailSeen.$inferInsert)[] = []
       let refused = 0
       let unread = 0
+      let stop: ReturnType<typeof failureOf> | null = null
       for (const id of todo) {
         let got: ParsedLine[] = []
         let receivedAt = at
         let msg: GmailMessage | null = null
         try {
-          msg = await api.message(id)
+          msg = await fetchMessage(ctx, api, id)
         } catch (err) {
-          if (!unreadable(err)) throw err
+          if (ctx.signal.aborted) throw err
+          if (!unreadable(err)) {
+            // Kept unread: the next check starts from it, with what came before already stored.
+            stop = failureOf(err)
+            break
+          }
           unread += 1
         }
         if (msg !== null) {
@@ -595,30 +644,39 @@ export function amazonPlugin(opts: { fetch?: Fetch } = {}) {
         ...writes,
         ...(read.length > 0 ? [ctx.db.insert(mailSeen).values(read).onConflictDoNothing()] : []),
         ctx.db.delete(mailSeen).where(lt(mailSeen.receivedAt, cutoff)),
-        recordCheck(ctx, { checkedAt: at, added, error: null, reauth: false }),
+        recordCheck(ctx, {
+          checkedAt: at,
+          added,
+          error: stop?.message ?? null,
+          reauth: stop?.reauth ?? false,
+        }),
       ])
       ctx.log.info(
-        { emails: todo.length, lines: parsed.length, added, moved, refused, unread },
+        {
+          emails: read.length,
+          left: todo.length - read.length,
+          lines: parsed.length,
+          added,
+          moved,
+          refused,
+          unread,
+        },
         'Gmail checked',
       )
+      if (stop !== null) {
+        ctx.log.warn(
+          { http: stop.http, reauth: stop.reauth, kind: stop.kind },
+          'Gmail check stopped early',
+        )
+      }
       const c = await emitUpdated(ctx)
       // A check that only moved a line to Shipped or Cancelled still tells the listeners (#963).
       if (added + moved > 0) ctx.emit(imported, { added, orders: c.orders, at })
     } catch (err) {
       if (ctx.signal.aborted) throw err
-      const g = err instanceof GmailError ? err : null
-      const reauth = g?.reauth ?? false
-      const message = reauth
-        ? RECONNECT_CAUSE
-        : (g?.message ??
-          (err instanceof z.ZodError
-            ? 'Gmail sent data in an unexpected shape'
-            : "Couldn't reach Gmail"))
-      await recordCheck(ctx, { checkedAt: at, added: 0, error: message, reauth })
-      ctx.log.warn(
-        { http: g?.status ?? null, reauth, kind: (err as Error).name },
-        'Gmail check failed',
-      )
+      const f = failureOf(err)
+      await recordCheck(ctx, { checkedAt: at, added: 0, error: f.message, reauth: f.reauth })
+      ctx.log.warn({ http: f.http, reauth: f.reauth, kind: f.kind }, 'Gmail check failed')
       await emitUpdated(ctx)
     }
   }

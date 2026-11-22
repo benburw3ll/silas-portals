@@ -24,7 +24,7 @@ The export is a snapshot. To keep the orders fresh without a new one, the portal
 4. Store it: `Get-Content <the downloaded file> | cli secrets set amazon.gmail-client` (the whole JSON as Google gives it, or just `{ "client_id": "…", "client_secret": "…" }`). Core reads it on the next call; no restart. The file can go once it's stored: the encrypted backups keep the secret.
 5. In the Amazon portal, press **Connect Gmail**, within 10 minutes sign in on Google's page, and allow read access to Gmail (tick its box if Google shows one). Google shows a "hasn't verified this app" screen; choose **Advanced**, then go on to the app. The portal reads the last 90 days of Amazon's order emails at once (150 at a time; a longer backlog finishes on the next hourly checks), then checks every hour.
 
-The first check is the real test of the email reader: the Gmail card says how many order lines it added, and core's log line `Gmail checked` has `emails`, `lines`, `added`, `moved`, `refused` and `unread`. Emails read but no lines means Amazon's email layout no longer matches `server/mail.ts`.
+The first check is the real test of the email reader: the Gmail card says how many order lines it added, and core's log line `Gmail checked` has `emails`, `left`, `lines`, `added`, `moved`, `refused` and `unread`. Emails read but no lines means Amazon's email layout no longer matches `server/mail.ts`.
 
 What it reads: only emails from Amazon's order senders (`auto-confirm@`, `shipment-tracking@` and `order-update@` on Amazon's stores), and only when Gmail itself says the email really came from Amazon (DMARC passed), so a spoofed email adds nothing. From each it takes the order id, the ASIN of each product Amazon links to, its name, its quantity and, for a quantity of one, its price; the time Gmail got it is the order time. An order confirmation gives lines as Ordered, a shipment moves them to Shipped, a cancellation to Cancelled. An email never overwrites what the export imported, and a product the portal already knows keeps its stored name; a later export corrects anything an email got wrong. The email's other words, the address and the payment are never kept.
 
@@ -59,7 +59,7 @@ The add-to-cart link is Amazon's add-to-cart form, `https://<store>/gp/aws/cart/
 
 ## Jobs
 
-- `amazon.readMail`, hourly at :23 (caught up after sleep): when Gmail is connected, reads the Amazon emails of the last 90 days not read yet (at most 150 a check) and adds their lines.
+- `amazon.readMail`, hourly at :23 (caught up after sleep): when Gmail is connected, reads the Amazon emails of the last 90 days not read yet (at most 150 a check) and adds their lines. Gmail now and then refuses one fetch (a 403, 429 or 5xx); that email is tried again after 2 and 8 seconds, and if Gmail still refuses, the check stops there, keeps what it read before it, says so on the Gmail card and in the log (`Gmail check stopped early`), and the next check goes on from that email.
 
 ## Events
 
