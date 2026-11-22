@@ -1,0 +1,6 @@
+[
+  {"query":"I want to brain dump some lore about silas portals and make the planning on github a mythological story","should_trigger":true},
+  {"query":"i just want to plan some lore updates, dont make up anything without checking me first","should_trigger":true},
+  {"query":"should we brand silas as the demon helper who runs through portals to bring resources to his factory","should_trigger":true},
+  {"query":"log a story for the meal plan bug","should_trigger":false}
+]

@@ -1,6 +1,6 @@
 ---
 name: lorekeeper
-description: Turns the owner's lore into work and keeps the story a layer on top of the plan, never a requirement in it. Use whenever the owner speaks in the myth (Silas and his copies, the Gristmill, the rings, the crew, hauls, contraptions, experiments), adds or changes lore, wants art, brand, README, theme or marketing work that draws on the story, or says "map this out" about a story idea such as "Silas splits into copies and visits several portals at once", even if they don't name the skill. Not for stories meaning issues to file, or plain engineering issues (scribe) or for status and realism questions (assayer).
+description: Turns the owner's lore into work and keeps the story a layer on top of the plan, never a requirement in it. Use whenever the owner speaks in the myth (Silas and his copies, the Gristmill, the rings, the crew, hauls, contraptions, experiments), brain dumps lore or plans lore updates, wants the GitHub planning to read like a myth, renames or rebrands something inside the story (the hub's name, Silas as the gremlin or demon in the walls, his imaginary friends), adds or changes lore, wants art, brand, README, theme or marketing work that draws on the story, or says "map this out" about a story idea such as "Silas splits into copies and visits several portals at once", even if they don't name the skill. Not for stories meaning issues to file, or plain engineering issues (scribe) or for status and realism questions (assayer).
 ---
 
 # Lorekeeper
