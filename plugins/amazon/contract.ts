@@ -264,10 +264,12 @@ export const Checkout = z.object({
   checks: z
     .array(z.string())
     .describe(
-      'The checkout check, one line each: the address and the card (its last four digits only) against the owner\'s usual ones, the count of things, the total.',
+      "The checkout check, one line each: the address and the card (its last four digits only) against the owner's usual ones, the count of things, the total.",
     ),
   passed: z.boolean().describe('Whether the address, the card and the count all check out.'),
-  canBuy: z.boolean().describe('Whether Buy now may place it now: the owner presses it, never Silas.'),
+  canBuy: z
+    .boolean()
+    .describe('Whether Buy now may place it now: the owner presses it, never Silas.'),
   whyNot: z.string().nullable().describe('Why Buy now is off, in plain words, or null.'),
   learn: z
     .boolean()
@@ -880,8 +882,16 @@ export const checkoutUsual = defineAction({
   description:
     "The owner's usual delivery address and card for the checkout check: learned from a checkout (\"These are my usual ones\"), the card's last four digits or the address's label changed, or both forgotten. The widget's only.",
   input: z.object({
-    learn: z.int().min(1).optional().describe('A checkout whose address and card are the usual ones.'),
-    card: z.string().regex(/^\d{4}$/).optional().describe("The usual card's last four digits."),
+    learn: z
+      .int()
+      .min(1)
+      .optional()
+      .describe('A checkout whose address and card are the usual ones.'),
+    card: z
+      .string()
+      .regex(/^\d{4}$/)
+      .optional()
+      .describe("The usual card's last four digits."),
     label: z.string().trim().min(1).max(40).optional().describe("The usual address's label."),
     forget: z.boolean().optional().describe('Forget both.'),
   }),

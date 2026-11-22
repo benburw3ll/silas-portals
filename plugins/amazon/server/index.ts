@@ -347,7 +347,10 @@ const confirmBasket = async (
 }
 
 /** After a press in the body: the Telegram message, if one was sent, says what happened. */
-const settled = async <V extends { id: number; line: string }>(ctx: PluginContext, view: V): Promise<V> => {
+const settled = async <V extends { id: number; line: string }>(
+  ctx: PluginContext,
+  view: V,
+): Promise<V> => {
   await ctx.alerts.resolve(checkoutReady, String(view.id), { text: `**Amazon:** ${view.line}` })
   await emitUpdated(ctx)
   return view
@@ -1175,9 +1178,7 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
       // The owner's own presses (ADR-0054): none is a tool, none is automatable.
       implement(checkoutBuy, async ({ id }, ctx) => settled(ctx, await buyNow(ctx, id))),
       implement(checkoutEdit, async ({ id }, ctx) => settled(ctx, await editOnAmazon(ctx, id))),
-      implement(checkoutCancel, async ({ id }, ctx) =>
-        settled(ctx, await cancelCheckout(ctx, id)),
-      ),
+      implement(checkoutCancel, async ({ id }, ctx) => settled(ctx, await cancelCheckout(ctx, id))),
       implement(checkoutUsual, async (input, ctx) =>
         setUsual(ctx, currencyOf((await loadShop(ctx)).host), input),
       ),

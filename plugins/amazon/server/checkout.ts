@@ -344,7 +344,13 @@ export function checkOf(
   units: number,
 ): Check {
   const mark = (got: string | null, kept: string | null | undefined): Mark =>
-    got === null ? 'unknown' : kept === null || kept === undefined ? 'unlearned' : got === kept ? 'usual' : 'differs'
+    got === null
+      ? 'unknown'
+      : kept === null || kept === undefined
+        ? 'unlearned'
+        : got === kept
+          ? 'usual'
+          : 'differs'
   return {
     card: mark(seen.lastFour, usual.card),
     address: mark(seen.fingerprint, usual.address?.fingerprint),
@@ -374,7 +380,11 @@ export function checkLines(
   c: Check,
   seen: { lastFour: string | null; label: string | null; count: number | null },
   usual: { card: string | null; address: UsualAddress | null },
-  money: { total: { minor: number; currency: string } | null; estimate: { minor: number; currency: string } | null; units: number },
+  money: {
+    total: { minor: number; currency: string } | null
+    estimate: { minor: number; currency: string } | null
+    units: number
+  },
 ): string[] {
   const out: string[] = []
   if (c.card === 'usual' && c.address === 'usual') {
@@ -534,12 +544,16 @@ async function viewOf(ctx: PluginContext, row: Row): Promise<Checkout> {
     passed: ok,
     canBuy: state === 'ready' && ok && whyNot === null,
     whyNot,
-    learn: state === 'ready' && (check.card === 'unlearned' || check.address === 'unlearned') && seen !== null,
+    learn:
+      state === 'ready' &&
+      (check.card === 'unlearned' || check.address === 'unlearned') &&
+      seen !== null,
     total,
     units: row.units,
     count: row.count,
     cartUrl: cartPageUrl(row.host),
-    expiresAt: state === 'ready' ? new Date(Date.parse(row.createdAt) + HOLD_MS).toISOString() : null,
+    expiresAt:
+      state === 'ready' ? new Date(Date.parse(row.createdAt) + HOLD_MS).toISOString() : null,
     at: row.createdAt,
   }
 }
@@ -646,18 +660,28 @@ export async function startCheckout(
   if (result.stop !== null || result.ticket === null || result.page === null) {
     const [row] = await ctx.db
       .insert(checkouts)
-      .values({ ...base, state: 'stopped', stop: result.stop ?? 'control-not-found', settledAt: at })
+      .values({
+        ...base,
+        state: 'stopped',
+        stop: result.stop ?? 'control-not-found',
+        settledAt: at,
+      })
       .returning()
     ctx.log.info({ ran: result.ran, stop: result.stop }, 'checkout stopped')
     if (row === undefined) return null
     // A held tab with nothing to check is the owner's now.
-    if (result.ticket !== null) await ctx.browser.release(result.ticket, 'hand-over').catch(() => false)
+    if (result.ticket !== null)
+      await ctx.browser.release(result.ticket, 'hand-over').catch(() => false)
     return viewOf(ctx, row)
   }
   const seen = parseCheckout(result.page.html, opts.currency)
   const usual = await usualOf(ctx)
   const fingerprint = seen.address === null ? null : addressFingerprint(seen.address)
-  const check = checkOf({ lastFour: seen.lastFour, fingerprint, count: seen.count }, usual, opts.units)
+  const check = checkOf(
+    { lastFour: seen.lastFour, fingerprint, count: seen.count },
+    usual,
+    opts.units,
+  )
   const [row] = await ctx.db
     .insert(checkouts)
     .values({
