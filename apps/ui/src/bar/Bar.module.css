@@ -1,7 +1,9 @@
-/* The prompt (#974, #1001): a row 44 px high at the foot of its window, and above it, once the
-   window grows upward, the matching commands, a command's reply or the chat with Silas. The shell
-   sizes the window; the page says how tall it needs to be (Bar.tsx) and fills it from the
-   bottom. */
+/* The prompt (#974, #1001, #1004): a row 44 px high at the foot of its window, and above it, once
+   the window grows upward, the matching commands, a command's reply or the chat with Silas. The
+   page says how tall its row is and how much it has above it (Bar.tsx); the shell sizes the
+   window and decides where the upper part goes, so it never covers the console's strip, nor its
+   rail while the console is open. The window's region is the two plates below and nothing
+   between them, which is where the strip shows through. */
 .bar {
   box-sizing: border-box;
   height: 100vh;
@@ -9,20 +11,30 @@
   /* The row is first in the page, for the Tab order, and drawn at the foot. */
   flex-direction: column-reverse;
   justify-content: flex-start;
-  gap: 8px;
-  padding: 5px 12px;
-  background: var(--wb-window-bg);
-  border: 1px solid var(--wb-window-border);
   color: var(--wb-text);
   font-family: var(--wb-font-ui);
   font-size: 13px;
   overflow: hidden;
 }
 
-/* What is above the row: as tall as its content, and scrolling once the window is at its most. */
+/* The room between the two plates, as the shell gives it: the gap alone when nothing lies
+   between them (the pane sits right above the row), the strip and its two gaps over a closed
+   console. Nothing is drawn here. */
+.hole {
+  flex: none;
+  height: var(--prompt-hole, 8px);
+}
+
+/* What is above the row, on a plate of its own: as tall as its content, and scrolling once the
+   shell has given all the room there is. While the console is open it starts past the rail. */
 .above {
   flex: 0 1 auto;
   min-height: 0;
+  box-sizing: border-box;
+  margin-left: var(--prompt-left, 0px);
+  padding: 5px 12px;
+  background: var(--wb-window-bg);
+  border: 1px solid var(--wb-window-border);
   overflow-y: auto;
 }
 
@@ -34,11 +46,23 @@
   overflow: hidden;
 }
 
+.above[data-chat='true'] .aboveInner {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The row's own plate: the whole window while nothing is above it. */
 .row {
   flex: none;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 10px;
+  padding: 5px 12px;
+  background: var(--wb-window-bg);
+  border: 1px solid var(--wb-window-border);
 }
 
 .field {

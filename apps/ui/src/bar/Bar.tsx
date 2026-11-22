@@ -13,6 +13,12 @@
 // plan come back on the next free line or from the row's Chat control. The thread is read from
 // core when the window opens, so it is there after a restart.
 //
+// What opens above the row never covers the console's strip, and never its rail while the
+// console is open (#1004). The page says how tall its row is and how much it has to show above
+// it; the shell decides where that goes (over the tiles above the strip, or in the pane beside
+// the rail) and tells the page with two CSS variables, the gap to leave between its two parts
+// and how far the upper one starts from the left (Bar.module.css).
+//
 // Its token holds the `commands` scope: GET /v1/commands, POST /v1/commands/run, /plan,
 // /plan/:id/run and /plan/:id/cancel, GET /v1/commands/chat and POST /v1/commands/chat/reset, no
 // more. Nothing typed or shown is logged or kept in the browser's storage.
@@ -72,10 +78,13 @@ export const NO_MATCH = 'No command matches. Type / to list them all.'
 export const OFFLINE = 'Offline'
 export const NEW_CHAT_ASK = 'Forget this chat and cancel the list that waits?'
 
-/** The row, and the window at its tallest, in logical pixels (layout.rs `PROMPT_H`, bar.rs). */
+/** The row, in logical pixels (layout.rs `PROMPT_H`, bar.rs). */
 export const ROW_H = 44
-/** The chat may be as tall as the open console's panel (layout.rs `PROMPT_MAX_H`, #1001). */
-export const MAX_H = 676
+/**
+ * The most the page asks for above its row (layout.rs `PROMPT_ABOVE_MAX`). The shell gives what
+ * the console and the work area allow, and what does not fit scrolls.
+ */
+export const ABOVE_MAX = 2000
 /** The field: one line of text, and its padding and border, top and bottom together. */
 export const LINE_H = 20
 const FIELD_EDGE = 12
@@ -84,13 +93,21 @@ const FIELD_BORDER = 2
 export const MAX_LINES = 6
 const FIELD_MIN = LINE_H + FIELD_EDGE
 const FIELD_MAX = MAX_LINES * LINE_H + FIELD_EDGE
-/** Between a result and the row. */
-const GAP = 8
+/** The plate around what is above the row: its padding and border, top and bottom together. */
+export const ABOVE_EDGE = 12
+
+/** What the page needs of its window: the row's height, and how much it shows above the row. */
+export interface BarRoom {
+  /** The row, taller than ROW_H for a draft of more than one line. */
+  row: number
+  /** The list, the reply or the chat above the row; 0 for none. */
+  above: number
+}
 
 /** What the page asks of its window. */
 export interface BarShell {
-  /** The height the page needs, for a longer line or a result; null for the row alone. */
-  grow(height: number | null): void
+  /** What the page needs, for a longer line or something above the row; null for the row alone. */
+  grow(room: BarRoom | null): void
   /** Escape: back to what the page needs, and the keyboard goes back to the window that had it. */
   close(): void
 }
@@ -195,11 +212,11 @@ export function Bar({ shell }: { shell: BarShell }) {
   const [confirmNew, setConfirmNew] = useState(false)
   const field = useRef<HTMLTextAreaElement>(null)
   const rows = useRef<HTMLUListElement>(null)
-  const result = useRef<HTMLDivElement>(null)
+  const inner = useRef<HTMLDivElement>(null)
   const head = useRef<HTMLDivElement>(null)
   const log = useRef<HTMLDivElement>(null)
   const pinned = useRef<HTMLDivElement>(null)
-  const asked = useRef<number | null | undefined>(undefined)
+  const asked = useRef<string | undefined>(undefined)
   const keys = useRef(0)
   const seeded = useRef(false)
   const nextKey = () => ++keys.current
@@ -258,24 +275,26 @@ export function Bar({ shell }: { shell: BarShell }) {
     setFieldH(h)
   }, [line])
 
-  // The window is as tall as the row, its field and what is above them need, up to its most.
-  // Measured after every render: a result's height is its content's, and the chat's is its
-  // head, its whole thread and the pinned plan, each of which scrolls once the window is full.
+  // The page says what it needs: its row as tall as the field, and what is above it as tall as
+  // its content. Measured after every render: a result's height is its content's, and the
+  // chat's is its head, its whole thread and the pinned plan, each of which scrolls once the
+  // shell has given all it can. Where that goes is the shell's to say (#1004).
   useLayoutEffect(() => {
-    let above = 0
+    let content = 0
     if (chatShown) {
-      const parts =
+      content =
         (head.current?.offsetHeight ?? 0) +
         (log.current?.scrollHeight ?? 0) +
         (pinned.current?.scrollHeight ?? 0)
-      above = parts + GAP
-    } else if (result.current !== null) {
-      above = result.current.scrollHeight + GAP
+    } else if (inner.current !== null) {
+      content = inner.current.scrollHeight
     }
-    const h = ROW_H - FIELD_MIN + fieldH + above
-    const want = h <= ROW_H ? null : Math.min(h, MAX_H)
-    if (want === asked.current) return
-    asked.current = want
+    const row = ROW_H - FIELD_MIN + fieldH
+    const above = content === 0 ? 0 : Math.min(content + ABOVE_EDGE, ABOVE_MAX)
+    const want = row <= ROW_H && above === 0 ? null : { row, above }
+    const key = JSON.stringify(want)
+    if (key === asked.current) return
+    asked.current = key
     shell.grow(want)
   })
 
@@ -645,9 +664,13 @@ export function Bar({ shell }: { shell: BarShell }) {
           </Button>
         )}
       </div>
+      {/* The room the shell leaves the console's strip (#1004): nothing of the page is here. */}
+      {above !== null && <div className={styles.hole} aria-hidden="true" />}
       {above !== null && (
-        <div className={styles.above} data-chat={chatShown} ref={result}>
-          {above}
+        <div className={styles.above} data-chat={chatShown}>
+          <div className={styles.aboveInner} ref={inner}>
+            {above}
+          </div>
         </div>
       )}
     </div>

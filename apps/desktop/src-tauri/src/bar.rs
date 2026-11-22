@@ -8,10 +8,16 @@
 //   while they are open, revoked when it closes with them or when core goes; core coming back
 //   opens it again with a fresh one. Its capability grants no shell command: the page asks only
 //   through its title.
-// - The title: `Prompt` is the row; `Prompt (<h>)`, h a whole number of logical px, grows it to h
-//   (44..=676, the open console's height) upward from the row's bottom edge at the row's width,
-//   over the strip, the tiles and the body;
-//   `Prompt (close)` is the row again, and gives the focus back. Anything else is the row.
+// - The title: `Prompt` is the row; `Prompt (<r>+<a>)`, whole numbers of logical px, is a row
+//   r tall (a longer draft, 44..=144) with a px of list, reply or chat above it; `Prompt (<h>)`
+//   is the row with h - 44 above it. `Prompt (close)` is the row again, and gives the focus
+//   back. Anything else is the row.
+// - What is above the row never covers the strip, and never the rail while the console is open
+//   (#1004, layout.rs `prompt_grown`): closed, it sits over the tiles above the strip; open, in
+//   the pane beside the rail. The window is one rectangle from its top to the row's bottom, and
+//   its region is the two parts, so the strip between them shows and takes its clicks. The shell
+//   tells the page where its two parts are with two CSS variables (the gap between them, and
+//   how far the upper one starts from the left); the page still asks only through its title.
 // - The focus: only the owner's click in it, its hotkey (shortcuts.rs) or the strip's control
 //   (scene.rs, scene_bar) gives it the keyboard; opening it never does, and no page can. Before
 //   the shell gives it the focus it remembers the window that had it; the hotkey again, or
@@ -36,7 +42,9 @@ use tauri::{
 };
 
 use crate::core_api::Core;
-use crate::layout::scene::console::{PANEL_W, PROMPT_H, PROMPT_MAX_H, prompt_at};
+use crate::layout::scene::console::{
+    PANEL_W, PROMPT_ABOVE_MAX, PROMPT_H, PROMPT_ROW_MAX, prompt_grown, prompt_region,
+};
 use crate::layout::scene::{scene_physical, scene_work};
 use crate::log::{error, info, warn};
 use crate::scene;
@@ -44,17 +52,21 @@ use crate::win::{self, Hwnd};
 use crate::windows;
 
 pub const BAR: &str = "bar";
-/// The row's height and the most the page may grow it to, in whole logical px.
+/// The row's height, the most a draft may make it, and the most the page may ask for above it,
+/// in whole logical px.
 const ROW: u32 = PROMPT_H as u32;
-const MOST: u32 = PROMPT_MAX_H as u32;
+const ROW_MOST: u32 = PROMPT_ROW_MAX as u32;
+const MOST: u32 = PROMPT_ABOVE_MAX as u32;
 /// The titles' shared start (apps/ui/src/bar/main.tsx), and the word that closes.
 const GROWN: &str = "Prompt (";
 const CLOSE: &str = "close";
 
 /// Opening, placing and closing the window, one at a time. Never taken on the main thread.
 static ONE: Mutex<()> = Mutex::new(());
-/// The height the page asked for last (logical px): ROW until it grows.
-static HEIGHT: AtomicU32 = AtomicU32::new(ROW);
+/// What the page asked for last (logical px): the row's height, ROW until a draft grows it, and
+/// what is open above the row, 0 until something is.
+static ROW_H: AtomicU32 = AtomicU32::new(ROW);
+static ABOVE: AtomicU32 = AtomicU32::new(0);
 /// The prompt is the active window (its activation, as Windows reported it last).
 static FOCUSED: AtomicBool = AtomicBool::new(false);
 /// The window that had the foreground when the shell gave the prompt the focus, else 0.
@@ -68,7 +80,7 @@ fn on_top(grown: bool, focused: bool) -> bool {
 }
 
 fn grown() -> bool {
-    HEIGHT.load(Ordering::SeqCst) > ROW
+    ROW_H.load(Ordering::SeqCst) > ROW || ABOVE.load(Ordering::SeqCst) > 0
 }
 
 /// Puts the window on top or at the bottom as on_top says for `focused` and its height now. Main
@@ -104,15 +116,17 @@ fn one() -> MutexGuard<'static, ()> {
 enum Ask {
     /// The row.
     Row,
-    /// Grown upward to this many logical px, more than the row and at most MOST.
-    Grow(u32),
+    /// A row `row` logical px tall (ROW..=ROW_MOST) with `above` px open over it (at most MOST);
+    /// never the row alone.
+    Grow { row: u32, above: u32 },
     /// The row, and the focus back to the window that had it.
     Close,
 }
 
-/// Reads the page's title: `Prompt (close)`, `Prompt (<digits>)` clamped to ROW..=MOST (the
-/// row's height is the row), and anything else, a bad number (a sign, a point, a space, one too
-/// large for a u32) included, the row.
+/// Reads the page's title: `Prompt (close)`; `Prompt (<r>+<a>)`, a row r tall (clamped to
+/// ROW..=ROW_MOST) with a above it (at most MOST); `Prompt (<h>)`, the row with h - ROW above
+/// it; and anything else, a bad number (a sign, a point, a space, one too large for a u32)
+/// included, the row. A row of ROW with nothing above it is the row.
 fn ask(title: &str) -> Ask {
     let Some(inner) = title.strip_prefix(GROWN).and_then(|t| t.strip_suffix(')')) else {
         return Ask::Row;
@@ -120,10 +134,24 @@ fn ask(title: &str) -> Ask {
     if inner == CLOSE {
         return Ask::Close;
     }
-    let digits = !inner.is_empty() && inner.bytes().all(|b| b.is_ascii_digit());
-    match inner.parse::<u32>() {
-        Ok(h) if digits && h.clamp(ROW, MOST) > ROW => Ask::Grow(h.clamp(ROW, MOST)),
-        _ => Ask::Row,
+    let number = |s: &str| {
+        let digits = !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        s.parse::<u32>().ok().filter(|_| digits)
+    };
+    let (row, above) = match inner.split_once('+') {
+        Some((r, a)) => match (number(r), number(a)) {
+            (Some(r), Some(a)) => (r.clamp(ROW, ROW_MOST), a.min(MOST)),
+            _ => return Ask::Row,
+        },
+        None => match number(inner) {
+            Some(h) => (ROW, h.saturating_sub(ROW).min(MOST)),
+            None => return Ask::Row,
+        },
+    };
+    if row == ROW && above == 0 {
+        Ask::Row
+    } else {
+        Ask::Grow { row, above }
     }
 }
 
@@ -151,7 +179,8 @@ fn open(app: &AppHandle) -> Result<(), String> {
     let core = windows::core(app).ok_or("core is down")?;
     let minted = core.mint("window:bar", &["commands"])?;
     // A new page starts as the row at the bottom, and the shell has given it no focus yet.
-    HEIGHT.store(ROW, Ordering::SeqCst);
+    ROW_H.store(ROW, Ordering::SeqCst);
+    ABOVE.store(0, Ordering::SeqCst);
     FOCUSED.store(false, Ordering::SeqCst);
     BEFORE.store(0, Ordering::SeqCst);
     let w = match build(app, &core, &minted.token) {
@@ -205,41 +234,69 @@ fn build(app: &AppHandle, core: &Core, token: &str) -> Result<WebviewWindow, Str
         .map_err(|e| e.to_string())
 }
 
-/// Puts the window where the page asked (HEIGHT): the prompt's row, or grown upward from its
-/// bottom edge. A shrink is sized before it moves and a growth moved before it is sized, so its
+/// Puts the window where the page asked (ROW_H, ABOVE) and the console allows (#1004,
+/// `prompt_grown`): the prompt's row, or one rectangle from the top of what is open above it to
+/// the row's bottom edge, with a region of the two parts so the strip between them stays the
+/// console's. A shrink is sized before it moves and a growth moved before it is sized, so its
 /// bottom edge never passes the row's; sized again after the move, which may have brought it to a
-/// monitor of another scale. Any thread.
+/// monitor of another scale. The region follows on the main thread, and the page is told where
+/// its two parts are. Any thread; scene.rs calls it again whenever the console opens or closes.
 fn place(app: &AppHandle, w: &WebviewWindow) {
-    let Some((m, row)) = scene::prompt_place(app) else {
+    let Some((m, console)) = scene::prompt_place(app) else {
         return;
     };
-    let height = f64::from(HEIGHT.load(Ordering::SeqCst));
-    let r = scene_physical(&m, &prompt_at(&scene_work(&m), &row, height));
+    let row_h = f64::from(ROW_H.load(Ordering::SeqCst));
+    let above = f64::from(ABOVE.load(Ordering::SeqCst));
+    let g = prompt_grown(&scene_work(&m), &console, row_h, above);
+    let r = scene_physical(&m, &g.window);
     let size = PhysicalSize::new(r.width.max(1) as u32, r.height.max(1) as u32);
-    if w.outer_size().is_ok_and(|s| s.height > size.height) {
+    let shrinks = w.outer_size().is_ok_and(|s| s.height > size.height);
+    let shapes = prompt_region(&m, &g);
+    let h = windows::hwnd(w);
+    let shape = move || {
+        let set = match &shapes {
+            Some(shapes) => win::region::set(h, shapes),
+            None => win::region::clear(h),
+        };
+        if !set {
+            warn!("the prompt: could not set its window region");
+        }
+    };
+    if shrinks {
+        // The new shape before the smaller size, so no pixel of the old one is left behind.
         let _ = w.set_size(size);
     }
     let _ = w.set_position(PhysicalPosition::new(r.x, r.y));
     let _ = w.set_size(size);
+    let _ = app.run_on_main_thread(shape);
+    // Numbers only, in CSS px: where the page leaves the strip its room, and where its upper
+    // part starts. The page lays itself out from them (Bar.module.css).
+    let _ = w.eval(format!(
+        "document.documentElement.style.setProperty('--prompt-hole','{}px');\
+         document.documentElement.style.setProperty('--prompt-left','{}px')",
+        g.hole().round(),
+        g.left().round(),
+    ));
 }
 
 /// The page's title changed (its event, on the main thread): the row, grown, or the row with the
 /// focus given back. The work runs on the main thread just after the page's event.
 fn asked(w: &WebviewWindow, title: &str) {
     let ask = ask(title);
-    let height = match ask {
-        Ask::Grow(h) => h,
-        Ask::Row | Ask::Close => ROW,
+    let (row, above) = match ask {
+        Ask::Grow { row, above } => (row, above),
+        Ask::Row | Ask::Close => (ROW, 0),
     };
     let (app, w) = (w.app_handle().clone(), w.clone());
     let a = app.clone();
     let _ = app.run_on_main_thread(move || {
         let h = windows::hwnd(&w);
         let focused = FOCUSED.load(Ordering::SeqCst);
-        if HEIGHT.swap(height, Ordering::SeqCst) != height {
-            // On top before it grows over the console; as the row, down again once it is placed,
-            // unless it has the focus (on_top).
-            if height > ROW {
+        let changed = ROW_H.swap(row, Ordering::SeqCst) != row;
+        if (ABOVE.swap(above, Ordering::SeqCst) != above) || changed {
+            // On top before it grows over the tiles or the pane; as the row, down again once it
+            // is placed, unless it has the focus (on_top).
+            if row > ROW || above > 0 {
                 settle(h, focused);
                 place(&a, &w);
             } else {
@@ -359,18 +416,28 @@ mod tests {
     #[test]
     fn reads_the_row_a_growth_or_a_close_from_the_pages_title_and_anything_else_as_the_row() {
         assert_eq!(ask("Prompt"), Ask::Row);
-        assert_eq!(ask("Prompt (312)"), Ask::Grow(312));
+        let grow = |row, above| Ask::Grow { row, above };
+        // One number is the row with the rest above it.
+        assert_eq!(ask("Prompt (312)"), grow(44, 268));
         assert_eq!(ask("Prompt (close)"), Ask::Close);
-        // Clamped to 44..=676: the row's own height, or less, is the row; more than 676 is 676.
-        assert_eq!(ask("Prompt (45)"), Ask::Grow(45));
+        assert_eq!(ask("Prompt (45)"), grow(44, 1));
         assert_eq!(ask("Prompt (44)"), Ask::Row);
         assert_eq!(ask("Prompt (10)"), Ask::Row);
         assert_eq!(ask("Prompt (0)"), Ask::Row);
-        assert_eq!(ask("Prompt (480)"), Ask::Grow(480));
-        assert_eq!(ask("Prompt (676)"), Ask::Grow(676));
-        assert_eq!(ask("Prompt (5000)"), Ask::Grow(676));
-        assert_eq!(ask("Prompt (9999999)"), Ask::Grow(676));
-        assert_eq!(ask("Prompt (0312)"), Ask::Grow(312));
+        assert_eq!(ask("Prompt (0312)"), grow(44, 268));
+        // Two numbers: the row's own height (a draft's, 44..=144), and what is open above it,
+        // each clamped; the row alone with nothing above is the row.
+        assert_eq!(ask("Prompt (44+200)"), grow(44, 200));
+        assert_eq!(ask("Prompt (84+0)"), grow(84, 0));
+        assert_eq!(ask("Prompt (84+200)"), grow(84, 200));
+        assert_eq!(ask("Prompt (10+200)"), grow(44, 200));
+        assert_eq!(ask("Prompt (500+200)"), grow(144, 200));
+        assert_eq!(ask("Prompt (44+0)"), Ask::Row);
+        assert_eq!(ask("Prompt (10+0)"), Ask::Row);
+        // What the console and the work area allow is layout.rs's to say; the page may ask for
+        // 2000 at most.
+        assert_eq!(ask("Prompt (44+9999999)"), grow(44, 2000));
+        assert_eq!(ask("Prompt (9999999)"), grow(44, 2000));
         // Bad numbers, other words and other titles: the row.
         for title in [
             "",
@@ -387,6 +454,13 @@ mod tests {
             "Prompt (312) ",
             "Prompt (99999999999999999999)",
             "Prompt (312)(close)",
+            "Prompt (44+)",
+            "Prompt (+200)",
+            "Prompt (44+200+1)",
+            "Prompt (44 + 200)",
+            "Prompt (44+-200)",
+            "Prompt (4.4+200)",
+            "Prompt (99999999999999999999+1)",
             "Command bar (open)",
             "Command bar (close)",
         ] {

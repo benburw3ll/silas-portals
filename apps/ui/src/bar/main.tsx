@@ -6,15 +6,18 @@ import '@silas/ui/styles.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Booted } from '../Booted.tsx'
-import { Bar, type BarShell } from './Bar.tsx'
+import { Bar, type BarRoom, type BarShell } from './Bar.tsx'
 
 /** The row alone; any title the shell doesn't know reads as this. */
 const ROW = 'Prompt'
 /** Back to the row, and the keyboard goes back to the window that had it. */
 const CLOSE = 'Prompt (close)'
-/** A height in logical pixels, which the shell clamps and grows upward to: "Prompt (312)". */
-const titleFor = (height: number | null): string =>
-  height === null ? ROW : `Prompt (${String(Math.round(height))})`
+/**
+ * The row's height and what the page shows above it, in logical pixels: "Prompt (44+268)". The
+ * shell clamps both and decides where the upper part goes (#1004).
+ */
+const titleFor = (room: BarRoom | null): string =>
+  room === null ? ROW : `Prompt (${String(Math.round(room.row))}+${String(Math.round(room.above))})`
 
 /** How long the close title stands, so the shell reads it before the next ask replaces it. */
 const CLOSE_MS = 150
@@ -23,8 +26,8 @@ let wanted = ROW
 let closing: ReturnType<typeof setTimeout> | null = null
 
 const shell: BarShell = {
-  grow: (height) => {
-    wanted = titleFor(height)
+  grow: (room) => {
+    wanted = titleFor(room)
     if (closing === null) document.title = wanted
   },
   close: () => {
