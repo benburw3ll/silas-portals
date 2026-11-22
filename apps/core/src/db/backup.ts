@@ -4,7 +4,8 @@
 // daily and weekly copies stay until pruned here. They never leave the data home.
 import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { backup, type DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from 'node:sqlite'
+import { copyDatabase } from './copy.ts'
 
 /** "install" is taken by `cli install` before it swaps the app's folder (ops/install.ts). */
 export const BACKUP_KINDS = ['daily', 'weekly', 'premigrate', 'install', 'manual'] as const
@@ -40,7 +41,7 @@ export async function backupDatabase(
   at: Date = new Date(),
 ): Promise<string> {
   const file = join(dir, backupFileName(kind, at))
-  await backup(sqlite, file)
+  await copyDatabase(sqlite, file)
   return file
 }
 
