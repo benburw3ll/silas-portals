@@ -99,6 +99,9 @@ export function ConnectionPanel({ data, reload }: { data: Overview; reload?: () 
   const [picked, setPicked] = useState<string | null>(null)
   const store = picked ?? saved ?? ''
   const state = browserState(data, extensionTooOld(data, view))
+  // Linked, but the extension never connected yet (Connect pressed here, or nothing ever read
+  // through it): not a closed browser, so the steps to add it show open, as Set-up's step 2 did.
+  const fresh = state === 'closed' && (guideIn !== null || s.readAt === null)
   const browsers = view?.browsers
   const none = browsers !== undefined && !browsers.chrome && !browsers.edge
   const shownIn = guideIn ?? browsers?.default ?? (browsers?.edge === true ? 'edge' : 'chrome')
@@ -135,10 +138,12 @@ export function ConnectionPanel({ data, reload }: { data: Overview; reload?: () 
 
         <Item label="Browser" testId="amazon-connection-browser">
           <p
-            style={WAITS.includes(state) ? { ...word, color: 'var(--wb-tone-warn)' } : word}
+            style={
+              fresh || WAITS.includes(state) ? { ...word, color: 'var(--wb-tone-warn)' } : word
+            }
             aria-live="polite"
           >
-            {BROWSER_WORDS[state]}
+            {fresh ? 'Add the extension' : BROWSER_WORDS[state]}
           </p>
           {state === 'unlinked' &&
             (none ? (
@@ -165,10 +170,12 @@ export function ConnectionPanel({ data, reload }: { data: Overview; reload?: () 
             ))}
           {state === 'closed' && (
             <>
-              <p style={line}>Silas reads again once Chrome or Edge is open.</p>
+              {!fresh && <p style={line}>Silas reads again once Chrome or Edge is open.</p>}
               {view?.linked === true && (
-                <details style={fold}>
-                  <summary style={{ cursor: 'pointer' }}>Add the extension again</summary>
+                <details style={fold} open={fresh} data-testid="amazon-connection-steps">
+                  <summary style={{ cursor: 'pointer' }}>
+                    {fresh ? 'How to add it' : 'Add the extension again'}
+                  </summary>
                   <div style={{ ...detail, margin: '6px 0 0', color: 'var(--wb-text)' }}>
                     <LoadSteps
                       view={view}

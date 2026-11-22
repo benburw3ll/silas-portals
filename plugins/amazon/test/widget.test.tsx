@@ -758,6 +758,7 @@ describe('the tabs and Connection (#1041)', () => {
     const browser = await screen.findByTestId('amazon-connection-browser')
     expect(browser.textContent).toContain('Closed')
     expect(within(browser).getByText('Add the extension again')).toBeTruthy()
+    expect(screen.getByTestId<HTMLDetailsElement>('amazon-connection-steps').open).toBe(false)
     const orders = screen.getByTestId('amazon-connection-orders')
     expect(orders.textContent).toMatch(/^Order reading\s*Off/)
     fireEvent.click(within(orders).getByRole('button', { name: 'Open the extension’s page' }))
@@ -766,6 +767,25 @@ describe('the tabs and Connection (#1041)', () => {
         { method: 'POST', path: '/v1/browser-link/extension', body: { host: 'www.amazon.com' } },
       ])
     })
+  })
+
+  it('shows how to add the extension, open, until it first connects (an export imported first)', async () => {
+    const source = { ...linked, away: true, drawn: false, readAt: null, ordersAt: null }
+    const { mock } = setupCore(
+      overviewOf(emptyBasket, source),
+      linkView({ linked: true, connected: false }),
+    )
+    show(mock)
+    await openTab(/^Connection/)
+    const browser = await screen.findByTestId('amazon-connection-browser')
+    expect(browser.textContent).toContain('Add the extension')
+    expect(browser.textContent).not.toContain('Closed')
+    expect(browser.textContent).not.toContain('once Chrome or Edge is open')
+    expect(screen.getByTestId<HTMLDetailsElement>('amazon-connection-steps').open).toBe(true)
+    expect(within(browser).getByText('Press Load unpacked.')).toBeTruthy()
+    expect(within(browser).getByLabelText('Extension folder').textContent).toBe(
+      'C:\\Example\\home\\browser\\extension',
+    )
   })
 
   it('shows Set-up alone while nothing is in: no tabs', async () => {
