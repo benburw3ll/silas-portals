@@ -38,8 +38,11 @@ interface Mail {
   dmarc?: 'pass' | 'fail'
 }
 
-/** Gmail's list and get, and Google's token endpoint; every URL asked for is kept. */
-function fakeGmail(mails: Mail[], opts: { refuse?: boolean } = {}) {
+/**
+ * Gmail's list and get, and Google's token endpoint; every URL asked for is kept. `flaky` says
+ * how many more times Gmail answers 403 for a message before it serves it.
+ */
+function fakeGmail(mails: Mail[], opts: { refuse?: boolean; flaky?: Map<string, number> } = {}) {
   const asked: string[] = []
   const forms: URLSearchParams[] = []
   const http: Fetch = (input, init) => {
@@ -66,6 +69,11 @@ function fakeGmail(mails: Mail[], opts: { refuse?: boolean } = {}) {
       return Promise.resolve(Response.json({ messages: newest.map((m) => ({ id: m.id })) }))
     }
     const id = decodeURIComponent(u.pathname.split('/').at(-1) ?? '')
+    const refusals = opts.flaky?.get(id) ?? 0
+    if (refusals > 0) {
+      opts.flaky?.set(id, refusals - 1)
+      return Promise.resolve(new Response('{"error":{"code":403}}', { status: 403 }))
+    }
     const m = mails.find((x) => x.id === id)
     if (m === undefined) return Promise.resolve(new Response('', { status: 404 }))
     const domain = /@([^>]+)>/.exec(m.from)?.[1] ?? ''
@@ -100,7 +108,7 @@ function setup(
   seed: Record<string, string> = { 'gmail-client': CLIENT, 'gmail-tokens': tokens(FAR) },
   more: Pick<FakeContextOptions, 'loopback'> = {},
 ) {
-  const plugin = amazonPlugin({ fetch: gmail.http })
+  const plugin = amazonPlugin({ fetch: gmail.http, retryMs: [0, 0] })
   const db = testDb(plugin.migrations)
   const secrets = new Map(Object.entries(seed))
   const make = () => fakeContext({ now: NOW, db, secrets, ...more })
@@ -253,6 +261,53 @@ describe('amazon orders from Gmail', () => {
     expect((await lines())[0]?.[3]).toBe('Cancelled')
     // A cancelled line doesn't count as bought.
     expect((await run(usual, { query: 'broccoli' })).products[0]?.times).toBe(1)
+  })
+
+  it('tries a refused email again, and keeps what it read when Gmail keeps refusing', async () => {
+    const order = (id: string, n: string, asin: string, name: string, at: string): Mail => ({
+      id,
+      from: CONFIRM,
+      subject: 'Your Amazon.com order',
+      html: confirmation(n, product(asin, name, 1, '$4.29')),
+      at,
+    })
+    const flaky = new Map([
+      ['m1', 1],
+      ['m2', 99],
+    ])
+    const gmail = fakeGmail(
+      [
+        order('m1', '111-0000002-0000002', 'B0OATMILK1', OAT, '2026-02-07T18:00:00.000Z'),
+        order('m2', '111-0000003-0000003', 'B0BROCCO01', CROWNS, '2026-02-08T18:00:00.000Z'),
+        order('m3', '111-0000004-0000004', 'B0OATMILK1', OAT, '2026-02-09T18:00:00.000Z'),
+      ],
+      { flaky },
+    )
+    const { run, readMail } = setup(gmail)
+    const ids = async () => (await run(orders, {})).lines.map((l) => l.orderId)
+    const fetched = (id: string) => gmail.asked.filter((u) => u.includes(`/messages/${id}?`)).length
+
+    // m1 is refused once and read on the next try; m2 is refused every time, so the check
+    // stops there and keeps m1's line instead of throwing it away.
+    await readMail()
+    expect(await ids()).toEqual(['111-0000002-0000002'])
+    expect(await run(mail, {})).toMatchObject({
+      added: 1,
+      error: 'Gmail answered 403 for /messages/m2',
+    })
+    expect(fetched('m1')).toBe(2)
+    expect(fetched('m2')).toBe(3)
+
+    // Once Gmail serves m2, the next check goes on from it and never fetches m1 again.
+    flaky.set('m2', 0)
+    await readMail()
+    expect(await ids()).toEqual([
+      '111-0000004-0000004',
+      '111-0000003-0000003',
+      '111-0000002-0000002',
+    ])
+    expect(await run(mail, {})).toMatchObject({ added: 2, error: null })
+    expect(fetched('m1')).toBe(2)
   })
 
   it('says when Google refuses the sign-in, and forgets it on disconnect', async () => {
