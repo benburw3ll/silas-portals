@@ -1,12 +1,21 @@
 // The order reader (#1017) with the fake browser playing the owner's: the orders list read once,
-// drawn, and an order's details page fetched for a new order only, on a fake clock. Invented
+// drawn, and an order's details page fetched for a new order only, on a fake clock; and what a
+// later order does to the lines the cart sent (#1019). Invented
 // orders, products, people and prices only (the hand-written fixtures under fixtures/pages/).
 import type { ActionContract, JobContext, PluginContext, PluginDb } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
-import { arriving, importOrders, orders as ordersAction, overview, refresh } from '../contract.ts'
+import {
+  arriving,
+  basket as basketAction,
+  importOrders,
+  order as orderAction,
+  orders as ordersAction,
+  overview,
+  refresh,
+} from '../contract.ts'
 import { amazonPlugin, DRAWN_STEP } from '../server/index.ts'
 import { STOP_TEXT } from '../server/reading.ts'
 import { basket, lines, orders, state, wishes } from '../server/schema.ts'
@@ -257,5 +266,58 @@ describe('amazon.readOrders', () => {
       expect(skeletons[0]?.text).not.toContain(value)
     }
     expect(await db.select().from(orders)).toEqual([])
+  })
+
+  it('takes a sent line a later order holds out of the cart, closes its wish, and tells it', async () => {
+    const sent = (asin: string, query: string, why: string, sentAt: string) => ({
+      asin,
+      name: asin,
+      quantity: 1,
+      query,
+      state: 'sent',
+      why,
+      priceMinor: null,
+      currency: null,
+      sentAt,
+      createdAt: sentAt,
+      updatedAt: sentAt,
+    })
+    await db.insert(basket).values([
+      // Order 3, placed March 4, holds it: an old order, but the cart's news.
+      sent('B0EXSTAND1', 'phone stand', 'picked', '2026-03-03T18:00:00.000Z'),
+      // Order 4 holding it was placed before it was sent: it waits.
+      sent('B0EXTEA001', 'green tea', 'usual', '2026-03-05T18:00:00.000Z'),
+      // Sent 15 days ago, and no order answers it: cleared.
+      sent('B0EXOLD001', 'old thing', 'usual', '2026-02-23T11:00:00.000Z'),
+    ])
+    const candidate = { asin: 'B0EXSTAND1', name: 'Example Phone Stand', priceMinor: 1299 }
+    await db.insert(wishes).values({
+      words: 'phone stand',
+      quantity: 1,
+      state: 'carted',
+      candidates: JSON.stringify([
+        { ...candidate, currency: 'USD', rating: null, ratings: null, image: null },
+      ]),
+      askedVia: 'silas',
+      createdAt: '2026-03-03T17:00:00.000Z',
+      updatedAt: '2026-03-03T17:00:00.000Z',
+    })
+    const fake = home(NOW)
+    await readJob(fake.ctx)
+    const cart = await run(basketAction, {}, fake.ctx)
+    expect(cart.lines.map((l) => l.asin)).toEqual(['B0EXTEA001'])
+    expect((await db.select().from(wishes)).map((w) => w.state)).toEqual(['ordered'])
+    expect(topics(fake, 'amazon.ordered').map((p) => (p as { orderId: string }).orderId)).toEqual([
+      '113-0000001-0000001',
+      '113-0000003-0000003',
+    ])
+    expect(topics(fake, 'amazon.basketChanged')).toHaveLength(1)
+    // The words reach a listener through the action, never through the event.
+    const held = await run(orderAction, { orderId: '113-0000003-0000003' }, fake.ctx)
+    expect(held.order?.items.map((i) => [i.asin, i.asked])).toEqual([
+      ['B0EXCABLE1', null],
+      ['B0EXSTAND1', 'phone stand'],
+    ])
+    expect((await run(orderAction, { orderId: '113-0000009-0000009' }, fake.ctx)).order).toBeNull()
   })
 })

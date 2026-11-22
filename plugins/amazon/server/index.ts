@@ -50,6 +50,7 @@ import {
   delivered,
   imported,
   importOrders,
+  order as orderAction,
   ordered,
   orders,
   overview,
@@ -79,6 +80,7 @@ import {
   exportOrderWrites,
   listArriving,
   listOrders,
+  orderById,
 } from './orders.ts'
 import { readOrders, type OrdersRead } from './order-read.ts'
 import { minorDigits } from './pages.ts'
@@ -97,6 +99,7 @@ import {
   toUsual,
   type Shop,
 } from './shop.ts'
+import { clearStaleSent } from './sent.ts'
 import { writeSkeletonFile, type WriteSkeleton } from './skeleton.ts'
 import { attentionOf, readAtOf } from './state.ts'
 import {
@@ -762,12 +765,15 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
    * status moved, with the same payload as an import's.
    */
   const orderRead = async (ctx: PluginContext): Promise<OrdersRead> => {
-    const read = await readOrders(ctx, await loadShop(ctx), { fetchPicture, writeSkeleton })
-    if (read.written > 0) {
-      const c = await emitUpdated(ctx)
-      if (read.added > 0 || read.moved > 0) {
-        ctx.emit(imported, { added: read.added, orders: c.orders, at: ctx.now().toISOString() })
-      }
+    const shop = await loadShop(ctx)
+    const read = await readOrders(ctx, shop, { fetchPicture, writeSkeleton })
+    // A sent cart line no order answered in 14 days goes, whether or not the orders were read.
+    const cleared = await clearStaleSent(ctx)
+    if (read.cartClosed > 0 || cleared > 0) await basketWritten(ctx, await loadShop(ctx))
+    else if (read.written > 0) await emitUpdated(ctx)
+    if (read.added > 0 || read.moved > 0) {
+      const c = await counts(ctx)
+      ctx.emit(imported, { added: read.added, orders: c.orders, at: ctx.now().toISOString() })
     }
     return read
   }
@@ -843,6 +849,10 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
 
       implement(arriving, async ({ today }, ctx) => ({
         orders: await listArriving(ctx, today, (await loadShop(ctx)).host),
+      })),
+
+      implement(orderAction, async ({ orderId }, ctx) => ({
+        order: await orderById(ctx, orderId.trim(), (await loadShop(ctx)).host),
       })),
 
       implement(orderList, async (input, ctx) =>

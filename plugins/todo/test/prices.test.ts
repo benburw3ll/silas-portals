@@ -5,7 +5,7 @@ import { ActionError, type PluginDb } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { shopAdd, shopLookUp, ShopPrices, shopPrices, shopToAmazon } from '../contract.ts'
+import { shopAdd, shopLookUp, ShopPrices, shopPrices, shopping, shopToAmazon } from '../contract.ts'
 import plugin from '../server/index.ts'
 
 const NOW = new Date('2026-03-02T09:00:00.000Z')
@@ -198,5 +198,40 @@ describe("the shopping list's prices", () => {
       ctx,
     )
     expect(emitted).toEqual([{ topic: 'todo.updated', payload: { at: NOW.toISOString() } }])
+  })
+
+  it('ticks the line an Amazon order holds once the cart sent it, and only once', async () => {
+    const listener = plugin.listeners.find((l) => l.topic === 'amazon.ordered')
+    const asked: unknown[] = []
+    // amazon.order answers the words; the event never carries them.
+    const amazon = ctxWith({
+      'amazon.order': (input) => {
+        asked.push(input)
+        return {
+          order: {
+            orderId: '113-0000001-0000001',
+            items: [
+              { asin: 'B0EXOAT001', name: 'Example Oat Drink 1 L', asked: 'Oat  Milk' },
+              { asin: 'B0EXSOAP01', name: 'Example Dish Soap', asked: null },
+            ],
+          },
+        }
+      },
+    })
+    const event = {
+      topic: 'amazon.ordered',
+      payload: { orderId: '113-0000001-0000001', items: 2, units: 3, at: NOW.toISOString() },
+      at: NOW.toISOString(),
+      seq: 1,
+    }
+    await listener?.run(event, amazon.ctx)
+    expect(asked).toEqual([{ orderId: '113-0000001-0000001' }])
+    expect(amazon.emitted.filter((e) => e.topic === 'todo.itemBought')).toHaveLength(1)
+    const list = await action(shopping).run({}, amazon.ctx)
+    expect(list).toMatchObject({ items: [{ name: 'bread' }], bought: [{ name: 'oat milk' }] })
+    // The same order again ticks nothing more.
+    const again = ctxWith({ 'amazon.order': () => ({ order: { items: [{ asked: 'oat milk' }] } }) })
+    await listener?.run({ ...event, seq: 2 }, again.ctx)
+    expect(again.emitted.filter((e) => e.topic === 'todo.itemBought')).toEqual([])
   })
 })

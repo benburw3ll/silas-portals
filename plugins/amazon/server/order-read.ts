@@ -22,6 +22,7 @@ import { keepPictures, type FetchPicture } from './pictures.ts'
 import { pageChanged, pageGood, readPage, STOP_TEXT, type ReadStop } from './reading.ts'
 import { lines, orders } from './schema.ts'
 import type { Shop } from './shop.ts'
+import { closeSent } from './sent.ts'
 import { keepSkeleton, type WriteSkeleton } from './skeleton.ts'
 import { getState, stateWrite } from './state.ts'
 
@@ -52,6 +53,13 @@ const LINE_STATUS: Record<ListedOrder['status'], string> = {
 
 const OPEN = new Set<ListedOrder['status']>(['ordered', 'shipped', 'out-for-delivery'])
 
+/** An order the read has news of: its id and how many products and items. */
+interface News {
+  orderId: string
+  items: number
+  units: number
+}
+
 /** What a read did. */
 export interface OrdersRead {
   /** Pages the browser answered: the list, and each details page. */
@@ -67,6 +75,8 @@ export interface OrdersRead {
   unknown: number
   /** New orders left for a later read, past DETAILS_PER_RUN. */
   waiting: number
+  /** Sent cart lines a later order held, now out of the cart (#1019). */
+  cartClosed: number
 }
 
 const nothing = (why: string | null, pages = 0): OrdersRead => ({
@@ -77,6 +87,7 @@ const nothing = (why: string | null, pages = 0): OrdersRead => ({
   written: 0,
   unknown: 0,
   waiting: 0,
+  cartClosed: 0,
 })
 
 /** Whether a stop came from a page the browser did answer (Amazon's), not from the link. */
@@ -215,8 +226,8 @@ export async function readOrders(
   const rows: (typeof orders.$inferInsert)[] = []
   const parsed: ParsedLine[] = []
   const pictures: { asin: string; src: string | null }[] = []
-  const news: { event: 'ordered' | 'delivered'; orderId: string; items: number; units: number }[] =
-    []
+  const firstSeen: (News & { day: string })[] = []
+  const arrived: News[] = []
   const row = (order: ListedOrder, orderedAt: string, day: string, total: number | null) => ({
     orderId: order.orderId,
     orderedAt,
@@ -264,11 +275,9 @@ export async function readOrders(
     const items = details.items.length
     const units = details.items.reduce((n, i) => n + i.quantity, 0)
     const was = before.get(order.orderId)
-    if (isNews(day)) {
-      if (was === undefined) news.push({ event: 'ordered', orderId: order.orderId, items, units })
-      if (order.status === 'delivered' && was?.status !== 'delivered') {
-        news.push({ event: 'delivered', orderId: order.orderId, items, units })
-      }
+    if (was === undefined) firstSeen.push({ orderId: order.orderId, items, units, day })
+    if (isNews(day) && order.status === 'delivered' && was?.status !== 'delivered') {
+      arrived.push({ orderId: order.orderId, items, units })
     }
   }
 
@@ -296,8 +305,7 @@ export async function readOrders(
       })
     }
     if (status === 'delivered' && was.status !== 'delivered' && isNews(was.day)) {
-      news.push({
-        event: 'delivered',
+      arrived.push({
         orderId: order.orderId,
         items: asins.size,
         units: order.items.reduce((n, i) => n + (i.quantity ?? 1), 0),
@@ -320,13 +328,15 @@ export async function readOrders(
     await ctx.db.update(lines).set({ image: id }).where(eq(lines.asin, asin))
   }
 
+  // A sent cart line a later order holds leaves the cart (#1019): that order is news too, to the
+  // shopping list that sent it, however old the reader thinks it is.
+  const cart = await closeSent(ctx)
+  const news = firstSeen.filter((o) => isNews(o.day) || cart.orders.has(o.orderId))
   for (const n of news) {
-    ctx.emit(n.event === 'ordered' ? ordered : delivered, {
-      orderId: n.orderId,
-      items: n.items,
-      units: n.units,
-      at,
-    })
+    ctx.emit(ordered, { orderId: n.orderId, items: n.items, units: n.units, at })
+  }
+  for (const n of arrived) {
+    ctx.emit(delivered, { orderId: n.orderId, items: n.items, units: n.units, at })
   }
   const waiting = fresh.length - toRead.length
   ctx.log.info(
@@ -339,7 +349,9 @@ export async function readOrders(
       moved,
       unknown,
       waiting,
-      news: news.length,
+      ordered: news.length,
+      delivered: arrived.length,
+      cart: cart.closed,
     },
     'orders read',
   )
@@ -355,5 +367,6 @@ export async function readOrders(
     written: rows.length,
     unknown,
     waiting,
+    cartClosed: cart.closed,
   }
 }

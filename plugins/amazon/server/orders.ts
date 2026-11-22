@@ -265,6 +265,29 @@ export async function listOrders(
   }
 }
 
+/**
+ * One order by its id, with its products and, for a product the cart sent, the owner's words
+ * for it (amazon_lines.asked); null when the portal holds no such order.
+ */
+export async function orderById(
+  ctx: PluginContext,
+  orderId: string,
+  host: string,
+): Promise<(Order & { items: (Order['items'][number] & { asked: string | null })[] }) | null> {
+  const rows = await ctx.db.select().from(orders).where(eq(orders.orderId, orderId))
+  const [found] = await toOrders(ctx, rows, host)
+  if (found === undefined) return null
+  const asked = new Map(
+    (
+      await ctx.db
+        .select({ asin: lines.asin, asked: lines.asked })
+        .from(lines)
+        .where(eq(lines.orderId, orderId))
+    ).map((r) => [r.asin, r.asked]),
+  )
+  return { ...found, items: found.items.map((i) => ({ ...i, asked: asked.get(i.asin) ?? null })) }
+}
+
 /** How many orders are expected on a day and still on the way. */
 export async function arrivingOn(ctx: PluginContext, day: string): Promise<number> {
   const [r] = await ctx.db
