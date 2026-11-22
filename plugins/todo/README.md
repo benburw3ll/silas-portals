@@ -21,7 +21,7 @@ An ADHD-friendly to-do list in categories: add tasks, tell Silas what you are st
 
 ## Actions
 
-Reads (Silas's tools, `auto`): `todo.board` (the whole board), `todo.shopping` (the open lines, oldest first, and the last 20 bought), `todo.next` (the running block and up to three picks), `todo.areas`, `todo.history` (the past tasks, done and dropped, newest first, with the counts and the counts per area), `todo.patterns` (`days`, 7 to 90), `todo.review` (the look over the list: its findings and the counts per category), `todo.notes`, and `todo.insights` (the last "what am I missing", the widget only).
+Reads (Silas's tools, `auto`): `todo.board` (the whole board), `todo.shopping` (the open lines, oldest first, and the last 20 bought), `todo.shopPrices` (each open line's cheapest store and price from Deals, the stores to buy at and the look-ups left today; `available: false` when Deals is off), `todo.next` (the running block and up to three picks), `todo.areas`, `todo.history` (the past tasks, done and dropped, newest first, with the counts and the counts per area), `todo.patterns` (`days`, 7 to 90), `todo.review` (the look over the list: its findings and the counts per category), `todo.notes`, and `todo.insights` (the last "what am I missing", the widget only).
 
 Writes (Silas's tools, `ask` until the owner says otherwise):
 
@@ -29,7 +29,7 @@ Writes (Silas's tools, `ask` until the owner says otherwise):
 - Areas: `todo.setArea` (make, rename, recolour, its block length), `todo.removeArea` (its tasks stay, in no area).
 - Timers: `todo.start` (by id; by title, added if no open task has it; else the rotation's first pick), `todo.takeBreak`, `todo.stop` (`done`, `switched` or `stopped`), `todo.extend`, `todo.setLanes`, `todo.closeDay` (answers the day's line), `todo.setSettings` (block, break, chime, day cap).
 - Notes: `todo.remember`, `todo.forget`.
-- The shopping list: `todo.shopAdd` (1 to 30 things, each a name with an optional quantity and note; `via: "widget"` from the body, else the line is Silas's), `todo.shopBought` (by id or name; `bought: false` puts it back), `todo.shopRemove` (`ask`, takes a line off without buying it).
+- The shopping list: `todo.shopAdd` (1 to 30 things, each a name with an optional quantity and note; `via: "widget"` from the body, else the line is Silas's), `todo.shopBought` (by id or name; `bought: false` puts it back), `todo.shopRemove` (`ask`, takes a line off without buying it), `todo.shopLookUp` (`deals.findMany` for the lines with no fresh price, within today's budget; answers its note) and `todo.shopToAmazon` (`amazon.basketAdd` for the lines cheapest on Amazon, with their quantities; answers what went in, what matched nothing and the cart link the owner confirms on Amazon). The last two reach the other portals' `ask` writes, which core runs only in a chain the owner started: a press in the body or a Telegram button.
 
 The widget only (`tool: false`): `todo.muteFinding` (30 days), and the three that call Claude, within the home's caps: `todo.fromPhoto`, `todo.shrink` (Claude's steps first, then the steps added in the task's area and the task deleted, in one batch) and `todo.askInsights`.
 
@@ -71,7 +71,7 @@ In quiet hours an alert does what its `quiet` setting says, and the default hold
 ## Telegram
 
 - `/todo`: what is on now (the running block "until 14:35", in the owner's time zone) or the next pick, then up next, with Start, Just 5 min, Not now and Done. The words "todo", "to do", "to-do" or "tasks" sent alone answer the same.
-- `/todo shop`: the shopping list, with a button per line that ticks it bought (`/todo shop got <id>`). `/todo shop add milk, eggs x2` adds: a comma between things, `x2` or `2x` for how many. "shopping list" sent alone answers the same.
+- `/todo shop`: the shopping list, each line's cheapest store and price when Deals knows one, with a button per line that ticks it bought (`/todo shop got <id>`) and "Look up prices" (`/todo shop lookup`) when some have none. `/todo shop add milk, eggs x2` adds: a comma between things, `x2` or `2x` for how many. "shopping list" sent alone answers the same.
 - `/todo add sort the mail 15m #home`: quick add (`quick.ts`): the title, a block length, an area (made if it is new).
 - The buttons' commands, ids only: `/todo start [<id> [<minutes>]]`, `/todo start <quick line>`, `/todo done [<id>]`, `/todo skip <id>`, `/todo stop [done]`, `/todo more [<n>]`, `/todo break [<n>]`, `/todo close`, `/todo addphoto <suggestion id> [go]`.
 - **A photo** whose caption starts with "todo", "to do", "to-do" or "tasks": the rest of the caption is the question. Claude reads it (one capped call) and the reply gives what it shows, up to three tips and the tasks, with "Add these" and "Start the first one". The photo is never kept.
@@ -89,5 +89,7 @@ In core's database only (ADR-0013); nothing is exported unless the owner sets a 
 - `todo_insights`: the "what am I missing" read-outs.
 - `todo_shopping`: the shopping list's lines (name, quantity, note, `open`, `bought` or `removed`, where it was added, when bought).
 - `todo_notes`: notes on how the owner works. They move to core's memory once #150 gives a portal an API to write to it.
+
+**Prices** are never kept here: `server/prices.ts` reads them from Deals (`deals.compare`, in `uses`) each time, with To-do's own schemas, and `deals.huntDone` (in `listens`) only sends `todo.updated`, so the section reads them again when a look-up ends.
 
 Nothing to connect: an empty home is ready.

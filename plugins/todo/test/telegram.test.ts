@@ -98,6 +98,39 @@ describe('/todo', () => {
     expect(got.buttons?.flat().map((b) => b.text)).toEqual(['✓ eggs ×2'])
   })
 
+  it("shows each line's cheapest store and price, and Look up prices when some have none", async () => {
+    await send('shop add oat milk x2, jam')
+    const compared = (input: unknown) => {
+      const [first, second] = (input as { items: { name: string }[] }).items
+      return {
+        items: [
+          {
+            name: first?.name,
+            cheapest: {
+              store: 'Amazon',
+              landed: { minor: 279, currency: 'USD' },
+              url: null,
+              source: 'amazon',
+              seenAt: NOW.toISOString(),
+            },
+            fresh: true,
+            hunt: null,
+          },
+          { name: second?.name, cheapest: null, fresh: false, hunt: null },
+        ],
+        stores: [],
+        budget: { quickHuntsLeft: 2 },
+      }
+    }
+    const { ctx } = fakeContext({ now: NOW, db, calls: { 'deals.compare': compared } })
+    const reply = await command?.run('shop', ctx)
+    expect(reply?.text).toMatch(/- oat milk ×2 · Amazon .*5\.58\n- jam$/)
+    expect(reply?.buttons?.flat().at(-1)).toEqual({
+      text: 'Look up prices',
+      command: '/todo shop lookup',
+    })
+  })
+
   it('claims only the bare words, never a sentence', () => {
     for (const w of ['todo', 'To Do', 'to-do', 'TASKS', ' tasks ']) expect(claimsText(w)).toBe(true)
     for (const w of ['todo list', 'what are my tasks', 'todos', 'task']) {

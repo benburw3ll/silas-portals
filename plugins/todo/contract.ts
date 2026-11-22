@@ -372,6 +372,58 @@ export const Shopping = z.object({
 })
 export type Shopping = z.infer<typeof Shopping>
 
+/** Money as whole minor units (cents) and its currency code, as the Deals portal answers it. */
+export const ShopMoney = z.object({
+  minor: z.int().describe('The amount in minor units, such as cents.'),
+  currency: z.string().length(3).describe('The ISO currency code, such as USD.'),
+})
+export type ShopMoney = z.infer<typeof ShopMoney>
+
+/** Where a price comes from: a Deals hunt, what the owner last paid, or the last Amazon price. */
+export const SHOP_PRICE_SOURCES = ['hunt', 'purchase', 'amazon'] as const
+
+/** A line's cheapest price, read from the Deals portal at the time: To-do keeps no prices. */
+export const ShopPrice = z.object({
+  store: z.string(),
+  landed: ShopMoney.describe('What one costs in the end.'),
+  url: z.url().nullable().describe("The product's page, a link the owner opens."),
+  source: z.enum(SHOP_PRICE_SOURCES),
+  seenAt: z.iso.datetime(),
+})
+export type ShopPrice = z.infer<typeof ShopPrice>
+
+export const ShopPriceLine = z.object({
+  id: z.string(),
+  name: z.string(),
+  quantity: z.int().min(1).max(MAX_SHOP_QUANTITY),
+  cheapest: ShopPrice.nullable(),
+  /** The cheapest was seen in the last 7 days. */
+  fresh: z.boolean(),
+  /** A look-up for it is queued or running. */
+  looking: z.boolean(),
+})
+export type ShopPriceLine = z.infer<typeof ShopPriceLine>
+
+/** A store cheapest for at least one line, with how many and what they cost there. */
+export const ShopStore = z.object({
+  store: z.string(),
+  count: z.int().min(0),
+  totals: z.array(ShopMoney),
+})
+export type ShopStore = z.infer<typeof ShopStore>
+
+export const ShopPrices = z.object({
+  /** False when the Deals portal is off or refuses: the list works, with no prices. */
+  available: z.boolean(),
+  /** The open lines, oldest first. */
+  lines: z.array(ShopPriceLine),
+  /** The stores cheapest for something, cheapest total first. */
+  stores: z.array(ShopStore),
+  /** About how many quick look-ups fit in today's AI budget. */
+  lookUpsLeft: z.int().min(0),
+})
+export type ShopPrices = z.infer<typeof ShopPrices>
+
 // ---------------------------------------------------------------------------------------------
 // Inputs Silas fills
 
@@ -904,6 +956,45 @@ export const shopRemove = defineAction({
   output: z.object({ removed: z.boolean() }),
   mutates: true,
   risk: 'delete',
+})
+
+export const shopPrices = defineAction({
+  name: 'todo.shopPrices',
+  label: 'Price the shopping list',
+  description:
+    "Where each thing on the owner's shopping list is cheapest and for how much, read from the Deals portal at the time (its hunts, the owner's receipts and Amazon), whether that price is fresh or being looked up, and the stores to buy at with their subtotals, cheapest first. Call it when the owner asks where their shopping list is cheapest or what it costs. available is false when the Deals portal is off.",
+  input: z.object({}),
+  output: ShopPrices,
+})
+
+export const shopLookUp = defineAction({
+  name: 'todo.shopLookUp',
+  label: 'Look up prices',
+  description:
+    "Asks the Deals portal to look up the shopping list's things that have no fresh price, only as many as today's AI budget holds. It only queues: the prices show on the list in a few minutes. Returns a note to pass on.",
+  input: z.object({}),
+  output: z.object({
+    note: z.string(),
+    queued: z.int().min(0).describe('How many look-ups were queued.'),
+  }),
+  mutates: true,
+})
+
+export const shopToAmazon = defineAction({
+  name: 'todo.shopToAmazon',
+  label: 'Add to the Amazon basket',
+  description:
+    "Puts the shopping list's things that are cheapest on Amazon into the Amazon basket, with their quantities. Nothing is bought: give the owner the cart link, which opens Amazon's own page where they confirm. Returns what was added, what matched nothing and the link.",
+  input: z.object({}),
+  output: z.object({
+    added: z.array(z.object({ name: z.string(), quantity: z.int().min(1) })),
+    unmatched: z.array(z.string()).describe('The things that matched nothing bought before.'),
+    cartUrl: z
+      .url()
+      .nullable()
+      .describe("Amazon's add-to-cart link, or null when nothing went in."),
+  }),
+  mutates: true,
 })
 
 // ---------------------------------------------------------------------------------------------

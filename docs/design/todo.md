@@ -108,6 +108,15 @@ A thing to buy is not a task: it has no timer, no area and no place in the rotat
 - **Colour:** the body's rules (section 6): no red, and nothing counts what was missed or how long a line has waited.
 - **Telegram:** `/todo shop` lists the open lines with a button each that ticks it bought; `/todo shop add milk, eggs x2` adds. "shopping list" sent alone answers the same.
 
+**Prices** (#983) come from the Deals portal at the time (`todo.shopPrices` calls `deals.compare`): To-do keeps no prices of its own.
+
+- **Each line:** its cheapest store and price (times the quantity when more than one), the store's name opening its page in the browser, and a quiet age ("seen 3 days ago"); "No price yet" when there is none; "Looking…" while a look-up runs.
+- **Where to buy:** under the lines, each store that is cheapest for something, with how many things and the subtotal, cheapest first, one line each.
+- **Look up prices:** when some lines have no fresh price, saying how many fit in today's AI budget ("Look up 5 · 3 wait for tomorrow"), off when none fit. The owner's press is the OK; it only queues look-ups (`deals.findMany`), within the caps.
+- **Add 3 to the Amazon basket:** when some lines are cheapest on Amazon; after it, "Open Amazon to confirm" with the cart link, and the lines that matched nothing named. Nothing is bought: the owner confirms on Amazon's own page.
+- **Deals off:** the list works as before, and one quiet line says "Turn on Deals to see prices".
+- **Telegram:** `/todo shop` adds each line's cheapest store and price when known, and a "Look up prices" button when some have none.
+
 ## 12. Changing this
 
 These rules are the portal's contract with the owner. A change that adds guilt, choices or red needs its reason in the PR: a count of what was missed, a task that nags, one more thing to set up in the morning, or a state that looks like failing.

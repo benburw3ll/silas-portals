@@ -6,11 +6,13 @@
 // - photo.ts, insights.ts, patterns.ts and notes.ts are the AI and the patterns: Claude is called
 //   only from the widget's buttons and a photo sent to the bot, never from a Silas tool (#138).
 // - review.ts looks the list over (no AI): todo.review for Silas and the body, and the weekly line.
-// - shopping.ts is the shopping list (#980): things to buy, in their own table, never tasks.
+// - shopping.ts is the shopping list (#980): things to buy, in their own table, never tasks;
+//   prices.ts reads each line's cheapest price from Deals and fills the Amazon basket (#983).
 // Everything comes from ctx; logs carry ids and counts, never titles or notes.
 import {
   ActionError,
   defineJob,
+  defineListener,
   definePlugin,
   implement,
   READY,
@@ -49,8 +51,11 @@ import {
   setSettings,
   shopAdd,
   shopBought,
+  shopLookUp,
   shopping,
+  shopPrices,
   shopRemove,
+  shopToAmazon,
   shrink,
   skip,
   snooze,
@@ -74,6 +79,7 @@ import { loadHistory } from './history.ts'
 import { askForInsights, latestInsights, shrinkSteps } from './insights.ts'
 import { addNote, listNotes, removeNote } from './notes.ts'
 import { findPatterns } from './patterns.ts'
+import { lookUpPrices, shopPrices as priceTheList, toAmazon } from './prices.ts'
 import { adviseFromPhoto, markSuggestionAdded } from './photo.ts'
 import { listReviewAlert, reviewList, weeklyReview } from './review.ts'
 import { tasks } from './schema.ts'
@@ -144,6 +150,7 @@ export default definePlugin({
     implement(notes, async (_input, ctx) => await listNotes(ctx)),
     implement(insights, async (_input, ctx) => await latestInsights(ctx)),
     implement(shopping, async (_input, ctx) => await shoppingList(ctx)),
+    implement(shopPrices, async (_input, ctx) => await priceTheList(ctx)),
 
     // Tasks
     implement(add, async (input, ctx) =>
@@ -191,6 +198,8 @@ export default definePlugin({
       toShopItem(await setBought(ctx, ref, bought)),
     ),
     implement(shopRemove, async (ref, ctx) => ({ removed: await removeShopItem(ctx, ref) })),
+    implement(shopLookUp, async (_input, ctx) => await lookUpPrices(ctx)),
+    implement(shopToAmazon, async (_input, ctx) => await toAmazon(ctx)),
 
     // Areas
     implement(setArea, async (input, ctx) => await saveArea(ctx, input)),
@@ -248,6 +257,16 @@ export default definePlugin({
   ],
   events: [updated, added, taskDone, timerStarted, timeUp, timerEnded, itemBought],
   alerts: [timeUpAlert, nextUpAlert, listReviewAlert],
+  listeners: [
+    defineListener({
+      topic: 'deals.huntDone',
+      description:
+        "Reads the shopping list's prices again when a Deals look-up ends: it only sends todo.updated.",
+      run: (_event, ctx) => {
+        changed(ctx)
+      },
+    }),
+  ],
   automations,
   jobs: [
     defineJob({

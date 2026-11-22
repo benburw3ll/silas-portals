@@ -3,7 +3,7 @@
 import { useAction, useQuery } from '@silas/sdk/react'
 import type { ActionContract } from '@silas/sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { board, shopping, updated, type Session } from '../contract.ts'
+import { board, shopping, shopPrices, updated, type Session } from '../contract.ts'
 import { chime } from './chime.ts'
 
 /** The board, read again on every todo.updated and every five minutes besides. */
@@ -21,9 +21,14 @@ export function useShopping() {
   return useQuery(shopping, {}, { refreshOn: [updated], refetchIntervalMs: 5 * 60_000 })
 }
 
-/** An action that changes the shopping list: it is read again once it lands. */
+/** The shopping list's prices, from Deals at the time; read again on every todo.updated. */
+export function usePrices() {
+  return useQuery(shopPrices, {}, { refreshOn: [updated], refetchIntervalMs: 15 * 60_000 })
+}
+
+/** An action that changes the shopping list: it and its prices are read again once it lands. */
 export function useShopChange<C extends ActionContract>(action: C) {
-  return useAction(action, { invalidates: [shopping] })
+  return useAction(action, { invalidates: [shopping, shopPrices] })
 }
 
 /**
