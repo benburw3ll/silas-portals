@@ -20,7 +20,7 @@ const DAY = 86_400_000
 const STORE = 'www.amazon.com'
 const LIST = `https://${STORE}/your-orders/orders`
 const year = (y: number, page: number) =>
-  `${LIST}?timeFilter=year-${String(y)}&page=${String(page)}`
+  `${LIST}?timeFilter=year-${String(y)}&page=${String(page - 1)}`
 const details = (id: string) => `https://${STORE}/your-orders/order-details?orderID=${id}`
 const FIRST: Record<string, string> = {
   '113-0000001-0000001': 'order-details-1.html',
@@ -217,7 +217,7 @@ describe('the walk back through older orders', () => {
       </ul></div></body></html>`
     const play = browser((url) => {
       const q = new URL(url).searchParams
-      const page = Number(q.get('page'))
+      const page = Number(q.get('page')) + 1
       return q.get('timeFilter') === 'year-2026' && page >= 1 && page <= 40 ? listPage(page) : null
     })
     const walk = (fake: ReturnType<typeof home>) => {
