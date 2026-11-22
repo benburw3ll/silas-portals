@@ -6,7 +6,9 @@
 // hand-written with an invented product. Every text read is untrusted page text, cut short;
 // nothing in it becomes a link, a path or an instruction. Each page is one GET through the
 // owner's browser, at its pace, to an address built from the store and a checked ASIN; a sign-in
-// or a robot check stops the reading as it stops any read. Nothing goes into the cart.
+// or a robot check stops the reading as it stops any read. Nothing goes into the cart. Where the
+// owner's things go (the "Deliver to" blocks, the header bar) is taken out before anything is
+// read, and the delivery line keeps only its when and cost words (deliveryOf).
 import type { PluginContext } from '@silas/sdk'
 import { Asin, MAX_PRODUCT_PAGES, type ProductFacts } from '../contract.ts'
 import { currencyOf, productUrl } from './cart.ts'
@@ -17,7 +19,7 @@ import {
   countOf,
   cutText,
   dealIn,
-  DELIVERY_CHARS,
+  deliveryIn,
   lineOf,
   listPriceIn,
   parsePrice,
@@ -76,6 +78,14 @@ function inStockOf(availability: string, addToCart: boolean): boolean | null {
  */
 export function parseProduct(html: string, currency: string): ProductPage | null {
   const doc = parseHtml(html)
+  // Where things go is never read: its blocks leave the tree before anything else is.
+  for (const selector of SELECTORS.productLocation) {
+    for (const el of all(doc, selector)) {
+      const kids = el.parentNode?.childNodes
+      const at = kids?.indexOf(el) ?? -1
+      if (at >= 0) kids?.splice(at, 1)
+    }
+  }
   const rawName = text(first(doc, SELECTORS.productTitle), PRODUCT_NAME_CHARS * 2)
   if (rawName === '') return null
   const about = all(doc, SELECTORS.productAbout)
@@ -99,9 +109,7 @@ export function parseProduct(html: string, currency: string): ProductPage | null
     starsOf(starsBox === null ? '' : (attr(starsBox, 'title') ?? '').slice(0, 60))
   const ratingsText = text(first(doc, SELECTORS.productRatings), 60)
   const delivery =
-    SELECTORS.productDelivery
-      .map((s) => lineOf(first(doc, s), DELIVERY_CHARS))
-      .find((d) => d !== null) ?? null
+    SELECTORS.productDelivery.map((s) => deliveryIn(first(doc, s))).find((d) => d !== null) ?? null
   return {
     name: cutText(rawName, PRODUCT_NAME_CHARS),
     about,

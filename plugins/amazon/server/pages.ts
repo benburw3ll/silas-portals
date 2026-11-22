@@ -153,6 +153,14 @@ export const SELECTORS = {
     'div#mir-layout-DELIVERY_BLOCK-slot-PRIMARY_DELIVERY_MESSAGE_LARGE',
     'div#mir-layout-DELIVERY_BLOCK',
   ],
+  // Where things go ("Deliver to <name> - <city> <postcode>"): the buy box's and the header's
+  // location blocks, and the whole header bar. Taken out of the page before anything is read.
+  productLocation: [
+    '#nav-belt',
+    '#glow-ingress-block',
+    '#nav-global-location-popover-link',
+    '#contextualIngressPt',
+  ],
   // Buy Again: one grid cell per product (`gridCell-<ASIN>`); the hidden skeleton template and
   // the recommendation tiles above the grid have no such id. Only the first batch is drawn on
   // the server; the rest load by script, so a fetch reads what the page held.
@@ -325,6 +333,32 @@ export const lineOf = (el: Element | null, most: number): string | null => {
   return t === '' ? null : cutText(t, most)
 }
 
+/** Words that name where a delivery goes ("Deliver to …", "Ships to …"), and a postcode. */
+const WHERE_TO = /\b(?:deliver(?:s|y|ing)?|ship(?:s|ping)?|sends?)\s+to\b/i
+const POSTCODE = /\d{5,}/
+
+/**
+ * A delivery line with its when and cost words only, never where it goes: split at a full stop,
+ * a bar or a dot, each piece is cut where it starts naming a place ("Deliver to …"), a piece with
+ * a run of five digits or more (a postcode) is left out, and so is "Details"; then cut to
+ * DELIVERY_CHARS. Null when nothing is left.
+ */
+export function deliveryOf(raw: string): string | null {
+  const kept = raw
+    .slice(0, DELIVERY_CHARS * 8)
+    .split(/(?:\.(?=\s|$)|[|·•])+/)
+    .map((piece) => {
+      const at = piece.search(WHERE_TO)
+      return (at === -1 ? piece : piece.slice(0, at)).trim()
+    })
+    .filter((piece) => piece !== '' && !POSTCODE.test(piece) && !/^details$/i.test(piece))
+  return kept.length === 0 ? null : cutText(kept.join('. '), DELIVERY_CHARS)
+}
+
+/** An element's delivery line (deliveryOf), or null. */
+export const deliveryIn = (el: Element | null): string | null =>
+  deliveryOf(text(el, DELIVERY_CHARS * 8))
+
 /**
  * The regular price beside the price now, in minor units: a `.a-text-price` that is struck
  * (`data-a-strike`), or whose line holds no "/" (a price per unit does), kept only when it is
@@ -387,7 +421,7 @@ export function parseSearch(html: string, currency: string): SearchResult[] | nu
       deal: dealIn(card, SELECTORS.searchDeal),
       rating: starsOf(text(first(card, SELECTORS.searchStars))),
       ratings: countOf(text(first(card, SELECTORS.searchRatings))),
-      delivery: lineOf(first(card, SELECTORS.searchDelivery), DELIVERY_CHARS),
+      delivery: deliveryIn(first(card, SELECTORS.searchDelivery)),
       imageSrc: imageOf(first(card, SELECTORS.searchImage)),
       sponsored: classes.includes('AdHolder') || has(card, SELECTORS.searchSponsored),
     })

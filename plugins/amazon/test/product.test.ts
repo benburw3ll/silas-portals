@@ -5,7 +5,7 @@ import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { product } from '../contract.ts'
-import { pageKind } from '../server/pages.ts'
+import { deliveryOf, pageKind } from '../server/pages.ts'
 import { parseProduct } from '../server/product-page.ts'
 import { amazonPlugin } from '../server/index.ts'
 import { STOP_TEXT } from '../server/reading.ts'
@@ -55,6 +55,24 @@ describe('amazon.product', () => {
         inStock: true,
       },
     ])
+  })
+
+  it('never passes on where a delivery goes, on a product page or in a delivery line', () => {
+    // The page's "Deliver to" blocks (the header's, and one beside the delivery line) are invented.
+    expect(PRODUCT).toContain('Deliver to Example - Springfield 00000')
+    const page = parseProduct(PRODUCT, 'USD')
+    expect(page?.delivery).toBe('FREE delivery Example day, Example month 7')
+    expect(JSON.stringify(page)).not.toMatch(/Springfield|00000|Deliver to/)
+    // The same words inside the delivery line itself are cut where they start; a postcode goes.
+    const inLine = PRODUCT.replace(
+      '<div id="contextualIngressPt" class="a-section">',
+      '<div class="a-section">',
+    )
+    expect(parseProduct(inLine, 'USD')?.delivery).toBe('FREE delivery Example day, Example month 7')
+    expect(deliveryOf('Delivery Example day. Ships to Springfield 00000. Details')).toBe(
+      'Delivery Example day',
+    )
+    expect(deliveryOf('Springfield 00000')).toBeNull()
   })
 
   it('stops at a sign-in or a robot check, and reads no page after it', async () => {

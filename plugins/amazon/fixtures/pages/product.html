@@ -6,7 +6,9 @@
   #corePriceDisplay_desktop_feature_div with .savingsPercentage and .basisPrice, #availability,
   #mir-layout-DELIVERY_BLOCK, #feature-bullets, #add-to-cart-button) is unverified on a real
   page. An invented product, brand, prices and ratings. The "About this item" list has six lines,
-  one hidden and one long, so the reader's cut shows.
+  one hidden and one long, so the reader's cut shows. An invented "Deliver to" place sits in the
+  header (#nav-belt, #glow-ingress-block) and beside the delivery line (#contextualIngressPt):
+  the reader must never pass it on.
 -->
 <html lang="en">
   <head>
@@ -18,6 +20,16 @@
   </head>
   <body>
     <div id="a-page">
+      <header id="navbar-main" class="nav-progressive-attribute">
+        <div id="nav-belt">
+          <div id="nav-global-location-popover-link" class="nav-a nav-a-2">
+            <div id="glow-ingress-block">
+              <span class="nav-line-1">Deliver to Example</span>
+              <span class="nav-line-2">Springfield 00000</span>
+            </div>
+          </div>
+        </div>
+      </header>
       <div id="dp" class="desktop">
         <div id="dp-container" class="a-container">
           <div id="centerCol" class="centerColAlign">
@@ -120,6 +132,9 @@
                     >FREE delivery
                     <span class="a-text-bold">Example day, Example month 7</span></span
                   >
+                  <div id="contextualIngressPt" class="a-section">
+                    <span class="a-size-small">Deliver to Example - Springfield 00000</span>
+                  </div>
                 </div>
               </div>
               <div id="availability" class="a-section a-spacing-base">
