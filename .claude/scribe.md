@@ -1,6 +1,6 @@
 # The scribe in Silas Portals
 
-The user-level `scribe` skill (`~/.claude/skills/scribe`) keeps this repo's board. It reads `.claude/board.json` (the repo, Project 1, the Roadmap file, the gate, the areas and labels, codex on, the lore map) and this page (the sources, the rules and what only this repo does). Its scripts run from this checkout or any of its worktrees: `node ~/.claude/skills/scribe/scripts/<name>.mjs`. In the myth it is the Scribe's desk (`docs/lore/README.md` §3); its own words are plain.
+The user-level `scribe` skill (`~/.claude/skills/scribe`) keeps this repo's board. It reads `.claude/board.json` (the repo, Project 1, the Roadmap file, the gate, the areas and labels, codex off, the lore map) and this page (the sources, the rules and what only this repo does). Its scripts run from this checkout or any of its worktrees: `node ~/.claude/skills/scribe/scripts/<name>.mjs`. In the myth it is the Scribe's desk (`docs/lore/README.md` §3); its own words are plain.
 
 ## What is true where
 
