@@ -88,7 +88,7 @@ export function BrowserLinkCard() {
                 Load the Silas extension once: Open the guide shows the four clicks in your browser.
                 The folder to load is <code>{v.extensionFolder}</code>.
               </p>
-              <div className={styles.row}>
+              <div className={styles.actions}>
                 <Button
                   variant="primary"
                   disabled={link.busy}
