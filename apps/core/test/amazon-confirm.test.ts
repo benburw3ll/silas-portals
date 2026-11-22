@@ -77,7 +77,9 @@ describe("the Amazon cart's confirm", () => {
     const parts = Array.from({ length: 10 }, (_, i) => ({ id: `p${String(i)}`, text }))
     const log = pino({ level: 'silent' })
     const [cut = ''] = fit(parts, { one: ONE_MASTER_CHARS, total: MASTERS_CHARS }, log, 'test')
-    expect(cut).toContain('only a proposal until the owner confirms on Amazon')
+    expect(cut).toContain(
+      'only a proposal until the owner confirms; only their own Buy now press places an order',
+    )
     expect(cut).toContain(toolName('amazon.basketConfirm'))
   })
 })

@@ -513,6 +513,12 @@ export function extensionLines(s: Pick<BrowserLinkStatus, 'seen' | 'shippedVersi
     s.seen.drawn.length === 0
       ? 'Reads drawn pages on no site (off until the owner turns it on in the extension).'
       : `Reads drawn pages on ${s.seen.drawn.join(', ')}.`,
+    // The third switch (ADR-0054), named only where it is on.
+    ...((s.seen.acting ?? []).length === 0
+      ? []
+      : [
+          `Clicks and types on ${(s.seen.acting ?? []).join(', ')} (only the owner's Buy now places an order).`,
+        ]),
   ]
   if (extensionOlder(s)) {
     lines.push(

@@ -1,0 +1,7 @@
+{
+  "clicks": {
+    "input[name=add]": "https://www.amazon.com/gp/cart/view.html",
+    "input[name=proceedToRetailCheckout]": "https://www.amazon.com/gp/buy/spc/handlers/display.html",
+    "input[name=placeYourOrder1]": "https://www.amazon.com/gp/buy/thankyou/handlers/display.html"
+  }
+}

@@ -63,6 +63,9 @@ export const BrowserLinkView = z.object({
       allowed: z.array(z.string()).optional(),
       drawn: z.array(z.string()).optional(),
       drawnSites: z.array(z.string()).optional(),
+      /** The sites the owner let Silas click and type on, and those a portal acts on (ADR-0054). */
+      acting: z.array(z.string()).optional(),
+      actSites: z.array(z.string()).optional(),
       /** The site whose page the extension opens as soon as it connects, or null. */
       opening: z.string().nullable().optional(),
     })

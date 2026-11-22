@@ -124,7 +124,9 @@ describe('the page for one site', () => {
     expect(hostOfPage('')).toBeNull()
     const ask = hostPage(view(false), HOST)
     expect(ask).toMatchObject({ kind: 'ask', allow: 'Allow', note: null })
-    expect(ask.kind === 'ask' && ask.lines.join(' ')).toMatch(/never clicks, types, posts or buys/)
+    expect(ask.kind === 'ask' && ask.lines.join(' ')).toMatch(
+      /Reading never clicks or types.*no order is placed without your own Buy now/,
+    )
     const allowed = hostPage(view(true), HOST)
     expect(allowed).toMatchObject({
       kind: 'allowed',

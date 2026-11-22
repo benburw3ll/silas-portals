@@ -10,9 +10,11 @@
 // A site a portal reads drawn (ADR-0052) gets, once allowed, one more switch, off until the owner
 // turns it on: "Read pages after the browser draws them". Turning it on asks the browser for
 // `scripting` from that click; turning it off stops drawn reads there, and the last one off gives
-// `scripting` back (the worker does that).
+// `scripting` back (the worker does that). A site a portal acts on (ADR-0054) gets a third, under it:
+// "Let Silas click and type on this site", off, usable only while drawn reading is on there.
 import { originOf } from './fetch.ts'
 import {
+  actSwitch,
   DRAWN_LABEL,
   DRAWN_SENTENCE,
   hostOfPage,
@@ -90,6 +92,24 @@ function drawnSwitch(host: string, on: boolean): HTMLElement {
   return box
 }
 
+/** The act switch of one allowed site (ADR-0054): drawn reading already holds `scripting`. */
+function actBox(host: string, row: NonNullable<ReturnType<typeof actSwitch>>): HTMLElement {
+  const box = el('div')
+  box.className = 'drawn act'
+  const label = el('label')
+  const input = document.createElement('input')
+  input.type = 'checkbox'
+  input.checked = row.on
+  input.disabled = !row.usable
+  input.addEventListener('change', () => {
+    void ask({ type: 'acting', host, on: input.checked }).then((next) => render(next))
+  })
+  label.append(input, document.createTextNode(` ${row.label}`))
+  box.append(label, el('p', row.sentence))
+  if (row.note !== null) box.append(el('p', row.note))
+  return box
+}
+
 /** The worker gave no answer: say so, with Try again. */
 function starting(): HTMLElement[] {
   const again = el('button', 'Try again')
@@ -118,6 +138,7 @@ function onePage(v: View | undefined, host: string): HTMLElement[] {
   } else {
     out.push(el('h1', page.title))
     if (page.drawn !== null) out.push(drawnSwitch(host, page.drawn.on))
+    if (page.act !== null) out.push(actBox(host, page.act))
     out.push(el('p', page.done))
   }
   if (page.note !== null) out.push(el('p', page.note))
@@ -139,6 +160,8 @@ function siteRow(h: HostRow): HTMLElement {
   })
   row.append(button)
   if (h.allowed && h.drawnDeclared) row.append(drawnSwitch(h.host, h.drawnOn))
+  const acting = h.allowed ? actSwitch(h) : null
+  if (acting !== null) row.append(actBox(h.host, acting))
   return row
 }
 

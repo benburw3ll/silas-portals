@@ -783,6 +783,10 @@ async function checkBrowserLink(
       said.seen.drawn.length === 0
         ? '; reads drawn pages on no site'
         : `; reads drawn pages on ${said.seen.drawn.join(', ')}`
+    // The third switch (ADR-0054), named only where it is on.
+    if ((said.seen.acting ?? []).length > 0) {
+      detail += `; clicks and types on ${(said.seen.acting ?? []).join(', ')}`
+    }
   }
   if (extensionOlder(said)) {
     add(

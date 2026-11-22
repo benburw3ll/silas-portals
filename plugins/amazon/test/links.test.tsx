@@ -125,6 +125,7 @@ const view: Overview = {
     away: false,
     allowed: true,
     drawn: true,
+    acting: false,
     extensionOld: false,
     paused: false,
     readAt: NOW.toISOString(),

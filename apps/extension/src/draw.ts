@@ -14,15 +14,16 @@
 //   5. closes the tab in `finally`, on a timeout or a refusal too. The ids of the tabs it opened
 //      are kept in `chrome.storage.session`, so a worker that died mid-read closes them when it
 //      starts again (sweep). One drawn read at a time.
-// It still never clicks, types or posts. A final URL off the asked host gives the page with no
+// A drawn read never clicks, types or posts (an act does, act.ts, ADR-0054). A final URL off the asked host gives the page with no
 // text (core refuses it, `left-host`); the size cap is the fetch's.
 import { hostOf, MAX_PAGE_BYTES, originOf, type Answer } from './fetch.ts'
 
 /**
  * The hello's protocol: 2 draws pages as well as fetching them (core's DRAWN_PROTOCOL); 3 also
- * opens its own page for a site when core asks (core's OPEN_PROTOCOL, ADR-0053, open.ts).
+ * opens its own page for a site when core asks (core's OPEN_PROTOCOL, ADR-0053, open.ts); 4 also acts
+ * on a site the owner switched acting on for: act, place and release (core's ACT_PROTOCOL, act.ts).
  */
-export const PROTOCOL = 3
+export const PROTOCOL = 4
 /** The whole drawn read, from opening the tab to reading it, inside core's 30 seconds. */
 export const DRAW_TIMEOUT_MS = 25_000
 /** How often the tab is looked at while it loads and draws. */
@@ -204,10 +205,17 @@ export async function drawnSites(c: DrawChrome, declared: readonly string[]): Pr
   return out
 }
 
+/** One drawn read, act or place at a time: the drawer and the actor share one. */
+export interface Gate {
+  busy: boolean
+}
+
 export interface DrawerOptions {
   /** The hosts the portals declare drawn (DRAWN_HOSTS). */
   declared: readonly string[]
   paused: () => boolean
+  /** Shared with act.ts; a drawer of its own when not given. */
+  gate?: Gate
   sleep?: (ms: number) => Promise<void>
   now?: () => number
 }
@@ -218,7 +226,7 @@ const TIMED_OUT = Symbol('timed out')
 export function drawer(c: DrawChrome, opts: DrawerOptions) {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
   const now = opts.now ?? (() => Date.now())
-  let busy = false
+  const gate: Gate = opts.gate ?? { busy: false }
 
   const opened = async (): Promise<number[]> => {
     const value = (await c.storage.session.get(OPENED_KEY))[OPENED_KEY]
@@ -385,14 +393,14 @@ export function drawer(c: DrawChrome, opts: DrawerOptions) {
     if (!(await switchesOn(c)).includes(host) || !(await hasScripting(c))) {
       return refused(id, 'drawn-not-granted')
     }
-    if (busy) return refused(id, 'too-many')
-    busy = true
+    if (gate.busy) return refused(id, 'too-many')
+    gate.busy = true
     try {
       swept ??= sweep().catch(() => undefined)
       await swept
       return await readIn({ ...message, ready, gone }, host)
     } finally {
-      busy = false
+      gate.busy = false
     }
   }
 
@@ -404,7 +412,7 @@ export function drawer(c: DrawChrome, opts: DrawerOptions) {
      * waits for this before it reloads: a tab open at that moment would never be swept.
      */
     whenIdle: async (): Promise<void> => {
-      while (busy) await sleep(POLL_MS)
+      while (gate.busy) await sleep(POLL_MS)
     },
   }
 }

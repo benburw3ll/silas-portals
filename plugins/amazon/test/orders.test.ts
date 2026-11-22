@@ -231,6 +231,7 @@ describe('the state and the browser', () => {
       away: false,
       allowed: true,
       drawn: false,
+      acting: false,
       extensionOld: false,
       paused: false,
       readAt: null,

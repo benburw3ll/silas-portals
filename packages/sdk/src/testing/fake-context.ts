@@ -12,11 +12,18 @@ import {
   type PluginBlobs,
 } from '../blobs.ts'
 import {
+  actListsProblem,
+  actStepsProblem,
   BrowserError,
   drawnSelectorProblem,
   type BrowserErrorCode,
   type BrowserPage,
   type BrowserState,
+  type ActOptions,
+  type ActResult,
+  type ActStep,
+  type PlaceOptions,
+  type PlaceResult,
   type PluginBrowser,
 } from '../browser.ts'
 import type { JobContext, PluginContext, PluginDb, PluginLogger } from '../context.ts'
@@ -89,6 +96,21 @@ export interface FakeContextOptions {
   browser?: {
     state?: Partial<BrowserState>
     page?: (url: string, how: FakeBrowserAsk) => Partial<BrowserPage> | BrowserErrorCode | null
+    /**
+     * Plays an act (ADR-0054): answers its steps with a result (filled in: every step ran, the tab
+     * closed) or a BrowserError code to reject with. It is reached only as core lets an act go:
+     * in the owner's chain (`owners`), with steps of the right shape, on a host in `state.acting`
+     * and not with `state.actOld`. Unset, an act rejects `not-linked`.
+     */
+    act?: (steps: readonly ActStep[], opts: ActOptions) => Partial<ActResult> | BrowserErrorCode
+    /** Plays the owner's Buy now: reached only for the owner's press (`pressed`). */
+    place?: (ticket: string, opts: PlaceOptions) => Partial<PlaceResult> | BrowserErrorCode
+    /** Plays Edit and Cancel: whether the hold was there (true unless it says). */
+    release?: (ticket: string, how: 'hand-over' | 'close') => boolean | BrowserErrorCode
+    /** The code runs in a chain the owner started (an act may go): true unless set. */
+    owners?: boolean
+    /** The code runs for the owner's press (a place may go): true unless set. */
+    pressed?: boolean
   }
 }
 
@@ -136,6 +158,12 @@ export interface FakeContext {
   fetched: string[]
   /** Every URL ctx.browser.getDrawn asked for, in order (not in `fetched`). */
   drawnReads: string[]
+  /** Every act that reached the fake browser, in order (ADR-0054). */
+  acts: { steps: readonly ActStep[]; opts: ActOptions }[]
+  /** Every place (the owner's Buy now) that reached it, in order. */
+  places: { ticket: string; opts: PlaceOptions }[]
+  /** Every release (Edit, Cancel) that reached it, in order. */
+  releases: { ticket: string; how: 'hand-over' | 'close' }[]
 }
 
 const noop = () => undefined
@@ -244,6 +272,7 @@ function fakeBrowser(
   play: FakeContextOptions['browser'],
   fetched: string[],
   drawnReads: string[],
+  done: Pick<FakeContext, 'acts' | 'places' | 'releases'>,
 ): PluginBrowser {
   const state: BrowserState = {
     linked: false,
@@ -251,10 +280,16 @@ function fakeBrowser(
     allowed: [],
     drawn: [],
     extensionOld: false,
+    acting: [],
+    actOld: false,
     paused: false,
     lastSeenAt: null,
     ...play?.state,
   }
+  const owners = play?.owners ?? true
+  const pressed = play?.pressed ?? true
+  const refuse = (code: BrowserErrorCode, why: string) =>
+    Promise.reject(new BrowserError(code, `fakeContext: ${why}`))
   const answer = (url: string, how: FakeBrowserAsk): Promise<BrowserPage> =>
     new Promise((resolve, reject) => {
       if (play?.page === undefined) {
@@ -298,6 +333,46 @@ function fakeBrowser(
     getDrawn: (url, opts) => {
       drawnReads.push(url)
       return answer(url, { drawn: true, ready: opts?.ready ?? null, gone: opts?.gone ?? null })
+    },
+    act: (steps, opts = {}) => {
+      // As core does: the owner's chain, the steps' shape, the owner's switch, the extension.
+      if (!owners) return refuse('not-owners', 'an act outside the owner chain')
+      const shape = actStepsProblem(steps, state.acting)
+      if ('problem' in shape) {
+        return shape.code === 'act-not-declared'
+          ? refuse('act-not-granted', 'acting is off there (state.acting)')
+          : refuse('bad-step', shape.problem)
+      }
+      if (actListsProblem(opts.never, undefined) !== null) return refuse('bad-step', 'never list')
+      if (state.actOld) return refuse('extension-too-old', 'the extension is too old')
+      if (play?.act === undefined) return refuse('not-linked', 'no browser (pass browser.act)')
+      done.acts.push({ steps, opts })
+      const out = play.act(steps, opts)
+      if (typeof out === 'string') return refuse(out, out)
+      return Promise.resolve({
+        ran: steps.length,
+        end: 'closed',
+        ticket: null,
+        page: null,
+        stop: null,
+        ...out,
+      })
+    },
+    place: (ticket, opts) => {
+      if (!pressed || !owners) return refuse('not-pressed', 'a place outside the owner press')
+      if (actListsProblem(undefined, opts.expect) !== null) return refuse('bad-step', 'expect')
+      if (play?.place === undefined) return refuse('not-held', 'no browser (pass browser.place)')
+      done.places.push({ ticket, opts })
+      const out = play.place(ticket, opts)
+      if (typeof out === 'string') return refuse(out, out)
+      return Promise.resolve({ page: null, ...out })
+    },
+    release: (ticket, how) => {
+      if (!owners) return refuse('not-owners', 'a release outside the owner chain')
+      done.releases.push({ ticket, how })
+      const out = play?.release?.(ticket, how) ?? true
+      if (typeof out === 'string') return refuse(out, out)
+      return Promise.resolve(out)
     },
   }
 }
@@ -382,6 +457,9 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   const opened: string[] = []
   const fetched: string[] = []
   const drawnReads: string[] = []
+  const acts: FakeContext['acts'] = []
+  const places: FakeContext['places'] = []
+  const releases: FakeContext['releases'] = []
   const owner: OwnerInfo = {
     name: 'Sam',
     timeZone: 'UTC',
@@ -466,7 +544,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     secrets: fakeSecrets(secrets),
     blobs: fakeBlobs(blobs),
     loopback: fakeLoopback(opts.loopback, opened),
-    browser: fakeBrowser(opts.browser, fetched, drawnReads),
+    browser: fakeBrowser(opts.browser, fetched, drawnReads, { acts, places, releases }),
     alerts: fakeAlerts(opts, raised, resolved),
     proposals: {
       propose: (input) => {
@@ -509,5 +587,8 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     nudgesStarted,
     fetched,
     drawnReads,
+    acts,
+    places,
+    releases,
   }
 }

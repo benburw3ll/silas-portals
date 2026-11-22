@@ -466,5 +466,19 @@ describe('doctor: browser link (ADR-0052)', () => {
     expect(detail(paused, 'Browser link')).toMatch(
       /paused in the extension: press Resume reading there/,
     )
+    // The third switch (ADR-0054): the sites acting is on for.
+    const acting = openDatabase(resolvePaths(home).db)
+    await writeSeen(acting, {
+      at: '2026-01-01T09:10:00.000Z',
+      version: '0.4.0',
+      protocol: 4,
+      allowed: ['shop.example.com'],
+      drawn: ['shop.example.com'],
+      acting: ['shop.example.com'],
+      paused: false,
+    })
+    acting.close()
+    const acts = await doctor(config, { ...opts, stagedExtension: null })
+    expect(detail(acts, 'Browser link')).toMatch(/clicks and types on shop.example.com$/)
   })
 })

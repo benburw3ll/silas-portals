@@ -28,18 +28,39 @@
 // (`link`, `holder: false`) and closed, and its host tries again each minute, unless its hello
 // allows every site the holder allows and more: then it takes the link once. Only the holder is
 // asked, and only what it says is kept and shown.
+//
+// An act (ADR-0054, `act`) has the extension click and type in a tab of its own on a host the
+// portal lists in `browserActHosts`, that the extension said the owner switched acting on for,
+// to an extension whose hello says it can (ACT_PROTOCOL); only for code that runs in a chain the
+// owner started (`ActGrant.owners`), in the same queue and pace as a page, one at a time with
+// drawn reads. Its steps are data, checked here and in the extension. `place` (the owner's Buy
+// now) presses the place-order control in the tab an act held, only for code that runs for the
+// owner's press (`ActGrant.pressed`), and only under a ticket that portal's own act was given.
+// The audit holds one row per act or place: the portal, the host, the result and the step count,
+// never a selector, a typed value or the page.
 import { randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
+  ACT_HOLD_MS,
+  ACT_STOP_CODES,
+  ACT_TIMEOUT_MS,
+  actListsProblem,
+  actStepsProblem,
   BROWSER_TIMEOUT_MS,
   BrowserError,
   drawnSelectorProblem,
   MAX_BROWSER_PAGE_BYTES,
   MAX_DRAWN_SELECTOR_CHARS,
+  type ActOptions,
+  type ActResult,
+  type ActStep,
+  type ActStopCode,
   type BrowserErrorCode,
   type BrowserPage,
   type BrowserState,
   type DrawnOptions,
+  type PlaceOptions,
+  type PlaceResult,
   type PluginBrowser,
 } from '@silas/sdk'
 import { z } from 'zod'
@@ -64,6 +85,27 @@ export const DRAWN_PROTOCOL = 2
 
 /** The extension's protocol that can open its own page for one site when core asks (ADR-0053). */
 export const OPEN_PROTOCOL = 3
+
+/** The extension's protocol that can act, place and release (ADR-0054). */
+export const ACT_PROTOCOL = 4
+
+/** How long a place may take once it left: the press, then the page it led to. */
+export const PLACE_TIMEOUT_MS = 45_000
+
+/**
+ * What a portal's code may do with the owner's browser beyond reading (ADR-0054), as the plugin
+ * host decides it for one context: the hosts its manifest acts on, whether the code runs in a
+ * chain the owner started (an act may go), and whether it runs for the owner's press (a place may
+ * go: a press in the body over the owner's HTTP door, or a button under the portal's own alert).
+ */
+export interface ActGrant {
+  hosts: readonly string[]
+  owners: boolean
+  pressed: boolean
+}
+
+/** No acting: what a context gets when the host says nothing. */
+export const NO_ACT: ActGrant = Object.freeze({ hosts: [], owners: false, pressed: false })
 
 /** How long an `open` waits for the extension to connect (the owner loading it, ADR-0053). */
 export const OPEN_WAIT_MS = 15 * 60_000
@@ -90,6 +132,10 @@ const DAY_MS = 24 * HOUR_MS
 export const auditAction = (host: string, drawn = false): string =>
   `${drawn ? 'browser-drawn' : 'browser'}:${host}`
 
+/** The call audit's action for an act or a place on a host (ADR-0054); the pace counts acts. */
+export const actAuditAction = (host: string, kind: 'act' | 'place'): string =>
+  `browser-${kind}:${host}`
+
 /** Refusals decided before an ask leaves: they don't count toward the pace. */
 export const BEFORE_LEAVING: readonly BrowserErrorCode[] = Object.freeze([
   'not-linked',
@@ -102,7 +148,42 @@ export const BEFORE_LEAVING: readonly BrowserErrorCode[] = Object.freeze([
   'drawn-not-granted',
   'extension-too-old',
   'bad-selector',
+  'act-not-declared',
+  'act-not-granted',
+  'not-owners',
+  'not-pressed',
+  'bad-step',
+  'not-held',
 ])
+
+/** What the extension answers before an act opened anything: a refusal, not a stop. */
+const BEFORE_OPENING: ReadonlySet<string> = new Set([
+  'bad-step',
+  'host-not-allowed',
+  'paused',
+  'act-not-granted',
+  'too-many',
+])
+
+/** Every code the extension's `acted` may carry. */
+const ACTED_CODES = [
+  'host-not-allowed',
+  'paused',
+  'act-not-granted',
+  'too-many',
+  'bad-step',
+  'timeout',
+  'too-big',
+  'left-host',
+  'needs-sign-in',
+  'control-not-found',
+  'buy-control',
+  'refused-field',
+  'not-held',
+  'changed',
+  'place-limit',
+  'not-a-place-control',
+] as const satisfies readonly BrowserErrorCode[]
 
 /** The largest piece of a page in one socket message, under core's socket limit. */
 export const PIECE_CHARS = 8_192
@@ -119,13 +200,29 @@ export const FromExtension = z.discriminatedUnion('type', [
     allowed: Hosts,
     /** The sites the owner turned drawn reading on for, with `scripting` granted. */
     drawn: Hosts.optional(),
+    /** The sites the owner let Silas click and type on (ACT_PROTOCOL, ADR-0054). */
+    acting: Hosts.optional(),
     paused: z.boolean(),
   }),
   z.strictObject({
     type: z.literal('state'),
     allowed: Hosts,
     drawn: Hosts.optional(),
+    acting: Hosts.optional(),
     paused: z.boolean(),
+  }),
+  /** The answer to an act, a place or a release; the page follows in pieces when `page`. */
+  z.strictObject({
+    type: z.literal('acted'),
+    id: z.string().max(64),
+    ran: z.int().min(0).max(64),
+    end: z.enum(['closed', 'handed-over', 'held']),
+    ticket: z
+      .string()
+      .regex(/^[\w-]{1,64}$/)
+      .nullable(),
+    code: z.enum(ACTED_CODES).nullable(),
+    page: z.boolean(),
   }),
   /** The extension refused an ask, or the browser's fetch or drawn read failed. */
   z.strictObject({
@@ -154,6 +251,7 @@ export const FromExtension = z.discriminatedUnion('type', [
 ])
 export type FromExtension = z.infer<typeof FromExtension>
 type RefusedCode = Extract<FromExtension, { type: 'refused' }>['code']
+type Acted = Extract<FromExtension, { type: 'acted' }>
 
 /**
  * What core sends the extension: a fetch (`ask`), a drawn read (`draw`, which an extension from
@@ -168,6 +266,22 @@ export type ToExtension =
   | { type: 'draw'; id: string; url: string; ready: string | null; gone: string | null }
   | { type: 'reload' }
   | { type: 'open'; host: string }
+  | {
+      type: 'act'
+      id: string
+      steps: readonly ActStep[]
+      never: readonly string[]
+      end: 'close' | 'hand-over' | 'hold'
+      onStop: 'close' | 'hand-over'
+    }
+  | {
+      type: 'place'
+      id: string
+      ticket: string
+      control: string
+      expect: readonly { selector: string; text: string }[]
+    }
+  | { type: 'release'; id: string; ticket: string; how: 'hand-over' | 'close' }
   | { type: 'link'; holder: true }
   | { type: 'link'; holder: false; reason: LinkRefusal }
 
@@ -191,7 +305,9 @@ export interface BrowserFetchRow {
   host: string
   /** Whether the page was drawn in the extension's tab (ADR-0052) or fetched. */
   drawn: boolean
-  /** The HTTP status, or the BrowserError code. */
+  /** An act or a place (ADR-0054) rather than a page; its outcome carries the step count. */
+  kind?: 'act' | 'place'
+  /** The HTTP status, or the BrowserError code; for an act "<result> <ran>/<steps>". */
   outcome: string
   ms: number
   causeId: string
@@ -204,6 +320,8 @@ export interface ExtensionSeen {
   protocol: number
   allowed: readonly string[]
   drawn: readonly string[]
+  /** The sites the owner let Silas click and type on (ADR-0054); absent before protocol 4. */
+  acting?: readonly string[]
   paused: boolean
 }
 
@@ -215,6 +333,8 @@ export interface BrowserServiceDeps {
   stagedVersion?: string | null
   /** The hosts the loaded portals declare drawn, for the hub's card. */
   drawnSites?: readonly string[]
+  /** The hosts the loaded portals act on (`browserActHosts`), for the hub's card. */
+  actSites?: readonly string[]
   /** Audits one fetch or refusal; nothing when not given. */
   record?: (row: BrowserFetchRow) => Promise<void>
   /** When the pages of a host that left since `since` started, from the audit, for the pace. */
@@ -238,6 +358,10 @@ export interface BrowserLinkView {
   drawn: readonly string[]
   /** The sites a loaded portal declares drawn (`browserDrawnHosts`). */
   drawnSites: readonly string[]
+  /** The sites the owner let Silas click and type on in the extension (ADR-0054). */
+  acting: readonly string[]
+  /** The sites a loaded portal acts on (`browserActHosts`). */
+  actSites: readonly string[]
   lastSeenAt: string | null
   /** The site whose page the extension opens as soon as it connects (ADR-0053), or null. */
   opening: string | null
@@ -251,6 +375,8 @@ export interface BrowserSource {
     signal: AbortSignal,
     causeId: string,
     drawnHosts?: readonly string[],
+    /** Acting (ADR-0054): none unless the host grants it for this context. */
+    act?: ActGrant,
   ): PluginBrowser
   view(): BrowserLinkView
   /**
@@ -377,6 +503,7 @@ export class BrowserService implements BrowserSource {
   readonly #linked: () => boolean
   readonly #staged: string | null
   readonly #drawnSites: readonly string[]
+  readonly #actSites: readonly string[]
   readonly #record: ((row: BrowserFetchRow) => Promise<void>) | null
   readonly #past: ((host: string, since: string) => Promise<readonly number[]>) | null
   readonly #remember: ((seen: ExtensionSeen) => Promise<void>) | null
@@ -387,8 +514,20 @@ export class BrowserService implements BrowserSource {
   #protocol = 1
   #allowed: readonly string[] = []
   #drawn: readonly string[] = []
+  #acting: readonly string[] = []
   #paused = false
   #lastSeen: number | null = null
+  /** The acts and places under way, by id: their answer, then a page in pieces when they read one. */
+  readonly #acts = new Map<
+    string,
+    {
+      host: string
+      resolve: (a: { acted: Acted; page: BrowserPage | null }) => void
+      reject: (e: Error) => void
+    }
+  >()
+  /** The holds an act was given, by ticket: only the portal whose act it was may place or release. */
+  readonly #tickets = new Map<string, { plugin: string; host: string; at: number }>()
   /** How many connections were refused while this holder held the link (#1033): a count only. */
   #refused = 0
   /** The one `open` waiting for the extension, until when (ADR-0053). */
@@ -404,6 +543,7 @@ export class BrowserService implements BrowserSource {
     this.#linked = deps.linked
     this.#staged = deps.stagedVersion ?? null
     this.#drawnSites = [...(deps.drawnSites ?? [])]
+    this.#actSites = [...(deps.actSites ?? [])]
     this.#record = deps.record ?? null
     this.#past = deps.pastFetches ?? null
     this.#remember = deps.remember ?? null
@@ -421,9 +561,17 @@ export class BrowserService implements BrowserSource {
       allowed: [...this.#allowed],
       drawn: this.#drawnNow(),
       drawnSites: [...this.#drawnSites],
+      acting: this.#actingNow(),
+      actSites: [...this.#actSites],
       lastSeenAt: this.#lastSeen === null ? null : new Date(this.#lastSeen).toISOString(),
       opening: this.#waitingOpen(),
     }
+  }
+
+  /** The sites acting is on for now: switched on, drawn reading on, and still allowed. */
+  #actingNow(): string[] {
+    const drawn = this.#drawnNow()
+    return this.#acting.filter((h) => drawn.includes(h))
   }
 
   /** The host of the `open` still waiting, or null once it went or its 15 minutes passed. */
@@ -487,6 +635,7 @@ export class BrowserService implements BrowserSource {
     this.#version = null
     this.#protocol = 1
     this.#drawn = []
+    this.#acting = []
     link.send({ type: 'link', holder: true })
     this.#log.info({}, 'browser extension connected')
     return {
@@ -599,6 +748,7 @@ export class BrowserService implements BrowserSource {
         this.#protocol = message.protocol ?? 1
         this.#allowed = message.allowed
         this.#drawn = this.#protocol >= DRAWN_PROTOCOL ? (message.drawn ?? []) : []
+        this.#acting = this.#protocol >= ACT_PROTOCOL ? (message.acting ?? []) : []
         this.#paused = message.paused
         this.#log.info(
           {
@@ -606,6 +756,7 @@ export class BrowserService implements BrowserSource {
             protocol: this.#protocol,
             hosts: message.allowed.length,
             drawn: this.#drawn.length,
+            acting: this.#acting.length,
             paused: message.paused,
           },
           'browser extension said hello',
@@ -619,6 +770,7 @@ export class BrowserService implements BrowserSource {
       case 'state':
         this.#allowed = message.allowed
         this.#drawn = this.#protocol >= DRAWN_PROTOCOL ? (message.drawn ?? []) : []
+        this.#acting = this.#protocol >= ACT_PROTOCOL ? (message.acting ?? []) : []
         this.#paused = message.paused
         if (this.#opening !== null && this.#allowed.includes(this.#opening.host)) {
           this.#opening = null
@@ -635,7 +787,40 @@ export class BrowserService implements BrowserSource {
       case 'piece':
         this.#piece(message)
         return
+      case 'acted':
+        this.#acted(message)
+        return
     }
+  }
+
+  /**
+   * An act's, a place's or a release's answer. With a page to come, it waits in #pending for the
+   * pieces like a drawn read's; else the act is answered now.
+   */
+  #acted(m: Acted): void {
+    const a = this.#acts.get(m.id)
+    if (a === undefined) return
+    this.#acts.delete(m.id)
+    if (!m.page) {
+      a.resolve({ acted: m, page: null })
+      return
+    }
+    this.#pending.set(m.id, {
+      host: a.host,
+      bytes: 0,
+      parts: [],
+      status: null,
+      url: null,
+      next: 0,
+      resolve: (page) => {
+        a.resolve({ acted: m, page })
+      },
+      reject: (err) => {
+        // The page broke or left the host: the act's answer stands, without its page.
+        this.#log.warn({ code: err.code }, 'an act read a page core did not take')
+        a.resolve({ acted: m, page: null })
+      },
+    })
   }
 
   /**
@@ -650,6 +835,7 @@ export class BrowserService implements BrowserSource {
       protocol: this.#protocol,
       allowed: [...this.#allowed],
       drawn: this.#drawnNow(),
+      acting: this.#actingNow(),
       paused: this.#paused,
     }
     this.#remember(seen).catch((err: unknown) => {
@@ -691,6 +877,10 @@ export class BrowserService implements BrowserSource {
       this.#pending.delete(id)
       p.reject(new BrowserError(code, message))
     }
+    for (const [id, a] of this.#acts) {
+      this.#acts.delete(id)
+      a.reject(new BrowserError(code, message))
+    }
   }
 
   forPlugin(
@@ -699,10 +889,13 @@ export class BrowserService implements BrowserSource {
     signal: AbortSignal,
     causeId: string,
     drawnHosts: readonly string[] = [],
+    act: ActGrant = NO_ACT,
   ): PluginBrowser {
     const declared = [...hosts]
-    // A drawn host is always one of the fetched ones too (the manifest refuses any other).
+    // A drawn host is always one of the fetched ones too (the manifest refuses any other), and an
+    // act host one of the drawn ones.
     const declaredDrawn = drawnHosts.filter((h) => declared.includes(h))
+    const grant: ActGrant = { ...act, hosts: act.hosts.filter((h) => declaredDrawn.includes(h)) }
     const signalOf = (opts: { signal?: AbortSignal } | undefined) =>
       AbortSignal.any(opts?.signal === undefined ? [signal] : [signal, opts.signal])
     return {
@@ -716,6 +909,8 @@ export class BrowserService implements BrowserSource {
           allowed: declared.filter((h) => this.#allowed.includes(h)),
           drawn: declaredDrawn.filter((h) => drawnNow.includes(h)),
           extensionOld: connected && this.#version !== null && this.#protocol < DRAWN_PROTOCOL,
+          acting: grant.hosts.filter((h) => this.#actingNow().includes(h)),
+          actOld: connected && this.#version !== null && this.#protocol < ACT_PROTOCOL,
           // As its last hello or state said: the owner's switch, kept while the browser is away.
           paused: linked && this.#paused,
           lastSeenAt: this.#lastSeen === null ? null : new Date(this.#lastSeen).toISOString(),
@@ -725,6 +920,9 @@ export class BrowserService implements BrowserSource {
       get: (url, opts) => this.#get(id, declared, url, signalOf(opts), causeId, null),
       getDrawn: (url, opts) =>
         this.#get(id, declared, url, signalOf(opts), causeId, { declaredDrawn, opts }),
+      act: (steps, opts) => this.#act(id, grant, steps, opts, signalOf(opts), causeId),
+      place: (ticket, opts) => this.#place(id, grant, ticket, opts, signalOf(opts), causeId),
+      release: (ticket, how, opts) => this.#release(id, grant, ticket, how, signalOf(opts)),
     }
   }
 
@@ -785,17 +983,8 @@ export class BrowserService implements BrowserSource {
     }
     this.#waiting.set(plugin, waiting + 1)
     try {
-      const queue = await this.#queue(host)
-      const now = this.#now()
-      queue.starts = queue.starts.filter((t) => t > now - DAY_MS)
-      const lastHour = queue.starts.filter((t) => t > now - HOUR_MS).length
-      if (lastHour >= PACE.perHour || queue.starts.length >= PACE.perDay) {
-        return await refuse(new BrowserError('too-many', "The host's page ceiling is reached."))
-      }
-      const startAt = Math.max(now, queue.next)
-      queue.next = startAt + PACE.gapMs
-      queue.starts.push(startAt)
-      await this.#sleep(startAt - now, signal)
+      const startAt = await this.#paced(host, signal)
+      if (startAt instanceof BrowserError) return await refuse(startAt)
       // One drawn read at a time, whichever host: the extension opens one tab at a time.
       const release = draw === null ? null : await this.#drawTurn(signal)
       try {
@@ -856,8 +1045,300 @@ export class BrowserService implements BrowserSource {
     return release
   }
 
+  /**
+   * One act (ADR-0054): checked here (the owner's chain, the steps' shape, the host declared for
+   * acting, the owner's switch, the protocol), then sent in the host's queue at the pace of a
+   * page, one at a time with drawn reads, and audited once with its result and step count.
+   */
+  async #act(
+    plugin: string,
+    grant: ActGrant,
+    steps: readonly ActStep[],
+    opts: ActOptions | undefined,
+    signal: AbortSignal,
+    causeId: string,
+  ): Promise<ActResult> {
+    const t0 = this.#now()
+    const shape = actStepsProblem(steps, grant.hosts)
+    const host = 'host' in shape ? shape.host : 'undeclared'
+    const count = Array.isArray(steps) ? steps.length : 0
+    const finish = (outcome: string, at = t0) =>
+      this.#audit({ plugin, host, kind: 'act', outcome, t0, at, causeId, bytes: 0 })
+    const refuse = async (err: BrowserError): Promise<never> => {
+      await finish(err.code)
+      throw err
+    }
+    if (!grant.owners) {
+      return refuse(
+        new BrowserError('not-owners', 'An act runs only in a chain the owner started.'),
+      )
+    }
+    if ('problem' in shape) {
+      return refuse(new BrowserError(shape.code, `The act's steps were refused: ${shape.problem}.`))
+    }
+    const lists = actListsProblem(opts?.never, undefined)
+    if (lists !== null)
+      return refuse(new BrowserError('bad-step', `The act was refused: ${lists}.`))
+    signal.throwIfAborted()
+    const ready = this.#ready(host, false, true)
+    if (ready !== null) return refuse(ready)
+    const waiting = this.#waiting.get(plugin) ?? 0
+    if (waiting >= PACE.waitingPerPortal) {
+      return refuse(new BrowserError('too-many', 'Too many pages are already waiting.'))
+    }
+    this.#waiting.set(plugin, waiting + 1)
+    try {
+      const startAt = await this.#paced(host, signal)
+      if (startAt instanceof BrowserError) return await refuse(startAt)
+      const release = await this.#drawTurn(signal)
+      try {
+        const still = this.#ready(host, false, true)
+        if (still !== null) return await refuse(still)
+        let answer: { acted: Acted; page: BrowserPage | null }
+        try {
+          answer = await this.#exchange(
+            host,
+            (id) => ({
+              type: 'act',
+              id,
+              steps,
+              never: opts?.never ?? [],
+              end: opts?.end ?? 'close',
+              onStop: opts?.onStop ?? 'close',
+            }),
+            ACT_TIMEOUT_MS,
+            signal,
+          )
+        } catch (err) {
+          const code = err instanceof BrowserError ? err.code : 'aborted'
+          await finish(`${code} 0/${String(count)}`, startAt)
+          throw err
+        }
+        const { acted, page } = answer
+        if (acted.code !== null && acted.ran === 0 && BEFORE_OPENING.has(acted.code)) {
+          await finish(acted.code, startAt)
+          throw new BrowserError(acted.code, actedText(acted.code))
+        }
+        const stop: ActStopCode | null =
+          acted.code === null
+            ? null
+            : (ACT_STOP_CODES as readonly string[]).includes(acted.code)
+              ? (acted.code as ActStopCode)
+              : 'timeout'
+        await finish(`${stop ?? acted.end} ${String(acted.ran)}/${String(count)}`, startAt)
+        const ticket = stop === null && acted.end === 'held' ? acted.ticket : null
+        if (ticket !== null) {
+          this.#tickets.set(ticket, { plugin, host, at: this.#now() })
+        }
+        return { ran: acted.ran, end: acted.end, ticket, page, stop }
+      } finally {
+        release()
+      }
+    } finally {
+      this.#waiting.set(plugin, (this.#waiting.get(plugin) ?? 1) - 1)
+    }
+  }
+
+  /** The hold a ticket names, for this portal, or null once it is gone or past its time. */
+  #held(plugin: string, ticket: string): { host: string } | null {
+    const now = this.#now()
+    for (const [t, h] of this.#tickets) if (now - h.at > ACT_HOLD_MS) this.#tickets.delete(t)
+    const h = this.#tickets.get(ticket)
+    return h?.plugin === plugin ? { host: h.host } : null
+  }
+
+  /**
+   * The owner's Buy now (ADR-0054 point 7): only for code that runs for the owner's press, only
+   * under a ticket this portal's act was given, with the control and the texts checked here and
+   * again in the extension, which presses only a place-order control it knows, once.
+   */
+  async #place(
+    plugin: string,
+    grant: ActGrant,
+    ticket: string,
+    opts: PlaceOptions,
+    signal: AbortSignal,
+    causeId: string,
+  ): Promise<PlaceResult> {
+    const t0 = this.#now()
+    const held = typeof ticket === 'string' ? this.#held(plugin, ticket) : null
+    const host = held?.host ?? 'undeclared'
+    const finish = (outcome: string) =>
+      this.#audit({ plugin, host, kind: 'place', outcome, t0, at: t0, causeId, bytes: 0 })
+    const refuse = async (err: BrowserError): Promise<never> => {
+      await finish(err.code)
+      throw err
+    }
+    if (!grant.pressed || !grant.owners) {
+      return refuse(
+        new BrowserError('not-pressed', "Only the owner's own Buy now press places an order."),
+      )
+    }
+    if (held === null) {
+      return refuse(new BrowserError('not-held', 'That checkout is no longer held.'))
+    }
+    const control = opts.control
+    if (
+      typeof control !== 'string' ||
+      drawnSelectorProblem(control) !== null ||
+      !Array.isArray(opts.expect) ||
+      opts.expect.length === 0 ||
+      actListsProblem(undefined, opts.expect) !== null
+    ) {
+      return refuse(new BrowserError('bad-step', 'The place was refused: its selectors.'))
+    }
+    signal.throwIfAborted()
+    const ready = this.#ready(host, false, true)
+    if (ready !== null) return refuse(ready)
+    const release = await this.#drawTurn(signal)
+    try {
+      const still = this.#ready(host, false, true)
+      if (still !== null) return await refuse(still)
+      const { acted, page } = await this.#exchange(
+        host,
+        (id) => ({ type: 'place', id, ticket, control, expect: [...opts.expect] }),
+        PLACE_TIMEOUT_MS,
+        signal,
+      ).catch(async (err: unknown) => {
+        await finish(err instanceof BrowserError ? err.code : 'aborted')
+        throw err
+      })
+      if (acted.code !== null) {
+        // Only a press, or a hold that is gone, ends the ticket: else the owner may Edit or Cancel.
+        if (acted.end !== 'held') this.#tickets.delete(ticket)
+        return await refuse(new BrowserError(acted.code, actedText(acted.code)))
+      }
+      this.#tickets.delete(ticket)
+      await finish('placed')
+      return { page }
+    } finally {
+      release()
+    }
+  }
+
+  /** Edit (`hand-over`) or Cancel (`close`) for a hold this portal's act was given. */
+  async #release(
+    plugin: string,
+    grant: ActGrant,
+    ticket: string,
+    how: 'hand-over' | 'close',
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    if (!grant.owners) {
+      throw new BrowserError('not-owners', 'A checkout is released only for the owner.')
+    }
+    const held = typeof ticket === 'string' ? this.#held(plugin, ticket) : null
+    if (held === null) return false
+    // A portal's code could pass anything: only the two are sent.
+    if (!(['hand-over', 'close'] as readonly string[]).includes(how)) {
+      throw new BrowserError('bad-step', 'A release hands over or closes.')
+    }
+    if (this.#link === null) throw new BrowserError('away', 'The browser is not running.')
+    const { acted } = await this.#exchange(
+      held.host,
+      (id) => ({ type: 'release', id, ticket, how }),
+      BROWSER_TIMEOUT_MS,
+      signal,
+    )
+    this.#tickets.delete(ticket)
+    this.#log.info({ plugin, host: held.host, how, code: acted.code }, 'browser hold released')
+    if (acted.code === 'not-held') return false
+    if (acted.code !== null) throw new BrowserError(acted.code, actedText(acted.code))
+    return true
+  }
+
+  /** Waits for the host's turn at a person's pace: when it may start, or the ceiling's refusal. */
+  async #paced(host: string, signal: AbortSignal): Promise<number | BrowserError> {
+    const queue = await this.#queue(host)
+    const now = this.#now()
+    queue.starts = queue.starts.filter((t) => t > now - DAY_MS)
+    const lastHour = queue.starts.filter((t) => t > now - HOUR_MS).length
+    if (lastHour >= PACE.perHour || queue.starts.length >= PACE.perDay) {
+      return new BrowserError('too-many', "The host's page ceiling is reached.")
+    }
+    const startAt = Math.max(now, queue.next)
+    queue.next = startAt + PACE.gapMs
+    queue.starts.push(startAt)
+    await this.#sleep(startAt - now, signal)
+    return startAt
+  }
+
+  /** Sends an act, a place or a release, and waits for its answer (and the page it read). */
+  #exchange(
+    host: string,
+    message: (id: string) => ToExtension,
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<{ acted: Acted; page: BrowserPage | null }> {
+    const link = this.#link
+    if (link === null) return Promise.reject(new BrowserError('away', 'The browser went away.'))
+    if (signal.aborted) return Promise.reject(signal.reason as Error)
+    const id = randomBytes(16).toString('hex')
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        done()
+        reject(new BrowserError('timeout', 'The browser gave no answer in time.'))
+      }, timeoutMs)
+      timer.unref()
+      const done = () => {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', onAbort)
+        this.#acts.delete(id)
+        this.#pending.delete(id)
+      }
+      const onAbort = () => {
+        done()
+        reject(signal.reason as Error)
+      }
+      this.#acts.set(id, {
+        host,
+        resolve: (a) => {
+          done()
+          resolve(a)
+        },
+        reject: (err) => {
+          done()
+          reject(err)
+        },
+      })
+      signal.addEventListener('abort', onAbort, { once: true })
+      link.send(message(id))
+    })
+  }
+
+  /** Logs and audits one act or place: never a selector, a typed value or the page. */
+  async #audit(row: {
+    plugin: string
+    host: string
+    kind: 'act' | 'place'
+    outcome: string
+    t0: number
+    at: number
+    causeId: string
+    bytes: number
+  }): Promise<void> {
+    const ms = this.#now() - row.t0
+    const { plugin, host, kind, outcome } = row
+    this.#log.info({ plugin, host, kind, outcome, ms }, `browser ${kind}`)
+    if (this.#record === null) return
+    try {
+      await this.#record({
+        at: new Date(row.at).toISOString(),
+        plugin,
+        host,
+        drawn: false,
+        kind,
+        outcome,
+        ms,
+        causeId: row.causeId,
+      })
+    } catch (err) {
+      this.#log.error({ plugin, err: err instanceof Error ? err.name : 'unknown' }, 'audit')
+    }
+  }
+
   /** The refusal for a host right now, or null when an ask may leave. */
-  #ready(host: string, drawn: boolean): BrowserError | null {
+  #ready(host: string, drawn: boolean, act = false): BrowserError | null {
     if (!this.#linked()) return new BrowserError('not-linked', 'No browser is linked.')
     if (this.#link === null) return new BrowserError('away', 'The browser is not running.')
     if (this.#paused) return new BrowserError('paused', 'The owner paused the extension.')
@@ -874,6 +1355,18 @@ export class BrowserService implements BrowserSource {
       return new BrowserError(
         'drawn-not-granted',
         "The owner hasn't turned on reading drawn pages for that site in the extension.",
+      )
+    }
+    if (act && this.#protocol < ACT_PROTOCOL) {
+      return new BrowserError(
+        'extension-too-old',
+        "The browser's extension is too old to click and type: press Reload on its extensions page.",
+      )
+    }
+    if (act && !this.#actingNow().includes(host)) {
+      return new BrowserError(
+        'act-not-granted',
+        "The owner hasn't let Silas click and type on that site in the extension.",
       )
     }
     return null
@@ -959,3 +1452,24 @@ const refusedText: Record<RefusedCode, string> = {
   'too-many': 'The extension is already reading a drawn page.',
   'bad-selector': "The extension refused the drawn read's selectors.",
 }
+
+/** Core's own words for what an act's, a place's or a release's answer said. */
+const actedText = (code: Acted['code'] & string): string =>
+  ({
+    'host-not-allowed': "The owner hasn't allowed that host in the browser.",
+    paused: 'The owner paused the extension.',
+    'act-not-granted': "The owner hasn't let Silas click and type on that site.",
+    'too-many': 'The extension is already busy with another page.',
+    'bad-step': "The extension refused the act's steps.",
+    timeout: 'The browser gave no answer in time.',
+    'too-big': 'The page is bigger than core takes.',
+    'left-host': 'The tab left the site.',
+    'needs-sign-in': 'The site wants the owner to sign in or prove they are a person.',
+    'control-not-found': "A step's control wasn't on the page.",
+    'buy-control': 'The extension refused to press a buy, payment or address control.',
+    'refused-field': 'The extension refused to type into that field.',
+    'not-held': 'That checkout is no longer held.',
+    changed: 'The page no longer shows what was checked: nothing was pressed.',
+    'place-limit': 'The extension placed its most orders for today.',
+    'not-a-place-control': "That control isn't a place-order control the extension knows.",
+  })[code]

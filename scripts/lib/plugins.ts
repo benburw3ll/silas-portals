@@ -11,11 +11,12 @@ export const HOSTS_MODULE = 'apps/extension/src/hosts.gen.ts'
 
 /**
  * The extension's lists of declared hosts, sorted, as src/hosts.gen.ts: every `browserHosts`
- * (ADR-0051) and every `browserDrawnHosts` (ADR-0052).
+ * (ADR-0051), every `browserDrawnHosts` (ADR-0052) and every `browserActHosts` (ADR-0054).
  */
 export function renderHostsModule(
   hosts: readonly string[],
   drawnHosts: readonly string[] = [],
+  actHosts: readonly string[] = [],
 ): string {
   const listOf = (h: readonly string[]) =>
     [...new Set(h)]
@@ -30,6 +31,9 @@ export function renderHostsModule(
     '',
     '/** Every host a portal reads drawn, in `browserDrawnHosts` (ADR-0052), sorted. */',
     `export const DRAWN_HOSTS: readonly string[] = [${listOf(drawnHosts)}]`,
+    '',
+    '/** Every host a portal clicks and types on, in `browserActHosts` (ADR-0054), sorted. */',
+    `export const ACT_HOSTS: readonly string[] = [${listOf(actHosts)}]`,
     '',
   ].join('\n')
 }

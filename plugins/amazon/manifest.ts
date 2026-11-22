@@ -32,15 +32,21 @@ export const manifest = defineManifest({
   // read after the browser drew it (ADR-0052): only once the owner turned on "Read pages after
   // the browser draws them" for the store's site in the extension. Every store, as above.
   browserDrawnHosts: STORE_HOSTS,
-  // The portal master (ADR-0025): what it knows, and every write ships as ask. It never buys:
-  // the cart only becomes an add-to-cart link the owner confirms, opening Amazon's own page.
+  // After the owner's confirm, the portal fills the cart and takes it to checkout in the owner's
+  // browser (ADR-0054): only once the owner turned "Let Silas click and type on this site" on
+  // for the store, and only from the owner's own chain. It never presses a buy control: only the
+  // owner's Buy now places the order. Every store, as above.
+  browserActHosts: STORE_HOSTS,
+  // The portal master (ADR-0025): what it knows, and every write ships as ask. Silas never buys:
+  // the confirm gives an add-to-cart link, or with acting on takes the cart to checkout, and only
+  // the owner's own Buy now press places the order (ADR-0054).
   // With many portals loaded core keeps each master's first 480 characters, cut at a line end,
   // and the catalog is the last line: kept short, the confirm rule first, so it survives the cut
   // with the store set and every ask listed (#1040; apps/core/test/amazon-confirm.test.ts).
   master: defineMaster({
     knows: {
       catalog: [
-        'A cart line is only a proposal until the owner confirms on Amazon; nothing is bought here',
+        'A cart line is only a proposal until the owner confirms; only their own Buy now press places an order',
         'Orders, deliveries, usual buys, prices and shopping wishes',
       ],
     },
@@ -58,6 +64,22 @@ export const manifest = defineManifest({
         .nullable()
         .default(null)
         .describe('Years of orders to read back, 1 to 10 (3 unless set)'),
+      // The owner's ceilings for Buy now (ADR-0054), in the store's currency: about 150 and 300
+      // US dollars there unless set (server/checkout.ts).
+      buyCeiling: z
+        .number()
+        .positive()
+        .max(1_000_000)
+        .nullable()
+        .default(null)
+        .describe('Most one Buy now order may cost, in the store currency'),
+      buyDayCeiling: z
+        .number()
+        .positive()
+        .max(1_000_000)
+        .nullable()
+        .default(null)
+        .describe('Most Buy now may spend in a day, in the store currency'),
     }),
     may: {
       'amazon.basketAdd': 'ask',

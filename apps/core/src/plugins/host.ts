@@ -48,7 +48,7 @@ import type { SecretStore } from '../secrets/store.ts'
 import { dayKey } from '../time.ts'
 import type { AuditRow, CallAudit } from './audit.ts'
 import type { BlobService } from './blobs.ts'
-import type { BrowserSource } from './browser.ts'
+import type { ActGrant, BrowserSource } from './browser.ts'
 import { ExportService } from './exports.ts'
 import type { LoopbackService } from './loopback.ts'
 import { ADMIN } from '../auth/scopes.ts'
@@ -140,6 +140,38 @@ const NO_AI_CHAINS: ReadonlySet<CauseKind> = new Set(['assistant', 'mcp', 'autom
 
 /** Chains the owner started: a widget click or a Telegram command may run an `ask` write. */
 const OWNER_CHAINS: ReadonlySet<CauseKind> = new Set(['http', 'command'])
+
+/**
+ * Chains an act may run in (ADR-0054): the owner's press in a body, a Telegram command or button,
+ * or a message to Silas. Never a job, an automation, a nudge or MCP.
+ */
+const ACT_CHAINS: ReadonlySet<CauseKind> = new Set(['http', 'command', 'assistant'])
+
+/**
+ * What a context may do in the owner's browser beyond reading (ADR-0054): act in a chain the owner
+ * started that no listener or automation passed through; place only for the owner's own press, at
+ * the top of its chain: an action call over the owner's HTTP door (a press in a body), or a
+ * button under the portal's own alert (its site is the alert's `<name>.button`, and it serves no
+ * call and was given no chain). A typed Telegram command, a message to Silas, a plan's Save, a
+ * job, a listener and another portal's ctx.call never place.
+ */
+export function actGrantOf(
+  hosts: readonly string[],
+  chain: Cause,
+  call: CallSite | undefined,
+  given: Cause | undefined,
+  site: string | undefined,
+): ActGrant {
+  const owners = ACT_CHAINS.has(chain.kind) && chain.chain.length === 0
+  const top = owners && chain.depth === 0
+  const press =
+    (call?.via === 'http' && chain.kind === 'http') ||
+    (call === undefined &&
+      given === undefined &&
+      chain.kind === 'command' &&
+      site?.endsWith('.button') === true)
+  return { hosts: [...hosts], owners, pressed: top && press }
+}
 
 /** An action call that reached its action, as a watcher sees it: never its input. */
 export interface WatchedCall {
@@ -525,6 +557,7 @@ export class PluginHost {
               signal,
               chain.origin,
               manifest?.browserDrawnHosts ?? [],
+              actGrantOf(manifest?.browserActHosts ?? [], chain, call, cause, site),
             ),
       alerts: this.#alerts?.forOwner(pluginId) ?? NO_ALERTS,
       proposals:
