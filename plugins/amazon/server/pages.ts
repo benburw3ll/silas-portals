@@ -796,7 +796,7 @@ function plainPrice(
  * not been seen; a box the reader doesn't know keeps the row.)
  */
 const NOT_CAME =
-  /\b(?:unavailable|not available|out of stock|refunded|not delivered|undelivered|missing|cancell?ed|removed|could ?n[o']t|was ?n[o']t|not included)\b/
+  /\b(?:unavailable|not available|out of stock|refunded|not delivered|undelivered|missing|cancell?ed|removed|could ?n[o'’]t|was ?n[o'’]t|not included)\b/
 const SWAPPED = /\b(?:substitut\w*|replac\w*)\b/
 
 /** The second layout (`ufpo-…`): one table of products, the charges as a list of terms. */

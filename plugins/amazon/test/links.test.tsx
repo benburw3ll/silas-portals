@@ -181,6 +181,11 @@ describe('a product in the Amazon body', () => {
     expect(open).toHaveBeenCalledWith(page('B0TESTLMP1'), '_blank', 'noopener')
     const pick = screen.getByRole('button', { name: 'Pick Example Clamp Desk Lamp' })
     expect(link.contains(pick)).toBe(false)
+    // Two keyboard stops: the link and the button each take the focus.
+    pick.focus()
+    expect(document.activeElement).toBe(pick)
+    link.focus()
+    expect(document.activeElement).toBe(link)
     expect(mock.calls.some((c) => c.action === 'amazon.wishPick')).toBe(false)
     fireEvent.click(pick)
     await waitFor(() => {
@@ -207,6 +212,10 @@ describe('a product in the Amazon body', () => {
     expect(open).toHaveBeenCalledWith(page('B0TESTKET1'), '_blank', 'noopener')
     const add = screen.getByRole('button', { name: 'Add Synthetic kettle descaler' })
     expect(link.contains(add)).toBe(false)
+    add.focus()
+    expect(document.activeElement).toBe(add)
+    link.focus()
+    expect(document.activeElement).toBe(link)
     fireEvent.click(add)
     await waitFor(() => {
       expect(mock.calls.find((c) => c.action === 'amazon.basketAdd')?.input).toEqual({
