@@ -1,40 +1,19 @@
 // "Link a browser" on the hub's Settings page (ADR-0051, #1015): the same code as
-// `cli browser link|unlink|status`, through core's /v1/browser-link. Linking registers the Silas
-// extension's native host for Chrome and Edge for this Windows user and makes its token; the card
-// then says which folder to load in the browser. Nothing is written until the owner presses Link.
-// For each allowed site a portal reads drawn (ADR-0052), it says whether drawn reading is on; the
-// switch itself is the extension's, behind the browser's own permission prompt, never here.
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { CoreError } from '@silas/sdk/client'
-import { useCore } from '@silas/sdk/react'
+// `cli browser link|unlink|status`, through core's /v1/browser-link and the SDK's useBrowserLink,
+// which a portal's Set-up uses too (ADR-0053). Linking registers the Silas extension's native host
+// for Chrome and Edge for this Windows user, makes its token and writes core's guide page; the
+// card then opens that guide in the browser and shows the folder to load, with Copy. Nothing is
+// written until the owner presses Link. For each allowed site a portal reads drawn (ADR-0052), it
+// says whether drawn reading is on; the switch itself is the extension's, behind the browser's
+// own permission prompt, never here.
+import type { BrowserLinkView } from '@silas/sdk'
+import { useBrowserLink } from '@silas/sdk/react'
 import { Button, Card } from '@silas/ui'
-import { z } from 'zod'
-import { coreKey, useCoreGet } from './api.ts'
+import { useState } from 'react'
 import styles from './Hub.module.css'
 import { LoadLine } from './LoadLine.tsx'
 
-const PATH = '/v1/browser-link'
-
-export const BrowserLinkView = z.object({
-  linked: z.boolean(),
-  registered: z.object({ chrome: z.boolean(), edge: z.boolean() }),
-  extensionFolder: z.string(),
-  extensionId: z.string(),
-  /** The version of the extension this build ships. */
-  shippedVersion: z.string().nullable().optional(),
-  live: z
-    .object({
-      connected: z.boolean(),
-      paused: z.boolean(),
-      lastSeenAt: z.string().nullable(),
-      version: z.string().nullable().optional(),
-      allowed: z.array(z.string()).optional(),
-      drawn: z.array(z.string()).optional(),
-      drawnSites: z.array(z.string()).optional(),
-    })
-    .nullable(),
-})
-type View = z.output<typeof BrowserLinkView>
+type View = Pick<BrowserLinkView, 'linked' | 'live' | 'shippedVersion'>
 
 /** What drawn reading means, in one sentence, as the extension's switch says it. */
 export const DRAWN_SENTENCE =
@@ -84,31 +63,55 @@ export function olderLine(v: View): string | null {
 }
 
 export function BrowserLinkCard() {
-  const client = useCore()
-  const queryClient = useQueryClient()
-  const view = useCoreGet(PATH, BrowserLinkView)
-  const change = useMutation<View, CoreError, 'POST' | 'DELETE'>({
-    mutationFn: (method) => client.request(method, PATH, BrowserLinkView),
-    onSuccess: (next) => {
-      queryClient.setQueryData(coreKey(PATH), next)
-    },
-  })
-  const v = view.data
+  const link = useBrowserLink()
+  const [problem, setProblem] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const v = link.view.data
   const drawn = v === undefined ? [] : drawnLines(v)
   const older = v === undefined ? null : olderLine(v)
+  const run = (act: () => Promise<unknown>) => {
+    setProblem(null)
+    act().catch((err: unknown) => {
+      setProblem(err instanceof Error ? err.message : String(err))
+    })
+  }
   return (
     <Card title="Browser link">
       {v === undefined ? (
-        <LoadLine read={view} />
+        <LoadLine read={link.view} />
       ) : (
         <div className={styles.form}>
           <p className={styles.hint}>{linkLine(v)}</p>
-          {v.linked && (
-            <p className={styles.hint}>
-              Load the Silas extension once: in Chrome or Edge open the extensions page, turn on
-              developer mode, choose Load unpacked and pick <code>{v.extensionFolder}</code>. Then
-              allow each site in the extension&apos;s menu.
-            </p>
+          {v.linked && v.live?.connected !== true && (
+            <>
+              <p className={styles.hint}>
+                Load the Silas extension once: Open the guide shows the four clicks in your browser.
+                The folder to load is <code>{v.extensionFolder}</code>.
+              </p>
+              <div className={styles.row}>
+                <Button
+                  variant="primary"
+                  disabled={link.busy}
+                  onClick={() => {
+                    run(() => link.openGuide())
+                  }}
+                >
+                  Open the guide
+                </Button>
+                <Button
+                  onClick={() => {
+                    try {
+                      navigator.clipboard.writeText(v.extensionFolder).catch(() => undefined)
+                    } catch {
+                      // No clipboard in this window: the folder is shown above.
+                    }
+                    setCopied(true)
+                  }}
+                >
+                  {copied ? 'Copied' : 'Copy the folder'}
+                </Button>
+              </div>
+            </>
           )}
           {older !== null && <p className={styles.hint}>{older}</p>}
           {drawn.length > 0 && (
@@ -127,15 +130,15 @@ export function BrowserLinkCard() {
           <div>
             <Button
               variant={v.linked ? 'default' : 'primary'}
-              disabled={change.isPending}
+              disabled={link.busy}
               onClick={() => {
-                change.mutate(v.linked ? 'DELETE' : 'POST')
+                run(v.linked ? link.unlink : link.link)
               }}
             >
               {v.linked ? 'Unlink' : 'Link a browser'}
             </Button>
           </div>
-          {change.error !== null && <p className={styles.error}>{change.error.message}</p>}
+          {problem !== null && <p className={styles.error}>{problem}</p>}
         </div>
       )}
     </Card>
