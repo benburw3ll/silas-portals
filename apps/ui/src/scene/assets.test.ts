@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 
 const repo = fileURLToPath(new URL('../../../../', import.meta.url))
 const SCENE_ASSET_DIRS = ['apps/ui/src/scene', 'packages/ui/src/art']
@@ -54,15 +54,21 @@ describe('the scene assets', () => {
 })
 
 describe('the old looks (#727, ADR-0039)', () => {
-  const sources = filesUnder(['apps/ui/src', 'packages/ui/src', 'plugins']).filter(
-    (f) => /\.(tsx?|css)$/.test(f.path) && !f.path.includes('/node_modules/'),
-  )
-  const text = (path: string) => readFileSync(join(repo, path), 'utf8')
+  // Every source's text, read once before the tests, which then search it in memory. The first,
+  // cold read of the ~550 files is the slow part: 5.8 s on a loaded CI runner, past vitest's 5 s
+  // for a test, against half a second for the same files read again. The read gets its own 60 s.
+  let sources: { path: string; text: string }[] = []
+  beforeAll(() => {
+    sources = filesUnder(['apps/ui/src', 'packages/ui/src', 'plugins'])
+      .filter((f) => /\.(tsx?|css)$/.test(f.path) && !f.path.includes('/node_modules/'))
+      .map((f) => ({ path: f.path, text: readFileSync(join(repo, f.path), 'utf8') }))
+  }, 60_000)
 
   it('ship no art: no public/scene folder, and no source names one of its files', () => {
+    expect(sources.length).toBeGreaterThan(0)
     expect(existsSync(join(repo, 'apps/ui/public/scene'))).toBe(false)
     const art = /\/scene\/[a-z-]+\.webp/
-    expect(sources.filter((f) => art.test(text(f.path))).map((f) => f.path)).toEqual([])
+    expect(sources.filter((f) => art.test(f.text)).map((f) => f.path)).toEqual([])
   })
 
   it('leave no file, and nothing imports one', () => {
@@ -81,11 +87,11 @@ describe('the old looks (#727, ADR-0039)', () => {
     for (const path of gone) expect(existsSync(join(repo, path)), path).toBe(false)
     const imports =
       /from '[^']*\/(Door|door|Plate|Collection|ShellChrome|CompactChrome|LockPin|Lever|layers|parts|slots|motion)\.tsx?'/
-    const importers = sources.filter((f) => imports.test(text(f.path)))
+    const importers = sources.filter((f) => imports.test(f.text))
     expect(importers.map((f) => f.path)).toEqual([])
     // Outside tests, which may name them to prove they're gone, no code names their exports.
     const named = /\b(LockPin|Lever|WidgetChromeContext|SCENE_LAYERS|SCENE_FRAMES|useArtSlots)\b/
-    const code = sources.filter((f) => !/\.test\.tsx?$/.test(f.path) && named.test(text(f.path)))
+    const code = sources.filter((f) => !/\.test\.tsx?$/.test(f.path) && named.test(f.text))
     expect(code.map((f) => f.path)).toEqual([])
   })
 })
