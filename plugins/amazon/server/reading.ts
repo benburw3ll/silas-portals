@@ -91,6 +91,12 @@ export const STOP_TEXT: Record<ReadStop, string> = {
   'too-big': 'Amazon’s page was too big to read.',
   'left-host': 'Amazon sent the page somewhere else.',
   timeout: 'The browser gave no answer in time.',
+  'drawn-not-declared': 'That page is not one the Amazon portal may read drawn.',
+  'drawn-not-granted':
+    'Turn on “Read pages after the browser draws them” for your Amazon store in the Silas extension.',
+  'extension-too-old':
+    'The Silas extension is out of date: press Reload on the browser’s extensions page.',
+  'bad-selector': 'The Amazon portal asked for a page in a way the extension refuses.',
   'sign-in': ATTENTION.signIn,
   changed: ATTENTION.changed,
   failed: 'Amazon’s page did not load.',

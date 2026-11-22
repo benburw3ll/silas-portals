@@ -9,15 +9,24 @@
 // audit, so neither a second portal nor a restart resets it. The page goes to the caller and
 // nowhere else: the log and the audit hold the portal, the host, the status, the bytes and the
 // milliseconds, never the path, the query or any of the page, and no error message names them.
+//
+// A drawn read (ADR-0052, `getDrawn`) has the extension open the page in a background tab of its
+// own and read it once the browser drew it. Core sends one only for a host the portal lists in
+// `browserDrawnHosts`, that the extension said the owner turned drawn reading on for, to an
+// extension whose hello says it can draw (DRAWN_PROTOCOL); one at a time, in the same queue and
+// pace as a fetch. Its selectors are data, length-capped and checked here and in the extension.
 import { randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   BROWSER_TIMEOUT_MS,
   BrowserError,
+  drawnSelectorProblem,
   MAX_BROWSER_PAGE_BYTES,
+  MAX_DRAWN_SELECTOR_CHARS,
   type BrowserErrorCode,
   type BrowserPage,
   type BrowserState,
+  type DrawnOptions,
   type PluginBrowser,
 } from '@silas/sdk'
 import { z } from 'zod'
@@ -34,11 +43,21 @@ export const PACE = Object.freeze({
   waitingPerPortal: 2,
 })
 
+/**
+ * The extension's protocol that can draw a page. A hello without `protocol` is 1: an extension
+ * from before ADR-0052, which only fetches, so core never sends it a drawn ask.
+ */
+export const DRAWN_PROTOCOL = 2
+
 const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
 
-/** The call audit's action for a page of a host: `browser:<host>`, never a path. */
-export const auditAction = (host: string): string => `browser:${host}`
+/**
+ * The call audit's action for a page of a host, never a path: `browser:<host>` for a fetch and
+ * `browser-drawn:<host>` for a drawn read (the audit's flag). The pace counts both.
+ */
+export const auditAction = (host: string, drawn = false): string =>
+  `${drawn ? 'browser-drawn' : 'browser'}:${host}`
 
 /** Refusals decided before an ask leaves: they don't count toward the pace. */
 export const BEFORE_LEAVING: readonly BrowserErrorCode[] = Object.freeze([
@@ -48,29 +67,48 @@ export const BEFORE_LEAVING: readonly BrowserErrorCode[] = Object.freeze([
   'host-not-allowed',
   'paused',
   'too-many',
+  'drawn-not-declared',
+  'drawn-not-granted',
+  'extension-too-old',
+  'bad-selector',
 ])
 
 /** The largest piece of a page in one socket message, under core's socket limit. */
 export const PIECE_CHARS = 8_192
+
+const Hosts = z.array(z.string().max(253)).max(500)
 
 /** What the extension (through its host program) sends core. */
 export const FromExtension = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('hello'),
     version: z.string().regex(/^\d{1,5}(\.\d{1,5}){0,3}$/),
-    allowed: z.array(z.string().max(253)).max(500),
+    /** What the extension can do: absent (1) fetches only; DRAWN_PROTOCOL draws too. */
+    protocol: z.int().min(1).max(1_000).optional(),
+    allowed: Hosts,
+    /** The sites the owner turned drawn reading on for, with `scripting` granted. */
+    drawn: Hosts.optional(),
     paused: z.boolean(),
   }),
   z.strictObject({
     type: z.literal('state'),
-    allowed: z.array(z.string().max(253)).max(500),
+    allowed: Hosts,
+    drawn: Hosts.optional(),
     paused: z.boolean(),
   }),
-  /** The extension refused an ask, or the browser's fetch failed. */
+  /** The extension refused an ask, or the browser's fetch or drawn read failed. */
   z.strictObject({
     type: z.literal('refused'),
     id: z.string().max(64),
-    code: z.enum(['host-not-allowed', 'paused', 'timeout', 'too-big']),
+    code: z.enum([
+      'host-not-allowed',
+      'paused',
+      'timeout',
+      'too-big',
+      'drawn-not-granted',
+      'too-many',
+      'bad-selector',
+    ]),
   }),
   /** One piece of a page; the first carries the status and the final URL, the last `done`. */
   z.strictObject({
@@ -84,9 +122,16 @@ export const FromExtension = z.discriminatedUnion('type', [
   }),
 ])
 export type FromExtension = z.infer<typeof FromExtension>
+type RefusedCode = Extract<FromExtension, { type: 'refused' }>['code']
 
-/** What core sends the extension: an ask, or to reload itself when a newer one is staged. */
-export type ToExtension = { type: 'ask'; id: string; url: string } | { type: 'reload' }
+/**
+ * What core sends the extension: a fetch (`ask`), a drawn read (`draw`, which an extension from
+ * before ADR-0052 ignores rather than fetches), or to reload itself when a newer one is staged.
+ */
+export type ToExtension =
+  | { type: 'ask'; id: string; url: string }
+  | { type: 'draw'; id: string; url: string; ready: string | null; gone: string | null }
+  | { type: 'reload' }
 
 /** The extension's end, as the socket route gives it. */
 export interface ExtensionLink {
@@ -94,15 +139,27 @@ export interface ExtensionLink {
   close(): void
 }
 
-/** One fetch, for the audit: no path, no query, no page. */
+/** One fetch or drawn read, for the audit: no path, no query, no page. */
 export interface BrowserFetchRow {
   at: string
   plugin: string
   host: string
+  /** Whether the page was drawn in the extension's tab (ADR-0052) or fetched. */
+  drawn: boolean
   /** The HTTP status, or the BrowserError code. */
   outcome: string
   ms: number
   causeId: string
+}
+
+/** What the extension last said of itself, for `cli browser status` and the doctor. */
+export interface ExtensionSeen {
+  at: string
+  version: string
+  protocol: number
+  allowed: readonly string[]
+  drawn: readonly string[]
+  paused: boolean
 }
 
 export interface BrowserServiceDeps {
@@ -111,10 +168,14 @@ export interface BrowserServiceDeps {
   linked: () => boolean
   /** The extension version staged with this build, or null: an older one is told to reload. */
   stagedVersion?: string | null
+  /** The hosts the loaded portals declare drawn, for the hub's card. */
+  drawnSites?: readonly string[]
   /** Audits one fetch or refusal; nothing when not given. */
   record?: (row: BrowserFetchRow) => Promise<void>
   /** When the pages of a host that left since `since` started, from the audit, for the pace. */
   pastFetches?: (host: string, since: string) => Promise<readonly number[]>
+  /** Keeps what the extension said of itself at each hello and state; nothing when not given. */
+  remember?: (seen: ExtensionSeen) => Promise<void>
   now?: () => number
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
 }
@@ -124,8 +185,14 @@ export interface BrowserLinkView {
   linked: boolean
   connected: boolean
   version: string | null
+  /** The connected extension's protocol (DRAWN_PROTOCOL draws), or null when none said hello. */
+  protocol: number | null
   paused: boolean
   allowed: readonly string[]
+  /** The sites the owner turned drawn reading on for in the extension. */
+  drawn: readonly string[]
+  /** The sites a loaded portal declares drawn (`browserDrawnHosts`). */
+  drawnSites: readonly string[]
   lastSeenAt: string | null
 }
 
@@ -136,6 +203,7 @@ export interface BrowserSource {
     hosts: readonly string[],
     signal: AbortSignal,
     causeId: string,
+    drawnHosts?: readonly string[],
   ): PluginBrowser
   view(): BrowserLinkView
 }
@@ -165,6 +233,23 @@ export function checkAsk(
     return new BrowserError('host-not-declared', "That host isn't one the portal declared.")
   }
   return { host: u.hostname, href: u.href }
+}
+
+/** A drawn ask's selectors as they leave, or the refusal: strings, capped, no control characters. */
+export function checkSelectors(
+  opts: DrawnOptions | undefined,
+): { ready: string | null; gone: string | null } | BrowserError {
+  const out = { ready: opts?.ready ?? null, gone: opts?.gone ?? null }
+  for (const selector of [out.ready, out.gone]) {
+    if (selector === null) continue
+    if (typeof selector !== 'string' || drawnSelectorProblem(selector) !== null) {
+      return new BrowserError(
+        'bad-selector',
+        `A drawn read's selector must be plain text of at most ${String(MAX_DRAWN_SELECTOR_CHARS)} characters.`,
+      )
+    }
+  }
+  return out
 }
 
 /** Whether a final URL stayed on the host that was asked for, over https. */
@@ -213,6 +298,12 @@ interface HostQueue {
   seeded: Promise<void> | null
 }
 
+/** What a drawn ask carries, once checked. */
+interface DrawnAsk {
+  ready: string | null
+  gone: string | null
+}
+
 const sleepFor = (ms: number, signal: AbortSignal): Promise<void> =>
   ms <= 0 ? Promise.resolve() : delay(ms, undefined, { signal })
 
@@ -220,25 +311,33 @@ export class BrowserService implements BrowserSource {
   readonly #log: Logger
   readonly #linked: () => boolean
   readonly #staged: string | null
+  readonly #drawnSites: readonly string[]
   readonly #record: ((row: BrowserFetchRow) => Promise<void>) | null
   readonly #past: ((host: string, since: string) => Promise<readonly number[]>) | null
+  readonly #remember: ((seen: ExtensionSeen) => Promise<void>) | null
   readonly #now: () => number
   readonly #sleep: (ms: number, signal: AbortSignal) => Promise<void>
   #link: ExtensionLink | null = null
   #version: string | null = null
+  #protocol = 1
   #allowed: readonly string[] = []
+  #drawn: readonly string[] = []
   #paused = false
   #lastSeen: number | null = null
   readonly #pending = new Map<string, Pending>()
   readonly #queues = new Map<string, HostQueue>()
   readonly #waiting = new Map<string, number>()
+  /** The drawn read under way, if any: one at a time, whichever host. */
+  #drawTail: Promise<void> = Promise.resolve()
 
   constructor(deps: BrowserServiceDeps) {
     this.#log = deps.log.child({ part: 'browser' })
     this.#linked = deps.linked
     this.#staged = deps.stagedVersion ?? null
+    this.#drawnSites = [...(deps.drawnSites ?? [])]
     this.#record = deps.record ?? null
     this.#past = deps.pastFetches ?? null
+    this.#remember = deps.remember ?? null
     this.#now = deps.now ?? (() => Date.now())
     this.#sleep = deps.sleep ?? sleepFor
   }
@@ -248,10 +347,18 @@ export class BrowserService implements BrowserSource {
       linked: this.#linked(),
       connected: this.#link !== null,
       version: this.#version,
+      protocol: this.#version === null ? null : this.#protocol,
       paused: this.#paused,
       allowed: [...this.#allowed],
+      drawn: this.#drawnNow(),
+      drawnSites: [...this.#drawnSites],
       lastSeenAt: this.#lastSeen === null ? null : new Date(this.#lastSeen).toISOString(),
     }
+  }
+
+  /** The sites drawn reading is on for now: granted, and still allowed. */
+  #drawnNow(): string[] {
+    return this.#drawn.filter((h) => this.#allowed.includes(h))
   }
 
   /**
@@ -261,6 +368,10 @@ export class BrowserService implements BrowserSource {
   attach(link: ExtensionLink): { receive: (raw: string) => void; detach: () => void } {
     const old = this.#link
     this.#link = link
+    // Until this one says hello, it is taken to be one that only fetches.
+    this.#version = null
+    this.#protocol = 1
+    this.#drawn = []
     if (old !== null) {
       this.#failAll('away', 'Another browser connection took over.')
       old.close()
@@ -292,19 +403,30 @@ export class BrowserService implements BrowserSource {
     switch (message.type) {
       case 'hello':
         this.#version = message.version
+        this.#protocol = message.protocol ?? 1
         this.#allowed = message.allowed
+        this.#drawn = this.#protocol >= DRAWN_PROTOCOL ? (message.drawn ?? []) : []
         this.#paused = message.paused
         this.#log.info(
-          { version: message.version, hosts: message.allowed.length, paused: message.paused },
+          {
+            version: message.version,
+            protocol: this.#protocol,
+            hosts: message.allowed.length,
+            drawn: this.#drawn.length,
+            paused: message.paused,
+          },
           'browser extension said hello',
         )
         if (this.#staged !== null && compareVersions(message.version, this.#staged) < 0) {
           link.send({ type: 'reload' })
         }
+        this.#tellSeen()
         return
       case 'state':
         this.#allowed = message.allowed
+        this.#drawn = this.#protocol >= DRAWN_PROTOCOL ? (message.drawn ?? []) : []
         this.#paused = message.paused
+        this.#tellSeen()
         return
       case 'refused': {
         const p = this.#pending.get(message.id)
@@ -317,6 +439,22 @@ export class BrowserService implements BrowserSource {
         this.#piece(message)
         return
     }
+  }
+
+  /** Keeps what the extension said of itself; a failure is logged by its kind only. */
+  #tellSeen(): void {
+    if (this.#remember === null || this.#version === null) return
+    const seen: ExtensionSeen = {
+      at: new Date(this.#now()).toISOString(),
+      version: this.#version,
+      protocol: this.#protocol,
+      allowed: [...this.#allowed],
+      drawn: this.#drawnNow(),
+      paused: this.#paused,
+    }
+    this.#remember(seen).catch((err: unknown) => {
+      this.#log.warn({ err: err instanceof Error ? err.name : 'unknown' }, 'extension state kept')
+    })
   }
 
   #piece(m: Extract<FromExtension, { type: 'piece' }>): void {
@@ -360,23 +498,31 @@ export class BrowserService implements BrowserSource {
     hosts: readonly string[],
     signal: AbortSignal,
     causeId: string,
+    drawnHosts: readonly string[] = [],
   ): PluginBrowser {
     const declared = [...hosts]
+    // A drawn host is always one of the fetched ones too (the manifest refuses any other).
+    const declaredDrawn = drawnHosts.filter((h) => declared.includes(h))
+    const signalOf = (opts: { signal?: AbortSignal } | undefined) =>
+      AbortSignal.any(opts?.signal === undefined ? [signal] : [signal, opts.signal])
     return {
       state: () => {
         const linked = this.#linked()
+        const connected = this.#link !== null
+        const drawnNow = this.#drawnNow()
         const state: BrowserState = {
           linked,
-          away: linked && this.#link === null,
+          away: linked && !connected,
           allowed: declared.filter((h) => this.#allowed.includes(h)),
+          drawn: declaredDrawn.filter((h) => drawnNow.includes(h)),
+          extensionOld: connected && this.#version !== null && this.#protocol < DRAWN_PROTOCOL,
           lastSeenAt: this.#lastSeen === null ? null : new Date(this.#lastSeen).toISOString(),
         }
         return Promise.resolve(state)
       },
-      get: (url, opts) => {
-        const signals = opts?.signal === undefined ? [signal] : [signal, opts.signal]
-        return this.#get(id, declared, url, AbortSignal.any(signals), causeId)
-      },
+      get: (url, opts) => this.#get(id, declared, url, signalOf(opts), causeId, null),
+      getDrawn: (url, opts) =>
+        this.#get(id, declared, url, signalOf(opts), causeId, { declaredDrawn, opts }),
     }
   }
 
@@ -386,21 +532,24 @@ export class BrowserService implements BrowserSource {
     url: string,
     signal: AbortSignal,
     causeId: string,
+    drawnAsk: { declaredDrawn: readonly string[]; opts: DrawnOptions | undefined } | null,
   ): Promise<BrowserPage> {
     const t0 = this.#now()
+    const drawn = drawnAsk !== null
     const checked = checkAsk(url, declared)
     // A refused host is audited by what the portal declared, never by the URL it asked for.
     const host = checked instanceof BrowserError ? 'undeclared' : checked.host
     /** Logs and audits one outcome; `at` is when the ask left, for the pace after a restart. */
     const finish = async (outcome: string, bytes: number, at = t0) => {
       const ms = this.#now() - t0
-      this.#log.info({ plugin, host, outcome, bytes, ms }, 'browser page')
+      this.#log.info({ plugin, host, drawn, outcome, bytes, ms }, 'browser page')
       if (this.#record === null) return
       try {
         await this.#record({
           at: new Date(at).toISOString(),
           plugin,
           host,
+          drawn,
           outcome,
           ms,
           causeId,
@@ -414,8 +563,19 @@ export class BrowserService implements BrowserSource {
       throw err
     }
     if (checked instanceof BrowserError) return refuse(checked)
+    let draw: DrawnAsk | null = null
+    if (drawnAsk !== null) {
+      if (!drawnAsk.declaredDrawn.includes(host)) {
+        return refuse(
+          new BrowserError('drawn-not-declared', "That host isn't one the portal declared drawn."),
+        )
+      }
+      const selectors = checkSelectors(drawnAsk.opts)
+      if (selectors instanceof BrowserError) return refuse(selectors)
+      draw = selectors
+    }
     signal.throwIfAborted()
-    const ready = this.#ready(host)
+    const ready = this.#ready(host, drawn)
     if (ready !== null) return refuse(ready)
     const waiting = this.#waiting.get(plugin) ?? 0
     if (waiting >= PACE.waitingPerPortal) {
@@ -434,32 +594,65 @@ export class BrowserService implements BrowserSource {
       queue.next = startAt + PACE.gapMs
       queue.starts.push(startAt)
       await this.#sleep(startAt - now, signal)
-      // The browser may have gone or paused while this ask waited its turn.
-      const still = this.#ready(host)
-      if (still !== null) return await refuse(still)
-      let page: BrowserPage
+      // One drawn read at a time, whichever host: the extension opens one tab at a time.
+      const release = draw === null ? null : await this.#drawTurn()
       try {
-        page = await this.#ask(host, checked.href, signal)
-      } catch (err) {
-        // It left, so it counts toward the pace even when the browser went away under it.
-        const code = err instanceof BrowserError ? err.code : 'aborted'
-        await finish(BEFORE_LEAVING.includes(code as BrowserErrorCode) ? 'gone' : code, 0, startAt)
-        throw err
+        // The browser may have gone, paused or taken a grant back while this ask waited its turn.
+        const still = this.#ready(host, drawn)
+        if (still !== null) return await refuse(still)
+        let page: BrowserPage
+        try {
+          page = await this.#ask(host, checked.href, signal, draw)
+        } catch (err) {
+          // It left, so it counts toward the pace even when the browser went away under it.
+          const code = err instanceof BrowserError ? err.code : 'aborted'
+          await finish(
+            BEFORE_LEAVING.includes(code as BrowserErrorCode) ? 'gone' : code,
+            0,
+            startAt,
+          )
+          throw err
+        }
+        await finish(String(page.status), Buffer.byteLength(page.html, 'utf8'), startAt)
+        return page
+      } finally {
+        release?.()
       }
-      await finish(String(page.status), Buffer.byteLength(page.html, 'utf8'), startAt)
-      return page
     } finally {
       this.#waiting.set(plugin, (this.#waiting.get(plugin) ?? 1) - 1)
     }
   }
 
+  /** Waits for the drawn read before this one; answers the call that lets the next one go. */
+  async #drawTurn(): Promise<() => void> {
+    const before = this.#drawTail
+    let release: () => void = () => undefined
+    this.#drawTail = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await before
+    return release
+  }
+
   /** The refusal for a host right now, or null when an ask may leave. */
-  #ready(host: string): BrowserError | null {
+  #ready(host: string, drawn: boolean): BrowserError | null {
     if (!this.#linked()) return new BrowserError('not-linked', 'No browser is linked.')
     if (this.#link === null) return new BrowserError('away', 'The browser is not running.')
     if (this.#paused) return new BrowserError('paused', 'The owner paused the extension.')
     if (!this.#allowed.includes(host)) {
       return new BrowserError('host-not-allowed', "The owner hasn't allowed that host.")
+    }
+    if (drawn && this.#protocol < DRAWN_PROTOCOL) {
+      return new BrowserError(
+        'extension-too-old',
+        "The browser's extension is too old to draw pages: press Reload on its extensions page.",
+      )
+    }
+    if (drawn && !this.#drawn.includes(host)) {
+      return new BrowserError(
+        'drawn-not-granted',
+        "The owner hasn't turned on reading drawn pages for that site in the extension.",
+      )
     }
     return null
   }
@@ -484,9 +677,15 @@ export class BrowserService implements BrowserSource {
     return queue
   }
 
-  #ask(host: string, url: string, signal: AbortSignal): Promise<BrowserPage> {
+  #ask(
+    host: string,
+    url: string,
+    signal: AbortSignal,
+    draw: DrawnAsk | null,
+  ): Promise<BrowserPage> {
     const link = this.#link
     if (link === null) return Promise.reject(new BrowserError('away', 'The browser went away.'))
+    if (signal.aborted) return Promise.reject(signal.reason as Error)
     const id = randomBytes(16).toString('hex')
     return new Promise<BrowserPage>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -520,14 +719,21 @@ export class BrowserService implements BrowserSource {
         },
       })
       signal.addEventListener('abort', onAbort, { once: true })
-      link.send({ type: 'ask', id, url })
+      link.send(
+        draw === null
+          ? { type: 'ask', id, url }
+          : { type: 'draw', id, url, ready: draw.ready, gone: draw.gone },
+      )
     })
   }
 }
 
-const refusedText: Record<'host-not-allowed' | 'paused' | 'timeout' | 'too-big', string> = {
+const refusedText: Record<RefusedCode, string> = {
   'host-not-allowed': "The owner hasn't allowed that host in the browser.",
   paused: 'The owner paused the extension.',
   timeout: "The browser couldn't fetch the page.",
   'too-big': 'The page is bigger than core takes.',
+  'drawn-not-granted': "The owner hasn't turned on reading drawn pages for that site.",
+  'too-many': 'The extension is already reading a drawn page.',
+  'bad-selector': "The extension refused the drawn read's selectors.",
 }

@@ -1,4 +1,4 @@
-import { browserHostProblem } from './browser.ts'
+import { browserDrawnHostsProblems, browserHostProblem } from './browser.ts'
 import { isNamedEvent } from './event.ts'
 import { sceneProblems, type SceneDeclaration } from './glance.ts'
 import type { PortalMaster } from './master.ts'
@@ -38,6 +38,13 @@ export interface PluginManifest {
    * port. Nothing is read until the owner linked a browser and allowed the host there.
    */
   browserHosts?: readonly string[]
+  /**
+   * Which of `browserHosts` the portal reads after the owner's browser drew the page
+   * (`ctx.browser.getDrawn`, ADR-0052), for sites whose pages fill in with their own scripts:
+   * exact hosts, each one also in `browserHosts`. Nothing is drawn until the owner turns drawn
+   * reading on for the site in the extension; it ships off.
+   */
+  browserDrawnHosts?: readonly string[]
   /**
    * Set when the plugin depends on something unofficial that can break without notice (Ring's
    * private API): one sentence on why, shown wherever plugins are listed.
@@ -182,6 +189,7 @@ export function defineManifest(manifest: PluginManifest): PluginManifest {
     ...sceneProblems(manifest.scene),
     ...keptProblems(manifest.kept),
     ...browserHostsProblems(manifest.browserHosts ?? []),
+    ...browserDrawnHostsProblems(manifest.browserDrawnHosts ?? [], manifest.browserHosts ?? []),
   ]
   if (problems.length > 0) throw new Error(`Plugin "${manifest.id}": ${problems.join('; ')}`)
   return manifest

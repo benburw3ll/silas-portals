@@ -74,6 +74,7 @@ import {
   type BrowserSource,
 } from './plugins/browser.ts'
 import { FakeBrowser } from './plugins/browser-fake.ts'
+import { clearSeen, readSeen, writeSeen } from './plugins/browser-seen.ts'
 import {
   browserLink,
   extensionVersion,
@@ -330,8 +331,12 @@ async function startLocked(
     const linkTokens = tokens
     const linked = () => linkTokens.list().some((t) => t.scopes.includes(BROWSER))
     const callAudit = audit
+    // The sites the loaded portals declare drawn (ADR-0052), for the hub's card.
+    const drawnSites = [
+      ...new Set(registry.plugins.flatMap((p) => p.manifest.browserDrawnHosts ?? [])),
+    ].sort()
     if (config.browserClient === 'fake') {
-      browser = new FakeBrowser({ dir: config.browserPages, log })
+      browser = new FakeBrowser({ dir: config.browserPages, log, drawnSites })
     } else {
       if (linked()) {
         await refreshExtensionCopy(config.home, STAGED_EXTENSION).catch((err: unknown) => {
@@ -342,18 +347,21 @@ async function startLocked(
         log,
         linked,
         stagedVersion: await extensionVersion(STAGED_EXTENSION),
+        drawnSites,
         record: (row) =>
           callAudit.record({
             at: row.at,
             callerKind: 'plugin',
             callerId: row.plugin,
-            action: auditAction(row.host),
+            action: auditAction(row.host, row.drawn),
             outcome: row.outcome,
             ms: row.ms,
             causeId: row.causeId,
             depth: 0,
           }),
-        pastFetches: (host, since) => callAudit.timesOf(auditAction(host), since, BEFORE_LEAVING),
+        pastFetches: (host, since) =>
+          callAudit.timesOf([auditAction(host), auditAction(host, true)], since, BEFORE_LEAVING),
+        remember: (seen) => writeSeen(db, seen),
       })
       browser = browserService
     }
@@ -366,6 +374,7 @@ async function startLocked(
       stagedExtension: STAGED_EXTENSION,
       node: process.execPath,
       hostScript: hostScriptPath(),
+      seen: { read: () => readSeen(db), clear: () => clearSeen(db) },
     })
 
     ai = createAiService({ config, db, secrets, profile, log })

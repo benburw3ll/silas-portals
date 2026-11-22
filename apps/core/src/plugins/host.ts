@@ -518,7 +518,13 @@ export class PluginHost {
       browser:
         this.#browser === null
           ? unavailable('browser link')
-          : this.#browser.forPlugin(pluginId, manifest?.browserHosts ?? [], signal, chain.origin),
+          : this.#browser.forPlugin(
+              pluginId,
+              manifest?.browserHosts ?? [],
+              signal,
+              chain.origin,
+              manifest?.browserDrawnHosts ?? [],
+            ),
       alerts: this.#alerts?.forOwner(pluginId) ?? NO_ALERTS,
       proposals:
         this.#proposals === null

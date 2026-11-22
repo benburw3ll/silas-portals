@@ -13,6 +13,7 @@ import {
 } from '../blobs.ts'
 import {
   BrowserError,
+  drawnSelectorProblem,
   type BrowserErrorCode,
   type BrowserPage,
   type BrowserState,
@@ -78,13 +79,23 @@ export interface FakeContextOptions {
   nudges?: (nudge: string, key: string) => NudgeStartAnswer
   /**
    * Plays the owner's browser for ctx.browser (ADR-0051): `state` is what `state()` answers
-   * (not linked by default), and `page` answers each URL `get()` asks for, with a page, a
-   * BrowserError code to reject with, or null for `timeout`. Unset, `get()` rejects `not-linked`.
+   * (not linked by default), and `page` answers each URL `get()` and `getDrawn()` ask for, with a
+   * page, a BrowserError code to reject with, or null for `timeout`. Its second argument says
+   * which: `drawn` is false for `get` and true for `getDrawn` (ADR-0052), with the selectors
+   * the portal passed, so a test can answer a fetch with the empty cards and a drawn read with
+   * the full ones. Unset, both reject `not-linked`.
    */
   browser?: {
     state?: Partial<BrowserState>
-    page?: (url: string) => Partial<BrowserPage> | BrowserErrorCode | null
+    page?: (url: string, how: FakeBrowserAsk) => Partial<BrowserPage> | BrowserErrorCode | null
   }
+}
+
+/** How the fake browser was asked for a page. */
+export interface FakeBrowserAsk {
+  drawn: boolean
+  ready: string | null
+  gone: string | null
 }
 
 export interface FakeRaise {
@@ -122,6 +133,8 @@ export interface FakeContext {
   nudgesStarted: { nudge: string; key: string; answer: NudgeStartAnswer }[]
   /** Every URL ctx.browser.get asked for, in order. */
   fetched: string[]
+  /** Every URL ctx.browser.getDrawn asked for, in order (not in `fetched`). */
+  drawnReads: string[]
 }
 
 const noop = () => undefined
@@ -213,37 +226,59 @@ function fakeBlobs(blobs: Map<string, Uint8Array>): PluginBlobs {
   }
 }
 
-/** ctx.browser with the test playing the browser: no pace, no host checks beyond https. */
-function fakeBrowser(play: FakeContextOptions['browser'], fetched: string[]): PluginBrowser {
+/**
+ * ctx.browser with the test playing the browser: no pace, no host checks beyond https, and a
+ * drawn read's selectors checked as core checks them (`bad-selector`).
+ */
+function fakeBrowser(
+  play: FakeContextOptions['browser'],
+  fetched: string[],
+  drawnReads: string[],
+): PluginBrowser {
   const state: BrowserState = {
     linked: false,
     away: false,
     allowed: [],
+    drawn: [],
+    extensionOld: false,
     lastSeenAt: null,
     ...play?.state,
   }
+  const answer = (url: string, how: FakeBrowserAsk): Promise<BrowserPage> =>
+    new Promise((resolve, reject) => {
+      if (play?.page === undefined) {
+        reject(new BrowserError('not-linked', 'fakeContext: no browser (pass browser.page)'))
+        return
+      }
+      if (!url.startsWith('https://')) {
+        reject(new BrowserError('host-not-declared', 'Only https pages can be read.'))
+        return
+      }
+      for (const selector of [how.ready, how.gone]) {
+        if (selector !== null && drawnSelectorProblem(selector) !== null) {
+          reject(new BrowserError('bad-selector', 'fakeContext: a selector core would refuse'))
+          return
+        }
+      }
+      const page = play.page(url, how)
+      if (page === null) {
+        reject(new BrowserError('timeout', 'The browser gave no answer in time.'))
+      } else if (typeof page === 'string') {
+        reject(new BrowserError(page, `fakeContext: ${page}`))
+      } else {
+        resolve({ status: 200, url, html: '', ...page })
+      }
+    })
   return {
     state: () => Promise.resolve({ ...state }),
-    get: (url) =>
-      new Promise((resolve, reject) => {
-        fetched.push(url)
-        if (play?.page === undefined) {
-          reject(new BrowserError('not-linked', 'fakeContext: no browser (pass browser.page)'))
-          return
-        }
-        if (!url.startsWith('https://')) {
-          reject(new BrowserError('host-not-declared', 'Only https pages can be read.'))
-          return
-        }
-        const answer = play.page(url)
-        if (answer === null) {
-          reject(new BrowserError('timeout', 'The browser gave no answer in time.'))
-        } else if (typeof answer === 'string') {
-          reject(new BrowserError(answer, `fakeContext: ${answer}`))
-        } else {
-          resolve({ status: 200, url, html: '', ...answer })
-        }
-      }),
+    get: (url) => {
+      fetched.push(url)
+      return answer(url, { drawn: false, ready: null, gone: null })
+    },
+    getDrawn: (url, opts) => {
+      drawnReads.push(url)
+      return answer(url, { drawn: true, ready: opts?.ready ?? null, gone: opts?.gone ?? null })
+    },
   }
 }
 
@@ -326,6 +361,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   const blobs = opts.blobs ?? new Map<string, Uint8Array>()
   const opened: string[] = []
   const fetched: string[] = []
+  const drawnReads: string[] = []
   const owner: OwnerInfo = {
     name: 'Sam',
     timeZone: 'UTC',
@@ -410,7 +446,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     secrets: fakeSecrets(secrets),
     blobs: fakeBlobs(blobs),
     loopback: fakeLoopback(opts.loopback, opened),
-    browser: fakeBrowser(opts.browser, fetched),
+    browser: fakeBrowser(opts.browser, fetched, drawnReads),
     alerts: fakeAlerts(opts, raised, resolved),
     proposals: {
       propose: (input) => {
@@ -452,5 +488,6 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     proposed,
     nudgesStarted,
     fetched,
+    drawnReads,
   }
 }

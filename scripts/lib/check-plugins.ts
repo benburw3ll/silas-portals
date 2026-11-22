@@ -6,6 +6,7 @@ import { access, readdir, readFile } from 'node:fs/promises'
 import { join, posix, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isNamedEvent } from '../../packages/sdk/src/event.ts'
+import { browserDrawnHostsProblems } from '../../packages/sdk/src/browser.ts'
 import { browserHostsProblems } from '../../packages/sdk/src/manifest.ts'
 import { sceneProblems } from '../../packages/sdk/src/glance.ts'
 import { ACTION_RISKS, namesDeletion } from '../../packages/sdk/src/action.ts'
@@ -313,6 +314,7 @@ export interface LoadedPlugin {
     noNamedEvents?: unknown
     scene?: unknown
     browserHosts?: unknown
+    browserDrawnHosts?: unknown
   }
   knows?: { dailyLine?: unknown } | null
   status?: unknown
@@ -388,6 +390,19 @@ export function browserHostsCheck(hosts: unknown): string[] {
     return ['the manifest\'s "browserHosts" must be a list of host names']
   }
   return browserHostsProblems(hosts)
+}
+
+/**
+ * Problems with a manifest's `browserDrawnHosts` (ADR-0052), when it has them: each one also in
+ * `browserHosts`, so a drawn read is never wider than the fetch the owner allows.
+ */
+export function browserDrawnHostsCheck(drawn: unknown, hosts: unknown): string[] {
+  if (drawn === undefined) return []
+  if (!Array.isArray(drawn) || !drawn.every((h) => typeof h === 'string')) {
+    return ['the manifest\'s "browserDrawnHosts" must be a list of host names']
+  }
+  const declared = Array.isArray(hosts) ? hosts.filter((h) => typeof h === 'string') : []
+  return browserDrawnHostsProblems(drawn, declared)
 }
 
 /** Problems with a manifest's `experimental` note, when it has one. */
@@ -582,6 +597,9 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(...experimentalProblems(def.manifest?.experimental))
   problems.push(...keywordProblems(def.manifest?.keywords))
   problems.push(...browserHostsCheck(def.manifest?.browserHosts))
+  problems.push(
+    ...browserDrawnHostsCheck(def.manifest?.browserDrawnHosts, def.manifest?.browserHosts),
+  )
   problems.push(...masterPresenceProblems(def))
   problems.push(...statusPresenceProblems(def))
   problems.push(...namedEventPresenceProblems(def))

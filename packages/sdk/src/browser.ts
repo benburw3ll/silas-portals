@@ -5,6 +5,13 @@
 // (https, a declared host, no user info, GET only), keeps a person's pace per host, and never
 // stores or logs the page: the HTML goes to the caller and nowhere else. Parse it and drop it.
 // Core itself never fetches a signed-in page and never holds a session or a cookie.
+//
+// A drawn page (ADR-0052): some sites fill their pages in with their own scripts after the page
+// loads, so a fetch gets empty placeholders. A portal that lists such a host in its manifest's
+// `browserDrawnHosts` may call `ctx.browser.getDrawn(url)`: the extension opens the page in a
+// background tab of its own, waits until the browser drew it, reads its HTML once and closes the
+// tab. Only once the owner turned on "Read pages after the browser draws them" for that site in
+// the extension; it ships off. Same checks, queue and pace as a fetch: a drawn read is one page.
 
 /** Why a page didn't come back. Every code is the portal's to handle; none of them is a bug. */
 export const BROWSER_ERROR_CODES = [
@@ -26,6 +33,20 @@ export const BROWSER_ERROR_CODES = [
   'left-host',
   /** No answer within BROWSER_TIMEOUT_MS, or the fetch failed in the browser. */
   'timeout',
+  /** A drawn read of a host the portal's manifest doesn't list in `browserDrawnHosts`. */
+  'drawn-not-declared',
+  /**
+   * The owner hasn't turned on "Read pages after the browser draws them" for this site in the
+   * extension (or took the browser's `scripting` permission back). Their switch, never forced.
+   */
+  'drawn-not-granted',
+  /**
+   * The extension the browser runs is from before drawn reading: the owner presses Reload on the
+   * browser's extensions page. Plain fetches still work.
+   */
+  'extension-too-old',
+  /** A drawn read's `ready` or `gone` selector is empty, too long or holds a control character. */
+  'bad-selector',
 ] as const
 export type BrowserErrorCode = (typeof BROWSER_ERROR_CODES)[number]
 
@@ -33,6 +54,8 @@ export type BrowserErrorCode = (typeof BROWSER_ERROR_CODES)[number]
 export const MAX_BROWSER_PAGE_BYTES = 5 * 1024 * 1024
 /** How long one page may take once it left, before it is `timeout`. */
 export const BROWSER_TIMEOUT_MS = 30_000
+/** The longest `ready` or `gone` selector a drawn read may carry. */
+export const MAX_DRAWN_SELECTOR_CHARS = 200
 
 /** A refused or failed page. Its message is core's own words, never the page or its URL. */
 export class BrowserError extends Error {
@@ -56,8 +79,35 @@ export interface BrowserState {
   away: boolean
   /** Which of this portal's `browserHosts` the owner allowed in the extension. */
   allowed: readonly string[]
+  /**
+   * Which of this portal's `browserDrawnHosts` the owner turned drawn reading on for (and
+   * allowed): `getDrawn` reads only these.
+   */
+  drawn: readonly string[]
+  /**
+   * The connected extension is from before drawn reading, so `getDrawn` answers
+   * `extension-too-old` until the owner presses Reload on the browser's extensions page.
+   */
+  extensionOld: boolean
   /** When the extension last answered, or null. */
   lastSeenAt: string | null
+}
+
+/**
+ * What a drawn read waits for before the page is read. With neither selector, the page is read
+ * once its element count stayed the same for a short quiet period. Either way the extension gives
+ * up at its hard timeout (`timeout`).
+ */
+export interface DrawnOptions {
+  /**
+   * A CSS selector the page must match before it is read, such as the list that holds the
+   * filled cards. A selector list ("a, b") is fine, so a sign-in form can end the wait too.
+   * Data only: it goes to `querySelector`, never run as code. At most MAX_DRAWN_SELECTOR_CHARS.
+   */
+  ready?: string
+  /** A CSS selector the page must no longer match, such as an empty placeholder (`.card:empty`). */
+  gone?: string
+  signal?: AbortSignal
 }
 
 /** One page, as the browser fetched it. */
@@ -78,6 +128,27 @@ export interface PluginBrowser {
    * (a person's pace), then up to BROWSER_TIMEOUT_MS. Rejects with a BrowserError.
    */
   get(url: string, opts?: { signal?: AbortSignal }): Promise<BrowserPage>
+  /**
+   * Reads one page after the owner's browser drew it (ADR-0052): the extension opens it in a
+   * background tab of its own, waits for `ready`/`gone` (or a quiet period), reads its HTML once
+   * and closes the tab. Only on a host in `browserDrawnHosts` that the owner turned drawn reading
+   * on for (`state().drawn`). Same queue and pace as `get`; rejects with a BrowserError. A drawn
+   * page's `status` is the navigation's, or 200 when the browser doesn't say.
+   */
+  getDrawn(url: string, opts?: DrawnOptions): Promise<BrowserPage>
+}
+
+/** Why a drawn read's selector can't be sent, or null when it can. */
+export function drawnSelectorProblem(selector: string): string | null {
+  if (selector.trim() === '') return 'empty'
+  if (selector.length > MAX_DRAWN_SELECTOR_CHARS) {
+    return `longer than ${String(MAX_DRAWN_SELECTOR_CHARS)} characters`
+  }
+  for (const ch of selector) {
+    const code = ch.charCodeAt(0)
+    if (code < 0x20 || code === 0x7f) return 'a control character'
+  }
+  return null
 }
 
 /** An exact host name a manifest may declare: lower-case labels, a dot, no port, no wildcard. */
@@ -92,4 +163,22 @@ export function browserHostProblem(host: string): string | null {
   if (host !== host.toLowerCase()) return 'upper-case letters'
   if (!HOST.test(host)) return 'not a host name'
   return null
+}
+
+/** Problems with a manifest's `browserDrawnHosts`: each one of its `browserHosts`, once. */
+export function browserDrawnHostsProblems(
+  drawn: readonly string[],
+  hosts: readonly string[],
+): string[] {
+  const problems: string[] = []
+  const seen = new Set<string>()
+  for (const host of drawn) {
+    if (!hosts.includes(host)) {
+      problems.push(`"${host}" in browserDrawnHosts isn't in browserHosts; declare it there too`)
+    } else if (seen.has(host)) {
+      problems.push(`"${host}" is in browserDrawnHosts twice`)
+    }
+    seen.add(host)
+  }
+  return problems
 }
