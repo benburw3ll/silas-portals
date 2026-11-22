@@ -45,6 +45,9 @@ jobs:
         run: node scripts/update-outcomes.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          # Optional read-only token covering the owner's private repos. Without it,
+          # the profile script keeps the last complete GitHub stats snapshot.
+          PROFILE_STATS_TOKEN: ${{ secrets.PROFILE_STATS_TOKEN }}
           # The profile script reads a private source only with this switch and a token.
           OUTCOMES_PRIVATE_OK: '1'
       - name: Publish the public artifacts
