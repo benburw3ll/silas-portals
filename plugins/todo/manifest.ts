@@ -33,6 +33,7 @@ export const manifest = defineManifest({
         'The running timer: the task, its length and when it ends',
         "Today's lanes: the areas the rotation draws from today",
         'Every timed block, work or break, and how it ended',
+        'Every past task: the ones done and the ones dropped, with their category and day',
         'Tasks put off on several days, on the Stuck shelf',
         'Notes on how the owner works best',
       ],

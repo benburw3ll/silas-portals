@@ -29,6 +29,7 @@ import {
   extend,
   forget,
   fromPhoto,
+  history,
   insights,
   MAX_BLOCK_MINUTES,
   muteFinding,
@@ -61,6 +62,7 @@ import { nextUpAlert, timeUpAlert } from './alerts.ts'
 import { automations } from './automations.ts'
 import { loadBoard, pickedRows, rotationState } from './board.ts'
 import { dailyLine } from './daily.ts'
+import { loadHistory } from './history.ts'
 import { askForInsights, latestInsights, shrinkSteps } from './insights.ts'
 import { addNote, listNotes, removeNote } from './notes.ts'
 import { findPatterns } from './patterns.ts'
@@ -75,7 +77,7 @@ import {
   changed,
   changeTask,
   deleteArea,
-  deleteTask,
+  dropTask,
   findArea,
   mustTask,
   openTaskByTitle,
@@ -127,6 +129,7 @@ export default definePlugin({
     }),
     implement(areas, async (_input, ctx) => await areaList(ctx)),
     implement(patterns, async ({ days }, ctx) => await findPatterns(ctx, days)),
+    implement(history, async ({ limit }, ctx) => await loadHistory(ctx, limit)),
     implement(notes, async (_input, ctx) => await listNotes(ctx)),
     implement(insights, async (_input, ctx) => await latestInsights(ctx)),
 
@@ -162,10 +165,10 @@ export default definePlugin({
       }
     }),
     implement(remove, async ({ id }, ctx) => {
-      // Its block, if it runs, just stops: past blocks stay in the history.
+      // Its block, if it runs, just stops. The task is kept as dropped (store.ts).
       const running = await runningRow(ctx)
       if (running?.taskId === id) await endSession(ctx, running, 'stopped')
-      return { removed: await deleteTask(ctx, id) }
+      return { removed: await dropTask(ctx, id) }
     }),
 
     // Areas
@@ -290,6 +293,7 @@ async function shrinkTask(ctx: PluginContext, id: string) {
       createdAt: at,
       updatedAt: at,
       doneAt: null,
+      droppedAt: null,
     }
   })
   await ctx.db.batch([

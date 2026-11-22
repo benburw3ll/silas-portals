@@ -20,9 +20,9 @@ export const AREA_HEX: Record<AreaColor, string> = {
   sand: '#9b8a6d',
 }
 
-/** Tasks in no area ("Anywhere"): the muted text colour, so they read as neutral. */
+/** Tasks in no category: the muted text colour, so they read as neutral. */
 export const ANYWHERE_COLOR = 'var(--wb-text-muted)'
-export const ANYWHERE_NAME = 'Anywhere'
+export const ANYWHERE_NAME = 'No category'
 
 /** The colour to draw an area id in, from the board's areas; Anywhere's for null or unknown. */
 export function areaColor(areas: readonly Area[], areaId: string | null): string {
@@ -30,7 +30,7 @@ export function areaColor(areas: readonly Area[], areaId: string | null): string
   return area === undefined ? ANYWHERE_COLOR : AREA_HEX[area.color]
 }
 
-/** The area's name, or "Anywhere". */
+/** The area's name, or "No category". */
 export function areaName(areas: readonly Area[], areaId: string | null): string {
   const area = areaId === null ? undefined : areas.find((a) => a.id === areaId)
   return area?.name ?? ANYWHERE_NAME

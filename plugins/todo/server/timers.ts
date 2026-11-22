@@ -43,6 +43,8 @@ export const TIME_UP_CUE = 'todo.timeUpCue'
 export const OVER_MINUTES = 10
 /** A block ends by itself, as ranLong, this far past its plan: twice the plan, an hour at most. */
 export const MAX_OVER_MINUTES = 60
+/** A timer stopped sooner than this is not kept as a block. */
+export const MIN_BLOCK_MS = 60_000
 
 export interface Defer {
   /** Inside an alert's onButton: run the alert calls after the press is answered. */
@@ -90,8 +92,16 @@ export async function endSession(
   if (ended === undefined) return null
   const kind = ended.kind === 'break' ? 'break' : 'work'
   const minutes = minutesBetween(ended.startedAt, at)
+  // A timer stopped within its first minute was a slip of the hand or a change of mind, not a
+  // block: its row goes, so it never counts in today's blocks or reads as a pattern. The event
+  // still goes out, so whatever the start switched on (a light) is switched back.
+  const slip =
+    outcome !== 'done' &&
+    outcome !== 'ranLong' &&
+    Date.parse(at) - Date.parse(ended.startedAt) < MIN_BLOCK_MS
+  if (slip) await ctx.db.delete(sessions).where(eq(sessions.id, ended.id))
   ctx.emit(timerEnded, { sessionId: ended.id, kind, outcome, minutes, at })
-  ctx.log.info({ session: ended.id, kind, outcome, minutes }, 'block ended')
+  ctx.log.info({ session: ended.id, kind, outcome, minutes, kept: !slip }, 'block ended')
   await alertCalls(ctx, opts, resolveTimeUp(ctx, ended.id))
   changed(ctx)
   return ended

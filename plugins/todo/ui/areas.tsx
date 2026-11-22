@@ -1,4 +1,4 @@
-// The areas editor: one row per area (its square, name, open count and block length), an inline
+// The categories editor (an area, in the contract's word): one row per area (its square, name, open count and block length), an inline
 // swatch picker over AREA_COLORS under the row (the pane is its own window and would clip a
 // popover), rename, a block length, delete with a confirm step, and a field to add one. Colours
 // are saved as keys, never hex; a new area takes a free colour the server picks.
@@ -23,7 +23,6 @@ import {
   cut,
   failure,
   field,
-  heading,
   list,
   messageOf,
   muted,
@@ -58,12 +57,9 @@ export function AreasPanel({ areas }: { areas: Area[] }): ReactElement {
     )
   }
   return (
-    <section aria-labelledby="todo-areas-title" style={{ minWidth: 0 }}>
-      <h3 id="todo-areas-title" style={heading}>
-        Areas
-      </h3>
+    <section aria-label="Categories" style={{ minWidth: 0 }}>
       {areas.length === 0 ? (
-        <p style={muted}>No areas yet. Name one below, such as Home or Work.</p>
+        <p style={muted}>No categories yet. Name one below, such as Home or Work.</p>
       ) : (
         <ul style={list}>
           {[...areas]
@@ -89,8 +85,8 @@ export function AreasPanel({ areas }: { areas: Area[] }): ReactElement {
       >
         <input
           type="text"
-          aria-label="New area name"
-          placeholder="New area, such as Garden"
+          aria-label="New category name"
+          placeholder="New category, such as Garden"
           maxLength={MAX_AREA_NAME_CHARS}
           value={name}
           disabled={full}
@@ -109,7 +105,7 @@ export function AreasPanel({ areas }: { areas: Area[] }): ReactElement {
       </form>
       {full && (
         <p style={{ ...muted, marginTop: 4 }}>
-          That's <Num>{MAX_AREAS}</Num> areas, the most there can be.
+          That's <Num>{MAX_AREAS}</Num> categories, the most there can be.
         </p>
       )}
       {add.error !== null && (
@@ -237,7 +233,7 @@ function AreaRow(props: {
       {confirming ? (
         <div style={{ ...row, paddingLeft: 34, marginTop: 2 }}>
           <span style={{ ...text, overflowWrap: 'anywhere', minWidth: 0 }}>
-            Delete {area.name}? Its tasks stay, in no area.
+            Delete {area.name}? Its tasks stay, in no category.
           </span>
           <Button
             disabled={drop.isPending}
@@ -260,7 +256,7 @@ function AreaRow(props: {
         !renaming && (
           <div style={{ ...row, paddingLeft: 34 }}>
             <select
-              aria-label={`Block length for ${area.name}`}
+              aria-label={`Timer length for ${area.name}`}
               value={area.minutes === null ? '' : String(area.minutes)}
               disabled={save.isPending}
               onChange={(e) => {
@@ -269,7 +265,7 @@ function AreaRow(props: {
               }}
               style={{ ...field, padding: '3px 6px' }}
             >
-              <option value="">Default block</option>
+              <option value="">Default timer</option>
               {presets.map((m) => (
                 <option key={m} value={String(m)}>
                   {m} min

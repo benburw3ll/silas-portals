@@ -4,18 +4,21 @@ An ADHD-friendly to-do list: colour-coded areas, one task at a time on a timer, 
 
 ## What it shows
 
-- **Areas**, each with a name and a colour the owner picks (or the first free one), and the open tasks in them. A task in no area is "Anywhere".
+- **Adding first.** The body opens on the add form: what to do, and its category from a dropdown of the ones there are, with "New category" last. The widget asks for a category on every task; Silas and the bot may still add one without.
+- **Areas** (the body calls them categories), each with a name and a colour the owner picks (or the first free one), and the open tasks in them. A task in no area is under "No category".
 - **One task at a time on a timer.** The rotation offers the next task, rotating across a few areas so one never eats the day:
   - **Today's lanes:** the owner's pick of one to three areas (`todo.setLanes`), or the rotation's own: up to three areas with tasks, those with a repeating chore due first, then the one worked least recently before today. Anywhere tasks are always in.
   - **The next area:** the lane whose last block ended longest ago; never the one just worked, unless it is the only one with tasks.
   - **Within an area:** a repeating chore first, then the oldest. "Not now" sends a task to the back for the day; a third in one day rests it until tomorrow; put off on three different days, it moves to the **Stuck shelf**, out of the rotation, until it is shrunk, parked or deleted. How often a task was put off never moves it up.
   - A block lasts the task's own minutes, else its area's, else the owner's default (15).
-- **Today's trail:** one dot per block, the minutes focused and the tasks done. "Done for today" closes the day; starting another block opens it again.
+- **The timer card:** while a timer runs, the countdown with Task done, Stop timer and +5 min; otherwise the task that is up next with Start timer and Skip. A timer stopped within its first minute is not kept as a block (a slip, not a pattern); its `todo.timerEnded` still goes out.
+- **The numbers and the past:** tiles for the tasks done today, in the last seven days and over all time, and still open; done per category; and "Done and dropped", the past tasks with Put back. Nothing leaves the table when it leaves the list: a done task stays `done`, and `todo.remove` on an open task makes it `dropped` (`todo.reopen` puts either back). `todo.remove` on a done or dropped task deletes it.
+- **Today's trail** (the portal's page only): one dot per block, the minutes focused and the tasks done. "Done for today" closes the day; starting another block opens it again.
 - **Photo to list, patterns and notes** (`server/photo.ts`, `patterns.ts`, `insights.ts`, `notes.ts`): see below.
 
 ## Actions
 
-Reads (Silas's tools, `auto`): `todo.board` (the whole board), `todo.next` (the running block and up to three picks), `todo.areas`, `todo.patterns` (`days`, 7 to 90), `todo.notes`, and `todo.insights` (the last "what am I missing", the widget only).
+Reads (Silas's tools, `auto`): `todo.board` (the whole board), `todo.next` (the running block and up to three picks), `todo.areas`, `todo.history` (the past tasks, done and dropped, newest first, with the counts and the counts per area), `todo.patterns` (`days`, 7 to 90), `todo.notes`, and `todo.insights` (the last "what am I missing", the widget only).
 
 Writes (Silas's tools, `ask` until the owner says otherwise):
 
@@ -53,7 +56,7 @@ In quiet hours an alert does what its `quiet` setting says, and the default hold
 
 ## Portal master
 
-- **Knows:** its catalog lines and the daily line, such as "5 blocks, 1 h 40 min: Home, Admin · 3 done" (deterministic, from its own tables).
+- **Knows:** its catalog lines and the daily line, such as "3 done · 5 timed blocks, 1 h 40 min: Home, Admin" (deterministic, from its own tables).
 - **Nudges:** `todo.timeUpCue`, a short breath of light when a timer runs out, beside the message; resolved by `todo.timerEnded` for that block. It ships off: `cli` or the hub turns it on, and its light needs the light action at `may: auto`.
 - **May:** reads auto, writes ask. **Learns:** memory, and the outcomes of `todo.timeUpCue`.
 

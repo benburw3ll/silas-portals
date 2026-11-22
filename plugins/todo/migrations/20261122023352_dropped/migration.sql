@@ -1,0 +1,1 @@
+ALTER TABLE `todo_tasks` ADD `dropped_at` text;

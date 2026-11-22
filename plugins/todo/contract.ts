@@ -60,7 +60,8 @@ export const Area = z.object({
 export type Area = z.infer<typeof Area>
 
 export const TASK_SOURCES = ['widget', 'silas', 'telegram', 'photo'] as const
-export const TASK_STATUSES = ['open', 'done'] as const
+/** `dropped`: taken off the list without doing it. It is kept, so the history shows what was let go. */
+export const TASK_STATUSES = ['open', 'done', 'dropped'] as const
 
 export const Task = z.object({
   id: z.string(),
@@ -81,6 +82,8 @@ export const Task = z.object({
   source: z.enum(TASK_SOURCES),
   createdAt: z.iso.datetime(),
   doneAt: z.iso.datetime().nullable(),
+  /** When it was dropped; null unless its status is `dropped`. */
+  droppedAt: z.iso.datetime().nullable(),
 })
 export type Task = z.infer<typeof Task>
 
@@ -217,6 +220,36 @@ export const Patterns = z.object({
 })
 export type Patterns = z.infer<typeof Patterns>
 
+/** One category's counts over all time; `areaId` null is the tasks in no category. */
+export const AreaTally = z.object({
+  areaId: z.string().nullable(),
+  open: z.int().min(0),
+  done: z.int().min(0),
+  dropped: z.int().min(0),
+})
+
+/** The most past tasks the history answers at once. */
+export const MAX_HISTORY = 200
+
+/** What was done and what was dropped: the numbers, and the past tasks themselves. */
+export const History = z.object({
+  at: z.iso.datetime(),
+  day: z.iso.date(),
+  totals: z.object({
+    open: z.int().min(0),
+    doneToday: z.int().min(0),
+    /** Done in the last seven owner days, today included. */
+    doneWeek: z.int().min(0),
+    doneAll: z.int().min(0),
+    droppedAll: z.int().min(0),
+  }),
+  /** Every category with a task, most done first. */
+  byArea: z.array(AreaTally),
+  /** Past tasks, done and dropped, newest first. */
+  tasks: z.array(Task),
+})
+export type History = z.infer<typeof History>
+
 export const Insights = z.object({
   at: z.iso.datetime(),
   /** Things that look forgotten or left out. */
@@ -254,7 +287,7 @@ const areaRef = z
   .min(1)
   .max(MAX_AREA_NAME_CHARS)
   .describe(
-    'The area, by its name (such as "Home") or id. A name that is not an area yet makes a new one with a free colour.',
+    'The area (the owner calls it a category), by its name (such as "Home") or id. A name that is not an area yet makes a new one with a free colour.',
   )
 const minutes = z
   .int()
@@ -304,6 +337,22 @@ export const patterns = defineAction({
   output: Patterns,
 })
 
+export const history = defineAction({
+  name: 'todo.history',
+  label: 'Show past tasks',
+  description:
+    "The owner's past tasks: what was done and what was dropped, newest first, with the counts done today, in the last seven days and over all time, and the counts per area. Call it when the owner asks what they got done, what they keep dropping, how many tasks they finished, or wants their list looked over.",
+  input: z.object({
+    limit: z
+      .int()
+      .min(1)
+      .max(MAX_HISTORY)
+      .default(50)
+      .describe('How many past tasks to answer, newest first.'),
+  }),
+  output: History,
+})
+
 export const notes = defineAction({
   name: 'todo.notes',
   label: 'Show the notes',
@@ -330,7 +379,7 @@ export const add = defineAction({
   name: 'todo.add',
   label: 'Add a task',
   description:
-    'Adds one task to the to-do list, with an optional area, block length, note, repeat and start day. Returns the task. Use it when the owner says to add or remember to do something. To start on it now with a timer, call todo_start instead.',
+    'Adds one task to the to-do list, in an area (the owner calls it a category), with an optional timer length, note, repeat and start day. Returns the task. Use it when the owner says to add or remember to do something. Give every task an area: the one the owner names, else the best fit from todo_areas. To start on it now with a timer, call todo_start instead.',
   input: z.object({
     title: z.string().min(1).max(MAX_TITLE_CHARS).describe('What to do, in a few words.'),
     area: areaRef.optional(),
@@ -434,8 +483,8 @@ export const done = defineAction({
 
 export const reopen = defineAction({
   name: 'todo.reopen',
-  label: 'Not done after all',
-  description: 'Puts a task marked done back on the list, open.',
+  label: 'Put it back',
+  description: 'Puts a task that was marked done, or dropped, back on the list, open.',
   input: z.object({ id: taskId }),
   output: Task,
   mutates: true,
@@ -466,8 +515,9 @@ export const skip = defineAction({
 
 export const remove = defineAction({
   name: 'todo.remove',
-  label: 'Delete a task',
-  description: 'Deletes a task from the list for good. Its past blocks stay in the history.',
+  label: 'Drop a task',
+  description:
+    'Takes an open task off the list without doing it. It is kept in the history as dropped, and todo_reopen puts it back. On a task that is already done or dropped, it deletes it from the history for good.',
   input: z.object({ id: taskId }),
   output: z.object({ removed: z.boolean() }),
   mutates: true,

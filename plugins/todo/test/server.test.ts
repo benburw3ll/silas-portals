@@ -9,7 +9,11 @@ import {
   board,
   closeDay,
   done,
+  History,
+  history,
   next,
+  remove,
+  reopen,
   Session,
   shrink,
   start,
@@ -190,7 +194,7 @@ describe('To-do on the server', () => {
     await action(stop).run({ outcome: 'done' }, later.ctx)
     await action(add).run({ title: 'water the plants', area: 'Home' }, later.ctx)
     const { line } = (await action(closeDay).run({}, later.ctx)) as { line: string }
-    expect(line).toBe('1 block, 20 min: Home · 1 done')
+    expect(line).toBe('1 done · 1 timed block, 20 min: Home')
     expect(await plugin.knows?.dailyLine('2026-03-02', later.ctx)).toBe(line)
     const closed = Board.parse(await action(board).run({}, later.ctx))
     expect(closed).toMatchObject({ next: [], today: { closed: true } })
@@ -218,5 +222,57 @@ describe('To-do on the server', () => {
     ])
     const b = Board.parse(await action(board).run({}, ctx))
     expect(b.tasks.map((t) => t.title)).toEqual(['clear one corner', 'sort the papers there'])
+  })
+
+  it('keeps what was done and what was dropped in the history, and reopen puts one back', async () => {
+    const { ctx } = at(0)
+    const mail = Task.parse(await action(add).run({ title: 'sort the mail', area: 'Home' }, ctx))
+    const tax = Task.parse(await action(add).run({ title: 'file the taxes', area: 'Admin' }, ctx))
+    await action(add).run({ title: 'water the plants', area: 'Home' }, ctx)
+    await action(done).run({ id: mail.id }, ctx)
+    const later = at(5)
+    expect(await action(remove).run({ id: tax.id }, later.ctx)).toEqual({ removed: true })
+
+    // Dropped is off the board, never gone.
+    const b = Board.parse(await action(board).run({}, later.ctx))
+    expect(b.tasks.map((t) => [t.title, t.status]).sort()).toEqual([
+      ['sort the mail', 'done'],
+      ['water the plants', 'open'],
+    ])
+    const h = History.parse(await action(history).run({ limit: 50 }, later.ctx))
+    expect(h.totals).toEqual({ open: 1, doneToday: 1, doneWeek: 1, doneAll: 1, droppedAll: 1 })
+    expect(h.tasks.map((t) => [t.title, t.status])).toEqual([
+      ['file the taxes', 'dropped'],
+      ['sort the mail', 'done'],
+    ])
+    expect(h.tasks[0]?.droppedAt).toBe(later.ctx.now().toISOString())
+    const home = h.byArea.find((a) => a.areaId === mail.areaId)
+    expect(home).toMatchObject({ open: 1, done: 1, dropped: 0 })
+
+    // A week on, it is still in the all-time count, out of the week's.
+    const nextWeek = at(8 * 24 * 60)
+    const old = History.parse(await action(history).run({ limit: 50 }, nextWeek.ctx))
+    expect(old.totals).toMatchObject({ doneToday: 0, doneWeek: 0, doneAll: 1 })
+
+    const back = Task.parse(await action(reopen).run({ id: tax.id }, later.ctx))
+    expect(back).toMatchObject({ status: 'open', droppedAt: null })
+  })
+
+  it('does not keep a timer stopped in its first minute as a block', async () => {
+    const { ctx } = at(0)
+    await action(add).run({ title: 'sort the mail', area: 'Home' }, ctx)
+    await action(start).run({}, ctx)
+    const slip = at(0.5)
+    await action(stop).run({ outcome: 'stopped' }, slip.ctx)
+    // The light that the start switched on still hears the end.
+    expect(slip.emitted.map((e) => e.topic)).toContain('todo.timerEnded')
+    expect(Board.parse(await action(board).run({}, slip.ctx)).today.blocks).toEqual([])
+
+    await action(start).run({}, at(1).ctx)
+    const real = at(3)
+    await action(stop).run({ outcome: 'stopped' }, real.ctx)
+    const b = Board.parse(await action(board).run({}, real.ctx))
+    expect(b.today.blocks.map((x) => [x.outcome, x.minutes])).toEqual([['stopped', 2]])
+    expect(b.tasks.map((t) => t.status)).toEqual(['open'])
   })
 })

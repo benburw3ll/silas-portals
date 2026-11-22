@@ -1,6 +1,6 @@
-// The top of the body: the Now card (one task on a timer, or the next pick with Start), up next,
-// and today's trail with today's lanes. One thing at a time, the main move always in the same
-// place, and nothing that reads as a telling-off: overtime is amber, never red, and a block that
+// The timer card (one task on a timer, or the task that is up next with Start timer), and, on
+// the portal's page, today's trail with today's areas. One thing at a time, the main move always
+// in the same place, and nothing that reads as a telling-off: overtime is amber, never red, and a block that
 // ended early is a ring on the trail, never a failure.
 import { Button, Num, ProgressBar } from '@silas/ui'
 import { useState, type CSSProperties, type ReactNode } from 'react'
@@ -11,9 +11,7 @@ import {
   setLanes,
   skip,
   start,
-  STARTER_MINUTES,
   stop,
-  takeBreak,
   type Board,
   type Session,
   type Task,
@@ -75,7 +73,7 @@ function Ring({ fraction, over }: { fraction: number; over: boolean }) {
   return (
     <div
       role="meter"
-      aria-label="This block"
+      aria-label="This timer"
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(f * 100)}
@@ -169,7 +167,7 @@ function TimerFace(props: {
       {clock}
       <ProgressBar
         value={over ? 100 : t.fraction * 100}
-        label="This block"
+        label="This timer"
         valueText={
           <>
             <Num>{used}</Num> of <Num>{planned}</Num> min
@@ -203,8 +201,9 @@ function viewOf(b: Board, now: number, pick: Task | undefined): View {
 }
 
 /**
- * The Now card: the one task on the timer, with Done as the main move; or the rotation's pick
- * with Start; after a block, Start, a break or done for today; then the day's close-out words.
+ * The timer card. While a timer runs: the task, the countdown, and three moves that say what they
+ * do (Task done, Stop timer, +5 min). With none running: the task that is up next, with Start
+ * timer and Skip, and one line saying what the last press did. Never more than two choices at rest.
  */
 export function NowCard(props: {
   b: Board
@@ -219,23 +218,22 @@ export function NowCard(props: {
   const stopping = useChange(stop)
   const extending = useChange(extend)
   const skipping = useChange(skip)
-  const breaking = useChange(takeBreak)
   const closing = useChange(closeDay)
   const [failed, setFailed] = useState<string | null>(null)
-  const busy = [starting, stopping, extending, skipping, breaking, closing].some((m) => m.isPending)
-  const after = {
+  // What the last press did ("Timer stopped."), until the next one.
+  const [said, setSaid] = useState<string | null>(null)
+  const busy = [starting, stopping, extending, skipping, closing].some((m) => m.isPending)
+  const after = (line: string | null) => ({
     onSuccess: () => {
       setFailed(null)
+      setSaid(line)
     },
     onError: (err: Error) => {
       setFailed(err.message)
     },
-  }
+  })
   const pick = picksOf(b)[0]
   const view = viewOf(b, now, pick)
-  const last = b.today.blocks.at(-1)
-  // A work block just ended: offer a break and the close-out beside the next Start.
-  const afterBlock = b.running === null && last?.kind === 'work' && last.outcome !== null
   const blocks = workBlocks(b.today.blocks).length
   const minutesOf = (t: Task) => blockMinutes(t, b.areas, b.settings)
 
@@ -251,65 +249,32 @@ export function NowCard(props: {
       variant={primary ? 'primary' : 'default'}
       disabled={busy}
       onClick={() => {
-        starting.mutate({ id: t.id }, after)
+        starting.mutate({ id: t.id }, after(null))
       }}
     >
-      {words ?? `Start ${String(minutesOf(t))} min`}
+      {words ?? `Start timer · ${String(minutesOf(t))} min`}
     </Button>
   )
-  const breakButton = (
+  const stopButton = (words: string, line: string) => (
     <Button
       disabled={busy}
       onClick={() => {
-        breaking.mutate({}, after)
-      }}
-    >
-      Break {b.settings.breakMinutes} min
-    </Button>
-  )
-  const closeButton = (words: string, primary: boolean) => (
-    <Button
-      variant={primary ? 'primary' : 'default'}
-      disabled={busy}
-      onClick={() => {
-        closing.mutate({}, after)
+        stopping.mutate({ outcome: 'stopped' }, after(line))
       }}
     >
       {words}
     </Button>
   )
-  const timerButtons = (work: boolean) => (
-    <div style={buttons}>
-      {work ? (
-        <Button
-          variant="primary"
-          disabled={busy}
-          onClick={() => {
-            stopping.mutate({ outcome: 'done' }, after)
-          }}
-        >
-          Done
-        </Button>
-      ) : (
-        pick !== undefined && startButton(pick, true)
-      )}
-      <Button
-        disabled={busy}
-        onClick={() => {
-          extending.mutate({ minutes: 5 }, after)
-        }}
-      >
-        +5 min
-      </Button>
-      <Button
-        disabled={busy}
-        onClick={() => {
-          stopping.mutate({ outcome: 'stopped' }, after)
-        }}
-      >
-        Stop here
-      </Button>
-    </div>
+  const moreTime = (
+    <Button
+      style={quiet}
+      disabled={busy}
+      onClick={() => {
+        extending.mutate({ minutes: 5 }, after(null))
+      }}
+    >
+      +5 min
+    </Button>
   )
 
   let color = 'var(--wb-track)'
@@ -321,11 +286,23 @@ export function NowCard(props: {
       over = view.over
       body = (
         <>
-          <p style={over ? { ...cap, ...warnText } : cap}>{over ? "Time's up" : 'Now'}</p>
+          <p style={over ? { ...cap, ...warnText } : cap}>{over ? "Time's up" : 'Timer running'}</p>
           <h2 style={title}>{view.s.title}</h2>
           <p style={muted}>{areaName(b.areas, view.s.areaId)}</p>
           <TimerFace s={view.s} now={now} wide={wide} ring={ring} timeZone={timeZone} />
-          {timerButtons(true)}
+          <div style={buttons}>
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={() => {
+                stopping.mutate({ outcome: 'done' }, after('Done. One less.'))
+              }}
+            >
+              Task done
+            </Button>
+            {stopButton('Stop timer', 'Timer stopped. The task stays on your list.')}
+            {moreTime}
+          </div>
         </>
       )
       break
@@ -337,13 +314,11 @@ export function NowCard(props: {
         <>
           <p style={over ? { ...cap, ...warnText } : cap}>{over ? "Break's over" : 'Break'}</p>
           <h2 style={title}>{over ? 'Back to it when ready' : 'Rest a moment'}</h2>
-          {pick !== undefined && (
-            <p style={{ ...muted, ...ellipsis }}>
-              Next: {pick.title} · {areaName(b.areas, pick.areaId)}
-            </p>
-          )}
           <TimerFace s={view.s} now={now} wide={wide} ring={ring} timeZone={timeZone} />
-          {timerButtons(false)}
+          <div style={buttons}>
+            {stopButton('End break', 'Break ended.')}
+            {moreTime}
+          </div>
         </>
       )
       break
@@ -354,8 +329,8 @@ export function NowCard(props: {
           <p style={cap}>Today</p>
           <h2 style={title}>Done for today.</h2>
           <p style={secondary} data-day-line="">
-            <Num>{blocks}</Num> {blocks === 1 ? 'block' : 'blocks'},{' '}
-            <Dur minutes={b.today.focusMinutes} />. Rest counts too.
+            <Num>{b.today.done}</Num> done, <Dur minutes={b.today.focusMinutes} /> on the timer.
+            Rest counts too.
           </p>
           {pick !== undefined && (
             <div style={buttons}>
@@ -363,7 +338,7 @@ export function NowCard(props: {
                 style={quiet}
                 disabled={busy}
                 onClick={() => {
-                  starting.mutate({ id: pick.id }, after)
+                  starting.mutate({ id: pick.id }, after(null))
                 }}
               >
                 One more
@@ -382,7 +357,15 @@ export function NowCard(props: {
             {blocksWord(blocks)}, <Dur minutes={b.today.focusMinutes} />.
           </p>
           <div style={buttons}>
-            {closeButton('Close out', true)}
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={() => {
+                closing.mutate({}, after(null))
+              }}
+            >
+              Close out
+            </Button>
             {pick !== undefined && startButton(pick, false, 'One more')}
           </div>
         </>
@@ -391,41 +374,22 @@ export function NowCard(props: {
     case 'pick': {
       const t = view.task
       color = areaColor(b.areas, t.areaId)
-      const minutes = minutesOf(t)
       body = (
         <>
-          <p style={cap}>{afterBlock ? 'Next up' : 'Now'}</p>
+          <p style={cap}>Up next</p>
           <h2 style={title}>{t.title}</h2>
-          <p style={muted}>
-            {areaName(b.areas, t.areaId)} · <Num>{minutes}</Num> min
-          </p>
+          <p style={muted}>{areaName(b.areas, t.areaId)}</p>
           <div style={buttons}>
             {startButton(t, true)}
-            {afterBlock ? (
-              <>
-                {breakButton}
-                {closeButton('Done for today', false)}
-              </>
-            ) : (
-              minutes > STARTER_MINUTES && (
-                <Button
-                  disabled={busy}
-                  onClick={() => {
-                    starting.mutate({ id: t.id, minutes: STARTER_MINUTES }, after)
-                  }}
-                >
-                  Just {STARTER_MINUTES} min
-                </Button>
-              )
-            )}
             <Button
               style={quiet}
               disabled={busy}
+              title="Shows another task. This one stays on your list."
               onClick={() => {
-                skipping.mutate({ id: t.id }, after)
+                skipping.mutate({ id: t.id }, after(null))
               }}
             >
-              Not now
+              Skip
             </Button>
           </div>
         </>
@@ -435,32 +399,27 @@ export function NowCard(props: {
     case 'clear':
       body = (
         <>
-          <p style={cap}>Now</p>
+          <p style={cap}>Up next</p>
           <h2 style={title}>All clear.</h2>
           <p style={secondary}>Everything&rsquo;s done or resting till later.</p>
-          {afterBlock && (
-            <div style={buttons}>
-              {breakButton}
-              {closeButton('Done for today', false)}
-            </div>
-          )}
         </>
       )
       break
     case 'empty':
       body = (
         <>
-          <p style={cap}>Now</p>
-          <h2 style={title}>Nothing on the bench.</h2>
-          <p style={secondary}>Add one line to start.</p>
+          <p style={cap}>Up next</p>
+          <h2 style={title}>Nothing here yet.</h2>
+          <p style={secondary}>Add your first task above.</p>
         </>
       )
       break
   }
+  const running = view.kind === 'work' || view.kind === 'break'
 
   return (
     <section
-      aria-label="Now"
+      aria-label="Timer"
       data-now={view.kind}
       style={{
         display: 'grid',
@@ -478,65 +437,17 @@ export function NowCard(props: {
       <span aria-hidden style={bar(color)} />
       <div style={stack(8)}>
         {body}
+        {said !== null && !running && failed === null && (
+          <p role="status" data-said="" style={secondary}>
+            {said}
+          </p>
+        )}
         {failed !== null && (
           <p role="alert" style={alertLine}>
             {failed}
           </p>
         )}
       </div>
-    </section>
-  )
-}
-
-/** Up next: the rotation's next pick or two, each with a quiet Start to take it instead. */
-export function UpNext({ b, count }: { b: Board; count: number }) {
-  const starting = useChange(start)
-  const picks = picksOf(b)
-  const rows = (b.running === null ? picks.slice(1) : picks).slice(0, count)
-  if (rows.length === 0 || (b.running === null && (b.today.closed || b.today.full))) return null
-  return (
-    <section aria-label="Up next" style={stack(4)}>
-      <h2 style={heading}>Up next</h2>
-      <ul style={{ ...plainList, ...stack(2) }}>
-        {rows.map((t) => (
-          <li
-            key={t.id}
-            data-next-row=""
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '3px minmax(0, 1fr) auto',
-              columnGap: 10,
-              alignItems: 'center',
-              minHeight: 30,
-            }}
-          >
-            <span aria-hidden style={{ ...bar(areaColor(b.areas, t.areaId)), height: 18 }} />
-            <span style={{ ...ellipsis, fontSize: 13 }} title={t.title}>
-              {t.title}
-            </span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <span style={muted}>
-                <Num>{blockMinutes(t, b.areas, b.settings)}</Num> min
-              </span>
-              <Button
-                style={quiet}
-                aria-label={`Start ${t.title}`}
-                disabled={starting.isPending}
-                onClick={() => {
-                  starting.mutate({ id: t.id })
-                }}
-              >
-                Start
-              </Button>
-            </span>
-          </li>
-        ))}
-      </ul>
-      {starting.error !== null && (
-        <p role="alert" style={alertLine}>
-          {starting.error.message}
-        </p>
-      )}
     </section>
   )
 }
@@ -688,7 +599,7 @@ export function Today({ b }: { b: Board }) {
       </h2>
       <Lanes b={b} />
       {blocks.length === 0 ? (
-        <p style={muted}>No blocks yet. One short one is a start.</p>
+        <p style={muted}>No timers yet today.</p>
       ) : (
         <ul
           aria-label="Today's blocks"

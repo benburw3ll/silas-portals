@@ -1,6 +1,6 @@
 // The portal master's daily line (ADR-0025): deterministic, from To-do's own tables, no AI. The
-// work blocks of the day, their minutes and the areas most worked, then the tasks done:
-// "5 blocks, 1 h 40 min: Home, Admin · 3 done". Null for a day with neither.
+// tasks done first (the list is the point), then the day's timed blocks, their minutes and the
+// areas most worked: "3 done · 5 timed blocks, 1 h 40 min: Home, Admin". Null for a day with neither.
 import { MAX_DAILY_LINE_CHARS, type PluginContext } from '@silas/sdk'
 import { blockMinutes } from './board.ts'
 import { allAreas, doneCount, sessionsOn } from './store.ts'
@@ -24,17 +24,17 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
   const areas = new Map((await allAreas(ctx)).map((a) => [a.id, a.name]))
   const names = [...byArea.entries()]
     .sort((a, b) => b[1] - a[1])
-    .map(([id]) => (id === null ? 'Anywhere' : (areas.get(id) ?? null)))
+    .map(([id]) => (id === null ? 'No category' : (areas.get(id) ?? null)))
     .filter((n): n is string => n !== null)
     .slice(0, MAX_NAMES)
-  const doneText = done === 0 ? '' : ` · ${String(done)} done`
+  const doneText = done === 0 ? '' : `${String(done)} done · `
   if (work.length === 0) return `${String(done)} done`
-  const blocks = `${String(work.length)} ${work.length === 1 ? 'block' : 'blocks'}, ${duration(total)}`
+  const blocks = `${doneText}${String(work.length)} timed ${work.length === 1 ? 'block' : 'blocks'}, ${duration(total)}`
   // Long area names give way first, so the line keeps to its limit.
   for (let n = names.length; n >= 0; n--) {
     const list = n === 0 ? '' : `: ${names.slice(0, n).join(', ')}`
-    const line = `${blocks}${list}${doneText}`
+    const line = `${blocks}${list}`
     if (line.length <= MAX_DAILY_LINE_CHARS) return line
   }
-  return `${blocks}${doneText}`.slice(0, MAX_DAILY_LINE_CHARS)
+  return blocks.slice(0, MAX_DAILY_LINE_CHARS)
 }

@@ -46,12 +46,13 @@ export function toTask(row: TaskRow, today: string): Task {
     note: row.note,
     repeatDays: row.repeatDays,
     notBefore: row.notBefore,
-    status: row.status === 'done' ? 'done' : 'open',
+    status: row.status === 'done' ? 'done' : row.status === 'dropped' ? 'dropped' : 'open',
     notNowToday: row.notNowOn === today,
     stuck: row.stuck !== 0,
     source: row.source as TaskSource,
     createdAt: row.createdAt,
     doneAt: row.doneAt,
+    droppedAt: row.droppedAt,
   }
 }
 
@@ -314,6 +315,7 @@ export async function addTasks(
       createdAt: at,
       updatedAt: at,
       doneAt: null,
+      droppedAt: null,
     })
   }
   const [first, ...rest] = rows.map((r) => ctx.db.insert(tasks).values(r))
@@ -423,7 +425,7 @@ export async function reopenTask(ctx: PluginContext, id: string): Promise<TaskRo
         and(eq(tasks.status, 'open'), eq(tasks.createdAt, row.doneAt), eq(tasks.title, row.title)),
       )
   }
-  return await save(ctx, id, { status: 'open', doneAt: null })
+  return await save(ctx, id, { status: 'open', doneAt: null, droppedAt: null })
 }
 
 /**
@@ -451,10 +453,22 @@ export async function skipTask(ctx: PluginContext, id: string): Promise<TaskRow>
   return await save(ctx, id, { ...next, stuck: next.stuck ? 1 : 0 })
 }
 
-export async function deleteTask(ctx: PluginContext, id: string): Promise<boolean> {
-  const gone = await ctx.db.delete(tasks).where(eq(tasks.id, id)).returning({ id: tasks.id })
-  if (gone.length === 0) return false
-  ctx.log.info({ task: id }, 'task deleted')
+/**
+ * Takes a task off the list. An open one is kept as dropped, so the history shows what was let
+ * go and reopen can put it back; one already done or dropped is deleted from the history.
+ */
+export async function dropTask(ctx: PluginContext, id: string): Promise<boolean> {
+  const at = ctx.now().toISOString()
+  const dropped = await ctx.db
+    .update(tasks)
+    .set({ status: 'dropped', droppedAt: at, stuck: 0, updatedAt: at })
+    .where(and(eq(tasks.id, id), eq(tasks.status, 'open')))
+    .returning({ id: tasks.id })
+  if (dropped.length === 0) {
+    const gone = await ctx.db.delete(tasks).where(eq(tasks.id, id)).returning({ id: tasks.id })
+    if (gone.length === 0) return false
+  }
+  ctx.log.info({ task: id, kept: dropped.length > 0 }, 'task dropped')
   changed(ctx)
   return true
 }
