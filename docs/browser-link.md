@@ -18,10 +18,14 @@ Nothing is on by default. No registry key, no token and no site permission exist
 
 ## Linking a browser (once)
 
-1. **Link.** On the hub's Settings page, press **Link a browser** under Browser link. (Or, from the installed app's own Node: `& "$env:LOCALAPPDATA\Programs\SilasPortals\node.exe" "$env:LOCALAPPDATA\Programs\SilasPortals\core\cli.mjs" browser link`.) This registers the Silas extension's native host for this Windows user, makes its token and copies the extension into the data home.
-2. **Load the extension.** In Chrome (`chrome://extensions`) or Edge (`edge://extensions`), turn on **Developer mode**, choose **Load unpacked** and pick the folder the Settings card names: `<data home>\browser\extension`.
-3. **Allow a site.** Open the extension's menu (the Silas Portals icon) and press **Allow** beside the site a portal needs. The browser asks; say yes.
-4. **Drawn reading, if a portal needs it.** Under an allowed site that a portal reads after drawing, the menu shows a switch, **Read pages after the browser draws them**, off. Turning it on asks the browser for its `scripting` permission from that click (the browser grants it only from a click like this one; it may show its own dialog, or grant it at once since the site is already allowed). Turning it off stops it for that site; with no site left on, the extension gives the permission back. The extensions page's Details for Silas Portals lists the permission while it is held.
+A portal that reads signed-in pages walks you through it in its own **Set-up** (the Amazon body's, ADR-0053). The browser refuses to open its extensions page for another program, and lets no program add an extension or allow a site, so a few clicks stay yours; the app opens everything it can.
+
+1. **Connect.** In the portal's Set-up, press **Connect with the extension** (or, on the hub's Settings page, **Link a browser**, then **Open the guide**; or, from the installed app's own Node: `& "$env:LOCALAPPDATA\Programs\SilasPortals\node.exe" "$env:LOCALAPPDATA\Programs\SilasPortals\core\cli.mjs" browser link`). This registers the Silas extension's native host for this Windows user, makes its token, copies the extension into the data home and writes a guide page, `<data home>\browser\connect.html`, which opens in your default browser (or in the other one, with **Use Edge instead** / **Use Chrome instead**). The extension's folder is on the clipboard.
+2. **Load the extension:** four clicks, which the guide and the Set-up both list. Click the puzzle piece at the top right of the browser, then **Manage extensions** (or go to `chrome://extensions` / `edge://extensions`); turn on **Developer mode**; press **Load unpacked**; paste the folder (`<data home>\browser\extension`) into the window's Folder box and press **Select Folder**.
+3. **Allow the site.** Once the extension is loaded, its own page for the portal's site opens by itself in a tab. Press **Allow** there; the browser asks; say yes. (The extension's menu, the Silas Portals icon, lists every site with Allow beside it too.)
+4. **Drawn reading, if a portal needs it.** Under an allowed site that a portal reads after drawing, that page (and the menu) shows a switch, **Read pages after the browser draws them**, off. Turning it on asks the browser for its `scripting` permission from that click (the browser grants it only from a click like this one; it may show its own dialog, or grant it at once since the site is already allowed). Turning it off stops it for that site; with no site left on, the extension gives the permission back. The extensions page's Details for Silas Portals lists the permission while it is held.
+
+Then the portal reads for the first time by itself.
 
 `cli browser status` says where the link stands and which sites the extension reads drawn pages on, and `cli doctor` has a **Browser link** line: not linked, linked and seen when, or linked and away, with the drawn sites. The hub's Browser link card shows the same per site.
 
@@ -33,7 +37,7 @@ A new build of the app carries its extension. At its next start, core copies it 
 
 - **Pause** in the extension's menu stops every fetch and drawn read; a portal then hears `paused`. **Resume** starts them again.
 - **Remove** beside a site takes its permission back, and its drawn switch goes off with it.
-- **Unlink** on the Settings page (or `cli browser unlink`) removes the registry keys, the native host's files, the extension's copy, what the extension last said of itself and the token. Then remove the Silas extension in the browser's extensions page.
+- **Unlink** on the Settings page (or `cli browser unlink`) removes the registry keys, the native host's files, the guide page, the extension's copy, what the extension last said of itself and the token. Then remove the Silas extension in the browser's extensions page.
 
 ## For a portal
 
@@ -41,6 +45,6 @@ Declare the exact sites in the manifest (`browserHosts: ['shop.example.com']`), 
 
 `ctx.browser.state()` says whether a browser is linked, whether it is running, which of the portal's sites the owner allowed (`allowed`), which it turned drawn reading on for (`drawn`), and whether the extension is too old to draw (`extensionOld`). A refusal is a `BrowserError` with one of: `not-linked`, `away`, `host-not-declared`, `host-not-allowed`, `paused`, `too-many`, `too-big`, `left-host`, `timeout`, and for a drawn read `drawn-not-declared` (not in `browserDrawnHosts`), `drawn-not-granted` (the owner's switch is off), `extension-too-old` (the owner presses Reload) and `bad-selector`.
 
-In `pnpm dev` the fake browser serves pages from `SILAS_BROWSER_PAGES` (a folder with a `pages.json`), so a portal's reading runs with no extension. A `pages.json` entry is a file name, which serves both a fetch and a drawn read, or `{ "fetched": "orders.html", "drawn": "orders-drawn.html" }`, which serves each its own file (the empty placeholders and the drawn page). In a portal's tests, `fakeContext({ browser: { state, page: (url, how) => ... } })` does the same: `how.drawn` says which was asked.
+In `pnpm dev` the fake browser serves pages from `SILAS_BROWSER_PAGES` (a folder with a `pages.json`), so a portal's reading runs with no extension; its link keeps the registry keys and token in memory and opens no real browser. `SILAS_BROWSER=fake-setup` starts it not linked, so a portal's Set-up can be walked on a dev home: Connect links, the fake extension connects once the guide "opened", and the store counts as allowed once its page "opened" (build the extension first: `pnpm --filter @silas/extension build`). A `pages.json` entry is a file name, which serves both a fetch and a drawn read, or `{ "fetched": "orders.html", "drawn": "orders-drawn.html" }`, which serves each its own file (the empty placeholders and the drawn page). In a portal's tests, `fakeContext({ browser: { state, page: (url, how) => ... } })` does the same: `how.drawn` says which was asked.
 
 The threat model is in `docs/security/browser-link.md`.
