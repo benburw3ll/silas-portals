@@ -666,15 +666,22 @@ export interface OrderList {
 }
 
 /**
- * Status words as the log may keep them: lower case, each digit a `#`, nothing but letters,
- * spaces and `#`, at most 40 characters. A status says where a parcel is, never who or what.
+ * Status words as the log may keep them. Every word after the first that starts with a capital
+ * (a name, a place) and every word mixing letters and digits (a tracking or locker id) becomes
+ * `*`; words are cut at any sign, so "(Jane)" or "to:Jane" are words too. Then lower case, each
+ * digit a `#`, nothing but letters, spaces, `#` and `*`, at most 40 characters.
  */
 export const statusWords = (line: string): string =>
   line
     .slice(0, 400)
+    .trim()
+    .split(/[^A-Za-z0-9]+/)
+    .filter((w) => w !== '')
+    .map((w, i) => ((i > 0 && /^[A-Z]/.test(w)) || (/\d/.test(w) && /[A-Za-z]/.test(w)) ? '*' : w))
+    .join(' ')
     .toLowerCase()
     .replace(/\d/g, '#')
-    .replace(/[^a-z #]/g, '')
+    .replace(/[^a-z #*]/g, '')
     .replace(/ {2,}/g, ' ')
     .trim()
     .slice(0, 40)
@@ -789,7 +796,8 @@ function listedOrder(
     const primary = text(first(box, SELECTORS.shipmentPrimary), 200)
     const secondary = text(first(box, SELECTORS.shipmentSecondary), 200)
     const ship = shipmentStatus(primary, today) ?? shipmentStatus(secondary, today)
-    if (ship === null) words ??= statusWords(`${primary} ${secondary}`)
+    // Only the first line's words reach the log: the second may name who took the parcel.
+    if (ship === null) words ??= statusWords(primary)
     else ships.push(ship)
     const units = unitsOf(box, SELECTORS.orderItem, MAX_ORDER_ITEMS + 1)
     if (units.length > MAX_ORDER_ITEMS) return left('too-many')
@@ -814,10 +822,16 @@ function listedOrder(
   }
   if (found === 0) return left('no-items')
   if (items.size > MAX_ORDER_ITEMS) return left('too-many')
+  // A shipment in new words makes the order unknown, still expected on the day its known
+  // shipments name: orders.ts keeps it on the way only while that day is to come.
   const where =
     words === null
       ? orderStatus(ships)
-      : { status: 'unknown' as const, expectedDay: null, deliveredDay: null }
+      : {
+          status: 'unknown' as const,
+          expectedDay: ships.length > 0 ? orderStatus(ships).expectedDay : null,
+          deliveredDay: null,
+        }
   return { order: { orderId, day, totalMinor, ...where, items: [...items.values()] }, words }
 }
 

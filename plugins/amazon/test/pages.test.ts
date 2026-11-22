@@ -106,13 +106,36 @@ describe('parseOrderList', () => {
     expect(list?.orders[1]?.items.map((i) => i.asin)).toEqual(['B0EXGRAPE1'])
     expect(list?.orders[2]?.items).toEqual([])
     expect(list?.unread).toEqual([])
-    // Its words, masked for the log: lower case, no digit, no sign, at most 40 characters.
-    expect(list?.newWords).toEqual([
-      { orderId: '113-0000014-0000014', words: 'example sameday being packed by example' },
-    ])
-    expect(statusWords('Ready 3:45 PM — Fresh-Example, Zone 7!')).toBe(
-      'ready ### pm freshexample zone #',
+    // Its first line's words, masked for the log: a capital word after the first is `*`.
+    expect(list?.newWords).toEqual([{ orderId: '113-0000014-0000014', words: 'example * *' }])
+    // No name, no id: lower case, each digit a #, no sign, at most 40 characters.
+    expect(statusWords('Ready 3:45 PM — Fresh-Example, Zone 7!')).toBe('ready # ## * * * * #')
+    expect(statusWords('Signed by: J. DOE')).toBe('signed by * *')
+    expect(statusWords('Delivered to (Jane), locker TBA123 and to:Jane')).toBe(
+      'delivered to * locker * and to *',
     )
+  })
+
+  it('keeps the day a known shipment names when another is in new words (#1034)', () => {
+    const shipment = (status: string, asin: string) => `
+      <div class="delivery-box"><span class="delivery-box__primary-text">${status}</span>
+        <div class="item-box"><a href="/dp/${asin}">Example thing</a></div>
+      </div>`
+    const html = `<div class="js-yo-main-content"><div class="order-card">
+      <ul><li class="order-header__header-list-item">
+        <span class="a-text-caps">Order placed</span><span class="a-size-base">March 9, 2026</span>
+      </li><li class="order-header__header-list-item"><div class="yohtmlc-order-id">
+        <span class="a-color-secondary a-text-caps">Order #</span>
+        <span class="a-color-secondary">113-0000041-0000041</span>
+      </div></li></ul>
+      ${shipment('Arriving Friday', 'B0EXHIST01')}
+      ${shipment('Handed to Jane at locker TBA123', 'B0EXHIST02')}
+    </div></div>`
+    const list = parseOrderList(html, { today: TODAY, currency: 'USD' })
+    expect(
+      list?.orders.map((o) => [o.status, o.expectedDay, o.deliveredDay, o.items.length]),
+    ).toEqual([['unknown', '2026-03-13', null, 2]])
+    expect(list?.newWords.map((n) => n.words)).toEqual(['handed to * at locker *'])
   })
 
   it("reads Amazon's words for where a shipment stands, and the day they name", () => {

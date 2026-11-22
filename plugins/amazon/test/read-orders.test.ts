@@ -215,7 +215,7 @@ describe('amazon.readOrders', () => {
     ])
     // Order 14's new status words, masked: one line, never its id, a name or a price.
     expect(said.filter((l) => l.msg === 'order status unknown').map((l) => l.fields)).toEqual([
-      { step: 'list', reason: 'status-unknown', words: 'example sameday being packed by example' },
+      { step: 'list', reason: 'status-unknown', words: 'example * *' },
     ])
     for (const value of ['113-', 'Example', 'B0EX', 'Zorbulon']) {
       expect(JSON.stringify(said)).not.toContain(value)
