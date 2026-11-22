@@ -254,6 +254,16 @@ describe('To-do on the server', () => {
     const old = History.parse(await action(history).run({ limit: 50 }, nextWeek.ctx))
     expect(old.totals).toMatchObject({ doneToday: 0, doneWeek: 0, doneAll: 1 })
 
+    // The Dropped list is read by itself, so newer done tasks never crowd it out.
+    const dropped = History.parse(
+      await action(history).run({ limit: 1, status: 'dropped' }, later.ctx),
+    )
+    expect(dropped.tasks.map((t) => t.title)).toEqual(['file the taxes'])
+    // Done on a dropped task is refused, not answered as done.
+    await expect(action(done).run({ id: tax.id }, later.ctx)).rejects.toMatchObject({
+      code: 'task_not_open',
+    })
+
     const back = Task.parse(await action(reopen).run({ id: tax.id }, later.ctx))
     expect(back).toMatchObject({ status: 'open', droppedAt: null })
   })

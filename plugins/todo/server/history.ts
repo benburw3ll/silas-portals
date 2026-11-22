@@ -11,7 +11,11 @@ import { addDays } from './time.ts'
 /** The days "this week" counts: today and the six before it. */
 const WEEK_DAYS = 7
 
-export async function loadHistory(ctx: PluginContext, limit: number): Promise<History> {
+export async function loadHistory(
+  ctx: PluginContext,
+  limit: number,
+  status?: 'done' | 'dropped',
+): Promise<History> {
   const now = ctx.now()
   const today = ctx.dayOf(now)
   const known = new Set((await allAreas(ctx)).map((a) => a.id))
@@ -47,7 +51,7 @@ export async function loadHistory(ctx: PluginContext, limit: number): Promise<Hi
   const past = await ctx.db
     .select()
     .from(tasks)
-    .where(ne(tasks.status, 'open'))
+    .where(status === undefined ? ne(tasks.status, 'open') : eq(tasks.status, status))
     .orderBy(desc(sql`coalesce(${tasks.doneAt}, ${tasks.droppedAt})`), desc(tasks.id))
     .limit(limit)
 

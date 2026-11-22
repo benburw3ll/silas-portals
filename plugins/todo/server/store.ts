@@ -31,6 +31,9 @@ export function changed(ctx: PluginContext): void {
   ctx.emit(updated, { at: ctx.now().toISOString() })
 }
 
+/** A done or dropped task asked to do what only an open one can. */
+export const notOpen = () =>
+  new ActionError('task_not_open', 'That task is not on the list. Put it back first.', 409)
 const notFound = () =>
   new ActionError('not_found', 'No task with that id. Read the board first.', 404)
 
@@ -375,6 +378,7 @@ export async function completeTask(
 ): Promise<{ task: TaskRow; repeat: TaskRow | null }> {
   const row = await mustTask(ctx, id)
   if (row.status === 'done') return { task: row, repeat: null }
+  if (row.status === 'dropped') throw notOpen()
   const at = ctx.now().toISOString()
   const repeat: TaskRow | null =
     row.repeatDays === null
@@ -446,7 +450,7 @@ export async function snoozeTask(ctx: PluginContext, id: string, until?: string)
 /** "Not now" (rotation.ts has the rules). */
 export async function skipTask(ctx: PluginContext, id: string): Promise<TaskRow> {
   const row = await mustTask(ctx, id)
-  if (row.status !== 'open') throw new ActionError('task_done', 'That task is already done.', 409)
+  if (row.status !== 'open') throw notOpen()
   const today = ctx.dayOf()
   const next = notNow({ ...row, stuck: row.stuck !== 0 }, today, addDays(today, 1))
   ctx.log.info({ task: row.id, stuck: next.stuck }, 'task put off')

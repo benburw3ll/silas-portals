@@ -349,6 +349,10 @@ export const history = defineAction({
       .max(MAX_HISTORY)
       .default(50)
       .describe('How many past tasks to answer, newest first.'),
+    status: z
+      .enum(['done', 'dropped'])
+      .optional()
+      .describe('Only the done, or only the dropped, tasks; both when not given.'),
   }),
   output: History,
 })

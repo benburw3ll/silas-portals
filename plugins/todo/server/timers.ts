@@ -28,6 +28,7 @@ import {
   dayRow,
   lastEnded,
   mustTask,
+  notOpen,
   openTaskByTitle,
   putDay,
   runningRow,
@@ -185,7 +186,7 @@ export async function startBlock(
   if (input.id !== undefined) {
     task = await mustTask(ctx, input.id)
     if (task.status !== 'open') {
-      throw new ActionError('task_done', 'That task is done. Reopen it first.', 409)
+      throw notOpen()
     }
   } else if (input.title !== undefined && input.title.trim() !== '') {
     task =

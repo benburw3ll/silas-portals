@@ -129,7 +129,7 @@ export default definePlugin({
     }),
     implement(areas, async (_input, ctx) => await areaList(ctx)),
     implement(patterns, async ({ days }, ctx) => await findPatterns(ctx, days)),
-    implement(history, async ({ limit }, ctx) => await loadHistory(ctx, limit)),
+    implement(history, async ({ limit, status }, ctx) => await loadHistory(ctx, limit, status)),
     implement(notes, async (_input, ctx) => await listNotes(ctx)),
     implement(insights, async (_input, ctx) => await latestInsights(ctx)),
 

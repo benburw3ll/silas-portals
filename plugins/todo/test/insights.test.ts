@@ -23,6 +23,7 @@ const STUCK: Task = {
   source: 'widget',
   createdAt: NOW.toISOString(),
   doneAt: null,
+  droppedAt: null,
 }
 
 describe('todo insights', () => {

@@ -1,6 +1,7 @@
 // The numbers and the past: tiles for the tasks done (today, this week, all time) and still open,
 // done per category as bars, and the list of past tasks, done and dropped, with a way to put one
-// back. All of it reads todo.history, again on every todo.updated. Counts only: nothing here is
+// back. Both read todo.history (the tiles its counts, the list one kind of past task), again on
+// every todo.updated. Counts only: nothing here is
 // a score to lose, and a dropped task is a decision, never a failure.
 import { useOwner, useQuery } from '@silas/sdk/react'
 import { Button, Num, Stat } from '@silas/ui'
@@ -14,9 +15,11 @@ import { alertLine, ellipsis, heading, muted, plainList, quiet, square, stack } 
 /** How many past tasks the body reads. */
 const PAST = 60
 
-/** The history, shared by the tiles and the past list (one read between them). */
-function useHistory() {
-  return useQuery(history, { limit: PAST }, { refreshOn: [updated] })
+/** The history: the counts, and the newest past tasks (of one kind when `status` is given). */
+function useHistory(status?: 'done' | 'dropped') {
+  return useQuery(history, status === undefined ? { limit: 1 } : { limit: PAST, status }, {
+    refreshOn: [updated],
+  })
 }
 
 /** Done per category: a bar each, longest first, against the biggest. */
@@ -183,14 +186,14 @@ function PastRow(props: {
 
 /** The past tasks: Done and Dropped tabs, newest first. */
 export function PastTasks({ areas }: { areas: readonly Area[] }): ReactElement {
-  const q = useHistory()
   const owner = useOwner()
   const [tab, setTab] = useState<'done' | 'dropped'>('done')
+  const q = useHistory(tab)
   const h = q.data
   if (h === undefined) {
     return <p style={muted}>{q.isError ? 'The past tasks did not load.' : 'Loading…'}</p>
   }
-  const rows = h.tasks.filter((t) => t.status === tab)
+  const rows = h.tasks
   const total = tab === 'done' ? h.totals.doneAll : h.totals.droppedAll
   return (
     <div style={stack(8)} data-past-tasks="">
