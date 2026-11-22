@@ -188,13 +188,24 @@ async function toOrders(
   }))
 }
 
+/**
+ * On the way today: a status that says so, or a status the reader could not read (`unknown`, #1034)
+ * while Amazon's expected day is still to come, so an order whose words are new never sits in
+ * Arriving for good.
+ */
+const openNow = (today: string) =>
+  or(
+    inArray(
+      orders.status,
+      OPEN.filter((s) => s !== 'unknown'),
+    ),
+    and(eq(orders.status, 'unknown'), gte(orders.expectedDay, today)),
+  )
+
 const openWhere = (today: string, withToday: boolean) =>
   withToday
-    ? or(
-        inArray(orders.status, [...OPEN]),
-        and(eq(orders.status, 'delivered'), eq(orders.deliveredDay, today)),
-      )
-    : inArray(orders.status, [...OPEN])
+    ? or(openNow(today), and(eq(orders.status, 'delivered'), eq(orders.deliveredDay, today)))
+    : openNow(today)
 
 /**
  * The orders on the way, soonest first (an order with no day after those with one), and with
@@ -392,7 +403,7 @@ export async function arrivingOn(ctx: PluginContext, day: string): Promise<numbe
   const [r] = await ctx.db
     .select({ n: sql<number>`count(*)` })
     .from(orders)
-    .where(and(inArray(orders.status, [...OPEN]), eq(orders.expectedDay, day)))
+    .where(and(openNow(day), eq(orders.expectedDay, day)))
   return r?.n ?? 0
 }
 
@@ -400,7 +411,7 @@ export async function arrivingCount(ctx: PluginContext): Promise<number> {
   const [r] = await ctx.db
     .select({ n: sql<number>`count(*)` })
     .from(orders)
-    .where(inArray(orders.status, [...OPEN]))
+    .where(openNow(ctx.dayOf()))
   return r?.n ?? 0
 }
 

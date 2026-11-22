@@ -165,6 +165,20 @@ describe('orders', () => {
     expect(await plugin.knows?.dailyLine('2026-03-10', fake.ctx)).toBe('1 order delivered.')
   })
 
+  it('counts an order whose status words are new as on the way only while its day is to come', async () => {
+    const fake = home()
+    await fake.ctx.db
+      .insert(orders)
+      .values([
+        browserOrder('112-0000005-0000005', 'unknown', '2026-03-11'),
+        browserOrder('112-0000006-0000006', 'unknown', null),
+        browserOrder('112-0000007-0000007', 'unknown', '2026-03-09'),
+      ])
+    const open = await run(arriving, {}, fake.ctx)
+    expect(open.orders.map((o) => o.orderId)).toEqual(['112-0000005-0000005'])
+    expect((await run(overview, {}, fake.ctx)).arriving).toBe(1)
+  })
+
   it('gives a home from before its orders at the migration', async () => {
     const from = fileURLToPath(new URL('../migrations/', import.meta.url))
     const dir = mkdtempSync(join(tmpdir(), 'amazon-orders-'))
