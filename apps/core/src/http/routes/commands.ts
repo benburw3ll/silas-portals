@@ -7,6 +7,10 @@
 // chat, in which every change is held; its answer is Silas's read-back and the list of what was
 // held, each with the exact input that would run. POST /plan/:id/run is the owner's Save, with
 // the numbers of the items kept, run once and with no AI; POST /plan/:id/cancel ends the plan.
+// The chat that stays open (ADR-0050, #1001): GET /chat answers the desktop chat's own recent
+// turns from chat memory and its open plan, and POST /chat/reset forgets that chat and cancels its
+// plan. It is the one read this scope has, and it is the desktop chat only: never Telegram's or
+// the hub's turns, and never another chat's plan.
 // None of them reads a portal's data by itself or changes a setting. There is no route that
 // asks Silas and lets a write run at once (#504's /ask is gone): from this scope every change
 // waits for the owner's Save.
@@ -16,7 +20,8 @@
 import { ActionError, MAX_ALERT_PHOTO_BYTES, type CommandReply } from '@silas/sdk'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { DESKTOP_PLAN_CHAT, MAX_PLAN_TEXT } from '../../assistant/actions.ts'
+import { DESKTOP_CHAT, DESKTOP_PLAN_CHAT, MAX_PLAN_TEXT } from '../../assistant/actions.ts'
+import type { Assistant } from '../../assistant/assistant.ts'
 import { COMMANDS } from '../../auth/scopes.ts'
 import { MAX_PLAN_ITEMS, PlanError, type Plan, type Plans } from '../../confirm/plan.ts'
 import { errFields, type Logger } from '../../log.ts'
@@ -97,9 +102,11 @@ export function commandRoutes(deps: {
   commands: PluginCommands
   host: PluginHost
   plans: Plans
+  /** The desktop chat's own turns, and forgetting them (ADR-0050); no other chat is asked for. */
+  assistant: Pick<Assistant, 'thread' | 'reset'>
   log: Logger
 }): Hono<{ Variables: AuthVariables }> {
-  const { commands, host, plans } = deps
+  const { commands, host, plans, assistant } = deps
   const log = deps.log.child({ component: 'commands' })
   const r = new Hono<{ Variables: AuthVariables }>()
   r.use(requireScope(COMMANDS))
@@ -168,6 +175,21 @@ export function commandRoutes(deps: {
       'the prompt asked Silas for a plan',
     )
     return c.json({ text: out.text, usd: out.usd, model: out.model, plan })
+  })
+
+  // The desktop chat as its window shows it: what chat memory still holds, and the open plan.
+  r.get('/chat', async (c) => {
+    const turns = await assistant.thread('desktop', DESKTOP_CHAT)
+    const plan = await plans.open(DESKTOP_PLAN_CHAT)
+    return c.json({ turns, plan })
+  })
+
+  // "New chat": the desktop chat is forgotten, and its waiting plan ends with it. Nothing runs.
+  r.post('/chat/reset', async (c) => {
+    const cancelled = await plans.end(DESKTOP_PLAN_CHAT)
+    await assistant.reset('desktop', DESKTOP_CHAT)
+    log.info({ cancelled }, 'the prompt started a new chat')
+    return c.json({ cleared: true, cancelled })
   })
 
   /** A plan's id from the path; null for anything that can't be one. */

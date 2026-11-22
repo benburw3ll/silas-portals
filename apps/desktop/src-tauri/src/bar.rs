@@ -9,7 +9,8 @@
 //   opens it again with a fresh one. Its capability grants no shell command: the page asks only
 //   through its title.
 // - The title: `Prompt` is the row; `Prompt (<h>)`, h a whole number of logical px, grows it to h
-//   (44..=480) upward from the row's bottom edge at the row's width, over the strip and the tiles;
+//   (44..=676, the open console's height) upward from the row's bottom edge at the row's width,
+//   over the strip, the tiles and the body;
 //   `Prompt (close)` is the row again, and gives the focus back. Anything else is the row.
 // - The focus: only the owner's click in it, its hotkey (shortcuts.rs) or the strip's control
 //   (scene.rs, scene_bar) gives it the keyboard; opening it never does, and no page can. Before
@@ -360,14 +361,15 @@ mod tests {
         assert_eq!(ask("Prompt"), Ask::Row);
         assert_eq!(ask("Prompt (312)"), Ask::Grow(312));
         assert_eq!(ask("Prompt (close)"), Ask::Close);
-        // Clamped to 44..=480: the row's own height, or less, is the row; more than 480 is 480.
+        // Clamped to 44..=676: the row's own height, or less, is the row; more than 676 is 676.
         assert_eq!(ask("Prompt (45)"), Ask::Grow(45));
         assert_eq!(ask("Prompt (44)"), Ask::Row);
         assert_eq!(ask("Prompt (10)"), Ask::Row);
         assert_eq!(ask("Prompt (0)"), Ask::Row);
         assert_eq!(ask("Prompt (480)"), Ask::Grow(480));
-        assert_eq!(ask("Prompt (5000)"), Ask::Grow(480));
-        assert_eq!(ask("Prompt (9999999)"), Ask::Grow(480));
+        assert_eq!(ask("Prompt (676)"), Ask::Grow(676));
+        assert_eq!(ask("Prompt (5000)"), Ask::Grow(676));
+        assert_eq!(ask("Prompt (9999999)"), Ask::Grow(676));
         assert_eq!(ask("Prompt (0312)"), Ask::Grow(312));
         // Bad numbers, other words and other titles: the row.
         for title in [

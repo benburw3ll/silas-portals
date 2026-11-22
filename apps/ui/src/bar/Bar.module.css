@@ -1,6 +1,7 @@
-/* The prompt (#974): a row 44 px high at the foot of its window, and above it, once the window
-   grows upward, the matching commands, a reply or a plan. The shell sizes the window; the page
-   says how tall it needs to be (Bar.tsx) and fills it from the bottom. */
+/* The prompt (#974, #1001): a row 44 px high at the foot of its window, and above it, once the
+   window grows upward, the matching commands, a command's reply or the chat with Silas. The shell
+   sizes the window; the page says how tall it needs to be (Bar.tsx) and fills it from the
+   bottom. */
 .bar {
   box-sizing: border-box;
   height: 100vh;
@@ -23,6 +24,14 @@
   flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* The chat fills what the window gives it: its thread and its pinned plan scroll, not the box
+   around them. */
+.above[data-chat='true'] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .row {
@@ -98,11 +107,15 @@
 /* One thin bar, no arrows, for a list or a reply taller than the window, as the console's pane
    has; without it WebView2 draws the system's light bar. */
 .above::-webkit-scrollbar,
+.thread::-webkit-scrollbar,
+.pinned::-webkit-scrollbar,
 .field::-webkit-scrollbar {
   width: 6px;
 }
 
 .above::-webkit-scrollbar-thumb,
+.thread::-webkit-scrollbar-thumb,
+.pinned::-webkit-scrollbar-thumb,
 .field::-webkit-scrollbar-thumb {
   border-radius: 3px;
   background: rgb(255 255 255 / 0.16);
@@ -165,8 +178,98 @@
   color: var(--wb-tone-bad);
 }
 
-/* Silas's plan (#976): the read-back, then each portal's entries as ticked boxes with their
-   inputs. Gold is the one Save; amber says the plan waits or is gone; red is a failed entry. */
+/* The chat (#1001): a head with its controls, the thread, and the open plan pinned under it.
+   The owner's lines sit to the right on the control surface; Silas's are plain text on the
+   window's own; core's notes are quiet. Colour still means state only: nothing here is tinted
+   to tell the two apart. */
+.chat {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chatHead {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 6px;
+}
+
+.chatHead .cap {
+  margin: 0;
+}
+
+.chatTools,
+.chatAsk {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The one confirm before a waiting list is cancelled with its chat: amber, "this waits on you". */
+.chatAsk {
+  color: var(--wb-tone-warn);
+  font-size: 12px;
+}
+
+.thread {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 2px 2px;
+}
+
+.entry {
+  margin: 0;
+  max-width: 92%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.entry p {
+  margin: 0 0 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.entry[data-who='owner'] {
+  align-self: flex-end;
+  padding: 5px 10px;
+  background: var(--wb-control-bg);
+  border: 1px solid var(--wb-control-border);
+  border-radius: var(--wb-control-radius);
+}
+
+.entry[data-who='silas'] {
+  align-self: flex-start;
+}
+
+.entry[data-who='core'] {
+  align-self: stretch;
+  max-width: none;
+  color: var(--wb-text-secondary);
+  font-size: 12px;
+}
+
+/* The open plan, under the thread and above the field: it keeps its place while the thread
+   scrolls, and scrolls by itself once it is taller than its share of the window. */
+.pinned {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 60%;
+  overflow-y: auto;
+  margin-top: 6px;
+  border-top: 1px solid var(--wb-card-border);
+}
+
+/* Silas's plan (#976): each portal's entries as ticked boxes with their numbers and inputs. Gold
+   is the one Save; amber says the plan waits or is gone; red is a failed entry. */
 .plan {
   padding: 6px 2px 0;
 }
@@ -221,6 +324,16 @@
 .itemHead input:focus-visible {
   outline: none;
   box-shadow: var(--wb-focus);
+}
+
+/* An item's number on the list: what "the second one" means when the owner says it. */
+.itemN {
+  flex: none;
+  min-width: 1.2em;
+  color: var(--wb-text-muted);
+  font-family: var(--wb-font-number);
+  font-size: 12px;
+  text-align: right;
 }
 
 .itemLabel {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The prompt (#974, #504's command bar) and Silas's plan under it (#976) against a mock core:
-// invented portals and words only.
+// The prompt (#974, #504's command bar), the chat that stays open above it (#1001) and Silas's
+// plan pinned in it (#976) against a mock core: invented portals and words only.
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -11,6 +11,7 @@ import {
   LINE_H,
   matching,
   MAX_LINES,
+  NEW_CHAT_ASK,
   NO_MATCH,
   OFFLINE,
   PLACEHOLDER,
@@ -35,6 +36,8 @@ interface Mock {
   down?: boolean
   /** What `/v1/commands/plan` answers; a Response to fail it. */
   plan?: () => Response
+  /** What core remembers of the desktop chat: its turns and its open plan. */
+  chat?: { turns: { who: string; at: string; text: string }[]; plan: unknown }
   /** What a plan's run answers. */
   run?: () => Response
 }
@@ -49,7 +52,14 @@ function mockCore(mock: Mock = {}) {
     const path = new URL(input instanceof Request ? input.url : String(input)).pathname
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
     if (path === '/v1/commands') return Promise.resolve(json({ commands: COMMANDS }))
+    // The chat's read when the window opens: what core remembers, by default nothing.
+    if (path === '/v1/commands/chat') {
+      return Promise.resolve(json(mock.chat ?? { turns: [], plan: null }))
+    }
     calls.push({ path, body })
+    if (path === '/v1/commands/chat/reset') {
+      return Promise.resolve(json({ cleared: true, cancelled: true }))
+    }
     if (path === '/v1/commands/run') {
       const { arg } = body as { arg: string }
       return Promise.resolve(
@@ -221,10 +231,19 @@ describe('the prompt', () => {
     ])
     expect(t.field.value).toBe('')
     expect(t.field.readOnly).toBe(false)
-    // Escape closes the answer and gives the keyboard back.
+    // The line and the answer are the thread's first two entries.
+    const said = within(screen.getByRole('log')).getAllByRole('article')
+    expect(said.map((e) => e.textContent)).toEqual([
+      'glows the day was fine',
+      'Purple, mostly.Silas · $0.0021',
+    ])
+    // Escape closes the chat and gives the keyboard back; the thread is kept.
     fireEvent.keyDown(t.field, { key: 'Escape' })
     expect(screen.queryByText('Purple, mostly.')).toBeNull()
     expect(t.asked.slice(-2)).toEqual(['close', null])
+    fireEvent.click(screen.getByRole('button', { name: 'Chat' }))
+    expect(screen.getByText('Purple, mostly.')).toBeTruthy()
+    expect(t.calls).toHaveLength(1)
   })
 
   it('grows from one line to six, then scrolls, and asks its window for the room', () => {
@@ -260,6 +279,8 @@ describe('the prompt', () => {
     expect(alert.textContent).toBe('The daily AI cap is reached.')
     expect(t.field.value).toBe('a long day, typed once')
     expect(t.field.readOnly).toBe(false)
+    // The line is back in the field only: the thread never keeps a turn that did not happen.
+    expect(within(screen.getByRole('log')).queryAllByRole('article')).toEqual([])
   })
 
   it('says Offline with no core, and sends nothing', async () => {
@@ -330,10 +351,16 @@ async function planned(mock: Mock = {}) {
   return { ...t, plan, boxes, box }
 }
 
-describe("Silas's plan under the prompt (#976)", () => {
+describe("Silas's plan in the chat (#976, #1001)", () => {
   it('draws three ticked boxes under two portal names, with every input field shown', async () => {
     const t = await planned()
-    expect(within(t.plan).getByText('Three entries are on the list.')).toBeTruthy()
+    // The read-back is Silas's answer in the thread; the panel is the list alone.
+    expect(within(screen.getByRole('log')).getByText('Three entries are on the list.')).toBeTruthy()
+    expect(within(t.plan).queryByText('Three entries are on the list.')).toBeNull()
+    // Each item shows its number on the list, so "the second one" names something.
+    expect(
+      [...t.plan.querySelectorAll('label > span:first-of-type')].map((n) => n.textContent),
+    ).toEqual(['1', '3', '2'])
     expect(t.boxes().map((b) => b.checked)).toEqual([true, true, true])
     // Grouped under each portal's name, in the order Silas first asked of each.
     const groups = within(t.plan).getAllByRole('group')
@@ -365,10 +392,10 @@ describe("Silas's plan under the prompt (#976)", () => {
     expect(screen.getByRole('button', { name: 'Save 3' })).toBeTruthy()
     expect(t.plan.textContent).toContain('Silas · $0.01')
     expect(t.plan.textContent).toContain(`runs out at ${clock(PLAN.plan.expires)}`)
-    // Nothing was saved yet, and the line stays until a Save has worked.
+    // Nothing was saved yet. The line is in the thread now, so the field is free for the next.
     expect(t.calls).toEqual([{ path: '/v1/commands/plan', body: { text: LINE } }])
-    expect(t.field.value).toBe(LINE)
-    // Enter again on the same line asks nothing more.
+    expect(t.field.value).toBe('')
+    // Enter on the empty field asks nothing more.
     fireEvent.keyDown(t.field, { key: 'Enter' })
     expect(t.calls).toHaveLength(1)
   })
@@ -390,44 +417,63 @@ describe("Silas's plan under the prompt (#976)", () => {
     await waitFor(() => {
       expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan/7/run', body: { keep: [1, 3] } })
     })
-    expect(await within(t.plan).findByText('Done')).toBeTruthy()
-    expect(within(t.plan).getByText('The Example Portal portal is off.').dataset.tone).toBe('bad')
-    expect(within(t.plan).getByText(LEFT_OUT)).toBeTruthy()
-    expect(within(t.plan).getByRole('status').textContent).toContain(
+    // Its results show in the thread, and the pinned panel goes.
+    const saved = await screen.findByRole('region', { name: 'What was saved' })
+    expect(screen.getByRole('log').contains(saved)).toBe(true)
+    expect(screen.queryByRole('region', { name: 'Silas’s plan' })).toBeNull()
+    expect(within(saved).getByText('Done')).toBeTruthy()
+    expect(within(saved).getByText('The Example Portal portal is off.').dataset.tone).toBe('bad')
+    expect(within(saved).getByText(LEFT_OUT)).toBeTruthy()
+    expect(within(saved).getByRole('status').textContent).toContain(
       'Saved 1 · 1 failed · 1 left out',
     )
     // Saved: the boxes are set, and there is no second Save.
-    expect(t.boxes().every((b) => b.disabled)).toBe(true)
+    expect(
+      within(saved)
+        .getAllByRole<HTMLInputElement>('checkbox')
+        .every((b) => b.disabled),
+    ).toBe(true)
     expect(screen.queryByRole('button', { name: /^Save/ })).toBeNull()
-    // One kept item failed, so the line stays.
-    expect(t.field.value).toBe(LINE)
   })
 
-  it('saves on Ctrl+Enter and clears the line once every kept item ran', async () => {
+  it('saves on Ctrl+Enter while the field is empty', async () => {
     const t = await planned()
     fireEvent.keyDown(t.field, { key: 'Enter', ctrlKey: true })
     await waitFor(() => {
       expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan/7/run', body: { keep: [1, 2, 3] } })
     })
-    expect(await within(t.plan).findAllByText('Done')).toHaveLength(3)
-    expect(t.field.value).toBe('')
+    const saved = await screen.findByRole('region', { name: 'What was saved' })
+    expect(within(saved).getAllByText('Done')).toHaveLength(3)
     expect(t.calls).toHaveLength(2)
   })
 
-  it('turns Save off with nothing ticked, and cancels on Escape with the line kept', async () => {
+  it('turns Save off with nothing ticked, keeps the plan on Escape, and ends it on Cancel', async () => {
     const t = await planned()
     for (const b of t.boxes()) fireEvent.click(b)
     const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save 0' })
     expect(save.disabled).toBe(true)
     fireEvent.keyDown(t.field, { key: 'Enter', ctrlKey: true })
     expect(t.calls).toHaveLength(1)
+    // Escape closes the chat and cancels nothing: the plan waits in core, and on the row.
     fireEvent.keyDown(t.field, { key: 'Escape' })
+    expect(screen.queryByRole('region', { name: 'Silas’s plan' })).toBeNull()
+    expect(t.asked).toContain('close')
+    expect(t.calls).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Chat · 3 to save' }))
+    // It comes back as it was left: nothing ticked.
+    const plan = screen.getByRole('region', { name: 'Silas’s plan' })
+    expect(
+      within(plan)
+        .getAllByRole<HTMLInputElement>('checkbox')
+        .map((b) => b.checked),
+    ).toEqual([false, false, false])
+    // Cancel is the way to end it: core is told, and the thread says so.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => {
       expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan/7/cancel', body: {} })
     })
     expect(screen.queryByRole('region', { name: 'Silas’s plan' })).toBeNull()
-    expect(t.field.value).toBe(LINE)
-    expect(t.asked).toContain('close')
+    expect(screen.getByText('Cancelled. Nothing was saved.')).toBeTruthy()
   })
 
   it('sends a correction typed under a plan to Silas on Ctrl+Enter, and never saves the old plan', async () => {
@@ -442,28 +488,26 @@ describe("Silas's plan under the prompt (#976)", () => {
         body: { text: 'Make the glow five, not three.' },
       })
     })
-    // The old plan was ended in core, never run.
-    expect(t.calls.map((c) => c.path)).toEqual([
-      '/v1/commands/plan',
-      '/v1/commands/plan/7/cancel',
-      '/v1/commands/plan',
-    ])
+    // The plan was neither run nor ended: core answers the list as it stands after the turn.
+    expect(t.calls.map((c) => c.path)).toEqual(['/v1/commands/plan', '/v1/commands/plan'])
   })
 
-  it('ends an open plan in core when a command takes its place', async () => {
+  it('shows a command’s reply in the chat’s place, and keeps the chat and its plan', async () => {
     const t = await planned()
     type(t.field, '/glow 2')
     fireEvent.keyDown(t.field, { key: 'Enter' })
     expect(await screen.findByText('Glowing')).toBeTruthy()
-    expect(t.calls.map((c) => c.path)).toEqual([
-      '/v1/commands/plan',
-      '/v1/commands/plan/7/cancel',
-      '/v1/commands/run',
-    ])
-    expect(screen.queryByRole('region', { name: 'Silas’s plan' })).toBeNull()
+    // The plan is not ended, and the reply is no part of the thread.
+    expect(t.calls.map((c) => c.path)).toEqual(['/v1/commands/plan', '/v1/commands/run'])
+    expect(screen.queryByRole('log')).toBeNull()
+    // Typing on puts the reply away, and the chat is back with its plan.
+    type(t.field, 'and')
+    expect(screen.queryByText('Glowing')).toBeNull()
+    expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Save 3' })).toBeTruthy()
   })
 
-  it('offers "Ask again" for a plan that is gone, and shows no item as done', async () => {
+  it('says so for a plan that is gone, shows no item as done, and lets it be closed', async () => {
     const t = await planned({
       run: () => json({ error: 'not_pending', message: 'That plan was already saved.' }, 409),
     })
@@ -472,12 +516,11 @@ describe("Silas's plan under the prompt (#976)", () => {
     expect(within(t.plan).queryByText('Done')).toBeNull()
     expect(screen.queryByRole('button', { name: /^Save/ })).toBeNull()
     expect(t.boxes().every((b) => b.disabled)).toBe(true)
-    // The line goes again as a new turn.
-    fireEvent.click(screen.getByRole('button', { name: 'Ask again' }))
-    await waitFor(() => {
-      expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan', body: { text: LINE } })
-    })
-    expect(t.calls.filter((c) => c.path === '/v1/commands/plan')).toHaveLength(2)
+    // Closing it takes the panel off; the thread stays, and nothing more is asked of core.
+    fireEvent.click(within(t.plan).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('region', { name: 'Silas’s plan' })).toBeNull()
+    expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(2)
+    expect(t.calls.filter((c) => c.path === '/v1/commands/plan')).toHaveLength(1)
   })
 
   it('draws a change of the desktop tiles as the tiles, with "new" and "removed" marks (#977)', async () => {
@@ -546,6 +589,166 @@ describe("Silas's plan under the prompt (#976)", () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save 1' }))
     await waitFor(() => {
       expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan/7/run', body: { keep: [1] } })
+    })
+  })
+})
+
+/** A plan as core answers it, with these items of PLAN's. */
+const listOf = (id: number, ...ns: number[]) => ({
+  id,
+  expires: '2030-01-01T10:10:00.000Z',
+  items: ns.map((n) => {
+    const item = PLAN.plan.items[n - 1] ?? PLAN.plan.items[0]
+    return { ...item, n }
+  }),
+})
+
+describe('the chat above the prompt (#1001)', () => {
+  it('shows three turns as six entries in order, and scrolls a new answer into view', async () => {
+    const scrolled = vi.spyOn(Element.prototype, 'scrollTop', 'set')
+    const answers = ['One.', 'Two.', 'Three.']
+    const t = show({ plan: () => json({ text: answers.shift(), usd: 0.001, plan: null }) })
+    for (const [i, said] of ['first', 'second', 'third'].entries()) {
+      const before = scrolled.mock.calls.length
+      type(t.field, said)
+      fireEvent.keyDown(t.field, { key: 'Enter' })
+      // The line is in the thread at once, while Silas works.
+      expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(2 * i + 1)
+      await screen.findByText(['One.', 'Two.', 'Three.'][i] ?? '')
+      // The newest entry is brought into view: the thread scrolls to its end.
+      expect(scrolled.mock.calls.length).toBeGreaterThan(before)
+      expect(scrolled.mock.calls.at(-1)).toEqual([100])
+    }
+    const entries = within(screen.getByRole('log')).getAllByRole('article')
+    expect(entries.map((e) => [e.getAttribute('aria-label'), e.textContent])).toEqual([
+      ['You', 'first'],
+      ['Silas', 'One.Silas · $0.0010'],
+      ['You', 'second'],
+      ['Silas', 'Two.Silas · $0.0010'],
+      ['You', 'third'],
+      ['Silas', 'Three.Silas · $0.0010'],
+    ])
+    // The chat stays open while the owner types the next line, and when the window loses the
+    // focus: only its close control and Escape close it.
+    type(t.field, 'and a fourth')
+    fireEvent.blur(t.field)
+    fireEvent.blur(window)
+    expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(6)
+  })
+
+  it('keeps the open plan pinned across two turns, as core answers it after each', async () => {
+    const turns = [
+      { text: 'Three are on the list.', usd: 0.01, plan: listOf(7, 1, 2, 3) },
+      // The second was taken out by talking, and a fourth asked for: a new list, a new id.
+      { text: 'Two is off, and a fourth is on.', usd: 0.02, plan: listOf(8, 1, 3, 4) },
+    ]
+    const t = show({ plan: () => json(turns.shift()) })
+    type(t.field, LINE)
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    const pinned = () => screen.getByRole('region', { name: 'Silas’s plan' })
+    await screen.findByRole('region', { name: 'Silas’s plan' })
+    const numbers = () =>
+      [...pinned().querySelectorAll('label')].map((l) => [
+        l.querySelector('span')?.textContent,
+        l.querySelector('input')?.checked,
+      ])
+    expect(numbers()).toEqual([
+      ['1', true],
+      ['3', true],
+      ['2', true],
+    ])
+    // The owner leaves the third out by hand, then talks on.
+    const third = within(pinned()).getAllByRole('checkbox')[1]
+    if (third === undefined) throw new Error('no third box')
+    fireEvent.click(third)
+    type(t.field, 'Leave the second one out, and add a fourth.')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    await screen.findByText('Two is off, and a fourth is on.')
+    // Still one panel, under the thread: the list as core holds it now. What was unticked stays
+    // unticked, and the new item starts ticked.
+    expect(screen.getAllByRole('region', { name: 'Silas’s plan' })).toHaveLength(1)
+    expect(numbers()).toEqual([
+      ['1', true],
+      ['3', false],
+      ['4', true],
+    ])
+    expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(4)
+    // Both turns' cost, and one Save for the list that stands.
+    expect(pinned().textContent).toContain('Silas · $0.03')
+    fireEvent.click(screen.getByRole('button', { name: 'Save 2' }))
+    await waitFor(() => {
+      expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan/8/run', body: { keep: [1, 4] } })
+    })
+  })
+
+  it('reads the thread from core, so closing, opening and reloading show the same', async () => {
+    const chat = {
+      turns: [
+        { who: 'owner', at: '2030-01-01T09:40:00.000Z', text: 'The zorbulon hummed all morning.' },
+        { who: 'silas', at: '2030-01-01T09:40:00.000Z', text: 'A quiet morning, then.' },
+        { who: 'core', at: '2030-01-01T09:41:00.000Z', text: 'Saved: Save a note: saved' },
+        { who: 'owner', at: '2030-01-01T09:42:00.000Z', text: 'Glow at three.' },
+        { who: 'silas', at: '2030-01-01T09:42:00.000Z', text: 'Glow at three is on the list.' },
+      ],
+      plan: listOf(9, 3),
+    }
+    const texts = () =>
+      within(screen.getByRole('log'))
+        .getAllByRole('article')
+        .map((e) => e.textContent)
+    const open = async () => {
+      // The window opens as the row alone, with the chat one press away.
+      fireEvent.click(await screen.findByRole('button', { name: 'Chat · 1 to save' }))
+      return texts()
+    }
+    const t = show({ chat })
+    expect(screen.queryByRole('log')).toBeNull()
+    const first = await open()
+    expect(first).toEqual(chat.turns.map((e) => e.text))
+    expect(screen.getByRole('button', { name: 'Save 1' })).toBeTruthy()
+    // The close control closes it with the mouse alone, and takes the keyboard nowhere.
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('log')).toBeNull()
+    expect(t.asked).not.toContain('close')
+    expect(await open()).toEqual(first)
+    // A reload: the page kept nothing, and core answers the same thread and plan.
+    cleanup()
+    show({ chat })
+    expect(await open()).toEqual(first)
+    expect(screen.getByRole('button', { name: 'Save 1' })).toBeTruthy()
+    expect(window.localStorage.length + window.sessionStorage.length).toBe(0)
+    expect(t.calls).toEqual([])
+  })
+
+  it('empties the thread on "New chat", after one confirm when a plan is open', async () => {
+    const t = await planned()
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    // A list waits: nothing is forgotten until the owner says so.
+    expect(screen.getByText(NEW_CHAT_ASK)).toBeTruthy()
+    expect(t.calls).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }))
+    expect(screen.queryByText(NEW_CHAT_ASK)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Save 3' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, new chat' }))
+    // Core forgets the chat and cancels the plan in one call; the page shows the row alone.
+    await waitFor(() => {
+      expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/chat/reset', body: {} })
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('log')).toBeNull()
+    })
+    expect(screen.queryByRole('region', { name: 'Silas’s plan' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Chat/ })).toBeNull()
+    // With no plan waiting it asks nothing first.
+    type(t.field, 'a new day')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    await screen.findByRole('region', { name: 'Silas’s plan' })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    expect(screen.queryByText(NEW_CHAT_ASK)).toBeNull()
+    await waitFor(() => {
+      expect(t.calls.filter((c) => c.path === '/v1/commands/chat/reset')).toHaveLength(2)
     })
   })
 })

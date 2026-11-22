@@ -254,6 +254,63 @@ describe('a chat keeps one plan open (#999)', () => {
     expect(set).toEqual([])
   })
 
+  it('reads the desktop chat and its plan, and none of the hub’s or Telegram’s turns (#1001)', async () => {
+    const t = await testApp({
+      plugins: [zorb],
+      respond: script(
+        { text: 'A quiet morning, then.' },
+        { content: [glow(5)] },
+        { text: 'Glow at five is on the list.' },
+        { text: 'Hub words back.' },
+        { text: 'Phone words back.' },
+      ),
+    })
+    const p = await prompt(t)
+    const token = (await t.tokens.create('bar', ['commands'])).token
+    const chat = async () => {
+      const res = await t.call('GET', '/v1/commands/chat', { token })
+      expect(res.status).toBe(200)
+      return (await res.json()) as {
+        turns: { who: string; at: string; text: string }[]
+        plan: Plan | null
+      }
+    }
+    expect(await chat()).toEqual({ turns: [], plan: null })
+    await p.plan('The zorbulon hummed all morning.')
+    const { plan } = await p.plan('Glow at five.')
+    // Other doors' chats, which this scope must never read.
+    await t.host.call('assistant.ask', { text: 'Hub words in.' })
+    await t.assistant.ask('telegram', '4242', 'Phone words in.', AbortSignal.timeout(10_000))
+    const open = await chat()
+    expect(open.turns.map((e) => [e.who, e.text])).toEqual([
+      ['owner', 'The zorbulon hummed all morning.'],
+      ['silas', 'A quiet morning, then.'],
+      ['owner', 'Glow at five.'],
+      ['silas', 'Glow at five is on the list.'],
+    ])
+    expect(open.plan).toMatchObject({ id: plan?.id, items: [{ n: 1, input: { level: 5 } }] })
+    expect(JSON.stringify(open)).not.toMatch(/Hub words|Phone words/)
+    // A Save shows in the thread as core's note, and the plan is gone from it.
+    expect((await p.run(plan?.id ?? 0, [1])).status).toBe(200)
+    const saved = await chat()
+    expect(saved.plan).toBeNull()
+    expect(saved.turns.at(-1)).toMatchObject({ who: 'core', text: 'Saved: Set the glow: saved' })
+
+    // "New chat" forgets the thread and cancels the plan that waits; the other doors keep theirs.
+    const again = await t.plans.add(DESKTOP_PLAN_CHAT, [
+      { tool: 'zorb_set', action: 'zorb.set', label: 'Set the glow', input: { level: 6 } },
+    ])
+    const reset = await t.call('POST', '/v1/commands/chat/reset', { token, body: {} })
+    expect(await reset.json()).toEqual({ cleared: true, cancelled: true })
+    expect(await chat()).toEqual({ turns: [], plan: null })
+    expect((await p.run(again.plan?.id ?? 0, [1])).status).toBe(409)
+    expect(set).toEqual([{ level: 5 }])
+    expect(await t.assistant.thread('hub', 'hub')).toHaveLength(2)
+    expect(await t.assistant.thread('telegram', '4242')).toHaveLength(2)
+    // The scope reads nothing else: the hub's own chat routes refuse it.
+    expect((await t.call('GET', '/v1/assistant', { token })).status).toBe(403)
+  })
+
   it('keeps each chat its own plan, and the prompt’s routes press only the desktop’s', async () => {
     const t = await testApp({ plugins: [zorb] })
     const held = (level: number) => [

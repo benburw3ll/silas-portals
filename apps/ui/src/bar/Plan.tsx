@@ -1,11 +1,11 @@
-// Silas's plan under the prompt (#976, ADR-0049): its read-back, then every entry it would make,
-// grouped under each portal's name. An entry is a ticked box, the action's label and its input as
-// "field: value" rows. What is shown as "will be saved" is each item's `input` from core, never
-// Silas's words, and the page only ticks and unticks: it never edits an input. One gold button
-// saves what is left ticked; nothing is saved before it.
+// Silas's plan in the prompt's chat (#976, #1001; ADR-0049, ADR-0050): every entry it would make,
+// grouped under each portal's name. An entry is a ticked box, its number on the list, the
+// action's label and its input as "field: value" rows. What is shown as "will be saved" is each
+// item's `input` from core, never Silas's words, and the page only ticks and unticks: it never
+// edits an input. The list is the chat's one open plan, as core answers it after each turn. One
+// gold button saves what is left ticked; nothing is saved before it.
 import { Button } from '@silas/ui'
 import { z } from 'zod'
-import { LightMarkdown } from './markdown.tsx'
 import styles from './Bar.module.css'
 
 /**
@@ -36,6 +36,7 @@ export const TILE_MARKS = {
 } as const
 
 export const PlanItem = z.object({
+  /** Its number on the list, which it keeps while the plan lives: a gap is an item taken out. */
   n: z.number(),
   portal: z.string(),
   portalName: z.string(),
@@ -44,15 +45,24 @@ export const PlanItem = z.object({
   input: z.unknown(),
   // A picture this page doesn't know reads as none: the item shows its input's rows.
   show: TilesShow.optional().catch(undefined),
+  /** It already ran before the list was made: shown, never saved again. */
+  done: z.literal(true).optional(),
 })
 export type PlanItem = z.infer<typeof PlanItem>
+
+/** The chat's open plan as core answers it. A changed list has a new `id`. */
+export const OpenPlan = z.object({
+  id: z.number(),
+  expires: z.string(),
+  items: z.array(PlanItem).min(1),
+})
+export type OpenPlan = z.infer<typeof OpenPlan>
 
 export const PlanAnswer = z.object({
   text: z.string(),
   usd: z.number(),
-  plan: z
-    .object({ id: z.number(), expires: z.string(), items: z.array(PlanItem).min(1) })
-    .nullable(),
+  /** The whole waiting list after the turn; null when nothing waits. */
+  plan: OpenPlan.nullable(),
 })
 
 export const PlanRun = z.object({
@@ -61,9 +71,7 @@ export const PlanRun = z.object({
 
 /** A plan as the prompt holds it: what core answered, what is ticked, and what a Save came to. */
 export interface PlanState {
-  /** The line that asked for it: "Ask again" sends it again. */
-  line: string
-  text: string
+  /** What the turns that shaped it cost together. */
   usd: number
   id: number
   expires: string
@@ -72,7 +80,7 @@ export interface PlanState {
   saving: boolean
   /** Each kept item's result after a Save; null before one. */
   results: ReadonlyMap<number, { ok: boolean; message: string }> | null
-  /** Core no longer has it: used, cancelled or past its time. */
+  /** Core no longer has it: used, cancelled, changed or past its time. */
   gone: boolean
   /** A Save that failed some other way, in core's words. */
   error: string | null
@@ -80,6 +88,33 @@ export interface PlanState {
 
 export const GONE_LINE = 'That plan was already used or has run out. Nothing more was saved.'
 export const LEFT_OUT = 'Left out'
+export const RAN_BEFORE = 'Already saved'
+
+/** The items a Save can still run: every one but those that ran before the list was made. */
+export const waiting = (items: readonly PlanItem[]): PlanItem[] =>
+  items.filter((i) => i.done !== true)
+
+/**
+ * The plan after a turn, from core's answer: an item that was on the list keeps its tick or its
+ * untick, and a new one starts ticked. `before` is the plan the page held, if any.
+ */
+export function nextPlan(plan: OpenPlan, usd: number, before: PlanState | null): PlanState {
+  const known = new Set(before?.items.map((i) => i.n))
+  const kept = new Set(before?.ticked)
+  return {
+    usd: (before?.usd ?? 0) + usd,
+    id: plan.id,
+    expires: plan.expires,
+    items: plan.items,
+    ticked: waiting(plan.items)
+      .filter((i) => !known.has(i.n) || kept.has(i.n))
+      .map((i) => i.n),
+    saving: false,
+    results: null,
+    gone: false,
+    error: null,
+  }
+}
 
 /** One row of an input: a field and its value, indented under the field that holds it. */
 export interface InputRow {
@@ -113,7 +148,7 @@ export function inputRows(input: unknown, depth = 0): InputRow[] {
   })
 }
 
-const cost = (n: number) => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`
+export const cost = (n: number) => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`
 
 /** "14:05", in this machine's zone and its own way of writing a time. */
 export const clock = (iso: string): string =>
@@ -135,48 +170,60 @@ export function PlanView({
   onTick,
   onSave,
   onCancel,
-  onAgain,
+  onDismiss,
 }: {
   plan: PlanState
-  onTick: (n: number, ticked: boolean) => void
-  onSave: () => void
-  onCancel: () => void
-  onAgain: () => void
+  onTick?: (n: number, ticked: boolean) => void
+  onSave?: () => void
+  onCancel?: () => void
+  /** For a plan that is gone: takes it off the page. */
+  onDismiss?: () => void
 }) {
   const { results } = plan
   const open = results === null && !plan.gone
   const kept = plan.ticked.length
   const done = results === null ? 0 : [...results.values()].filter((r) => r.ok).length
   const failed = results === null ? 0 : results.size - done
-  const left = plan.items.length - (results?.size ?? 0)
+  const left = waiting(plan.items).length - (results?.size ?? 0)
   return (
-    <section className={styles.plan} aria-label="Silas’s plan">
-      <LightMarkdown text={plan.text} />
+    <section
+      className={styles.plan}
+      aria-label={results === null ? 'Silas’s plan' : 'What was saved'}
+    >
       {byPortal(plan.items).map((group) => (
         <div key={group.name} role="group" aria-label={group.name} className={styles.portalGroup}>
           <h3 className={styles.cap}>{group.name}</h3>
           {group.items.map((item) => {
             const result = results?.get(item.n)
-            const ticked = plan.ticked.includes(item.n)
+            const ran = item.done === true
+            const ticked = ran || plan.ticked.includes(item.n)
             return (
               <div key={item.n} className={styles.item} data-ticked={ticked}>
                 <label className={styles.itemHead}>
                   <input
                     type="checkbox"
                     checked={ticked}
-                    disabled={!open || plan.saving}
+                    disabled={ran || !open || plan.saving}
                     onChange={(e) => {
-                      onTick(item.n, e.currentTarget.checked)
+                      onTick?.(item.n, e.currentTarget.checked)
                     }}
                   />
+                  {/* Its number, so "leave the second one out" names something on screen. */}
+                  <span className={styles.itemN}>{item.n}</span>
                   <span className={styles.itemLabel}>{item.label}</span>
-                  {results !== null && (
-                    <span
-                      className={styles.itemResult}
-                      data-tone={result === undefined ? 'left' : result.ok ? 'done' : 'bad'}
-                    >
-                      {result === undefined ? LEFT_OUT : result.message}
+                  {ran ? (
+                    <span className={styles.itemResult} data-tone="done">
+                      {RAN_BEFORE}
                     </span>
+                  ) : (
+                    results !== null && (
+                      <span
+                        className={styles.itemResult}
+                        data-tone={result === undefined ? 'left' : result.ok ? 'done' : 'bad'}
+                      >
+                        {result === undefined ? LEFT_OUT : result.message}
+                      </span>
+                    )
                   )}
                 </label>
                 <ItemInput item={item} />
@@ -190,7 +237,7 @@ export function PlanView({
           <p className={styles.waits} role="alert">
             {GONE_LINE}
           </p>
-          <Button onClick={onAgain}>Ask again</Button>
+          <Button onClick={onDismiss}>Close</Button>
         </div>
       ) : results === null ? (
         <div className={styles.planFoot}>
@@ -207,7 +254,7 @@ export function PlanView({
           </Button>
           <span className={styles.cost}>
             Silas · {cost(plan.usd)} · nothing is saved yet · runs out at {clock(plan.expires)} ·
-            Ctrl+Enter saves, Esc cancels
+            Ctrl+Enter saves
           </span>
         </div>
       ) : (

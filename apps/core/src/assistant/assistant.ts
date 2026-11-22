@@ -123,6 +123,14 @@ export const fullLine = (skipped: number): string =>
 /** Where a message came from: a Telegram chat, the hub's "Try it" box, or the desktop prompt. */
 export type Channel = 'telegram' | 'hub' | 'desktop'
 
+/** One line of a chat as its door shows it: who said it, when, and the words. */
+export interface ThreadEntry {
+  /** `core`: a note that the owner saved or cancelled a plan. */
+  who: 'owner' | 'silas' | 'core'
+  at: string
+  text: string
+}
+
 /** Each channel's door as its user turn names it (#144); the system prompt never does. */
 export const DOORS: Readonly<Record<Channel, string>> = {
   telegram: 'Telegram',
@@ -760,6 +768,30 @@ ${result.text}`,
       const error = err instanceof Error ? err.name : typeof err
       this.#log.warn({ channel, items: lines.length, error }, 'could not note what a plan saved')
     }
+  }
+
+  /**
+   * A chat as its own door shows it (ADR-0050, #1001): the questions and answers chat memory
+   * still holds, oldest first, with core's notes of a plan saved or cancelled between them. What
+   * Silas no longer has in mind is not in it. No AI call.
+   */
+  async thread(channel: Channel, chat: string): Promise<ThreadEntry[]> {
+    const turns = this.store.get().limits.memoryTurns
+    const rows = await this.#memory.recent(channel, chat, turns, this.#now())
+    return rows.flatMap((r): ThreadEntry[] => {
+      const at = r.at.toISOString()
+      if (r.role === 'user') return [{ who: 'owner', at, text: r.text }]
+      if (r.role === 'assistant') return [{ who: 'silas', at, text: r.text }]
+      // Only a plan's note is the chat's own; any other is something sent elsewhere.
+      if (r.text.startsWith(PLAN_SAVED_HEAD)) {
+        return [{ who: 'core', at, text: `Saved: ${r.text.slice(PLAN_SAVED_HEAD.length)}` }]
+      }
+      if (r.text.startsWith(PLAN_CANCELLED_HEAD)) {
+        const what = r.text.slice(PLAN_CANCELLED_HEAD.length)
+        return [{ who: 'core', at, text: `Cancelled, nothing was saved: ${what}` }]
+      }
+      return []
+    })
   }
 
   /** Forgets a chat's memory (/reset), its last portals with it. */
