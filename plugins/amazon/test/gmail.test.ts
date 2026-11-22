@@ -237,11 +237,19 @@ describe('amazon orders from Gmail', () => {
         ),
         at,
       })
+    // A check that only moves a stored line still sends amazon.imported, with added 0 (#963).
+    const importedBy = (c: Awaited<ReturnType<typeof readMail>>) =>
+      c.emitted.filter((e) => e.topic === 'amazon.imported').map((e) => e.payload)
+    const statusOnly = { added: 0, orders: 2, at: NOW.toISOString() }
     later('m3', SHIP, 'Shipped: "Example Broccoli"', '2026-02-09T20:00:00.000Z')
-    await readMail()
+    expect(importedBy(await readMail())).toEqual([statusOnly])
     expect((await lines())[0]?.[3]).toBe('Shipped')
     later('m4', CONFIRM, 'Your order has been canceled', '2026-02-09T21:00:00.000Z')
-    await readMail()
+    expect(importedBy(await readMail())).toEqual([statusOnly])
+    expect((await lines())[0]?.[3]).toBe('Cancelled')
+    // A later shipment email for the cancelled line changes nothing, and sends nothing.
+    later('m5', SHIP, 'Shipped: "Example Broccoli"', '2026-02-09T22:00:00.000Z')
+    expect(importedBy(await readMail())).toEqual([])
     expect((await lines())[0]?.[3]).toBe('Cancelled')
     // A cancelled line doesn't count as bought.
     expect((await run(usual, { query: 'broccoli' })).products[0]?.times).toBe(1)

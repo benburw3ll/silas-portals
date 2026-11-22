@@ -306,7 +306,7 @@ export const updated = defineEvent({
 export const imported = defineEvent({
   topic: 'amazon.imported',
   description:
-    'Sent after an import, or a Gmail check that added lines, with how many lines it added and how many orders there are.',
+    'Sent after an import, or a Gmail check that added lines or moved one to Shipped or Cancelled, with how many lines it added (0 when it only moved some) and how many orders there are.',
   payload: z.object({
     added: z.int().min(0),
     orders: z.int().min(0),

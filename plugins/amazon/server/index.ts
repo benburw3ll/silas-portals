@@ -333,9 +333,14 @@ const toOrderLine = (r: typeof lines.$inferSelect): OrderLine => ({
 const RANK: Record<string, number> = { Ordered: 1, Shipped: 2, Cancelled: 3 }
 const stronger = (a: string | null, b: string | null): string | null =>
   (RANK[b ?? ''] ?? 0) > (RANK[a ?? ''] ?? 0) ? b : a
+/** Whether an email's status moves a stored line: the same rule as the `mail` upsert's setWhere. */
+const movesUp = (stored: string | null, next: string | null): boolean =>
+  (next === 'Cancelled' && !['cancelled', 'canceled'].includes((stored ?? '').toLowerCase())) ||
+  (next === 'Shipped' && stored === 'Ordered')
 
 /**
- * The writes that store parsed order lines, one row per (order id, ASIN), and how many are new.
+ * The writes that store parsed order lines, one row per (order id, ASIN), how many are new and,
+ * under `mail`, how many stored lines move to a stronger status (#963).
  * A line the contract couldn't show back is skipped, not stored.
  * - `export`: the export is the full record, so it overwrites every field of a line it names.
  * - `mail`: an email never overwrites: a product already stored keeps its stored name (an
@@ -347,7 +352,7 @@ const lineWrites = async (
   parsed: readonly ParsedLine[],
   policy: 'export' | 'mail',
 ) => {
-  if (parsed.length === 0) return { writes: [], added: 0, stored: 0, skipped: 0 }
+  if (parsed.length === 0) return { writes: [], added: 0, moved: 0, stored: 0, skipped: 0 }
   const at = ctx.now().toISOString()
   let skipped = 0
   const fresh = new Map<string, typeof lines.$inferInsert>()
@@ -394,9 +399,10 @@ const lineWrites = async (
       name: lines.name,
       orderedAt: lines.orderedAt,
       day: lines.day,
+      status: lines.status,
     })
     .from(lines)
-  const had = new Set(known.map((k) => `${k.orderId}\u0000${k.asin}`))
+  const had = new Map(known.map((k) => [`${k.orderId}\u0000${k.asin}`, k.status]))
   if (policy === 'mail') {
     const named = new Map<string, { name: string; at: string }>()
     const placed = new Map<string, { orderedAt: string; day: string }>()
@@ -413,6 +419,12 @@ const lineWrites = async (
     }
   }
   const added = [...fresh.keys()].filter((k) => !had.has(k)).length
+  const moved =
+    policy === 'mail'
+      ? [...fresh].filter(
+          ([k, row]) => had.has(k) && movesUp(had.get(k) ?? null, row.status ?? null),
+        ).length
+      : 0
   const rows = [...fresh.values()]
   const writes: BatchItem<'sqlite'>[] = []
   for (let i = 0; i < rows.length; i += IMPORT_CHUNK) {
@@ -440,7 +452,7 @@ const lineWrites = async (
           }),
     )
   }
-  return { writes, added, stored: rows.length, skipped }
+  return { writes, added, moved, stored: rows.length, skipped }
 }
 
 // --- /amazon --------------------------------------------------------------------------------
@@ -577,7 +589,7 @@ export function amazonPlugin(opts: { fetch?: Fetch } = {}) {
         parsed.push(...got)
         read.push({ messageId: id, receivedAt, lines: got.length, seenAt: at })
       }
-      const { writes, added } = await lineWrites(ctx, parsed, 'mail')
+      const { writes, added, moved } = await lineWrites(ctx, parsed, 'mail')
       const cutoff = new Date(ctx.now().getTime() - (MAIL_DAYS + 7) * DAY_MS).toISOString()
       await ctx.db.batch([
         ...writes,
@@ -586,11 +598,12 @@ export function amazonPlugin(opts: { fetch?: Fetch } = {}) {
         recordCheck(ctx, { checkedAt: at, added, error: null, reauth: false }),
       ])
       ctx.log.info(
-        { emails: todo.length, lines: parsed.length, added, refused, unread },
+        { emails: todo.length, lines: parsed.length, added, moved, refused, unread },
         'Gmail checked',
       )
       const c = await emitUpdated(ctx)
-      if (added > 0) ctx.emit(imported, { added, orders: c.orders, at })
+      // A check that only moved a line to Shipped or Cancelled still tells the listeners (#963).
+      if (added + moved > 0) ctx.emit(imported, { added, orders: c.orders, at })
     } catch (err) {
       if (ctx.signal.aborted) throw err
       const g = err instanceof GmailError ? err : null

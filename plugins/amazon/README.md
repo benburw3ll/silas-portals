@@ -18,11 +18,13 @@ Only the order id, the date, the ASIN, the product name, the quantity, the price
 
 The export is a snapshot. To keep the orders fresh without a new one, the portal can read Amazon's order emails in the owner's Gmail, read-only (ADR-0047). It needs the owner's own Google OAuth client, once:
 
-1. In the Google Cloud console, make a project and turn on the **Gmail API**.
-2. Set up the **OAuth consent screen** (External), and add your own Google account as a test user. Then choose **Publish app**: while it stays in Testing, Google ends the sign-in after 7 days. Google shows a "hasn't verified this app" screen once when you sign in; choose Advanced, then continue.
-3. Under **Credentials**, create an **OAuth client ID** of type **Desktop app** and download its JSON.
-4. Store it: `Get-Content <the downloaded file> | cli secrets set amazon.gmail-client` (the whole JSON as Google gives it, or just `{ "client_id": "…", "client_secret": "…" }`). Restart the shell.
-5. In the Amazon portal, press **Connect Gmail** and allow read access to Gmail. The portal reads the last 90 days of Amazon's order emails at once, then checks every hour.
+1. In the Google Cloud console, make a project, and under **APIs & Services > Library** turn on the **Gmail API**.
+2. Open **Google Auth Platform** (the console's old **OAuth consent screen**) and choose **Get started**: any app name, your own address for the support and contact emails, audience **External**. Then, under **Audience**, choose **Publish app**: while it stays in Testing, Google ends the sign-in after 7 days. Leave **Data Access** empty; its scopes are only for Google's verification, which an app for your own account doesn't need.
+3. Under **Clients**, choose **Create client** of type **Desktop app**, and download its JSON from the dialog that shows the secret: Google shows the secret only then.
+4. Store it: `Get-Content <the downloaded file> | cli secrets set amazon.gmail-client` (the whole JSON as Google gives it, or just `{ "client_id": "…", "client_secret": "…" }`). Core reads it on the next call; no restart. The file can go once it's stored: the encrypted backups keep the secret.
+5. In the Amazon portal, press **Connect Gmail**, within 10 minutes sign in on Google's page, and allow read access to Gmail (tick its box if Google shows one). Google shows a "hasn't verified this app" screen; choose **Advanced**, then go on to the app. The portal reads the last 90 days of Amazon's order emails at once (150 at a time; a longer backlog finishes on the next hourly checks), then checks every hour.
+
+The first check is the real test of the email reader: the Gmail card says how many order lines it added, and core's log line `Gmail checked` has `emails`, `lines`, `added`, `moved`, `refused` and `unread`. Emails read but no lines means Amazon's email layout no longer matches `server/mail.ts`.
 
 What it reads: only emails from Amazon's order senders (`auto-confirm@`, `shipment-tracking@` and `order-update@` on Amazon's stores), and only when Gmail itself says the email really came from Amazon (DMARC passed), so a spoofed email adds nothing. From each it takes the order id, the ASIN of each product Amazon links to, its name, its quantity and, for a quantity of one, its price; the time Gmail got it is the order time. An order confirmation gives lines as Ordered, a shipment moves them to Shipped, a cancellation to Cancelled. An email never overwrites what the export imported, and a product the portal already knows keeps its stored name; a later export corrects anything an email got wrong. The email's other words, the address and the payment are never kept.
 
@@ -63,7 +65,7 @@ The add-to-cart link is Amazon's add-to-cart form, `https://<store>/gp/aws/cart/
 
 - `amazon.updated` (retained), for the widget: `{ orders, lines, basketUnits, at }`.
 - Named events (ADR-0026):
-  - `amazon.imported` (not retained), after an import, or a Gmail check that added lines: `{ added, orders, at }`.
+  - `amazon.imported` (not retained), after an import, or a Gmail check that added lines or moved one to Shipped or Cancelled (`added` is then 0), so the deals portal takes back a cancelled order within the hour: `{ added, orders, at }`.
   - `amazon.basketChanged` (retained), when the basket changes: `{ lines, units, at }`.
 
 ## Telegram
