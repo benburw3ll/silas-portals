@@ -12,3 +12,9 @@ export {
   type UseQueryOptions,
 } from './hooks.ts'
 export { CoreProvider, createQueryClient, useCore, type CoreProviderProps } from './provider.tsx'
+export {
+  BROWSER_LINK_KEY,
+  BROWSER_LINK_POLL_MS,
+  useBrowserLink,
+  type BrowserLinkActs,
+} from './browser-link.ts'

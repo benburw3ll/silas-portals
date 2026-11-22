@@ -113,6 +113,19 @@ export {
   type PluginBrowser,
 } from './browser.ts'
 export {
+  BrowserLinkView,
+  CONNECT_LAST,
+  CONNECT_STEPS,
+  CONNECT_TITLE,
+  CONNECT_WHY,
+  EXTENSIONS_ADDRESS,
+  ExtensionOpened,
+  GuideOpened,
+  InstalledBrowsers,
+  LINK_BROWSERS,
+  type LinkBrowser,
+} from './browser-link.ts'
+export {
   CHAT_PHOTO_FIELD,
   CHAT_PHOTO_NOTES,
   ChatPhoto,
