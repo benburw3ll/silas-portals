@@ -52,10 +52,13 @@ A third family in `packages/ui/src/tokens.ts` and `styles/tokens.css`, shown in 
 | `control` track, track border, fill                       | white at `0.1`, white at `0.06`, `#ececf1`                                       |
 | `chart` grid, empty, fill alpha, series                   | white at `0.06`, white at `0.12`, `0.1`, `#9d7bff` `#ffd27a` `#5b8cff` `#ffb020` |
 | `tone` good, warn, bad, info, neutral (flat, no gradient) | `#3ddc84`, `#ffb020`, `#ff453a`, `#9d7bff`, the text colour at `0.62`            |
+| `menu` background, border, text, muted                    | `#111115`, `#2e2e36`, `#f4f4f7`, `#a5a5b0`                                       |
+| `menu` hover, chosen                                      | `#222228`, `#2c2c34`                                                             |
 
 - **Type scale:** 10.5 px capitals with 0.09em tracking for labels, 12 and 13 px for text, 15 px for a title, 19 px for a headline, 24 to 44 px in the number face for a value.
 - **A body's family can be set by the page that shows it.** Every plugin passes `family="glass"` to `WidgetFrame` today. The widget page provides an override that the frame reads first, and sets it to `console` when the body is in the pane or kept open. No plugin changes for this.
 - **Contrast:** text on a console surface is at least 4.5 to 1; the faint step is for labels of 10.5 px capitals and up, never for a value.
+- **Dropdowns (#981):** every select, in the hub, the console and every body, takes the `menu` tokens from one rule in `packages/ui/src/styles/index.css`: an opaque dark list, bright text (7 to 1 or more on its background), a muted placeholder row (4.5 to 1 or more), a lighter hovered row and a marked chosen one. Every window says `color-scheme: dark`. Where the WebView has the customizable select, the open list has the family's radius, a hairline border, a soft shadow, 32 px rows and a check mark on the chosen one. No file sets a select's colours.
 
 ## 5. The surfaces and their geometry
 

@@ -52,6 +52,15 @@ const field: CSSProperties = {
   color: 'inherit',
   font: 'inherit',
 }
+/** A select: its size and shape only; its colours come from the one select rule (the menu tokens). */
+const choose: CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  padding: '6px 10px',
+  border: '1px solid var(--wb-control-border)',
+  borderRadius: 12,
+  font: 'inherit',
+}
 const muted: CSSProperties = { color: 'var(--wb-text-muted)' }
 const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }
 const name: CSSProperties = {
@@ -357,7 +366,7 @@ export default function EchoWidget() {
       <Card title="Network">
         <select
           aria-label="Network adapter"
-          style={{ ...field, width: '100%' }}
+          style={{ ...choose, width: '100%' }}
           value={data.network.pinned ?? ''}
           disabled={pin.isPending || offline}
           onChange={(e) => {

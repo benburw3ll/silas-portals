@@ -7,3 +7,79 @@
 [data-wb-family] *::after {
   box-sizing: border-box;
 }
+
+/* Every window is dark: the WebView draws its own popups, scroll bars and pickers dark too. */
+[data-wb-family] {
+  color-scheme: dark;
+}
+
+/* The one rule for every select (#981): its colours come from the family's menu tokens, never a
+   file of its own, so an open list is opaque and dark with bright text wherever it opens. A file
+   sets only a select's size and shape (padding, border, radius, font). */
+[data-wb-family] select,
+[data-wb-family] option,
+[data-wb-family] optgroup {
+  background-color: var(--wb-menu-bg);
+  color: var(--wb-menu-text);
+}
+
+[data-wb-family] option:checked {
+  background-color: var(--wb-menu-chosen);
+}
+
+[data-wb-family] option:hover {
+  background-color: var(--wb-menu-hover);
+}
+
+/* A disabled row is muted, and a placeholder is one ("Category…": disabled, chosen until the
+   owner picks); so is a closed select that shows it. */
+[data-wb-family] option:disabled,
+[data-wb-family] select:has(> option:disabled:checked) {
+  color: var(--wb-menu-muted);
+}
+
+/* Where the WebView has the customizable select, the open list is drawn sleek: the family's
+   radius, a hairline border, a soft shadow, rows about 32 px tall and a check mark on the chosen
+   one. The keys and the screen reader stay a native select's. Elsewhere the dark list above
+   stands. */
+@supports (appearance: base-select) {
+  [data-wb-family] select,
+  [data-wb-family] select::picker(select) {
+    appearance: base-select;
+  }
+
+  [data-wb-family] select::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    border: 1px solid var(--wb-menu-border);
+    border-radius: var(--wb-control-radius);
+    background-color: var(--wb-menu-bg);
+    color: var(--wb-menu-text);
+    box-shadow: 0 10px 28px rgb(0 0 0 / 0.5);
+  }
+
+  [data-wb-family] select::picker-icon {
+    color: var(--wb-text-muted);
+  }
+
+  [data-wb-family] select option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    padding: 0 10px;
+    border-radius: calc(var(--wb-control-radius) - 2px);
+  }
+
+  [data-wb-family] select option:hover,
+  [data-wb-family] select option:focus-visible {
+    background-color: var(--wb-menu-hover);
+    outline: none;
+  }
+
+  [data-wb-family] select option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+    color: var(--wb-menu-text);
+  }
+}
