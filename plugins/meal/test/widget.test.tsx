@@ -191,7 +191,7 @@ const transfer = () => {
 }
 
 describe('the meal widget', () => {
-  it('shows the list in order: loose rows, a folder with its count, Supplements last, and the bar', async () => {
+  it('shows the list in order: loose rows, a folder with its count, Pins last, and the bar', async () => {
     show()
     // The first render waits for the widget's reads: on a busy CI runner that can pass 1 s.
     expect(await screen.findByRole('region', { name: 'Lunch box' }, { timeout: 5000 })).toBeTruthy()
@@ -204,20 +204,20 @@ describe('the meal widget', () => {
       'Frobnut rice (1 cup) on Wed',
       'Wibble soup (1 bowl) on Wed',
       'Glimmer juice (1 glass) on Wed',
-      'Tick all of Supplements on Wed',
+      'Tick all of Pins on Wed',
       'Vitamin Q (1 cap) on Wed',
     ])
     // The frame is a region of its own ("Meals"); under it, the folders in order.
     expect(named(screen.getAllByRole('region')).filter((n) => n !== 'Meals')).toEqual([
       'Lunch box',
-      'Supplements',
+      'Pins',
     ])
     expect(screen.queryByText('Spare folder')).toBeNull()
     // The folder's count, its numbers in the number face (#751); the words are not.
     const lunch = screen.getByRole('region', { name: 'Lunch box' })
     expect(nums(within(lunch).getByText(reads('1 of 3')))).toEqual(['1', '3'])
     expect(
-      within(screen.getByRole('region', { name: 'Supplements' })).getByText(reads('0 of 1')),
+      within(screen.getByRole('region', { name: 'Pins' })).getByText(reads('0 of 1')),
     ).toBeTruthy()
     // A loose food's name and amount, struck through once ticked.
     expect(screen.getByText('Quibble eggs').style.textDecoration).toBe('line-through')
@@ -287,7 +287,7 @@ describe('the meal widget', () => {
       })
     fireEvent.click(await screen.findByRole('button', { name: 'Tick all of Lunch box on Wed' }))
     await ticks(2)
-    fireEvent.click(screen.getByRole('button', { name: 'Tick all of Supplements on Wed' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Tick all of Pins on Wed' }))
     await ticks(3)
     expect(inputs(mock, 'meal.toggle')).toEqual([
       { day: 'Wed', id: 'b2', done: true },
@@ -444,7 +444,7 @@ describe('the meal widget', () => {
     expect(await screen.findAllByRole('button', { name: /^Zorbulon item number \d/ })).toHaveLength(
       8,
     )
-    expect(screen.getByRole('region', { name: 'Supplements' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Pins' })).toBeTruthy()
     // jsdom has no layout, so the check is on the styles: nothing sets a width or min-width over
     // 340 px, and text kept on one line ellipsizes. Measured in a browser for the PR as well.
     const fits = () => {

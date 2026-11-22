@@ -1,9 +1,9 @@
 // Meal's list in sections (ADR-0043) and its glance view (#388). The sections are the one way
 // the day's list is read: a loose food is a row of its own, a folder is gathered at its first
-// food, empty folders come last and the pins due last of all, as "Supplements"; the widget, the
+// food, empty folders come last and the pins due last of all, as "Pins"; the widget, the
 // scene and /meal all go through here, so they can't drift. Widget-safe: no Node, no React.
 import { COMPACT_STATE_TEXT, type DueGlance } from '@silas/sdk'
-import { PINS_HEADING, type Dashboard, type Day } from './contract.ts'
+import { PINS, type Dashboard, type Day } from './contract.ts'
 
 /** One section of a list: a loose item, or a folder with its items. */
 export type Section<T> = { kind: 'food'; item: T } | { kind: 'folder'; name: string; items: T[] }
@@ -46,10 +46,10 @@ export interface Item {
   row: Row
   done: boolean
 }
-/** A folder on a day (or the pins, as "Supplements"), with its count. */
+/** A folder on a day (or the pins, as "Pins"), with its count. */
 export interface Folder {
   kind: 'folder'
-  /** Unique among the sections: a folder named "Supplements" never meets the pins. */
+  /** Unique among the sections: the pins never meet a folder of their name. */
   key: string
   name: string
   pins: boolean
@@ -83,7 +83,7 @@ const folderOn = (name: string, pins: boolean, items: Item[]): Folder => {
 
 /**
  * The day's list: the foods due in order, loose ones as rows and folders in place with their
- * count, every empty folder after them, then the pins due as "Supplements".
+ * count, every empty folder after them, then the pins due as "Pins".
  */
 export function sectionsOn(data: Dashboard, day: Day): DaySection[] {
   const foods = data.foods.flatMap((r) => {
@@ -99,7 +99,7 @@ export function sectionsOn(data: Dashboard, day: Day): DaySection[] {
     const item = onDay(r, day)
     return item === null ? [] : [item]
   })
-  return pins.length === 0 ? list : [...list, folderOn(PINS_HEADING, true, pins)]
+  return pins.length === 0 ? list : [...list, folderOn(PINS, true, pins)]
 }
 
 /** The non-optional foods and pins due on a day, and how many of them are done. */

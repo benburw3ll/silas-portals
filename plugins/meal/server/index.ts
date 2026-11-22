@@ -28,7 +28,7 @@ import {
   history as historyAction,
   importPdf,
   move,
-  PINS_HEADING,
+  PINS,
   plan as planAction,
   recent,
   split as splitAction,
@@ -818,7 +818,7 @@ export function mealPlugin() {
           command,
           description: command === 'meal' ? "today's meal checklist" : 'the same as /meal',
           // The list in its sections: a folder's name as a heading, a loose food with none, the
-          // pins due last under "Supplements".
+          // pins due last under "Pins".
           run: async (_arg, ctx) => {
             const m = await mealDay(ctx)
             const all = [...m.foods, ...m.pins]
@@ -845,7 +845,7 @@ export function mealPlugin() {
                 )
               }
             }
-            if (m.pins.length > 0) out.push(`**${PINS_HEADING}**`, ...m.pins.map(line))
+            if (m.pins.length > 0) out.push(`**${PINS}**`, ...m.pins.map(line))
             return { text: out.join('\n') }
           },
         }),

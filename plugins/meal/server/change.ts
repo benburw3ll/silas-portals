@@ -8,7 +8,7 @@
 // folder ops' old names.
 import { ActionError } from '@silas/sdk'
 import type { z } from 'zod'
-import { PINS, PINS_HEADING, type changePlan } from '../contract.ts'
+import { PINS, type changePlan } from '../contract.ts'
 import { idsOf, newId, type Plan, type PlanFood, type PlanPin } from './plan.ts'
 import { textMatches } from './week.ts'
 
@@ -16,9 +16,6 @@ export type Change = z.output<typeof changePlan.input>['changes'][number]
 
 /** At most this many candidates go in an error, so it stays short. */
 const LIST = 30
-
-/** Names a folder can't take: the pins' headings. */
-const RESERVED = [PINS, PINS_HEADING]
 
 /** A food's names: its text, and "Folder: text" when it is in one. */
 export const namesOf = (f: PlanFood): string[] =>
@@ -167,6 +164,17 @@ export function applyChanges(
       throw new ActionError('exists', `The plan already has the ${what} "${name}".`, 409)
     }
   }
+  /** A folder name in use, or the pins' heading ("Pins" in the exports and on the list). */
+  const refuseFolderName = (others: readonly string[], name: string) => {
+    if (name.toLowerCase() === PINS.toLowerCase()) {
+      throw new ActionError(
+        'exists',
+        `"${PINS}" is the heading the pins are listed under, so no folder can take it.`,
+        409,
+      )
+    }
+    refuseTaken(others, name, 'folder')
+  }
   /** Two foods with one text in one folder, or both loose, could never be named apart again. */
   const refuseTwin = (into: string | undefined, text: string, self?: PlanFood) => {
     const twin = plan.foods.some(
@@ -228,9 +236,7 @@ export function applyChanges(
       case 'add_folder':
       case 'add_group': {
         const name = needFolder(change)
-        // The pins have their own heading ("Pins" in the exports, "Supplements" on the list), so
-        // a folder can't take either.
-        refuseTaken([...plan.folders, ...RESERVED], name, 'folder')
+        refuseFolderName(plan.folders, name)
         plan.folders.push(name)
         return `added the folder ${name}`
       }
@@ -238,7 +244,10 @@ export function applyChanges(
         const was = folder(needFolder(change))
         const name = need(change, 'text')
         // Its own name, in any case, is free: "breakfast" may become "Breakfast".
-        refuseTaken([...plan.folders.filter((x) => x !== was), ...RESERVED], name, 'folder')
+        refuseFolderName(
+          plan.folders.filter((x) => x !== was),
+          name,
+        )
         plan.folders = plan.folders.map((x) => (x === was ? name : x))
         for (const f of plan.foods) if (f.folder === was) f.folder = name
         return `renamed the folder ${was} to ${name}`

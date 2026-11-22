@@ -6,7 +6,7 @@
 // counts only, never a food.
 import { MAX_NUDGE_TEXT_CHARS, type PluginContext, type PortalKnows } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
-import type { Day } from '../contract.ts'
+import { PINS, type Day } from '../contract.ts'
 import { readPlan } from './plan.ts'
 import { checks, history, state } from './schema.ts'
 import {
@@ -57,7 +57,7 @@ export function untickedOf(
 
 /**
  * The reminder: a heading with the count, one line per unticked food in list order, the unticked
- * pins on one "Supplements:" line, and what ticks one. Within MAX_NUDGE_TEXT_CHARS: a longer list
+ * pins on one "Pins:" line, and what ticks one. Within MAX_NUDGE_TEXT_CHARS: a longer list
  * is cut from its end and says how many more there are.
  */
 export function reminderText(u: Unticked): string {
@@ -67,7 +67,7 @@ export function reminderText(u: Unticked): string {
     ...u.foods.map((e) => ({ text: `- ${e.text}`, holds: 1 })),
     ...(u.pins.length === 0
       ? []
-      : [{ text: `Supplements: ${u.pins.map((e) => e.text).join(', ')}`, holds: u.pins.length }]),
+      : [{ text: `${PINS}: ${u.pins.map((e) => e.text).join(', ')}`, holds: u.pins.length }]),
   ]
   const render = (n: number): string => {
     const more = lines.slice(n).reduce((sum, l) => sum + l.holds, 0)
