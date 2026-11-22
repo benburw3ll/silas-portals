@@ -114,6 +114,7 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     // The real service: with no link and no extension connected, it reaches no browser.
     browserClient: 'extension',
     browserPages: null,
+    browserStepMs: 0,
     ...overrides,
   }
 }

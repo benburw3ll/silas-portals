@@ -60,6 +60,8 @@ export interface Config {
   browserClient: 'extension' | 'fake' | 'fake-setup'
   /** The fake browser's folder of pages (a pages.json and its files); null for none. */
   browserPages: string | null
+  /** How long the fake-setup browser waits before each step the owner would take; 0 is at once. */
+  browserStepMs: number
 }
 
 export class ConfigError extends Error {
@@ -112,6 +114,7 @@ const Env = z.object({
   SILAS_SYNTHETIC_PORTALS: z.coerce.number().int().min(0).max(MAX_STAND_INS).default(0),
   SILAS_BROWSER: z.enum(['extension', 'fake', 'fake-setup']).default('extension'),
   SILAS_BROWSER_PAGES: z.string().trim().min(1).optional(),
+  SILAS_BROWSER_STEP_MS: z.coerce.number().int().min(0).max(60_000).default(0),
 })
 
 /** The settings file in the data home. */
@@ -308,6 +311,7 @@ export function loadConfig(
     syntheticPortals: e.SILAS_SYNTHETIC_PORTALS,
     browserClient: e.SILAS_BROWSER,
     browserPages: e.SILAS_BROWSER_PAGES ?? null,
+    browserStepMs: e.SILAS_BROWSER_STEP_MS,
   }
 }
 

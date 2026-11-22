@@ -161,14 +161,27 @@ export function browserLinkRoutes(deps: {
   }
   const answer = async (c: Context<{ Variables: AuthVariables }>) =>
     c.json(await view(sitesOf(c) ?? [], c.get('auth').scopes.includes(ADMIN)))
+  // One change to the link at a time. Two links at once (the hub's card and a body, or two
+  // windows) would each revoke the other's token and could leave a link the extension can never
+  // use; a failed one would unlink the other's.
+  let turn: Promise<void> = Promise.resolve()
+  const inTurn = (act: () => Promise<void>): Promise<void> => {
+    const mine = turn.then(act)
+    turn = mine.catch(() => undefined)
+    return mine
+  }
   r.get('/', answer)
   r.post('/', async (c) => {
     // The Set-up's Connect links once; a link already made stays, with its token.
-    if (!(await link.status()).linked) await link.link()
+    await inTurn(async () => {
+      if (!(await link.status()).linked) await link.link()
+    })
     return answer(c)
   })
   r.delete('/', requireScope(ADMIN), async (c) => {
-    await link.unlink()
+    await inTurn(async () => {
+      await link.unlink()
+    })
     return answer(c)
   })
   // Opens core's own guide page (ADR-0053): nothing a caller gives is passed on but the browser.

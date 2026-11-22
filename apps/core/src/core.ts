@@ -350,7 +350,9 @@ async function startLocked(
         dir: config.browserPages,
         log,
         drawnSites,
-        ...(config.browserClient === 'fake-setup' ? { setup: { linked } } : {}),
+        ...(config.browserClient === 'fake-setup'
+          ? { setup: { linked, stepMs: config.browserStepMs } }
+          : {}),
       })
       browser = fake
       launcher = fakeLauncher(() => {

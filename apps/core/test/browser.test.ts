@@ -608,12 +608,20 @@ describe('a portal’s Set-up through /v1/browser-link (ADR-0053)', () => {
       platform: 'win32',
     })
     const opened: string[] = []
+    let links = 0
+    const counted = {
+      ...link,
+      link: () => {
+        links += 1
+        return link.link()
+      },
+    }
     const t = await testApp({
       plugins: [portalWith('shop', [HOST]), portalWith('plain')],
       browser: {
         service,
         source: service,
-        link,
+        link: counted,
         launcher: fakeLauncher((b) => opened.push(b)),
       },
     })
@@ -634,7 +642,11 @@ describe('a portal’s Set-up through /v1/browser-link (ADR-0053)', () => {
     expect((await call('POST', '/guide', {})).status).toBe(409)
 
     // Connect: link, open the guide in the browser the owner picked, ask for the store's page.
-    expect(await (await call('POST', '')).json()).toMatchObject({ linked: true })
+    // Two presses at once link once: a second link would revoke the first one's token.
+    const [pressed, again] = await Promise.all([call('POST', ''), call('POST', '')])
+    expect(await pressed.json()).toMatchObject({ linked: true })
+    expect(await again.json()).toMatchObject({ linked: true })
+    expect(links).toBe(1)
     const guide = await readFile(guidePath(home), 'utf8')
     expect(guide).toContain(`<code id="folder">${join(home, 'browser', 'extension')}</code>`)
     expect(guide).not.toContain('example-tok_')
@@ -700,8 +712,8 @@ describe('the launcher (ADR-0053)', () => {
   const chrome = 'C:\\Example\\Chrome\\Application\\chrome.exe'
   const edge = 'C:\\Example\\Edge\\Application\\msedge.exe'
 
-  /** A fake reg.exe, tasklist.exe and Explorer: Chrome the default, Edge not running. */
-  function machine(opts: { edgeStarts: boolean }) {
+  /** A fake reg.exe, process list and Explorer: Chrome the default, Edge not running. */
+  function machine(opts: { edgeStarts: boolean; otherEdge?: boolean }) {
     const calls: [string, string[]][] = []
     let edgeUp = false
     const run: ProcessRunner = (file, args) => {
@@ -719,10 +731,13 @@ describe('the launcher (ADR-0053)', () => {
         }
         return Promise.reject(new Error('The system was unable to find the specified key.'))
       }
-      if (file === 'tasklist.exe') {
-        return Promise.resolve(
-          edgeUp ? '"msedge.exe","4242","Console","1","90,000 K"\r\n' : 'INFO: No tasks.\r\n',
-        )
+      if (file === 'powershell.exe') {
+        // Each running process's path: a test browser of the same name sits elsewhere.
+        const paths = [
+          ...(opts.otherEdge === true ? ['C:\\Example\\Test\\msedge.exe'] : []),
+          ...(edgeUp ? [edge] : []),
+        ]
+        return Promise.resolve(paths.map((p) => `${p}\r\n`).join(''))
       }
       if (file === 'explorer.exe' && args[0] === edge && opts.edgeStarts) edgeUp = true
       // Explorer answers 1 even when it worked.
@@ -736,7 +751,7 @@ describe('the launcher (ADR-0053)', () => {
       platform: 'win32',
     })
     /** What it started: anything but the registry and the process list. */
-    const started = () => calls.filter(([f]) => f !== 'reg.exe' && f !== 'tasklist.exe')
+    const started = () => calls.filter(([f]) => f !== 'reg.exe' && f !== 'powershell.exe')
     return { launcher, calls, started }
   }
 
@@ -754,11 +769,18 @@ describe('the launcher (ADR-0053)', () => {
     ])
     // It looked for Edge's process before running the exe, which only hands the page over.
     const exeAt = m.calls.findIndex(([f]) => f === edge)
-    expect(m.calls.slice(0, exeAt).some(([f]) => f === 'tasklist.exe')).toBe(true)
+    expect(m.calls.slice(0, exeAt).some(([f]) => f === 'powershell.exe')).toBe(true)
     // Only the guide's path or address, or a browser's exe for Explorer, is ever passed.
-    for (const [, args] of m.calls.filter(([f]) => f !== 'reg.exe' && f !== 'tasklist.exe')) {
+    for (const [, args] of m.calls.filter(([f]) => f !== 'reg.exe' && f !== 'powershell.exe')) {
       expect([guide, pathToFileURL(guide).href, edge, chrome]).toEqual(expect.arrayContaining(args))
     }
+  })
+
+  it('does not take a process that only shares the name for the browser', async () => {
+    const m = machine({ edgeStarts: false, otherEdge: true })
+    expect(await m.launcher.openGuide('edge')).toBeNull()
+    // Explorer was asked to start the owner's Edge; core never ran its exe.
+    expect(m.started()).toEqual([['explorer.exe', [edge]]])
   })
 
   it('opens nothing when the browser never shows its process, or off Windows', async () => {

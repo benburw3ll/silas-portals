@@ -10,9 +10,11 @@
 //   - for the default browser, when it is Chrome or Edge: `explorer.exe <guide>`. Explorer starts
 //     it, so the browser is never core's child (core runs in a job that ends its children);
 //   - for the other one (the owner asked for it): when it isn't running, `explorer.exe <exe>`
-//     first, then wait for its process (tasklist.exe, up to 10 s); then `<exe> <file URL of the
-//     guide>`, which only hands the page to the running browser and exits. Never started as
-//     core's child: with no process after the wait, nothing is opened.
+//     first, then wait for its process (up to 10 s); then `<exe> <file URL of the guide>`,
+//     which only hands the page to the running browser and exits. Never started as core's
+//     child: with no process after the wait, nothing is opened. "Running" is a live process
+//     whose path is that very exe (powershell.exe, Get-Process): one that only shares the name
+//     (a test browser, another user's) can take no hand-over, so it doesn't count.
 // Elsewhere it reports nothing installed. Dev and tests use a fake (fakeLauncher).
 import { execFile } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
@@ -40,6 +42,12 @@ export const NO_LAUNCHER: BrowserLauncher = {
 const IMAGE: Readonly<Record<LinkBrowser, string>> = Object.freeze({
   chrome: 'chrome.exe',
   edge: 'msedge.exe',
+})
+
+/** Each browser's process list, by path: a fixed command, nothing of a caller's in it. */
+const PROCESS_PATHS: Readonly<Record<LinkBrowser, string>> = Object.freeze({
+  chrome: 'Get-Process -Name chrome -ErrorAction SilentlyContinue | ForEach-Object Path',
+  edge: 'Get-Process -Name msedge -ErrorAction SilentlyContinue | ForEach-Object Path',
 })
 
 const APP_PATHS = 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths'
@@ -116,16 +124,19 @@ export function windowsLauncher(opts: {
     return null
   }
 
-  const running = async (browser: LinkBrowser): Promise<boolean> => {
-    const image = IMAGE[browser]
-    const out = await run('tasklist.exe', [
-      '/FI',
-      `IMAGENAME eq ${image}`,
-      '/FO',
-      'CSV',
-      '/NH',
+  /**
+   * Whether the owner's own `browser` runs: a live process whose path is `exe`. Handed the page
+   * with none, `exe` would become the browser itself, and core's child.
+   */
+  const running = async (browser: LinkBrowser, exe: string): Promise<boolean> => {
+    const out = await run('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      PROCESS_PATHS[browser],
     ]).catch(() => '')
-    return out.toLowerCase().includes(`"${image}"`)
+    const want = exe.toLowerCase()
+    return out.split(/\r?\n/).some((line) => line.trim().toLowerCase() === want)
   }
 
   /** Explorer's exit code says nothing (it answers 1 when it worked), so it is not read. */
@@ -160,12 +171,12 @@ export function windowsLauncher(opts: {
     }
     const exe = await exePath(target)
     if (exe === null) return null
-    if (!(await running(target))) {
+    if (!(await running(target, exe))) {
       await explorer(exe)
       let up = false
       for (let waited = 0; waited < START_WAIT_MS && !up; waited += POLL_MS) {
         await sleep(POLL_MS)
-        up = await running(target)
+        up = await running(target, exe)
       }
       // Run now, the exe would be the browser itself, and core's child: nothing is opened.
       if (!up) return null

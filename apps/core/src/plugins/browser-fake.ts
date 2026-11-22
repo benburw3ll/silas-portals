@@ -42,6 +42,8 @@ interface Walk {
   loaded: boolean
   allowed: Set<string>
   opening: string | null
+  /** How long each step the owner would take waits, so the screens between can be seen. */
+  stepMs: number
 }
 
 export class FakeBrowser implements BrowserSource {
@@ -58,7 +60,7 @@ export class FakeBrowser implements BrowserSource {
     now?: () => Date
     drawnSites?: readonly string[]
     /** Start not linked and walk the Set-up (SILAS_BROWSER=fake-setup). */
-    setup?: { linked: () => boolean }
+    setup?: { linked: () => boolean; stepMs?: number }
   }) {
     this.#dir = opts.dir
     this.#log = opts.log.child({ part: 'browser-fake' })
@@ -67,7 +69,19 @@ export class FakeBrowser implements BrowserSource {
     this.#walk =
       opts.setup === undefined
         ? null
-        : { linked: opts.setup.linked, loaded: false, allowed: new Set(), opening: null }
+        : {
+            linked: opts.setup.linked,
+            loaded: false,
+            allowed: new Set(),
+            opening: null,
+            stepMs: opts.setup.stepMs ?? 0,
+          }
+  }
+
+  /** Runs a step the owner would take: at once, or after the walk's wait. */
+  #step(w: Walk, act: () => void): void {
+    if (w.stepMs <= 0) act()
+    else setTimeout(act, w.stepMs).unref()
   }
 
   /** Whether the fake extension is connected: always, unless walking the Set-up. */
@@ -97,10 +111,13 @@ export class FakeBrowser implements BrowserSource {
   extensionLoaded(): void {
     const w = this.#walk
     if (w?.linked() !== true) return
-    w.loaded = true
-    if (w.opening !== null) w.allowed.add(w.opening)
-    w.opening = null
-    this.#log.info({}, 'fake extension connected')
+    this.#step(w, () => {
+      w.loaded = true
+      this.#log.info({}, 'fake extension connected')
+      // Its page opens on the waiting site, and the owner presses Allow there.
+      const host = w.opening
+      if (host !== null) this.#step(w, () => this.#allow(w, host))
+    })
   }
 
   open(host: string): OpenResult {
@@ -110,10 +127,15 @@ export class FakeBrowser implements BrowserSource {
       w.opening = host
       return 'waiting'
     }
-    // Its page opened, and the owner pressed Allow there.
-    w.allowed.add(host)
-    w.opening = null
+    // Its page opened, and the owner presses Allow there.
+    w.opening = host
+    this.#step(w, () => this.#allow(w, host))
     return 'sent'
+  }
+
+  #allow(w: Walk, host: string): void {
+    w.allowed.add(host)
+    if (w.opening === host) w.opening = null
   }
 
   forPlugin(

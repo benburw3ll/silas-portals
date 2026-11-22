@@ -39,6 +39,7 @@ describe('loadConfig', () => {
       syntheticPortals: 0,
       browserClient: 'extension',
       browserPages: null,
+      browserStepMs: 0,
     })
   })
 
