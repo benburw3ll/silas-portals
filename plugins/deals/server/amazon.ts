@@ -13,8 +13,8 @@ import { dropPurchase, knownRefs, notePurchase } from './staples.ts'
 const LIMIT = 200
 /**
  * How many days back every sync reads again. An order line can be cancelled after it was noted
- * (Amazon's cancellation email moves it from Ordered to Cancelled, ADR-0047), so the lines of
- * these days are read again and a cancelled one is taken back.
+ * (the next export, or a later read of the owner's browser, says Cancelled; ADR-0051), so the
+ * lines of these days are read again and a cancelled one is taken back.
  */
 const RECHECK_DAYS = 90
 const DAY_MS = 86_400_000
