@@ -26,6 +26,17 @@ const TilesShow = z.object({
 })
 type TilesShow = z.infer<typeof TilesShow>
 
+/**
+ * Core's words for one of its own changes (#293: an automation's summary, its dry run and what it
+ * still needs; #1054: a rule as it is and as it would be), or why it can't be saved. Built by
+ * core from the item's exact input, never from Silas's answer.
+ */
+const TextShow = z.object({
+  lines: z.array(z.string()),
+  problem: z.string().optional(),
+})
+type TextShow = z.infer<typeof TextShow>
+
 /** What each mark says beside its tile. */
 export const TILE_MARKS = {
   new: 'new',
@@ -43,8 +54,10 @@ export const PlanItem = z.object({
   action: z.string(),
   label: z.string(),
   input: z.unknown(),
+  /** The portal's own line for what the input would change (#992): a task's title for its id. */
+  line: z.string().optional().catch(undefined),
   // A picture this page doesn't know reads as none: the item shows its input's rows.
-  show: TilesShow.optional().catch(undefined),
+  show: z.union([TilesShow, TextShow]).optional().catch(undefined),
   /** It already ran before the list was made: shown, never saved again. */
   done: z.literal(true).optional(),
 })
@@ -285,20 +298,44 @@ function Tiles({ show }: { show: TilesShow }) {
   )
 }
 
-/** An item's input, every field shown: a long value wraps and is never cut. */
+/** Core's words for a change, a line each, and in amber why it can't be saved. */
+function Words({ show }: { show: TextShow }) {
+  return (
+    <div className={styles.words}>
+      {show.lines.map((line, i) => (
+        <p key={i}>{line}</p>
+      ))}
+      {show.problem !== undefined && (
+        <p className={styles.waits} role="alert">
+          {show.problem}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * What an item would change, then its input, every field shown: a long value wraps and is never
+ * cut. The words above the rows are core's or the portal's; the rows are what runs.
+ */
 function ItemInput({ item }: { item: PlanItem }) {
   // The tiles read better as tiles than as rows of ids; they are the same list.
-  if (item.show !== undefined) return <Tiles show={item.show} />
+  if (item.show !== undefined && 'tiles' in item.show) return <Tiles show={item.show} />
   const rows = inputRows(item.input)
-  if (rows.length === 0) return null
   return (
-    <dl className={styles.input}>
-      {rows.map((row, i) => (
-        <div key={i} className={styles.inputRow} style={{ paddingLeft: row.depth * 14 }}>
-          <dt>{row.field}:</dt>
-          {row.value !== null && <dd>{row.value}</dd>}
-        </div>
-      ))}
-    </dl>
+    <>
+      {item.line !== undefined && <p className={styles.itemLine}>{item.line}</p>}
+      {item.show !== undefined && <Words show={item.show} />}
+      {rows.length > 0 && (
+        <dl className={styles.input}>
+          {rows.map((row, i) => (
+            <div key={i} className={styles.inputRow} style={{ paddingLeft: row.depth * 14 }}>
+              <dt>{row.field}:</dt>
+              {row.value !== null && <dd>{row.value}</dd>}
+            </div>
+          ))}
+        </dl>
+      )}
+    </>
   )
 }

@@ -23,13 +23,19 @@ import { FindingsStore } from './findings/store.ts'
 import { ProposalStore } from './proposals/store.ts'
 import { AssistantActions, type ListedLight } from './assistant/actions.ts'
 import { desktopPlanHooks, desktopTools } from './assistant/desktop.ts'
-import { ASSISTANT_PLUGIN } from './assistant/prompt.ts'
-import { Plans } from './confirm/plan.ts'
+import { ASSISTANT_PLUGIN, AUTOMATIONS_ACTION, RULES_ACTION } from './assistant/prompt.ts'
+import { ownOf, Plans } from './confirm/plan.ts'
+import { CatalogService } from './catalog/service.ts'
+import {
+  automationPlanHooks,
+  registerAutomationChange,
+  type AutomationChanges,
+} from './assistant/automation-change.ts'
 import { nudgeViews } from './http/routes/nudges.ts'
 import { Assistant, type Channel } from './assistant/assistant.ts'
 import { ChatMemory } from './assistant/memory.ts'
 import { AssistantStore } from './assistant/store.ts'
-import { registerRuleChange } from './assistant/rule-change.ts'
+import { registerRuleChange, rulePlanHooks } from './assistant/rule-change.ts'
 import { ConfirmService } from './confirm/service.ts'
 import type { TelegramClient } from './telegram/client.ts'
 import { PluginCommands } from './telegram/commands.ts'
@@ -105,7 +111,7 @@ import { PortalSwitches, watchSwitches } from './plugins/switches.ts'
 import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
 import { Scrubber } from './secrets/scrubber.ts'
 import { SecretStore } from './secrets/store.ts'
-import { dayKey } from './time.ts'
+import { clockTime, dayKey } from './time.ts'
 import { API_VERSION, APP_VERSION, BUILD, DEV_BUILD, type BuildInfo } from './version.ts'
 
 /** Incoming event-socket messages are small subscribe/unsubscribe requests. */
@@ -419,6 +425,15 @@ async function startLocked(
       owner: async () => (await telegramStore.get()).chatId,
     })
     registerRuleChange(confirms, assistantStore, log)
+    // An automation the owner asks Silas for (#293): the engine and `may`, read at call time.
+    // Its question's Confirm and a plan's Save both end in the one apply step.
+    const automationChanges: AutomationChanges = {
+      engine: () => automations,
+      mayFor: (name) => plugins.mayFor(name),
+      clock: (at) => clockTime(at, timeZone(), new Date()),
+      log,
+    }
+    registerAutomationChange(confirms, automationChanges)
     // Each nudge's message is a hidden alert (#145, ADR-0033), its presses answered by the engine.
     const nudgeDefs = nudgeAlerts(
       registry.plugins,
@@ -511,6 +526,15 @@ async function startLocked(
           automations: {
             engine: () => automations,
             mayFor: (name) => plugins.mayFor(name),
+            // What an automation may name (#291), as the hub's route reads it.
+            catalog: () =>
+              new CatalogService({
+                registry,
+                statuses: () => assistant.portals.all(),
+                mayFor: (name) => plugins.mayFor(name),
+                engine: automations,
+              }).catalog(),
+            changes: { confirms, deps: automationChanges },
           },
           // Reads only (#671): the tools file a proposal and never reach the masters' writes.
           lightRules: {
@@ -683,6 +707,13 @@ async function startLocked(
       noted: (chat, what, lines) =>
         assistant.notePlan(chat.channel as Channel, chat.chat, what, lines),
       ...desktopPlanHooks(desktop),
+      // A portal's own line for a held call (#992), so an input that is only an id can be read.
+      describe: (action, input) => plugins.describe(action, input),
+      // A rule's change and an automation's are applied by the Save itself (#1054, #293).
+      own: ownOf(
+        rulePlanHooks(RULES_ACTION, assistantStore, log),
+        automationPlanHooks(AUTOMATIONS_ACTION, automationChanges),
+      ),
     })
     assistant = new Assistant({
       store: assistantStore,

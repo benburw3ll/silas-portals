@@ -18,9 +18,10 @@ import todoPlugin from '../../../plugins/todo/server/index.ts'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
 import { DESKTOP_PLAN_CHAT } from '../src/assistant/actions.ts'
 import { PLAN_LINE } from '../src/assistant/prompt.ts'
+import { RULE_STALE } from '../src/assistant/rule-change.ts'
 import { planPortals } from '../src/assistant/select.ts'
 import { heldPayload } from '../src/confirm/held.ts'
-import { DONE_LINE, NEVER_LINE, Plans, WAITS_LINE, type Plan } from '../src/confirm/plan.ts'
+import { DONE_LINE, NEVER_LINE, Plans, type Plan } from '../src/confirm/plan.ts'
 import { CONFIRM_TTL_MS, ConfirmStore } from '../src/confirm/store.ts'
 import { toolName } from '../src/plugins/tools.ts'
 import { silentLogger, testApp, type TestApp } from './helpers.ts'
@@ -401,22 +402,116 @@ describe('/v1/commands/plan (#975)', () => {
     expect(JSON.stringify(t.assistant.store.get().rules)).not.toContain('Keep the blorp fed.')
   })
 
-  it('says a rule change still waits, never that it is done', async () => {
+  /** A test app with one invented rule, and the number the list gives it. */
+  async function withRule(replies: FakeReply[]) {
     const t = await testApp({
       plugins: [zorb],
-      respond: script(
-        { content: [use('assistant.rules', { action: 'remove', id: '1' })] },
-        { text: 'One change is on the list.' },
-      ),
+      respond: () => replies.shift() ?? { text: 'Listed.' },
     })
     await t.host.call('assistant.rules', { action: 'add', text: 'Keep the zorbulon dim.' })
+    const rules = t.assistant.store.get().rules
+    const rule = rules.find((r) => r.text === 'Keep the zorbulon dim.')
+    return { t, id: rule?.id ?? '', n: rules.findIndex((r) => r === rule) + 1 }
+  }
+
+  it('changes a rule on the plan’s Save, with no second question (#1054)', async () => {
+    const replies: FakeReply[] = []
+    const { t, n } = await withRule(replies)
+    replies.push(
+      {
+        content: [
+          use('assistant.rules', {
+            action: 'edit',
+            id: String(n),
+            text: 'Keep the zorbulon bright.',
+          }),
+        ],
+      },
+      { text: 'One change is on the list.' },
+    )
+    const p = await prompt(t)
+    const { plan } = await p.plan('Change the rule about the zorbulon.')
+    // The item says what the rule is and what it becomes, in core's words.
+    expect(plan?.items).toMatchObject([
+      {
+        n: 1,
+        action: 'assistant.rules',
+        show: {
+          lines: [`Change rule ${String(n)}: Keep the zorbulon dim. → Keep the zorbulon bright.`],
+        },
+      },
+    ])
+    expect(JSON.stringify(t.assistant.store.get().rules)).not.toContain('bright')
+    const res = await p.run(plan?.id ?? 0, [1])
+    expect(await res.json()).toEqual({
+      results: [{ n: 1, ok: true, message: `Rule ${String(n)} changed.` }],
+    })
+    expect(JSON.stringify(t.assistant.store.get().rules)).toContain('Keep the zorbulon bright.')
+    // The Save was the owner's one OK: no question waits on another door.
+    expect(await t.confirms.pendingForHub()).toEqual([])
+  })
+
+  it('leaves a rule that changed since the list was made, and says why (#1054)', async () => {
+    const replies: FakeReply[] = []
+    const { t, id, n } = await withRule(replies)
+    replies.push(
+      { content: [use('assistant.rules', { action: 'remove', id: String(n) })] },
+      { text: 'One change is on the list.' },
+    )
     const p = await prompt(t)
     const { plan } = await p.plan('Drop the rule about the zorbulon.')
+    await t.assistant.store.editRule(id, 'Keep the zorbulon off.')
     const res = await p.run(plan?.id ?? 0, [1])
-    expect(await res.json()).toEqual({ results: [{ n: 1, ok: true, message: WAITS_LINE }] })
-    // The rule is still there: only its own Confirm removes it.
-    const rules = await t.host.call('assistant.rules', { action: 'list' })
-    expect(JSON.stringify(rules)).toContain('Keep the zorbulon dim.')
+    expect(await res.json()).toEqual({ results: [{ n: 1, ok: false, message: RULE_STALE }] })
+    expect(JSON.stringify(t.assistant.store.get().rules)).toContain('Keep the zorbulon off.')
+  })
+
+  it('says what an item changes when its input is only an id (#992)', async () => {
+    // A portal whose `describe` fails: its item is listed all the same, with no line.
+    const broken = definePlugin({
+      manifest: defineManifest({
+        id: 'glim',
+        name: 'Example Glim',
+        version: '0.1.0',
+        description: 'An invented portal.',
+        apiVersion: SDK_API_VERSION,
+      }),
+      actions: [
+        implement(
+          defineAction({
+            name: 'glim.dim',
+            label: 'Dim a glim',
+            description: 'Dims one glim.',
+            input: z.object({ id: z.string() }),
+            output: z.object({ ok: z.boolean() }),
+            mutates: true,
+          }),
+          () => ({ ok: true }),
+          {
+            describe: () => {
+              throw new Error('no glim to read')
+            },
+          },
+        ),
+      ],
+    })
+    const replies: FakeReply[] = []
+    const t = await testApp({
+      plugins: [todoPlugin, broken],
+      respond: () => replies.shift() ?? { text: 'Listed.' },
+    })
+    const added = await t.host.call('todo.add', { title: 'Feed the blorp' })
+    const id = (added as { output: { id: string } }).output.id
+    replies.push(
+      { content: [use('todo.remove', { id }), use('glim.dim', { id: 'g1' })] },
+      { text: 'Two changes are on the list.' },
+    )
+    const { plan } = await (await prompt(t)).plan('Drop the blorp task and dim the glim.')
+    expect(plan?.items).toMatchObject([
+      { n: 1, action: 'todo.remove', line: 'Feed the blorp', input: { id } },
+      { n: 2, action: 'glim.dim', input: { id: 'g1' } },
+    ])
+    expect(plan?.items[1]).not.toHaveProperty('line')
   })
 })
 

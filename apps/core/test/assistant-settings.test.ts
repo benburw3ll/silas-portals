@@ -504,7 +504,7 @@ describe('the coach prompt (#144)', () => {
     expect(text).toContain('suggest it as a proposal with assistant_propose')
     // The explicit path and the inbox stay apart (#148).
     expect(text).toContain(
-      'a rule Sam asks for ("from now on …") is saved with assistant_rules, and an automation Sam asks for is made the explicit way, never with assistant_propose',
+      'a rule Sam asks for ("from now on …") is saved with assistant_rules, and an automation Sam asks for is never filed with assistant_propose either',
     )
     expect(text).toContain('Use assistant_propose only for what you think of yourself')
     // With the propose tool off, both of its lines go.

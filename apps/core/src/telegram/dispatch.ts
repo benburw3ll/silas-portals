@@ -34,6 +34,7 @@ import { cancelText, earlyEndText, type HeldCall, type ToolRun } from '../assist
 import { HELD_KIND, heldLines, heldPayload } from '../confirm/held.ts'
 import {
   PLAN_KIND,
+  PlanText,
   type Plan,
   type PlanChat,
   type PlanItem,
@@ -127,10 +128,23 @@ export const PLAN_TOO_LONG =
   'Too long to show whole in one message, so it has no Save here: tell me what to leave out, or cancel it.'
 export const PLAN_CANCELLED_AFTER = '✖ Cancelled. Nothing more was saved.'
 
+const cutTo = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max)}…` : s)
+
+/**
+ * An item's line. One of core's own (a rule's change, an automation's: #1054, #293) reads as
+ * core's words for it, a problem first, in place of an input that is a spec or an id. Any other
+ * shows its portal's line when it has one (#992: a task's title), then its input, which stays.
+ */
 const planItemLine = (i: PlanItem, max: number): string => {
-  const input = JSON.stringify(i.input ?? {})
-  const shown = input.length > max ? `${input.slice(0, max)}…` : input
-  const what = `${esc(i.portalName)} · ${esc(i.label)} <code>${esc(shown)}</code>`
+  const head = `${esc(i.portalName)} · ${esc(i.label)}`
+  const text = PlanText.safeParse(i.show).data
+  let what: string
+  if (text !== undefined) {
+    what = `${head}: ${esc(cutTo(text.problem ?? text.lines.join(' · '), max * 3))}`
+  } else {
+    const line = i.line === undefined ? '' : ` ${esc(cutTo(i.line, max))}`
+    what = `${head}${line} <code>${esc(cutTo(JSON.stringify(i.input ?? {}), max))}</code>`
+  }
   return i.done === true ? `${String(i.n)}. ✅ ${what} (already done)` : `${String(i.n)}. ${what}`
 }
 
