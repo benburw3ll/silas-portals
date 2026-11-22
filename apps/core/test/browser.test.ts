@@ -155,6 +155,24 @@ describe('ctx.browser through the extension', () => {
     expect(await codeOf(t.browser.get(`https://${HOST}/63`))).toBe('ok')
   })
 
+  it('tells an extension older than the staged one to reload itself', () => {
+    const sent: ToExtension[] = []
+    const service = new BrowserService({
+      log: pino({ level: 'silent' }),
+      linked: () => true,
+      stagedVersion: '0.2.0',
+    })
+    const hello = (version: string) => {
+      service
+        .attach({ send: (m) => sent.push(m), close: () => undefined })
+        .receive(JSON.stringify({ type: 'hello', version, allowed: [], paused: false }))
+    }
+    hello('0.2.0')
+    expect(sent).toEqual([])
+    hello('0.1.9')
+    expect(sent).toEqual([{ type: 'reload' }])
+  })
+
   it('keeps the count across a restart, from the audit', async () => {
     const now = Date.parse('2026-01-01T09:00:00.000Z')
     const past = Array.from({ length: PACE.perHour }, (_, i) => now - 60_000 + i)
