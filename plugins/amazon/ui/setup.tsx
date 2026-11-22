@@ -7,6 +7,8 @@
 // starts by itself once. Under them, the orders switch's note while it is off (OrdersSwitchNote:
 // here during Set-up, at the top of the body after it), and the export for the orders from before. Orders are read from Amazon's own list once the owner turns on drawn
 // reading for the store in the Silas extension (ADR-0052); without it they come from the export.
+// While the owner paused the extension, PausedNote says so above everything and no read starts
+// by itself (#1031).
 import {
   CONNECT_LAST,
   CONNECT_STEPS,
@@ -79,8 +81,8 @@ export const SETUP_STEPS = [
 ] as const
 export type SetupStep = (typeof SETUP_STEPS)[number][0]
 
-/** How often the overview is read again while Set-up waits on the browser. */
-export const SETUP_POLL_MS = 2_000
+/** How often the overview is read again while the body waits on the browser (waitsOnBrowser). */
+export const WAIT_POLL_MS = 2_000
 
 /** Whether the portal is still needs-setup: nothing imported and nothing read. */
 export const needsSetup = (data: Overview): boolean =>
@@ -102,11 +104,40 @@ export function stepLine(data: Overview): string {
   return `Step ${String(at + 1)} of ${String(SETUP_STEPS.length)}: ${SETUP_STEPS[at]?.[1] ?? ''}`
 }
 
-/** Whether Set-up waits on the browser now, so the body reads again every 2 s. */
+/** Whether Set-up waits on the browser now (the extension loaded, the store allowed). */
 export const setupWaits = (data: Overview): boolean => {
   if (!needsSetup(data)) return false
   const step = setupStep(data)
   return step === 'connect' || step === 'allow'
+}
+
+/** Whether the owner paused the Silas extension: nothing is read until they resume it (#1031). */
+export const readingPaused = (data: Overview): boolean => data.source.linked && data.source.paused
+
+/**
+ * Whether the body waits on something only the browser says, so it reads the overview again
+ * every 2 s: Set-up's steps there, or the owner's Resume while paused. The extension announces
+ * no event.
+ */
+export const waitsOnBrowser = (data: Overview): boolean => setupWaits(data) || readingPaused(data)
+
+/**
+ * Whether the body reads the orders by itself, once (#1031): past Set-up, the store allowed,
+ * drawn reading on for it (by any path, the extension's own page too), reading not paused, the
+ * browser open, nothing Amazon wants first, and the orders list never read.
+ */
+export function ordersReadDue(data: Overview): boolean {
+  const s = data.source
+  return (
+    !needsSetup(data) &&
+    s.linked &&
+    !s.away &&
+    s.allowed &&
+    s.drawn &&
+    !s.paused &&
+    s.ordersAt === null &&
+    s.attention === null
+  )
 }
 
 /** The store's name without "www.", when it is one of Amazon's. */
@@ -241,17 +272,22 @@ function LoadSteps(props: {
   )
 }
 
-/** The first read: once by itself when the store is allowed, then Read again after a stop. */
+/**
+ * The first read: once by itself when the store is allowed, then Read again after a stop. Not
+ * while the extension is paused: the paused note says so, and the read starts once it resumes.
+ */
 function FirstRead({ data, host }: { data: Overview; host: string | null }) {
   const run = useAction(refresh, { invalidates: [overview, arriving] })
   const fired = useRef(false)
   const attention = data.source.attention
+  const paused = data.source.paused
   useEffect(() => {
     // Once per mount: a failure shows its words and waits for Read again, never a loop.
-    if (fired.current || attention !== null) return
+    if (fired.current || attention !== null || paused) return
     fired.current = true
     run.mutate({})
-  }, [attention, run])
+  }, [attention, paused, run])
+  if (paused && run.isIdle) return null
   const note = run.error?.message ?? run.data?.note ?? null
   const signIn = attention === 'Sign in to Amazon in your browser'
   const again = (primary: boolean) => (
@@ -319,17 +355,50 @@ const noteBox: CSSProperties = {
   gap: 6,
 }
 
+/** The orders' first read by itself, once it started: under way, or the stop's words (#1031). */
+function OrdersReadLine({
+  run,
+  attention,
+}: {
+  run: ReturnType<typeof useAction<typeof refresh>>
+  attention: Overview['source']['attention']
+}) {
+  if (run.isIdle) return null
+  if (run.isPending) {
+    return (
+      <p style={{ ...muted, margin: 0 }} aria-live="polite">
+        Reading your orders for the first time…
+      </p>
+    )
+  }
+  // A read that got the list says nothing more; what Amazon wants is the state line's to say.
+  const note =
+    run.error?.message ??
+    (run.data?.source.ordersAt === null && attention === null ? run.data.note : null)
+  return note === null ? null : (
+    <p style={{ margin: 0 }} role="alert">
+      {note}
+    </p>
+  )
+}
+
 /**
  * While drawn reading is off for an allowed store: why Arriving and Orders stay empty, and the
  * way to the switch (ADR-0052). In Set-up it sits under the steps; once the portal has read
  * something it sits at the top of the body, where the owner looks for their orders. After the
- * press it watches the link for the switch, then reads the orders once by itself.
+ * press it watches the link for the switch, then reads the orders once by itself. Not while the
+ * extension is paused: one note at a time, and the paused one comes first (#1031).
+ *
+ * At the top of the body it also reads the orders by itself, once per mount, whenever the switch
+ * is on by any path (the extension's own page, say) and the list was never read (ordersReadDue),
+ * sharing the one guard with its own watch so the two never read at once.
  */
 export function OrdersSwitchNote({ data, inFold }: { data: Overview; inFold?: boolean }) {
   const saved = storeName(data.store)
   const host = saved !== null ? `www.${saved}` : null
   const off = data.source.linked && data.source.allowed && !data.source.drawn
-  const shown = off && (inFold === true || !needsSetup(data))
+  const shown = off && !data.source.paused && (inFold === true || !needsSetup(data))
+  const due = inFold !== true && ordersReadDue(data)
   const [waiting, setWaiting] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const link = useBrowserLink({ poll: shown && waiting })
@@ -352,7 +421,15 @@ export function OrdersSwitchNote({ data, inFold }: { data: Overview; inFold?: bo
     setWaiting(false)
     run.mutate({})
   }, [shown, waiting, on, run])
-  if (!shown) return null
+  useEffect(() => {
+    // The switch is on and the list never read: once per mount, never again after a stop.
+    if (!due || read.current) return
+    read.current = true
+    run.mutate({})
+  }, [due, run])
+  if (!shown) {
+    return inFold === true ? null : <OrdersReadLine run={run} attention={data.source.attention} />
+  }
   return (
     <div
       style={inFold === true ? { ...body, margin: '10px 0 0' } : noteBox}
@@ -392,6 +469,48 @@ export function OrdersSwitchNote({ data, inFold }: { data: Overview; inFold?: bo
               Reading your orders…
             </span>
           )}
+        </div>
+      )}
+      {problem !== null && (
+        <p role="alert" style={{ margin: 0 }}>
+          {problem}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * While the owner paused the Silas extension (#1031): nothing is read, and the way to its page,
+ * where Resume reading is. At the top of the body, and of Set-up while it is open. Core can't
+ * resume it: the pause is the owner's switch, in the browser.
+ */
+export function PausedNote({ data }: { data: Overview }) {
+  const saved = storeName(data.store)
+  const host = saved !== null ? `www.${saved}` : null
+  const link = useBrowserLink()
+  const [problem, setProblem] = useState<string | null>(null)
+  if (!readingPaused(data)) return null
+  return (
+    <div style={noteBox} data-testid="amazon-paused">
+      <p style={{ margin: 0, fontWeight: 600 }}>The Silas extension is paused</p>
+      <p style={{ ...muted, margin: 0 }}>
+        Nothing is read from Amazon until you press Resume reading on its page.
+      </p>
+      {host !== null && (
+        <div style={buttons}>
+          <Button
+            variant="primary"
+            disabled={link.busy}
+            onClick={() => {
+              setProblem(null)
+              link.openExtension(host).catch((err: unknown) => {
+                setProblem(errorText(err))
+              })
+            }}
+          >
+            Open the extension’s page
+          </Button>
         </div>
       )}
       {problem !== null && (
@@ -477,6 +596,11 @@ export function SetupFold({ data, reload }: { data: Overview; reload?: () => voi
   return (
     <details open={open} style={fold} data-testid="amazon-setup">
       <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Set-up</summary>
+      {open && readingPaused(data) && (
+        <div style={{ margin: '8px 0 0' }}>
+          <PausedNote data={data} />
+        </div>
+      )}
       <ol style={steps}>
         <Step
           n={1}

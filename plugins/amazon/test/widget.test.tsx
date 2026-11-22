@@ -186,9 +186,11 @@ function show(mock: MockCore, page = false) {
   return render(createElement(CoreProvider, { client, children: widget }))
 }
 
-function core(start: Overview): MockCore {
+/** A core whose overview is `start`, or what `start()` gives at each read. */
+function core(start: Overview | (() => Overview)): MockCore {
+  const now = typeof start === 'function' ? start : () => start
   return new MockCore()
-    .handle(overview, () => start)
+    .handle(overview, () => now())
     .handle(arriving, () => ({ orders: ARRIVING }))
     .handle(wishes, () => ({ wishes: [] }))
     .handle(orderList, (input) => ({
@@ -409,6 +411,87 @@ describe('the Amazon body', () => {
   })
 })
 
+describe('a paused extension, and the orders read by themselves (#1031)', () => {
+  /** How often the body read by itself: MockCore counts only a handled action. */
+  const reads = (mock: MockCore) => mock.calls.filter((c) => c.action === 'amazon.refresh').length
+  const answering = (mock: MockCore, source: Source) =>
+    mock.handle(refresh, () => ({ pages: 0, source, note: null }))
+
+  it('says so at the top with the way to its page, and drops the note once reading is on again', async () => {
+    let current: Overview = overviewOf(emptyBasket, { ...linked, drawn: false, paused: true })
+    const { mock, writes } = setupCore(() => current, linkView({ linked: true, connected: true }))
+    answering(mock, current.source)
+    show(mock)
+    const note = await screen.findByTestId('amazon-paused')
+    expect(note.textContent).toContain('The Silas extension is paused')
+    expect(note.textContent).toContain(
+      'Nothing is read from Amazon until you press Resume reading on its page.',
+    )
+    // Above the state line, and the one note: the switch's waits until reading is on.
+    const state = screen.getByTestId('amazon-state')
+    expect(note.compareDocumentPosition(state) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByTestId('amazon-drawn-step')).toBeNull()
+    fireEvent.click(within(note).getByRole('button', { name: 'Open the extension’s page' }))
+    await waitFor(() => {
+      expect(writes()).toEqual([
+        { method: 'POST', path: '/v1/browser-link/extension', body: { host: 'www.amazon.com' } },
+      ])
+    })
+    // The owner pressed Resume reading there: the overview, read again every 2 s, says so.
+    current = overviewOf(emptyBasket, { ...linked, drawn: false })
+    await waitFor(
+      () => {
+        expect(screen.queryByTestId('amazon-paused')).toBeNull()
+      },
+      { timeout: 5_000 },
+    )
+    expect(screen.getByTestId('amazon-drawn-step')).toBeTruthy()
+    expect(reads(mock)).toBe(0)
+  })
+
+  it('reads the orders once by itself with drawn reading on and the list never read', async () => {
+    const source = { ...linked, ordersAt: null }
+    const gate = Promise.withResolvers<null>()
+    const mock = core(overviewOf(emptyBasket, source)).handle(refresh, async () => {
+      await gate.promise
+      return { pages: 1, source, note: 'The browser gave no answer in time.' }
+    })
+    show(mock)
+    expect(await screen.findByText('Reading your orders for the first time…')).toBeTruthy()
+    gate.resolve(null)
+    expect(await screen.findByText('The browser gave no answer in time.')).toBeTruthy()
+    // Back from the browser, the overview is read again; a stop is never a loop.
+    const overviews = () => mock.calls.filter((c) => c.action === 'amazon.overview').length
+    const before = overviews()
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => {
+      expect(overviews()).toBeGreaterThan(before)
+    })
+    expect(reads(mock)).toBe(1)
+  })
+
+  it('reads nothing by itself while paused, in Set-up too, or once the list was read', async () => {
+    const paused = { ...linked, ordersAt: null, paused: true }
+    for (const source of [paused, linked]) {
+      const mock = answering(core(overviewOf(emptyBasket, source)), source)
+      show(mock)
+      await screen.findByRole('list', { name: 'Arriving' })
+      expect(reads(mock)).toBe(0)
+      cleanup()
+      client?.close()
+    }
+    // Set-up's first read waits too, under the paused note at its top.
+    const inSetup = { ...unlinked, linked: true, allowed: true, paused: true }
+    const { mock } = setupCore({ ...stored, source: inSetup }, linkView({ linked: true }))
+    answering(mock, inSetup)
+    show(mock)
+    const note = await screen.findByTestId('amazon-paused')
+    expect(screen.getByTestId('amazon-setup').contains(note)).toBe(true)
+    expect(screen.queryByText('Reading your store for the first time…')).toBeNull()
+    expect(reads(mock)).toBe(0)
+  })
+})
+
 /** GET /v1/browser-link's answer, as core gives a portal's window (synthetic folder). */
 function linkView(over: { linked?: boolean; connected?: boolean | null; protocol?: number }) {
   const live =
@@ -437,7 +520,7 @@ function linkView(over: { linked?: boolean; connected?: boolean | null; protocol
 }
 
 /** A core for Set-up: the overview, the link's routes, the store's want and the first read. */
-function setupCore(start: Overview, link: ReturnType<typeof linkView>) {
+function setupCore(start: Overview | (() => Overview), link: ReturnType<typeof linkView>) {
   let view = link
   const mock = core(start)
     .route('GET', '/v1/browser-link', () => view)

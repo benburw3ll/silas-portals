@@ -63,6 +63,12 @@ export interface UseQueryOptions {
   enabled?: boolean
   /** Poll as well, for data no event announces. */
   refetchIntervalMs?: number
+  /**
+   * Read again when the window comes back into focus or into view (off by default,
+   * CoreProvider): for data that changes elsewhere, such as in the owner's browser, which no
+   * event announces.
+   */
+  refetchOnWindowFocus?: boolean
 }
 
 /**
@@ -81,6 +87,9 @@ export function useQuery<C extends ActionContract>(
     queryFn: ({ signal }) => client.call(action, input, { signal }),
     enabled: opts.enabled ?? true,
     refetchInterval: opts.refetchIntervalMs ?? false,
+    ...(opts.refetchOnWindowFocus === undefined
+      ? {}
+      : { refetchOnWindowFocus: opts.refetchOnWindowFocus }),
   })
   const { refreshOn } = opts
   const topics = (refreshOn ?? []).map((e) => e.topic).join(' ')
@@ -103,6 +112,19 @@ export function useQuery<C extends ActionContract>(
       for (const off of offs) off()
     }
   }, [client, queryClient, action, topics])
+  const onFocus = opts.refetchOnWindowFocus === true
+  useEffect(() => {
+    // TanStack reads again when the page comes back into view; a desktop window that stays in
+    // view while the owner works in another app only gets `focus` when they come back.
+    if (!onFocus) return
+    const again = () => {
+      void queryClient.invalidateQueries({ queryKey: actionKey(action) })
+    }
+    window.addEventListener('focus', again)
+    return () => {
+      window.removeEventListener('focus', again)
+    }
+  }, [onFocus, queryClient, action])
   return result
 }
 

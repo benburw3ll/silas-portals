@@ -1,5 +1,6 @@
-// Amazon's widget in the panel family (#1018, docs/design/amazon.md), top to bottom: the state
-// line, Arriving, Shopping for you, the cart, Buy again, Orders, and the Set-up fold at the foot. With nothing
+// Amazon's widget in the panel family (#1018, docs/design/amazon.md), top to bottom: the paused
+// note while the owner paused the extension (#1031), the state line, the orders switch's note,
+// Arriving, Shopping for you, the cart, Buy again, Orders, and the Set-up fold at the foot. With nothing
 // imported or read, only Set-up shows, open: no empty lists. On the portal's full page (#468) it
 // uses two columns: Arriving, Shopping for you, the cart and Set-up on the left; Buy again and
 // Orders on the right.
@@ -23,10 +24,11 @@ import { OrdersCard } from './orders.tsx'
 import {
   needsSetup,
   OrdersSwitchNote,
-  SETUP_POLL_MS,
+  PausedNote,
   SetupFold,
-  setupWaits,
   stepLine,
+  WAIT_POLL_MS,
+  waitsOnBrowser,
 } from './setup.tsx'
 import type { Overview } from './shared.tsx'
 import { ShoppingSection } from './shopping.tsx'
@@ -92,6 +94,7 @@ function Body({ data, page, reload }: { data: Overview; page: boolean; reload: (
   if (!page) {
     return (
       <div style={column}>
+        <PausedNote data={data} />
         <StateLine source={data.source} store={data.store} />
         <OrdersSwitchNote data={data} />
         {left}
@@ -102,6 +105,7 @@ function Body({ data, page, reload }: { data: Overview; page: boolean; reload: (
   }
   return (
     <div style={column}>
+      <PausedNote data={data} />
       <StateLine source={data.source} store={data.store} />
       <OrdersSwitchNote data={data} />
       <div
@@ -119,18 +123,23 @@ function Body({ data, page, reload }: { data: Overview; page: boolean; reload: (
 }
 
 export default function Widget() {
-  // Read again every 2 s while Set-up waits on the browser (the extension loaded, the store
-  // allowed): those come from the extension, which announces no event.
+  // Read again every 2 s while the body waits on the browser (Set-up's steps there, or the
+  // owner's Resume while the extension is paused), and when the owner comes back to this window
+  // from the browser: those come from the extension, which announces no event.
   const [polling, setPolling] = useState(false)
   const query = useQuery(
     overview,
     {},
-    { refreshOn: [updated], ...(polling ? { refetchIntervalMs: SETUP_POLL_MS } : {}) },
+    {
+      refreshOn: [updated],
+      refetchOnWindowFocus: true,
+      ...(polling ? { refetchIntervalMs: WAIT_POLL_MS } : {}),
+    },
   )
   const offline = useConnection() === 'offline'
   const { page } = useWidgetPage()
   const data = query.data
-  const waits = data !== undefined && setupWaits(data)
+  const waits = data !== undefined && waitsOnBrowser(data)
   if (waits !== polling) setPolling(waits)
   return (
     <WidgetFrame
