@@ -1,6 +1,6 @@
 # The Amazon portal
 
-**Built** (#1018, #1019, outcome O31, 2026-11-22): the design rules the body follows. The names live in `plugins/amazon/contract.ts`; on a name the contract wins, on a rule this page does. Where the data comes from is ADR-0051 and `plugins/amazon/README.md`: new orders come from Amazon's export until the owner decides how the order pages are read, so on a home with no read of them Arriving stays "Nothing on the way".
+**Built** (#1017, #1018, #1019, outcome O31, 2026-11-22): the design rules the body follows. The names live in `plugins/amazon/contract.ts`; on a name the contract wins, on a rule this page does. Where the data comes from is ADR-0051, ADR-0052 and `plugins/amazon/README.md`: the orders list is read after the browser drew it, once the owner turns that on for the store's site in the Silas extension; until then the orders come from Amazon's export, and Arriving stays "Nothing on the way".
 
 ## 1. The sections, top to bottom
 
@@ -12,7 +12,7 @@ One file per section under `plugins/amazon/ui/`.
 4. **The cart** (`basket.tsx`). Each line with its picture, the price of one and a stepper, and why it is there when Silas put it in ("your usual", "picked from 5"); the estimated total marked "about"; the body's one primary button. Empty: "Your cart is empty. Add from Buy again, or ask Silas."
 5. **Buy again** (`usual.tsx`). The products bought most (`amazon.usual`): picture, name, "bought 6 times", the last price, the price now when Amazon's Buy Again page was read (#1020), and **Add**; a search field over everything ever bought.
 6. **Orders** (`orders.tsx`). By order, not by line: the day, the total, a status chip and the pictures; a row opens its lines. Chips filter All, Arriving, Delivered and Cancelled; a search finds orders by a product's words; "Show more" reads the next 20.
-7. **Set-up** (`setup.tsx`), a fold at the foot, open only while the portal is `needs-setup`: the browser link with the one step that is missing ("Link a browser in Settings", "Allow the Amazon host in the extension", "Sign in to Amazon in your browser"), the store, and **Import** for the export.
+7. **Set-up** (`setup.tsx`), a fold at the foot, open only while the portal is `needs-setup`: the browser link with the one step that is missing ("Link a browser in Settings", "Allow the Amazon host in the extension", "Sign in to Amazon in your browser", "Reload the Silas extension…", "Turn on “Read pages after the browser draws them” for your store in the Silas extension’s menu"), the store, and **Import** for the export. While drawn reading is off, one quiet sentence says what it gives (new orders and what is arriving, from Amazon's own orders page) and that Buy again, search and today's prices work without it, with the orders then from the export.
 
 With nothing imported or read, only Set-up shows, open: no empty lists.
 
