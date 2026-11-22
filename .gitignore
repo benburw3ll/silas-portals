@@ -29,6 +29,8 @@ target/
 .dev-home/
 .dev-bot-home/
 .dev-fixture-home/
+# Real-model eval runs (scripts/evals): synthetic homes, transcripts and reports.
+.evals/
 .readme-shots-home/
 .e2e-home/
 test-results/
