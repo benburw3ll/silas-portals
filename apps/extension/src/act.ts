@@ -108,6 +108,12 @@ export const BUY_WORDS: readonly string[] = [
   'lägg beställning',
   'siparişi (onayla|tamamla)',
   'satın al',
+  'bestellen',
+  'ordina',
+  'köp\\b',
+  'شراء',
+  'اشتر',
+  'إتمام الطلب',
   '注文を確定',
   '今すぐ買う',
   '今すぐ購入',
@@ -348,10 +354,17 @@ export function clickControl(
     control.getAttribute('href'),
     label?.getAttribute('formaction'),
   ]
+  const whole = (srcs: readonly string[], value: string | null | undefined) => {
+    const v = (value ?? '').replace(/\s+/g, ' ').trim()
+    return v !== '' && srcs.some((s) => new RegExp(`^(${s})$`, 'iu').test(v))
+  }
   if (
     words.some((w) => any(lists.buyWords, w?.replace(/\s+/g, ' ').trim())) ||
     ids.some((i) => any(lists.buyIds, i)) ||
-    actions.some((a) => any(lists.buyActions, a))
+    actions.some((a) => any(lists.buyActions, a)) ||
+    // Whatever `place` would press, an act never does.
+    words.some((w) => whole(lists.placeWords, w)) ||
+    ids.some((i) => any(lists.placeIds, i))
   ) {
     return state('buy-control')
   }
@@ -465,6 +478,27 @@ export function checkPlace(
     pressable &&
     (ids.some((i) => any(lists.placeIds, i)) || words.some((w) => whole(lists.placeWords, w)))
   if (!isPlace) return state('not-a-place-control')
+  // An element's text as the portal's parser reads it: no script, style, noscript or template.
+  const textOf = (root: Element): string => {
+    const skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'])
+    const parts: string[] = []
+    const stack: Node[] = [...Array.from(root.childNodes)].reverse()
+    while (stack.length > 0) {
+      const n = stack.pop()
+      if (n === undefined) continue
+      if (n.nodeType === Node.TEXT_NODE) parts.push(n.nodeValue ?? '')
+      else if (
+        n.nodeType === Node.ELEMENT_NODE &&
+        !skip.has((n as Element).tagName.toUpperCase())
+      ) {
+        for (let i = n.childNodes.length - 1; i >= 0; i -= 1) {
+          const kid = n.childNodes[i]
+          if (kid !== undefined) stack.push(kid)
+        }
+      }
+    }
+    return parts.join('')
+  }
   for (const e of expect) {
     let shown: Element | null
     try {
@@ -472,8 +506,8 @@ export function checkPlace(
     } catch {
       shown = null
     }
-    const bare = (t: string | null) => (t ?? '').replace(/\s+/g, '')
-    if (shown === null || bare(shown.textContent) !== bare(e.text)) return state('changed')
+    const bare = (t: string) => t.replace(/\s+/g, '')
+    if (shown === null || bare(textOf(shown)) !== bare(e.text)) return state('changed')
   }
   return state('ok')
 }
@@ -606,6 +640,9 @@ export function checkSteps(steps: unknown): { steps: Step[]; host: string } | nu
     if (kind === 'open') {
       const h = typeof raw.url === 'string' ? hostOf(raw.url) : null
       if (h === null || (host !== null && h !== host)) return null
+      const where = new URL(raw.url as string)
+      const path = where.pathname + where.search
+      if ([...BUY_ACTIONS, ...SIGN_IN].some((src) => new RegExp(src, 'iu').test(path))) return null
       host = h
       out.push({ kind, url: raw.url as string })
     } else if (kind === 'wait' || kind === 'click') {
@@ -1140,7 +1177,7 @@ export function actor(c: ActChrome, opts: ActorOptions) {
         if (t.status === 'complete' && t.url !== was?.url) break
         await sleep(POLL_MS)
       }
-      page = await readIn(held.tabId, held.host, now() + PLACED_MS)
+      page = await readIn(held.tabId, held.host, deadline)
     } catch {
       page = null
     }

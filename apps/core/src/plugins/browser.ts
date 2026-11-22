@@ -1181,6 +1181,8 @@ export class BrowserService implements BrowserSource {
     if (
       typeof control !== 'string' ||
       drawnSelectorProblem(control) !== null ||
+      !Array.isArray(opts.expect) ||
+      opts.expect.length === 0 ||
       actListsProblem(undefined, opts.expect) !== null
     ) {
       return refuse(new BrowserError('bad-step', 'The place was refused: its selectors.'))

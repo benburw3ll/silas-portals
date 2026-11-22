@@ -22,7 +22,7 @@ import {
   type AlertAnswer,
   type PluginContext,
 } from '@silas/sdk'
-import { and, desc, eq, isNotNull } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm'
 import type { Checkout, UsualCheckout } from '../contract.ts'
 import { all, first, parseHtml, text, type Element } from './html.ts'
 import { minorDigits, parsePrice } from './pages.ts'
@@ -192,14 +192,23 @@ export function parseCheckout(html: string, currency: string): Seen {
   const total = firstOf(doc, SELECTORS.total)
   const summary = firstOf(doc, SELECTORS.summary)
   const cardText = card === null ? '' : text(card.el, 200)
-  const totalText = total === null ? '' : text(total.el, 60)
+  const totalText = total === null ? '' : text(total.el, 10_000)
   const minor = totalText === '' ? null : parsePrice(totalText, currency)
   const counted = summary === null ? null : COUNT.exec(text(summary.el, 2000))
   const expect: Seen['expect'] = []
-  if (total !== null && totalText !== '') expect.push({ selector: total.selector, text: totalText })
-  // The card's text goes on only when it shows no more than four digits in a row.
-  if (card !== null && cardText !== '' && !/\d{5}/.test(cardText.replace(/[\s-]/g, ''))) {
-    expect.push({ selector: card.selector, text: cardText })
+  // What the extension checks again at the press, each in full and short: the total; the card's
+  // tail alone (never a block with a name or a billing address), only with four digits in a row at
+  // most; and the delivery address, so one changed in the held tab since the check stops the press.
+  if (total !== null && totalText !== '' && totalText.length <= 200) {
+    expect.push({ selector: total.selector, text: totalText })
+  }
+  const tail = card?.selector === 'span.pmts-instrument-number-tail' ? text(card.el, 10_000) : ''
+  if (tail !== '' && tail.length <= 40 && !/\d{5}/.test(tail.replace(/[\s-]/g, ''))) {
+    expect.push({ selector: 'span.pmts-instrument-number-tail', text: tail })
+  }
+  const addressFull = address === null ? '' : text(address.el, 10_000)
+  if (address !== null && addressFull !== '' && addressFull.length <= 200) {
+    expect.push({ selector: address.selector, text: addressFull })
   }
   const addressText = address === null ? '' : text(address.el, 400)
   return {
@@ -392,7 +401,7 @@ export function checkLines(
     out.push(`Address and card as usual (the card ends in ${seen.lastFour ?? ''}).`)
   } else if (c.card === 'unlearned' || c.address === 'unlearned') {
     out.push(
-      `First checkout: delivery to ${seen.label ?? 'an address Silas could not read'}, the card ending in ${seen.lastFour ?? '(not read)'}. If these are your usual ones, press These are my usual ones.`,
+      `First checkout: the card ending in ${seen.lastFour ?? '(not read)'}, delivering to the address on Amazon’s checkout (Edit shows it). If these are your usual ones, press These are my usual ones.`,
     )
   } else {
     if (c.card === 'differs') {
@@ -403,7 +412,7 @@ export function checkLines(
       out.push(`The card is your usual one (ends in ${seen.lastFour ?? ''}).`)
     }
     if (c.address === 'differs') {
-      out.push(`The address is not your usual one (${usual.address?.label ?? 'your usual'}).`)
+      out.push('The address is not your usual one.')
     } else if (c.address === 'unknown') {
       out.push("Silas couldn't read the address on Amazon's page: check it there.")
     } else {
@@ -475,7 +484,7 @@ async function placedToday(ctx: PluginContext, currency: string): Promise<number
   const rows = await ctx.db
     .select({ total: checkouts.totalMinor, currency: checkouts.currency, at: checkouts.settledAt })
     .from(checkouts)
-    .where(and(eq(checkouts.state, 'placed'), isNotNull(checkouts.settledAt)))
+    .where(and(inArray(checkouts.state, ['placed', 'unsure']), isNotNull(checkouts.settledAt)))
   return rows
     .filter((r) => r.currency === currency && r.at !== null && ctx.dayOf(new Date(r.at)) === today)
     .reduce((n, r) => n + (r.total ?? 0), 0)
@@ -491,12 +500,16 @@ const isExpired = (ctx: PluginContext, row: Row): boolean =>
 /** The checkout as the body and Silas see it. */
 async function viewOf(ctx: PluginContext, row: Row): Promise<Checkout> {
   // A press under way shows as ready, with Buy now off until it answers.
-  const placing = row.state === 'placing'
+  const since = row.settledAt === null ? 0 : Date.parse(row.settledAt)
+  const stale = row.state === 'placing' && ctx.now().getTime() - since > HOLD_MS
+  const placing = row.state === 'placing' && !stale
   const state = isExpired(ctx, row)
     ? 'expired'
-    : placing
-      ? 'ready'
-      : (row.state as Checkout['state'])
+    : stale
+      ? 'unsure'
+      : placing
+        ? 'ready'
+        : (row.state as Checkout['state'])
   const usual = await usualOf(ctx)
   const seen = await seenOf(ctx, row.id)
   const check: Check = {
@@ -584,6 +597,8 @@ function lineOf(row: Row, state: Checkout['state']): string {
       return 'Not placed. What Silas added stays in your Amazon cart.'
     case 'expired':
       return 'The checkout waited 15 minutes and was let go: open your Amazon cart to finish it.'
+    case 'unsure':
+      return 'It may have been placed: check Your Orders on Amazon before buying again.'
   }
 }
 
@@ -594,7 +609,7 @@ export async function currentCheckout(ctx: PluginContext): Promise<Checkout | nu
   // A placed or cancelled one shows for the rest of its day; Edit's until an order answers it.
   const settled = row.settledAt === null ? null : Date.parse(row.settledAt)
   if (
-    (row.state === 'placed' || row.state === 'cancelled') &&
+    (row.state === 'placed' || row.state === 'cancelled' || row.state === 'unsure') &&
     settled !== null &&
     ctx.now().getTime() - settled > 12 * 3_600_000
   ) {
@@ -614,7 +629,7 @@ const settle = async (ctx: PluginContext, id: number, set: Partial<Row>) => {
     .update(checkouts)
     .set({ ...set, ticket: null, settledAt: ctx.now().toISOString() })
     .where(eq(checkouts.id, id))
-  await ctx.secrets.delete(SEEN)
+  if ((await seenOf(ctx, id)) !== null) await ctx.secrets.delete(SEEN)
 }
 
 /**
@@ -735,38 +750,84 @@ export async function buyNow(ctx: PluginContext, id: number): Promise<Checkout> 
     throw new ActionError('not_buyable', view.whyNot ?? 'This checkout cannot be bought here.', 409)
   }
   const seen = await seenOf(ctx, id)
-  // Once per checkout: the row stops being ready before the press, whatever comes back.
-  await ctx.db.update(checkouts).set({ state: 'placing' }).where(eq(checkouts.id, id))
+  // Without the texts the check saw, the extension couldn't tell the page changed: no press.
+  if (seen?.expect.some((e) => SELECTORS.total.includes(e.selector)) !== true) {
+    throw new ActionError(
+      'not_buyable',
+      'Silas no longer has what it checked on this checkout: press Edit to buy it on Amazon.',
+      409,
+    )
+  }
+  // Once per checkout: only one press claims the ready row, whatever comes back.
+  const claimed = await ctx.db
+    .update(checkouts)
+    .set({ state: 'placing', settledAt: ctx.now().toISOString() })
+    .where(and(eq(checkouts.id, id), eq(checkouts.state, 'ready')))
+    .returning({ id: checkouts.id })
+  if (claimed.length === 0) {
+    throw new ActionError('not_ready', 'That checkout is not waiting for you any more.', 409)
+  }
   try {
     const placed = await ctx.browser.place(ticket, {
       control: SELECTORS.place,
-      expect: seen?.expect ?? [],
+      expect: seen.expect,
     })
     const words = placed.page === null ? '' : text(first(parseHtml(placed.page.html), 'body'), 4000)
     const orderId = /\b(?:\d{3}|D\d{2})-\d{7}-\d{7}\b/.exec(words)?.[0] ?? null
     await settle(ctx, id, { state: 'placed', orderId })
     ctx.log.info({ order: orderId !== null }, 'checkout placed on the owner’s press')
   } catch (err) {
-    if (!isBrowserError(err)) {
-      await ctx.db.update(checkouts).set({ state: 'ready' }).where(eq(checkouts.id, id))
-      throw err
-    }
-    // Nothing was pressed when the hold remains: the owner may still Edit or Cancel.
-    const held = ['changed', 'place-limit', 'paused', 'not-a-place-control', 'needs-sign-in']
-    if (held.includes(err.code)) {
-      await ctx.db.update(checkouts).set({ state: 'ready' }).where(eq(checkouts.id, id))
+    const code = isBrowserError(err) ? err.code : null
+    if (code !== null && NOTHING_PRESSED.includes(code)) {
+      // Refused before the press: the checkout is still held for the owner's Edit or Cancel.
+      await ctx.db
+        .update(checkouts)
+        .set({ state: 'ready', settledAt: null })
+        .where(eq(checkouts.id, id))
+    } else if (code === 'not-held') {
+      await settle(ctx, id, { state: 'expired' })
+    } else if (code === 'control-not-found' || code === 'not-a-place-control') {
+      // The extension looked and pressed nothing; the tab is the owner's now.
+      await ctx.browser.release(ticket, 'hand-over').catch(() => false)
+      await settle(ctx, id, { state: 'edited' })
     } else {
-      await settle(ctx, id, { state: err.code === 'not-held' ? 'expired' : 'edited' })
+      // The press may have gone out with no answer back: it may be placed. Never pressed again,
+      // and it counts toward the day's ceiling.
+      await settle(ctx, id, { state: 'unsure' })
     }
-    ctx.log.info({ code: err.code }, 'buy now refused')
+    ctx.log.info({ code: code ?? 'aborted' }, 'buy now did not finish')
+    if (code === null && !(err instanceof Error && err.name === 'AbortError')) throw err
     const why =
-      err.code === 'changed'
+      code === 'changed'
         ? "Amazon's checkout changed since Silas checked it: nothing was bought. Press Edit to look at it."
-        : ((STOP_TEXT as Partial<Record<string, string>>)[err.code] ?? err.message)
-    throw new ActionError('not_placed', why, 409)
+        : code === null || !NOTHING_PRESSED.includes(code)
+          ? UNSURE
+          : ((STOP_TEXT as Partial<Record<string, string>>)[code] ?? UNSURE)
+    throw new ActionError('not_placed', code === 'not-held' ? NOT_HELD : why, 409)
   }
   return viewOf(ctx, await rowOf(ctx, id))
 }
+
+/** What the press-time refusals are: the extension or core pressed nothing, and the hold stays. */
+const NOTHING_PRESSED: readonly string[] = [
+  'changed',
+  'place-limit',
+  'paused',
+  'needs-sign-in',
+  'too-many',
+  'act-not-granted',
+  'host-not-allowed',
+  'left-host',
+  'not-pressed',
+  'bad-step',
+  'extension-too-old',
+  'not-linked',
+]
+
+const UNSURE =
+  'Silas heard nothing back after Buy now, so it may have been placed: check Your Orders on Amazon before you buy it again.'
+const NOT_HELD =
+  'That checkout waited 15 minutes and was let go: open your Amazon cart to finish it.'
 
 /** Edit: the checkout's tab comes to the front on Amazon, for the owner. */
 export async function editOnAmazon(ctx: PluginContext, id: number): Promise<Checkout> {
@@ -781,9 +842,13 @@ export async function editOnAmazon(ctx: PluginContext, id: number): Promise<Chec
   return viewOf(ctx, await rowOf(ctx, id))
 }
 
-/** Cancel: the checkout's tab closes, nothing is placed. */
+/** Cancel: the checkout's tab closes, nothing is placed. A press left hanging stays unsure. */
 export async function cancelCheckout(ctx: PluginContext, id: number): Promise<Checkout> {
   const row = await rowOf(ctx, id)
+  if (row.state === 'placing') {
+    await settle(ctx, id, { state: 'unsure' })
+    return viewOf(ctx, await rowOf(ctx, id))
+  }
   if (row.state === 'ready' && row.ticket !== null) {
     await ctx.browser.release(row.ticket, 'close').catch(() => false)
   }

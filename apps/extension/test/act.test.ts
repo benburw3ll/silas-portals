@@ -321,6 +321,9 @@ describe('an act in the extension', () => {
       { steps: [open, { kind: 'type', selector: '#q', text: 'x'.repeat(201) }] },
       { steps: [open, { kind: 'eval', code: 'alert(1)' }] },
       { steps: [open], end: 'somewhere' },
+      // An open never goes where a click may not: a sign-in or a payment page.
+      { steps: [{ kind: 'open', url: at('/ap/signin') }] },
+      { steps: [{ kind: 'open', url: at('/cpe/yourpayments/wallet') }] },
     ]
     for (const ask of cases) {
       const out = await f.runner.answer({ type: 'act', id: 'b', ...ask })
@@ -361,7 +364,7 @@ describe('an act in the extension', () => {
     const out = await signIn.runner.answer({
       type: 'act',
       id: 's',
-      steps: [{ kind: 'open', url: at('/ap/signin') }, { kind: 'read' }],
+      steps: [{ kind: 'open', url: at('/pw') }, { kind: 'read' }],
     })
     expect(actedOf(out)).toMatchObject({
       code: 'needs-sign-in',
@@ -551,6 +554,8 @@ describe('the page functions, on their own', () => {
       '<button id="turbo-checkout-pyo-button">Go</button>',
       '<form action="/gp/buy/spc/handlers/static-submit-decoupled.html"><button>Go</button></form>',
       '<button>Jetzt kaufen</button>',
+      // A word place itself would press is never an act's to click (amazon.nl).
+      '<button>Bestellen</button>',
       '<button>Try Prime free</button>',
       '<a href="/cpe/yourpayments/wallet">Wallet</a>',
       '<button>Use this payment method</button>',
@@ -575,7 +580,8 @@ describe('the page functions, on their own', () => {
       '<input type="submit" name="placeYourOrder1" value="Place your order"><button id="b">Buy now</button>'
     expect(run(page, at('/x'), checkPlace, 'input', [], LISTS)).toMatchObject({ outcome: 'ok' })
     // The portal's parser joins text runs with a space; the check takes spaces out on both sides.
-    const split = page + '<p class="t"><span>$</span><span>12.34</span></p>'
+    const split =
+      page + '<p class="t"><span>$</span><span>12.34</span><script>var shown = 1</script></p>'
     expect(
       run(split, at('/x'), checkPlace, 'input', [{ selector: '.t', text: '$ 12.34' }], LISTS),
     ).toMatchObject({ outcome: 'ok' })

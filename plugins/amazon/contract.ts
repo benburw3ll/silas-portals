@@ -246,6 +246,7 @@ export const CHECKOUT_STATES = [
   'edited',
   'cancelled',
   'expired',
+  'unsure',
 ] as const
 
 /**
@@ -849,7 +850,8 @@ export const checkoutBuy = defineAction({
   tool: false,
   automatable: false,
   risk: 'money',
-  timeoutMs: 60_000,
+  // The press can wait behind a drawn read, then core's 45 seconds for the press and its page.
+  timeoutMs: 120_000,
 })
 
 export const checkoutEdit = defineAction({

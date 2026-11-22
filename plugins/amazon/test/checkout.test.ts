@@ -211,7 +211,7 @@ describe('the checkout check (#1049)', () => {
     const long = parseCheckout(fixture('checkout-review-long.html'), 'USD')
     expect(long.lastFour).toBe('4242')
     // The card's text goes nowhere when it shows a longer number: only the total is expected.
-    expect(long.expect.map((e) => e.selector)).toEqual(['td.grand-total-price'])
+    expect(long.expect.map((e) => e.selector)).toEqual(['td.grand-total-price', 'div#shipaddress'])
     expect(JSON.stringify(long.expect)).not.toContain('4111')
     expect(lastFourOf('Visa •••• 1234')).toBe('1234')
     expect(lastFourOf('Karte endet mit 9876')).toBe('9876')
@@ -222,7 +222,7 @@ describe('the checkout check (#1049)', () => {
     const first = (await run(basketConfirm, { via: 'widget' }, fake.ctx)).checkout
     expect(first).toMatchObject({ learn: true, passed: false, canBuy: false })
     expect(first?.checks[0]).toMatch(
-      /^First checkout: delivery to 12 Example Lane, the card ending in 4242/,
+      /^First checkout: the card ending in 4242, delivering to the address on Amazon’s checkout/,
     )
     await run(checkoutUsual, { learn: first?.id ?? 0 }, fake.ctx)
     await run(checkoutCancel, { id: first?.id ?? 0 }, fake.ctx)
@@ -251,7 +251,9 @@ describe('the checkout check (#1049)', () => {
     )
     await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, fake.ctx)
     const away = (await run(basketConfirm, { via: 'widget' }, fake.ctx)).checkout
-    expect(away?.checks).toContain('The address is not your usual one (Elsewhere).')
+    expect(away?.checks).toContain('The address is not your usual one.')
+    // The address's label never goes into the check's lines.
+    expect(JSON.stringify(away?.checks)).not.toContain('Example Lane')
     expect(away?.canBuy).toBe(false)
   })
 
@@ -275,6 +277,10 @@ describe('the checkout check (#1049)', () => {
           expect: [
             { selector: 'td.grand-total-price', text: '$12.34' },
             { selector: 'span.pmts-instrument-number-tail', text: 'Example Card ending in 4242' },
+            {
+              selector: 'div#shipaddress',
+              text: 'Sam Example 12 Example Lane Sampletown, EX 00000',
+            },
           ],
         },
       },
@@ -301,6 +307,32 @@ describe('the checkout check (#1049)', () => {
       code: 'not_buyable',
     })
     expect(low.places).toEqual([])
+  })
+
+  it('marks a press with no answer back as maybe placed: never pressed again, counted for the day', async () => {
+    const fake = await home({ place: () => 'timeout' })
+    const first = (await run(basketConfirm, { via: 'widget' }, fake.ctx)).checkout
+    await run(checkoutUsual, { learn: first?.id ?? 0 }, fake.ctx)
+    await run(checkoutCancel, { id: first?.id ?? 0 }, fake.ctx)
+    await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, fake.ctx)
+    const ready = (await run(basketConfirm, { via: 'widget' }, fake.ctx)).checkout
+    await expect(run(checkoutBuy, { id: ready?.id ?? 0 }, fake.ctx)).rejects.toMatchObject({
+      code: 'not_placed',
+      message: expect.stringMatching(/may have been placed: check Your Orders/) as unknown,
+    })
+    expect((await run(basket, {}, fake.ctx)).checkout).toMatchObject({
+      state: 'unsure',
+      canBuy: false,
+    })
+    await expect(run(checkoutBuy, { id: ready?.id ?? 0 }, fake.ctx)).rejects.toMatchObject({
+      code: 'not_ready',
+    })
+    expect(fake.places).toHaveLength(1)
+    // It counts toward the day: with a ceiling of 20 a day, the next $12.34 is over it.
+    const ctx = { ...fake.ctx, wants: () => Promise.resolve({ buyDayCeiling: 20 }) }
+    await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, ctx)
+    const next = (await run(basketConfirm, { via: 'widget' }, ctx)).checkout
+    expect(next?.whyNot).toMatch(/over your ceiling of \$20\.00 a day/)
   })
 
   it('places nothing for a press that is not the owner’s', async () => {

@@ -37,15 +37,16 @@ export const manifest = defineManifest({
   // for the store, and only from the owner's own chain. It never presses a buy control: only the
   // owner's Buy now places the order. Every store, as above.
   browserActHosts: STORE_HOSTS,
-  // The portal master (ADR-0025): what it knows, and every write ships as ask. It never buys:
-  // the cart only becomes an add-to-cart link the owner confirms, opening Amazon's own page.
+  // The portal master (ADR-0025): what it knows, and every write ships as ask. Silas never buys:
+  // the confirm gives an add-to-cart link, or with acting on takes the cart to checkout, and only
+  // the owner's own Buy now press places the order (ADR-0054).
   // With many portals loaded core keeps each master's first 480 characters, cut at a line end,
   // and the catalog is the last line: kept short, the confirm rule first, so it survives the cut
   // with the store set and every ask listed (#1040; apps/core/test/amazon-confirm.test.ts).
   master: defineMaster({
     knows: {
       catalog: [
-        'A cart line is only a proposal until the owner confirms on Amazon; nothing is bought here',
+        'A cart line is only a proposal until the owner confirms; only their own Buy now press places an order',
         'Orders, deliveries, usual buys, prices and shopping wishes',
       ],
     },
