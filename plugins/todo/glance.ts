@@ -30,6 +30,8 @@ export function nowGlance(
     if (r.kind === 'break') {
       return { title: 'Break', at: r.endsAt, state: up ? NOW_STATES.timeUp : NOW_STATES.break }
     }
+    // An untimed block has no end to count down to.
+    if (r.untimed) return { title: r.title, at: null, state: NOW_STATES.running }
     return { title: r.title, at: r.endsAt, state: up ? NOW_STATES.timeUp : NOW_STATES.running }
   }
   if (board.today.closed) return { title: 'Done for today', at: null, state: NOW_STATES.closed }

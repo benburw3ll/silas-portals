@@ -71,6 +71,12 @@ export const sessions = sqliteTable(
     timeUpAt: text('time_up_at'),
     /** When the overtime check-in went out. */
     overAt: text('over_at'),
+    /**
+     * 1 for a block with no set length: it counts up until it is stopped. While it runs, its
+     * planned minutes and end are only the cap a forgotten one ends at; once ended, they are
+     * what it actually took.
+     */
+    untimed: integer('untimed').notNull().default(0),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },

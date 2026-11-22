@@ -7,6 +7,7 @@ import { randomUUIDv7 } from 'node:crypto'
 import {
   added,
   AREA_COLORS,
+  DEFAULT_AREA_NAME,
   MAX_AREAS,
   taskDone,
   updated,
@@ -83,6 +84,7 @@ export function toSession(row: SessionRow): Session {
     endedAt: row.endedAt,
     outcome: row.outcome as Session['outcome'],
     timeUpAt: row.timeUpAt,
+    untimed: row.untimed !== 0,
   }
 }
 
@@ -304,7 +306,8 @@ export async function addTasks(
     rows.push({
       id: randomUUIDv7(),
       title: cleanTitle(t.title),
-      areaId: await areaIdOf(ctx, t.area),
+      // A new task always has a category: "Other" when none was named.
+      areaId: await areaIdOf(ctx, t.area ?? DEFAULT_AREA_NAME),
       minutes: t.minutes ?? null,
       note: t.note?.trim() ?? '',
       repeatDays: t.repeatDays ?? null,

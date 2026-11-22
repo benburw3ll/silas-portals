@@ -41,6 +41,10 @@ export const DEFAULT_BLOCK_MINUTES = 15
 export const DEFAULT_BREAK_MINUTES = 5
 /** The starter block: "Just 5 min". */
 export const STARTER_MINUTES = 5
+/** An untimed block left running ends by itself after this long. */
+export const UNTIMED_CAP_MINUTES = MAX_BLOCK_MINUTES
+/** The category a new task goes in when none is named. */
+export const DEFAULT_AREA_NAME = 'Other'
 /** The block lengths the widget offers. */
 export const BLOCK_PRESETS = [5, 10, 15, 25, 45] as const
 /** At most this many areas are in today's rotation ("today's lanes"). */
@@ -111,6 +115,11 @@ export const Session = z.object({
   outcome: z.enum(SESSION_OUTCOMES).nullable(),
   /** When the time's-up message went out; null while the timer still runs. */
   timeUpAt: z.iso.datetime().nullable(),
+  /**
+   * No set length: it counts up from startedAt until it is stopped, with no time's-up message.
+   * While it runs, endsAt is only the cap a forgotten one ends at.
+   */
+  untimed: z.boolean(),
 })
 export type Session = z.infer<typeof Session>
 
@@ -228,6 +237,13 @@ export const AreaTally = z.object({
   dropped: z.int().min(0),
 })
 
+/** A past task, with the minutes its timers ran. */
+export const PastTask = Task.extend({
+  /** The minutes of every timer that ran on it; 0 when it was never timed. */
+  spentMinutes: z.int().min(0),
+})
+export type PastTask = z.infer<typeof PastTask>
+
 /** The most past tasks the history answers at once. */
 export const MAX_HISTORY = 200
 
@@ -245,8 +261,8 @@ export const History = z.object({
   }),
   /** Every category with a task, most done first. */
   byArea: z.array(AreaTally),
-  /** Past tasks, done and dropped, newest first. */
-  tasks: z.array(Task),
+  /** Past tasks, done and dropped, newest first, each with the minutes its timers ran. */
+  tasks: z.array(PastTask),
 })
 export type History = z.infer<typeof History>
 
@@ -341,7 +357,7 @@ export const history = defineAction({
   name: 'todo.history',
   label: 'Show past tasks',
   description:
-    "The owner's past tasks: what was done and what was dropped, newest first, with the counts done today, in the last seven days and over all time, and the counts per area. Call it when the owner asks what they got done, what they keep dropping, how many tasks they finished, or wants their list looked over.",
+    "The owner's past tasks: what was done and what was dropped, newest first, each with when it was done (doneAt) and the minutes its timers ran (spentMinutes), with the counts done today, in the last seven days and over all time, and the counts per area. Call it when the owner asks what they got done, how long something took, what they keep dropping, how many tasks they finished, or wants their list looked over.",
   input: z.object({
     limit: z
       .int()
@@ -383,7 +399,7 @@ export const add = defineAction({
   name: 'todo.add',
   label: 'Add a task',
   description:
-    'Adds one task to the to-do list, in an area (the owner calls it a category), with an optional timer length, note, repeat and start day. Returns the task. Use it when the owner says to add or remember to do something. Give every task an area: the one the owner names, else the best fit from todo_areas. To start on it now with a timer, call todo_start instead.',
+    'Adds one task to the to-do list, in an area (the owner calls it a category), with an optional timer length, note, repeat and start day. Returns the task. Use it when the owner says to add or remember to do something. Pass the area the owner names; when they name none, leave it out and the task goes in "Other". When the owner says they are starting on something now, call todo_start instead.',
   input: z.object({
     title: z.string().min(1).max(MAX_TITLE_CHARS).describe('What to do, in a few words.'),
     area: areaRef.optional(),
@@ -577,7 +593,7 @@ export const start = defineAction({
   name: 'todo.start',
   label: 'Start a timer',
   description:
-    'Starts a timed block: on a task by id, on a task by its title (one is added if no open task has it, such as "sort the mail for 15 minutes"), or on the rotation\'s next pick when neither is given. A running block ends first, as switched. Returns the block.',
+    'Starts the timer on a task: by id, by its title (one is added if no open task has it), or on the rotation\'s next pick when neither is given. When the owner says they are starting something now ("going to sweep the porch", "starting the laundry"), call it with that as the title and untimed true, plus the area if they named one (the task goes in "Other" when they did not): it counts up until they say they are done, and then todo_stop with outcome done marks it done and keeps the time. Pass minutes instead only when they give a length ("sort the mail for 15 minutes"). A running block ends first, as switched. Returns the block.',
   input: z.object({
     id: taskId.optional(),
     title: z
@@ -588,6 +604,12 @@ export const start = defineAction({
       .describe('What to work on, when there is no task id.'),
     area: areaRef.optional(),
     minutes: minutes.optional(),
+    untimed: z
+      .boolean()
+      .optional()
+      .describe(
+        'True for no set length: the timer counts up until it is stopped. Leave it out when minutes is given.',
+      ),
   }),
   output: Session,
   mutates: true,
@@ -613,7 +635,7 @@ export const stop = defineAction({
   name: 'todo.stop',
   label: 'Stop the timer',
   description:
-    'Ends the running block: "done" also marks its task done, "switched" moves on, "stopped" just stops. Returns the block and the next pick.',
+    'Ends the running timer: "done" also marks its task done, "switched" moves on, "stopped" just stops. When the owner says they are done or finished with what they started ("done", "finished sweeping"), call it with outcome done: the task is marked done and its minutes are kept in the history. Returns the block (startedAt to endedAt is how long it took) and the next pick; ended is null when no timer was running.',
   input: z.object({
     outcome: z
       .enum(['done', 'switched', 'stopped'])

@@ -45,7 +45,8 @@ export function TimerCard() {
   let tick = false
   if (s !== null) {
     const t = blockTime(s, now)
-    const over = t.left === 0
+    const over = !s.untimed && t.left === 0
+    const elapsed = Math.max(0, Math.floor((now - Date.parse(s.startedAt)) / 1000))
     color = s.kind === 'break' ? 'var(--wb-text-muted)' : areaColor(b.areas, s.areaId)
     tick = s.kind === 'work'
     top = (
@@ -60,10 +61,11 @@ export function TimerCard() {
     ) : (
       <p style={{ display: 'flex', alignItems: 'baseline', gap: 8, margin: 0, minWidth: 0 }}>
         <span role="timer" style={face} data-card-countdown="">
-          {clockFace(t.left)}
+          {clockFace(s.untimed ? elapsed : t.left)}
         </span>
         <span style={{ ...muted, ...ellipsis }}>
-          until <Num>{timeOfDay(s.endsAt, owner?.timeZone)}</Num>
+          {s.untimed ? 'since' : 'until'}{' '}
+          <Num>{timeOfDay(s.untimed ? s.startedAt : s.endsAt, owner?.timeZone)}</Num>
         </span>
       </p>
     )

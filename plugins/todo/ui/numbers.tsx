@@ -6,11 +6,12 @@
 import { useOwner, useQuery } from '@silas/sdk/react'
 import { Button, Num, Stat } from '@silas/ui'
 import { useState, type ReactElement } from 'react'
-import { history, reopen, updated, type Area, type History, type Task } from '../contract.ts'
+import { history, reopen, updated, type Area, type History, type PastTask } from '../contract.ts'
 import { useChange } from './hooks.ts'
 import { Tabs } from './list.tsx'
 import { areaColor, areaName } from './palette.ts'
 import { alertLine, ellipsis, heading, muted, plainList, quiet, square, stack } from './styles.ts'
+import { durationWords } from './time.ts'
 
 /** How many past tasks the body reads. */
 const PAST = 60
@@ -128,9 +129,9 @@ export function Numbers({ areas, wide }: { areas: readonly Area[]; wide: boolean
   )
 }
 
-/** One past task: its mark, title, category and day, and "Put back". */
+/** One past task: its mark, title, category, the minutes its timers ran, its day, and "Put back". */
 function PastRow(props: {
-  t: Task
+  t: PastTask
   areas: readonly Area[]
   timeZone: string | undefined
 }): ReactElement {
@@ -167,7 +168,12 @@ function PastRow(props: {
           </span>
         )}
       </span>
-      <span style={muted}>
+      <span style={muted} data-past-when="">
+        {t.spentMinutes > 0 && (
+          <>
+            <Num>{durationWords(t.spentMinutes)}</Num> ·{' '}
+          </>
+        )}
         <Num>{day}</Num>
       </span>
       <Button

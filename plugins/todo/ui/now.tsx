@@ -125,6 +125,24 @@ function TimerFace(props: {
   timeZone: string | undefined
 }) {
   const { s, now, wide, ring, timeZone } = props
+  // An untimed block counts up from its start: no end, no bar, never over.
+  if (s.untimed) {
+    const elapsed = Math.max(0, Math.floor((now - Date.parse(s.startedAt)) / 1000))
+    return (
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 12px' }}>
+        <p
+          role="timer"
+          data-countup=""
+          style={{ ...number, margin: 0, fontSize: wide ? 44 : 34, lineHeight: 1 }}
+        >
+          {clockFace(elapsed)}
+        </p>
+        <p style={muted} data-until="">
+          since <Num>{timeOfDay(s.startedAt, timeZone)}</Num>
+        </p>
+      </div>
+    )
+  }
   const t = blockTime(s, now)
   const over = t.left === 0
   const planned = Math.max(1, Math.round((Date.parse(s.endsAt) - Date.parse(s.startedAt)) / 60_000))
@@ -191,7 +209,7 @@ type View =
 function viewOf(b: Board, now: number, pick: Task | undefined): View {
   const s = b.running
   if (s !== null) {
-    const over = now >= Date.parse(s.endsAt)
+    const over = !s.untimed && now >= Date.parse(s.endsAt)
     return s.kind === 'break' ? { kind: 'break', s, over } : { kind: 'work', s, over }
   }
   if (b.today.closed) return { kind: 'closed' }
@@ -213,7 +231,8 @@ export function NowCard(props: {
 }) {
   const { b, wide, ring, timeZone } = props
   const now = useClock()
-  useChime(b.running, now, b.settings.chime)
+  // An untimed block never runs out, so it never chimes.
+  useChime(b.running?.untimed === true ? null : b.running, now, b.settings.chime)
   const starting = useChange(start)
   const stopping = useChange(stop)
   const extending = useChange(extend)
@@ -301,7 +320,7 @@ export function NowCard(props: {
               Task done
             </Button>
             {stopButton('Stop timer', 'Timer stopped. The task stays on your list.')}
-            {moreTime}
+            {!view.s.untimed && moreTime}
           </div>
         </>
       )

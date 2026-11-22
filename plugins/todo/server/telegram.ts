@@ -101,7 +101,12 @@ async function nowReply(ctx: PluginContext, lead = ''): Promise<CommandReply> {
     buttons = BREAK_BUTTONS
   } else if (r !== undefined) {
     const up = Date.parse(r.endsAt) <= ctx.now().getTime()
-    const when = up ? `time's up (${clock(r.endsAt, tz)})` : `until ${clock(r.endsAt, tz)}`
+    const when =
+      r.untimed !== 0
+        ? `since ${clock(r.startedAt, tz)}`
+        : up
+          ? `time's up (${clock(r.endsAt, tz)})`
+          : `until ${clock(r.endsAt, tz)}`
     lines.push(`⏱ **Now:** ${dot(colorOf(state.areas, r.areaId))} ${r.title}, ${when}`)
     buttons = RUNNING_BUTTONS
   } else if (state.day?.closedAt != null) {

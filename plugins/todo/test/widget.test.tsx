@@ -64,6 +64,7 @@ const RUNNING: Session = {
   endedAt: null,
   outcome: null,
   timeUpAt: null,
+  untimed: false,
 }
 
 function boardOf(over: Partial<z.input<typeof Board>> = {}): z.input<typeof Board> {
@@ -161,6 +162,19 @@ describe('the To-do widget', () => {
     await waitFor(() => {
       expect(callsOf(core, 'todo.stop')).toEqual([{ outcome: 'stopped' }, { outcome: 'done' }])
     })
+  })
+
+  it('counts an untimed block up from its start, with no more-time button', async () => {
+    const started = NOW - 125_000
+    const core = coreWith({
+      running: { ...RUNNING, untimed: true, startedAt: iso(started) },
+      next: ['t2'],
+    })
+    const { container } = show(core, createElement(Widget))
+    expect((await screen.findByRole('timer')).textContent).toBe('02:05')
+    expect(container.querySelector('[data-until]')?.textContent).toMatch(/^since \d\d:\d\d$/)
+    expect(screen.queryByRole('button', { name: '+5 min' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Task done' })).toBeTruthy()
   })
 
   it('adds a task only once it has a category, picked from the dropdown or made new', async () => {

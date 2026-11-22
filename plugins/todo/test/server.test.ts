@@ -285,4 +285,48 @@ describe('To-do on the server', () => {
     expect(b.today.blocks.map((x) => [x.outcome, x.minutes])).toEqual([['stopped', 2]])
     expect(b.tasks.map((t) => t.status)).toEqual(['open'])
   })
+
+  it('times what the owner says they are starting until they say done, and keeps the minutes', async () => {
+    // "Going to start sweeping the porch": no length, no category.
+    const first = at(0)
+    const block = Session.parse(
+      await action(start).run({ title: 'sweeping the porch', untimed: true }, first.ctx),
+    )
+    expect(block).toMatchObject({ title: 'sweeping the porch', untimed: true, endedAt: null })
+    const running = Board.parse(await action(board).run({}, first.ctx))
+    // No category named: it goes in Other, made on the spot.
+    expect(running.areas.map((a) => a.name)).toEqual(['Other'])
+    expect(running.tasks[0]).toMatchObject({
+      title: 'sweeping the porch',
+      areaId: running.areas[0]?.id,
+    })
+
+    // Well past any default block: an untimed one has no time's-up.
+    const later = at(40)
+    await tick?.run(later.job)
+    expect(later.raised).toEqual([])
+    expect(Board.parse(await action(board).run({}, later.ctx)).running?.id).toBe(block.id)
+
+    // "I'm done": 47 minutes after the start.
+    const end = at(47)
+    const out = (await action(stop).run({ outcome: 'done' }, end.ctx)) as { ended: Session }
+    expect(out.ended).toMatchObject({ outcome: 'done', plannedMinutes: 47 })
+    const h = History.parse(await action(history).run({ limit: 5 }, end.ctx))
+    expect(h.totals).toMatchObject({ open: 0, doneToday: 1 })
+    expect(h.tasks.map((t) => [t.title, t.status, t.spentMinutes, t.doneAt])).toEqual([
+      ['sweeping the porch', 'done', 47, end.ctx.now().toISOString()],
+    ])
+    expect(await plugin.knows?.dailyLine('2026-03-02', end.ctx)).toBe(
+      '1 done · 1 timed block, 47 min: Other',
+    )
+
+    // A category the owner names is used, and a forgotten untimed block ends at its cap.
+    await action(start).run({ title: 'weeding', area: 'Garden', untimed: true }, end.ctx)
+    const forgotten = at(47 + 241)
+    await tick?.run(forgotten.job)
+    const after = Board.parse(await action(board).run({}, forgotten.ctx))
+    expect(after.running).toBeNull()
+    expect(after.areas.map((a) => a.name)).toEqual(['Other', 'Garden'])
+    expect(forgotten.raised).toEqual([])
+  })
 })

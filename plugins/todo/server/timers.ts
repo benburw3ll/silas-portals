@@ -13,6 +13,7 @@ import {
   timerEnded,
   timerStarted,
   timeUp,
+  UNTIMED_CAP_MINUTES,
   type SessionOutcome,
 } from '../contract.ts'
 import { nextUpAlert, overMessage, timeUpAlert, timeUpMessage } from './alerts.ts'
@@ -87,7 +88,16 @@ export async function endSession(
   const at = ctx.now().toISOString()
   const [ended] = await ctx.db
     .update(sessions)
-    .set({ endedAt: at, outcome, updatedAt: at })
+    .set({
+      endedAt: at,
+      outcome,
+      updatedAt: at,
+      // An untimed block had no plan: what it took stands in for it, so patterns that weigh
+      // plan against time read it as on plan.
+      ...(row.untimed === 0
+        ? {}
+        : { plannedMinutes: Math.max(1, minutesBetween(row.startedAt, at)), endsAt: at }),
+    })
     .where(and(eq(sessions.id, row.id), isNull(sessions.endedAt)))
     .returning()
   if (ended === undefined) return null
@@ -114,6 +124,8 @@ interface NewBlock {
   areaId: string | null
   title: string
   minutes: number
+  /** No set length: it counts up, and `minutes` is only the cap a forgotten one ends at. */
+  untimed?: boolean
 }
 
 /** Starts a block, ending a running one first as switched; a closed day opens again. */
@@ -142,6 +154,7 @@ async function begin(ctx: PluginContext, b: NewBlock, opts: Defer): Promise<Sess
       outcome: null,
       timeUpAt: null,
       overAt: null,
+      untimed: b.untimed === true ? 1 : 0,
       createdAt: at,
       updatedAt: at,
     })
@@ -169,6 +182,8 @@ export interface StartInput {
   title?: string | undefined
   area?: string | undefined
   minutes?: number | undefined
+  /** No set length: count up until stopped. A given `minutes` wins. */
+  untimed?: boolean | undefined
   /** Where a task added by its title came from. */
   source: TaskSource
 }
@@ -202,10 +217,13 @@ export async function startBlock(
       throw new ActionError('nothing_queued', 'Nothing is queued. Add a task first.', 409)
     }
   }
-  const minutes = input.minutes ?? blockOf(task, await allAreas(ctx), await getSettings(ctx))
+  const untimed = input.untimed === true && input.minutes === undefined
+  const minutes = untimed
+    ? UNTIMED_CAP_MINUTES
+    : (input.minutes ?? blockOf(task, await allAreas(ctx), await getSettings(ctx)))
   return await begin(
     ctx,
-    { kind: 'work', taskId: task.id, areaId: task.areaId, title: task.title, minutes },
+    { kind: 'work', taskId: task.id, areaId: task.areaId, title: task.title, minutes, untimed },
     opts,
   )
 }
@@ -259,6 +277,9 @@ export async function extendBlock(
 ): Promise<SessionRow> {
   const running = await runningRow(ctx)
   if (running === undefined) throw new ActionError('no_timer', 'No timer is running.', 409)
+  if (running.untimed !== 0) {
+    throw new ActionError('untimed', 'That timer has no set length: it runs until stopped.', 409)
+  }
   const now = ctx.now()
   const from = Math.max(Date.parse(running.endsAt), now.getTime())
   const [row] = await ctx.db
@@ -306,6 +327,11 @@ export async function tick(ctx: PluginContext): Promise<void> {
   const t = now.getTime()
   const ends = Date.parse(row.endsAt)
   if (t < ends) return
+  // An untimed block has no time's-up: at its cap, a forgotten one just ends.
+  if (row.untimed !== 0) {
+    await endSession(ctx, row, 'ranLong')
+    return
+  }
   if (t >= ends + Math.min(row.plannedMinutes, MAX_OVER_MINUTES) * 60_000) {
     await endSession(ctx, row, 'ranLong')
     return

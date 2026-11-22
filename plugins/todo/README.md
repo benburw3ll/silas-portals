@@ -1,6 +1,6 @@
 # todo
 
-An ADHD-friendly to-do list: colour-coded areas, one task at a time on a timer, photos turned into tips and tasks, and patterns from what you did.
+An ADHD-friendly to-do list in categories: add tasks, tell Silas what you are starting and when you are done and it times and logs it, see what you finished, turn photos into tasks, and patterns from what you did.
 
 ## What it shows
 
@@ -12,7 +12,8 @@ An ADHD-friendly to-do list: colour-coded areas, one task at a time on a timer, 
   - **Within an area:** a repeating chore first, then the oldest. "Not now" sends a task to the back for the day; a third in one day rests it until tomorrow; put off on three different days, it moves to the **Stuck shelf**, out of the rotation, until it is shrunk, parked or deleted. How often a task was put off never moves it up.
   - A block lasts the task's own minutes, else its area's, else the owner's default (15).
 - **The timer card:** while a timer runs, the countdown with Task done, Stop timer and +5 min; otherwise the task that is up next with Start timer and Skip. A timer stopped within its first minute is not kept as a block (a slip, not a pattern); its `todo.timerEnded` still goes out.
-- **The numbers and the past:** tiles for the tasks done today, in the last seven days and over all time, and still open; done per category; and "Done and dropped", the past tasks with Put back. Nothing leaves the table when it leaves the list: a done task stays `done`, and `todo.remove` on an open task makes it `dropped` (`todo.reopen` puts either back). `todo.remove` on a done or dropped task deletes it.
+- **Said in chat.** "Going to start sweeping the porch" is `todo.start` with the title and `untimed`: a block with no set length that counts up, with no time's-up (a forgotten one ends at four hours, as `ranLong`). "Done" is `todo.stop` with `done`: the task is marked done and the block's minutes stay with it. A new task with no area named goes in "Other", from every door. The manifest's keywords ("going to start", "starting", "done", "finished") bring To-do's tools to those messages.
+- **The numbers and the past:** tiles for the tasks done today, in the last seven days and over all time, and still open; done per category; and "Done and dropped", the past tasks, each with the minutes its timers ran, with Put back. Nothing leaves the table when it leaves the list: a done task stays `done`, and `todo.remove` on an open task makes it `dropped` (`todo.reopen` puts either back). `todo.remove` on a done or dropped task deletes it.
 - **Today's trail** (the portal's page only): one dot per block, the minutes focused and the tasks done. "Done for today" closes the day; starting another block opens it again.
 - **Photo to list, patterns and notes** (`server/photo.ts`, `patterns.ts`, `insights.ts`, `notes.ts`): see below.
 

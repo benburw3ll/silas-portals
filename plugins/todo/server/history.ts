@@ -1,12 +1,13 @@
 // The history: what was done and what was dropped. Tasks are never deleted when they leave the
 // list (a done one stays done, a dropped one stays dropped), so the numbers here are counts over
-// todo_tasks, and the past tasks are its rows. Deterministic, no AI.
+// todo_tasks, and the past tasks are its rows, each with the minutes its timers ran (from
+// todo_sessions). Deterministic, no AI.
 import type { PluginContext } from '@silas/sdk'
-import { and, desc, eq, gte, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNotNull, ne, sql } from 'drizzle-orm'
 import type { History } from '../contract.ts'
-import { tasks } from './schema.ts'
+import { sessions, tasks } from './schema.ts'
 import { allAreas, toTask } from './store.ts'
-import { addDays } from './time.ts'
+import { addDays, minutesBetween } from './time.ts'
 
 /** The days "this week" counts: today and the six before it. */
 const WEEK_DAYS = 7
@@ -55,6 +56,32 @@ export async function loadHistory(
     .orderBy(desc(sql`coalesce(${tasks.doneAt}, ${tasks.droppedAt})`), desc(tasks.id))
     .limit(limit)
 
+  // The minutes of every ended work block on each of them.
+  const spent = new Map<string, number>()
+  if (past.length > 0) {
+    const blocks = await ctx.db
+      .select({
+        taskId: sessions.taskId,
+        startedAt: sessions.startedAt,
+        endedAt: sessions.endedAt,
+      })
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.kind, 'work'),
+          isNotNull(sessions.endedAt),
+          inArray(
+            sessions.taskId,
+            past.map((t) => t.id),
+          ),
+        ),
+      )
+    for (const b of blocks) {
+      if (b.taskId === null || b.endedAt === null) continue
+      spent.set(b.taskId, (spent.get(b.taskId) ?? 0) + minutesBetween(b.startedAt, b.endedAt))
+    }
+  }
+
   return {
     at: now.toISOString(),
     day: today,
@@ -66,6 +93,6 @@ export async function loadHistory(
       droppedAll: sum((n) => n.dropped),
     },
     byArea,
-    tasks: past.map((t) => toTask(t, today)),
+    tasks: past.map((t) => ({ ...toTask(t, today), spentMinutes: spent.get(t.id) ?? 0 })),
   }
 }

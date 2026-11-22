@@ -157,7 +157,9 @@ export default function Widget() {
   const open = b === undefined ? 0 : listed(b).length + stuckOf(b).length
   const subtitle =
     s !== null
-      ? `${s.kind === 'break' ? 'Break' : 'Timer'} until ${timeOfDay(s.endsAt, owner?.timeZone)}`
+      ? s.untimed
+        ? `Timer since ${timeOfDay(s.startedAt, owner?.timeZone)}`
+        : `${s.kind === 'break' ? 'Break' : 'Timer'} until ${timeOfDay(s.endsAt, owner?.timeZone)}`
       : b === undefined
         ? 'Loading…'
         : open === 0 && b.today.done === 0

@@ -1,0 +1,1 @@
+ALTER TABLE `todo_sessions` ADD `untimed` integer DEFAULT 0 NOT NULL;
