@@ -152,6 +152,7 @@ describe('orders', () => {
         quantity: 1,
         unitPrice: { minor: 249, currency: 'USD' },
         image: null,
+        url: 'https://www.amazon.com/dp/B0EXAMPLE2',
       },
     ])
     const today = await run(arriving, { today: true }, fake.ctx)

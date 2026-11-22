@@ -147,6 +147,45 @@ export async function sendReply(
   return last
 }
 
+/** One photo of an album, with its caption as plain text. */
+export interface AlbumPhoto {
+  photo: CommandPhoto
+  caption?: string | undefined
+}
+
+/** Telegram's smallest and largest album. */
+export const ALBUM_PHOTOS = { min: 2, max: 10 } as const
+
+/**
+ * Sends photos as one album (#1035), in order, each with its plain-text caption. Tried as
+ * send.ts says, as one photo is; it lands whole or not at all, and throws the last try's error.
+ */
+export async function sendPhotoAlbum(
+  client: TelegramClient,
+  chat: number,
+  photos: readonly AlbumPhoto[],
+  opts: SendOptions = {},
+): Promise<number[]> {
+  if (photos.length < ALBUM_PHOTOS.min || photos.length > ALBUM_PHOTOS.max) {
+    throw new Error('an album has 2 to 10 photos')
+  }
+  for (const { photo } of photos) {
+    if (!(ALERT_PHOTO_TYPES as readonly string[]).includes(photo.mediaType)) {
+      throw new Error('an album photo must be a JPEG or PNG')
+    }
+    if (photo.data.length > MAX_ALERT_PHOTO_BYTES) {
+      throw new Error('an album photo must be at most 10 MB')
+    }
+  }
+  const body = {
+    chat_id: chat,
+    photos: photos.map((p) => ({ photo: p.photo, caption: head(p.caption ?? '', CAPTION_CHARS) })),
+    ...(opts.silent === true ? { disable_notification: true } : {}),
+  }
+  const sent = await trySend('photo', (signal) => client.sendMediaGroup(body, signal), opts)
+  return sent.map((m) => m.message_id)
+}
+
 /** How a send ended: whole, surely not at all, or maybe (in part, or with no clear answer). */
 export type Landed = 'yes' | 'no' | 'maybe'
 

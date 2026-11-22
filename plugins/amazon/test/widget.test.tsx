@@ -154,6 +154,7 @@ const order = (id: string, status: Order['status'], day: string | null, name: st
       quantity: 2,
       unitPrice: { minor: 349, currency: 'USD' },
       image: null,
+      url: 'https://www.amazon.com/dp/B0TEST0003',
     },
   ],
 })
@@ -344,6 +345,7 @@ describe('the Amazon body', () => {
           rating: 4.6,
           ratings: 1234,
           image: null,
+          url: 'https://www.amazon.com/dp/B0EXSTAND1',
         },
       ],
       askedAt: NOW.toISOString(),

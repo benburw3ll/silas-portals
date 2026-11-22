@@ -9,6 +9,7 @@ import {
   parseOrderList,
   parsePrice,
   parseSearch,
+  readOrderDetails,
   shipmentStatus,
 } from '../server/pages.ts'
 import { skeletonOf } from '../server/skeleton.ts'
@@ -72,17 +73,38 @@ describe('parseOrderList', () => {
 
   it('reads no order from a fetched list, nor from cards in a shape it does not know', () => {
     expect(pageKind(fixture('orders-fetched.html'))).toBe('orders')
-    expect(parseOrderList(fixture('orders-fetched.html'), opts)).toEqual({
-      cards: 3,
-      orders: [],
-      unknown: 3,
-    })
-    expect(parseOrderList(fixture('orders-unknown.html'), opts)).toEqual({
-      cards: 2,
-      orders: [],
-      unknown: 2,
-    })
+    const reasons = (l: ReturnType<typeof parseOrderList>) => l?.unread.map((u) => u.reason)
+    const fetched = parseOrderList(fixture('orders-fetched.html'), opts)
+    expect(fetched).toMatchObject({ cards: 3, orders: [], unknown: 3 })
+    expect(reasons(fetched)).toEqual(['no-id', 'no-id', 'no-id'])
+    const unknown = parseOrderList(fixture('orders-unknown.html'), opts)
+    expect(unknown).toMatchObject({ cards: 2, orders: [], unknown: 2 })
+    expect(reasons(unknown)).toEqual(['no-id', 'no-id'])
     expect(parseOrderList(fixture('search.html'), opts)).toBeNull()
+  })
+
+  it('reads grocery cards: a weight badge, storefront links, and one it does not know (#1034)', () => {
+    const html = fixture('orders-grocery.html')
+    expect(pageKind(html)).toBe('orders')
+    const list = parseOrderList(html, opts)
+    expect(list?.orders.map((o) => [o.orderId, o.day, o.totalMinor, o.status])).toEqual([
+      ['113-0000011-0000011', '2026-03-09', 1247, 'delivered'],
+      ['113-0000012-0000012', '2026-03-08', 618, 'delivered'],
+      ['113-0000013-0000013', '2026-03-07', 1866, 'delivered'],
+    ])
+    // A "0.5" badge is a thing sold by weight: one line, no count.
+    expect(list?.orders[0]?.items.map((i) => [i.asin, i.quantity])).toEqual([
+      ['B0EXAPPLE1', 2],
+      ['B0EXBANAN1', null],
+      ['B0EXMILK01', null],
+    ])
+    // A storefront link with no ASIN leaves that product out, not the card; with none at all
+    // the card is kept with no product, for its details page to name.
+    expect(list?.orders[1]?.items.map((i) => i.asin)).toEqual(['B0EXGRAPE1'])
+    expect(list?.orders[2]?.items).toEqual([])
+    expect(list?.unread).toEqual([
+      { reason: 'status', orderId: '113-0000014-0000014', day: '2026-03-06' },
+    ])
   })
 
   it("reads Amazon's words for where a shipment stands, and the day they name", () => {
@@ -139,6 +161,30 @@ describe('parseOrderDetails', () => {
     expect(parseOrderDetails(fixture('orders-drawn.html'), 'USD')).toBeNull()
   })
 
+  it('reads the second layout: by weight, a substitution, and leaves out what did not come', () => {
+    const html = fixture('order-details-ufpo.html')
+    expect(pageKind(html)).toBe('order-details')
+    const read = parseOrderDetails(html, 'USD')
+    expect([read?.orderId, read?.day, read?.totalMinor]).toEqual([
+      '113-0000013-0000013',
+      '2026-03-07',
+      1866,
+    ])
+    // The prices add up to the subtotal as lines: $7.98 for two is $3.99 each. The weighed
+    // thing is one at the price paid; the substitution is the thing that came; the cheese that
+    // did not come, and the "buy it again" widget, are not there.
+    expect(read?.items.map((i) => [i.asin, i.name, i.quantity, i.unitPriceMinor])).toEqual([
+      ['B0EXAPPLE1', 'Example Apples, 6 Pack', 2, 399],
+      ['B0EXBANAN1', 'Example Bananas, by weight', 1, 359],
+      ['B0EXSPIN02', 'Example Baby Spinach 250 g', 1, 349],
+    ])
+    expect(read?.items[0]?.imageSrc).toBe(PICTURE('71exApple01'))
+    // A row with no product id is the whole page's to leave out: never a half-read order.
+    expect(
+      readOrderDetails(html.replace('/dp/B0EXSPIN02?ref=example', '/example/storefront'), 'USD'),
+    ).toEqual({ reason: 'item-asin' })
+  })
+
   it('builds a details address only from an id of the known shape, on an allowed store', () => {
     expect(orderDetailsUrl('www.amazon.co.uk', '113-0000001-0000001')).toBe(
       'https://www.amazon.co.uk/your-orders/order-details?orderID=113-0000001-0000001',
@@ -172,6 +218,8 @@ describe('skeletonOf', () => {
     ]) {
       expect(skeleton).not.toContain(value)
     }
+    // A mixed-case class name is a token, masked like one with a digit.
+    expect(skeletonOf('<div class="a-row exampleToken"></div>')).toContain(':div.a-row.#')
   })
 })
 

@@ -29,7 +29,7 @@ import { ActionError, type AiImageType } from '@silas/sdk'
 import { z } from 'zod'
 import { timedOut } from '../abort.ts'
 import type { Assistant } from '../assistant/assistant.ts'
-import type { PhotoSender } from '../assistant/chat-photo.ts'
+import type { AlbumSender, PhotoSender } from '../assistant/chat-photo.ts'
 import { cancelText, earlyEndText, type HeldCall, type ToolRun } from '../assistant/loop.ts'
 import { HELD_KIND, heldLines, heldPayload } from '../confirm/held.ts'
 import {
@@ -65,6 +65,7 @@ import {
   esc,
   head,
   md2html,
+  sendPhotoAlbum,
   sendReply,
   type Reply,
 } from './format.ts'
@@ -1230,6 +1231,10 @@ export class TelegramDispatch {
         photo,
       })
     }
+    // Several of one result go as one album (#1035), their captions plain text.
+    const sendAlbum: AlbumSender = async (photos) => {
+      await sendPhotoAlbum(this.#client, chat, photos)
+    }
     const sentAt = late?.sentAt ?? null
     // The answer as it is written (#210). The reply below is the answer itself, unchanged.
     const drafts = new AnswerDrafts(
@@ -1243,6 +1248,7 @@ export class TelegramDispatch {
     try {
       const result = await this.#assistant.ask('telegram', String(chat), question, signal, {
         sendPhoto,
+        sendAlbum,
         ...(quoted === undefined ? {} : { quoted }),
         think,
         ...(sentAt === null ? {} : { late: { sentAt } }),

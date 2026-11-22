@@ -128,9 +128,15 @@ export {
 export {
   CHAT_PHOTO_FIELD,
   CHAT_PHOTO_NOTES,
+  CHAT_PHOTOS_FIELD,
   ChatPhoto,
+  ChatPhotos,
   MAX_CHAT_PHOTO_CAPTION,
+  MAX_CHAT_PHOTOS,
+  pickChatPhotos,
+  type ChatPhotoField,
   type ChatPhotoNote,
+  type ChatPhotoPick,
 } from './chat-photo.ts'
 export {
   COMMAND_NAME,
