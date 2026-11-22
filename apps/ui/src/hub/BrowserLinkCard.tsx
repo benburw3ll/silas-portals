@@ -2,6 +2,8 @@
 // `cli browser link|unlink|status`, through core's /v1/browser-link. Linking registers the Silas
 // extension's native host for Chrome and Edge for this Windows user and makes its token; the card
 // then says which folder to load in the browser. Nothing is written until the owner presses Link.
+// For each allowed site a portal reads drawn (ADR-0052), it says whether drawn reading is on; the
+// switch itself is the extension's, behind the browser's own permission prompt, never here.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
@@ -18,15 +20,25 @@ export const BrowserLinkView = z.object({
   registered: z.object({ chrome: z.boolean(), edge: z.boolean() }),
   extensionFolder: z.string(),
   extensionId: z.string(),
+  /** The version of the extension this build ships. */
+  shippedVersion: z.string().nullable().optional(),
   live: z
     .object({
       connected: z.boolean(),
       paused: z.boolean(),
       lastSeenAt: z.string().nullable(),
+      version: z.string().nullable().optional(),
+      allowed: z.array(z.string()).optional(),
+      drawn: z.array(z.string()).optional(),
+      drawnSites: z.array(z.string()).optional(),
     })
     .nullable(),
 })
 type View = z.output<typeof BrowserLinkView>
+
+/** What drawn reading means, in one sentence, as the extension's switch says it. */
+export const DRAWN_SENTENCE =
+  'The extension opens the page in a background tab of its own, reads its text once the browser drew it and closes the tab; it still never clicks, types or posts.'
 
 /** One line of where the link stands. */
 export function linkLine(v: View): string {
@@ -37,6 +49,38 @@ export function linkLine(v: View): string {
       : 'Linked, and the browser is open.'
   }
   return 'Linked. The browser is closed, or the extension is not loaded yet.'
+}
+
+/** Each allowed site a portal reads drawn, and whether the owner turned drawn reading on. */
+export function drawnLines(v: View): string[] {
+  const live = v.live
+  if (!v.linked || live === null) return []
+  const allowed = live.allowed ?? []
+  const drawn = live.drawn ?? []
+  return (live.drawnSites ?? [])
+    .filter((site) => allowed.includes(site))
+    .map((site) =>
+      drawn.includes(site)
+        ? `${site}: reads pages after the browser draws them.`
+        : `${site}: fetches only (drawn reading is off in the extension).`,
+    )
+}
+
+/** Whether the browser runs an extension older than this build's: Reload picks the new one up. */
+export function olderLine(v: View): string | null {
+  const have = v.live?.version ?? null
+  const ship = v.shippedVersion ?? null
+  if (have === null || ship === null || !/^\d/.test(have)) return null
+  const a = have.split('.').map(Number)
+  const b = ship.split('.').map(Number)
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0)
+    if (d > 0) return null
+    if (d < 0) {
+      return `The extension in the browser is ${have}, older than this build's ${ship}: press Reload on the browser's extensions page.`
+    }
+  }
+  return null
 }
 
 export function BrowserLinkCard() {
@@ -50,6 +94,8 @@ export function BrowserLinkCard() {
     },
   })
   const v = view.data
+  const drawn = v === undefined ? [] : drawnLines(v)
+  const older = v === undefined ? null : olderLine(v)
   return (
     <Card title="Browser link">
       {v === undefined ? (
@@ -63,6 +109,20 @@ export function BrowserLinkCard() {
               developer mode, choose Load unpacked and pick <code>{v.extensionFolder}</code>. Then
               allow each site in the extension&apos;s menu.
             </p>
+          )}
+          {older !== null && <p className={styles.hint}>{older}</p>}
+          {drawn.length > 0 && (
+            <>
+              <ul className={styles.list}>
+                {drawn.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+              <p className={styles.hint}>
+                Read pages after the browser draws them: {DRAWN_SENTENCE} Turn it on or off per site
+                in the extension&apos;s menu.
+              </p>
+            </>
           )}
           <div>
             <Button
