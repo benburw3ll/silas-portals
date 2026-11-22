@@ -7,6 +7,7 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import type { AiImageType, AiModel, May, OwnerProfile, PluginDef, PortalStatus } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
+import type { Plan, PlanChat, PlanEdit } from '../confirm/plan.ts'
 import type { DailySummary } from '../daily/summary.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { Logger } from '../log.ts'
@@ -22,7 +23,7 @@ import type { PluginHost } from '../plugins/host.ts'
 import { PortalStatuses } from '../plugins/status.ts'
 import { clockTime, dayKey } from '../time.ts'
 import type { PhotoSender } from './chat-photo.ts'
-import { endedEarly, runTurn, type TurnResult } from './loop.ts'
+import { endedEarly, runTurn, type HeldCall, type TurnResult } from './loop.ts'
 import type { ChatMemory } from './memory.ts'
 import { noteLine, withNotes, type SentNote } from './notes.ts'
 import type { ProgressListener } from './progress.ts'
@@ -36,7 +37,10 @@ import {
   MAX_STRICT_TOOLS,
   lateNote,
   offeredTools,
+  PLAN_EDIT_ACTION,
+  planPart,
   planReason,
+  secondReason,
   sentStamp,
   toolGroups,
   userTurn,
@@ -89,7 +93,32 @@ export interface AskResult extends TurnResult {
    * carry, which the answer names too; absent when none.
    */
   leftOut?: string[]
+  /**
+   * A turn that plans (ADR-0050): the chat's waiting plan as it stands after the turn, null when
+   * none waits; absent for a turn that held nothing by plan.
+   */
+  plan?: Plan | null
+  /** The plan that waited when the turn began, for a door that shows it in a message. */
+  planWas?: Pick<Plan, 'id' | 'msg'> | null
 }
+
+/**
+ * The chats' open plans as a turn uses them (confirm/plan.ts): the list that waits, what a turn
+ * held joining it, and Silas's own change to it.
+ */
+export interface PlanBook {
+  open: (chat: PlanChat) => Promise<Plan | null>
+  add: (
+    chat: PlanChat,
+    held: readonly HeldCall[],
+    opts?: { ran?: readonly HeldCall[] },
+  ) => Promise<{ plan: Plan | null; skipped: number }>
+  edit: (chat: PlanChat, input: PlanEdit) => Promise<unknown>
+}
+
+/** What a plan turn's answer ends with when its list was full (100 items). */
+export const fullLine = (skipped: number): string =>
+  `The list is full, so ${String(skipped)} more ${skipped === 1 ? 'change was' : 'changes were'} not added. Save or shorten it first.`
 
 /** Where a message came from: a Telegram chat, the hub's "Try it" box, or the desktop prompt. */
 export type Channel = 'telegram' | 'hub' | 'desktop'
@@ -107,6 +136,10 @@ export const leftOutLine = (names: readonly string[]): string =>
 
 /** How much of a saved plan's line chat memory keeps per item. */
 const PLAN_NOTE_CHARS = 300
+/** What a chat's note of a saved or cancelled plan starts with; the items follow. */
+export const PLAN_SAVED_HEAD = 'the owner pressed Save on your plan: '
+export const PLAN_CANCELLED_HEAD =
+  'the owner pressed Cancel on your plan, so nothing on it was saved: '
 
 export interface AssistantDeps {
   store: AssistantStore
@@ -118,6 +151,8 @@ export interface AssistantDeps {
    */
   daily?: DailySummary
   memory: ChatMemory
+  /** The chats' open plans (ADR-0050); without them a plan turn's held calls are only returned. */
+  plans?: PlanBook
   host: PluginHost
   ai: AiService
   log: Logger
@@ -183,8 +218,10 @@ export class Assistant {
   readonly #terms: PortalTermsCache
   readonly #masters: MasterStore
   readonly #daily: DailySummary | undefined
+  readonly #plans: PlanBook | undefined
 
   constructor(deps: AssistantDeps) {
+    this.#plans = deps.plans
     this.store = deps.store
     this.#memory = deps.memory
     this.#host = deps.host
@@ -206,13 +243,23 @@ export class Assistant {
     })
   }
 
-  #groups(settings: AssistantSettings): ToolGroup[] {
-    return toolGroups({
+  /**
+   * The tool groups for these settings. The tool that changes a waiting list is only in a plan
+   * turn's (`plan`, ADR-0050): no other turn offers or names it.
+   */
+  #groups(settings: AssistantSettings, plan = false): ToolGroup[] {
+    const groups = toolGroups({
       plugins: this.#host.registry.plugins,
       actions: this.#host.actions(),
       settings,
       masters: this.#masters,
     })
+    if (plan) return groups
+    return groups.map((g) =>
+      g.key === ASSISTANT_PLUGIN
+        ? { ...g, tools: g.tools.filter((t) => t.action !== PLAN_EDIT_ACTION) }
+        : g,
+    )
   }
 
   /** Core's AI service: a door turns a voice note into text with it (#212). */
@@ -226,7 +273,7 @@ export class Assistant {
    */
   async may(action: string): Promise<May> {
     await this.#masters.refresh()
-    const tool = this.#groups(this.store.get())
+    const tool = this.#groups(this.store.get(), true)
       .flatMap((g) => g.tools)
       .find((t) => t.action === action)
     return tool?.may ?? 'never'
@@ -278,8 +325,10 @@ export class Assistant {
     settings: AssistantSettings = this.store.get(),
     picked: Selection | null = null,
     statuses: ReadonlyMap<string, PortalStatus> = new Map(),
+    /** A plan turn (ADR-0050): it alone carries the tool that changes the waiting list. */
+    plan = false,
   ): AssistantPrompt {
-    const all = withStatuses(this.#groups(settings), statuses)
+    const all = withStatuses(this.#groups(settings, plan), statuses)
     const attached = picked === null || picked.all ? null : new Set(picked.ids)
     // In the picked order: the plugins' own, but for a plan turn that puts the named ones first.
     const at = (key: string) => (picked === null || picked.all ? -1 : picked.ids.indexOf(key))
@@ -363,7 +412,7 @@ export class Assistant {
     settings: AssistantSettings,
     statuses: ReadonlyMap<string, PortalStatus>,
   ): Promise<{ picked: Selection; left: string[] }> {
-    const groups = withStatuses(this.#groups(settings), statuses)
+    const groups = withStatuses(this.#groups(settings, true), statuses)
     const writes = (g: ToolGroup) =>
       g.setup === undefined &&
       g.tools.some((t) => t.on && (this.#host.action(t.action)?.contract.mutates ?? false))
@@ -431,11 +480,16 @@ export class Assistant {
       /** The words are a voice note's text (#212): Claude is told names may be misheard. */
       spoken?: boolean
       /**
-       * A turn from the desktop prompt (ADR-0049, #975): every call of an action that changes
-       * something is held (`held`), whatever `may` says, and reads run. It carries the tools of
-       * every portal with a write tool, and no router call picks them.
+       * A plan turn (ADR-0049, #975): every call of an action that changes something is held
+       * (`held`), whatever `may` says, and reads run. It carries the tools of every portal with a
+       * write tool, and no router call picks them. What it holds joins the chat's waiting plan
+       * (ADR-0050), which comes back in `plan`.
+       *
+       * `'second'` (a plain Telegram message, ADR-0050): a plan turn while the chat has a plan
+       * waiting; else the turn runs as ever, but for its second and later changes, which are held
+       * and open a plan that shows the first as done.
        */
-      plan?: boolean
+      plan?: boolean | 'second'
     } = {},
   ): Promise<AskResult> {
     const settings = this.store.get()
@@ -467,7 +521,18 @@ export class Assistant {
     // Once per message, before the first round: neither the portals nor the model change inside
     // a message. Only the portals the owner's own words name may move it up a model: not a
     // follow-up's, a quoted message's or a fallback's.
-    const planned = opts.plan === true ? await this.#selectPlan(text, settings, statuses) : null
+    // The chat's waiting plan (ADR-0050), read once: a plan turn shows it to Silas.
+    const book =
+      opts.late === undefined && opts.plan !== undefined && opts.plan !== false
+        ? this.#plans
+        : undefined
+    const planChat: PlanChat = { channel, chat }
+    const waiting = book === undefined ? null : await book.open(planChat)
+    const planning =
+      opts.late === undefined &&
+      (opts.plan === true || (opts.plan === 'second' && waiting !== null))
+    const second = opts.late === undefined && opts.plan === 'second' && !planning
+    const planned = planning ? await this.#selectPlan(text, settings, statuses) : null
     const picked =
       planned?.picked ?? (await this.#select(channel, chat, text, opts, settings, at, signal))
     // #141 (low-budget mode) isn't built yet: off.
@@ -509,7 +574,7 @@ export class Assistant {
     )
     // Built once: every round, and a retry, send these same tools and system prompt.
     const input = {
-      prompt: this.prompt(settings, picked, statuses),
+      prompt: this.prompt(settings, picked, statuses, planning),
       settings,
       history,
       message: userTurn(
@@ -528,7 +593,7 @@ export class Assistant {
         noted,
         DOORS[channel],
         opts.spoken === true,
-        opts.plan === true,
+        planning ? planPart(waiting) : null,
       ),
       image:
         opts.image === undefined
@@ -545,9 +610,17 @@ export class Assistant {
       hold:
         opts.late !== undefined
           ? holdReason(at.getTime() - opts.late.sentAt.getTime())
-          : opts.plan === true
+          : planning
             ? planReason()
             : null,
+      // A plain Telegram message runs its first change and holds the rest (ADR-0050); the count
+      // is shared with a retry, so the second try never runs a second change.
+      holdAfter: second ? { left: 1, reason: secondReason() } : null,
+      // Silas's change to the waiting list is answered here, for this chat only.
+      inTurn:
+        planning && book !== undefined
+          ? new Map([[PLAN_EDIT_ACTION, (i: unknown) => book.edit(planChat, i as PlanEdit)]])
+          : null,
     }
     let result = await runTurn(deps, { ...input, model: route.model })
     let answered: Route = route
@@ -568,6 +641,9 @@ export class Assistant {
           rounds: result.rounds + retry.rounds,
           usd: result.usd + retry.usd,
           ran: [...result.ran, ...retry.ran],
+          ...(result.wrote === undefined && retry.wrote === undefined
+            ? {}
+            : { wrote: [...(result.wrote ?? []), ...(retry.wrote ?? [])] }),
         }
         answered = { model: settings.model.escalation, reason: 'retry' }
       } else if (retry !== null) {
@@ -576,6 +652,19 @@ export class Assistant {
     }
     // The router's call is part of the message's cost.
     result = { ...result, usd: result.usd + picked.usd }
+    // What the turn held joins the chat's waiting plan, or opens one (ADR-0050). A plan turn that
+    // held nothing still renews the plan's time.
+    let plan: Plan | null | undefined
+    let full = 0
+    if (book !== undefined && (planning || (second && (result.held?.length ?? 0) > 0))) {
+      const added = await book.add(
+        planChat,
+        result.held ?? [],
+        second ? { ran: result.wrote ?? [] } : {},
+      )
+      plan = added.plan
+      full = added.skipped
+    }
     // A turn that stopped before any tool ran isn't counted or remembered. One that stopped
     // later is, with what ran, so asking again doesn't repeat a write that went through. A
     // retry is part of the same turn: counted and remembered once.
@@ -620,9 +709,19 @@ export class Assistant {
       // After chat memory kept the answer: the line is about this request, not the conversation.
       result = { ...result, text: `${result.text}\n\n${leftOutLine(left)}` }
     }
+    if (full > 0) result = { ...result, text: `${result.text}\n\n${fullLine(full)}` }
     return {
       ...result,
       ...(left.length === 0 ? {} : { leftOut: left }),
+      ...(plan === undefined ? {} : { plan }),
+      ...(book === undefined
+        ? {}
+        : {
+            planWas:
+              waiting === null
+                ? null
+                : { id: waiting.id, ...(waiting.msg === undefined ? {} : { msg: waiting.msg }) },
+          }),
       ...(late === undefined
         ? {}
         : {
@@ -639,13 +738,19 @@ ${result.text}`,
   }
 
   /**
-   * Keeps a note in a chat of what the owner's Save of a plan ran (#975), so the next turn knows
-   * what went through and what was left out. `lines` are core's own words, one per item. No AI
-   * call. Never throws; the log has the count, never the words.
+   * Keeps a note in a chat of what the owner's Save of a plan ran, or that they cancelled it
+   * (#975, #999), so the next turn knows what went through and what was left out, and never
+   * offers to log it again. `lines` are core's own words, one per item. No AI call. Never throws;
+   * the log has the count, never the words.
    */
-  async notePlan(channel: Channel, chat: string, lines: readonly string[]): Promise<void> {
+  async notePlan(
+    channel: Channel,
+    chat: string,
+    what: 'saved' | 'cancelled',
+    lines: readonly string[],
+  ): Promise<void> {
     if (lines.length === 0) return
-    const text = `the owner pressed Save on your plan: ${lines
+    const text = `${what === 'saved' ? PLAN_SAVED_HEAD : PLAN_CANCELLED_HEAD}${lines
       .map((l) => (l.length > PLAN_NOTE_CHARS ? `${l.slice(0, PLAN_NOTE_CHARS - 1)}…` : l))
       .join('; ')}`
     try {

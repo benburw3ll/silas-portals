@@ -1,55 +1,93 @@
-// A plan from the desktop prompt (ADR-0049, #975): the calls a plan turn held, kept as a question
-// of the kind `plan` until the owner's Save. Nothing goes to Telegram: the prompt shows the list
-// and presses. Save runs the items the owner kept, in the order Silas asked, through the plugin
-// host with no AI; each is checked again as it runs (its contract, its portal still on, `may`
-// not `never`). The press claims the plan once, within its time, as every question's does, so a
-// plan runs once and an item left out never runs. What is shown is what runs: the items are the
-// stored calls, never Silas's words.
+// A chat's open plan (ADR-0049, ADR-0050; #975, #999): the calls its plan turns held, kept as a
+// question of the kind `plan` until the owner's Save. A chat (a channel and its chat id) has at
+// most one waiting. A later turn adds to it, and Silas takes items out of it when the owner says
+// so; each change stores the list as a new row and retires the old one (`replaced`), so a row's
+// calls never change and a press names exactly the list it was drawn from. Items keep their
+// numbers for the plan's life. Each plan turn renews its time.
+//
+// Save runs the items the owner kept, in the order Silas asked, through the plugin host with no
+// AI; each is checked again as it runs (its contract, its portal still on, `may` not `never`).
+// The press claims the row once, within its time, as every question's does, so a plan runs once
+// and an item left out never runs. What is shown is what runs: the items are the stored calls,
+// never Silas's words. The desktop prompt presses through its routes; a Telegram chat presses
+// core's question buttons, which claim the row and hand it here (`pressed`).
 //
 // Logs hold the plan's id, the actions' names, counts and times: never an input or a result.
 import type { May } from '@silas/sdk'
-import { ownerOf } from '@silas/sdk'
+import { ActionError, ownerOf } from '@silas/sdk'
 import { z } from 'zod'
 import type { HeldCall } from '../assistant/loop.ts'
 import type { MayTrust } from '../coach/trust.ts'
 import type { Db } from '../db/client.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
-import { heldActions, heldPayload } from './held.ts'
-import { CONFIRM_TTL_MS, ConfirmStore } from './store.ts'
+import { CONFIRM_TTL_MS, ConfirmStore, type ConfirmRow } from './store.ts'
 
 export const PLAN_KIND = 'plan'
 
-/** The most items one Save may name; a turn holds far fewer (six rounds of tool calls). */
+/** The most items a plan may hold; a turn holds far fewer (six rounds of tool calls). */
 export const MAX_PLAN_ITEMS = 100
 
-const Payload = z.object({
-  calls: z.array(z.object({ action: z.string(), label: z.string(), input: z.unknown() })),
-})
+/** How much of an item's input a line shows (Silas's list, a Telegram list). */
+export const PLAN_INPUT_CHARS = 200
 
-/** One entry of a plan as the prompt shows it. `input` is exactly what will run. */
-export interface PlanItem {
-  /** Its number in the plan, from 1, in the order Silas asked. */
-  n: number
+/** The chat a plan belongs to: the door's channel and its chat id. */
+export interface PlanChat {
+  channel: string
+  chat: string
+}
+
+const Call = z.object({
+  /** Its number, kept for the plan's whole life: one taken out is never given again. */
+  n: z.int().min(1),
+  action: z.string(),
+  label: z.string(),
+  input: z.unknown(),
+  /** It ran in the turn that opened the plan (Telegram's first change): shown, never run again. */
+  done: z.literal(true).optional(),
+})
+type Call = z.output<typeof Call>
+
+const Payload = z.object({
+  channel: z.string(),
+  chat: z.string(),
+  /** The number the next new item gets. */
+  next: z.int().min(1),
+  calls: z.array(Call),
+  /** The Telegram message that shows the list, once it was sent; no press reads it. */
+  msg: z.int().optional(),
+})
+type Payload = z.output<typeof Payload>
+
+/** One entry of a plan as a door shows it. `input` is exactly what will run. */
+export const PlanItemShape = z.object({
+  /** Its number in the plan, from 1, in the order Silas asked; a gap is an item taken out. */
+  n: z.int(),
   /** The portal's id, or "assistant" for one of Silas's own tools. */
-  portal: string
-  portalName: string
-  action: string
-  label: string
-  input: unknown
+  portal: z.string(),
+  portalName: z.string(),
+  action: z.string(),
+  label: z.string(),
+  input: z.unknown(),
   /**
    * Core's picture of what the input would do, for an action whose input alone reads badly
    * (#977: the desktop's tiles with what is new and what goes); absent for every other.
    */
-  show?: unknown
-}
+  show: z.unknown().optional(),
+  /** It already ran, before the list was made; a Save leaves it alone. */
+  done: z.literal(true).optional(),
+})
+export type PlanItem = z.output<typeof PlanItemShape>
 
-export interface Plan {
-  id: number
+export const PlanShape = z.object({
+  id: z.int(),
   /** When a Save stops counting, as an ISO time. */
-  expires: string
-  items: PlanItem[]
-}
+  expires: z.string(),
+  items: z.array(PlanItemShape),
+  /** A Telegram chat's plan: the message that shows it, once sent. */
+  msg: z.int().optional(),
+})
+export type Plan = z.output<typeof PlanShape>
 
 /** What one kept item came to. */
 export interface PlanResult {
@@ -62,7 +100,7 @@ export interface PlanResult {
 /** Why a press ran nothing. */
 export class PlanError extends Error {
   override name = 'PlanError'
-  readonly code: 'unknown_plan' | 'expired' | 'not_pending' | 'bad_keep'
+  readonly code: 'unknown_plan' | 'expired' | 'not_pending' | 'bad_keep' | 'changed'
   constructor(code: PlanError['code']) {
     super(code)
     this.code = code
@@ -80,6 +118,19 @@ const stillWaits = (output: unknown): boolean =>
   (output as { pending?: unknown }).pending === true
 export const NEVER_LINE = 'Not run: you set this to Never.'
 
+/** An item on one line: its number, portal, label and, briefly, its input. */
+export function planLine(item: PlanItem, max = PLAN_INPUT_CHARS): string {
+  const input = JSON.stringify(item.input ?? {})
+  const shown = input.length > max ? `${input.slice(0, max)}…` : input
+  return `${String(item.n)}. ${item.portalName} · ${item.label} ${shown}`
+}
+
+/** What `edit` takes: the tool's input (`assistant.planEdit`). */
+export interface PlanEdit {
+  drop?: readonly number[] | undefined
+  clear?: boolean | undefined
+}
+
 export interface PlanDeps {
   db: Db
   host: Pick<PluginHost, 'call' | 'action'>
@@ -91,13 +142,22 @@ export interface PlanDeps {
   now?: () => Date
   /** Counts the owner's Save and Cancel per action (#515); none without it. */
   trust?: Pick<MayTrust, 'answered'>
-  /** Told what a Save ran, in core's words, for the prompt's chat memory; never throws. */
-  saved?: (lines: readonly string[]) => Promise<void>
-  /** A line about one action's result for `saved`, when the next turn needs more than "done". */
+  /**
+   * Told what a Save ran or that the owner cancelled, in core's words, one line per item, for
+   * the chat's memory (labels and outcomes, never an input); never throws.
+   */
+  noted?: (chat: PlanChat, what: 'saved' | 'cancelled', lines: readonly string[]) => Promise<void>
+  /** A line about one action's result for `noted`, when the next turn needs more than "done". */
   remember?: (action: string, output: unknown) => string | null
   /** Core's picture of a held call for the checklist (`PlanItem.show`); null for none. */
   show?: (action: string, input: unknown) => Promise<unknown>
 }
+
+const sameChat = (p: Payload, chat: PlanChat): boolean =>
+  p.channel === chat.channel && p.chat === chat.chat
+
+const sameCall = (a: { action: string; input: unknown }, b: HeldCall): boolean =>
+  a.action === b.action && JSON.stringify(a.input) === JSON.stringify(b.input)
 
 export class Plans {
   readonly #store: ConfirmStore
@@ -112,66 +172,262 @@ export class Plans {
     this.#now = deps.now ?? (() => new Date())
   }
 
-  /** Stores the calls a plan turn held; null when it held none. Nothing runs. */
-  async create(held: readonly HeldCall[]): Promise<Plan | null> {
-    if (held.length === 0) return null
-    const payload = heldPayload(held)
-    const now = this.#now()
-    const id = await this.#store.create(PLAN_KIND, payload, now, CONFIRM_TTL_MS)
-    this.#log.info({ id, actions: payload.calls.map((c) => c.action) }, 'a plan waits for Save')
+  /** A row's payload, when it is a plan's; a row from another build's shape is no plan. */
+  #payload(row: ConfirmRow | undefined): Payload | undefined {
+    if (row?.kind !== PLAN_KIND) return undefined
+    try {
+      const parsed = Payload.safeParse(JSON.parse(row.payload))
+      return parsed.success ? parsed.data : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** The chat's waiting row, the newest should a race have left two. */
+  async #open(chat: PlanChat): Promise<{ row: ConfirmRow; payload: Payload } | null> {
+    const rows = await this.#store.pendingOf([PLAN_KIND], this.#now())
+    for (const row of rows.reverse()) {
+      const payload = this.#payload(row)
+      if (payload !== undefined && sameChat(payload, chat)) return { row, payload }
+    }
+    return null
+  }
+
+  /** The plan as a door shows it. A picture that can't be made leaves the item as its input. */
+  async #plan(id: number, expires: string, payload: Payload): Promise<Plan> {
     const items: PlanItem[] = []
-    for (const [i, c] of payload.calls.entries()) {
+    for (const c of payload.calls) {
       const portal = ownerOf(c.action)
-      // A picture that can't be made leaves the item as its input alone.
-      const show = await this.#deps.show?.(c.action, c.input).catch(() => null)
+      const show =
+        c.done === true ? null : await this.#deps.show?.(c.action, c.input).catch(() => null)
       items.push({
-        n: i + 1,
+        n: c.n,
         portal,
         portalName: this.#deps.portalName(portal),
         action: c.action,
         label: c.label,
         input: c.input,
         ...(show === undefined || show === null ? {} : { show }),
+        ...(c.done === true ? { done: true as const } : {}),
       })
     }
-    return { id, expires: new Date(now.getTime() + CONFIRM_TTL_MS).toISOString(), items }
+    return { id, expires, items, ...(payload.msg === undefined ? {} : { msg: payload.msg }) }
   }
 
-  /** The plan's row, when it is one; a question of another kind is no plan. */
-  async #plan(id: number) {
+  /** The chat's waiting plan, or null. Reading it renews nothing. */
+  async open(chat: PlanChat): Promise<Plan | null> {
+    const found = await this.#open(chat)
+    return found === null ? null : await this.#plan(found.row.id, found.row.expires, found.payload)
+  }
+
+  /** Stores a list as a new row; the old one, if any, was retired by the caller. */
+  async #keep(payload: Payload, why: string): Promise<Plan> {
+    const now = this.#now()
+    const id = await this.#store.create(PLAN_KIND, payload, now, CONFIRM_TTL_MS)
+    // Names and counts only: the inputs are the owner's.
+    this.#log.info(
+      {
+        id,
+        channel: payload.channel,
+        actions: payload.calls.filter((c) => c.done !== true).map((c) => c.action),
+        items: payload.calls.length,
+      },
+      why,
+    )
+    return await this.#plan(id, new Date(now.getTime() + CONFIRM_TTL_MS).toISOString(), payload)
+  }
+
+  /**
+   * A plan turn's end: its held calls join the chat's waiting plan, the same call once, or make a
+   * new one; with a plan waiting and nothing new, its time is renewed. Nothing runs. `ran` are
+   * the changes that ran before the turn began to hold (Telegram's first, ADR-0050): a new plan
+   * shows them as done. Answers the plan as it stands (null when none waits) and how many calls a
+   * full list could not take.
+   */
+  async add(
+    chat: PlanChat,
+    held: readonly HeldCall[],
+    opts: { ran?: readonly HeldCall[] } = {},
+  ): Promise<{ plan: Plan | null; skipped: number }> {
+    const found = await this.#open(chat)
+    const calls: Call[] = found === null ? [] : [...found.payload.calls]
+    let next = found === null ? 1 : found.payload.next
+    if (found === null && held.length > 0) {
+      for (const r of opts.ran ?? []) {
+        calls.push({ n: next++, action: r.action, label: r.label, input: r.input, done: true })
+      }
+    }
+    let added = 0
+    let skipped = 0
+    for (const h of held) {
+      if (calls.some((c) => c.done !== true && sameCall(c, h))) continue
+      if (calls.length >= MAX_PLAN_ITEMS) {
+        skipped++
+        continue
+      }
+      calls.push({ n: next++, action: h.action, label: h.label, input: h.input })
+      added++
+    }
+    if (skipped > 0) this.#log.warn({ skipped }, 'a plan is full; held calls were left off it')
+    if (found === null) {
+      if (added === 0) return { plan: null, skipped }
+      const plan = await this.#keep({ ...chat, next, calls }, 'a plan waits for Save')
+      return { plan, skipped }
+    }
+    const now = this.#now()
+    if (added === 0) {
+      // The conversation goes on: the list keeps its row and gets its time again.
+      const expires = await this.#store.extend(found.row.id, now)
+      if (expires === undefined) return { plan: null, skipped }
+      return { plan: await this.#plan(found.row.id, expires, found.payload), skipped }
+    }
+    const payload: Payload = { ...found.payload, next, calls }
+    if ((await this.#store.claim(found.row.id, 'replaced', now)) === undefined) {
+      // Saved, cancelled or out of time while the turn ran: what it held starts a list of its own.
+      const fresh: Call[] = calls
+        .filter((c) => !found.payload.calls.some((o) => o.n === c.n))
+        .map((c, i) => ({ ...c, n: i + 1 }))
+      const plan = await this.#keep(
+        { ...chat, next: fresh.length + 1, calls: fresh },
+        'a plan waits for Save',
+      )
+      return { plan, skipped }
+    }
+    return { plan: await this.#keep(payload, 'a plan grew'), skipped }
+  }
+
+  /**
+   * Silas's change to the waiting list inside a plan turn (`assistant.planEdit`): takes items out
+   * by number, or empties it. It never adds an item and never changes an input, and an item that
+   * already ran stays. A number the list doesn't have refuses the whole call. An emptied list
+   * ends the plan, and nothing on it runs.
+   */
+  async edit(chat: PlanChat, input: PlanEdit): Promise<{ dropped: number[]; list: string[] }> {
+    const found = await this.#open(chat)
+    if (found === null)
+      throw new ActionError('no_list', 'No list is waiting: nothing to change.', 409)
+    const waiting = found.payload.calls.filter((c) => c.done !== true)
+    const drop = input.clear === true ? waiting.map((c) => c.n) : [...new Set(input.drop ?? [])]
+    if (drop.length === 0 && input.clear !== true) {
+      throw new ActionError('nothing_to_drop', 'Pass the numbers to take out, or clear: true.')
+    }
+    const missing = drop.filter((n) => !waiting.some((c) => c.n === n))
+    if (missing.length > 0) {
+      const has = waiting.map((c) => String(c.n)).join(', ')
+      throw new ActionError(
+        'no_such_item',
+        `The list has no item ${missing.join(', ')} to take out. It has: ${has === '' ? 'none' : has}.`,
+        409,
+      )
+    }
+    const calls = found.payload.calls.filter((c) => !drop.includes(c.n))
+    const left = calls.filter((c) => c.done !== true)
+    const now = this.#now()
+    const gone = await this.#store.claim(
+      found.row.id,
+      left.length === 0 ? 'cancelled' : 'replaced',
+      now,
+    )
+    if (gone === undefined) {
+      throw new ActionError(
+        'no_list',
+        'The list was just saved or cancelled: nothing to change.',
+        409,
+      )
+    }
+    if (left.length === 0) {
+      this.#log.info({ id: found.row.id, dropped: drop.length }, 'a plan was emptied by talking')
+      return { dropped: drop, list: [] }
+    }
+    const plan = await this.#keep({ ...found.payload, calls }, 'a plan shrank')
+    return {
+      dropped: drop,
+      list: plan.items.filter((i) => i.done !== true).map((i) => planLine(i)),
+    }
+  }
+
+  /** Notes which Telegram message shows a waiting plan, so a later change edits it in place. */
+  async sent(id: number, msg: number): Promise<void> {
+    const payload = this.#payload(await this.#store.byId(id))
+    if (payload === undefined) return
+    await this.#store.setPayload(id, { ...payload, msg }, this.#now())
+  }
+
+  /** The plan's row for a press: its payload, when it is a plan of `only` (any chat's without). */
+  async #found(id: number, only: PlanChat | undefined) {
     const row = await this.#store.byId(id)
-    return row?.kind === PLAN_KIND ? row : undefined
+    const payload = this.#payload(row)
+    if (row === undefined || payload === undefined) return undefined
+    return only !== undefined && !sameChat(payload, only) ? undefined : { row, payload }
   }
 
-  /** Claims the plan for this press, or says why it can't be: gone, used or out of time. */
+  /** Claims the plan for this press, or says why it can't be: gone, changed, used or out of time. */
   async #claim(id: number, state: 'done' | 'cancelled') {
     const row = await this.#store.claim(id, state, this.#now())
     if (row !== undefined) return row
-    const again = await this.#plan(id)
+    const again = await this.#store.byId(id)
     if (again === undefined) throw new PlanError('unknown_plan')
+    if (again.state === 'replaced') throw new PlanError('changed')
     throw new PlanError(again.state === 'pending' ? 'expired' : 'not_pending')
   }
 
   /**
-   * The owner's Save: runs the items numbered in `keep`, in the plan's order, once. A number the
-   * plan doesn't have refuses the press before anything is claimed, so the plan still stands.
+   * The owner's Save from a door that names what it keeps (the desktop): runs the items numbered
+   * in `keep`, in the plan's order, once. A number the plan doesn't have, or one that already
+   * ran, refuses the press before anything is claimed, so the plan still stands. `only`: the one
+   * chat whose plan this door may press; another chat's is unknown to it.
    */
-  async run(id: number, keep: readonly number[], signal: AbortSignal): Promise<PlanResult[]> {
-    const t0 = performance.now()
-    const found = await this.#plan(id)
+  async run(
+    id: number,
+    keep: readonly number[],
+    signal: AbortSignal,
+    only?: PlanChat,
+  ): Promise<PlanResult[]> {
+    const found = await this.#found(id, only)
     if (found === undefined) throw new PlanError('unknown_plan')
-    const { calls } = Payload.parse(JSON.parse(found.payload))
+    const waiting = found.payload.calls.filter((c) => c.done !== true)
     const kept = new Set(keep)
     if (kept.size === 0 || kept.size !== keep.length) throw new PlanError('bad_keep')
     for (const n of kept) {
-      if (!Number.isInteger(n) || n < 1 || n > calls.length) throw new PlanError('bad_keep')
+      if (!waiting.some((c) => c.n === n)) throw new PlanError('bad_keep')
     }
+    // A row's calls never change, so what was read above is what the claimed row holds.
     await this.#claim(id, 'done')
+    return await this.#execute(id, found.payload, kept, signal)
+  }
+
+  /**
+   * A Save pressed on one of core's question buttons (Telegram), which claimed the row before it
+   * came here: runs every item still waiting. Answers the plan beside the results, for the
+   * message that replaces the list. A payload that is no plan of `chat` runs nothing.
+   */
+  async pressed(
+    payload: unknown,
+    chat: PlanChat,
+    signal: AbortSignal,
+  ): Promise<{ items: PlanItem[]; results: PlanResult[] } | null> {
+    const parsed = Payload.safeParse(payload)
+    if (!parsed.success || !sameChat(parsed.data, chat)) return null
+    const kept = new Set(parsed.data.calls.filter((c) => c.done !== true).map((c) => c.n))
+    const results = await this.#execute(null, parsed.data, kept, signal)
+    return { items: (await this.#plan(0, '', parsed.data)).items, results }
+  }
+
+  /** Runs the kept items of a claimed plan, in order, and tells trust and the chat's memory. */
+  async #execute(
+    id: number | null,
+    payload: Payload,
+    kept: ReadonlySet<number>,
+    signal: AbortSignal,
+  ): Promise<PlanResult[]> {
+    const t0 = performance.now()
     const results: PlanResult[] = []
     const ran: string[] = []
     const lines: string[] = []
-    for (const [i, call] of calls.entries()) {
-      const n = i + 1
+    for (const call of payload.calls) {
+      const { n } = call
+      // What ran before the list was made is in the turn's own record.
+      if (call.done === true) continue
       if (!kept.has(n)) {
         lines.push(`${call.label}: left out by the owner, not saved`)
         continue
@@ -205,13 +461,15 @@ export class Plans {
         lines.push(`${call.label}: failed (${outcome.error})`)
       }
     }
+    const waiting = payload.calls.filter((c) => c.done !== true)
     // Names and counts only: the inputs and results are the owner's.
     this.#log.info(
       {
-        id,
-        actions: calls.filter((_, i) => kept.has(i + 1)).map((c) => c.action),
+        ...(id === null ? {} : { id }),
+        channel: payload.channel,
+        actions: waiting.filter((c) => kept.has(c.n)).map((c) => c.action),
         kept: kept.size,
-        left: calls.length - kept.size,
+        left: waiting.length - kept.size,
         failed: results.filter((r) => !r.ok).length,
         ms: Math.round(performance.now() - t0),
       },
@@ -219,21 +477,60 @@ export class Plans {
     )
     // The owner's Save is their yes to each action that ran, once per action (#515).
     await this.#deps.trust?.answered(ran, 'ok')
-    await this.#deps.saved?.(lines)
+    await this.#deps.noted?.({ channel: payload.channel, chat: payload.chat }, 'saved', lines)
     return results
   }
 
-  /** The owner's Cancel: the plan ends and nothing runs. */
-  async cancel(id: number): Promise<void> {
-    if ((await this.#plan(id)) === undefined) throw new PlanError('unknown_plan')
-    const row = await this.#claim(id, 'cancelled')
+  /** What a cancelled plan tells trust and the chat's memory: its waiting items, none of them run. */
+  async #ended(payload: Payload): Promise<void> {
+    const waiting = payload.calls.filter((c) => c.done !== true)
+    await this.#deps.trust?.answered(
+      waiting.map((c) => c.action),
+      'cancel',
+    )
+    await this.#deps.noted?.(
+      { channel: payload.channel, chat: payload.chat },
+      'cancelled',
+      waiting.map((c) => c.label),
+    )
+  }
+
+  /** The owner's Cancel: the plan ends and nothing runs. `only` as for `run`. */
+  async cancel(id: number, only?: PlanChat): Promise<void> {
+    const found = await this.#found(id, only)
+    if (found === undefined) throw new PlanError('unknown_plan')
+    await this.#claim(id, 'cancelled')
     this.#log.info({ id }, 'a plan was cancelled')
-    let payload: unknown = null
-    try {
-      payload = JSON.parse(row.payload)
-    } catch {
-      // A row that doesn't parse held nothing to count.
-    }
-    await this.#deps.trust?.answered(heldActions(payload), 'cancel')
+    await this.#ended(found.payload)
+  }
+
+  /**
+   * A Cancel pressed on one of core's question buttons (Telegram), which claimed the row before
+   * it came here. Answers whether an item had already run before the list was made, so the door
+   * never says nothing ran.
+   */
+  async cancelled(payload: unknown): Promise<{ ranBefore: boolean } | null> {
+    const parsed = Payload.safeParse(payload)
+    if (!parsed.success) return null
+    await this.#ended(parsed.data)
+    return { ranBefore: parsed.data.calls.some((c) => c.done === true) }
+  }
+
+  /**
+   * Ends the chat's waiting plan when the chat itself is forgotten (the prompt's "New chat"):
+   * the owner's Cancel, without the note, since the chat's memory goes too. Answers whether one
+   * was waiting.
+   */
+  async end(chat: PlanChat): Promise<boolean> {
+    const found = await this.#open(chat)
+    if (found === null) return false
+    if ((await this.#store.claim(found.row.id, 'cancelled', this.#now())) === undefined)
+      return false
+    this.#log.info({ id: found.row.id }, 'a plan ended with its chat')
+    await this.#deps.trust?.answered(
+      found.payload.calls.filter((c) => c.done !== true).map((c) => c.action),
+      'cancel',
+    )
+    return true
   }
 }

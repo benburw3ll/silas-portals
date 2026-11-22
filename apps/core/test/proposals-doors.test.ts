@@ -301,6 +301,8 @@ describe("Silas's propose tool (#148)", () => {
     ).toEqual([
       'assistant.rules',
       'assistant.propose',
+      // A waiting list's items out (#999): refused outside a plan turn, nothing of the inbox's.
+      'assistant.planEdit',
       'assistant.automations',
       // The console's tiles (#977): a layout write, nothing of the inbox's.
       'assistant.desktop',

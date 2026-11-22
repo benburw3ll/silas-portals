@@ -314,6 +314,8 @@ describe('toolGroups', () => {
         [
           ['assistant.rules', true],
           ['assistant.propose', true],
+          // In a plan turn's prompt only (#999): the assistant leaves it out of every other.
+          ['assistant.planEdit', true],
         ],
       ],
     ])

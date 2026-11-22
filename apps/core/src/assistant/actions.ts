@@ -28,11 +28,13 @@ import { toolName } from '../plugins/tools.ts'
 import type { Assistant } from './assistant.ts'
 import { desktopActions, type DesktopTools } from './desktop.ts'
 import { TURN_STOPS } from './loop.ts'
+import { MAX_PLAN_ITEMS, PlanShape, type PlanChat } from '../confirm/plan.ts'
 import { ProposalError, type ProposalService } from '../proposals/service.ts'
 import {
   AUTOMATIONS_ACTION,
   LIGHT_RULE_ACTION,
   LIGHT_RULES_ACTION,
+  PLAN_EDIT_ACTION,
   PROPOSE_ACTION,
   RULES_ACTION,
 } from './prompt.ts'
@@ -399,10 +401,38 @@ export const planAction = defineAction({
       .optional(),
     /** The portals with a write tool the turn could not carry (#975). */
     leftOut: z.array(z.string()).optional(),
+    /** The chat's whole waiting plan after the turn (ADR-0050, #999); null when none waits. */
+    plan: PlanShape.nullable().optional(),
   }),
   mutates: true,
   tool: false,
   timeoutMs: 10 * 60_000,
+})
+
+/**
+ * Silas's change to the list that waits for the owner's Save (ADR-0050, #999): it takes items out
+ * and nothing else. Offered only in a plan turn, and answered by that turn for its own chat
+ * (loop.ts `inTurn`): through the plugin host it is always refused, so no HTTP call and no
+ * automation reaches a list. It changes no portal, so it is not held itself.
+ */
+export const planEditAction = defineAction({
+  name: PLAN_EDIT_ACTION,
+  label: 'Change the waiting list',
+  description:
+    "Takes items off the list that waits for the owner's Save, by their numbers on that list, " +
+    'when the owner says to leave them out ("drop the second one", "not the walk"); or empties ' +
+    'it with clear. It cannot add an item or change one: to change an item, take it off and ' +
+    'call its tool again. It never saves anything. The answer is the list that is left.',
+  input: z.object({
+    drop: z
+      .array(z.int().min(1))
+      .max(MAX_PLAN_ITEMS)
+      .optional()
+      .describe('The numbers of the items to take off the list'),
+    clear: z.boolean().optional().describe('True to take every waiting item off the list'),
+  }),
+  output: z.object({ dropped: z.array(z.int()), list: z.array(z.string()) }),
+  automatable: false,
 })
 
 export const resetAction = defineAction({
@@ -535,6 +565,8 @@ function lightRuleActions(
 const HUB_CHAT = 'hub'
 /** The desktop prompt is one chat on its own channel, so it shares no memory with the hub's. */
 export const DESKTOP_CHAT = 'prompt'
+/** The desktop prompt's chat as its plan is keyed (ADR-0050). */
+export const DESKTOP_PLAN_CHAT: PlanChat = { channel: 'desktop', chat: DESKTOP_CHAT }
 
 export class AssistantActions implements ActionSource {
   readonly #actions: Map<string, ActionImpl>
@@ -605,6 +637,10 @@ export class AssistantActions implements ActionSource {
     const plan = implement(planAction, ({ text }, ctx) =>
       assistant().ask('desktop', DESKTOP_CHAT, text, ctx.signal, { plan: true }),
     )
+    // Only a plan turn answers it, for its own chat: any other call has no list to change.
+    const planEdit = implement(planEditAction, () => {
+      throw new ActionError('not_in_a_plan_turn', 'Only Silas, inside a turn that plans.', 409)
+    })
     const reset = implement(resetAction, async () => {
       await assistant().reset('hub', HUB_CHAT)
       return { cleared: true as const }
@@ -619,10 +655,9 @@ export class AssistantActions implements ActionSource {
     const autos = deps.automations === undefined ? [] : [automationsTool(deps.automations)]
     const desktop = deps.desktop === undefined ? [] : desktopActions(deps.desktop)
     this.#actions = new Map<string, ActionImpl>(
-      [rules, propose, ask, plan, reset, ...stats, ...light, ...autos, ...desktop].map((a) => [
-        a.contract.name,
-        a,
-      ]),
+      [rules, propose, ask, plan, planEdit, reset, ...stats, ...light, ...autos, ...desktop].map(
+        (a) => [a.contract.name, a],
+      ),
     )
   }
 

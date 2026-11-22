@@ -20,12 +20,12 @@ import { automationKind, checkinKind, mayKind, nudgeKind, ruleKind } from './pro
 import { ProposalService } from './proposals/service.ts'
 import { FindingsStore } from './findings/store.ts'
 import { ProposalStore } from './proposals/store.ts'
-import { AssistantActions, DESKTOP_CHAT, type ListedLight } from './assistant/actions.ts'
+import { AssistantActions, type ListedLight } from './assistant/actions.ts'
 import { desktopPlanHooks, desktopTools } from './assistant/desktop.ts'
 import { ASSISTANT_PLUGIN } from './assistant/prompt.ts'
 import { Plans } from './confirm/plan.ts'
 import { nudgeViews } from './http/routes/nudges.ts'
-import { Assistant } from './assistant/assistant.ts'
+import { Assistant, type Channel } from './assistant/assistant.ts'
 import { ChatMemory } from './assistant/memory.ts'
 import { AssistantStore } from './assistant/store.ts'
 import { registerRuleChange } from './assistant/rule-change.ts'
@@ -551,20 +551,9 @@ async function startLocked(
       checks,
       propose: (input) => inbox.propose(input, 'core'),
     })
-    assistant = new Assistant({
-      store: assistantStore,
-      masters,
-      daily,
-      memory: new ChatMemory(db),
-      bus,
-      host: plugins,
-      ai,
-      log,
-      profile: () => profile.get(),
-    })
-    // Once, for the bot and the command bar (#504), so a home with no bot still has the bar.
-    commands = new PluginCommands(plugins, log)
-    // The desktop prompt's plans (ADR-0049, #975): held by a plan turn, run on the owner's Save.
+    // The chats' open plans (ADR-0049, ADR-0050): held by a plan turn, changed by talking, run on
+    // the owner's Save. One engine for the desktop prompt's chat and each Telegram chat. Made
+    // before the assistant, which adds to them; its own calls back reach the assistant later.
     plans = new Plans({
       db,
       host: plugins,
@@ -575,9 +564,24 @@ async function startLocked(
           : (registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id),
       log,
       trust,
-      saved: (lines) => assistant.notePlan('desktop', DESKTOP_CHAT, lines),
+      noted: (chat, what, lines) =>
+        assistant.notePlan(chat.channel as Channel, chat.chat, what, lines),
       ...desktopPlanHooks(desktop),
     })
+    assistant = new Assistant({
+      store: assistantStore,
+      masters,
+      daily,
+      memory: new ChatMemory(db),
+      plans,
+      bus,
+      host: plugins,
+      ai,
+      log,
+      profile: () => profile.get(),
+    })
+    // Once, for the bot and the command bar (#504), so a home with no bot still has the bar.
+    commands = new PluginCommands(plugins, log)
     telegram = createTelegram({
       config,
       db,

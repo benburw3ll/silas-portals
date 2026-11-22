@@ -81,7 +81,11 @@ export class ConfirmStore {
    * Takes a pending row that hasn't expired by `at` and moves it to `state`, in one statement.
    * Answers the row when this call took it; undefined when it was gone, answered or expired.
    */
-  async claim(id: number, state: 'done' | 'cancelled', at: Date): Promise<ConfirmRow | undefined> {
+  async claim(
+    id: number,
+    state: 'done' | 'cancelled' | 'replaced',
+    at: Date,
+  ): Promise<ConfirmRow | undefined> {
     const [row] = await this.#db.orm
       .update(confirms)
       .set({ state })
@@ -94,6 +98,45 @@ export class ConfirmStore {
       )
       .returning()
     return row
+  }
+
+  /**
+   * Gives a pending row that hasn't expired by `at` a new time, `ttlMs` from `at` (ADR-0050: a
+   * plan turn renews its chat's plan). Answers the new expiry, or undefined when it was gone.
+   */
+  async extend(id: number, at: Date, ttlMs: number = CONFIRM_TTL_MS): Promise<string | undefined> {
+    const expires = new Date(at.getTime() + ttlMs).toISOString()
+    const [row] = await this.#db.orm
+      .update(confirms)
+      .set({ expires })
+      .where(
+        and(
+          eq(confirms.id, id),
+          eq(confirms.state, 'pending'),
+          gt(confirms.expires, at.toISOString()),
+        ),
+      )
+      .returning({ expires: confirms.expires })
+    return row?.expires
+  }
+
+  /**
+   * Stores a new payload on a pending row that hasn't expired by `at`, for what a press never
+   * reads (a plan's Telegram message id). Answers whether the row took it.
+   */
+  async setPayload(id: number, payload: unknown, at: Date): Promise<boolean> {
+    const rows = await this.#db.orm
+      .update(confirms)
+      .set({ payload: JSON.stringify(payload) })
+      .where(
+        and(
+          eq(confirms.id, id),
+          eq(confirms.state, 'pending'),
+          gt(confirms.expires, at.toISOString()),
+        ),
+      )
+      .returning({ id: confirms.id })
+    return rows.length > 0
   }
 
   /**

@@ -26,6 +26,7 @@ export const RUN = 'run'
 
 export const EXPIRED_LINE = 'That has expired.'
 export const CANCELLED_LINE = '✖ Cancelled. Nothing ran.'
+export const REPLACED_LINE = 'That list has changed since. Use the buttons under the newest one.'
 
 export interface ConfirmButton {
   /** Lowercase letters only: it goes into the button's data. */
@@ -56,7 +57,7 @@ interface Kind {
   /** How the hub shows a question of this kind; set only for kinds the hub may list and press. */
   describe: ((payload: unknown) => ConfirmDescription) | null
   /** Told of a Cancel press on a row it claimed (#515); never on an expired question. */
-  cancelled: ((payload: unknown) => Promise<void>) | null
+  cancelled: ((payload: unknown) => Promise<unknown>) | null
 }
 
 /** A question as the hub lists it (#290): a title and its change in one line. */
@@ -125,8 +126,11 @@ export class ConfirmService {
     opts: {
       ttlMs?: number
       hub?: (payload: unknown) => ConfirmDescription
-      /** Called after a Cancel press claimed a question of this kind (#515). */
-      cancelled?: (payload: unknown) => Promise<void>
+      /**
+       * Called after a Cancel press claimed a question of this kind (#515). A text it answers
+       * replaces the question in place of CANCELLED_LINE (a plan whose first change already ran).
+       */
+      cancelled?: (payload: unknown) => Promise<unknown>
     } = {},
   ) {
     this.#kinds.set(kind, {
@@ -215,8 +219,7 @@ export class ConfirmService {
     const fields = { id, kind: row.kind, button, via: 'hub' }
     if (button === CANCEL) {
       this.#log.info(fields, 'question cancelled')
-      await this.#cancelled(kind, row.payload)
-      return CANCELLED_LINE
+      return (await this.#cancelled(kind, row.payload)) ?? CANCELLED_LINE
     }
     const chat = (await this.#owner()) ?? 0
     try {
@@ -272,8 +275,9 @@ export class ConfirmService {
     const fields = { id, kind: row.kind, button, ageMs: now.getTime() - Date.parse(row.created) }
     if (button === CANCEL || kind === undefined) {
       this.#log.info(fields, 'question cancelled')
-      if (button === CANCEL && kind !== undefined) await this.#cancelled(kind, row.payload)
-      await this.#edit(chat, message, CANCELLED_LINE)
+      const said =
+        button === CANCEL && kind !== undefined ? await this.#cancelled(kind, row.payload) : null
+      await this.#edit(chat, message, said ?? CANCELLED_LINE)
       return
     }
     let text: string
@@ -290,12 +294,14 @@ export class ConfirmService {
   }
 
   /** A kind's cancel callback, on a row this press claimed. A failure is logged, never thrown. */
-  async #cancelled(kind: Kind, payload: string): Promise<void> {
-    if (kind.cancelled === null) return
+  async #cancelled(kind: Kind, payload: string): Promise<string | null> {
+    if (kind.cancelled === null) return null
     try {
-      await kind.cancelled(JSON.parse(payload) as unknown)
+      const said = await kind.cancelled(JSON.parse(payload) as unknown)
+      return typeof said === 'string' ? said : null
     } catch (err) {
       this.#log.error({ err }, "a question's cancel callback failed")
+      return null
     }
   }
 
@@ -312,6 +318,12 @@ export class ConfirmService {
   /** A press that found its row gone, answered or expired. */
   async #unclaimed(chat: number, message: TgMessage | undefined, id: number): Promise<void> {
     const row = await this.#store.byId(id)
+    if (row?.state === 'replaced') {
+      // A plan's list that a later turn changed (ADR-0050): its newest message has the buttons.
+      this.#log.info({ id, kind: row.kind, state: row.state }, 'a press on a list that changed')
+      await deliver(this.#client, chat, { text: REPLACED_LINE }, this.#log)
+      return
+    }
     if (row?.state === 'done' || row?.state === 'cancelled') {
       // A second press, or one that raced the first: the first one answers in the message.
       this.#log.info({ id, kind: row.kind, state: row.state }, 'a question was already answered')

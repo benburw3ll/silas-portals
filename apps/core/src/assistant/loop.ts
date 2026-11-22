@@ -103,6 +103,11 @@ export interface TurnResult {
   /** The calls kept back for the owner's OK, in order and each once; absent when none. */
   held?: HeldCall[]
   /**
+   * With `holdAfter`: the changes that ran before the turn began to hold, each exactly as asked;
+   * absent when none ran.
+   */
+  wrote?: HeldCall[]
+  /**
    * The questions a tool left for the owner (#290: a rule's edit or removal), for the door that
    * asked to show with their buttons; absent when none.
    */
@@ -135,6 +140,18 @@ export interface TurnInput {
    * run, and Claude gets `{ held: true, reason }` as its result. Reads run as usual.
    */
   hold?: string | null
+  /**
+   * A plain Telegram message (ADR-0050): the first `left` changes run as ever, and every later
+   * one of the turn is held with `reason`, as a plan turn holds them. The count is the caller's
+   * object, so a retry of the turn goes on where the first try stopped.
+   */
+  holdAfter?: { left: number; reason: string } | null
+  /**
+   * Tools the turn answers itself, by action name (ADR-0050: `assistant.planEdit`, which changes
+   * only this chat's waiting list). The input is checked against the action's contract first;
+   * the call never reaches the plugin host, is never held and is not in `ran`.
+   */
+  inTurn?: ReadonlyMap<string, (input: unknown) => Promise<unknown>> | null
   /**
    * Silas started the turn (ADR-0025): a call whose `may` is `ask` is held for the owner's Run
    * button, as an old message's writes are; only `auto` runs.
@@ -276,8 +293,10 @@ export async function runTurn(
   const used: string[] = []
   const ran: ToolRun[] = []
   const held: HeldCall[] = []
+  const wrote: HeldCall[] = []
   const confirms: TurnConfirm[] = []
   const hold = input.hold ?? null
+  const holdAfter = input.holdAfter ?? null
   let usd = 0
   /** The answer went back once for promising a later check: the next one stands. */
   let sentBack = false
@@ -286,6 +305,7 @@ export async function runTurn(
   const ended = (r: TurnResult): TurnResult => ({
     ...r,
     ...(held.length === 0 ? {} : { held: [...held] }),
+    ...(wrote.length === 0 ? {} : { wrote: [...wrote] }),
     ...(confirms.length === 0 ? {} : { confirms: [...confirms] }),
   })
   /** The reply for a turn that stops here: why, then what ran. */
@@ -357,7 +377,7 @@ export async function runTurn(
     const reads = impl !== undefined && onlyReads(impl.contract, call.input)
     // An old message holds every write (#86), whatever `may` says; a turn Silas started holds
     // every `ask` call (ADR-0025). `never` isn't offered, and is refused here if asked for.
-    const why =
+    let why =
       tool === undefined
         ? null
         : hold !== null && !reads
@@ -365,6 +385,29 @@ export async function runTurn(
           : input.started === true && tool.may !== 'auto'
             ? STARTED_HOLD
             : null
+    // Answered by the turn itself, never by the plugin host (ADR-0050).
+    const own = tool === undefined ? undefined : input.inTurn?.get(tool.action)
+    // The first change of a plain message runs; the second and later are held (ADR-0050). Decided
+    // before the first await, so parallel calls are counted in the order Claude asked. A call the
+    // action would refuse for its input counts as none: it never runs.
+    let first = false
+    if (
+      holdAfter !== null &&
+      why === null &&
+      own === undefined &&
+      tool !== undefined &&
+      tool.may !== 'never' &&
+      !reads &&
+      !(input.started === true && OWNER_ASKED_ONLY.has(tool.action)) &&
+      (impl?.contract.input.safeParse(call.input).success ?? true)
+    ) {
+      if (holdAfter.left > 0) {
+        holdAfter.left--
+        first = true
+      } else {
+        why = holdAfter.reason
+      }
+    }
     const step = notSetUp.get(call.name)
     if (tool === undefined && step !== undefined) {
       failed = true
@@ -379,6 +422,32 @@ export async function runTurn(
           ? "The owner doesn't let you use this tool (Never, in the portal masters or Assistant settings)."
           : 'Unknown tool.',
       } satisfies ToolError
+    } else if (own !== undefined) {
+      const parsed = impl?.contract.input.safeParse(call.input)
+      if (parsed?.success !== true) {
+        failed = true
+        result = toolError({
+          ok: false,
+          status: 400,
+          error: 'invalid_input',
+          issues: parsed?.error.issues ?? [],
+        })
+      } else {
+        try {
+          result = await own(parsed.data)
+          failed = false
+        } catch (err) {
+          failed = true
+          if (!(err instanceof ActionError)) {
+            deps.log.error({ err, tool: call.name }, 'a tool the turn answers itself failed')
+          }
+          result = {
+            error: 'failed',
+            code: err instanceof ActionError ? err.code : 'internal',
+            ...(err instanceof ActionError ? { message: err.message } : {}),
+          } satisfies ToolError
+        }
+      }
     } else if (input.started === true && OWNER_ASKED_ONLY.has(tool.action)) {
       failed = true
       result = {
@@ -424,6 +493,9 @@ export async function runTurn(
         caller: { kind: 'assistant', id: 'loop' },
       })
       failed = !outcome.ok
+      if (outcome.ok && first) {
+        wrote.push({ tool: call.name, action: tool.action, label: tool.label, input: call.input })
+      }
       if (outcome.ok) run.outcome = 'done'
       // A call the host turned away never reached its action: nothing ran, nothing to report.
       else if (TURNED_AWAY.has(outcome.error)) ran.splice(ran.indexOf(run), 1)
