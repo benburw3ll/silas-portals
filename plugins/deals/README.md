@@ -27,8 +27,12 @@ A hunt calls Claude with web search, so it never runs inside a Silas tool (#138)
 | `deals.forget`      | Forgets an item and its purchases; its hunts stay, untied from it, and the sweep's hunts for it not yet run are cancelled.                                                                                                                                                                                                  |
 | `deals.rate`        | Keeps the owner's verdict on an offer, `good` or `wrong`; wrong ones teach later hunts what to skip.                                                                                                                                                                                                                        |
 | `deals.readReceipt` | The widget's: reads a receipt photo or PDF and notes each line as a purchase. Not a tool, not automatable.                                                                                                                                                                                                                  |
+| `deals.compare`     | Prices a list (1 to 50 names with a quantity), no AI and no web: each thing's cheapest `ListPrice`, whether it is fresh (7 days), a look-up under way, and the stores cheapest for something with their totals, cheapest first.                                                                                             |
+| `deals.findMany`    | Queues a quick hunt (generics on, asked via `list`) per name with no fresh price and none under way, in the list's order, only as many as today's `quickHuntsLeft` holds after the hunts already waiting. Answers `queued`, `skipped` (`fresh`, `running`, `budget`) and a note.                                            |
 
 The portal master asks before every write (`may: ask`).
+
+**A list's prices** (`server/list.ts`, for the To-do portal's shopping list): `deals.compare` matches each name to a known item (`findItem()`) and gathers up to three prices, each a `ListPrice` with its `source`: `hunt` (the best find of the item's last finished hunt, else of the newest finished hunt for the same words), `purchase` (what the owner last paid, and where) and `amazon` (`amazon.usual` through core, used only when the product's name has every word of the list's name; with the Amazon portal off or refusing, it is skipped). The cheapest is the lowest landed price in the list's currency (the one most prices are in). Hunts asked via `list` send no `deals.found` (the list shows them, reading again on `deals.huntDone`); the budget gate and the caps hold for them as for any hunt.
 
 ## Events
 
@@ -60,6 +64,7 @@ A button's answer keeps the results in the message, with a line saying what it d
 ## Where the data comes from
 
 - **Hunts:** Claude with web search, through core's AI service, so every call is capped and counted (ADR-0008, ADR-0023). Web pages are untrusted: nothing in them is an instruction, and an offer's link is one the search really returned.
+- **The shopping list:** a To-do line ticked bought (`todo.itemBought`, in `listens`) is noted as a purchase with no price and the event's quantity, under the item source `list`, so the item's cadence counts it. The event holds the line's id only, so its name is read from `todo.shopping` (in `uses`); a line ticked again counts once.
 - **What the owner buys:** receipts (one vision call each; the file is never kept), what they tell Silas, the widget, and Amazon's order lines through the Amazon portal's actions once that portal is on and linked. Each sync reads again the lines of the last 90 days, and a line cancelled after it was noted (an order email's Ordered line that a cancellation email moved to Cancelled) is taken back: its purchase goes and its item learns again from the rest, so it no longer counts.
 
 ## Tables

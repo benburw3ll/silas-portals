@@ -1,5 +1,6 @@
 // Deals on the server: its actions, jobs, alerts and commands, wired to the modules. Hunting
-// calls Claude, so it runs only in the deals.runHunts job; deals.find just queues a hunt.
+// calls Claude, so it runs only in the deals.runHunts job; deals.find just queues a hunt. A list's
+// prices and look-ups (deals.compare, deals.findMany) are list.ts.
 import {
   ActionError,
   defineListener,
@@ -13,7 +14,9 @@ import {
   bought,
   cancel,
   cheaperFound,
+  compare,
   find,
+  findMany,
   forget,
   huntDone,
   hunts,
@@ -36,6 +39,7 @@ import { budgetOf, fits, huntCeilingUsd } from './budget.ts'
 import { runHunt } from './hunt.ts'
 import { commands } from './intake.ts'
 import { huntJobs, type HuntDeps } from './jobs.ts'
+import { findMany as findList, noteListPurchase, priceList } from './list.ts'
 import { toMinor } from './money.ts'
 import { readAndNote } from './receipts.ts'
 import { forgetItem, listItems, notePurchase, setWatch } from './staples.ts'
@@ -172,6 +176,8 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
         const budget = budgetOf(await ctx.ai.usage())
         return { hunt, note: findNote(hunt, budget, open !== null, item !== null) }
       }),
+      implement(compare, async ({ items: list }, ctx) => await priceList(list, ctx)),
+      implement(findMany, async ({ items: names }, ctx) => await findList(names, ctx)),
       implement(results, async ({ huntId }, ctx) => ({ hunt: await getHunt(huntId, ctx) })),
       implement(hunts, async (input, ctx) => ({ hunts: await listHunts(input, ctx) })),
       implement(cancel, async ({ huntId }, ctx) => {
@@ -253,6 +259,14 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
         run: async (_event, ctx) => {
           const { added, removed } = await syncAmazon(ctx)
           if (added + removed > 0) await emitUpdated(ctx)
+        },
+      }),
+      defineListener({
+        topic: 'todo.itemBought',
+        description:
+          "Notes a purchase (no price) when a line of the To-do portal's shopping list is ticked bought, so the item's cadence counts it.",
+        run: async (event, ctx) => {
+          await noteListPurchase(event, ctx)
         },
       }),
     ],
