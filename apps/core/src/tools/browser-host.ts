@@ -29,12 +29,15 @@ const RETRY_MS = 5_000
 /** How long to wait while another browser holds the link: core refused this one (#1033). */
 export const HELD_RETRY_MS = 60_000
 
-/** Whether core's message refuses this connection: another browser holds the link (#1033). */
-export const refusedLink = (m: unknown): boolean =>
-  typeof m === 'object' &&
-  m !== null &&
-  (m as { type?: unknown }).type === 'link' &&
-  (m as { holder?: unknown }).holder === false
+/**
+ * What core's `link` message says (#1033): true when this browser holds the link, false when
+ * another one does (refused, or the link was taken by one that allows more), null for any other
+ * message. The last one said sets how long the host waits after the socket closes.
+ */
+export function linkHolder(m: unknown): boolean | null {
+  if (typeof m !== 'object' || m === null || (m as { type?: unknown }).type !== 'link') return null
+  return (m as { holder?: unknown }).holder === true
+}
 
 /** One native messaging frame. */
 export function encodeFrame(message: unknown): Buffer {
@@ -213,7 +216,7 @@ async function main(args: readonly string[]): Promise<void> {
       PROTOCOL,
       `bearer.${token}`,
     ])
-    // Set once core says another browser holds the link: the next try waits a minute.
+    // Whether core last said another browser holds the link: the next try then waits a minute.
     let refused = false
     ws.addEventListener('open', () => {
       socket = ws
@@ -223,7 +226,8 @@ async function main(args: readonly string[]): Promise<void> {
       if (typeof evt.data === 'string') {
         try {
           const m: unknown = JSON.parse(evt.data)
-          if (refusedLink(m)) refused = true
+          const holder = linkHolder(m)
+          if (holder !== null) refused = !holder
           write(m)
         } catch {
           // Not JSON: dropped.

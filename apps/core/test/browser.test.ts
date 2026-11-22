@@ -42,7 +42,7 @@ import {
   type ToExtension,
 } from '../src/plugins/browser.ts'
 import { FakeBrowser } from '../src/plugins/browser-fake.ts'
-import { nextHello, piecesOf, provesCore, refusedLink } from '../src/tools/browser-host.ts'
+import { linkHolder, nextHello, piecesOf, provesCore } from '../src/tools/browser-host.ts'
 import { healthProof } from '../src/core-file.ts'
 import { testApp, type TestApp } from './helpers.ts'
 
@@ -151,6 +151,57 @@ const codeOf = async (p: Promise<BrowserPage>): Promise<string> => {
   }
 }
 
+/**
+ * A service that keeps what the extension said, and browsers that connect to it (#1033): each
+ * connects and says hello with its sites, and answers an ask with PAGE. What core sent each one,
+ * and whether it closed it.
+ */
+function twoBrowsers() {
+  const lines: string[] = []
+  const kept: ExtensionSeen[] = []
+  const service = new BrowserService({
+    log: pino({ level: 'info' }, { write: (s: string) => lines.push(s) }),
+    linked: () => true,
+    stagedVersion: '0.3.0',
+    remember: (seen) => {
+      kept.push(seen)
+      return Promise.resolve()
+    },
+    sleep: () => Promise.resolve(),
+  })
+  const browser = (allowed: string[], version = '0.3.0') => {
+    const b = {
+      sent: [] as ToExtension[],
+      closed: false,
+      handle: null as ReturnType<BrowserService['attach']> | null,
+    }
+    b.handle = service.attach({
+      send: (m) => {
+        b.sent.push(m)
+        if (m.type !== 'ask') return
+        queueMicrotask(() => {
+          for (const p of piecesOf({
+            type: 'page',
+            id: m.id,
+            status: 200,
+            url: m.url,
+            html: PAGE,
+          })) {
+            b.handle?.receive(JSON.stringify(p))
+          }
+        })
+      },
+      close: () => {
+        b.closed = true
+      },
+    })
+    const hello = { type: 'hello', version, protocol: OPEN_PROTOCOL, allowed, paused: false }
+    b.handle.receive(JSON.stringify(hello))
+    return b
+  }
+  return { service, kept, lines, browser }
+}
+
 describe('ctx.browser through the extension', () => {
   it('returns a declared and allowed page, and refuses every other ask with its code', async () => {
     const t = setUp()
@@ -222,49 +273,7 @@ describe('ctx.browser through the extension', () => {
   })
 
   it('keeps the link with the first browser and refuses a second, with the reason (#1033)', async () => {
-    const lines: string[] = []
-    const kept: ExtensionSeen[] = []
-    const service = new BrowserService({
-      log: pino({ level: 'info' }, { write: (s: string) => lines.push(s) }),
-      linked: () => true,
-      stagedVersion: '0.3.0',
-      remember: (seen) => {
-        kept.push(seen)
-        return Promise.resolve()
-      },
-      sleep: () => Promise.resolve(),
-    })
-    /** One browser's extension: it connects and says hello; what core sent it, and closed. */
-    const browser = (allowed: string[], version = '0.3.0') => {
-      const b = {
-        sent: [] as ToExtension[],
-        closed: false,
-        handle: null as ReturnType<BrowserService['attach']> | null,
-      }
-      b.handle = service.attach({
-        send: (m) => {
-          b.sent.push(m)
-          if (m.type !== 'ask') return
-          queueMicrotask(() => {
-            for (const p of piecesOf({
-              type: 'page',
-              id: m.id,
-              status: 200,
-              url: m.url,
-              html: PAGE,
-            })) {
-              b.handle?.receive(JSON.stringify(p))
-            }
-          })
-        },
-        close: () => {
-          b.closed = true
-        },
-      })
-      const hello = { type: 'hello', version, protocol: OPEN_PROTOCOL, allowed, paused: false }
-      b.handle.receive(JSON.stringify(hello))
-      return b
-    }
+    const { service, kept, lines, browser } = twoBrowsers()
     const first = browser([HOST])
     // A second browser, older and with nothing allowed: told why, told to reload, and closed.
     const second = browser([], '0.2.0')
@@ -275,8 +284,11 @@ describe('ctx.browser through the extension', () => {
       { type: 'reload' },
     ])
     expect(second.closed).toBe(true)
-    expect(refusedLink(second.sent[0])).toBe(true)
-    expect(refusedLink(first.sent[0])).toBe(false)
+    expect(linkHolder(second.sent[0])).toBe(false)
+    expect(linkHolder(first.sent[0])).toBe(true)
+    expect(linkHolder({ type: 'reload' })).toBeNull()
+    // The same sites: the first keeps it.
+    expect(browser([HOST]).closed).toBe(true)
 
     // What core keeps and shows stays the first one's word, and reads go through it.
     second.handle?.receive(JSON.stringify({ type: 'state', allowed: [], paused: true }))
@@ -294,7 +306,32 @@ describe('ctx.browser through the extension', () => {
     // The log names the refusal once and a count, never a site of the refused one.
     const said = lines.map((l) => (JSON.parse(l) as { msg: string }).msg)
     expect(said.filter((m) => m === 'another browser was refused the link')).toHaveLength(1)
-    expect(lines.find((l) => l.includes('went away'))).toContain('"refused":1')
+    expect(lines.find((l) => l.includes('went away'))).toContain('"refused":2')
+  })
+
+  it('hands the link to a browser that allows more sites than the holder (#1033)', async () => {
+    const { service, kept, browser } = twoBrowsers()
+    // A browser with nothing allowed got there first (a restart, say).
+    const bare = browser([])
+    const b = service.forPlugin('example', [HOST], new AbortController().signal, 'c')
+    expect(await codeOf(b.get(URL_ASKED))).toBe('host-not-allowed')
+    // The one the owner allowed the store in takes the link; the first hears so and is closed.
+    const owner = browser([HOST])
+    expect(bare.sent.at(-1)).toEqual({ type: 'link', holder: false, reason: 'another-browser' })
+    expect(bare.closed).toBe(true)
+    expect(owner.closed).toBe(false)
+    expect(owner.sent.map(linkHolder)).toEqual([false, true])
+    // Its hello is the holder's word now, and reads go through it.
+    expect(kept.map((k) => k.allowed)).toEqual([[], [HOST]])
+    expect((await b.get(URL_ASKED)).html).toBe(PAGE)
+    expect(owner.sent.some((m) => m.type === 'ask')).toBe(true)
+    // The first comes back a minute later, still allowing less: refused, and nothing of it kept.
+    const again = browser([])
+    expect(again.closed).toBe(true)
+    expect(kept).toHaveLength(2)
+    // The old holder's late detach changes nothing.
+    bare.handle?.detach()
+    expect(service.view()).toMatchObject({ connected: true, allowed: [HOST] })
   })
 
   it('keeps the count across a restart, from the audit', async () => {
