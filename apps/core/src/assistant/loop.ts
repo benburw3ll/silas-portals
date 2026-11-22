@@ -16,7 +16,7 @@
 // get back later (`promisesLater`) goes back to Claude once, with tools still allowed,
 // to do that check now and answer again. The owner only ever gets the answer after it.
 import type Anthropic from '@anthropic-ai/sdk'
-import { ActionError, NOT_SET_UP, type AiImageType, type AiModel } from '@silas/sdk'
+import { ActionError, NOT_SET_UP, onlyReads, type AiImageType, type AiModel } from '@silas/sdk'
 import { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
 import type { AiStreamListener } from '../ai/client.ts'
@@ -353,12 +353,14 @@ export async function runTurn(
     let photo: HandedOver | null = null
     let kept = false
     const impl = tool === undefined ? undefined : deps.host.action(tool.action)
+    // A call that only reads (#989): a read action, or the list of a tool that also writes.
+    const reads = impl !== undefined && onlyReads(impl.contract, call.input)
     // An old message holds every write (#86), whatever `may` says; a turn Silas started holds
     // every `ask` call (ADR-0025). `never` isn't offered, and is refused here if asked for.
     const why =
       tool === undefined
         ? null
-        : hold !== null && (impl?.contract.mutates ?? true)
+        : hold !== null && !reads
           ? hold
           : input.started === true && tool.may !== 'auto'
             ? STARTED_HOLD
@@ -410,7 +412,7 @@ export async function runTurn(
       const run: ToolRun = {
         tool: call.name,
         label: tool.label,
-        writes: impl?.contract.mutates ?? true,
+        writes: !reads,
         outcome: 'unsure',
       }
       ran.push(run)

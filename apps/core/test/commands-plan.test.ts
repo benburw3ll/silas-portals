@@ -359,6 +359,37 @@ describe('/v1/commands/plan (#975)', () => {
     expect((await store.byId(id))?.state).toBe('pending')
   })
 
+  it('runs the lists of the rules and the automations, and holds only a change (#989)', async () => {
+    const t = await testApp({
+      plugins: [zorb],
+      respond: script(
+        {
+          content: [
+            use('assistant.rules', { action: 'list' }),
+            use('assistant.automations', { action: 'list' }),
+            use('assistant.rules', { action: 'add', text: 'Keep the blorp fed.' }),
+          ],
+        },
+        { text: 'One rule is on the list.' },
+      ),
+    })
+    await t.host.call('assistant.rules', { action: 'add', text: 'Keep the zorbulon dim.' })
+    const p = await prompt(t)
+    const { plan } = await p.plan('What rules do you follow? Also keep the blorp fed.')
+    // Silas got both lists in the turn, and only the new rule waits.
+    const results = t.fakeAi.requests[1]?.messages.at(-1)
+      ?.content as Anthropic.ToolResultBlockParam[]
+    expect(results[0]?.content as string).toContain('Keep the zorbulon dim.')
+    expect(JSON.parse(results[1]?.content as string)).not.toHaveProperty('held')
+    expect(JSON.parse(results[2]?.content as string)).toMatchObject({ held: true })
+    expect(plan?.items).toMatchObject([
+      { n: 1, action: 'assistant.rules', input: { action: 'add', text: 'Keep the blorp fed.' } },
+    ])
+    expect(JSON.stringify(t.assistant.store.get().rules)).not.toContain('Keep the blorp fed.')
+    // A turn that only asks is an answer, with no plan to save.
+    expect((await p.plan('What automations do I have?')).plan).toBeNull()
+  })
+
   it('says a rule change still waits, never that it is done', async () => {
     const t = await testApp({
       plugins: [zorb],

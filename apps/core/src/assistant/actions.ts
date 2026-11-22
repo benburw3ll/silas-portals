@@ -91,6 +91,8 @@ export const rulesAction = defineAction({
     confirm: TurnConfirm.optional(),
   }),
   mutates: true,
+  // The list changes nothing (#989): a plan turn and an old message run it and hold the rest.
+  reads: ({ action }) => action === 'list',
 })
 
 /**
@@ -185,6 +187,8 @@ export const automationsAction = defineAction({
       .optional(),
   }),
   mutates: true,
+  // List and show change nothing (#989); on and off do.
+  reads: ({ action }) => action === 'list' || action === 'show',
 })
 
 /** What the automations tool reads and switches (#292). */

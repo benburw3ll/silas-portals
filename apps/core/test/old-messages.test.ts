@@ -255,6 +255,32 @@ describe('old messages (#86)', () => {
     expect(d.t.fakeAi.requests).toHaveLength(asked)
   })
 
+  it('runs the list of a tool that also writes, and holds its change (#989)', async () => {
+    const d = await door(
+      script(
+        {
+          content: [
+            use('assistant_rules', { action: 'list' }),
+            use('assistant_rules', { action: 'add', text: 'Keep the den dim.' }),
+          ],
+        },
+        { text: 'One rule waits for your OK.' },
+      ),
+    )
+    await d.send(message('what are my rules? and keep the den dim', d.clock.ms - 3 * 60 * MINUTE))
+    const results = d.t.fakeAi.requests[1]?.messages.at(-1)
+      ?.content as Anthropic.ToolResultBlockParam[]
+    // The list ran in the turn; the new rule is held and nothing was saved.
+    const before = d.t.assistant.store.get().rules.length
+    expect((JSON.parse(results[0]?.content as string) as { rules: unknown[] }).rules).toHaveLength(
+      before,
+    )
+    expect(JSON.parse(results[1]?.content as string)).toMatchObject({ held: true })
+    expect(JSON.stringify(d.t.assistant.store.get().rules)).not.toContain('Keep the den dim.')
+    expect(d.client.delivered[1]?.text).toContain('• Learn rules in a chat <code>{"action":"add"')
+    expect(d.client.delivered[1]?.text).not.toContain('"list"')
+  })
+
   it('shows Silas both times for an old question', async () => {
     const d = await door(() => ({ text: 'The den is on.' }))
     await d.send(message('is the den on?', d.clock.ms - 3 * 60 * MINUTE))
