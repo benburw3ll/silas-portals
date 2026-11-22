@@ -1,6 +1,7 @@
 // Patterns: the one finding card the body shows (its line, plain and kind, and a button or two
-// that act on it), and the full page's right column: up to three findings, time per area, the
-// best hours, the notes kept about how the owner works, and "What am I missing?".
+// that act on it), what the list review found (under the numbers), and the full page's right
+// column: up to three findings, time per area, the best hours, the notes kept about how the owner
+// works, and "What am I missing?".
 import { useAction, useOwner, useQuery } from '@silas/sdk/react'
 import { addDays, Button, Num } from '@silas/ui'
 import { useState, type ReactElement } from 'react'
@@ -14,6 +15,7 @@ import {
   patterns,
   remember,
   remove,
+  review,
   setArea,
   setSettings,
   shrink,
@@ -44,7 +46,7 @@ import {
   todayIn,
 } from './panel-shared.tsx'
 
-const REFRESH = { invalidates: [board, patterns] }
+const REFRESH = { invalidates: [board, patterns, review] }
 /** How long "Park a week" rests a stuck task. */
 const PARK_DAYS = 7
 /** "Start a 10-minute one" on a quiet area. */
@@ -274,7 +276,15 @@ function FindingBody(props: {
       )
       break
     }
+    // The best hours, and what the list review found: a line to read, with only Not useful.
     case 'bestHours':
+    case 'comesBack':
+    case 'backlog':
+    case 'split':
+    case 'loose':
+    case 'merge':
+    case 'mostDropped':
+    case 'mostDone':
       break
   }
 
@@ -322,6 +332,36 @@ function FindingBody(props: {
         </p>
       )}
     </div>
+  )
+}
+
+/**
+ * What the list review found, under the numbers: its first findings whose kind is not muted, at
+ * most `most` (one or two: the body stays short). Nothing at all when nothing stands out.
+ */
+export function ListReview(props: {
+  areas: Area[]
+  tasks: Task[]
+  muted: readonly { kind: string; until: string }[]
+  day: string
+  most: number
+}): ReactElement | null {
+  const q = useQuery(review, {}, { refreshOn: [updated] })
+  const hidden = new Set(props.muted.filter((m) => m.until >= props.day).map((m) => m.kind))
+  const shown = (q.data?.findings ?? []).filter((f) => !hidden.has(f.kind)).slice(0, props.most)
+  if (shown.length === 0) return null
+  return (
+    <section aria-label="About your list" data-review="" style={{ display: 'grid', gap: 8 }}>
+      {shown.map((f) => (
+        <FindingCard
+          key={findingKey(f)}
+          finding={f}
+          areas={props.areas}
+          tasks={props.tasks}
+          day={props.day}
+        />
+      ))}
+    </section>
   )
 }
 

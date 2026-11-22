@@ -144,7 +144,8 @@ export const TrailBlock = z.object({
   outcome: z.enum(SESSION_OUTCOMES).nullable(),
 })
 
-export const FINDING_KINDS = [
+/** What the timed blocks say (server/patterns.ts): the board shows the first of them. */
+export const PATTERN_KINDS = [
   /** A task put off on three or more days: shrink it, park it a week, or drop it. */
   'stuck',
   /** Blocks in an area run well over (or under) plan: `value` is the block worth planning. */
@@ -158,6 +159,26 @@ export const FINDING_KINDS = [
   /** The hours most finished blocks land in: `value` is the first hour of the band. */
   'bestHours',
 ] as const
+
+/** What the list itself says (server/review.ts): how it is organised, and where the doing goes. */
+export const REVIEW_KINDS = [
+  /** A task added and let go again and again: `value` is how many times it was dropped. */
+  'comesBack',
+  /** A category with tasks waiting for weeks and none done lately: `value` is its open tasks. */
+  'backlog',
+  /** A category with too many open tasks to scan: `value` is how many. */
+  'split',
+  /** Open tasks in no category, or left in "Other": `value` is how many. */
+  'loose',
+  /** Categories that hold a single task: `value` is how many such categories. */
+  'merge',
+  /** The category whose tasks were dropped most lately: `value` is how many. */
+  'mostDropped',
+  /** The category with the most tasks done lately: `value` is how many. */
+  'mostDone',
+] as const
+
+export const FINDING_KINDS = [...PATTERN_KINDS, ...REVIEW_KINDS] as const
 export type FindingKind = (typeof FINDING_KINDS)[number]
 
 export const Finding = z.object({
@@ -266,6 +287,32 @@ export const History = z.object({
 })
 export type History = z.infer<typeof History>
 
+/** One category in the list review; `areaId` null is the tasks in no category. */
+export const AreaReview = z.object({
+  areaId: z.string().nullable(),
+  name: z.string(),
+  open: z.int().min(0),
+  /** Done in the last `doneDays` owner days. */
+  done: z.int().min(0),
+  /** Dropped in the last `droppedDays` owner days. */
+  dropped: z.int().min(0),
+})
+
+/** A look over the list: what stands out about how it is organised and where the doing goes. */
+export const Review = z.object({
+  at: z.iso.datetime(),
+  day: z.iso.date(),
+  /** How many days back "done lately" counts. */
+  doneDays: z.int(),
+  /** How many days back "dropped lately" counts. */
+  droppedDays: z.int(),
+  /** The findings, most useful first, one of each kind at most (REVIEW_KINDS). */
+  findings: z.array(Finding),
+  /** Every category with a task open or lately done or dropped, most done first. */
+  byArea: z.array(AreaReview),
+})
+export type Review = z.infer<typeof Review>
+
 export const Insights = z.object({
   at: z.iso.datetime(),
   /** Things that look forgotten or left out. */
@@ -357,7 +404,7 @@ export const history = defineAction({
   name: 'todo.history',
   label: 'Show past tasks',
   description:
-    "The owner's past tasks: what was done and what was dropped, newest first, each with when it was done (doneAt) and the minutes its timers ran (spentMinutes), with the counts done today, in the last seven days and over all time, and the counts per area. Call it when the owner asks what they got done, how long something took, what they keep dropping, how many tasks they finished, or wants their list looked over.",
+    "The owner's past tasks: what was done and what was dropped, newest first, each with when it was done (doneAt) and the minutes its timers ran (spentMinutes), with the counts done today, in the last seven days and over all time, and the counts per area. Call it when the owner asks what they got done, how long something took, which tasks they dropped, or how many they finished. To look the list over, call todo_review instead.",
   input: z.object({
     limit: z
       .int()
@@ -371,6 +418,15 @@ export const history = defineAction({
       .describe('Only the done, or only the dropped, tasks; both when not given.'),
   }),
   output: History,
+})
+
+export const review = defineAction({
+  name: 'todo.review',
+  label: 'Look over the list',
+  description:
+    "A look over the owner's whole to-do list, worked out from what is open, done and dropped: the category that gets the most done, the one whose tasks are let go most, a category with tasks waiting and nothing finished lately, a task added and let go again and again, a category too big to scan or holding a single task, and tasks with no category. Each finding is one ready line; byArea has the counts per category. Call it when the owner asks you to look over, review or critique their list, how to organise or tidy it, or what they do most or keep dropping. Answer with the two or three findings that matter most, briefly and kindly: never all of them, and never a telling-off. An empty findings list means nothing stands out.",
+  input: z.object({}),
+  output: Review,
 })
 
 export const notes = defineAction({
