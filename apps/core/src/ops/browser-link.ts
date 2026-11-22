@@ -1,0 +1,348 @@
+// Linking the owner's browser (ADR-0051, #1015): `cli browser link|unlink|status`, and the hub's
+// Settings row through /v1/browser-link, which run this same code.
+//
+// Linking, and nothing before it:
+//   1. copies the Silas extension staged with this build into <home>\browser\extension\, the
+//      folder the owner loads in the browser (so an install never waits on a browser holding
+//      the installed folder's files);
+//   2. makes a token with only the `browser` scope, and keeps its plain value in Windows
+//      Credential Manager beside the master key (a file in the home for a dev home);
+//   3. writes the native messaging host's manifest and its .cmd into <home>\browser\, with
+//      `allowed_origins` naming only this extension's id;
+//   4. registers the manifest for Chrome and Edge under the current user's NativeMessagingHosts
+//      keys (HKCU only, never the machine's).
+// A step that fails undoes the ones before it. Unlinking removes the keys, the folder and the
+// token. Only one home per Windows user can be linked: the host's name is fixed, so linking a
+// second home is refused until the first is unlinked.
+import { execFile } from 'node:child_process'
+import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { AsyncEntry } from '@napi-rs/keyring'
+import { BROWSER } from '../auth/scopes.ts'
+import { TokenRegistry } from '../auth/tokens.ts'
+import type { Config } from '../config.ts'
+import { KEYRING_SERVICE } from '../secrets/key-provider.ts'
+import { Scrubber } from '../secrets/scrubber.ts'
+import { EXTENSION_ID, HOST_NAME, linkAccount, linkFolder, linkKeyFile } from './browser-names.ts'
+import { CliError, withDatabase } from './database.ts'
+
+export { EXTENSION_ID, HOST_NAME, linkAccount, linkFolder, linkKeyFile }
+
+/** The token's name in the registry of tokens. */
+export const LINK_TOKEN_NAME = 'browser-link'
+
+/** The current user's keys the browsers read a native host's manifest path from. */
+export const REGISTRY_KEYS = Object.freeze({
+  chrome: `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${HOST_NAME}`,
+  edge: `HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\${HOST_NAME}`,
+})
+
+/** The current user's registry: a key's default value. */
+export interface UserRegistry {
+  get(key: string): Promise<string | null>
+  set(key: string, value: string): Promise<void>
+  remove(key: string): Promise<void>
+}
+
+/** Where the link's plain token is kept, by account. */
+export interface LinkKeyStore {
+  get(account: string): Promise<string | null>
+  set(account: string, value: string): Promise<void>
+  delete(account: string): Promise<void>
+}
+
+/** The registry of tokens, as far as linking needs it. */
+export interface LinkTokens {
+  create(name: string, scopes: readonly string[]): Promise<{ id: string; token: string }>
+  list(): readonly { id: string; name: string; scopes: readonly string[] }[]
+  revoke(id: string): Promise<boolean>
+}
+
+export interface BrowserLinkStatus {
+  /** A `browser` token exists in this home. */
+  linked: boolean
+  /** Which browsers have this home's host registered. */
+  registered: { chrome: boolean; edge: boolean }
+  /** The folder to load in the browser (developer mode, Load unpacked). */
+  extensionFolder: string
+  extensionId: string
+}
+
+export interface BrowserLinkOps {
+  status(): Promise<BrowserLinkStatus>
+  link(): Promise<BrowserLinkStatus>
+  unlink(): Promise<BrowserLinkStatus>
+}
+
+export interface BrowserLinkDeps {
+  home: string
+  tokens: LinkTokens
+  registry: UserRegistry
+  keys: LinkKeyStore
+  /** 'keyring' keeps the token in Credential Manager; 'file' in the home (dev homes only). */
+  keyProvider: 'keyring' | 'file'
+  /** The extension as this build staged it; null when none was built. */
+  stagedExtension: string | null
+  /** The node.exe that runs the host program, and the program itself. */
+  node: string
+  hostScript: string
+  platform?: NodeJS.Platform
+}
+
+export const hostManifestPath = (home: string): string =>
+  join(linkFolder(home), `${HOST_NAME}.json`)
+const hostCmdPath = (home: string): string => join(linkFolder(home), 'host.cmd')
+
+const exists = (path: string): Promise<boolean> =>
+  stat(path).then(
+    () => true,
+    () => false,
+  )
+
+/** The staged extension's version, from its manifest; null when there is none. */
+export async function extensionVersion(dir: string | null): Promise<string | null> {
+  if (dir === null) return null
+  try {
+    const m = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')) as {
+      version?: unknown
+    }
+    return typeof m.version === 'string' ? m.version : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Copies the staged extension over the home's copy when the staged one is newer (or the copy is
+ * missing), so a running browser loads the new files when core tells it to reload.
+ */
+export async function refreshExtensionCopy(home: string, staged: string | null): Promise<boolean> {
+  const stagedVersion = await extensionVersion(staged)
+  if (staged === null || stagedVersion === null) return false
+  const copy = join(linkFolder(home), 'extension')
+  const current = await extensionVersion(copy)
+  if (current === stagedVersion) return false
+  await rm(copy, { recursive: true, force: true })
+  await cp(staged, copy, { recursive: true })
+  return true
+}
+
+/** The .cmd the browser starts: the host program with this home, nothing from the page. */
+const hostCmd = (deps: BrowserLinkDeps): string =>
+  [
+    '@echo off',
+    `"${deps.node}" "${deps.hostScript}" --home "${deps.home}" --keys ${deps.keyProvider} %1`,
+    '',
+  ].join('\r\n')
+
+const hostManifest = (home: string): string =>
+  `${JSON.stringify(
+    {
+      name: HOST_NAME,
+      description: 'Silas Portals: fetches the pages a portal asks for, read-only.',
+      path: hostCmdPath(home),
+      type: 'stdio',
+      allowed_origins: [`chrome-extension://${EXTENSION_ID}/`],
+    },
+    null,
+    2,
+  )}\n`
+
+export function browserLink(deps: BrowserLinkDeps): BrowserLinkOps {
+  const platform = deps.platform ?? process.platform
+  const manifestPath = hostManifestPath(deps.home)
+  const account = linkAccount(deps.home)
+  const linkTokens = () => deps.tokens.list().filter((t) => t.scopes.includes(BROWSER))
+
+  const status = async (): Promise<BrowserLinkStatus> => {
+    const registered = { chrome: false, edge: false }
+    if (platform === 'win32') {
+      registered.chrome = (await deps.registry.get(REGISTRY_KEYS.chrome)) === manifestPath
+      registered.edge = (await deps.registry.get(REGISTRY_KEYS.edge)) === manifestPath
+    }
+    return {
+      linked: linkTokens().length > 0,
+      registered,
+      extensionFolder: join(linkFolder(deps.home), 'extension'),
+      extensionId: EXTENSION_ID,
+    }
+  }
+
+  const unlink = async (): Promise<BrowserLinkStatus> => {
+    if (platform === 'win32') {
+      for (const key of Object.values(REGISTRY_KEYS)) {
+        // Only this home's registration: another home's stays.
+        if ((await deps.registry.get(key)) === manifestPath) await deps.registry.remove(key)
+      }
+    }
+    if (deps.keyProvider === 'keyring') await deps.keys.delete(account)
+    for (const t of linkTokens()) await deps.tokens.revoke(t.id)
+    await rm(linkFolder(deps.home), { recursive: true, force: true })
+    return status()
+  }
+
+  const link = async (): Promise<BrowserLinkStatus> => {
+    if (platform !== 'win32') {
+      throw new CliError('Linking a browser works on Windows only for now (Chrome and Edge).')
+    }
+    for (const key of Object.values(REGISTRY_KEYS)) {
+      const other = await deps.registry.get(key)
+      if (other !== null && other !== manifestPath) {
+        throw new CliError(
+          'Another data home is linked to a browser for this Windows user. Unlink it there first.',
+        )
+      }
+    }
+    // The .cmd quotes each path; cmd.exe would still expand a "%" and end a quote at a '"'.
+    if ([deps.home, deps.node, deps.hostScript].some((p) => /["%\r\n]/.test(p))) {
+      throw new CliError('A path of this home or build holds a character the host program refuses.')
+    }
+    if ((await extensionVersion(deps.stagedExtension)) === null) {
+      throw new CliError(
+        'This build has no Silas extension staged (build it with pnpm --filter @silas/extension build).',
+      )
+    }
+    // A new link replaces an old one: one token at a time.
+    for (const t of linkTokens()) await deps.tokens.revoke(t.id)
+    try {
+      await mkdir(linkFolder(deps.home), { recursive: true })
+      await refreshExtensionCopy(deps.home, deps.stagedExtension)
+      const made = await deps.tokens.create(LINK_TOKEN_NAME, [BROWSER])
+      if (deps.keyProvider === 'keyring') {
+        await deps.keys.set(account, made.token)
+      } else {
+        await writeFile(linkKeyFile(deps.home), made.token, { mode: 0o600 })
+      }
+      await writeFile(hostCmdPath(deps.home), hostCmd(deps))
+      await writeFile(manifestPath, hostManifest(deps.home))
+      await deps.registry.set(REGISTRY_KEYS.chrome, manifestPath)
+      await deps.registry.set(REGISTRY_KEYS.edge, manifestPath)
+    } catch (err) {
+      await unlink().catch(() => undefined)
+      throw err
+    }
+    return status()
+  }
+
+  return { status, link, unlink }
+}
+
+/**
+ * Watches the database for a link the CLI made or undid while core runs: core's token registry
+ * holds tokens in memory, so `onChange` restarts core to load them (as a portal switch does).
+ */
+export function watchBrowserLink(opts: {
+  read: () => Promise<readonly string[]>
+  known: () => readonly string[]
+  everyMs: number
+  log: { warn: (obj: object, msg?: string) => void }
+  onChange: () => void
+}): () => void {
+  let stopped = false
+  let busy = false
+  const same = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((id) => b.includes(id))
+  const timer = setInterval(() => {
+    if (busy || stopped) return
+    busy = true
+    opts.read().then(
+      (stored) => {
+        busy = false
+        if (stopped || same(stored, opts.known())) return
+        stopped = true
+        clearInterval(timer)
+        opts.onChange()
+      },
+      (err: unknown) => {
+        busy = false
+        opts.log.warn({ err: err instanceof Error ? err.name : 'unknown' }, 'link watch failed')
+      },
+    )
+  }, opts.everyMs)
+  timer.unref()
+  return () => {
+    stopped = true
+    clearInterval(timer)
+  }
+}
+
+// --- The real registry and key store -------------------------------------------------------
+
+const run = promisify(execFile)
+
+/** HKCU through reg.exe: no shell, every value an argument. */
+export const windowsRegistry: UserRegistry = {
+  get: async (key) => {
+    if (!key.startsWith('HKCU\\')) throw new Error('Only the current user’s keys.')
+    try {
+      const { stdout } = await run('reg.exe', ['query', key, '/ve'], { windowsHide: true })
+      const line = stdout.split(/\r?\n/).find((l) => l.includes('REG_SZ'))
+      return line === undefined ? null : line.slice(line.indexOf('REG_SZ') + 6).trim()
+    } catch {
+      return null
+    }
+  },
+  set: async (key, value) => {
+    if (!key.startsWith('HKCU\\')) throw new Error('Only the current user’s keys.')
+    await run('reg.exe', ['add', key, '/ve', '/t', 'REG_SZ', '/d', value, '/f'], {
+      windowsHide: true,
+    })
+  },
+  remove: async (key) => {
+    if (!key.startsWith('HKCU\\')) throw new Error('Only the current user’s keys.')
+    await run('reg.exe', ['delete', key, '/f'], { windowsHide: true }).catch(() => undefined)
+  },
+}
+
+export const keyringStore: LinkKeyStore = {
+  get: (account) => new AsyncEntry(KEYRING_SERVICE, account).getPassword(),
+  set: (account, value) => new AsyncEntry(KEYRING_SERVICE, account).setPassword(value),
+  delete: async (account) => {
+    await new AsyncEntry(KEYRING_SERVICE, account).deletePassword().catch(() => false)
+  },
+}
+
+/** The extension as this build staged it: beside core's code, or apps/extension/dist in dev. */
+export const STAGED_EXTENSION = fileURLToPath(new URL('../../../extension/dist/', import.meta.url))
+
+/** The host program: browser-host.mjs beside a bundled core, the .ts in dev. */
+export function hostScriptPath(): string {
+  const name = import.meta.url.endsWith('.mjs') ? 'browser-host.mjs' : '../tools/browser-host.ts'
+  return fileURLToPath(new URL(name, import.meta.url))
+}
+
+/** The CLI's link: this home's database, the real registry and Credential Manager. */
+export async function browserLinkCommand(
+  config: Config,
+  sub: 'link' | 'unlink' | 'status',
+): Promise<BrowserLinkStatus> {
+  return withDatabase(config, async (db) => {
+    const tokens = await TokenRegistry.open(db, new Scrubber())
+    const ops = browserLink({
+      home: config.home,
+      tokens,
+      registry: windowsRegistry,
+      keys: keyringStore,
+      keyProvider: config.keyProvider,
+      stagedExtension: (await exists(STAGED_EXTENSION)) ? STAGED_EXTENSION : null,
+      node: process.execPath,
+      hostScript: hostScriptPath(),
+    })
+    return ops[sub]()
+  })
+}
+
+/** The status, as `cli browser status` prints it. */
+export function formatLinkStatus(s: BrowserLinkStatus): string[] {
+  if (!s.linked) return ['Not linked. Link a browser with: cli browser link']
+  const where = [s.registered.chrome ? 'Chrome' : null, s.registered.edge ? 'Edge' : null]
+    .filter((b) => b !== null)
+    .join(' and ')
+  return [
+    `Linked${where === '' ? ', but no browser has the host registered: link again' : ` for ${where}`}.`,
+    `Load the extension once (developer mode, Load unpacked): ${s.extensionFolder}`,
+    `Its id is ${s.extensionId}.`,
+  ]
+}

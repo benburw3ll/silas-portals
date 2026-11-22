@@ -97,6 +97,18 @@ export {
   type PluginBlobs,
 } from './blobs.ts'
 export {
+  BROWSER_ERROR_CODES,
+  BROWSER_TIMEOUT_MS,
+  BrowserError,
+  browserHostProblem,
+  isBrowserError,
+  MAX_BROWSER_PAGE_BYTES,
+  type BrowserErrorCode,
+  type BrowserPage,
+  type BrowserState,
+  type PluginBrowser,
+} from './browser.ts'
+export {
   CHAT_PHOTO_FIELD,
   CHAT_PHOTO_NOTES,
   ChatPhoto,
@@ -184,6 +196,7 @@ export {
   type StillGlance,
 } from './glance.ts'
 export {
+  browserHostsProblems,
   defineManifest,
   KEPT_DEFAULT,
   KEPT_LARGEST,

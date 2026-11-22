@@ -20,6 +20,9 @@ import { requireToken, type AuthVariables } from './middleware/auth.ts'
 import { hostOriginGuard } from './middleware/host-origin.ts'
 import { actionRoutes } from './routes/actions.ts'
 import { activityRoutes } from './routes/activity.ts'
+import { browserLinkRoutes, browserOnly, browserSocketRoutes } from './routes/browser.ts'
+import type { BrowserLinkView, BrowserService, BrowserSource } from '../plugins/browser.ts'
+import type { BrowserLinkOps } from '../ops/browser-link.ts'
 import { aiRoutes } from './routes/ai.ts'
 import { alertRoutes } from './routes/alerts.ts'
 import { masterRoutes } from './routes/masters.ts'
@@ -109,7 +112,13 @@ export interface AppDeps {
   uiDir?: string
   /** The shell's bootstrap token, which signs the UI's answers for it (ui.ts); null without one. */
   uiKey?: string | null
+  /** The browser link (ADR-0051): the extension's socket, ctx.browser's source and the link. */
+  browser?: { service: BrowserService | null; source: BrowserSource; link: BrowserLinkOps }
 }
+
+/** What /v1/health says of the browser link: null until one is linked; no host, no page. */
+const browserHealth = (view: BrowserLinkView | null) =>
+  view?.linked === true ? { connected: view.connected, lastSeenAt: view.lastSeenAt } : null
 
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono()
@@ -145,11 +154,19 @@ export function createApp(deps: AppDeps): Hono {
       telegramReason: deps.telegram.status().reason,
       telegramSince: deps.telegram.status().stateSince,
       uptimeMs: Date.now() - deps.startedAt,
+      // The browser link (ADR-0051) for `cli doctor`: connected or not and when last heard from.
+      browser: browserHealth(deps.browser?.source.view() ?? null),
     }),
   )
 
   const v1 = new Hono<{ Variables: AuthVariables }>()
   v1.use(requireToken(deps.tokens))
+  // A browser link's token reaches its socket and nothing else (ADR-0051).
+  v1.use(browserOnly())
+  v1.route('/browser', browserSocketRoutes(deps.browser?.service ?? null, deps.log))
+  if (deps.browser !== undefined) {
+    v1.route('/browser-link', browserLinkRoutes(deps.browser.link, deps.browser.source))
+  }
   v1.route('/auth', authRoutes(deps.tokens))
   v1.route(
     '/plugins',

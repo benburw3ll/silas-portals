@@ -69,6 +69,7 @@ import {
   telegramStatus,
   type TelegramReport,
 } from './ops/telegram.ts'
+import { browserLinkCommand, formatLinkStatus } from './ops/browser-link.ts'
 
 const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bundle)
 
@@ -164,6 +165,9 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   ai import-ledger <file>...           Add v0.1's AI cost logs (data\\ai-usage.jsonl and
                                        data\\xai-usage.jsonl) to core's ledger, so the caps keep
                                        counting them. Running it again adds nothing.
+  browser link | unlink | status       Link this home to the owner's own browser (Chrome and Edge,
+                                       ADR-0051), so a portal can read the signed-in pages it
+                                       declares; unlink removes the keys, files and token again.
   telegram status                      Whether core runs the Telegram bot, and with which bot.
   telegram enable | disable            Switch core's bot on or off (restart the shell after).
                                        Enabling needs the bot's token stored.
@@ -463,6 +467,17 @@ async function run(args: readonly string[]): Promise<number> {
   if (command === 'daily' && sub === 'backfill') {
     const days = await backfillDaily(config, parseBackfillArgs(rest))
     console.log(`Built ${String(days.length)} days, ${days[0] ?? ''} to ${days.at(-1) ?? ''}.`)
+    return 0
+  }
+
+  if (
+    command === 'browser' &&
+    (sub === 'link' || sub === 'unlink' || sub === 'status') &&
+    rest.length === 0
+  ) {
+    const s = await browserLinkCommand(config, sub)
+    if (sub === 'unlink') console.log('Unlinked: remove the Silas extension from the browser too.')
+    for (const line of formatLinkStatus(s)) console.log(line)
     return 0
   }
 

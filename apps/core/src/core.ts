@@ -55,6 +55,7 @@ import { EventBus } from './events/bus.ts'
 import { Delivery } from './events/delivery.ts'
 import { lockHome, type HomeLock } from './home-lock.ts'
 import { createApp } from './http/app.ts'
+import { BROWSER_PROTOCOL } from './http/routes/browser.ts'
 import { EVENTS_PROTOCOL } from './http/routes/events.ts'
 import { coreJobs } from './jobs/core-jobs.ts'
 import { Scheduler } from './jobs/scheduler.ts'
@@ -65,6 +66,26 @@ import { createLogger, flushLogger, LogRotation, type Logger } from './log.ts'
 import { adoptLegacyHome, adoptLegacyKey, legacyLines, type Keyring } from './ops/legacy-home.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { BlobService } from './plugins/blobs.ts'
+import {
+  auditAction,
+  BEFORE_LEAVING,
+  BrowserService,
+  type BrowserSource,
+} from './plugins/browser.ts'
+import { FakeBrowser } from './plugins/browser-fake.ts'
+import {
+  browserLink,
+  extensionVersion,
+  hostScriptPath,
+  keyringStore,
+  refreshExtensionCopy,
+  STAGED_EXTENSION,
+  watchBrowserLink,
+  windowsRegistry,
+  type BrowserLinkOps,
+} from './ops/browser-link.ts'
+import { BROWSER } from './auth/scopes.ts'
+import { tokens as tokenRows } from './db/schema/core.ts'
 import { ExportService } from './plugins/exports.ts'
 import { readPortalFolders } from './plugins/folders.ts'
 import { CallAudit } from './plugins/audit.ts'
@@ -205,6 +226,11 @@ async function startLocked(
   let masters: MasterStore
   let daily: DailySummary
   let audit: CallAudit
+  /** ctx.browser's source (ADR-0051): the linked extension, or the dev fake. */
+  let browser: BrowserSource
+  /** The extension's end of the link, when it is the real one. */
+  let browserService: BrowserService | null = null
+  let link: BrowserLinkOps
   let automations: AutomationEngine
   let nudgeEngine: NudgeEngine
   const nudgeSettings = new NudgeSettingsStore(db)
@@ -299,6 +325,48 @@ async function startLocked(
     tokens = await TokenRegistry.open(db, scrubber)
     if (config.bootstrapToken !== null) tokens.addEphemeral(config.bootstrapToken, 'shell', [ADMIN])
 
+    // The browser link (ADR-0051, #1015): nothing is written until the owner links a browser.
+    const linkTokens = tokens
+    const linked = () => linkTokens.list().some((t) => t.scopes.includes(BROWSER))
+    const callAudit = audit
+    if (config.browserClient === 'fake') {
+      browser = new FakeBrowser({ dir: config.browserPages, log })
+    } else {
+      if (linked()) {
+        await refreshExtensionCopy(config.home, STAGED_EXTENSION).catch((err: unknown) => {
+          log.warn({ err: err instanceof Error ? err.name : 'unknown' }, 'extension copy kept')
+        })
+      }
+      browserService = new BrowserService({
+        log,
+        linked,
+        stagedVersion: await extensionVersion(STAGED_EXTENSION),
+        record: (row) =>
+          callAudit.record({
+            at: row.at,
+            callerKind: 'plugin',
+            callerId: row.plugin,
+            action: auditAction(row.host),
+            outcome: row.outcome,
+            ms: row.ms,
+            causeId: row.causeId,
+            depth: 0,
+          }),
+        pastFetches: (host, since) => callAudit.timesOf(auditAction(host), since, BEFORE_LEAVING),
+      })
+      browser = browserService
+    }
+    link = browserLink({
+      home: config.home,
+      tokens,
+      registry: windowsRegistry,
+      keys: keyringStore,
+      keyProvider: config.keyProvider,
+      stagedExtension: STAGED_EXTENSION,
+      node: process.execPath,
+      hostScript: hostScriptPath(),
+    })
+
     ai = createAiService({ config, db, secrets, profile, log })
     log.info(
       { client: config.aiClient, key: config.aiKey, ledger: ai.budget.ledgerKind },
@@ -379,6 +447,7 @@ async function startLocked(
       secrets,
       blobs: new BlobService({ dir: paths.blobs, log }),
       loopback: new LoopbackService({ log, open: opts.openUrl ?? openInBrowser }),
+      browser,
       alerts,
       proposals,
       // ctx.nudges (#525): the one engine, made below, read when a portal starts a nudge.
@@ -734,12 +803,18 @@ async function startLocked(
     startedAt,
     build: opts.build ?? BUILD,
     uiKey: config.bootstrapToken,
+    browser: { service: browserService, source: browser, link },
   })
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_SOCKET_MESSAGE_BYTES,
     // Echo only our protocol back, never the "bearer.<token>" one.
-    handleProtocols: (offered) => (offered.has(EVENTS_PROTOCOL) ? EVENTS_PROTOCOL : false),
+    handleProtocols: (offered) =>
+      offered.has(EVENTS_PROTOCOL)
+        ? EVENTS_PROTOCOL
+        : offered.has(BROWSER_PROTOCOL)
+          ? BROWSER_PROTOCOL
+          : false,
   })
   const server = await listen(app.fetch, config.port, wss).catch((err: unknown) => {
     db.close()
@@ -812,6 +887,24 @@ async function startLocked(
   })
   // The desktop scene (#387, ADR-0030): its settings go out as retained state. No change to them
   // restarts core: the scene is the only mode (ADR-0039).
+  // A link made or undone by the CLI while core runs: restart, so the token registry knows it.
+  const unwatchLink = watchBrowserLink({
+    read: async () =>
+      (await db.orm.select({ id: tokenRows.id, scopes: tokenRows.scopes }).from(tokenRows))
+        .filter((t) => t.scopes.includes(BROWSER))
+        .map((t) => t.id),
+    known: () =>
+      tokens
+        .list()
+        .filter((t) => t.scopes.includes(BROWSER))
+        .map((t) => t.id),
+    everyMs: Math.max(2_000, opts.switchWatch?.everyMs ?? 2_000),
+    log,
+    onChange: () => {
+      log.info({}, 'browser link changed: core restarts to apply it')
+      opts.onRestart?.('browser link changed')
+    },
+  })
   const unwatchScene = watchScene({
     store: layout,
     bus,
@@ -831,6 +924,7 @@ async function startLocked(
     stopping ??= (async () => {
       log.info({ reason }, 'core stopping')
       unwatch()
+      unwatchLink()
       unwatchScene()
       automations.stop()
       // A clean stop ends no nudge and no lock: the rows stay and the next start picks them up.

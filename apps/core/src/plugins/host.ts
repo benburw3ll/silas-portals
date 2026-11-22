@@ -47,6 +47,7 @@ import type { SecretStore } from '../secrets/store.ts'
 import { dayKey } from '../time.ts'
 import type { AuditRow, CallAudit } from './audit.ts'
 import type { BlobService } from './blobs.ts'
+import type { BrowserSource } from './browser.ts'
 import { ExportService } from './exports.ts'
 import type { LoopbackService } from './loopback.ts'
 import { ADMIN } from '../auth/scopes.ts'
@@ -308,6 +309,7 @@ export class PluginHost {
   readonly #secrets: SecretStore | null
   readonly #blobs: BlobService | null
   readonly #loopback: LoopbackService | null
+  readonly #browser: BrowserSource | null
   readonly #alerts: AlertService | null
   readonly #proposals: Pick<ProposalService, 'propose'> | null
   readonly #nudges: (() => Pick<NudgeEngine, 'startRun'> | undefined) | null
@@ -343,6 +345,8 @@ export class PluginHost {
       blobs?: BlobService
       /** OAuth callbacks; none when not given, so no test opens a browser by accident. */
       loopback?: LoopbackService
+      /** Signed-in pages from the owner's linked browser (ADR-0051); none when not given. */
+      browser?: BrowserSource
       /** Alerts (ADR-0015); none are sent when not given. */
       alerts?: AlertService
       /** The proposals inbox (#148); ctx.proposals is unavailable when not given. */
@@ -377,6 +381,7 @@ export class PluginHost {
     this.#secrets = deps.secrets ?? null
     this.#blobs = deps.blobs ?? null
     this.#loopback = deps.loopback ?? null
+    this.#browser = deps.browser ?? null
     this.#alerts = deps.alerts ?? null
     this.#proposals = deps.proposals ?? null
     this.#nudges = deps.nudges ?? null
@@ -510,6 +515,10 @@ export class PluginHost {
         this.#loopback === null
           ? unavailable('loopback callbacks')
           : this.#loopback.forPlugin(pluginId, manifest?.callbackPorts ?? [], signal),
+      browser:
+        this.#browser === null
+          ? unavailable('browser link')
+          : this.#browser.forPlugin(pluginId, manifest?.browserHosts ?? [], signal, chain.origin),
       alerts: this.#alerts?.forOwner(pluginId) ?? NO_ALERTS,
       proposals:
         this.#proposals === null

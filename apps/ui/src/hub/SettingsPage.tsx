@@ -8,6 +8,7 @@ import { useState, type SyntheticEvent } from 'react'
 import { z } from 'zod'
 import { coreKey, Hotkeys, Layout, Profile, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
+import { BrowserLinkCard } from './BrowserLinkCard.tsx'
 import { LoadLine } from './LoadLine.tsx'
 
 const TIME_ZONES = Intl.supportedValuesOf('timeZone')
@@ -29,6 +30,7 @@ export function SettingsPage() {
           />
         )}
         <HotkeysCard />
+        <BrowserLinkCard />
       </div>
     </>
   )

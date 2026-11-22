@@ -51,6 +51,13 @@ export interface Config {
   switchSettleMs: number
   /** Synthetic stand-ins of the example portal for the scene's tests (#395); 0 on the real home. */
   syntheticPortals: number
+  /**
+   * 'fake' serves ctx.browser's pages from `browserPages` instead of the owner's linked browser
+   * (ADR-0051), for dev runs and tests that must never reach a real page.
+   */
+  browserClient: 'extension' | 'fake'
+  /** The fake browser's folder of pages (a pages.json and its files); null for none. */
+  browserPages: string | null
 }
 
 export class ConfigError extends Error {
@@ -101,6 +108,8 @@ const Env = z.object({
   SILAS_TELEGRAM_KEY: z.enum(['live', 'dev']).default('live'),
   SILAS_SWITCH_SETTLE_MS: z.coerce.number().int().min(0).max(86_400_000).default(3_000),
   SILAS_SYNTHETIC_PORTALS: z.coerce.number().int().min(0).max(MAX_STAND_INS).default(0),
+  SILAS_BROWSER: z.enum(['extension', 'fake']).default('extension'),
+  SILAS_BROWSER_PAGES: z.string().trim().min(1).optional(),
 })
 
 /** The settings file in the data home. */
@@ -263,6 +272,7 @@ export function loadConfig(
     ...(e.SILAS_DEV_ORIGINS.length > 0 ? ['SILAS_DEV_ORIGINS'] : []),
     ...(e.SILAS_AI_CLIENT === 'fake' ? ['SILAS_AI_CLIENT'] : []),
     ...(e.SILAS_TELEGRAM_CLIENT === 'fake' ? ['SILAS_TELEGRAM_CLIENT'] : []),
+    ...(e.SILAS_BROWSER === 'fake' ? ['SILAS_BROWSER'] : []),
   ]
   const realHome = isRealHome(home, fromEnv.LOCALAPPDATA ?? null, userHome)
   // Stricter than the rest: no SILAS_DEV=1 lets stand-ins onto the real home (#395).
@@ -294,6 +304,8 @@ export function loadConfig(
     telegramKey: e.SILAS_TELEGRAM_KEY,
     switchSettleMs: e.SILAS_SWITCH_SETTLE_MS,
     syntheticPortals: e.SILAS_SYNTHETIC_PORTALS,
+    browserClient: e.SILAS_BROWSER,
+    browserPages: e.SILAS_BROWSER_PAGES ?? null,
   }
 }
 

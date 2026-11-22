@@ -15,11 +15,12 @@ import { AI_KEY_SECRETS } from '../ai/client.ts'
 import { GROQ_KEY_SECRETS, VoiceStore } from '../ai/transcribe.ts'
 import { SqliteLedger } from '../ai/ledger.ts'
 import type { AiService } from '../ai/service.ts'
+import { BROWSER } from '../auth/scopes.ts'
 import { isRealHome, type Config } from '../config.ts'
 import { probeCore, type CoreProbe } from '../core-file.ts'
 import { hasTable, openDatabase, type Db } from '../db/client.ts'
 import { EventBus } from '../events/bus.ts'
-import { secrets as secretsTable } from '../db/schema/core.ts'
+import { secrets as secretsTable, tokens as tokenRows } from '../db/schema/core.ts'
 import { planMigrations } from '../db/migrate.ts'
 import { CORE_MIGRATIONS } from '../db/sources.ts'
 import type { Logger } from '../log.ts'
@@ -701,6 +702,7 @@ async function checkKeyAndData(
   }
 
   await checkTelegram(config, db, secrets, add, probe, telegramClient)
+  await checkBrowserLink(db, add, probe)
 
   const profile = await ProfileStore.open(db, log)
   if (profile.updatedAt === null) {
@@ -733,6 +735,25 @@ async function checkKeyAndData(
     add('AI spend', 'fail', message(err))
   }
   return secrets
+}
+
+/**
+ * The browser link (ADR-0051, #1015): not linked, or linked and when the running core last heard
+ * from the extension, or that the browser is away. A fact, never a fault: reading needs the
+ * browser open, and a closed one is the owner's choice.
+ */
+async function checkBrowserLink(db: Db, add: Add, probe: CoreProbe): Promise<void> {
+  const rows = await db.orm.select({ scopes: tokenRows.scopes }).from(tokenRows)
+  if (!rows.some((r) => r.scopes.includes(BROWSER))) {
+    add('Browser link', 'ok', 'not linked (cli browser link links one)')
+    return
+  }
+  const live = (probe?.health as { browser?: { connected?: unknown; lastSeenAt?: unknown } } | null)
+    ?.browser
+  const seen = typeof live?.lastSeenAt === 'string' ? live.lastSeenAt : null
+  if (live === undefined) add('Browser link', 'ok', 'linked')
+  else if (live.connected === true) add('Browser link', 'ok', `linked, seen ${seen ?? 'just now'}`)
+  else add('Browser link', 'ok', `linked and away${seen === null ? '' : `, last seen ${seen}`}`)
 }
 
 async function checkTelegram(
