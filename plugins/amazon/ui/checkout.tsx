@@ -216,7 +216,14 @@ export function UsualSettings() {
         <Button
           disabled={set.isPending || card.length !== 4}
           onClick={() => {
-            set.mutate({ card }, { onSuccess: () => setCard('') })
+            set.mutate(
+              { card },
+              {
+                onSuccess: () => {
+                  setCard('')
+                },
+              },
+            )
           }}
         >
           Change the card
@@ -236,7 +243,14 @@ export function UsualSettings() {
             <Button
               disabled={set.isPending || label.trim() === ''}
               onClick={() => {
-                set.mutate({ label: label.trim() }, { onSuccess: () => setLabel('') })
+                set.mutate(
+                  { label: label.trim() },
+                  {
+                    onSuccess: () => {
+                      setLabel('')
+                    },
+                  },
+                )
               }}
             >
               Rename

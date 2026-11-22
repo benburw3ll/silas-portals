@@ -20,7 +20,6 @@ import {
   isBrowserError,
   type ActStep,
   type AlertAnswer,
-  type BrowserErrorCode,
   type PluginContext,
 } from '@silas/sdk'
 import { and, desc, eq, isNotNull } from 'drizzle-orm'
@@ -301,17 +300,19 @@ export async function setUsual(
   }
   if (input.learn !== undefined) {
     const seen = await seenOf(ctx, input.learn)
-    if (seen === null || seen.lastFour === null || seen.fingerprint === null) {
+    const lastFour = seen?.lastFour ?? null
+    const fingerprint = seen?.fingerprint ?? null
+    if (seen === null || lastFour === null || fingerprint === null) {
       throw new ActionError(
         'nothing_to_learn',
         "That checkout's address and card weren't read: check them on Amazon.",
         409,
       )
     }
-    await ctx.secrets.set(USUAL_CARD, seen.lastFour)
+    await ctx.secrets.set(USUAL_CARD, lastFour)
     await ctx.secrets.set(
       USUAL_ADDRESS,
-      JSON.stringify({ label: seen.label ?? 'Your address', fingerprint: seen.fingerprint }),
+      JSON.stringify({ label: seen.label ?? 'Your address', fingerprint }),
     )
   }
   if (input.card !== undefined) await ctx.secrets.set(USUAL_CARD, input.card)
@@ -416,7 +417,7 @@ export function checkLines(
     )
   } else out.push("Silas couldn't read how many items the checkout holds.")
   if (money.total === null) out.push("Silas couldn't read the total.")
-  else if (money.estimate === null || money.estimate.currency !== money.total.currency) {
+  else if (money.estimate?.currency !== money.total.currency) {
     out.push(`Total ${moneyText(money.total)}.`)
   } else if (money.estimate.minor === money.total.minor) {
     out.push(`Total ${moneyText(money.total)}, as you confirmed.`)
@@ -568,7 +569,7 @@ function lineOf(row: Row, state: Checkout['state']): string {
           ? 'Amazon wants you to sign in or prove you’re a person.'
           : row.stop === null || row.stop === 'control-not-found'
             ? ''
-            : (STOP_TEXT[row.stop as BrowserErrorCode] ?? '')
+            : ((STOP_TEXT as Partial<Record<string, string>>)[row.stop] ?? '')
       return [reachedText(row.ran), why, 'The tab is in front of you in the browser.']
         .filter((w) => w !== '')
         .join(' ')
@@ -632,7 +633,7 @@ export async function startCheckout(
   },
 ): Promise<Checkout | null> {
   const link = await ctx.browser.state().catch(() => null)
-  if (link === null || !link.acting.includes(opts.host)) return null
+  if (link?.acting.includes(opts.host) !== true) return null
   let result: Awaited<ReturnType<typeof ctx.browser.act>>
   try {
     result = await ctx.browser.act(cartSteps(opts.host, opts.addUrl), {
@@ -761,7 +762,7 @@ export async function buyNow(ctx: PluginContext, id: number): Promise<Checkout> 
     const why =
       err.code === 'changed'
         ? "Amazon's checkout changed since Silas checked it: nothing was bought. Press Edit to look at it."
-        : (STOP_TEXT[err.code] ?? err.message)
+        : ((STOP_TEXT as Partial<Record<string, string>>)[err.code] ?? err.message)
     throw new ActionError('not_placed', why, 409)
   }
   return viewOf(ctx, await rowOf(ctx, id))

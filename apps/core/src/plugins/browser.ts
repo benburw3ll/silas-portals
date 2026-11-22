@@ -1144,7 +1144,7 @@ export class BrowserService implements BrowserSource {
     const now = this.#now()
     for (const [t, h] of this.#tickets) if (now - h.at > ACT_HOLD_MS) this.#tickets.delete(t)
     const h = this.#tickets.get(ticket)
-    return h === undefined || h.plugin !== plugin ? null : { host: h.host }
+    return h?.plugin === plugin ? { host: h.host } : null
   }
 
   /**
@@ -1227,7 +1227,8 @@ export class BrowserService implements BrowserSource {
     }
     const held = typeof ticket === 'string' ? this.#held(plugin, ticket) : null
     if (held === null) return false
-    if (how !== 'hand-over' && how !== 'close') {
+    // A portal's code could pass anything: only the two are sent.
+    if (!(['hand-over', 'close'] as readonly string[]).includes(how)) {
       throw new BrowserError('bad-step', 'A release hands over or closes.')
     }
     if (this.#link === null) throw new BrowserError('away', 'The browser is not running.')
