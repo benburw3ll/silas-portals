@@ -415,12 +415,13 @@ fn prompt_wanted(s: &State) -> bool {
     s.on && s.fell_back.is_none() && !s.given_up.contains(bar::BAR)
 }
 
-/// The gate monitor and the prompt's row as placed last (#974), for bar.rs to place its window;
-/// None before the scene is placed.
-pub fn prompt_place(app: &AppHandle) -> Option<(Monitor, LRect)> {
+/// The gate monitor and the console's parts as placed last (#974, #1004), for bar.rs to place
+/// its window: the prompt's row, and the strip, the rail and the pane its result must leave
+/// alone. None before the scene is placed.
+pub fn prompt_place(app: &AppHandle) -> Option<(Monitor, console_geo::ConsoleParts)> {
     let s = state(app);
     let (m, _) = s.placed.as_ref()?;
-    Some((m.clone(), s.console.as_ref()?.prompt))
+    Some((m.clone(), s.console.clone()?))
 }
 
 /// A slot window's label.

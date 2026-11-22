@@ -1148,6 +1148,7 @@ fn console_check(app: &AppHandle, portal: &str, widgets: &[String]) -> Value {
 /// a scene that is not the foreground window is refused and leaves the focus where it was. Its
 /// page's title grows it upward from the row's bottom edge, on top of every window, and grown it
 /// stays on top when it gains and loses the focus; its title brings it back to the row, let down.
+/// What it opens never covers the strip, closed or open, and never the rail while open (#1004).
 /// Its hotkey's command gives it the keyboard, on top while it has it, and, pressed again, gives
 /// the keyboard back to the window that had it, at the bottom again; `Prompt (close)` does the
 /// same. The owner's app has the focus again after.
@@ -1159,7 +1160,7 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let scene_h = scene_hwnd(app);
     let served = wait_served(BAR, Served::Core);
     let place = scene::prompt_place(app);
-    let row = place.as_ref().map(|(m, r)| scene_physical(m, r));
+    let row = place.as_ref().map(|(m, c)| scene_physical(m, &c.prompt));
     let at_row = row.zip(rect_of(h)).is_some_and(|(r, g)| near(g, r));
     // No point of its row is in the scene window's region: the scene draws and clicks nothing
     // there, so the prompt shows through it.
@@ -1208,9 +1209,13 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         }
         sleep(Duration::from_millis(200));
     };
+    // `Prompt (312)` is the row with 268 px above it, placed where the console allows (#1004).
+    let grown_place = |m: &Monitor, c: &geo::console::ConsoleParts| {
+        geo::console::prompt_grown(&geo::scene_work(m), c, 44.0, 268.0)
+    };
     let tall = place
         .as_ref()
-        .map(|(m, r)| scene_physical(m, &geo::console::prompt_at(&geo::scene_work(m), r, 312.0)));
+        .map(|(m, c)| scene_physical(m, &grown_place(m, c).window));
     // Grown while another window has the focus: on top.
     title("Prompt (312)");
     settle(tall.map(|r| r.height));
@@ -1222,6 +1227,42 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
             (g.y + g.height - (r.y + r.height)).abs() <= 1 && (g.width - r.width).abs() <= 1
         });
     let on_top = probe::is_topmost(h);
+    // Grown, it never covers the strip, and never the rail while the console is open (#1004):
+    // closed and open in turn, no point of the strip (or the rail) is in the prompt's region,
+    // and the middle of what it opened is. Then the console is as it was.
+    let was_open = place.as_ref().is_some_and(|(_, c)| c.open);
+    let clear_of = |open: bool| {
+        let _ = scene::set_console(app, open);
+        sleep(Duration::from_millis(500));
+        let Some((m, c)) = scene::prompt_place(app) else {
+            return false;
+        };
+        let Some(win) = rect_of(h) else {
+            return false;
+        };
+        let g = grown_place(&m, &c);
+        // A rect's corners (a pixel in) and its middle, from the prompt window's top-left.
+        let points = |r: &geo::LRect| {
+            let p = scene_physical(&m, r);
+            [
+                (p.x + 1, p.y + 1),
+                (p.x + p.width / 2, p.y + p.height / 2),
+                (p.x + p.width - 2, p.y + p.height - 2),
+            ]
+            .map(|(x, y)| (x - win.x, y - win.y))
+        };
+        let outside = |r: &geo::LRect| points(r).iter().all(|(x, y)| !region::contains(h, *x, *y));
+        let strip = if c.open { c.strip } else { c.panel };
+        let shown = g.above.is_some_and(|a| {
+            let [_, (x, y), _] = points(&a);
+            region::contains(h, x, y)
+        });
+        c.open == open && shown && outside(&strip) && (!c.open || outside(&c.rail))
+    };
+    let strip_clear = clear_of(false);
+    let rail_clear = clear_of(true);
+    let _ = scene::set_console(app, was_open);
+    settle(tall.map(|r| r.height));
     // Grown, given the keyboard by the hotkey's command and left again: it stays on top and grown
     // (a result is open), since losing the focus changes nothing in it.
     let had = focus::foreground();
@@ -1275,6 +1316,7 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     sleep(Duration::from_millis(300));
     json!({
         "ok": clear && served && at_row && token && tool && hides && refused && grown && on_top
+            && strip_clear && rail_clear
             && grown_stays && back && let_down && took && on_top_focused && gave_back
             && bottom_again && took_again && closed_back && still_row && app_back,
         "sceneRegionLeavesItsRect": clear,
@@ -1288,6 +1330,8 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "grownUpwardFromItsRow": grown,
         "grown": grown_at.map(|r| [r.x, r.y, r.width, r.height]),
         "onTopWhileGrown": on_top,
+        "grownLeavesTheStripWhileClosed": strip_clear,
+        "grownLeavesTheStripAndTheRailWhileOpen": rail_clear,
         "grownStaysOnTopWhenItLosesTheFocus": grown_stays,
         "backToTheRow": back,
         "letDownAsTheRow": let_down,
@@ -1324,7 +1368,7 @@ fn wait_foreground(want: impl Fn(Hwnd) -> bool) -> bool {
 fn prompt_back(app: &AppHandle, was: Hwnd) -> Value {
     let w = app.get_webview_window(BAR);
     let h = w.as_ref().map_or(0, hwnd);
-    let row = scene::prompt_place(app).map(|(m, r)| scene_physical(&m, &r));
+    let row = scene::prompt_place(app).map(|(m, c)| scene_physical(&m, &c.prompt));
     let at_row = row.zip(rect_of(h)).is_some_and(|(r, g)| near(g, r));
     let token = windows::core(app)
         .and_then(|c| c.token_names().ok())

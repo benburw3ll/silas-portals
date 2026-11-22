@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clock, GONE_LINE, LEFT_OUT, TILE_MARKS } from './Plan.tsx'
 import {
+  ABOVE_EDGE,
   Bar,
   LINE_H,
   matching,
@@ -16,6 +17,7 @@ import {
   OFFLINE,
   PLACEHOLDER,
   ROW_H,
+  type BarRoom,
   type BarShell,
   type Command,
 } from './Bar.tsx'
@@ -85,9 +87,9 @@ function mockCore(mock: Mock = {}) {
 
 function show(mock: Mock = {}) {
   const core = mockCore(mock)
-  const asked: (number | null | 'close')[] = []
+  const asked: (BarRoom | null | 'close')[] = []
   const shell: BarShell = {
-    grow: (height) => asked.push(height),
+    grow: (room) => asked.push(room),
     close: () => asked.push('close'),
   }
   render(
@@ -138,8 +140,9 @@ describe('the prompt', () => {
     expect(list.textContent).toContain('Example Portal')
     // A row's description is cut to one line, so the whole of it is the row's tooltip (#882).
     expect(within(list).getAllByRole('listitem')[0]?.title).toBe('Glows the zorbulon.')
-    // The list opens upward: the row, a gap and the list's own height.
-    expect(t.asked.at(-1)).toBe(ROW_H + 8 + 100)
+    // The list opens above the row: the row as it is, and the list's own height on its plate.
+    // Where that goes (never over the strip, #1004) is the shell's to say.
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H, above: 100 + ABOVE_EDGE })
     // Down twice and Up once picks the second match, aglow.
     fireEvent.keyDown(t.field, { key: 'ArrowDown' })
     fireEvent.keyDown(t.field, { key: 'ArrowDown' })
@@ -253,8 +256,8 @@ describe('the prompt', () => {
     type(t.field, lines(3))
     expect(t.field.style.height).toBe(`${String(3 * LINE_H + 12)}px`)
     expect(t.field.style.overflowY).toBe('hidden')
-    // The window grows by the field's two more lines.
-    expect(t.asked.at(-1)).toBe(ROW_H + 2 * LINE_H)
+    // The row grows by the field's two more lines, with nothing above it.
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H + 2 * LINE_H, above: 0 })
     type(t.field, lines(MAX_LINES))
     expect(t.field.style.height).toBe(`${String(MAX_LINES * LINE_H + 12)}px`)
     expect(t.field.style.overflowY).toBe('hidden')
@@ -264,7 +267,7 @@ describe('the prompt', () => {
       expect(t.field.style.height).toBe(`${String(MAX_LINES * LINE_H + 12)}px`)
       expect(t.field.style.overflowY).toBe('auto')
     }
-    expect(t.asked.at(-1)).toBe(ROW_H + (MAX_LINES - 1) * LINE_H)
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H + (MAX_LINES - 1) * LINE_H, above: 0 })
     type(t.field, '')
     expect(t.asked.at(-1)).toBeNull()
   })

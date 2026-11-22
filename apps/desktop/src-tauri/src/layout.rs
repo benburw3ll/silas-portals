@@ -280,13 +280,16 @@ pub mod scene {
         /// The most tiles: four rows (ADR-0040; core answers at most twelve).
         pub const MAX_TILES: usize = 4 * PER_ROW;
         /// The prompt (#974): a row the panel's width at the console's foot, SCENE_PAD above the
-        /// work area's bottom, with the panel PROMPT_GAP above it. Grown for a list, a reply or
-        /// the chat, it is at most PROMPT_MAX_H tall, upward from the same bottom edge: the open
-        /// console's own height (the strip and the body, #1001), so a chat is never taller than
-        /// the console it sits on, and never wider than it (the row's width).
+        /// work area's bottom, with the panel PROMPT_GAP above it. The row itself grows upward
+        /// with a longer draft, to PROMPT_ROW_MAX. What the page opens above it (a list, a reply,
+        /// the chat) never covers the strip, and never the rail while the console is open
+        /// (#1004, `prompt_grown`); the page may ask for at most PROMPT_ABOVE_MAX of it, and the
+        /// console and the work area decide how much it gets.
         pub const PROMPT_H: f64 = 44.0;
         pub const PROMPT_GAP: f64 = 8.0;
-        pub const PROMPT_MAX_H: f64 = STRIP_H + BODY_H;
+        /// A draft of six lines (Bar.tsx): the row's 44 and five more lines of 20.
+        pub const PROMPT_ROW_MAX: f64 = 144.0;
+        pub const PROMPT_ABOVE_MAX: f64 = 2000.0;
 
         /// What the console is placed from.
         #[derive(Clone, Copy, Debug)]
@@ -448,22 +451,109 @@ pub mod scene {
             }
         }
 
-        /// The prompt grown to `height` logical px (#974): the row's bottom edge and width, at
-        /// least PROMPT_H and at most PROMPT_MAX_H tall, upward over the strip and the tiles, and
-        /// never higher than SCENE_PAD under the work area's top. Anything that is not a number
-        /// is the row.
-        pub fn prompt_at(work: &LRect, row: &LRect, height: f64) -> LRect {
-            let room = (row.bottom() - work.y - SCENE_PAD).max(PROMPT_H);
-            let h = if height.is_nan() {
+        /// A prompt with something open above its row (#1004): one window whose region is the
+        /// row and `above`, with whatever lies between them (the strip) left to the console.
+        #[derive(Clone, Debug, PartialEq)]
+        pub struct PromptGrown {
+            /// The window's rectangle: from the top of `above` to the row's bottom edge, the
+            /// row's width.
+            pub window: LRect,
+            /// The row, at the window's foot: `row_h` tall, upward from the prompt's bottom.
+            pub row: LRect,
+            /// Where the page's list, reply or chat shows; None for the row alone, or when
+            /// there is no room for it.
+            pub above: Option<LRect>,
+        }
+
+        impl PromptGrown {
+            /// What the page leaves empty between `above` and the row: the window's region has
+            /// no pixel there, so the strip under it shows and takes its clicks.
+            pub fn hole(&self) -> f64 {
+                self.above
+                    .map_or(PROMPT_GAP, |a| (self.row.y - a.bottom()).max(0.0))
+            }
+
+            /// How far `above` starts from the window's left: the rail's width while the
+            /// console is open, nothing while it is closed.
+            pub fn left(&self) -> f64 {
+                self.above.map_or(0.0, |a| (a.x - self.window.x).max(0.0))
+            }
+        }
+
+        /// Where a prompt goes whose row is `row_h` tall and whose page wants `above` logical px
+        /// over it (#1004). Nothing the prompt opens covers the strip, and nothing covers the
+        /// rail while the console is open:
+        /// - closed, `above` sits over the tiles, PROMPT_GAP above the strip, the console's
+        ///   width, as tall as the work area allows under SCENE_PAD from its top;
+        /// - open, it sits in the pane beside the rail, from the pane's foot upward, at most the
+        ///   pane's height.
+        ///
+        /// The row keeps the prompt's bottom edge and width, PROMPT_H to PROMPT_ROW_MAX tall; a
+        /// row grown past the strip pushes `above` up, never into itself. Anything that is not
+        /// a number is the row alone.
+        pub fn prompt_grown(work: &LRect, c: &ConsoleParts, row_h: f64, above: f64) -> PromptGrown {
+            let ceiling = work.y + SCENE_PAD;
+            let most_row = (c.prompt.bottom() - ceiling).max(PROMPT_H);
+            let row_h = if row_h.is_nan() {
                 PROMPT_H
             } else {
-                height.clamp(PROMPT_H, PROMPT_MAX_H).min(room)
+                row_h.clamp(PROMPT_H, PROMPT_ROW_MAX).min(most_row)
             };
-            LRect {
-                y: row.bottom() - h,
-                height: h,
-                ..*row
+            let row = LRect {
+                y: c.prompt.bottom() - row_h,
+                height: row_h,
+                ..c.prompt
+            };
+            let want = if above.is_nan() {
+                0.0
+            } else {
+                above.clamp(0.0, PROMPT_ABOVE_MAX)
+            };
+            let (x, width, top, foot) = if c.open {
+                (c.pane.x, c.pane.width, c.pane.y, c.pane.bottom())
+            } else {
+                (row.x, row.width, ceiling, c.panel.y - PROMPT_GAP)
+            };
+            let foot = foot.min(row.y - PROMPT_GAP);
+            let height = want.min(foot - top);
+            if height < 1.0 {
+                return PromptGrown {
+                    window: row,
+                    row,
+                    above: None,
+                };
             }
+            let above = LRect {
+                x,
+                y: foot - height,
+                width,
+                height,
+            };
+            PromptGrown {
+                window: LRect {
+                    y: above.y,
+                    height: row.bottom() - above.y,
+                    ..row
+                },
+                row,
+                above: Some(above),
+            }
+        }
+
+        /// A grown prompt's window region: the row and what is above it, in physical px from the
+        /// window's top-left. None for the row alone, which is the whole window.
+        pub fn prompt_region(m: &Monitor, g: &PromptGrown) -> Option<Vec<Shape>> {
+            let above = g.above?;
+            let w = scene_physical(m, &g.window);
+            let local = |r: &LRect| {
+                let p = scene_physical(m, r);
+                Shape::Rect(Rect {
+                    x: p.x - w.x,
+                    y: p.y - w.y,
+                    ..p
+                })
+            };
+            Some(vec![local(&above), local(&g.row)])
         }
 
         /// The console's window region: rectangles only, each tile and the panel (the strip
@@ -981,28 +1071,117 @@ mod tests {
     }
 
     #[test]
-    fn the_prompt_grows_upward_from_its_row_to_at_most_the_open_console_and_stays_inside() {
+    fn what_the_prompt_opens_never_meets_the_strip_and_never_the_rail_while_open() {
+        // #1004: a result of 60, 200 and 480 px, on a closed and an open console.
         let work = landscape();
-        let row = console_at(work, 3, false).console.prompt;
-        let at = |h: f64| xywh(&console::prompt_at(&work, &row, h));
-        assert_eq!(at(312.0), [24.0, 1368.0 - 312.0, 880.0, 312.0]);
-        // Clamped to the row and to the open console's height (the strip and the body, 676), at
-        // the console's own width; anything that is not a number is the row.
-        assert_eq!(console::PROMPT_MAX_H, 676.0);
-        assert_eq!(at(10.0), xywh(&row));
-        assert_eq!(at(5000.0), [24.0, 1368.0 - 676.0, 880.0, 676.0]);
-        assert_eq!(at(f64::NAN), xywh(&row));
-        // A work area too short for that: no higher than 24 under its top, never under the row.
+        for open in [false, true] {
+            let c = console_at(work, 3, open).console;
+            // The strip as it shows now: the whole panel while closed, the panel's top line
+            // while open.
+            let strip = if open { c.strip } else { c.panel };
+            for want in [60.0, 200.0, 480.0] {
+                let g = console::prompt_grown(&work, &c, 44.0, want);
+                let above = g.above.expect("a result has room on this work area");
+                assert_eq!(above.height, want, "{open} {want}");
+                assert!(!above.intersects(&strip), "{open} {want}: over the strip");
+                assert!(!g.row.intersects(&strip));
+                assert!(above.inside(&work) && g.window.inside(&work));
+                // The row is the prompt's own rect, and the window ends on its bottom edge.
+                assert_eq!(xywh(&g.row), xywh(&c.prompt));
+                assert_eq!(g.window.bottom(), c.prompt.bottom());
+                assert_eq!((g.window.x, g.window.width), (c.prompt.x, c.prompt.width));
+                if open {
+                    // In the pane, beside the rail, from the pane's foot upward.
+                    assert!(!above.intersects(&c.rail), "{want}: over the rail");
+                    assert!(above.inside(&c.pane));
+                    assert_eq!(above.bottom(), c.pane.bottom());
+                    assert_eq!(g.left(), c.rail.width);
+                } else {
+                    // Over the tiles, 8 px above the strip, the console's width.
+                    assert_eq!(above.bottom(), c.panel.y - 8.0);
+                    assert_eq!((above.x, above.width), (c.prompt.x, c.prompt.width));
+                    assert_eq!(g.left(), 0.0);
+                    // The page leaves the strip and its two gaps empty: 8 + 44 + 8.
+                    assert_eq!(g.hole(), 60.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_prompt_gets_what_the_console_and_the_work_area_allow_and_no_more() {
+        let work = landscape();
+        let closed = console_at(work, 3, false).console;
+        let open = console_at(work, 3, true).console;
+        // The row alone: nothing above, the window is the row, and anything that is not a
+        // number is the row too.
+        for (row_h, above) in [(44.0, 0.0), (10.0, -5.0), (f64::NAN, f64::NAN)] {
+            let g = console::prompt_grown(&work, &closed, row_h, above);
+            assert_eq!((g.above, xywh(&g.window)), (None, xywh(&closed.prompt)));
+        }
+        // Closed, a chat is as tall as the work area allows above the strip: to 24 px under the
+        // work area's top, never wider than the console.
+        let g = console::prompt_grown(&work, &closed, 44.0, 5000.0);
+        let above = g.above.unwrap();
+        assert_eq!((above.y, above.bottom()), (24.0, closed.panel.y - 8.0));
+        assert_eq!(above.width, 880.0);
+        // Open, it takes the pane and no more.
+        let g = console::prompt_grown(&work, &open, 44.0, 5000.0);
+        assert_eq!(xywh(&g.above.unwrap()), xywh(&open.pane));
+        // A draft of six lines makes the row taller, upward, to its most; what is above it
+        // moves up, never under the row.
+        let g = console::prompt_grown(&work, &closed, 500.0, 200.0);
+        assert_eq!(g.row.height, console::PROMPT_ROW_MAX);
+        assert_eq!(g.row.bottom(), closed.prompt.bottom());
+        assert_eq!(g.above.unwrap().bottom(), g.row.y - 8.0);
+        // A work area with no room above the strip: the row alone, never over the strip.
         let short = LRect {
             x: 0.0,
             y: 0.0,
             width: 1280.0,
-            height: 400.0,
+            height: 150.0,
         };
-        let row = console_at(short, 0, false).console.prompt;
-        let grown = console::prompt_at(&short, &row, 676.0);
-        assert_eq!((grown.y, grown.bottom()), (24.0, 376.0));
-        assert!(grown.inside(&short));
+        let c = console_at(short, 0, false).console;
+        let g = console::prompt_grown(&short, &c, 44.0, 300.0);
+        assert_eq!(g.above, None);
+        assert!(g.window.inside(&short));
+    }
+
+    #[test]
+    fn a_grown_prompts_region_is_its_row_and_what_is_above_it_with_the_strip_left_out() {
+        let m = monitor("a", true, 0, (2560, 1440), 1.0, Bar::Bottom);
+        let work = scene_work(&m);
+        let c = console_at(work, 3, false).console;
+        // The row alone has no region: the whole window is the row.
+        assert_eq!(
+            console::prompt_region(&m, &console::prompt_grown(&work, &c, 44.0, 0.0)),
+            None
+        );
+        let g = console::prompt_grown(&work, &c, 44.0, 200.0);
+        let shapes = console::prompt_region(&m, &g).unwrap();
+        // The result at the window's top, the row at its foot, and 60 px of nothing between.
+        assert_eq!(
+            shapes,
+            vec![
+                Shape::Rect(Rect {
+                    x: 0,
+                    y: 0,
+                    width: 880,
+                    height: 200
+                }),
+                Shape::Rect(Rect {
+                    x: 0,
+                    y: 260,
+                    width: 880,
+                    height: 44
+                }),
+            ]
+        );
+        // Open: the result starts past the rail.
+        let c = console_at(work, 3, true).console;
+        let g = console::prompt_grown(&work, &c, 44.0, 200.0);
+        let Shape::Rect(above) = console::prompt_region(&m, &g).unwrap()[0];
+        assert_eq!((above.x, above.width), (224, 655));
     }
 
     #[test]
