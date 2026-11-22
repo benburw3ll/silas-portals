@@ -131,6 +131,8 @@ describe('amazon.readOrders', () => {
     expect(open.orders[0]?.total).toEqual({ minor: 498, currency: 'USD' })
     const view = await run(overview, {}, fake.ctx)
     expect([view.orders, view.lines, view.arriving, view.store]).toEqual([4, 8, 2, STORE])
+    // The list was read: the body's first read of the orders is done (#1031).
+    expect(view.source).toMatchObject({ ordersAt: NOW.toISOString(), paused: false })
     // Only the order placed since reading began is news; the older ones are history.
     expect(topics(fake, 'amazon.ordered')).toEqual([
       { orderId: '113-0000001-0000001', items: 1, units: 2, at: NOW.toISOString() },
@@ -215,6 +217,8 @@ describe('amazon.readOrders', () => {
     expect(signIn.fetched).toEqual([])
     expect(read.note).toBe(STOP_TEXT['sign-in'])
     expect(read.source.attention).toBe('Sign in to Amazon in your browser')
+    // A stop is no read of the list.
+    expect(read.source.ordersAt).toBeNull()
     expect(await plugin.status?.(signIn.ctx)).toEqual({
       state: 'needs-setup',
       step: 'Sign in to Amazon in your browser',
@@ -254,6 +258,18 @@ describe('amazon.readOrders', () => {
     const read = await run(refresh, {}, off.ctx)
     expect(read.note).toBe(STOP_TEXT['drawn-not-granted'])
     expect(off.drawnReads).toEqual([])
+  })
+
+  it('reads nothing while the owner paused the extension, and says where Resume is (#1031)', async () => {
+    const paused = home(NOW, {
+      ...browser(),
+      state: { linked: true, allowed: [STORE], drawn: [STORE], paused: true },
+    })
+    await readJob(paused.ctx)
+    const read = await run(refresh, {}, paused.ctx)
+    expect([paused.drawnReads, paused.fetched]).toEqual([[], []])
+    expect(read.note).toBe('The Silas extension is paused: press Resume reading on its page.')
+    expect(read.source).toMatchObject({ paused: true, ordersAt: null })
   })
 
   it('reads the one store the owner allowed in the browser when no order or pick names one', async () => {

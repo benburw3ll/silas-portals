@@ -96,10 +96,19 @@ const linked: Source = {
   allowed: true,
   drawn: true,
   extensionOld: false,
+  paused: false,
   readAt: NOW.toISOString(),
+  ordersAt: NOW.toISOString(),
   attention: null,
 }
-const unlinked: Source = { ...linked, linked: false, allowed: false, drawn: false, readAt: null }
+const unlinked: Source = {
+  ...linked,
+  linked: false,
+  allowed: false,
+  drawn: false,
+  readAt: null,
+  ordersAt: null,
+}
 
 function overviewOf(basket: Basket, source: Source = linked): Overview {
   return {

@@ -877,7 +877,9 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
           ? STOP_TEXT['not-linked']
           : before.away
             ? STOP_TEXT.away
-            : null
+            : before.paused
+              ? STOP_TEXT.paused
+              : null
         // With drawn reading off, orders come from the export: the rest still reads.
         let orderNote: string | null = null
         if (note === null) {
