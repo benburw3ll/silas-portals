@@ -96,7 +96,7 @@ export class FakeBrowser implements BrowserSource {
   /** The fake launcher opened the guide: the owner loaded the extension, which connects. */
   extensionLoaded(): void {
     const w = this.#walk
-    if (w === null || !w.linked()) return
+    if (w?.linked() !== true) return
     w.loaded = true
     if (w.opening !== null) w.allowed.add(w.opening)
     w.opening = null

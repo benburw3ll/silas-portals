@@ -41,7 +41,7 @@ export function opener(c: OpenChrome, opts: { declared: readonly string[]; now?:
     const at = now()
     if (at - last < OPEN_GAP_MS) return false
     last = at
-    const url = pageUrl(c.runtime.getURL, message.host)
+    const url = pageUrl((path) => c.runtime.getURL(path), message.host)
     const own = c.runtime.getURL(`popup.html?host=`)
     const contexts = await c.runtime.getContexts({ contextTypes: ['TAB'] }).catch(() => [])
     const shown = contexts.find((x) => x.documentUrl?.startsWith(own) === true && x.tabId >= 0)
