@@ -432,10 +432,20 @@ describe('an automation asked for in Telegram (#293)', () => {
 
   it('asks with Confirm and Cancel for a one-change message, and saves only on Confirm', async () => {
     const d = await door(
-      script({ content: [saveIt()] }, { text: 'Press Confirm to save it.' }),
+      script(
+        { content: [saveIt()] },
+        { text: 'Press Confirm to save it.' },
+        { content: [saveIt()] },
+        { text: 'Press Confirm to save it.' },
+      ),
       undefined,
       { automations: true },
     )
+    // Cancel saves nothing.
+    await d.send(message('Every day at 07:30 set the glow to three.'))
+    const first = d.client.delivered.at(-1)?.reply_markup?.inline_keyboard[0] ?? []
+    await d.send(press(first[1]?.callback_data ?? '', 4999))
+    expect(await d.t.automations?.get('core.chat1')).toBeUndefined()
     await d.send(message('Every day at 07:30 set the glow to three.'))
     // Nothing is saved, and one change opens no list: the question is its own message.
     expect(await d.t.automations?.get('core.chat1')).toBeUndefined()
@@ -458,16 +468,25 @@ describe('an automation asked for in Telegram (#293)', () => {
     expect(set).toEqual([])
   })
 
-  it('joins the list when the message holds its changes, and the list’s Save makes it', async () => {
+  it('joins the list while a plan waits, and the list’s Save makes it', async () => {
     const d = await door(
-      script({ content: [glow(1), saveIt()] }, { text: 'Two are on the list.' }),
+      script(
+        { content: [glow(1)] },
+        { text: 'One is on the list.' },
+        { content: [saveIt()] },
+        { text: 'Two are on the list.' },
+      ),
       undefined,
       { automations: true },
     )
-    await d.send(message('/hold Glow at one, and every day at 07:30 set the glow to three.'))
+    await d.send(message('/hold Glow at one.'))
+    // A plain message while the list waits: its one change joins the list, with no question.
+    await d.send(message('And every day at 07:30 set the glow to three.'))
+    expect(await d.t.confirms.pendingForHub()).toEqual([])
     const plan = await d.plan()
-    // The automation's line is core's summary of the spec, not the spec's JSON.
-    const shown = d.texts().at(-1) ?? ''
+    // The automation's line is core's summary of the spec and its parts, not the spec's JSON.
+    const shown = planListText(plan).text
+    expect((d.edits().at(-1) as { text: string }).text).toBe(shown)
     expect(shown).toContain(line(1, 1))
     expect(shown).toMatch(/\n2\. \S+ · See, switch and make automations: .*set the glow/i)
     expect(shown).toContain('Dry run: ')
@@ -478,6 +497,36 @@ describe('an automation asked for in Telegram (#293)', () => {
     expect(set).toEqual([{ level: 1 }])
     expect(await d.t.automations?.get('core.chat1')).toMatchObject({ title: 'Glow at dawn' })
     expect((d.edits().at(-1) as { text: string }).text).toContain('Saved')
+  })
+})
+
+describe('a rule changed from Telegram’s list (#1054)', () => {
+  it('is changed by the list’s Save, with no second Confirm', async () => {
+    const replies: FakeReply[] = []
+    const d = await door(() => replies.shift() ?? { text: 'Done.' })
+    await d.t.host.call('assistant.rules', { action: 'add', text: 'Keep the zorbulon dim.' })
+    const n = d.t.assistant.store.get().rules.findIndex((r) => r.text.includes('zorbulon')) + 1
+    replies.push(
+      {
+        content: [
+          use('assistant.rules', {
+            action: 'edit',
+            id: String(n),
+            text: 'Keep the zorbulon bright.',
+          }),
+        ],
+      },
+      { text: 'One change is on the list.' },
+    )
+    await d.send(message('/hold Change the rule about the zorbulon.'))
+    const plan = await d.plan()
+    // The list shows the rule as it is and as it would be.
+    expect(d.texts().at(-1)).toContain(
+      `Change rule ${String(n)}: Keep the zorbulon dim. → Keep the zorbulon bright.`,
+    )
+    await d.send(press(`wc:${String(plan.id)}:save`, plan.msg))
+    expect(JSON.stringify(d.t.assistant.store.get().rules)).toContain('Keep the zorbulon bright.')
+    expect(await d.t.confirms.pendingForHub()).toEqual([])
   })
 })
 

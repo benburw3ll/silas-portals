@@ -373,10 +373,12 @@ const use = (input: unknown): Anthropic.ToolUseBlock => ({
 const save = { action: 'save', title: 'Bell paints twice', spec: bellSpec(2) }
 
 describe('an automation asked for in a chat (#293)', () => {
+  // The chat's clock, which a test moves to let a plan run out.
+  let at = clock
   const chat = async (replies: FakeReply[]) =>
     await testApp({
       plugins: [zorbulon],
-      now: () => clock,
+      now: () => at,
       automations: true,
       respond: () => replies.shift() ?? { text: 'Listed.' },
     })
@@ -385,14 +387,20 @@ describe('an automation asked for in a chat (#293)', () => {
     const t = await chat([
       { content: [use(save)] },
       { text: 'It is on the list.' },
+      { content: [use(save), use({ action: 'off', n: 1 })] },
+      { text: 'Two are on the list.' },
       { content: [use(save)] },
       { text: 'It is on the list again.' },
+      { content: [use(save)] },
+      { text: 'It is on the list once more.' },
     ])
+    at = clock
     const token = (await t.tokens.create('bar', ['commands'])).token
     const post = async (path: string, body: unknown) =>
       (await (await t.call('POST', `/v1/commands/${path}`, { token, body })).json()) as {
         plan: { id: number; items: { n: number; show: { lines: string[] } }[] }
         results: { n: number; ok: boolean; message: string }[]
+        error?: string
       }
     const { plan } = await post('plan', { text: 'When the bell rings, paint the wall twice.' })
     // Core's words for it, from the stored spec: the summary, the dry run and what it needs.
@@ -409,6 +417,19 @@ describe('an automation asked for in a chat (#293)', () => {
 
     // Cancel saves nothing.
     await post(`plan/${String(plan.id)}/cancel`, {})
+    expect(await t.automations?.get('core.chat1')).toBeUndefined()
+
+    // Left out of a Save that keeps another item, it is not made.
+    const two = await post('plan', { text: 'Make it, and switch the first one off.' })
+    expect(two.plan.items).toHaveLength(2)
+    await post(`plan/${String(two.plan.id)}/run`, { keep: [2] })
+    expect(await t.automations?.get('core.chat1')).toBeUndefined()
+
+    // A Save pressed after the plan's 30 minutes makes nothing.
+    const late = await post('plan', { text: 'When the bell rings, paint the wall twice.' })
+    at = new Date(clock.getTime() + 31 * 60_000)
+    const expired = await post(`plan/${String(late.plan.id)}/run`, { keep: [1] })
+    expect(expired.error).toBe('expired')
     expect(await t.automations?.get('core.chat1')).toBeUndefined()
 
     // Save makes it, with no second question: off, since its call is still `ask`.
@@ -455,7 +476,16 @@ describe('an automation asked for in a chat (#293)', () => {
     })
     const before = (await t.automations?.list())?.length
     const mine = { action: 'save', title: 'Bell paints twice', spec: bellSpec(2) }
-    // Every action of the tool, straight through the plugin host as Silas's loop calls it.
+    // Every tool Silas has, straight through the plugin host as its loop calls them: every
+    // action of the automations tool, and each other tool with nothing and with a save's input.
+    const tools = t.host.actions().filter((a) => a.contract.tool)
+    expect(tools.map((a) => a.contract.name)).toContain(AUTOMATIONS_ACTION)
+    for (const tool of tools) {
+      if (tool.contract.name === AUTOMATIONS_ACTION) continue
+      for (const input of [{}, mine, { action: 'remove', n: own?.n }]) {
+        await t.host.call(tool.contract.name, input).catch(() => undefined)
+      }
+    }
     for (const input of [
       { action: 'list' },
       { action: 'show', n: 1 },
