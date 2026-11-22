@@ -1,8 +1,8 @@
 // The assistant's tool loop for one message (ADR-0011), ported from v0.1's hAsk(). The prompt and
 // tools are built once and kept for every round, and each of Claude's turns goes back unchanged,
 // so the conversation is append-only within a message (preserved thinking) and the cached prefix
-// holds. Tools run through the plugin host, like any action. A tool's chat photo goes to the chat
-// (chat-photo.ts), and Claude gets a note in its place. Logs record names, counts, costs and
+// holds. Tools run through the plugin host, like any action. A tool's chat photos go to the chat
+// (chat-photo.ts), and Claude gets a note in their place. Logs record names, counts, costs and
 // durations, never message or tool text.
 //
 // A turn can end early: an AI cap, an AI error, or its signal (a deadline, core stopping). If a
@@ -24,7 +24,12 @@ import type { AiService } from '../ai/service.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { AssistantPrompt } from './assistant.ts'
-import { handOverChatPhoto, type HandedOver, type PhotoSender } from './chat-photo.ts'
+import {
+  handOverChatPhoto,
+  type AlbumSender,
+  type HandedOver,
+  type PhotoSender,
+} from './chat-photo.ts'
 import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.ts'
 import type { Remembered } from './memory.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
@@ -135,6 +140,8 @@ export interface TurnInput {
   signal: AbortSignal
   /** Sends a tool's chat photo to the chat being answered; none for the hub's "Try it". */
   sendPhoto?: PhotoSender | null
+  /** Sends a tool's chat photos as one album; without it they go one by one (#1035). */
+  sendAlbum?: AlbumSender | null
   /**
    * Set for an old message (#86): every call of an action that changes something is held, not
    * run, and Claude gets `{ held: true, reason }` as its result. Reads run as usual.
@@ -501,8 +508,12 @@ export async function runTurn(
       else if (TURNED_AWAY.has(outcome.error)) ran.splice(ran.indexOf(run), 1)
       else run.outcome = CUT_OFF.has(outcome.error) ? 'unsure' : 'failed'
       if (outcome.ok) {
-        // A photo for the chat goes there, never to Claude: it gets a note in its place.
-        photo = await handOverChatPhoto(outcome.output, input.sendPhoto ?? null)
+        // Photos for the chat go there, never to Claude: it gets a note per photo in their place.
+        photo = await handOverChatPhoto(
+          outcome.output,
+          input.sendPhoto ?? null,
+          input.sendAlbum ?? null,
+        )
         result = photo.output ?? null
         // Only the rules tool's own question, with its buttons built here from its id: no other
         // tool's output can put a button of core's into the chat.
@@ -518,8 +529,9 @@ export async function runTurn(
     // Valid JSON however long the result: a long one is trimmed, and says so.
     const content = resultText(result)
     // Metadata only: arguments, results and photos are the owner's data.
-    const sent = photo?.photo ?? null
-    deps.log[sent === 'failed' || sent === 'unsure' ? 'warn' : 'info'](
+    const sent = photo?.photos ?? []
+    const trouble = sent.some((n) => n === 'failed' || n === 'unsure') || photo?.album === 'refused'
+    deps.log[trouble ? 'warn' : 'info'](
       {
         tool: call.name,
         ok: !failed,
@@ -527,7 +539,8 @@ export async function runTurn(
         ms: Math.round(performance.now() - t0),
         inputChars: JSON.stringify(call.input).length,
         resultChars: content.length,
-        ...(sent === null ? {} : { chatPhoto: sent, photoBytes: photo?.bytes }),
+        ...(sent.length === 0 ? {} : { chatPhotos: sent, photoBytes: photo?.bytes }),
+        ...(photo?.album == null ? {} : { album: photo.album }),
         ...(photo?.error === undefined ? {} : { err: photo.error }),
       },
       'assistant tool',

@@ -1,9 +1,12 @@
 // Photos in Telegram: a tool's chat photo goes to the chat the assistant answers and Claude gets a
-// note in its place; a command's reply may carry a photo with its text as the caption (ADR-0014).
+// note in its place, and several go as one album (#1035); a command's reply may carry a photo
+// with its text as the caption (ADR-0014).
 // Synthetic bytes only, behind a JPEG header; nothing reaches Telegram.
 import type Anthropic from '@anthropic-ai/sdk'
 import {
   CHAT_PHOTO_FIELD,
+  CHAT_PHOTO_NOTES,
+  CHAT_PHOTOS_FIELD,
   ChatPhoto,
   defineAction,
   defineCommand,
@@ -176,5 +179,118 @@ describe('photos in command replies', () => {
     expect(client.sent[0]?.reply_markup).toEqual({
       inline_keyboard: [[{ text: 'Again', callback_data: 'wb:/cam' }]],
     })
+  })
+})
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...randomBytes(48)])
+const KETTLES = [
+  { type: 'image/jpeg' as const, data: b64(JPEG), caption: 'Kettle A' },
+  { type: 'image/png' as const, data: b64(PNG), caption: 'Kettle B' },
+  { type: 'image/jpeg' as const, data: b64(JPEG), caption: 'Kettle C' },
+]
+
+/** A synthetic shop: three products with a photo each; with `mix`, the middle one isn't a photo. */
+const shop = definePlugin({
+  manifest: defineManifest({
+    id: 'shop',
+    name: 'Shop',
+    version: '0.1.0',
+    description: 'A test shop.',
+    apiVersion: SDK_API_VERSION,
+  }),
+  actions: [
+    implement(
+      defineAction({
+        name: 'shop.pick',
+        description: 'Three products to choose from, with photos sent to the chat.',
+        input: z.object({ mix: z.boolean().optional() }),
+        // Loose on purpose: core checks each photo itself.
+        output: z.object({ found: z.number(), [CHAT_PHOTOS_FIELD]: z.array(z.unknown()) }),
+      }),
+      ({ mix }) => ({
+        found: 3,
+        chatPhotos:
+          mix === true ? [KETTLES[0], { type: 'image/gif', data: 'R0lG' }, KETTLES[2]] : KETTLES,
+      }),
+    ),
+  ],
+})
+
+/** Asks for kettles over the fake Telegram client, after `prepare` sets up its failures. */
+async function askShop(
+  prepare: (client: FakeTelegramClient) => void = () => undefined,
+  mix = false,
+) {
+  const t = await testApp({
+    plugins: [shop],
+    respond: script({ content: [use('shop_pick', { mix })] }, { text: 'Three kettles.' }),
+  })
+  const client = new FakeTelegramClient()
+  prepare(client)
+  const dispatch = new TelegramDispatch({
+    client,
+    assistant: t.assistant,
+    log: silentLogger(),
+    commands: new PluginCommands(t.host, silentLogger()),
+  })
+  await dispatch.message(CHAT, 'show me kettles', new AbortController().signal)
+  const photos = client.calls.filter(
+    (c) => c.method === 'sendPhoto' || c.method === 'sendMediaGroup',
+  )
+  return { t, client, photos, notes: toolResults(t.fakeAi.requests)[0]?.chatPhotos }
+}
+
+describe('several chat photos from one tool (#1035)', () => {
+  it('sends them as one album, in order, each with its caption, before the answer', async () => {
+    const { client, photos } = await askShop()
+    expect(photos.map((c) => c.method)).toEqual(['sendMediaGroup'])
+    const album = photos[0]?.method === 'sendMediaGroup' ? photos[0].body : undefined
+    expect(album?.chat_id).toBe(CHAT)
+    expect(album?.photos.map((p) => [p.photo.mediaType, p.caption])).toEqual([
+      ['image/jpeg', 'Kettle A'],
+      ['image/png', 'Kettle B'],
+      ['image/jpeg', 'Kettle C'],
+    ])
+    expect(Buffer.from(album?.photos[1]?.photo.data ?? []).equals(Buffer.from(PNG))).toBe(true)
+    expect(client.sent.at(-1)?.text).toBe('Three kettles.')
+  })
+
+  it('goes one by one when the album is refused, and never again when it may have landed', async () => {
+    const refused = await askShop((c) => {
+      c.fail('sendMediaGroup', 400, 'Bad Request: group refused')
+    })
+    expect(refused.photos.map((c) => c.method)).toEqual([
+      'sendMediaGroup',
+      'sendPhoto',
+      'sendPhoto',
+      'sendPhoto',
+    ])
+    const captions = refused.photos.map((c) => (c.method === 'sendPhoto' ? c.body.caption : null))
+    expect(captions).toEqual([null, 'Kettle A', 'Kettle B', 'Kettle C'])
+    expect(refused.notes).toEqual(Array(3).fill('sent to the chat'))
+
+    // A gateway that gave up: Telegram may show the album, so nothing goes again.
+    const unsure = await askShop((c) => {
+      c.fail('sendMediaGroup', 502, 'Bad Gateway')
+    })
+    expect(unsure.photos.map((c) => c.method)).toEqual(['sendMediaGroup'])
+    expect(unsure.notes).toEqual(Array(3).fill(CHAT_PHOTO_NOTES.unsure))
+    expect(unsure.client.sent.at(-1)?.text).toBe('Three kettles.')
+  })
+
+  it('gives Claude a note per photo, in order, and never the bytes', async () => {
+    const { t, photos, notes } = await askShop(undefined, true)
+    const album = photos[0]?.method === 'sendMediaGroup' ? photos[0].body : undefined
+    expect(album?.photos.map((p) => p.caption)).toEqual(['Kettle A', 'Kettle C'])
+    expect(toolResults(t.fakeAi.requests)).toEqual([
+      {
+        found: 3,
+        chatPhotos: [CHAT_PHOTO_NOTES.sent, CHAT_PHOTO_NOTES.invalid, CHAT_PHOTO_NOTES.sent],
+      },
+    ])
+    expect(notes).toHaveLength(3)
+    const asked = JSON.stringify(t.fakeAi.requests)
+    expect(asked).not.toContain(b64(JPEG))
+    expect(asked).not.toContain(b64(PNG))
   })
 })

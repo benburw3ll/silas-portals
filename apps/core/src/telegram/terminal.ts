@@ -1,11 +1,19 @@
 // The terminal chat (#199, `pnpm dev:chat`): core's real Telegram service and dispatcher (lanes,
 // deadlines, kinds, commands, alerts), driven from a terminal through the fake client, so what
 // works here works on the phone, with no network. What core sends is shown as text: a photo as
-// one line with its kind, size and caption, and every button numbered, so it is pressed by its
+// one line with its kind, size and caption (an album as a line per photo), and every button numbered, so it is pressed by its
 // number or its data. A portal's action or job can be run too, to raise its alerts.
 import type { Config } from '../config.ts'
 import { startCore, type RunningCore, type StartOptions } from '../core.ts'
-import type { Button, EditMessage, SendMessage, SendPhoto, TgMessage, TgUpdate } from './client.ts'
+import type {
+  Button,
+  EditMessage,
+  SendMediaGroup,
+  SendMessage,
+  SendPhoto,
+  TgMessage,
+  TgUpdate,
+} from './client.ts'
 import { FakeTelegramClient } from './fake-client.ts'
 import { plain } from './format.ts'
 import { TelegramStore, type TelegramState } from './store.ts'
@@ -71,11 +79,24 @@ export class TerminalTelegramClient extends FakeTelegramClient {
 
   override async sendPhoto(body: SendPhoto): Promise<{ message_id: number }> {
     const sent = await super.sendPhoto(body)
-    const kind = body.photo.mediaType === 'image/png' ? 'PNG' : 'JPEG'
-    const size = `${(body.photo.data.byteLength / 1024).toFixed(1)} KB`
     const caption = body.parse_mode === 'HTML' ? plain(body.caption) : body.caption
-    const line = `${silent(body)}[photo: ${kind}, ${size}]${caption === '' ? '' : ` ${caption}`}`
+    const line = `${silent(body)}${photoLine(body.photo, caption)}`
     this.#show(sent.message_id, true, line, body.reply_markup)
+    return sent
+  }
+
+  /** An album (#1035): one line per photo, in order, each with its caption. */
+  override async sendMediaGroup(body: SendMediaGroup): Promise<{ message_id: number }[]> {
+    const sent = await super.sendMediaGroup(body)
+    const of = String(body.photos.length)
+    for (const [i, p] of body.photos.entries()) {
+      const id = sent[i]?.message_id ?? 0
+      this.#show(
+        id,
+        true,
+        `${silent(body)}${photoLine(p.photo, p.caption, `${String(i + 1)}/${of}`)}`,
+      )
+    }
     return sent
   }
 
@@ -124,6 +145,14 @@ export class TerminalTelegramClient extends FakeTelegramClient {
 
 const silent = (body: { disable_notification?: boolean }) =>
   body.disable_notification === true ? '(silent) ' : ''
+
+/** A photo as one line: its kind and size (and its place in an album), then its caption. */
+const photoLine = (photo: SendPhoto['photo'], caption: string, place?: string) => {
+  const kind = photo.mediaType === 'image/png' ? 'PNG' : 'JPEG'
+  const size = `${(photo.data.byteLength / 1024).toFixed(1)} KB`
+  const at = place === undefined ? '' : ` ${place}`
+  return `[photo${at}: ${kind}, ${size}]${caption === '' ? '' : ` ${caption}`}`
+}
 
 /** Core's side of the chat: marked, with every line after the first indented under it. */
 const indent = (text: string) => `◂ ${text.replaceAll('\n', '\n  ')}`

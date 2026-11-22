@@ -1,14 +1,16 @@
 // Orders, by order and not by line: the day, the total, a status chip and the pictures; a row
-// opens its lines. Chips filter All, Arriving, Delivered and Cancelled; a search finds orders by
-// a product's words; "Show more" reads the next 20, older than the last one shown.
+// opens its lines. An order Silas could not read from Amazon's page shows its day and "Not read",
+// and opens on Amazon. Chips filter All, Arriving, Delivered and Cancelled; a search finds orders
+// by a product's words; "Show more" reads the next 20, older than the last one shown.
 import { useOwner, useQuery } from '@silas/sdk/react'
 import { Button, Card, Chip } from '@silas/ui'
 import { useEffect, useState, type CSSProperties } from 'react'
 import { ORDER_FILTERS, orderList, updated, type Order } from '../contract.ts'
 import { rowButton } from './arriving.tsx'
+import { openOnAmazon } from './basket.tsx'
 import { dayOf, money, STATUS_WORDS } from './format.ts'
 import { OrderDetails } from './order.tsx'
-import { Pictures } from './picture.tsx'
+import { Picture, Pictures } from './picture.tsx'
 import { grow, input, list, muted, numbers, useKept } from './shared.tsx'
 
 /** Orders per page. */
@@ -180,6 +182,35 @@ function OrdersPage({
   )
 }
 
+/**
+ * An order Amazon's list showed that Silas could not read (#1034): its day and "Not read"; the
+ * row opens it on Amazon, since there are no lines to open here.
+ */
+function UnreadRow({ order, timeZone }: { order: Order; timeZone: string | undefined }) {
+  const url = order.url
+  const day = dayOf(order.orderedAt, timeZone)
+  return (
+    <li>
+      <button
+        type="button"
+        style={rowButton}
+        disabled={url === null}
+        aria-label={`Order of ${day}, not read: open on Amazon`}
+        onClick={() => {
+          if (url !== null) openOnAmazon(url)
+        }}
+      >
+        <Picture id={null} />
+        <span style={{ ...grow, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <time dateTime={order.orderedAt}>{day}</time>
+          <span style={muted}>Silas could not read it · open on Amazon</span>
+        </span>
+        <Chip tone="warn">Not read</Chip>
+      </button>
+    </li>
+  )
+}
+
 function OrderRow({
   order,
   timeZone,
@@ -191,6 +222,7 @@ function OrderRow({
   open: boolean
   onToggle: () => void
 }) {
+  if (order.read === false) return <UnreadRow order={order} timeZone={timeZone} />
   return (
     <li>
       <button type="button" style={rowButton} aria-expanded={open} onClick={onToggle}>

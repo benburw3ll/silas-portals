@@ -157,6 +157,14 @@ export interface SendPhoto {
   disable_notification?: boolean
 }
 
+/** Two to ten photos shown as one album, in this order (`sendMediaGroup`, #1035). */
+export interface SendMediaGroup {
+  chat_id: number
+  /** Each with its own caption, plain text of at most 1,024 characters; an album has no buttons. */
+  photos: { photo: SendPhoto['photo']; caption: string }[]
+  disable_notification?: boolean
+}
+
 /**
  * A preview of a message still being written (#210): Telegram shows it in a private chat for
  * about 30 seconds and drops it once the bot sends a message. It is never kept.
@@ -254,6 +262,8 @@ export interface TelegramClient {
   sendChatAction(chatId: number, action: 'typing'): Promise<void>
   answerCallbackQuery(id: string): Promise<void>
   sendPhoto(body: SendPhoto, signal?: AbortSignal): Promise<{ message_id: number }>
+  /** Sends an album: one message per photo, all or none. */
+  sendMediaGroup(body: SendMediaGroup, signal?: AbortSignal): Promise<{ message_id: number }[]>
   /** Shows a draft of a message being written (Bot API 9.3, every bot since 9.5). */
   sendMessageDraft(body: MessageDraft, signal?: AbortSignal): Promise<void>
   /** Replaces a text message's text, or a photo's caption with `caption`. */
@@ -382,6 +392,27 @@ export function telegramClient(
         .object({ message_id: z.number() })
         .safeParse(await call('sendPhoto', form, signal))
       return { message_id: sent.success ? sent.data.message_id : 0 }
+    },
+    async sendMediaGroup(body, signal) {
+      const form = new FormData()
+      form.append('chat_id', String(body.chat_id))
+      if (body.disable_notification === true) form.append('disable_notification', 'true')
+      // Each photo is a part of the form, named in `media` by its place.
+      const media = body.photos.map((p, i) => ({
+        type: 'photo',
+        media: `attach://photo${String(i)}`,
+        ...(p.caption === '' ? {} : { caption: p.caption }),
+      }))
+      form.append('media', JSON.stringify(media))
+      for (const [i, p] of body.photos.entries()) {
+        const name = p.photo.mediaType === 'image/png' ? 'photo.png' : 'photo.jpg'
+        const bytes = new Uint8Array(p.photo.data)
+        form.append(`photo${String(i)}`, new Blob([bytes], { type: p.photo.mediaType }), name)
+      }
+      const sent = z
+        .array(z.object({ message_id: z.number() }))
+        .safeParse(await call('sendMediaGroup', form, signal))
+      return sent.success ? sent.data.map((m) => ({ message_id: m.message_id })) : []
     },
     async sendMessageDraft(body, signal) {
       await call('sendMessageDraft', body, signal)

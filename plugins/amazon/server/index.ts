@@ -71,6 +71,7 @@ import {
 import { manifest } from '../manifest.ts'
 import { amazonHost, CART_LIMIT, cartUrl, currencyOf, productUrl } from './cart.ts'
 import { parseOrderCsv, type ParseResult } from './csv.ts'
+import { amazonGlance } from './glance.ts'
 import { lineWrites } from './lines.ts'
 import { productTerms, rankUsual, type Product } from './match.ts'
 import {
@@ -80,6 +81,7 @@ import {
   exportOrderWrites,
   listArriving,
   listOrders,
+  listUnread,
   orderById,
 } from './orders.ts'
 import { readOrders, type OrdersRead } from './order-read.ts'
@@ -510,7 +512,7 @@ const shopFor = async (
           .where(inArray(wishRows.id, ids))
           .orderBy(asc(wishRows.id))
   const waiting = await waitingWhy(ctx, shop.store)
-  return { carted, wishes: rows.map((r) => toWish(r, waiting)) }
+  return { carted, wishes: rows.map((r) => toWish(r, waiting, shop.store)) }
 }
 
 /** The candidate the owner picked goes into the cart as proposed, and its wish is carted. */
@@ -864,6 +866,7 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    glance: amazonGlance(dailyLine),
     status: async (ctx) => {
       await forgetOnce(ctx)
       return portalStatus(ctx)
@@ -913,6 +916,8 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
         return {
           lines: rows.map((r) => toOrderLine(r.line, r.order)),
           total: total?.n ?? 0,
+          // The orders in those days the reader could not read (#1034): a link each.
+          unread: await listUnread(ctx, { since, before, limit }, (await loadShop(ctx)).host),
         }
       }),
 

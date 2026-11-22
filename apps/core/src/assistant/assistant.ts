@@ -22,7 +22,7 @@ import {
 import type { PluginHost } from '../plugins/host.ts'
 import { PortalStatuses } from '../plugins/status.ts'
 import { clockTime, dayKey } from '../time.ts'
-import type { PhotoSender } from './chat-photo.ts'
+import type { AlbumSender, PhotoSender } from './chat-photo.ts'
 import { endedEarly, runTurn, type HeldCall, type TurnResult } from './loop.ts'
 import type { ChatMemory } from './memory.ts'
 import { noteLine, withNotes, type SentNote } from './notes.ts'
@@ -443,7 +443,8 @@ export class Assistant {
   /**
    * Answers one message: the daily limit first, then the tool loop over this chat's memory, and
    * the question and answer remembered. `sendPhoto` takes tools' chat photos to the chat
-   * (Telegram); without it, Claude is told there's no chat to send them to.
+   * (Telegram), and `sendAlbum` several of one result as one album (#1035); without
+   * `sendPhoto`, Claude is told there's no chat to send them to.
    *
    * `signal` cancels the turn and carries why: abort it with `AbortSignal.timeout()` for a
    * deadline, or with any other reason (core stopping). A cancelled turn doesn't throw: it
@@ -458,6 +459,7 @@ export class Assistant {
     signal: AbortSignal,
     opts: {
       sendPhoto?: PhotoSender
+      sendAlbum?: AlbumSender
       /**
        * The words of the earlier message the owner replied to (Telegram, #196). Context for this
        * turn only: chat memory keeps just what the owner typed.
@@ -565,6 +567,14 @@ export class Assistant {
             sent.photo = true
             await send(photo, caption)
           }
+    const album = opts.sendAlbum
+    const sendAlbum: AlbumSender | null =
+      send === undefined || album === undefined
+        ? null
+        : async (photos) => {
+            sent.photo = true
+            await album(photos)
+          }
     // What the last answer's tools did, and what Silas sent outside a turn (#208): before the
     // message that followed them, or this one's.
     const { history, before: noted } = withNotes(
@@ -614,6 +624,7 @@ export class Assistant {
       signal,
       onProgress: opts.onProgress ?? null,
       sendPhoto,
+      sendAlbum,
       // An old message holds its writes (#86), and so does a plan turn (ADR-0049).
       hold:
         opts.late !== undefined

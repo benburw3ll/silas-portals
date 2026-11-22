@@ -1,0 +1,444 @@
+<!doctype html>
+<!--
+  Hand-written in the shape of Amazon's orders list (/your-orders/orders) as the owner's browser
+  draws it (ADR-0052), with grocery cards only: grid cards whose `div.brand-info-box` (the store's
+  logo) comes LAST in the card's `div.a-box-group`, after the shipment, and whose first status
+  line names a delivery service, not where the order stands.
+    11. product links (/dp/…?almBrandId…); a "2" badge, a "0.5" badge (a thing sold by weight)
+        and no badge
+    12. a same-day service's storefront links only (ingressAction…): one with its ingressAsin,
+        one with none (that product is left out, the card is kept)
+    13. storefront links with no ingressAsin at all: the card is kept with no product, and its
+        details page (order-details-ufpo.html) names them
+    14. a status line in words the reader doesn't know: left out, with its id and day
+  Invented orders, products, stores, days and prices; no real page was saved. The status words
+  of cards 13 and 14 are invented too.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Example Your Orders</title>
+  </head>
+  <body>
+    <div id="a-page">
+      <section class="your-orders-content-container aok-relative js-yo-container">
+        <div class="your-orders-content-container__content js-yo-main-content">
+          <!-- 11. Product links, a weight badge -->
+          <div class="order-card js-order-card" data-csa-c-type="widget">
+            <div class="a-box-group a-spacing-base">
+              <div class="a-box a-color-offset-background order-header">
+                <div class="a-box-inner">
+                  <ul class="order-header__header-list">
+                    <li class="order-header__header-list-item">
+                      <div class="a-row a-size-mini">
+                        <span class="a-color-secondary a-text-caps">Order placed</span>
+                      </div>
+                      <div class="a-row">
+                        <span class="a-size-base a-color-secondary aok-break-word"
+                          >March 9, 2026</span
+                        >
+                      </div>
+                    </li>
+                    <li class="order-header__header-list-item">
+                      <div class="a-row a-size-mini">
+                        <span class="a-color-secondary a-text-caps">Total</span>
+                      </div>
+                      <div class="a-row">
+                        <span class="a-size-base a-color-secondary aok-break-word">$12.47</span>
+                      </div>
+                    </li>
+                    <li class="order-header__header-list-item">
+                      <div class="yohtmlc-order-id">
+                        <span class="a-color-secondary a-text-caps">Order #</span>
+                        <span class="a-color-secondary">113-0000011-0000011</span>
+                      </div>
+                    </li>
+                    <li class="order-header__header-list-item yohtmlc-order-level-connections">
+                      <a
+                        class="a-link-normal"
+                        href="/your-orders/order-details?orderID=113-0000011-0000011&amp;ref=example"
+                        >View order details</a
+                      >
+                      <a
+                        class="a-link-normal"
+                        href="/gp/css/summary/print.html?orderID=113-0000011-0000011&amp;ref=example"
+                        >View invoice</a
+                      >
+                    </li>
+                  </ul>
+                </div>
+              </div>
+              <div class="a-box delivery-box">
+                <div class="a-box-inner">
+                  <div class="a-fixed-right-grid a-spacing-small">
+                    <div class="a-fixed-right-grid-inner">
+                      <div class="a-fixed-right-grid-col a-col-left">
+                        <div class="a-row">
+                          <span class="a-size-medium delivery-box__primary-text a-text-bold"
+                            >Example Fresh</span
+                          >
+                        </div>
+                        <div class="a-row">
+                          <span class="delivery-box__secondary-text">Delivered March 9</span>
+                        </div>
+                        <ul class="a-unordered-list a-nostyle a-vertical">
+                          <div class="a-row a-spacing-top-base">
+                            <div class="yo-enhanced-grid">
+                              <div class="yo-enhanced-grid-cell">
+                                <div class="product-grid-image">
+                                  <a
+                                    class="a-link-normal"
+                                    href="/dp/B0EXAPPLE1?almBrandId=example&amp;ref=example&amp;fpw=alm"
+                                    ><img
+                                      src="https://m.media-amazon.com/images/I/71exApple01._AC_SY90_.jpg"
+                                      alt="Example Apples, 6 Pack"
+                                  /></a>
+                                  <span class="product-image__qty">2</span>
+                                </div>
+                              </div>
+                              <div class="yo-enhanced-grid-cell">
+                                <div class="product-grid-image">
+                                  <a
+                                    class="a-link-normal"
+                                    href="/dp/B0EXBANAN1?almBrandId=example&amp;ref=example&amp;fpw=alm"
+                                    ><img
+                                      src="https://m.media-amazon.com/images/I/71exBanan01._AC_SY90_.jpg"
+                                      alt="Example Bananas, by weight"
+                                  /></a>
+                                  <span class="product-image__qty">0.5</span>
+                                </div>
+                              </div>
+                              <div class="yo-enhanced-grid-cell">
+                                <div class="product-grid-image">
+                                  <a
+                                    class="a-link-normal"
+                                    href="/dp/B0EXMILK01?almBrandId=example&amp;ref=example&amp;fpw=alm"
+                                    ><img
+                                      src="https://m.media-amazon.com/images/I/71exMilk001._AC_SY90_.jpg"
+                                      alt="Example Oat Milk 1 L"
+                                  /></a>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="a-box brand-info-box">
+                <div class="a-box-inner">
+                  <div class="a-fixed-right-grid">
+                    <div class="a-fixed-right-grid-inner">
+                      <div class="a-fixed-right-grid-col a-col-left">
+                        <div class="brand-logo">
+                          <img
+                            src="https://m.media-amazon.com/images/I/41exStore11._SL60_.png"
+                            alt="Example Fresh Store"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 12. Storefront links only: one names its product, one doesn't -->
+          <div class="order-card js-order-card" data-csa-c-type="widget">
+            <div class="a-box-group a-spacing-base">
+              <div class="a-box a-color-offset-background order-header">
+                <div class="a-box-inner">
+                  <ul class="order-header__header-list">
+                    <li class="order-header__header-list-item">
+                      <div class="a-row a-size-mini">
+                        <span class="a-color-secondary a-text-caps">Order placed</span>
+                      </div>
+                      <div class="a-row">
+                        <span class="a-size-base a-color-secondary aok-break-word"
+                          >March 8, 2026</span
+                        >
+                      </div>
+                    </li>
+                    <li class="order-header__header-list-item">
+                      <div class="a-row a-size-mini">
+                        <span class="a-color-secondary a-text-caps">Total</span>
+                      </div>
+                      <div class="a-row">
+                        <span class="a-size-base a-color-secondary aok-break-word">$6.18</span>
+                      </div>
+                    </li>
+                    <li class="order-header__header-list-item">
+                      <div class="yohtmlc-order-id">
+                        <span class="a-color-secondary a-text-caps">Order #</span>
+                        <span class="a-color-secondary">113-0000012-0000012</span>
+                      </div>
+                    </li>
+                    <li class="order-header__header-list-item yohtmlc-order-level-connections">
+                      <a
+                        class="a-link-normal"
+                        href="/your-orders/order-details?orderID=113-0000012-0000012&amp;ref=example"
+                        >View order details</a
+                      >
+                      <a
+                        class="a-link-normal"
+                        href="/gp/css/summary/print.html?orderID=113-0000012-0000012&amp;ref=example"
+                        >View invoice</a
+                      >
+                    </li>
+                  </ul>
+                </div>
+              </div>
+              <div class="a-box delivery-box">
+                <div class="a-box-inner">
+                  <div class="a-fixed-right-grid a-spacing-small">
+                    <div class="a-fixed-right-grid-inner">
+                      <div class="a-fixed-right-grid-col a-col-left">
+                        <div class="a-row">
+                          <span class="a-size-medium delivery-box__primary-text a-text-bold"
+                            >Example Same-Day</span
+                          >
+                        </div>
+                        <div class="a-row">
+                          <span class="delivery-box__secondary-text">Delivered March 8</span>
+                        </div>
+                        <ul class="a-unordered-list a-nostyle a-vertical">
+                          <div class="a-row a-spacing-top-base">
+                            <div class="yo-enhanced-grid">
+                              <div class="yo-enhanced-grid-cell">
+                                <div class="product-grid-image">
+                                  <a
+                                    class="a-link-normal"
+                                    href="/example/storefront?ingressAction=example&amp;ref=example&amp;ingressAsin=B0EXGRAPE1&amp;externalIngress=example"
+                                    ><img
+                                      src="https://m.media-amazon.com/images/I/71exGrape01._AC_SY90_.jpg"
+                                      alt="Example Red Grapes"
+                                  /></a>
+                                </div>
+                              </div>
+                              <div class="yo-enhanced-grid-cell">
+                                <div class="product-grid-image">
+                                  <a
+                                    class="a-link-normal"
+                                    href="/example/storefront?ingressAction=example&amp;ref=example&amp;externalIngress=example"
+                                    ><img
+                                      src="https://m.media-amazon.com/images/I/71exBread02._AC_SY90_.jpg"
+                                      alt="Example Rye Bread"
+                                  /></a>
+                                  <span class="product-image__qty">2</span>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </ul>
+                      </div>
+                      <div class="a-fixed-right-grid-col a-col-right">
+                        <div class="yo-collapsible-actions">
+                          <ul class="yo-collapsible-actions__list a-nostyle"></ul>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="a-box brand-info-box">
+                <div class="a-box-inner">
+                  <div class="a-fixed-right-grid">
+                    <div class="brand-logo">
+                      <img
+                        src="https://m.media-amazon.com/images/I/41exStore12._SL60_.png"
+                        alt="Example Corner Market"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 13. Storefront links naming no product: its details page names them -->
+          <div class="order-card js-order-card" data-csa-c-type="widget">
+            <div class="a-box-group a-spacing-base">
+              <div class="a-box a-color-offset-background order-header">
+                <div class="a-box-inner">
+                  <ul class="order-header__header-list">
+                    <li class="order-header__header-list-item">
+                      <div class="a-row a-size-mini">
+                        <span class="a-color-secondary a-text-caps">Order placed</span>
+                      </div>
+                      <div class="a-row">
+                        <span class="a-size-base a-color-secondary aok-break-word"
+                          >March 7, 2026</span
+                        >
+                      </div>
+                    </li>
+                    <li class="order-header__header-list-item">
+                      <div class="a-row a-size-mini">
+                        <span class="a-color-secondary a-text-caps">Total</span>
+                      </div>
+                      <div class="a-row">
+                        <span class="a-size-base a-color-secondary aok-break-word">$18.66</span>
+                      </div>
+                    </li>
+                    <li class="order-header__header-list-item">
+                      <div class="yohtmlc-order-id">
+                        <span class="a-color-secondary a-text-caps">Order #</span>
+                        <span class="a-color-secondary">113-0000013-0000013</span>
+                      </div>
+                    </li>
+                    <li class="order-header__header-list-item yohtmlc-order-level-connections">
+                      <a
+                        class="a-link-normal"
+                        href="/your-orders/order-details?orderID=113-0000013-0000013&amp;ref=example"
+                        >View order details</a
+                      >
+                      <a
+                        class="a-link-normal"
+                        href="/gp/css/summary/print.html?orderID=113-0000013-0000013&amp;ref=example"
+                        >View invoice</a
+                      >
+                    </li>
+                  </ul>
+                </div>
+              </div>
+              <div class="a-box delivery-box">
+                <div class="a-box-inner">
+                  <div class="a-fixed-right-grid a-spacing-small">
+                    <div class="a-fixed-right-grid-inner">
+                      <div class="a-fixed-right-grid-col a-col-left">
+                        <div class="a-row">
+                          <span class="a-size-medium delivery-box__primary-text a-text-bold"
+                            >Example Same-Day</span
+                          >
+                        </div>
+                        <div class="a-row">
+                          <span class="delivery-box__secondary-text">Delivered March 7</span>
+                        </div>
+                        <ul class="a-unordered-list a-nostyle a-vertical">
+                          <div class="a-row a-spacing-top-base">
+                            <div class="yo-enhanced-grid">
+                              <div class="yo-enhanced-grid-cell">
+                                <div class="product-grid-image">
+                                  <a
+                                    class="a-link-normal"
+                                    href="/example/storefront?ingressAction=example&amp;ref=example&amp;externalIngress=example"
+                                    ><img
+                                      src="https://m.media-amazon.com/images/I/71exApple02._AC_SY90_.jpg"
+                                      alt="Example Apples, 6 Pack"
+                                  /></a>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </ul>
+                      </div>
+                      <div class="a-fixed-right-grid-col a-col-right">
+                        <div class="yo-collapsible-actions">
+                          <ul class="yo-collapsible-actions__list a-nostyle"></ul>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="a-box brand-info-box">
+                <div class="a-box-inner">
+                  <div class="a-fixed-right-grid">
+                    <div class="brand-logo">
+                      <img
+                        src="https://m.media-amazon.com/images/I/41exStore12._SL60_.png"
+                        alt="Example Corner Market"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 14. Status words the reader doesn't know -->
+          <div class="order-card js-order-card" data-csa-c-type="widget">
+            <div class="a-box-group a-spacing-base">
+              <div class="a-box a-color-offset-background order-header">
+                <div class="a-box-inner">
+                  <ul class="order-header__header-list">
+                    <li class="order-header__header-list-item">
+                      <div class="a-row a-size-mini">
+                        <span class="a-color-secondary a-text-caps">Order placed</span>
+                      </div>
+                      <div class="a-row">
+                        <span class="a-size-base a-color-secondary aok-break-word"
+                          >March 6, 2026</span
+                        >
+                      </div>
+                    </li>
+                    <li class="order-header__header-list-item">
+                      <div class="a-row a-size-mini">
+                        <span class="a-color-secondary a-text-caps">Total</span>
+                      </div>
+                      <div class="a-row">
+                        <span class="a-size-base a-color-secondary aok-break-word">$4.20</span>
+                      </div>
+                    </li>
+                    <li class="order-header__header-list-item">
+                      <div class="yohtmlc-order-id">
+                        <span class="a-color-secondary a-text-caps">Order #</span>
+                        <span class="a-color-secondary">113-0000014-0000014</span>
+                      </div>
+                    </li>
+                    <li class="order-header__header-list-item yohtmlc-order-level-connections">
+                      <a
+                        class="a-link-normal"
+                        href="/your-orders/order-details?orderID=113-0000014-0000014&amp;ref=example"
+                        >View order details</a
+                      >
+                    </li>
+                  </ul>
+                </div>
+              </div>
+              <div class="a-box delivery-box">
+                <div class="a-box-inner">
+                  <div class="a-row">
+                    <span class="a-size-medium delivery-box__primary-text a-text-bold"
+                      >Example Same-Day</span
+                    >
+                  </div>
+                  <div class="a-row">
+                    <span class="delivery-box__secondary-text">Being packed by Example Store</span>
+                  </div>
+                  <ul class="a-unordered-list a-nostyle a-vertical">
+                    <div class="a-row a-spacing-top-base">
+                      <div class="yo-enhanced-grid">
+                        <div class="yo-enhanced-grid-cell">
+                          <div class="product-grid-image">
+                            <a class="a-link-normal" href="/dp/B0EXLEMON1?ref=example"
+                              ><img
+                                src="https://m.media-amazon.com/images/I/71exLemon01._AC_SY90_.jpg"
+                                alt="Example Lemons"
+                            /></a>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </ul>
+                </div>
+              </div>
+              <div class="a-box brand-info-box">
+                <div class="a-box-inner">
+                  <div class="brand-logo">
+                    <img
+                      src="https://m.media-amazon.com/images/I/41exStore12._SL60_.png"
+                      alt="Example Corner Market"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </body>
+</html>

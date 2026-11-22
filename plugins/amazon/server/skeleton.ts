@@ -2,8 +2,8 @@
 // card on it is in a shape the reader doesn't know, the page's structure goes to a file in the
 // home's log folder so the reader can be fixed without anyone's orders being seen. Structure
 // only: each element's tag and its class names, with its depth. No text, no attribute value
-// (no id, no link, no picture, no data- value), and a class name holding a digit is masked, so a
-// per-session token can't ride along. At most MAX_SKELETON_BYTES. The file's name is the
+// (no id, no link, no picture, no data- value), and a class name holding a digit or mixed case
+// is masked, so a per-session token can't ride along. At most MAX_SKELETON_BYTES. The file's name is the
 // portal's own constant, never anything from the page. It is the one file the portal writes
 // outside its tables, blobs and secrets, under the home's log folder as #1017 asks: a diagnostic
 // with no owner content, never read back by the portal.
@@ -21,10 +21,13 @@ export type SkeletonKind = 'orders' | 'order-details'
 /** How a skeleton is written: to the home's log folder, or a test's stand-in. */
 export type WriteSkeleton = (ctx: PluginContext, kind: SkeletonKind, text: string) => Promise<void>
 
-/** A class name as the skeleton keeps it: a plain one as it is, one with a digit as "#". */
+/**
+ * A class name as the skeleton keeps it: a plain one as it is; one with a digit, or a capital
+ * after a small letter (a widget's or a session's token, `aBcDeF`), as "#".
+ */
 const classWord = (word: string): string | null => {
   if (word === '') return null
-  if (/\d/.test(word)) return '#'
+  if (/\d/.test(word) || /[a-z][A-Z]/.test(word)) return '#'
   return /^[A-Za-z_-][A-Za-z_-]{0,59}$/.test(word) ? word : '?'
 }
 

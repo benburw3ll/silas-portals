@@ -1,10 +1,11 @@
 // Buy again: the products the owner bought most, each with its picture, "bought 6 times", the
 // last price and Add, and a search over everything ever bought (amazon.usual). Add puts one of
-// that product in the cart by its ASIN.
+// that product in the cart by its ASIN; its picture and name open its page on Amazon.
 import { useAction, useQuery } from '@silas/sdk/react'
 import { Button, Card } from '@silas/ui'
 import { useState } from 'react'
 import { basket, basketAdd, overview, usual, type Usual } from '../contract.ts'
+import { ProductLink } from './basket.tsx'
 import { counted, money } from './format.ts'
 import { Picture } from './picture.tsx'
 import { grow, input, list, muted, name, row } from './shared.tsx'
@@ -87,18 +88,20 @@ function Products({
     <ul style={list} aria-label={label}>
       {products.map((p) => (
         <li key={p.asin} style={row}>
-          <Picture id={p.image} />
-          <div style={grow}>
-            <div style={name} title={p.name}>
-              {p.name}
+          <ProductLink url={p.url} name={p.name}>
+            <Picture id={p.image} />
+            <div style={grow}>
+              <div style={name} title={p.name}>
+                {p.name}
+              </div>
+              <div style={muted}>
+                {`bought ${counted(p.times, 'time', 'times')}`}
+                {p.lastPrice === null ? '' : ` · ${money(p.lastPrice)}`}
+                {p.priceNow === null ? '' : ` · ${money(p.priceNow)} now`}
+              </div>
+              <PriceNow product={p} />
             </div>
-            <div style={muted}>
-              {`bought ${counted(p.times, 'time', 'times')}`}
-              {p.lastPrice === null ? '' : ` · ${money(p.lastPrice)}`}
-              {p.priceNow === null ? '' : ` · ${money(p.priceNow)} now`}
-            </div>
-            <PriceNow product={p} />
-          </div>
+          </ProductLink>
           <Button
             aria-label={`Add ${p.name}`}
             disabled={busy}

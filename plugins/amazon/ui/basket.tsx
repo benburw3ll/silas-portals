@@ -1,10 +1,11 @@
-// The cart: what will go into Amazon's cart, each line with its picture, the price of one and a
-// stepper, an estimated total marked "about", and the body's one primary button, which opens
+// The cart: what will go into Amazon's cart, each line with its picture and name (which open its
+// page), the price of one and a stepper, an estimated total marked "about", and the body's one
+// primary button, which opens
 // Amazon's add-to-cart page. Amazon shows its own page to confirm; nothing is bought here. A
 // press shows its result at once and goes back, with one quiet line, if core refuses.
 import { useAction } from '@silas/sdk/react'
 import { Button, Card, formatAge } from '@silas/ui'
-import { useState, type CSSProperties } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import {
   basket as basketAction,
   basketClear,
@@ -41,6 +42,61 @@ export function whyText(line: BasketLine): string | null {
 /** Opens an Amazon page in the browser, without giving it this window. */
 export function openOnAmazon(url: string): void {
   window.open(url, '_blank', 'noopener')
+}
+
+/** A product's picture and words as one block, the row's controls beside it. */
+const productBlock: CSSProperties = { ...row, flex: 1, color: 'inherit', textDecoration: 'none' }
+
+/**
+ * A product's picture and name as one link to its page on Amazon (#1036): one stop for the
+ * keyboard, named "Open … on Amazon", opened in the browser by openOnAmazon. The link is always
+ * the server's, built from the product id; opening it changes nothing in the cart. With no link
+ * (no store known yet) the same block, not a link.
+ */
+export function ProductLink({
+  url,
+  name: product,
+  children,
+}: {
+  url: string | null
+  name: string
+  children: ReactNode
+}) {
+  // An inline style can't say :focus-visible: the ring is state, on for keyboard focus only.
+  const [ring, setRing] = useState(false)
+  if (url === null) return <div style={productBlock}>{children}</div>
+  return (
+    <a
+      href={url}
+      aria-label={`Open ${product} on Amazon`}
+      title="Open on Amazon"
+      style={{
+        ...productBlock,
+        cursor: 'pointer',
+        borderRadius: 'var(--wb-control-radius)',
+        outline: 'none',
+        ...(ring ? { boxShadow: 'var(--wb-focus)' } : {}),
+      }}
+      onClick={(e) => {
+        e.preventDefault()
+        openOnAmazon(url)
+      }}
+      onFocus={(e) => {
+        let keyboard = true
+        try {
+          keyboard = e.currentTarget.matches(':focus-visible')
+        } catch {
+          // A DOM that doesn't know :focus-visible: show the ring.
+        }
+        setRing(keyboard)
+      }}
+      onBlur={() => {
+        setRing(false)
+      }}
+    >
+      {children}
+    </a>
+  )
 }
 
 export function BasketCard({ basket }: { basket: Basket }) {
@@ -178,21 +234,23 @@ function BasketRow({
 }) {
   return (
     <li style={row}>
-      <Picture id={line.image} />
-      <div style={grow}>
-        <div style={name} title={line.name}>
-          {line.name}
+      <ProductLink url={line.url} name={line.name}>
+        <Picture id={line.image} />
+        <div style={grow}>
+          <div style={name} title={line.name}>
+            {line.name}
+          </div>
+          <div style={muted}>
+            {[
+              line.price === null ? 'Price not known' : `${money(line.price)} each`,
+              whyText(line),
+              line.state === 'sent' ? 'sent' : null,
+            ]
+              .filter((p) => p !== null)
+              .join(' · ')}
+          </div>
         </div>
-        <div style={muted}>
-          {[
-            line.price === null ? 'Price not known' : `${money(line.price)} each`,
-            whyText(line),
-            line.state === 'sent' ? 'sent' : null,
-          ]
-            .filter((p) => p !== null)
-            .join(' · ')}
-        </div>
-      </div>
+      </ProductLink>
       <Button
         style={step}
         aria-label={line.quantity === 1 ? `Remove ${line.name}` : `One fewer ${line.name}`}
