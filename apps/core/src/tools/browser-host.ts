@@ -5,7 +5,7 @@
 // from Credential Manager, sent only once core proved it is the core of that core.json: its
 // health answers a fresh challenge under the start's key). It answers only the Silas extension
 // (the browser passes the caller's origin as the first argument), holds no state but the
-// extension's last hello, logs nothing, and never writes a page anywhere but on to core. A page
+// extension's last hello with its later state folded in (nextHello), logs nothing, and never writes a page anywhere but on to core. A page
 // goes to core in pieces under core's socket limit. It ends when the browser closes its end.
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -107,6 +107,21 @@ export function piecesOf(page: PageMessage): object[] {
 /** The messages core gets for one from the extension. */
 export const toCore = (m: unknown): object[] =>
   isPage(m) ? piecesOf(m) : typeof m === 'object' && m !== null ? [m] : []
+
+/**
+ * The hello to send core again when the socket reconnects: the extension's last hello, with what
+ * its later state messages changed (allowed sites, drawn sites, paused), so a restarted core never
+ * hears a grant or a pause the owner already took back (ADR-0052).
+ */
+export function nextHello(hello: unknown, m: unknown): unknown {
+  if (typeof m !== 'object' || m === null) return hello
+  const type = (m as { type?: unknown }).type
+  if (type === 'hello') return m
+  if (type === 'state' && typeof hello === 'object' && hello !== null) {
+    return { ...hello, ...m, type: 'hello' }
+  }
+  return hello
+}
 
 async function readToken(home: string, keys: string): Promise<string | null> {
   if (keys === 'file') return (await readFile(linkKeyFile(home), 'utf8').catch(() => '')).trim()
@@ -210,8 +225,7 @@ async function main(args: readonly string[]): Promise<void> {
   const reader = new FrameReader()
   process.stdin.on('data', (chunk: Buffer) => {
     for (const m of reader.push(chunk)) {
-      const type = (m as { type?: unknown }).type
-      if (type === 'hello') hello = m
+      hello = nextHello(hello, m)
       for (const out of toCore(m)) {
         if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(out))
       }

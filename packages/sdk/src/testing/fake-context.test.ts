@@ -98,5 +98,12 @@ describe('ctx.browser in fakeContext (ADR-0052)', () => {
     await expect(f.ctx.browser.getDrawn(url, { ready: 'x'.repeat(201) })).rejects.toMatchObject({
       code: 'bad-selector',
     })
+    // As core: off where the owner hasn't turned drawn reading on, and with an old extension.
+    const off = fakeContext({ browser: { state: { linked: true }, page: () => ({ html: full }) } })
+    await expect(off.ctx.browser.getDrawn(url)).rejects.toMatchObject({ code: 'drawn-not-granted' })
+    const old = fakeContext({
+      browser: { state: { drawn: ['shop.example.com'], extensionOld: true }, page: () => ({}) },
+    })
+    await expect(old.ctx.browser.getDrawn(url)).rejects.toMatchObject({ code: 'extension-too-old' })
   })
 })

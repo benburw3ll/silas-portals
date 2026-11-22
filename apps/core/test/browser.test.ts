@@ -29,7 +29,7 @@ import {
   type ToExtension,
 } from '../src/plugins/browser.ts'
 import { FakeBrowser } from '../src/plugins/browser-fake.ts'
-import { piecesOf, provesCore } from '../src/tools/browser-host.ts'
+import { nextHello, piecesOf, provesCore } from '../src/tools/browser-host.ts'
 import { healthProof } from '../src/core-file.ts'
 import { testApp, type TestApp } from './helpers.ts'
 
@@ -298,6 +298,36 @@ describe('a drawn read through the extension (ADR-0052)', () => {
     expect(await codeOf(claims.browser.getDrawn(URL_ASKED))).toBe('extension-too-old')
   })
 
+  it('keeps what the extension said only while linked', async () => {
+    let linked = true
+    const kept: ExtensionSeen[] = []
+    const service = new BrowserService({
+      log: pino({ level: 'silent' }),
+      linked: () => linked,
+      remember: (seen) => {
+        kept.push(seen)
+        return Promise.resolve()
+      },
+    })
+    const h = service.attach({ send: () => undefined, close: () => undefined })
+    h.receive(
+      JSON.stringify({
+        type: 'hello',
+        version: '0.2.0',
+        protocol: 2,
+        allowed: [HOST],
+        drawn: [HOST],
+        paused: false,
+      }),
+    )
+    expect(kept.map((k) => k.drawn)).toEqual([[HOST]])
+    // Unlinked while the socket stays open: a later state must not write the cleared row back.
+    linked = false
+    h.receive(JSON.stringify({ type: 'state', allowed: [HOST], drawn: [], paused: false }))
+    await Promise.resolve()
+    expect(kept).toHaveLength(1)
+  })
+
   it('shares the pace with fetches, and audits the flag without the path, query or page', async () => {
     const t = setUp(granted)
     t.connect()
@@ -375,6 +405,21 @@ describe('the browser token', () => {
 })
 
 describe('the host program', () => {
+  it('sends a reconnected core the latest state, not the first hello (ADR-0052)', () => {
+    const hello = {
+      type: 'hello',
+      version: '0.2.0',
+      protocol: 2,
+      allowed: [HOST],
+      drawn: [HOST],
+      paused: false,
+    }
+    const state = { type: 'state', allowed: [HOST], drawn: [], paused: true }
+    expect(nextHello(nextHello(null, hello), state)).toEqual({ ...hello, drawn: [], paused: true })
+    expect(nextHello(null, state)).toBeNull()
+    expect(nextHello(hello, { type: 'page', id: 'a' })).toBe(hello)
+  })
+
   it('sends its token only to the core that proves the key in core.json', async () => {
     const key = 'k'.repeat(43)
     const answer = (proof: unknown) => () => Promise.resolve(Response.json({ ok: true, proof }))

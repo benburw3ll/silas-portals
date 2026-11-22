@@ -54,6 +54,8 @@ function connect(): void {
 async function onCoreMessage(p: ChromePort, message: unknown): Promise<void> {
   const type = (message as { type?: unknown } | null)?.type
   if (type === 'reload') {
+    // Not in the middle of a drawn read: a reload clears the ids of the tabs it must close.
+    await drawn.whenIdle()
     chrome.runtime.reload()
     return
   }

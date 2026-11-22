@@ -83,7 +83,8 @@ export interface FakeContextOptions {
    * page, a BrowserError code to reject with, or null for `timeout`. Its second argument says
    * which: `drawn` is false for `get` and true for `getDrawn` (ADR-0052), with the selectors
    * the portal passed, so a test can answer a fetch with the empty cards and a drawn read with
-   * the full ones. Unset, both reject `not-linked`.
+   * the full ones. A drawn read reaches `page` only for a host in `state.drawn` (else
+   * `drawn-not-granted`) and not with `state.extensionOld`. Unset, both reject `not-linked`.
    */
   browser?: {
     state?: Partial<BrowserState>
@@ -226,9 +227,18 @@ function fakeBlobs(blobs: Map<string, Uint8Array>): PluginBlobs {
   }
 }
 
+const hostOf = (url: string): string => {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return ''
+  }
+}
+
 /**
  * ctx.browser with the test playing the browser: no pace, no host checks beyond https, and a
- * drawn read's selectors checked as core checks them (`bad-selector`).
+ * drawn read refused as core refuses it: `bad-selector`, `extension-too-old` when the state says
+ * `extensionOld`, and `drawn-not-granted` for a host not in the state's `drawn`.
  */
 function fakeBrowser(
   play: FakeContextOptions['browser'],
@@ -259,6 +269,15 @@ function fakeBrowser(
           reject(new BrowserError('bad-selector', 'fakeContext: a selector core would refuse'))
           return
         }
+      }
+      // As core does: a drawn read needs an extension that can draw and the owner's grant.
+      if (how.drawn && state.extensionOld) {
+        reject(new BrowserError('extension-too-old', 'fakeContext: the extension is too old'))
+        return
+      }
+      if (how.drawn && !state.drawn.includes(hostOf(url))) {
+        reject(new BrowserError('drawn-not-granted', 'fakeContext: drawn reading is off there'))
+        return
       }
       const page = play.page(url, how)
       if (page === null) {

@@ -396,5 +396,12 @@ export function drawer(c: DrawChrome, opts: DrawerOptions) {
   return {
     answer,
     sweep: () => (swept ??= sweep().catch(() => undefined)),
+    /**
+     * Resolves once no drawn read is under way. A reload clears session storage, so the worker
+     * waits for this before it reloads: a tab open at that moment would never be swept.
+     */
+    whenIdle: async (): Promise<void> => {
+      while (busy) await sleep(POLL_MS)
+    },
   }
 }

@@ -441,9 +441,12 @@ export class BrowserService implements BrowserSource {
     }
   }
 
-  /** Keeps what the extension said of itself; a failure is logged by its kind only. */
+  /**
+   * Keeps what the extension said of itself; a failure is logged by its kind only. Never once
+   * unlinked: a socket still open after an unlink must not write the cleared row back.
+   */
   #tellSeen(): void {
-    if (this.#remember === null || this.#version === null) return
+    if (this.#remember === null || this.#version === null || !this.#linked()) return
     const seen: ExtensionSeen = {
       at: new Date(this.#now()).toISOString(),
       version: this.#version,
@@ -595,7 +598,7 @@ export class BrowserService implements BrowserSource {
       queue.starts.push(startAt)
       await this.#sleep(startAt - now, signal)
       // One drawn read at a time, whichever host: the extension opens one tab at a time.
-      const release = draw === null ? null : await this.#drawTurn()
+      const release = draw === null ? null : await this.#drawTurn(signal)
       try {
         // The browser may have gone, paused or taken a grant back while this ask waited its turn.
         const still = this.#ready(host, drawn)
@@ -624,13 +627,33 @@ export class BrowserService implements BrowserSource {
   }
 
   /** Waits for the drawn read before this one; answers the call that lets the next one go. */
-  async #drawTurn(): Promise<() => void> {
+  async #drawTurn(signal: AbortSignal): Promise<() => void> {
     const before = this.#drawTail
     let release: () => void = () => undefined
-    this.#drawTail = new Promise<void>((resolve) => {
+    const mine = new Promise<void>((resolve) => {
       release = resolve
     })
-    await before
+    // The next one waits for the read before this one too, even when this one gives up waiting.
+    this.#drawTail = before.then(() => mine)
+    let giveUp: (err: Error) => void = () => undefined
+    const onAbort = () => {
+      giveUp(signal.reason as Error)
+    }
+    try {
+      await Promise.race([
+        before,
+        new Promise<never>((_, reject) => {
+          giveUp = reject
+          if (signal.aborted) onAbort()
+          else signal.addEventListener('abort', onAbort, { once: true })
+        }),
+      ])
+    } catch (err) {
+      release()
+      throw err
+    } finally {
+      signal.removeEventListener('abort', onAbort)
+    }
     return release
   }
 
