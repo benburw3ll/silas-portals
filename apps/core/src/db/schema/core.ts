@@ -100,7 +100,7 @@ export const assistantMessages = sqliteTable(
   'assistant_messages',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
-    /** "telegram" or "hub". */
+    /** "telegram", "hub" or "desktop" (the prompt, ADR-0049). */
     channel: text('channel').notNull(),
     /** The chat within the channel: a Telegram chat id, or "hub". */
     chat: text('chat').notNull(),

@@ -42,6 +42,8 @@ const MAX_TERM_CHARS = 80
  *   router isn't worth a call), `think` (/think with nothing named), `low-budget` (#141: no
  *   router call), `router-failed` (an error, a cap, a stop or an answer that doesn't fit) and
  *   `router-wide` (it picked more than half).
+ * - `plan`: a turn from the desktop prompt (ADR-0049): every portal with a tool that changes
+ *   something, with no router call.
  */
 export const SELECT_REASONS = [
   'named',
@@ -55,6 +57,7 @@ export const SELECT_REASONS = [
   'low-budget',
   'router-failed',
   'router-wide',
+  'plan',
 ] as const
 export type SelectReason = (typeof SELECT_REASONS)[number]
 
@@ -326,5 +329,52 @@ export class PortalTermsCache {
         'portal terms failed',
       )
     }
+  }
+}
+
+/**
+ * The most tools a plan turn carries (#975): a bound on the request, past which whole portals
+ * are left out, last first, and named in the answer.
+ */
+export const MAX_PLAN_TOOLS = 120
+
+/**
+ * The portals of a plan turn (ADR-0049, #975): every portal that has a tool which changes
+ * something, with no router call. `strictTools` is how many tools get the API's strict mode
+ * (prompt.ts `MAX_STRICT_TOOLS`): past it the portals the message names come first, so their
+ * tools are the strict ones; otherwise the plugins' order stands and the cached prefix with it.
+ * Past `maxTools` a portal is left out whole, unless the message names it.
+ */
+export function planPortals(input: {
+  text: string
+  /** The portals with at least one write tool, in the plugins' order, with their tool counts. */
+  portals: readonly (PortalInfo & { tools: number })[]
+  terms: ReadonlyMap<string, readonly string[]>
+  /** Core's own tools, which every message carries. */
+  ownTools: number
+  strictTools: number
+  maxTools?: number
+}): { picked: Selection; left: string[] } {
+  const { portals } = input
+  const named = namedPortals(input.text, portals, input.terms)
+  const total = input.ownTools + portals.reduce((n, p) => n + p.tools, 0)
+  const first = new Set(named)
+  const order =
+    total > input.strictTools
+      ? [...portals.filter((p) => first.has(p.id)), ...portals.filter((p) => !first.has(p.id))]
+      : [...portals]
+  const max = input.maxTools ?? MAX_PLAN_TOOLS
+  const ids: string[] = []
+  const left: string[] = []
+  let count = input.ownTools
+  for (const p of order) {
+    if (first.has(p.id) || count + p.tools <= max) {
+      ids.push(p.id)
+      count += p.tools
+    } else left.push(p.id)
+  }
+  return {
+    picked: { ids, all: false, reason: 'plan', named, typed: named.length, usd: 0 },
+    left,
   }
 }

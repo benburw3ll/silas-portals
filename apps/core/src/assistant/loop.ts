@@ -28,7 +28,7 @@ import { handOverChatPhoto, type HandedOver, type PhotoSender } from './chat-pho
 import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.ts'
 import type { Remembered } from './memory.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
-import { ASSISTANT_PLUGIN, offeredTools, RULES_ACTION } from './prompt.ts'
+import { ASSISTANT_PLUGIN, offeredTools, RULES_ACTION, SET_TILES_ACTION } from './prompt.ts'
 import type { AssistantSettings } from './settings.ts'
 import { resultText, toolError, type ToolError } from './tool-result.ts'
 
@@ -151,6 +151,13 @@ export interface TurnInput {
 export const STARTED_HOLD =
   "you started this turn, and the owner's settings ask for their OK first; they get a Run button " +
   "for this after your answer. Don't call this tool again: say what is waiting for them."
+
+/**
+ * Tools that are only for what the owner asks in a message (#977: the desktop is the owner's):
+ * in a turn Silas started they are refused, not held, so no Run button of its own making asks to
+ * change the desktop.
+ */
+const OWNER_ASKED_ONLY: ReadonlySet<string> = new Set([SET_TILES_ACTION])
 
 /** Each name once, with a count when it ran more than once. */
 function named(runs: readonly ToolRun[]): string {
@@ -369,6 +376,13 @@ export async function runTurn(
         message: off
           ? "The owner doesn't let you use this tool (Never, in the portal masters or Assistant settings)."
           : 'Unknown tool.',
+      } satisfies ToolError
+    } else if (input.started === true && OWNER_ASKED_ONLY.has(tool.action)) {
+      failed = true
+      result = {
+        error: 'failed',
+        code: 'not_allowed',
+        message: 'Only when the owner asks for it in a message: never in a turn you started.',
       } satisfies ToolError
     } else if (why !== null) {
       // An old message: nothing that changes something runs now (#86). Input the action would

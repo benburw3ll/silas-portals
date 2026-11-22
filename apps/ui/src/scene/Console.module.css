@@ -24,6 +24,15 @@
   background: var(--wb-window-bg);
 }
 
+/* Where the prompt's window sits, drawn only with no shell (#974): an empty outline. */
+.promptPlace {
+  position: absolute;
+  box-sizing: border-box;
+  /* Grey at half strength: seen on a browser's white page and on a dark one. */
+  border: 1px dashed rgb(128 128 128 / 0.5);
+  border-radius: var(--wb-control-radius);
+}
+
 .num,
 .clock,
 .kbd {

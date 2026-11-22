@@ -1,26 +1,39 @@
-// The command bar's page (bar.html, #504). The shell opens it on the bar's hotkey under a token
-// with only the `commands` scope and grants it no shell command: the page asks for room or to
-// close through its title alone, which the shell watches. Outside the app (dev in a browser) the
-// title changes and nothing else happens.
+// The prompt's page (bar.html, #974, ADR-0049). The shell docks its window at the console's foot
+// under a token with only the `commands` scope and grants it no shell command: the page asks for
+// room, or to give the keyboard back, through its title alone, which the shell watches (bar.rs).
+// Outside the app (dev in a browser) the title changes and nothing else happens.
 import '@silas/ui/styles.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Booted } from '../Booted.tsx'
 import { Bar, type BarShell } from './Bar.tsx'
 
-/** The titles the shell reads: the field alone, room for a list or a reply, or close. */
-const TITLES = {
-  small: 'Command bar',
-  open: 'Command bar (open)',
-  close: 'Command bar (close)',
-} as const
+/** The row alone; any title the shell doesn't know reads as this. */
+const ROW = 'Prompt'
+/** Back to the row, and the keyboard goes back to the window that had it. */
+const CLOSE = 'Prompt (close)'
+/** A height in logical pixels, which the shell clamps and grows upward to: "Prompt (312)". */
+const titleFor = (height: number | null): string =>
+  height === null ? ROW : `Prompt (${String(Math.round(height))})`
+
+/** How long the close title stands, so the shell reads it before the next ask replaces it. */
+const CLOSE_MS = 150
+
+let wanted = ROW
+let closing: ReturnType<typeof setTimeout> | null = null
 
 const shell: BarShell = {
-  grow: (open) => {
-    document.title = open ? TITLES.open : TITLES.small
+  grow: (height) => {
+    wanted = titleFor(height)
+    if (closing === null) document.title = wanted
   },
   close: () => {
-    document.title = TITLES.close
+    document.title = CLOSE
+    if (closing !== null) clearTimeout(closing)
+    closing = setTimeout(() => {
+      closing = null
+      document.title = wanted
+    }, CLOSE_MS)
   },
 }
 

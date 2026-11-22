@@ -1,30 +1,58 @@
-/* The command bar (#504): a field 72 px high, and below it, once the window grows, the matching
-   commands or a reply. The shell sizes the window; the page only fills it. */
+/* The prompt (#974): a row 44 px high at the foot of its window, and above it, once the window
+   grows upward, the matching commands, a reply or a plan. The shell sizes the window; the page
+   says how tall it needs to be (Bar.tsx) and fills it from the bottom. */
 .bar {
   box-sizing: border-box;
   height: 100vh;
   display: flex;
-  flex-direction: column;
+  /* The row is first in the page, for the Tab order, and drawn at the foot. */
+  flex-direction: column-reverse;
+  justify-content: flex-start;
   gap: 8px;
-  padding: 12px 16px;
+  padding: 5px 12px;
   background: var(--wb-window-bg);
   border: 1px solid var(--wb-window-border);
   color: var(--wb-text);
   font-family: var(--wb-font-ui);
+  font-size: 13px;
   overflow: hidden;
 }
 
-.field {
+/* What is above the row: as tall as its content, and scrolling once the window is at its most. */
+.above {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.row {
   flex: none;
-  height: 46px;
-  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.field {
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 32px;
+  margin: 0;
+  padding: 5px 10px;
   font: inherit;
-  font-size: 20px;
+  font-size: 14px;
+  line-height: 20px;
   color: var(--wb-text);
   background: var(--wb-control-bg);
   border: 1px solid var(--wb-control-border);
   border-radius: var(--wb-control-radius);
   outline: none;
+  resize: none;
+  overflow-y: hidden;
+}
+
+.field::placeholder {
+  color: var(--wb-text-muted);
 }
 
 /* The design system's focus ring, as Button draws it (--wb-focus is a shadow, not a colour). */
@@ -33,11 +61,25 @@
   box-shadow: var(--wb-focus);
 }
 
+/* Beside the field: who is answering, or that core is away. Amber is "waits", never an error. */
+.status {
+  flex: none;
+  color: var(--wb-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.status[data-offline='true'] {
+  color: var(--wb-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  font-size: 10.5px;
+}
+
 .list {
   margin: 0;
   padding: 0;
   list-style: none;
-  overflow-y: auto;
 }
 
 .list li {
@@ -55,18 +97,19 @@
 
 /* One thin bar, no arrows, for a list or a reply taller than the window, as the console's pane
    has; without it WebView2 draws the system's light bar. */
-.list::-webkit-scrollbar,
-.reply::-webkit-scrollbar {
+.above::-webkit-scrollbar,
+.field::-webkit-scrollbar {
   width: 6px;
 }
 
-.list::-webkit-scrollbar-thumb,
-.reply::-webkit-scrollbar-thumb {
+.above::-webkit-scrollbar-thumb,
+.field::-webkit-scrollbar-thumb {
   border-radius: 3px;
   background: rgb(255 255 255 / 0.16);
 }
 
 .name {
+  font-family: var(--wb-font-number);
   font-weight: 600;
 }
 
@@ -85,12 +128,13 @@
 }
 
 .reply {
-  overflow-y: auto;
+  padding: 6px 2px 0;
 }
 
 .reply p {
   margin: 0 0 4px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .photo {
@@ -110,11 +154,175 @@
 
 .note {
   margin: 0;
+  padding: 6px 2px 0;
   color: var(--wb-text-secondary);
 }
 
 /* A failed request (#833): the failing tone, so it never reads as a hint. */
 .error {
   margin: 0;
+  padding: 6px 2px 0;
   color: var(--wb-tone-bad);
+}
+
+/* Silas's plan (#976): the read-back, then each portal's entries as ticked boxes with their
+   inputs. Gold is the one Save; amber says the plan waits or is gone; red is a failed entry. */
+.plan {
+  padding: 6px 2px 0;
+}
+
+.plan p {
+  margin: 0 0 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.portalGroup {
+  margin-top: 8px;
+}
+
+.cap {
+  margin: 0 0 4px;
+  color: var(--wb-text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.item {
+  padding: 6px 8px;
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-card-radius);
+  background: var(--wb-card-bg);
+}
+
+.item + .item {
+  margin-top: 4px;
+}
+
+.item[data-ticked='false'] {
+  opacity: 0.6;
+}
+
+.itemHead {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+}
+
+.itemHead input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--wb-tone-info);
+}
+
+.itemHead input:focus-visible {
+  outline: none;
+  box-shadow: var(--wb-focus);
+}
+
+.itemLabel {
+  flex: 1;
+  font-weight: 600;
+}
+
+.itemResult {
+  color: var(--wb-text-secondary);
+  font-size: 12px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.itemResult[data-tone='bad'] {
+  color: var(--wb-tone-bad);
+}
+
+.itemResult[data-tone='left'] {
+  color: var(--wb-text-muted);
+}
+
+/* An input's rows: the field, then its value, which wraps and is never cut. */
+.input {
+  margin: 4px 0 0 21px;
+}
+
+.inputRow {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.inputRow dt {
+  flex: none;
+  color: var(--wb-text-muted);
+}
+
+.inputRow dd {
+  margin: 0;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.planFoot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.planFoot p {
+  flex-basis: 100%;
+}
+
+.waits {
+  margin: 0;
+  color: var(--wb-tone-warn);
+}
+
+/* A change to the console's tiles (#977): the tiles after it, in order. Violet marks what is new
+   (a selection, not an alarm); a removed tile is struck and quiet. */
+.tiles {
+  margin: 4px 0 0 21px;
+  padding: 0;
+  list-style: none;
+}
+
+.tiles li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.tileName {
+  font-weight: 600;
+}
+
+.tileView {
+  flex: 1;
+  color: var(--wb-text-secondary);
+}
+
+.tileMark {
+  color: var(--wb-tone-info);
+  font-size: 10.5px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.tiles li[data-mark='removed'] .tileName,
+.tiles li[data-mark='removed'] .tileView {
+  color: var(--wb-text-muted);
+  text-decoration: line-through;
+}
+
+.tiles li[data-mark='removed'] .tileMark {
+  color: var(--wb-text-muted);
+}
+
+.tiles li[data-mark='unknown'] .tileMark {
+  color: var(--wb-tone-warn);
 }

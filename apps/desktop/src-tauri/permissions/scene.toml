@@ -45,5 +45,5 @@ commands.allow = ["scene_console"]
 
 [[permission]]
 identifier = "allow-scene-bar"
-description = "Enables the scene_bar command: the scene shows the command bar, only right after the owner clicked it (#695)."
+description = "Enables the scene_bar command: the scene gives the prompt the keyboard, only right after the owner clicked it (#695, #974)."
 commands.allow = ["scene_bar"]

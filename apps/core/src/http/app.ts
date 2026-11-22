@@ -39,6 +39,7 @@ import { coachRoutes } from './routes/coach.ts'
 import type { QuietSwitch } from '../coach/quiet.ts'
 import { confirmRoutes } from './routes/confirms.ts'
 import type { ConfirmService } from '../confirm/service.ts'
+import type { Plans } from '../confirm/plan.ts'
 import type { ProposalService } from '../proposals/service.ts'
 import type { AutomationEngine } from '../automations/engine.ts'
 import { authRoutes } from './routes/auth.ts'
@@ -92,6 +93,8 @@ export interface AppDeps {
   assistant: Assistant
   /** The portals' commands, shared with the bot: the command bar runs them (#504). */
   commands: PluginCommands
+  /** The desktop prompt's plans (#975): what a plan turn held, until the owner's Save. */
+  plans: Plans
   telegram: TelegramService
   alerts: AlertService
   /** Which portals are on in this home (#201). */
@@ -181,7 +184,10 @@ export function createApp(deps: AppDeps): Hono {
     }),
   )
   v1.route('/assistant', assistantRoutes(deps.assistant))
-  v1.route('/commands', commandRoutes({ commands: deps.commands, host: deps.host, log: deps.log }))
+  v1.route(
+    '/commands',
+    commandRoutes({ commands: deps.commands, host: deps.host, plans: deps.plans, log: deps.log }),
+  )
   v1.route('/telegram', telegramRoutes(deps.telegram))
   v1.route('/alerts', alertRoutes(deps.alerts))
   v1.route('/portals', portalRoutes(deps.assistant.portals, glance))

@@ -1,0 +1,257 @@
+// Silas's plan under the prompt (#976, ADR-0049): its read-back, then every entry it would make,
+// grouped under each portal's name. An entry is a ticked box, the action's label and its input as
+// "field: value" rows. What is shown as "will be saved" is each item's `input` from core, never
+// Silas's words, and the page only ticks and unticks: it never edits an input. One gold button
+// saves what is left ticked; nothing is saved before it.
+import { Button } from '@silas/ui'
+import { z } from 'zod'
+import { LightMarkdown } from './markdown.tsx'
+import styles from './Bar.module.css'
+
+/**
+ * Core's picture of a change to the console's tiles (#977): the tiles the item would leave, then
+ * the ones it removes, each with what changes. Built by core from the item's exact input.
+ */
+const TilesShow = z.object({
+  kind: z.literal('tiles'),
+  tiles: z.array(
+    z.object({
+      portal: z.string(),
+      portalName: z.string(),
+      view: z.string(),
+      viewTitle: z.string(),
+      mark: z.enum(['new', 'moved', 'changed', 'removed', 'unknown']).nullable(),
+    }),
+  ),
+})
+type TilesShow = z.infer<typeof TilesShow>
+
+/** What each mark says beside its tile. */
+export const TILE_MARKS = {
+  new: 'new',
+  moved: 'moved',
+  changed: 'view changed',
+  removed: 'removed',
+  unknown: 'no such view',
+} as const
+
+export const PlanItem = z.object({
+  n: z.number(),
+  portal: z.string(),
+  portalName: z.string(),
+  action: z.string(),
+  label: z.string(),
+  input: z.unknown(),
+  // A picture this page doesn't know reads as none: the item shows its input's rows.
+  show: TilesShow.optional().catch(undefined),
+})
+export type PlanItem = z.infer<typeof PlanItem>
+
+export const PlanAnswer = z.object({
+  text: z.string(),
+  usd: z.number(),
+  plan: z
+    .object({ id: z.number(), expires: z.string(), items: z.array(PlanItem).min(1) })
+    .nullable(),
+})
+
+export const PlanRun = z.object({
+  results: z.array(z.object({ n: z.number(), ok: z.boolean(), message: z.string() })),
+})
+
+/** A plan as the prompt holds it: what core answered, what is ticked, and what a Save came to. */
+export interface PlanState {
+  /** The line that asked for it: "Ask again" sends it again. */
+  line: string
+  text: string
+  usd: number
+  id: number
+  expires: string
+  items: PlanItem[]
+  ticked: readonly number[]
+  saving: boolean
+  /** Each kept item's result after a Save; null before one. */
+  results: ReadonlyMap<number, { ok: boolean; message: string }> | null
+  /** Core no longer has it: used, cancelled or past its time. */
+  gone: boolean
+  /** A Save that failed some other way, in core's words. */
+  error: string | null
+}
+
+export const GONE_LINE = 'That plan was already used or has run out. Nothing more was saved.'
+export const LEFT_OUT = 'Left out'
+
+/** One row of an input: a field and its value, indented under the field that holds it. */
+export interface InputRow {
+  depth: number
+  field: string
+  /** Null for a field whose value is the rows under it. */
+  value: string | null
+}
+
+const plain = (v: unknown): v is string | number | boolean | null | undefined =>
+  v === null || typeof v !== 'object'
+const said = (v: string | number | boolean | null | undefined): string =>
+  v === null || v === undefined ? '—' : String(v)
+
+/**
+ * An input as rows, every field shown and none cut: a plain value beside its field, a list of
+ * plain values on one row, and anything nested as indented rows under its field (a list's items
+ * by number).
+ */
+export function inputRows(input: unknown, depth = 0): InputRow[] {
+  if (plain(input)) return input == null ? [] : [{ depth, field: 'value', value: said(input) }]
+  const entries: [string, unknown][] = Array.isArray(input)
+    ? input.map((v, i) => [String(i + 1), v as unknown])
+    : Object.entries(input)
+  return entries.flatMap(([field, v]): InputRow[] => {
+    if (plain(v)) return [{ depth, field, value: said(v) }]
+    if (Array.isArray(v) && v.every(plain)) {
+      return [{ depth, field, value: v.length === 0 ? '—' : v.map(said).join(', ') }]
+    }
+    return [{ depth, field, value: null }, ...inputRows(v, depth + 1)]
+  })
+}
+
+const cost = (n: number) => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`
+
+/** "14:05", in this machine's zone and its own way of writing a time. */
+export const clock = (iso: string): string =>
+  new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+/** The portals' names in the order Silas first asked of each, with their items. */
+export function byPortal(items: readonly PlanItem[]): { name: string; items: PlanItem[] }[] {
+  const groups = new Map<string, { name: string; items: PlanItem[] }>()
+  for (const item of items) {
+    const group = groups.get(item.portal) ?? { name: item.portalName, items: [] }
+    group.items.push(item)
+    groups.set(item.portal, group)
+  }
+  return [...groups.values()]
+}
+
+export function PlanView({
+  plan,
+  onTick,
+  onSave,
+  onCancel,
+  onAgain,
+}: {
+  plan: PlanState
+  onTick: (n: number, ticked: boolean) => void
+  onSave: () => void
+  onCancel: () => void
+  onAgain: () => void
+}) {
+  const { results } = plan
+  const open = results === null && !plan.gone
+  const kept = plan.ticked.length
+  const done = results === null ? 0 : [...results.values()].filter((r) => r.ok).length
+  const failed = results === null ? 0 : results.size - done
+  const left = plan.items.length - (results?.size ?? 0)
+  return (
+    <section className={styles.plan} aria-label="Silas’s plan">
+      <LightMarkdown text={plan.text} />
+      {byPortal(plan.items).map((group) => (
+        <div key={group.name} role="group" aria-label={group.name} className={styles.portalGroup}>
+          <h3 className={styles.cap}>{group.name}</h3>
+          {group.items.map((item) => {
+            const result = results?.get(item.n)
+            const ticked = plan.ticked.includes(item.n)
+            return (
+              <div key={item.n} className={styles.item} data-ticked={ticked}>
+                <label className={styles.itemHead}>
+                  <input
+                    type="checkbox"
+                    checked={ticked}
+                    disabled={!open || plan.saving}
+                    onChange={(e) => {
+                      onTick(item.n, e.currentTarget.checked)
+                    }}
+                  />
+                  <span className={styles.itemLabel}>{item.label}</span>
+                  {results !== null && (
+                    <span
+                      className={styles.itemResult}
+                      data-tone={result === undefined ? 'left' : result.ok ? 'done' : 'bad'}
+                    >
+                      {result === undefined ? LEFT_OUT : result.message}
+                    </span>
+                  )}
+                </label>
+                <ItemInput item={item} />
+              </div>
+            )
+          })}
+        </div>
+      ))}
+      {plan.gone ? (
+        <div className={styles.planFoot}>
+          <p className={styles.waits} role="alert">
+            {GONE_LINE}
+          </p>
+          <Button onClick={onAgain}>Ask again</Button>
+        </div>
+      ) : results === null ? (
+        <div className={styles.planFoot}>
+          {plan.error !== null && (
+            <p className={styles.error} role="alert">
+              {plan.error}
+            </p>
+          )}
+          <Button variant="primary" disabled={kept === 0 || plan.saving} onClick={onSave}>
+            {plan.saving ? 'Saving…' : `Save ${String(kept)}`}
+          </Button>
+          <Button disabled={plan.saving} onClick={onCancel}>
+            Cancel
+          </Button>
+          <span className={styles.cost}>
+            Silas · {cost(plan.usd)} · nothing is saved yet · runs out at {clock(plan.expires)} ·
+            Ctrl+Enter saves, Esc cancels
+          </span>
+        </div>
+      ) : (
+        <p className={styles.cost} role="status">
+          {`Saved ${String(done)}`}
+          {failed > 0 && ` · ${String(failed)} failed`}
+          {left > 0 && ` · ${String(left)} left out`}
+          {` · Silas · ${cost(plan.usd)}`}
+        </p>
+      )}
+    </section>
+  )
+}
+
+/** The tiles a change would leave, in order, with "new" or "removed" beside the ones that change. */
+function Tiles({ show }: { show: TilesShow }) {
+  if (show.tiles.length === 0) return <p className={styles.note}>No tiles.</p>
+  return (
+    <ol className={styles.tiles} aria-label="The tiles after this change">
+      {show.tiles.map((t) => (
+        <li key={t.portal} data-mark={t.mark ?? 'same'}>
+          <span className={styles.tileName}>{t.portalName}</span>
+          <span className={styles.tileView}>{t.viewTitle}</span>
+          {t.mark !== null && <span className={styles.tileMark}>{TILE_MARKS[t.mark]}</span>}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/** An item's input, every field shown: a long value wraps and is never cut. */
+function ItemInput({ item }: { item: PlanItem }) {
+  // The tiles read better as tiles than as rows of ids; they are the same list.
+  if (item.show !== undefined) return <Tiles show={item.show} />
+  const rows = inputRows(item.input)
+  if (rows.length === 0) return null
+  return (
+    <dl className={styles.input}>
+      {rows.map((row, i) => (
+        <div key={i} className={styles.inputRow} style={{ paddingLeft: row.depth * 14 }}>
+          <dt>{row.field}:</dt>
+          {row.value !== null && <dd>{row.value}</dd>}
+        </div>
+      ))}
+    </dl>
+  )
+}

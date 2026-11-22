@@ -13,12 +13,12 @@ const rows = (slots: number, height = 1392) => {
 describe('consoleRects', () => {
   it('draws nine tiles as three rows of three and twelve as four, as layout.rs does', () => {
     const nine = rows(9)
-    expect(nine.ys).toEqual([604, 604, 604, 516, 516, 516, 428, 428, 428])
+    expect(nine.ys).toEqual([552, 552, 552, 464, 464, 464, 376, 376, 376])
     expect(nine.c.tiles.map((t) => t.x)).toEqual([24, 320, 616, 24, 320, 616, 24, 320, 616])
     expect(nine.c.tiles.every((t) => t.width === 288 && t.height === 80)).toBe(true)
     expect(nine.c.body.height).toBe(632)
     const twelve = rows(12)
-    expect(twelve.ys.slice(9)).toEqual([340, 340, 340])
+    expect(twelve.ys.slice(9)).toEqual([288, 288, 288])
     expect(twelve.c.body.height).toBe(632)
     // A thirteenth view is not drawn.
     expect(rows(13).c.tiles).toEqual(twelve.c.tiles)
@@ -29,9 +29,25 @@ describe('consoleRects', () => {
       const { c } = rows(12, height)
       return [c.tiles.length, c.body.height]
     }
-    expect(at(1000)).toEqual([12, 1000 - 48 - 44 - 352])
-    expect(at(804)).toEqual([12, 360])
-    expect(at(803)).toEqual([9, 803 - 48 - 44 - 264])
-    expect(at(600)).toEqual([3, 600 - 48 - 44 - 88])
+    expect(at(1000)).toEqual([12, 1000 - 48 - 52 - 44 - 352])
+    expect(at(856)).toEqual([12, 360])
+    expect(at(855)).toEqual([9, 855 - 48 - 52 - 44 - 264])
+    expect(at(652)).toEqual([3, 652 - 48 - 52 - 44 - 88])
+  })
+
+  it("puts the prompt at the foot, the console's width, with the panel 8 px above it (#974)", () => {
+    for (const [slots, height] of [
+      [0, 1392],
+      [3, 700],
+      [12, 1392],
+    ] as const) {
+      const { c } = rows(slots, height)
+      expect(c.prompt).toEqual({ x: 24, y: height - 24 - 44, width: 880, height: 44 })
+      const lowest = Math.max(...[c.panel, c.body, ...c.tiles].map((r) => r.y + r.height))
+      expect(lowest).toBe(height - 24 - 44 - 8)
+    }
+    // Closed, the panel is the strip alone, still above the prompt.
+    const closed = consoleRects(2560, 1392, 3, false)
+    expect(closed.panel).toEqual({ x: 24, y: 1392 - 24 - 44 - 8 - 44, width: 880, height: 44 })
   })
 })

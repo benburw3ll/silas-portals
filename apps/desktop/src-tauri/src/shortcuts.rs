@@ -1,6 +1,8 @@
-// The global hotkeys: Win+Shift+W shows or hides the desktop (the console, its tiles, the open
-// and kept bodies and the scene's hub, ADR-0039), the command bar's keys (#504, core's `hotkeys`
-// setting, Super+Shift+Space unless the owner picks others) open or close the bar, and the
+// The global hotkeys: Win+Shift+W shows or hides the desktop (the console, its tiles, the prompt,
+// the open and kept bodies and the scene's hub, ADR-0039), the prompt's keys (#504, #974, core's
+// `hotkeys.bar` setting, Super+Shift+Space unless the owner picks others) give the prompt at the
+// console's foot the keyboard, showing the desktop first when it is hidden, and pressed again
+// while the prompt has it give the keyboard back to the window that had it (bar.rs), and the
 // finding box's (#505, Super+Shift+F unless changed) capture the shell's windows and open the
 // box, or close it. A key another app holds is logged and reported to core, never fatal: the
 // hub's Settings page says so, and the tray still shows and hides the desktop.
@@ -24,8 +26,8 @@ pub const TOGGLE_KEYS: &str = "Win+Shift+W";
 
 /// Whether Win+Shift+W registered at start.
 static TOGGLE_OK: AtomicBool = AtomicBool::new(false);
-/// The bar's keys while they are registered. The hotkey handler reads it on the main thread, so
-/// nothing holds it while waiting for that thread.
+/// The prompt's keys while they are registered. The hotkey handler reads it on the main thread,
+/// so nothing holds it while waiting for that thread.
 static BAR_KEYS: Mutex<Option<Shortcut>> = Mutex::new(None);
 /// The finding box's keys while they are registered, read the same way.
 static FINDING_KEYS: Mutex<Option<Shortcut>> = Mutex::new(None);
@@ -54,7 +56,7 @@ pub fn plugin() -> TauriPlugin<Wry> {
             if *shortcut == toggle() {
                 windows::toggle_widgets(app);
             } else if held(&BAR_KEYS) == Some(*shortcut) {
-                bar::toggle(app);
+                bar::hotkey(app);
             } else if held(&FINDING_KEYS) == Some(*shortcut) {
                 finding::toggle(app);
             }
@@ -76,10 +78,11 @@ pub fn register(app: &AppHandle) {
     TOGGLE_OK.store(ok, Ordering::SeqCst);
 }
 
-/// Registers the bar's keys and the finding box's from core's setting in place of the ones before,
-/// and tells core whether each hotkey is registered. At core_ready and when the hub saves new
-/// keys; never on the main thread. `bar` is None from a core without the setting: no bar then, and
-/// no report; `finding` is None from a core before the finding box (#505): no box then.
+/// Registers the prompt's keys and the finding box's from core's setting in place of the ones
+/// before, and tells core whether each hotkey is registered. At core_ready and when the hub saves
+/// new keys; never on the main thread. `bar` is None from a core without the setting: no keys for
+/// the prompt then, and no report; `finding` is None from a core before the finding box (#505):
+/// no box then.
 pub fn sync_keys(app: &AppHandle, core: &Core, bar: Option<&str>, finding: Option<&str>) {
     let _one = SYNCING.lock().unwrap_or_else(|e| e.into_inner());
     let Some(bar) = bar else {
@@ -90,7 +93,7 @@ pub fn sync_keys(app: &AppHandle, core: &Core, bar: Option<&str>, finding: Optio
     if let Some(keys) = finding {
         release(app, &FINDING_KEYS, keys.parse().ok());
     }
-    let bar_ok = claim(app, &BAR_KEYS, bar, "the command bar's");
+    let bar_ok = claim(app, &BAR_KEYS, bar, "the prompt's");
     let finding_ok = finding.map(|keys| claim(app, &FINDING_KEYS, keys, "the finding box's"));
     let state = |ok: bool| if ok { "ok" } else { "taken" };
     let toggle = state(TOGGLE_OK.load(Ordering::SeqCst));
@@ -135,8 +138,8 @@ fn claim(app: &AppHandle, slot: &Mutex<Option<Shortcut>>, keys: &str, whose: &st
     }
 }
 
-/// The hub saved new keys for the bar (#504) or the finding box (#505): the shell reads them from
-/// core, never from the page, registers them and reports, before it answers.
+/// The hub saved new keys for the prompt (#504) or the finding box (#505): the shell reads them
+/// from core, never from the page, registers them and reports, before it answers.
 #[tauri::command]
 pub async fn hotkeys_changed(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     if window.label() != windows::HUB {

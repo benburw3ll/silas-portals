@@ -25,9 +25,14 @@
 // opens with `desktop=renderer` in its address and no widget window). slotOpen (#472): a tile
 // opens only its own portal's body, in the pane (slot_open_check). slotCard (ADR-0032): the
 // example portal's card in a slot window of its own (slot_card_check). console (#695): the
-// console's region, a body in its pane, open and close, and the command bar refused without a
-// click (console_check). kept (#700): a body kept open beside the console, and back beside it
-// at its own size after a reopen (#742). The report's `mode` is `scene`, and its `style` is
+// console's region, a body in its pane, open and close, and the prompt not focused by the strip's
+// control without a click (console_check). kept (#700): a body kept open beside the console, and
+// back beside it at its own size after a reopen (#742). prompt (#974): the prompt's window with
+// the scene's at the prompt's rect, left out of the scene's region, hidden and shown with it,
+// focused by no page,
+// grown and back by its title, its hotkey's command giving it the keyboard and back; after core
+// crashed (sceneKept) and while core is held (sceneFallback) it is gone, then back in a new
+// window (prompt_check, prompt_back). The report's `mode` is `scene`, and its `style` is
 // `console` once the console is placed. finding (#505): the
 // finding hotkey's capture is the gate monitor's work area in size and shows the shell's windows,
 // the box it opens is never in a capture, only the box's save is taken and it carries the capture
@@ -47,6 +52,7 @@ use tauri::{AppHandle, Manager};
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GetWindow, GetWindowRect};
 
+use crate::bar::BAR;
 use crate::config::Config;
 use crate::core_proc::{self, CoreProc};
 use crate::finding::{self, FINDING};
@@ -384,6 +390,8 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     } else {
         focus_one_check(app, &free, user_app)
     };
+    // The prompt (#974), with or without portals: it is there whenever the console is.
+    let prompt = prompt_check(app, user_app);
 
     // The hotkey's command (the installed app holds Win+Shift+W, so the dev shell can't register
     // it): every scene window hides and shows again.
@@ -440,12 +448,15 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         && slot_card["ok"] == true
         && console["ok"] == true
         && kept["ok"] == true
+        && prompt["ok"] == true
         && rects["ok"] == true
         && moved["ok"] == true;
 
-    // Core crashes: the scene comes back with a new token (a new window), the focus view closed.
+    // Core crashes: the scene comes back with a new token (a new window), the focus view closed,
+    // and the prompt with a new token in a new window (#974).
     let (generation, _) = windows::generation(app);
     let instance = scene::instance(app);
+    let prompt_was = app.get_webview_window(BAR).map_or(0, |w| hwnd(&w));
     let killed = core_proc::kill(app);
     // Core itself is back within the checklist's bar, then the scene with it.
     let t = Instant::now();
@@ -458,12 +469,14 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     let mut s = scene_snapshot("after core crashed and came back", app);
     let focus_closed = scene::focus_plugin(app).is_none() && focus_windows(app).is_empty();
     let kept_rects = scene_rects_check(app);
+    let prompt_back = prompt_back(app, prompt_was);
     let scene_kept = killed
         && core_back.is_some_and(|d| d <= RESTART_BAR)
         && back.is_some()
         && scene::instance(app) > instance
         && focus_closed
         && kept_rects["ok"] == true
+        && prompt_back["ok"] == true
         && s["allToolWindows"] == true
         && s["noneInAltTab"] == true
         && s["allAtBottom"] == true
@@ -474,6 +487,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     s["msToSceneBack"] = json!(back.map(|d| d.as_millis()));
     s["focusClosed"] = json!(focus_closed);
     s["rects"] = kept_rects;
+    s["promptBack"] = prompt_back;
     snaps.push(s);
 
     let finding = finding_check(app, user_app);
@@ -520,6 +534,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         "slotCard": slot_card,
         "console": console,
         "kept": kept,
+        "prompt": prompt,
         "rects": rects,
         "monitorUnplugged": moved,
         "msToSceneShown": shown_ms,
@@ -1034,7 +1049,8 @@ fn slot_open_check(app: &AppHandle, portal: &str) -> Value {
 /// The console (#695), whatever style the home has saved: its rectangles inside the work area, the
 /// region the strip alone while closed and the body too while open, a body opening the console and
 /// taking the pane's rect with `place=pane` in its address, closing the console closing that body,
-/// and the command bar refused while the owner's app has the foreground.
+/// and the strip's prompt control refused, leaving the prompt unfocused, while the owner's app has
+/// the foreground.
 fn console_check(app: &AppHandle, portal: &str, widgets: &[String]) -> Value {
     let label = format!("{WIDGET_PREFIX}{portal}");
     let _ = scene::request_focus(app, None, false);
@@ -1094,10 +1110,13 @@ fn console_check(app: &AppHandle, portal: &str, widgets: &[String]) -> Value {
     let shut_again =
         scene::set_console(app, false).is_ok() && scene::console(app).is_some_and(|c| !c.open);
 
-    // The command bar: refused while the owner's app, not the scene, has the foreground.
-    let bar_refused = focus::foreground() != scene_h
-        && scene::show_bar(app).is_err()
-        && app.get_webview_window(crate::bar::BAR).is_none();
+    // The prompt (#974): the strip's control from a scene that is not the foreground window (the
+    // owner's app has it) is refused, and the prompt does not take the focus.
+    let prompt_h = app.get_webview_window(BAR).map_or(0, |w| hwnd(&w));
+    let bar_refused = focus::foreground() != scene_h && scene::show_bar(app).is_err() && {
+        sleep(Duration::from_millis(300));
+        prompt_h != 0 && focus::foreground() != prompt_h
+    };
 
     let _ = scene::request_focus(app, None, false);
     let tiles = glance_tiles(app, widgets);
@@ -1118,7 +1137,203 @@ fn console_check(app: &AppHandle, portal: &str, widgets: &[String]) -> Value {
         "bodyHasNoRegion": no_region,
         "closingClosesTheBody": closes && body_closed,
         "opensAndClosesAgain": reopened && shut_again,
-        "barRefusedWithoutAClick": bar_refused,
+        "promptNotFocusedWithoutAClick": bar_refused,
+    })
+}
+
+/// prompt (#974): the prompt's window is there with the scene's windows: at the console's prompt
+/// rect, which the scene window's region leaves out (so the scene covers no part of it, though it
+/// is not the scene's owned window), its page from core, under a token of its own
+/// (`window:bar`); hidden and shown with the scene. No page focuses it: the strip's control from
+/// a scene that is not the foreground window is refused and leaves the focus where it was. Its
+/// page's title grows it upward from the row's bottom edge, on top of every window, and grown it
+/// stays on top when it gains and loses the focus; its title brings it back to the row, let down.
+/// Its hotkey's command gives it the keyboard, on top while it has it, and, pressed again, gives
+/// the keyboard back to the window that had it, at the bottom again; `Prompt (close)` does the
+/// same. The owner's app has the focus again after.
+fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
+    let Some(w) = app.get_webview_window(BAR) else {
+        return json!({ "ok": false, "error": "no prompt window" });
+    };
+    let h = hwnd(&w);
+    let scene_h = scene_hwnd(app);
+    let served = wait_served(BAR, Served::Core);
+    let place = scene::prompt_place(app);
+    let row = place.as_ref().map(|(m, r)| scene_physical(m, r));
+    let at_row = row.zip(rect_of(h)).is_some_and(|(r, g)| near(g, r));
+    // No point of its row is in the scene window's region: the scene draws and clicks nothing
+    // there, so the prompt shows through it.
+    let clear = place.as_ref().is_some_and(|(m, _)| {
+        row.is_some_and(|r| {
+            let (x0, y0) = (r.x - m.work.x, r.y - m.work.y);
+            [
+                (1, 1),
+                (r.width / 2, r.height / 2),
+                (r.width - 2, r.height - 2),
+            ]
+            .iter()
+            .all(|(dx, dy)| !region::contains(scene_h, x0 + dx, y0 + dy))
+        })
+    });
+    let token = windows::core(app)
+        .and_then(|c| c.token_names().ok())
+        .is_some_and(|t| t.iter().any(|n| n == "window:bar"));
+    let tool = probe::is_tool_window(h) && !probe::in_alt_tab(h) && !probe::is_topmost(h);
+
+    // Hidden and shown with the scene's windows (the hotkey's command).
+    windows::toggle_widgets(app);
+    sleep(Duration::from_millis(400));
+    let hid = !probe::is_visible(h);
+    windows::toggle_widgets(app);
+    sleep(Duration::from_millis(600));
+    let hides = hid && probe::is_visible(h);
+
+    // No page focuses it: the strip's control while the scene is not the foreground window.
+    let refused = focus::foreground() != scene_h && scene::show_bar(app).is_err() && {
+        sleep(Duration::from_millis(300));
+        focus::foreground() != h
+    };
+
+    // The page's title grows it upward, on top, and brings it back to the row, let down.
+    let title = |t: &str| {
+        let _ = w.eval(format!("document.title = '{t}'"));
+    };
+    let settle = |want: Option<i32>| {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(3) {
+            if want.is_some_and(|hh| rect_of(h).is_some_and(|g| (g.height - hh).abs() <= 1)) {
+                break;
+            }
+            sleep(Duration::from_millis(50));
+        }
+        sleep(Duration::from_millis(200));
+    };
+    let tall = place
+        .as_ref()
+        .map(|(m, r)| scene_physical(m, &geo::console::prompt_at(&geo::scene_work(m), r, 312.0)));
+    // Grown while another window has the focus: on top.
+    title("Prompt (312)");
+    settle(tall.map(|r| r.height));
+    let grown_at = rect_of(h);
+    let grown = tall
+        .zip(grown_at)
+        .is_some_and(|(want, got)| near(got, want))
+        && row.zip(grown_at).is_some_and(|(r, g)| {
+            (g.y + g.height - (r.y + r.height)).abs() <= 1 && (g.width - r.width).abs() <= 1
+        });
+    let on_top = probe::is_topmost(h);
+    // Grown, given the keyboard by the hotkey's command and left again: it stays on top and grown
+    // (a result is open), since losing the focus changes nothing in it.
+    let had = focus::foreground();
+    crate::bar::hotkey(app);
+    let took_grown = wait_foreground(|fg| fg == h);
+    crate::bar::hotkey(app);
+    let left_grown = had == 0 || wait_foreground(|fg| fg == had);
+    sleep(Duration::from_millis(200));
+    let grown_stays = took_grown
+        && left_grown
+        && probe::is_topmost(h)
+        && tall
+            .zip(rect_of(h))
+            .is_some_and(|(want, got)| near(got, want));
+    title("Prompt");
+    settle(row.map(|r| r.height));
+    let back = row.zip(rect_of(h)).is_some_and(|(r, g)| near(g, r));
+    let let_down = wait_until(|| !probe::is_topmost(h));
+
+    // The row, through the hotkey's command: the keyboard to the prompt, on top while it has it,
+    // and again back to the window that had it (when one had it: with none, there is nowhere to
+    // give it back to), at the bottom again.
+    let had = focus::foreground();
+    crate::bar::hotkey(app);
+    let took = wait_foreground(|fg| fg == h);
+    let on_top_focused = took && wait_until(|| probe::is_topmost(h));
+    crate::bar::hotkey(app);
+    let gave_back = had == 0 || wait_foreground(|fg| fg == had);
+    let bottom_again = had == 0 || wait_until(|| !probe::is_topmost(h));
+    // `Prompt (close)` gives it back too, and the row stays the row, at the bottom again.
+    let had = focus::foreground();
+    crate::bar::hotkey(app);
+    let took_again = wait_foreground(|fg| fg == h);
+    title("Prompt (close)");
+    let closed_back = had == 0 || wait_foreground(|fg| fg == had);
+    title("Prompt");
+    sleep(Duration::from_millis(300));
+    let still_row = row.zip(rect_of(h)).is_some_and(|(r, g)| near(g, r))
+        && (had == 0 || wait_until(|| !probe::is_topmost(h)));
+
+    // The owner's app has the focus again for the stages after this one.
+    let t = Instant::now();
+    let app_back = user_app == 0
+        || loop {
+            let back = on_main(app, move || focus::force_foreground(user_app)).unwrap_or(false);
+            if back || t.elapsed() > Duration::from_secs(3) {
+                break back;
+            }
+            sleep(Duration::from_millis(200));
+        };
+    sleep(Duration::from_millis(300));
+    json!({
+        "ok": clear && served && at_row && token && tool && hides && refused && grown && on_top
+            && grown_stays && back && let_down && took && on_top_focused && gave_back
+            && bottom_again && took_again && closed_back && still_row && app_back,
+        "sceneRegionLeavesItsRect": clear,
+        "servedFromCore": served,
+        "atPromptRect": at_row,
+        "prompt": row.map(|r| [r.x, r.y, r.width, r.height]),
+        "tokenWindowBar": token,
+        "toolWindowAtTheBottom": tool,
+        "hiddenAndShownWithTheScene": hides,
+        "noPageFocusesIt": refused,
+        "grownUpwardFromItsRow": grown,
+        "grown": grown_at.map(|r| [r.x, r.y, r.width, r.height]),
+        "onTopWhileGrown": on_top,
+        "grownStaysOnTopWhenItLosesTheFocus": grown_stays,
+        "backToTheRow": back,
+        "letDownAsTheRow": let_down,
+        "hotkeyGivesItTheKeyboard": took,
+        "onTopWhileFocused": on_top_focused,
+        "hotkeyAgainGivesItBack": gave_back,
+        "atTheBottomAgainWhenItLosesTheFocus": bottom_again,
+        "closeGivesItBack": took_again && closed_back && still_row,
+        "userAppHasTheFocusAgain": app_back,
+    })
+}
+
+/// Whether `ok` holds within 2 s.
+fn wait_until(ok: impl Fn() -> bool) -> bool {
+    let t = Instant::now();
+    while !ok() && t.elapsed() < Duration::from_secs(2) {
+        sleep(Duration::from_millis(50));
+    }
+    ok()
+}
+
+/// Whether the foreground window is what `want` asks within 3 s, and still a moment after.
+fn wait_foreground(want: impl Fn(Hwnd) -> bool) -> bool {
+    let t = Instant::now();
+    while !want(focus::foreground()) && t.elapsed() < Duration::from_secs(3) {
+        sleep(Duration::from_millis(50));
+    }
+    sleep(Duration::from_millis(200));
+    want(focus::foreground())
+}
+
+/// The prompt after core came back (#974): there again with the scene's windows, a new window
+/// (`was` is the old one's handle) at the prompt's rect under a token of its own.
+fn prompt_back(app: &AppHandle, was: Hwnd) -> Value {
+    let w = app.get_webview_window(BAR);
+    let h = w.as_ref().map_or(0, hwnd);
+    let row = scene::prompt_place(app).map(|(m, r)| scene_physical(&m, &r));
+    let at_row = row.zip(rect_of(h)).is_some_and(|(r, g)| near(g, r));
+    let token = windows::core(app)
+        .and_then(|c| c.token_names().ok())
+        .is_some_and(|t| t.iter().any(|n| n == "window:bar"));
+    json!({
+        "ok": h != 0 && h != was && at_row && token && probe::is_visible(h),
+        "newWindow": h != 0 && h != was,
+        "atPromptRect": at_row,
+        "tokenWindowBar": token,
     })
 }
 
@@ -1503,6 +1718,8 @@ fn scene_rects_check(app: &AppHandle) -> Value {
         return json!({ "ok": false, "error": "the console is not placed" });
     };
     let mut rects = vec![("console".to_string(), scene_physical(&m, &console.panel))];
+    // The prompt's row (#974): under the panel, over nothing.
+    rects.push(("prompt".into(), scene_physical(&m, &console.prompt)));
     rects.push(("focus".into(), scene_physical(&m, &plan.focus)));
     for (i, r) in plan.slots.iter().enumerate() {
         rects.push((format!("slot {i}"), scene_physical(&m, r)));
@@ -1622,12 +1839,16 @@ fn scene_fallback(app: &AppHandle) -> Value {
     let at_gate = scene::placed(app)
         .zip(rect_of(h))
         .is_some_and(|((m, plan), w)| near(w, scene_physical(&m, &plan.gate)));
-    // The gate opens no hub without core: the fallback page is what it shows.
+    // The gate opens no hub without core: the fallback page is what it shows. The prompt went with
+    // core (#974).
     let no_hub_while_held =
         scene::enter(app, Some("widgets"), false).is_err() && app.get_webview_window(HUB).is_none();
+    let no_prompt_while_held = app.get_webview_window(BAR).is_none();
     let _ = std::fs::remove_file(&hold);
     let back = wait_for_scene(app, generation, Duration::from_secs(30));
     let page_back = back.is_some() && ui::served(SCENE) == Some(Served::Core);
+    sleep(Duration::from_millis(500));
+    let prompt_back = prompt_back(app, 0);
     // Core is back: the hub follows, with core's page.
     ui::forget(HUB);
     let hub_follows = page_back
@@ -1636,9 +1857,12 @@ fn scene_fallback(app: &AppHandle) -> Value {
     scene::leave(app);
     json!({
         "ok": stopped && stayed_down && shown && visible && no_region && at_gate && page_back
-            && no_hub_while_held && hub_follows,
+            && no_hub_while_held && hub_follows && no_prompt_while_held
+            && prompt_back["ok"] == true,
         "noHubWhileHeld": no_hub_while_held,
         "hubFollowsCore": hub_follows,
+        "noPromptWhileHeld": no_prompt_while_held,
+        "promptBackWithCore": prompt_back,
         "coreStopped": stopped,
         "stayedDownWhileHeld": stayed_down,
         "fallbackWhileHeld": shown,

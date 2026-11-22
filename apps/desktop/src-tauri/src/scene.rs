@@ -14,7 +14,11 @@
 //   `card`: the portal's own card page under a token with the single scope `plugin:<id>`, owned
 //   by the scene window, opaque, at the slot's rect, never resized by its page, reconciled on
 //   every apply (open the missing, close the stale, move the kept). Its one command is
-//   slot_expand (capabilities/slot.json).
+//   slot_expand (capabilities/slot.json);
+// - the prompt (bar.rs, #974): the command bar's own window (label `bar`) at the console's foot,
+//   pinned at the bottom like the scene window (not owned by it, so it can be lifted on top while
+//   it is grown), opened, placed, hidden, shown and closed with the scene's windows on every
+//   apply, never focused by any page.
 // The scene page asks for them through the commands at the bottom (capabilities/scene.json),
 // each checked against the calling window's label. The geometry is layout::scene's: the console
 // is the only desktop (ADR-0039), whatever gate style core has saved. This module applies it. The
@@ -58,8 +62,10 @@ const HUB_SHOW_AFTER: Duration = Duration::from_millis(300);
 /// An opaque scene window's colour before its page paints (#890): the console's window colour
 /// (`--wb-window-bg` in packages/ui/src/styles/tokens.css) without its alpha, which the hub's
 /// plate (apps/ui/src/hub/HubSkin.module.css), a portal's page (apps/ui/src/screen.module.css)
-/// and hub.html's body paint too, so a window opening never shows another colour first.
-const CONSOLE_SURFACE: tauri::window::Color = tauri::window::Color(0x0d, 0x0d, 0x11, 0xff);
+/// and hub.html's body paint too, so a window opening never shows another colour first. The
+/// prompt's window too (bar.rs).
+pub(crate) const CONSOLE_SURFACE: tauri::window::Color =
+    tauri::window::Color(0x0d, 0x0d, 0x11, 0xff);
 /// The smallest place the collection opens in (logical px): its preview column, two tile columns
 /// and a few rows (Collection.tsx).
 const MIN_COLLECTION: (f64, f64) = (420.0, 300.0);
@@ -257,8 +263,8 @@ fn back_from_screen(back: FocusPlace) -> FocusPlace {
     }
 }
 
-/// Where a body opens (#695): in the console's pane, from the rail, the command bar or a tile
-/// alike, since there is no room under a tile. Before the console is placed (no monitor yet), the
+/// Where a body opens (#695): in the console's pane, from the rail, the prompt or a tile alike,
+/// since there is no room under a tile. Before the console is placed (no monitor yet), the
 /// stage, or under the slot it was opened from. Never anywhere else: a body measured wider than
 /// the pane moves on to the stage (`wider_than_pane`).
 fn home(console: bool, slot: Option<usize>) -> FocusPlace {
@@ -388,8 +394,9 @@ pub fn forget_windows(app: &AppHandle) {
     let _kept = kept_lock();
 }
 
-/// The scene window and the scene's hub (the hotkey shows and hides them with the widgets; the
-/// focus view is a widget window, so it is among those).
+/// The scene window, the scene's hub, the slot windows, the kept bodies shown and the prompt (the
+/// hotkey shows and hides them with the widgets; the focus view is a widget window, so it is
+/// among those).
 pub fn windows(app: &AppHandle) -> Vec<WebviewWindow> {
     let hub = hub_open(app);
     let mut ws: Vec<WebviewWindow> = app.get_webview_window(SCENE).into_iter().collect();
@@ -398,7 +405,22 @@ pub fn windows(app: &AppHandle) -> Vec<WebviewWindow> {
     }
     ws.extend(card_windows(app));
     ws.extend(kept_windows(app, true));
+    ws.extend(app.get_webview_window(bar::BAR));
     ws
+}
+
+/// Whether the scene wants the prompt open (#974): while it is on and has not fallen back, unless
+/// its window crashed too often, until the scene opens again (#757).
+fn prompt_wanted(s: &State) -> bool {
+    s.on && s.fell_back.is_none() && !s.given_up.contains(bar::BAR)
+}
+
+/// The gate monitor and the prompt's row as placed last (#974), for bar.rs to place its window;
+/// None before the scene is placed.
+pub fn prompt_place(app: &AppHandle) -> Option<(Monitor, LRect)> {
+    let s = state(app);
+    let (m, _) = s.placed.as_ref()?;
+    Some((m.clone(), s.console.as_ref()?.prompt))
 }
 
 /// A slot window's label.
@@ -547,7 +569,8 @@ fn rects(s: &State) -> Value {
 }
 
 /// The console's own rects (#695): `panel` and `tiles` where they are now; `strip`, `body`,
-/// `rail` and `pane` always the open state's, so the page lays out before it opens; `open` which.
+/// `rail` and `pane` always the open state's, so the page lays out before it opens; `prompt` the
+/// prompt's row (#974), its own window, the same open or closed; `open` which.
 fn console_rects(c: &ConsoleParts) -> Value {
     json!({
         "panel": rect(&c.panel),
@@ -556,6 +579,7 @@ fn console_rects(c: &ConsoleParts) -> Value {
         "rail": rect(&c.rail),
         "pane": rect(&c.pane),
         "tiles": c.tiles.iter().map(rect).collect::<Vec<_>>(),
+        "prompt": rect(&c.prompt),
         "open": c.open,
     })
 }
@@ -692,6 +716,10 @@ fn apply_now(app: &AppHandle) {
     reconcile_cards(app, &m, &plan);
     reconcile_kept(app);
     flow_kept(app);
+    // The prompt (#974): opened with the scene's windows, at the console's foot on its monitor.
+    // Read first: the state's lock is never held across the window calls.
+    let wanted = prompt_wanted(&state(app));
+    bar::reconcile(app, wanted);
 }
 
 /// While core is down the scene window is the fallback page in the console panel's rect
@@ -828,10 +856,11 @@ fn close_all(app: &AppHandle) {
     let mut labels: Vec<String> = ws.iter().map(|w| w.label().to_string()).collect();
     labels.push(SCENE.to_string());
     let ids = windows::token_ids(app, &labels);
-    // The slot windows and the kept bodies first: they are owned by the scene window, which
-    // takes them with it.
+    // The slot windows, the kept bodies and the prompt first: they are owned by the scene window,
+    // which takes them with it. The prompt's token goes with its window (#974).
     close_cards(app);
     close_kept(app);
+    bar::close(app);
     ws.extend(app.get_webview_window(SCENE));
     windows::close_and_wait(app, ws);
     // Each that did not close, with whether its revoke succeeded (#855).
@@ -880,13 +909,14 @@ pub fn close_focus_view(app: &AppHandle) {
 }
 
 /// What a close the shell did not ask for does to one of the scene's windows: Alt+F4 while it has
-/// the keyboard (a click gives the scene window the foreground; a focus view or the scene's hub
-/// may take the keyboard). The shell closes these windows itself with destroy, which never asks.
-/// Before, the window simply went: the scene window until the shell started again, and a focus
-/// view left its portal marked open, so its row opened nothing.
+/// the keyboard (a click gives the scene window the foreground; a focus view, the scene's hub or
+/// the prompt may take the keyboard). The shell closes these windows itself with destroy, which
+/// never asks. Before, the window simply went: the scene window until the shell started again,
+/// and a focus view left its portal marked open, so its row opened nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OwnerClose {
-    /// It stays: the scene window, a slot window or a kept body (its own control lets it go).
+    /// It stays: the scene window, a slot window, a kept body (its own control lets it go) or the
+    /// prompt (#974), which is there whenever the console is.
     Stay,
     /// The open focus view closes as its close control closes it.
     CloseBody,
@@ -895,8 +925,8 @@ enum OwnerClose {
 }
 
 /// owner_close's answer for the window `label`, with the open focus view's portal and whether the
-/// scene's hub is open; None for any other window (the plain hub, the bar, the box), which closes
-/// as any window does.
+/// scene's hub is open; None for any other window (the plain hub, the box), which closes as any
+/// window does.
 fn owner_close(label: &str, focus: Option<&str>, hub: bool) -> Option<OwnerClose> {
     if label == HUB {
         return hub.then_some(OwnerClose::Leave);
@@ -904,7 +934,10 @@ fn owner_close(label: &str, focus: Option<&str>, hub: bool) -> Option<OwnerClose
     if may_move(focus, label) {
         return Some(OwnerClose::CloseBody);
     }
-    let ours = label == SCENE || card_slot(label).is_some() || label.starts_with(WIDGET_PREFIX);
+    let ours = label == SCENE
+        || label == bar::BAR
+        || card_slot(label).is_some()
+        || label.starts_with(WIDGET_PREFIX);
     ours.then_some(OwnerClose::Stay)
 }
 
@@ -997,10 +1030,11 @@ fn fall_back_now(app: &AppHandle, why: FallBack, detail: &str) {
         s.placed = None;
         s.console = None;
     }
-    // An apply that raced the close above opens no card or kept body now (the scene is off): any
-    // it did goes.
+    // An apply that raced the close above opens no card, kept body or prompt now (the scene is
+    // off): any it did goes.
     close_cards(app);
     close_kept(app);
+    bar::close(app);
     windows::open_hub_at(app, why.hub_address());
 }
 
@@ -1063,9 +1097,10 @@ pub fn core_gone(app: &AppHandle) {
     }
     leave(app);
     // A card's token went with core: its window closes and opens again with the scene (apply);
-    // a kept body's too (#700).
+    // a kept body's too (#700), and the prompt's (#974).
     close_cards(app);
     close_kept(app);
+    bar::close(app);
     state(app).collection = false;
     let placed = state(app).placed.clone();
     if let (Some(w), Some((m, plan))) = (app.get_webview_window(SCENE), placed) {
@@ -1301,31 +1336,51 @@ pub fn set_console(app: &AppHandle, open: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The owner's last input is at most this old when the scene asks for the command bar.
+/// The owner's last input is at most this old when the scene asks for the prompt.
 const BAR_AFTER_INPUT_MS: u64 = 1000;
 
-/// Whether the scene may show the command bar now: only right after the owner clicked the scene,
-/// so it is the foreground window and the owner's last input (`idle_ms`) was just now. The bar
-/// opens focused and on top, so a page asking at any other time would take the keyboard from the
-/// owner's app. An input time Windows cannot give refuses.
+/// Whether the scene may give the prompt the focus now: only right after the owner clicked the
+/// scene, so it is the foreground window and the owner's last input (`idle_ms`) was just now. A
+/// page asking at any other time would take the keyboard from the owner's app. An input time
+/// Windows cannot give refuses.
 fn bar_allowed(scene_has_foreground: bool, idle_ms: Option<u64>) -> Result<(), String> {
     let just_now = idle_ms.is_some_and(|ms| ms <= BAR_AFTER_INPUT_MS);
     if scene_has_foreground && just_now {
         Ok(())
     } else {
-        Err("the command bar opens only from a click on the scene".into())
+        Err("the prompt takes the focus only from a click on the scene".into())
     }
 }
 
-/// The strip's command bar control (#695): shows the command bar as its keys do (#504), but
-/// never closes it, and only while the scene window is the foreground window right after an input.
+/// The strip's prompt control (#695, #974): gives the prompt the focus as its keys do (#504), but
+/// never gives it back, and only while the scene window is the foreground window right after an
+/// input.
 pub fn show_bar(app: &AppHandle) -> Result<(), String> {
     bar_allowed(
         has_foreground(app.get_webview_window(SCENE)),
         win::activity::idle_millis(),
     )?;
-    bar::show(app);
-    Ok(())
+    bar::focus(app)
+}
+
+/// The prompt's window after its browser process went (windows.rs, reopen, with the window
+/// `crashed` was then): it closes, and the apply after opens it again with a fresh token; past
+/// REOPENS_MAX within REOPENS_WITHIN it stays closed until the scene opens again (#757). A prompt
+/// opened since is left alone. Not on the main thread.
+pub fn reopen_prompt(app: &AppHandle, crashed: Hwnd) {
+    let same = app
+        .get_webview_window(bar::BAR)
+        .is_some_and(|w| hwnd(&w) == crashed);
+    if !same {
+        return;
+    }
+    if !state(app).crashed(bar::BAR, Instant::now()) {
+        give_up(bar::BAR);
+    }
+    bar::close(app);
+    if on(app) {
+        apply(app);
+    }
 }
 
 /// A hub page the scene may enter, put into `hub.html#/<page>?scene=1`: lowercase letters (at
@@ -2784,7 +2839,7 @@ pub async fn scene_console(
     set_console(&app, open)
 }
 
-/// Shows the command bar (#695, #504): only opens it, never closes it, and only while the scene
+/// Gives the prompt the focus (#695, #504, #974): never gives it back, and only while the scene
 /// window is the foreground window (the owner just clicked it).
 #[tauri::command]
 pub async fn scene_bar(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
@@ -2913,9 +2968,12 @@ mod tests {
         let both = [monitor("main", true, 0), monitor("zorbulon", false, 2560)];
         let (m, plan, console) = place_for(&settings, &both, false).unwrap();
         assert_eq!(m.key, "zorbulon");
-        // The console, closed: the strip alone, 880 wide, 24 px in from the bottom left.
+        // The console, closed: the strip alone, 880 wide, 24 px in from the left, 8 px over the
+        // prompt's row, which is 24 px in from the bottom (#974).
         let p = console.panel;
-        assert_eq!([p.x, p.y, p.width, p.height], [24.0, 1324.0, 880.0, 44.0]);
+        assert_eq!([p.x, p.y, p.width, p.height], [24.0, 1272.0, 880.0, 44.0]);
+        let r = console.prompt;
+        assert_eq!([r.x, r.y, r.width, r.height], [24.0, 1324.0, 880.0, 44.0]);
         assert!(!console.open && plan.orbs.is_empty() && plan.labels.is_empty());
         let (m, _, _) = place_for(&settings, &both[..1], false).unwrap();
         assert_eq!(m.key, "main");
@@ -3000,7 +3058,7 @@ mod tests {
         let s = console_state(true, None, FocusPlace::Stage);
         let pane = s.console.as_ref().unwrap().pane;
         let plan = &s.placed.as_ref().unwrap().1;
-        // The rail and the command bar ask with no slot, a tile with its own: each in the pane.
+        // The rail and the prompt ask with no slot, a tile with its own: each in the pane.
         for slot in [None, Some(0), Some(2)] {
             assert_eq!(home(true, slot), FocusPlace::Pane, "{slot:?}");
         }
@@ -3095,11 +3153,18 @@ mod tests {
         keys.sort_unstable();
         assert_eq!(
             keys,
-            ["body", "open", "pane", "panel", "rail", "strip", "tiles"]
+            [
+                "body", "open", "pane", "panel", "prompt", "rail", "strip", "tiles"
+            ]
         );
         assert_eq!(c["open"], false);
         assert_eq!(c["panel"]["height"], 44.0);
         assert_eq!(c["tiles"].as_array().map(Vec::len), Some(3));
+        // The prompt's row (#974), in the same pixels as the panel: under it, the console's width.
+        assert_eq!(
+            c["prompt"],
+            json!({ "x": 24.0, "y": 1324.0, "width": 880.0, "height": 44.0 })
+        );
         // No orbs and no labels; a body's rect in the gate is the pane.
         assert_eq!(shut["orbs"], json!([]));
         assert_eq!(shut["interior"], c["pane"]);
@@ -3109,7 +3174,7 @@ mod tests {
         assert_eq!(o["open"], true);
         assert_eq!(o["panel"]["height"], 676.0);
         assert_ne!(o["tiles"], c["tiles"]);
-        for part in ["strip", "body", "rail", "pane"] {
+        for part in ["strip", "body", "rail", "pane", "prompt"] {
             assert_eq!(o[part], c[part], "{part}");
         }
         assert_eq!(open["focus"], shut["focus"]);
@@ -3129,7 +3194,7 @@ mod tests {
         assert_eq!(back_from_screen(FocusPlace::Pane), FocusPlace::Pane);
     }
     #[test]
-    fn the_command_bar_opens_only_while_the_scene_has_the_foreground() {
+    fn the_strip_gives_the_prompt_the_focus_only_while_the_scene_has_the_foreground() {
         assert!(bar_allowed(true, Some(40)).is_ok());
         // Another app has the foreground, the last input was long ago, or Windows cannot say.
         assert!(bar_allowed(false, Some(40)).is_err());
@@ -3181,11 +3246,43 @@ mod tests {
             owner_close("w-example", Some("example"), false),
             Some(CloseBody)
         );
-        // The scene's hub leaves; the plain hub, the bar and the box close as any window.
+        // The prompt stays: it is there whenever the console is (#974).
+        assert_eq!(owner_close(crate::bar::BAR, None, false), Some(Stay));
+        // The scene's hub leaves; the plain hub and the box close as any window.
         assert_eq!(owner_close(HUB, None, true), Some(Leave));
         assert_eq!(owner_close(HUB, Some("example"), false), None);
-        assert_eq!(owner_close(crate::bar::BAR, None, false), None);
         assert_eq!(owner_close(crate::finding::FINDING, None, false), None);
+    }
+
+    #[test]
+    fn the_prompt_is_wanted_whenever_the_scene_is_on_and_not_after_a_fall_back() {
+        let on = State {
+            on: true,
+            ..State::default()
+        };
+        assert!(prompt_wanted(&on));
+        // Off (core_ready opening it, or closed), fallen back, or crashed too often: none, until
+        // the scene opens again (open_now clears given_up).
+        assert!(!prompt_wanted(&State::default()));
+        let fell = State {
+            fell_back: Some(FallBack::Renderer),
+            ..State {
+                on: true,
+                ..State::default()
+            }
+        };
+        assert!(!prompt_wanted(&fell));
+        let mut crashed = State {
+            on: true,
+            ..State::default()
+        };
+        let t0 = Instant::now();
+        for s in 0..=REOPENS_MAX as u64 {
+            crashed.crashed(crate::bar::BAR, t0 + Duration::from_secs(s));
+        }
+        assert!(!prompt_wanted(&crashed));
+        crashed.given_up.clear();
+        assert!(prompt_wanted(&crashed));
     }
 
     // Bodies kept open (#700).

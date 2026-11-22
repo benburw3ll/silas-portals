@@ -7,7 +7,8 @@ const Box = z.object({ x: z.number(), y: z.number(), width: z.number(), height: 
 
 /**
  * The console's own rects (#695, scene.rs `console_rects`): `panel` and `tiles` where they are
- * now; `strip`, `body`, `rail` and `pane` always the open state's; `open` which one it is.
+ * now; `strip`, `body`, `rail` and `pane` always the open state's; `prompt` the row under them;
+ * `open` which one it is.
  */
 export const ConsoleAnswer = z.object({
   panel: Box,
@@ -16,6 +17,8 @@ export const ConsoleAnswer = z.object({
   rail: Box,
   pane: Box,
   tiles: z.array(Box),
+  /** The prompt's row at the console's foot (#974); the bar's own window fills it. A shell from before it sends none. */
+  prompt: Box.optional(),
   open: z.boolean(),
 })
 export type ConsoleRects = z.infer<typeof ConsoleAnswer>

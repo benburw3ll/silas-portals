@@ -2,7 +2,8 @@
 // they are checked, timed and logged like any action. Their scope is plugin:assistant, which only
 // admin tokens hold. assistant.rules is v0.1's bot_rules tool: the owner teaches the assistant
 // standing rules in a chat ("from now on ..."). assistant.ask and assistant.reset are the hub's
-// "Try it" box; they are not tools, so the assistant can't call itself.
+// "Try it" box, and assistant.plan is the desktop prompt's turn (ADR-0049); they are not tools, so
+// the assistant can't call itself.
 import {
   ActionError,
   AI_MODELS,
@@ -25,6 +26,7 @@ import type { ActionSource } from '../plugins/host.ts'
 import type { ProposalRow } from '../proposals/store.ts'
 import { toolName } from '../plugins/tools.ts'
 import type { Assistant } from './assistant.ts'
+import { desktopActions, type DesktopTools } from './desktop.ts'
 import { TURN_STOPS } from './loop.ts'
 import { ProposalError, type ProposalService } from '../proposals/service.ts'
 import {
@@ -371,6 +373,34 @@ export const askAction = defineAction({
   timeoutMs: 10 * 60_000,
 })
 
+/** The most a line typed into the desktop prompt may hold: a whole day in one message. */
+export const MAX_PLAN_TEXT = 8000
+
+/**
+ * The desktop prompt's turn (ADR-0049, #975): Silas answers, and every change it asked for is
+ * held, not run, and comes back in `held` for the owner's Save. Its own chat, apart from the hub's.
+ */
+export const planAction = defineAction({
+  name: 'assistant.plan',
+  description:
+    'Asks the assistant from the desktop prompt. It reads with its tools, and every change it ' +
+    'asks for is held and returned as a list: nothing is saved until the owner saves the plan.',
+  input: z.object({ text: z.string().trim().min(1).max(MAX_PLAN_TEXT) }),
+  output: askAction.output.extend({
+    /** The calls kept back, in the order Silas asked; each input is exactly what would run. */
+    held: z
+      .array(
+        z.object({ tool: z.string(), action: z.string(), label: z.string(), input: z.unknown() }),
+      )
+      .optional(),
+    /** The portals with a write tool the turn could not carry (#975). */
+    leftOut: z.array(z.string()).optional(),
+  }),
+  mutates: true,
+  tool: false,
+  timeoutMs: 10 * 60_000,
+})
+
 export const resetAction = defineAction({
   name: 'assistant.reset',
   description: 'Forgets the hub chat’s conversation, as /reset does in Telegram.',
@@ -499,6 +529,8 @@ function lightRuleActions(
 
 /** The hub's "Try it" box is one chat on the hub channel. */
 const HUB_CHAT = 'hub'
+/** The desktop prompt is one chat on its own channel, so it shares no memory with the hub's. */
+export const DESKTOP_CHAT = 'prompt'
 
 export class AssistantActions implements ActionSource {
   readonly #actions: Map<string, ActionImpl>
@@ -517,6 +549,8 @@ export class AssistantActions implements ActionSource {
     lightRules?: LightRuleReads
     /** The automations (#292): with them, Silas lists and switches them. */
     automations?: AutomationTools
+    /** The console's tiles (#977): with them, Silas reads the desktop and sets its tiles. */
+    desktop?: DesktopTools
   }) {
     const { store, assistant, proposals } = deps
     const rules = implement(rulesAction, async ({ action, text, id }) => {
@@ -564,6 +598,9 @@ export class AssistantActions implements ActionSource {
     const ask = implement(askAction, ({ text, model }, ctx) =>
       assistant().ask('hub', HUB_CHAT, text, ctx.signal, model === undefined ? {} : { model }),
     )
+    const plan = implement(planAction, ({ text }, ctx) =>
+      assistant().ask('desktop', DESKTOP_CHAT, text, ctx.signal, { plan: true }),
+    )
     const reset = implement(resetAction, async () => {
       await assistant().reset('hub', HUB_CHAT)
       return { cleared: true as const }
@@ -576,8 +613,12 @@ export class AssistantActions implements ActionSource {
     const lr = deps.lightRules
     const light = lr === undefined ? [] : lightRuleActions(lr, proposals)
     const autos = deps.automations === undefined ? [] : [automationsTool(deps.automations)]
+    const desktop = deps.desktop === undefined ? [] : desktopActions(deps.desktop)
     this.#actions = new Map<string, ActionImpl>(
-      [rules, propose, ask, reset, ...stats, ...light, ...autos].map((a) => [a.contract.name, a]),
+      [rules, propose, ask, plan, reset, ...stats, ...light, ...autos, ...desktop].map((a) => [
+        a.contract.name,
+        a,
+      ]),
     )
   }
 

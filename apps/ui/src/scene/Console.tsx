@@ -33,12 +33,12 @@ const dateText = (d: Date) =>
 const timeText = (d: Date) => `${clockTime(d)}:${pad(d.getSeconds())}`
 
 /**
- * The command bar control's tooltip: what the bar is for and its keys, "Super" said as the
- * Windows key, and where to change them when another app holds them (the owner's finding,
- * 2026-11-20: the `>_` alone didn't say).
+ * The prompt control's tooltip (#974): that the prompt is the row below, what it is for and its
+ * keys, "Super" said as the Windows key, and where to change them when another app holds them
+ * (the owner's finding, 2026-11-20: the `>_` alone didn't say).
  */
 export function barHint(bar: BarKeys | null | undefined): string {
-  const what = "Command bar: type to run a portal's command"
+  const what = "The prompt is below: tell Silas about your day, or type / for a portal's command"
   if (bar === null || bar === undefined) return what
   const keys = bar.keys.replace(/\bSuper\b/g, 'Win')
   return bar.taken
@@ -235,6 +235,10 @@ export function Console({
   return (
     <div className={styles.root} data-wb-family="console" data-motion={reduced ? 'off' : 'on'}>
       <div className={styles.panel} style={place(c.panel)} data-open={open} />
+      {/* With no shell (a browser, the e2e) the prompt's window is not there: its place is drawn. */}
+      {rects.console === null && c.prompt !== undefined && (
+        <div className={styles.promptPlace} style={place(c.prompt)} aria-hidden="true" />
+      )}
       <section
         className={styles.strip}
         style={place({ ...c.panel, height: c.strip.height })}
@@ -275,7 +279,7 @@ export function Console({
         <button
           type="button"
           className={styles.kbd}
-          aria-label="Open the command bar"
+          aria-label="Type in the prompt"
           title={barHint(data.bar)}
           onClick={() => void shell.bar?.()}
         >

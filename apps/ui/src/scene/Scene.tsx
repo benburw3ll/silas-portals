@@ -26,7 +26,7 @@ export interface SceneShell extends FocusShell {
   enter(page: string | null, keyboard?: boolean): unknown
   /** Opens or closes the console's body (#695, `scene_console`); closing closes a body in it. */
   console?(open: boolean): unknown
-  /** Shows the command bar (#695, `scene_bar`), while the owner's click gives the scene the keys. */
+  /** Gives the prompt the keyboard (#695 and #974, `scene_bar`), while the owner's click gives the scene the keys. */
   bar?(): unknown
 }
 

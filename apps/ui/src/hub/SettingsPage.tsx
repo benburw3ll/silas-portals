@@ -80,7 +80,7 @@ export function HotkeysCard() {
         </p>
         <HotkeyForm
           which="bar"
-          label="Command bar"
+          label="Prompt"
           initial={hotkeys.bar}
           taken={status?.bar === 'taken'}
         />

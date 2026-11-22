@@ -14,8 +14,10 @@ export const CATALOG = 'catalog'
 export const SCENE = 'scene'
 
 /**
- * The command bar's window (#504): GET /v1/commands, POST /v1/commands/run and
- * POST /v1/commands/ask, and nothing else. It has no colon, so no wildcard grants it.
+ * The prompt's window (#504, ADR-0049): GET /v1/commands, POST /v1/commands/run, and the plan's
+ * POST /v1/commands/plan, /plan/:id/run and /plan/:id/cancel, and nothing else: no route of it
+ * reads a portal's data by itself, changes a setting or runs a write without the owner's press.
+ * It has no colon, so no wildcard grants it.
  */
 export const COMMANDS = 'commands'
 

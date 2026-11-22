@@ -17,7 +17,10 @@ import { VoiceStore } from '../src/ai/transcribe.ts'
 import { AlertService } from '../src/alerts/service.ts'
 import { NudgeEngine, nudgeAlerts } from '../src/nudges/engine.ts'
 import { NudgeSettingsStore } from '../src/nudges/settings.ts'
-import { AssistantActions } from '../src/assistant/actions.ts'
+import { AssistantActions, DESKTOP_CHAT } from '../src/assistant/actions.ts'
+import { desktopPlanHooks, desktopTools } from '../src/assistant/desktop.ts'
+import { ASSISTANT_PLUGIN } from '../src/assistant/prompt.ts'
+import { Plans } from '../src/confirm/plan.ts'
 import { Assistant } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
 import { DailySummary } from '../src/daily/summary.ts'
@@ -25,6 +28,7 @@ import { AssistantStore } from '../src/assistant/store.ts'
 import { MasterStore } from '../src/masters/masters.ts'
 import { ProfileStore } from '../src/profile/store.ts'
 import { dayKey } from '../src/time.ts'
+import { publishScene } from '../src/layout/scene.ts'
 import { LayoutStore } from '../src/layout/store.ts'
 import { ADMIN } from '../src/auth/scopes.ts'
 import { TokenRegistry } from '../src/auth/tokens.ts'
@@ -220,6 +224,8 @@ export interface TestApp {
   delivery?: Delivery
   /** Core's questions (#86, #290), on the test's clock. */
   confirms: ConfirmService
+  /** The desktop prompt's plans (#975), on the test's clock. */
+  plans: Plans
   /** The owner's findings (#505), their captures under `blobsDir` (a fresh temp path otherwise). */
   findings: FindingsStore
   /** The proposals inbox (#148) on the test's clock: rules always, automations with the engine. */
@@ -341,6 +347,16 @@ export async function testApp(
     ...(opts.now === undefined ? {} : { now: opts.now }),
     actionLabel: (name) => registry.action(name)?.contract.label,
   })
+  // Silas's desktop tools (#977), as core builds them; the layout store is made below.
+  const desktop = desktopTools({
+    store: () => layout,
+    plugins: () => registry.plugins,
+    widgets: opts.widgets ?? new Set(['example']),
+    publish: (scene) => {
+      publishScene(bus, scene, new Date())
+    },
+    log,
+  })
   const host = new PluginHost(registry, {
     bus,
     log,
@@ -357,6 +373,7 @@ export async function testApp(
         store: assistantStore,
         assistant: () => assistant,
         proposals,
+        desktop,
         ruleChanges: { confirms, log },
         // Read at call time: the engine is made below, when the test asks for it (#292).
         automations: {
@@ -439,6 +456,20 @@ export async function testApp(
   const layout = new LayoutStore(db)
   // One for the bot and the command bar, as core builds it (#504).
   const commands = new PluginCommands(host, log)
+  // The desktop prompt's plans (#975), on the test's clock, as core builds them.
+  const plans = new Plans({
+    db,
+    host,
+    may: (action) => assistant.may(action),
+    portalName: (id) =>
+      id === ASSISTANT_PLUGIN
+        ? assistantStore.get().name
+        : (registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id),
+    log,
+    saved: (lines) => assistant.notePlan('desktop', DESKTOP_CHAT, lines),
+    ...desktopPlanHooks(desktop),
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
   // Its folder is made only when a capture is kept: a test that keeps one passes blobsDir.
   const findingBlobs = opts.blobsDir ?? join(tmpdir(), `silas-findings-${randomUUID()}`)
   const findings = new FindingsStore({
@@ -482,6 +513,7 @@ export async function testApp(
     layout,
     assistant,
     commands,
+    plans,
     telegram,
     alerts,
     masters,
@@ -545,6 +577,7 @@ export async function testApp(
     masters,
     proposals,
     confirms,
+    plans,
     findings,
     fakeTelegram,
     admin,

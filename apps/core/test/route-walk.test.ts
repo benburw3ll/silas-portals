@@ -130,14 +130,21 @@ describe('the scene token (#387, ADR-0030)', () => {
 })
 
 describe('the commands token (#504)', () => {
-  const BAR = ['GET /v1/commands', 'POST /v1/commands/run', 'POST /v1/commands/ask']
+  const BAR = [
+    'GET /v1/commands',
+    'POST /v1/commands/run',
+    // The desktop prompt's plan (#975): the turn, the owner's Save and Cancel.
+    'POST /v1/commands/plan',
+    'POST /v1/commands/plan/:id/run',
+    'POST /v1/commands/plan/:id/cancel',
+  ]
 
-  it('reaches the three /v1/commands routes and is refused everywhere else', async () => {
+  it('reaches the /v1/commands routes and is refused everywhere else', async () => {
     const bar = (await t.tokens.create('bar', ['commands'])).token
     const wrong: string[] = []
     for (const { method, path, key } of walked) {
       const status = await send(method, path, bar)
-      // The three answer (an empty body is a 400 to the two POSTs); the rest refuse it.
+      // These answer (an empty body is a 400 or a 404 to the POSTs); the rest refuse it.
       const ok = BAR.includes(key) ? status !== 403 : status === (TOKEN_ONLY[key]?.status ?? 403)
       if (!ok) wrong.push(`${key} -> ${String(status)}`)
     }

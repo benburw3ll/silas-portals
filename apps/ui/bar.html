@@ -4,20 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="/favicon.ico" />
-    <!-- The page's title is what it asks of the shell (src/bar/main.tsx, TITLES). -->
-    <title>Command bar</title>
+    <!-- The page's title is what it asks of the shell (src/bar/main.tsx). -->
+    <title>Prompt</title>
     <style>
       html,
       body {
         margin: 0;
-        background: #141418;
+        background: #0d0d11;
         overflow: hidden;
       }
     </style>
   </head>
   <body>
-    <!-- The command bar (#504): its window opens on the bar's hotkey and closes on Escape. -->
-    <div id="root" data-wb-family="glass"></div>
+    <!-- The prompt (#974): the row at the console's foot, always there with the console. -->
+    <div id="root" data-wb-family="console"></div>
     <script type="module" src="/src/bar/main.tsx"></script>
   </body>
 </html>

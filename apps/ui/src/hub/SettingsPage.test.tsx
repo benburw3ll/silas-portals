@@ -61,7 +61,7 @@ describe('the Settings page hotkeys', () => {
         <HotkeysCard />
       </CoreProvider>,
     )
-    const field = await screen.findByRole('textbox', { name: /Command bar/ })
+    const field = await screen.findByRole('textbox', { name: /Prompt/ })
     expect((field as HTMLInputElement).value).toBe('Super+Shift+Space')
     expect(screen.getAllByText('Taken by another app')).toHaveLength(1)
     expect(screen.getByText('Super+Shift+W')).toBeTruthy()
@@ -82,7 +82,7 @@ describe('the Settings page hotkeys', () => {
         <HotkeysCard />
       </CoreProvider>,
     )
-    const field = await screen.findByRole('textbox', { name: /Command bar/ })
+    const field = await screen.findByRole('textbox', { name: /Prompt/ })
     fireEvent.change(field, { target: { value: 'F' } })
     fireEvent.click(screen.getByRole('button', { name: 'Use these keys' }))
     const alert = await screen.findByRole('alert')
@@ -174,7 +174,7 @@ describe('a hotkey pressed in its field (#868)', () => {
         <HotkeysCard />
       </CoreProvider>,
     )
-    const field = await screen.findByRole('textbox', { name: /Command bar/ })
+    const field = await screen.findByRole('textbox', { name: /Prompt/ })
     fireEvent.keyDown(field, { code: 'KeyK', key: 'k', ctrlKey: true, altKey: true })
     expect((field as HTMLInputElement).value).toBe('Ctrl+Alt+K')
     fireEvent.click(screen.getByRole('button', { name: 'Use these keys' }))
