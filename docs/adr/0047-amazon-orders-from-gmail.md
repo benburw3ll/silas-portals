@@ -1,6 +1,6 @@
 # 0047. Amazon: new orders from the order emails, through read-only Gmail
 
-- Status: Accepted for building
+- Status: Superseded by [0051](0051-amazon-orders-from-the-owners-browser.md)
 - Date: 2026-11-20
 - Deciders: Benny (owner), drafted by Claude
 
