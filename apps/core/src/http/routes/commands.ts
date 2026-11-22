@@ -1,14 +1,15 @@
-// /v1/commands (#504): the command bar's three routes, under the `commands` scope (or admin). The
-// bar lists the running portals' commands, runs one through the PluginCommands Telegram uses (the
-// same time limit, the same owner chain, noted the same way), and asks Silas only when the owner
-// presses Ctrl+Enter, through assistant.ask under the AI caps as the hub's Ask does. Core's own
+// /v1/commands (#504, ADR-0049): the prompt's routes, under the `commands` scope (or admin). The
+// prompt lists the running portals' commands and runs one through the PluginCommands Telegram
+// uses (the same time limit, the same owner chain, noted the same way): never AI. Core's own
 // Telegram commands (/reset, /rules, …) aren't plugin commands, so they are never found here.
 //
 // The desktop prompt's plan (ADR-0049, #975): POST /plan is one turn of Silas on the prompt's own
 // chat, in which every change is held; its answer is Silas's read-back and the list of what was
 // held, each with the exact input that would run. POST /plan/:id/run is the owner's Save, with
 // the numbers of the items kept, run once and with no AI; POST /plan/:id/cancel ends the plan.
-// None of them reads a portal's data by itself or changes a setting.
+// None of them reads a portal's data by itself or changes a setting. There is no route that
+// asks Silas and lets a write run at once (#504's /ask is gone): from this scope every change
+// waits for the owner's Save.
 //
 // Logs hold the command, its portal, the status and the time, and a plan's id and counts: never
 // the arg, the reply, the text, an input or a result.
@@ -36,7 +37,6 @@ const RunBody = z.strictObject({
     .default('')
     .transform((s) => s.trim().split(/\s+/).join(' ')),
 })
-const AskBody = z.strictObject({ text: z.string().trim().min(1).max(4000) })
 const PlanBody = z.strictObject({ text: z.string().trim().min(1).max(MAX_PLAN_TEXT) })
 const KeepBody = z.strictObject({
   keep: z.array(z.int().min(1).max(MAX_PLAN_ITEMS)).min(1).max(MAX_PLAN_ITEMS),
@@ -54,7 +54,7 @@ const PLAN_MESSAGE = {
   bad_keep: 'The plan has no such item.',
 } as const
 
-/** Whom the bar's asks are noted as, as the hub's are noted as its token's. */
+/** Whom the prompt's turns are noted as, as the hub's are noted as its token's. */
 export const BAR_CALLER: Caller = { kind: 'http', id: 'bar' }
 
 /** The reply as the bar draws it: its light Markdown as text, its buttons, its photo inline. */
@@ -130,36 +130,6 @@ export function commandRoutes(deps: {
       }
       return c.json({ error: 'command_failed', message: `/${name} failed.` }, 500)
     }
-  })
-
-  r.post('/ask', async (c) => {
-    const body = AskBody.safeParse(await c.req.json().catch(() => null))
-    if (!body.success) return c.json({ error: 'invalid_request', issues: body.error.issues }, 400)
-    const t0 = performance.now()
-    // The hub's own way to Silas, so the caps reserve and refuse exactly as they do for it.
-    const outcome = await host.call(
-      'assistant.ask',
-      { text: body.data.text },
-      { signal: c.req.raw.signal, caller: BAR_CALLER },
-    )
-    log.info({ ok: outcome.ok, ms: elapsed(t0) }, 'the bar asked Silas')
-    if (!outcome.ok) {
-      const { status, error, message } = outcome
-      return c.json({ error, ...(message === undefined ? {} : { message }) }, status)
-    }
-    const out = outcome.output as {
-      text: string
-      usd: number
-      model: unknown
-      confirms?: unknown[]
-    }
-    // A question Silas left (#290) needs the hub's Confirm, which the bar has none of: it says so.
-    return c.json({
-      text: out.text,
-      usd: out.usd,
-      model: out.model,
-      asks: out.confirms?.length ?? 0,
-    })
   })
 
   r.post('/plan', async (c) => {

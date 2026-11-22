@@ -44,6 +44,8 @@ export const entries = defineAction({
 
 export const add = defineAction({
   name: 'gratitude.add',
+  // What the owner reads where a call waits for their OK (the desktop prompt's plan, #976).
+  label: 'Save a gratitude entry',
   description:
     'Gratitude journal: save a gratitude journal entry for today ("grateful for ...", "add to my gratitude ..."). Up to 3 per day; it fills the next free slot. Pass number 1-3 only to replace that slot. Save the owner\'s words as they said them, lightly cleaned up.',
   input: z.object({

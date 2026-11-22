@@ -1,11 +1,13 @@
-// The prompt (#974, ADR-0049): the command bar as a row at the console's foot, always there. One
-// text area that grows from one line to six. A line that starts with a slash lists the running
-// portals' commands that match its first word (name, then description; prefix, then substring),
-// and Enter runs the picked one with the rest of the line as its arg: never AI. Any other line
-// goes to Silas on Enter, under the caps; Shift+Enter is a new line. A result opens upward from
-// the row, and Escape closes it and gives the keyboard back. Its token holds the `commands`
-// scope: GET /v1/commands, POST /v1/commands/run and /ask, no more. Nothing typed or shown is
-// logged or kept in the browser's storage.
+// The prompt (#974, #976, ADR-0049): the command bar as a row at the console's foot, always
+// there. One text area that grows from one line to six. A line that starts with a slash lists the
+// running portals' commands that match its first word (name, then description; prefix, then
+// substring), and Enter runs the picked one with the rest of the line as its arg: never AI. Any
+// other line goes to Silas on Enter, under the caps; Shift+Enter is a new line. What Silas would
+// change comes back as a plan (Plan.tsx): a checklist the owner saves with one press, Ctrl+Enter,
+// or cancels with Escape. A result opens upward from the row, and Escape closes it and gives the
+// keyboard back. Its token holds the `commands` scope: GET /v1/commands, POST /v1/commands/run,
+// /plan, /plan/:id/run and /plan/:id/cancel, no more. Nothing typed or shown is logged or kept in
+// the browser's storage.
 import { Button } from '@silas/ui'
 import { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
@@ -21,6 +23,7 @@ import {
 } from 'react'
 import { z } from 'zod'
 import { LightMarkdown } from './markdown.tsx'
+import { PlanAnswer, PlanRun, PlanView, type PlanState } from './Plan.tsx'
 import styles from './Bar.module.css'
 
 export const Command = z.object({
@@ -37,7 +40,7 @@ const Reply = z.object({
   // Core's data URL only, so a reply can never make the prompt load from elsewhere.
   photo: z.string().startsWith('data:image/').nullable(),
 })
-const Answer = z.object({ text: z.string(), usd: z.number(), asks: z.number().optional() })
+const Cancelled = z.object({ cancelled: z.boolean() })
 
 export const PLACEHOLDER = 'Tell Silas about your day, or type / for commands'
 export const NO_MATCH = 'No command matches. Type / to list them all.'
@@ -99,13 +102,19 @@ const cost = (n: number) => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`
 
 type Shown =
   | { kind: 'reply'; reply: z.infer<typeof Reply> }
-  | { kind: 'answer'; answer: z.infer<typeof Answer> }
+  | { kind: 'answer'; answer: { text: string; usd: number } }
+  /** What Silas would change (#976): nothing of it is saved until the owner's Save. */
+  | { kind: 'plan'; plan: PlanState }
   | { kind: 'note'; text: string }
   /** A request that failed (#833): shown in the failing tone, never as a hint. */
   | { kind: 'error'; text: string }
 
 /** Who is answering: a portal's command, or Silas. */
 type Busy = 'command' | 'silas'
+
+/** A plan the owner can still save: not saved, not gone. */
+const openPlan = (shown: Shown | null): PlanState | null =>
+  shown?.kind === 'plan' && shown.plan.results === null && !shown.plan.gone ? shown.plan : null
 
 export function Bar({ shell }: { shell: BarShell }) {
   const client = useCore()
@@ -135,6 +144,7 @@ export function Bar({ shell }: { shell: BarShell }) {
     [list.data, line, slash],
   )
   const listed = busy === null && shown === null && !hidden && matches.length > 0
+  const pending = openPlan(shown)
 
   // The picked row stays in the list's view when the arrows move past its edge: every command
   // on a bare slash is taller than the window.
@@ -185,28 +195,26 @@ export function Bar({ shell }: { shell: BarShell }) {
     }
   }, [])
 
-  // Escape closes a result wherever the focus is, the field or a reply's button, and gives the
-  // keyboard back. The line stays.
-  useEffect(() => {
-    const onEscape = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      setShown(null)
-      setHidden(true)
-      shell.close()
-    }
-    window.addEventListener('keydown', onEscape)
-    return () => {
-      window.removeEventListener('keydown', onEscape)
-    }
-  }, [shell])
+  /** Changes the plan shown, if it is still the one with this id. */
+  const patchPlan = (id: number, patch: (p: PlanState) => PlanState) => {
+    setShown((s) =>
+      s?.kind === 'plan' && s.plan.id === id ? { kind: 'plan', plan: patch(s.plan) } : s,
+    )
+  }
+  /** Ends a plan in core: nothing of it can be saved after this. A failure changes nothing here. */
+  const drop = (plan: PlanState) => {
+    client
+      .request('POST', `/v1/commands/plan/${String(plan.id)}/cancel`, Cancelled, { body: {} })
+      .catch(() => undefined)
+  }
 
-  /** One request. The line clears only after a run from it that worked: a failure keeps it. */
-  const send = async (who: Busy, load: () => Promise<Shown>, typed: boolean) => {
+  /** One request. `clear` says whether the line goes after it worked: a failure keeps it. */
+  const send = async (who: Busy, load: () => Promise<Shown>, clear: (s: Shown) => boolean) => {
     setBusy(who)
     try {
-      setShown(await load())
-      if (typed) setLine('')
+      const next = await load()
+      setShown(next)
+      if (clear(next)) setLine('')
     } catch (err) {
       setShown({ kind: 'error', text: err instanceof CoreError ? err.message : String(err) })
     } finally {
@@ -222,17 +230,93 @@ export function Bar({ shell }: { shell: BarShell }) {
         kind: 'reply',
         reply: await client.request('POST', '/v1/commands/run', Reply, { body: { command, arg } }),
       }),
-      typed,
+      () => typed,
     )
-  const ask = (text: string) =>
-    send(
+  /** One turn of Silas (#975): an answer, or a plan of what it would change. */
+  const ask = (text: string) => {
+    // A plan still open is replaced by this turn's: it must not be saved from elsewhere later.
+    if (pending !== null) drop(pending)
+    return send(
       'silas',
-      async () => ({
-        kind: 'answer',
-        answer: await client.request('POST', '/v1/commands/ask', Answer, { body: { text } }),
-      }),
-      true,
+      async () => {
+        const a = await client.request('POST', '/v1/commands/plan', PlanAnswer, { body: { text } })
+        if (a.plan === null) return { kind: 'answer', answer: { text: a.text, usd: a.usd } }
+        return {
+          kind: 'plan',
+          plan: {
+            line: text,
+            text: a.text,
+            usd: a.usd,
+            id: a.plan.id,
+            expires: a.plan.expires,
+            items: a.plan.items,
+            // Every entry starts ticked: the owner unticks what to leave out.
+            ticked: a.plan.items.map((i) => i.n),
+            saving: false,
+            results: null,
+            gone: false,
+            error: null,
+          },
+        }
+      },
+      // The line stays under a plan until a Save has worked.
+      (s) => s.kind !== 'plan',
     )
+  }
+  /** The owner's Save: the ticked items' numbers, and each one's result back. No AI. */
+  const save = async (plan: PlanState) => {
+    if (plan.saving || plan.ticked.length === 0) return
+    const keep = [...plan.ticked].sort((a, b) => a - b)
+    patchPlan(plan.id, (p) => ({ ...p, saving: true, error: null }))
+    try {
+      const path = `/v1/commands/plan/${String(plan.id)}/run`
+      const { results } = await client.request('POST', path, PlanRun, { body: { keep } })
+      patchPlan(plan.id, (p) => ({
+        ...p,
+        saving: false,
+        results: new Map(results.map((r) => [r.n, { ok: r.ok, message: r.message }])),
+      }))
+      // Every kept item ran: the line has done its work. One that failed keeps it.
+      if (results.length === keep.length && results.every((r) => r.ok)) {
+        setLine((now) => (now.trim() === plan.line ? '' : now))
+      }
+    } catch (err) {
+      // Used, cancelled or past its time: core has no such plan to run any more.
+      const gone = err instanceof CoreError && (err.status === 409 || err.status === 404)
+      patchPlan(plan.id, (p) => ({
+        ...p,
+        saving: false,
+        gone,
+        error: gone ? null : err instanceof CoreError ? err.message : String(err),
+      }))
+    }
+  }
+  const cancel = (plan: PlanState) => {
+    drop(plan)
+    setShown(null)
+  }
+
+  // Wherever the focus is, the field, a box or a button: Ctrl+Enter saves an open plan, and
+  // Escape cancels it, closes any result and gives the keyboard back. The line stays.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Enter' && e.ctrlKey && pending !== null) {
+        e.preventDefault()
+        void save(pending)
+        return
+      }
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      if (pending !== null) drop(pending)
+      setShown(null)
+      setHidden(true)
+      shell.close()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+    }
+  })
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // The Enter that ends an input method's composition is the composition's, not the prompt's.
@@ -247,13 +331,16 @@ export function Bar({ shell }: { shell: BarShell }) {
     // Shift+Enter is a new line, which the field adds by itself.
     if (e.key !== 'Enter' || e.shiftKey) return
     e.preventDefault()
+    // Ctrl+Enter under an open plan is its Save (above), never another turn.
+    if (e.ctrlKey && pending !== null) return
     const text = line.trim()
     // An empty field has nothing to run and nothing to say; a second Enter waits for the first.
     if (busy !== null || text === '') return
     // With no core nothing is sent, and the line stays.
     if (offline) return
     if (!slash) {
-      void ask(text)
+      // The line under its own open plan is already asked: Enter again would only spend more.
+      if (pending?.line !== text) void ask(text)
       return
     }
     const chosen = matches[Math.min(picked, matches.length - 1)]
@@ -303,7 +390,32 @@ export function Bar({ shell }: { shell: BarShell }) {
         ))}
       </ul>
     )
-  } else if (busy === null && shown !== null) {
+  } else if (busy === null && shown?.kind === 'plan') {
+    const { plan } = shown
+    above = (
+      <PlanView
+        plan={plan}
+        onTick={(n, ticked) => {
+          patchPlan(plan.id, (p) => ({
+            ...p,
+            ticked: ticked
+              ? [...p.ticked.filter((t) => t !== n), n]
+              : p.ticked.filter((t) => t !== n),
+          }))
+        }}
+        onSave={() => void save(plan)}
+        onCancel={() => {
+          cancel(plan)
+          field.current?.focus()
+        }}
+        onAgain={() => {
+          field.current?.focus()
+          // The line that made the plan, sent again as a new turn.
+          void ask(plan.line)
+        }}
+      />
+    )
+  } else if (busy === null && shown !== null && shown.kind !== 'plan') {
     above = (
       <Result
         shown={shown}
@@ -321,12 +433,9 @@ export function Bar({ shell }: { shell: BarShell }) {
   }
 
   return (
+    // The row comes first, so Tab goes from the field up into a plan's boxes; the page draws it
+    // at the foot (Bar.module.css).
     <div className={styles.bar}>
-      {above !== null && (
-        <div className={styles.above} ref={result}>
-          {above}
-        </div>
-      )}
       <div className={styles.row}>
         <textarea
           className={styles.field}
@@ -343,7 +452,8 @@ export function Bar({ shell }: { shell: BarShell }) {
           onChange={(e) => {
             setLine(e.currentTarget.value)
             setPicked(0)
-            setShown(null)
+            // A plan stays while the owner types on: only its own buttons and keys end it.
+            setShown((s) => (s?.kind === 'plan' ? s : null))
             setHidden(false)
           }}
           onKeyDown={onKey}
@@ -354,6 +464,11 @@ export function Bar({ shell }: { shell: BarShell }) {
           </span>
         )}
       </div>
+      {above !== null && (
+        <div className={styles.above} ref={result}>
+          {above}
+        </div>
+      )}
     </div>
   )
 }
@@ -363,7 +478,7 @@ function Result({
   onButton,
   onLoad,
 }: {
-  shown: Shown
+  shown: Exclude<Shown, { kind: 'plan' }>
   onButton: (slash: string) => void
   onLoad: () => void
 }) {
@@ -376,15 +491,10 @@ function Result({
     )
   }
   if (shown.kind === 'answer') {
-    const { text, usd, asks = 0 } = shown.answer
+    const { text, usd } = shown.answer
     return (
       <div className={styles.reply}>
         <LightMarkdown text={text} />
-        {asks > 0 && (
-          <p className={styles.note}>
-            Silas wants your OK for a change, which the prompt can’t give yet: ask again in the hub.
-          </p>
-        )}
         <p className={styles.cost}>Silas · {cost(usd)}</p>
       </div>
     )

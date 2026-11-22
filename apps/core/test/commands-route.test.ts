@@ -100,19 +100,23 @@ describe('/v1/commands (#504)', () => {
     expect(listed.commands.map((c) => c.command)).toEqual(['echo'])
   })
 
-  it('asks Silas under the AI caps, and is refused once they are reached', async () => {
+  it('asks Silas for a plan under the AI caps, and is refused once they are reached', async () => {
     const { lines, log } = capture()
     const t = await testApp({ respond: () => ({ text: 'Purple, mostly.' }), log })
     const bar = (await t.tokens.create('bar', ['commands'])).token
     const ask = () =>
-      t.call('POST', '/v1/commands/ask', { token: bar, body: { text: 'Zorbulon colour?' } })
+      t.call('POST', '/v1/commands/plan', { token: bar, body: { text: 'Zorbulon colour?' } })
     const res = await ask()
     expect(res.status).toBe(200)
-    const answer = (await res.json()) as { text: string; usd: number; asks: number }
-    expect(answer).toMatchObject({ text: 'Purple, mostly.', asks: 0 })
+    const answer = (await res.json()) as { text: string; usd: number; plan: unknown }
+    // Nothing was held, so there is no plan: the answer alone.
+    expect(answer).toMatchObject({ text: 'Purple, mostly.', plan: null })
     expect(typeof answer.usd).toBe('number')
     expect(t.fakeAi.requests).toHaveLength(1)
 
+    // The old route that let a write run at once is gone (ADR-0049).
+    const old = await t.call('POST', '/v1/commands/ask', { token: bar, body: { text: 'Hi' } })
+    expect(old.status).toBe(404)
     // The day's cap is spent: the caps' own answer, as the hub's Ask gets it, and no AI call.
     await new SqliteLedger(t.db).record(
       {

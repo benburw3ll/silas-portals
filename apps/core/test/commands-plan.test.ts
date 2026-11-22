@@ -156,7 +156,7 @@ describe('/v1/commands/plan (#975)', () => {
         portal: 'gratitude',
         portalName: 'Gratitude',
         action: 'gratitude.add',
-        label: 'gratitude.add',
+        label: 'Save a gratitude entry',
         input: { text: 'the quiet zorbulon' },
       },
       {

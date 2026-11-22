@@ -133,7 +133,6 @@ describe('the commands token (#504)', () => {
   const BAR = [
     'GET /v1/commands',
     'POST /v1/commands/run',
-    'POST /v1/commands/ask',
     // The desktop prompt's plan (#975): the turn, the owner's Save and Cancel.
     'POST /v1/commands/plan',
     'POST /v1/commands/plan/:id/run',

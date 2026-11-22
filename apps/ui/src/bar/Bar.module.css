@@ -5,8 +5,9 @@
   box-sizing: border-box;
   height: 100vh;
   display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
+  /* The row is first in the page, for the Tab order, and drawn at the foot. */
+  flex-direction: column-reverse;
+  justify-content: flex-start;
   gap: 8px;
   padding: 5px 12px;
   background: var(--wb-window-bg);
@@ -162,4 +163,122 @@
   margin: 0;
   padding: 6px 2px 0;
   color: var(--wb-tone-bad);
+}
+
+/* Silas's plan (#976): the read-back, then each portal's entries as ticked boxes with their
+   inputs. Gold is the one Save; amber says the plan waits or is gone; red is a failed entry. */
+.plan {
+  padding: 6px 2px 0;
+}
+
+.plan p {
+  margin: 0 0 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.portalGroup {
+  margin-top: 8px;
+}
+
+.cap {
+  margin: 0 0 4px;
+  color: var(--wb-text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.item {
+  padding: 6px 8px;
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-card-radius);
+  background: var(--wb-card-bg);
+}
+
+.item + .item {
+  margin-top: 4px;
+}
+
+.item[data-ticked='false'] {
+  opacity: 0.6;
+}
+
+.itemHead {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+}
+
+.itemHead input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--wb-tone-info);
+}
+
+.itemHead input:focus-visible {
+  outline: none;
+  box-shadow: var(--wb-focus);
+}
+
+.itemLabel {
+  flex: 1;
+  font-weight: 600;
+}
+
+.itemResult {
+  color: var(--wb-text-secondary);
+  font-size: 12px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.itemResult[data-tone='bad'] {
+  color: var(--wb-tone-bad);
+}
+
+.itemResult[data-tone='left'] {
+  color: var(--wb-text-muted);
+}
+
+/* An input's rows: the field, then its value, which wraps and is never cut. */
+.input {
+  margin: 4px 0 0 21px;
+}
+
+.inputRow {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.inputRow dt {
+  flex: none;
+  color: var(--wb-text-muted);
+}
+
+.inputRow dd {
+  margin: 0;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.planFoot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.planFoot p {
+  flex-basis: 100%;
+}
+
+.waits {
+  margin: 0;
+  color: var(--wb-tone-warn);
 }
