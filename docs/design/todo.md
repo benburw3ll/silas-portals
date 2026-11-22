@@ -95,6 +95,7 @@ Patterns are deterministic and free. They read the blocks only:
 ## 10. Silas
 
 - Every action is a tool, except the AI buttons: core refuses an AI call inside a tool (#138), so `fromPhoto`, `shrink` and `askInsights` are widget-only, and `muteFinding` is too.
+- The shopping list's **Look up prices** and **Add to the Amazon basket** (`shopLookUp`, `shopToAmazon`) are the body's and the bot's presses only: core runs another portal's `ask` write only in a chain the owner started there. Silas answers "where is my shopping list cheapest" from `todo.shopPrices`, and looks up or fills the basket with `deals.findMany` and `amazon.basketAdd` itself, each asking first.
 - The portal master's writes ship as `ask`. The owner sets them to `auto` in the hub.
 - The nudge that ends in a light, and the light automations, ship off. The owner turns them on.
 
