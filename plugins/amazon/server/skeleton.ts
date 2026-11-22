@@ -4,7 +4,9 @@
 // only: each element's tag and its class names, with its depth. No text, no attribute value
 // (no id, no link, no picture, no data- value), and a class name holding a digit is masked, so a
 // per-session token can't ride along. At most MAX_SKELETON_BYTES. The file's name is the
-// portal's own constant, never anything from the page.
+// portal's own constant, never anything from the page. It is the one file the portal writes
+// outside its tables, blobs and secrets, under the home's log folder as #1017 asks: a diagnostic
+// with no owner content, never read back by the portal.
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { PluginContext } from '@silas/sdk'

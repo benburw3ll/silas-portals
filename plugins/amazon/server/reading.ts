@@ -55,6 +55,11 @@ export interface ReadHow {
   drawn?: Omit<DrawnOptions, 'signal'>
   /** Gets the HTML of a page of another kind, for its skeleton (skeleton.ts), and nothing else. */
   onChanged?: (html: string) => Promise<void>
+  /**
+   * A page of another kind doesn't set "Amazon changed its pages" by itself: the caller decides,
+   * as the order reader does for one order's details page among several.
+   */
+  quiet?: boolean
 }
 
 /**
@@ -91,7 +96,7 @@ export async function readPage(
   }
   if (page.status >= 400) return { ok: false, stop: 'failed' }
   if (kind !== expect) {
-    await setState(ctx, KEYS.attention, ATTENTION.changed)
+    if (how.quiet !== true) await setState(ctx, KEYS.attention, ATTENTION.changed)
     await how.onChanged?.(page.html)
     return { ok: false, stop: 'changed' }
   }

@@ -193,20 +193,20 @@ export async function readOrders(
       unknown += 1
       continue
     }
+    // One order's odd page (a digital order's, say) is that order's alone: it doesn't say
+    // Amazon changed its pages, nor holds back the orders after it.
     const page = await readPage(ctx, url, 'order-details', {
+      quiet: true,
       onChanged: (html) => keepSkeleton(ctx, deps.writeSkeleton, 'order-details', html),
     })
     if (!page.ok) {
       if (ANSWERED.has(page.stop)) pages += 1
-      if (page.stop === 'failed') {
+      if (page.stop === 'failed' || page.stop === 'changed') {
         unknown += 1
+        if (page.stop === 'changed') detailsChanged += 1
         continue
       }
-      if (page.stop === 'changed') {
-        unknown += 1
-        detailsChanged += 1
-      }
-      // A sign-in, a robot check, a changed page or the link's own stop ends the read here.
+      // A sign-in, a robot check or the link's own stop ends the read here.
       why = STOP_TEXT[page.stop]
       break
     }
@@ -275,7 +275,10 @@ export async function readOrders(
     const items = details.items.length
     const units = details.items.reduce((n, i) => n + i.quantity, 0)
     const was = before.get(order.orderId)
-    if (was === undefined) firstSeen.push({ orderId: order.orderId, items, units, day })
+    // An order cancelled before the reader first saw it is no news.
+    if (was === undefined && order.status !== 'cancelled') {
+      firstSeen.push({ orderId: order.orderId, items, units, day })
+    }
     if (isNews(day) && order.status === 'delivered' && was?.status !== 'delivered') {
       arrived.push({ orderId: order.orderId, items, units })
     }

@@ -1,6 +1,7 @@
 // What happens to a cart line after the confirm (#1019). The confirm only made a link the owner
 // opened on Amazon; whether they ordered is learnt from the orders read later. A sent line whose
-// product an order placed on or after the day it was sent holds leaves the cart, its words go
+// product an order holds that was placed on or after the day it was sent, and that the portal
+// first stored after it was sent, leaves the cart, its words go
 // onto that order's line (amazon_lines.asked, which amazon.order answers, so the shopping list
 // can tick it), and the wish it was picked for closes. A sent line no order answers is cleared
 // after SENT_DAYS. Reads and writes through ctx.db only; logs hold counts.
@@ -28,7 +29,12 @@ export async function closeSent(
   const none = { closed: 0, orders: new Set<string>() }
   if (sent.length === 0) return none
   const held = await ctx.db
-    .select({ orderId: lines.orderId, asin: lines.asin, day: orders.day })
+    .select({
+      orderId: lines.orderId,
+      asin: lines.asin,
+      day: orders.day,
+      createdAt: orders.createdAt,
+    })
     .from(lines)
     .innerJoin(orders, eq(orders.orderId, lines.orderId))
     .where(
@@ -53,7 +59,12 @@ export async function closeSent(
   for (const line of sent) {
     if (line.sentAt === null || Number.isNaN(Date.parse(line.sentAt))) continue
     const sentDay = ctx.dayOf(new Date(line.sentAt))
-    const order = held.find((h) => h.asin === line.asin && h.day >= sentDay)
+    // Placed on or after the day it was sent (the pages give no hour), and new to the portal
+    // since: an order already stored when the owner confirmed was placed before it.
+    const sentAt = line.sentAt
+    const order = held.find(
+      (h) => h.asin === line.asin && h.day >= sentDay && h.createdAt >= sentAt,
+    )
     if (order === undefined) continue
     closed += 1
     closedOrders.add(order.orderId)

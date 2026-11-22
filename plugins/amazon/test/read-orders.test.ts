@@ -320,4 +320,39 @@ describe('amazon.readOrders', () => {
     ])
     expect((await run(orderAction, { orderId: '113-0000009-0000009' }, fake.ctx)).order).toBeNull()
   })
+
+  it('takes one odd details page for that order alone, and reads the orders after it', async () => {
+    const odd = home(
+      NOW,
+      browser(undefined, (url) =>
+        url === details('113-0000001-0000001') ? fixture('changed.html') : null,
+      ),
+    )
+    await readJob(odd.ctx)
+    expect(odd.fetched).toHaveLength(4)
+    expect((await run(overview, {}, odd.ctx)).source.attention).toBeNull()
+    expect(skeletons.map((s) => s.kind)).toEqual(['orders', 'order-details'])
+    const stored = (await db.select().from(orders)).map((o) => o.orderId).sort()
+    expect(stored).toEqual(['113-0000002-0000002', '113-0000003-0000003', '113-0000004-0000004'])
+  })
+
+  it('never closes a sent line on an order the portal held before the confirm', async () => {
+    // Order 1 placed today, read before the cart was sent with the same product again.
+    const today = fixture('orders-drawn.html').replace('>March 9, 2026<', '>March 10, 2026<')
+    await readJob(home(NOW, browser(today)).ctx)
+    const sentAt = new Date(NOW.getTime() + HOUR).toISOString()
+    await db.insert(basket).values({
+      asin: 'B0EXOAT001',
+      name: 'Example Oat Drink 1 L',
+      quantity: 1,
+      query: 'oat drink',
+      state: 'sent',
+      why: 'usual',
+      sentAt,
+      createdAt: sentAt,
+      updatedAt: sentAt,
+    })
+    await readJob(home(new Date(NOW.getTime() + 2 * HOUR), browser(today)).ctx)
+    expect((await db.select().from(basket)).map((b) => b.state)).toEqual(['sent'])
+  })
 })
