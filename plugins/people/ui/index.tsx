@@ -8,14 +8,14 @@
 // window's clock. The console tile is `cards.coming` (ui/tile.tsx).
 import { useConnection } from '@silas/sdk/react'
 import { COMPACT_STATE_TEXT, StaleBadge, useWidgetPage, WidgetFrame } from '@silas/ui'
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { upcomingBirthdays } from '../dates.ts'
 import { nextSubtitle, YEAR_DAYS } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { AddPerson } from './add.tsx'
 import { ComingUp } from './coming.tsx'
 import { ImportContacts } from './contacts.tsx'
-import { Everyone } from './everyone.tsx'
+import { Everyone, type View } from './everyone.tsx'
 import { PersonView } from './person.tsx'
 import { Fold, muted, stack, useCircles, useComing, usePeople } from './pieces.tsx'
 import { SearchBox, SearchResults, useSearch } from './search.tsx'
@@ -52,9 +52,22 @@ export default function Widget() {
   const [open, setOpen] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [importing, setImporting] = useState(false)
+  // Everyone's view, kept here so it is still the one picked after a card closes.
+  const [view, setView] = useState<View>('circles')
   const data = peopleQ.data
   const everyone = data?.people ?? []
   const search = useSearch(everyone, query)
+
+  // On the page the card sits at the top of its column: a person pressed far down the list
+  // brings it into view, or the press would seem to do nothing.
+  const cardBox = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!page || open === null) return
+    const box = cardBox.current
+    if (box !== null && typeof box.scrollIntoView === 'function') {
+      box.scrollIntoView({ block: 'nearest' })
+    }
+  }, [page, open])
 
   const close = () => {
     setOpen(null)
@@ -100,7 +113,7 @@ export default function Widget() {
         )}
         {/* Hidden, not gone, while searching: a half-typed person keeps what was typed. */}
         <div style={searching ? { display: 'none' } : stack(20)}>
-          <AddPerson circles={circles} today={today} />
+          <AddPerson circles={circles} today={today} onOpen={setOpen} />
           {everyone.length === 0 ? (
             <p style={muted} data-empty-home="">
               {EMPTY_HOME}{' '}
@@ -124,7 +137,13 @@ export default function Widget() {
                   onOpen={setOpen}
                 />
               )}
-              <Everyone people={everyone} circles={circles} onOpen={setOpen} />
+              <Everyone
+                people={everyone}
+                circles={circles}
+                onOpen={setOpen}
+                view={view}
+                onView={setView}
+              />
             </>
           )}
           {/* In the same place with or without people, so a finished import keeps its line. */}
@@ -148,7 +167,10 @@ export default function Widget() {
           {list}
           <div style={stack(20)} data-col="card">
             {shown !== null ? (
-              <PersonView key={shown} id={shown} today={today} onGone={close} />
+              // The margin clears the frame's header, which stays at the top as the page scrolls.
+              <div ref={cardBox} style={{ minWidth: 0, scrollMarginTop: 80 }}>
+                <PersonView key={shown} id={shown} today={today} onGone={close} />
+              </div>
             ) : (
               active.length > 0 && <p style={muted}>Pick someone to see their card.</p>
             )}

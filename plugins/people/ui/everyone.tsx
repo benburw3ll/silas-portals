@@ -79,8 +79,16 @@ export function Everyone(props: {
   people: readonly Person[]
   circles: readonly Circle[]
   onOpen: (id: string) => void
+  /**
+   * The view, held by the body when given, so the one picked is still there after a card is
+   * opened in place of the list and closed again; Everyone's own otherwise.
+   */
+  view?: View
+  onView?: (view: View) => void
 }) {
-  const [view, setView] = useState<View>('circles')
+  const [own, setOwn] = useState<View>('circles')
+  const view = props.view ?? own
+  const setView = props.onView ?? setOwn
   const active = props.people.filter((p) => p.archivedAt === null)
   const archived = props.people.filter((p) => p.archivedAt !== null).sort(byName)
   return (

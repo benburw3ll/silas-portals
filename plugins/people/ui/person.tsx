@@ -264,7 +264,8 @@ function Loaded(props: {
       ) : (
         <Facts p={p} headingId={headingId} heading={props.heading} />
       )}
-      <BirthdayCard p={p} today={today} />
+      {/* While editing, the form holds the birthday: the card would say it twice. */}
+      {mode !== 'edit' && <BirthdayCard p={p} today={today} />}
       <Notes p={p} primary={mode === 'view'} />
     </article>
   )

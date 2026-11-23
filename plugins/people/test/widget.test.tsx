@@ -267,6 +267,26 @@ describe("People's body", () => {
     })
   })
 
+  it('says who was added, a press from their card, and keeps the view picked when it closes', async () => {
+    const core = coreWith().handle(add, ({ name }) => person('p-new', name))
+    show(core)
+    const everyone = await screen.findByRole('region', { name: 'Everyone' })
+    fireEvent.click(within(everyone).getByRole('button', { name: 'Recent' }))
+    const form = screen.getByRole('form', { name: 'Add a person' })
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Name' }), {
+      target: { value: 'Person F' },
+    })
+    fireEvent.submit(form)
+    const added = await within(form).findByText(/Added Person F\./)
+    fireEvent.click(within(added).getByRole('button', { name: 'Open their card' }))
+    expect(await screen.findByText('Card of p-new')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    const again = await screen.findByRole('region', { name: 'Everyone' })
+    expect(within(again).getByRole('button', { name: 'Recent' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    )
+  })
+
   it('says the empty home in one line, with the add row and no search', async () => {
     const { container } = show(coreWith([]))
     await screen.findByRole('button', { name: EMPTY_HOME_IMPORT })
