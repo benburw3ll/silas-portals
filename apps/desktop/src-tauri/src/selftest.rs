@@ -694,9 +694,11 @@ fn fall_back_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let scene_token_gone = windows::core(app)
         .and_then(|c| c.token_names().ok())
         .is_some_and(|t| !t.iter().any(|n| n == "window:scene"));
+    let lone = lone_prompt_check(app);
     json!({
         "ok": ended > 0 && fell_back && hub_opened && scene_closed && widgets == 0
-            && others.is_empty() && kept_focus && scene_token_gone,
+            && others.is_empty() && kept_focus && scene_token_gone && lone["ok"] == true,
+        "promptWithNoConsole": lone,
         "renderersEnded": ended,
         "fellBack": fell_back,
         "hubOpenedWithTheCode": hub_opened,
@@ -705,6 +707,45 @@ fn fall_back_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "otherWindows": others,
         "userAppKeptFocus": kept_focus,
         "sceneTokenRevoked": scene_token_gone,
+    })
+}
+
+/// The prompt with no console (#1043), after the fall back: the keys' command opens it as a window
+/// of its own with the keyboard, under a `window:bar` token; the keys again close it and leave no
+/// window and no token.
+fn lone_prompt_check(app: &AppHandle) -> Value {
+    let bar_token = || {
+        windows::core(app)
+            .and_then(|c| c.token_names().ok())
+            .map(|t| t.iter().any(|n| n == "window:bar"))
+    };
+    crate::bar::hotkey(app);
+    let t = Instant::now();
+    let shown = loop {
+        let w = app.get_webview_window(BAR);
+        if w.as_ref().is_some_and(|w| probe::is_visible(hwnd(w))) || t.elapsed().as_secs() >= 10 {
+            break w;
+        }
+        sleep(Duration::from_millis(50));
+    };
+    let h = shown.as_ref().map_or(0, hwnd);
+    let opened = h != 0 && probe::is_visible(h);
+    let keyboard = opened && wait_foreground(|fg| fg == h);
+    let token = bar_token() == Some(true);
+    crate::bar::hotkey(app);
+    let t = Instant::now();
+    while app.get_webview_window(BAR).is_some() && t.elapsed() < Duration::from_secs(5) {
+        sleep(Duration::from_millis(50));
+    }
+    let closed = app.get_webview_window(BAR).is_none();
+    let token_gone = wait_until(|| bar_token() == Some(false));
+    json!({
+        "ok": opened && keyboard && token && closed && token_gone,
+        "opened": opened,
+        "hasTheKeyboard": keyboard,
+        "tokenWindowBar": token,
+        "closedOnTheKeysAgain": closed,
+        "tokenRevoked": token_gone,
     })
 }
 

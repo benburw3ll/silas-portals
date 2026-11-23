@@ -415,6 +415,11 @@ fn prompt_wanted(s: &State) -> bool {
     s.on && s.fell_back.is_none() && !s.given_up.contains(bar::BAR)
 }
 
+/// prompt_wanted, for the prompt's keys: without it there is no console (#1043).
+pub fn wants_prompt(app: &AppHandle) -> bool {
+    prompt_wanted(&state(app))
+}
+
 /// The gate monitor and the console's parts as placed last (#974, #1004), for bar.rs to place
 /// its window: the prompt's row, and the strip, the rail and the pane its result must leave
 /// alone. None before the scene is placed.
