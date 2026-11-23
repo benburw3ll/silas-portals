@@ -1,7 +1,7 @@
-// Silas's tools stay bounded (ADR-0058 decision 5, #1147): the shipped plugins' every-portal tool
-// list fits ALL_TOOLS_CHARS, and the same check fails once a portal pushes it past. So does what
-// such a turn loads in full now that it defers the rest (#1148). `toolLoad()` is checked against
-// the definitions `claudeTools()` sends. Synthetic portals only.
+// Silas's tools stay bounded where it counts (ADR-0058, ADR-0060, #1147): what one turn loads in
+// full fits ALL_TOOLS_CHARS, and the same check fails once the loaded part alone passes it. The
+// whole catalogue has no ceiling and a portal no tool cap (ADR-0060). `toolLoad()` is checked
+// against the definitions `claudeTools()` sends. Synthetic portals only.
 import { defineAction, defineManifest, definePlugin, implement, type ActionImpl } from '@silas/sdk'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
@@ -12,7 +12,6 @@ import {
   formatToolLoad,
   loadedAtMost,
   loadedOverBudget,
-  overBudget,
   toolLoad,
 } from '../src/assistant/budget.ts'
 import { claudeTools, toolGroups } from '../src/assistant/prompt.ts'
@@ -114,27 +113,6 @@ describe('toolLoad (#1147)', () => {
   })
 })
 
-describe('the every-portal tool list (ADR-0058)', () => {
-  it('fits ALL_TOOLS_CHARS for the shipped plugins, in a plain turn and a plan turn', () => {
-    const load = everyPortalLoad(PLUGINS)
-    expect(load.portals.map((p) => p.key)).toEqual(PLUGINS.map((p) => p.manifest.id))
-    expect(load.core?.tools).toBeGreaterThan(0)
-    expect(overBudget(load)).toBeNull()
-    expect(overBudget(everyPortalLoad(PLUGINS, { plan: true }))).toBeNull()
-  })
-
-  it('fails once a portal pushes the list past ALL_TOOLS_CHARS', () => {
-    const room = ALL_TOOLS_CHARS - everyPortalLoad(PLUGINS).chars
-    const words = 'The zorbulon glows. '
-    const big = zorbulon([
-      zorb('lore', { description: words.repeat(Math.ceil((room + 1) / words.length)) }),
-    ])
-    const load = everyPortalLoad([...PLUGINS, big])
-    expect(load.chars).toBeGreaterThan(ALL_TOOLS_CHARS)
-    expect(overBudget(load)).toMatch(/past ALL_TOOLS_CHARS \(122,000, ADR-0058\)/)
-  })
-})
-
 describe('what an every-portal turn loads in full (ADR-0058, #1148)', () => {
   it('fits ALL_TOOLS_CHARS for the shipped plugins: core’s own tools and the largest portals’', () => {
     const load = everyPortalLoad(PLUGINS)
@@ -164,21 +142,31 @@ describe('what an every-portal turn loads in full (ADR-0058, #1148)', () => {
 })
 
 describe('cli assistant tools', () => {
-  it('prints one line per portal and core’s own, largest first, then the total', () => {
+  it('prints one line per portal and core’s own, largest first, the total, then the largest turn', () => {
     const lines = formatToolLoad({
       portals: [
         { key: 'zorbulon', name: 'Zorbulon', tools: 1, chars: 300 },
         { key: 'glimmer', name: 'Glimmer', tools: 3, chars: 2_400 },
+        { key: 'quix', name: 'Quix', tools: 1, chars: 100 },
+        { key: 'fizz', name: 'Fizz', tools: 1, chars: 1_000 },
+        { key: 'wob', name: 'Wob', tools: 1, chars: 500 },
       ],
       core: { key: 'assistant', name: 'Assistant rules', tools: 2, chars: 900 },
-      tools: 6,
-      chars: 3_600,
+      tools: 9,
+      chars: 5_200,
     })
+    // The total has no percent: only what one turn loads in full is bounded (ADR-0060). With
+    // MAX_PORTALS at 4, the smallest portal (quix) is left out of the largest turn.
+    expect(MAX_PORTALS).toBe(4)
     expect(lines).toEqual([
       'glimmer     3 tools  2,400 characters',
+      'fizz        1 tool   1,000 characters',
       "core's own  2 tools    900 characters",
+      'wob         1 tool     500 characters',
       'zorbulon    1 tool     300 characters',
-      'total       6 tools  3,600 characters  (3% of ALL_TOOLS_CHARS, 122,000)',
+      'quix        1 tool     100 characters',
+      'total       9 tools  5,200 characters',
+      "in full     8 tools  5,100 characters  (4% of ALL_TOOLS_CHARS, 122,000): the largest turn, core's own and the 4 largest portals",
     ])
   })
 })

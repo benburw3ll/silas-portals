@@ -3,15 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { z } from 'zod'
 import {
-  defineAction,
-  defineManifest,
-  definePlugin,
-  implement,
-} from '../../packages/sdk/src/index.ts'
-import {
-  BIG_PORTALS,
   browserActHostsCheck,
   browserDrawnHostsCheck,
   browserHostsCheck,
@@ -32,8 +24,6 @@ import {
   serviceProblems,
   snapshotChainProblems,
   syncDbCalls,
-  toolCount,
-  toolCountProblems,
   toolProblems,
 } from './check-plugins.ts'
 
@@ -253,59 +243,6 @@ describe('checkDefinition', () => {
     ])
     await write('server/index.ts', 'throw new Error("boom")')
     expect(await checkDefinition(dir, 'notes')).toEqual(["server/index.ts doesn't load: boom"])
-  })
-})
-
-describe('tools per portal (ADR-0058)', () => {
-  /** A synthetic portal with `n` read tools for Silas, and one action that is no tool. */
-  const zorbulon = (n: number) =>
-    definePlugin({
-      manifest: defineManifest({
-        id: 'zorbulon',
-        name: 'Zorbulon',
-        version: '0.1.0',
-        description: 'A made-up glowing gadget.',
-        apiVersion: 1,
-      }),
-      actions: [
-        ...Array.from({ length: n }, (_, i) =>
-          defineAction({
-            name: `zorbulon.read${String(i)}`,
-            description: `The zorbulon's reading number ${String(i)}, fresh from the gadget.`,
-            input: z.object({}),
-            output: z.unknown(),
-          }),
-        ),
-        defineAction({
-          name: 'zorbulon.widget',
-          description: 'What the widget shows, for its window only.',
-          input: z.object({}),
-          output: z.unknown(),
-          tool: false,
-        }),
-      ].map((contract) => implement(contract, () => null)),
-    })
-
-  it('warns for a portal with 21 tools and refuses one with 41, counted as Silas is offered them', async () => {
-    // To-do is ADR-0058's one exception until #1176 widens its tools.
-    expect(BIG_PORTALS).toEqual(['todo'])
-    expect(toolCountProblems('zorbulon', await toolCount(zorbulon(20)))).toEqual({
-      warnings: [],
-      problems: [],
-    })
-    const many = toolCountProblems('zorbulon', await toolCount(zorbulon(21)))
-    expect(many.problems).toEqual([])
-    expect(many.warnings).toEqual([expect.stringMatching(/^it gives Silas 21 tools, more than 20/)])
-    const most = toolCountProblems('zorbulon', await toolCount(zorbulon(41)))
-    expect(most.problems).toEqual([expect.stringMatching(/^it gives Silas 41 tools, more than 40/)])
-    // A portal on the ADR's list is only warned.
-    expect(toolCountProblems('zorbulon', 41, ['zorbulon'])).toMatchObject({ problems: [] })
-  })
-
-  it('warns for a shipped portal past 20 tools without failing it', async () => {
-    const warned: string[] = []
-    expect(await checkDefinition(join(plugins, 'todo'), 'todo', (w) => warned.push(w))).toEqual([])
-    expect(warned).toEqual([expect.stringMatching(/^it gives Silas \d+ tools, more than 20/)])
   })
 })
 

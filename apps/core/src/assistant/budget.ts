@@ -1,9 +1,9 @@
-// What Silas's tools weigh (ADR-0058 decision 5): each portal's tool count and the characters of
-// the exact definitions `claudeTools()` sends, so the gate measures the tool list instead of a
-// hand count. `pnpm check` (scripts/lib/check-plugins.ts) counts one portal's tools with it, the
-// budget test (test/assistant-tool-budget.test.ts) holds the every-portal list under
-// ALL_TOOLS_CHARS, and what such a turn loads in full (`loadedAtMost`), and `cli assistant tools`
-// prints it. Nothing here calls AI or runs a tool.
+// What Silas's tools weigh (ADR-0058, ADR-0060): each portal's tool count and the characters of
+// the exact definitions `claudeTools()` sends, so the numbers measure the tool list instead of a
+// hand count. The budget test (test/assistant-tool-budget.test.ts) holds what one turn loads in
+// full (`loadedAtMost`) under ALL_TOOLS_CHARS, and `cli assistant tools` prints it all. A portal
+// may have any number of tools and the catalogue any size (ADR-0060). Nothing here calls AI or
+// runs a tool.
 import type Anthropic from '@anthropic-ai/sdk'
 import type { ActionImpl, PluginDef } from '@silas/sdk'
 import { pino } from 'pino'
@@ -22,10 +22,11 @@ import { defaultSettings } from './settings.ts'
 import type { AssistantStore } from './store.ts'
 
 /**
- * The most characters the every-portal tool list may take (ADR-0058): the shipped plugins' list
- * on 2026-11-22 (101,638 characters with core's own tools, measured with `everyPortalLoad()`),
- * plus 20%, rounded up to the next thousand. Raising it is a decision: it changes in the ADR
- * first, with the measurement that justifies it.
+ * The most characters of tool definitions one turn may load in full (ADR-0058, ADR-0060): core's
+ * own tools and the portals the turn loads, never the whole catalogue, which has no ceiling. The
+ * figure came from the every-portal list on 2026-11-22 (101,638 characters with core's own tools,
+ * measured with `everyPortalLoad()`), plus 20%, rounded up to the next thousand. Raising it is a
+ * decision: it changes in an ADR first, with the measurement that justifies it.
  */
 export const ALL_TOOLS_CHARS = 122_000
 
@@ -94,12 +95,6 @@ export function toolLoad(
     tools: sent.length,
     chars,
   }
-}
-
-/** Why a list is over the budget, in one line; null while it fits. */
-export function overBudget(load: ToolLoad, max = ALL_TOOLS_CHARS): string | null {
-  if (load.chars <= max) return null
-  return `the every-portal tool list takes ${load.chars.toLocaleString('en-US')} characters, past ALL_TOOLS_CHARS (${max.toLocaleString('en-US')}, ADR-0058): widen or split a portal's tools, or raise the figure in the ADR with the measurement`
 }
 
 /**
@@ -193,21 +188,24 @@ export function everyPortalLoad(
 
 /**
  * `cli assistant tools`: one line per portal and one for core's own, largest first, with the
- * tool count and the characters, then the total against ALL_TOOLS_CHARS.
+ * tool count and the characters, then the total, then what the largest turn loads in full
+ * (`loadedAtMost`) against ALL_TOOLS_CHARS. The total has no ceiling (ADR-0060).
  */
 export function formatToolLoad(load: ToolLoad): string[] {
   const rows = [...load.portals, ...(load.core === null ? [] : [load.core])]
     .map((l) => ({ ...l, label: l.key === ASSISTANT_PLUGIN ? "core's own" : l.key }))
     .sort((a, b) => b.chars - a.chars || b.tools - a.tools || a.label.localeCompare(b.label))
   const num = (n: number) => n.toLocaleString('en-US')
-  const width = Math.max(5, ...rows.map((r) => r.label.length))
+  const width = Math.max(7, ...rows.map((r) => r.label.length))
   const count = Math.max(...[load.tools, ...rows.map((r) => r.tools)].map((n) => num(n).length))
   const size = Math.max(...[load.chars, ...rows.map((r) => r.chars)].map((n) => num(n).length))
   const line = (label: string, tools: number, chars: number) =>
     `${label.padEnd(width)}  ${num(tools).padStart(count)} ${tools === 1 ? 'tool ' : 'tools'}  ${num(chars).padStart(size)} characters`
-  const pct = Math.round((load.chars / ALL_TOOLS_CHARS) * 100)
+  const most = loadedAtMost(load)
+  const pct = Math.round((most.chars / ALL_TOOLS_CHARS) * 100)
   return [
     ...rows.map((r) => line(r.label, r.tools, r.chars)),
-    `${line('total', load.tools, load.chars)}  (${String(pct)}% of ALL_TOOLS_CHARS, ${num(ALL_TOOLS_CHARS)})`,
+    line('total', load.tools, load.chars),
+    `${line('in full', most.tools, most.chars)}  (${String(pct)}% of ALL_TOOLS_CHARS, ${num(ALL_TOOLS_CHARS)}): the largest turn, core's own and the ${String(MAX_PORTALS)} largest portals`,
   ]
 }
