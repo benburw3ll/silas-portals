@@ -38,6 +38,7 @@ const checkin = (index: number, date: string) => ({
   kind: 'checkin' as const,
   date,
   weight: null,
+  weighIn: null,
   note: '',
   status: 'pending review',
   scores: null,
@@ -144,15 +145,15 @@ describe('the Progress section', () => {
     const section = await screen.findByRole('region', { name: 'Progress' })
     const s = within(section)
     s.getByText('Down 1.4 kg in 3 weeks, Overall up 1.0.')
-    s.getByRole('img', { name: 'Weekly average weight in kg and Overall score, 4 weeks' })
-    // Four weeks is picked first: the weight in neutral, the scores up good and down bad.
+    s.getByRole('img', { name: 'Overall score by week, 4 weeks' })
+    // Four weeks is picked first: the scores up good and down bad, and no weight (Weight's own).
     const changes = s.getByRole('list', { name: 'Change over 4 weeks' })
-    expect(changes.textContent).toContain('Weight −1.4 kg · −0.3/wk')
+    expect(changes.textContent).not.toContain('Weight')
     expect(within(changes).getByText('−0.5').closest('li')?.dataset.tone).toBe('bad')
     expect(within(changes).getByText('+1.0').closest('li')?.dataset.tone).toBe('good')
     expect(within(changes).getByText('±0.0').closest('li')?.dataset.tone).toBe('neutral')
     await userEvent.click(s.getByRole('button', { name: 'Since 2/9' }))
-    expect(s.getByRole('list', { name: 'Change over Since 2/9' }).textContent).toContain('−0.5/wk')
+    expect(s.getByRole('list', { name: 'Change over Since 2/9' }).textContent).toBe('Overall +1.0')
     // The newest read, with its regions in state colours; the earlier read waits in a fold.
     s.getByText('A synthetic read of the newest week.')
     const regions = s.getAllByRole('list', { name: 'Regions' })[0]
@@ -172,7 +173,7 @@ describe('the Progress section', () => {
     show(new MockCore().handle(dashboard, () => board([])).handle(progress, () => empty))
     await screen.findByText(PROGRESS_EMPTY_LINE)
     expect(screen.queryByRole('button', { name: 'Read now' })).toBeNull()
-    expect(screen.queryByRole('img', { name: /Weekly average weight/ })).toBeNull()
+    expect(screen.queryByRole('img', { name: /Overall score by week/ })).toBeNull()
   })
 
   it('shows the reading state, then why nothing was read', async () => {

@@ -95,7 +95,9 @@ import {
   progressCheckins,
   readsOf,
   weekStart,
+  weighInsForDays,
   type ProgressCheckin,
+  type WeighInAt,
 } from './progress.ts'
 import { entryImages, loadImage } from './photos-load.ts'
 import { readBodyChange } from './progress-read.ts'
@@ -446,9 +448,11 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     byPath: ReadonlyMap<string, FileRow>,
     e: Entry,
     index: number,
+    weighIns: ReadonlyMap<string, WeighInAt | null> = new Map(),
   ): z.input<typeof Checkin> {
     const unit = ctx.owner().units.weight
     const lbs = typeof e.weight === 'number' ? e.weight : null
+    const weight = lbs === null ? null : unit === 'lb' ? lbs : round1(lbs / LB_PER_KG)
     const raw = e.scores !== null && typeof e.scores === 'object' ? (e.scores as Entry) : null
     const scores =
       raw === null
@@ -461,7 +465,8 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
       index,
       kind: kindOf(e),
       date: String(e.date),
-      weight: lbs === null ? null : unit === 'lb' ? lbs : round1(lbs / LB_PER_KG),
+      weight,
+      weighIn: weighInOf(weighIns, e, weight),
       note: typeof e.note === 'string' ? e.note : '',
       status: typeof e.status === 'string' ? e.status : 'pending review',
       scores: scores === null || Object.keys(scores).length === 0 ? null : scores,
@@ -486,6 +491,22 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
       model: typeof e.model === 'string' ? e.model : null,
     }
   }
+
+  /**
+   * A check-in's weight for its photos: Weight's weigh-in matched to its day (weighInsForDays), else
+   * the weight saved with it, dated its day; null with neither.
+   */
+  function weighInOf(
+    weighIns: ReadonlyMap<string, WeighInAt | null>,
+    e: Entry,
+    saved: number | null,
+  ): WeighInAt | null {
+    const day = String(e.date).slice(0, 10)
+    return weighIns.get(day) ?? (saved === null ? null : { date: day, weight: saved })
+  }
+
+  /** The days of these entries, the owner's, for weighInsForDays. */
+  const daysOf = (entries: readonly Entry[]) => entries.map((e) => String(e.date).slice(0, 10))
 
   const defaultPromptOf = async (ctx: PluginContext) =>
     (await settingsRow(ctx))?.defaultPrompt ?? DEFAULT_PROMPT
@@ -795,10 +816,20 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
       .slice(0, index)
       .findLast((e) => e.scores !== null && typeof e.scores === 'object')
     const [newest] = await readsOf(ctx)
+    // The weight on the photos' day, so the judgement reads the body with it.
+    const unit = ctx.owner().units.weight
+    const saved =
+      typeof entry.weight === 'number'
+        ? unit === 'lb'
+          ? entry.weight
+          : round1(entry.weight / LB_PER_KG)
+        : null
+    const weighIn = weighInOf(await weighInsForDays(ctx, daysOf([entry])), entry, saved)
     const result = await judgePhotos(ctx, {
       prompt: s?.prompt ?? (await defaultPromptOf(ctx)),
       photos,
       refs,
+      weighIn: weighIn === null ? null : { ...weighIn, unit, photoDay: daysOf([entry])[0] ?? '' },
       previous:
         prev === undefined
           ? null
@@ -1013,16 +1044,23 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         // Stored weights are lbs; the contract answers the owner's unit (#942).
         const unit = ctx.owner().units.weight
         const inUnit = (lbs: number) => (unit === 'lb' ? lbs : round1(lbs / LB_PER_KG))
+        const shown = sorted.slice(-n)
+        // The weight on each check-in's day, so Silas knows it photo by photo.
+        const weighIns = await weighInsForDays(ctx, daysOf(shown))
         return {
           ok: true as const,
           total: all.length,
-          checkins: sorted.slice(-n).map((e) => ({
-            ...e,
-            kind: kindOf(e),
-            date: String(e.date),
-            photos: photosOf(e).length,
-            ...(typeof e.weight === 'number' ? { weight: inUnit(e.weight) } : {}),
-          })),
+          checkins: shown.map((e) => {
+            const saved = typeof e.weight === 'number' ? inUnit(e.weight) : null
+            return {
+              ...e,
+              kind: kindOf(e),
+              date: String(e.date),
+              photos: photosOf(e).length,
+              ...(saved === null ? {} : { weight: saved }),
+              weighIn: weighInOf(weighIns, e, saved),
+            }
+          }),
         }
       }),
 
@@ -1043,6 +1081,8 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         const byPath = await fileRows(ctx)
         const appearanceView = await appearanceOf(ctx, byPath)
         const checkinList = await list(ctx, checkins)
+        // Each check-in's weight for its photos, from the Weight portal through core (`uses`).
+        const weighIns = await weighInsForDays(ctx, daysOf(checkinList))
         const inspirationList = await list(ctx, inspiration)
         const defaultPrompt = s?.defaultPrompt ?? DEFAULT_PROMPT
         const focus =
@@ -1052,7 +1092,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         return {
           unit: ctx.owner().units.weight,
           appearance: appearanceView,
-          checkins: checkinList.map((e, i) => toCheckin(ctx, byPath, e, i)),
+          checkins: checkinList.map((e, i) => toCheckin(ctx, byPath, e, i, weighIns)),
           todayKind: await todayKind(ctx),
           defaultFocus: focus ?? DEFAULT_FOCUS,
           inspiration: inspirationList.flatMap((e) => {

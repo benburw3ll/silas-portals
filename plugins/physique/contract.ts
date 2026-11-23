@@ -25,10 +25,23 @@ export const APPEARANCE_ANSWER_MINUTES = 30
 
 const Unit = z.enum(['kg', 'lb'])
 
+/** A photo day's weight: Weight's weigh-in of that day or the newest of the week before. */
+export const WeighInAt = z.object({
+  /** The day it was weighed, the owner's: the photo's day or one before it. */
+  date: z.string(),
+  /** In the owner's unit. */
+  weight: z.number(),
+})
+
 /** v0.1's checkins.json entry, as the assistant read it through physique_checkins. */
 export const CheckinSummary = z.looseObject({
   date: z.string(),
   photos: z.number().int().describe('How many photos; the photos themselves are never sent.'),
+  weighIn: WeighInAt.nullable()
+    .optional()
+    .describe(
+      "The weight on the photos' day from the Weight portal (that day's weigh-in, else the newest of the 7 days before), in the owner's unit; null with none.",
+    ),
 })
 
 export const checkins = defineAction({
@@ -78,6 +91,11 @@ export const Checkin = z.object({
   kind: Kind.default('checkin'),
   date: z.string(),
   weight: z.number().nullable(),
+  /**
+   * The weight for its photos: Weight's weigh-in of its day, else the newest in the 7 days
+   * before, else the weight saved with it (dated its day); null with none of them.
+   */
+  weighIn: WeighInAt.nullable().default(null),
   note: z.string(),
   status: z.string(),
   /** By category, 0–10; null until judged. */
@@ -383,7 +401,10 @@ export const Progress = z.object({
   weeks: z.array(ProgressWeek),
   /** One per PROGRESS_SPANS entry that has an earlier week, then one since the first week. */
   changes: z.array(ProgressChange),
-  /** One deterministic line of the trend in numbers, under 140 characters; "" with no data. */
+  /**
+   * One deterministic line of the trend in scores, under 140 characters, with no weight in it (the
+   * Weight portal has its own); "" before the first judged check-in.
+   */
   line: z.string(),
   /** The newest read; null before the first. */
   read: ProgressRead.nullable(),

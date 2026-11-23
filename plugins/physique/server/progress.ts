@@ -14,7 +14,6 @@ import {
   type ProgressT,
   type ProgressWeekT,
 } from '../contract.ts'
-import { signed, signedPerWeek } from '../format.ts'
 import { kindOf, photosOf, type Entry } from './files.ts'
 import { checkins, progressReads, settings } from './schema.ts'
 
@@ -182,47 +181,33 @@ export function changesOf(weeks: readonly ProgressWeekT[]): ProgressChangeT[] {
 
 const weeksText = (n: number) => (n === 1 ? '1 week' : `${String(n)} weeks`)
 
-/** The order the trend line prefers a weight change in: a month, a quarter, a week, then since the first. */
-const LINE_SPANS = [4, 12, 1] as const
-
 /**
  * One line of the trend in numbers, under MAX_DAILY_LINE_CHARS, such as
- * "Weight −1.8 lb over 4 weeks (−0.5/week) · Overall 6 → 7 over 12 weeks"; "" with no data.
+ * "Overall 6 → 7 over 12 weeks · Lowest: Back width 5"; "" before the first judged check-in.
+ * Weight stays out of it: the Weight portal has its own line, and the console shows both.
  */
-export function trendLine(
-  weeks: readonly ProgressWeekT[],
-  changes: readonly ProgressChangeT[],
-  unit: Unit,
-): string {
-  const parts: string[] = []
-  const withWeight = (c: ProgressChangeT | undefined) => c !== undefined && c.weight !== null
-  const change =
-    LINE_SPANS.map((s) => changes.find((c) => c.weeks === s)).find(withWeight) ??
-    [changes.at(-1)].find(withWeight)
-  if (change !== undefined && change.weight !== null) {
-    const perWeek =
-      change.weeks > 1 && change.weightPerWeek !== null
-        ? ` (${signedPerWeek(change.weightPerWeek)}/week)`
-        : ''
-    parts.push(`Weight ${signed(change.weight)} ${unit} over ${weeksText(change.weeks)}${perWeek}`)
-  } else {
-    const latest = weeks.findLast((w) => w.weight !== null)
-    if (latest?.weight !== undefined && latest.weight !== null) {
-      parts.push(`Weight ${latest.weight.toFixed(1)} ${unit}`)
-    }
-  }
+export function trendLine(weeks: readonly ProgressWeekT[]): string {
   const judged = weeks.filter((w) => typeof w.scores?.Overall === 'number')
   const a = judged[0]
   const b = judged.at(-1)
-  if (a !== undefined && b !== undefined) {
-    const from = a.scores?.Overall ?? 0
-    const to = b.scores?.Overall ?? 0
-    parts.push(
-      a === b
-        ? `Overall ${String(to)}`
-        : `Overall ${String(from)} → ${String(to)} over ${weeksText(weeksBetween(a.weekOf, b.weekOf))}`,
-    )
-  }
+  if (a === undefined || b === undefined) return ''
+  const from = a.scores?.Overall ?? 0
+  const to = b.scores?.Overall ?? 0
+  const parts = [
+    a === b
+      ? `Overall ${String(to)}`
+      : `Overall ${String(from)} → ${String(to)} over ${weeksText(weeksBetween(a.weekOf, b.weekOf))}`,
+  ]
+  // The newest judgement's weakest part, when it is below the Overall: what to work on.
+  const latest = b.scores ?? {}
+  const lowest = CATEGORIES.filter((c) => c !== 'Overall').reduce<[string, number] | null>(
+    (low, c) => {
+      const v = latest[c]
+      return typeof v === 'number' && (low === null || v < low[1]) ? [c, v] : low
+    },
+    null,
+  )
+  if (lowest !== null && lowest[1] < to) parts.push(`Lowest: ${lowest[0]} ${String(lowest[1])}`)
   const line = parts.join(' · ')
   return line.length < MAX_DAILY_LINE_CHARS ? line : `${line.slice(0, MAX_DAILY_LINE_CHARS - 2)}…`
 }
@@ -250,7 +235,7 @@ export function progressOf(args: {
     unit: args.unit,
     weeks: all.filter((w) => w.weekOf >= since).reverse(),
     changes,
-    line: trendLine(all, changes, args.unit),
+    line: trendLine(all),
     read,
     reads: earlier.slice(0, MAX_EARLIER_READS),
     auto: args.auto,
@@ -263,6 +248,7 @@ export function progressOf(args: {
 /** What Physique reads of weight.history's answer; the rest is ignored. */
 const WeightHistory = z.looseObject({
   unit: z.enum(['kg', 'lb']),
+  count: z.number().int().optional(),
   entries: z.array(z.object({ date: z.string(), weight: z.number() })).optional(),
   weeklyAvg: z
     .array(z.object({ weekOf: z.string(), avg: z.number(), n: z.number().int() }))
@@ -295,6 +281,76 @@ export async function weighInsOf(ctx: PluginContext, to: string): Promise<WeighI
     // with its message, which may carry values.
     ctx.log.debug({ state: 'unavailable' }, 'weight history for progress')
     return null
+  }
+}
+
+/** A photo day's weigh-in: the weight in the owner's unit and the day it was weighed. */
+export interface WeighInAt {
+  date: string
+  weight: number
+}
+
+/** How many days before a photo's day a weigh-in may be and still count as its weight. */
+export const WEIGH_IN_BACK_DAYS = 7
+
+/**
+ * A photo day's weigh-in: that day's, else the newest of the WEIGH_IN_BACK_DAYS before it; null
+ * with none. `weighIns` are single weigh-ins in any order; two on one day, the later given wins.
+ */
+export function weighInOn(weighIns: readonly WeighIn[], day: string): WeighInAt | null {
+  const from = addDays(day, -WEIGH_IN_BACK_DAYS)
+  let best: WeighIn | undefined
+  for (const w of weighIns) {
+    if (w.n !== 1 || w.date > day || w.date < from) continue
+    if (best === undefined || w.date >= best.date) best = w
+  }
+  return best === undefined ? null : { date: best.date, weight: round1(best.weight) }
+}
+
+/** The longest stretch one weight.history read covers here: Weight answers single weigh-ins up to 90. */
+const WEIGH_IN_WINDOW_DAYS = 90
+
+/**
+ * Each photo day's weigh-in (`days` are the owner's), through core (`uses`): Weight's log read in
+ * stretches of WEIGH_IN_WINDOW_DAYS, skipping a stretch no photo day needs. Weight keeps one
+ * weigh-in a day, so a stretch that long always answers single weigh-ins, never weekly averages,
+ * and a year of check-ins costs about five reads. An empty map when Weight is off or can't be read.
+ */
+export async function weighInsForDays(
+  ctx: PluginContext,
+  days: readonly string[],
+): Promise<Map<string, WeighInAt | null>> {
+  const out = new Map<string, WeighInAt | null>()
+  const sorted = [...new Set(days.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort()
+  const first = sorted[0]
+  const last = sorted.at(-1)
+  if (first === undefined || last === undefined) return out
+  const unit = ctx.owner().units.weight
+  // Single weigh-ins over a stretch; null when Weight answered in weekly averages instead.
+  const entriesOf = async (from: string, to: string): Promise<WeighIn[] | null> => {
+    const h = await ctx.call('weight.history', { from, to }, { output: WeightHistory })
+    if (h.entries === undefined) return h.weeklyAvg === undefined ? [] : null
+    const inUnit = (v: number) =>
+      h.unit === unit ? v : h.unit === 'lb' ? v * KG_PER_LB : v / KG_PER_LB
+    return h.entries.map((e) => ({ date: e.date, weight: inUnit(e.weight), n: 1 }))
+  }
+  // Whether some photo day's week before it falls in the stretch: only those stretches are read.
+  const needed = (from: string, to: string) =>
+    sorted.some((d) => d >= from && addDays(d, -WEIGH_IN_BACK_DAYS) <= to)
+  try {
+    const all: WeighIn[] = []
+    for (let from = addDays(first, -WEIGH_IN_BACK_DAYS); from <= last;) {
+      const end = addDays(from, WEIGH_IN_WINDOW_DAYS - 1)
+      const to = end < last ? end : last
+      if (needed(from, to)) all.push(...((await entriesOf(from, to)) ?? []))
+      from = addDays(to, 1)
+    }
+    for (const day of sorted) out.set(day, weighInOn(all, day))
+    return out
+  } catch {
+    // As weighInsOf: Weight off or failing is never an error here, and its message isn't logged.
+    ctx.log.debug({ state: 'unavailable' }, 'weight history for photo days')
+    return new Map()
   }
 }
 
