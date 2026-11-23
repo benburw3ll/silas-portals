@@ -13,7 +13,7 @@
 // changes a page, this table is the one place to fix, and the fixtures under fixtures/pages/
 // (hand-written in the pages' shape, invented products only) pin what it reads.
 import type { OrderStatus } from '../contract.ts'
-import { isOrderId } from './cart.ts'
+import { isAlmBrand, isOrderId } from './cart.ts'
 import { addDays, calendarDay, statusDay } from './days.ts'
 import { all, attr, first, has, parseHtml, text, within, type Element } from './html.ts'
 
@@ -181,6 +181,24 @@ export const SELECTORS = {
   buyAgainInStock: 'div.atc-faceout-container',
   // Amazon's usual pagination, when a page has one (the Buy Again page seen had none).
   nextPage: 'ul.a-pagination li.a-last a[href]',
+  // A cart (#1133). The main cart (/gp/cart/view.html) was seen on a real store, empty: its active
+  // list `#sc-active-cart` holds one `div.sc-list-item` per product, whose data- attributes carry
+  // the ASIN, the quantity, the price of one (a decimal), the title and the stock ("1" is out of
+  // stock); Saved for later is `#sc-secondary-list` on the same page, its rows
+  // `data-itemtype="saved"`, never read. Its subtotal ids were absent on the empty cart (expected
+  // with items: unverified). A local-market store's own cart (/cart/localmarket?almBrandId=…) was
+  // seen only empty, with no `#sc-active-cart` and a heading "Amazon Fresh Cart is Empty": its
+  // rows were NOT seen, taken to be the same family, so without the active list a row is one
+  // marked `data-itemtype="active"`.
+  cartActive: '#sc-active-cart',
+  cartRow: 'div.sc-list-item[data-asin]',
+  cartActiveRow: '[data-itemtype=active][data-asin]',
+  cartSaved: ['#sc-secondary-list', '[data-itemtype=saved]'],
+  cartSubtotal: ['#sc-subtotal-amount-activecart', '#sc-subtotal-amount-buybox'],
+  cartSubtotalPrice: '.a-price .a-offscreen',
+  cartEmpty: 'h3.sc-your-amazon-cart-is-empty',
+  // The local cart's empty heading has no class of its own: any h1 to h3 saying so.
+  cartHeadings: ['h1', 'h2', 'h3'],
 } as const
 
 /** The paths Amazon sends a fetch to when it wants a sign-in or a robot check. */
@@ -195,6 +213,7 @@ export type PageKind =
   | 'orders'
   | 'order-details'
   | 'product'
+  | 'cart'
   | 'other'
 
 const pathOf = (url: string | undefined): string => {
@@ -217,17 +236,38 @@ export function pageKind(html: string, url?: string): PageKind {
   const doc = parseHtml(html)
   if (SELECTORS.robotCheck.some((s) => has(doc, s))) return 'robot-check'
   if (SELECTORS.signIn.some((s) => has(doc, s))) return 'sign-in'
+  // A cart's own blocks (`sc-…`) are on no other page: before the pages a cart may hold a tile of.
+  if (isCartList(doc)) return 'cart'
   if (has(doc, SELECTORS.buyAgainPage)) return 'buy-again'
   if (has(doc, SELECTORS.searchPage)) return 'search'
   if (has(doc, SELECTORS.detailsOrderId)) return 'order-details'
   if (SELECTORS.detailsUfpoPage.some((s) => has(doc, s))) return 'order-details'
   if (isOrdersPage(doc)) return 'orders'
   if (SELECTORS.productPage.some((s) => has(doc, s))) return 'product'
+  // A heading's words only after every other kind: another page's cart box may say them too.
+  if (emptyHeading(doc)) return 'cart'
   return 'other'
 }
 
 const isOrdersPage = (doc: ReturnType<typeof parseHtml>): boolean =>
   SELECTORS.ordersPage.some((s) => has(doc, s)) || has(doc, SELECTORS.orderCard)
+
+/** Whether a page holds a cart's own list, a row of one, or its empty heading. */
+const isCartList = (doc: ReturnType<typeof parseHtml>): boolean =>
+  has(doc, SELECTORS.cartActive) ||
+  has(doc, SELECTORS.cartRow) ||
+  has(doc, SELECTORS.cartActiveRow) ||
+  has(doc, SELECTORS.cartEmpty)
+
+/** A heading that says the cart is empty ("Amazon Fresh Cart is Empty"), in English. */
+const CART_EMPTY = /\bcart is empty\b/i
+const emptyHeading = (doc: ReturnType<typeof parseHtml>): boolean =>
+  has(doc, SELECTORS.cartEmpty) ||
+  SELECTORS.cartHeadings.some((h) =>
+    all(doc, h)
+      .slice(0, 20)
+      .some((el) => CART_EMPTY.test(text(el, 120))),
+  )
 
 /** Whether a page is Amazon asking the owner for something: the reading stops at once. */
 export const wantsOwner = (kind: PageKind): boolean => kind === 'sign-in' || kind === 'robot-check'
@@ -527,6 +567,34 @@ function asinFromHref(href: string | null): string | null {
   }
 }
 
+/**
+ * A product link's local-market store (`almBrandId`, #1131): a grocery card's links read
+ * `/dp/<ASIN>?almBrandId=<id>&…&fpw=alm`. The raw value is URL-decoded (a `+` stays a `+`: it is
+ * base64) and kept only in its shape (isAlmBrand); else null.
+ */
+const ALM_BRAND_IN = /[?&]almBrandId=([^&#]*)/
+function almBrandFromHref(href: string | null): string | null {
+  if (href === null) return null
+  const raw = ALM_BRAND_IN.exec(href.slice(0, 2000))?.[1]
+  if (raw === undefined || raw.length > 200) return null
+  try {
+    const brand = decodeURIComponent(raw)
+    return isAlmBrand(brand) ? brand : null
+  } catch {
+    return null
+  }
+}
+
+/** The first local-market store a link under `root` (or `root` itself) names, or null. */
+function almBrandIn(root: Element | null): string | null {
+  if (root === null) return null
+  for (const a of [root, ...all(root, 'a[href]').slice(0, 20)]) {
+    const brand = almBrandFromHref(attr(a, 'href'))
+    if (brand !== null) return brand
+  }
+  return null
+}
+
 /** The first ASIN any link under `root` names, or its own or a child's `data-asin`, or null. */
 function firstAsin(root: Element | null): string | null {
   if (root === null) return null
@@ -659,6 +727,8 @@ export interface ListedItem {
    * badge is a weight (a thing sold by weight is one line).
    */
   quantity: number | null
+  /** The local-market store its link names (`almBrandId`, #1131), or null for none. */
+  almBrand: string | null
 }
 
 /** One order as its card on the list showed it. */
@@ -762,6 +832,7 @@ function listedItem(unit: Element): ListedItem | null {
     name: name.trim() === '' ? null : cutText(name, ORDER_NAME_CHARS),
     imageSrc: imageOf(img),
     quantity,
+    almBrand: almBrandIn(unit),
   }
 }
 
@@ -860,6 +931,7 @@ function listedOrder(
               name: had.name ?? item.name,
               imageSrc: had.imageSrc ?? item.imageSrc,
               quantity: (had.quantity ?? 1) + (item.quantity ?? 1),
+              almBrand: had.almBrand ?? item.almBrand,
             },
       )
     }
@@ -983,6 +1055,8 @@ export interface DetailItem {
   /** The price of one in minor units of the store's currency, or null when none is shown. */
   unitPriceMinor: number | null
   imageSrc: string | null
+  /** The local-market store its link names (`almBrandId`, #1131), or null for none. */
+  almBrand: string | null
 }
 
 /** An order's details page as read. Never its address, payment, recipient or tracking blocks. */
@@ -1009,6 +1083,7 @@ function mergeItems(rows: readonly DetailItem[]): DetailItem[] {
       quantity: (had?.quantity ?? 0) + row.quantity,
       unitPriceMinor: had?.unitPriceMinor ?? row.unitPriceMinor,
       imageSrc: had?.imageSrc ?? row.imageSrc,
+      almBrand: had?.almBrand ?? row.almBrand,
     })
   }
   return [...items.values()]
@@ -1046,6 +1121,7 @@ function readDataComponents(
           ? null
           : parsePrice(text(first(priceBox, SELECTORS.priceText), 60), currency),
       imageSrc: imageOf(first(block, 'img')),
+      almBrand: almBrandIn(title) ?? almBrandIn(first(block, SELECTORS.detailsItemImage)),
     })
   }
   let totalMinor: number | null = null
@@ -1185,6 +1261,7 @@ function readUfpo(doc: ReturnType<typeof parseHtml>, currency: string): OrderDet
         quantity,
         unitPriceMinor: null,
         imageSrc: imageOf(first(rowEl, SELECTORS.ufpoImage)),
+        almBrand: almBrandIn(link),
       },
       paid: price.minor,
     })
@@ -1295,6 +1372,99 @@ export function readOrderStanding(html: string, today: string): OrderStanding | 
 export function parseOrderDetails(html: string, currency: string): OrderDetails | null {
   const read = readOrderDetails(html, currency)
   return 'reason' in read ? null : read
+}
+
+// --- Carts ----------------------------------------------------------------------------------
+
+/** One product in a cart, as its row's data- attributes say it. The name is untrusted page text. */
+export interface CartRow {
+  asin: string
+  name: string
+  quantity: number
+  /** The price of one in minor units of the store's currency, or null when the row shows none. */
+  priceMinor: number | null
+  inStock: boolean
+}
+
+/** A cart page as read (#1133): its products and subtotal, empty, or a page it doesn't know. */
+export type CartRead =
+  | { kind: 'cart'; lines: CartRow[]; subtotal: number | null }
+  | { kind: 'empty' }
+  | { kind: 'unknown' }
+
+/** The most rows read from one cart. */
+export const MAX_CART_ROWS = 100
+
+/**
+ * A plain decimal ("2.49", "1280") in minor units of the currency, or null: the cart's
+ * `data-price` is written that way, whatever the store's own number format.
+ */
+export function decimalMinor(raw: string | null, currency: string): number | null {
+  const v = (raw ?? '').trim()
+  if (!/^\d{1,7}(?:\.\d{1,4})?$/.test(v)) return null
+  const minor = Math.round(Number(v) * 10 ** minorDigits(currency))
+  return minor > 0 ? minor : null
+}
+
+/** One cart row, or null when it names no ASIN. */
+function cartRow(row: Element, currency: string): CartRow | null {
+  const asin = asinOf(attr(row, 'data-asin'))
+  if (asin === null) return null
+  const said = (attr(row, 'data-quantity') ?? '').slice(0, 40)
+  // A quantity that is a weight (a thing sold by weight), or none read, is one.
+  const quantity = isWeight(said) ? 1 : (quantityOf(said) ?? 1)
+  const title = (attr(row, 'data-producttitle') ?? '').slice(0, NAME_CHARS * 4)
+  return {
+    asin,
+    name: title.trim() === '' ? asin : cutText(title, NAME_CHARS),
+    quantity,
+    priceMinor: decimalMinor(attr(row, 'data-price'), currency) ?? priceIn(row, currency),
+    inStock: attr(row, 'data-outofstock') !== '1',
+  }
+}
+
+/**
+ * A cart page (#1133), main or a local-market store's: the rows of its active list only (inside
+ * `#sc-active-cart`, or marked active when the page has none), never Saved for later; the
+ * subtotal from its block, else the rows' sum when every row has a price; or `empty` when it
+ * says so, or `unknown` for a page it can't read as a cart. Prices are read in the store's
+ * currency.
+ */
+export function parseCart(html: string, currency: string): CartRead {
+  const doc = parseHtml(html)
+  const active = first(doc, SELECTORS.cartActive)
+  const found = active === null ? all(doc, SELECTORS.cartActiveRow) : all(active, SELECTORS.cartRow)
+  const saved = new Set(SELECTORS.cartSaved.flatMap((s) => all(doc, s).slice(0, 200)))
+  const rows = outermost(found.slice(0, MAX_CART_ROWS * 2))
+    .filter((r) => !saved.has(r) && !within(r, saved))
+    .slice(0, MAX_CART_ROWS)
+  const lines = new Map<string, CartRow>()
+  for (const r of rows) {
+    const line = cartRow(r, currency)
+    if (line === null) continue
+    const had = lines.get(line.asin)
+    lines.set(
+      line.asin,
+      had === undefined ? line : { ...had, quantity: had.quantity + line.quantity },
+    )
+  }
+  if (lines.size > 0) {
+    const list = [...lines.values()]
+    let subtotal: number | null = null
+    for (const s of SELECTORS.cartSubtotal) {
+      const box = first(doc, s)
+      if (box === null) continue
+      const priced = first(box, SELECTORS.cartSubtotalPrice)
+      subtotal = parsePrice(text(priced ?? box, 60), currency)
+      if (subtotal !== null) break
+    }
+    if (subtotal === null && list.every((l) => l.priceMinor !== null)) {
+      subtotal = list.reduce((n, l) => n + (l.priceMinor ?? 0) * l.quantity, 0)
+    }
+    return { kind: 'cart', lines: list, subtotal }
+  }
+  if (rows.length === 0 && emptyHeading(doc)) return { kind: 'empty' }
+  return { kind: 'unknown' }
 }
 
 export { first, text }

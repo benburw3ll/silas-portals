@@ -92,7 +92,8 @@ export async function sourceView(ctx: PluginContext, store: string | null): Prom
 /** Why a page didn't come back: the link's own codes, or Amazon wanting the owner. */
 export type ReadStop = BrowserErrorCode | 'sign-in' | 'changed' | 'failed'
 
-export type PageRead = { ok: true; html: string } | { ok: false; stop: ReadStop }
+/** A page read as its kind, with where the browser ended up (after redirects), or its stop. */
+export type PageRead = { ok: true; html: string; url: string } | { ok: false; stop: ReadStop }
 
 /** How a page is read: drawn (ADR-0052), and what a changed page's HTML is handed to. */
 export interface ReadHow {
@@ -144,7 +145,7 @@ export async function readPage(
     await how.onChanged?.(page.html)
     return { ok: false, stop: 'changed' }
   }
-  return { ok: true, html: page.html }
+  return { ok: true, html: page.html, url: page.url }
 }
 
 /** After a page the parser read: the time of the last good read, and no attention. */

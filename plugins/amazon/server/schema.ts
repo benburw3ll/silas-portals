@@ -30,6 +30,12 @@ export const lines = sqliteTable(
      * (#1019): what amazon.order answers, so the shopping list can tick it. Else null.
      */
     asked: text('asked'),
+    /**
+     * The local-market store whose own cart the product went in (Amazon Fresh, Whole Foods),
+     * as the order page's product link names it (`almBrandId`, #1131), checked against its
+     * shape; null for the main store, the export, or a link that names none.
+     */
+    almBrand: text('alm_brand'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },

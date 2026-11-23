@@ -16,6 +16,7 @@ import {
   basketAdd,
   basketConfirm,
   basketSet,
+  cart,
   checkoutBuy,
   checkoutUsual,
   checkoutUsualView,
@@ -35,10 +36,12 @@ import {
 import { splitCsv } from '../ui/format.ts'
 import Widget, { compactLine } from '../ui/index.tsx'
 import { stateText } from '../ui/state.tsx'
+import { changeText } from '../ui/usual.tsx'
 
 type Overview = z.input<(typeof overview)['output']>
 
 const NOW = new Date('2026-06-15T12:00:00.000Z')
+const usd = (minor: number) => ({ minor, currency: 'USD' })
 const CART = 'https://www.amazon.com/gp/aws/cart/add.html?ASIN.1=B0TEST0001&Quantity.1=2'
 
 const broccoli: Usual = {
@@ -52,6 +55,7 @@ const broccoli: Usual = {
   image: null,
   priceNow: { minor: 307, currency: 'USD', seenAt: '2026-06-15T07:20:00.000Z' },
   lowest: { minor: 307, currency: 'USD' },
+  store: null,
 }
 const oatMilk: Usual = {
   asin: 'B0TEST0002',
@@ -64,6 +68,7 @@ const oatMilk: Usual = {
   image: null,
   priceNow: null,
   lowest: null,
+  store: null,
 }
 
 const emptyBasket: Basket = { lines: [], units: 0, cartUrl: null, estimate: null, sentAt: null }
@@ -71,6 +76,7 @@ const fullBasket: Basket = {
   lines: [
     {
       ...broccoli,
+      store: { brand: 'QW1hem9uIEZyZXNo', name: 'Amazon Fresh' },
       quantity: 2,
       query: 'broccoli',
       price: broccoli.lastPrice,
@@ -297,6 +303,8 @@ describe('the Amazon body', () => {
       .handle(basketSet, () => emptyBasket)
       .handle(basketConfirm, () => ({
         cartUrl: CART,
+        localLinks: [],
+        acting: false,
         lines: fullBasket.lines,
         units: 3,
         estimate: { minor: 698, currency: 'USD' },
@@ -305,6 +313,8 @@ describe('the Amazon body', () => {
     const cart = await screen.findByRole('list', { name: 'Cart' })
     expect(cart.textContent).toContain('Synthetic broccoli crowns')
     expect(cart.textContent).toContain('$3.49 each · your usual')
+    // A local-market store's product says whose cart it goes in (#1131).
+    expect(cart.textContent).toContain('Amazon Fresh · $3.49 each')
     expect(screen.getByTestId('amazon-estimate').textContent).toBe('about $6.98')
     expect(container.querySelector('[data-testid="amazon-columns"]')).not.toBeNull()
     fireEvent.click(
@@ -335,11 +345,139 @@ describe('the Amazon body', () => {
     }
     show(core(overviewOf(sent)))
     const note = await screen.findByTestId('amazon-sent')
-    expect(note.textContent).toContain('Finish the order there.')
-    expect(note.textContent).toMatch(/^Sent to Amazon 2 ?min/)
+    expect(note.textContent).toContain(
+      'press Add to cart on Amazon’s page, then finish the order there.',
+    )
+    expect(note.textContent).toMatch(/^Sent 2 ?min/)
     expect(screen.queryByRole('button', { name: /^Confirm and open/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Open again' }))
     expect(open).toHaveBeenCalledWith(CART, '_blank', 'noopener')
+  })
+
+  it('with acting on, says the sent lines are in the Amazon cart and opens the cart, not the add page', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const sent: Basket = {
+      ...fullBasket,
+      lines: fullBasket.lines.map((l) => ({ ...l, state: 'sent' as const })),
+      cartUrl: CART,
+      estimate: null,
+      sentAt: new Date(NOW.getTime() - 120_000).toISOString(),
+    }
+    show(core(overviewOf(sent, { ...linked, acting: true })))
+    const note = await screen.findByTestId('amazon-sent')
+    expect(note.textContent).toMatch(/^Sent 2 ?min ago: in your Amazon cart\./)
+    expect(note.textContent).not.toMatch(/press Add to cart/)
+    fireEvent.click(screen.getByRole('button', { name: 'Open your Amazon cart' }))
+    expect(open).toHaveBeenCalledWith(
+      'https://www.amazon.com/gp/cart/view.html',
+      '_blank',
+      'noopener',
+    )
+  })
+
+  it("gives a sent Fresh line its store's own pages, and never says a link adds it (#1135)", async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const FRESH = 'QW1hem9uIEZyZXNo'
+    const product = `https://www.amazon.com/dp/B0TEST0001?almBrandId=${FRESH}&fpw=alm`
+    const fresh = `https://www.amazon.com/cart/localmarket?almBrandId=${FRESH}`
+    const sent: Basket = {
+      ...fullBasket,
+      lines: fullBasket.lines.map((l) => ({ ...l, state: 'sent' as const })),
+      cartUrl: 'https://www.amazon.com/gp/aws/cart/add.html?ASIN.1=B0TEST0002&Quantity.1=1',
+      localLinks: [
+        {
+          store: { brand: FRESH, name: 'Amazon Fresh' },
+          cartUrl: fresh,
+          products: [
+            { asin: 'B0TEST0001', name: 'Synthetic broccoli crowns', quantity: 2, url: product },
+          ],
+        },
+      ],
+      estimate: null,
+      sentAt: new Date(NOW.getTime() - 120_000).toISOString(),
+    }
+    show(core(overviewOf(sent)))
+    const local = await screen.findByTestId('amazon-local-links')
+    expect(local.textContent).toContain(
+      'Amazon Fresh: on each product’s page, press Add to cart in its Amazon Fresh box.',
+    )
+    fireEvent.click(
+      within(local).getByRole('link', { name: 'Open Synthetic broccoli crowns on Amazon' }),
+    )
+    expect(open).toHaveBeenCalledWith(product, '_blank', 'noopener')
+    fireEvent.click(within(local).getByRole('button', { name: 'Open the Amazon Fresh cart' }))
+    expect(open).toHaveBeenCalledWith(fresh, '_blank', 'noopener')
+    expect(screen.getByRole('region', { name: 'Cart' }).textContent).not.toMatch(/will add/i)
+  })
+
+  it('says what the Fresh cart holds once Silas filled it, one line with its Open (#1136)', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const FRESH = 'QW1hem9uIEZyZXNo'
+    const fresh = `https://www.amazon.com/cart/localmarket?almBrandId=${FRESH}`
+    const store = { brand: FRESH, name: 'Amazon Fresh' }
+    const mock = core(overviewOf(fullBasket, { ...linked, acting: true })).handle(
+      basketConfirm,
+      () => ({
+        cartUrl: null,
+        localLinks: [
+          {
+            store,
+            cartUrl: fresh,
+            products: [
+              {
+                asin: 'B0TEST0001',
+                name: 'Synthetic broccoli crowns',
+                quantity: 2,
+                url: `https://www.amazon.com/dp/B0TEST0001?almBrandId=${FRESH}&fpw=alm`,
+              },
+            ],
+          },
+        ],
+        acting: true,
+        lines: fullBasket.lines,
+        units: 3,
+        estimate: { minor: 698, currency: 'USD' },
+        inCart: [
+          {
+            store,
+            lines: [
+              { asin: 'B0TEST0009', name: 'Synthetic bread', quantity: 2, price: usd(250) },
+              {
+                asin: 'B0TEST0001',
+                name: 'Synthetic broccoli crowns',
+                quantity: 1,
+                price: usd(329),
+              },
+            ],
+            subtotal: usd(829),
+            link: fresh,
+          },
+        ],
+        missing: [
+          {
+            asin: 'B0TEST0001',
+            name: 'Synthetic broccoli crowns',
+            why: 'fewer' as const,
+            inCart: 1,
+          },
+        ],
+      }),
+    )
+    show(mock, true)
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Confirm and get it ready · 3 items · about $6.98',
+      }),
+    )
+    const said = await screen.findByTestId('amazon-in-cart')
+    expect(said.textContent).toContain(
+      'In your Amazon Fresh cart: 3 items, $8.29 · 1 not added: Synthetic broccoli crowns (1 of 2)',
+    )
+    expect(said.textContent).toContain('Nothing was ordered')
+    fireEvent.click(
+      within(said).getByRole('button', { name: 'Open your Amazon Fresh cart on Amazon' }),
+    )
+    expect(open).toHaveBeenCalledWith(fresh, '_blank', 'noopener')
   })
 
   it("shows a wish's candidates and picks one", async () => {
@@ -414,6 +552,67 @@ describe('the Amazon body', () => {
         items: [{ query: 'B0TEST0002', quantity: 1 }],
       })
     })
+  })
+
+  it('says in Buy again when a price rose 5% or more, in the warn tone, and a drop as before (#1138)', async () => {
+    const priced = (asin: string, name: string, was: number, now: number): Usual => ({
+      ...oatMilk,
+      asin,
+      name,
+      lastPrice: { minor: was, currency: 'USD' },
+      priceNow: { minor: now, currency: 'USD', seenAt: NOW.toISOString() },
+    })
+    const rose = priced('B0TEST0004', 'Synthetic dish soap', 200, 236)
+    const little = priced('B0TEST0005', 'Synthetic paper towels', 200, 208)
+    show(core({ ...overviewOf(emptyBasket), top: [broccoli, rose, little] }))
+    await openTab(/^Buy again/)
+    const most = await screen.findByRole('list', { name: 'Bought most' })
+    const more = within(most).getByText('18% more than last time')
+    expect(more.style.color).toBe('var(--wb-tone-warn)')
+    // 4% over shows no line; the drop is still green.
+    expect(within(most).getAllByText(/more than last time/)).toHaveLength(1)
+    expect(within(most).getByText('12% less than last time').style.color).toBe(
+      'var(--wb-tone-good)',
+    )
+  })
+
+  it("reads the owner's carts on Amazon only on Look, with each one's count, subtotal and Open (#1133)", async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const MAIN = 'https://www.amazon.com/gp/cart/view.html'
+    const mock = core(overviewOf(emptyBasket)).handle(cart, () => ({
+      carts: [
+        {
+          store: { brand: 'QW1hem9uIEZyZXNo', name: 'Amazon Fresh' },
+          state: 'items' as const,
+          lines: [
+            {
+              asin: 'B0TEST0001',
+              name: 'Synthetic broccoli crowns',
+              quantity: 3,
+              price: { minor: 411, currency: 'USD' },
+              inStock: true,
+            },
+          ],
+          subtotal: { minor: 1234, currency: 'USD' },
+          link: 'https://www.amazon.com/cart/localmarket?almBrandId=QW1hem9uIEZyZXNo',
+        },
+        { store: null, state: 'empty' as const, lines: [], subtotal: null, link: MAIN },
+      ],
+      readAt: NOW.toISOString(),
+      note: null,
+    }))
+    show(mock)
+    const line = await screen.findByTestId('amazon-carts')
+    // Nothing goes to Amazon until the owner's Look.
+    expect(mock.calls.some((c) => c.action === 'amazon.cart')).toBe(false)
+    fireEvent.click(within(line).getByRole('button', { name: 'Look' }))
+    await waitFor(() => {
+      expect(line.textContent).toContain(
+        'In your Amazon carts: Amazon Fresh 3 items, $12.34 · Amazon 0',
+      )
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Open your Amazon cart on Amazon' }))
+    expect(open).toHaveBeenCalledWith(MAIN, '_blank', 'noopener')
   })
 
   it('says when it read, what Amazon wants, and that the browser is closed', async () => {
@@ -959,5 +1158,22 @@ describe('the checkout in the body (ADR-0054)', () => {
         card: '9876',
       })
     })
+  })
+})
+
+describe('changeText (#1138)', () => {
+  const at = (was: number, now: number, currency = 'USD'): Usual => ({
+    ...broccoli,
+    lastPrice: { minor: was, currency: 'USD' },
+    priceNow: { minor: now, currency, seenAt: NOW.toISOString() },
+  })
+
+  it('says a rise from exactly 5%, never at 4.9%, a drop as before, and nothing across currencies', () => {
+    expect(changeText(at(200, 210))).toEqual({ text: '5% more than last time', tone: 'warn' })
+    expect(changeText(at(1000, 1049))).toBeNull()
+    expect(changeText(at(200, 236))).toEqual({ text: '18% more than last time', tone: 'warn' })
+    expect(changeText(at(349, 307))).toEqual({ text: '12% less than last time', tone: 'good' })
+    expect(changeText(at(200, 200))).toBeNull()
+    expect(changeText(at(200, 300, 'EUR'))).toBeNull()
   })
 })

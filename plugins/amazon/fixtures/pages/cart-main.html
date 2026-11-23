@@ -1,0 +1,80 @@
+<!doctype html>
+<!--
+  Hand-written in the shape of Amazon's main cart (/gp/cart/view.html, #1133), as seen on a real
+  store with an empty cart: the active list `#sc-active-cart` with one `div.sc-list-item` per
+  product, its data- attributes carrying the ASIN, the quantity, the price of one, the title and
+  the stock; Saved for later (`#sc-secondary-list`, a row `data-itemtype="saved"`) on the same
+  page; and the subtotal block, whose ids were absent on the empty cart seen. Three products in
+  the cart (one out of stock), one saved for later. Invented products and prices only.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Amazon.com Shopping Cart</title>
+  </head>
+  <body>
+    <h1 id="sc-all-carts">Shopping Cart</h1>
+    <div id="sc-active-cart" class="sc-list" data-name="Active Cart" data-cart-total-item-count="4">
+      <div
+        class="a-row sc-list-item"
+        data-asin="B0EXAMPLE1"
+        data-itemid="Cexample-item-1"
+        data-itemtype="active"
+        data-price="2.49"
+        data-quantity="2"
+        data-producttitle="Example Oat Drink 1 L"
+        data-outofstock="0"
+      >
+        <span class="sc-product-title">Example Oat Drink 1 L</span>
+        <div class="sc-item-price-block">
+          <span class="a-price"><span class="a-offscreen">$2.49</span></span>
+        </div>
+      </div>
+      <div
+        class="a-row sc-list-item"
+        data-asin="B0EXAMPLE2"
+        data-itemid="Cexample-item-2"
+        data-itemtype="active"
+        data-price="9.99"
+        data-quantity="1"
+        data-producttitle="Example Phone Stand"
+        data-outofstock="0"
+      >
+        <span class="sc-product-title">Example Phone Stand</span>
+        <div class="sc-item-price-block">
+          <span class="a-price"><span class="a-offscreen">$9.99</span></span>
+        </div>
+      </div>
+      <div
+        class="a-row sc-list-item"
+        data-asin="B0EXAMPLE3"
+        data-itemid="Cexample-item-3"
+        data-itemtype="active"
+        data-price="5.00"
+        data-quantity="1"
+        data-producttitle="Example Dish Soap"
+        data-outofstock="1"
+      >
+        <span class="sc-product-title">Example Dish Soap</span>
+      </div>
+    </div>
+    <div id="sc-subtotal-amount-activecart">
+      <span class="a-price"><span class="a-offscreen">$19.97</span></span>
+    </div>
+    <div id="sc-secondary-list">
+      <h2>Saved for later</h2>
+      <div
+        class="a-row sc-list-item"
+        data-asin="B0EXSAVED1"
+        data-itemid="Cexample-item-4"
+        data-itemtype="saved"
+        data-price="14.99"
+        data-quantity="1"
+        data-producttitle="Example Saved Lamp"
+        data-outofstock="0"
+      >
+        <span class="sc-product-title">Example Saved Lamp</span>
+      </div>
+    </div>
+  </body>
+</html>

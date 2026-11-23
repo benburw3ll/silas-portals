@@ -3,7 +3,7 @@
 import type { PluginContext } from '@silas/sdk'
 import { and, asc, desc, eq, gte, isNotNull, max, min, sql } from 'drizzle-orm'
 import { Asin, type Usual } from '../contract.ts'
-import { STORE_HOSTS } from '../stores.ts'
+import { localMarketName, STORE_HOSTS } from '../stores.ts'
 import { amazonHost, ordersHost, productUrl, STORES } from './cart.ts'
 import type { Product } from './match.ts'
 import { linkState } from './reading.ts'
@@ -46,9 +46,13 @@ export interface Row {
   website: string | null
   orderedAt: string
   image: string | null
+  almBrand: string | null
 }
 
-/** Sums lines, newest first, per ASIN: the newest line gives the name, the newest priced one the price. */
+/**
+ * Sums lines, newest first, per ASIN: the newest line gives the name, the newest priced one the
+ * price, the newest that names a local-market store the store (#1131).
+ */
 export const aggregate = (rows: readonly Row[]): Map<string, Product> => {
   const out = new Map<string, Product>()
   const seen = new Map<string, Set<string>>()
@@ -64,6 +68,7 @@ export const aggregate = (rows: readonly Row[]): Map<string, Product> => {
         lastAt: r.orderedAt,
         lastPriceMinor: null,
         currency: null,
+        almBrand: null,
       }
       ids = new Set()
       out.set(r.asin, p)
@@ -76,6 +81,7 @@ export const aggregate = (rows: readonly Row[]): Map<string, Product> => {
       p.lastPriceMinor = r.unitPriceMinor
       p.currency = r.currency
     }
+    p.almBrand ??= r.almBrand
   }
   return out
 }
@@ -130,6 +136,7 @@ export const loadShop = async (ctx: PluginContext): Promise<Shop> => {
       website: lines.website,
       orderedAt: lines.orderedAt,
       image: lines.image,
+      almBrand: lines.almBrand,
     })
     .from(lines)
     .orderBy(desc(lines.orderedAt), asc(lines.orderId), asc(lines.asin))
@@ -157,6 +164,10 @@ export const loadShop = async (ctx: PluginContext): Promise<Shop> => {
 export const productLink = (store: string | null, asin: string): string | null =>
   store === null || !Asin.safeParse(asin).success ? null : productUrl(store, asin)
 
+/** The local-market store whose cart a product goes in, named (#1131), or null for the main one. */
+export const storeOf = (shop: Shop, p: Product): Usual['store'] =>
+  p.almBrand === null ? null : { brand: p.almBrand, name: localMarketName(shop.host, p.almBrand) }
+
 export const toUsual = (shop: Shop, p: Product): Usual => ({
   asin: p.asin,
   name: p.name,
@@ -168,6 +179,7 @@ export const toUsual = (shop: Shop, p: Product): Usual => ({
   image: shop.images.get(p.asin) ?? null,
   priceNow: shop.facts.now.get(p.asin) ?? null,
   lowest: lowestOf(shop, p),
+  store: storeOf(shop, p),
 })
 
 /**

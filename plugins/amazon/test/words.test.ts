@@ -1,0 +1,34 @@
+// What the tools tell Silas about the basket and Amazon's own carts (#1137): a cart question
+// reaches amazon.cart, a basket question amazon.basket, a line Silas called wrong is never
+// confirmed, and amazon.shop says what the owner's Save will do. Contract words only.
+import { describe, expect, it } from 'vitest'
+import { basket, basketConfirm, cart, shop } from '../contract.ts'
+import { manifest } from '../manifest.ts'
+
+describe("Silas's words for the basket and Amazon's carts (#1137)", () => {
+  it('brings both tools into "my Fresh cart" and "my basket", and names which is which', () => {
+    // A word of the message names the portal, so its tools, amazon.cart among them, come along.
+    expect(manifest.keywords).toEqual(expect.arrayContaining(['cart', 'basket']))
+    expect(cart.tool).toBe(true)
+    expect(cart.description).toContain('their Fresh cart ("what\'s in my Fresh cart")')
+    expect(basket.description).toContain(
+      '"My cart", "my Amazon cart" and "my Fresh cart" mean Amazon\'s own carts: call amazon.cart for those.',
+    )
+    expect(basket.description).toContain('the list Silas keeps before anything goes to Amazon')
+    // Nothing in the basket's words sends a cart question to the wishes.
+    expect(basket.description).not.toMatch(/wish/i)
+  })
+
+  it("never confirms a line Silas called wrong, and says what shop's Save will do", () => {
+    expect(basketConfirm.description).toContain(
+      "Don't confirm a line you told the owner is wrong: take it out first (amazon.basketSet with quantity 0) or ask.",
+    )
+    expect(shop.description).toContain(
+      'say for each item what the Save will do: put their usual (name it) in the basket, or search for it',
+    )
+    // The charter names both kinds of cart, and the local-market ones.
+    const knows = (manifest.master?.knows?.catalog ?? []).join('; ')
+    expect(knows).toContain('A basket line is only a proposal')
+    expect(knows).toContain("Amazon's carts: main, Fresh, Whole Foods")
+  })
+})

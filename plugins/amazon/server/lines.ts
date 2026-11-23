@@ -26,8 +26,8 @@ const movesUp = (stored: string | null, next: string | null): boolean =>
  * - `export`: the export is the full record, so it overwrites every field of a line it names.
  * - `browser`: a page never overwrites: a product already stored keeps its stored name (a
  *   page's may be cut short), an order already stored keeps its time, and a stored line only
- *   moves up from Ordered to Shipped, or to Cancelled. The order reader (order-read.ts) writes
- *   through it.
+ *   moves up from Ordered to Shipped, or to Cancelled, and gets the local-market store a page's
+ *   link names only while it has none (#1131). The order reader (order-read.ts) writes through it.
  */
 export const lineWrites = async (
   ctx: PluginContext,
@@ -56,6 +56,7 @@ export const lineWrites = async (
       // The same line twice in one read: the first one's facts, the strongest status.
       prev.status = stronger(prev.status ?? null, l.status)
       if (prev.name === prev.asin && l.name.trim() !== '') prev.name = l.name.trim()
+      prev.almBrand ??= l.almBrand ?? null
       continue
     }
     const hasPrice = l.unitPriceMinor !== null && Number.isInteger(l.unitPriceMinor)
@@ -71,6 +72,8 @@ export const lineWrites = async (
       orderedAt: when.toISOString(),
       day: ctx.dayOf(when),
       source: policy,
+      // The export never names a local-market store: only a page's link does (#1131).
+      almBrand: policy === 'browser' ? (l.almBrand ?? null) : null,
       createdAt: at,
       updatedAt: at,
     })
@@ -109,6 +112,8 @@ export const lineWrites = async (
         ).length
       : 0
   const rows = [...fresh.values()]
+  // The browser's rule for a stored line (movesUp() in SQL): its status only moves up.
+  const moves = sql`(excluded.status = 'Cancelled' and lower(coalesce(${lines.status}, '')) not in ('cancelled', 'canceled')) or (excluded.status = 'Shipped' and ${lines.status} = 'Ordered')`
   const writes: BatchItem<'sqlite'>[] = []
   for (let i = 0; i < rows.length; i += IMPORT_CHUNK) {
     const insert = ctx.db.insert(lines).values(rows.slice(i, i + IMPORT_CHUNK))
@@ -128,10 +133,16 @@ export const lineWrites = async (
               updatedAt: sql`excluded.updated_at`,
             },
           })
-        : insert.onConflictDoUpdate({
+        : // A page fills a stored line's local-market store only where it has none (#1131); its
+          // name, quantity and price stay.
+          insert.onConflictDoUpdate({
             target: [lines.orderId, lines.asin],
-            set: { status: sql`excluded.status`, updatedAt: sql`excluded.updated_at` },
-            setWhere: sql`(excluded.status = 'Cancelled' and lower(coalesce(${lines.status}, '')) not in ('cancelled', 'canceled')) or (excluded.status = 'Shipped' and ${lines.status} = 'Ordered')`,
+            set: {
+              status: sql`case when (${moves}) then excluded.status else ${lines.status} end`,
+              almBrand: sql`coalesce(${lines.almBrand}, excluded.alm_brand)`,
+              updatedAt: sql`excluded.updated_at`,
+            },
+            setWhere: sql`(${moves}) or (${lines.almBrand} is null and excluded.alm_brand is not null)`,
           }),
     )
   }

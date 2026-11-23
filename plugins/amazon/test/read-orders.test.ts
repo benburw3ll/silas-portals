@@ -5,6 +5,7 @@
 import type { ActionContract, JobContext, PluginContext, PluginDb } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
+import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import {
@@ -16,6 +17,7 @@ import {
   orders as ordersAction,
   overview,
   refresh,
+  usual,
 } from '../contract.ts'
 import { amazonPlugin, DRAWN_STEP, SET_UP_STEP } from '../server/index.ts'
 import { STOP_TEXT } from '../server/reading.ts'
@@ -237,6 +239,12 @@ describe('amazon.readOrders', () => {
       '113-0000012-0000012',
       '113-0000014-0000014',
     ])
+    // Order 11's new lines take the store its card's links name (#1131): its apples are Amazon
+    // Fresh's, from their newest line that names one (order 13's page named none).
+    const apples = await run(usual, { query: 'apples' }, later.ctx)
+    expect(apples.products.map((p) => [p.asin, p.times, p.store?.name])).toEqual([
+      ['B0EXAPPLE1', 2, 'Amazon Fresh'],
+    ])
   })
 
   it('reads an order whose status words are new, its status unknown, and moves it on later (#1034)', async () => {
@@ -325,6 +333,47 @@ describe('amazon.readOrders', () => {
     ).toEqual([['Example Oat Drink 1 L, Barista', 229, 'delivered', '2026-03-10']])
     // An order the export brought isn't news to anyone.
     expect(topics(fake, 'amazon.ordered')).toEqual([])
+  })
+
+  it("fills a held line's local-market store from a later read, and keeps its name and price (#1131)", async () => {
+    const setup = home(NOW)
+    await run(
+      importOrders,
+      {
+        csv: [
+          'Website,Order ID,Order Date,Currency,Unit Price,ASIN,Quantity,Order Status,Product Name',
+          'Amazon.com,113-0000002-0000002,2026-03-07T15:00:00Z,USD,3.49,B0EXSOAP01,2,Shipped,"Example Dish Soap, Lemon"',
+          'Amazon.com,113-0000001-0000001,2026-03-09T15:00:00Z,USD,2.29,B0EXOAT001,2,Shipped,Example Oat Drink 1 L',
+          '',
+        ].join('\n'),
+      },
+      setup.ctx,
+    )
+    // The export names no store.
+    expect((await db.select({ brand: lines.almBrand }).from(lines)).map((l) => l.brand)).toEqual([
+      null,
+      null,
+    ])
+    const fake = home(new Date(NOW.getTime() + HOUR))
+    await readJob(fake.ctx)
+    // Order 2's grocery card links the soap with Amazon Fresh's id; it held the line already.
+    expect(fake.fetched).not.toContain(details('113-0000002-0000002'))
+    const soap = await db
+      .select({
+        name: lines.name,
+        price: lines.unitPriceMinor,
+        quantity: lines.quantity,
+        brand: lines.almBrand,
+      })
+      .from(lines)
+      .where(eq(lines.asin, 'B0EXSOAP01'))
+    expect(soap).toEqual([
+      { name: 'Example Dish Soap, Lemon', price: 349, quantity: 2, brand: 'QW1hem9uIEZyZXNo' },
+    ])
+    const found = await run(usual, { query: 'dish soap' }, fake.ctx)
+    expect(found.products[0]?.store).toEqual({ brand: 'QW1hem9uIEZyZXNo', name: 'Amazon Fresh' })
+    // A product its links never named a store for is the main store's.
+    expect((await run(usual, { query: 'oat drink' }, fake.ctx)).products[0]?.store).toBeNull()
   })
 
   it('stops at a sign-in, reads nothing past it, and clears it at the next good read', async () => {

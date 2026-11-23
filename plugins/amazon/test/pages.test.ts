@@ -18,6 +18,8 @@ import { skeletonOf } from '../server/skeleton.ts'
 import { fixture } from './fixtures.ts'
 
 const PICTURE = (id: string) => `https://m.media-amazon.com/images/I/${id}._AC_SY90_.jpg`
+/** Amazon Fresh's local-market id, as its links carry it (public: base64 of its name). */
+const FRESH = 'QW1hem9uIEZyZXNo'
 /** A Tuesday. */
 const TODAY = '2026-03-10'
 
@@ -45,25 +47,29 @@ describe('parseOrderList', () => {
       ['113-0000003-0000003', '2026-03-04', 3598, 'shipped', '2026-03-12', null],
       ['113-0000004-0000004', '2026-02-27', 1598, 'delivered', null, '2026-03-02'],
     ])
-    // The grid: names from the pictures' alt text, the badge only above 1, an ingressAsin link.
+    // The grid: names from the pictures' alt text, the badge only above 1, an ingressAsin link,
+    // and the local-market store a /dp/ link names (#1131).
     expect(list?.orders[1]?.items).toEqual([
       {
         asin: 'B0EXSOAP01',
         name: 'Example Dish Soap 500 ml',
         imageSrc: PICTURE('71exSoapA1'),
         quantity: 2,
+        almBrand: FRESH,
       },
       {
         asin: 'B0EXTOWEL1',
         name: 'Example Paper Towels 6 Rolls',
         imageSrc: PICTURE('71exTowelA1'),
         quantity: null,
+        almBrand: FRESH,
       },
       {
         asin: 'B0EXBREAD1',
         name: 'Example Sourdough Loaf',
         imageSrc: PICTURE('71exBreadA1'),
         quantity: null,
+        almBrand: null,
       },
     ])
     expect(list?.orders[2]?.items.map((i) => i.asin)).toEqual(['B0EXSTAND1', 'B0EXCABLE1'])
@@ -102,6 +108,13 @@ describe('parseOrderList', () => {
       ['B0EXBANAN1', null],
       ['B0EXMILK01', null],
     ])
+    expect(list?.orders[0]?.items.map((i) => i.almBrand)).toEqual([FRESH, FRESH, FRESH])
+    // An id out of its shape (too long, or other signs) is kept as none; an encoded sign is read.
+    const brands = (id: string) =>
+      parseOrderList(html.replaceAll(FRESH, id), opts)?.orders[0]?.items.map((i) => i.almBrand)
+    expect(brands('Q'.repeat(41))).toEqual([null, null, null])
+    expect(brands('QW1h%3Cb%3E')).toEqual([null, null, null])
+    expect(brands('QW1h%2BZXNo')).toEqual(['QW1h+ZXNo', 'QW1h+ZXNo', 'QW1h+ZXNo'])
     // A storefront link with no ASIN leaves that product out, not the card; with none at all
     // the card is kept with no product, for its details page to name.
     expect(list?.orders[1]?.items.map((i) => i.asin)).toEqual(['B0EXGRAPE1'])
@@ -235,6 +248,7 @@ describe('parseOrderDetails', () => {
           quantity: 2,
           unitPriceMinor: 249,
           imageSrc: PICTURE('71exOatA01'),
+          almBrand: null,
         },
       ],
     })
@@ -250,6 +264,12 @@ describe('parseOrderDetails', () => {
       ['B0EXCABLE1', 1, 2299],
     ])
     expect(parseOrderDetails(fixture('orders-drawn.html'), 'USD')).toBeNull()
+    // A product link naming a local-market store gives it (#1131).
+    const fresh = html.replaceAll(
+      '/dp/B0EXOAT001?ref=example',
+      `/dp/B0EXOAT001?almBrandId=${FRESH}`,
+    )
+    expect(parseOrderDetails(fresh, 'USD')?.items[0]?.almBrand).toBe(FRESH)
   })
 
   it('reads the second layout: by weight, a substitution, and leaves out what did not come', () => {
@@ -270,6 +290,10 @@ describe('parseOrderDetails', () => {
       ['B0EXSPIN02', 'Example Baby Spinach 250 g', 1, 349],
     ])
     expect(read?.items[0]?.imageSrc).toBe(PICTURE('71exApple01'))
+    // A row's link that names a local-market store gives it (#1131); these name none.
+    expect(read?.items.map((i) => i.almBrand)).toEqual([null, null, null])
+    const fresh = html.replace('/dp/B0EXAPPLE1?ref=example', `/dp/B0EXAPPLE1?almBrandId=${FRESH}`)
+    expect(parseOrderDetails(fresh, 'USD')?.items[0]?.almBrand).toBe(FRESH)
     // A row with no product id is the whole page's to leave out: never a half-read order.
     expect(
       readOrderDetails(html.replace('/dp/B0EXSPIN02?ref=example', '/example/storefront'), 'USD'),

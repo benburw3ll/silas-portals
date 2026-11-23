@@ -63,9 +63,12 @@ describe('the retired mail source', () => {
 
     expect(await plugin.status?.(ctx)).toEqual({ state: 'ready' })
     expect([...secrets.keys()]).toEqual([])
-    expect(await ctx.db.select({ asin: lines.asin, quantity: lines.quantity }).from(lines)).toEqual(
-      [{ asin: 'B0EXAMPLE1', quantity: 2 }],
-    )
+    // The later migrations run on its lines: a column added since (#1131's) comes in empty.
+    expect(
+      await ctx.db
+        .select({ asin: lines.asin, quantity: lines.quantity, almBrand: lines.almBrand })
+        .from(lines),
+    ).toEqual([{ asin: 'B0EXAMPLE1', quantity: 2, almBrand: null }])
     expect(await ctx.db.select({ quantity: basket.quantity }).from(basket)).toEqual([
       { quantity: 3 },
     ])
