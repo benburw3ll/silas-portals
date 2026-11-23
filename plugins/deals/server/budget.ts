@@ -1,62 +1,48 @@
 // The AI budget for hunts (finance lane): what each plan costs at most, and whether it fits in
-// what the home's caps leave today. Read only: the caps are the owner's (AGENTS.md rule 3).
-import type { AiModel, AiUsageStatus } from '@silas/sdk'
+// what the home's caps leave today. Read only: the caps are the owner's (AGENTS.md rule 3), and
+// the prices are core's (ADR-0008), asked for with ctx.ai.estimateUsd (#1153).
+import type { AiUsageStatus, PluginAi } from '@silas/sdk'
 import type { Budget, Depth } from '../contract.ts'
 import { formatMoney } from './money.ts'
 import { anglesFor, PLANS } from './plan.ts'
 
-interface Rate {
-  /** US dollars per million input tokens. */
-  input: number
-  /** US dollars per million output tokens. */
-  output: number
-}
+/** What prices a hunt: core's estimate (ctx.ai). */
+export type Estimator = Pick<PluginAi, 'estimateUsd'>
 
-/**
- * Per million tokens, for estimates only. Core's apps/core/src/ai/pricing.ts is the source of
- * truth and prices every call (plugins can't import core): keep these in step with it.
- */
-const RATES: Readonly<Record<AiModel, Rate & { long?: Rate & { above: number } }>> = {
-  'claude-haiku-5-5': {
-    input: 0.1,
-    output: 0.5,
-    long: { above: 100_000, input: 0.5, output: 2.5 },
-  },
-  'claude-sonnet-5-5': { input: 2, output: 10 },
-  'claude-opus-5-5': { input: 4, output: 20 },
-}
-
-/** Web search's fee, an estimate: core reserves and records the real cost of every call. */
-const SEARCH_USD = 0.01
 /** About what one search's results (or one opened page) add to the context. */
 const STEP_TOKENS = 8_000
 /** The instructions and the ask, read again on each step. */
 const PROMPT_TOKENS = 1_000
 
-/** One call's cost at most. The long-context rate applies when the call's prompt runs past it. */
-const callUsd = (model: AiModel, prompt: number, output: number): number => {
-  const price = RATES[model]
-  const r = price.long !== undefined && prompt > price.long.above ? price.long : price
-  return (prompt * r.input + output * r.output) / 1e6
-}
-
 /**
- * The most a hunt of this depth can cost, in US dollars, search fees included. Each angle is one
- * call with web tools: every search or opened page is a step, and each step reads all that came
- * before, so its prompt grows by STEP_TOKENS a step. Then one call turns the findings into offers.
+ * The most a hunt of this depth can cost, in US dollars, search fees included, at core's prices.
+ * Each angle is one call with web tools: every search or opened page is a step, and each step
+ * reads all that came before, so its prompt grows by STEP_TOKENS a step. Then one call turns the
+ * findings into offers.
  */
-export const huntCeilingUsd = (depth: Depth, generics: boolean): number => {
+export const huntCeilingUsd = async (
+  ai: Estimator,
+  depth: Depth,
+  generics: boolean,
+): Promise<number> => {
   const plan = PLANS[depth]
   const angles = anglesFor(depth, generics).length
   const steps = plan.searches + plan.fetches
   let prompt = 0
   for (let k = 0; k <= steps; k++) prompt += PROMPT_TOKENS + k * STEP_TOKENS
-  const angle = plan.searches * SEARCH_USD + callUsd(plan.model, prompt, plan.maxTokens)
-  const structure = callUsd(
-    plan.structureModel,
-    PROMPT_TOKENS + angles * plan.maxTokens,
-    plan.structureMaxTokens,
-  )
+  const [angle, structure] = await Promise.all([
+    ai.estimateUsd({
+      model: plan.model,
+      promptTokens: prompt,
+      outputTokens: plan.maxTokens,
+      searches: plan.searches,
+    }),
+    ai.estimateUsd({
+      model: plan.structureModel,
+      promptTokens: PROMPT_TOKENS + angles * plan.maxTokens,
+      outputTokens: plan.structureMaxTokens,
+    }),
+  ])
   return angles * angle + structure
 }
 
@@ -87,14 +73,14 @@ const tightest = (r: Record<Cap, number>): Cap =>
 
 const round6 = (usd: number): number => Math.round(usd * 1e6) / 1e6
 
-/** What Deals spent today and has left, from ctx.ai.usage(). */
-export const budgetOf = (usage: AiUsageStatus): Budget => {
+/** What Deals spent today and has left, from ctx.ai.usage(), and how many quick hunts fit. */
+export const budgetOf = async (usage: AiUsageStatus, ai: Estimator): Promise<Budget> => {
   const r = room(usage)
   const leftUsd = round6(r[tightest(r)])
   return {
     todayUsd: round6(Math.max(0, usage.todayBySource[SOURCE] ?? 0)),
     leftUsd,
-    quickHuntsLeft: Math.floor(leftUsd / huntCeilingUsd('quick', true)),
+    quickHuntsLeft: Math.floor(leftUsd / (await huntCeilingUsd(ai, 'quick', true))),
   }
 }
 

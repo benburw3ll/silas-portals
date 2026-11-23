@@ -11,6 +11,7 @@ import {
   MAX_AI_DOCUMENT_BYTES,
   AI_MODELS,
   type AiEffort,
+  type AiEstimate,
   type AiJsonReply,
   type AiModel,
   type AiReply,
@@ -126,6 +127,29 @@ const Request = z
     (r) => r.cache !== true || r.system !== undefined || r.aboutOwner === true,
     'cache needs a system prompt',
   )
+
+const Estimate = z.object({
+  model: z.enum(AI_MODELS),
+  promptTokens: z.int().min(0),
+  outputTokens: z.int().min(0),
+  searches: z.int().min(0).optional(),
+})
+
+/**
+ * A plugin's estimate (`ctx.ai.estimateUsd`, #1153): what a call of this size costs at core's
+ * prices, as `costUsd()` prices a recorded call, with the prompt as plain input, plus each
+ * search's fee. No call, no reservation and no ledger row. A bad estimate is a bug in the
+ * plugin, so it throws as a bad request does.
+ */
+export function estimateUsd(pluginId: string, estimate: AiEstimate): number {
+  const checked = Estimate.safeParse(estimate)
+  if (!checked.success) {
+    throw new Error(`Invalid AI estimate from ${pluginId}: ${z.prettifyError(checked.error)}`)
+  }
+  const { model, promptTokens, outputTokens, searches } = checked.data
+  const usage = { inputTokens: promptTokens, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens }
+  return costUsd(model, usage) + webFeeUsd(searches ?? 0)
+}
 
 /**
  * A tool-use request from core's own callers (the assistant), not offered to plugins. Messages
@@ -388,6 +412,11 @@ export class AiService {
           caps: { dailyUsd, monthlyUsd, totalUsd, callerDailyUsd, warnPct },
         }
       },
+      // Not AI: allowed wherever usage() is.
+      estimateUsd: (estimate) =>
+        new Promise((resolve) => {
+          resolve(estimateUsd(pluginId, estimate))
+        }),
     }
   }
 

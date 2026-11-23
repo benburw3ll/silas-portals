@@ -258,7 +258,7 @@ export async function priceList(
   const totalOf = (s: StoreTotal) => s.totals.find((t) => t.currency === currency)?.minor ?? 0
   stores.sort((a, b) => totalOf(a) - totalOf(b) || a.store.localeCompare(b.store))
 
-  return { items, stores, budget: budgetOf(await ctx.ai.usage()) }
+  return { items, stores, budget: await budgetOf(await ctx.ai.usage(), ctx.ai) }
 }
 
 /** "1 thing", "3 things". */

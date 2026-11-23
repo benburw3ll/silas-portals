@@ -293,11 +293,16 @@ function portalNudges(
 /**
  * ctx.ai for a listener and anything down its chain, and for a chain the assistant, MCP or an
  * automation began (ADR-0026): no AI, answered as an ActionError so the caller can catch it.
- * Nothing is reserved or sent. Reading the usage stays allowed.
+ * Nothing is reserved or sent. Reading the usage and estimating a cost stay allowed.
  */
 const noAi = (ai: PluginAi, why: string): PluginAi => {
   const refuse = () => Promise.reject(new ActionError('no_ai', why, 409))
-  return { ask: refuse, askJson: refuse, usage: () => ai.usage() }
+  return {
+    ask: refuse,
+    askJson: refuse,
+    usage: () => ai.usage(),
+    estimateUsd: (estimate) => ai.estimateUsd(estimate),
+  }
 }
 
 /**

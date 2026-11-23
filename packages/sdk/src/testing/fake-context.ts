@@ -2,7 +2,7 @@
 // of what the code emitted, called and asked Claude.
 import type { z } from 'zod'
 import { ActionError } from '../action.ts'
-import type { AiReply, AiRequest, AiUsageStatus, PluginAi } from '../ai.ts'
+import type { AiEstimate, AiModel, AiReply, AiRequest, AiUsageStatus, PluginAi } from '../ai.ts'
 import type { AlertMessage, AlertStatus, PluginAlerts } from '../alert.ts'
 import {
   BLOB_TYPES,
@@ -49,6 +49,11 @@ export interface FakeContextOptions {
   json?: (request: AiRequest) => unknown
   /** What ctx.ai.usage() reports; nothing spent by default. */
   usage?: Partial<AiUsageStatus>
+  /**
+   * What ctx.ai.estimateUsd() answers, in US dollars. By default it prices the estimate with
+   * FAKE_PRICES, core's prices of 2026-11-22: a test that a price change moves stubs this.
+   */
+  estimate?: (estimate: AiEstimate) => number
   signal?: AbortSignal
   /** Where ctx.log goes; nowhere by default. A test can collect lines to check what's logged. */
   log?: PluginLogger
@@ -176,6 +181,40 @@ const noDb = new Proxy({} as PluginDb, {
     throw new Error('fakeContext: no database; pass { db: testDb(migrations) }')
   },
 })
+
+interface FakeRates {
+  /** US dollars per million plain input tokens. */
+  input: number
+  /** US dollars per million output tokens. */
+  output: number
+}
+
+/**
+ * The fake ctx.ai's prices: core's (apps/core/src/ai/pricing.ts) on 2026-11-22, the input and
+ * output rates and Haiku's long-context ones, so a plugin's tests see today's estimates. Core's
+ * own test holds them equal to core's; a test that needs another price passes `estimate`.
+ */
+const FAKE_PRICES: Readonly<Record<AiModel, FakeRates & { long?: FakeRates & { above: number } }>> =
+  {
+    'claude-opus-5-5': { input: 4, output: 20 },
+    'claude-sonnet-5-5': { input: 2, output: 10 },
+    'claude-haiku-5-5': {
+      input: 0.1,
+      output: 0.5,
+      long: { above: 100_000, input: 0.5, output: 2.5 },
+    },
+  }
+/** Each web search's fee, as core's. */
+const FAKE_SEARCH_USD = 0.01
+
+/** An estimate at FAKE_PRICES. */
+const fakeEstimate = ({ model, promptTokens, outputTokens, searches }: AiEstimate): number => {
+  const price = FAKE_PRICES[model]
+  const r = price.long !== undefined && promptTokens > price.long.above ? price.long : price
+  return (
+    (promptTokens * r.input + outputTokens * r.output) / 1e6 + (searches ?? 0) * FAKE_SEARCH_USD
+  )
+}
 
 /** ctx.exports over a map, with one folder and the same checks. */
 function fakeExports(files: Map<string, Uint8Array>): PluginExports {
@@ -513,6 +552,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
         caps: { dailyUsd: 1, monthlyUsd: 15, totalUsd: null, callerDailyUsd: 0.5, warnPct: 80 },
         ...opts.usage,
       }),
+    estimateUsd: (estimate) => Promise.resolve((opts.estimate ?? fakeEstimate)(estimate)),
   }
   const ctx: PluginContext = {
     log: opts.log ?? { debug: noop, info: noop, warn: noop, error: noop },

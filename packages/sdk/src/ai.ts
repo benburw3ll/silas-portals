@@ -121,6 +121,17 @@ export interface AiUsageStatus {
   }
 }
 
+/** A call's size, for what it would cost (`PluginAi.estimateUsd`). */
+export interface AiEstimate {
+  model: AiModel
+  /** Every prompt token, priced as plain input. */
+  promptTokens: number
+  /** Thinking included. */
+  outputTokens: number
+  /** Web searches, each with its fee on top of the tokens; none when left out. */
+  searches?: number
+}
+
 /**
  * Claude, as core offers it to plugins: every call is priced, counted against the AI caps and
  * logged under the plugin's id. Expected failures (a cap reached, no API key, Claude down) are
@@ -137,4 +148,12 @@ export interface PluginAi {
   askJson<S extends z.ZodType>(schema: S, request: AiRequest): Promise<AiJsonReply<z.output<S>>>
   /** What has been spent, and the home's caps. Read only: only the owner changes the caps. */
   usage(): Promise<AiUsageStatus>
+  /**
+   * What a call of this size would cost, in US dollars, at core's prices (ADR-0008): the prompt
+   * as plain input, at a model's long-context rate past its threshold, the output, and each
+   * search's fee. For what a portal shows or checks before it asks; core still reserves the
+   * worst case against the caps before every call. No AI call and no ledger row, so it works
+   * wherever usage() does.
+   */
+  estimateUsd(estimate: AiEstimate): Promise<number>
 }

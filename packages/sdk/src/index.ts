@@ -40,6 +40,7 @@ export {
   AI_MODELS,
   type AiContent,
   type AiEffort,
+  type AiEstimate,
   type AiImageType,
   type AiJsonReply,
   type AiMessage,
