@@ -1271,7 +1271,7 @@ export const suggestion = defineAction({
   name: 'todo.suggestion',
   label: "Show the photo's list",
   description:
-    'The list being worked out from a photo the owner sent: its numbered tasks (n, title, minutes), the tips, the room and the kept photo\'s id. Nothing in it is on the to-do list yet. Call it first whenever the owner talks about that list ("drop the second one", "make that one 10 minutes", "add them"), so the numbers are the stored ones and not from memory. Without an id it answers the open list: the newest one not yet added or put away, changed in the last day; null when there is none.',
+    'The list being worked out from a photo the owner sent: its numbered tasks (n, title, minutes), the tips, the room and the kept photo\'s id. Nothing in it is on the to-do list yet. Call it first whenever the owner talks about that list ("drop the second one", "make that one 10 minutes", "add them"), so the numbers are the stored ones and not from memory. Without an id it answers the open list: the newest list changed in the last day, while it is not yet added or put away; null once that one is added or put away, or when there is none.',
   input: z.object({ id: suggestionId.optional() }),
   output: z.object({ suggestion: PhotoAdvice.nullable() }),
 })
