@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-// The To-do widget against a mock core (#1096, ADR-0055): at the pane's width, today's list and
+// The To-do widget against a mock core (#1096, #1095, ADR-0055): at the pane's width, today's list and
 // the Backlog side by side, each row with its length, and the arrows that step one day at a time;
 // a Backlog task's one-press start; a row's moves; a task ticked today staying ticked; the carried
-// group's Keep all and Backlog all; the timer strip; the folds; the narrow body, the page's three
-// columns and the console card. Synthetic data only.
+// group's Keep all and Backlog all; the timer strip; the folds; the add line's quick line; the
+// narrow body, the page's three columns and the console card. Synthetic data only.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
@@ -13,6 +13,7 @@ import { createElement, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import {
+  add,
   board,
   days,
   done,
@@ -156,6 +157,8 @@ let client: CoreClient | undefined
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)
+  // jsdom lays nothing out, so it has no scrollIntoView: the pointed row calls it.
+  Element.prototype.scrollIntoView = vi.fn()
 })
 afterEach(() => {
   cleanup()
@@ -498,6 +501,78 @@ describe('the rest of the body', () => {
       expect(container.querySelector(`[data-col="${col}"]`)).not.toBeNull()
     expect(container.querySelector('[data-col="side"] [data-fold="Shopping"]')).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy()
+  })
+})
+
+describe('the add line', () => {
+  /** A mock core whose todo.add answers a new task, or the open one when `already` is set. */
+  const addingCore = (already = false) =>
+    coreWith().handle(add, (input) =>
+      already
+        ? { ...must(TASKS[0]), already: true }
+        : {
+            ...task('t9', input.title, { day: input.day === undefined ? DAY : input.day }),
+            already: false,
+          },
+    )
+  const type = async (line: string) => {
+    const field = await screen.findByRole('textbox', { name: 'Add a task' })
+    fireEvent.change(field, { target: { value: line } })
+    fireEvent.submit(field)
+    return field as HTMLInputElement
+  }
+
+  it('reads the quick line: a length and a category in one add, and no category sends none', async () => {
+    const core = addingCore()
+    show(core, createElement(Widget))
+    const field = await type('Example task 25m #Example Area')
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.add')).toEqual([
+        { title: 'Example task', minutes: 25, area: 'Example Area' },
+      ])
+    })
+    // The field clears at once, and nothing is asked first.
+    expect(field.value).toBe('')
+    await type('Another example')
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.add')[1]).toEqual({ title: 'Another example' })
+    })
+    expect(callsOf(core, 'todo.add')).toHaveLength(2)
+  })
+
+  it('adds nothing for a title already open, says so and points at its row', async () => {
+    const core = addingCore(true)
+    const { container } = show(core, createElement(Widget))
+    await screen.findByText('Example task')
+    const rows = container.querySelectorAll('[data-task]').length
+    await type('Example task')
+    const said = await screen.findByText('"Example task" is already on the list, on today.')
+    expect(said).toBeTruthy()
+    await waitFor(() => {
+      expect(rowOf(container, 't1').hasAttribute('data-pointed')).toBe(true)
+    })
+    expect(container.querySelectorAll('[data-task]')).toHaveLength(rows)
+    expect(callsOf(core, 'todo.add')).toEqual([{ title: 'Example task' }])
+  })
+
+  it('puts a task on the day its last word names, else on the day in view', async () => {
+    const core = addingCore()
+    show(core, createElement(Widget))
+    await type('Example task tomorrow')
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.add')).toEqual([{ title: 'Example task', day: TOMORROW }])
+    })
+    // Not in view: the line says where it went.
+    await screen.findByText('Added on tomorrow.')
+    await type('Another example backlog')
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.add')[1]).toEqual({ title: 'Another example', day: null })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Next day' }))
+    await type('Third example')
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.add')[2]).toEqual({ title: 'Third example', day: TOMORROW })
+    })
   })
 })
 

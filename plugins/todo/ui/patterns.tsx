@@ -8,6 +8,7 @@ import { useState, type ReactElement } from 'react'
 import {
   askInsights,
   board,
+  DEFAULT_BLOCK_MINUTES,
   forget,
   insights,
   muteFinding,
@@ -22,11 +23,13 @@ import {
   updated,
   type Area,
   type Finding,
+  type FindingKind,
   type Insights,
   type Task,
 } from '../contract.ts'
 import { areaColor, areaName } from './palette.ts'
 import {
+  choose,
   count,
   cut,
   failure,
@@ -50,6 +53,26 @@ const QUIET_BLOCK = 10
 const DAYS = 28
 /** Under this many blocks, the best hours aren't worth a line. */
 const BEST_HOURS_FROM = 5
+
+/**
+ * What each finding kind asks the owner to do, as the words of the control that does it; null for
+ * a kind that only says something, which keeps only Not useful (#1095). One table, so a new kind
+ * has to pick a side, and a finding that asks always carries its button.
+ */
+export const FINDING_BUTTON: Record<FindingKind, ((f: Finding) => string) | null> = {
+  drift: (f) => `Use ${String(f.value ?? DEFAULT_BLOCK_MINUTES)} min`,
+  repeats: (f) => `Repeat every ${count(f.value ?? 1, 'day')}`,
+  quiet: () => `Start a ${String(QUIET_BLOCK)}-minute one`,
+  choppy: (f) => `Use ${String(f.value ?? DEFAULT_BLOCK_MINUTES)} min`,
+  loose: () => 'Give it a category',
+  bestHours: null,
+  comesBack: null,
+  waiting: null,
+  split: null,
+  merge: null,
+  mostDropped: null,
+  mostDone: null,
+}
 
 const findingKey = (f: Finding) =>
   [f.kind, f.areaId ?? '', f.taskId ?? '', String(f.value ?? ''), f.text].join('|')
@@ -77,11 +100,11 @@ function FindingBody(props: {
   const [said, setSaid] = useState<string | null>(null)
   const [kept, setKept] = useState(false)
   const setBlock = useAction(setArea, REFRESH)
-  const repeat = useAction(update, REFRESH)
+  const change = useAction(update, REFRESH)
   const begin = useAction(start, REFRESH)
   const settings = useAction(setSettings, REFRESH)
   const mute = useAction(muteFinding, REFRESH)
-  const calls = [setBlock, repeat, begin, settings, mute]
+  const calls = [setBlock, change, begin, settings, mute]
   const busy = calls.some((c) => c.isPending)
   const error = calls.find((c) => c.error !== null)?.error ?? null
   if (kept) return null
@@ -101,12 +124,17 @@ function FindingBody(props: {
     setSaid(line)
   }
 
-  const buttons: ReactElement[] = []
+  // The control that does what the finding asks, worded by the one table; none when the finding
+  // only says something, or when what it would act on is gone.
+  const words = FINDING_BUTTON[f.kind]?.(f) ?? null
+  const controls: ReactElement[] = []
+  // The task a finding asks about, named on the card (the "no category" one).
+  let named: Task | undefined
   switch (f.kind) {
     case 'drift': {
       const { areaId, value } = f
-      if (areaId === null || value === null) break
-      buttons.push(
+      if (areaId === null || value === null || words === null) break
+      controls.push(
         <Button
           key="use"
           disabled={busy}
@@ -123,7 +151,7 @@ function FindingBody(props: {
             )
           }}
         >
-          Use {value} min
+          {words}
         </Button>,
         <Button
           key="keep"
@@ -139,26 +167,26 @@ function FindingBody(props: {
     }
     case 'repeats': {
       const { taskId, value } = f
-      if (taskId === null || value === null) break
-      buttons.push(
+      if (taskId === null || value === null || words === null) break
+      controls.push(
         <Button
           key="repeat"
           disabled={busy}
           onClick={() => {
-            repeat.mutate(
+            change.mutate(
               { id: taskId, repeatDays: value },
               { onSuccess: after(`It comes back every ${count(value, 'day')} now.`) },
             )
           }}
         >
-          Repeat every {count(value, 'day')}
+          {words}
         </Button>,
       )
       break
     }
     case 'quiet': {
-      if (oldest === undefined) break
-      buttons.push(
+      if (oldest === undefined || words === null) break
+      controls.push(
         <Button
           key="start"
           disabled={busy}
@@ -169,14 +197,15 @@ function FindingBody(props: {
             )
           }}
         >
-          Start a {QUIET_BLOCK}-minute one
+          {words}
         </Button>,
       )
       break
     }
     case 'choppy': {
-      const minutes = f.value ?? 15
-      buttons.push(
+      const minutes = f.value ?? DEFAULT_BLOCK_MINUTES
+      if (words === null) break
+      controls.push(
         <Button
           key="block"
           disabled={busy}
@@ -187,17 +216,51 @@ function FindingBody(props: {
             )
           }}
         >
-          Use {minutes} min
+          {words}
         </Button>,
       )
       break
     }
-    // The best hours, and what the list review found: a line to read, with only Not useful.
+    case 'loose': {
+      // The task with no category, by name, and the categories it could go in.
+      const t = f.taskId === null ? undefined : tasks.find((x) => x.id === f.taskId)
+      if (t?.status !== 'open' || words === null) break
+      const choices = [...areas].filter((a) => a.id !== t.areaId).sort((x, y) => x.sort - y.sort)
+      if (choices.length === 0) break
+      named = t
+      controls.push(
+        <select
+          key="area"
+          aria-label={words}
+          value=""
+          disabled={busy}
+          onChange={(e) => {
+            const pick = choices.find((a) => a.id === e.currentTarget.value)
+            if (pick === undefined) return
+            change.mutate(
+              { id: t.id, area: pick.id },
+              { onSuccess: after(`"${t.title}" is in ${pick.name} now.`) },
+            )
+          }}
+          style={choose}
+        >
+          <option value="" disabled>
+            {words}…
+          </option>
+          {choices.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>,
+      )
+      break
+    }
+    // The best hours, and what the list review only says: a line to read, with only Not useful.
     case 'bestHours':
     case 'comesBack':
     case 'waiting':
     case 'split':
-    case 'loose':
     case 'merge':
     case 'mostDropped':
     case 'mostDone':
@@ -219,9 +282,15 @@ function FindingBody(props: {
       }}
     >
       <p style={{ margin: 0, fontSize: 13, overflowWrap: 'anywhere' }}>{f.text}</p>
+      {named !== undefined && said === null && (
+        <p data-finding-task={named.id} style={{ ...row, flexWrap: 'nowrap' }}>
+          <Square color={areaColor(areas, named.areaId)} />
+          <span style={{ ...cut, ...text, color: 'var(--wb-text)' }}>{named.title}</span>
+        </p>
+      )}
       {said === null ? (
         <div style={row}>
-          {buttons}
+          {controls}
           <Button
             style={quiet}
             disabled={busy}

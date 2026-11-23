@@ -1,6 +1,7 @@
-// The To-do portal end to end (#1096): its body against the run's dev core, on the fresh e2e home.
-// One line adds a task to today; its gold Start timer runs core's timer, shown in the strip; Done
-// ticks it and it stays on today's list, ticked. Stop here keeps a task; a task moved to the
+// The To-do portal end to end (#1096, #1095): its body against the run's dev core, on the fresh
+// e2e home. One line adds a task to today; its gold Start timer runs core's timer, shown in the
+// strip; Done ticks it and it stays on today's list, ticked. The quick line sets a length and a
+// category, and the same title again adds nothing; Stop here keeps a task; a task moved to the
 // Backlog starts from there; the arrows step to tomorrow and back. The tests run in order: each
 // reads the one before's day, and a fresh home has no to-do yet.
 import { expect, test } from './fixtures.ts'
@@ -55,26 +56,36 @@ test('Stop here keeps the task; one moved to the Backlog starts from there', asy
   await page.goto('/widget.html#/todo')
   const widget = page.getByRole('region', { name: 'To-do' })
   const line = widget.getByRole('textbox', { name: 'Add a task' })
-  await line.fill('fold the laundry')
+  // The quick line, as Telegram reads it: a 10-minute task in a category made on the spot.
+  await line.fill('fold the laundry 10m #Home')
   await line.press('Enter')
 
   const row = widget.locator('[data-task]', { hasText: 'fold the laundry' })
-  await row.getByRole('button', { name: 'Start timer · 15 min' }).click()
+  await row.getByRole('button', { name: 'Start timer · 10 min' }).click()
   const timer = widget.getByRole('region', { name: 'Timer', exact: true })
-  await expect(timer.getByRole('timer')).toHaveText(/^(15:00|14:[0-5]\d)$/)
+  await expect(timer.getByRole('timer')).toHaveText(/^(10:00|09:[0-5]\d)$/)
+  await expect(timer).toContainText('Home')
 
   // Stopping is no failure: the strip says so, and the task keeps its gold start.
   await timer.getByRole('button', { name: 'Stop here' }).click()
   await expect(timer.getByRole('timer')).toHaveCount(0)
   await expect(timer.getByRole('status')).toHaveText('Timer stopped. It stays on the list.')
-  await expect(row.getByRole('button', { name: 'Start timer · 15 min' })).toBeVisible()
+  await expect(row.getByRole('button', { name: 'Start timer · 10 min' })).toBeVisible()
+
+  // The same title again adds nothing, and says so.
+  await line.fill('fold the laundry')
+  await line.press('Enter')
+  await expect(
+    widget.getByText('"fold the laundry" is already on the list, on today.'),
+  ).toBeVisible()
+  await expect(widget.locator('[data-task]', { hasText: 'fold the laundry' })).toHaveCount(1)
 
   // Into the Backlog from its row, and started from there in one press.
   await row.getByRole('button', { name: 'More for fold the laundry' }).click()
   await row.getByRole('button', { name: 'Backlog', exact: true }).click()
   const backlog = widget.getByRole('region', { name: 'Backlog', exact: true })
-  await backlog.getByRole('button', { name: 'Start timer on fold the laundry · 15 min' }).click()
-  await expect(widget.getByRole('timer')).toHaveText(/^(15:00|14:[0-5]\d)$/)
+  await backlog.getByRole('button', { name: 'Start timer on fold the laundry · 10 min' }).click()
+  await expect(widget.getByRole('timer')).toHaveText(/^(10:00|09:[0-5]\d)$/)
   await widget.getByRole('button', { name: 'Stop here' }).click()
   await expect(widget.getByRole('timer')).toHaveCount(0)
 })

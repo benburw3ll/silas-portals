@@ -34,13 +34,15 @@ function Body(props: { b: Board; cols: 1 | 2 | 3; timeZone: string | undefined }
   // The day being looked at: null is today, so the view follows the day when it turns.
   const [viewing, setViewing] = useState<string | null>(null)
   const day = viewing ?? b.day
+  // The row the add line points at ("already on the list"), until the next line is typed.
+  const [pointed, setPointed] = useState<string | null>(null)
   const finding = useOneFinding(b)
   const shop = useShopping()
 
-  const adding = <AddLine b={b} viewDay={day} />
+  const adding = <AddLine b={b} viewDay={day} onPoint={setPointed} onShow={setViewing} />
   const strip = <TimerStrip b={b} timeZone={timeZone} />
-  const dayCol = <DayColumn b={b} day={day} onStep={setViewing} pointed={null} />
-  const backlog = <BacklogColumn b={b} pointed={null} />
+  const dayCol = <DayColumn b={b} day={day} onStep={setViewing} pointed={pointed} />
+  const backlog = <BacklogColumn b={b} pointed={pointed} />
 
   const shopping = (
     <Fold label="Shopping" count={shop.data?.items.length}>

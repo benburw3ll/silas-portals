@@ -1,14 +1,26 @@
 // @vitest-environment jsdom
-// The To-do widget's panels: the areas' swatch picker and photo to list, against a mock core.
-// Synthetic data only.
+// The To-do widget's panels: the areas' swatch picker, photo to list and the finding card (a
+// finding that asks carries its control, #1095), against a mock core. Synthetic data only.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { addMany, fromPhoto, setArea, type Area, type PhotoAdvice, type Task } from '../contract.ts'
+import {
+  addMany,
+  FINDING_KINDS,
+  fromPhoto,
+  setArea,
+  update,
+  type Area,
+  type Finding,
+  type FindingKind,
+  type PhotoAdvice,
+  type Task,
+} from '../contract.ts'
 import { AreasPanel } from '../ui/areas.tsx'
+import { FINDING_BUTTON, FindingCard } from '../ui/patterns.tsx'
 import { PhotoPanel } from '../ui/photo.tsx'
 
 let client: CoreClient | undefined
@@ -117,5 +129,57 @@ describe('photo to list', () => {
       ],
       suggestion: 's1',
     })
+  })
+})
+
+describe('the finding card', () => {
+  const loose = task('t1', 'Example task', { areaId: null })
+  const finding = (kind: FindingKind, over: Partial<Finding> = {}): Finding => ({
+    kind,
+    text: 'One example task has no category.',
+    areaId: null,
+    taskId: 't1',
+    value: 7,
+    ...over,
+  })
+
+  it('names the task with no category, and its pick gives it one', async () => {
+    const mock = new MockCore().handle(update, (input) => ({
+      ...loose,
+      areaId: input.area ?? null,
+    }))
+    const { container } = show(
+      mock,
+      <FindingCard finding={finding('loose')} areas={[home]} tasks={[loose]} day="2026-03-02" />,
+    )
+    expect(container.querySelector('[data-finding-task="t1"]')?.textContent).toBe('Example task')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Give it a category' }), {
+      target: { value: 'a1' },
+    })
+    await screen.findByText('"Example task" is in Home now.')
+    expect(mock.calls).toContainEqual({ action: 'todo.update', input: { id: 't1', area: 'a1' } })
+  })
+
+  it('gives every kind that asks its control, and the rest only Not useful', () => {
+    // One task with no category (the "no category" finding's), one in Home (a quiet area's).
+    const tasks = [loose, task('t2', 'Second example')]
+    const asking = FINDING_KINDS.filter((k) => FINDING_BUTTON[k] !== null)
+    expect(asking).toEqual(['drift', 'repeats', 'quiet', 'choppy', 'loose'])
+    for (const kind of FINDING_KINDS) {
+      const f = finding(kind, { areaId: kind === 'loose' ? null : 'a1' })
+      const { unmount } = show(
+        new MockCore(),
+        <FindingCard finding={f} areas={[home]} tasks={tasks} day="2026-03-02" />,
+      )
+      const words = FINDING_BUTTON[kind]?.(f) ?? null
+      const names = [...screen.queryAllByRole('button'), ...screen.queryAllByRole('combobox')].map(
+        (el) => el.getAttribute('aria-label') ?? el.textContent,
+      )
+      if (words === null) expect(names, kind).toEqual(['Not useful'])
+      else expect(names, kind).toContain(words)
+      expect(names, kind).toContain('Not useful')
+      unmount()
+      client?.close()
+    }
   })
 })
