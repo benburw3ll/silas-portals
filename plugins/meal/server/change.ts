@@ -5,7 +5,8 @@
 // folder may also be named "Folder: text". A food or pin named by its `id` (the widget's way) is
 // that one or none: no part matches, so a stale view can't hit another. The changes apply in
 // order to a copy, so one bad change saves none. `add_group`, `remove_group` and `group` are the
-// folder ops' old names.
+// folder ops' old names. `set_optional` writes or drops the word "optional" in a food's text, which
+// is what makes a food optional (#1121).
 import { ActionError } from '@silas/sdk'
 import type { z } from 'zod'
 import { PINS, type changePlan } from '../contract.ts'
@@ -114,6 +115,24 @@ function scheduleOf(change: Change, today: string): Omit<PlanPin, 'id' | 'name'>
   throw new ActionError('invalid_change', `${change.op} needs days or everyDays.`, 400)
 }
 
+/** What makes a food optional (week.ts `optionalItem`): the word anywhere in its text. */
+const OPTIONAL = /optional/i
+
+/** A food's text made optional (#1121): "Rice (1 cup)" as "Rice (1 cup, optional)". */
+export const withOptional = (text: string): string =>
+  text.endsWith(')') ? `${text.slice(0, -1)}, optional)` : `${text} (optional)`
+
+/** A food's text with the word "optional" taken out (#1121), with what held it. */
+export const withoutOptional = (text: string): string =>
+  text
+    .replace(/\s*\(\s*optional\s*\)/gi, '')
+    .replace(/\s*,\s*optional\b/gi, '')
+    .replace(/\boptional\s*,\s*/gi, '')
+    .replace(/\s*[-–—:]?\s*\boptional\b\s*[-–—:]?\s*/gi, ' ')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+
 /** One change in words, from its input alone (#1117): every name and number it holds, op aside. */
 function changeWords(c: Change): string {
   const name = c.item ?? c.id ?? ''
@@ -149,6 +168,8 @@ function changeWords(c: Change): string {
       return `Remove the pin ${name}`
     case 'reschedule_pin':
       return `Move ${name} to be due${schedule}`
+    case 'set_optional':
+      return `Make ${name} ${c.optional === false ? 'required' : 'optional'}`
   }
 }
 
@@ -333,6 +354,35 @@ export function applyChanges(
         const schedule = scheduleOf(change, today)
         plan.pins = plan.pins.map((x) => (x === p ? { id: p.id, name: p.name, ...schedule } : x))
         return `${p.name} is now due ${when(schedule)}`
+      }
+      case 'set_optional': {
+        // A food is optional by the word in its text (v0.1's rule), so the op writes or drops it;
+        // the food keeps its id, and its ticks with it (#1121).
+        const f = food(change)
+        const want = need(change, 'optional')
+        const byFolder = f.folder !== undefined && OPTIONAL.test(f.folder)
+        if (want && byFolder) return `${f.text} is already optional: its folder makes it so`
+        if (!want && byFolder) {
+          throw new ActionError(
+            'optional_folder',
+            `${f.text} is in the folder ${f.folder ?? ''}, which makes every food in it optional. Move it out of that folder to make it required.`,
+            409,
+          )
+        }
+        if (OPTIONAL.test(f.text) === want) {
+          return `${f.text} is already ${want ? 'optional' : 'required'}`
+        }
+        const text = want ? withOptional(f.text) : withoutOptional(f.text)
+        if (text === '' || OPTIONAL.test(text) !== want) {
+          throw new ActionError(
+            'cant_change',
+            `Couldn't make ${f.text} ${want ? 'optional' : 'required'} by its words: rename it instead.`,
+            409,
+          )
+        }
+        refuseTwin(f.folder, text, f)
+        f.text = text
+        return `made ${text} ${want ? 'optional' : 'required'}`
       }
     }
   }

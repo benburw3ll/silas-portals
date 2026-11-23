@@ -159,6 +159,7 @@ export const CHANGE_OPS = [
   'add_pin',
   'remove_pin',
   'reschedule_pin',
+  'set_optional',
 ] as const
 
 const Name = z.string().min(1).max(200)
@@ -167,7 +168,7 @@ export const changePlan = defineAction({
   name: 'meal.change_plan',
   label: 'Change the meal plan',
   description:
-    'Meal plan: change the plan itself, one or more changes saved together (all or none). Name a food by its text as meal_plan shows it, or "Folder: text" for one in a folder, and a pin or a folder by its name; a distinctive part is enough when only one matches. A food or pin may be named by its id (as meal_today gives it) in place of item, which matches that one only. Fields per op: add_item (text; folder to put it in a folder, else it goes on the list), remove_item (item), rename_item (item, text: the new text, amount included), move_item (item; folder to move it into a folder, none to take it out of its folder), add_folder (folder: any name but "Pins", the heading of the pins), rename_folder (folder, text: the new name), remove_folder (folder: its foods stay on the list), set_split (split: the training split\'s day names in order), add_pin (text, then days or everyDays, counted from today), remove_pin (item), reschedule_pin (item, then days or everyDays, counted from today). add_group and remove_group mean add_folder and remove_folder, and group means folder. A swap is a rename_item. Returns a one-line summary.',
+    'Meal plan: change the plan itself, one or more changes saved together (all or none). Name a food by its text as meal_plan shows it, or "Folder: text" for one in a folder, and a pin or a folder by its name; a distinctive part is enough when only one matches. A food or pin may be named by its id (as meal_today gives it) in place of item, which matches that one only. Fields per op: add_item (text; folder to put it in a folder, else it goes on the list), remove_item (item), rename_item (item, text: the new text, amount included), move_item (item; folder to move it into a folder, none to take it out of its folder), add_folder (folder: any name but "Pins", the heading of the pins), rename_folder (folder, text: the new name), remove_folder (folder: its foods stay on the list), set_split (split: the training split\'s day names in order), add_pin (text, then days or everyDays, counted from today), remove_pin (item), reschedule_pin (item, then days or everyDays, counted from today), set_optional (item, optional: true to make a food optional, so it no longer counts toward the day being done, or false to make it required). add_group and remove_group mean add_folder and remove_folder, and group means folder. A swap is a rename_item. Returns a one-line summary.',
   input: z.object({
     changes: z
       .array(
@@ -185,6 +186,10 @@ export const changePlan = defineAction({
           split: z.array(Name).min(1).max(14).optional().describe('The training split, in order'),
           days: z.array(Day).min(1).max(7).optional().describe('Weekdays a pin is due'),
           everyDays: z.int().min(1).max(365).optional().describe('A pin due every so many days'),
+          optional: z
+            .boolean()
+            .optional()
+            .describe('For set_optional: true makes the food optional, false makes it required'),
         }),
       )
       .min(1)

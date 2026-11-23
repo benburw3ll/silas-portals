@@ -216,6 +216,41 @@ describe('the list of foods (ADR-0043)', () => {
     }
   })
 
+  it('makes a food optional and required again, and an optional one leaves the day’s count (#1121)', async () => {
+    const s = await setup()
+    // Wednesday's due items that count: Oats, Eggs, Chicken, Rice and Vitamin D; Rice and
+    // Vitamin D are ticked, and Greens is optional already.
+    const line = async () => await s.plugin.knows?.dailyLine('2026-03-04', s.make().ctx)
+    expect(await line()).toBe('2 of 5 meal items checked off.')
+    const change = async (item: string, optional: boolean) =>
+      await s.run('meal.change_plan', { changes: [{ op: 'set_optional', item, optional }] })
+    expect(await change('Rice', true)).toMatchObject({
+      result: 'Made Rice (1 cup, optional) optional.',
+    })
+    const d = await s.dash()
+    expect(row(d, 'Rice (1 cup, optional)')).toMatchObject({ folder: 'Meal 2', optional: true })
+    // Its tick stays with it, but an optional food no longer counts toward the day.
+    expect(cell(d, 'Rice (1 cup, optional)', 'Wed')).toMatchObject({ done: true })
+    expect(await line()).toBe('1 of 4 meal items checked off.')
+    expect(await change('Rice', true)).toMatchObject({
+      result: 'Rice (1 cup, optional) is already optional.',
+    })
+    expect(await change('Greens', false)).toMatchObject({ result: 'Made Greens required.' })
+    expect(await change('Rice', false)).toMatchObject({ result: 'Made Rice (1 cup) required.' })
+    expect(row(await s.dash(), 'Rice (1 cup)').optional).toBe(false)
+    expect(await line()).toBe('2 of 6 meal items checked off.')
+    // An unknown food is a plain error that names only the plan's foods.
+    await expect(change('Nothing like it', true)).rejects.toThrow(
+      /^No food matching "Nothing like it"\. The plan has: /,
+    )
+    // The held call in words (#1117).
+    const a = s.action('meal.change_plan')
+    const input = { changes: [{ op: 'set_optional', item: 'Oats', optional: true }] }
+    expect(await a.describe?.(a.contract.input.parse(input), s.make().ctx)).toBe(
+      'Make Oats optional',
+    )
+  })
+
   it('says each held change in words, with every name it holds (#1117)', async () => {
     const s = await setup()
     const line = async (name: string, input: object) => {
