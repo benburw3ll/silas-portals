@@ -164,6 +164,24 @@
   font-size: 0.85em;
 }
 
+/* A command's result, with its close control at the top right as the chat's head has (#991). */
+.result {
+  position: relative;
+  padding-right: 34px;
+}
+
+.resultClose {
+  position: absolute;
+  top: 2px;
+  right: 0;
+}
+
+/* A draft folded to one line while the prompt does not have the keyboard (#991). */
+.more {
+  flex: none;
+  color: var(--wb-text-muted);
+}
+
 .reply {
   padding: 6px 2px 0;
 }

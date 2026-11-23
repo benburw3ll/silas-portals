@@ -19,14 +19,17 @@
 //   tells the page where its two parts are with two CSS variables (the gap between them, and
 //   how far the upper one starts from the left); the page still asks only through its title.
 // - The focus: only the owner's click in it, its hotkey (shortcuts.rs) or the strip's control
-//   (scene.rs, scene_bar) gives it the keyboard; opening it never does, and no page can. Before
-//   the shell gives it the focus it remembers the window that had it; the hotkey again, or
-//   `Prompt (close)`, gives the focus back to that window when it still exists. Losing the focus
-//   changes nothing in it: no shrink, no close.
-// - On top (on_top): on top of every window while it is grown (a list or a result is open, even
-//   after the owner went elsewhere) or while it has the focus, so a prompt focused from an app
-//   that covers the console is seen; otherwise at the bottom with the scene's windows. The shell
-//   hears its activation from Windows (win/subclass.rs, watch_activation), never from the page.
+//   (scene.rs, scene_bar) gives it the keyboard; opening it never does, and no page can. It
+//   remembers the window that had the foreground before it, however it got the keyboard (#990:
+//   for a click, the window the foreground hook heard last, win/subclass.rs before_watched); the
+//   hotkey again, or `Prompt (close)`, gives the focus back to that window when it still exists.
+//   Losing the focus changes nothing in it: no shrink, no close.
+// - On top (on_top, ADR-0049 decision 1 as narrowed by #991): on top of every window only while
+//   it has the focus, so a prompt focused from an app that covers the console is seen. Grown
+//   without it (a list or a result left open), it is held directly above the scene's windows,
+//   under every app, whichever window has the foreground; the row without it is at the bottom
+//   with the scene's windows. The shell hears its activation from Windows (win/subclass.rs,
+//   watch_activation), never from the page.
 // - A tool window pinned at the bottom with the scene's windows (win/subclass.rs): out of the
 //   taskbar and Alt+Tab, undecorated, not resizable, opaque in the console's colour until its page
 //   paints. It is not owned by the scene window as the bodies are: Windows keeps an owned window's
@@ -35,20 +38,21 @@
 //   row it overlaps no scene window (the console's region leaves its rect out), so it needs no
 //   owner to be seen.
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, Webview, WebviewUrl, WebviewWindow,
 };
 
 use crate::core_api::Core;
+use crate::layout::Monitor;
 use crate::layout::scene::console::{
     PANEL_W, PROMPT_ABOVE_MAX, PROMPT_H, PROMPT_ROW_MAX, prompt_grown, prompt_region,
 };
-use crate::layout::scene::{scene_physical, scene_work};
+use crate::layout::scene::{LRect, scene_physical, scene_work};
 use crate::log::{error, info, warn};
 use crate::scene;
-use crate::win::{self, Hwnd};
+use crate::win::{self, Hwnd, monitors};
 use crate::windows;
 
 pub const BAR: &str = "bar";
@@ -72,43 +76,122 @@ static FOCUSED: AtomicBool = AtomicBool::new(false);
 /// The window that had the foreground when the shell gave the prompt the focus, else 0.
 static BEFORE: AtomicIsize = AtomicIsize::new(0);
 
-/// Whether the prompt is on top of every window: while it is grown or has the focus. A grown
-/// prompt that loses the focus stays on top (its result is still open); the row without the focus
-/// is at the bottom with the scene's windows.
-fn on_top(grown: bool, focused: bool) -> bool {
-    grown || focused
+/// Where the prompt is in the z-order (on_top).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum Place {
+    /// On top of every window: it has the keyboard.
+    Top,
+    /// Directly above the scene's windows and under every app (#991): grown, without the
+    /// keyboard, so what it has open stays over the console and never covers another app.
+    OverScene,
+    /// At the bottom with the scene's windows: the row without the keyboard.
+    Bottom,
+}
+
+/// Where the prompt goes for its height and whether it has the keyboard (ADR-0049, decision 1,
+/// as narrowed by #991): on top of every window only while it has the keyboard.
+fn on_top(grown: bool, focused: bool) -> Place {
+    match (focused, grown) {
+        (true, _) => Place::Top,
+        (false, true) => Place::OverScene,
+        (false, false) => Place::Bottom,
+    }
 }
 
 fn grown() -> bool {
     ROW_H.load(Ordering::SeqCst) > ROW || ABOVE.load(Ordering::SeqCst) > 0
 }
 
-/// Puts the window on top or at the bottom as on_top says for `focused` and its height now. Main
-/// thread.
+/// Puts the window where on_top says for `focused` and its height now. Main thread.
 fn settle(h: Hwnd, focused: bool) {
-    let top = on_top(grown(), focused);
-    if !win::subclass::lift(h, top) {
-        warn!(
-            "the prompt: could not {}",
-            if top { "lift it on top" } else { "let it down" }
-        );
+    let (took, what) = match on_top(grown(), focused) {
+        Place::Top => (win::subclass::lift(h, true), "lift it on top"),
+        Place::OverScene => (win::subclass::hold_over(h), "hold it over the console"),
+        Place::Bottom => (win::subclass::lift(h, false), "let it down"),
+    };
+    if !took {
+        warn!("the prompt: could not {what}");
     }
 }
 
 /// The prompt became the active window or stopped being it (win/subclass.rs hears it, on the main
-/// thread): on top while it has the focus, and down again with it unless it is grown. Leaving
-/// also forgets the window the shell gave it the focus from, so a click back into it and
-/// `Prompt (close)` never send the keyboard somewhere stale. Nothing in the window changes.
+/// thread): on top while it has the focus; without it, over the console while it is grown, else
+/// at the bottom. Gaining it by the owner's click, which the shell never saw, remembers the
+/// window that had the foreground before (#990), so `Prompt (close)` gives the keyboard back to
+/// it. Leaving forgets that window, so a click back into it and `Prompt (close)` never send the
+/// keyboard somewhere stale. Nothing in the window changes.
 fn activated(h: Hwnd, active: bool) {
     FOCUSED.store(active, Ordering::SeqCst);
-    if !active {
+    if active {
+        let had = win::subclass::before_watched();
+        if had != 0 && had != h {
+            let _ = BEFORE.compare_exchange(0, had, Ordering::SeqCst, Ordering::SeqCst);
+        }
+    } else {
         BEFORE.store(0, Ordering::SeqCst);
+    }
+    // A lone prompt is there only while it has the keyboard (#1043).
+    if !active
+        && LONE.load(Ordering::SeqCst)
+        && let Some(app) = APP.get()
+    {
+        let app = app.clone();
+        std::thread::spawn(move || close(&app));
     }
     settle(h, active);
 }
 
 fn one() -> MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The prompt is open on its own (#1043): there is no console on the desktop (a fall back, or the
+/// scene off), so the prompt's keys opened it as a window of its own, on the monitor the cursor
+/// was on (LONE_AT). It closes, its token with it, on Escape with nothing open, on the keys
+/// again, and when it loses the keyboard.
+static LONE: AtomicBool = AtomicBool::new(false);
+static LONE_AT: Mutex<Option<Monitor>> = Mutex::new(None);
+/// The app, for a lone prompt's activation (which hears only its window) to close it.
+static APP: OnceLock<AppHandle> = OnceLock::new();
+/// A lone prompt's room on its monitor, in logical px: its row's bottom above the work area's
+/// foot, the least left over its top, and the least at each side.
+const LONE_FOOT: f64 = 96.0;
+const LONE_TOP: f64 = 16.0;
+const LONE_SIDE: f64 = 16.0;
+
+/// A lone prompt's window (#1043) on a work area (scene_work's space): the console's prompt
+/// width at most, centred, its row's bottom LONE_FOOT above the foot, and what is open above the
+/// row growing upward to LONE_TOP under the work area's top at most. One rectangle: with no
+/// strip to leave alone, it needs no region.
+fn lone_window(work: &LRect, row_h: f64, above: f64) -> LRect {
+    let width = PANEL_W.min(work.width - 2.0 * LONE_SIDE).max(1.0);
+    let bottom = (work.bottom() - LONE_FOOT).max(work.y + PROMPT_H);
+    let row_h = row_h.clamp(PROMPT_H, PROMPT_ROW_MAX);
+    let tallest = (bottom - (work.y + LONE_TOP)).max(PROMPT_H);
+    let height = (row_h + above.clamp(0.0, PROMPT_ABOVE_MAX)).min(tallest);
+    LRect {
+        x: work.x + (work.width - width) / 2.0,
+        y: bottom - height,
+        width,
+        height,
+    }
+}
+
+/// The monitor a lone prompt opens on: the one under the cursor, else the primary one.
+fn lone_monitor(app: &AppHandle) -> Option<Monitor> {
+    let ms = monitors::all();
+    let under = app.cursor_position().ok().and_then(|p| {
+        let (x, y) = (p.x.round() as i32, p.y.round() as i32);
+        ms.iter()
+            .find(|m| {
+                let b = m.bounds;
+                x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
+            })
+            .cloned()
+    });
+    under
+        .or_else(|| ms.iter().find(|m| m.primary).cloned())
+        .or_else(|| ms.first().cloned())
 }
 
 /// What the page's title asks of its window.
@@ -160,6 +243,10 @@ fn ask(title: &str) -> Ask {
 /// closed, its token with it, when the scene does not want it.
 pub fn reconcile(app: &AppHandle, wanted: bool) {
     let _one = one();
+    // The console is back: a lone prompt (#1043) gives way to the docked one.
+    if wanted && LONE.load(Ordering::SeqCst) {
+        close_now(app);
+    }
     match (app.get_webview_window(BAR), wanted) {
         (Some(_), false) => close_now(app),
         (Some(w), true) => place(app, &w),
@@ -207,11 +294,64 @@ fn open(app: &AppHandle) -> Result<(), String> {
     // Alt+F4 never closes it behind the shell's back.
     scene::guard_close(&w);
     place(app, &w);
-    if !windows::hidden(app) {
+    // A lone prompt shows whatever the scene's hotkey last did: there is no scene to hide.
+    if LONE.load(Ordering::SeqCst) || !windows::hidden(app) {
         win::subclass::show_no_activate(h);
     }
     info!("the prompt opened");
     Ok(())
+}
+
+/// The prompt's keys with no console (#1043): the prompt opens on its own on the monitor the
+/// cursor is on, under a fresh token with only the `commands` scope (open), with the keyboard.
+/// Not on the main thread.
+fn open_lone(app: &AppHandle) {
+    let _one = one();
+    if app.get_webview_window(BAR).is_some() {
+        return;
+    }
+    let Some(m) = lone_monitor(app) else {
+        warn!("the prompt's keys: no monitor to open the prompt on");
+        return;
+    };
+    *LONE_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(m);
+    let _ = APP.set(app.clone());
+    LONE.store(true, Ordering::SeqCst);
+    if let Err(e) = open(app) {
+        LONE.store(false, Ordering::SeqCst);
+        warn!("the prompt could not open on its own: {e}");
+        return;
+    }
+    info!("the prompt opened on its own: there is no console");
+    if let Some(w) = app.get_webview_window(BAR) {
+        let _ = app.run_on_main_thread(move || take(&w));
+    }
+}
+
+/// Where a lone prompt goes (#1043): lone_window on its monitor, one rectangle with no region.
+fn place_lone(app: &AppHandle, w: &WebviewWindow) {
+    let Some(m) = LONE_AT.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+        return;
+    };
+    let row_h = f64::from(ROW_H.load(Ordering::SeqCst));
+    let above = f64::from(ABOVE.load(Ordering::SeqCst));
+    let r = scene_physical(&m, &lone_window(&scene_work(&m), row_h, above));
+    let size = PhysicalSize::new(r.width.max(1) as u32, r.height.max(1) as u32);
+    if w.outer_size().is_ok_and(|s| s.height > size.height) {
+        let _ = w.set_size(size);
+    }
+    let _ = w.set_position(PhysicalPosition::new(r.x, r.y));
+    let _ = w.set_size(size);
+    let h = windows::hwnd(w);
+    let _ = app.run_on_main_thread(move || {
+        if !win::region::clear(h) {
+            warn!("the prompt: could not clear its window region");
+        }
+    });
+    let _ = w.eval(
+        "document.documentElement.style.setProperty('--prompt-hole','0px');\
+         document.documentElement.style.setProperty('--prompt-left','0px')",
+    );
 }
 
 fn build(app: &AppHandle, core: &Core, token: &str) -> Result<WebviewWindow, String> {
@@ -242,6 +382,10 @@ fn build(app: &AppHandle, core: &Core, token: &str) -> Result<WebviewWindow, Str
 /// monitor of another scale. The region follows on the main thread, and the page is told where
 /// its two parts are. Any thread; scene.rs calls it again whenever the console opens or closes.
 fn place(app: &AppHandle, w: &WebviewWindow) {
+    if LONE.load(Ordering::SeqCst) {
+        place_lone(app, w);
+        return;
+    }
     let Some((m, console)) = scene::prompt_place(app) else {
         return;
     };
@@ -291,6 +435,15 @@ fn asked(w: &WebviewWindow, title: &str) {
     let a = app.clone();
     let _ = app.run_on_main_thread(move || {
         let h = windows::hwnd(&w);
+        // Escape with nothing open above the row closes a lone prompt (#1043); with something
+        // open it closes only that, and the prompt keeps the keyboard.
+        let lone_close =
+            ask == Ask::Close && LONE.load(Ordering::SeqCst) && ABOVE.load(Ordering::SeqCst) == 0;
+        if lone_close {
+            give_back(&w);
+            std::thread::spawn(move || close(&a));
+            return;
+        }
         let focused = FOCUSED.load(Ordering::SeqCst);
         let changed = ROW_H.swap(row, Ordering::SeqCst) != row;
         if (ABOVE.swap(above, Ordering::SeqCst) != above) || changed {
@@ -304,7 +457,7 @@ fn asked(w: &WebviewWindow, title: &str) {
                 settle(h, focused);
             }
         }
-        if ask == Ask::Close && win::focus::foreground() == h {
+        if ask == Ask::Close && win::focus::foreground() == h && !LONE.load(Ordering::SeqCst) {
             give_back(&w);
         }
     });
@@ -312,12 +465,26 @@ fn asked(w: &WebviewWindow, title: &str) {
 
 /// The prompt's hotkey (shortcuts.rs): gives the prompt the keyboard, showing the scene's windows
 /// first when they are hidden; pressed while the prompt has it, gives it back to the window that
-/// had it. With no prompt (the scene is not open) it does nothing. Any thread.
+/// had it. With no console (a fall back, or the scene off) it opens the prompt on its own, and
+/// pressed again closes that (#1043). Any thread.
 pub fn hotkey(app: &AppHandle) {
     let Some(w) = app.get_webview_window(BAR) else {
-        info!("the prompt's keys: there is no prompt while the scene is not open");
+        if scene::wants_prompt(app) {
+            info!("the prompt's keys: the prompt opens with the scene's windows");
+            return;
+        }
+        let app = app.clone();
+        std::thread::spawn(move || open_lone(&app));
         return;
     };
+    if LONE.load(Ordering::SeqCst) {
+        let (app, a) = (app.clone(), app.clone());
+        let _ = app.run_on_main_thread(move || {
+            give_back(&w);
+            std::thread::spawn(move || close(&a));
+        });
+        return;
+    }
     if windows::hidden(app) {
         windows::toggle_widgets(app);
     }
@@ -392,13 +559,18 @@ pub fn close(app: &AppHandle) {
 }
 
 fn close_now(app: &AppHandle) {
+    // Forgotten even when the window is gone already (a core restart closes every window by
+    // itself), so a docked prompt opened after a lone one is never placed or closed as lone.
+    // ONE is held, so this never clears a lone prompt that is still opening.
+    BEFORE.store(0, Ordering::SeqCst);
+    LONE.store(false, Ordering::SeqCst);
+    *LONE_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let Some(w) = app.get_webview_window(BAR) else {
         return;
     };
     let revoked = windows::close_revoking(app, &[BAR.to_string()], || {
         windows::close_and_wait(app, vec![w]);
     });
-    BEFORE.store(0, Ordering::SeqCst);
     if app.get_webview_window(BAR).is_some() {
         error!(
             "the prompt did not close ({})",
@@ -469,14 +641,14 @@ mod tests {
     }
 
     #[test]
-    fn the_prompt_is_on_top_while_it_is_grown_or_has_the_focus_and_at_the_bottom_otherwise() {
+    fn the_prompt_is_on_top_only_with_the_focus_and_over_the_console_while_grown() {
         // Focused from the hotkey, the strip or a click: on top, row or grown.
-        assert!(on_top(false, true));
-        assert!(on_top(true, true));
-        // Grown and left (a result is open): still on top.
-        assert!(on_top(true, false));
+        assert_eq!(on_top(false, true), Place::Top);
+        assert_eq!(on_top(true, true), Place::Top);
+        // Grown and left (a result is open): over the console, under every app.
+        assert_eq!(on_top(true, false), Place::OverScene);
         // The row with the focus elsewhere: at the bottom with the scene's windows.
-        assert!(!on_top(false, false));
+        assert_eq!(on_top(false, false), Place::Bottom);
     }
 
     #[test]
@@ -485,5 +657,42 @@ mod tests {
             serde_json::from_str(include_str!("../capabilities/bar.json")).unwrap();
         assert_eq!(cap["windows"], serde_json::json!([BAR]));
         assert_eq!(cap["permissions"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn a_prompt_with_no_console_is_the_rows_size_centred_near_the_foot_and_grows_upward() {
+        let work = LRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1040.0,
+        };
+        // The row: the console's prompt width, centred, its bottom LONE_FOOT above the foot.
+        let row = lone_window(&work, PROMPT_H, 0.0);
+        assert_eq!(row.width, PANEL_W);
+        assert_eq!(row.x, (1920.0 - PANEL_W) / 2.0);
+        assert_eq!(row.height, PROMPT_H);
+        assert_eq!(row.bottom(), 1040.0 - LONE_FOOT);
+        // A draft and a reply grow it upward from the same bottom edge.
+        let grown = lone_window(&work, 84.0, 300.0);
+        assert_eq!((grown.height, grown.bottom()), (384.0, row.bottom()));
+        // The chat grows to LONE_TOP under the work area's top at most.
+        let chat = lone_window(&work, PROMPT_H, PROMPT_ABOVE_MAX);
+        assert_eq!((chat.y, chat.bottom()), (LONE_TOP, row.bottom()));
+        // A narrow monitor: the width leaves LONE_SIDE at each side.
+        let narrow = LRect {
+            width: 600.0,
+            ..work
+        };
+        let r = lone_window(&narrow, PROMPT_H, 0.0);
+        assert_eq!((r.x, r.width), (LONE_SIDE, 600.0 - 2.0 * LONE_SIDE));
+        // A monitor's own space need not start at 0, 0.
+        let off = LRect {
+            x: 100.0,
+            y: 50.0,
+            ..work
+        };
+        let r = lone_window(&off, PROMPT_H, 0.0);
+        assert_eq!((r.x, r.bottom()), (100.0 + row.x, 50.0 + row.bottom()));
     }
 }

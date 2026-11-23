@@ -1,8 +1,8 @@
 // The finding box (#505). The finding hotkey (shortcuts.rs: core's `hotkeys.finding`,
 // Super+Shift+F unless the owner picks others) first captures the Silas Portals desktop windows
-// that are showing (win/capture.rs): the scene window, the widget windows (a focus view is one) and
-// the slot windows, taken by their own handles, never the hub, the prompt or the box, never
-// another app's window, never the monitor. The capture covers the gate monitor's work area (with
+// that are showing (win/capture.rs): the scene window, the widget windows (a focus view is one),
+// the slot windows and the prompt (#1044), taken by their own handles, never the hub or the box,
+// never another app's window, never the monitor. The capture covers the gate monitor's work area (with
 // no scene, the monitor holding most of the widgets) with everything else transparent. Then it
 // opens a small window on finding.html, with no core token: Enter sends the line to
 // `finding_save`, the window's one command, which posts it with the capture to POST /v1/findings
@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WindowEvent};
 
+use crate::bar::BAR;
 use crate::layout::{Monitor, Rect};
 use crate::log::{error, info, warn};
 use crate::scene::{SCENE, SLOT_PREFIX};
@@ -156,14 +157,23 @@ fn build(app: &AppHandle, n: u64) -> Result<WebviewWindow, String> {
     Ok(w)
 }
 
-/// This shell's own desktop windows that show: the scene, the widgets and the slots. Never the
-/// hub, the prompt or the box.
+/// Whether a window is one of the desktop's own that a capture draws: the scene, the widgets, the
+/// slots and the prompt (#1044: what it has open, a plan, a reply or the chat, is what a finding
+/// is often about). Never the hub or the box.
+fn is_own(label: &str) -> bool {
+    label == SCENE
+        || label == BAR
+        || label.starts_with(WIDGET_PREFIX)
+        || label.starts_with(SLOT_PREFIX)
+}
+
+/// This shell's own desktop windows that show (is_own). The capture draws each where it is, in
+/// the z-order, and only inside its window region: a grown prompt over the console's tiles, and
+/// the strip between its two parts the console's.
 fn own_windows(app: &AppHandle) -> Vec<WebviewWindow> {
     app.webview_windows()
         .into_iter()
-        .filter(|(label, _)| {
-            label == SCENE || label.starts_with(WIDGET_PREFIX) || label.starts_with(SLOT_PREFIX)
-        })
+        .filter(|(label, _)| is_own(label))
         .map(|(_, w)| w)
         .filter(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true))
         .collect()
@@ -401,6 +411,16 @@ mod tests {
         ];
         assert_eq!(area_for(&widgets, &ms), Some(ms[1].work));
         assert_eq!(area_for(&[], &ms), None);
+    }
+
+    #[test]
+    fn the_capture_keeps_the_prompt_and_still_leaves_out_the_hub_and_the_box() {
+        for own in [SCENE, BAR, "w-zorb", "s-1"] {
+            assert!(is_own(own), "{own}");
+        }
+        for other in [crate::windows::HUB, FINDING, "main", ""] {
+            assert!(!is_own(other), "{other}");
+        }
     }
 
     #[test]

@@ -1,8 +1,8 @@
 // The prompt (#974, #976, #1001; ADR-0049, ADR-0050): the command bar as a row at the console's
 // foot, always there. One text area that grows from one line to six. A line that starts with a
 // slash lists the running portals' commands that match its first word (name, then description;
-// prefix, then substring), and Enter runs the picked one with the rest of the line as its arg:
-// never AI. Its reply shows above the row and never joins the chat.
+// prefix, then substring; a description only while the line is that one word, #1071), and Enter
+// runs the picked one with the rest of the line as its arg: never AI. Its reply shows above the row and never joins the chat.
 //
 // Any other line goes to Silas on Enter, under the caps; Shift+Enter is a new line. It opens the
 // chat: a thread above the row, oldest at the top, with what the owner said and what Silas
@@ -112,17 +112,24 @@ export interface BarShell {
   close(): void
 }
 
-/** The commands matching the line's first word: name, then description; prefix, then substring. */
+/**
+ * The commands matching the line's first word: name, then description; prefix, then substring.
+ * A description match is for browsing, so it counts only while the line is that one word: once
+ * the line has a second, only a name matches (#1071), and a sentence never runs a command it
+ * did not name.
+ */
 export function matching(commands: readonly Command[], line: string): Command[] {
-  const first = line.trim().split(/\s+/)[0] ?? ''
+  const [first = '', ...rest] = line.trim().split(/\s+/)
   const word = first.replace(/^\//, '').toLowerCase()
   // A bare slash lists every command, in core's order (#831); an empty line lists none.
   if (word === '') return first === '/' ? [...commands] : []
+  const browsing = rest.length === 0
   const rank = ({ command, description }: Command): number => {
     const about = description.toLowerCase()
     if (command === word) return 0
     if (command.startsWith(word)) return 1
     if (command.includes(word)) return 2
+    if (!browsing) return -1
     if (about.startsWith(word)) return 3
     return about.includes(word) ? 4 : -1
   }
@@ -210,6 +217,12 @@ export function Bar({ shell }: { shell: BarShell }) {
   const [chatError, setChatError] = useState<string | null>(null)
   /** "New chat" with a plan open asks once before it forgets. */
   const [confirmNew, setConfirmNew] = useState(false)
+  /**
+   * The window has the keyboard, as its focus and blur say (#991). Without it a draft of more
+   * than one line folds to one, so a prompt the owner left covers as little as it can.
+   */
+  const [hasKeys, setHasKeys] = useState(true)
+  const folded = !hasKeys && line.includes('\n')
   const field = useRef<HTMLTextAreaElement>(null)
   const rows = useRef<HTMLUListElement>(null)
   const inner = useRef<HTMLDivElement>(null)
@@ -217,6 +230,13 @@ export function Bar({ shell }: { shell: BarShell }) {
   const log = useRef<HTMLDivElement>(null)
   const pinned = useRef<HTMLDivElement>(null)
   const asked = useRef<string | undefined>(undefined)
+  /**
+   * Where the pointer was on the screen at the page's last mouse event, null before the first
+   * (#988). A row is picked only by a pointer that moved on the screen: when the window grows
+   * upward under a still cursor, WebView2 reports a move at new client coordinates over the row
+   * now under it, at the same screen position.
+   */
+  const pointer = useRef<{ x: number; y: number } | null>(null)
   const keys = useRef(0)
   const seeded = useRef(false)
   const nextKey = () => ++keys.current
@@ -263,17 +283,25 @@ export function Bar({ shell }: { shell: BarShell }) {
     }
   }, [picked, matches])
 
-  // The field is as tall as its text, from one line to six; past that it scrolls.
+  // The field is as tall as its text, from one line to six; past that it scrolls. A folded draft
+  // is one line, at its start; nothing of it is lost, and it opens again with the keyboard.
   useLayoutEffect(() => {
     const el = field.current
     if (el === null) return
+    if (folded) {
+      el.style.height = `${String(FIELD_MIN)}px`
+      el.style.overflowY = 'hidden'
+      el.scrollTop = 0
+      setFieldH(FIELD_MIN)
+      return
+    }
     el.style.height = 'auto'
     const wanted = el.scrollHeight + FIELD_BORDER
     const h = Math.min(Math.max(wanted, FIELD_MIN), FIELD_MAX)
     el.style.height = `${String(h)}px`
     el.style.overflowY = wanted > FIELD_MAX ? 'auto' : 'hidden'
     setFieldH(h)
-  }, [line])
+  }, [line, folded])
 
   // The page says what it needs: its row as tall as the field, and what is above it as tall as
   // its content. Measured after every render: a result's height is its content's, and the
@@ -305,14 +333,20 @@ export function Bar({ shell }: { shell: BarShell }) {
   }, [chatShown, entries.length, busy, chatError])
 
   // The window got the keyboard (the owner's click, the hotkey, the strip's control): typing
-  // goes to the field.
+  // goes to the field. Losing it folds a long draft (#991); the page never takes it back itself.
   useEffect(() => {
     const onFocus = () => {
+      setHasKeys(true)
       if (document.activeElement === document.body) field.current?.focus()
     }
+    const onBlur = () => {
+      setHasKeys(false)
+    }
     window.addEventListener('focus', onFocus)
+    window.addEventListener('blur', onBlur)
     return () => {
       window.removeEventListener('focus', onFocus)
+      window.removeEventListener('blur', onBlur)
     }
   }, [])
 
@@ -503,10 +537,13 @@ export function Bar({ shell }: { shell: BarShell }) {
             // The description is cut to one line: the whole of it on hover (#882).
             title={c.description}
             // A click runs the row as Enter runs the picked one (#831); the field keeps the keys.
-            // Only a mouse that moves picks a row: when the arrows scroll the list under a
-            // still cursor the browser reports the row now under it, and the pick must not
-            // jump there.
-            onMouseMove={() => {
+            // Only a mouse that moves on the screen picks a row: when the arrows scroll the list,
+            // or the window grows, under a still cursor the browser reports the row now under
+            // it, and the pick must not jump there (#988). The page's own handler (below)
+            // keeps the position after this one has compared it.
+            onMouseMove={(e) => {
+              const at = pointer.current
+              if (at === null || (at.x === e.screenX && at.y === e.screenY)) return
               if (picked !== i) setPicked(i)
             }}
             onMouseDown={(e) => {
@@ -528,6 +565,8 @@ export function Bar({ shell }: { shell: BarShell }) {
     above = (
       <Result
         shown={shown}
+        // As Escape closes it, without giving the keyboard anywhere; the line stays.
+        onClose={closeAbove}
         onLoad={() => {
           setLoaded((n) => n + 1)
         }}
@@ -622,7 +661,17 @@ export function Bar({ shell }: { shell: BarShell }) {
   return (
     // The row comes first, so Tab goes from the field up into the chat's boxes; the page draws
     // it at the foot (Bar.module.css).
-    <div className={styles.bar}>
+    <div
+      className={styles.bar}
+      // Where the pointer is on the screen, kept after a row's own handler has compared it
+      // (#988): a press into the field counts, so a list that opens under it picks nothing.
+      onMouseMove={(e) => {
+        pointer.current = { x: e.screenX, y: e.screenY }
+      }}
+      onMouseDown={(e) => {
+        pointer.current = { x: e.screenX, y: e.screenY }
+      }}
+    >
       <div className={styles.row}>
         <textarea
           className={styles.field}
@@ -645,6 +694,11 @@ export function Bar({ shell }: { shell: BarShell }) {
           }}
           onKeyDown={onKey}
         />
+        {folded && (
+          <span className={styles.more} aria-hidden="true">
+            …
+          </span>
+        )}
         {status !== null && (
           <span className={styles.status} role="status" data-offline={offline}>
             {status}
@@ -708,7 +762,37 @@ function ThreadEntry({ entry }: { entry: Entry }) {
   )
 }
 
+/**
+ * A command's result with its close control at the top right (#991), as the chat's head has
+ * one (#1013): the mouse alone puts it away.
+ */
 function Result({
+  shown,
+  onButton,
+  onLoad,
+  onClose,
+}: {
+  shown: Shown
+  onButton: (slash: string) => void
+  onLoad: () => void
+  onClose: () => void
+}) {
+  return (
+    <div className={styles.result}>
+      <ResultBody shown={shown} onButton={onButton} onLoad={onLoad} />
+      <Button
+        className={styles.resultClose}
+        aria-label="Close"
+        title="Close (Esc)"
+        onClick={onClose}
+      >
+        ✕
+      </Button>
+    </div>
+  )
+}
+
+function ResultBody({
   shown,
   onButton,
   onLoad,

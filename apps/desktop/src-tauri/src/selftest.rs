@@ -122,6 +122,7 @@ fn wait_served(label: &str, page: Served) -> bool {
 fn finding_check(app: &AppHandle, user_app: Hwnd) -> Value {
     scene::close_focus_view(app);
     sleep(Duration::from_millis(500));
+    let prompt = finding_prompt_check(app);
     let expected = expected_area(app);
     let opened = finding::open(app);
     let shown = wait_box(app, true);
@@ -138,20 +139,9 @@ fn finding_check(app: &AppHandle, user_app: Hwnd) -> Value {
     // The box shows now: a capture taken now must still not hold it.
     let again = finding::take(app);
     let again = again.png.as_deref().and_then(decode_png);
-    let in_box = |c: &capture::Canvas, a: Rect, b: Rect| -> Vec<u8> {
-        let (x0, y0) = ((b.x - a.x).max(0) as u32, (b.y - a.y).max(0) as u32);
-        let x1 = ((b.x - a.x + b.width).max(0) as u32).min(c.width);
-        let y1 = ((b.y - a.y + b.height).max(0) as u32).min(c.height);
-        (y0..y1)
-            .flat_map(|y| {
-                let at = ((y * c.width + x0) * 4) as usize;
-                c.rgba[at..at + ((x1.saturating_sub(x0)) * 4) as usize].to_vec()
-            })
-            .collect()
-    };
     let box_out = match (area, box_rect, &canvas, &again) {
         (Some(a), Some(b), Some(first), Some(second)) => {
-            in_box(first, a, b) == in_box(second, a, b)
+            pixels_in(first, a, b) == pixels_in(second, a, b)
         }
         _ => false,
     };
@@ -189,7 +179,8 @@ fn finding_check(app: &AppHandle, user_app: Hwnd) -> Value {
     json!({
         "ok": opened.is_ok() && shown.is_some() && size_ok && shows && box_out && refused
             && saved_ok && closed_on_save && dropped_on_save && reopened && closed_on_hotkey
-            && dropped_on_hotkey,
+            && dropped_on_hotkey && prompt["ok"] == true,
+        "prompt": prompt,
         "openError": opened.err(),
         "area": area.map(|a| [a.x, a.y, a.width, a.height]),
         "gateWorkArea": expected.map(|a| [a.x, a.y, a.width, a.height]),
@@ -209,6 +200,64 @@ fn finding_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "captureDroppedOnHotkey": dropped_on_hotkey,
         "focusBackToTheApp": focus_back,
     })
+}
+
+/// The prompt in a finding's capture (#1044): as the row, its rect is drawn in the capture; grown
+/// (`Prompt (312)`), what it has open is drawn too, so the capture differs inside the grown
+/// window's rect from the one taken with the row. Back to the row after.
+fn finding_prompt_check(app: &AppHandle) -> Value {
+    let Some(w) = app.get_webview_window(BAR) else {
+        return json!({ "ok": false, "error": "no prompt window" });
+    };
+    let h = hwnd(&w);
+    let title = |t: &str| {
+        let _ = w.eval(format!("document.title = '{t}'"));
+    };
+    let row = rect_of(h);
+    let as_row = finding::take(app);
+    let row_canvas = as_row.png.as_deref().and_then(decode_png);
+    let shows_row = match (as_row.area, row, &row_canvas) {
+        (Some(a), Some(r), Some(c)) => pixels_in(c, a, r).chunks(4).any(|p| p[3] != 0),
+        _ => false,
+    };
+    title("Prompt (312)");
+    let grew = wait_until(|| {
+        rect_of(h)
+            .zip(row)
+            .is_some_and(|(g, r)| g.height > r.height)
+    });
+    sleep(Duration::from_millis(500));
+    let tall = rect_of(h);
+    let as_grown = finding::take(app);
+    let grown_canvas = as_grown.png.as_deref().and_then(decode_png);
+    let differs = match (as_row.area, tall, &row_canvas, &grown_canvas) {
+        (Some(a), Some(t), Some(before), Some(after)) => {
+            as_grown.area == Some(a) && pixels_in(before, a, t) != pixels_in(after, a, t)
+        }
+        _ => false,
+    };
+    title("Prompt");
+    let back = wait_until(|| rect_of(h).zip(row).is_some_and(|(g, r)| near(g, r)));
+    json!({
+        "ok": shows_row && grew && differs && back,
+        "rowInTheCapture": shows_row,
+        "grown": grew,
+        "grownDiffersInsideItsRect": differs,
+        "backToTheRow": back,
+    })
+}
+
+/// The RGBA bytes of `canvas` (which covers `area`) inside `r`, row by row.
+fn pixels_in(c: &capture::Canvas, area: Rect, r: Rect) -> Vec<u8> {
+    let (x0, y0) = ((r.x - area.x).max(0) as u32, (r.y - area.y).max(0) as u32);
+    let x1 = ((r.x - area.x + r.width).max(0) as u32).min(c.width);
+    let y1 = ((r.y - area.y + r.height).max(0) as u32).min(c.height);
+    (y0..y1)
+        .flat_map(|y| {
+            let at = ((y * c.width + x0) * 4) as usize;
+            c.rgba[at..at + ((x1.saturating_sub(x0)) * 4) as usize].to_vec()
+        })
+        .collect()
 }
 
 /// The box once it shows (`open`), or None once it is gone from the app (`!open`); waits up to
@@ -694,9 +743,11 @@ fn fall_back_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let scene_token_gone = windows::core(app)
         .and_then(|c| c.token_names().ok())
         .is_some_and(|t| !t.iter().any(|n| n == "window:scene"));
+    let lone = lone_prompt_check(app);
     json!({
         "ok": ended > 0 && fell_back && hub_opened && scene_closed && widgets == 0
-            && others.is_empty() && kept_focus && scene_token_gone,
+            && others.is_empty() && kept_focus && scene_token_gone && lone["ok"] == true,
+        "promptWithNoConsole": lone,
         "renderersEnded": ended,
         "fellBack": fell_back,
         "hubOpenedWithTheCode": hub_opened,
@@ -705,6 +756,45 @@ fn fall_back_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "otherWindows": others,
         "userAppKeptFocus": kept_focus,
         "sceneTokenRevoked": scene_token_gone,
+    })
+}
+
+/// The prompt with no console (#1043), after the fall back: the keys' command opens it as a window
+/// of its own with the keyboard, under a `window:bar` token; the keys again close it and leave no
+/// window and no token.
+fn lone_prompt_check(app: &AppHandle) -> Value {
+    let bar_token = || {
+        windows::core(app)
+            .and_then(|c| c.token_names().ok())
+            .map(|t| t.iter().any(|n| n == "window:bar"))
+    };
+    crate::bar::hotkey(app);
+    let t = Instant::now();
+    let shown = loop {
+        let w = app.get_webview_window(BAR);
+        if w.as_ref().is_some_and(|w| probe::is_visible(hwnd(w))) || t.elapsed().as_secs() >= 10 {
+            break w;
+        }
+        sleep(Duration::from_millis(50));
+    };
+    let h = shown.as_ref().map_or(0, hwnd);
+    let opened = h != 0 && probe::is_visible(h);
+    let keyboard = opened && wait_foreground(|fg| fg == h);
+    let token = bar_token() == Some(true);
+    crate::bar::hotkey(app);
+    let t = Instant::now();
+    while app.get_webview_window(BAR).is_some() && t.elapsed() < Duration::from_secs(5) {
+        sleep(Duration::from_millis(50));
+    }
+    let closed = app.get_webview_window(BAR).is_none();
+    let token_gone = wait_until(|| bar_token() == Some(false));
+    json!({
+        "ok": opened && keyboard && token && closed && token_gone,
+        "opened": opened,
+        "hasTheKeyboard": keyboard,
+        "tokenWindowBar": token,
+        "closedOnTheKeysAgain": closed,
+        "tokenRevoked": token_gone,
     })
 }
 
@@ -1216,7 +1306,27 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let tall = place
         .as_ref()
         .map(|(m, c)| scene_physical(m, &grown_place(m, c).window));
-    // Grown while another window has the focus: on top.
+    // Grown while another window has the focus: over the console, and on top of no app (#991):
+    // not topmost, the scene window below it, and no visible window but the shell's own between
+    // them (the system's invisible windows, such as a window's IME window, may be).
+    let apps_between = || {
+        let ours: Vec<Hwnd> = app.webview_windows().values().map(hwnd).collect();
+        let under = below(h);
+        under.iter().position(|w| *w == scene_hwnd(app)).map(|at| {
+            under[..at]
+                .iter()
+                .filter(|w| !ours.contains(w) && probe::is_visible(**w))
+                .count()
+        })
+    };
+    let over_scene = || !probe::is_topmost(h) && apps_between() == Some(0);
+    let held_at = || {
+        json!({
+            "topmost": probe::is_topmost(h),
+            "aboveTheScene": below(h).contains(&scene_hwnd(app)),
+            "visibleAppWindowsBetweenItAndTheScene": apps_between(),
+        })
+    };
     title("Prompt (312)");
     settle(tall.map(|r| r.height));
     let grown_at = rect_of(h);
@@ -1226,7 +1336,8 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         && row.zip(grown_at).is_some_and(|(r, g)| {
             (g.y + g.height - (r.y + r.height)).abs() <= 1 && (g.width - r.width).abs() <= 1
         });
-    let on_top = probe::is_topmost(h);
+    let on_top = wait_until(over_scene);
+    let grown_held = held_at();
     // Grown, it never covers the strip, and never the rail while the console is open (#1004):
     // closed and open in turn, no point of the strip (or the rail) is in the prompt's region,
     // and the middle of what it opened is. Then the console is as it was.
@@ -1263,20 +1374,31 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let rail_clear = clear_of(true);
     let _ = scene::set_console(app, was_open);
     settle(tall.map(|r| r.height));
-    // Grown, given the keyboard by the hotkey's command and left again: it stays on top and grown
-    // (a result is open), since losing the focus changes nothing in it.
+    // Grown, given the keyboard by the hotkey's command and left again: it stays grown (a result
+    // is open), since losing the focus changes nothing in it, and is held over the console, not
+    // on top of the app the keyboard went back to (#991).
     let had = focus::foreground();
     crate::bar::hotkey(app);
     let took_grown = wait_foreground(|fg| fg == h);
     crate::bar::hotkey(app);
     let left_grown = had == 0 || wait_foreground(|fg| fg == had);
     sleep(Duration::from_millis(200));
-    let grown_stays = took_grown
-        && left_grown
-        && probe::is_topmost(h)
-        && tall
-            .zip(rect_of(h))
-            .is_some_and(|(want, got)| near(got, want));
+    // With no window to give the keyboard back to, the prompt keeps it, and is on top.
+    let left_over_scene = had == 0 || wait_until(over_scene);
+    let left_size = tall
+        .zip(rect_of(h))
+        .is_some_and(|(want, got)| near(got, want));
+    let grown_stays = took_grown && left_grown && left_over_scene && left_size;
+    let grown_left = json!({
+        "tookTheKeyboard": took_grown,
+        "gaveItBack": left_grown,
+        "held": held_at(),
+        "sizeKept": left_size,
+        "hadAWindow": had != 0,
+        "hadIsTheScene": had == scene_hwnd(app),
+        "hadBelowTheScene": had != 0 && below(scene_hwnd(app)).contains(&had),
+        "foreground": focus::foreground() == had,
+    });
     title("Prompt");
     settle(row.map(|r| r.height));
     let back = row.zip(rect_of(h)).is_some_and(|(r, g)| near(g, r));
@@ -1303,6 +1425,19 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let still_row = row.zip(rect_of(h)).is_some_and(|(r, g)| near(g, r))
         && (had == 0 || wait_until(|| !probe::is_topmost(h)));
 
+    // A click's activation (#990): Windows gives the prompt the keyboard, which the shell never
+    // asked for, and `Prompt (close)` still gives it back to the window that had it.
+    let had = focus::foreground();
+    let clicked = had != h
+        && on_main(app, move || focus::force_foreground(h)).unwrap_or(false)
+        && wait_foreground(|fg| fg == h);
+    title("Prompt (close)");
+    let click_back = had == 0 || wait_foreground(|fg| fg == had);
+    title("Prompt");
+    sleep(Duration::from_millis(300));
+    let click_gives_back = clicked && click_back;
+    let click_had = had != 0;
+
     // The owner's app has the focus again for the stages after this one.
     let t = Instant::now();
     let app_back = user_app == 0
@@ -1318,7 +1453,8 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "ok": clear && served && at_row && token && tool && hides && refused && grown && on_top
             && strip_clear && rail_clear
             && grown_stays && back && let_down && took && on_top_focused && gave_back
-            && bottom_again && took_again && closed_back && still_row && app_back,
+            && bottom_again && took_again && closed_back && still_row && click_gives_back
+            && app_back,
         "sceneRegionLeavesItsRect": clear,
         "servedFromCore": served,
         "atPromptRect": at_row,
@@ -1329,10 +1465,12 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "noPageFocusesIt": refused,
         "grownUpwardFromItsRow": grown,
         "grown": grown_at.map(|r| [r.x, r.y, r.width, r.height]),
-        "onTopWhileGrown": on_top,
+        "grownLeftIsNotTopmostAndAboveTheScene": on_top,
+        "grownHeld": grown_held,
         "grownLeavesTheStripWhileClosed": strip_clear,
         "grownLeavesTheStripAndTheRailWhileOpen": rail_clear,
-        "grownStaysOnTopWhenItLosesTheFocus": grown_stays,
+        "grownStaysOverTheConsoleWhenItLosesTheFocus": grown_stays,
+        "grownLeft": grown_left,
         "backToTheRow": back,
         "letDownAsTheRow": let_down,
         "hotkeyGivesItTheKeyboard": took,
@@ -1340,6 +1478,8 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "hotkeyAgainGivesItBack": gave_back,
         "atTheBottomAgainWhenItLosesTheFocus": bottom_again,
         "closeGivesItBack": took_again && closed_back && still_row,
+        "closeAfterAClickGivesItBack": click_gives_back,
+        "aWindowHadItBeforeTheClick": click_had,
         "userAppHasTheFocusAgain": app_back,
     })
 }

@@ -42,6 +42,8 @@ interface Mock {
   chat?: { turns: { who: string; at: string; text: string }[]; plan: unknown }
   /** What a plan's run answers. */
   run?: () => Response
+  /** What a command's run answers, instead of the glowing reply. */
+  command?: () => Response
 }
 
 const json = (body: unknown, status = 200) =>
@@ -63,6 +65,8 @@ function mockCore(mock: Mock = {}) {
       return Promise.resolve(json({ cleared: true, cancelled: true }))
     }
     if (path === '/v1/commands/run') {
+      const failed = mock.command?.()
+      if (failed !== undefined) return Promise.resolve(failed)
       const { arg } = body as { arg: string }
       return Promise.resolve(
         json({
@@ -123,9 +127,20 @@ afterEach(() => {
 describe('matching', () => {
   it('ranks name prefix, name substring, description prefix, then description substring', () => {
     expect(matching(COMMANDS, '/glo').map((c) => c.command)).toEqual(['glow', 'aglow', 'zap'])
-    expect(matching(COMMANDS, '/says hi').map((c) => c.command)).toEqual(['aglow'])
+    expect(matching(COMMANDS, '/says').map((c) => c.command)).toEqual(['aglow'])
     expect(matching(COMMANDS, '  ')).toEqual([])
     expect(matching(COMMANDS, '/')).toEqual(COMMANDS)
+  })
+
+  it('matches by description only while the line is one word, then by name only (#1071)', () => {
+    // One word: a description is for browsing.
+    expect(matching(COMMANDS, '/zaps').map((c) => c.command)).toEqual(['zap'])
+    expect(matching(COMMANDS, ' /says ').map((c) => c.command)).toEqual(['aglow'])
+    // A second word: only a name matches, with or without what follows.
+    expect(matching(COMMANDS, '/says hi')).toEqual([])
+    expect(matching(COMMANDS, '/zaps the attic at six')).toEqual([])
+    expect(matching(COMMANDS, '/glo dim 2').map((c) => c.command)).toEqual(['glow', 'aglow'])
+    expect(matching(COMMANDS, '/zap twice').map((c) => c.command)).toEqual(['zap'])
   })
 })
 
@@ -199,7 +214,8 @@ describe('the prompt', () => {
     fireEvent.mouseEnter(second)
     fireEvent.mouseOver(second)
     expect(second.getAttribute('aria-current')).toBe('false')
-    fireEvent.mouseMove(second)
+    fireEvent.mouseMove(second, { screenX: 300, screenY: 700 })
+    fireEvent.mouseMove(second, { screenX: 301, screenY: 700 })
     expect(second.getAttribute('aria-current')).toBe('true')
     fireEvent.click(within(list).getByText('/zap'))
     await waitFor(() => {
@@ -210,6 +226,48 @@ describe('the prompt', () => {
     fireEvent.keyDown(t.field, { key: 'Enter' })
     expect(await screen.findByText(NO_MATCH)).toBeTruthy()
     expect(t.calls).toHaveLength(1)
+  })
+
+  it('keeps the first match picked when the list opens under a still mouse (#988)', async () => {
+    const t = show()
+    // A click into the field, and the mouse left where it was.
+    fireEvent.mouseDown(t.field, { screenX: 400, screenY: 900 })
+    type(t.field, '/glo')
+    const list = await screen.findByRole('list', { name: 'Matching commands' })
+    const items = within(list).getAllByRole('listitem')
+    const [first, , third] = items
+    if (first === undefined || third === undefined) throw new Error('no rows')
+    // The window grew upward: the browser reports a move over the third row, at the same
+    // screen position.
+    fireEvent.mouseMove(third, { screenX: 400, screenY: 900, clientX: 40, clientY: 60 })
+    expect(first.getAttribute('aria-current')).toBe('true')
+    expect(third.getAttribute('aria-current')).toBe('false')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    await waitFor(() => {
+      expect(t.calls).toEqual([{ path: '/v1/commands/run', body: { command: 'glow', arg: '' } }])
+    })
+    // A mouse that really moves picks the row it is on.
+    type(t.field, '/glo')
+    const again = within(await screen.findByRole('list', { name: 'Matching commands' }))
+    const row = again.getAllByRole('listitem')[2]
+    if (row === undefined) throw new Error('no third row')
+    fireEvent.mouseMove(row, { screenX: 404, screenY: 897 })
+    expect(row.getAttribute('aria-current')).toBe('true')
+  })
+
+  it('runs nothing for a sentence whose first word is only in a description (#1071)', async () => {
+    const t = show()
+    type(t.field, '/')
+    await screen.findByRole('list', { name: 'Matching commands' })
+    // "zaps" is in a description and no name: one word lists it, a second word lists nothing.
+    type(t.field, '/zaps')
+    expect(screen.getByRole('list', { name: 'Matching commands' }).textContent).toContain('/zap')
+    type(t.field, '/zaps the attic at six')
+    expect(screen.queryByRole('list', { name: 'Matching commands' })).toBeNull()
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    expect(await screen.findByText(NO_MATCH)).toBeTruthy()
+    expect(t.calls).toEqual([])
+    expect(t.field.value).toBe('/zaps the attic at six')
   })
 
   it('sends a line without a slash to Silas on Enter, and adds a line on Shift+Enter', async () => {
@@ -270,6 +328,64 @@ describe('the prompt', () => {
     expect(t.asked.at(-1)).toEqual({ row: ROW_H + (MAX_LINES - 1) * LINE_H, above: 0 })
     type(t.field, '')
     expect(t.asked.at(-1)).toBeNull()
+  })
+
+  it("closes a command's reply, note and error with the mouse, and leaves the line (#991)", async () => {
+    const close = () => {
+      const button = screen.getByRole('button', { name: 'Close' })
+      expect(button.title).toBe('Close (Esc)')
+      fireEvent.click(button)
+    }
+    // A reply: the run worked, so the line was already gone.
+    const t = show()
+    type(t.field, '/glow 3')
+    await screen.findByRole('list', { name: 'Matching commands' })
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    await screen.findByText('Glowing')
+    close()
+    expect(screen.queryByText('Glowing')).toBeNull()
+    expect(t.field.value).toBe('')
+    // A note: the line no command matches stays as typed.
+    type(t.field, '/blorp')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    await screen.findByText(NO_MATCH)
+    close()
+    expect(screen.queryByText(NO_MATCH)).toBeNull()
+    expect(t.field.value).toBe('/blorp')
+    // The mouse gives the keyboard nowhere: only Escape asks the shell to.
+    expect(t.asked).not.toContain('close')
+    cleanup()
+    // An error: the failed line stays.
+    const e = show({
+      command: () => json({ error: 'off', message: 'The Example Portal portal is off.' }, 409),
+    })
+    type(e.field, '/glow 3')
+    await screen.findByRole('list', { name: 'Matching commands' })
+    fireEvent.keyDown(e.field, { key: 'Enter' })
+    expect((await screen.findByRole('alert')).textContent).toBe('The Example Portal portal is off.')
+    close()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(e.field.value).toBe('/glow 3')
+    expect(e.asked).not.toContain('close')
+  })
+
+  it('folds a three-line draft to one line without the keyboard, and opens it again (#991)', () => {
+    const t = show()
+    type(t.field, 'one\ntwo\nthree')
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H + 2 * LINE_H, above: 0 })
+    // The owner went to another app: one line, the row alone, and nothing typed is lost.
+    fireEvent.blur(window)
+    expect(t.asked.at(-1)).toBeNull()
+    expect(t.field.style.height).toBe(`${String(LINE_H + 12)}px`)
+    expect(t.field.value).toBe('one\ntwo\nthree')
+    // Back with the keyboard: its full height again.
+    fireEvent.focus(window)
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H + 2 * LINE_H, above: 0 })
+    expect(t.field.style.height).toBe(`${String(3 * LINE_H + 12)}px`)
+    // A one-line draft has nothing to fold.
+    type(t.field, 'one line')
+    fireEvent.blur(window)
+    expect(t.field.style.height).toBe(`${String(LINE_H + 12)}px`)
   })
 
   it('keeps the line after a failure, so nothing typed is lost', async () => {
