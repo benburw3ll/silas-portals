@@ -21,6 +21,7 @@ import {
   recent,
   split,
   toggle,
+  train,
 } from '../contract.ts'
 import { nextFood } from '../glance.ts'
 import Widget, { compactLine } from '../ui/index.tsx'
@@ -58,6 +59,7 @@ function data(): Data {
       { name: 'Push', on: true },
       { name: 'Pull', on: false },
     ],
+    trained: ['Push'],
     foods: [
       food('a1', 'Zorbulon flakes (1 cup)', null, ['Mon']),
       food('a2', 'Quibble eggs (3)', null, ['Wed']),
@@ -151,6 +153,7 @@ function show(make: () => Data = data, page = false) {
       return make()
     })
     .handle(split, () => make())
+    .handle(train, (input) => ({ ok: true, result: 'Logged.', trained: input.split }))
     .handle(move, () => make())
     .handle(changePlan, () => ({ ok: true, result: 'Changed.' }))
     .handle(importPdf, () => make())
@@ -507,21 +510,48 @@ describe('the meal widget', () => {
     expect(src).not.toMatch(/rgba?\(|hsla?\(|['"`\s]#[0-9a-f]{3,8}\b/i)
   })
 
-  it('folds the week strip, the split and History under This week', async () => {
+  it('logs the day’s training from the chips under the bar, without opening a fold', async () => {
+    const mock = show()
+    const chips = within(await screen.findByRole('group', { name: 'Trained today' }))
+    expect(chips.getByRole('button', { name: 'Push' }).getAttribute('aria-pressed')).toBe('true')
+    // The split has no rest day of its own, so Rest is added after it. Each tap waits for the
+    // last to land (the chips are off while one is saving).
+    const tap = async (name: string, n: number) => {
+      await waitFor(() => {
+        expect(chips.getByRole('button', { name }).hasAttribute('disabled')).toBe(false)
+      })
+      fireEvent.click(chips.getByRole('button', { name }))
+      await waitFor(() => {
+        expect(inputs(mock, 'meal.train')).toHaveLength(n)
+      })
+    }
+    await tap('Pull', 1)
+    await tap('Rest', 2)
+    await tap('Push', 3)
+    expect(inputs(mock, 'meal.train')).toEqual([
+      { split: ['Push', 'Pull'] },
+      { split: ['Rest'] },
+      { split: [] },
+    ])
+    // Another day's list shows no chips: training is logged for the day in progress only.
+    fold('This week')
+    fireEvent.click(screen.getByRole('button', { name: 'Mon: 1 of 6' }))
+    expect(screen.queryByRole('group', { name: 'Trained today' })).toBeNull()
+  })
+
+  it('folds the week strip and History under This week', async () => {
     const mock = show()
     await screen.findByRole('region', { name: 'Lunch box' })
     fold('This week')
     expect(screen.getByRole('button', { name: 'Wed: 2 of 6' }).getAttribute('aria-pressed')).toBe(
       'true',
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Pull' }))
     fireEvent.click(screen.getByRole('button', { name: 'Mon: 1 of 6' }))
     expect(screen.getByRole('meter', { name: '1 of 6 foods on Mon' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Quibble eggs (3) on Mon' }))
     expect(await screen.findByRole('img', { name: '2026-03-02: perfect, 4 of 4' })).toBeTruthy()
     expect(screen.getByText('Lunch box: Frobnut rice (1 cup)')).toBeTruthy()
     await waitFor(() => {
-      expect(inputs(mock, 'meal.split')).toEqual([{ name: 'Pull', reset: false }])
       expect(inputs(mock, 'meal.toggle')).toEqual([{ day: 'Mon', id: 'a2', done: true }])
     })
   })
@@ -708,8 +738,19 @@ describe('the meal widget on the portal’s page (#470)', () => {
     // The ring body's controls by their accessible names: the rows, then each fold's (the ring
     // opens one fold at a time). Buttons by name; the fields by their labels.
     const ring: [string | null, (string | RegExp)[], string[]][] = [
-      [null, ['Tick all of Lunch box on Wed', /^Lunch box/, 'Frobnut rice (1 cup) on Wed'], []],
-      ['This week', ['Wed: 2 of 6', 'Push', 'Pull', 'Reset the split'], []],
+      [
+        null,
+        [
+          'Tick all of Lunch box on Wed',
+          /^Lunch box/,
+          'Frobnut rice (1 cup) on Wed',
+          'Push',
+          'Pull',
+          'Rest',
+        ],
+        [],
+      ],
+      ['This week', ['Wed: 2 of 6'], []],
       ['Ask or change the plan', [], ['Change the plan or ask']],
       [
         'Edit the list',
