@@ -23,7 +23,7 @@ import { EDITED_LINE, FAILED_LINE, QUOTE_CHARS, quotedOf } from '../src/telegram
 import { PluginCommands, toTelegram } from '../src/telegram/commands.ts'
 import { commandName, TelegramDispatch } from '../src/telegram/dispatch.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
-import { md2html, PART_CHARS, sendReply, split } from '../src/telegram/format.ts'
+import { md2html, PART_CHARS, plain, sendReply, split } from '../src/telegram/format.ts'
 import { TelegramJournal } from '../src/telegram/journal.ts'
 import { TelegramService, type TelegramStatus } from '../src/telegram/service.ts'
 import { TelegramStore } from '../src/telegram/store.ts'
@@ -553,6 +553,16 @@ describe('Telegram messages', () => {
   it('turns the assistant’s Markdown into Telegram HTML', () => {
     expect(md2html('**Lights**: <off> & `hue_set`\n- one\n* two')).toBe(
       '<b>Lights</b>: &lt;off&gt; &amp; <code>hue_set</code>\n• one\n• two',
+    )
+    // A link to a web address becomes words to tap; anything else stays as it was typed.
+    const linked = md2html(
+      '- Do it · **[▶ how-to](https://example.com/s?q=a+b&x=1)** [x](javascript:y)',
+    )
+    expect(linked).toBe(
+      '• Do it · <b><a href="https://example.com/s?q=a+b&amp;x=1">▶ how-to</a></b> [x](javascript:y)',
+    )
+    expect(plain(linked)).toBe(
+      '• Do it · ▶ how-to (https://example.com/s?q=a+b&x=1) [x](javascript:y)',
     )
   })
 

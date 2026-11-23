@@ -39,9 +39,13 @@ export interface Reply {
 export const esc = (s: string): string =>
   s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] ?? c)
 
-/** The assistant's Markdown as Telegram HTML: bullets, **bold** and `code`, as v0.1 does it. */
+/**
+ * The assistant's Markdown as Telegram HTML: bullets, **bold** and `code`, as v0.1 does it, and
+ * [links](https://…) to a web address, so the owner taps words, not raw Markdown.
+ */
 export const md2html = (s: string): string =>
   esc(s)
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)"]+)\)/g, '<a href="$2">$1</a>')
     .replace(/^\s*[-*] /gm, '• ')
     .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
     .replace(/`([^`\n]+)`/g, '<code>$1</code>')
@@ -49,6 +53,8 @@ export const md2html = (s: string): string =>
 /** Telegram HTML as plain text, for the resend when the HTML is refused. */
 export const plain = (html: string): string =>
   html
+    // A link keeps its address, which is all a plain resend can give.
+    .replace(/<a href="([^"]*)">([^<]*)<\/a>/g, '$2 ($1)')
     .replace(/<[^>]+>/g, '')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
