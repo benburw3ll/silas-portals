@@ -42,6 +42,8 @@ interface Mock {
   chat?: { turns: { who: string; at: string; text: string }[]; plan: unknown }
   /** What a plan's run answers. */
   run?: () => Response
+  /** What a command's run answers, instead of the glowing reply. */
+  command?: () => Response
 }
 
 const json = (body: unknown, status = 200) =>
@@ -63,6 +65,8 @@ function mockCore(mock: Mock = {}) {
       return Promise.resolve(json({ cleared: true, cancelled: true }))
     }
     if (path === '/v1/commands/run') {
+      const failed = mock.command?.()
+      if (failed !== undefined) return Promise.resolve(failed)
       const { arg } = body as { arg: string }
       return Promise.resolve(
         json({
@@ -324,6 +328,64 @@ describe('the prompt', () => {
     expect(t.asked.at(-1)).toEqual({ row: ROW_H + (MAX_LINES - 1) * LINE_H, above: 0 })
     type(t.field, '')
     expect(t.asked.at(-1)).toBeNull()
+  })
+
+  it("closes a command's reply, note and error with the mouse, and leaves the line (#991)", async () => {
+    const close = () => {
+      const button = screen.getByRole('button', { name: 'Close' })
+      expect(button.title).toBe('Close (Esc)')
+      fireEvent.click(button)
+    }
+    // A reply: the run worked, so the line was already gone.
+    const t = show()
+    type(t.field, '/glow 3')
+    await screen.findByRole('list', { name: 'Matching commands' })
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    await screen.findByText('Glowing')
+    close()
+    expect(screen.queryByText('Glowing')).toBeNull()
+    expect(t.field.value).toBe('')
+    // A note: the line no command matches stays as typed.
+    type(t.field, '/blorp')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    await screen.findByText(NO_MATCH)
+    close()
+    expect(screen.queryByText(NO_MATCH)).toBeNull()
+    expect(t.field.value).toBe('/blorp')
+    // The mouse gives the keyboard nowhere: only Escape asks the shell to.
+    expect(t.asked).not.toContain('close')
+    cleanup()
+    // An error: the failed line stays.
+    const e = show({
+      command: () => json({ error: 'off', message: 'The Example Portal portal is off.' }, 409),
+    })
+    type(e.field, '/glow 3')
+    await screen.findByRole('list', { name: 'Matching commands' })
+    fireEvent.keyDown(e.field, { key: 'Enter' })
+    expect((await screen.findByRole('alert')).textContent).toBe('The Example Portal portal is off.')
+    close()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(e.field.value).toBe('/glow 3')
+    expect(e.asked).not.toContain('close')
+  })
+
+  it('folds a three-line draft to one line without the keyboard, and opens it again (#991)', () => {
+    const t = show()
+    type(t.field, 'one\ntwo\nthree')
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H + 2 * LINE_H, above: 0 })
+    // The owner went to another app: one line, the row alone, and nothing typed is lost.
+    fireEvent.blur(window)
+    expect(t.asked.at(-1)).toBeNull()
+    expect(t.field.style.height).toBe(`${String(LINE_H + 12)}px`)
+    expect(t.field.value).toBe('one\ntwo\nthree')
+    // Back with the keyboard: its full height again.
+    fireEvent.focus(window)
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H + 2 * LINE_H, above: 0 })
+    expect(t.field.style.height).toBe(`${String(3 * LINE_H + 12)}px`)
+    // A one-line draft has nothing to fold.
+    type(t.field, 'one line')
+    fireEvent.blur(window)
+    expect(t.field.style.height).toBe(`${String(LINE_H + 12)}px`)
   })
 
   it('keeps the line after a failure, so nothing typed is lost', async () => {

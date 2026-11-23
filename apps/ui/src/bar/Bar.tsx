@@ -217,6 +217,12 @@ export function Bar({ shell }: { shell: BarShell }) {
   const [chatError, setChatError] = useState<string | null>(null)
   /** "New chat" with a plan open asks once before it forgets. */
   const [confirmNew, setConfirmNew] = useState(false)
+  /**
+   * The window has the keyboard, as its focus and blur say (#991). Without it a draft of more
+   * than one line folds to one, so a prompt the owner left covers as little as it can.
+   */
+  const [hasKeys, setHasKeys] = useState(true)
+  const folded = !hasKeys && line.includes('\n')
   const field = useRef<HTMLTextAreaElement>(null)
   const rows = useRef<HTMLUListElement>(null)
   const inner = useRef<HTMLDivElement>(null)
@@ -277,17 +283,25 @@ export function Bar({ shell }: { shell: BarShell }) {
     }
   }, [picked, matches])
 
-  // The field is as tall as its text, from one line to six; past that it scrolls.
+  // The field is as tall as its text, from one line to six; past that it scrolls. A folded draft
+  // is one line, at its start; nothing of it is lost, and it opens again with the keyboard.
   useLayoutEffect(() => {
     const el = field.current
     if (el === null) return
+    if (folded) {
+      el.style.height = `${String(FIELD_MIN)}px`
+      el.style.overflowY = 'hidden'
+      el.scrollTop = 0
+      setFieldH(FIELD_MIN)
+      return
+    }
     el.style.height = 'auto'
     const wanted = el.scrollHeight + FIELD_BORDER
     const h = Math.min(Math.max(wanted, FIELD_MIN), FIELD_MAX)
     el.style.height = `${String(h)}px`
     el.style.overflowY = wanted > FIELD_MAX ? 'auto' : 'hidden'
     setFieldH(h)
-  }, [line])
+  }, [line, folded])
 
   // The page says what it needs: its row as tall as the field, and what is above it as tall as
   // its content. Measured after every render: a result's height is its content's, and the
@@ -319,14 +333,20 @@ export function Bar({ shell }: { shell: BarShell }) {
   }, [chatShown, entries.length, busy, chatError])
 
   // The window got the keyboard (the owner's click, the hotkey, the strip's control): typing
-  // goes to the field.
+  // goes to the field. Losing it folds a long draft (#991); the page never takes it back itself.
   useEffect(() => {
     const onFocus = () => {
+      setHasKeys(true)
       if (document.activeElement === document.body) field.current?.focus()
     }
+    const onBlur = () => {
+      setHasKeys(false)
+    }
     window.addEventListener('focus', onFocus)
+    window.addEventListener('blur', onBlur)
     return () => {
       window.removeEventListener('focus', onFocus)
+      window.removeEventListener('blur', onBlur)
     }
   }, [])
 
@@ -545,6 +565,8 @@ export function Bar({ shell }: { shell: BarShell }) {
     above = (
       <Result
         shown={shown}
+        // As Escape closes it, without giving the keyboard anywhere; the line stays.
+        onClose={closeAbove}
         onLoad={() => {
           setLoaded((n) => n + 1)
         }}
@@ -672,6 +694,11 @@ export function Bar({ shell }: { shell: BarShell }) {
           }}
           onKeyDown={onKey}
         />
+        {folded && (
+          <span className={styles.more} aria-hidden="true">
+            …
+          </span>
+        )}
         {status !== null && (
           <span className={styles.status} role="status" data-offline={offline}>
             {status}
@@ -735,7 +762,37 @@ function ThreadEntry({ entry }: { entry: Entry }) {
   )
 }
 
+/**
+ * A command's result with its close control at the top right (#991), as the chat's head has
+ * one (#1013): the mouse alone puts it away.
+ */
 function Result({
+  shown,
+  onButton,
+  onLoad,
+  onClose,
+}: {
+  shown: Shown
+  onButton: (slash: string) => void
+  onLoad: () => void
+  onClose: () => void
+}) {
+  return (
+    <div className={styles.result}>
+      <ResultBody shown={shown} onButton={onButton} onLoad={onLoad} />
+      <Button
+        className={styles.resultClose}
+        aria-label="Close"
+        title="Close (Esc)"
+        onClick={onClose}
+      >
+        ✕
+      </Button>
+    </div>
+  )
+}
+
+function ResultBody({
   shown,
   onButton,
   onLoad,

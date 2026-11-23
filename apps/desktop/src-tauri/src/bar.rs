@@ -75,26 +75,45 @@ static FOCUSED: AtomicBool = AtomicBool::new(false);
 /// The window that had the foreground when the shell gave the prompt the focus, else 0.
 static BEFORE: AtomicIsize = AtomicIsize::new(0);
 
-/// Whether the prompt is on top of every window: while it is grown or has the focus. A grown
-/// prompt that loses the focus stays on top (its result is still open); the row without the focus
-/// is at the bottom with the scene's windows.
-fn on_top(grown: bool, focused: bool) -> bool {
-    grown || focused
+/// Where the prompt is in the z-order (on_top).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum Place {
+    /// On top of every window: it has the keyboard.
+    Top,
+    /// Above the scene's windows and below the app the owner went to (#991): grown, without the
+    /// keyboard, so what it has open stays over the console and never covers another app.
+    OverScene,
+    /// At the bottom with the scene's windows: the row without the keyboard.
+    Bottom,
+}
+
+/// Where the prompt goes for its height and whether it has the keyboard (ADR-0049, decision 1,
+/// as narrowed by #991): on top of every window only while it has the keyboard.
+fn on_top(grown: bool, focused: bool) -> Place {
+    match (focused, grown) {
+        (true, _) => Place::Top,
+        (false, true) => Place::OverScene,
+        (false, false) => Place::Bottom,
+    }
 }
 
 fn grown() -> bool {
     ROW_H.load(Ordering::SeqCst) > ROW || ABOVE.load(Ordering::SeqCst) > 0
 }
 
-/// Puts the window on top or at the bottom as on_top says for `focused` and its height now. Main
-/// thread.
+/// Puts the window where on_top says for `focused` and its height now; held over the scene, just
+/// below the foreground window. Main thread.
 fn settle(h: Hwnd, focused: bool) {
-    let top = on_top(grown(), focused);
-    if !win::subclass::lift(h, top) {
-        warn!(
-            "the prompt: could not {}",
-            if top { "lift it on top" } else { "let it down" }
-        );
+    let (took, what) = match on_top(grown(), focused) {
+        Place::Top => (win::subclass::lift(h, true), "lift it on top"),
+        Place::OverScene => (
+            win::subclass::hold_over(h, win::focus::foreground()),
+            "hold it over the console",
+        ),
+        Place::Bottom => (win::subclass::lift(h, false), "let it down"),
+    };
+    if !took {
+        warn!("the prompt: could not {what}");
     }
 }
 
@@ -479,14 +498,14 @@ mod tests {
     }
 
     #[test]
-    fn the_prompt_is_on_top_while_it_is_grown_or_has_the_focus_and_at_the_bottom_otherwise() {
+    fn the_prompt_is_on_top_only_with_the_focus_and_over_the_console_while_grown() {
         // Focused from the hotkey, the strip or a click: on top, row or grown.
-        assert!(on_top(false, true));
-        assert!(on_top(true, true));
-        // Grown and left (a result is open): still on top.
-        assert!(on_top(true, false));
+        assert_eq!(on_top(false, true), Place::Top);
+        assert_eq!(on_top(true, true), Place::Top);
+        // Grown and left (a result is open): over the console, under the app the owner went to.
+        assert_eq!(on_top(true, false), Place::OverScene);
         // The row with the focus elsewhere: at the bottom with the scene's windows.
-        assert!(!on_top(false, false));
+        assert_eq!(on_top(false, false), Place::Bottom);
     }
 
     #[test]

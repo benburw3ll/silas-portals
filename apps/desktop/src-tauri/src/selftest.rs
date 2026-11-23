@@ -1216,7 +1216,9 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let tall = place
         .as_ref()
         .map(|(m, c)| scene_physical(m, &grown_place(m, c).window));
-    // Grown while another window has the focus: on top.
+    // Grown while another window has the focus: over the console, and on top of no other app
+    // (#991): not topmost, and the scene window is below it.
+    let over_scene = || !probe::is_topmost(h) && below(h).contains(&scene_hwnd(app));
     title("Prompt (312)");
     settle(tall.map(|r| r.height));
     let grown_at = rect_of(h);
@@ -1226,7 +1228,7 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         && row.zip(grown_at).is_some_and(|(r, g)| {
             (g.y + g.height - (r.y + r.height)).abs() <= 1 && (g.width - r.width).abs() <= 1
         });
-    let on_top = probe::is_topmost(h);
+    let on_top = wait_until(over_scene);
     // Grown, it never covers the strip, and never the rail while the console is open (#1004):
     // closed and open in turn, no point of the strip (or the rail) is in the prompt's region,
     // and the middle of what it opened is. Then the console is as it was.
@@ -1263,20 +1265,32 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let rail_clear = clear_of(true);
     let _ = scene::set_console(app, was_open);
     settle(tall.map(|r| r.height));
-    // Grown, given the keyboard by the hotkey's command and left again: it stays on top and grown
-    // (a result is open), since losing the focus changes nothing in it.
+    // Grown, given the keyboard by the hotkey's command and left again: it stays grown (a result
+    // is open), since losing the focus changes nothing in it, and is held over the console, not
+    // on top of the app the keyboard went back to (#991).
     let had = focus::foreground();
     crate::bar::hotkey(app);
     let took_grown = wait_foreground(|fg| fg == h);
     crate::bar::hotkey(app);
     let left_grown = had == 0 || wait_foreground(|fg| fg == had);
     sleep(Duration::from_millis(200));
-    let grown_stays = took_grown
-        && left_grown
-        && probe::is_topmost(h)
-        && tall
-            .zip(rect_of(h))
-            .is_some_and(|(want, got)| near(got, want));
+    // With no window to give the keyboard back to, the prompt keeps it, and is on top.
+    let left_over_scene = had == 0 || wait_until(over_scene);
+    let left_size = tall
+        .zip(rect_of(h))
+        .is_some_and(|(want, got)| near(got, want));
+    let grown_stays = took_grown && left_grown && left_over_scene && left_size;
+    let grown_left = json!({
+        "tookTheKeyboard": took_grown,
+        "gaveItBack": left_grown,
+        "topmost": probe::is_topmost(h),
+        "aboveTheScene": below(h).contains(&scene_hwnd(app)),
+        "sizeKept": left_size,
+        "hadAWindow": had != 0,
+        "hadIsTheScene": had == scene_hwnd(app),
+        "hadBelowTheScene": had != 0 && below(scene_hwnd(app)).contains(&had),
+        "foreground": focus::foreground() == had,
+    });
     title("Prompt");
     settle(row.map(|r| r.height));
     let back = row.zip(rect_of(h)).is_some_and(|(r, g)| near(g, r));
@@ -1343,10 +1357,11 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "noPageFocusesIt": refused,
         "grownUpwardFromItsRow": grown,
         "grown": grown_at.map(|r| [r.x, r.y, r.width, r.height]),
-        "onTopWhileGrown": on_top,
+        "grownLeftIsNotTopmostAndAboveTheScene": on_top,
         "grownLeavesTheStripWhileClosed": strip_clear,
         "grownLeavesTheStripAndTheRailWhileOpen": rail_clear,
-        "grownStaysOnTopWhenItLosesTheFocus": grown_stays,
+        "grownStaysOverTheConsoleWhenItLosesTheFocus": grown_stays,
+        "grownLeft": grown_left,
         "backToTheRow": back,
         "letDownAsTheRow": let_down,
         "hotkeyGivesItTheKeyboard": took,

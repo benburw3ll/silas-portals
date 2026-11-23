@@ -165,6 +165,45 @@ pub fn lift(hwnd: Hwnd, on: bool) -> bool {
     }
 }
 
+/// Whether a window is one pinned here (a scene window, the prompt).
+pub fn is_pinned(hwnd: Hwnd) -> bool {
+    PINNED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&hwnd)
+}
+
+/// Where a held window goes (hold_over): just below `under`, the app the owner went to, when it
+/// is another app's window that is not topmost; else on top of the windows that are not topmost.
+fn hold_after(under: Hwnd, under_topmost: bool, hwnd: Hwnd) -> HWND {
+    if under == 0 || under == hwnd || under_topmost || is_pinned(under) {
+        HWND_NOTOPMOST
+    } else {
+        h(under)
+    }
+}
+
+/// Holds a pinned window above the scene's windows without being on top of every window (#991):
+/// out of the subclass's hold on the bottom like a lifted one, its topmost flag dropped, and just
+/// below `under` (the foreground app's window) so it never covers the app the owner went to.
+/// The scene's windows go back to the bottom on every change, so it stays above them. Main thread
+/// only. Whether it is not topmost now.
+pub fn hold_over(hwnd: Hwnd, under: Hwnd) -> bool {
+    unsafe {
+        LIFTED.store(hwnd, Ordering::Relaxed);
+        let under_topmost =
+            under != 0 && GetWindowLongPtrW(h(under), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        // Out of the topmost band first: a window placed after another keeps its own band.
+        SetWindowPos(h(hwnd), HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+        let after = hold_after(under, under_topmost, hwnd);
+        if after != HWND_NOTOPMOST {
+            SetWindowPos(h(hwnd), after, 0, 0, 0, 0, flags);
+        }
+        GetWindowLongPtrW(h(hwnd), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0
+    }
+}
+
 /// The windows to send to the bottom after `window` went there (#748): every other pinned window
 /// when it is the open hub, so they end up below it; none for any other window, so a window
 /// that goes back after the hub never sends anything back in turn.
@@ -345,6 +384,16 @@ pub fn hide_now(hwnd: Hwnd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_window_goes_just_below_the_app_the_owner_went_to() {
+        let (prompt, app) = (0x70, 0x71);
+        assert_eq!(hold_after(app, false, prompt), h(app));
+        // No app, the prompt itself, or a topmost app: on top of the windows that are not.
+        assert_eq!(hold_after(0, false, prompt), HWND_NOTOPMOST);
+        assert_eq!(hold_after(prompt, false, prompt), HWND_NOTOPMOST);
+        assert_eq!(hold_after(app, true, prompt), HWND_NOTOPMOST);
+    }
 
     #[test]
     fn while_the_hub_is_open_the_scenes_other_windows_follow_it_to_the_bottom_and_nothing_back() {
