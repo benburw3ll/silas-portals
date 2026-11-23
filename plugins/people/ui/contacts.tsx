@@ -1,13 +1,23 @@
-// Import contacts (#1008): the owner picks a contacts file (vCard, .vcf) and it is read here, in
-// the body, with ../vcard.ts: the file's text never goes to core. The preview shows who was found,
-// those with a birthday first and ticked, those without one unticked under "No birthday in the
-// file", each with what adding them would do ("new", "fills a birthday", "already here", from
-// the same plan the server runs). "Add <n>" sends only the ticked people's name, nickname and
-// birthday to people.import, MAX_IMPORT_PEOPLE at a time, and the result line adds the answers up.
+// Import contacts (#1008, #1129): the owner picks a contacts file (vCard, .vcf) and it is read
+// here, in the body, with ../vcard.ts: the file's text never goes to core. The preview shows who
+// was found, those with a birthday first and ticked, those without one unticked under "No
+// birthday in the file", each with what adding them would do ("new", "fills a birthday", "already
+// here", from the same plan the server runs) and how many details the card has ("2 phones ·
+// 1 address"). One switch for the whole file, "Bring their details", on by default. "Add <n>"
+// sends only the ticked people's name, nickname and birthday, and their details while the switch
+// is on, to people.import, MAX_IMPORT_PEOPLE at a time; the result line adds the answers up.
 // The year a birthday may not pass is the server's `today`, never this window's clock.
-import { Button, Num } from '@silas/ui'
+import { Button, Num, Toggle } from '@silas/ui'
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { importPeople, MAX_IMPORT_PEOPLE, type ImportPerson, type Person } from '../contract.ts'
+import {
+  DETAIL_KINDS,
+  importPeople,
+  MAX_IMPORT_PEOPLE,
+  type DetailKind,
+  type ImportDetail,
+  type ImportPerson,
+  type Person,
+} from '../contract.ts'
 import { birthdayLabel } from '../dates.ts'
 import { parseVcards, planImport, stepLabel, type ImportStep, type VcardPerson } from '../vcard.ts'
 import {
@@ -82,12 +92,36 @@ export function previewOf(
   }
 }
 
-/** What reaches people.import of a row: the name, the nickname and the birthday, nothing else. */
-export const importInput = (p: VcardPerson): ImportPerson => ({
+/**
+ * What reaches people.import of a row: the name, the nickname and the birthday, and the card's
+ * details only when the owner brings them. Nothing else of a card.
+ */
+export const importInput = (p: VcardPerson, bringDetails: boolean): ImportPerson => ({
   name: p.name,
   nickname: p.nickname,
   birthday: p.birthday,
+  ...(bringDetails && p.details.length > 0 ? { details: p.details } : {}),
 })
+
+/** Each kind counted in a row: "1 address", "2 phones". */
+const KIND_COUNT: Record<DetailKind, readonly [string, string]> = {
+  address: ['address', 'addresses'],
+  phone: ['phone', 'phones'],
+  email: ['email', 'emails'],
+  date: ['date', 'dates'],
+  link: ['link', 'links'],
+  other: ['other', 'others'],
+}
+
+/** A card's details by kind, in the card's order of kinds: "2 phones · 1 address"; '' for none. */
+export function detailCounts(details: readonly ImportDetail[]): string {
+  return DETAIL_KINDS.map((kind) => {
+    const n = details.filter((d) => d.kind === kind).length
+    return n === 0 ? null : plural(n, ...KIND_COUNT[kind])
+  })
+    .filter((part) => part !== null)
+    .join(' · ')
+}
 
 const scroller: CSSProperties = {
   ...stack(12),
@@ -112,6 +146,8 @@ function Group(props: {
   rows: readonly { row: Row; at: number }[]
   ticked: readonly boolean[]
   onTick: (at: number[], on: boolean) => void
+  /** Whether the details come too: their counts show only then. */
+  details: boolean
 }) {
   if (props.rows.length === 0) return null
   // "Tick all" leaves the people already here as they are.
@@ -134,32 +170,42 @@ function Group(props: {
         )}
       </h4>
       <ul style={plainList}>
-        {props.rows.map(({ row, at }) => (
-          <li key={at} data-import-row={at}>
-            <label style={rowGrid}>
-              <input
-                type="checkbox"
-                checked={props.ticked[at] === true}
-                onChange={(e) => {
-                  props.onTick([at], e.currentTarget.checked)
-                }}
-                style={{ margin: 0, accentColor: 'var(--wb-tone-info)' }}
-              />
-              <span style={{ ...ellipsis, color: 'var(--wb-text)' }}>
-                {row.person.name}
-                {row.person.nickname !== null && (
-                  <span style={{ color: 'var(--wb-text-muted)' }}> {row.person.nickname}</span>
-                )}
-              </span>
-              <span style={{ ...number, fontSize: 12, color: 'var(--wb-text-secondary)' }}>
-                {row.person.birthday === null ? '' : birthdayLabel(row.person.birthday)}
-              </span>
-              <span style={{ ...muted, minWidth: 96, textAlign: 'right' }}>
-                {stepLabel(row.step)}
-              </span>
-            </label>
-          </li>
-        ))}
+        {props.rows.map(({ row, at }) => {
+          const counts = props.details ? detailCounts(row.person.details) : ''
+          return (
+            <li key={at} data-import-row={at}>
+              <label style={rowGrid}>
+                <input
+                  type="checkbox"
+                  checked={props.ticked[at] === true}
+                  onChange={(e) => {
+                    props.onTick([at], e.currentTarget.checked)
+                  }}
+                  style={{ margin: 0, accentColor: 'var(--wb-tone-info)' }}
+                />
+                <span style={{ display: 'grid', minWidth: 0 }}>
+                  <span style={{ ...ellipsis, color: 'var(--wb-text)' }}>
+                    {row.person.name}
+                    {row.person.nickname !== null && (
+                      <span style={{ color: 'var(--wb-text-muted)' }}> {row.person.nickname}</span>
+                    )}
+                  </span>
+                  {counts !== '' && (
+                    <span data-detail-counts="" style={{ ...muted, ...ellipsis }}>
+                      {counts}
+                    </span>
+                  )}
+                </span>
+                <span style={{ ...number, fontSize: 12, color: 'var(--wb-text-secondary)' }}>
+                  {row.person.birthday === null ? '' : birthdayLabel(row.person.birthday)}
+                </span>
+                <span style={{ ...muted, minWidth: 96, textAlign: 'right' }}>
+                  {stepLabel(row.step)}
+                </span>
+              </label>
+            </li>
+          )
+        })}
       </ul>
     </section>
   )
@@ -181,8 +227,9 @@ function HowTo() {
         </li>
       </ul>
       <p style={muted}>
-        The file is read here. Only the names, nicknames and birthdays you tick are kept; phone
-        numbers, emails, addresses, notes and photos are not.
+        The file is read here. Only the people you tick come in: their names, nicknames and
+        birthdays, and their addresses, phones, emails, links and dates unless you switch Bring
+        their details off. Notes, photos and anything else on a card stay out.
       </p>
     </div>
   )
@@ -193,6 +240,8 @@ export function ImportContacts(props: { known: readonly Person[]; today: string 
   const picker = useRef<HTMLInputElement>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [note, setNote] = useState<Note | null>(null)
+  // One switch for the whole file, on by default: the card's details come with the ticked people.
+  const [bring, setBring] = useState(true)
 
   async function read(file: File) {
     setPreview(null)
@@ -212,15 +261,16 @@ export function ImportContacts(props: { known: readonly Person[]; today: string 
         noName: parsed.noName,
         badBirthdays: parsed.badBirthdays,
       })
+      setBring(true)
       setNote(null)
     } catch (err) {
       setNote({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
     }
   }
 
-  async function send(p: Preview) {
+  async function send(p: Preview, details: boolean) {
     const chosen = p.rows.filter((_, i) => p.ticked[i] === true)
-    const people = chosen.map((r) => importInput(r.person))
+    const people = chosen.map((r) => importInput(r.person, details))
     const pieces = Math.ceil(people.length / MAX_IMPORT_PEOPLE)
     const sum = { added: 0, filled: 0, skipped: 0 }
     try {
@@ -234,8 +284,14 @@ export function ImportContacts(props: { known: readonly Person[]; today: string 
         sum.filled += out.filled
         sum.skipped += out.skipped
       }
-      // "filled 6 birthdays" when every fill brings one, as it nearly always does.
-      const birthdays = chosen.every((r) => r.step.kind !== 'fill' || r.step.birthday !== null)
+      // "filled 6 birthdays" only when every person who can be filled is filled a birthday. A
+      // person here who would gain only a nickname or a detail counts as filled too, so with
+      // any of those the line says "filled in 6": a detail is never called a birthday.
+      const gainsDetail = (r: Row) =>
+        details && r.step.kind !== 'add' && r.step.personId !== null && r.step.details.length > 0
+      const birthdays = chosen.every((r) =>
+        r.step.kind === 'fill' ? r.step.birthday !== null : !gainsDetail(r),
+      )
       setPreview(null)
       setNote({ kind: 'done', ...sum, birthdays })
     } catch (err) {
@@ -247,6 +303,8 @@ export function ImportContacts(props: { known: readonly Person[]; today: string 
   const n = preview === null ? 0 : preview.ticked.filter(Boolean).length
   const indexed = preview?.rows.map((row, at) => ({ row, at })) ?? []
   const counts = preview === null ? null : countsLine(preview.noName, preview.badBirthdays)
+  // The switch shows only when a card in the file has a detail to bring.
+  const anyDetails = preview?.rows.some((r) => r.person.details.length > 0) ?? false
   const tick = (at: number[], on: boolean) => {
     setPreview((p) => {
       if (p === null) return p
@@ -322,18 +380,38 @@ export function ImportContacts(props: { known: readonly Person[]; today: string 
               {counts}
             </p>
           )}
+          {anyDetails && (
+            <label
+              data-bring-details=""
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 13,
+                color: 'var(--wb-text-secondary)',
+                cursor: 'pointer',
+                justifySelf: 'start',
+              }}
+            >
+              <Toggle label="Bring their details" checked={bring} onChange={setBring} />
+              <span>Bring their details</span>
+              <span style={muted}>addresses, phones, emails, links and dates</span>
+            </label>
+          )}
           <div style={scroller}>
             <Group
               title="With a birthday"
               rows={indexed.slice(0, preview.dated)}
               ticked={preview.ticked}
               onTick={tick}
+              details={bring}
             />
             <Group
               title="No birthday in the file"
               rows={indexed.slice(preview.dated)}
               ticked={preview.ticked}
               onTick={tick}
+              details={bring}
             />
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -341,7 +419,7 @@ export function ImportContacts(props: { known: readonly Person[]; today: string 
               variant="primary"
               disabled={n === 0 || busy}
               onClick={() => {
-                void send(preview)
+                void send(preview, bring && anyDetails)
               }}
             >
               Add <Num>{n}</Num>
