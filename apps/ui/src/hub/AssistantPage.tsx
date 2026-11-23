@@ -669,7 +669,7 @@ function DaysCard() {
 }
 
 /**
- * How the shown prompt's tools go (ADR-0057), in words: how many the assistant sees from the
+ * How the shown prompt's tools go (ADR-0058), in words: how many the assistant sees from the
  * start, and how many it finds by search (or, where search is off, doesn't get).
  */
 function toolLine(counts: AssistantView['counts']): string {

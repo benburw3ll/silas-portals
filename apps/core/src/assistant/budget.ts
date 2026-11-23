@@ -1,4 +1,4 @@
-// What Silas's tools weigh (ADR-0057 decision 5): each portal's tool count and the characters of
+// What Silas's tools weigh (ADR-0058 decision 5): each portal's tool count and the characters of
 // the exact definitions `claudeTools()` sends, so the gate measures the tool list instead of a
 // hand count. `pnpm check` (scripts/lib/check-plugins.ts) counts one portal's tools with it, the
 // budget test (test/assistant-tool-budget.test.ts) holds the every-portal list under
@@ -22,7 +22,7 @@ import { defaultSettings } from './settings.ts'
 import type { AssistantStore } from './store.ts'
 
 /**
- * The most characters the every-portal tool list may take (ADR-0057): the shipped plugins' list
+ * The most characters the every-portal tool list may take (ADR-0058): the shipped plugins' list
  * on 2026-11-22 (101,638 characters with core's own tools, measured with `everyPortalLoad()`),
  * plus 20%, rounded up to the next thousand. Raising it is a decision: it changes in the ADR
  * first, with the measurement that justifies it.
@@ -99,11 +99,11 @@ export function toolLoad(
 /** Why a list is over the budget, in one line; null while it fits. */
 export function overBudget(load: ToolLoad, max = ALL_TOOLS_CHARS): string | null {
   if (load.chars <= max) return null
-  return `the every-portal tool list takes ${load.chars.toLocaleString('en-US')} characters, past ALL_TOOLS_CHARS (${max.toLocaleString('en-US')}, ADR-0057): widen or split a portal's tools, or raise the figure in the ADR with the measurement`
+  return `the every-portal tool list takes ${load.chars.toLocaleString('en-US')} characters, past ALL_TOOLS_CHARS (${max.toLocaleString('en-US')}, ADR-0058): widen or split a portal's tools, or raise the figure in the ADR with the measurement`
 }
 
 /**
- * The most a turn that would send every portal loads in full (ADR-0057): core's own tools and
+ * The most a turn that would send every portal loads in full (ADR-0058): core's own tools and
  * the tools of the MAX_PORTALS largest portals, whichever ones the turn points at. Every other
  * portal's tools go deferred and weigh nothing until a search finds one.
  */
@@ -120,7 +120,7 @@ export function loadedAtMost(load: ToolLoad): { tools: number; chars: number } {
 export function loadedOverBudget(load: ToolLoad, max = ALL_TOOLS_CHARS): string | null {
   const { chars } = loadedAtMost(load)
   if (chars <= max) return null
-  return `what an every-portal turn loads in full (core's own tools and the ${String(MAX_PORTALS)} largest portals') takes ${chars.toLocaleString('en-US')} characters, past ALL_TOOLS_CHARS (${max.toLocaleString('en-US')}, ADR-0057): widen or split a portal's tools, or raise the figure in the ADR with the measurement`
+  return `what an every-portal turn loads in full (core's own tools and the ${String(MAX_PORTALS)} largest portals') takes ${chars.toLocaleString('en-US')} characters, past ALL_TOOLS_CHARS (${max.toLocaleString('en-US')}, ADR-0058): widen or split a portal's tools, or raise the figure in the ADR with the measurement`
 }
 
 const notRun = (): never => {

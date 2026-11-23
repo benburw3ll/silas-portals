@@ -96,12 +96,12 @@ export interface ToolGroup {
    */
   readsOff?: boolean
   /**
-   * A turn that would send every portal (ADR-0057): this one's tools go with `defer_loading`,
+   * A turn that would send every portal (ADR-0058): this one's tools go with `defer_loading`,
    * for Claude to find with the search tool, and the prompt names the portal, not its tools.
    */
   deferred?: boolean
   /**
-   * The same turn where tool search can't be sent (ADR-0057's fallback): this portal carries its
+   * The same turn where tool search can't be sent (ADR-0058's fallback): this portal carries its
    * read tools only. These are the tools left out, by the name Claude would call them: a call of
    * one is refused with the words that a change here needs the portal named.
    */
@@ -403,14 +403,14 @@ export function withStatuses(
 
 /**
  * Whether a turn that would send every portal may defer tools behind the API's tool search
- * (ADR-0057). A switch in code, never a setting: off only where tool search can't be sent (a
+ * (ADR-0058). A switch in code, never a setting: off only where tool search can't be sent (a
  * model or a gateway that refuses it), and then such a turn sends the read tools only of the
  * portals it doesn't point at (the ADR's fallback).
  */
 export const TOOL_SEARCH_ON = true
 
 /**
- * The API's tool search (ADR-0057), sent beside deferred tools: BM25, so Claude searches in
+ * The API's tool search (ADR-0058), sent beside deferred tools: BM25, so Claude searches in
  * plain words, as the tools are described. The regex variant (`tool_search_tool_regex_20251119`,
  * named `tool_search_tool_regex`) is the swap if a real-model run shows it finds tools better.
  */
@@ -422,18 +422,18 @@ export const TOOL_SEARCH: Anthropic.ToolSearchToolBm25_20251119 = {
 /** A tool as a turn sends it: one of Silas's own, or the API's search tool beside deferred ones. */
 export type SentTool = Anthropic.Tool | Anthropic.ToolSearchToolBm25_20251119
 
-/** How the system prompt marks a portal whose tools a message sends deferred (ADR-0057). */
+/** How the system prompt marks a portal whose tools a message sends deferred (ADR-0058). */
 export const FOUND_BY_SEARCH = 'tools found by search'
 
 /**
- * The one line that names the portals whose tools a message sends deferred (ADR-0057), so Silas
+ * The one line that names the portals whose tools a message sends deferred (ADR-0058), so Silas
  * searches instead of saying it can't. Their names, never their tools, in the plugins' order,
  * each with its id in brackets: every tool's name starts with it, so it is a good search word.
  */
 export const searchLine = (portals: readonly Pick<ToolGroup, 'key' | 'name'>[]): string =>
   `The tools of these portals are not loaded on this message: ${portals.map((p) => `${p.name} (${p.key})`).join(', ')}. When a request needs one of them, first search for its tools with ${TOOL_SEARCH.name}, in plain words (the portal's word in brackets, then what to do), then call the tool the search finds. Never say you can't do something in one of them before you have searched.`
 
-/** What Claude gets for a call of a tool the fallback left out (ADR-0057): the portal must be named. */
+/** What Claude gets for a call of a tool the fallback left out (ADR-0058): the portal must be named. */
 export const needsNaming = (portal: string): string =>
   `${portal}'s tools that change something are not on this message, because the message doesn't name ${portal}. Nothing was changed. Don't guess and don't answer from memory: say the change needs ${portal} named, and ask the owner to say it again naming it.`
 
@@ -444,7 +444,7 @@ export const needsNaming = (portal: string): string =>
  * framed so neither overrides the rules), the about-me and the rendered masters (ADR-0025). A
  * portal whose tools aren't `attached` (#140) names none and says so, one whose reads are off
  * (`readsOff`, #995) says that, and one that needs setup (#206) names its step instead. A portal
- * whose tools are sent deferred (ADR-0057) names none either, and one line after the portals
+ * whose tools are sent deferred (ADR-0058) names none either, and one line after the portals
  * names every such portal and says to search. It never
  * names the message's door (the door rule names every door alike, #1119), and nothing in it
  * changes from one message to the next, so the cached prefix holds: only a setting, a portal's
@@ -463,7 +463,7 @@ export function buildSystem(
   const offered = new Set(offeredTools(groups).map((t) => t.action))
   const lineOf = (g: ToolGroup): string[] => {
     const names = g.tools.filter((t) => t.on).map((t) => t.tool)
-    // The fallback's portal (ADR-0057) keeps its line, even with every tool of it left out.
+    // The fallback's portal (ADR-0058) keeps its line, even with every tool of it left out.
     const cut = g.writesOff !== undefined
     const toolless = g.tools.length === 0 && g.key !== ASSISTANT_PLUGIN && !cut
     // A portal whose tools the owner switched off stays out, as before.
@@ -474,7 +474,7 @@ export function buildSystem(
     if (!isAttached(g.key, attached) || names.length === 0) {
       return [`- ${g.name}: ${g.about} (${NOT_ATTACHED})`]
     }
-    // Its tools are sent deferred (ADR-0057): the portal is named, and the search finds them. A
+    // Its tools are sent deferred (ADR-0058): the portal is named, and the search finds them. A
     // plan turn's portal whose reads are off (#995) still says so.
     if (g.deferred === true) {
       const reads = g.readsOff === true ? `; read ${NOT_ATTACHED}` : ''
@@ -568,7 +568,7 @@ export function strictCost(schema: unknown): { optional: number; unions: number 
  * The Claude tools for the switched-on actions, in prompt order. Strict mode only guarantees
  * schema-valid input, so it goes to the tools that take input, as many as fit the API's limits
  * on strict tools (MAX_STRICT_*); the rest are sent as plain tools. The plugin host re-checks
- * every input with zod either way. A `deferred` group's tools (ADR-0057) carry `defer_loading`
+ * every input with zod either way. A `deferred` group's tools (ADR-0058) carry `defer_loading`
  * and never get strict mode: on the real model the API refused a list with strict deferred tools
  * ("the compiled grammar is too large", 2026-11-22), and took the same list with strict mode on
  * its loaded tools only. With no group deferred this is the list as it always was.
@@ -613,7 +613,7 @@ export function claudeTools(
 }
 
 /**
- * The tool list a turn sends (ADR-0057): `claudeTools`, and the search tool after them when any
+ * The tool list a turn sends (ADR-0058): `claudeTools`, and the search tool after them when any
  * of them is deferred. At least one tool must stay loaded beside it, which the caller sees to.
  */
 export function sentTools(

@@ -3,7 +3,7 @@
 // shows the prompt with every portal's tools; a message carries only the tools of the portals it
 // touches (select.ts, #140). Where that is every portal, core's own tools and the tools of the
 // few portals the turn points at are loaded and the rest are sent deferred, for Claude to find
-// by search (ADR-0057). Telegram and the hub's "Try it" box are channels; each chat in a
+// by search (ADR-0058). Telegram and the hub's "Try it" box are channels; each chat in a
 // channel has its own memory, and the daily limit counts them all. The desktop prompt is a third
 // channel (ADR-0049): its turn plans, so every change is held for the owner's Save.
 import type { AiImageType, AiModel, May, OwnerProfile, PluginDef, PortalStatus } from '@silas/sdk'
@@ -73,7 +73,7 @@ import type { AssistantSettings } from './settings.ts'
 import type { AssistantStore } from './store.ts'
 
 /**
- * How a prompt's tools go (ADR-0057), as counts and portal ids: for the turn's log line and the
+ * How a prompt's tools go (ADR-0058), as counts and portal ids: for the turn's log line and the
  * hub's Silas page. Never a tool's input or a message.
  */
 export interface ToolCounts {
@@ -97,13 +97,13 @@ export interface AssistantPrompt {
   system: string
   /**
    * The tool definitions exactly as they are sent, in order: Silas's own, and after them the
-   * API's search tool when some of them are deferred (ADR-0057).
+   * API's search tool when some of them are deferred (ADR-0058).
    */
   tools: SentTool[]
   counts: ToolCounts
 }
 
-/** What these groups and the list sent for them come to (ADR-0057). */
+/** What these groups and the list sent for them come to (ADR-0058). */
 export function toolCounts(groups: readonly ToolGroup[], tools: readonly SentTool[]): ToolCounts {
   const later = tools.filter((t) => 'defer_loading' in t && t.defer_loading).length
   const leftOut = groups.reduce((n, g) => n + (g.writesOff?.length ?? 0), 0)
@@ -237,7 +237,7 @@ export interface AssistantDeps {
   bus?: EventBus
   now?: () => Date
   /**
-   * Whether tools may be deferred behind the API's tool search (ADR-0057). Core never passes
+   * Whether tools may be deferred behind the API's tool search (ADR-0058). Core never passes
    * it: the switch is `TOOL_SEARCH_ON` in prompt.ts. A test passes false to run the fallback.
    */
   toolSearch?: boolean
@@ -381,7 +381,7 @@ export class Assistant {
   }
 
   /**
-   * The fallback's portal (ADR-0057, where tool search can't be sent): its read tools only. The
+   * The fallback's portal (ADR-0058, where tool search can't be sent): its read tools only. The
    * tools left out are kept by name (`writesOff`), so a call of one is refused with the words
    * that a change here needs the portal named.
    */
@@ -396,7 +396,7 @@ export class Assistant {
   }
 
   /**
-   * The portals whose tools a turn that would send every portal doesn't load (ADR-0057): all but
+   * The portals whose tools a turn that would send every portal doesn't load (ADR-0058): all but
    * the few it points at (`kept`). None while no more than MAX_PORTALS carry tools. The API wants
    * one tool loaded beside the search tool, so with none of core's own on and nothing kept, the
    * first portal stays loaded.
@@ -470,7 +470,7 @@ export class Assistant {
    *
    * A turn that would send every portal (no selection, one that is `all`, or a plan turn) keeps
    * the tools of the few portals it points at loaded (`picked.kept`) and sends every other
-   * portal's deferred, beside the API's search tool (ADR-0057); where tool search is off, those
+   * portal's deferred, beside the API's search tool (ADR-0058); where tool search is off, those
    * portals send their read tools only. A message that names its portals sends what it always
    * did.
    */
@@ -584,7 +584,7 @@ export class Assistant {
    * and has a tool that changes something; no router call. Those the message names carry every
    * tool, and the rest only their writes (#995). `left` are the names of those it could not
    * carry. `recent` is what the chat's last turn left: with the named ones, the portals whose
-   * tools stay loaded (ADR-0057).
+   * tools stay loaded (ADR-0058).
    */
   async #selectPlan(
     text: string,
@@ -943,7 +943,7 @@ export class Assistant {
         // How many tools the request carried (#995): a plan turn's size, as a count.
         offered: input.prompt.tools.length,
         // Of Silas's own, how many Claude saw from the start and how many were deferred or, with
-        // the fallback, left out (ADR-0057), with their portals' ids.
+        // the fallback, left out (ADR-0058), with their portals' ids.
         loaded: counts.loaded,
         deferred: counts.deferred,
         ...(counts.how === null

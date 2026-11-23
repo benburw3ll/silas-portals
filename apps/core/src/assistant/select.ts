@@ -5,7 +5,7 @@
 // message they replied to. A message that names none follows the chat's last turn and what a
 // portal sent (an alert), each when under 10 minutes ago. Only a message with neither gets one
 // small Haiku call, charged to core:assistant as the feature "route". Every doubt sends all
-// portals, as before: a missing tool costs more than a few extra ones. Since ADR-0057 such a turn
+// portals, as before: a missing tool costs more than a few extra ones. Since ADR-0058 such a turn
 // keeps the tools of the few portals it points at loaded (`kept`) and sends the rest deferred,
 // for Claude to find by search.
 //
@@ -86,7 +86,7 @@ export interface Selection {
   /** What the router call cost, in US dollars; 0 when there was none. */
   usd: number
   /**
-   * The portals the turn points at (ADR-0057), at most MAX_PORTALS, best first: those the message
+   * The portals the turn points at (ADR-0058), at most MAX_PORTALS, best first: those the message
    * names, then the chat's recent ones, then the router's picks. Where a turn would send every
    * portal (`all`, or a plan turn), their tools stay loaded and every other portal's are
    * deferred. Empty for a turn that points at none.
@@ -94,7 +94,7 @@ export interface Selection {
   kept: string[]
 }
 
-/** The first MAX_PORTALS of these portals, each once, in the order given (ADR-0057). */
+/** The first MAX_PORTALS of these portals, each once, in the order given (ADR-0058). */
 export const keptOf = (...lists: readonly (readonly string[])[]): string[] =>
   [...new Set(lists.flat())].slice(0, MAX_PORTALS)
 
@@ -267,7 +267,7 @@ export async function touchedPortals(input: SelectInput): Promise<Selection> {
     usd,
     kept: keptOf(ids),
   })
-  /** Every portal, with the few the turn points at (`near`) kept loaded (ADR-0057). */
+  /** Every portal, with the few the turn points at (`near`) kept loaded (ADR-0058). */
   const every = (reason: SelectReason, near: readonly string[] = [], usd = 0): Selection => ({
     ...pick(
       portals.map((p) => p.id),
@@ -423,7 +423,7 @@ export const MAX_PLAN_TOOLS = 120
  * it the portals the message names come first, so their tools are the strict ones; otherwise the
  * plugins' order stands and the cached prefix with it. Past `maxTools` a portal is left out
  * whole, unless the message names it. The portals it names, then the chat's `recent` ones, are
- * the ones whose tools stay loaded where the rest are deferred (`kept`, ADR-0057).
+ * the ones whose tools stay loaded where the rest are deferred (`kept`, ADR-0058).
  */
 export function planPortals(input: {
   text: string

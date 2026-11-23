@@ -265,7 +265,7 @@ describe('lean context (#140)', () => {
       routed = bad
       const failed = await ask(`c${String(i)}`, 'how am I doing?')
       expect(failed).toMatchObject({ allPortals: true, portalReason: 'router-failed' })
-      // Every portal's tool is still sent: deferred, beside the API's search tool (ADR-0057).
+      // Every portal's tool is still sent: deferred, beside the API's search tool (ADR-0058).
       const sent = toolsOf(turns().at(-1))
       expect(sent).toHaveLength(PORTALS.length + 6 + 1)
       expect(sent.at(-1)).toBe('tool_search_tool_bm25')

@@ -1,4 +1,4 @@
-# 0057. Silas's tools stay bounded as portals keep coming
+# 0058. Silas's tools stay bounded as portals keep coming
 
 - Status: Accepted (2026-11-22, in the pull request that builds it)
 - Date: 2026-11-22

@@ -46,11 +46,11 @@ export type FakeResponder = (
 export const estimateTokens = (value: unknown): number =>
   Math.ceil(JSON.stringify(value ?? '').length / 4)
 
-/** A tool sent deferred (ADR-0057): out of Claude's context until a search finds it. */
+/** A tool sent deferred (ADR-0058): out of Claude's context until a search finds it. */
 const isDeferred = (t: Anthropic.ToolUnion): boolean => 'defer_loading' in t && t.defer_loading
 
 /**
- * What the API puts in a reply when Claude searches its deferred tools (ADR-0057): the search
+ * What the API puts in a reply when Claude searches its deferred tools (ADR-0058): the search
  * it asked for and the tools found, the two blocks that come before its call of one of them.
  * `found: null` is a search that failed, which the API also answers with HTTP 200. A test puts
  * them in a reply's `content`, followed by a `tool_use` of a found tool.
@@ -88,7 +88,7 @@ export function toolSearchBlocks(
 }
 
 /**
- * What the API refuses about deferred tools (ADR-0057), as a 400: a `tool_result` for a server
+ * What the API refuses about deferred tools (ADR-0058), as a 400: a `tool_result` for a server
  * tool's use (the search ran on the API's side), a deferred tool with `cache_control`, and a
  * list with every tool deferred. Null for a request it would take.
  */

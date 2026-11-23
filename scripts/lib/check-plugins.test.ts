@@ -256,7 +256,7 @@ describe('checkDefinition', () => {
   })
 })
 
-describe('tools per portal (ADR-0057)', () => {
+describe('tools per portal (ADR-0058)', () => {
   /** A synthetic portal with `n` read tools for Silas, and one action that is no tool. */
   const zorbulon = (n: number) =>
     definePlugin({

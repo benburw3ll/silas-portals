@@ -111,7 +111,7 @@ export function worstCaseWebUsage(
 }
 
 /**
- * How many searches of its deferred tools one call is reserved for (ADR-0057). The search has no
+ * How many searches of its deferred tools one call is reserved for (ADR-0058). The search has no
  * fee and no limit of its own to set; the API stops its own loop at 10 steps. One search finds
  * a tool and a second covers a miss: a call that searched more is logged, and the ledger records
  * what it really cost.

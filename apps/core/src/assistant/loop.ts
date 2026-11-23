@@ -22,7 +22,7 @@
 // something for the owner's Run button, over every other rule that would run it. Reads still
 // run, `never` is still refused, and the log says only that it held and why.
 //
-// Deferred tools (ADR-0057): a turn that would send every portal sends most of their tools with
+// Deferred tools (ADR-0058): a turn that would send every portal sends most of their tools with
 // `defer_loading`, and Claude finds one with the API's search tool. The search runs on the API's
 // side: its two blocks (`server_tool_use`, `tool_search_tool_result`) go back unchanged with the
 // rest of Claude's turn and get no result from here. A found tool's call is a call like any
@@ -151,7 +151,7 @@ export interface TurnResult {
    */
   outside?: true
   /**
-   * How many times Claude searched the deferred tools (ADR-0057), failed searches included;
+   * How many times Claude searched the deferred tools (ADR-0058), failed searches included;
    * absent when it never did.
    */
   searches?: number
@@ -369,7 +369,7 @@ export async function runTurn(
     prompt.groups.flatMap((g) => g.tools.filter((t) => !t.on).map((t) => t.tool)),
   )
   /**
-   * The tools the fallback left out (ADR-0057: tool search off, so a portal the turn doesn't
+   * The tools the fallback left out (ADR-0058: tool search off, so a portal the turn doesn't
    * point at sent its read tools only), each with its portal's name: never offered, and answered
    * with the words that a change there needs the portal named.
    */
@@ -409,7 +409,7 @@ export async function runTurn(
   const hold = input.hold ?? null
   const holdAfter = input.holdAfter ?? null
   let usd = 0
-  /** How many times Claude searched the deferred tools (ADR-0057). */
+  /** How many times Claude searched the deferred tools (ADR-0058). */
   let searches = 0
   /** The answer went back once for promising a later check: the next one stands. */
   let sentBack = false
@@ -549,7 +549,7 @@ export async function runTurn(
       failed = true
       result = { error: NOT_SET_UP, step } satisfies ToolError
     } else if (tool === undefined && portal !== undefined) {
-      // Left out by the fallback (ADR-0057): refused, and Claude is told what the owner must do.
+      // Left out by the fallback (ADR-0058): refused, and Claude is told what the owner must do.
       failed = true
       result = {
         error: 'failed',
@@ -772,7 +772,7 @@ export async function runTurn(
       })
     }
     const calls = reply.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use')
-    // A search of the deferred tools (ADR-0057) ran on the API's side: its two blocks are not
+    // A search of the deferred tools (ADR-0058) ran on the API's side: its two blocks are not
     // calls of ours, and the tool it found is called like any other. Counted, never read.
     searches += reply.content.filter(
       (b) => b.type === 'server_tool_use' && TOOL_SEARCH_NAMES.has(b.name),

@@ -173,7 +173,7 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        counting them. Running it again adds nothing.
   assistant tools                      Each portal's tools for Silas (count and characters),
                                        largest first, then the every-portal total against its
-                                       budget (ADR-0057). Reads the code only: no core, no AI.
+                                       budget (ADR-0058). Reads the code only: no core, no AI.
   browser link | unlink | status       Link this home to the owner's own browser (Chrome and Edge,
                                        ADR-0051), so a portal can read the signed-in pages it
                                        declares; unlink removes the keys, files and token again.

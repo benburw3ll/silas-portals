@@ -1,4 +1,4 @@
-// Silas's tools stay bounded (ADR-0057 decision 5, #1147): the shipped plugins' every-portal tool
+// Silas's tools stay bounded (ADR-0058 decision 5, #1147): the shipped plugins' every-portal tool
 // list fits ALL_TOOLS_CHARS, and the same check fails once a portal pushes it past. So does what
 // such a turn loads in full now that it defers the rest (#1148). `toolLoad()` is checked against
 // the definitions `claudeTools()` sends. Synthetic portals only.
@@ -114,7 +114,7 @@ describe('toolLoad (#1147)', () => {
   })
 })
 
-describe('the every-portal tool list (ADR-0057)', () => {
+describe('the every-portal tool list (ADR-0058)', () => {
   it('fits ALL_TOOLS_CHARS for the shipped plugins, in a plain turn and a plan turn', () => {
     const load = everyPortalLoad(PLUGINS)
     expect(load.portals.map((p) => p.key)).toEqual(PLUGINS.map((p) => p.manifest.id))
@@ -131,11 +131,11 @@ describe('the every-portal tool list (ADR-0057)', () => {
     ])
     const load = everyPortalLoad([...PLUGINS, big])
     expect(load.chars).toBeGreaterThan(ALL_TOOLS_CHARS)
-    expect(overBudget(load)).toMatch(/past ALL_TOOLS_CHARS \(122,000, ADR-0057\)/)
+    expect(overBudget(load)).toMatch(/past ALL_TOOLS_CHARS \(122,000, ADR-0058\)/)
   })
 })
 
-describe('what an every-portal turn loads in full (ADR-0057, #1148)', () => {
+describe('what an every-portal turn loads in full (ADR-0058, #1148)', () => {
   it('fits ALL_TOOLS_CHARS for the shipped plugins: core’s own tools and the largest portals’', () => {
     const load = everyPortalLoad(PLUGINS)
     const most = loadedAtMost(load)
@@ -158,7 +158,7 @@ describe('what an every-portal turn loads in full (ADR-0057, #1148)', () => {
     const load = everyPortalLoad([...PLUGINS, big])
     expect(loadedAtMost(load).chars).toBeGreaterThan(ALL_TOOLS_CHARS)
     expect(loadedOverBudget(load)).toMatch(
-      /loads in full .+ past ALL_TOOLS_CHARS \(122,000, ADR-0057\)/,
+      /loads in full .+ past ALL_TOOLS_CHARS \(122,000, ADR-0058\)/,
     )
   })
 })

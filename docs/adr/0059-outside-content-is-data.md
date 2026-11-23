@@ -1,4 +1,4 @@
-# 0058. Outside content is data: its turn asks before a change
+# 0059. Outside content is data: its turn asks before a change
 
 - Status: Accepted (2026-11-22, in the pull request that builds it)
 - Date: 2026-11-22

@@ -391,13 +391,13 @@ export function toolProblems(pluginName: string, tools: readonly ToolView[]): st
 }
 
 /**
- * One portal's tools (ADR-0057 decision 5): past WARN_PORTAL_TOOLS `pnpm check` warns, past
+ * One portal's tools (ADR-0058 decision 5): past WARN_PORTAL_TOOLS `pnpm check` warns, past
  * MAX_PORTAL_TOOLS it refuses, unless the portal is on BIG_PORTALS.
  */
 export const WARN_PORTAL_TOOLS = 20
 export const MAX_PORTAL_TOOLS = 40
 /**
- * The portals allowed past MAX_PORTAL_TOOLS: ADR-0057's list, empty today. A portal past 40 is
+ * The portals allowed past MAX_PORTAL_TOOLS: ADR-0058's list, empty today. A portal past 40 is
  * split, or its tools widened, before it goes on the ADR's list and then here.
  */
 export const BIG_PORTALS: readonly string[] = []
@@ -423,14 +423,14 @@ export function toolCountProblems(
     return {
       warnings: [],
       problems: [
-        `it gives Silas ${n} tools, more than ${String(MAX_PORTAL_TOOLS)} (ADR-0057): split the portal or widen its tools (one tool with an "op" in place of several); only a portal on the ADR's list may pass ${String(MAX_PORTAL_TOOLS)}`,
+        `it gives Silas ${n} tools, more than ${String(MAX_PORTAL_TOOLS)} (ADR-0058): split the portal or widen its tools (one tool with an "op" in place of several); only a portal on the ADR's list may pass ${String(MAX_PORTAL_TOOLS)}`,
       ],
     }
   }
   if (count > WARN_PORTAL_TOOLS) {
     return {
       warnings: [
-        `it gives Silas ${n} tools, more than ${String(WARN_PORTAL_TOOLS)} (ADR-0057): widen them (one tool with an "op" in place of several) before it passes ${String(MAX_PORTAL_TOOLS)}`,
+        `it gives Silas ${n} tools, more than ${String(WARN_PORTAL_TOOLS)} (ADR-0058): widen them (one tool with an "op" in place of several) before it passes ${String(MAX_PORTAL_TOOLS)}`,
       ],
       problems: [],
     }
@@ -733,7 +733,7 @@ export async function checkDefinition(
       : [],
   )
   problems.push(...toolProblems(String(def.manifest?.name), tools))
-  // How many tools it gives Silas, as the assistant counts them (ADR-0057).
+  // How many tools it gives Silas, as the assistant counts them (ADR-0058).
   const counted = toolCountProblems(id, await toolCount(def))
   counted.warnings.forEach(warn)
   problems.push(...counted.problems)

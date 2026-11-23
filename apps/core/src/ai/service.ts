@@ -163,7 +163,7 @@ export interface ConverseRequest {
   system?: string
   /**
    * The caller's tools, and the API's tool search beside any sent with `defer_loading`
-   * (ADR-0057). A request that defers tools is reserved for the steps a search adds.
+   * (ADR-0058). A request that defers tools is reserved for the steps a search adds.
    */
   tools: readonly Anthropic.ToolUnion[]
   /** "none" lets Claude answer but not call a tool (Sonnet 5.5 refuses forced tool use). */
@@ -223,11 +223,11 @@ function pausedTurn(content: unknown): boolean {
   )
 }
 
-/** Whether a tool is sent deferred, for the API's tool search to find (ADR-0057). */
+/** Whether a tool is sent deferred, for the API's tool search to find (ADR-0058). */
 const isDeferred = (tool: Anthropic.ToolUnion): boolean =>
   'defer_loading' in tool && tool.defer_loading
 
-/** The API's own tools that search the deferred ones (ADR-0057), by the name in their block. */
+/** The API's own tools that search the deferred ones (ADR-0058), by the name in their block. */
 export const TOOL_SEARCH_NAMES: ReadonlySet<string> = new Set([
   'tool_search_tool_bm25',
   'tool_search_tool_regex',
@@ -271,7 +271,7 @@ interface CallOptions {
   onStream?: AiStreamListener | undefined
   /** Set when the call has the web tools: their limits widen the worst case. */
   web?: WebLimits | undefined
-  /** The call sends deferred tools (ADR-0057): the steps a search adds widen the worst case. */
+  /** The call sends deferred tools (ADR-0058): the steps a search adds widen the worst case. */
   search?: boolean | undefined
 }
 
@@ -673,7 +673,7 @@ export class AiService {
     // On top of the count: an image's share of it is an estimate, and never trusted alone.
     prompt += imagesIn(params.messages) * IMAGE_RESERVE_TOKENS
     // With the web tools, the results Claude reads and every search's fee count too. With
-    // deferred tools (ADR-0057), each search of them is a step that reads the prompt again,
+    // deferred tools (ADR-0058), each search of them is a step that reads the prompt again,
     // with the tools it found.
     const worst =
       web !== undefined
@@ -707,7 +707,7 @@ export class AiService {
       })
       const ms = Math.round(performance.now() - started)
       const webUse = web === undefined && searches + fetches === 0 ? {} : { searches, fetches }
-      // Searches of the deferred tools (ADR-0057): no fee, but each is a step the call paid for.
+      // Searches of the deferred tools (ADR-0058): no fee, but each is a step the call paid for.
       const toolSearches = message.content.filter(
         (b) => b.type === 'server_tool_use' && TOOL_SEARCH_NAMES.has(b.name),
       ).length

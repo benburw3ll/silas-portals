@@ -1,4 +1,4 @@
-// Silas's every-portal turns stay under the tool budget (ADR-0057, #1148). A turn that would send
+// Silas's every-portal turns stay under the tool budget (ADR-0058, #1148). A turn that would send
 // every portal keeps core's own tools and the tools of the few portals it points at loaded, and
 // sends the rest deferred beside the API's search tool. A found tool runs like any other, a
 // message that names its portals sends what it always did, and where tool search is off such a
@@ -204,7 +204,7 @@ beforeEach(() => {
   reads = []
 })
 
-describe('an every-portal turn defers what it does not point at (ADR-0057)', () => {
+describe('an every-portal turn defers what it does not point at (ADR-0058)', () => {
   it('loads no more than ALL_TOOLS_CHARS in full with 30 portals, and names the rest', async () => {
     const t = await testApp({ plugins: GADGETS })
     const r = await unsure(t, 'how am I doing?')
@@ -466,7 +466,7 @@ describe('an every-portal turn defers what it does not point at (ADR-0057)', () 
   })
 })
 
-describe('a message that names its portals is unchanged (ADR-0057)', () => {
+describe('a message that names its portals is unchanged (ADR-0058)', () => {
   it('sends the tool list it always sent: no search tool, nothing deferred', async () => {
     const t = await testApp({ plugins: GADGETS })
     const r = await t.assistant.ask('hub', 'hub', 'is alvo glowing?', signal())
@@ -495,7 +495,7 @@ describe('a message that names its portals is unchanged (ADR-0057)', () => {
   })
 })
 
-describe('a plan turn defers too (ADR-0057)', () => {
+describe('a plan turn defers too (ADR-0058)', () => {
   it('keeps the named portal whole and loaded, and holds a found write for the list', async () => {
     const t = await testApp({
       plugins: GADGETS,
@@ -543,7 +543,7 @@ describe('a plan turn defers too (ADR-0057)', () => {
   })
 })
 
-describe('where tool search is off, the rest send read tools only (ADR-0057, the fallback)', () => {
+describe('where tool search is off, the rest send read tools only (ADR-0058, the fallback)', () => {
   it('sends no search tool, runs a read, and refuses a write with the words to name the portal', async () => {
     const t = await testApp({
       plugins: GADGETS,
