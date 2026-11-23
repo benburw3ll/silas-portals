@@ -158,6 +158,40 @@ describe('To-do on the server', () => {
     expect(b.tasks).toMatchObject([{ id: task.id, areaId: task.areaId, day: task.day }])
   })
 
+  it('makes no second open copy when a task is put back or renamed (#1095)', async () => {
+    const { ctx } = at(0)
+    const first = Task.parse(await action(add).run({ title: 'Example task', area: 'Home' }, ctx))
+    await action(remove).run({ id: first.id }, ctx)
+    const later = at(1).ctx
+    const again = Task.parse(await action(add).run({ title: 'Example task' }, later))
+    // Putting the dropped one back would make two: refused, and it stays dropped.
+    await expect(action(reopen).run({ id: first.id }, later)).rejects.toMatchObject({
+      code: 'already_open',
+      message: 'A task with that title is already on the list.',
+    })
+    const dropped = History.parse(await action(history).run({ limit: 5, status: 'dropped' }, later))
+    expect(dropped.tasks).toMatchObject([{ id: first.id, status: 'dropped' }])
+    // Renaming another to that title is refused; a case change of its own title is not.
+    const other = Task.parse(await action(add).run({ title: 'Example task 2' }, later))
+    await expect(
+      action(update).run({ id: other.id, title: ' example  TASK ' }, later),
+    ).rejects.toMatchObject({ code: 'already_open' })
+    const renamed = Task.parse(
+      await action(update).run({ id: again.id, title: 'EXAMPLE task' }, later),
+    )
+    expect(renamed.title).toBe('EXAMPLE task')
+    const b = Board.parse(await action(board).run({}, later))
+    expect(b.tasks.map((t) => t.title).sort()).toEqual(['EXAMPLE task', 'Example task 2'])
+    // A repeat chore put back takes its own next copy off, and is not refused by it.
+    const chore = Task.parse(
+      await action(add).run({ title: 'Example chore', repeatDays: 7 }, later),
+    )
+    await action(done).run({ id: chore.id }, at(2).ctx)
+    expect(Task.parse(await action(reopen).run({ id: chore.id }, at(3).ctx)).status).toBe('open')
+    const chores = Board.parse(await action(board).run({}, at(3).ctx)).tasks
+    expect(chores.filter((t) => t.title === 'Example chore')).toMatchObject([{ id: chore.id }])
+  })
+
   it('brings a repeating chore back after its interval when done, found by its title', async () => {
     const { ctx } = at(0)
     const chore = Task.parse(

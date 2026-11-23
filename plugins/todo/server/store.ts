@@ -362,6 +362,29 @@ export async function openTaskByTitle(
   return (await openTasks(ctx)).find((t) => titleKey(t.title) === titleKey(title))
 }
 
+/** Another open task has that title: putting one back or renaming one makes no copy (#1095). */
+const alreadyOpen = () =>
+  new ActionError('already_open', 'A task with that title is already on the list.', 409)
+
+/**
+ * Refuses when an open task other than `id` has this title, compared as the add path compares
+ * (any case or spacing). `skip` passes over a row that is about to go. Logs hold ids only.
+ */
+async function refuseOpenCopy(
+  ctx: PluginContext,
+  id: string,
+  title: string,
+  skip: (t: TaskRow) => boolean = () => false,
+): Promise<void> {
+  const key = titleKey(title)
+  const copy = (await openTasks(ctx)).find(
+    (t) => t.id !== id && !skip(t) && titleKey(t.title) === key,
+  )
+  if (copy === undefined) return
+  ctx.log.info({ task: id, open: copy.id }, 'already open')
+  throw alreadyOpen()
+}
+
 export interface NewTask {
   title: string
   area?: string | null | undefined
@@ -523,6 +546,7 @@ export async function changeTask(
   // A new category name is saved at once, so everything that can refuse comes first: a refused
   // change writes nothing.
   const title = patch.title === undefined ? undefined : cleanTitle(patch.title)
+  if (title !== undefined) await refuseOpenCopy(ctx, id, title)
   const day = patch.day === undefined ? undefined : planDay(patch.day, ctx.dayOf())
   const roomId = patch.room === undefined ? undefined : roomIdIn(await allRooms(ctx), patch.room)
   const areaId = patch.area === undefined ? undefined : await areaIdOf(ctx, patch.area)
@@ -588,6 +612,13 @@ export async function reopenTask(ctx: PluginContext, id: string): Promise<TaskRo
   const row = await mustTask(ctx, id)
   // A repeat chore's done made its next copy at the same moment: take it back, or two open
   // copies of the chore would sit on the list.
+  const repeatCopy = (t: TaskRow) =>
+    row.repeatDays !== null &&
+    row.doneAt !== null &&
+    t.createdAt === row.doneAt &&
+    t.title === row.title
+  // Any other open task with its title refuses the put-back, before anything is written.
+  if (row.status !== 'open') await refuseOpenCopy(ctx, id, row.title, repeatCopy)
   if (row.repeatDays !== null && row.doneAt !== null) {
     await ctx.db
       .delete(tasks)
