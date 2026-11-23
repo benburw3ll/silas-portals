@@ -26,9 +26,9 @@
 //   Losing the focus changes nothing in it: no shrink, no close.
 // - On top (on_top, ADR-0049 decision 1 as narrowed by #991): on top of every window only while
 //   it has the focus, so a prompt focused from an app that covers the console is seen. Grown
-//   without it (a list or a result left open), it is held over the scene's windows, just below
-//   the app the owner went to, never over another app; the row without it is at the bottom with
-//   the scene's windows. The shell hears its activation from Windows (win/subclass.rs,
+//   without it (a list or a result left open), it is held directly above the scene's windows,
+//   under every app, whichever window has the foreground; the row without it is at the bottom
+//   with the scene's windows. The shell hears its activation from Windows (win/subclass.rs,
 //   watch_activation), never from the page.
 // - A tool window pinned at the bottom with the scene's windows (win/subclass.rs): out of the
 //   taskbar and Alt+Tab, undecorated, not resizable, opaque in the console's colour until its page
@@ -81,7 +81,7 @@ static BEFORE: AtomicIsize = AtomicIsize::new(0);
 enum Place {
     /// On top of every window: it has the keyboard.
     Top,
-    /// Above the scene's windows and below the app the owner went to (#991): grown, without the
+    /// Directly above the scene's windows and under every app (#991): grown, without the
     /// keyboard, so what it has open stays over the console and never covers another app.
     OverScene,
     /// At the bottom with the scene's windows: the row without the keyboard.
@@ -102,15 +102,11 @@ fn grown() -> bool {
     ROW_H.load(Ordering::SeqCst) > ROW || ABOVE.load(Ordering::SeqCst) > 0
 }
 
-/// Puts the window where on_top says for `focused` and its height now; held over the scene, just
-/// below the foreground window. Main thread.
+/// Puts the window where on_top says for `focused` and its height now. Main thread.
 fn settle(h: Hwnd, focused: bool) {
     let (took, what) = match on_top(grown(), focused) {
         Place::Top => (win::subclass::lift(h, true), "lift it on top"),
-        Place::OverScene => (
-            win::subclass::hold_over(h, win::focus::foreground()),
-            "hold it over the console",
-        ),
+        Place::OverScene => (win::subclass::hold_over(h), "hold it over the console"),
         Place::Bottom => (win::subclass::lift(h, false), "let it down"),
     };
     if !took {
@@ -649,7 +645,7 @@ mod tests {
         // Focused from the hotkey, the strip or a click: on top, row or grown.
         assert_eq!(on_top(false, true), Place::Top);
         assert_eq!(on_top(true, true), Place::Top);
-        // Grown and left (a result is open): over the console, under the app the owner went to.
+        // Grown and left (a result is open): over the console, under every app.
         assert_eq!(on_top(true, false), Place::OverScene);
         // The row with the focus elsewhere: at the bottom with the scene's windows.
         assert_eq!(on_top(false, false), Place::Bottom);

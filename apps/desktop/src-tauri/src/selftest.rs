@@ -1308,7 +1308,13 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         .map(|(m, c)| scene_physical(m, &grown_place(m, c).window));
     // Grown while another window has the focus: over the console, and on top of no other app
     // (#991): not topmost, and the scene window is below it.
-    let over_scene = || !probe::is_topmost(h) && below(h).contains(&scene_hwnd(app));
+    // Directly above one of the shell's own windows: no app is between it and the console.
+    let right_over_ours = || {
+        let next = below(h).first().copied();
+        next.is_some_and(|n| app.webview_windows().values().any(|w| hwnd(w) == n))
+    };
+    let over_scene =
+        || !probe::is_topmost(h) && below(h).contains(&scene_hwnd(app)) && right_over_ours();
     title("Prompt (312)");
     settle(tall.map(|r| r.height));
     let grown_at = rect_of(h);
@@ -1375,6 +1381,7 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "gaveItBack": left_grown,
         "topmost": probe::is_topmost(h),
         "aboveTheScene": below(h).contains(&scene_hwnd(app)),
+        "directlyAboveTheShellsWindows": right_over_ours(),
         "sizeKept": left_size,
         "hadAWindow": had != 0,
         "hadIsTheScene": had == scene_hwnd(app),

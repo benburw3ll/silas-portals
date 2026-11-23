@@ -18,10 +18,10 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, HWND_NOTOPMOST,
-    HWND_TOPMOST, PostMessageW, SPI_SETWORKAREA, STYLESTRUCT, SW_HIDE, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, WA_INACTIVE, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_APP,
+    EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, HWND_BOTTOM,
+    HWND_NOTOPMOST, HWND_TOPMOST, PostMessageW, SPI_SETWORKAREA, STYLESTRUCT, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, WA_INACTIVE, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_APP,
     WM_DISPLAYCHANGE, WM_NCDESTROY, WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED,
     WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
@@ -165,42 +165,64 @@ pub fn lift(hwnd: Hwnd, on: bool) -> bool {
     }
 }
 
-/// Whether a window is one pinned here (a scene window, the prompt).
-pub fn is_pinned(hwnd: Hwnd) -> bool {
-    PINNED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .contains(&hwnd)
+/// The highest of the windows given with how many windows are above each: the one with the
+/// fewest; None for none.
+fn highest(above: &[(Hwnd, usize)]) -> Option<Hwnd> {
+    above.iter().min_by_key(|(_, n)| *n).map(|(w, _)| *w)
 }
 
-/// Where a held window goes (hold_over): just below `under`, the app the owner went to, when it
-/// is another app's window that is not topmost; else on top of the windows that are not topmost.
-fn hold_after(under: Hwnd, under_topmost: bool, hwnd: Hwnd) -> HWND {
-    if under == 0 || under == hwnd || under_topmost || is_pinned(under) {
-        HWND_NOTOPMOST
-    } else {
-        h(under)
+/// Where a held window goes (hold_over), given `over`, the window just above the highest of the
+/// other pinned windows (0 for none), and whether `over` is topmost: just below `over`, so it is
+/// directly above the scene's windows and under every app. None when it is there already, or
+/// when `over` is topmost: out of the topmost band, it is then right above them already.
+fn hold_after(over: Hwnd, over_topmost: bool, hwnd: Hwnd) -> Option<Hwnd> {
+    (over != 0 && over != hwnd && !over_topmost).then_some(over)
+}
+
+fn topmost(hwnd: Hwnd) -> bool {
+    unsafe { GetWindowLongPtrW(h(hwnd), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 }
+}
+
+/// How many windows are above this one in the z-order.
+fn windows_above(hwnd: Hwnd) -> usize {
+    let mut n = 0;
+    // SAFETY: walking the z-order reads handles only.
+    let mut cur = unsafe { GetWindow(h(hwnd), GW_HWNDPREV) };
+    while !cur.is_null() {
+        n += 1;
+        cur = unsafe { GetWindow(cur, GW_HWNDPREV) };
     }
+    n
 }
 
-/// Holds a pinned window above the scene's windows without being on top of every window (#991):
-/// out of the subclass's hold on the bottom like a lifted one, its topmost flag dropped, and just
-/// below `under` (the foreground app's window) so it never covers the app the owner went to.
+/// Holds a pinned window above the scene's windows without being on top of any app (#991): out of
+/// the subclass's hold on the bottom like a lifted one, its topmost flag dropped, and directly
+/// above the highest of the other pinned windows, so it covers the console and nothing else,
+/// whichever window has the foreground (another app, a tile of the console, the taskbar or none).
 /// The scene's windows go back to the bottom on every change, so it stays above them. Main thread
 /// only. Whether it is not topmost now.
-pub fn hold_over(hwnd: Hwnd, under: Hwnd) -> bool {
+pub fn hold_over(hwnd: Hwnd) -> bool {
+    let others: Vec<Hwnd> = PINNED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .copied()
+        .filter(|w| *w != hwnd)
+        .collect();
     unsafe {
         LIFTED.store(hwnd, Ordering::Relaxed);
-        let under_topmost =
-            under != 0 && GetWindowLongPtrW(h(under), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         // Out of the topmost band first: a window placed after another keeps its own band.
         SetWindowPos(h(hwnd), HWND_NOTOPMOST, 0, 0, 0, 0, flags);
-        let after = hold_after(under, under_topmost, hwnd);
-        if after != HWND_NOTOPMOST {
-            SetWindowPos(h(hwnd), after, 0, 0, 0, 0, flags);
+        let counted: Vec<(Hwnd, usize)> = others.iter().map(|w| (*w, windows_above(*w))).collect();
+        if let Some(top) = highest(&counted) {
+            let over = GetWindow(h(top), GW_HWNDPREV) as Hwnd;
+            let over_topmost = over != 0 && topmost(over);
+            if let Some(after) = hold_after(over, over_topmost, hwnd) {
+                SetWindowPos(h(hwnd), h(after), 0, 0, 0, 0, flags);
+            }
         }
-        GetWindowLongPtrW(h(hwnd), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0
+        !topmost(hwnd)
     }
 }
 
@@ -386,13 +408,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_held_window_goes_just_below_the_app_the_owner_went_to() {
-        let (prompt, app) = (0x70, 0x71);
-        assert_eq!(hold_after(app, false, prompt), h(app));
-        // No app, the prompt itself, or a topmost app: on top of the windows that are not.
-        assert_eq!(hold_after(0, false, prompt), HWND_NOTOPMOST);
-        assert_eq!(hold_after(prompt, false, prompt), HWND_NOTOPMOST);
-        assert_eq!(hold_after(app, true, prompt), HWND_NOTOPMOST);
+    fn a_held_window_goes_directly_above_the_highest_scene_window_and_under_every_app() {
+        let (prompt, scene, body, app) = (0x70, 0x71, 0x72, 0x73);
+        // The body the scene owns is above the scene: it is the highest of the pinned windows.
+        assert_eq!(highest(&[(scene, 40), (body, 39)]), Some(body));
+        assert_eq!(highest(&[]), None);
+        // An app just above it: the prompt goes just below that app, so directly above the body.
+        assert_eq!(hold_after(app, false, prompt), Some(app));
+        // Already there, nothing above, or a topmost window above (the taskbar): out of the
+        // topmost band, the prompt is right above the body already.
+        assert_eq!(hold_after(prompt, false, prompt), None);
+        assert_eq!(hold_after(0, false, prompt), None);
+        assert_eq!(hold_after(app, true, prompt), None);
     }
 
     #[test]
