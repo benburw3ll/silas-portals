@@ -52,12 +52,14 @@ import {
 import { routeTurn, shouldRetry, startsSticky, type Route, type RouteReason } from './route.ts'
 import {
   aiRouter,
+  hasExactTerm,
   leftForFollowUp,
   planFocus,
   planPortals,
   PortalTermsCache,
   RECENT_MS,
   touchedPortals,
+  words,
   type PortalInfo,
   type Selection,
   type SelectReason,
@@ -144,6 +146,19 @@ export const DOORS: Readonly<Record<Channel, string>> = {
 /** What a plan turn's answer ends with when it could not carry every portal (#975). */
 export const leftOutLine = (names: readonly string[]): string =>
   `Not on this plan's list of portals: ${names.join(', ')}. Name one in your message to include it.`
+
+/**
+ * What an answer ends with when it names a portal whose tools the message didn't carry (#1116):
+ * core's words, so the owner knows to name it, rather than Silas's guess that it is unavailable.
+ */
+export const notAttachedLine = (names: readonly string[]): string => {
+  const one = names.length === 1
+  return `Not on this message: the tools of ${names.join(', ')}. Name ${one ? 'it' : 'them'} in your message to include ${one ? 'it' : 'them'}.`
+}
+
+/** An answer that says it couldn't reach something (#1116): "not available", "can't access". */
+const CANT =
+  /\b(?:not available|unavailable|can['’]?t|cannot|couldn['’]?t|unable|don['’]?t have|no access|not attached|isn['’]?t (?:on|attached|available|here))\b/i
 
 /** How much of a saved plan's line chat memory keeps per item. */
 const PLAN_NOTE_CHARS = 300
@@ -537,9 +552,10 @@ export class Assistant {
        * names none carries all of it, fitted to the limits. What it holds joins the chat's
        * waiting plan (ADR-0050), which comes back in `plan`.
        *
-       * `'second'` (a plain Telegram message, ADR-0050): a plan turn while the chat has a plan
-       * waiting; else the turn runs as ever, but for its second and later changes, which are held
-       * and open a plan that shows the first as done.
+       * `'second'` (a plain Telegram message, ADR-0050, ADR-0056): a plan turn while the chat has
+       * a plan waiting; else the turn runs as ever, and so does each later change of the same
+       * action on what the message names. Any other later change is held and opens a plan that
+       * shows what ran as done.
        */
       plan?: boolean | 'second'
     } = {},
@@ -677,9 +693,12 @@ export class Assistant {
           : planning
             ? planReason()
             : null,
-      // A plain Telegram message runs its first change and holds the rest (ADR-0050); the count
-      // is shared with a retry, so the second try never runs a second change.
-      holdAfter: second ? { left: 1, reason: secondReason() } : null,
+      // A plain Telegram message runs its first change, and each later one of the same action on
+      // what its words name; it holds the rest (ADR-0050, ADR-0056). The count and the actions
+      // that ran are shared with a retry, so the second try never runs an unnamed second change.
+      holdAfter: second
+        ? { left: 1, reason: secondReason(), words: words(text), ran: new Set<string>() }
+        : null,
       // Silas's change to the waiting list is answered here, for this chat only.
       inTurn:
         planning && book !== undefined
@@ -750,6 +769,8 @@ export class Assistant {
         await this.#memory.setLastRoute(channel, chat, answered.model, this.#now())
       }
     }
+    // An answer that names a portal the message didn't carry (#1116): core says so in its words.
+    const missing = planning ? [] : this.#notAttached(picked, result, settings, statuses)
     // Counts, names and portal ids only: the message, the answer and the owner's terms are theirs.
     this.#log.info(
       {
@@ -764,11 +785,19 @@ export class Assistant {
         rounds: result.rounds,
         tools: result.tools,
         held: result.held?.length ?? 0,
+        ...(missing.length === 0 ? {} : { notAttached: missing.map((p) => p.id) }),
         usd: result.usd,
         ms: Math.round(performance.now() - t0),
       },
       'assistant answered',
     )
+    if (missing.length > 0) {
+      // After chat memory kept the answer, as the plan turn's line is: it is about this request.
+      result = {
+        ...result,
+        text: `${result.text}\n\n${notAttachedLine(missing.map((p) => p.name))}`,
+      }
+    }
     const late = opts.late
     const left = planned?.left ?? []
     if (left.length > 0) {
@@ -801,6 +830,32 @@ ${result.text}`,
       allPortals: picked.all,
       portalReason: picked.reason,
     }
+  }
+
+  /**
+   * The portals an answer names by name whose tools the message didn't carry (#1116): set up, with
+   * a tool on, and left out by the selection. Deterministic, from the answer's words; none when
+   * the message carried every portal or the turn stopped early.
+   */
+  #notAttached(
+    picked: Selection,
+    result: TurnResult,
+    settings: AssistantSettings,
+    statuses: ReadonlyMap<string, PortalStatus>,
+  ): PortalInfo[] {
+    if (picked.all || (result.stop !== 'answered' && result.stop !== 'cut-short')) return []
+    // Only an answer that says it couldn't: a coach's answer names other portals all the time.
+    if (!CANT.test(result.text)) return []
+    const said = words(result.text)
+    const groups = withStatuses(this.#groups(settings), statuses).filter(
+      (g) => g.setup === undefined,
+    )
+    return portalsOf(groups, this.#host.registry.plugins).filter(
+      (p) =>
+        !picked.ids.includes(p.id) &&
+        groups.some((g) => g.key === p.id && g.tools.some((t) => t.on)) &&
+        hasExactTerm(said, words(p.name)),
+    )
   }
 
   /**

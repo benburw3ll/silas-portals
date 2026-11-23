@@ -581,6 +581,30 @@ describe('a photo from a door (#211, #677)', () => {
       expect(await kinds(s)).toEqual(['candid', 'checkin'])
     })
 
+    it('saves a candid photo whose caption asks something, and hands the question on (#1120)', async () => {
+      const s = door(ON_THURSDAY)
+      const { ctx } = s.make()
+      const run = async (caption: string) => {
+        const photo = s.sent(caption)
+        const note = await s.handler.claim(photo, ctx)
+        return note === null ? null : await s.handler.run(note, photo, ctx)
+      }
+      // Saved as candid either way, with or without the question mark, and Silas is asked too.
+      for (const caption of ['candid, what should I change', 'candid update: what next?']) {
+        const reply = await run(caption)
+        expect(reply?.text).toMatch(/^Saved as a candid photo\./)
+        expect(reply?.ask).toBe(true)
+      }
+      // A note asks nothing, so no AI is spent on it.
+      expect((await run('candid at lunch'))?.ask).toBeUndefined()
+      expect((await run('check in after legs'))?.ask).toBeUndefined()
+      expect((await run('physique is looking lean'))?.ask).toBeUndefined()
+      // A question that names neither candid nor a check-in is Silas's alone.
+      expect(await run('how is my physique?')).toBeNull()
+      expect(await run('physique, how am I doing')).toBeNull()
+      expect(await kinds(s)).toEqual(['candid', 'checkin'])
+    })
+
     it('saves every "physique" photo as a check-in with no check-in day set', async () => {
       const s = door()
       expect(topics(await s.send('physique', NEXT_DAY))).toContain('physique.checkedIn')

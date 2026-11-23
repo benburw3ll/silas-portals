@@ -44,6 +44,7 @@ export const history = defineAction({
 
 export const log = defineAction({
   name: 'weight.log',
+  label: 'Log a weigh-in',
   description:
     'Weight log: record a weigh-in in the owner\'s unit ("weighed 182.4 this morning", "log 181"). Defaults to today; an existing entry for that date is replaced and its old value returned. A new reading for a day that has one replaces it without asking; say in the answer what it replaced.',
   input: z.object({

@@ -161,16 +161,36 @@ export function kindOnDay(day: string, checkInDay: unknown): KindT {
   return WEEKDAYS[weekday] === checkInDay ? 'checkin' : 'candid'
 }
 
+/** A question word at the caption's start or after a mark (#1120): "candid, what should I change". */
+const QUESTION =
+  /(?:^|[,.;:!—–-]\s*)(?:what|whats|how|why|which|should|could|would|can|do|does|did|is|are|am|any|thoughts|tips|advice|feedback|rate|tell)\b/i
+/**
+ * A question word right after the word that makes the photo Physique's: "candid what do you
+ * think". Only these, so "physique is looking lean" stays a note.
+ */
+const KEYWORD_QUESTION =
+  /\b(?:candid|physique|check[\s-]?in)\s+(?:what|whats|how|why|which|any|thoughts|tips|advice|feedback|rate)\b/i
+
+/**
+ * Whether a caption asks Silas something (#1120): a "?" anywhere, or a question word where a
+ * question starts. A note ("check in after legs", "candid at lunch") asks nothing.
+ */
+export function asksSomething(caption: string): boolean {
+  return caption.includes('?') || QUESTION.test(caption) || KEYWORD_QUESTION.test(caption)
+}
+
 /**
  * A photo's caption as a check-in's note, or null when the photo isn't one (#766). The owner says
  * so in words: a caption with "physique" or "check in" ("check-in", "checkin") in it, as "my weekly
  * check in" or "physique after the gym". The note is the words after a leading "physique", or else
- * the whole caption, on one line. Null with no caption (a bare photo is Photos', ADR-0041) and for
- * a question ("how is my physique?"), which goes to Silas.
+ * the whole caption, on one line. Null with no caption (a bare photo is Photos', ADR-0041). A
+ * question is saved when it names candid or check-in, and Silas answers it too (#1120: the reply's
+ * `ask`); one that names neither ("how is my physique?") goes to Silas alone.
  */
 export function checkinNote(caption: string): string | null {
   const trimmed = caption.trim()
-  if (trimmed === '' || trimmed.endsWith('?')) return null
+  if (trimmed === '') return null
+  if (asksSomething(trimmed) && captionKind(trimmed) === null) return null
   const words = trimmed.split(/\s+/)
   const [first = '', ...rest] = words
   // "/physique" too, as the command's own name.
@@ -1281,21 +1301,27 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
             const buttons = [
               [{ text: `Judge this ${noun}`, command: `/physique judge ${String(saved.index)}` }],
             ]
+            // A caption that asks something is Silas's to answer too, after this reply (#1120):
+            // one turn under the caps. A note asks nothing, and costs nothing.
+            const ask = asksSomething(photo.caption) ? { ask: true as const } : {}
             if (saved.joined) {
               return {
                 text: `${savedAs} Photo ${String(saved.photo)} in today's ${noun} ${judged}. ${open}`,
                 buttons,
+                ...ask,
               }
             }
             if (saved.full) {
               return {
                 text: `${savedAs} Photo 1 of a new ${noun} for today: the last one has ${String(MAX_JUDGE_PHOTOS)} photos, the most that are judged. ${open}`,
                 buttons,
+                ...ask,
               }
             }
             return {
               text: `${savedAs} Photo 1 of a new ${noun} for today ${judged}. ${open}`,
               buttons,
+              ...ask,
             }
           },
         },

@@ -143,6 +143,73 @@ async function setup(plugins = [snaps]) {
 const fileCalls = (client: FakeTelegramClient) =>
   client.calls.filter((c) => c.method === 'getFile' || c.method === 'downloadFile')
 
+/** A synthetic body portal (#1120): it saves a "candid" photo, and hands a question to Silas. */
+const candids = definePlugin({
+  manifest: defineManifest({
+    id: 'candids',
+    name: 'Candids',
+    version: '0.1.0',
+    description: 'A test body log.',
+    apiVersion: SDK_API_VERSION,
+  }),
+  commands: [
+    defineCommand({
+      command: 'candid',
+      description: 'A test body log.',
+      run: () => ({ text: 'Send a photo captioned candid.' }),
+      photo: {
+        claim: (p) =>
+          p.caption.startsWith('candid') ? p.caption : p.caption === '' ? 'bare' : null,
+        run: (arg, photo) => {
+          took.push({ arg, photo })
+          const asks = /\bwhat\b|\?/.test(photo.caption)
+          // A portal says yes to asking; a bare photo it takes asks nothing, whatever it says.
+          return {
+            text: 'Saved as a candid photo.',
+            ...(asks || arg === 'bare' ? { ask: true as const } : {}),
+          }
+        },
+      },
+    }),
+  ],
+})
+
+describe('a saved photo whose caption asks something (#1120)', () => {
+  it('is saved by its portal and answered by Silas, with the photo, after the saved reply', async () => {
+    const { t, client, send } = await setup([candids])
+    const data = jpeg(300)
+    await send('candid, what should I change', [size(client, 'c', data, 900)])
+    expect(took).toHaveLength(1)
+    expect(client.delivered.map((m) => m.text)).toEqual([
+      'Saved as a candid photo.',
+      'A synthetic answer.',
+    ])
+    // One turn, with the photo and the caption, which knows the photo was saved.
+    expect(t.fakeAi.requests).toHaveLength(1)
+    const blocks = t.fakeAi.requests[0]?.messages.at(-1)?.content as Anthropic.ContentBlockParam[]
+    expect(blocks[0]).toMatchObject({ type: 'image', source: { data: b64(data) } })
+    expect(blocks[1]?.type === 'text' ? blocks[1].text : '').toContain(
+      '[photo] candid, what should I change',
+    )
+    expect(JSON.stringify(t.fakeAi.requests[0]?.messages)).toContain('Saved as a candid photo.')
+  })
+
+  it('costs no AI for a caption that asks nothing, and a question it doesn’t claim is Silas’s alone', async () => {
+    const { t, client, send } = await setup([candids])
+    await send('candid', [size(client, 'a', jpeg(), 900)])
+    expect(client.delivered.map((m) => m.text)).toEqual(['Saved as a candid photo.'])
+    expect(t.fakeAi.requests).toHaveLength(0)
+    // A portal that says to ask about a photo the owner sent with no words runs no turn.
+    await send('', [size(client, 'e', jpeg(), 900)])
+    expect(took).toHaveLength(2)
+    expect(t.fakeAi.requests).toHaveLength(0)
+    await send('what should I change?', [size(client, 'b', jpeg(), 900)])
+    expect(took).toHaveLength(2)
+    expect(t.fakeAi.requests).toHaveLength(1)
+    expect(client.delivered.at(-1)?.text).toBe('A synthetic answer.')
+  })
+})
+
 describe('a photo from the owner (#211)', () => {
   it('reaches the portal that claims it by its caption, largest size first, at no AI cost', async () => {
     const { t, client, send } = await setup()

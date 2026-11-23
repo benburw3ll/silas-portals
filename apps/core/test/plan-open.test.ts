@@ -112,8 +112,8 @@ describe('a chat keeps one plan open (#999)', () => {
     const asked = sent(t.fakeAi.requests[2])
     expect(asked).toContain(PLAN_LINE.slice(0, 40))
     expect(asked).toContain(PLAN_HEAD.slice(0, 40))
-    expect(asked).toContain('1. Example Portal · Set the glow {\\"level\\":1}')
-    expect(asked).toContain('2. Example Portal · Set the glow {\\"level\\":2}')
+    expect(asked).toContain('1. Example Portal · Set the glow (level: 1)')
+    expect(asked).toContain('2. Example Portal · Set the glow (level: 2)')
     expect(two.plan?.items.map((i) => [i.n, i.input])).toEqual([
       [1, { level: 1 }],
       [2, { level: 2 }],
@@ -146,8 +146,8 @@ describe('a chat keeps one plan open (#999)', () => {
     expect(JSON.parse(dropped?.content as string)).toEqual({
       dropped: [2],
       list: [
-        '1. Example Portal · Set the glow {"level":1}',
-        '3. Example Portal · Set the glow {"level":3}',
+        '1. Example Portal · Set the glow (level: 1)',
+        '3. Example Portal · Set the glow (level: 3)',
       ],
     })
     // Items 1 and 3 are left, under their own numbers.

@@ -13,8 +13,11 @@
 // core's question buttons, which claim the row and hand it here (`pressed`).
 //
 // An item says in words what it would change, beside the input that runs: its portal's own line
-// (#992) or core's picture. A rule's change and an automation's are core's own calls (`PlanOwn`,
-// #293, #1054): the Save applies them itself, so it is their one OK.
+// (#992) or core's picture. A line that says every word and number of the input stands alone
+// (#1117: "Tick Food A"), and a Save's result is the action's own line for what it did ("Ticked
+// Food A"), so neither the list nor the chat's note shows an action's name or raw input. A rule's
+// change and an automation's are core's own calls (`PlanOwn`, #293, #1054): the Save applies
+// them itself, so it is their one OK.
 //
 // Logs hold the plan's id, the actions' names, counts and times: never an input or a result.
 import type { May } from '@silas/sdk'
@@ -80,6 +83,11 @@ export const PlanItemShape = z.object({
    * is only its id); absent when the action has none. It never replaces the input.
    */
   line: z.string().optional(),
+  /**
+   * The line says every word and number of the input (#1117, `lineCovers`), so a door may show
+   * the line alone; absent when there is no line or the input holds more than it says.
+   */
+  covers: z.literal(true).optional(),
   /**
    * Core's picture of what the input would do, for an action whose input alone reads badly
    * (#977: the desktop's tiles with what is new and what goes; #293, #1054: a `PlanText`);
@@ -174,11 +182,59 @@ export interface PlanOwn {
   ) => Promise<PlanApplied | undefined>
 }
 
-/** An item on one line: its number, portal, label and, briefly, its input. */
+/**
+ * The words and numbers of an input, as a door would have to show them (#1117): every text and
+ * number at any depth but an op's name (`op`), which the line's verb says. Booleans and nulls say
+ * nothing on their own.
+ */
+export const inputValues = (input: unknown, key = ''): string[] => {
+  if (typeof input === 'string') return key === 'op' ? [] : [input]
+  if (typeof input === 'number') return [String(input)]
+  if (Array.isArray(input)) return input.flatMap((v) => inputValues(v))
+  if (typeof input === 'object' && input !== null) {
+    return Object.entries(input).flatMap(([k, v]) => inputValues(v, k))
+  }
+  return []
+}
+
+/**
+ * Whether a portal's line says everything its input holds (#1117): each text and number of the
+ * input is in the line, in any case. Then the line alone is what will run, in words; otherwise a
+ * door shows the input beside it, as ever (ADR-0050 decision 2).
+ */
+export function lineCovers(line: string, input: unknown): boolean {
+  const said = line.toLowerCase()
+  return inputValues(input).every((v) => said.includes(v.trim().toLowerCase()))
+}
+
+/** An item in words: its portal's line when it has one, else the action's label. */
+export const itemWords = (item: Pick<PlanItem, 'line' | 'label'>): string => item.line ?? item.label
+
+/**
+ * An input as words for a list (#1117): "field: value" for a flat input, JSON for a nested one,
+ * cut at `max`; '' for an empty one.
+ */
+export function inputText(input: unknown, max = PLAN_INPUT_CHARS): string {
+  const flat =
+    typeof input === 'object' &&
+    input !== null &&
+    !Array.isArray(input) &&
+    Object.values(input).every((v) => v === null || typeof v !== 'object')
+  const text = flat
+    ? Object.entries(input)
+        .map(([k, v]) => `${k}: ${String(v)}`)
+        .join(', ')
+    : JSON.stringify(input ?? {})
+  return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+/**
+ * An item on one line, for Silas's own read of the list: its number, portal and words, then its
+ * input unless the line says it all.
+ */
 export function planLine(item: PlanItem, max = PLAN_INPUT_CHARS): string {
-  const input = JSON.stringify(item.input ?? {})
-  const shown = input.length > max ? `${input.slice(0, max)}…` : input
-  return `${String(item.n)}. ${item.portalName} · ${item.label} ${shown}`
+  const input = item.covers === true ? '' : inputText(item.input, max)
+  return `${String(item.n)}. ${item.portalName} · ${itemWords(item)}${input === '' ? '' : ` (${input})`}`
 }
 
 /** What `edit` takes: the tool's input (`assistant.planEdit`). */
@@ -250,6 +306,17 @@ const lineOf = (s: string | null | undefined): string => {
   return one.length > PLAN_LINE_CHARS ? `${one.slice(0, PLAN_LINE_CHARS - 1)}…` : one
 }
 
+/**
+ * The action's own line for what it did (#1117): the `result` text an output carries ("Ticked
+ * Food A for Mon …"), as one line; null for an output without one.
+ */
+const resultLine = (output: unknown): string | null => {
+  const result =
+    typeof output === 'object' && output !== null && 'result' in output ? output.result : null
+  const line = typeof result === 'string' ? lineOf(result) : ''
+  return line === '' ? null : line
+}
+
 const sameChat = (p: Payload, chat: PlanChat): boolean =>
   p.channel === chat.channel && p.chat === chat.chat
 
@@ -313,6 +380,7 @@ export class Plans {
           label: c.label,
           input: c.input,
           ...(said === '' ? {} : { line: said }),
+          ...(said !== '' && lineCovers(said, c.input) ? { covers: true as const } : {}),
           ...(show === undefined || show === null ? {} : { show }),
           ...(c.done === true ? { done: true as const } : {}),
         }
@@ -546,19 +614,22 @@ export class Plans {
     const results: PlanResult[] = []
     const ran: string[] = []
     const lines: string[] = []
-    for (const call of payload.calls) {
+    // Each item in the words the list showed (#1117), read before anything runs.
+    const said = await this.#words(payload.calls)
+    for (const [i, call] of payload.calls.entries()) {
       const { n } = call
+      const words = said[i] ?? call.label
       // What ran before the list was made is in the turn's own record.
       if (call.done === true) continue
       if (!kept.has(n)) {
-        lines.push(`${call.label}: left out by the owner, not saved`)
+        lines.push(`${words}: left out by the owner, not saved`)
         continue
       }
       // A portal switched off since answers for itself below; `may` would read it as Never.
       const known = this.#deps.host.action(call.action) !== undefined
       if (known && (await this.#deps.may(call.action)) === 'never') {
         results.push({ n, ok: false, message: NEVER_LINE })
-        lines.push(`${call.label}: not run, the owner set it to Never`)
+        lines.push(`${words}: not run, the owner set it to Never`)
         continue
       }
       // One of core's own calls is applied here: the Save is its one OK (#293, #1054). Watched
@@ -589,7 +660,7 @@ export class Plans {
         if (mine.ok) ran.push(call.action)
         results.push({ n, ok: mine.ok, message: mine.message })
         const more = mine.note === undefined ? '' : ` (${mine.note})`
-        lines.push(`${call.label}: ${mine.ok ? 'saved' : 'not saved'}${more}`)
+        lines.push(`${words}: ${mine.ok ? 'saved' : 'not saved'}${more}`)
         continue
       }
       const outcome = await this.#deps.host.call(call.action, call.input, {
@@ -599,13 +670,16 @@ export class Plans {
       })
       if (outcome.ok) {
         ran.push(call.action)
-        results.push({ n, ok: true, message: DONE_LINE })
+        // The action's own line for what it did ("Ticked Food A"), when it gives one (#1117).
+        const did = resultLine(outcome.output)
+        results.push({ n, ok: true, message: did ?? DONE_LINE })
         const more = this.#deps.remember?.(call.action, outcome.output) ?? null
-        lines.push(`${call.label}: saved${more === null ? '' : ` (${more})`}`)
+        const note = did === null ? `${words}: saved` : did.replace(/\.$/, '')
+        lines.push(`${note}${more === null ? '' : ` (${more})`}`)
       } else {
         const message = outcome.message ?? `Failed (${outcome.error}).`
         results.push({ n, ok: false, message })
-        lines.push(`${call.label}: failed (${outcome.error})`)
+        lines.push(`${words}: failed (${outcome.error})`)
       }
     }
     const waiting = payload.calls.filter((c) => c.done !== true)
@@ -628,6 +702,20 @@ export class Plans {
     return results
   }
 
+  /**
+   * Each call in words (#1117): its portal's line, read as the list reads it, or its label. A
+   * line that can't be read is the label; nothing runs.
+   */
+  async #words(calls: readonly Call[]): Promise<string[]> {
+    const { describe } = this.#deps
+    return await Promise.all(
+      calls.map(async (c) => {
+        const line = lineOf(await (describe?.(c.action, c.input) ?? null)?.catch(() => null))
+        return line === '' ? c.label : line
+      }),
+    )
+  }
+
   /** What a cancelled plan tells trust and the chat's memory: its waiting items, none of them run. */
   async #ended(payload: Payload): Promise<void> {
     const waiting = payload.calls.filter((c) => c.done !== true)
@@ -638,7 +726,7 @@ export class Plans {
     await this.#deps.noted?.(
       { channel: payload.channel, chat: payload.chat },
       'cancelled',
-      waiting.map((c) => c.label),
+      await this.#words(waiting),
     )
   }
 

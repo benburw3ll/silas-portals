@@ -3,11 +3,14 @@
 //   goes to the assistant, as /ask does.
 // - A photo (#211) is fetched under a size cap and offered to the plugins' photo claims the same
 //   way; unclaimed, it goes to the assistant as an image, with "[photo] <caption>" as its words.
+//   A claimed one whose reply hands its caption on (#1120: "candid, what should I change") is
+//   answered by the assistant too, with the photo, after the portal's reply.
 // - A voice note (#212, ADR-0028) becomes text through the AI service, is shown back in one line,
 //   and is then handled as typed words (spoken()), never as a command.
 // - /reset, /rules, /day, /start and /help are core's; then plugins' commands.
-// - A message that asks Silas for a second change, or one sent with /hold, ends as a plan
-//   (ADR-0050, #1002): one list message with Save and Cancel, edited in place as the
+// - A message whose later change it doesn't name, or one sent with /hold, ends as a plan
+//   (ADR-0050, ADR-0056, #1002): the changes it names run at once ("tick A, B and C"), and what
+//   is held waits in one list message with Save and Cancel, edited in place as the
 //   conversation changes it. While it waits, every message in the chat adds to it or takes from
 //   it. Its buttons are core's question buttons ("wc:"), so a press runs once.
 // - Buttons whose data starts with "wb:" are core's, and carry a command (a plugin's, too).
@@ -33,6 +36,9 @@ import type { AlbumSender, PhotoSender } from '../assistant/chat-photo.ts'
 import { cancelText, earlyEndText, type HeldCall, type ToolRun } from '../assistant/loop.ts'
 import { HELD_KIND, heldLines, heldPayload } from '../confirm/held.ts'
 import {
+  DONE_LINE,
+  inputText,
+  itemWords,
   PLAN_KIND,
   PlanText,
   type Plan,
@@ -145,16 +151,18 @@ const cutTo = (s: string, max: number): string => (s.length > max ? `${s.slice(0
  * shows its portal's line when it has one (#992: a task's title), then its input, which stays.
  */
 const planItemLine = (i: PlanItem, max: number): string => {
-  const head = `${esc(i.portalName)} · ${esc(i.label)}`
   const text = PlanText.safeParse(i.show).data
   let what: string
   if (text !== undefined) {
     // Never cut: these words are all the owner sees of a spec or a rule before the Save. A list
     // they make too long for one message gets no Save (PLAN_TOO_LONG), as any long list does.
-    what = `${head}: ${esc(text.problem ?? text.lines.join(' · '))}`
+    what = `${esc(i.portalName)} · ${esc(i.label)}: ${esc(text.problem ?? text.lines.join(' · '))}`
   } else {
-    const line = i.line === undefined ? '' : ` ${esc(cutTo(i.line, max))}`
-    what = `${head}${line} <code>${esc(cutTo(JSON.stringify(i.input ?? {}), max))}</code>`
+    // The portal's line in place of the label (#1117: "Tick Food A"), and the input beside it
+    // only when it holds more than the line says.
+    const head = `${esc(i.portalName)} · ${esc(cutTo(itemWords(i), max))}`
+    const input = i.covers === true ? '' : inputText(i.input, max)
+    what = input === '' ? head : `${head} <code>${esc(input)}</code>`
   }
   return i.done === true ? `${String(i.n)}. ✅ ${what} (already done)` : `${String(i.n)}. ${what}`
 }
@@ -190,12 +198,14 @@ export function planListText(plan: Pick<Plan, 'items'>): { text: string; whole: 
 export function planSavedText(items: readonly PlanItem[], results: readonly PlanResult[]): string {
   const by = new Map(results.map((r) => [r.n, r]))
   const lines = items.map((i) => {
-    const what = `${esc(i.portalName)} · ${esc(i.label)}`
+    const portal = esc(i.portalName)
+    const what = `${portal} · ${esc(itemWords(i))}`
     if (i.done === true) return `${String(i.n)}. ✅ ${what} (done before)`
     const r = by.get(i.n)
     if (r === undefined) return `${String(i.n)}. ➖ ${what}: left out`
+    // What it did, in its own words when it gave them (#1117: "Ticked Food A").
     return r.ok
-      ? `${String(i.n)}. ✅ ${what}${r.message === 'Done' ? '' : `: ${esc(r.message)}`}`
+      ? `${String(i.n)}. ✅ ${r.message === DONE_LINE ? what : `${portal} · ${esc(r.message)}`}`
       : `${String(i.n)}. ⚠️ ${what}: ${esc(r.message)}`
   })
   return ['💾 Saved:', ...lines].join('\n')
@@ -666,7 +676,11 @@ export class TelegramDispatch {
     const t0 = performance.now()
     const name: LogName = { command: 'photo', via: 'photo' }
     const after: SentLater[] = []
-    const got: { bytes: number; claim: AlbumClaim | null } = { bytes: 0, claim: null }
+    const got: { bytes: number; claim: AlbumClaim | null; image: TurnImage | null } = {
+      bytes: 0,
+      claim: null,
+      image: null,
+    }
     let reply: Reply
     try {
       reply = await this.#photo(chat, sent, signal, name, late, after, got)
@@ -677,8 +691,14 @@ export class TelegramDispatch {
       return
     }
     album?.outcome(got.claim)
-    const held = got.claim !== null && album?.hold(reply) === true
-    const landed = held ? false : await this.#send(chat, reply)
+    // A claimed photo whose caption asked something (#1120): its portal saved it, and Silas
+    // answers after its reply, on the owner's own caption: a portal says yes, never what to ask.
+    const { ask, ...shown } = reply
+    const caption = sent.caption.trim()
+    const asks =
+      got.claim !== null && got.image !== null && ask === true && caption !== '' ? caption : null
+    const held = got.claim !== null && album?.hold(shown) === true
+    const landed = held ? false : await this.#send(chat, shown)
     await this.#sendLater(chat, after)
     this.#log.info(
       {
@@ -686,6 +706,7 @@ export class TelegramDispatch {
         ok: true,
         sent: landed,
         ...(held ? { held } : {}),
+        ...(asks === null ? {} : { asks: true }),
         ms: Math.round(performance.now() - t0),
         bytes: got.bytes,
         inChars: sent.caption.length,
@@ -693,6 +714,39 @@ export class TelegramDispatch {
       },
       'telegram photo',
     )
+    if (asks !== null && got.image !== null) await this.#askToo(chat, asks, got.image, sent, signal)
+  }
+
+  /**
+   * One assistant turn with a claimed photo and the caption's question (#1120), after its portal's
+   * reply: an AI call under the caps like any question, and answered as one. Never throws.
+   */
+  async #askToo(
+    chat: number,
+    question: string,
+    image: TurnImage,
+    sent: SentPhoto,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const t0 = performance.now()
+    const name: LogName = { command: 'photo', via: 'photo' }
+    const after: SentLater[] = []
+    try {
+      const answer = await this.#ask(
+        chat,
+        photoNote(question),
+        signal,
+        sent.quoted,
+        false,
+        null,
+        after,
+        image,
+      )
+      await this.#send(chat, answer)
+      await this.#sendLater(chat, after)
+    } catch (err) {
+      await this.#failed(chat, name, err, t0, signal)
+    }
   }
 
   /**
@@ -779,7 +833,7 @@ export class TelegramDispatch {
     name: LogName,
     late: Late | null,
     after: SentLater[],
-    got: { bytes: number; claim: AlbumClaim | null },
+    got: { bytes: number; claim: AlbumClaim | null; image: TurnImage | null },
   ): Promise<Reply> {
     // A finding in the caption (#505) is saved as typed words, before anything is fetched: the
     // photo isn't kept, and no claim or Silas sees it.
@@ -816,6 +870,8 @@ export class TelegramDispatch {
       name.command = `/${claimed.command.def.command}`
       name.via = 'claim'
       got.claim = claimed
+      // Kept for a question its caption asks Silas too (#1120); this turn only.
+      got.image = { mediaType: photo.mediaType, data: photo.data }
       return await commands.runPhoto(claimed.command, claimed.arg, photo, signal)
     }
     // The caption may still be a portal's keyword or a command, as it was before photos were

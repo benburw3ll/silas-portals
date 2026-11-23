@@ -167,6 +167,22 @@ const PIDS_IN_DIR =
   `Sort-Object { $_.Name -ne '${SHELL_EXE}' } | ForEach-Object { $_.ProcessId }`
 
 /**
+ * The browser link's hosts from an older build (#1124): a Node whose command line names
+ * browser-host.mjs and that started before the installed core\ folder was made (each install and
+ * each core swap makes it anew). Windows still names a renamed folder's program by its old path,
+ * so its path can't tell an old host from the installed build's; its start time can.
+ */
+const OLD_HOSTS =
+  "$core = Join-Path $env:SILAS_INSTALL_DIR 'core'; " +
+  '$born = (Get-Item -LiteralPath $core -ErrorAction SilentlyContinue).CreationTime; ' +
+  'if ($born) { Get-CimInstance Win32_Process -Filter "Name = \'node.exe\'" | Where-Object { ' +
+  "$_.CommandLine -like '*browser-host.mjs*' -and $_.CreationDate -lt $born } | " +
+  'ForEach-Object { $_.ProcessId } }'
+
+/** The longest the installer asks Windows for old hosts: it never waits on them (#1124). */
+const HOLDERS_TIMEOUT_MS = 10_000
+
+/**
  * Whether a program runs from this file. Windows refuses to open a running program's file for
  * writing (EBUSY) and allows it again the moment the process is gone. Renaming its folder would
  * say nothing: Windows allows that while the program runs.
@@ -263,6 +279,20 @@ export function realSystem(o: {
     probe: (expect) => probeHome(o.home, expect),
     rename,
     unlink,
+    // Named, never ended: only --force ends a program (#1124).
+    async holders(dir) {
+      const found = await run(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', OLD_HOSTS],
+        { ...o.env, SILAS_INSTALL_DIR: resolve(dir) },
+        HOLDERS_TIMEOUT_MS,
+      ).catch(() => ({ out: '' }))
+      return found.out
+        .split(/\s+/)
+        .map(Number)
+        .filter((pid) => Number.isInteger(pid) && pid > 0 && pid !== process.pid)
+        .map((pid) => ({ pid, name: 'browser link host' }))
+    },
     sleep: (ms) => delay(ms),
     now: () => Date.now(),
     say: (line) => {

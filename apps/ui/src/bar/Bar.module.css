@@ -404,10 +404,9 @@
   color: var(--wb-text-muted);
 }
 
-/* What an item would change, in words, above its input's rows: the portal's line for an id
-   (#992), or core's own lines for a rule or an automation (#293, #1054). Text colour: it is what
-   the owner reads first, and the rows under it are what runs. */
-.itemLine,
+/* What one of core's own items would change, in words, above its input's rows: core's lines for
+   a rule or an automation (#293, #1054). A portal's line is the item's heading (#1117). Text
+   colour: it is what the owner reads first, and the rows under it are what runs. */
 .words {
   margin: 4px 0 0 21px;
   overflow-wrap: anywhere;

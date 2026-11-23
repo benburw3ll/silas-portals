@@ -42,7 +42,8 @@ import {
   type ToExtension,
 } from '../src/plugins/browser.ts'
 import { FakeBrowser } from '../src/plugins/browser-fake.ts'
-import { linkHolder, nextHello, piecesOf, provesCore } from '../src/tools/browser-host.ts'
+import { linkHolder, nextHello, piecesOf, provesCore, replaced } from '../src/tools/browser-host.ts'
+import { BUILD_FILE, readBuild } from '../src/version.ts'
 import { healthProof } from '../src/core-file.ts'
 import { testApp, type TestApp } from './helpers.ts'
 
@@ -549,6 +550,30 @@ describe('the host program', () => {
     expect(nextHello(nextHello(null, hello), state)).toEqual({ ...hello, drawn: [], paused: true })
     expect(nextHello(null, state)).toBeNull()
     expect(nextHello(hello, { type: 'page', id: 'a' })).toBe(hello)
+  })
+
+  it('sees when an install replaced the build in its folder, and a run from source never is (#1124)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wb-host-build-'))
+    try {
+      const stamp = (id: string) =>
+        writeFile(
+          join(dir, BUILD_FILE),
+          JSON.stringify({ id, commit: null, commitTime: null, dirty: false, builtAt: null }),
+        )
+      // No stamp: a run from source, never replaced.
+      const dev = readBuild(dir)
+      expect(replaced(dir, dev)).toBe(false)
+      await stamp('aaaaaaaaaa')
+      const mine = readBuild(dir)
+      expect(replaced(dir, mine)).toBe(false)
+      // An install puts another build in the same folder, and while it swaps there is none.
+      await stamp('bbbbbbbbbb')
+      expect(replaced(dir, mine)).toBe(true)
+      await rm(join(dir, BUILD_FILE))
+      expect(replaced(dir, mine)).toBe(true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('sends its token only to the core that proves the key in core.json', async () => {

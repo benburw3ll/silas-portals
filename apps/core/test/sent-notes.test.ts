@@ -210,10 +210,10 @@ describe('what Silas sent joins the conversation (#208)', () => {
       'ring',
     )
     expect(await followUp(2)).toEqual(['meal', 'ring'])
-    // A turn that left none still means every portal.
+    // A turn that left none means every portal, unless a portal sent something since (#1116).
     await memory.remember('telegram', 'c', 'hello', 'Hi.', 6, at(3))
     await memory.note('telegram', 'c', 'alert “Doorbell” from Ring: again', 6, at(4), 'ring')
-    expect(await followUp(5)).toEqual([])
+    expect(await followUp(5)).toEqual(['ring'])
     // Past RECENT_MS for the turn, the note alone; past it for both, nothing.
     expect(await followUp(13.5)).toEqual(['ring'])
     expect(await followUp(30)).toBeNull()

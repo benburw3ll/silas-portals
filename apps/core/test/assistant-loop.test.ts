@@ -472,7 +472,7 @@ describe('a turn that stops midway', () => {
     expect(result.text).toMatch(/^⛔ This would pass the /)
     expect(result.text).toContain(
       '\n\nWhat ran before that:\n' +
-        '- Done: lights.set\n- Tried, but failed: lights.broken\n- Looked up: lights.status',
+        '- Done: Turns a room on or off\n- Tried, but failed: lights.broken\n- Looked up: lights.status',
     )
     expect(t.fakeAi.requests).toHaveLength(1)
     expect(remembered(t)).toEqual([
@@ -529,7 +529,7 @@ describe('a turn that stops midway', () => {
       stop: 'deadline',
       text:
         '⚠️ This took too long, so I stopped.\n\nWhat ran before that:\n' +
-        '- Done: lights.set\n- May be done (no clear answer): Close the blinds',
+        '- Done: Turns a room on or off\n- May be done (no clear answer): Close the blinds',
     })
     expect(cutOff).toBeNull()
     release.resolve(undefined)
@@ -612,7 +612,7 @@ describe('a turn that stops midway', () => {
       stop: 'cancelled',
       text:
         '⚠️ I was stopped before I finished.\n\nWhat ran before that:\n' +
-        '- May be done (no clear answer): fan.spin',
+        '- May be done (no clear answer): Spins the fan, and answers off contract',
       tools: ['lights_set', 'fan_spin'],
       ran: [{ tool: 'fan_spin', outcome: 'unsure' }],
     })
@@ -636,7 +636,7 @@ describe('a turn that stops midway', () => {
       stop: 'error',
       text:
         "⚠️ Something went wrong. The details are in core's log.\n\n" +
-        'What ran before that:\n- Done: lights.set',
+        'What ran before that:\n- Done: Turns a room on or off',
     })
     expect(remembered(some)).toHaveLength(2)
   })
