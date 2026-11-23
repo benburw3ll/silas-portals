@@ -18,6 +18,7 @@ import {
   ONE_MASTER_CHARS,
   renderMaster,
   todayPart,
+  wholeLimits,
 } from '../masters/masters.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { PortalStatuses } from '../plugins/status.ts'
@@ -45,12 +46,14 @@ import {
   toolGroups,
   userTurn,
   withStatuses,
+  type GroupTool,
   type ToolGroup,
 } from './prompt.ts'
 import { routeTurn, shouldRetry, startsSticky, type Route, type RouteReason } from './route.ts'
 import {
   aiRouter,
   leftForFollowUp,
+  planFocus,
   planPortals,
   PortalTermsCache,
   RECENT_MS,
@@ -289,11 +292,32 @@ export class Assistant {
     return tool?.may ?? 'never'
   }
 
+  /** A tool that changes something: a plan turn carries it for every portal (#995). */
+  #writes(t: GroupTool): boolean {
+    return this.#host.action(t.action)?.contract.mutates ?? false
+  }
+
+  /**
+   * A plan turn's portal the message doesn't name (#995): its write tools only, among them a
+   * write whose contract also lists (`reads`, #989); its reads are marked off for the prompt.
+   */
+  #writesOnly(g: ToolGroup): ToolGroup {
+    const tools = g.tools.filter((t) => this.#writes(t))
+    if (tools.length === g.tools.length) return g
+    const off = g.tools.some((t) => t.on && !this.#writes(t))
+    return { ...g, tools, ...(off ? { readsOff: true } : {}) }
+  }
+
   /**
    * The masters of the attached portals (all when `attached` is null), rendered from their
-   * charters and the owner's values in the plugins' order, and fitted to the per-turn limits.
+   * charters and the owner's values in the plugins' order, and fitted to the per-turn limits;
+   * `whole` (the portals a plan turn names, #995) fits each to the whole turn's limit.
    */
-  #masterTexts(groups: readonly ToolGroup[], attached: ReadonlySet<string> | null): string[] {
+  #masterTexts(
+    groups: readonly ToolGroup[],
+    attached: ReadonlySet<string> | null,
+    whole = false,
+  ): string[] {
     // A portal that needs setup offers no tools, so its master names none to wait for (#206).
     const asks = new Map(
       groups.map((g) => [
@@ -314,7 +338,10 @@ export class Assistant {
       })
       return text === '' ? [] : [{ id: p.manifest.id, text }]
     })
-    return fit(parts, { one: ONE_MASTER_CHARS, total: MASTERS_CHARS }, this.#log, 'master text')
+    const limits = whole
+      ? wholeLimits(MASTERS_CHARS, parts.length)
+      : { one: ONE_MASTER_CHARS, total: MASTERS_CHARS }
+    return fit(parts, limits, this.#log, 'master text')
   }
 
   /** The running portals with a master that a selection loads (all when `attached` is null). */
@@ -326,10 +353,12 @@ export class Assistant {
 
   /**
    * The prompt and tools for these settings, as of now: every portal's tools, or only the
-   * `picked` portals' and core's own (#140). A portal that needs setup (`statuses`, #206) offers
-   * no tools, and the prompt names its step instead; none given: every portal is ready. For the
-   * same settings, portals and setup states, the tools and the system prompt are the same byte
-   * for byte, so consecutive messages read the cache.
+   * `picked` portals' and core's own (#140). A plan turn whose message names portals (#995)
+   * carries their tools and masters, and only the write tools of the other portals it picked. A
+   * portal that needs setup (`statuses`, #206) offers no tools, and the prompt names its step
+   * instead; none given: every portal is ready. For the same settings, portals, named portals and
+   * setup states, the tools and the system prompt are the same byte for byte, so consecutive
+   * messages read the cache.
    */
   prompt(
     settings: AssistantSettings = this.store.get(),
@@ -338,8 +367,16 @@ export class Assistant {
     /** A plan turn (ADR-0050): it alone carries the tool that changes the waiting list. */
     plan = false,
   ): AssistantPrompt {
-    const all = withStatuses(this.#groups(settings, plan), statuses)
     const attached = picked === null || picked.all ? null : new Set(picked.ids)
+    const focus = planFocus(picked)
+    const all = withStatuses(this.#groups(settings, plan), statuses).map((g) =>
+      focus === null ||
+      g.key === ASSISTANT_PLUGIN ||
+      focus.has(g.key) ||
+      !isAttached(g.key, attached)
+        ? g
+        : this.#writesOnly(g),
+    )
     // In the picked order: the plugins' own, but for a plan turn that puts the named ones first.
     const at = (key: string) => (picked === null || picked.all ? -1 : picked.ids.indexOf(key))
     const groups = all
@@ -354,7 +391,7 @@ export class Assistant {
         settings,
         this.#profile(),
         attached,
-        this.#masterTexts(all, attached),
+        this.#masterTexts(all, focus ?? attached, focus !== null),
       ),
       tools: claudeTools(groups, (name) => this.#host.action(name)),
     }
@@ -414,8 +451,9 @@ export class Assistant {
 
   /**
    * The portals of a plan turn (#975, select.ts `planPortals`): every portal that is on, set up
-   * and has a tool that changes something; no router call. `left` are the names of those it
-   * could not carry.
+   * and has a tool that changes something; no router call. Those the message names carry every
+   * tool, and the rest only their writes (#995). `left` are the names of those it could not
+   * carry.
    */
   async #selectPlan(
     text: string,
@@ -424,18 +462,18 @@ export class Assistant {
   ): Promise<{ picked: Selection; left: string[] }> {
     const groups = withStatuses(this.#groups(settings, true), statuses)
     const writes = (g: ToolGroup) =>
-      g.setup === undefined &&
-      g.tools.some((t) => t.on && (this.#host.action(t.action)?.contract.mutates ?? false))
-    const counts = new Map(groups.map((g) => [g.key, offeredTools([g]).length]))
+      g.setup === undefined && g.tools.some((t) => t.on && this.#writes(t))
+    const offered = new Map(groups.map((g) => [g.key, offeredTools([g])]))
     const portals = portalsOf(groups.filter(writes), this.#host.registry.plugins).map((p) => ({
       ...p,
-      tools: counts.get(p.id) ?? 0,
+      tools: offered.get(p.id)?.length ?? 0,
+      writes: offered.get(p.id)?.filter((t) => this.#writes(t)).length ?? 0,
     }))
     const { picked, left } = planPortals({
       text,
       portals,
       terms: await this.#terms.get(),
-      ownTools: counts.get(ASSISTANT_PLUGIN) ?? 0,
+      ownTools: offered.get(ASSISTANT_PLUGIN)?.length ?? 0,
       strictTools: MAX_STRICT_TOOLS,
     })
     const name = new Map(portals.map((p) => [p.id, p.name]))
@@ -493,9 +531,11 @@ export class Assistant {
       spoken?: boolean
       /**
        * A plan turn (ADR-0049, #975): every call of an action that changes something is held
-       * (`held`), whatever `may` says, and reads run. It carries the tools of every portal with a
-       * write tool, and no router call picks them. What it holds joins the chat's waiting plan
-       * (ADR-0050), which comes back in `plan`.
+       * (`held`), whatever `may` says, and reads run. It carries the write tools of every portal
+       * with one, and no router call picks them. A message that names some of them (#995) carries
+       * their read tools, day lines and masters, in full, and nothing more of the rest; one that
+       * names none carries all of it, fitted to the limits. What it holds joins the chat's
+       * waiting plan (ADR-0050), which comes back in `plan`.
        *
        * `'second'` (a plain Telegram message, ADR-0050): a plan turn while the chat has a plan
        * waiting; else the turn runs as ever, but for its second and later changes, which are held
@@ -584,8 +624,10 @@ export class Assistant {
       (d) => clockTime(d, profile.timeZone, at),
       (d) => sentStamp(d, at, profile.timeZone),
     )
-    const touched = this.#host.registry.plugins.filter(
-      (p) => picked.all || picked.ids.includes(p.manifest.id),
+    // A plan turn that names portals (#995): only theirs, each whole.
+    const focus = planFocus(picked)
+    const touched = this.#host.registry.plugins.filter((p) =>
+      focus === null ? picked.all || picked.ids.includes(p.manifest.id) : focus.has(p.manifest.id),
     )
     // Today's and the last days' lines from the daily summary (#108), for the touched portals.
     const lines = await this.#daily?.forTurn(
@@ -609,6 +651,7 @@ export class Assistant {
           day,
           statuses,
           lines,
+          focus !== null,
         ),
         noted,
         DOORS[channel],
@@ -716,6 +759,8 @@ export class Assistant {
         reason: answered.reason,
         portals: picked.all ? 'all' : picked.ids,
         picked: picked.reason,
+        // How many tools the request carried (#995): a plan turn's size, as a count.
+        offered: input.prompt.tools.length,
         rounds: result.rounds,
         tools: result.tools,
         held: result.held?.length ?? 0,
