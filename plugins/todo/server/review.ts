@@ -47,7 +47,8 @@ interface Row {
   /** Null: in no category, or in one that was deleted. */
   areaId: string | null
   status: 'open' | 'done' | 'dropped'
-  notBefore: string | null
+  /** The owner day it is planned for; null is the Backlog. */
+  day: string | null
   createdDay: string
   /** The owner day it was done or dropped on; null while open. */
   endedDay: string | null
@@ -81,7 +82,7 @@ async function load(ctx: PluginContext): Promise<Data> {
         title: tasks.title,
         areaId: tasks.areaId,
         status: tasks.status,
-        notBefore: tasks.notBefore,
+        day: tasks.day,
         createdAt: tasks.createdAt,
         doneAt: tasks.doneAt,
         droppedAt: tasks.droppedAt,
@@ -105,7 +106,7 @@ async function load(ctx: PluginContext): Promise<Data> {
       title: t.title,
       areaId: t.areaId !== null && known.has(t.areaId) ? t.areaId : null,
       status,
-      notBefore: t.notBefore,
+      day: t.day,
       createdDay: ctx.dayOf(new Date(t.createdAt)),
       endedDay,
       endedAt: endedAt ?? '',
@@ -199,8 +200,11 @@ function comesBack(data: Data): Finding[] {
   return best === null ? [] : [best.f]
 }
 
-/** A category with tasks waiting three weeks and none done there in that time. */
-function backlog(data: Data): Finding[] {
+/**
+ * A category with tasks waiting three weeks and none done there in that time ("waiting": the
+ * Backlog is the owner's own list of put-off tasks, so the word means one thing, ADR-0055).
+ */
+function waiting(data: Data): Finding[] {
   const before = shiftDay(data.today, -WAITING_DAYS)
   const doneLately = tally(data, 'done', shiftDay(before, 1))
   const open = tally(data, 'open', '')
@@ -212,7 +216,8 @@ function backlog(data: Data): Finding[] {
         r.areaId === area.id &&
         r.status === 'open' &&
         r.createdDay <= before &&
-        (r.notBefore === null || r.notBefore <= data.today),
+        // On today's list or in the Backlog: one planned for a day to come is not waiting.
+        (r.day === null || r.day <= data.today),
     ).length
     if (waiting < MANY_WAITING || (best !== null && waiting <= best.waiting)) continue
     best = { area, waiting }
@@ -221,7 +226,7 @@ function backlog(data: Data): Finding[] {
   const n = open.get(best.area.id) ?? best.waiting
   return [
     finding(
-      'backlog',
+      'waiting',
       `${best.area.name} has ${String(n)} open tasks and none done in ${String(WAITING_DAYS / 7)} weeks. Start with the smallest one, or park a few?`,
       { areaId: best.area.id },
       n,
@@ -329,7 +334,7 @@ function mostDone(data: Data): Finding[] {
 function allFindings(data: Data): Finding[] {
   return [
     ...comesBack(data),
-    ...backlog(data),
+    ...waiting(data),
     ...split(data),
     ...loose(data),
     ...merge(data),

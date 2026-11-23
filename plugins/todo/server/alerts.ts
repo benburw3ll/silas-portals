@@ -124,7 +124,7 @@ async function startNext(ctx: PluginContext): Promise<AlertAnswer> {
     return { text: startedText(row, ctx.owner().timeZone), resolve: true }
   } catch (err) {
     if (err instanceof ActionError && err.code === 'nothing_queued') {
-      return { text: 'Nothing is queued. Rest counts too.', resolve: true }
+      return { text: 'Nothing is left on today. Rest counts too.', resolve: true }
     }
     throw err
   }

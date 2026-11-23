@@ -189,8 +189,9 @@ export interface StartInput {
 }
 
 /**
- * Starts a work block: on a task by id; on an open task by its title, or a new one with that
- * title; else on the rotation's first pick. Nothing queued is an ActionError.
+ * Starts a work block: on a task by id, on any day or in the Backlog (it stays where it is); on
+ * an open task by its title, or a new one on today with that title; else on the first pick from
+ * today's list. Nothing left on today is an ActionError.
  */
 export async function startBlock(
   ctx: PluginContext,
@@ -214,7 +215,11 @@ export async function startBlock(
   } else {
     task = await firstPick(ctx, { reopening: true })
     if (task === undefined) {
-      throw new ActionError('nothing_queued', 'Nothing is queued. Add a task first.', 409)
+      throw new ActionError(
+        'nothing_queued',
+        'Nothing is left on today. Start one from the Backlog, or add a task.',
+        409,
+      )
     }
   }
   const untimed = input.untimed === true && input.minutes === undefined

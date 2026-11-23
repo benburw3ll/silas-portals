@@ -99,12 +99,25 @@ export function parseShopAdd(line: string): ShopLine[] {
     .slice(0, MAX_SHOP_ADD)
 }
 
+/** The day word at the end of `rest`, and what is left without it; never the whole line. */
+function readWhen(rest: string): { when: QuickWhen | null; rest: string } {
+  const day = WHEN.exec(rest)
+  // A day word alone is a title ("tomorrow"), never a task with no words.
+  if (day === null || rest.slice(0, day.index).trim() === '') return { when: null, rest }
+  const word = (day[1] ?? '').toLowerCase()
+  const weekday = WEEKDAYS.findIndex((w) => word.startsWith(w))
+  const when: QuickWhen =
+    word === 'today' || word === 'tomorrow' || word === 'backlog'
+      ? { kind: word }
+      : { kind: 'weekday', weekday }
+  return { when, rest: cut(rest, day) }
+}
+
 /** Reads one line of quick add; null when nothing is left for a title. */
 export function parseQuickAdd(line: string): QuickAdd | null {
   let rest = ` ${line.trim()} `
   let area: string | null = null
   let minutes: number | null = null
-  let when: QuickWhen | null = null
 
   const tag = TAG.exec(rest)
   if (tag !== null) {
@@ -112,6 +125,10 @@ export function parseQuickAdd(line: string): QuickAdd | null {
     rest = cut(rest, tag)
   }
   rest = rest.replace(/[\s.,;:!]+$/u, ' ')
+  // The day word may come after the length ("25m tomorrow") or before it ("tomorrow 25m").
+  const first = readWhen(rest)
+  let when = first.when
+  rest = first.rest
   const mins = MINUTES.exec(rest)
   if (mins !== null) {
     minutes = Number(mins[1])
@@ -123,18 +140,7 @@ export function parseQuickAdd(line: string): QuickAdd | null {
     rest = cut(rest, hours)
   }
   if (minutes !== null && (minutes < 1 || minutes > MAX_BLOCK_MINUTES)) minutes = null
-
-  const day = WHEN.exec(rest)
-  // A day word alone is a title ("tomorrow"), never a task with no words.
-  if (day !== null && rest.slice(0, day.index).trim() !== '') {
-    const word = (day[1] ?? '').toLowerCase()
-    const weekday = WEEKDAYS.findIndex((w) => word.startsWith(w))
-    when =
-      word === 'today' || word === 'tomorrow' || word === 'backlog'
-        ? { kind: word }
-        : { kind: 'weekday', weekday }
-    rest = cut(rest, day)
-  }
+  if (when === null) ({ when, rest } = readWhen(rest))
 
   const title = rest.replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE_CHARS).trimEnd()
   if (title === '') return null

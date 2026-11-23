@@ -1,8 +1,10 @@
 // To-do's rows: areas, tasks, timed blocks and days, read and written through ctx.db only. Every
 // change emits todo.updated for the widget, and the named events carry ids and times only.
 // Ids are UUIDv7 (ADR-0020); times come from ctx.now(), days from ctx.dayOf().
+// Every open task is on a day or in the Backlog (day null, ADR-0055); carried is read, never
+// written: nothing moves a task but the owner's press or words.
 import { ActionError, type PluginContext } from '@silas/sdk'
-import { and, asc, desc, eq, gte, isNull, lt, max, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import { randomUUIDv7 } from 'node:crypto'
 import {
   added,
@@ -14,11 +16,13 @@ import {
   type Area,
   type AreaColor,
   type Session,
+  type Settings,
   type Task,
 } from '../contract.ts'
 import { areaKey } from '../quick.ts'
-import { notNow } from './rotation.ts'
+import { blockMinutesFor } from './rotation.ts'
 import { areas, days, sessions, tasks } from './schema.ts'
+import { getSettings } from './settings.ts'
 import { addDays } from './time.ts'
 
 export type AreaRow = typeof areas.$inferSelect
@@ -37,11 +41,40 @@ export const notOpen = () =>
   new ActionError('task_not_open', 'That task is not on the list. Put it back first.', 409)
 const notFound = () =>
   new ActionError('not_found', 'No task with that id. Read the board first.', 404)
+const pastDay = () =>
+  new ActionError('bad_day', 'Pick today or a day to come, or the Backlog (day null).')
 
 // ---------------------------------------------------------------------------------------------
 // Shapes
 
-export function toTask(row: TaskRow, today: string): Task {
+/** What a task's shape reads besides its row: the owner's day and the timer lengths. */
+export interface TaskView {
+  today: string
+  /** Each area's own block length; null takes the owner's default. */
+  areaMinutes: ReadonlyMap<string, number | null>
+  /** The owner's default block. */
+  blockMinutes: number
+}
+
+export function viewOf(
+  today: string,
+  areaRows: readonly AreaRow[],
+  settings: Pick<Settings, 'blockMinutes'>,
+): TaskView {
+  return {
+    today,
+    areaMinutes: new Map(areaRows.map((a) => [a.id, a.minutes])),
+    blockMinutes: settings.blockMinutes,
+  }
+}
+
+/** The view for now: today, the areas and the owner's settings, read once. */
+export async function taskView(ctx: PluginContext): Promise<TaskView> {
+  return viewOf(ctx.dayOf(), await allAreas(ctx), await getSettings(ctx))
+}
+
+export function toTask(row: TaskRow, view: TaskView): Task {
+  const status = row.status === 'done' ? 'done' : row.status === 'dropped' ? 'dropped' : 'open'
   return {
     id: row.id,
     title: row.title,
@@ -49,10 +82,15 @@ export function toTask(row: TaskRow, today: string): Task {
     minutes: row.minutes,
     note: row.note,
     repeatDays: row.repeatDays,
-    notBefore: row.notBefore,
-    status: row.status === 'done' ? 'done' : row.status === 'dropped' ? 'dropped' : 'open',
-    notNowToday: row.notNowOn === today,
-    stuck: row.stuck !== 0,
+    day: row.day,
+    carried: status === 'open' && row.day !== null && row.day < view.today,
+    blockMinutes: blockMinutesFor(
+      row.minutes,
+      row.areaId === null ? null : view.areaMinutes.get(row.areaId),
+      view.blockMinutes,
+    ),
+    status,
+    notNowToday: row.notNowOn === view.today,
     source: row.source as TaskSource,
     createdAt: row.createdAt,
     doneAt: row.doneAt,
@@ -87,9 +125,6 @@ export function toSession(row: SessionRow): Session {
     untimed: row.untimed !== 0,
   }
 }
-
-/** The rotation's view of a task row. */
-export const rotationTask = (row: TaskRow) => ({ ...row, stuck: row.stuck !== 0 })
 
 // ---------------------------------------------------------------------------------------------
 // Areas
@@ -238,7 +273,10 @@ export async function openTasks(ctx: PluginContext): Promise<TaskRow[]> {
     .orderBy(asc(tasks.createdAt), asc(tasks.id))
 }
 
-/** Open tasks and the ones done on `day` (the board's list). */
+/**
+ * Every open task (on any day, and the Backlog's) and the ones done on `day` (the board's list).
+ * Done goes by when it was done, whatever day it was planned for.
+ */
 export async function boardTasks(ctx: PluginContext, day: string): Promise<TaskRow[]> {
   // A day in any time zone starts within a day of its UTC midnight: read from the day before.
   const from = `${addDays(day, -1)}T00:00:00.000Z`
@@ -253,15 +291,36 @@ export async function boardTasks(ctx: PluginContext, day: string): Promise<TaskR
 const doneOn = (ctx: PluginContext, r: TaskRow, day: string) =>
   r.doneAt !== null && ctx.dayOf(new Date(r.doneAt)) === day
 
-/** How many tasks were marked done on `day`. */
-export async function doneCount(ctx: PluginContext, day: string): Promise<number> {
-  const from = `${addDays(day, -1)}T00:00:00.000Z`
-  const to = `${addDays(day, 2)}T00:00:00.000Z`
+/** The tasks done on the owner days `from` to `to`, each day's in the order they were done. */
+export async function doneBetween(
+  ctx: PluginContext,
+  from: string,
+  to: string,
+): Promise<Map<string, TaskRow[]>> {
   const rows = await ctx.db
     .select()
     .from(tasks)
-    .where(and(eq(tasks.status, 'done'), gte(tasks.doneAt, from), lt(tasks.doneAt, to)))
-  return rows.filter((r) => doneOn(ctx, r, day)).length
+    .where(
+      and(
+        eq(tasks.status, 'done'),
+        gte(tasks.doneAt, `${addDays(from, -1)}T00:00:00.000Z`),
+        lt(tasks.doneAt, `${addDays(to, 2)}T00:00:00.000Z`),
+      ),
+    )
+    .orderBy(asc(tasks.doneAt), asc(tasks.id))
+  const out = new Map<string, TaskRow[]>()
+  for (const r of rows) {
+    if (r.doneAt === null) continue
+    const d = ctx.dayOf(new Date(r.doneAt))
+    if (d < from || d > to) continue
+    out.set(d, [...(out.get(d) ?? []), r])
+  }
+  return out
+}
+
+/** How many tasks were marked done on `day`. */
+export async function doneCount(ctx: PluginContext, day: string): Promise<number> {
+  return (await doneBetween(ctx, day, day)).get(day)?.length ?? 0
 }
 
 /** An open task with this title, in any case. */
@@ -278,7 +337,14 @@ export interface NewTask {
   minutes?: number | null | undefined
   note?: string | undefined
   repeatDays?: number | null | undefined
-  notBefore?: string | null | undefined
+  /** The day it is planned for; null is the Backlog; not given is today. */
+  day?: string | null | undefined
+}
+
+/** A day the owner plans a task for: today or later, or null for the Backlog. */
+export function planDay(day: string | null, today: string): string | null {
+  if (day !== null && day < today) throw pastDay()
+  return day
 }
 
 function cleanTitle(title: string): string {
@@ -314,6 +380,7 @@ export async function addTasks(
   source: TaskSource,
 ): Promise<TaskRow[]> {
   const now = ctx.now().getTime()
+  const today = ctx.dayOf()
   const rows: TaskRow[] = []
   for (const [i, t] of list.entries()) {
     const at = new Date(now + i).toISOString()
@@ -324,12 +391,9 @@ export async function addTasks(
       minutes: t.minutes ?? null,
       note: t.note?.trim() ?? '',
       repeatDays: t.repeatDays ?? null,
-      notBefore: t.notBefore ?? null,
+      day: t.day === undefined ? today : planDay(t.day, today),
       status: 'open',
       notNowOn: null,
-      notNowCount: 0,
-      skipDays: 0,
-      stuck: 0,
       source,
       createdAt: at,
       updatedAt: at,
@@ -380,13 +444,13 @@ export async function changeTask(
     ...(patch.minutes === undefined ? {} : { minutes: patch.minutes }),
     ...(patch.note === undefined ? {} : { note: patch.note.trim() }),
     ...(patch.repeatDays === undefined ? {} : { repeatDays: patch.repeatDays }),
-    ...(patch.notBefore === undefined ? {} : { notBefore: patch.notBefore }),
+    ...(patch.day === undefined ? {} : { day: planDay(patch.day, ctx.dayOf()) }),
   })
 }
 
 /**
- * Marks a task done. A repeating chore comes back as a new open task resting until its interval
- * has passed. Done twice is done once: the second answers the task with no repeat.
+ * Marks a task done. A repeating chore comes back as a new open task planned for the day its
+ * interval brings. Done twice is done once: the second answers the task with no repeat.
  */
 export async function completeTask(
   ctx: PluginContext,
@@ -403,11 +467,8 @@ export async function completeTask(
           ...row,
           id: randomUUIDv7(),
           status: 'open',
-          notBefore: addDays(ctx.dayOf(), row.repeatDays),
+          day: addDays(ctx.dayOf(), row.repeatDays),
           notNowOn: null,
-          notNowCount: 0,
-          skipDays: 0,
-          stuck: 0,
           createdAt: at,
           updatedAt: at,
           doneAt: null,
@@ -445,32 +506,68 @@ export async function reopenTask(ctx: PluginContext, id: string): Promise<TaskRo
         and(eq(tasks.status, 'open'), eq(tasks.createdAt, row.doneAt), eq(tasks.title, row.title)),
       )
   }
-  return await save(ctx, id, { status: 'open', doneAt: null, droppedAt: null })
-}
-
-/**
- * "Not today": rests a task until a later day, tomorrow by default. A stuck task parked this way
- * leaves the Stuck shelf with a fresh start.
- */
-export async function snoozeTask(ctx: PluginContext, id: string, until?: string): Promise<TaskRow> {
-  const row = await mustTask(ctx, id)
+  // The owner just touched it: one whose day has passed comes back on today, not carried; any
+  // other keeps its day, or the Backlog.
   const today = ctx.dayOf()
-  const day = until ?? addDays(today, 1)
-  if (day <= today) throw new ActionError('bad_day', 'Pick a day after today.')
   return await save(ctx, id, {
-    notBefore: day,
-    ...(row.stuck === 0 ? {} : { stuck: 0, skipDays: 0 }),
+    status: 'open',
+    doneAt: null,
+    droppedAt: null,
+    ...(row.day !== null && row.day < today ? { day: today } : {}),
   })
 }
 
-/** "Not now" (rotation.ts has the rules). */
-export async function skipTask(ctx: PluginContext, id: string): Promise<TaskRow> {
+/**
+ * "Move to a day": an open task planned for another day, tomorrow when none is given, or put in
+ * the Backlog (null). No penalty, nothing counted.
+ */
+export async function planTask(
+  ctx: PluginContext,
+  id: string,
+  day: string | null | undefined,
+): Promise<TaskRow> {
   const row = await mustTask(ctx, id)
   if (row.status !== 'open') throw notOpen()
   const today = ctx.dayOf()
-  const next = notNow({ ...row, stuck: row.stuck !== 0 }, today, addDays(today, 1))
-  ctx.log.info({ task: row.id, stuck: next.stuck }, 'task put off')
-  return await save(ctx, id, { ...next, stuck: next.stuck ? 1 : 0 })
+  const planned = day === undefined ? addDays(today, 1) : planDay(day, today)
+  ctx.log.info({ task: row.id, backlog: planned === null }, 'task planned')
+  return await save(ctx, id, { day: planned })
+}
+
+/**
+ * Settles the carried tasks (open, planned for a day before today), all of them or the ones in
+ * `ids`: keep puts them on today, backlog in the Backlog. Any other task named is left alone.
+ * One statement, so a task done or moved meanwhile is never touched. Answers how many moved.
+ */
+export async function settleCarried(
+  ctx: PluginContext,
+  choice: 'keep' | 'backlog',
+  ids?: readonly string[],
+): Promise<number> {
+  const today = ctx.dayOf()
+  const moved = await ctx.db
+    .update(tasks)
+    .set({ day: choice === 'keep' ? today : null, updatedAt: ctx.now().toISOString() })
+    .where(
+      and(
+        eq(tasks.status, 'open'),
+        isNotNull(tasks.day),
+        lt(tasks.day, today),
+        ...(ids === undefined ? [] : [inArray(tasks.id, [...ids])]),
+      ),
+    )
+    .returning({ id: tasks.id })
+  ctx.log.info({ settled: moved.length, choice }, 'carried settled')
+  if (moved.length > 0) changed(ctx)
+  return moved.length
+}
+
+/** "Not now": last in today's order for the rest of today, and nothing else changes. */
+export async function skipTask(ctx: PluginContext, id: string): Promise<TaskRow> {
+  const row = await mustTask(ctx, id)
+  if (row.status !== 'open') throw notOpen()
+  ctx.log.info({ task: row.id }, 'task put off')
+  return await save(ctx, id, { notNowOn: ctx.dayOf() })
 }
 
 /**
@@ -481,7 +578,7 @@ export async function dropTask(ctx: PluginContext, id: string): Promise<boolean>
   const at = ctx.now().toISOString()
   const dropped = await ctx.db
     .update(tasks)
-    .set({ status: 'dropped', droppedAt: at, stuck: 0, updatedAt: at })
+    .set({ status: 'dropped', droppedAt: at, updatedAt: at })
     .where(and(eq(tasks.id, id), eq(tasks.status, 'open')))
     .returning({ id: tasks.id })
   if (dropped.length === 0) {
@@ -532,49 +629,20 @@ export async function lastEnded(ctx: PluginContext): Promise<SessionRow | undefi
   return row
 }
 
-/** Each area's last day with a work block before `day`. */
-export async function lastDayBefore(ctx: PluginContext, day: string): Promise<Map<string, string>> {
-  const rows = await ctx.db
-    .select({ areaId: sessions.areaId, day: max(sessions.day) })
-    .from(sessions)
-    .where(and(eq(sessions.kind, 'work'), lt(sessions.day, day)))
-    .groupBy(sessions.areaId)
-  const out = new Map<string, string>()
-  for (const r of rows) if (r.areaId !== null && r.day !== null) out.set(r.areaId, r.day)
-  return out
-}
-
 export async function dayRow(ctx: PluginContext, day: string): Promise<DayRow | undefined> {
   const [row] = await ctx.db.select().from(days).where(eq(days.day, day))
   return row
 }
 
-/** Writes today's row: its lanes, or whether it is closed out. */
+/** Writes a day's row: whether it is closed out. */
 export async function putDay(
   ctx: PluginContext,
   day: string,
-  set: { lanes?: string | null; closedAt?: string | null },
+  set: { closedAt: string | null },
 ): Promise<void> {
   const at = ctx.now().toISOString()
   await ctx.db
     .insert(days)
-    .values({
-      day,
-      lanes: set.lanes ?? null,
-      closedAt: set.closedAt ?? null,
-      createdAt: at,
-      updatedAt: at,
-    })
+    .values({ day, closedAt: set.closedAt, createdAt: at, updatedAt: at })
     .onConflictDoUpdate({ target: days.day, set: { ...set, updatedAt: at } })
-}
-
-/** The owner's lanes for a day, as stored; null when the rotation picks. */
-export function ownerLanes(row: DayRow | undefined): string[] | null {
-  if (row?.lanes == null) return null
-  try {
-    const value: unknown = JSON.parse(row.lanes)
-    return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : null
-  } catch {
-    return null
-  }
 }

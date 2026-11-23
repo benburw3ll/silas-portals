@@ -1,8 +1,8 @@
 // Quick add in one line (../quick.ts), shared by the widget's input and the bot: a title, a block
-// length and an area tag, read from whatever order the owner types them in.
+// length, an area tag and a day word, read from whatever order the owner types them in.
 import { describe, expect, it } from 'vitest'
 import { MAX_TITLE_CHARS } from '../contract.ts'
-import { parseQuickAdd } from '../quick.ts'
+import { parseQuickAdd, whenToDay } from '../quick.ts'
 
 describe('quick add', () => {
   it('reads a title, minutes and an area tag', () => {
@@ -10,11 +10,13 @@ describe('quick add', () => {
       title: 'sort the mail',
       minutes: 15,
       area: 'home',
+      when: null,
     })
     expect(parseQuickAdd('  #garden water the plants 10 min  ')).toEqual({
       title: 'water the plants',
       minutes: 10,
       area: 'garden',
+      when: null,
     })
   })
 
@@ -23,12 +25,14 @@ describe('quick add', () => {
       title: 'water the plants',
       minutes: 10,
       area: null,
+      when: null,
     })
     expect(parseQuickAdd('read the manual 1.5h')?.minutes).toBe(90)
     expect(parseQuickAdd('fold the laundry 1h 30m')).toEqual({
       title: 'fold the laundry',
       minutes: 90,
       area: null,
+      when: null,
     })
   })
 
@@ -37,6 +41,7 @@ describe('quick add', () => {
       title: 'go for a walk',
       minutes: null,
       area: null,
+      when: null,
     })
   })
 
@@ -48,8 +53,13 @@ describe('quick add', () => {
   })
 
   it('drops minutes out of range, keeping the title', () => {
-    expect(parseQuickAdd('nap 300m')).toEqual({ title: 'nap', minutes: null, area: null })
-    expect(parseQuickAdd('nap 0m')).toEqual({ title: 'nap', minutes: null, area: null })
+    expect(parseQuickAdd('nap 300m')).toEqual({
+      title: 'nap',
+      minutes: null,
+      area: null,
+      when: null,
+    })
+    expect(parseQuickAdd('nap 0m')).toEqual({ title: 'nap', minutes: null, area: null, when: null })
     expect(parseQuickAdd('nap 5h')?.minutes).toBeNull()
   })
 
@@ -70,11 +80,63 @@ describe('quick add', () => {
       title: 'cut the 20mm pipe',
       minutes: 20,
       area: null,
+      when: null,
     })
   })
 
   it('keeps a number that is part of the words, and a tag must start with a letter', () => {
     expect(parseQuickAdd('take 2 mins to breathe')?.minutes).toBeNull()
-    expect(parseQuickAdd('fix #3 bug')).toEqual({ title: 'fix #3 bug', minutes: null, area: null })
+    expect(parseQuickAdd('fix #3 bug')).toEqual({
+      title: 'fix #3 bug',
+      minutes: null,
+      area: null,
+      when: null,
+    })
+  })
+})
+
+describe('a day word in quick add (ADR-0055)', () => {
+  // 2026-03-02 is a Monday.
+  const MONDAY = '2026-03-02'
+
+  it('reads the last word as the day, with the rest in any order', () => {
+    expect(parseQuickAdd('call the vet tomorrow')).toEqual({
+      title: 'call the vet',
+      minutes: null,
+      area: null,
+      when: { kind: 'tomorrow' },
+    })
+    expect(parseQuickAdd('mow the lawn 25m #garden on sat')).toEqual({
+      title: 'mow the lawn',
+      minutes: 25,
+      area: 'garden',
+      when: { kind: 'weekday', weekday: 6 },
+    })
+    expect(parseQuickAdd('mow the lawn fri 25m')).toMatchObject({
+      title: 'mow the lawn',
+      minutes: 25,
+      when: { kind: 'weekday', weekday: 5 },
+    })
+    expect(parseQuickAdd('sort the shed backlog')?.when).toEqual({ kind: 'backlog' })
+    expect(parseQuickAdd('water the plants Today')?.when).toEqual({ kind: 'today' })
+  })
+
+  it('keeps a day word that is the whole title or sits inside it', () => {
+    expect(parseQuickAdd('tomorrow')).toEqual({
+      title: 'tomorrow',
+      minutes: null,
+      area: null,
+      when: null,
+    })
+    expect(parseQuickAdd('plan saturday picnic')?.when).toBeNull()
+  })
+
+  it('turns a day word into an owner day, a weekday always ahead', () => {
+    expect(whenToDay({ kind: 'today' }, MONDAY)).toBe(MONDAY)
+    expect(whenToDay({ kind: 'tomorrow' }, MONDAY)).toBe('2026-03-03')
+    expect(whenToDay({ kind: 'weekday', weekday: 4 }, MONDAY)).toBe('2026-03-05')
+    // "mon" said on a Monday is a week away.
+    expect(whenToDay({ kind: 'weekday', weekday: 1 }, MONDAY)).toBe('2026-03-09')
+    expect(whenToDay({ kind: 'backlog' }, MONDAY)).toBeNull()
   })
 })

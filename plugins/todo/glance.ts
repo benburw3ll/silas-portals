@@ -17,8 +17,9 @@ export const NOW_STATES = {
 } as const
 
 /**
- * What is on now: the running block until its end, the break, the rotation's next pick, or
- * "Nothing queued". A block past its end reads "time's up", even before the tick has said so.
+ * What is on now: the running block until its end, the break, the next pick from today's list,
+ * or "Nothing left today" (the Backlog and the days to come are never picked by themselves). A
+ * block past its end reads "time's up", even before the tick has said so.
  */
 export function nowGlance(
   board: Pick<Board, 'running' | 'next' | 'tasks' | 'today'>,
@@ -36,5 +37,5 @@ export function nowGlance(
   }
   if (board.today.closed) return { title: 'Done for today', at: null, state: NOW_STATES.closed }
   const first = board.tasks.find((t) => t.id === board.next[0])
-  return { title: first?.title ?? 'Nothing queued', at: null, state: NOW_STATES.next }
+  return { title: first?.title ?? 'Nothing left today', at: null, state: NOW_STATES.next }
 }

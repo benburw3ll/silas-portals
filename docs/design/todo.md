@@ -14,14 +14,19 @@ The owner works best rotating through tasks in different areas over the day, eac
 | Novelty without chaos | Rotation across a few areas only.                        |
 | Guilt                 | None: nothing is late, red or counted against the owner. |
 
-## 2. The rotation
+## 2. Days and the Backlog
 
-1. **The pool** is every open task whose resting day has come and that is not on the Stuck shelf.
-2. **Today's lanes** are at most three areas (`MAX_LANES`). The rotation picks them: areas with a repeat chore due first, then the area worked least recently. The owner can pick instead (`todo.setLanes`), and one tap changes them. Nothing is set up in the morning.
-3. **The next area** is, among the lanes that have tasks, the one whose last block ended longest ago. Never the area just worked, unless it is the only one.
-4. **Within an area:** a due repeat chore first, then the oldest task. Tasks put off today go last. Never the most-skipped first: that builds a loop of dread.
-5. **What shows:** Now, plus one up next (two on the full page). The rotation only suggests: any task can be started at any time.
-6. **Not now** (`todo.skip`) sends a task to the back of today. A third Not now in one day rests it until tomorrow. Put off on three different days, it moves to the Stuck shelf, out of the rotation, where three things wait: **Shrink** (Claude splits it into three steps of ten minutes or less), **Park a week** and **Drop**.
+One model (ADR-0055, which has the carry-over research and what became of the old rotation, lanes, Stuck shelf and snooze): **every open task is on a day or in the Backlog.**
+
+1. **A task has one `day`**, an owner day, or null for the Backlog. A new task goes on today unless a day or the Backlog is named: `day` on `todo.add`, `todo.addMany` and `todo.update`, or a day word at the end of the quick line ("call the vet tomorrow", "mow the lawn sat 25m", "sort the shed backlog").
+2. **Today's list** is the open tasks planned for today or an earlier day, plus the ones done today (ticked until the day ends; unticking is the undo). **A day to come** shows the open tasks planned for it; **a past day**, what was done on it. `todo.days` reads one day or up to two weeks in a row (`MAX_DAYS_READ`), with the Backlog.
+3. **Carry-over is a view.** An open task whose day has passed is `carried`: it shows on today's list, muted, after today's own, and nowhere else. Nothing is written at midnight and nothing is sent. The owner settles the carried tasks as one compact group: **Keep all** puts them on today, **Backlog all** in the Backlog (`todo.settle`, every carried task or the ones named). **Drop** is one task at a time (`todo.remove`), never in bulk. Doing a carried task, or starting its timer, needs no settling first.
+4. **The Backlog** is the open tasks on no day, oldest first, each with its timer length (`blockMinutes`: the task's, else its category's, else the owner's 15) and a start in one press (`todo.start`). A task gets there only by the owner's move. Starting a Backlog task does not move it; done, it shows ticked on today.
+5. **Move to a day** (`todo.plan`, which still answers to `todo.snooze`): tomorrow when no day is given, null for the Backlog, today to take a task out of it. A day gone by is refused. A repeat chore's next one is planned for its day (`repeatDays` after it was done). Unticking a task whose day has gone by brings it back on today; any other keeps its day.
+6. **What next** (`todo.next`, `Board.next`) picks from today's list only, rotating across the areas on it: the tasks planned for today first, then the carried ones, then the ones put off today. The next area is the one whose last block ended longest ago, never the one just worked unless it is the only one with tasks. Within an area: a due repeat chore first, then the oldest. Never the most-skipped first: that builds a loop of dread.
+7. **Not now** (`todo.skip`) sends a task to the back of today's order for the rest of the day, and nothing else: nothing is counted and nothing moves.
+8. **Shrink** (`todo.shrink`, one capped Claude call on the owner's press) splits any open task into up to three steps of ten minutes or less, on the same day or in the Backlog.
+9. **What shows:** Now, plus one up next (two on the full page). What next only suggests: any task, on any day or in the Backlog, can be started at any time.
 
 ## 3. Blocks and breaks
 
@@ -35,19 +40,21 @@ The owner works best rotating through tasks in different areas over the day, eac
 ## 4. Limits and the trail
 
 - **A soft day cap** of eight work blocks (`DEFAULT_DAY_CAP`, the owner's `dayCap` setting). Reaching it offers "That's a full day. Close it out?" and nothing is blocked.
-- **Done for today** (`todo.closeDay`) closes the day. Unfinished tasks just stay: no rollover, no badge, no count. Starting another block opens the day again.
+- **Done for today** (`todo.closeDay`) closes the day: what next offers nothing more today. Unfinished tasks keep their day and show tomorrow as carried, until the owner settles them: no badge, no count, nothing sent. Starting another block opens the day again.
 - **The trail** is one dot per block, in the area's colour: filled for done, a ring for the rest, never a failed mark. A break has no area, so its dot is the neutral one.
 
 ## 5. Words
 
-| Where         | Text                                                                                                                 |
-| ------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Buttons       | Start 15 min · Just 5 min · Not now · Done · +5 min · Stop here · Break 5 min · Done for today · Photo to list       |
-| Empty list    | "Nothing on the bench. Add one line to start."                                                                       |
-| All resting   | "All clear. Everything's done or resting till later."                                                                |
-| Closed day    | "Done for today. 5 blocks, 1 h 40 min. Rest counts too."                                                             |
-| Repeat chores | Only ever **Due**. Never "overdue" and never "N days late".                                                          |
-| Hidden        | Skip counts (`skipDays`), the block log and the resting day (`notBefore`) are never shown, in any screen or message. |
+| Where         | Text                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Buttons       | Start 15 min · Just 5 min · Not now · Done · +5 min · Stop here · Break 5 min · Done for today · Keep all · Backlog all  |
+| Empty list    | "Nothing on the bench. Add one line to start."                                                                           |
+| Today clear   | "All clear for today." The Backlog and the days to come stay one press away.                                             |
+| Carried       | "Carried over", muted, as one group with **Keep all** and **Backlog all**. Never "late", "overdue" or "missed".          |
+| The Backlog   | "Backlog", each task with its timer length: "Sort the shed (15 min)", and a start.                                       |
+| Closed day    | "Done for today. 5 blocks, 1 h 40 min. Rest counts too."                                                                 |
+| Repeat chores | Only ever **Due**. Never "overdue" and never "N days late".                                                              |
+| Hidden        | How long a task has been carried, how often it was put off, and the block log are never shown, in any screen or message. |
 
 ## 6. Colour
 
@@ -79,15 +86,16 @@ An area is a shape and a state is a colour. The twelve area keys are `rose`, `cl
 
 Patterns are deterministic and free. They read the blocks only:
 
-| Finding     | Fires when                                                                                           | Says                      |
-| ----------- | ---------------------------------------------------------------------------------------------------- | ------------------------- |
-| `stuck`     | A task was put off on three days.                                                                    | Shrink, park or drop it.  |
-| `drift`     | An area has five or more blocks and the median actual over plan is 1.4 or more, or 0.6 or less.      | "Plan 30 instead of 20?"  |
-| `repeats`   | The same title was done three or more times at a steady gap.                                         | "Make it repeat?"         |
-| `quiet`     | An area has had no block for the longer of 7 days and twice its usual gap, after 14 days of history. | A gentle nudge to look.   |
-| `choppy`    | Six or more blocks today averaged under eight minutes.                                               | A block length to try.    |
-| `bestHours` | At least 20 blocks, and one band of hours finishes 1.5 times the average rate.                       | The band, as information. |
+| Finding     | Fires when                                                                                                                                        | Says                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `drift`     | An area has five or more blocks and the median actual over plan is 1.4 or more, or 0.6 or less.                                                   | "Plan 30 instead of 20?"  |
+| `repeats`   | The same title was done three or more times at a steady gap.                                                                                      | "Make it repeat?"         |
+| `quiet`     | An area with tasks on today's list or in the Backlog has had no block for the longer of 7 days and twice its usual gap, after 14 days of history. | A gentle nudge to look.   |
+| `choppy`    | Six or more blocks today averaged under eight minutes.                                                                                            | A block length to try.    |
+| `bestHours` | At least 20 blocks, and one band of hours finishes 1.5 times the average rate.                                                                    | The band, as information. |
 
+- The Stuck shelf and its `stuck` finding are gone (ADR-0055): a task the owner keeps putting off goes to the Backlog by their own move, and nothing counts put-offs.
+- The list review (`todo.review`, `server/review.ts`) reads the tasks alone. Its finding of a category with tasks waiting three weeks is `waiting` (it was `backlog`), so "Backlog" means one thing.
 - The body shows one finding at a time. **Not useful** (`todo.muteFinding`) mutes that kind for 30 days.
 - **AI only on the owner's press:** "What am I missing?" (`todo.askInsights`) and Shrink (`todo.shrink`). Each is capped, through core's AI service.
 - Notes about how the owner works (`todo.remember`) live in the portal until core's memory (#150) takes portal notes.

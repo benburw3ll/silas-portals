@@ -118,25 +118,19 @@ async function month() {
       ),
     ),
     task('t-water-open', 'Water the plants', 'a-home', '2026-03-25'),
-    task('t-shelf', 'Fix the shelf', null, '2026-03-02', { stuck: 1, skipDays: 3 }),
+    // In the Backlog (a row with no day), as a task once stuck now is.
+    task('t-shelf', 'Fix the shelf', null, '2026-03-02'),
     task('t-weed', 'Weed the beds', 'a-garden', '2026-03-01'),
   ])
   return fakeContext({ now: NOW, db })
 }
 
 describe('todo patterns', () => {
-  it('finds stuck, drift, repeats and quiet in a synthetic month, with their values', async () => {
+  it('finds drift, repeats and quiet in a synthetic month, with their values', async () => {
     const { ctx } = await month()
     const p = Patterns.parse(await findPatterns(ctx, 28))
     expect(p).toMatchObject({ days: 28, from: '2026-03-04', to: TODAY })
     expect(p.findings).toEqual([
-      {
-        kind: 'stuck',
-        text: 'Fix the shelf has come up a few times. Shrink it, park it a week, or let it go?',
-        areaId: null,
-        taskId: 't-shelf',
-        value: null,
-      },
       {
         kind: 'drift',
         text: 'Home blocks run about 1.5× the plan. Plan 30 instead of 20?',
@@ -191,17 +185,17 @@ describe('todo patterns', () => {
 
   it('shows the first finding whose kind is not muted', async () => {
     const { ctx } = await month()
-    expect((await topFinding(ctx, settings()))?.kind).toBe('stuck')
+    expect((await topFinding(ctx, settings()))?.kind).toBe('drift')
     // A mute that ran out yesterday no longer counts.
-    expect((await topFinding(ctx, settings([{ kind: 'stuck', until: '2026-03-30' }])))?.kind).toBe(
-      'stuck',
-    )
-    expect((await topFinding(ctx, settings([{ kind: 'stuck', until: '2026-04-30' }])))?.kind).toBe(
+    expect((await topFinding(ctx, settings([{ kind: 'drift', until: '2026-03-30' }])))?.kind).toBe(
       'drift',
+    )
+    expect((await topFinding(ctx, settings([{ kind: 'drift', until: '2026-04-30' }])))?.kind).toBe(
+      'repeats',
     )
     const quiet = await topFinding(
       ctx,
-      settings(['stuck', 'drift', 'repeats'].map((kind) => ({ kind, until: '2026-04-30' }))),
+      settings(['drift', 'repeats'].map((kind) => ({ kind, until: '2026-04-30' }))),
     )
     expect(quiet).toMatchObject({ kind: 'quiet', areaId: 'a-garden', value: 26 })
   })
@@ -315,7 +309,7 @@ describe('todo list review', () => {
         value: 2,
       },
       {
-        kind: 'backlog',
+        kind: 'waiting',
         text: 'Work has 5 open tasks and none done in 3 weeks. Start with the smallest one, or park a few?',
         areaId: 'a-work',
         taskId: null,

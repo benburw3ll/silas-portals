@@ -9,17 +9,18 @@ import { areas, tasks } from '../server/schema.ts'
 const MIGRATIONS = new URL('../migrations/', import.meta.url)
 const NOW = new Date('2026-03-31T18:00:00.000Z')
 
-const STUCK: Task = {
+const SHELF: Task = {
   id: 't-shelf',
   title: 'Fix the shelf',
   areaId: 'a-home',
   minutes: null,
   note: 'Needs the small screwdriver.',
   repeatDays: null,
-  notBefore: null,
+  day: null,
+  carried: false,
+  blockMinutes: 15,
   status: 'open',
   notNowToday: false,
-  stuck: true,
   source: 'widget',
   createdAt: NOW.toISOString(),
   doneAt: null,
@@ -87,7 +88,7 @@ describe('todo insights', () => {
     expect(await latestInsights(ctx)).toEqual(got)
   })
 
-  it('shrinks a stuck task into three short steps, and refuses when there are none', async () => {
+  it('shrinks an open task into three short steps, and refuses when there are none', async () => {
     const steps = [
       { title: 'Find the small screwdriver', minutes: 25 },
       { title: 'Tighten the left bracket', minutes: 4.4 },
@@ -96,7 +97,7 @@ describe('todo insights', () => {
       { title: 'One more', minutes: 2 },
     ]
     const { ctx, asked } = fakeContext({ now: NOW, json: () => ({ steps }) })
-    expect(await shrinkSteps(ctx, STUCK, 'Home')).toEqual([
+    expect(await shrinkSteps(ctx, SHELF, 'Home')).toEqual([
       { title: 'Find the small screwdriver', minutes: 10 },
       { title: 'Tighten the left bracket', minutes: 4 },
       { title: 'Put the books back', minutes: 6 },
@@ -104,6 +105,6 @@ describe('todo insights', () => {
     expect(asked[0]).toMatchObject({ model: 'claude-haiku-5-5', maxTokens: 500 })
 
     const none = fakeContext({ now: NOW, json: () => ({ steps: [] }) })
-    await expect(shrinkSteps(none.ctx, STUCK, null)).rejects.toMatchObject({ code: 'no_steps' })
+    await expect(shrinkSteps(none.ctx, SHELF, null)).rejects.toMatchObject({ code: 'no_steps' })
   })
 })

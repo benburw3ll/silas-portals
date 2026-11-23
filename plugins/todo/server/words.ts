@@ -33,6 +33,27 @@ export function startedText(row: SessionRow, timeZone: string): string {
     : `On it with you: **${row.title}**, ${n} min. I'll ping at ${at}.`
 }
 
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/**
+ * An owner day in words from today: "today", "tomorrow", "Thursday" within the week, else
+ * "Thu 12 Mar". Day maths only (the days are owner days already), so no clock or zone.
+ */
+export function dayWords(day: string, today: string): string {
+  const at = new Date(Date.parse(`${day}T00:00:00Z`))
+  const ahead = Math.round((at.getTime() - Date.parse(`${today}T00:00:00Z`)) / 86_400_000)
+  if (ahead === 0) return 'today'
+  if (ahead === 1) return 'tomorrow'
+  const weekday = WEEKDAYS[at.getUTCDay()] ?? ''
+  if (ahead > 1 && ahead < 7) return weekday
+  return `${weekday.slice(0, 3)} ${String(at.getUTCDate())} ${MONTHS[at.getUTCMonth()] ?? ''}`
+}
+
+/** Where a task was planned, after "Added: …": "", ", for tomorrow", ", in the Backlog". */
+export const plannedWords = (day: string | null, today: string): string =>
+  day === null ? ', in the Backlog' : day === today ? '' : `, for ${dayWords(day, today)}`
+
 /** The next pick in words, for after a block ends. */
 export const nextWords = (next: { title: string } | undefined): string =>
-  next === undefined ? 'Nothing else is queued.' : `Next up: **${next.title}**.`
+  next === undefined ? 'Nothing else is on today.' : `Next up: **${next.title}**.`

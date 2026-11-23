@@ -25,9 +25,14 @@ export const DEFAULT_SETTINGS: Settings = {
   muted: [],
 }
 
-const Muted = z.array(z.object({ kind: z.enum(FINDING_KINDS), until: z.iso.date() }))
+const Muted = z.object({ kind: z.enum(FINDING_KINDS), until: z.iso.date() })
+/** Kinds stored under an old name (ADR-0055): the list review's backlog is now waiting. */
+const RENAMED: Readonly<Record<string, FindingKind>> = { backlog: 'waiting' }
 
-/** The muted kinds as stored, a broken value read as none; expired ones left out. */
+/**
+ * The muted kinds as stored, a broken value read as none; expired ones left out. Each entry is
+ * read alone, so a kind that no longer exists (stuck) drops out without taking the rest with it.
+ */
 function mutedOf(raw: string, today: string): Settings['muted'] {
   let value: unknown
   try {
@@ -35,8 +40,15 @@ function mutedOf(raw: string, today: string): Settings['muted'] {
   } catch {
     return []
   }
-  const parsed = Muted.safeParse(value)
-  return parsed.success ? parsed.data.filter((m) => m.until >= today) : []
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry: unknown) => {
+    const renamed =
+      typeof entry === 'object' && entry !== null && 'kind' in entry
+        ? { ...entry, kind: RENAMED[String(entry.kind)] ?? entry.kind }
+        : entry
+    const parsed = Muted.safeParse(renamed)
+    return parsed.success && parsed.data.until >= today ? [parsed.data] : []
+  })
 }
 
 export async function getSettings(ctx: PluginContext): Promise<Settings> {

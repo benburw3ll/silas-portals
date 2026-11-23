@@ -67,7 +67,7 @@ describe('To-do on the server', () => {
     const { ctx } = at(0)
     expect(await plugin.status?.(ctx)).toEqual({ state: 'ready' })
     const b = Board.parse(await action(board).run({}, ctx))
-    expect(b).toMatchObject({ tasks: [], next: [], running: null, lanesBy: 'auto' })
+    expect(b).toMatchObject({ tasks: [], next: [], running: null })
     expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBeNull()
   })
 
@@ -103,9 +103,10 @@ describe('To-do on the server', () => {
     expect(repeat).toMatchObject({
       title: 'water the plants',
       status: 'open',
-      notBefore: '2026-03-05',
+      day: '2026-03-05',
+      carried: false,
     })
-    // Resting until then: nothing to pick today.
+    // Planned for that day: nothing to pick today.
     expect(Board.parse(await action(board).run({}, ctx)).next).toEqual([])
   })
 
@@ -208,17 +209,19 @@ describe('To-do on the server', () => {
     })
   })
 
-  it('shrinks a stuck task into small steps in its area, in its place', async () => {
+  it('shrinks an open task into small steps in its area and on its day, in its place', async () => {
     const { ctx } = at(0)
-    const big = Task.parse(await action(add).run({ title: 'tidy the garage', area: 'Home' }, ctx))
+    const big = Task.parse(
+      await action(add).run({ title: 'tidy the garage', area: 'Home', day: '2026-03-04' }, ctx),
+    )
     const out = (await action(shrink).run({ id: big.id }, ctx)) as {
       steps: Task[]
       removed: string
     }
     expect(out.removed).toBe(big.id)
-    expect(out.steps.map((s) => [s.title, s.minutes, s.areaId])).toEqual([
-      ['clear one corner', 5, big.areaId],
-      ['sort the papers there', 10, big.areaId],
+    expect(out.steps.map((s) => [s.title, s.minutes, s.areaId, s.day])).toEqual([
+      ['clear one corner', 5, big.areaId, '2026-03-04'],
+      ['sort the papers there', 10, big.areaId, '2026-03-04'],
     ])
     const b = Board.parse(await action(board).run({}, ctx))
     expect(b.tasks.map((t) => t.title)).toEqual(['clear one corner', 'sort the papers there'])

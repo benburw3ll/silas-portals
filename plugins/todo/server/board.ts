@@ -1,38 +1,39 @@
-// The board and the rotation's picks, assembled from the rows: today's lanes, the next tasks, the
-// running block and today's trail. The glance hook reads it too, so it stays a few small queries.
+// The board, the days and what is next, assembled from the rows (ADR-0055): today's list (planned
+// for today, then carried, then done today), the days to come, the Backlog, the running block and
+// today's trail. The glance hook reads it too, so it stays a few small queries.
 import type { PluginContext } from '@silas/sdk'
-import type { Board, Settings } from '../contract.ts'
+import { MAX_DAYS_READ, type Board, type Days, type Settings } from '../contract.ts'
 import { topFinding } from './patterns.ts'
-import { ANYWHERE, autoLanes, blockMinutesFor, pickNext } from './rotation.ts'
+import { ANYWHERE, blockMinutesFor, isCarried, onToday, pickNext } from './rotation.ts'
 import { getSettings } from './settings.ts'
 import {
   allAreas,
   boardTasks,
   dayRow,
-  lastDayBefore,
-  ownerLanes,
-  rotationTask,
+  doneBetween,
   runningRow,
   sessionsOn,
   toArea,
   toSession,
   toTask,
+  viewOf,
   type AreaRow,
   type DayRow,
   type SessionRow,
   type TaskRow,
+  type TaskView,
 } from './store.ts'
-import { minutesBetween } from './time.ts'
+import { addDays, minutesBetween } from './time.ts'
 
 export interface RotationState {
   today: string
   areas: AreaRow[]
-  /** Open tasks and the ones done today. */
+  /** Every open task and the ones done today. */
   tasks: TaskRow[]
-  lanes: string[]
-  lanesBy: 'owner' | 'auto'
-  /** The rotation's picks, best first: task ids. */
+  /** What next from today's list, best first: task ids, at most three. */
   picks: string[]
+  /** The whole of today's open list in "what next" order: the running task first, then the order. */
+  order: string[]
   running: SessionRow | undefined
   todaySessions: SessionRow[]
   day: DayRow | undefined
@@ -40,7 +41,7 @@ export interface RotationState {
 }
 
 /**
- * Everything the rotation weighs today, and its picks: none once the day is closed out, unless
+ * Everything "what next" weighs today, and its picks: none once the day is closed out, unless
  * `reopening` (a block about to start opens the day again).
  */
 export async function rotationState(
@@ -54,52 +55,39 @@ export async function rotationState(
   const todaySessions = await sessionsOn(ctx, today)
   const day = await dayRow(ctx, today)
   const settings = await getSettings(ctx)
-  const known = new Set(areas.map((a) => a.id))
-  const open = tasks.filter((t) => t.status === 'open').map(rotationTask)
 
-  const picked = (ownerLanes(day) ?? []).filter((id) => known.has(id))
-  const lanes =
-    picked.length > 0 ? picked : autoLanes(areas, open, await lastDayBefore(ctx, today), today)
-
-  // When each lane's last work block today ended (the running one counts as now).
+  // When each area's last work block today ended (the running one counts as now).
   const lastToday = new Map<string, string>()
   const now = ctx.now().toISOString()
   let justWorked: string | null = null
   for (const s of todaySessions) {
     if (s.kind !== 'work') continue
-    const lane = s.areaId ?? ANYWHERE
+    const key = s.areaId ?? ANYWHERE
     const end = s.endedAt ?? now
-    if ((lastToday.get(lane) ?? '') < end) lastToday.set(lane, end)
-    justWorked = lane
+    if ((lastToday.get(key) ?? '') < end) lastToday.set(key, end)
+    justWorked = key
   }
   if (running?.kind === 'work') justWorked = running.areaId ?? ANYWHERE
 
-  const closed = day?.closedAt != null && opts.reopening !== true
-  const picks = closed
-    ? []
-    : pickNext({
-        tasks: open,
-        lanes,
-        today,
-        lastToday,
-        justWorked,
-        exclude: new Set(running?.taskId == null ? [] : [running.taskId]),
-      })
-  return {
-    today,
-    areas,
+  const input = {
     tasks,
-    lanes,
-    lanesBy: picked.length > 0 ? 'owner' : 'auto',
-    picks,
-    running,
-    todaySessions,
-    day,
-    settings,
+    today,
+    areas: areas.map((a) => a.id),
+    lastToday,
+    justWorked,
+    exclude: new Set(running?.taskId == null ? [] : [running.taskId]),
   }
+  const closed = day?.closedAt != null && opts.reopening !== true
+  const picks = closed ? [] : pickNext(input)
+  const runningTask = tasks.find((t) => t.id === running?.taskId && onToday(t, today))
+  const order = [
+    ...(runningTask === undefined ? [] : [runningTask.id]),
+    ...pickNext({ ...input, limit: Infinity }),
+  ]
+  return { today, areas, tasks, picks, order, running, todaySessions, day, settings }
 }
 
-/** The rotation's first pick as a task row, if any. */
+/** The first pick as a task row, if any. */
 export async function firstPick(
   ctx: PluginContext,
   opts: { reopening?: boolean } = {},
@@ -110,6 +98,52 @@ export async function firstPick(
 /** The picks as task rows. */
 export const pickedRows = (state: RotationState): TaskRow[] =>
   state.picks.flatMap((id) => state.tasks.filter((t) => t.id === id))
+
+/** The shape view of a state: its day, areas and default block. */
+export const stateView = (state: RotationState): TaskView =>
+  viewOf(state.today, state.areas, state.settings)
+
+const byCreated = (a: TaskRow, b: TaskRow) =>
+  a.createdAt === b.createdAt ? (a.id < b.id ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1
+const byDay = (a: TaskRow, b: TaskRow) =>
+  (a.day ?? '') === (b.day ?? '') ? byCreated(a, b) : (a.day ?? '') < (b.day ?? '') ? -1 : 1
+const byDone = (a: TaskRow, b: TaskRow) =>
+  (a.doneAt ?? '') === (b.doneAt ?? '')
+    ? byCreated(a, b)
+    : (a.doneAt ?? '') < (b.doneAt ?? '')
+      ? -1
+      : 1
+
+/** The board's rows grouped as the owner reads them. */
+export interface Grouped {
+  /** Planned for today, open, in "what next" order (put off today last). */
+  today: TaskRow[]
+  /** Open and planned for an earlier day: oldest day first. */
+  carried: TaskRow[]
+  /** Open and planned for a day to come: by day. */
+  ahead: TaskRow[]
+  /** Open on no day: oldest first. */
+  backlog: TaskRow[]
+  /** Done today, latest last. */
+  done: TaskRow[]
+}
+
+export function grouped(state: RotationState): Grouped {
+  const { today } = state
+  const rank = new Map(state.order.map((id, i) => [id, i]))
+  const open = state.tasks.filter((t) => t.status === 'open')
+  const at = (t: TaskRow) => rank.get(t.id) ?? Number.MAX_SAFE_INTEGER
+  return {
+    today: open.filter((t) => t.day === today).sort((a, b) => at(a) - at(b) || byCreated(a, b)),
+    carried: open.filter((t) => isCarried(t, today)).sort(byDay),
+    ahead: open.filter((t) => t.day !== null && t.day > today).sort(byDay),
+    backlog: open.filter((t) => t.day === null).sort(byCreated),
+    done: state.tasks.filter((t) => t.status === 'done').sort(byDone),
+  }
+}
+
+/** Today's list as the owner reads it: open first (planned, then carried), then done today. */
+export const todayList = (g: Grouped): TaskRow[] => [...g.today, ...g.carried, ...g.done]
 
 /** A task's block length, from its own, its area's or the owner's default. */
 export function blockOf(
@@ -131,6 +165,7 @@ export async function loadBoard(
 ): Promise<Board> {
   const state = await rotationState(ctx)
   const now = ctx.now()
+  const view = stateView(state)
   const open = new Map<string, number>()
   for (const t of state.tasks) {
     if (t.status === 'open' && t.areaId !== null) open.set(t.areaId, (open.get(t.areaId) ?? 0) + 1)
@@ -143,7 +178,7 @@ export async function loadBoard(
     outcome: (s.outcome ?? null) as Board['today']['blocks'][number]['outcome'],
   }))
   const work = blocks.filter((b) => b.kind === 'work')
-  const done = state.tasks.filter((t) => t.status === 'done').length
+  const g = grouped(state)
   let finding: Board['finding'] = null
   if (opts.finding) {
     try {
@@ -157,14 +192,14 @@ export async function loadBoard(
     at: now.toISOString(),
     day: state.today,
     areas: state.areas.map((a) => toArea(a, open.get(a.id) ?? 0)),
-    tasks: state.tasks.map((t) => toTask(t, state.today)),
+    tasks: [...g.today, ...g.carried, ...g.ahead, ...g.backlog, ...g.done].map((t) =>
+      toTask(t, view),
+    ),
     running: state.running === undefined ? null : toSession(state.running),
     next: state.picks,
-    lanes: state.lanes,
-    lanesBy: state.lanesBy,
     today: {
       blocks,
-      done,
+      done: g.done.length,
       focusMinutes: work.reduce((n, b) => n + b.minutes, 0),
       closed: state.day?.closedAt != null,
       full: state.settings.dayCap !== null && work.length >= state.settings.dayCap,
@@ -172,4 +207,36 @@ export async function loadBoard(
     finding,
     settings: state.settings,
   }
+}
+
+/**
+ * One day or several in a row, with the Backlog (todo.days). A day to come: the open tasks
+ * planned for it. Today: those, the carried ones and the ones done today. A past day: the tasks
+ * done on it (its unchecked ones show on today, carried, and nowhere else).
+ */
+export async function loadDays(
+  ctx: PluginContext,
+  input: { from?: string | undefined; days?: number | undefined },
+): Promise<Days> {
+  const state = await rotationState(ctx)
+  const { today } = state
+  const view = stateView(state)
+  const g = grouped(state)
+  const count = Math.min(Math.max(Math.round(input.days ?? 1), 1), MAX_DAYS_READ)
+  const from = input.from ?? today
+  const to = addDays(from, count - 1)
+  const past =
+    from < today ? await doneBetween(ctx, from, to < today ? to : addDays(today, -1)) : null
+  const days: Days['days'] = []
+  for (let i = 0; i < count; i++) {
+    const day = addDays(from, i)
+    const rows =
+      day === today
+        ? todayList(g)
+        : day > today
+          ? g.ahead.filter((t) => t.day === day)
+          : (past?.get(day) ?? [])
+    days.push({ day, tasks: rows.map((t) => toTask(t, view)) })
+  }
+  return { today, days, backlog: g.backlog.map((t) => toTask(t, view)) }
 }

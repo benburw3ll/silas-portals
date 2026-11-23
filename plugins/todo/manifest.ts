@@ -5,7 +5,7 @@ export const manifest = defineManifest({
   name: 'To-do',
   version: '0.1.0',
   description:
-    'An ADHD-friendly to-do list in categories: add tasks, tell Silas what you are starting and when you are done and it times and logs it, see what you finished, turn photos into tasks, and patterns from what you did.',
+    'An ADHD-friendly to-do list in categories, planned by the day with a Backlog: add tasks to a day, tell Silas what you are starting and when you are done and it times and logs it, see what you finished, turn photos into tasks, and patterns from what you did.',
   apiVersion: SDK_API_VERSION,
   // Words besides the name that mean this portal; the owner's area names come from `terms`.
   // Never a word another portal owns (Presence has "home").
@@ -14,6 +14,7 @@ export const manifest = defineManifest({
   keywords: [
     'list',
     'task',
+    'backlog',
     'chore',
     'timer',
     'do next',
@@ -60,13 +61,14 @@ export const manifest = defineManifest({
     knows: {
       catalog: [
         "The owner's to-do areas, each with a colour, and the open tasks in them",
-        'Repeating chores and when each comes back',
+        'The day each open task is planned for, or the Backlog: the tasks put off on no day',
+        "Today's list: the tasks planned for today, the ones carried over from earlier days, and the ones done today",
+        "Each task's timer length: its own, else its category's, else the default",
+        'Repeating chores and the day each comes back',
         'The running timer: the task, when it started, and its length and end when it has one',
-        "Today's lanes: the areas the rotation draws from today",
         'Every timed block, work or break, and how it ended',
         'Every past task: the ones done and the ones dropped, with their category and day',
-        'Tasks put off on several days, on the Stuck shelf',
-        'A look over the list: the category most done and most dropped, backlogs, and categories to split or merge',
+        'A look over the list: the categories most done, most dropped, waiting, or to split or merge',
         'Notes on how the owner works best',
         'The shopping list: what to buy, how many, and what was bought',
       ],

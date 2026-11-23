@@ -27,17 +27,15 @@ export const tasks = sqliteTable(
     minutes: integer('minutes'),
     note: text('note').notNull().default(''),
     repeatDays: integer('repeat_days'),
-    /** Resting until this owner day (YYYY-MM-DD). */
-    notBefore: text('not_before'),
+    /**
+     * The owner day (YYYY-MM-DD) it is planned for; null is the Backlog (ADR-0055). An open task
+     * whose day has passed is carried: read, never written.
+     */
+    day: text('day'),
     /** 'open', 'done' or 'dropped' (taken off the list, kept for the history). */
     status: text('status').notNull(),
-    /** The owner day of the last "Not now", and how many there were that day. */
+    /** The owner day of the last "Not now": it goes last in today's order for the rest of it. */
     notNowOn: text('not_now_on'),
-    notNowCount: integer('not_now_count').notNull().default(0),
-    /** On how many different days it was put off. */
-    skipDays: integer('skip_days').notNull().default(0),
-    /** 1 once put off on three different days: on the Stuck shelf. */
-    stuck: integer('stuck').notNull().default(0),
     /** 'widget', 'silas', 'telegram' or 'photo'. */
     source: text('source').notNull(),
     createdAt: text('created_at').notNull(),
@@ -46,7 +44,7 @@ export const tasks = sqliteTable(
     /** When it was dropped; null unless its status is 'dropped'. */
     droppedAt: text('dropped_at'),
   },
-  (t) => [index('todo_tasks_status').on(t.status)],
+  (t) => [index('todo_tasks_status').on(t.status), index('todo_tasks_day').on(t.day)],
 )
 
 /** Every timed block, work or break. Kept after its task is deleted: it is what patterns read. */
@@ -83,11 +81,9 @@ export const sessions = sqliteTable(
   (t) => [index('todo_sessions_day').on(t.day)],
 )
 
-/** One row per owner day the rotation touched: today's lanes and the close-out. */
+/** One row per owner day the owner closed out ("Done for today"). */
 export const days = sqliteTable('todo_days', {
   day: text('day').primaryKey(),
-  /** JSON array of area ids, or null when the rotation picks. */
-  lanes: text('lanes'),
   closedAt: text('closed_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
