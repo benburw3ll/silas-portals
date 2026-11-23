@@ -1,8 +1,8 @@
 // The prompt (#974, #976, #1001; ADR-0049, ADR-0050): the command bar as a row at the console's
 // foot, always there. One text area that grows from one line to six. A line that starts with a
 // slash lists the running portals' commands that match its first word (name, then description;
-// prefix, then substring), and Enter runs the picked one with the rest of the line as its arg:
-// never AI. Its reply shows above the row and never joins the chat.
+// prefix, then substring; a description only while the line is that one word, #1071), and Enter
+// runs the picked one with the rest of the line as its arg: never AI. Its reply shows above the row and never joins the chat.
 //
 // Any other line goes to Silas on Enter, under the caps; Shift+Enter is a new line. It opens the
 // chat: a thread above the row, oldest at the top, with what the owner said and what Silas
@@ -112,17 +112,24 @@ export interface BarShell {
   close(): void
 }
 
-/** The commands matching the line's first word: name, then description; prefix, then substring. */
+/**
+ * The commands matching the line's first word: name, then description; prefix, then substring.
+ * A description match is for browsing, so it counts only while the line is that one word: once
+ * the line has a second, only a name matches (#1071), and a sentence never runs a command it
+ * did not name.
+ */
 export function matching(commands: readonly Command[], line: string): Command[] {
-  const first = line.trim().split(/\s+/)[0] ?? ''
+  const [first = '', ...rest] = line.trim().split(/\s+/)
   const word = first.replace(/^\//, '').toLowerCase()
   // A bare slash lists every command, in core's order (#831); an empty line lists none.
   if (word === '') return first === '/' ? [...commands] : []
+  const browsing = rest.length === 0
   const rank = ({ command, description }: Command): number => {
     const about = description.toLowerCase()
     if (command === word) return 0
     if (command.startsWith(word)) return 1
     if (command.includes(word)) return 2
+    if (!browsing) return -1
     if (about.startsWith(word)) return 3
     return about.includes(word) ? 4 : -1
   }

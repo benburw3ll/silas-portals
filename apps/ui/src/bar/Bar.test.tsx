@@ -123,9 +123,20 @@ afterEach(() => {
 describe('matching', () => {
   it('ranks name prefix, name substring, description prefix, then description substring', () => {
     expect(matching(COMMANDS, '/glo').map((c) => c.command)).toEqual(['glow', 'aglow', 'zap'])
-    expect(matching(COMMANDS, '/says hi').map((c) => c.command)).toEqual(['aglow'])
+    expect(matching(COMMANDS, '/says').map((c) => c.command)).toEqual(['aglow'])
     expect(matching(COMMANDS, '  ')).toEqual([])
     expect(matching(COMMANDS, '/')).toEqual(COMMANDS)
+  })
+
+  it('matches by description only while the line is one word, then by name only (#1071)', () => {
+    // One word: a description is for browsing.
+    expect(matching(COMMANDS, '/zaps').map((c) => c.command)).toEqual(['zap'])
+    expect(matching(COMMANDS, ' /says ').map((c) => c.command)).toEqual(['aglow'])
+    // A second word: only a name matches, with or without what follows.
+    expect(matching(COMMANDS, '/says hi')).toEqual([])
+    expect(matching(COMMANDS, '/zaps the attic at six')).toEqual([])
+    expect(matching(COMMANDS, '/glo dim 2').map((c) => c.command)).toEqual(['glow', 'aglow'])
+    expect(matching(COMMANDS, '/zap twice').map((c) => c.command)).toEqual(['zap'])
   })
 })
 
