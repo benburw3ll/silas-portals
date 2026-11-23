@@ -39,7 +39,7 @@ import { lines, orders, unread } from './schema.ts'
 import type { Shop } from './shop.ts'
 import { closeSent } from './sent.ts'
 import { keepSkeleton, type WriteSkeleton } from './skeleton.ts'
-import { getState, KEYS, setState, stateWrite } from './state.ts'
+import { getState, KEYS, stateWrite } from './state.ts'
 
 type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
 
@@ -456,6 +456,17 @@ export async function readListed(
     if (!ids.has(n.orderId)) continue
     ctx.log.info({ step: 'list', reason: 'status-unknown', words: n.words }, 'order status unknown')
   }
+  // One line per order first written on its way with no day named: the line that said so, masked
+  // the same way. Past the list's first page such an order is never on the way (orders.ts); the
+  // log shows what those cards say, for the reader to learn (#1090, #1091).
+  const written = new Set(read.map((r) => r.order.orderId))
+  for (const n of list.noDay) {
+    if (!written.has(n.orderId)) continue
+    ctx.log.info(
+      { step: 'list', reason: 'no-day', history: opts.history, words: n.words },
+      'order on its way with no day',
+    )
+  }
   return {
     asked: asks,
     pages,
@@ -518,8 +529,16 @@ export async function readOrders(
   }
   if (list.unknown > 0) await keepSkeleton(ctx, deps.writeSkeleton, 'orders', listed.html)
   await pageGood(ctx)
+  const ids = new Set([
+    ...list.orders.map((o) => o.orderId),
+    ...list.unread.flatMap((u) => (u.orderId === null ? [] : [u.orderId])),
+  ])
   // The list was read and understood, even with no order on it: the body's first read is done.
-  await setState(ctx, KEYS.ordersAt, ctx.now().toISOString())
+  // The orders it showed are the ones an "on the way" with no day to come holds for (orders.ts).
+  await ctx.db.batch([
+    stateWrite(ctx, KEYS.ordersAt, ctx.now().toISOString()),
+    stateWrite(ctx, KEYS.listed, [...ids]),
+  ])
 
   const done = await readListed(
     ctx,
@@ -565,10 +584,6 @@ export async function readOrders(
       : `${String(unknown)} ${unknown === 1 ? 'order' : 'orders'} on Amazon's page could not be read.${done.kept === 0 ? '' : ' Orders shows them as not read, to open on Amazon.'}`
   // The walk back starts from this page's filter, unless something stopped the read (#1038).
   const pager = done.stop === null ? parseListPager(listed.html) : null
-  const ids = new Set([
-    ...list.orders.map((o) => o.orderId),
-    ...list.unread.flatMap((u) => (u.orderId === null ? [] : [u.orderId])),
-  ])
   return {
     pages: 1 + done.pages,
     why: done.stop ?? notUnderstood,

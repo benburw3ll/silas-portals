@@ -75,6 +75,26 @@ export const STATUS_WORDS: Record<string, string> = {
   unknown: 'On the way',
 }
 
+/**
+ * An order's chip: its status in plain words and its tone. An order whose status isn't known is
+ * "On the way" only while the day Amazon named is still to come; else nothing is claimed of it.
+ */
+export function statusChip(
+  order: { status: string; expectedDay: string | null },
+  today: string,
+): { text: string; tone: 'good' | 'info' | 'neutral' } {
+  if (order.status === 'unknown' && (order.expectedDay === null || order.expectedDay < today)) {
+    return { text: 'Status unknown', tone: 'neutral' }
+  }
+  const tone =
+    order.status === 'delivered' || order.status === 'out-for-delivery'
+      ? 'good'
+      : order.status === 'cancelled' || order.status === 'returned'
+        ? 'neutral'
+        : 'info'
+  return { text: STATUS_WORDS[order.status] ?? order.status, tone }
+}
+
 /** How a row says when an order comes, and its colour rule: green, amber or plain. */
 export interface When {
   text: string
