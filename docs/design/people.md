@@ -4,14 +4,14 @@
 
 ## 1. Why
 
-The owner should see at a glance whose birthday is next, and find anyone in a second: by typing a few letters of whatever they remember, or by looking down the circle they belong to. Adding someone right after meeting them takes one line; the rest is filled in later. The card is where a person's notes and gift ideas are read before a birthday.
+The owner should see at a glance whose birthday is next, and find anyone in a second: by typing a few letters of whatever they remember, or by looking down the circle they belong to. Adding someone right after meeting them takes one line; the rest is filled in later. The card is where a person's notes are read before a birthday, and where gift ideas come from them on a press.
 
 | Need                    | The answer                                                                                  |
 | ----------------------- | ------------------------------------------------------------------------------------------- |
 | "What was their name?"  | One search over names, nicknames, circles, how you know them and notes.                     |
 | Whose birthday is next  | Coming up at the top: the day, the name and the days to it.                                 |
 | Adding someone just met | One line, the name alone. Everything else can wait.                                         |
-| Before a birthday       | The card: notes newest first, gift ideas marked.                                            |
+| Before a birthday       | The card: notes newest first, and gift ideas from them when the owner asks.                 |
 | Birthdays in the phone  | Import contacts: a `.vcf` file read on the PC; only the ticked names and birthdays come in. |
 | Guilt                   | None: nothing is late, red or counted against the owner, and no age is guessed.             |
 
@@ -55,13 +55,14 @@ One form, `PersonFields` in `plugins/people/ui/fields.tsx`, drawn by the add row
 
 `PersonView` in `plugins/people/ui/person.tsx` loads one person with `people.get` and reads again on `people.updated`.
 
-1. **The top row:** Back (in the pane only; Escape too), then Edit, Archive (Bring back for an archived person) and Delete, as quiet buttons.
-2. **The name** as the title, the nickname after it, muted. Under it the circle and "Met 20 Nov 2026", then how you know them. An archived person says "Archived: kept here, but out of the lists and the birthday texts."
-3. **Birthday:** "15 Apr · turns 31 in 144 days" with a year, "15 Apr" without one, the numbers in the number face, and the **Birthday text** switch (`remind`) at the right. With none yet: "No birthday yet. Edit adds one, the year only if you know it."
-4. **Notes:** the add-note row first (one line, a **Gift idea** tick, Add; Enter adds), then the notes newest first, each with its day in the number face, a "Gift idea" mark, and Delete, which asks once more on the button itself ("Yes, delete it"). More notes than the card holds say "The newest 50 of 63 notes."
-5. **Edit** turns the name and the facts into the form in place: the name, then section 4, with Save and Cancel; the Birthday part makes way while it is open, since the form holds the birthday. Escape cancels.
-6. **Archive** keeps the person but takes them out of the lists and the texts; Bring back undoes it. Nothing asks: nothing is lost.
-7. **Delete** asks first, in place, in these words: "Delete Person A and their 3 notes? This can't be undone." ("their 1 note"; no "and their…" part with none), with Delete and Cancel. The keyboard lands on Cancel. Delete removes the person and every note (`people.remove`) and closes the card.
+1. **The top row:** Back (in the pane only; Escape too), then Gift ideas (only when the person has notes), Edit, Archive (Bring back for an archived person) and Delete, as quiet buttons.
+2. **Gift ideas** come on request, never on their own: a press asks `people.giftIdeas` and lists the ideas under the buttons, one line each, with "From 3 notes" ("From 1 note") under them and Hide at the right. With no ideas the answer's own reason shows instead, in plain words (a cap reached, Claude down). Nothing is saved, and opening a card never asks.
+3. **The name** as the title, the nickname after it, muted. Under it the circle and "Met 20 Nov 2026", then how you know them. An archived person says "Archived: kept here, but out of the lists and the birthday texts."
+4. **Birthday:** "15 Apr · turns 31 in 144 days" with a year, "15 Apr" without one, the numbers in the number face, and the **Birthday text** switch (`remind`) at the right. With none yet: "No birthday yet. Edit adds one, the year only if you know it."
+5. **Notes** are plain: something they said, like or want, with no gift mark. The add-note row first (one line and Add; Enter adds), then the notes newest first, each with its day in the number face and Delete, which asks once more on the button itself ("Yes, delete it"). More notes than the card holds say "The newest 50 of 63 notes."
+6. **Edit** turns the name and the facts into the form in place: the name, then section 4, with Save and Cancel; the Birthday part makes way while it is open, since the form holds the birthday. Escape cancels.
+7. **Archive** keeps the person but takes them out of the lists and the texts; Bring back undoes it. Nothing asks: nothing is lost.
+8. **Delete** asks first, in place, in these words: "Delete Person A and their 3 notes? This can't be undone." ("their 1 note"; no "and their…" part with none), with Delete and Cancel. The keyboard lands on Cancel. Delete removes the person and every note (`people.remove`) and closes the card.
 
 The keyboard lands on the name when the card opens in place of the list, never on the wide page, where it opens beside the search.
 
@@ -84,12 +85,12 @@ Most of the birthdays the owner cares about are already in the phone's contacts,
 
 | Where       | Text                                                                                                                                                                                      |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The card    | Edit · Archive · Bring back · Delete · Save · Cancel · Add · Gift idea · Birthday text · Back                                                                                             |
+| The card    | Gift ideas · "From 3 notes" · Hide · Edit · Archive · Bring back · Delete · Save · Cancel · Add · Birthday text · Back                                                                    |
 | The add row | Add a person by name · More · Add · First note · "Added Person A." · Open their card                                                                                                      |
 | The form    | Nickname · Circle · No circle · New circle… · How you know them · Birthday · Met on · Today · Clear                                                                                       |
 | The import  | Import contacts · Choose a contacts file · With a birthday · No birthday in the file · new · fills a birthday · fills a nickname · already here · Tick all · Untick all · Add 34 · Cancel |
 | The texts   | "Texts at 09:00, and 7 days before", or "Birthday texts are off: set a time and switch them on in the hub's People page."                                                                 |
-| No notes    | "No notes yet. What they like, what they said, a gift idea."                                                                                                                              |
+| No notes    | "No notes yet. What they like, what they said, what they want." A note is plain: no "Gift idea" tick or mark.                                                                             |
 | Always      | "Birthday", never "DOB". "How you know them". A portal, a nudge, Silas: the Terms.                                                                                                        |
 | Never       | An age without a year, a year shown in a birthday, an id, or a count of anything missed: no "forgot", no "late", no "overdue".                                                            |
 

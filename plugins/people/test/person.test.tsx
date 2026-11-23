@@ -8,7 +8,16 @@ import { MockCore } from '@silas/sdk/testing'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { circles, get, remove, update, type Note, type Person } from '../contract.ts'
+import {
+  circles,
+  get,
+  giftIdeas,
+  note,
+  remove,
+  update,
+  type Note,
+  type Person,
+} from '../contract.ts'
 import {
   birthdayProblem,
   draftInput,
@@ -128,7 +137,6 @@ describe("a person's card", () => {
       .handle(remove, () => ({ removed: true, notes: 3 }))
     show(core, onGone)
     await screen.findByRole('heading', { name: 'Person A' })
-    expect(screen.getByText('Gift idea', { selector: 'span' })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     const question = screen.getByRole('group', {
@@ -145,6 +153,63 @@ describe("a person's card", () => {
       "Delete Person A and their 1 note? This can't be undone.",
     )
     expect(deleteQuestion('Person A', 0)).toBe("Delete Person A? This can't be undone.")
+  })
+
+  it('keeps notes plain, and lists gift ideas from them only when Gift ideas is pressed', async () => {
+    let answer: { ideas: string[]; from: number; reason?: string } = {
+      ideas: ['A climbing chalk bag', 'A pottery class for two'],
+      from: 3,
+    }
+    const core = new MockCore()
+      .handle(get, () => ({
+        ...person(),
+        details: [],
+        notes: [
+          noteOf('n3', 'Started climbing in the spring'),
+          noteOf('n2', 'Wants a chalk bag', 'gift'),
+          noteOf('n1', 'Took a pottery class'),
+        ],
+        noteCount: 3,
+      }))
+      .handle(giftIdeas, () => answer)
+      .handle(note, ({ personId, text }) => ({
+        ...noteOf('n4', text),
+        personId,
+      }))
+    const { container } = show(core)
+    await screen.findByRole('heading', { name: 'Person A' })
+    // No tick on the add-note row, and no mark on an old gift note: a note is a note.
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.queryByText('Gift idea')).toBeNull()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Note' }), {
+      target: { value: 'Likes green tea' },
+    })
+    fireEvent.submit(screen.getByRole('form', { name: 'Add a note' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'people.note')).toEqual([{ personId: 'p1', text: 'Likes green tea' }])
+    })
+    // Never asked on open.
+    expect(callsOf(core, 'people.giftIdeas')).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Gift ideas' }))
+    const box = await screen.findByRole('region', { name: 'Gift ideas' })
+    await waitFor(() => {
+      expect(
+        within(box)
+          .getAllByRole('listitem')
+          .map((li) => li.textContent),
+      ).toEqual(['A climbing chalk bag', 'A pottery class for two'])
+    })
+    expect(within(box).getByText(/From/).textContent).toBe('From 3 notes')
+    expect(callsOf(core, 'people.giftIdeas')).toEqual([{ personId: 'p1', count: 3 }])
+
+    // With no ideas, the answer's reason in its own words.
+    answer = { ideas: [], from: 3, reason: "Today's AI budget is spent. Try again tomorrow." }
+    fireEvent.click(screen.getByRole('button', { name: 'Gift ideas' }))
+    expect(
+      await within(box).findByText("Today's AI budget is spent. Try again tomorrow."),
+    ).toBeTruthy()
+    expect(container.querySelector('[data-gift-ideas] li')).toBeNull()
   })
 })
 

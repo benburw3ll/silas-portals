@@ -1,9 +1,10 @@
-// A person's card: everything kept about one person, their notes and gift ideas, with Edit,
-// Archive and Delete. It opens in place of the list in the pane, and beside it on the wide page.
-// docs/design/people.md has the words; every day and age comes from dates.ts.
+// A person's card: everything kept about one person and their plain notes, with Gift ideas (from
+// the notes, on a press only), Edit, Archive and Delete. It opens in place of the list in the
+// pane, and beside it on the wide page. docs/design/people.md has the words; every day and age
+// comes from dates.ts.
 import { useAction, useQuery } from '@silas/sdk/react'
 import type { ActionContract } from '@silas/sdk'
-import { Button, Card, Chip, Num, Toggle } from '@silas/ui'
+import { Button, Card, Num, Toggle } from '@silas/ui'
 import {
   useEffect,
   useId,
@@ -18,6 +19,7 @@ import {
   circles,
   find,
   get,
+  giftIdeas,
   list,
   MAX_NAME_CHARS,
   MAX_NOTE_CHARS,
@@ -197,6 +199,8 @@ function Loaded(props: {
 }) {
   const { p, today, mode, setMode } = props
   const archiving = useChange(update)
+  // Asked on a press only, never on open; nothing is saved.
+  const ideas = useAction(giftIdeas)
   const archived = p.archivedAt !== null
   const headingId = useId()
   return (
@@ -205,6 +209,18 @@ function Loaded(props: {
         {props.back}
         {mode === 'view' && (
           <div style={{ ...row, gap: 2, marginLeft: 'auto' }}>
+            {p.noteCount > 0 && (
+              <Button
+                style={quiet}
+                disabled={ideas.isPending}
+                title="Gift ideas from their notes"
+                onClick={() => {
+                  ideas.mutate({ personId: p.id })
+                }}
+              >
+                Gift ideas
+              </Button>
+            )}
             <Button
               style={quiet}
               onClick={() => {
@@ -242,6 +258,16 @@ function Loaded(props: {
         <p role="alert" style={failure}>
           {messageOf(archiving.error)}
         </p>
+      )}
+      {mode === 'view' && !ideas.isIdle && (
+        <GiftIdeas
+          pending={ideas.isPending}
+          answer={ideas.data}
+          error={ideas.error}
+          onHide={() => {
+            ideas.reset()
+          }}
+        />
       )}
       {mode === 'confirm' && (
         <ConfirmDelete
@@ -500,14 +526,75 @@ function ConfirmDelete({
   )
 }
 
-/** The notes, newest first, each with its day and a "Gift idea" mark, and the add-note row. */
+/** What people.giftIdeas answers the body: the ideas, how many notes they came from, or why none. */
+interface GiftAnswer {
+  ideas: readonly string[]
+  from: number
+  reason?: string | undefined
+}
+
+/**
+ * Gift ideas under the buttons, from the notes: the ideas and "From 3 notes", or the answer's
+ * reason when there are none. Nothing is saved; Hide puts it away.
+ */
+function GiftIdeas(props: {
+  pending: boolean
+  answer: GiftAnswer | undefined
+  error: unknown
+  onHide: () => void
+}) {
+  const { answer } = props
+  return (
+    <Card
+      title="Gift ideas"
+      aside={
+        props.pending ? undefined : (
+          <Button style={quiet} onClick={props.onHide}>
+            Hide
+          </Button>
+        )
+      }
+    >
+      <div data-gift-ideas="" style={stack(8)}>
+        {props.pending ? (
+          <p style={muted}>Reading the notes…</p>
+        ) : props.error !== null ? (
+          <p role="alert" style={failure}>
+            {messageOf(props.error)}
+          </p>
+        ) : answer === undefined ? null : answer.ideas.length === 0 ? (
+          <p style={muted}>{answer.reason ?? 'No gift ideas from these notes.'}</p>
+        ) : (
+          <>
+            <ul style={{ ...plainList, ...stack(4) }}>
+              {answer.ideas.map((idea, i) => (
+                <li
+                  // Ideas may repeat word for word; the place keeps each row its own.
+                  key={`${String(i)}:${idea}`}
+                  style={{ fontSize: 13, color: 'var(--wb-text)', overflowWrap: 'anywhere' }}
+                >
+                  {idea}
+                </li>
+              ))}
+            </ul>
+            <p style={muted}>
+              From <Num>{answer.from}</Num> {answer.from === 1 ? 'note' : 'notes'}
+            </p>
+          </>
+        )}
+      </div>
+    </Card>
+  )
+}
+
+/** The notes, newest first, each with its day, and the add-note row. */
 function Notes({ p, primary }: { p: PersonCard; primary: boolean }) {
   return (
     <Card title="Notes" aside={p.noteCount > 0 ? <Num>{p.noteCount}</Num> : undefined}>
       <div style={stack(10)}>
         <AddNote personId={p.id} primary={primary} />
         {p.notes.length === 0 ? (
-          <p style={muted}>No notes yet. What they like, what they said, a gift idea.</p>
+          <p style={muted}>No notes yet. What they like, what they said, what they want.</p>
         ) : (
           <ul style={{ ...plainList, ...stack(0) }}>
             {p.notes.map((n) => (
@@ -525,11 +612,10 @@ function Notes({ p, primary }: { p: PersonCard; primary: boolean }) {
   )
 }
 
-/** One line for a note and a "Gift idea" tick; Enter adds it. */
+/** One line for a note and Add; Enter adds it. A note is plain: gift ideas come from it later. */
 function AddNote({ personId, primary }: { personId: string; primary: boolean }) {
   const noting = useAction(note, { invalidates: [get, find] })
   const [text, setText] = useState('')
-  const [gift, setGift] = useState(false)
   const body = text.trim()
   // The field clears at once; a note that fails comes back, unless something new is typed.
   const submit = (e: SyntheticEvent) => {
@@ -537,10 +623,8 @@ function AddNote({ personId, primary }: { personId: string; primary: boolean }) 
     if (body === '') return
     const line = text
     setText('')
-    setGift(false)
-    noting.mutateAsync({ personId, text: body, gift }).catch(() => {
+    noting.mutateAsync({ personId, text: body }).catch(() => {
       setText((now) => (now === '' ? line : now))
-      setGift(gift)
     })
   }
   return (
@@ -563,17 +647,6 @@ function AddNote({ personId, primary }: { personId: string; primary: boolean }) 
           }}
           style={{ ...field, flex: '1 1 200px' }}
         />
-        <label style={{ ...row, gap: 6, fontSize: 12, color: 'var(--wb-text-secondary)' }}>
-          <input
-            type="checkbox"
-            checked={gift}
-            onChange={(e) => {
-              setGift(e.currentTarget.checked)
-            }}
-            style={{ margin: 0 }}
-          />
-          Gift idea
-        </label>
         <Button type="submit" variant={primary ? 'primary' : 'default'} disabled={body === ''}>
           Add
         </Button>
@@ -587,7 +660,7 @@ function AddNote({ personId, primary }: { personId: string; primary: boolean }) 
   )
 }
 
-/** A note: its words, its day, the "Gift idea" mark, and Delete, which asks once on itself. */
+/** A note: its words, its day, and Delete, which asks once on itself. */
 function NoteRow({ n }: { n: Note }) {
   const dropping = useAction(removeNote, { invalidates: [get, find] })
   const [sure, setSure] = useState(false)
@@ -610,7 +683,6 @@ function NoteRow({ n }: { n: Note }) {
       </p>
       <div style={{ ...row, gap: 8 }}>
         <span style={{ ...muted, ...number }}>{fullDay(n.day)}</span>
-        {n.kind === 'gift' && <Chip>Gift idea</Chip>}
         <Button
           style={{ ...quiet, marginLeft: 'auto' }}
           aria-label={sure ? 'Yes, delete the note' : `Delete the note "${short}"`}
