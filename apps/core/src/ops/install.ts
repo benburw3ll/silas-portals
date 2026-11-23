@@ -20,7 +20,13 @@
 //   .prev         the previous install, with install-record.json (what the database held then)
 //   .prev.old     an older .prev, set aside until the swap has worked
 //   .rolled-back  a build (or core\) that was taken out again; deleted when it can be
+//   .leftover-<n> a working folder that couldn't be removed because a file in it is still in use
+//                 (an older build's helper, such as the browser link's host, keeps its keyring
+//                 module loaded). It is set aside under this name so the step after can use the
+//                 working folder's name, and a later run removes it once nothing holds its files
 //   .lock         one run at a time
+// Working folders are removed file by file, never with a recursive rm: on Windows, with retries,
+// that never returns while another process has a native module in the folder loaded (tidy).
 // Windows lets a folder be renamed while a program runs from it, so a rename proves nothing:
 // before any swap the command waits until neither the shell nor core's Node runs from the
 // install folder (InstallSystem.running). The stage is copied, never moved: this Node runs from
@@ -28,8 +34,19 @@
 // (install-run.ts has the real one).
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync, readdirSync } from 'node:fs'
-import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import {
+  chmod,
+  cp,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  rmdir,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { backupDatabase, pruneBackups } from '../db/backup.ts'
@@ -134,6 +151,8 @@ export interface InstallSystem {
   /** One look at the running app: is this build up, and is Telegram polling if it is on? */
   probe(expect: BuildInfo): Promise<Health>
   rename(from: string, to: string): Promise<void>
+  /** Deletes one file; it fails for a file still in use, such as a module a program has loaded. */
+  unlink(file: string): Promise<void>
   sleep(ms: number): Promise<void>
   now(): number
   say(line: string): void
@@ -251,6 +270,7 @@ const beside = (install: string) => ({
   prev: `${install}.prev`,
   older: `${install}.prev.old`,
   undone: `${install}.rolled-back`,
+  leftover: (n: number) => `${install}.leftover-${String(n)}`,
   lock: `${install}.lock`,
 })
 
@@ -404,12 +424,77 @@ async function withLock<T>(file: string, run: () => Promise<T>): Promise<T> {
   }
 }
 
-const tidy = (path: string): Promise<void> =>
-  rm(path, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined)
+/** Whether nothing is at this path any more, not even a link. */
+const gone = (path: string): Promise<boolean> =>
+  lstat(path).then(
+    () => false,
+    (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT',
+  )
+
+/**
+ * Removes a file or folder as far as it can, and always returns: whether it is gone. It walks the
+ * tree itself, deleting each file and each folder once it is empty, and catches every error, so a
+ * file still in use stays, with the folders that hold it, and the rest goes. Never a recursive
+ * rm: on Windows, `rm(dir, { recursive: true, force: true, maxRetries })` never returns while
+ * another process has a native module in the folder loaded (an older build's helper keeps its
+ * keyring module loaded), where deleting that one file fails at once.
+ */
+export async function tidy(path: string, sys: Pick<InstallSystem, 'unlink'>): Promise<boolean> {
+  const info = await lstat(path).catch(() => null)
+  if (info === null) return gone(path)
+  // A link or junction is removed itself, never followed.
+  if (info.isDirectory()) {
+    const entries = await readdir(path).catch((): string[] => [])
+    for (const entry of entries) await tidy(join(path, entry), sys)
+    await rmdir(path).catch(() => undefined)
+  } else {
+    await sys.unlink(path).catch(async () => {
+      // A read-only file goes once it is writable; one still in use stays.
+      await chmod(path, 0o666).catch(() => undefined)
+      await sys.unlink(path).catch(() => undefined)
+    })
+  }
+  return gone(path)
+}
+
+const stillInUse = (path: string): string =>
+  `${path} is still in use by an older build's helper and was left; the next install clears it.`
+
+/**
+ * Removes a working folder so the step after can use its name. What can't be removed is set
+ * aside as the first free .leftover-<n>, which a later run removes (clearLeftovers).
+ */
+async function clear(path: string, install: string, sys: InstallSystem): Promise<void> {
+  if (await tidy(path, sys)) return
+  const f = beside(install)
+  let n = 1
+  while (existsSync(f.leftover(n))) n++
+  try {
+    await renameSoon(path, f.leftover(n), sys)
+  } catch {
+    sys.say(stillInUse(path))
+    return
+  }
+  sys.say(
+    `${path} is still in use by an older build's helper and was left as ${f.leftover(n)}; ` +
+      'the next install clears it.',
+  )
+}
+
+/** Removes the leftovers earlier runs set aside, once nothing holds their files. */
+async function clearLeftovers(install: string, sys: InstallSystem): Promise<void> {
+  const parent = dirname(install)
+  const prefix = `${basename(install)}.leftover-`
+  for (const name of await readdir(parent).catch((): string[] => [])) {
+    if (!name.startsWith(prefix) || !/^\d+$/.test(name.slice(prefix.length))) continue
+    const path = join(parent, name)
+    if (!(await tidy(path, sys))) sys.say(stillInUse(path))
+  }
+}
 
 /**
  * Puts right what a run that was cut off left behind: a core-only swap halfway through, its hold,
- * and an older .prev that was set aside.
+ * and an older .prev that was set aside. It also removes the leftovers that are free now.
  */
 async function heal(install: string, home: string, sys: InstallSystem): Promise<void> {
   const f = beside(install)
@@ -427,9 +512,11 @@ async function heal(install: string, home: string, sys: InstallSystem): Promise<
   }
   // This run holds the lock, so a hold left by another run is stale: core may start again.
   await rm(resolvePaths(home).holdFile, { force: true })
-  await tidy(f.coreNew)
+  await clearLeftovers(install, sys)
+  await clear(f.coreNew, install, sys)
   if (!existsSync(f.older)) return
-  if (existsSync(f.prev)) await tidy(f.older)
+  // Cleared, or set aside, so the swap's .prev → .prev.old finds the name free.
+  if (existsSync(f.prev)) await clear(f.older, install, sys)
   else {
     await sys.rename(f.older, f.prev)
     sys.say(`An earlier run was cut off: ${f.prev} is back in its place.`)
@@ -499,7 +586,7 @@ async function renameSoon(from: string, to: string, sys: InstallSystem): Promise
  */
 async function putPreviousBack(dir: string, sys: InstallSystem): Promise<void> {
   const f = beside(dir)
-  await tidy(f.undone)
+  await clear(f.undone, dir, sys)
   const tookOut = existsSync(dir)
   if (tookOut) await renameSoon(dir, f.undone, sys)
   try {
@@ -509,7 +596,7 @@ async function putPreviousBack(dir: string, sys: InstallSystem): Promise<void> {
     throw err
   }
   await rm(join(dir, RECORD_FILE), { force: true }).catch(() => undefined)
-  await tidy(f.undone)
+  await clear(f.undone, dir, sys)
 }
 
 /**
@@ -586,8 +673,8 @@ async function swapCore(
   const oldCore = join(f.fresh, 'core')
   const letGo = (): Promise<void> => rm(hold, { force: true })
 
-  await tidy(f.fresh)
-  await tidy(f.coreNew)
+  await clear(f.fresh, dir, sys)
+  await clear(f.coreNew, dir, sys)
   try {
     await cp(dir, f.fresh, { recursive: true, filter: (src) => !within(src, core) })
     await cp(join(stage, 'core'), f.coreNew, { recursive: true })
@@ -595,16 +682,16 @@ async function swapCore(
       throw new CliError(`${stage} changed while it was copied. Nothing was changed: run it again.`)
     }
   } catch (err) {
-    await tidy(f.fresh)
-    await tidy(f.coreNew)
+    await clear(f.fresh, dir, sys)
+    await clear(f.coreNew, dir, sys)
     throw err
   }
   sys.say(`Copied the staged core\\ to ${f.coreNew}.`)
 
   if (!(await holdCore(dir, hold, opts, sys))) {
     await letGo()
-    await tidy(f.fresh)
-    await tidy(f.coreNew)
+    await clear(f.fresh, dir, sys)
+    await clear(f.coreNew, dir, sys)
     sys.say(
       `Core still runs ${seconds(opts.coreStopMs)} s after the shell was asked to restart it, ` +
         'so this is a full install instead.',
@@ -659,8 +746,8 @@ async function swapCore(
     if (!existsSync(f.prev) && existsSync(f.older)) {
       await sys.rename(f.older, f.prev).catch(() => undefined)
     }
-    await tidy(f.fresh)
-    await tidy(f.coreNew)
+    await clear(f.fresh, dir, sys)
+    await clear(f.coreNew, dir, sys)
     throw new CliError(
       `core\\ couldn't be swapped (${why}), so nothing was changed: build ` +
         `${describe(installed)} is still in ${dir}, and the shell starts its core again. ` +
@@ -675,7 +762,7 @@ async function swapCore(
 
   const health = await waitHealthy(staged, opts, sys)
   if (health.ok) {
-    await tidy(f.older)
+    await clear(f.older, dir, sys)
     sys.say(`Healthy: ${health.detail}.`)
     return 0
   }
@@ -689,7 +776,7 @@ async function swapCore(
     'a fixed build installs over this one with the same command.'
   let moved = movedOn(before?.applied ?? [], readApplied(home) ?? [], before?.ships)
   if (moved.length > 0) {
-    await tidy(f.older)
+    await clear(f.older, dir, sys)
     sys.say(stays(moved))
     return 1
   }
@@ -697,7 +784,7 @@ async function swapCore(
   // Swap back: the same hand-off the other way.
   if (!(await holdCore(dir, hold, opts, sys))) {
     await letGo()
-    await tidy(f.older)
+    await clear(f.older, dir, sys)
     sys.say(
       `The new core still runs, so build ${describe(staged)} stays in ${dir}, not healthy. ` +
         `The previous build is in ${f.prev}. Next: run this command with --rollback.`,
@@ -708,12 +795,12 @@ async function swapCore(
   moved = movedOn(before?.applied ?? [], readApplied(home) ?? [], before?.ships)
   if (moved.length > 0) {
     await letGo()
-    await tidy(f.older)
+    await clear(f.older, dir, sys)
     sys.say(`${stays(moved)} Its core was started again.`)
     return 1
   }
   try {
-    await tidy(f.undone)
+    await clear(f.undone, dir, sys)
     await renameSoon(core, f.undone, sys)
     try {
       await renameSoon(join(f.prev, 'core'), core, sys)
@@ -723,7 +810,7 @@ async function swapCore(
     }
   } catch (err) {
     await letGo()
-    await tidy(f.older)
+    await clear(f.older, dir, sys)
     sys.say(
       `The previous core couldn't be put back (${(err as Error).message}), so build ` +
         `${describe(staged)} stays in ${dir}, not healthy, and its core starts again. The ` +
@@ -733,11 +820,11 @@ async function swapCore(
   }
   await letGo()
   // What is left of .prev is the shell's files without a core: the .prev from before goes back.
-  await tidy(f.fresh)
+  await clear(f.fresh, dir, sys)
   await renameSoon(f.prev, f.fresh, sys).catch(() => undefined)
   if (!existsSync(f.prev) && existsSync(f.older)) await sys.rename(f.older, f.prev)
-  await tidy(f.fresh)
-  await tidy(f.undone)
+  await clear(f.fresh, dir, sys)
+  await clear(f.undone, dir, sys)
   sys.say(
     `Swapped back: build ${describe(installed)}'s core is in ${core} again, and the shell ` +
       'starts it.',
@@ -782,7 +869,7 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
       stagedShell.id === installedShell.id
     ) {
       // Nothing to swap. A run that was cut off after its swap leaves the app stopped, though.
-      await tidy(f.fresh)
+      await clear(f.fresh, dir, sys)
       const now = await sys.probe(staged)
       if (now.ok) {
         sys.say(`Build ${staged.id} is already installed and healthy: nothing to do.`)
@@ -825,7 +912,7 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
     // Whether this run moved the installed build to .prev.
     let setAside = false
     try {
-      await tidy(f.fresh)
+      await clear(f.fresh, dir, sys)
       await cp(stage, f.fresh, { recursive: true })
       if (!sameBuild(checkStage(f.fresh, 'a complete copy of the staged build'), staged)) {
         throw new CliError(
@@ -892,7 +979,7 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
       }
     } catch (err) {
       // Nothing has been swapped yet: leave things as they were, and report the first failure.
-      await tidy(f.fresh)
+      await clear(f.fresh, dir, sys)
       if (!existsSync(f.prev) && existsSync(f.older)) {
         await sys.rename(f.older, f.prev).catch(() => undefined)
       }
@@ -918,7 +1005,7 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
     }
     // The build just set aside, or the one a cut-off run left there.
     const hadPrevious = existsSync(f.prev)
-    await tidy(f.older)
+    await clear(f.older, dir, sys)
     sys.say(
       `Swapped: build ${describe(staged)} is in ${dir}` +
         (hadPrevious ? `, and the previous build is kept in ${f.prev}.` : '.'),
