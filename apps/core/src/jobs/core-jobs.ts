@@ -5,7 +5,7 @@ import type { Db } from '../db/client.ts'
 import type { Logger } from '../log.ts'
 import type { Paths } from '../paths.ts'
 import type { CallAudit } from '../plugins/audit.ts'
-import type { ScheduledJob } from './scheduler.ts'
+import { LATE_AFTER_MS, type ScheduledJob } from './scheduler.ts'
 
 export function coreJobs(deps: {
   db: Db
@@ -34,6 +34,8 @@ export function coreJobs(deps: {
   trust?: { trim(): Promise<number> }
   /** The quiet check (#513): one question for a portal gone quiet; no job without it. */
   quiet?: { run(at: Date, signal?: AbortSignal): Promise<unknown> }
+  /** The clock a caught-up run reads (#1078); the real one unless a test says. */
+  now?: () => Date
 }): ScheduledJob[] {
   return [
     {
@@ -76,17 +78,19 @@ export function coreJobs(deps: {
     ...logJobs(deps.logs),
     ...proposalJobs(deps.proposals, deps.log),
     ...nudgeJobs(deps.nudges),
-    ...quietJobs(deps.quiet),
+    ...quietJobs(deps.quiet, deps.now ?? (() => new Date())),
   ]
 }
 
 /**
  * The quiet check (#513): a portal used most days that has gone quiet gets one question, at most
- * one a night. A night missed while the PC slept or was off runs once at the next start. It does
- * nothing while its switch is off, and calls no AI.
+ * one a night. A night missed while the PC slept or was off runs once at the next start, and
+ * judges from the time it runs, not from the night it missed (#1078): its days end yesterday and
+ * its windows count back from now. It does nothing while its switch is off, and calls no AI.
  */
 function quietJobs(
   quiet: { run(at: Date, signal?: AbortSignal): Promise<unknown> } | undefined,
+  now: () => Date,
 ): ScheduledJob[] {
   if (quiet === undefined) return []
   return [
@@ -99,7 +103,10 @@ function quietJobs(
       catchUp: true,
       timeoutMs: 5 * 60_000,
       run: async (signal, scheduledFor) => {
-        await quiet.run(scheduledFor, signal)
+        // On its own slot it judges that slot, as before; a catch-up judges now.
+        const t = now()
+        const caughtUp = t.getTime() - scheduledFor.getTime() > LATE_AFTER_MS
+        await quiet.run(caughtUp ? t : scheduledFor, signal)
       },
     },
   ]
