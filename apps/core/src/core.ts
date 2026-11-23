@@ -64,33 +64,6 @@ import { createLogger, flushLogger, type Logger } from './log.ts'
 import { adoptLegacyHome, legacyLines, type Keyring } from './ops/legacy-home.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { BlobService } from './plugins/blobs.ts'
-import {
-  actAuditAction,
-  auditAction,
-  BEFORE_LEAVING,
-  BrowserService,
-  type BrowserSource,
-} from './plugins/browser.ts'
-import { FakeBrowser } from './plugins/browser-fake.ts'
-import { clearSeen, readSeen, writeSeen } from './plugins/browser-seen.ts'
-import {
-  browserLink,
-  extensionVersion,
-  guidePath,
-  hostScriptPath,
-  keyringStore,
-  memoryKeys,
-  memoryRegistry,
-  refreshExtensionCopy,
-  STAGED_EXTENSION,
-  watchBrowserLink,
-  windowsRegistry,
-  writeGuide,
-  type BrowserLinkOps,
-} from './ops/browser-link.ts'
-import { fakeLauncher, windowsLauncher, type BrowserLauncher } from './ops/browser-launcher.ts'
-import { BROWSER } from './auth/scopes.ts'
-import { tokens as tokenRows } from './db/schema/core.ts'
 import { ExportService } from './plugins/exports.ts'
 import { readPortalFolders } from './plugins/folders.ts'
 import { CallAudit } from './plugins/audit.ts'
@@ -105,6 +78,7 @@ import type { SecretStore } from './secrets/store.ts'
 import { clockTime } from './time.ts'
 import { API_VERSION, APP_VERSION, BUILD, DEV_BUILD, type BuildInfo } from './version.ts'
 import { wireAi } from './wire/ai.ts'
+import { wireBrowser, type BrowserWiring } from './wire/browser.ts'
 import { wireStorage, type Stores } from './wire/storage.ts'
 
 /** Incoming event-socket messages are small subscribe/unsubscribe requests. */
@@ -241,13 +215,7 @@ async function startLocked(
   let alerts: AlertService
   let daily: DailySummary
   let audit: CallAudit
-  /** ctx.browser's source (ADR-0051): the linked extension, or the dev fake. */
-  let browser: BrowserSource
-  /** The extension's end of the link, when it is the real one. */
-  let browserService: BrowserService | null = null
-  let link: BrowserLinkOps
-  /** What opens core's guide page in a browser (ADR-0053): Explorer's, or the dev fake. */
-  let launcher: BrowserLauncher
+  let browser: BrowserWiring
   let automations: AutomationEngine
   let nudgeEngine: NudgeEngine
   const nudgeSettings = new NudgeSettingsStore(db)
@@ -287,87 +255,7 @@ async function startLocked(
     audit = new CallAudit(db)
     scheduler = new Scheduler({ db, log, scrubber, timeZone })
 
-    // The browser link (ADR-0051, #1015): nothing is written until the owner links a browser.
-    const linkTokens = tokens
-    const linked = () => linkTokens.list().some((t) => t.scopes.includes(BROWSER))
-    const callAudit = audit
-    // The sites the loaded portals declare drawn (ADR-0052), for the hub's card.
-    const drawnSites = [
-      ...new Set(registry.plugins.flatMap((p) => p.manifest.browserDrawnHosts ?? [])),
-    ].sort()
-    // And the sites they click and type on (ADR-0054).
-    const actSites = [
-      ...new Set(registry.plugins.flatMap((p) => p.manifest.browserActHosts ?? [])),
-    ].sort()
-    // The fake browser's link never touches this machine: its registry keys and token stay in
-    // memory, and its launcher opens nothing (ADR-0053).
-    const fakeBrowser = config.browserClient !== 'extension'
-    if (fakeBrowser) {
-      const fake = new FakeBrowser({
-        dir: config.browserPages,
-        log,
-        drawnSites,
-        actSites,
-        ...(config.browserClient === 'fake-setup'
-          ? { setup: { linked, stepMs: config.browserStepMs } }
-          : {}),
-      })
-      browser = fake
-      launcher = fakeLauncher(() => {
-        fake.extensionLoaded()
-      })
-    } else {
-      if (linked()) {
-        await refreshExtensionCopy(config.home, STAGED_EXTENSION).catch((err: unknown) => {
-          log.warn({ err: err instanceof Error ? err.name : 'unknown' }, 'extension copy kept')
-        })
-        // The guide page follows the build's words (ADR-0053).
-        await writeGuide(config.home).catch((err: unknown) => {
-          log.warn({ err: err instanceof Error ? err.name : 'unknown' }, 'guide page kept')
-        })
-      }
-      launcher = windowsLauncher({ guide: guidePath(config.home) })
-      browserService = new BrowserService({
-        log,
-        linked,
-        stagedVersion: await extensionVersion(STAGED_EXTENSION),
-        drawnSites,
-        actSites,
-        record: (row) =>
-          callAudit.record({
-            at: row.at,
-            callerKind: 'plugin',
-            callerId: row.plugin,
-            action:
-              row.kind === undefined
-                ? auditAction(row.host, row.drawn)
-                : actAuditAction(row.host, row.kind),
-            outcome: row.outcome,
-            ms: row.ms,
-            causeId: row.causeId,
-            depth: 0,
-          }),
-        pastFetches: (host, since) =>
-          callAudit.timesOf(
-            [auditAction(host), auditAction(host, true), actAuditAction(host, 'act')],
-            since,
-            BEFORE_LEAVING,
-          ),
-        remember: (seen) => writeSeen(db, seen),
-      })
-      browser = browserService
-    }
-    link = browserLink({
-      home: config.home,
-      tokens,
-      registry: fakeBrowser ? memoryRegistry() : windowsRegistry,
-      keys: fakeBrowser ? memoryKeys() : keyringStore,
-      keyProvider: config.keyProvider,
-      stagedExtension: STAGED_EXTENSION,
-      node: process.execPath,
-      hostScript: hostScriptPath(),
-      seen: { read: () => readSeen(db), clear: () => clearSeen(db) },
-    })
+    browser = await wireBrowser(base, { tokens, registry, audit })
 
     ai = wireAi(base, stores)
     telegramClient = opts.telegramClient ?? createTelegramClient(config, secrets, scrubber)
@@ -454,7 +342,7 @@ async function startLocked(
       secrets,
       blobs: new BlobService({ dir: paths.blobs, log }),
       loopback: new LoopbackService({ log, open: opts.openUrl ?? openInBrowser }),
-      browser,
+      browser: browser.source,
       alerts,
       proposals,
       // ctx.nudges (#525): the one engine, made below, read when a portal starts a nudge.
@@ -827,7 +715,12 @@ async function startLocked(
     startedAt,
     build: opts.build ?? BUILD,
     uiKey: config.bootstrapToken,
-    browser: { service: browserService, source: browser, link, launcher },
+    browser: {
+      service: browser.service,
+      source: browser.source,
+      link: browser.link,
+      launcher: browser.launcher,
+    },
     proofKey,
   })
   const wss = new WebSocketServer({
@@ -914,23 +807,7 @@ async function startLocked(
   // The desktop scene (#387, ADR-0030): its settings go out as retained state. No change to them
   // restarts core: the scene is the only mode (ADR-0039).
   // A link made or undone by the CLI while core runs: restart, so the token registry knows it.
-  const unwatchLink = watchBrowserLink({
-    read: async () =>
-      (await db.orm.select({ id: tokenRows.id, scopes: tokenRows.scopes }).from(tokenRows))
-        .filter((t) => t.scopes.includes(BROWSER))
-        .map((t) => t.id),
-    known: () =>
-      stores.tokens
-        .list()
-        .filter((t) => t.scopes.includes(BROWSER))
-        .map((t) => t.id),
-    everyMs: Math.max(2_000, opts.switchWatch?.everyMs ?? 2_000),
-    log,
-    onChange: () => {
-      log.info({}, 'browser link changed: core restarts to apply it')
-      opts.onRestart?.('browser link changed')
-    },
-  })
+  const unwatchLink = browser.watch()
   const unwatchScene = watchScene({
     store: stores.layout,
     bus,
