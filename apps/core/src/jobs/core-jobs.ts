@@ -57,10 +57,14 @@ export function coreJobs(deps: {
     },
     {
       // In the owner's time zone, like every job. A run missed while the PC slept or was off
-      // runs once at the next start, and builds every day it missed (#108).
+      // runs once at the next start, and builds every day it missed (#108). It runs again at
+      // 05:15 and rebuilds yesterday's row, so a portal whose own day turns before 05:00 (Meal's
+      // at 04:00) has its line in it (#961).
       name: 'core.dailySummary',
-      description: "Stores yesterday's daily summary: each portal's line for the day.",
-      schedule: '15 0 * * *',
+      description:
+        "Stores yesterday's daily summary: each portal's line for the day, built again at 05:15 " +
+        'once the portals whose day ends after midnight have ended it.',
+      schedule: '15 0,5 * * *',
       catchUp: true,
       timeoutMs: 5 * 60_000,
       run: async (signal, scheduledFor) => {

@@ -2,6 +2,7 @@
 // portal left out, and Silas's context and /day reading the rows. Synthetic portals only.
 import { defineManifest, defineMaster, definePlugin, type PluginDef } from '@silas/sdk'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mealPlugin } from '../../../plugins/meal/server/index.ts'
 import { DailySummary } from '../src/daily/summary.ts'
 import { openDatabase } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
@@ -70,7 +71,7 @@ describe('the nightly job', () => {
       log,
       daily,
     }).find((j) => j.name === 'core.dailySummary')
-    expect(job).toMatchObject({ schedule: '15 0 * * *', catchUp: true })
+    expect(job).toMatchObject({ schedule: '15 0,5 * * *', catchUp: true })
     if (job === undefined) return
     await scheduler.add(job)
     const at = async (iso: string) => {
@@ -92,9 +93,10 @@ describe('the nightly job', () => {
       },
     ])
 
-    // The PC slept through the nights of the 6th and 7th: one catch-up run builds both days.
+    // The PC slept through the nights of the 6th and 7th: one catch-up run builds both days. The
+    // first run it missed was 05:15 on the 5th, so it builds the 4th again too (#961).
     await at('2030-03-06T23:00:00Z') // 08:00 on the 7th
-    expect(asked).toEqual(['2030-03-04', '2030-03-05', '2030-03-06'])
+    expect(asked).toEqual(['2030-03-04', '2030-03-04', '2030-03-05', '2030-03-06'])
 
     // Rebuilding a day replaces its row; today is never stored.
     text = 'One room on.'
@@ -133,6 +135,48 @@ describe('the nightly job', () => {
     // Three portals, and core's own nudges line (#146), which has nothing that day.
     expect(info.mock.calls[0]?.[0]).toMatchObject({ day: '2030-03-03', lines: 1, of: 4 })
     expect(JSON.stringify([warn.mock.calls, info.mock.calls])).not.toMatch(/private|All good/)
+  })
+
+  it("stores Meal's line for a day left open, once Meal's own day has turned (#961)", async () => {
+    // The whole app on one fake clock, in the test profile's UTC: Meal's 04:00 turn and core's
+    // summary job, as core schedules them. Invented foods only.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2030-03-06T18:00:00Z'))
+    const t = await testApp({ plugins: [mealPlugin()] })
+    const made = await t.host.call('meal.change_plan', {
+      changes: [
+        { op: 'add_item', text: 'Zorbulon flakes (1 cup)' },
+        { op: 'add_item', text: 'Quibble eggs (3)' },
+      ],
+    })
+    expect(made.ok).toBe(true)
+    expect((await t.host.call('meal.check', { item: 'Zorbulon flakes' })).ok).toBe(true)
+    const job = coreJobs({
+      db: t.db,
+      paths: { blobs: 'unused', backups: 'unused' },
+      key: Buffer.alloc(32),
+      log: silentLogger(),
+      daily: t.daily,
+    }).find((j) => j.name === 'core.dailySummary')
+    if (job === undefined) throw new Error('no summary job')
+    await t.scheduler.add(job)
+    const at = async (iso: string) => {
+      vi.setSystemTime(new Date(iso))
+      t.scheduler.tick()
+      await t.scheduler.idle()
+    }
+    const meal = async () => (await t.daily.day('2030-03-06'))?.lines.meal
+
+    // 00:16: the row is built while Meal's day is still open (End day wasn't pressed): no line.
+    await at('2030-03-07T00:16:00Z')
+    expect(await t.daily.day('2030-03-06')).not.toBeNull()
+    expect(await meal()).toBeUndefined()
+    // 04:02: Meal's own turn logs the day it left open.
+    await at('2030-03-07T04:02:00Z')
+    expect(await meal()).toBeUndefined()
+    // 05:16: the summary job's second run rebuilds the day, Meal's line in it.
+    await at('2030-03-07T05:16:00Z')
+    expect(await meal()).toMatchObject({ line: '1 of 2 meal items checked off.' })
   })
 })
 
