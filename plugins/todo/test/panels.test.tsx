@@ -1,26 +1,14 @@
 // @vitest-environment jsdom
-// The To-do widget's panels: the areas' swatch picker, photo to list and the finding card's
-// buttons, against a mock core. Synthetic data only.
+// The To-do widget's panels: the areas' swatch picker and photo to list, against a mock core.
+// Synthetic data only.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  addMany,
-  fromPhoto,
-  remove,
-  setArea,
-  shrink,
-  snooze,
-  type Area,
-  type Finding,
-  type PhotoAdvice,
-  type Task,
-} from '../contract.ts'
+import { addMany, fromPhoto, setArea, type Area, type PhotoAdvice, type Task } from '../contract.ts'
 import { AreasPanel } from '../ui/areas.tsx'
-import { FindingCard } from '../ui/patterns.tsx'
 import { PhotoPanel } from '../ui/photo.tsx'
 
 let client: CoreClient | undefined
@@ -44,10 +32,11 @@ const task = (id: string, title: string, over: Partial<Task> = {}): Task => ({
   minutes: null,
   note: '',
   repeatDays: null,
-  notBefore: null,
+  day: '2026-03-02',
+  carried: false,
+  blockMinutes: 15,
   status: 'open',
   notNowToday: false,
-  stuck: false,
   source: 'widget',
   createdAt: AT,
   doneAt: null,
@@ -93,6 +82,7 @@ describe('photo to list', () => {
     const mock = new MockCore()
       .handle(addMany, (input) => ({
         added: input.tasks.map((t, i) => task(`t${String(i)}`, t.title, { source: 'photo' })),
+        already: [],
       }))
       .handle(fromPhoto, () => advice)
     const onDone = vi.fn()
@@ -127,54 +117,5 @@ describe('photo to list', () => {
       ],
       suggestion: 's1',
     })
-  })
-})
-
-describe('the finding card', () => {
-  const stuck: Finding = {
-    kind: 'stuck',
-    text: '"Sort the shed" keeps getting put off. A smaller first step may help.',
-    areaId: 'a1',
-    taskId: 't1',
-    value: null,
-  }
-  const shed = task('t1', 'Sort the shed', { stuck: true })
-  const card = (mock: MockCore) =>
-    show(mock, <FindingCard finding={stuck} areas={[home]} tasks={[shed]} day="2026-03-02" />)
-
-  it('shrinks a stuck task and says into how many steps', async () => {
-    const mock = new MockCore().handle(shrink, () => ({
-      steps: [task('s1', 'Clear the doorway'), task('s2', 'Bag the rubbish'), task('s3', 'Sweep')],
-      removed: 't1',
-    }))
-    card(mock)
-    fireEvent.click(screen.getByRole('button', { name: 'Shrink' }))
-    await screen.findByText('Split into 3 steps.')
-    expect(mock.calls).toContainEqual({ action: 'todo.shrink', input: { id: 't1' } })
-  })
-
-  it('parks a stuck task for a week from the owner day', async () => {
-    const mock = new MockCore().handle(snooze, (input) => ({
-      ...shed,
-      notBefore: input.until ?? null,
-    }))
-    card(mock)
-    fireEvent.click(screen.getByRole('button', { name: 'Park a week' }))
-    await screen.findByText('Parked for a week.')
-    expect(mock.calls).toContainEqual({
-      action: 'todo.snooze',
-      input: { id: 't1', until: '2026-03-09' },
-    })
-  })
-
-  it('drops a stuck task only after the confirm step', async () => {
-    const mock = new MockCore().handle(remove, () => ({ removed: true }))
-    card(mock)
-    fireEvent.click(screen.getByRole('button', { name: 'Drop' }))
-    expect(mock.calls).toHaveLength(0)
-    screen.getByText('Drop "Sort the shed" for good?')
-    fireEvent.click(screen.getByRole('button', { name: 'Drop' }))
-    await screen.findByText('Dropped.')
-    expect(mock.calls).toContainEqual({ action: 'todo.remove', input: { id: 't1' } })
   })
 })

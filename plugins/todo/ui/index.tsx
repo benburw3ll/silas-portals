@@ -1,71 +1,66 @@
-// To-do's widget (#943): a list first, with a timer for the one task in hand. It reads todo.board
-// (again on every todo.updated) and lays the same parts out for its width, adding always first.
-// Narrow (a ~360 px body): add a task, the timer card, the tasks by category, the shopping list
-// (its own read, never tasks), the numbers in one line, what the list review found and one finding
-// (two lines between them), then folds for the past tasks, the categories and photo to list. From
-// 520 px (the console's pane) two columns: adding, the timer and the numbers; then the list, the
-// shopping list and the folds. On the portal's page three: the same two, then patterns and the
-// categories.
-// The console card is `cards.card` (ui/card.tsx).
+// To-do's widget (#1096, ADR-0055): an easy list of the day, with the Backlog beside it. It reads
+// todo.board (again on every todo.updated), and todo.days for a day other than today. From the
+// top: one add line, the timer strip while a timer runs, then the day (‹ and › step one day at a
+// time) and the Backlog, two columns from 520 px (the console's pane is 656) and one below. Under
+// them, folded and one press away each: Shopping, the numbers and today's blocks, one finding,
+// the categories, photo to list, and done and dropped. On the portal's page a third column holds
+// the numbers, the patterns and the same folds. The console card is `cards.card` (ui/card.tsx).
 import { useConnection, useOwner } from '@silas/sdk/react'
-import { COMPACT_STATE_TEXT, Num, StaleBadge, useWidgetPage, WidgetFrame } from '@silas/ui'
-import type { CSSProperties, ReactNode } from 'react'
-import type { Board } from '../contract.ts'
+import { COMPACT_STATE_TEXT, StaleBadge, useWidgetPage, WidgetFrame } from '@silas/ui'
+import { useState, type CSSProperties, type ReactNode } from 'react'
+import type { Board, Finding } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { AddLine } from './add.tsx'
 import { AreasPanel } from './areas.tsx'
 import { TimerCard } from './card.tsx'
-import { useBoard, useWidth } from './hooks.ts'
-import { AddTask, Fold, listed, StuckShelf, stuckOf, TaskList } from './list.tsx'
-import { NowCard, Today } from './now.tsx'
+import { BacklogColumn, DayColumn } from './day.tsx'
+import { useBoard, useShopping, useWidth } from './hooks.ts'
+import { Fold } from './list.tsx'
+import { TimerStrip, Trail } from './now.tsx'
 import { Numbers, PastTasks } from './numbers.tsx'
-import { FindingCard, ListReview, PatternsPanel } from './patterns.tsx'
+import { FindingCard, PatternsPanel, useOneFinding } from './patterns.tsx'
 import { PhotoPanel } from './photo.tsx'
 import { ShoppingSection } from './shopping.tsx'
-import { heading, muted, stack } from './styles.ts'
-import { timeOfDay } from './time.ts'
+import { muted, stack } from './styles.ts'
+import { backlogOf, timeOfDay, todaysTasks } from './time.ts'
 
 /** Two columns from this body width (the console's pane is 656). */
 const TWO_FROM = 520
 /** The page drops to two columns below this. */
 const THREE_FROM = 760
 
-/** A titled part of a wider layout's column. */
-function Part(props: { title: string; count?: number; children: ReactNode }) {
-  return (
-    <section aria-label={props.title} style={stack(8)}>
-      <h2 style={heading}>
-        <span>{props.title}</span>
-        {props.count !== undefined && <Num>{props.count}</Num>}
-      </h2>
-      {props.children}
-    </section>
-  )
-}
+function Body(props: { b: Board; cols: 1 | 2 | 3; timeZone: string | undefined }) {
+  const { b, cols, timeZone } = props
+  // The day being looked at: null is today, so the view follows the day when it turns.
+  const [viewing, setViewing] = useState<string | null>(null)
+  const day = viewing ?? b.day
+  const finding = useOneFinding(b)
+  const shop = useShopping()
 
-function Body({ b, cols, timeZone }: { b: Board; cols: 1 | 2 | 3; timeZone: string | undefined }) {
-  const stuck = stuckOf(b).length
-  const adding = <AddTask b={b} />
-  const now = <NowCard b={b} wide={cols > 1} ring={cols === 3} timeZone={timeZone} />
-  const finding =
-    b.finding === null ? null : <FindingCard finding={b.finding} areas={b.areas} tasks={b.tasks} />
-  // Under the numbers: what the list review found. Two lines of findings at most in the body, so
-  // one when the board's own finding shows beside it.
-  const review = (most: number) => (
-    <ListReview areas={b.areas} tasks={b.tasks} muted={b.settings.muted} day={b.day} most={most} />
+  const adding = <AddLine b={b} viewDay={day} />
+  const strip = <TimerStrip b={b} timeZone={timeZone} />
+  const dayCol = <DayColumn b={b} day={day} onStep={setViewing} pointed={null} />
+  const backlog = <BacklogColumn b={b} pointed={null} />
+
+  const shopping = (
+    <Fold label="Shopping" count={shop.data?.items.length}>
+      {() => <ShoppingSection titled={false} />}
+    </Fold>
   )
-  const tasks = (
-    <Part title="Tasks" count={listed(b).length}>
-      <TaskList b={b} />
-    </Part>
+  const numbers = (
+    <Fold label="Numbers">
+      {() => (
+        <div style={stack(14)}>
+          <Numbers areas={b.areas} />
+          <Trail b={b} />
+        </div>
+      )}
+    </Fold>
   )
-  const shelf = stuck > 0 && (
-    <Part title="Stuck" count={stuck}>
-      <StuckShelf b={b} />
-    </Part>
+  const found = (f: Finding) => (
+    <FindingCard finding={f} areas={b.areas} tasks={b.tasks} day={b.day} />
   )
-  // The shopping list: its own read, never tasks (#980).
-  const shop = <ShoppingSection />
-  const past = <Fold label="Done and dropped">{() => <PastTasks areas={b.areas} />}</Fold>
+  const noticed = finding !== null && <Fold label="About your list">{() => found(finding)}</Fold>
   const categories = (
     <Fold label="Categories" count={b.areas.length}>
       {() => <AreasPanel areas={b.areas} />}
@@ -74,23 +69,31 @@ function Body({ b, cols, timeZone }: { b: Board; cols: 1 | 2 | 3; timeZone: stri
   const photo = (
     <Fold label="Photo to list">{(close) => <PhotoPanel areas={b.areas} onDone={close} />}</Fold>
   )
+  const past = <Fold label="Done and dropped">{() => <PastTasks areas={b.areas} />}</Fold>
+  const folds = (
+    <div style={stack(0)} data-folds="">
+      {shopping}
+      {numbers}
+      {noticed}
+      {categories}
+      {photo}
+      {past}
+    </div>
+  )
 
+  const top: ReactNode = (
+    <>
+      {adding}
+      {strip}
+    </>
+  )
   if (cols === 1)
     return (
-      <div style={stack(16)} data-col="only">
-        {adding}
-        {now}
-        {tasks}
-        {shelf}
-        {shop}
-        <Numbers areas={b.areas} wide={false} />
-        {review(finding === null ? 2 : 1)}
-        {finding}
-        <div style={stack(0)}>
-          {past}
-          {categories}
-          {photo}
-        </div>
+      <div style={stack(14)} data-col="only">
+        {top}
+        {dayCol}
+        {backlog}
+        {folds}
       </div>
     )
 
@@ -98,57 +101,49 @@ function Body({ b, cols, timeZone }: { b: Board; cols: 1 | 2 | 3; timeZone: stri
     display: 'grid',
     gridTemplateColumns:
       cols === 3
-        ? 'minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr)'
-        : 'minmax(0, 1fr) minmax(0, 1fr)',
+        ? 'minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr)'
+        : 'minmax(0, 1.25fr) minmax(0, 1fr)',
     gap: cols === 3 ? 28 : 20,
     alignItems: 'start',
     minWidth: 0,
   }
   if (cols === 2)
     return (
-      <div style={columns}>
-        <div style={stack(16)} data-col="timer">
-          {adding}
-          {now}
-          <Numbers areas={b.areas} wide />
-          {review(finding === null ? 2 : 1)}
-          {finding}
-        </div>
-        <div style={stack(18)} data-col="list">
-          {tasks}
-          {shelf}
-          {shop}
-          <div style={stack(0)}>
-            {past}
-            {categories}
-            {photo}
+      <div style={stack(14)}>
+        {top}
+        <div style={columns}>
+          <div style={stack(14)} data-col="day">
+            {dayCol}
+          </div>
+          <div style={stack(14)} data-col="backlog">
+            {backlog}
           </div>
         </div>
+        {folds}
       </div>
     )
   return (
-    <div style={columns}>
-      <div style={stack(16)} data-col="timer">
-        {adding}
-        {now}
-        <Numbers areas={b.areas} wide />
-        {review(2)}
-        <Today b={b} />
-      </div>
-      <div style={stack(18)} data-col="list">
-        {tasks}
-        {shelf}
-        {shop}
-        {past}
-      </div>
-      <div style={stack(18)} data-col="patterns">
-        <Part title="Patterns">
+    <div style={stack(14)}>
+      {top}
+      <div style={columns}>
+        <div style={stack(14)} data-col="day">
+          {dayCol}
+        </div>
+        <div style={stack(14)} data-col="backlog">
+          {backlog}
+        </div>
+        <div style={stack(16)} data-col="side">
+          {finding !== null && found(finding)}
+          <Numbers areas={b.areas} />
+          <Trail b={b} />
           <PatternsPanel areas={b.areas} />
-        </Part>
-        <Part title="Categories">
-          <AreasPanel areas={b.areas} />
-        </Part>
-        {photo}
+          <div style={stack(0)} data-folds="">
+            {shopping}
+            {categories}
+            {photo}
+            {past}
+          </div>
+        </div>
       </div>
     </div>
   )
@@ -170,7 +165,9 @@ export default function Widget() {
       : 1
   const b = q.data
   const s = b?.running ?? null
-  const open = b === undefined ? 0 : listed(b).length + stuckOf(b).length
+  const today = b === undefined ? [] : todaysTasks(b)
+  const open = today.filter((t) => t.status === 'open').length
+  const ticked = today.length - open
   const subtitle =
     s !== null
       ? s.untimed
@@ -178,9 +175,11 @@ export default function Widget() {
         : `${s.kind === 'break' ? 'Break' : 'Timer'} until ${timeOfDay(s.endsAt, owner?.timeZone)}`
       : b === undefined
         ? 'Loading…'
-        : open === 0 && b.today.done === 0
-          ? 'One thing at a time'
-          : `${String(open)} open · ${String(b.today.done)} done today`
+        : open === 0 && ticked === 0
+          ? backlogOf(b).length === 0
+            ? 'One thing at a time'
+            : 'Nothing on today'
+          : `${String(open)} on today · ${String(ticked)} done`
   return (
     <WidgetFrame
       family="glass"

@@ -1,9 +1,9 @@
-// Patterns: the one finding card the body shows (its line, plain and kind, and a button or two
-// that act on it), what the list review found (under the numbers), and the full page's right
+// Patterns: the finding card (its line, plain and kind, and the button that does what it asks),
+// the one finding the body shows (the board's, else the list review's first), and the full page's right
 // column: up to three findings, time per area, the best hours, the notes kept about how the owner
 // works, and "What am I missing?".
 import { useAction, useOwner, useQuery } from '@silas/sdk/react'
-import { addDays, Button, Num } from '@silas/ui'
+import { Button, Num } from '@silas/ui'
 import { useState, type ReactElement } from 'react'
 import {
   askInsights,
@@ -14,12 +14,9 @@ import {
   notes as notesAction,
   patterns,
   remember,
-  remove,
   review,
   setArea,
   setSettings,
-  shrink,
-  snooze,
   start,
   update,
   updated,
@@ -47,8 +44,6 @@ import {
 } from './panel-shared.tsx'
 
 const REFRESH = { invalidates: [board, patterns, review] }
-/** How long "Park a week" rests a stuck task. */
-const PARK_DAYS = 7
 /** "Start a 10-minute one" on a quiet area. */
 const QUIET_BLOCK = 10
 /** The days the patterns panel looks back over. */
@@ -59,12 +54,12 @@ const BEST_HOURS_FROM = 5
 const findingKey = (f: Finding) =>
   [f.kind, f.areaId ?? '', f.taskId ?? '', String(f.value ?? ''), f.text].join('|')
 
-/** The one finding in the body, with its buttons (Shrink, Park a week, Use 30 min, Not useful…). */
+/** One finding, with the button that does what it asks (Use 30 min…) and Not useful. */
 export function FindingCard(props: {
   finding: Finding
   areas: Area[]
   tasks: Task[]
-  /** The owner's day (the board's), for "Park a week"; their time zone's today when not given. */
+  /** The owner's day (the board's); their time zone's today when not given. */
   day?: string
 }): ReactElement {
   // A new finding starts fresh: no confirm step or answer carried over from the last one.
@@ -80,34 +75,25 @@ function FindingBody(props: {
   const { finding: f, areas, tasks } = props
   const owner = useOwner()
   const [said, setSaid] = useState<string | null>(null)
-  const [confirmDrop, setConfirmDrop] = useState(false)
   const [kept, setKept] = useState(false)
-  const shrinkIt = useAction(shrink, REFRESH)
-  const park = useAction(snooze, REFRESH)
-  const drop = useAction(remove, REFRESH)
   const setBlock = useAction(setArea, REFRESH)
   const repeat = useAction(update, REFRESH)
   const begin = useAction(start, REFRESH)
   const settings = useAction(setSettings, REFRESH)
   const mute = useAction(muteFinding, REFRESH)
-  const calls = [shrinkIt, park, drop, setBlock, repeat, begin, settings, mute]
+  const calls = [setBlock, repeat, begin, settings, mute]
   const busy = calls.some((c) => c.isPending)
   const error = calls.find((c) => c.error !== null)?.error ?? null
   if (kept) return null
 
   const day = props.day ?? todayIn(owner?.timeZone)
-  const task = f.taskId === null ? undefined : tasks.find((t) => t.id === f.taskId)
   const area = f.areaId === null ? undefined : areas.find((a) => a.id === f.areaId)
   // A quiet area's oldest task the rotation could take now.
   const oldest =
     f.kind === 'quiet' && f.areaId !== null
       ? tasks
           .filter(
-            (t) =>
-              t.areaId === f.areaId &&
-              t.status === 'open' &&
-              !t.stuck &&
-              (t.notBefore === null || t.notBefore <= day),
+            (t) => t.areaId === f.areaId && t.status === 'open' && (t.day === null || t.day <= day),
           )
           .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0]
       : undefined
@@ -117,76 +103,6 @@ function FindingBody(props: {
 
   const buttons: ReactElement[] = []
   switch (f.kind) {
-    case 'stuck': {
-      const id = f.taskId
-      if (id === null) break
-      if (confirmDrop) {
-        buttons.push(
-          <span key="ask" style={text}>
-            Drop {task === undefined ? 'it' : `"${task.title}"`} for good?
-          </span>,
-          <Button
-            key="drop"
-            disabled={busy}
-            onClick={() => {
-              drop.mutate({ id }, { onSuccess: after('Dropped.') })
-            }}
-          >
-            Drop
-          </Button>,
-          <Button
-            key="keep"
-            style={quiet}
-            onClick={() => {
-              setConfirmDrop(false)
-            }}
-          >
-            Keep it
-          </Button>,
-        )
-        break
-      }
-      buttons.push(
-        <Button
-          key="shrink"
-          disabled={busy}
-          onClick={() => {
-            shrinkIt.mutate(
-              { id },
-              {
-                onSuccess: (r) => {
-                  setSaid(`Split into ${count(r.steps.length, 'step')}.`)
-                },
-              },
-            )
-          }}
-        >
-          {shrinkIt.isPending ? 'Shrinking…' : 'Shrink'}
-        </Button>,
-        <Button
-          key="park"
-          disabled={busy}
-          onClick={() => {
-            park.mutate(
-              { id, until: addDays(day, PARK_DAYS) },
-              { onSuccess: after('Parked for a week.') },
-            )
-          }}
-        >
-          Park a week
-        </Button>,
-        <Button
-          key="drop"
-          disabled={busy}
-          onClick={() => {
-            setConfirmDrop(true)
-          }}
-        >
-          Drop
-        </Button>,
-      )
-      break
-    }
     case 'drift': {
       const { areaId, value } = f
       if (areaId === null || value === null) break
@@ -279,7 +195,7 @@ function FindingBody(props: {
     // The best hours, and what the list review found: a line to read, with only Not useful.
     case 'bestHours':
     case 'comesBack':
-    case 'backlog':
+    case 'waiting':
     case 'split':
     case 'loose':
     case 'merge':
@@ -306,20 +222,18 @@ function FindingBody(props: {
       {said === null ? (
         <div style={row}>
           {buttons}
-          {!confirmDrop && (
-            <Button
-              style={quiet}
-              disabled={busy}
-              onClick={() => {
-                mute.mutate(
-                  { kind: f.kind },
-                  { onSuccess: after('Got it. That kind stays hidden for 30 days.') },
-                )
-              }}
-            >
-              Not useful
-            </Button>
-          )}
+          <Button
+            style={quiet}
+            disabled={busy}
+            onClick={() => {
+              mute.mutate(
+                { kind: f.kind },
+                { onSuccess: after('Got it. That kind stays hidden for 30 days.') },
+              )
+            }}
+          >
+            Not useful
+          </Button>
         </div>
       ) : (
         <p role="status" style={text}>
@@ -336,33 +250,18 @@ function FindingBody(props: {
 }
 
 /**
- * What the list review found, under the numbers: its first findings whose kind is not muted, at
- * most `most` (one or two: the body stays short). Nothing at all when nothing stands out.
+ * The one finding the body shows: the board's, else the list review's first whose kind is not
+ * muted; null when nothing stands out.
  */
-export function ListReview(props: {
-  areas: Area[]
-  tasks: Task[]
-  muted: readonly { kind: string; until: string }[]
+export function useOneFinding(b: {
+  finding: Finding | null
   day: string
-  most: number
-}): ReactElement | null {
+  settings: { muted: readonly { kind: string; until: string }[] }
+}): Finding | null {
   const q = useQuery(review, {}, { refreshOn: [updated] })
-  const hidden = new Set(props.muted.filter((m) => m.until >= props.day).map((m) => m.kind))
-  const shown = (q.data?.findings ?? []).filter((f) => !hidden.has(f.kind)).slice(0, props.most)
-  if (shown.length === 0) return null
-  return (
-    <section aria-label="About your list" data-review="" style={{ display: 'grid', gap: 8 }}>
-      {shown.map((f) => (
-        <FindingCard
-          key={findingKey(f)}
-          finding={f}
-          areas={props.areas}
-          tasks={props.tasks}
-          day={props.day}
-        />
-      ))}
-    </section>
-  )
+  if (b.finding !== null) return b.finding
+  const hidden = new Set(b.settings.muted.filter((m) => m.until >= b.day).map((m) => m.kind))
+  return (q.data?.findings ?? []).find((f) => !hidden.has(f.kind)) ?? null
 }
 
 /** The full page's right column: findings, time per area, best hours, notes and insights. */

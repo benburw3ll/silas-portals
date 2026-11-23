@@ -348,8 +348,11 @@ function PriceButtons({ prices }: { prices: ShopPrices }) {
   )
 }
 
-/** The Shopping section: its own reads, apart from the board's tasks. */
-export function ShoppingSection() {
+/**
+ * The Shopping section: its own reads, apart from the board's tasks. Inside the body's Shopping
+ * fold it has no heading of its own (`titled` false): the fold's line is its heading.
+ */
+export function ShoppingSection({ titled = true }: { titled?: boolean }) {
   const q = useShopping()
   const p = usePrices()
   const list = q.data
@@ -358,11 +361,13 @@ export function ShoppingSection() {
   // A price's age is from when the prices were read, so a render never reads the clock.
   const now = p.dataUpdatedAt
   return (
-    <section aria-label="Shopping" style={stack(8)} data-shopping="">
-      <h2 style={heading}>
-        <span>Shopping</span>
-        {list !== undefined && <Num>{list.items.length}</Num>}
-      </h2>
+    <section aria-label={titled ? 'Shopping' : undefined} style={stack(8)} data-shopping="">
+      {titled && (
+        <h2 style={heading}>
+          <span>Shopping</span>
+          {list !== undefined && <Num>{list.items.length}</Num>}
+        </h2>
+      )}
       <AddShop />
       {list === undefined ? (
         <p style={muted}>{q.isError ? "Couldn't read the shopping list." : 'Loading…'}</p>

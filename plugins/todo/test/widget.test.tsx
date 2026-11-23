@@ -1,26 +1,32 @@
 // @vitest-environment jsdom
-// The To-do widget against a mock core: adding with a category, the timer card's Start, a running
-// timer's countdown and its Stop, a task dropped from its row, the numbers, the page's three
+// The To-do widget against a mock core (#1096, ADR-0055): at the pane's width, today's list and
+// the Backlog side by side, each row with its length, and the arrows that step one day at a time;
+// a Backlog task's one-press start; a row's moves; a task ticked today staying ticked; the carried
+// group's Keep all and Backlog all; the timer strip; the folds; the narrow body, the page's three
 // columns and the console card. Synthetic data only.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { WidgetPageContext } from '@silas/ui'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import {
-  add,
   board,
+  days,
+  done,
   history,
-  muteFinding,
+  plan,
   remove,
-  review,
+  reopen,
+  settle,
+  shrink,
+  skip,
   start,
   stop,
+  update,
   type Board,
-  type Finding,
   type History,
   type Session,
   type Task,
@@ -28,39 +34,51 @@ import {
 import Widget, { cards } from '../ui/index.tsx'
 
 const DAY = '2026-03-02'
+const TOMORROW = '2026-03-03'
+const YESTERDAY = '2026-03-01'
 const NOW = Date.parse('2026-03-02T14:20:00.000Z')
 const iso = (ms: number) => new Date(ms).toISOString()
 
 const AREAS: z.input<typeof Board>['areas'] = [
-  { id: 'area-home', name: 'Home', color: 'jade', sort: 0, minutes: null, open: 2 },
-  { id: 'area-admin', name: 'Admin', color: 'blue', sort: 1, minutes: 10, open: 1 },
+  { id: 'area-a', name: 'Example Area', color: 'jade', sort: 0, minutes: null, open: 2 },
+  { id: 'area-b', name: 'Second Area', color: 'blue', sort: 1, minutes: 10, open: 1 },
 ]
 
-function task(id: string, title: string, areaId: string | null): Task {
+function task(id: string, title: string, over: Partial<Task> = {}): Task {
   return {
     id,
     title,
-    areaId,
+    areaId: 'area-a',
     minutes: null,
     note: '',
     repeatDays: null,
-    notBefore: null,
+    day: DAY,
+    carried: false,
+    blockMinutes: 15,
     status: 'open',
     notNowToday: false,
-    stuck: false,
     source: 'widget',
     createdAt: iso(NOW - 86_400_000),
     doneAt: null,
     droppedAt: null,
+    ...over,
   }
 }
+
+const TASKS: Task[] = [
+  task('t1', 'Example task'),
+  task('t2', 'Second example', { areaId: 'area-b', blockMinutes: 10 }),
+  task('t3', 'Backlog example', { day: null, blockMinutes: 25 }),
+  task('t4', 'Carried example', { day: '2026-02-27', carried: true }),
+  task('t5', 'Ticked example', { status: 'done', doneAt: iso(NOW - 3_600_000) }),
+]
 
 const RUNNING: Session = {
   id: 'block-1',
   kind: 'work',
   taskId: 't1',
-  areaId: 'area-home',
-  title: 'Water the plants',
+  areaId: 'area-a',
+  title: 'Example task',
   startedAt: iso(NOW),
   plannedMinutes: 15,
   endsAt: '2026-03-02T14:35:00.000Z',
@@ -75,21 +93,64 @@ function boardOf(over: Partial<z.input<typeof Board>> = {}): z.input<typeof Boar
     at: iso(NOW),
     day: DAY,
     areas: AREAS,
-    tasks: [
-      task('t1', 'Water the plants', 'area-home'),
-      task('t2', 'Sort the mail', 'area-admin'),
-      task('t3', 'Wipe the shelf', 'area-home'),
-    ],
+    tasks: TASKS,
     running: null,
-    next: ['t1', 't2', 't3'],
-    lanes: ['area-home', 'area-admin'],
-    lanesBy: 'auto',
-    today: { blocks: [], done: 0, focusMinutes: 0, closed: false, full: false },
+    next: ['t1', 't2'],
+    today: { blocks: [], done: 1, focusMinutes: 0, closed: false, full: false },
     finding: null,
     settings: { blockMinutes: 15, breakMinutes: 5, chime: false, dayCap: 8, muted: [] },
     ...over,
   }
 }
+
+const HISTORY: History = {
+  at: iso(NOW),
+  day: DAY,
+  totals: { open: 4, doneToday: 1, doneWeek: 5, doneAll: 31, droppedAll: 4 },
+  byArea: [{ areaId: 'area-a', open: 2, done: 20, dropped: 1 }],
+  tasks: [],
+}
+
+/** What todo.days answers for one day: a task planned for tomorrow, one done yesterday. */
+function dayOf(from: string | undefined) {
+  const day = from ?? DAY
+  const tasks =
+    day === TOMORROW
+      ? [task('t6', 'Tomorrow example', { day: TOMORROW, blockMinutes: 45 })]
+      : day === YESTERDAY
+        ? [
+            task('t7', 'Yesterday example', {
+              day: YESTERDAY,
+              status: 'done',
+              doneAt: iso(NOW - 86_400_000),
+            }),
+          ]
+        : []
+  return { today: DAY, days: [{ day, tasks }], backlog: [] }
+}
+
+/** A body this wide: jsdom has no ResizeObserver, so the stand-in reports the width once. */
+function atWidth(width: number) {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      readonly #run: (entries: { contentRect: { width: number } }[]) => void
+      constructor(run: (entries: { contentRect: { width: number } }[]) => void) {
+        this.#run = run
+      }
+      observe() {
+        queueMicrotask(() => {
+          this.#run([{ contentRect: { width } }])
+        })
+      }
+      disconnect = vi.fn()
+      unobserve = vi.fn()
+    },
+  )
+}
+
+/** The console's pane less the frame's padding. */
+const PANE = 616
 
 let client: CoreClient | undefined
 beforeEach(() => {
@@ -100,6 +161,7 @@ afterEach(() => {
   cleanup()
   client?.close()
   vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 function show(core: MockCore, ui: ReactElement, page = false) {
@@ -117,32 +179,222 @@ function show(core: MockCore, ui: ReactElement, page = false) {
 const callsOf = (core: MockCore, action: string) =>
   core.calls.filter((c) => c.action === action).map((c) => c.input)
 
-const HISTORY: History = {
-  at: iso(NOW),
-  day: DAY,
-  totals: { open: 3, doneToday: 2, doneWeek: 5, doneAll: 31, droppedAll: 4 },
-  byArea: [{ areaId: 'area-home', open: 2, done: 20, dropped: 1 }],
-  tasks: [],
+/** A mock core that answers the board, the history and the days. */
+const coreWith = (over: Partial<z.input<typeof Board>> = {}) =>
+  new MockCore()
+    .handle(board, () => boardOf(over))
+    .handle(history, () => HISTORY)
+    .handle(days, ({ from }) => dayOf(from))
+
+/** The value, or the test fails here. */
+function must<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error('missing')
+  return value
 }
 
-/** A mock core that answers the board and the history. */
-const coreWith = (over: Partial<z.input<typeof Board>> = {}) =>
-  new MockCore().handle(board, () => boardOf(over)).handle(history, () => HISTORY)
+const rowOf = (container: HTMLElement, id: string) => {
+  const row = container.querySelector<HTMLElement>(`[data-task="${id}"]`)
+  if (row === null) throw new Error(`no row ${id}`)
+  return row
+}
+const dayTitle = (container: HTMLElement) =>
+  container.querySelector('[data-day-title]')?.textContent ?? ''
 
-describe('the To-do widget', () => {
-  it('shows the task that is up next on the timer card, and Start timer starts it', async () => {
+describe('the To-do widget at the pane width', () => {
+  it("shows today's list and the Backlog, each row with its length, and steps one day at a time", async () => {
+    atWidth(PANE)
+    const core = coreWith()
+    const { container } = show(core, createElement(Widget))
+    await screen.findByText('Example task')
+    await waitFor(() => {
+      expect(container.querySelector('[data-cols="2"]')).not.toBeNull()
+    })
+    const dayCol = container.querySelector<HTMLElement>('[data-col="day"]')
+    const backlogCol = container.querySelector<HTMLElement>('[data-col="backlog"]')
+    if (dayCol === null || backlogCol === null) throw new Error('no columns')
+    expect(dayTitle(container)).toMatch(/^Today/)
+    // Today: the first open row carries the one gold start; every other row shows its length.
+    expect(within(dayCol).getByRole('button', { name: 'Start timer · 15 min' })).toBeTruthy()
+    const second = within(dayCol).getByRole('button', {
+      name: 'Start timer on Second example · 10 min',
+    })
+    expect(second.textContent).toBe('10 min')
+    // The Backlog beside it, with its own lengths, and nothing from the Backlog on today.
+    const later = within(backlogCol).getByRole('button', {
+      name: 'Start timer on Backlog example · 25 min',
+    })
+    expect(later.textContent).toBe('25 min')
+    expect(within(dayCol).queryByText('Backlog example')).toBeNull()
+    expect(container.querySelectorAll('[data-primary]')).toHaveLength(1)
+
+    // The next day, read from todo.days, then back past today to the day before.
+    fireEvent.click(screen.getByRole('button', { name: 'Next day' }))
+    expect(dayTitle(container)).toMatch(/^Tomorrow/)
+    await screen.findByText('Tomorrow example')
+    expect(
+      screen.getByRole('button', { name: 'Start timer on Tomorrow example · 45 min' }),
+    ).toBeTruthy()
+    expect(screen.queryByText('Example task')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Previous day' }))
+    expect(dayTitle(container)).toMatch(/^Today/)
+    fireEvent.click(screen.getByRole('button', { name: 'Previous day' }))
+    expect(dayTitle(container)).toMatch(/^Yesterday/)
+    await screen.findByText('Yesterday example')
+    expect(callsOf(core, 'todo.days')).toEqual([
+      { from: TOMORROW, days: 1 },
+      { from: YESTERDAY, days: 1 },
+    ])
+    // The way back to today; the Backlog stayed put throughout.
+    fireEvent.click(screen.getByRole('button', { name: 'Back to today' }))
+    expect(dayTitle(container)).toMatch(/^Today/)
+    expect(screen.queryByRole('button', { name: 'Back to today' })).toBeNull()
+    expect(await screen.findByText('Example task')).toBeTruthy()
+    expect(within(backlogCol).getByText('Backlog example')).toBeTruthy()
+  })
+
+  it('starts a Backlog task on its timer in one press', async () => {
+    atWidth(PANE)
     const core = coreWith().handle(start, ({ id }) => ({ ...RUNNING, taskId: id ?? null }))
     show(core, createElement(Widget))
-    expect(await screen.findByRole('heading', { name: 'Water the plants' })).toBeTruthy()
-    // Every open task has its own timer button too.
-    expect(screen.getByRole('button', { name: 'Start a timer on Sort the mail' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Start timer · 15 min' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start timer on Backlog example · 25 min' }),
+    )
     await waitFor(() => {
-      expect(callsOf(core, 'todo.start')).toEqual([{ id: 't1' }])
+      expect(callsOf(core, 'todo.start')).toEqual([{ id: 't3' }])
     })
   })
 
-  it('counts a running timer down, and says plainly how to stop it or finish the task', async () => {
+  it('renames, changes the length, moves to another day or the Backlog, and drops from a row', async () => {
+    atWidth(PANE)
+    const second = must(TASKS[1])
+    const core = coreWith()
+      .handle(update, (input) => ({
+        ...second,
+        ...(input.title === undefined ? {} : { title: input.title }),
+      }))
+      .handle(plan, ({ day }) => ({ ...second, day: day ?? null }))
+      .handle(skip, () => ({ task: second, next: null }))
+      .handle(shrink, () => ({ steps: [], removed: 't2' }))
+      .handle(remove, () => ({ removed: true }))
+    const { container } = show(core, createElement(Widget))
+    const more = async () => {
+      const button = await screen.findByRole('button', { name: 'More for Second example' })
+      if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button)
+      return within(rowOf(container, 't2'))
+    }
+
+    let row = await more()
+    // Today's row offers no "Today": it is there already.
+    expect(row.queryByRole('button', { name: 'Today' })).toBeNull()
+    fireEvent.click(row.getByRole('button', { name: '25 min' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.update')).toEqual([{ id: 't2', minutes: 25 }])
+    })
+    fireEvent.click(row.getByRole('button', { name: 'Tomorrow' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.plan')).toEqual([{ id: 't2', day: TOMORROW }])
+    })
+    row = await more()
+    fireEvent.change(row.getByLabelText('Move Second example to a day'), {
+      target: { value: '2026-03-10' },
+    })
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.plan')[1]).toEqual({ id: 't2', day: '2026-03-10' })
+    })
+    row = await more()
+    fireEvent.click(row.getByRole('button', { name: 'Backlog' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.plan')[2]).toEqual({ id: 't2', day: null })
+    })
+    row = await more()
+    fireEvent.click(row.getByRole('button', { name: 'Not now' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.skip')).toEqual([{ id: 't2' }])
+    })
+    row = await more()
+    fireEvent.click(row.getByRole('button', { name: 'Shrink it' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.shrink')).toEqual([{ id: 't2' }])
+    })
+    row = await more()
+    fireEvent.click(row.getByRole('button', { name: 'Drop' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.remove')).toEqual([{ id: 't2' }])
+    })
+    row = await more()
+    fireEvent.click(row.getByRole('button', { name: 'Rename' }))
+    const name = within(rowOf(container, 't2')).getByRole('textbox', {
+      name: 'New name for Second example',
+    })
+    fireEvent.change(name, { target: { value: 'Renamed example' } })
+    fireEvent.keyDown(name, { key: 'Enter' })
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.update')[1]).toEqual({ id: 't2', title: 'Renamed example' })
+    })
+  })
+
+  it("keeps a task ticked today on today's list, ticked, and unticking it reopens it", async () => {
+    atWidth(PANE)
+    let tasks = TASKS.slice(0, 2)
+    const set = (id: string, status: Task['status']) => {
+      tasks = tasks.map((t) =>
+        t.id === id ? { ...t, status, doneAt: status === 'done' ? iso(NOW) : null } : t,
+      )
+      return must(tasks.find((t) => t.id === id))
+    }
+    const core = new MockCore()
+      .handle(board, () =>
+        boardOf({ tasks, next: tasks.filter((t) => t.status === 'open').map((t) => t.id) }),
+      )
+      .handle(history, () => HISTORY)
+      .handle(done, ({ id }) => ({ task: set(id ?? '', 'done'), repeat: null }))
+      .handle(reopen, ({ id }) => set(id, 'open'))
+    const { container } = show(core, createElement(Widget))
+    const tick = await screen.findByRole('checkbox', { name: 'Done: Example task' })
+    expect(tick.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(tick)
+    await waitFor(() => {
+      expect(
+        screen.getByRole('checkbox', { name: 'Done: Example task' }).getAttribute('aria-checked'),
+      ).toBe('true')
+    })
+    // Still on today's list, ticked, and the gold start moved to the next open row.
+    expect(container.querySelector('[data-col="day"] [data-task="t1"]')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Start timer · 10 min' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Done: Example task' }))
+    await waitFor(() => {
+      expect(
+        screen.getByRole('checkbox', { name: 'Done: Example task' }).getAttribute('aria-checked'),
+      ).toBe('false')
+    })
+    expect(callsOf(core, 'todo.done')).toEqual([{ id: 't1' }])
+    expect(callsOf(core, 'todo.reopen')).toEqual([{ id: 't1' }])
+  })
+
+  it('settles the carried tasks in one group with Keep all and Backlog all', async () => {
+    atWidth(PANE)
+    const core = coreWith().handle(settle, () => ({ settled: 1 }))
+    const { container } = show(core, createElement(Widget))
+    const group = await screen.findByRole('region', { name: 'From earlier days' })
+    // Muted rows inside one group, after today's own, still with their start.
+    expect(within(group).getByText('Carried example')).toBeTruthy()
+    expect(
+      within(group).getByRole('button', { name: 'Start timer on Carried example · 15 min' }),
+    ).toBeTruthy()
+    expect(container.querySelectorAll('[data-carried] [data-task]')).toHaveLength(1)
+    fireEvent.click(within(group).getByRole('button', { name: 'Keep all' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.settle')).toEqual([{ choice: 'keep', ids: ['t4'] }])
+    })
+    fireEvent.click(within(group).getByRole('button', { name: 'Backlog all' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.settle')[1]).toEqual({ choice: 'backlog', ids: ['t4'] })
+    })
+  })
+})
+
+describe('the timer strip', () => {
+  it('counts a running timer down, stops it or marks it done, and the gold is its Done', async () => {
     const core = coreWith({ running: RUNNING, next: ['t2'] }).handle(stop, ({ outcome }) => ({
       ended: { ...RUNNING, outcome },
       next: null,
@@ -152,19 +404,30 @@ describe('the To-do widget', () => {
     await waitFor(() => {
       expect(container.querySelector('[data-until]')?.textContent).toBe('until 14:35')
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Stop timer' }))
+    // While a block runs, no row offers the gold start, and its own row says so.
+    expect(container.querySelector('[data-primary]')).toBeNull()
+    expect(within(rowOf(container, 't1')).getByText('on the timer')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Stop here' }))
     await waitFor(() => {
       expect(callsOf(core, 'todo.stop')).toEqual([{ outcome: 'stopped' }])
     })
     await waitFor(() => {
-      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Task done' }).disabled).toBe(
-        false,
-      )
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Done' }).disabled).toBe(false)
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Task done' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
     await waitFor(() => {
       expect(callsOf(core, 'todo.stop')).toEqual([{ outcome: 'stopped' }, { outcome: 'done' }])
     })
+  })
+
+  it("turns amber, never red, once time's up", async () => {
+    const core = coreWith({
+      running: { ...RUNNING, startedAt: iso(NOW - 20 * 60_000), endsAt: iso(NOW - 3 * 60_000) },
+    })
+    const { container } = show(core, createElement(Widget))
+    expect((await screen.findByRole('timer')).textContent).toBe('+03:00')
+    expect(container.querySelector('[data-timer="over"]')).not.toBeNull()
+    expect(container.innerHTML).not.toMatch(/tone-bad|ff453a/)
   })
 
   it('counts an untimed block up from its start, with no more-time button', async () => {
@@ -177,112 +440,63 @@ describe('the To-do widget', () => {
     expect((await screen.findByRole('timer')).textContent).toBe('02:05')
     expect(container.querySelector('[data-until]')?.textContent).toMatch(/^since \d\d:\d\d$/)
     expect(screen.queryByRole('button', { name: '+5 min' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Task done' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy()
   })
 
-  it('adds a task only once it has a category, picked from the dropdown or made new', async () => {
-    const core = coreWith().handle(add, (input) => task('t9', input.title, 'area-home'))
-    const { container } = show(core, createElement(Widget))
-    const title = await screen.findByRole('textbox', { name: 'Task' })
-    const addButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Add' })
-    const category = screen.getByRole('combobox', { name: 'Category' })
-    fireEvent.change(title, { target: { value: 'feed the fish' } })
-    expect(addButton.disabled).toBe(true)
-    expect(container.querySelector('[data-add-hint]')?.textContent).toBe(
-      'Pick a category to add it.',
-    )
-    // The dropdown lists the categories there are, then "New category".
-    expect([...category.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
-      'Category…',
-      'Home',
-      'Admin',
-      '+ New category…',
-    ])
-    fireEvent.change(category, { target: { value: 'area-home' } })
-    fireEvent.click(addButton)
-    await waitFor(() => {
-      expect(callsOf(core, 'todo.add')).toEqual([{ title: 'feed the fish', area: 'area-home' }])
-    })
-    expect((title as HTMLInputElement).value).toBe('')
-
-    fireEvent.change(category, { target: { value: '+new' } })
-    fireEvent.change(screen.getByRole('textbox', { name: 'New category name' }), {
-      target: { value: 'Garden' },
-    })
-    fireEvent.change(title, { target: { value: 'water the tomatoes' } })
-    fireEvent.click(addButton)
-    await waitFor(() => {
-      expect(callsOf(core, 'todo.add')[1]).toEqual({ title: 'water the tomatoes', area: 'Garden' })
-    })
-  })
-
-  it('drops a task from its row, and shows the numbers of what was done', async () => {
-    const core = coreWith().handle(remove, () => ({ removed: true }))
-    const { container } = show(core, createElement(Widget))
-    fireEvent.click(await screen.findByRole('button', { name: 'More for Sort the mail' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Drop' }))
-    await waitFor(() => {
-      expect(callsOf(core, 'todo.remove')).toEqual([{ id: 't2' }])
-    })
-    await waitFor(() => {
-      expect(container.querySelector('[data-strip]')?.textContent).toContain('2 done today')
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Numbers ›' }))
-    const tiles = container.querySelector('[data-panels]')?.textContent ?? ''
-    expect(tiles).toContain('Done all time31')
-    expect(container.querySelector('[data-tally="area-home"]')?.textContent).toContain('Home')
-  })
-
-  it('shows two of the list review findings under the numbers, and mutes one as Not useful', async () => {
-    const line = (kind: Finding['kind'], text: string): Finding => ({
-      kind,
-      text,
-      areaId: null,
-      taskId: null,
-      value: 1,
-    })
+  it('shows no strip while nothing runs', async () => {
     const core = coreWith()
-      .handle(review, () => ({
-        at: iso(NOW),
-        day: DAY,
-        doneDays: 30,
-        droppedDays: 60,
-        findings: [
-          line('split', 'Home holds 13 open tasks, a lot to scan.'),
-          line('merge', 'Admin holds one task.'),
-          line('mostDone', 'Most of what you finished lately was Home.'),
-        ],
-        byArea: [],
-      }))
-      .handle(muteFinding, ({ kind }) => ({
-        ...boardOf().settings,
-        muted: [{ kind, until: '2026-04-01' }],
-      }))
+    show(core, createElement(Widget))
+    await screen.findByText('Example task')
+    expect(screen.queryByRole('region', { name: 'Timer' })).toBeNull()
+  })
+})
+
+describe('the rest of the body', () => {
+  it('keeps everything else folded, one press away, and shows the numbers in their fold', async () => {
+    const core = coreWith()
     const { container } = show(core, createElement(Widget))
-    await screen.findByText('Home holds 13 open tasks, a lot to scan.')
-    const cards = () =>
-      [...container.querySelectorAll('[data-review] [data-finding]')].map((c) =>
-        c.getAttribute('data-finding'),
-      )
-    expect(cards()).toEqual(['split', 'merge'])
-    const [first] = screen.getAllByRole('button', { name: 'Not useful' })
-    if (first === undefined) throw new Error('no Not useful button')
-    fireEvent.click(first)
+    await screen.findByText('Example task')
+    const folds = [...container.querySelectorAll('[data-folds] > [data-fold]')].map((f) =>
+      f.getAttribute('data-fold'),
+    )
+    expect(folds).toEqual([
+      'Shopping',
+      'Numbers',
+      'Categories',
+      'Photo to list',
+      'Done and dropped',
+    ])
+    expect(container.querySelector('[data-numbers]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Numbers' }))
     await waitFor(() => {
-      expect(callsOf(core, 'todo.muteFinding')).toEqual([{ kind: 'split' }])
+      expect(container.querySelector('[data-panels]')?.textContent).toContain('Done all time31')
     })
+    expect(container.querySelector('[data-tally="area-a"]')?.textContent).toContain('Example Area')
   })
 
-  it('lays the page out in three columns, the timer with its ring', async () => {
+  it('stacks the narrow body in one column: add line, the day, then the Backlog', async () => {
+    const core = coreWith()
+    const { container } = show(core, createElement(Widget))
+    await screen.findByText('Example task')
+    const only = container.querySelector('[data-col="only"]')
+    if (only === null) throw new Error('no single column')
+    const order = [...only.children].map(
+      (el) =>
+        (el.getAttribute('aria-label') ?? '') +
+        (el.hasAttribute('data-day') ? 'day' : '') +
+        (el.hasAttribute('data-folds') ? 'folds' : ''),
+    )
+    expect(order).toEqual(['Add a task', 'day', 'Backlog', 'folds'])
+  })
+
+  it('lays the page out in three columns: the day, the Backlog and the rest', async () => {
     const core = coreWith({ running: RUNNING, next: ['t2'] })
     const { container } = show(core, createElement(Widget), true)
     await screen.findByRole('timer')
     expect(container.querySelector('[data-cols="3"]')).not.toBeNull()
-    for (const col of ['timer', 'list', 'patterns'])
+    for (const col of ['day', 'backlog', 'side'])
       expect(container.querySelector(`[data-col="${col}"]`)).not.toBeNull()
-    // The shopping list sits in the second column, under the tasks.
-    expect(container.querySelector('[data-col="list"] [data-shopping]')).not.toBeNull()
-    expect(container.querySelector('[data-ring]')).not.toBeNull()
+    expect(container.querySelector('[data-col="side"] [data-fold="Shopping"]')).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy()
   })
 })
@@ -298,5 +512,12 @@ describe("To-do's console card", () => {
     await waitFor(() => {
       expect(callsOf(core, 'todo.stop')).toEqual([{ outcome: 'done' }])
     })
+  })
+
+  it('shows the next pick and its length when nothing runs', async () => {
+    const core = new MockCore().handle(board, () => boardOf())
+    const { container } = show(core, createElement(cards.card))
+    await screen.findByText('Example task')
+    expect(container.querySelector('[data-todo-card]')?.textContent).toContain('Next · 15 min')
   })
 })
