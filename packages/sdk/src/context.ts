@@ -110,9 +110,9 @@ export interface PluginContext {
   /** Starts the portal's own nudges when something happens (#525, ADR-0033). */
   readonly nudges: PluginNudges
   /**
-   * Core's data home, for reading files that tools outside core leave there, like the Claude
-   * statusline's claude-limits.json; null only in tests that don't give one. Keep the plugin's
-   * own data in its tables, ctx.blobs and ctx.secrets.
+   * Core's data home, for files a plugin writes outside its tables, like the Amazon portal's
+   * skeleton files under logs\; null only in tests that don't give one. Keep the plugin's own
+   * data in its tables, ctx.blobs and ctx.secrets.
    */
   readonly dataHome: string | null
 }

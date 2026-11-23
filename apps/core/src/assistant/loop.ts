@@ -183,6 +183,25 @@ export const STARTED_HOLD =
   "you started this turn, and the owner's settings ask for their OK first; they get a Run button " +
   "for this after your answer. Don't call this tool again: say what is waiting for them."
 
+/** What a refused turn says (#1064): Silas's own short line. */
+export const REFUSED = "I can't help with that one."
+
+/** One owner-facing sentence per refusal category the API names (#1064); others get none. */
+export const REFUSAL_REASONS: Readonly<Record<string, string>> = {
+  cyber:
+    "That looks like a request to break into or trick a system or a person, so I won't write it.",
+  bio: "That touches on something that could cause biological harm, so I'll leave it.",
+  general_harms: "That looks like it could cause harm, so I'll leave it.",
+  frontier_llm: "That one is outside what I'm allowed to help with.",
+  reasoning_extraction: "I can't show my working that way, but I'm glad to explain the answer.",
+}
+
+/** The refused turn's text: REFUSED, then the category's sentence when there is one. */
+export const refusalText = (category: string | null): string => {
+  const reason = category === null ? undefined : REFUSAL_REASONS[category]
+  return reason === undefined ? REFUSED : `${REFUSED} ${reason}`
+}
+
 /**
  * Calls that are only for what the owner asks in a message (#977: the desktop is the owner's;
  * #293: so is an automation made, changed or removed): in a turn Silas started they are refused,
@@ -610,10 +629,12 @@ export async function runTurn(
     usd += reply.usd
     const rounds = round + 1
     if (reply.stopReason === 'refusal') {
-      const d = reply.stopDetails
-      const why = d?.explanation ?? `declined (${d?.category ?? 'policy'})`
+      // The API's explanation is for a developer (#1064): the owner gets Silas's own line, and
+      // the log the category alone, never the message or the explanation.
+      const category = reply.stopDetails?.category ?? null
+      deps.log.info({ stop: 'refused', category }, 'assistant turn refused')
       return ended({
-        text: `I can't help with that one (${why}).`,
+        text: refusalText(category),
         tools: used,
         rounds,
         usd,

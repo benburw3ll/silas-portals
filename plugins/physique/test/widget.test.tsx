@@ -6,7 +6,7 @@ import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { WidgetPageContext } from '@silas/ui'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { addCheckin, CATEGORIES, dashboard, judge, photo, type Dashboard } from '../contract.ts'
 import Widget, { APPEARANCE_OFF_LINE, focusFor, scoreTone } from '../ui/index.tsx'
@@ -15,6 +15,7 @@ let client: CoreClient | undefined
 afterEach(() => {
   cleanup()
   client?.close()
+  vi.unstubAllGlobals()
 })
 
 const ID = 'a'.repeat(64)
@@ -259,7 +260,7 @@ describe('the Physique widget', () => {
       .handle(dashboard, () => data())
       .handle(addCheckin, (input) => {
         added.push(input)
-        return { index: 2, photos: 0 }
+        return { index: 2, photos: 0, kind: 'checkin' as const }
       })
     show(mock)
     await userEvent.click(await screen.findByRole('button', { name: '+ Add check-in' }))
@@ -268,7 +269,49 @@ describe('the Physique widget', () => {
     await userEvent.type(screen.getByLabelText('Weight (lb)'), '180.6')
     await userEvent.click(screen.getByRole('button', { name: 'Save check-in' }))
     await screen.findByText('Check-in saved.')
-    expect(added).toEqual([{ weight: 180.6, note: '', photos: [] }])
+    expect(added).toEqual([{ weight: 180.6, note: '', photos: [], kind: 'checkin' }])
+  })
+
+  it('marks each entry Check-in or Candid, and saves the kind the add card shows (#682)', async () => {
+    const added: unknown[] = []
+    const base = data()
+    const [first, second] = base.checkins
+    if (first === undefined || second === undefined) throw new Error('the fixture has two')
+    const mock = new MockCore()
+      .handle(dashboard, () => ({
+        ...base,
+        // The first has no kind, as an entry saved before kinds: it reads as a check-in.
+        checkins: [first, { ...second, kind: 'candid' as const }],
+        todayKind: 'candid' as const,
+      }))
+      .handle(addCheckin, (input) => {
+        added.push(input)
+        return { index: 2, photos: 0, kind: input.kind ?? 'checkin' }
+      })
+    show(mock)
+    await screen.findByText('Candid #2 · Sunday · scores pending')
+    const marks = [...document.querySelectorAll('[data-kind]')].map((b) => b.textContent)
+    expect(marks[0]).toMatch(/^Candid · /)
+    expect(marks[1]).toMatch(/^Check-in · /)
+    // The add card starts on the day's kind, and the owner can switch it before saving.
+    await userEvent.click(screen.getByRole('button', { name: '+ Add check-in' }))
+    const saveAs = screen.getByRole('group', { name: 'Save as' })
+    expect(
+      within(saveAs).getByRole('button', { name: 'Candid' }).getAttribute('aria-pressed'),
+    ).toBe('true')
+    await userEvent.type(screen.getByLabelText('Weight (lb)'), '180.6')
+    await userEvent.click(screen.getByRole('button', { name: 'Save candid photo' }))
+    await screen.findByText('Candid photo saved.')
+    await userEvent.click(screen.getByRole('button', { name: '+ Add check-in' }))
+    await userEvent.click(
+      within(screen.getByRole('group', { name: 'Save as' })).getByRole('button', {
+        name: 'Check-in',
+      }),
+    )
+    await userEvent.type(screen.getByLabelText('Weight (lb)'), '180.2')
+    await userEvent.click(screen.getByRole('button', { name: 'Save check-in' }))
+    await screen.findByText('Check-in saved.')
+    expect(added).toMatchObject([{ kind: 'candid' }, { kind: 'checkin' }])
   })
 })
 
@@ -370,5 +413,86 @@ describe('the appearance check section (#688)', () => {
     expect(await screen.findByText(APPEARANCE_OFF_LINE)).toBeTruthy()
     const section = screen.getByText(APPEARANCE_OFF_LINE).closest('details')
     expect(section?.querySelector('input, textarea, select')).toBeNull()
+  })
+})
+
+/** A ResizeObserver that reports every box it watches `width` px wide. */
+function boxesAt(width: number) {
+  return class {
+    readonly #report: ResizeObserverCallback
+    constructor(report: ResizeObserverCallback) {
+      this.#report = report
+    }
+    observe(target: Element) {
+      const entry = { target, contentRect: { width } } as unknown as ResizeObserverEntry
+      this.#report([entry], this)
+    }
+    unobserve() {
+      return undefined
+    }
+    disconnect() {
+      return undefined
+    }
+  }
+}
+
+describe('the body on the portal’s page (#1075)', () => {
+  it('at 700 px it lays out in two columns, Progress beside the history', async () => {
+    vi.stubGlobal('ResizeObserver', boxesAt(700))
+    show(
+      new MockCore().handle(dashboard, () => data()),
+      true,
+    )
+    await screen.findByText('Check-in #2 · Sunday · scores pending')
+    const wide = document.querySelector('[data-layout="wide"]')
+    expect(wide).not.toBeNull()
+    const left = wide?.querySelector('[data-column="check-in"]')
+    const right = wide?.querySelector('[data-column="progress"]')
+    // The check-in, its buttons and its history on the left, open and out of More.
+    expect(left?.querySelector('[role="group"][aria-label="Photos"]')).not.toBeNull()
+    expect(left?.textContent).toContain('Judge me')
+    const history = screen.getByText('History  (2 check-ins)', { normalizer: (s) => s })
+    const fold = history.closest('details')
+    expect(fold?.open).toBe(true)
+    expect(left?.contains(fold ?? null)).toBe(true)
+    expect(fold?.parentElement?.closest('details')).toBeNull()
+    // Progress, open, in the other column.
+    const progress = screen.getByText('Progress').closest('details')
+    expect(progress?.open).toBe(true)
+    expect(right?.contains(progress ?? null)).toBe(true)
+    expect(left?.contains(progress ?? null)).toBe(false)
+  })
+
+  it('at 400 px it is one column, as today, with the history under More', async () => {
+    vi.stubGlobal('ResizeObserver', boxesAt(400))
+    show(
+      new MockCore().handle(dashboard, () => data()),
+      true,
+    )
+    await screen.findByText('Check-in #2 · Sunday · scores pending')
+    expect(document.querySelector('[data-layout="wide"]')).toBeNull()
+    const history = screen.getByText('History  (2 check-ins)', { normalizer: (s) => s })
+    expect(
+      history.closest('details')?.parentElement?.closest('details')?.querySelector('summary')
+        ?.textContent,
+    ).toBe('More')
+    expect(screen.getByText('Progress').closest('details')?.open).toBe(true)
+  })
+
+  it('the frame is wide only on the portal’s page; the console’s pane stays narrow at any width', async () => {
+    vi.stubGlobal('ResizeObserver', boxesAt(700))
+    show(
+      new MockCore().handle(dashboard, () => data()),
+      true,
+    )
+    await screen.findByText('Check-in #2 · Sunday · scores pending')
+    expect(document.querySelector('[data-wb-page]')?.getAttribute('data-wb-page')).toBe('wide')
+    cleanup()
+    client?.close()
+
+    show(new MockCore().handle(dashboard, () => data()))
+    await screen.findByText('Check-in #2 · Sunday · scores pending')
+    expect(document.querySelector('[data-wb-family]')?.hasAttribute('data-wb-page')).toBe(false)
+    expect(document.querySelector('[data-layout="wide"]')).toBeNull()
   })
 })
