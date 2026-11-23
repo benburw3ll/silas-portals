@@ -1277,8 +1277,6 @@ export const suggestion = defineAction({
   description:
     'The list being worked out from a photo the owner sent: its numbered tasks (n, title, minutes), the tips, the room and the kept photo\'s id. Nothing in it is on the to-do list yet. Call it first whenever the owner talks about that list ("drop the second one", "make that one 10 minutes", "add them"), so the numbers are the stored ones and not from memory. Without an id it answers the open list: the newest list changed in the last day, while it is not yet added or put away; null once that one is added or put away, or when there is none.',
   input: z.object({ id: suggestionId.optional() }),
-  // Text read from a photo, which the owner did not type (ADR-0059).
-  outside: true,
   output: z.object({ suggestion: PhotoAdvice.nullable() }),
 })
 
@@ -1336,8 +1334,6 @@ export const suggestionEdit = defineAction({
         v.discard === true,
       'Say what to change.',
     ),
-  // Text read from a photo, which the owner did not type (ADR-0059).
-  outside: true,
   output: PhotoAdvice,
   mutates: true,
 })
@@ -1352,8 +1348,6 @@ export const suggestionAdd = defineAction({
     drop: taskNumbers.optional(),
     day: planDay.optional(),
   }),
-  // Text read from a photo, which the owner did not type (ADR-0059).
-  outside: true,
   output: z.object({ added: z.array(Task), already: z.array(Task) }),
   mutates: true,
 })
@@ -1381,8 +1375,6 @@ export const roomPhotos = defineAction({
       .default(0)
       .describe('How many of the newest to skip, for the next page.'),
   }),
-  // Text read from a photo, which the owner did not type (ADR-0059).
-  outside: true,
   output: z.object({ photos: z.array(RoomPhoto), total: z.int().min(0) }),
 })
 
@@ -1402,8 +1394,6 @@ export const placeRoomPhoto = defineAction({
   description:
     'Keeps a room photo with another room, when it was put in the wrong one or in none; null takes it out of its room. Returns the photo.',
   input: z.object({ id: photoId, room: taskRoom }),
-  // Text read from a photo, which the owner did not type (ADR-0059).
-  outside: true,
   output: RoomPhoto,
   mutates: true,
 })
