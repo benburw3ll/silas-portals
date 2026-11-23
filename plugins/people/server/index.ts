@@ -27,6 +27,7 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { glance } from './glance.ts'
+import { importAction } from './import.ts'
 import {
   addNote,
   addPerson,
@@ -96,6 +97,7 @@ export default definePlugin({
 
     // People
     implement(add, async (input, ctx) => await addPerson(ctx, input, ACTION_SOURCE)),
+    importAction,
     implement(update, async ({ id, ...patch }, ctx) => await updatePerson(ctx, id, patch), {
       describe: async ({ id }, ctx) => await personName(ctx, id),
     }),

@@ -33,7 +33,11 @@ Writes (`may: ask`, the default, so Silas shows what it will save and waits for 
 - `people.remove` `{ id }`: deletes the person and every note about them; answers how many notes went.
 - `people.setCircle` `{ id, name }`: makes a circle, or renames one; a name another circle has is refused.
 - `people.removeCircle` `{ id }`: deletes a circle; its people stay, in no circle.
-- `people.import` `{ people }` (not a tool, not for automations): adds the people the owner ticked from a contacts file read in the body, names, nicknames and birthdays only.
+- `people.import` `{ people }` (1 to 2,000 of `{ name, nickname, birthday }`; not a tool, not for automations): adds the people the owner ticked from a contacts file read in the body, and answers `{ added, filled, skipped }`. A name that is exactly one person's (case, spacing and accents aside, archived people included) only fills the birthday or nickname that person lacks, never overwriting one. A name that is nobody's is added with `source` `import`; so is a name several people share, unless one of them has everything the row brings already. Rows of one import with the same name are one person: the first speaks for it, the later ones only fill what it lacks and count as skipped. So importing the same file twice adds no one the second time. One batch, then `people.updated` once and `people.added` for each new person.
+
+## Contacts import
+
+The body reads a contacts file (vCard, `.vcf`, as iCloud, Google Contacts and Android export it) with `vcard.ts`, on the PC: it unfolds lines, decodes `QUOTED-PRINTABLE` names, and reads each card's `FN` (else a name built from `N`), first `NICKNAME` and `BDAY` (`19900415`, `1990-04-15`, `--0415`, `--04-15`; Apple's 1604 placeholder, with or without `X-APPLE-OMIT-YEAR`, is no year). A birthday that is an impossible day or a year still to come comes in without one, and is counted. Every other property of a card (phone numbers, emails, addresses, notes, photos) is skipped as it is read. The file never reaches core: only the names, nicknames and birthdays of the people the owner ticks are sent, through `people.import`. The preview's labels ("new", "fills a birthday", "already here") come from the same plan the server runs (`planImport`).
 
 The deletes (`people.remove`, `people.removeNote`, `people.removeCircle`) are listed in the portal master's `may` as `ask`. When one waits for the owner's OK, it shows the person's name, the note or the circle it names.
 
