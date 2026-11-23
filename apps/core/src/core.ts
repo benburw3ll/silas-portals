@@ -6,7 +6,6 @@ import type { AddressInfo } from 'node:net'
 import { WebSocketServer } from 'ws'
 import { CapsStore } from './ai/caps.ts'
 import type { AiService } from './ai/service.ts'
-import { createAiService } from './ai/setup.ts'
 import { CORE_ALERTS } from './alerts/core-alerts.ts'
 import { AlertService, alertsJob } from './alerts/service.ts'
 import { AUTOMATION_ALERT, AUTOMATION_STOPPED, AutomationEngine } from './automations/engine.ts'
@@ -105,6 +104,7 @@ import { Scrubber } from './secrets/scrubber.ts'
 import type { SecretStore } from './secrets/store.ts'
 import { clockTime } from './time.ts'
 import { API_VERSION, APP_VERSION, BUILD, DEV_BUILD, type BuildInfo } from './version.ts'
+import { wireAi } from './wire/ai.ts'
 import { wireStorage, type Stores } from './wire/storage.ts'
 
 /** Incoming event-socket messages are small subscribe/unsubscribe requests. */
@@ -369,11 +369,7 @@ async function startLocked(
       seen: { read: () => readSeen(db), clear: () => clearSeen(db) },
     })
 
-    ai = createAiService({ config, db, secrets, profile, log })
-    log.info(
-      { client: config.aiClient, key: config.aiKey, ledger: ai.budget.ledgerKind },
-      'AI ready',
-    )
+    ai = wireAi(base, stores)
     telegramClient = opts.telegramClient ?? createTelegramClient(config, secrets, scrubber)
     telegramStore = new TelegramStore(db)
     // Core's questions (#86): Telegram's buttons, and the hub's presses and Silas's rule changes
