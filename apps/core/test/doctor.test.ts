@@ -329,6 +329,44 @@ describe('doctor', () => {
   })
 })
 
+describe('doctor: database size (#1150)', () => {
+  it('warns on a long table with no index besides its key, and is ok once it has one', async () => {
+    const config = await preparedHome()
+    const db = openDatabase(resolvePaths(home).db)
+    db.sqlite.exec(`
+      CREATE TABLE example_log (id INTEGER PRIMARY KEY, reading INTEGER);
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100001)
+        INSERT INTO example_log (reading) SELECT i FROM n;
+    `)
+    db.close()
+    let checks = await run(config)
+    expect(levels(checks)['Database size']).toBe('warn')
+    expect(detail(checks, 'Database size')).toMatch(
+      /example_log has 100,001 rows and no index besides its key/,
+    )
+
+    const again = openDatabase(resolvePaths(home).db)
+    again.sqlite.exec('CREATE INDEX example_log_reading ON example_log (reading)')
+    again.close()
+    checks = await run(config)
+    expect(levels(checks)['Database size']).toBe('ok')
+    expect(detail(checks, 'Database size')).toMatch(/MB, WAL [\d.]+ MB; largest portal example: /)
+  })
+
+  it('fails when quick_check reports a problem', async () => {
+    const config = await preparedHome()
+    const checks = await doctor(config, {
+      plugins: [examplePlugin],
+      nodeVersion: '26.13.0',
+      platform: 'linux',
+      quickCheck: () => ['*** in database main ***\nPage 7: btree page is damaged'],
+    })
+    expect(levels(checks)['Database size']).toBe('fail')
+    expect(detail(checks, 'Database size')).toMatch(/quick_check found 1 problem/)
+    expect(levels(await run(config))['Database size']).toBe('ok')
+  })
+})
+
 describe('doctor and the live poller (#195)', () => {
   /** A prepared home with Telegram on and a chat, as the owner's would be. */
   async function telegramHome(): Promise<Config> {

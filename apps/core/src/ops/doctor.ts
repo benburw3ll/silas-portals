@@ -23,6 +23,7 @@ import {
   PAUSED_IN_EXTENSION,
   STAGED_EXTENSION,
 } from './browser-link.ts'
+import { dbStats, judgeDbStats, type DbStatsOptions } from './db-stats.ts'
 import { isRealHome, type Config } from '../config.ts'
 import { probeCore, type CoreProbe } from '../core-file.ts'
 import { hasTable, openDatabase, type Db } from '../db/client.ts'
@@ -79,6 +80,8 @@ export interface DoctorOptions {
   platform?: NodeJS.Platform
   /** The extension this build ships (its folder), or null for none; the build's own by default. */
   stagedExtension?: string | null
+  /** Answers `PRAGMA quick_check` for the "Database size" check; tests stub a problem. */
+  quickCheck?: DbStatsOptions['quickCheck']
 }
 
 /** What a finished command said. A command that can't start or times out rejects instead. */
@@ -395,6 +398,20 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
     }
   } catch (err) {
     add('Database', 'fail', message(err))
+  }
+  // How big it is, who holds it and whether SQLite finds it sound (#1150): read-only.
+  if (db !== null) {
+    try {
+      const stats = await dbStats(db, {
+        file: paths.db,
+        pluginIds: compiled.map((p) => p.manifest.id),
+        quickCheck: opts.quickCheck,
+      })
+      const { level, detail } = judgeDbStats(stats)
+      add('Database size', level, detail)
+    } catch (err) {
+      add('Database size', 'fail', message(err))
+    }
   }
 
   if (db !== null && registry !== null) {

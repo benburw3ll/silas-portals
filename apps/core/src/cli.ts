@@ -51,6 +51,7 @@ import { CliError } from './ops/database.ts'
 import { checkRecoveryKey, exportRecoveryKey, importRecoveryKey } from './ops/recovery-key.ts'
 import { backfillDaily, parseBackfillArgs } from './ops/daily.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
+import { dbStatsCommand, formatDbStats } from './ops/db-stats.ts'
 import { installCommand } from './ops/install-run.ts'
 import { keepPortal, listLayout, setScene, showScene } from './ops/layout.ts'
 import { ScenePart } from './layout/settings.ts'
@@ -75,6 +76,9 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
 
   doctor                               Check the data home, database, keys, secrets, profile,
                                        AI spend and the running core. Exits 1 on a failure.
+  db stats                             The database's size: tables, rows and bytes per portal,
+                                       largest first, and the totals. Read-only, safe while
+                                       core runs.
   secrets list                         Names of the stored secrets (never their values).
   secrets set <name>                   Store a secret, such as anthropic.api-key or
                                        telegram.bot-token, read from stdin (never an argument),
@@ -219,6 +223,11 @@ async function run(args: readonly string[]): Promise<number> {
         : `\n${String(failed)} failed, ${String(warned)} warnings.`,
     )
     return failed > 0 ? 1 : 0
+  }
+
+  if (command === 'db' && sub === 'stats' && rest.length === 0) {
+    console.log(formatDbStats(await dbStatsCommand(config)).join('\n'))
+    return 0
   }
 
   if (command === 'secrets' && sub === 'list' && rest.length === 0) {
