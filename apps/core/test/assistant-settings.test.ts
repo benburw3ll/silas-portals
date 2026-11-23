@@ -618,9 +618,11 @@ describe('the coach prompt (#144)', () => {
     }
   })
 
-  it("says a new weigh-in replaces the day's without asking, whatever the settings (#1144)", () => {
+  it('says a plain report is logged without asking first, whatever the settings (#1144)', () => {
+    const report =
+      "that report is Sam asking in this message for it to be logged: log it with the portal's tool straight away"
     const replace =
-      'A new reading for a day that has one (a second weigh-in today) replaces it: log it, then say what it replaced; never ask first'
+      'A new reading for a day that has one (a second weigh-in today, or one for yesterday) replaces it: log it, then say what it replaced.'
     const patches: Partial<AssistantSettings>[] = [
       {},
       { coach: { tone: 'direct' } },
@@ -629,9 +631,11 @@ describe('the coach prompt (#144)', () => {
     ]
     for (const patch of patches) {
       const text = system(patch)
+      expect(text).toContain(report)
+      expect(text).toContain('Never ask first whether to log it')
       expect(text).toContain(replace)
-      // A reading that looks wrong is still questioned.
-      expect(text).toContain('Only a reading that looks wrong')
+      // A value that looks wrong is still questioned.
+      expect(text).toContain('Only a value that looks wrong')
     }
   })
 
