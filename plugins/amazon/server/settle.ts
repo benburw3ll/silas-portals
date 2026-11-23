@@ -2,7 +2,8 @@
 // page where it stands. The daily read sees only the list's first page and the walk back leaves an
 // order it holds as it is (order-read.ts, history.ts), so an order past the first page that was
 // last read on its way, or in words the reader didn't know, would stay "Status unknown" for good
-// (orders.ts, statusNow). After the walk, at most SETTLE_PER_RUN such orders a run get their page:
+// (orders.ts, statusNow). After the walk, at most SETTLE_PER_RUN such orders a run (never one the
+// first page still shows: those are the daily read's to tell) get their page:
 // a plain GET of an address built from the order id on the store's own host (cart.ts), inside the
 // walk's pages for the day. The page's status lines are read by the list's own shipmentStatus();
 // a stored status changes only to one the page says. An order its page does not settle waits
@@ -17,7 +18,7 @@ import { dayPagesOf, PAGES_PER_DAY } from './history.ts'
 import { ANSWERED, LINE_STATUS } from './order-read.ts'
 import { standingOf, statusNow } from './orders.ts'
 import { readOrderStanding } from './pages.ts'
-import { readPage, STOP_TEXT } from './reading.ts'
+import { readPage, STOP_TEXT, type ReadStop } from './reading.ts'
 import { lines, orders } from './schema.ts'
 import type { Shop } from './shop.ts'
 import { getState, KEYS, stateWrite } from './state.ts'
@@ -54,8 +55,14 @@ const askedOf = (value: unknown): Map<string, string> =>
 const ON_THE_WAY = new Set(['ordered', 'shipped', 'out-for-delivery'])
 
 /**
- * One run: the held orders whose given status is unknown and that have no day still to come,
- * newest first, each asked its details page once. Nothing while no store is known; a sign-in, a
+ * The stops that are one order's page alone (it didn't answer, is of another kind, is too big, or
+ * left the store's host): the run goes on. Any other stop ends it.
+ */
+const ALONE: ReadonlySet<ReadStop> = new Set(['failed', 'changed', 'too-big', 'left-host'])
+
+/**
+ * One run: the held orders past the list's first page whose given status is unknown and that
+ * have no day still to come, the longest unasked first, each asked its details page once. Nothing while no store is known; a sign-in, a
  * robot check or a stop of the link ends it where it is.
  */
 export async function settleOrders(ctx: PluginContext, shop: Shop): Promise<Settled> {
@@ -68,16 +75,22 @@ export async function settleOrders(ctx: PluginContext, shop: Shop): Promise<Sett
     .from(orders)
     .where(inArray(orders.status, [...ON_THE_WAY, 'unknown']))
     .orderBy(desc(orders.orderedAt), asc(orders.orderId))
-  // An unknown status with a day still to come is on its way, and waits for that day.
+  // An unknown status with a day still to come is on its way, and waits for that day. An order
+  // the list's first page still shows is the daily read's to tell: settled here, its
+  // amazon.delivered would never be sent.
   const open = held.filter(
     (r) =>
       statusNow(r, at) === 'unknown' &&
+      !at.listed.has(r.orderId) &&
       !(r.expectedDay !== null && r.expectedDay >= at.today) &&
       (r.store ?? store) === store,
   )
   const asked = askedOf(await getState(ctx, KEYS.settle))
   const again = addDays(at.today, -SETTLE_AGAIN_DAYS)
-  const due = open.filter((r) => (asked.get(r.orderId) ?? '') <= again)
+  // The longest unasked first (never asked before any asked), the newest first among those.
+  const due = open
+    .filter((r) => (asked.get(r.orderId) ?? '') <= again)
+    .sort((a, b) => (asked.get(a.orderId) ?? '').localeCompare(asked.get(b.orderId) ?? ''))
   if (due.length === 0) return out
 
   let dayPages = await dayPagesOf(ctx, at.today)
@@ -95,7 +108,7 @@ export async function settleOrders(ctx: PluginContext, shop: Shop): Promise<Sett
     const page = await readPage(ctx, url, 'order-details', { quiet: true })
     if (!page.ok) {
       if (ANSWERED.has(page.stop)) out.pages += 1
-      if (page.stop === 'failed' || page.stop === 'changed') {
+      if (ALONE.has(page.stop)) {
         // That order's page alone: it waits its week, the others are asked.
         asked.set(row.orderId, at.today)
         continue

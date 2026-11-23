@@ -675,6 +675,9 @@ describe('settling held orders (#1091)', () => {
       24: 'shipped',
       19: 'unknown',
     })
+    // The five pages count in the walk's pages for the day.
+    const day = (await db.select().from(state)).find((s) => s.key === 'historyDay')
+    expect(JSON.parse(day?.value ?? 'null')).toEqual({ day: '2026-03-10', pages: 5 })
     // Its lines follow, and it is history: no order event.
     expect((await db.select().from(lines)).map((l) => l.status)).toEqual(['Shipped'])
     expect(topics(first, 'amazon.ordered')).toEqual([])
@@ -701,10 +704,44 @@ describe('settling held orders (#1091)', () => {
     ])
   })
 
-  it('asks nothing after a sign-in page stopped the read', async () => {
+  it("asks nothing after a sign-in page stopped the read, nor once the day's pages are spent", async () => {
     await db.insert(orders).values(held(22, 'unknown', null))
-    const fake = home(NOW, browser(fixture('sign-in.html')))
-    await readJob(fake.ctx)
-    expect(fake.fetched).toEqual([])
+    const stopped = home(NOW, browser(fixture('sign-in.html')))
+    await readJob(stopped.ctx)
+    expect(stopped.fetched).toEqual([])
+    await db.insert(state).values({
+      key: 'historyDay',
+      value: JSON.stringify({ day: '2026-03-10', pages: 150 }),
+      updatedAt: T,
+    })
+    const spent = home(NOW, browser(EMPTY))
+    await readJob(spent.ctx)
+    expect(spent.fetched).toEqual([])
+  })
+
+  it('leaves an order the first page still shows to the daily read, which tells when it came', async () => {
+    const id = '113-0000002-0000002'
+    const card = (status: string) => `<div class="js-yo-main-content"><div class="order-card"><ul>
+      <li class="order-header__header-list-item">
+        <span class="a-text-caps">Order placed</span><span class="a-size-base">March 10, 2026</span>
+      </li>
+      <li class="order-header__header-list-item"><div class="yohtmlc-order-id">
+        <span class="a-color-secondary a-text-caps">Order #</span>
+        <span class="a-color-secondary">${id}</span>
+      </div></li></ul>
+      <div class="delivery-box"><span class="delivery-box__primary-text">${status}</span>
+        <div class="item-box"><a href="/dp/B0EXDISH01">Example Dish Soap</a></div>
+      </div>
+    </div></div>`
+    // Its card is in words the reader doesn't know; its own page (order-details-2) says it came.
+    const first = home(NOW, browser(card('Signed for at the desk')))
+    await readJob(first.ctx)
+    // One page: the reader's, for the new order's products. Settling did not ask it again.
+    expect(first.fetched).toEqual([details(id)])
+    expect((await db.select().from(orders)).map((o) => o.status)).toEqual(['unknown'])
+    // The next read's card says it came: the daily read tells it, once.
+    const later = home(new Date(NOW.getTime() + HOUR), browser(card('Delivered today')))
+    await readJob(later.ctx)
+    expect(topics(later, 'amazon.delivered')).toHaveLength(1)
   })
 })
