@@ -10,8 +10,10 @@ import {
   basket,
   basketAdd,
   basketConfirm,
+  basketSet,
   importOrders,
   shop,
+  wishDrop,
   wishes,
   wishPick,
 } from '../contract.ts'
@@ -154,6 +156,27 @@ describe('amazon.wishPick and amazon.basketConfirm', () => {
     await expect(run(basketConfirm, {}, fake.ctx)).rejects.toMatchObject({
       code: 'nothing_to_confirm',
     })
+  })
+
+  it('says a held basket line or wish by its name, never its id (#1117)', async () => {
+    const fake = await home()
+    const found = await run(shop, { items: [{ query: 'phone stand', maxPrice: 20 }] }, fake.ctx)
+    const id = found.wishes[0]?.id ?? 0
+    const line = async (contract: ActionContract, input: unknown) => {
+      const a = plugin.actions.find((x) => x.contract === contract)
+      return await a?.describe?.(contract.input.parse(input), fake.ctx)
+    }
+    expect(await line(basketSet, { asin: 'B0EXAMPLE1', quantity: 3 })).toBe(
+      'Set Example Oat Drink 1 L to 3 in the basket',
+    )
+    expect(await line(basketSet, { asin: 'B0EXAMPLE1', quantity: 0 })).toBe(
+      'Set Example Oat Drink 1 L to 0 in the basket, which takes it out',
+    )
+    expect(await line(wishPick, { id, asin: 'B0EXSTAND4' })).toBe(
+      'Put Example Mini Phone Stand, 2 Pack in the basket for phone stand',
+    )
+    expect(await line(wishPick, { id, asin: 'B0EXSPON01' })).toBeNull()
+    expect(await line(wishDrop, { id })).toBe('Drop the wish for phone stand')
   })
 
   it('starts a sent line again from the new amount, so the next link holds only that', async () => {

@@ -233,6 +233,28 @@ describe('deals hunts', () => {
     expect(Hunt.parse(hunt)).toMatchObject({ status: 'failed', error: 'Claude is unavailable.' })
   })
 
+  it('says a held cancel, forget or rating by what it names, never its id (#1117)', async () => {
+    const { fake, action, runJob, find } = setup({})
+    const line = async (name: string, input: object) =>
+      await action(name).describe?.(input, fake.ctx)
+    const hunt = await find()
+    expect(await line('deals.cancel', { huntId: hunt.id })).toBe(
+      'Stop the hunt for oat bar 12 pack',
+    )
+    expect(await line('deals.cancel', { huntId: 'gone' })).toBeNull()
+    await runJob()
+    const done = (await action('deals.results').run({ huntId: hunt.id }, fake.ctx)) as {
+      hunt: unknown
+    }
+    const offer = Hunt.parse(done.hunt).offers.find((o) => o.store === 'Store B')
+    expect(
+      await line('deals.rate', { offerId: offer?.id, verdict: 'wrong', why: ' wrong size ' }),
+    ).toBe('Rate Oat bar, 12 pack at Store B wrong: wrong size')
+    const staples = await import('../server/staples.ts')
+    vi.mocked(staples.getItem).mockResolvedValueOnce({ name: 'Oat bar' } as never)
+    expect(await line('deals.forget', { itemId: 'item-1' })).toBe('Forget Oat bar')
+  })
+
   it('cancel stops a queued hunt, and refuses one that ran', async () => {
     const { fake, action, runJob, find } = setup({})
     const first = await find()

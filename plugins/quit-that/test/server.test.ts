@@ -461,3 +461,53 @@ describe('AI', () => {
     )
   })
 })
+
+describe('held writes in words (#1117)', () => {
+  it('names the habit as the owner knows it, never by its id, and says each value it sets', async () => {
+    const { instance, call, make } = setup()
+    const a = await call(addHabit, { name: 'Habit A', amountUnit: 'units' })
+    const line = async (contract: ActionContract, input: unknown, ctx = make().ctx) => {
+      const found = instance.actions.find((x) => x.contract.name === contract.name)
+      return await found?.describe?.(contract.input.parse(input), ctx)
+    }
+    // By id, name or alias, a log reads as the habit's name; the id never reaches the line.
+    expect(await line(log, { habit: a.id })).toBe('Log one Habit A had')
+    expect(await line(log, { habit: 'habit a', kind: 'waited' })).toBe(
+      'Log a Habit A urge waited out',
+    )
+    expect(await line(log, { habit: a.id, amount: 2, method: 'Small' })).toBe(
+      'Log one Habit A had (2 units, Small)',
+    )
+    // An earlier time reads in the owner's day (T0 is 10:00 there).
+    expect(await line(log, { habit: 'Habit A', at: minutes(-90).toISOString() })).toBe(
+      'Log one Habit A had at 08:30',
+    )
+    expect(await line(log, { habit: 'Nothing like it' })).toBe('Log one Nothing like it had')
+
+    expect(
+      await line(addHabit, {
+        name: 'Habit B',
+        aliases: ['hb'],
+        plan: { startLimit: 6, goal: 1 },
+        presets: [{ name: 'Half', amount: 0.5 }],
+      }),
+    ).toBe(
+      'Start tracking Habit B; also called hb; start at 6 a day, goal 1 a day; presets Half (0.5)',
+    )
+    expect(
+      await line(updateHabit, {
+        habit: a.id,
+        name: 'Habit C',
+        plan: { stepBy: 2, stepEveryDays: 5 },
+        wakeStart: 420,
+        freshAi: true,
+        cueLadder: 'cue',
+      }),
+    ).toBe(
+      'Change Habit A: rename it Habit C; restart the plan: down by 2, every 5 days; the day starts at 07:00; fresh AI take on; the cue comes as a light cue, then a message',
+    )
+    expect(await line(updateHabit, { habit: 'Habit A', limitBy: 'amount' })).toBe(
+      'Change Habit A: the limit counts amount',
+    )
+  })
+})

@@ -7,7 +7,7 @@ import { dashboard, history, log, logged, updated } from '../contract.ts'
 import { WEIGHT_TREND_VIEW, weightTrend } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { active, dailyLine, met } from './daily.ts'
-import { dashboardOf, exportLog, readRows, saveWeighIn, unitOf } from './save.ts'
+import { dashboardOf, exportLog, readRows, saveWeighIn, unitOf, weighInLine } from './save.ts'
 import * as stats from './stats.ts'
 import { weightCommand } from './telegram.ts'
 
@@ -27,7 +27,10 @@ export function weightPlugin() {
         stats.history(await readRows(ctx), { from, to, today: ctx.dayOf(), unit: unitOf(ctx) }),
       ),
 
-      implement(log, async ({ weight, date }, ctx) => await saveWeighIn(ctx, { weight, date })),
+      implement(log, async ({ weight, date }, ctx) => await saveWeighIn(ctx, { weight, date }), {
+        // A held weigh-in in words (#1117): "Log 180.4 lb for today", in the owner's unit.
+        describe: async (input, ctx) => await weighInLine(ctx, input),
+      }),
 
       implement(dashboard, async (_input, ctx) => await dashboardOf(ctx)),
     ],

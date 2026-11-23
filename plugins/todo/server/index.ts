@@ -82,6 +82,15 @@ import { automations } from './automations.ts'
 import { loadBoard, loadDays, loadRooms, pickedRows, rotationState, stateView } from './board.ts'
 import { dailyLine } from './daily.ts'
 import {
+  forgetWords,
+  removeAreaWords,
+  renameRoomWords,
+  setAreaWords,
+  settleWords,
+  shopBoughtWords,
+  shopRemoveWords,
+} from './describe.ts'
+import {
   cueQuietRoom,
   nudgeText,
   renameRoom as saveRoomName,
@@ -228,9 +237,11 @@ export default definePlugin({
       async ({ id, day }, ctx) => toTask(await planTask(ctx, id, day), await taskView(ctx)),
       byTitle,
     ),
-    implement(settle, async ({ choice, ids }, ctx) => ({
-      settled: await settleCarried(ctx, choice, ids),
-    })),
+    implement(
+      settle,
+      async ({ choice, ids }, ctx) => ({ settled: await settleCarried(ctx, choice, ids) }),
+      settleWords,
+    ),
     implement(
       skip,
       async ({ id }, ctx) => {
@@ -260,21 +271,35 @@ export default definePlugin({
     implement(shopAdd, async ({ items: list, via }, ctx) => ({
       added: (await addShopItems(ctx, list, via ?? 'silas')).map(toShopItem),
     })),
-    implement(shopBought, async ({ bought, ...ref }, ctx) =>
-      toShopItem(await setBought(ctx, ref, bought)),
+    implement(
+      shopBought,
+      async ({ bought, ...ref }, ctx) => toShopItem(await setBought(ctx, ref, bought)),
+      shopBoughtWords,
     ),
-    implement(shopRemove, async (ref, ctx) => ({ removed: await removeShopItem(ctx, ref) })),
+    implement(
+      shopRemove,
+      async (ref, ctx) => ({ removed: await removeShopItem(ctx, ref) }),
+      shopRemoveWords,
+    ),
     implement(shopLookUp, async (_input, ctx) => await lookUpPrices(ctx)),
     implement(shopToAmazon, async (_input, ctx) => await toAmazon(ctx)),
 
     // Areas
-    implement(setArea, async (input, ctx) => await saveArea(ctx, input)),
-    implement(removeArea, async ({ area }, ctx) => ({ removed: await deleteArea(ctx, area) })),
+    implement(setArea, async (input, ctx) => await saveArea(ctx, input), setAreaWords),
+    implement(
+      removeArea,
+      async ({ area }, ctx) => ({ removed: await deleteArea(ctx, area) }),
+      removeAreaWords,
+    ),
 
     // Rooms (ADR-0055, point 8): the owner's list, set once
     implement(rooms, async (input, ctx) => await loadRooms(ctx, input)),
     implement(setRooms, async ({ rooms: names }, ctx) => ({ rooms: await saveRooms(ctx, names) })),
-    implement(renameRoom, async ({ room, name }, ctx) => await saveRoomName(ctx, room, name)),
+    implement(
+      renameRoom,
+      async ({ room, name }, ctx) => await saveRoomName(ctx, room, name),
+      renameRoomWords,
+    ),
 
     // Timers and the day
     implement(
@@ -305,7 +330,7 @@ export default definePlugin({
 
     // Memory
     implement(remember, async ({ text }, ctx) => await addNote(ctx, text, 'silas')),
-    implement(forget, async ({ id }, ctx) => ({ removed: await removeNote(ctx, id) })),
+    implement(forget, async ({ id }, ctx) => ({ removed: await removeNote(ctx, id) }), forgetWords),
 
     // The widget's AI buttons (tool: false)
     implement(fromPhoto, async ({ image, mediaType, question }, ctx) =>

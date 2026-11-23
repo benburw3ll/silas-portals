@@ -153,7 +153,14 @@ export default definePlugin({
     }),
 
     // Circles
-    implement(setCircle, async (input, ctx) => await saveCircle(ctx, input)),
+    implement(setCircle, async (input, ctx) => await saveCircle(ctx, input), {
+      // A rename by the circle's name, never its id (#1117); a new one is all in its input.
+      describe: async ({ id, name }, ctx) => {
+        if (id === undefined) return `New circle ${name.trim()}`
+        const was = (await circleRows(ctx)).find((c) => c.id === id)?.name
+        return was === undefined ? null : `Rename the ${was} circle to ${name.trim()}`
+      },
+    }),
     implement(removeCircle, async ({ id }, ctx) => ({ removed: await deleteCircle(ctx, id) }), {
       describe: async ({ id }, ctx) =>
         (await circleRows(ctx)).find((c) => c.id === id)?.name ?? null,

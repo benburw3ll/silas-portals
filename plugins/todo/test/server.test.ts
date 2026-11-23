@@ -12,10 +12,20 @@ import {
   done,
   History,
   history,
+  forget,
   next,
+  remember,
   remove,
+  removeArea,
+  renameRoom,
   reopen,
   Session,
+  setArea,
+  setRooms,
+  settle as settleCarried,
+  shopAdd,
+  shopBought,
+  shopRemove,
   shrink,
   start,
   stop,
@@ -71,6 +81,40 @@ describe('To-do on the server', () => {
     const b = Board.parse(await action(board).run({}, ctx))
     expect(b).toMatchObject({ tasks: [], next: [], running: null })
     expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBeNull()
+  })
+
+  it('says a held line, note, area, room or carried task by its name, never its id (#1117)', async () => {
+    const { ctx } = at(0)
+    const run = async (contract: unknown, input: object) =>
+      (await action(contract).run(input, ctx)) as Record<string, unknown>
+    const line = async (contract: unknown, input: object) =>
+      await action(contract).describe?.(input, ctx)
+    const task = (await run(add, { title: 'Task A' })) as { id: string }
+    const [milk] = (await run(shopAdd, { items: [{ name: 'Item A' }] })).added as { id: string }[]
+    const note = (await run(remember, { text: 'Works best before noon' })) as { id: string }
+    await run(setArea, { area: 'Area A' })
+    await run(setRooms, { rooms: ['Room A'] })
+
+    expect(await line(settleCarried, { choice: 'keep' })).toBe('Keep every carried task on today')
+    expect(await line(settleCarried, { choice: 'backlog', ids: [task.id] })).toBe(
+      'Put Task A in the Backlog',
+    )
+    expect(await line(shopBought, { id: milk?.id, bought: true })).toBe('Tick Item A bought')
+    expect(await line(shopBought, { name: 'Item A', bought: false })).toBe(
+      'Put Item A back on the shopping list',
+    )
+    expect(await line(shopRemove, { id: milk?.id })).toBe('Take Item A off the shopping list')
+    expect(await line(forget, { id: note.id })).toBe('Delete the note "Works best before noon"')
+    expect(await line(removeArea, { area: 'area a' })).toBe('Delete the Area A area')
+    expect(await line(renameRoom, { room: 'room a', name: 'Room B' })).toBe(
+      'Rename Room A to Room B',
+    )
+    expect(await line(setArea, { area: 'Area A', color: 'sage', minutes: 25 })).toBe(
+      'Change the Area A area: colour sage; 25 minute blocks',
+    )
+    expect(await line(setArea, { area: 'Area B' })).toBe('New area Area B')
+    // A gone id has no line: the id is all there is to show.
+    expect(await line(forget, { id: 'gone' })).toBeNull()
   })
 
   it('makes an area for a new name with the first free colour, and emits ids only', async () => {

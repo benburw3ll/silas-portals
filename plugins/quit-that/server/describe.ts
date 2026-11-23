@@ -1,0 +1,135 @@
+// Quit That's held writes in words (#1117): a log, a new habit or a change Silas holds for the
+// owner's Save names the habit as the owner knows it, never by its id, and says each value it
+// sets, so a waiting list reads as the change. Core shows the line alone when it says every word
+// and number of the input; a value it can't say (an id, an ISO time) still shows beside it.
+import type { PluginContext } from '@silas/sdk'
+import type { z } from 'zod'
+import type { addHabit, log, PlanSettings, Preset, updateHabit } from '../contract.ts'
+import { minuteOfDay } from './days.ts'
+import { find } from './habits.ts'
+
+type Plan = {
+  [K in keyof z.output<typeof PlanSettings>]?: z.output<typeof PlanSettings>[K] | undefined
+}
+type Presets = readonly z.output<typeof Preset>[]
+
+const onOff = (on: boolean) => (on ? 'on' : 'off')
+const pad = (n: number) => String(n).padStart(2, '0')
+/** 420 → "07:00". */
+const hhmm = (minute: number) => `${pad(Math.floor(minute / 60) % 24)}:${pad(minute % 60)}`
+
+/** The habit's name, as the owner knows it, for a name, an alias or an id. */
+const habitName = async (ctx: PluginContext, ref: string) =>
+  (await find(ctx, ref))?.name ?? ref.trim()
+
+/** "start at 10 a day, down by 1 every 7 days, goal 0 a day", for the parts given. */
+function planWords(plan: Plan): string {
+  const parts: string[] = []
+  if (plan.startLimit !== undefined) {
+    parts.push(
+      plan.startLimit === null
+        ? 'a baseline week first'
+        : `start at ${String(plan.startLimit)} a day`,
+    )
+  }
+  if (plan.stepBy !== undefined) parts.push(`down by ${String(plan.stepBy)}`)
+  if (plan.stepEveryDays !== undefined) parts.push(`every ${String(plan.stepEveryDays)} days`)
+  if (plan.goal !== undefined) parts.push(`goal ${String(plan.goal)} a day`)
+  return parts.join(', ')
+}
+
+const presetWords = (presets: Presets) =>
+  presets.length === 0
+    ? 'no presets'
+    : `presets ${presets.map((p) => `${p.name} (${String(p.amount)})`).join(', ')}`
+
+/** The settings a new habit and a change share, a phrase each, in the input's order. */
+function settingWords(s: {
+  aliases?: readonly string[] | undefined
+  plan?: Plan | undefined
+  wakeStart?: number | undefined
+  wakeEnd?: number | undefined
+  amountUnit?: string | null | undefined
+  presets?: Presets | undefined
+  limitBy?: 'uses' | 'amount' | undefined
+}): string[] {
+  const parts: string[] = []
+  if (s.aliases !== undefined) {
+    parts.push(s.aliases.length === 0 ? 'no other names' : `also called ${s.aliases.join(', ')}`)
+  }
+  if (s.plan !== undefined) {
+    const words = planWords(s.plan)
+    if (words !== '') parts.push(words)
+  }
+  if (s.wakeStart !== undefined) parts.push(`the day starts at ${hhmm(s.wakeStart)}`)
+  if (s.wakeEnd !== undefined) parts.push(`the day ends at ${hhmm(s.wakeEnd)}`)
+  if (s.amountUnit !== undefined) {
+    parts.push(s.amountUnit === null ? 'no unit' : `counted in ${s.amountUnit}`)
+  }
+  if (s.presets !== undefined) parts.push(presetWords(s.presets))
+  if (s.limitBy !== undefined) parts.push(`the limit counts ${s.limitBy}`)
+  return parts
+}
+
+/** When it happened, in the owner's day: "14:05" today, "Mon 14:05" on an earlier day. */
+function whenWords(ctx: PluginContext, at: string): string {
+  const then = new Date(at)
+  const { timeZone } = ctx.owner()
+  const clock = hhmm(minuteOfDay(then, timeZone))
+  if (ctx.dayOf(then) === ctx.dayOf()) return clock
+  const day = new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short' }).format(then)
+  return `${day} ${clock}`
+}
+
+/**
+ * A held log: "Log one Habit A had", "Log one Habit A had (2 units, Small)" or "Log a Habit A
+ * urge waited out", with the time when it was earlier.
+ */
+export async function logLine(
+  ctx: PluginContext,
+  { habit, kind, at, amount, method }: z.output<typeof log.input>,
+): Promise<string> {
+  const row = await find(ctx, habit)
+  const name = row?.name ?? habit.trim()
+  const when = at === undefined ? '' : ` at ${whenWords(ctx, at)}`
+  if (kind === 'waited') return `Log a ${name} urge waited out${when}`
+  const unit = row?.amountUnit ?? null
+  const how = [
+    amount === undefined ? '' : `${String(amount)}${unit === null ? '' : ` ${unit}`}`,
+    method ?? '',
+  ].filter((s) => s !== '')
+  return `Log one ${name} had${how.length === 0 ? '' : ` (${how.join(', ')})`}${when}`
+}
+
+/** A held new habit: "Start tracking Habit A; also called ha; start at 10 a day". */
+export function addLine({ name, ...rest }: z.output<typeof addHabit.input>): string {
+  return [`Start tracking ${name.trim()}`, ...settingWords(rest)].join('; ')
+}
+
+/** A held change: "Change Habit A: rename it Habit B; fresh AI take on". */
+export async function updateLine(
+  ctx: PluginContext,
+  input: z.output<typeof updateHabit.input>,
+): Promise<string> {
+  const { habit, name, plan, freshAi, easingLine, cueBefore, cueLadder, ...rest } = input
+  const parts: string[] = []
+  if (name !== undefined) parts.push(`rename it ${name.trim()}`)
+  // A plan change restarts the plan from today, so the line says so.
+  if (plan !== undefined) {
+    const words = planWords(plan)
+    parts.push(words === '' ? 'restart the plan' : `restart the plan: ${words}`)
+  }
+  parts.push(...settingWords(rest))
+  if (freshAi !== undefined) parts.push(`fresh AI take ${onOff(freshAi)}`)
+  if (easingLine !== undefined) parts.push(`easing line ${onOff(easingLine)}`)
+  if (cueBefore !== undefined) parts.push(`cue before its usual hours ${onOff(cueBefore)}`)
+  if (cueLadder !== undefined) {
+    parts.push(
+      cueLadder === 'cue'
+        ? 'the cue comes as a light cue, then a message'
+        : 'the cue comes as a message',
+    )
+  }
+  const head = `Change ${await habitName(ctx, habit)}`
+  return parts.length === 0 ? head : `${head}: ${parts.join('; ')}`
+}

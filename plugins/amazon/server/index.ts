@@ -583,6 +583,57 @@ const shopFor = async (
   return { carted, wishes: rows.map((r) => toWish(r, waiting, shop.store)) }
 }
 
+// --- Held writes in words (#1117): a product by its name and a wish by its words, never an id.
+
+/** A product's name: the basket line's, else the newest order line's; null when unknown. */
+const productName = async (ctx: PluginContext, asin: string): Promise<string | null> => {
+  const [held] = await ctx.db
+    .select({ name: basketRows.name })
+    .from(basketRows)
+    .where(eq(basketRows.asin, asin))
+  if (held !== undefined) return held.name
+  const [line] = await ctx.db
+    .select({ name: lines.name })
+    .from(lines)
+    .where(eq(lines.asin, asin))
+    .orderBy(desc(lines.orderedAt))
+    .limit(1)
+  return line?.name ?? null
+}
+
+/** What the owner asked for in a wish ("phone stand"); null when there is no such wish. */
+const wishWords = async (ctx: PluginContext, id: number): Promise<string | null> => {
+  const [row] = await ctx.db
+    .select({ words: wishRows.words })
+    .from(wishRows)
+    .where(eq(wishRows.id, id))
+  return row?.words ?? null
+}
+
+const basketSetWords = {
+  describe: async ({ asin, quantity }: { asin: string; quantity: number }, ctx: PluginContext) => {
+    const name = await productName(ctx, asin)
+    if (name === null) return null
+    return quantity === 0
+      ? `Set ${name} to 0 in the basket, which takes it out`
+      : `Set ${name} to ${String(quantity)} in the basket`
+  },
+}
+
+const wishPickWords = {
+  describe: async ({ id, asin }: { id: number; asin: string }, ctx: PluginContext) => {
+    const picked = await pickedCandidate(ctx, id, asin).catch(() => null)
+    return picked === null ? null : `Put ${picked.candidate.name} in the basket for ${picked.words}`
+  },
+}
+
+const wishDropWords = {
+  describe: async ({ id }: { id: number }, ctx: PluginContext) => {
+    const words = await wishWords(ctx, id)
+    return words === null ? null : `Drop the wish for ${words}`
+  },
+}
+
 /** The candidate the owner picked goes into the cart as proposed, and its wish is carted. */
 const pickWish = async (ctx: PluginContext, id: number, asin: string): Promise<Basket> => {
   const picked = await pickedCandidate(ctx, id, asin)
@@ -1128,51 +1179,55 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
         return { lines: matched, unmatched, basket: await basketWritten(ctx, shop) }
       }),
 
-      implement(basketSet, async ({ asin, quantity }, ctx) => {
-        const shop = await loadShop(ctx)
-        const [held] = await ctx.db
-          .select({ asin: basketRows.asin })
-          .from(basketRows)
-          .where(eq(basketRows.asin, asin))
-        const product = shop.bought.get(asin)
-        if (held === undefined && product === undefined) {
-          throw new ActionError(
-            'unknown_product',
-            `${asin} isn't in the basket or in any order imported so far.`,
-            404,
-          )
-        }
-        const at = ctx.now().toISOString()
-        if (quantity === 0) {
-          await ctx.db.delete(basketRows).where(eq(basketRows.asin, asin))
-        } else if (held !== undefined) {
-          // A line changed after its confirm waits for the next one.
-          await ctx.db
-            .update(basketRows)
-            .set({
-              quantity,
-              state: sql`case when ${basketRows.state} = 'sent' then 'added' else ${basketRows.state} end`,
-              sentAt: null,
-              updatedAt: at,
-            })
+      implement(
+        basketSet,
+        async ({ asin, quantity }, ctx) => {
+          const shop = await loadShop(ctx)
+          const [held] = await ctx.db
+            .select({ asin: basketRows.asin })
+            .from(basketRows)
             .where(eq(basketRows.asin, asin))
-        } else if (product !== undefined) {
-          await ctx.db
-            .insert(basketRows)
-            .values({
-              asin,
-              name: product.name,
-              quantity,
-              query: null,
-              priceMinor: product.lastPriceMinor,
-              currency: product.currency,
-              createdAt: at,
-              updatedAt: at,
-            })
-            .onConflictDoUpdate({ target: basketRows.asin, set: { quantity, updatedAt: at } })
-        }
-        return basketWritten(ctx, shop)
-      }),
+          const product = shop.bought.get(asin)
+          if (held === undefined && product === undefined) {
+            throw new ActionError(
+              'unknown_product',
+              `${asin} isn't in the basket or in any order imported so far.`,
+              404,
+            )
+          }
+          const at = ctx.now().toISOString()
+          if (quantity === 0) {
+            await ctx.db.delete(basketRows).where(eq(basketRows.asin, asin))
+          } else if (held !== undefined) {
+            // A line changed after its confirm waits for the next one.
+            await ctx.db
+              .update(basketRows)
+              .set({
+                quantity,
+                state: sql`case when ${basketRows.state} = 'sent' then 'added' else ${basketRows.state} end`,
+                sentAt: null,
+                updatedAt: at,
+              })
+              .where(eq(basketRows.asin, asin))
+          } else if (product !== undefined) {
+            await ctx.db
+              .insert(basketRows)
+              .values({
+                asin,
+                name: product.name,
+                quantity,
+                query: null,
+                priceMinor: product.lastPriceMinor,
+                currency: product.currency,
+                createdAt: at,
+                updatedAt: at,
+              })
+              .onConflictDoUpdate({ target: basketRows.asin, set: { quantity, updatedAt: at } })
+          }
+          return basketWritten(ctx, shop)
+        },
+        basketSetWords,
+      ),
 
       implement(basketClear, async (_input, ctx) => clearBasket(ctx, await loadShop(ctx))),
 
@@ -1191,17 +1246,25 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
         return via === 'silas' ? withPhotos(ctx, open) : open
       }),
 
-      implement(wishPick, async ({ id, asin }, ctx) => ({ basket: await pickWish(ctx, id, asin) })),
+      implement(
+        wishPick,
+        async ({ id, asin }, ctx) => ({ basket: await pickWish(ctx, id, asin) }),
+        wishPickWords,
+      ),
 
-      implement(wishDrop, async ({ id }, ctx) => {
-        const at = ctx.now().toISOString()
-        await ctx.db
-          .update(wishRows)
-          .set({ state: 'dropped', updatedAt: at })
-          .where(and(eq(wishRows.id, id), inArray(wishRows.state, [...OPEN_WISHES])))
-        await emitUpdated(ctx)
-        return { wishes: await openWishes(ctx, (await loadShop(ctx)).store) }
-      }),
+      implement(
+        wishDrop,
+        async ({ id }, ctx) => {
+          const at = ctx.now().toISOString()
+          await ctx.db
+            .update(wishRows)
+            .set({ state: 'dropped', updatedAt: at })
+            .where(and(eq(wishRows.id, id), inArray(wishRows.state, [...OPEN_WISHES])))
+          await emitUpdated(ctx)
+          return { wishes: await openWishes(ctx, (await loadShop(ctx)).store) }
+        },
+        wishDropWords,
+      ),
 
       implement(basketConfirm, async (input, ctx) =>
         confirmBasket(ctx, await loadShop(ctx), input.via),
