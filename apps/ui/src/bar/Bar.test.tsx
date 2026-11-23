@@ -210,7 +210,8 @@ describe('the prompt', () => {
     fireEvent.mouseEnter(second)
     fireEvent.mouseOver(second)
     expect(second.getAttribute('aria-current')).toBe('false')
-    fireEvent.mouseMove(second)
+    fireEvent.mouseMove(second, { screenX: 300, screenY: 700 })
+    fireEvent.mouseMove(second, { screenX: 301, screenY: 700 })
     expect(second.getAttribute('aria-current')).toBe('true')
     fireEvent.click(within(list).getByText('/zap'))
     await waitFor(() => {
@@ -221,6 +222,48 @@ describe('the prompt', () => {
     fireEvent.keyDown(t.field, { key: 'Enter' })
     expect(await screen.findByText(NO_MATCH)).toBeTruthy()
     expect(t.calls).toHaveLength(1)
+  })
+
+  it('keeps the first match picked when the list opens under a still mouse (#988)', async () => {
+    const t = show()
+    // A click into the field, and the mouse left where it was.
+    fireEvent.mouseDown(t.field, { screenX: 400, screenY: 900 })
+    type(t.field, '/glo')
+    const list = await screen.findByRole('list', { name: 'Matching commands' })
+    const items = within(list).getAllByRole('listitem')
+    const [first, , third] = items
+    if (first === undefined || third === undefined) throw new Error('no rows')
+    // The window grew upward: the browser reports a move over the third row, at the same
+    // screen position.
+    fireEvent.mouseMove(third, { screenX: 400, screenY: 900, clientX: 40, clientY: 60 })
+    expect(first.getAttribute('aria-current')).toBe('true')
+    expect(third.getAttribute('aria-current')).toBe('false')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    await waitFor(() => {
+      expect(t.calls).toEqual([{ path: '/v1/commands/run', body: { command: 'glow', arg: '' } }])
+    })
+    // A mouse that really moves picks the row it is on.
+    type(t.field, '/glo')
+    const again = within(await screen.findByRole('list', { name: 'Matching commands' }))
+    const row = again.getAllByRole('listitem')[2]
+    if (row === undefined) throw new Error('no third row')
+    fireEvent.mouseMove(row, { screenX: 404, screenY: 897 })
+    expect(row.getAttribute('aria-current')).toBe('true')
+  })
+
+  it('runs nothing for a sentence whose first word is only in a description (#1071)', async () => {
+    const t = show()
+    type(t.field, '/')
+    await screen.findByRole('list', { name: 'Matching commands' })
+    // "zaps" is in a description and no name: one word lists it, a second word lists nothing.
+    type(t.field, '/zaps')
+    expect(screen.getByRole('list', { name: 'Matching commands' }).textContent).toContain('/zap')
+    type(t.field, '/zaps the attic at six')
+    expect(screen.queryByRole('list', { name: 'Matching commands' })).toBeNull()
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    expect(await screen.findByText(NO_MATCH)).toBeTruthy()
+    expect(t.calls).toEqual([])
+    expect(t.field.value).toBe('/zaps the attic at six')
   })
 
   it('sends a line without a slash to Silas on Enter, and adds a line on Shift+Enter', async () => {

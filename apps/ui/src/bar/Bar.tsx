@@ -224,6 +224,13 @@ export function Bar({ shell }: { shell: BarShell }) {
   const log = useRef<HTMLDivElement>(null)
   const pinned = useRef<HTMLDivElement>(null)
   const asked = useRef<string | undefined>(undefined)
+  /**
+   * Where the pointer was on the screen at the page's last mouse event, null before the first
+   * (#988). A row is picked only by a pointer that moved on the screen: when the window grows
+   * upward under a still cursor, WebView2 reports a move at new client coordinates over the row
+   * now under it, at the same screen position.
+   */
+  const pointer = useRef<{ x: number; y: number } | null>(null)
   const keys = useRef(0)
   const seeded = useRef(false)
   const nextKey = () => ++keys.current
@@ -510,10 +517,13 @@ export function Bar({ shell }: { shell: BarShell }) {
             // The description is cut to one line: the whole of it on hover (#882).
             title={c.description}
             // A click runs the row as Enter runs the picked one (#831); the field keeps the keys.
-            // Only a mouse that moves picks a row: when the arrows scroll the list under a
-            // still cursor the browser reports the row now under it, and the pick must not
-            // jump there.
-            onMouseMove={() => {
+            // Only a mouse that moves on the screen picks a row: when the arrows scroll the list,
+            // or the window grows, under a still cursor the browser reports the row now under
+            // it, and the pick must not jump there (#988). The page's own handler (below)
+            // keeps the position after this one has compared it.
+            onMouseMove={(e) => {
+              const at = pointer.current
+              if (at === null || (at.x === e.screenX && at.y === e.screenY)) return
               if (picked !== i) setPicked(i)
             }}
             onMouseDown={(e) => {
@@ -629,7 +639,17 @@ export function Bar({ shell }: { shell: BarShell }) {
   return (
     // The row comes first, so Tab goes from the field up into the chat's boxes; the page draws
     // it at the foot (Bar.module.css).
-    <div className={styles.bar}>
+    <div
+      className={styles.bar}
+      // Where the pointer is on the screen, kept after a row's own handler has compared it
+      // (#988): a press into the field counts, so a list that opens under it picks nothing.
+      onMouseMove={(e) => {
+        pointer.current = { x: e.screenX, y: e.screenY }
+      }}
+      onMouseDown={(e) => {
+        pointer.current = { x: e.screenX, y: e.screenY }
+      }}
+    >
       <div className={styles.row}>
         <textarea
           className={styles.field}
