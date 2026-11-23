@@ -68,6 +68,7 @@ const settings = (muted: Settings['muted'] = []): Settings => ({
   breakMinutes: 5,
   chime: true,
   dayCap: 8,
+  roomQuietDays: 14,
   muted,
 })
 
@@ -118,25 +119,19 @@ async function month() {
       ),
     ),
     task('t-water-open', 'Water the plants', 'a-home', '2026-03-25'),
-    task('t-shelf', 'Fix the shelf', null, '2026-03-02', { stuck: 1, skipDays: 3 }),
+    // In the Backlog (a row with no day), as a task once stuck now is.
+    task('t-shelf', 'Fix the shelf', null, '2026-03-02'),
     task('t-weed', 'Weed the beds', 'a-garden', '2026-03-01'),
   ])
   return fakeContext({ now: NOW, db })
 }
 
 describe('todo patterns', () => {
-  it('finds stuck, drift, repeats and quiet in a synthetic month, with their values', async () => {
+  it('finds drift, repeats and quiet in a synthetic month, with their values', async () => {
     const { ctx } = await month()
     const p = Patterns.parse(await findPatterns(ctx, 28))
     expect(p).toMatchObject({ days: 28, from: '2026-03-04', to: TODAY })
     expect(p.findings).toEqual([
-      {
-        kind: 'stuck',
-        text: 'Fix the shelf has come up a few times. Shrink it, park it a week, or let it go?',
-        areaId: null,
-        taskId: 't-shelf',
-        value: null,
-      },
       {
         kind: 'drift',
         text: 'Home blocks run about 1.5× the plan. Plan 30 instead of 20?',
@@ -153,9 +148,9 @@ describe('todo patterns', () => {
       },
       {
         kind: 'quiet',
-        text: "Garden hasn't had a block in 26 days. Queue a 10-minute one?",
+        text: "Garden hasn't had a block in 26 days. Start a 10-minute one?",
         areaId: 'a-garden',
-        taskId: null,
+        taskId: 't-weed',
         value: 26,
       },
     ])
@@ -191,17 +186,17 @@ describe('todo patterns', () => {
 
   it('shows the first finding whose kind is not muted', async () => {
     const { ctx } = await month()
-    expect((await topFinding(ctx, settings()))?.kind).toBe('stuck')
+    expect((await topFinding(ctx, settings()))?.kind).toBe('drift')
     // A mute that ran out yesterday no longer counts.
-    expect((await topFinding(ctx, settings([{ kind: 'stuck', until: '2026-03-30' }])))?.kind).toBe(
-      'stuck',
-    )
-    expect((await topFinding(ctx, settings([{ kind: 'stuck', until: '2026-04-30' }])))?.kind).toBe(
+    expect((await topFinding(ctx, settings([{ kind: 'drift', until: '2026-03-30' }])))?.kind).toBe(
       'drift',
+    )
+    expect((await topFinding(ctx, settings([{ kind: 'drift', until: '2026-04-30' }])))?.kind).toBe(
+      'repeats',
     )
     const quiet = await topFinding(
       ctx,
-      settings(['stuck', 'drift', 'repeats'].map((kind) => ({ kind, until: '2026-04-30' }))),
+      settings(['drift', 'repeats'].map((kind) => ({ kind, until: '2026-04-30' }))),
     )
     expect(quiet).toMatchObject({ kind: 'quiet', areaId: 'a-garden', value: 26 })
   })
@@ -309,42 +304,42 @@ describe('todo list review', () => {
     expect(r.findings).toEqual([
       {
         kind: 'comesBack',
-        text: 'Sort the garage is back on the list after being let go twice. Make it smaller, or leave it off for good?',
+        text: 'Sort the garage is back on the list after being let go twice. A smaller first step may help it stick.',
         areaId: 'a-home',
         taskId: 't-garage-open',
         value: 2,
       },
       {
-        kind: 'backlog',
-        text: 'Work has 5 open tasks and none done in 3 weeks. Start with the smallest one, or park a few?',
+        kind: 'waiting',
+        text: 'Work has 5 open tasks and none done in 3 weeks. The smallest one is an easy way back in.',
         areaId: 'a-work',
         taskId: null,
         value: 5,
       },
       {
         kind: 'split',
-        text: 'Home holds 13 open tasks, a lot to scan. Split it into two categories?',
+        text: 'Home holds 13 open tasks, a lot to scan. Two categories would read faster.',
         areaId: 'a-home',
         taskId: null,
         value: 13,
       },
       {
         kind: 'loose',
-        text: '4 tasks sit in Other or no category. Do a few belong in a category of their own?',
+        text: '"Synthetic errand 9" has no category, and 3 more sit in Other or no category. Give it a category of its own?',
         areaId: 'a-other',
-        taskId: null,
+        taskId: 't-gone',
         value: 4,
       },
       {
         kind: 'merge',
-        text: 'Car and Pets hold one task each. Fold them into another category?',
+        text: 'Car and Pets hold one task each, so they could fold into another category.',
         areaId: null,
         taskId: null,
         value: 2,
       },
       {
         kind: 'mostDropped',
-        text: 'Garden tasks get let go most: 3 in the last 60 days. Add fewer there, or make them smaller?',
+        text: 'Garden tasks get let go most: 3 in the last 60 days. Fewer or smaller ones there may stick better.',
         areaId: 'a-garden',
         taskId: null,
         value: 3,
@@ -369,6 +364,35 @@ describe('todo list review', () => {
       done: 0,
       dropped: 0,
     })
+  })
+
+  it('asks only in the no-category finding, which names its task for the button (#1095)', async () => {
+    const { ctx } = await list()
+    const statements = Review.parse(await reviewList(ctx)).findings.filter(
+      (f) => f.kind !== 'loose',
+    )
+    expect(statements.map((f) => f.kind)).toEqual([
+      'comesBack',
+      'waiting',
+      'split',
+      'merge',
+      'mostDropped',
+      'mostDone',
+    ])
+    for (const f of statements) expect(f.text).not.toMatch(/\?\s*$/)
+
+    // One task in no category: named, so the body's button gives that one a category.
+    const db = testDb(MIGRATIONS)
+    await db.insert(tasks).values(task('t-1', 'Example task', null, '2026-03-30'))
+    expect((await reviewList(fakeContext({ now: NOW, db }).ctx)).findings).toEqual([
+      {
+        kind: 'loose',
+        text: '"Example task" has no category. Give it one so it sits with the rest?',
+        areaId: null,
+        taskId: 't-1',
+        value: 1,
+      },
+    ])
   })
 
   it('says nothing about an empty list, or one with nothing standing out', async () => {
@@ -409,8 +433,8 @@ describe('todo list review', () => {
           silent: true,
           text: [
             '**Your list this week**',
-            '- Work has 5 open tasks and none done in 3 weeks. Start with the smallest one, or park a few?',
-            '- Home holds 13 open tasks, a lot to scan. Split it into two categories?',
+            '- Work has 5 open tasks and none done in 3 weeks. The smallest one is an easy way back in.',
+            '- Home holds 13 open tasks, a lot to scan. Two categories would read faster.',
           ].join('\n'),
         },
       },

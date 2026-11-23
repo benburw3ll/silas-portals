@@ -1,6 +1,7 @@
 // To-do's public contract: what its widget, Silas and HTTP callers see. An ADHD-friendly list:
-// colour-coded areas the owner names, one task at a time on a timer that rotates through the
-// areas, photos turned into tips and tasks, and patterns from what was done. No server code
+// colour-coded areas the owner names, every open task either on a day or in the Backlog
+// (ADR-0055), a timer on any of them, photos turned into tips and tasks, and patterns from what
+// was done. No server code
 // here, so the widget imports it too. Names are public: renaming one later needs an alias.
 import { AI_IMAGE_TYPES, defineAction, defineEvent, EventId } from '@silas/sdk'
 import { z } from 'zod'
@@ -47,10 +48,17 @@ export const UNTIMED_CAP_MINUTES = MAX_BLOCK_MINUTES
 export const DEFAULT_AREA_NAME = 'Other'
 /** The block lengths the widget offers. */
 export const BLOCK_PRESETS = [5, 10, 15, 25, 45] as const
-/** At most this many areas are in today's rotation ("today's lanes"). */
-export const MAX_LANES = 3
+/** The most days one read of todo.days answers: two weeks. */
+export const MAX_DAYS_READ = 14
 /** The soft cap on work blocks a day before the rotation offers to close the day out. */
 export const DEFAULT_DAY_CAP = 8
+/** The most rooms a home keeps. */
+export const MAX_ROOMS = 40
+export const MAX_ROOM_NAME_CHARS = 40
+/** A room is quiet after this many days with nothing done in it, unless the owner set another. */
+export const DEFAULT_ROOM_QUIET_DAYS = 14
+/** How many days back a room's "done lately" counts. */
+export const ROOM_DONE_DAYS = 30
 
 export const Area = z.object({
   id: z.string(),
@@ -63,6 +71,27 @@ export const Area = z.object({
 })
 export type Area = z.infer<typeof Area>
 
+/**
+ * A room of the owner's home (ADR-0055, point 8): where a task is, beside its category (the kind
+ * of work, which carries the colour). Rooms are the owner's data, kept in the home and set up
+ * once; no room's name is ever in code, tests or logs.
+ */
+export const Room = z.object({
+  id: z.string(),
+  name: z.string(),
+  sort: z.int(),
+  open: z.int().min(0).describe('How many open tasks are in it.'),
+  /** Tasks done in it over the last ROOM_DONE_DAYS days. */
+  doneLately: z.int().min(0),
+  /** The owner day a task in it was last done; null when none ever was. */
+  lastDoneDay: z.iso.date().nullable(),
+  /** Whole days since the later of `lastDoneDay` and the day the room was set up. */
+  quietDays: z.int().min(0),
+  /** Nothing done in it for the owner's `roomQuietDays` or longer. Said plainly, never as a failure. */
+  quiet: z.boolean(),
+})
+export type Room = z.infer<typeof Room>
+
 export const TASK_SOURCES = ['widget', 'silas', 'telegram', 'photo'] as const
 /** `dropped`: taken off the list without doing it. It is kept, so the history shows what was let go. */
 export const TASK_STATUSES = ['open', 'done', 'dropped'] as const
@@ -71,18 +100,28 @@ export const Task = z.object({
   id: z.string(),
   title: z.string(),
   areaId: z.string().nullable(),
+  /** The room it is in; null for a task in no room. A removed room's tasks stay, in no room. */
+  roomId: z.string().nullable(),
   /** The block length for this task; null takes the owner's default block. */
   minutes: z.int().min(1).max(MAX_BLOCK_MINUTES).nullable(),
   note: z.string(),
   /** A chore that comes back this many days after it is done; null for a one-off. */
   repeatDays: z.int().min(1).max(365).nullable(),
-  /** Resting until this owner day: out of the rotation (a snooze, or a repeat's next time). */
-  notBefore: z.iso.date().nullable(),
+  /**
+   * The owner day it is planned for; null is the Backlog. Every open task is in exactly one of
+   * the two (ADR-0055). A done or dropped task keeps the day it had.
+   */
+  day: z.iso.date().nullable(),
+  /**
+   * Carried over: open, and planned for a day before today. It shows on today's list, muted,
+   * until the owner keeps it (it moves to today), puts it in the Backlog, drops it or does it.
+   */
+  carried: z.boolean(),
+  /** The timer length a press starts: its own minutes, else its area's, else the owner's default. */
+  blockMinutes: z.int().min(1).max(MAX_BLOCK_MINUTES),
   status: z.enum(TASK_STATUSES),
-  /** "Not now" today: the rotation puts it last for the rest of the day. */
+  /** "Not now" today: it goes last in today's order for the rest of the day, and nothing else. */
   notNowToday: z.boolean(),
-  /** Put off on three or more days: it sits on the Stuck shelf, out of the rotation, until shrunk, parked or dropped. */
-  stuck: z.boolean(),
   source: z.enum(TASK_SOURCES),
   createdAt: z.iso.datetime(),
   doneAt: z.iso.datetime().nullable(),
@@ -130,6 +169,8 @@ export const Settings = z.object({
   chime: z.boolean(),
   /** After this many work blocks in a day the rotation offers to close the day out; null for never. */
   dayCap: z.int().min(1).max(48).nullable(),
+  /** A room with nothing done in it for this many days is quiet. */
+  roomQuietDays: z.int().min(1).max(365),
   /** Finding kinds the owner said were not useful, each muted until its day. */
   muted: z.array(z.object({ kind: z.string(), until: z.iso.date() })),
 })
@@ -146,8 +187,6 @@ export const TrailBlock = z.object({
 
 /** What the timed blocks say (server/patterns.ts): the board shows the first of them. */
 export const PATTERN_KINDS = [
-  /** A task put off on three or more days: shrink it, park it a week, or drop it. */
-  'stuck',
   /** Blocks in an area run well over (or under) plan: `value` is the block worth planning. */
   'drift',
   /** A one-off done again and again at a steady gap: `value` is the repeat worth setting, in days. */
@@ -165,7 +204,7 @@ export const REVIEW_KINDS = [
   /** A task added and let go again and again: `value` is how many times it was dropped. */
   'comesBack',
   /** A category with tasks waiting for weeks and none done lately: `value` is its open tasks. */
-  'backlog',
+  'waiting',
   /** A category with too many open tasks to scan: `value` is how many. */
   'split',
   /** Open tasks in no category, or left in "Other": `value` is how many. */
@@ -196,15 +235,17 @@ export const Board = z.object({
   at: z.iso.datetime(),
   day: z.iso.date(),
   areas: z.array(Area),
-  /** Open tasks (snoozed ones too, with their notBefore) and the ones done today. */
+  /**
+   * Every open task (on any day, and the Backlog's) and the ones done today. Today's list is the
+   * open ones whose day is today or before (the earlier ones are `carried`) plus the done ones;
+   * the Backlog is the open ones with no day.
+   */
   tasks: z.array(Task),
+  /** The owner's rooms, in their order; empty until the owner sets them up. */
+  rooms: z.array(Room),
   running: Session.nullable(),
-  /** The rotation's picks, best first: task ids, at most three. */
+  /** What to do next from today's list, best first, rotating across areas: task ids, at most three. */
   next: z.array(z.string()).max(3),
-  /** Today's lanes: the areas (ids, at most MAX_LANES) the rotation draws from today. */
-  lanes: z.array(z.string()).max(MAX_LANES),
-  /** Whether the owner picked today's lanes, or the rotation did. */
-  lanesBy: z.enum(['owner', 'auto']),
   today: z.object({
     blocks: z.array(TrailBlock),
     done: z.int().min(0),
@@ -249,6 +290,26 @@ export const Patterns = z.object({
   notes: z.array(Note),
 })
 export type Patterns = z.infer<typeof Patterns>
+
+/** One day of the plan. */
+export const DayList = z.object({
+  day: z.iso.date(),
+  /**
+   * The day's tasks, open first. A day to come: the open tasks planned for it. Today: those,
+   * the carried ones, and the ones done today. A past day: the ones done on it (its unchecked
+   * tasks show on today, carried, and nowhere else).
+   */
+  tasks: z.array(Task),
+})
+export type DayList = z.infer<typeof DayList>
+
+export const Days = z.object({
+  today: z.iso.date(),
+  days: z.array(DayList).min(1).max(MAX_DAYS_READ),
+  /** The Backlog: open tasks on no day, oldest first. */
+  backlog: z.array(Task),
+})
+export type Days = z.infer<typeof Days>
 
 /** One category's counts over all time; `areaId` null is the tasks in no category. */
 export const AreaTally = z.object({
@@ -438,12 +499,30 @@ const areaRef = z
   .describe(
     'The area (the owner calls it a category), by its name (such as "Home") or id. A name that is not an area yet makes a new one with a free colour.',
   )
+const roomRef = z
+  .string()
+  .min(1)
+  .max(MAX_ROOM_NAME_CHARS)
+  .describe(
+    'A room of the home, by its name or id, from todo_rooms. Only a room the owner set up: a name that is not one is refused, never made.',
+  )
+const taskRoom = roomRef
+  .nullable()
+  .describe(
+    'The room it is in, by its name or id, from todo_rooms; null takes it out of its room. Only pass one the owner named or the task plainly names.',
+  )
 const minutes = z
   .int()
   .min(1)
   .max(MAX_BLOCK_MINUTES)
   .describe('The block length in minutes, such as 15.')
-const taskId = z.string().min(1).max(64).describe('The task id, from todo_board or todo_next.')
+const taskId = z.string().min(1).max(64).describe('The task id, from todo_board or todo_days.')
+const planDay = z.iso
+  .date()
+  .nullable()
+  .describe(
+    'The owner day it is planned for, as YYYY-MM-DD (work it out from today in todo_days or todo_board); null puts it in the Backlog.',
+  )
 
 // ---------------------------------------------------------------------------------------------
 // Reads
@@ -452,7 +531,7 @@ export const board = defineAction({
   name: 'todo.board',
   label: 'Show the list',
   description:
-    "The owner's whole to-do list: areas with their colours, open tasks, the running timer, the rotation's next picks and today's blocks. Call it first when the owner asks what is on their list or what they did today.",
+    "The owner's whole to-do list: areas with their colours, every open task with the day it is planned for (day null is the Backlog; carried true is one left unchecked from an earlier day), the tasks done today, the running timer, what to do next and today's blocks. Call it when the owner asks about their whole list or what they did today; for one day or the week, call todo_days.",
   input: z.object({}),
   output: Board,
 })
@@ -461,9 +540,26 @@ export const next = defineAction({
   name: 'todo.next',
   label: "What's next",
   description:
-    'What the owner is on now (the running timer, if any) and the next one to three tasks the rotation picks, rotating across areas. Call it when the owner asks what to do next.',
+    "What the owner is on now (the running timer, if any) and the next one to three tasks from today's list, rotating across areas. Call it when the owner asks what to do next. An empty list means nothing is left on today: the Backlog (todo_days) may still hold tasks.",
   input: z.object({}),
   output: z.object({ running: Session.nullable(), next: z.array(Task).max(3) }),
+})
+
+export const days = defineAction({
+  name: 'todo.days',
+  label: 'Show a day or the week',
+  description:
+    'What is on a day, or on several days in a row, and the Backlog (the tasks the owner put off, on no day). Call it when the owner asks "what is on today?", "what is on Thursday?", "what does my week look like?" or "what is in my backlog?". With no input it answers today. Each task has blockMinutes, the length its timer starts with. On today, carried true marks a task left unchecked from an earlier day: say so plainly, never as a failure.',
+  input: z.object({
+    from: z.iso.date().optional().describe('The first day, as YYYY-MM-DD; today when not given.'),
+    days: z
+      .int()
+      .min(1)
+      .max(MAX_DAYS_READ)
+      .default(1)
+      .describe('How many days in a row, such as 7 for a week.'),
+  }),
+  output: Days,
 })
 
 export const areas = defineAction({
@@ -541,10 +637,11 @@ export const add = defineAction({
   name: 'todo.add',
   label: 'Add a task',
   description:
-    'Adds one task to the to-do list, in an area (the owner calls it a category), with an optional timer length, note, repeat and start day. Returns the task. Use it when the owner says to add or remember to do something. Pass the area the owner names. When they name none, read todo_areas and pass the one the task plainly belongs in ("water the tomatoes" is Garden); only when none plainly fits, leave it out and the task goes in "Other". Never ask which. When the owner says they are starting on something now, call todo_start instead.',
+    'Adds one task to the to-do list, in an area (the owner calls it a category), with an optional timer length, note, repeat and day. It goes on today unless a day is given; day null puts it in the Backlog. Returns the task. When an open task already has that title, nothing is added: that task comes back with already true, so tell the owner it is already on the list. Use it when the owner says to add or remember to do something. Pass the area the owner names. When they name none, read todo_areas and pass the one the task plainly belongs in ("water the tomatoes" is Garden); only when none plainly fits, leave it out and the task goes in "Other". Never ask which. When the owner says they are starting on something now, call todo_start instead.',
   input: z.object({
     title: z.string().min(1).max(MAX_TITLE_CHARS).describe('What to do, in a few words.'),
     area: areaRef.optional(),
+    room: taskRoom.optional(),
     minutes: minutes.optional(),
     note: z
       .string()
@@ -557,9 +654,15 @@ export const add = defineAction({
       .max(365)
       .optional()
       .describe('For a chore that comes back: every how many days, such as 7 for weekly.'),
-    notBefore: z.iso.date().optional().describe('Keep it out of the rotation until this day.'),
+    day: planDay.optional(),
   }),
-  output: Task,
+  output: Task.extend({
+    already: z
+      .boolean()
+      .describe(
+        'True when an open task already had this title: it is returned, nothing was added.',
+      ),
+  }),
   mutates: true,
 })
 
@@ -567,7 +670,7 @@ export const addMany = defineAction({
   name: 'todo.addMany',
   label: 'Add tasks',
   description:
-    'Adds several tasks at once, such as a list the owner dictates or the ones picked from a photo. Returns the tasks added.',
+    'Adds several tasks at once, such as a list the owner dictates or the ones picked from a photo, on today unless a day is given (null is the Backlog). A title that an open task already has is not added again. Returns the tasks added, and in already the open tasks that were on the list before.',
   input: z.object({
     tasks: z
       .array(
@@ -580,13 +683,15 @@ export const addMany = defineAction({
       .min(1)
       .max(20)
       .describe('The tasks, each a title with an optional area and block length.'),
+    day: planDay.optional(),
+    room: taskRoom.optional().describe('The room every one of them is in, by its name or id.'),
     suggestion: z
       .string()
       .max(64)
       .optional()
       .describe('Set only by the widget and Telegram buttons; leave it out.'),
   }),
-  output: z.object({ added: z.array(Task) }),
+  output: z.object({ added: z.array(Task), already: z.array(Task) }),
   mutates: true,
 })
 
@@ -594,7 +699,7 @@ export const update = defineAction({
   name: 'todo.update',
   label: 'Change a task',
   description:
-    "Changes a task's title, area, block length, note, repeat or start day. Returns the task. Find the id with todo_board first.",
+    "Changes a task's title, area, block length, note, repeat or day. Returns the task. Find the id with todo_board or todo_days first. To only move it to a day or the Backlog, todo_plan is enough.",
   input: z.object({
     id: taskId,
     title: z.string().min(1).max(MAX_TITLE_CHARS).optional().describe('The new title.'),
@@ -615,11 +720,8 @@ export const update = defineAction({
       .nullable()
       .optional()
       .describe('Every how many days it comes back; null makes it a one-off.'),
-    notBefore: z.iso
-      .date()
-      .nullable()
-      .optional()
-      .describe('Keep it out of the rotation until this day; null brings it back now.'),
+    day: planDay.optional(),
+    room: taskRoom.optional(),
   }),
   output: Task,
   mutates: true,
@@ -652,16 +754,38 @@ export const reopen = defineAction({
   mutates: true,
 })
 
-export const snooze = defineAction({
-  name: 'todo.snooze',
-  label: 'Not today',
+export const plan = defineAction({
+  name: 'todo.plan',
+  // The old "Not today" (a task resting until a day) is the same move: it is planned for that day.
+  aliases: ['todo.snooze'],
+  label: 'Move to a day',
   description:
-    'Keeps a task out of the rotation until a later day, tomorrow by default, with no penalty. Returns the task.',
+    'Moves an open task to a day, or to the Backlog (day null), with no penalty: "do the gutters on Saturday", "not today", "put that in my backlog", "take it out of the backlog" (give it today). Tomorrow when no day is given. Returns the task.',
   input: z.object({
     id: taskId,
-    until: z.iso.date().optional().describe('The day it comes back; tomorrow when not given.'),
+    day: planDay.optional(),
   }),
   output: Task,
+  mutates: true,
+})
+
+export const SETTLE_CHOICES = ['keep', 'backlog'] as const
+
+export const settle = defineAction({
+  name: 'todo.settle',
+  label: 'Settle carried tasks',
+  description:
+    'Settles the tasks carried over from earlier days in one step: keep moves them to today, backlog puts them in the Backlog. Every carried task when no ids are given. Use it only when the owner says what to do with them ("keep them all", "backlog the rest"); to cancel one, call todo_remove on it. Returns how many were settled.',
+  input: z.object({
+    choice: z.enum(SETTLE_CHOICES).describe('keep: on today. backlog: in the Backlog.'),
+    ids: z
+      .array(taskId)
+      .min(1)
+      .max(100)
+      .optional()
+      .describe('Only these carried tasks; every carried task when not given.'),
+  }),
+  output: z.object({ settled: z.int().min(0) }),
   mutates: true,
 })
 
@@ -669,7 +793,7 @@ export const skip = defineAction({
   name: 'todo.skip',
   label: 'Skip for now',
   description:
-    '"Not now": sends a task to the back of today\'s rotation and returns the next pick. A third Not now in a day rests it until tomorrow; put off on three different days, it moves to the Stuck shelf. No penalty, and the task stays on the list.',
+    '"Not now": sends a task to the back of today\'s order for the rest of the day and returns the next pick. Nothing else changes: it stays on its day. To move it off today, call todo_plan.',
   input: z.object({ id: taskId }),
   output: z.object({ task: Task, next: Task.nullable() }),
   mutates: true,
@@ -729,13 +853,61 @@ export const removeArea = defineAction({
 })
 
 // ---------------------------------------------------------------------------------------------
+// Rooms (ADR-0055, point 8)
+
+/** A room with its open tasks, as todo.rooms answers it. */
+export const RoomList = Room.extend({ tasks: z.array(Task) })
+export type RoomList = z.infer<typeof RoomList>
+
+export const rooms = defineAction({
+  name: 'todo.rooms',
+  label: 'Show the rooms',
+  description:
+    'The rooms of the owner\'s home with what is left in each: its open tasks, how many were done lately, the day one was last done, and quiet true for a room with nothing done in it for quietAfterDays or longer. Call it when the owner asks "what is left in the kitchen?", "which rooms have I left alone?" or about a room by name; pass room to answer one room only. A quiet room is said plainly, never as a failure. An empty list means the owner has not set up their rooms yet.',
+  input: z.object({ room: roomRef.optional() }),
+  output: z.object({
+    today: z.iso.date(),
+    /** The owner's `roomQuietDays`. */
+    quietAfterDays: z.int().min(1),
+    rooms: z.array(RoomList),
+  }),
+})
+
+export const setRooms = defineAction({
+  name: 'todo.setRooms',
+  label: 'Set up the rooms',
+  description:
+    'Sets the rooms of the home in one go: the whole list, in order. A name that is already a room (case and spacing ignored) keeps its tasks; a new name is added; a room left out is removed, and its tasks stay on the list in no room. Use it only when the owner lists their rooms or asks to add or remove one: read todo_rooms first and pass the whole list, changed. To rename one, call todo_renameRoom. Returns the rooms.',
+  input: z.object({
+    rooms: z
+      .array(z.string().min(1).max(MAX_ROOM_NAME_CHARS))
+      .max(MAX_ROOMS)
+      .describe('Every room, by name, in the order the owner gave them.'),
+  }),
+  output: z.object({ rooms: z.array(Room) }),
+  mutates: true,
+})
+
+export const renameRoom = defineAction({
+  name: 'todo.renameRoom',
+  label: 'Rename a room',
+  description: 'Renames a room; its tasks stay in it. Returns the room.',
+  input: z.object({
+    room: roomRef,
+    name: z.string().min(1).max(MAX_ROOM_NAME_CHARS).describe('The new name.'),
+  }),
+  output: Room,
+  mutates: true,
+})
+
+// ---------------------------------------------------------------------------------------------
 // Timers and the rotation
 
 export const start = defineAction({
   name: 'todo.start',
   label: 'Start a timer',
   description:
-    'Starts the timer on a task: by id, by its title (one is added if no open task has it), or on the rotation\'s next pick when neither is given. When the owner says they are starting something now ("going to sweep the porch", "starting the laundry"), call it with that as the title and untimed true, plus its area: the one they named, else the one from todo_areas it plainly belongs in, else none (it then goes in "Other"; never ask which): it counts up until they say they are done, and then todo_stop with outcome done marks it done and keeps the time. Pass minutes instead only when they give a length ("sort the mail for 15 minutes"). A running block ends first, as switched. Returns the block.',
+    'Starts the timer on a task, on any day or in the Backlog: by id, by its title (one is added on today if no open task has it), or on the next pick from today\'s list when neither is given. When the owner says they are starting something now ("going to sweep the porch", "starting the laundry"), call it with that as the title and untimed true, plus its area: the one they named, else the one from todo_areas it plainly belongs in, else none (it then goes in "Other"; never ask which): it counts up until they say they are done, and then todo_stop with outcome done marks it done and keeps the time. Pass minutes instead only when they give a length ("sort the mail for 15 minutes"). A running block ends first, as switched. Returns the block.',
   input: z.object({
     id: taskId.optional(),
     title: z
@@ -799,26 +971,11 @@ export const extend = defineAction({
   mutates: true,
 })
 
-export const setLanes = defineAction({
-  name: 'todo.setLanes',
-  label: "Pick today's areas",
-  description:
-    "Sets today's lanes: the one to three areas the rotation draws from today, by name or id. An empty list hands the pick back to the rotation. Returns the lanes as area ids.",
-  input: z.object({
-    areas: z
-      .array(areaRef.describe('An area for today, by its name or id.'))
-      .max(MAX_LANES)
-      .describe('The areas for today, at most three; empty lets the rotation pick.'),
-  }),
-  output: z.object({ lanes: z.array(z.string()), lanesBy: z.enum(['owner', 'auto']) }),
-  mutates: true,
-})
-
 export const closeDay = defineAction({
   name: 'todo.closeDay',
   label: 'Done for today',
   description:
-    'Closes the day out: ends a running block, stops the rotation offering more for today, and answers the day in one line. Open tasks just stay. Starting another block opens the day again.',
+    'Closes the day out: ends a running block, stops offering a next task for today, and answers the day in one line. Open tasks just stay on their day. Starting another block opens the day again.',
   input: z.object({}),
   output: z.object({ line: z.string() }),
   mutates: true,
@@ -850,6 +1007,12 @@ export const setSettings = defineAction({
       .nullable()
       .optional()
       .describe('The most work blocks a day; null for no cap.'),
+    roomQuietDays: z
+      .int()
+      .min(1)
+      .max(365)
+      .optional()
+      .describe('After how many days with nothing done in it a room counts as quiet.'),
   }),
   output: Settings,
   mutates: true,
@@ -1045,7 +1208,7 @@ export const shrink = defineAction({
   name: 'todo.shrink',
   label: 'Shrink it',
   description:
-    'Asks Claude, capped, to split a stuck task into up to three small steps of ten minutes or less, adds them in its place in the same area and deletes the original. The widget only.',
+    'Asks Claude, capped, to split an open task into up to three small steps of ten minutes or less, adds them in its place (same area, same day or the Backlog) and deletes the original. The widget only.',
   input: z.object({ id: taskId }),
   output: z.object({ steps: z.array(Task).max(3), removed: z.string() }),
   mutates: true,
@@ -1103,8 +1266,14 @@ export const added = defineEvent({
 
 export const taskDone = defineEvent({
   topic: 'todo.taskDone',
-  description: 'Sent when a task is marked done.',
-  payload: z.object({ taskId: EventId, areaId: EventId.nullable(), at: z.iso.datetime() }),
+  description: 'Sent when a task is marked done, with its room when it has one.',
+  payload: z.object({
+    taskId: EventId,
+    areaId: EventId.nullable(),
+    /** The task's room: the neglected-room cue of that room ends on it. */
+    roomId: EventId.nullable(),
+    at: z.iso.datetime(),
+  }),
   retain: false,
 })
 

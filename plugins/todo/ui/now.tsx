@@ -1,29 +1,17 @@
-// The timer card (one task on a timer, or the task that is up next with Start timer), and, on
-// the portal's page, today's trail with today's areas. One thing at a time, the main move always
-// in the same place, and nothing that reads as a telling-off: overtime is amber, never red, and a block that
-// ended early is a ring on the trail, never a failure.
-import { Button, Num, ProgressBar } from '@silas/ui'
+// The timer strip, under the add line: while a timer runs, one compact line with the task, the
+// countdown and its end, and the moves (Done, +5 min, Stop here). Time's up turns it amber, never
+// red. Once a block ends here it offers the pause (Break 5 min, Done for today); a closed or full
+// day is one quiet line. Nothing runs and nothing to say: no strip. Also today's trail, one dot
+// per block, for the Numbers fold.
+import { Button, Num } from '@silas/ui'
 import { useState, type CSSProperties, type ReactNode } from 'react'
-import {
-  closeDay,
-  extend,
-  MAX_LANES,
-  setLanes,
-  skip,
-  start,
-  stop,
-  type Board,
-  type Session,
-  type Task,
-} from '../contract.ts'
+import { closeDay, extend, stop, takeBreak, type Board, type Session } from '../contract.ts'
 import { useChange, useChime, useClock } from './hooks.ts'
-import { AREA_HEX, areaColor, areaName } from './palette.ts'
+import { areaColor, areaName } from './palette.ts'
 import {
   alertLine,
   bar,
   buttons,
-  cap,
-  chip,
   ellipsis,
   heading,
   muted,
@@ -31,18 +19,14 @@ import {
   plainList,
   quiet,
   secondary,
-  square,
   stack,
-  warnText,
 } from './styles.ts'
 import {
-  blockMinutes,
   blocksWord,
   blockTime,
   clockFace,
   durationWords,
   OUTCOME_WORD,
-  picksOf,
   timeOfDay,
   workBlocks,
 } from './time.ts'
@@ -62,530 +46,224 @@ function Dur({ minutes }: { minutes: number }) {
   )
 }
 
-const RING = 120
-const RING_STROKE = 8
-const RING_R = (RING - RING_STROKE) / 2
-const RING_C = 2 * Math.PI * RING_R
+const shell = (over: boolean): CSSProperties => ({
+  display: 'grid',
+  gridTemplateColumns: '3px minmax(0, 1fr) auto',
+  columnGap: 10,
+  rowGap: 6,
+  alignItems: 'center',
+  padding: '8px 10px 8px 8px',
+  borderRadius: 8,
+  border: `1px solid ${over ? 'color-mix(in srgb, var(--wb-tone-warn) 34%, transparent)' : 'var(--wb-card-border)'}`,
+  background: over
+    ? 'color-mix(in srgb, var(--wb-tone-warn) 6%, transparent)'
+    : 'var(--wb-card-bg)',
+  minWidth: 0,
+})
 
-/** The page's ring: Dial's arc, drawn bigger, in the fill colour (amber once over). Never Dial. */
-function Ring({ fraction, over }: { fraction: number; over: boolean }) {
-  const f = over ? 1 : fraction
-  return (
-    <div
-      role="meter"
-      aria-label="This timer"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(f * 100)}
-      data-ring=""
-      style={{ flex: 'none', width: RING, height: RING }}
-    >
-      <svg
-        width={RING}
-        height={RING}
-        viewBox={`0 0 ${String(RING)} ${String(RING)}`}
-        aria-hidden
-        style={{ display: 'block', transform: 'rotate(-90deg)' }}
-      >
-        <circle
-          cx={RING / 2}
-          cy={RING / 2}
-          r={RING_R}
-          fill="none"
-          stroke="var(--wb-track)"
-          strokeWidth={RING_STROKE}
-        />
-        {f > 0 && (
-          <circle
-            cx={RING / 2}
-            cy={RING / 2}
-            r={RING_R}
-            fill="none"
-            stroke={over ? 'var(--wb-tone-warn)' : 'var(--wb-fill)'}
-            strokeWidth={RING_STROKE}
-            strokeLinecap="round"
-            strokeDasharray={`${String(f * RING_C)} ${String(RING_C)}`}
-            style={{ transition: 'stroke-dasharray var(--wb-motion-bar) var(--wb-ease-out)' }}
-          />
-        )}
-      </svg>
-    </div>
-  )
-}
-
-/**
- * The countdown in Red Light's number face, the end time beside it, and the block's bar (the ring
- * on the page). Over time it reads "over +03:12" in amber and the bar fills amber.
- */
-function TimerFace(props: {
-  s: Session
-  now: number
-  wide: boolean
-  ring: boolean
-  timeZone: string | undefined
-}) {
-  const { s, now, wide, ring, timeZone } = props
-  // An untimed block counts up from its start: no end, no bar, never over.
+/** The countdown (or the count up of an untimed block) and the time it ends or began. */
+function Clock({ s, now, timeZone }: { s: Session; now: number; timeZone: string | undefined }) {
+  const face: CSSProperties = { ...number, fontSize: 18, lineHeight: '22px' }
   if (s.untimed) {
     const elapsed = Math.max(0, Math.floor((now - Date.parse(s.startedAt)) / 1000))
     return (
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 12px' }}>
-        <p
-          role="timer"
-          data-countup=""
-          style={{ ...number, margin: 0, fontSize: wide ? 44 : 34, lineHeight: 1 }}
-        >
+      <span style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
+        <span role="timer" data-countup="" style={face}>
           {clockFace(elapsed)}
-        </p>
-        <p style={muted} data-until="">
+        </span>
+        <span style={muted} data-until="">
           since <Num>{timeOfDay(s.startedAt, timeZone)}</Num>
-        </p>
-      </div>
+        </span>
+      </span>
     )
   }
   const t = blockTime(s, now)
   const over = t.left === 0
-  const planned = Math.max(1, Math.round((Date.parse(s.endsAt) - Date.parse(s.startedAt)) / 60_000))
-  const used = Math.min(planned, Math.max(0, Math.floor((now - Date.parse(s.startedAt)) / 60_000)))
-  const face: CSSProperties = {
-    ...number,
-    margin: 0,
-    fontSize: wide ? 44 : 34,
-    lineHeight: 1,
-    color: over ? 'var(--wb-tone-warn)' : 'var(--wb-text)',
-  }
-  const pre: CSSProperties = { ...number, fontSize: 15, marginRight: 8 }
-  const clock = (
-    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 12px' }}>
-      <p role="timer" data-countdown="" style={face}>
-        {over ? (
-          <>
-            <span style={pre}>over</span>+{clockFace(t.over)}
-          </>
-        ) : (
-          clockFace(t.left)
-        )}
-      </p>
-      <p style={muted} data-until="">
-        {over ? 'since' : 'until'} <Num>{timeOfDay(s.endsAt, timeZone)}</Num>
-      </p>
-    </div>
-  )
-  if (ring)
-    return (
-      <div
-        style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 18, minWidth: 0 }}
-      >
-        <Ring fraction={t.fraction} over={over} />
-        {clock}
-      </div>
-    )
   return (
-    <>
-      {clock}
-      <ProgressBar
-        value={over ? 100 : t.fraction * 100}
-        label="This timer"
-        valueText={
-          <>
-            <Num>{used}</Num> of <Num>{planned}</Num> min
-          </>
-        }
-        tone={over ? 'warn' : 'neutral'}
-      />
-    </>
+    <span style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
+      <span
+        role="timer"
+        data-countdown=""
+        style={{ ...face, color: over ? 'var(--wb-tone-warn)' : 'var(--wb-text)' }}
+      >
+        {over ? `+${clockFace(t.over)}` : clockFace(t.left)}
+      </span>
+      <span style={muted} data-until="">
+        {over ? "time's up at" : 'until'} <Num>{timeOfDay(s.endsAt, timeZone)}</Num>
+      </span>
+    </span>
   )
-}
-
-type View =
-  | { kind: 'work'; s: Session; over: boolean }
-  | { kind: 'break'; s: Session; over: boolean }
-  | { kind: 'closed' }
-  | { kind: 'full' }
-  | { kind: 'pick'; task: Task }
-  | { kind: 'clear' }
-  | { kind: 'empty' }
-
-function viewOf(b: Board, now: number, pick: Task | undefined): View {
-  const s = b.running
-  if (s !== null) {
-    const over = !s.untimed && now >= Date.parse(s.endsAt)
-    return s.kind === 'break' ? { kind: 'break', s, over } : { kind: 'work', s, over }
-  }
-  if (b.today.closed) return { kind: 'closed' }
-  if (b.today.full) return { kind: 'full' }
-  if (pick !== undefined) return { kind: 'pick', task: pick }
-  return b.tasks.some((t) => t.status === 'open') ? { kind: 'clear' } : { kind: 'empty' }
 }
 
 /**
- * The timer card. While a timer runs: the task, the countdown, and three moves that say what they
- * do (Task done, Stop timer, +5 min). With none running: the task that is up next, with Start
- * timer and Skip, and one line saying what the last press did. Never more than two choices at rest.
+ * The strip. Hooks run whether or not it shows, so the chime is right the moment a block ends and
+ * the clock ticks only here, never across the whole body.
  */
-export function NowCard(props: {
-  b: Board
-  wide: boolean
-  ring: boolean
-  timeZone: string | undefined
-}) {
-  const { b, wide, ring, timeZone } = props
+export function TimerStrip({ b, timeZone }: { b: Board; timeZone: string | undefined }) {
   const now = useClock()
+  const s = b.running
   // An untimed block never runs out, so it never chimes.
-  useChime(b.running?.untimed === true ? null : b.running, now, b.settings.chime)
-  const starting = useChange(start)
+  useChime(s?.untimed === true ? null : s, now, b.settings.chime)
   const stopping = useChange(stop)
   const extending = useChange(extend)
-  const skipping = useChange(skip)
+  const resting = useChange(takeBreak)
   const closing = useChange(closeDay)
-  const [failed, setFailed] = useState<string | null>(null)
-  // What the last press did ("Timer stopped."), until the next one.
+  const calls = [stopping, extending, resting, closing]
+  const busy = calls.some((c) => c.isPending)
+  const failed = calls.find((c) => c.error !== null)?.error ?? null
+  // What the last press here did ("Done."), with the pause it offers, until another block starts.
   const [said, setSaid] = useState<string | null>(null)
-  const busy = [starting, stopping, extending, skipping, closing].some((m) => m.isPending)
-  const after = (line: string | null) => ({
+  const runningId = s?.id ?? null
+  const [seen, setSeen] = useState(runningId)
+  if (runningId !== seen) {
+    // A block started or ended since the last render: a new one clears the line (React's way to
+    // reset state from a prop, during render rather than in an effect).
+    setSeen(runningId)
+    if (runningId !== null) setSaid(null)
+  }
+  const ended = (line: string) => ({
     onSuccess: () => {
-      setFailed(null)
       setSaid(line)
     },
-    onError: (err: Error) => {
-      setFailed(err.message)
-    },
   })
-  const pick = picksOf(b)[0]
-  const view = viewOf(b, now, pick)
-  const blocks = workBlocks(b.today.blocks).length
-  const minutesOf = (t: Task) => blockMinutes(t, b.areas, b.settings)
 
-  const title: CSSProperties = {
-    margin: 0,
-    fontSize: wide ? 19 : 17,
-    fontWeight: 600,
-    lineHeight: 1.25,
-    overflowWrap: 'anywhere',
-  }
-  const startButton = (t: Task, primary: boolean, words?: string) => (
-    <Button
-      variant={primary ? 'primary' : 'default'}
-      disabled={busy}
-      onClick={() => {
-        starting.mutate({ id: t.id }, after(null))
-      }}
-    >
-      {words ?? `Start timer · ${String(minutesOf(t))} min`}
-    </Button>
-  )
-  const stopButton = (words: string, line: string) => (
-    <Button
-      disabled={busy}
-      onClick={() => {
-        stopping.mutate({ outcome: 'stopped' }, after(line))
-      }}
-    >
-      {words}
-    </Button>
-  )
-  const moreTime = (
-    <Button
-      style={quiet}
-      disabled={busy}
-      onClick={() => {
-        extending.mutate({ minutes: 5 }, after(null))
-      }}
-    >
-      +5 min
-    </Button>
-  )
-
-  let color = 'var(--wb-track)'
   let over = false
-  let body: ReactNode
-  switch (view.kind) {
-    case 'work': {
-      color = areaColor(b.areas, view.s.areaId)
-      over = view.over
-      body = (
-        <>
-          <p style={over ? { ...cap, ...warnText } : cap}>{over ? "Time's up" : 'Timer running'}</p>
-          <h2 style={title}>{view.s.title}</h2>
-          <p style={muted}>{areaName(b.areas, view.s.areaId)}</p>
-          <TimerFace s={view.s} now={now} wide={wide} ring={ring} timeZone={timeZone} />
-          <div style={buttons}>
-            <Button
-              variant="primary"
-              disabled={busy}
-              onClick={() => {
-                stopping.mutate({ outcome: 'done' }, after('Done. One less.'))
-              }}
-            >
-              Task done
-            </Button>
-            {stopButton('Stop timer', 'Timer stopped. The task stays on your list.')}
-            {!view.s.untimed && moreTime}
-          </div>
-        </>
-      )
-      break
-    }
-    case 'break': {
-      color = 'var(--wb-text-muted)'
-      over = view.over
-      body = (
-        <>
-          <p style={over ? { ...cap, ...warnText } : cap}>{over ? "Break's over" : 'Break'}</p>
-          <h2 style={title}>{over ? 'Back to it when ready' : 'Rest a moment'}</h2>
-          <TimerFace s={view.s} now={now} wide={wide} ring={ring} timeZone={timeZone} />
-          <div style={buttons}>
-            {stopButton('End break', 'Break ended.')}
-            {moreTime}
-          </div>
-        </>
-      )
-      break
-    }
-    case 'closed':
-      body = (
-        <>
-          <p style={cap}>Today</p>
-          <h2 style={title}>Done for today.</h2>
-          <p style={secondary} data-day-line="">
-            <Num>{b.today.done}</Num> done, <Dur minutes={b.today.focusMinutes} /> on the timer.
-            Rest counts too.
-          </p>
-          {pick !== undefined && (
-            <div style={buttons}>
-              <Button
-                style={quiet}
-                disabled={busy}
-                onClick={() => {
-                  starting.mutate({ id: pick.id }, after(null))
-                }}
-              >
-                One more
-              </Button>
-            </div>
+  let color = 'var(--wb-track)'
+  let main: ReactNode
+  let moves: ReactNode = null
+  if (s !== null) {
+    over = !s.untimed && now >= Date.parse(s.endsAt)
+    const brk = s.kind === 'break'
+    color = brk ? 'var(--wb-text-muted)' : areaColor(b.areas, s.areaId)
+    main = (
+      <>
+        <span style={{ ...ellipsis, fontSize: 13, fontWeight: 600 }} title={s.title}>
+          {brk ? (over ? "Break's over" : 'Break') : s.title}
+          {!brk && (
+            <span style={{ ...muted, fontWeight: 400 }}> · {areaName(b.areas, s.areaId)}</span>
           )}
-        </>
-      )
-      break
-    case 'full':
-      body = (
-        <>
-          <p style={cap}>Today</p>
-          <h2 style={title}>That&rsquo;s a full day. Close it out?</h2>
-          <p style={secondary}>
-            {blocksWord(blocks)}, <Dur minutes={b.today.focusMinutes} />.
-          </p>
-          <div style={buttons}>
-            <Button
-              variant="primary"
-              disabled={busy}
-              onClick={() => {
-                closing.mutate({}, after(null))
-              }}
-            >
-              Close out
-            </Button>
-            {pick !== undefined && startButton(pick, false, 'One more')}
-          </div>
-        </>
-      )
-      break
-    case 'pick': {
-      const t = view.task
-      color = areaColor(b.areas, t.areaId)
-      body = (
-        <>
-          <p style={cap}>Up next</p>
-          <h2 style={title}>{t.title}</h2>
-          <p style={muted}>{areaName(b.areas, t.areaId)}</p>
-          <div style={buttons}>
-            {startButton(t, true)}
-            <Button
-              style={quiet}
-              disabled={busy}
-              title="Shows another task. This one stays on your list."
-              onClick={() => {
-                skipping.mutate({ id: t.id }, after(null))
-              }}
-            >
-              Skip
-            </Button>
-          </div>
-        </>
-      )
-      break
-    }
-    case 'clear':
-      body = (
-        <>
-          <p style={cap}>Up next</p>
-          <h2 style={title}>All clear.</h2>
-          <p style={secondary}>Everything&rsquo;s done or resting till later.</p>
-        </>
-      )
-      break
-    case 'empty':
-      body = (
-        <>
-          <p style={cap}>Up next</p>
-          <h2 style={title}>Nothing here yet.</h2>
-          <p style={secondary}>Add your first task above.</p>
-        </>
-      )
-      break
+        </span>
+        <Clock s={s} now={now} timeZone={timeZone} />
+      </>
+    )
+    moves = (
+      <>
+        {!brk && (
+          <Button
+            variant="primary"
+            disabled={busy}
+            onClick={() => {
+              stopping.mutate({ outcome: 'done' }, ended('Done. One less.'))
+            }}
+          >
+            Done
+          </Button>
+        )}
+        {!s.untimed && (
+          <Button
+            style={quiet}
+            disabled={busy}
+            onClick={() => {
+              extending.mutate({ minutes: 5 })
+            }}
+          >
+            +5 min
+          </Button>
+        )}
+        <Button
+          disabled={busy}
+          onClick={() => {
+            stopping.mutate(
+              { outcome: 'stopped' },
+              ended(brk ? 'Break ended.' : 'Timer stopped. It stays on the list.'),
+            )
+          }}
+        >
+          {brk ? 'End break' : 'Stop here'}
+        </Button>
+      </>
+    )
+  } else if (b.today.closed) {
+    main = (
+      <span style={secondary} data-day-line="">
+        Done for today. <Num>{b.today.done}</Num> done, <Dur minutes={b.today.focusMinutes} /> on
+        the timer. Rest counts too.
+      </span>
+    )
+  } else if (said !== null) {
+    main = (
+      <span role="status" data-said="" style={secondary}>
+        {said}
+      </span>
+    )
+    moves = (
+      <>
+        <Button
+          style={quiet}
+          disabled={busy}
+          onClick={() => {
+            resting.mutate({})
+          }}
+        >
+          Break <Num>{b.settings.breakMinutes}</Num> min
+        </Button>
+        <Button
+          style={quiet}
+          disabled={busy}
+          onClick={() => {
+            closing.mutate({})
+          }}
+        >
+          Done for today
+        </Button>
+        <Button
+          style={quiet}
+          aria-label="Close this line"
+          onClick={() => {
+            setSaid(null)
+          }}
+        >
+          ×
+        </Button>
+      </>
+    )
+  } else if (b.today.full) {
+    main = (
+      <span style={secondary}>
+        That&rsquo;s a full day: {blocksWord(workBlocks(b.today.blocks).length)},{' '}
+        <Dur minutes={b.today.focusMinutes} />. Close it out?
+      </span>
+    )
+    moves = (
+      <Button
+        style={quiet}
+        disabled={busy}
+        onClick={() => {
+          closing.mutate({})
+        }}
+      >
+        Close out
+      </Button>
+    )
+  } else {
+    return null
   }
-  const running = view.kind === 'work' || view.kind === 'break'
 
   return (
     <section
       aria-label="Timer"
-      data-now={view.kind}
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '3px minmax(0, 1fr)',
-        columnGap: 12,
-        padding: '14px 14px 14px 12px',
-        borderRadius: 8,
-        border: `1px solid ${over ? 'color-mix(in srgb, var(--wb-tone-warn) 34%, transparent)' : 'var(--wb-card-border)'}`,
-        background: over
-          ? 'color-mix(in srgb, var(--wb-tone-warn) 6%, transparent)'
-          : 'var(--wb-card-bg)',
-        minWidth: 0,
-      }}
+      data-timer={s === null ? 'idle' : over ? 'over' : s.kind}
+      style={shell(over)}
     >
-      <span aria-hidden style={bar(color)} />
-      <div style={stack(8)}>
-        {body}
-        {said !== null && !running && failed === null && (
-          <p role="status" data-said="" style={secondary}>
-            {said}
-          </p>
-        )}
-        {failed !== null && (
-          <p role="alert" style={alertLine}>
-            {failed}
-          </p>
-        )}
-      </div>
-    </section>
-  )
-}
-
-/**
- * Today's lanes: the one to three areas the rotation draws from today, and "change" to pick them
- * (at most three; none hands the pick back to the rotation).
- */
-function Lanes({ b }: { b: Board }) {
-  const [editing, setEditing] = useState<string[] | null>(null)
-  const setting = useChange(setLanes)
-  if (b.areas.length === 0) return null
-  const save = (areas: string[]) => {
-    setting.mutate(
-      { areas },
-      {
-        onSuccess: () => {
-          setEditing(null)
-        },
-      },
-    )
-  }
-  if (editing === null) {
-    const lanes = b.lanes.flatMap((id) => b.areas.filter((a) => a.id === id))
-    return (
-      <p
-        data-lanes=""
-        style={{ ...secondary, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}
-      >
-        <span>Today:</span>
-        {lanes.length === 0 ? (
-          <span style={muted}>any area</span>
-        ) : (
-          lanes.map((a) => (
-            <span
-              key={a.id}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}
-            >
-              <span aria-hidden style={square(AREA_HEX[a.color])} />
-              <span style={ellipsis}>{a.name}</span>
-            </span>
-          ))
-        )}
-        <Button
-          style={quiet}
-          aria-label="Change today's areas"
-          onClick={() => {
-            setEditing([...b.lanes])
-          }}
-        >
-          · change
-        </Button>
-      </p>
-    )
-  }
-  return (
-    <div
-      role="group"
-      aria-label="Today's areas"
-      style={stack(8)}
-      onKeyDown={(e) => {
-        if (e.key !== 'Escape') return
-        e.preventDefault()
-        setEditing(null)
-      }}
-    >
-      <p style={muted}>Pick up to {MAX_LANES} areas for today, or let the rotation pick.</p>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
-        {b.areas.map((a) => {
-          const on = editing.includes(a.id)
-          return (
-            <Button
-              key={a.id}
-              aria-pressed={on}
-              disabled={!on && editing.length >= MAX_LANES}
-              style={chip(on)}
-              onClick={() => {
-                setEditing(on ? editing.filter((id) => id !== a.id) : [...editing, a.id])
-              }}
-            >
-              <span aria-hidden style={square(AREA_HEX[a.color])} />
-              <span style={ellipsis}>{a.name}</span>
-            </Button>
-          )
-        })}
-      </div>
-      <div style={buttons}>
-        <Button
-          disabled={setting.isPending}
-          onClick={() => {
-            save(editing)
-          }}
-        >
-          Use these
-        </Button>
-        <Button
-          style={quiet}
-          disabled={setting.isPending}
-          onClick={() => {
-            save([])
-          }}
-        >
-          Let it pick
-        </Button>
-        <Button
-          style={quiet}
-          onClick={() => {
-            setEditing(null)
-          }}
-        >
-          Cancel
-        </Button>
-      </div>
-      {setting.error !== null && (
-        <p role="alert" style={alertLine}>
-          {setting.error.message}
+      <span aria-hidden style={{ ...bar(color), minHeight: 22 }} />
+      <div style={{ display: 'grid', gap: 2, minWidth: 0 }}>{main}</div>
+      <div style={{ ...buttons, gap: 4, justifyContent: 'flex-end' }}>{moves}</div>
+      {failed !== null && (
+        <p role="alert" style={{ ...alertLine, gridColumn: '2 / -1' }}>
+          {failed.message}
         </p>
       )}
-    </div>
+    </section>
   )
 }
 
@@ -602,28 +280,24 @@ function dot(color: string, filled: boolean): CSSProperties {
   }
 }
 
-/** Today: the lanes, then one dot per block in its area's colour, with the day's totals. */
-export function Today({ b }: { b: Board }) {
+/** Today's trail: one dot per block in its area's colour, with the day's totals. */
+export function Trail({ b }: { b: Board }) {
   const blocks = b.today.blocks
   const work = workBlocks(blocks).length
   return (
-    <section aria-label="Today" style={stack(8)}>
-      <h2 style={{ ...heading, justifyContent: 'space-between' }}>
-        <span>Today</span>
+    <section aria-label="Today's blocks" style={stack(8)}>
+      <h3 style={{ ...heading, justifyContent: 'space-between' }}>
+        <span>Today&rsquo;s blocks</span>
         {work > 0 && (
           <span style={{ ...number, letterSpacing: 0, textTransform: 'none' }} data-totals="">
             {blocksWord(work)} · {durationWords(b.today.focusMinutes)}
           </span>
         )}
-      </h2>
-      <Lanes b={b} />
+      </h3>
       {blocks.length === 0 ? (
         <p style={muted}>No timers yet today.</p>
       ) : (
-        <ul
-          aria-label="Today's blocks"
-          style={{ ...plainList, display: 'flex', flexWrap: 'wrap', gap: 6 }}
-        >
+        <ul style={{ ...plainList, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {blocks.map((block) => {
             const brk = block.kind === 'break'
             const what = brk ? 'Break' : areaName(b.areas, block.areaId)

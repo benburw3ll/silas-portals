@@ -1,6 +1,6 @@
 // Times and words for the timer and the list: pure, so the body, the console card and the tests
 // share them. The countdown is always recomputed from the block's endsAt, never counted down.
-import type { Area, Board, Session, Settings, Task, TrailBlock } from '../contract.ts'
+import type { Board, Session, Task, TrailBlock } from '../contract.ts'
 import type { z } from 'zod'
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -39,17 +39,6 @@ export function timeOfDay(iso: string, timeZone: string | undefined): string {
   }).format(Date.parse(iso))
 }
 
-/** A task's block: its own, else its area's, else the owner's default. */
-export function blockMinutes(
-  task: Pick<Task, 'minutes' | 'areaId'>,
-  areas: readonly Area[],
-  settings: Pick<Settings, 'blockMinutes'>,
-): number {
-  if (task.minutes !== null) return task.minutes
-  const area = task.areaId === null ? undefined : areas.find((a) => a.id === task.areaId)
-  return area?.minutes ?? settings.blockMinutes
-}
-
 /** "40 min", "1 h 40 min", "2 h". */
 export function durationWords(minutes: number): string {
   const m = Math.max(0, Math.round(minutes))
@@ -65,9 +54,36 @@ export const blocksWord = (n: number) => (n === 1 ? '1 block' : `${String(n)} bl
 export const addDays = (day: string, days: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)
 
-/** Whether a task rests out of the rotation today. */
-export const isResting = (task: Pick<Task, 'notBefore'>, today: string) =>
-  task.notBefore !== null && task.notBefore > today
+const MIDDAY = 'T12:00:00Z'
+
+/** "Today", "Tomorrow", "Yesterday", else the weekday's name ("Thursday"). */
+export function dayName(day: string, today: string): string {
+  if (day === today) return 'Today'
+  if (day === addDays(today, 1)) return 'Tomorrow'
+  if (day === addDays(today, -1)) return 'Yesterday'
+  return new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' }).format(
+    Date.parse(`${day}${MIDDAY}`),
+  )
+}
+
+/** "Mar 2" (or "2 Mar"), in the screen's own words: a day key read in UTC, so no zone moves it. */
+export const dateWords = (day: string): string =>
+  new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(
+    Date.parse(`${day}${MIDDAY}`),
+  )
+
+/**
+ * Today's list from the board, in the board's order: the open tasks planned for today or before
+ * (the earlier ones are carried) and the ones done today (ADR-0055).
+ */
+export const todaysTasks = (b: Board): Task[] =>
+  b.tasks.filter(
+    (t) => t.status === 'done' || (t.status === 'open' && t.day !== null && t.day <= b.day),
+  )
+
+/** The Backlog from the board: the open tasks on no day. */
+export const backlogOf = (b: Board): Task[] =>
+  b.tasks.filter((t) => t.status === 'open' && t.day === null)
 
 type Block = z.infer<typeof TrailBlock>
 

@@ -1,8 +1,9 @@
-// To-do on the server: an ADHD-friendly list with colour-coded areas, one task at a time on a
-// timer that rotates across a few areas, photos turned into tips and tasks, and patterns.
-// - store.ts keeps the rows, rotation.ts picks what is next, board.ts assembles the board,
-//   timers.ts runs the blocks and the todo.tick job, alerts.ts says when time is up, telegram.ts
-//   is /todo and the photo claim.
+// To-do on the server: an ADHD-friendly list with colour-coded areas, every open task on a day or
+// in the Backlog (ADR-0055), a timer on any of them, photos turned into tips and tasks, and
+// patterns.
+// - store.ts keeps the rows, rotation.ts orders what is next on today's list, board.ts assembles
+//   the board and the days, timers.ts runs the blocks and the todo.tick job, alerts.ts says when
+//   time is up, telegram.ts is /todo and the photo claim. Carry-over is a view: no job writes it.
 // - photo.ts, insights.ts, patterns.ts and notes.ts are the AI and the patterns: Claude is called
 //   only from the widget's buttons and a photo sent to the bot, never from a Silas tool (#138).
 // - review.ts looks the list over (no AI): todo.review for Silas and the body, and the weekly line.
@@ -30,6 +31,7 @@ import {
   askInsights,
   board,
   closeDay,
+  days,
   done,
   extend,
   forget,
@@ -42,14 +44,18 @@ import {
   next,
   notes,
   patterns,
+  plan,
   remember,
   remove,
   removeArea,
+  renameRoom,
   reopen,
   review,
+  rooms,
   setArea,
-  setLanes,
+  setRooms,
   setSettings,
+  settle,
   shopAdd,
   shopBought,
   shopLookUp,
@@ -59,7 +65,6 @@ import {
   shopToAmazon,
   shrink,
   skip,
-  snooze,
   start,
   stop,
   takeBreak,
@@ -74,8 +79,14 @@ import { nowGlance, NOW_VIEW } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { nextUpAlert, timeUpAlert } from './alerts.ts'
 import { automations } from './automations.ts'
-import { loadBoard, pickedRows, rotationState } from './board.ts'
+import { loadBoard, loadDays, loadRooms, pickedRows, rotationState, stateView } from './board.ts'
 import { dailyLine } from './daily.ts'
+import {
+  cueQuietRoom,
+  nudgeText,
+  renameRoom as saveRoomName,
+  setRooms as saveRooms,
+} from './rooms.ts'
 import { loadHistory } from './history.ts'
 import { askForInsights, latestInsights, shrinkSteps } from './insights.ts'
 import { addNote, listNotes, removeNote } from './notes.ts'
@@ -90,21 +101,23 @@ import {
   addTask,
   addTasks,
   allAreas,
+  allRooms,
   areaList,
   changed,
   changeTask,
   deleteArea,
   dropTask,
-  findArea,
   mustTask,
+  notOpen,
   openTaskByTitle,
-  taskById,
-  putDay,
+  planTask,
   reopenTask,
   runningRow,
   setArea as saveArea,
+  settleCarried,
   skipTask,
-  snoozeTask,
+  taskById,
+  taskView,
   toSession,
   toTask,
   type TaskRow,
@@ -143,18 +156,20 @@ export default definePlugin({
   manifest,
   // Nothing to connect: an empty home is ready (#206).
   status: () => READY,
-  knows: { dailyLine },
+  knows: { dailyLine, nudgeText },
   glance,
   actions: [
     // Reads
     implement(board, async (_input, ctx) => await loadBoard(ctx)),
     implement(next, async (_input, ctx) => {
       const state = await rotationState(ctx)
+      const view = stateView(state)
       return {
         running: state.running === undefined ? null : toSession(state.running),
-        next: pickedRows(state).map((t) => toTask(t, state.today)),
+        next: pickedRows(state).map((t) => toTask(t, view)),
       }
     }),
+    implement(days, async (input, ctx) => await loadDays(ctx, input)),
     implement(areas, async (_input, ctx) => await areaList(ctx)),
     implement(patterns, async ({ days }, ctx) => await findPatterns(ctx, days)),
     implement(history, async ({ limit, status }, ctx) => await loadHistory(ctx, limit, status)),
@@ -165,48 +180,67 @@ export default definePlugin({
     implement(shopPrices, async (_input, ctx) => await priceTheList(ctx)),
 
     // Tasks
-    implement(add, async (input, ctx) =>
-      toTask(await addTask(ctx, input, ACTION_SOURCE), ctx.dayOf()),
-    ),
-    implement(addMany, async ({ tasks: list, suggestion }, ctx) => {
-      const rows = await addTasks(ctx, list, suggestion === undefined ? ACTION_SOURCE : 'photo')
+    // A title an open task already has adds nothing: that task comes back, marked (#1095).
+    implement(add, async (input, ctx) => {
+      const { task, already } = await addTask(ctx, input, ACTION_SOURCE)
+      return { ...toTask(task, await taskView(ctx)), already }
+    }),
+    implement(addMany, async ({ tasks: list, day, room, suggestion }, ctx) => {
+      const out = await addTasks(
+        ctx,
+        list.map((t) => ({
+          ...t,
+          ...(day === undefined ? {} : { day }),
+          ...(room === undefined ? {} : { room }),
+        })),
+        suggestion === undefined ? ACTION_SOURCE : 'photo',
+      )
       if (suggestion !== undefined) await markSuggestionAdded(ctx, suggestion)
-      const today = ctx.dayOf()
-      return { added: rows.map((r) => toTask(r, today)) }
+      const view = await taskView(ctx)
+      return {
+        added: out.added.map((r) => toTask(r, view)),
+        already: out.already.map((r) => toTask(r, view)),
+      }
     }),
     implement(
       update,
-      async ({ id, ...patch }, ctx) => toTask(await changeTask(ctx, id, patch), ctx.dayOf()),
+      async ({ id, ...patch }, ctx) =>
+        toTask(await changeTask(ctx, id, patch), await taskView(ctx)),
       byTitle,
     ),
     implement(
       done,
       async ({ id, title }, ctx) => {
         const { task, repeat } = await finishTask(ctx, await taskIdOf(ctx, id, title))
-        const today = ctx.dayOf()
-        return { task: toTask(task, today), repeat: repeat === null ? null : toTask(repeat, today) }
+        const view = await taskView(ctx)
+        return { task: toTask(task, view), repeat: repeat === null ? null : toTask(repeat, view) }
       },
       byTitle,
     ),
     implement(
       reopen,
-      async ({ id }, ctx) => toTask(await reopenTask(ctx, id), ctx.dayOf()),
+      async ({ id }, ctx) => toTask(await reopenTask(ctx, id), await taskView(ctx)),
       byTitle,
     ),
+    // Also answers by its old name, todo.snooze: an old `until` is not read, so it means tomorrow.
     implement(
-      snooze,
-      async ({ id, until }, ctx) => toTask(await snoozeTask(ctx, id, until), ctx.dayOf()),
+      plan,
+      async ({ id, day }, ctx) => toTask(await planTask(ctx, id, day), await taskView(ctx)),
       byTitle,
     ),
+    implement(settle, async ({ choice, ids }, ctx) => ({
+      settled: await settleCarried(ctx, choice, ids),
+    })),
     implement(
       skip,
       async ({ id }, ctx) => {
         const task = await skipTask(ctx, id)
         const state = await rotationState(ctx)
+        const view = stateView(state)
         const pick = pickedRows(state).find((t) => t.id !== id)
         return {
-          task: toTask(task, state.today),
-          next: pick === undefined ? null : toTask(pick, state.today),
+          task: toTask(task, view),
+          next: pick === undefined ? null : toTask(pick, view),
         }
       },
       byTitle,
@@ -237,7 +271,12 @@ export default definePlugin({
     implement(setArea, async (input, ctx) => await saveArea(ctx, input)),
     implement(removeArea, async ({ area }, ctx) => ({ removed: await deleteArea(ctx, area) })),
 
-    // Timers and the rotation
+    // Rooms (ADR-0055, point 8): the owner's list, set once
+    implement(rooms, async (input, ctx) => await loadRooms(ctx, input)),
+    implement(setRooms, async ({ rooms: names }, ctx) => ({ rooms: await saveRooms(ctx, names) })),
+    implement(renameRoom, async ({ room, name }, ctx) => await saveRoomName(ctx, room, name)),
+
+    // Timers and the day
     implement(
       start,
       async (input, ctx) => toSession(await startBlock(ctx, { ...input, source: ACTION_SOURCE })),
@@ -248,24 +287,10 @@ export default definePlugin({
       const { ended, next: pick } = await stopBlock(ctx, outcome)
       return {
         ended: ended === null ? null : toSession(ended),
-        next: pick === undefined ? null : toTask(pick, ctx.dayOf()),
+        next: pick === undefined ? null : toTask(pick, await taskView(ctx)),
       }
     }),
     implement(extend, async ({ minutes }, ctx) => toSession(await extendBlock(ctx, minutes))),
-    implement(setLanes, async ({ areas: refs }, ctx) => {
-      const ids: string[] = []
-      for (const ref of refs) {
-        const area = await findArea(ctx, ref)
-        if (area === undefined) {
-          throw new ActionError('not_found', `No area called "${ref}". Read the areas first.`, 404)
-        }
-        if (!ids.includes(area.id)) ids.push(area.id)
-      }
-      await putDay(ctx, ctx.dayOf(), { lanes: ids.length === 0 ? null : JSON.stringify(ids) })
-      changed(ctx)
-      const state = await rotationState(ctx)
-      return { lanes: state.lanes, lanesBy: state.lanesBy }
-    }),
     implement(closeDay, async (_input, ctx) => await closeTheDay(ctx)),
     implement(muteFinding, async ({ kind }, ctx) => {
       const saved = await muteKind(ctx, kind)
@@ -328,10 +353,20 @@ export default definePlugin({
       schedule: '0 18 * * 0',
       run: weeklyReview,
     }),
+    defineJob({
+      name: 'todo.quietRooms',
+      description:
+        "Daily at 10:00: starts the nudge todo.quietRoom (it ships off) for the quietest room with nothing done in it for the owner's roomQuietDays: one room a day at most, each room once until a task is done in it. No AI.",
+      schedule: '0 10 * * *',
+      run: cueQuietRoom,
+    }),
   ],
   commands: [todoCommand],
-  // A message naming one of the owner's areas gets To-do's tools (#140).
-  terms: async (ctx) => (await allAreas(ctx)).map((a) => a.name),
+  // A message naming one of the owner's areas or rooms gets To-do's tools (#140).
+  terms: async (ctx) => [
+    ...(await allAreas(ctx)).map((a) => a.name),
+    ...(await allRooms(ctx)).map((r) => r.name),
+  ],
   migrations: new URL('../migrations/', import.meta.url),
 })
 
@@ -353,14 +388,16 @@ async function taskIdOf(
 }
 
 /**
- * "Shrink it": Claude's small steps (asked first, so a refusal writes nothing), added in the
- * task's area in its place, and the original deleted, in one batch.
+ * "Shrink it", on any open task: Claude's small steps (asked first, so a refusal writes nothing),
+ * added in the task's area and on its day (or in the Backlog) in its place, and the original
+ * deleted, in one batch.
  */
 async function shrinkTask(ctx: PluginContext, id: string) {
   const task = await mustTask(ctx, id)
+  if (task.status !== 'open') throw notOpen()
   const areaName = (await allAreas(ctx)).find((a) => a.id === task.areaId)?.name ?? null
-  const today = ctx.dayOf()
-  const steps = await shrinkSteps(ctx, toTask(task, today), areaName)
+  const view = await taskView(ctx)
+  const steps = await shrinkSteps(ctx, toTask(task, view), areaName)
   if (steps.length === 0) throw new ActionError('no_steps', 'No smaller steps came back.', 503)
   const now = ctx.now().getTime()
   const rows: TaskRow[] = steps.slice(0, 3).map((s, i) => {
@@ -372,12 +409,10 @@ async function shrinkTask(ctx: PluginContext, id: string) {
       minutes: Math.min(Math.max(Math.round(s.minutes), 1), MAX_BLOCK_MINUTES),
       note: '',
       repeatDays: null,
-      notBefore: null,
+      day: task.day,
+      roomId: task.roomId,
       status: 'open',
       notNowOn: null,
-      notNowCount: 0,
-      skipDays: 0,
-      stuck: 0,
       source: 'widget',
       createdAt: at,
       updatedAt: at,
@@ -393,5 +428,5 @@ async function shrinkTask(ctx: PluginContext, id: string) {
   for (const r of rows) ctx.emit(added, { taskId: r.id, areaId: r.areaId, at })
   ctx.log.info({ task: task.id, steps: rows.length }, 'task shrunk')
   changed(ctx)
-  return { steps: rows.map((r) => toTask(r, today)), removed: task.id }
+  return { steps: rows.map((r) => toTask(r, view)), removed: task.id }
 }

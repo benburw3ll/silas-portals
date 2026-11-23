@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The To-do widget's panels: the areas' swatch picker, photo to list and the finding card's
-// buttons, against a mock core. Synthetic data only.
+// The To-do widget's panels: the areas' swatch picker, photo to list and the finding card (a
+// finding that asks carries its control, #1095), against a mock core. Synthetic data only.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
@@ -9,18 +9,18 @@ import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   addMany,
+  FINDING_KINDS,
   fromPhoto,
-  remove,
   setArea,
-  shrink,
-  snooze,
+  update,
   type Area,
   type Finding,
+  type FindingKind,
   type PhotoAdvice,
   type Task,
 } from '../contract.ts'
 import { AreasPanel } from '../ui/areas.tsx'
-import { FindingCard } from '../ui/patterns.tsx'
+import { FINDING_BUTTON, FindingCard } from '../ui/patterns.tsx'
 import { PhotoPanel } from '../ui/photo.tsx'
 
 let client: CoreClient | undefined
@@ -41,13 +41,15 @@ const task = (id: string, title: string, over: Partial<Task> = {}): Task => ({
   id,
   title,
   areaId: 'a1',
+  roomId: null,
   minutes: null,
   note: '',
   repeatDays: null,
-  notBefore: null,
+  day: '2026-03-02',
+  carried: false,
+  blockMinutes: 15,
   status: 'open',
   notNowToday: false,
-  stuck: false,
   source: 'widget',
   createdAt: AT,
   doneAt: null,
@@ -93,6 +95,7 @@ describe('photo to list', () => {
     const mock = new MockCore()
       .handle(addMany, (input) => ({
         added: input.tasks.map((t, i) => task(`t${String(i)}`, t.title, { source: 'photo' })),
+        already: [],
       }))
       .handle(fromPhoto, () => advice)
     const onDone = vi.fn()
@@ -131,50 +134,53 @@ describe('photo to list', () => {
 })
 
 describe('the finding card', () => {
-  const stuck: Finding = {
-    kind: 'stuck',
-    text: '"Sort the shed" keeps getting put off. A smaller first step may help.',
-    areaId: 'a1',
+  const loose = task('t1', 'Example task', { areaId: null })
+  const finding = (kind: FindingKind, over: Partial<Finding> = {}): Finding => ({
+    kind,
+    text: 'One example task has no category.',
+    areaId: null,
     taskId: 't1',
-    value: null,
-  }
-  const shed = task('t1', 'Sort the shed', { stuck: true })
-  const card = (mock: MockCore) =>
-    show(mock, <FindingCard finding={stuck} areas={[home]} tasks={[shed]} day="2026-03-02" />)
-
-  it('shrinks a stuck task and says into how many steps', async () => {
-    const mock = new MockCore().handle(shrink, () => ({
-      steps: [task('s1', 'Clear the doorway'), task('s2', 'Bag the rubbish'), task('s3', 'Sweep')],
-      removed: 't1',
-    }))
-    card(mock)
-    fireEvent.click(screen.getByRole('button', { name: 'Shrink' }))
-    await screen.findByText('Split into 3 steps.')
-    expect(mock.calls).toContainEqual({ action: 'todo.shrink', input: { id: 't1' } })
+    value: 7,
+    ...over,
   })
 
-  it('parks a stuck task for a week from the owner day', async () => {
-    const mock = new MockCore().handle(snooze, (input) => ({
-      ...shed,
-      notBefore: input.until ?? null,
+  it('names the task with no category, and its pick gives it one', async () => {
+    const mock = new MockCore().handle(update, (input) => ({
+      ...loose,
+      areaId: input.area ?? null,
     }))
-    card(mock)
-    fireEvent.click(screen.getByRole('button', { name: 'Park a week' }))
-    await screen.findByText('Parked for a week.')
-    expect(mock.calls).toContainEqual({
-      action: 'todo.snooze',
-      input: { id: 't1', until: '2026-03-09' },
+    const { container } = show(
+      mock,
+      <FindingCard finding={finding('loose')} areas={[home]} tasks={[loose]} day="2026-03-02" />,
+    )
+    expect(container.querySelector('[data-finding-task="t1"]')?.textContent).toBe('Example task')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Give it a category' }), {
+      target: { value: 'a1' },
     })
+    await screen.findByText('"Example task" is in Home now.')
+    expect(mock.calls).toContainEqual({ action: 'todo.update', input: { id: 't1', area: 'a1' } })
   })
 
-  it('drops a stuck task only after the confirm step', async () => {
-    const mock = new MockCore().handle(remove, () => ({ removed: true }))
-    card(mock)
-    fireEvent.click(screen.getByRole('button', { name: 'Drop' }))
-    expect(mock.calls).toHaveLength(0)
-    screen.getByText('Drop "Sort the shed" for good?')
-    fireEvent.click(screen.getByRole('button', { name: 'Drop' }))
-    await screen.findByText('Dropped.')
-    expect(mock.calls).toContainEqual({ action: 'todo.remove', input: { id: 't1' } })
+  it('gives every kind that asks its control, and the rest only Not useful', () => {
+    // One task with no category (the "no category" finding's), one in Home (a quiet area's).
+    const tasks = [loose, task('t2', 'Second example')]
+    const asking = FINDING_KINDS.filter((k) => FINDING_BUTTON[k] !== null)
+    expect(asking).toEqual(['drift', 'repeats', 'quiet', 'choppy', 'loose'])
+    for (const kind of FINDING_KINDS) {
+      const f = finding(kind, { areaId: kind === 'loose' ? null : 'a1' })
+      const { unmount } = show(
+        new MockCore(),
+        <FindingCard finding={f} areas={[home]} tasks={tasks} day="2026-03-02" />,
+      )
+      const words = FINDING_BUTTON[kind]?.(f) ?? null
+      const names = [...screen.queryAllByRole('button'), ...screen.queryAllByRole('combobox')].map(
+        (el) => el.getAttribute('aria-label') ?? el.textContent,
+      )
+      if (words === null) expect(names, kind).toEqual(['Not useful'])
+      else expect(names, kind).toContain(words)
+      expect(names, kind).toContain('Not useful')
+      unmount()
+      client?.close()
+    }
   })
 })

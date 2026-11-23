@@ -4,6 +4,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   add,
+  addMany,
   AREA_COLORS,
   Board,
   board,
@@ -19,6 +20,7 @@ import {
   start,
   stop,
   Task,
+  update,
 } from '../contract.ts'
 import { NOW_VIEW } from '../glance.ts'
 import plugin from '../server/index.ts'
@@ -67,7 +69,7 @@ describe('To-do on the server', () => {
     const { ctx } = at(0)
     expect(await plugin.status?.(ctx)).toEqual({ state: 'ready' })
     const b = Board.parse(await action(board).run({}, ctx))
-    expect(b).toMatchObject({ tasks: [], next: [], running: null, lanesBy: 'auto' })
+    expect(b).toMatchObject({ tasks: [], next: [], running: null })
     expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBeNull()
   })
 
@@ -88,6 +90,108 @@ describe('To-do on the server', () => {
     })
   })
 
+  it("adds no second row for an open task's title, and answers that it is already on the list (#1095)", async () => {
+    const logged: string[] = []
+    const sink = (obj: object, msg?: string) => logged.push(JSON.stringify([obj, msg]))
+    const { ctx } = fakeContext({
+      now: new Date(T0),
+      db,
+      log: { debug: sink, info: sink, warn: sink, error: sink },
+    })
+    const first = Task.parse(await action(add).run({ title: 'Example task', area: 'Home' }, ctx))
+    // Any case or spacing: the open task comes back, marked, and nothing about it changes.
+    const again = await action(add).run(
+      { title: '  example   TASK ', area: 'Garden', day: null },
+      ctx,
+    )
+    expect(again).toMatchObject({
+      id: first.id,
+      already: true,
+      areaId: first.areaId,
+      day: first.day,
+    })
+    const many = (await action(addMany).run(
+      {
+        tasks: [
+          { title: 'Example Task' },
+          { title: 'Example task 2' },
+          { title: 'example task 2' },
+        ],
+      },
+      ctx,
+    )) as { added: Task[]; already: Task[] }
+    expect(many.added.map((t) => t.title)).toEqual(['Example task 2'])
+    expect(many.already.map((t) => t.id)).toEqual([first.id])
+    const b = Board.parse(await action(board).run({}, ctx))
+    expect(b.tasks.map((t) => t.title)).toEqual(['Example task', 'Example task 2'])
+    // The copy's category was never made.
+    expect(b.areas.map((a) => a.name)).toEqual(['Home', 'Other'])
+    // Done, the title is free again.
+    await action(done).run({ id: first.id }, ctx)
+    expect(await action(add).run({ title: 'Example task' }, ctx)).toMatchObject({ already: false })
+    // Logs hold ids and counts, never a title.
+    expect(logged.some((l) => l.includes('already on the list'))).toBe(true)
+    expect(logged.join('\n')).not.toMatch(/example/i)
+  })
+
+  it('writes nothing for a day gone by: no category, no "Other", and no "already" answer (#1094)', async () => {
+    const { ctx } = at(0)
+    const yesterday = '2026-03-01'
+    await expect(
+      action(add).run({ title: 'Example task', area: 'Example Area', day: yesterday }, ctx),
+    ).rejects.toMatchObject({ code: 'bad_day' })
+    await expect(
+      action(add).run({ title: 'Example task', day: yesterday }, ctx),
+    ).rejects.toMatchObject({ code: 'bad_day' })
+    expect(Board.parse(await action(board).run({}, ctx)).areas).toEqual([])
+    // A title already open is refused too, not answered as already on the list.
+    const task = Task.parse(await action(add).run({ title: 'Example task', area: 'Home' }, ctx))
+    await expect(
+      action(add).run({ title: 'example task', day: yesterday }, ctx),
+    ).rejects.toMatchObject({ code: 'bad_day' })
+    // A change with a day gone by leaves no new category behind, and the task as it was.
+    await expect(
+      action(update).run({ id: task.id, area: 'Example Area', day: yesterday }, ctx),
+    ).rejects.toMatchObject({ code: 'bad_day' })
+    const b = Board.parse(await action(board).run({}, ctx))
+    expect(b.areas.map((a) => a.name)).toEqual(['Home'])
+    expect(b.tasks).toMatchObject([{ id: task.id, areaId: task.areaId, day: task.day }])
+  })
+
+  it('makes no second open copy when a task is put back or renamed (#1095)', async () => {
+    const { ctx } = at(0)
+    const first = Task.parse(await action(add).run({ title: 'Example task', area: 'Home' }, ctx))
+    await action(remove).run({ id: first.id }, ctx)
+    const later = at(1).ctx
+    const again = Task.parse(await action(add).run({ title: 'Example task' }, later))
+    // Putting the dropped one back would make two: refused, and it stays dropped.
+    await expect(action(reopen).run({ id: first.id }, later)).rejects.toMatchObject({
+      code: 'already_open',
+      message: 'A task with that title is already on the list.',
+    })
+    const dropped = History.parse(await action(history).run({ limit: 5, status: 'dropped' }, later))
+    expect(dropped.tasks).toMatchObject([{ id: first.id, status: 'dropped' }])
+    // Renaming another to that title is refused; a case change of its own title is not.
+    const other = Task.parse(await action(add).run({ title: 'Example task 2' }, later))
+    await expect(
+      action(update).run({ id: other.id, title: ' example  TASK ' }, later),
+    ).rejects.toMatchObject({ code: 'already_open' })
+    const renamed = Task.parse(
+      await action(update).run({ id: again.id, title: 'EXAMPLE task' }, later),
+    )
+    expect(renamed.title).toBe('EXAMPLE task')
+    const b = Board.parse(await action(board).run({}, later))
+    expect(b.tasks.map((t) => t.title).sort()).toEqual(['EXAMPLE task', 'Example task 2'])
+    // A repeat chore put back takes its own next copy off, and is not refused by it.
+    const chore = Task.parse(
+      await action(add).run({ title: 'Example chore', repeatDays: 7 }, later),
+    )
+    await action(done).run({ id: chore.id }, at(2).ctx)
+    expect(Task.parse(await action(reopen).run({ id: chore.id }, at(3).ctx)).status).toBe('open')
+    const chores = Board.parse(await action(board).run({}, at(3).ctx)).tasks
+    expect(chores.filter((t) => t.title === 'Example chore')).toMatchObject([{ id: chore.id }])
+  })
+
   it('brings a repeating chore back after its interval when done, found by its title', async () => {
     const { ctx } = at(0)
     const chore = Task.parse(
@@ -103,9 +207,10 @@ describe('To-do on the server', () => {
     expect(repeat).toMatchObject({
       title: 'water the plants',
       status: 'open',
-      notBefore: '2026-03-05',
+      day: '2026-03-05',
+      carried: false,
     })
-    // Resting until then: nothing to pick today.
+    // Planned for that day: nothing to pick today.
     expect(Board.parse(await action(board).run({}, ctx)).next).toEqual([])
   })
 
@@ -208,17 +313,19 @@ describe('To-do on the server', () => {
     })
   })
 
-  it('shrinks a stuck task into small steps in its area, in its place', async () => {
+  it('shrinks an open task into small steps in its area and on its day, in its place', async () => {
     const { ctx } = at(0)
-    const big = Task.parse(await action(add).run({ title: 'tidy the garage', area: 'Home' }, ctx))
+    const big = Task.parse(
+      await action(add).run({ title: 'tidy the garage', area: 'Home', day: '2026-03-04' }, ctx),
+    )
     const out = (await action(shrink).run({ id: big.id }, ctx)) as {
       steps: Task[]
       removed: string
     }
     expect(out.removed).toBe(big.id)
-    expect(out.steps.map((s) => [s.title, s.minutes, s.areaId])).toEqual([
-      ['clear one corner', 5, big.areaId],
-      ['sort the papers there', 10, big.areaId],
+    expect(out.steps.map((s) => [s.title, s.minutes, s.areaId, s.day])).toEqual([
+      ['clear one corner', 5, big.areaId, '2026-03-04'],
+      ['sort the papers there', 10, big.areaId, '2026-03-04'],
     ])
     const b = Board.parse(await action(board).run({}, ctx))
     expect(b.tasks.map((t) => t.title)).toEqual(['clear one corner', 'sort the papers there'])

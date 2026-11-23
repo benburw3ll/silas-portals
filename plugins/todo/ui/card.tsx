@@ -9,15 +9,7 @@ import { CheckGlyph } from './glyphs.tsx'
 import { useBoard, useChange, useClock } from './hooks.ts'
 import { areaColor } from './palette.ts'
 import { bar, ellipsis, iconButton, muted, number, warnText } from './styles.ts'
-import {
-  blockMinutes,
-  blocksWord,
-  blockTime,
-  clockFace,
-  picksOf,
-  timeOfDay,
-  workBlocks,
-} from './time.ts'
+import { blocksWord, blockTime, clockFace, picksOf, timeOfDay, workBlocks } from './time.ts'
 
 const line: CSSProperties = { ...ellipsis, margin: 0, fontSize: 13, lineHeight: '17px' }
 const face: CSSProperties = { ...number, margin: 0, fontSize: 20, lineHeight: '24px' }
@@ -81,7 +73,7 @@ export function TimerCard() {
     )
     bottom = (
       <p style={{ ...muted, ...ellipsis }}>
-        Next · <Num>{blockMinutes(pick, b.areas, b.settings)}</Num> min
+        Next · <Num>{pick.blockMinutes}</Num> min
       </p>
     )
   } else {

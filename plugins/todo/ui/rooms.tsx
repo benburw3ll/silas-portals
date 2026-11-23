@@ -1,0 +1,167 @@
+// The rooms (ADR-0055 point 8, #1097): one fold, closed until pressed. With no rooms yet, the
+// set-up step: one box, a room per line, and Save rooms (todo.setRooms), once. With rooms, every
+// open task grouped by room in the owner's order, "No room" last; a room's heading has its open
+// count and, when it is quiet, one muted plain line ("Nothing done in 16 days"), never red and
+// never a count of what was missed. Rows are the day's own rows; one not on today says where it
+// is planned ("Thursday", "Backlog") beside its start. "Edit rooms" opens the same box.
+import { Button, Num } from '@silas/ui'
+import { useState, type CSSProperties } from 'react'
+import { MAX_ROOMS, setRooms, type Board, type Room, type Task } from '../contract.ts'
+import { useChange } from './hooks.ts'
+import { Fold, TaskRow, type RowPlace } from './list.tsx'
+import { alertLine, buttons, field, heading, muted, plainList, quiet, stack } from './styles.ts'
+import { addDays, dateWords, dayName } from './time.ts'
+
+/** Where a row sits, for the moves that make sense on it. */
+const placeOf = (t: Task, b: Board): RowPlace =>
+  t.day === null ? 'backlog' : t.day <= b.day ? 'today' : 'day'
+
+/**
+ * A room mixes today, days to come and the Backlog, so a row not on today says where it is:
+ * "Backlog", "Tomorrow", "Thursday" within the week, else its date. Today's rows say nothing.
+ */
+export function whenOf(t: Task, today: string): string | undefined {
+  if (t.day === null) return 'Backlog'
+  if (t.day <= today) return undefined
+  return t.day < addDays(today, 7) ? dayName(t.day, today) : dateWords(t.day)
+}
+
+const box: CSSProperties = { ...field, minHeight: 96, resize: 'vertical', lineHeight: 1.5 }
+
+/** The Rooms fold, for the body's folds. */
+export function RoomsFold({ b }: { b: Board }) {
+  return (
+    <Fold label="Rooms" count={b.rooms.length === 0 ? undefined : b.rooms.length}>
+      {() => <RoomsPanel b={b} />}
+    </Fold>
+  )
+}
+
+function RoomsPanel({ b }: { b: Board }) {
+  const [editing, setEditing] = useState(false)
+  if (b.rooms.length === 0 || editing) {
+    return (
+      <RoomsSetup
+        rooms={b.rooms}
+        onDone={
+          b.rooms.length === 0
+            ? undefined
+            : () => {
+                setEditing(false)
+              }
+        }
+      />
+    )
+  }
+  const open = b.tasks.filter((t) => t.status === 'open')
+  const ordered = [...b.rooms].sort((x, y) => x.sort - y.sort)
+  const known = new Set(ordered.map((r) => r.id))
+  const loose = open.filter((t) => t.roomId === null || !known.has(t.roomId))
+  return (
+    <div style={stack(14)} data-rooms="">
+      {ordered.map((r) => (
+        <RoomGroup key={r.id} room={r} tasks={open.filter((t) => t.roomId === r.id)} b={b} />
+      ))}
+      {loose.length > 0 && <RoomGroup room={null} tasks={loose} b={b} />}
+      <span>
+        <Button
+          style={quiet}
+          onClick={() => {
+            setEditing(true)
+          }}
+        >
+          Edit rooms
+        </Button>
+      </span>
+    </div>
+  )
+}
+
+/** One room's heading and its open tasks; `room` null is the tasks in no room. */
+function RoomGroup(props: { room: Room | null; tasks: readonly Task[]; b: Board }) {
+  const { room, tasks, b } = props
+  const name = room?.name ?? 'No room'
+  return (
+    <section aria-label={name} data-room={room?.id ?? ''} style={stack(4)}>
+      <h3 style={{ ...heading, margin: 0 }}>
+        <span>{name}</span>
+        <span>
+          <Num>{room?.open ?? tasks.length}</Num>
+        </span>
+      </h3>
+      {room?.quiet === true && (
+        <p style={muted} data-quiet="">
+          Nothing done in <Num>{room.quietDays}</Num> {room.quietDays === 1 ? 'day' : 'days'}
+        </p>
+      )}
+      {tasks.length === 0 ? (
+        <p style={muted}>Nothing open here.</p>
+      ) : (
+        <ul style={plainList}>
+          {tasks.map((t) => (
+            <TaskRow
+              key={t.id}
+              t={t}
+              b={b}
+              place={placeOf(t, b)}
+              compact={t.carried}
+              when={whenOf(t, b.day)}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+/** The set-up step: a room per line, saved in one press. Also "Edit rooms", with the list in it. */
+function RoomsSetup(props: { rooms: readonly Room[]; onDone: (() => void) | undefined }) {
+  const [text, setText] = useState(props.rooms.map((r) => r.name).join('\n'))
+  const saving = useChange(setRooms)
+  const names = text
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter((l) => l !== '')
+  return (
+    <div style={stack(8)} data-rooms-setup="">
+      <p style={muted}>
+        {props.rooms.length === 0
+          ? 'Type the rooms of your home once, one per line. Tasks can then sit in a room.'
+          : 'One room per line. A room left out is removed; its tasks stay, in no room.'}
+      </p>
+      <textarea
+        aria-label="Rooms, one per line"
+        placeholder={'Example Room\nExample Hall'}
+        value={text}
+        disabled={saving.isPending}
+        onChange={(e) => {
+          setText(e.currentTarget.value)
+        }}
+        style={box}
+      />
+      <span style={buttons}>
+        <Button
+          disabled={saving.isPending || (names.length === 0 && props.rooms.length === 0)}
+          onClick={() => {
+            saving.mutate(
+              { rooms: names.slice(0, MAX_ROOMS) },
+              { onSuccess: () => props.onDone?.() },
+            )
+          }}
+        >
+          {saving.isPending ? 'Saving…' : 'Save rooms'}
+        </Button>
+        {props.onDone !== undefined && (
+          <Button style={quiet} disabled={saving.isPending} onClick={props.onDone}>
+            Cancel
+          </Button>
+        )}
+      </span>
+      {saving.error !== null && (
+        <p role="alert" style={alertLine}>
+          {saving.error.message}
+        </p>
+      )}
+    </div>
+  )
+}

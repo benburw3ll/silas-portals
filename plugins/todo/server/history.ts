@@ -6,7 +6,7 @@ import type { PluginContext } from '@silas/sdk'
 import { and, desc, eq, gte, inArray, isNotNull, ne, sql } from 'drizzle-orm'
 import type { History } from '../contract.ts'
 import { sessions, tasks } from './schema.ts'
-import { allAreas, toTask } from './store.ts'
+import { allAreas, taskView, toTask } from './store.ts'
 import { addDays, minutesBetween } from './time.ts'
 
 /** The days "this week" counts: today and the six before it. */
@@ -82,6 +82,7 @@ export async function loadHistory(
     }
   }
 
+  const view = await taskView(ctx)
   return {
     at: now.toISOString(),
     day: today,
@@ -93,6 +94,6 @@ export async function loadHistory(
       droppedAll: sum((n) => n.dropped),
     },
     byArea,
-    tasks: past.map((t) => ({ ...toTask(t, today), spentMinutes: spent.get(t.id) ?? 0 })),
+    tasks: past.map((t) => ({ ...toTask(t, view), spentMinutes: spent.get(t.id) ?? 0 })),
   }
 }

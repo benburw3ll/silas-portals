@@ -9,7 +9,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Board, board, Shopping, shopping } from '../contract.ts'
 import plugin from '../server/index.ts'
-import { adviseFromPhoto } from '../server/photo.ts'
+import { adviseFromPhoto, suggestionById } from '../server/photo.ts'
 import { claimsText, photoQuestion } from '../server/telegram.ts'
 
 vi.mock('../server/photo.ts', () => ({
@@ -22,18 +22,21 @@ vi.mock('../server/patterns.ts', () => ({
   topFinding: vi.fn(() => Promise.resolve(null)),
 }))
 
+/** A Monday; the fake owner's zone is UTC. */
 const NOW = new Date('2026-03-02T09:00:00.000Z')
+const TUESDAY = new Date('2026-03-03T09:00:00.000Z')
 const SUGGESTION = '01900000-0000-7000-8000-000000000001'
 let db: PluginDb
 const command = plugin.commands.find((c) => c.command === 'todo')
-const send = async (arg: string) => {
-  const { ctx } = fakeContext({ now: NOW, db })
+const sendAt = async (now: Date, arg: string) => {
+  const { ctx } = fakeContext({ now, db })
   if (command === undefined) throw new Error('no /todo')
   return await command.run(arg, ctx)
 }
-const boardNow = async () => {
+const send = async (arg: string) => await sendAt(NOW, arg)
+const boardNow = async (now = NOW) => {
   const found = plugin.actions.find((a) => a.contract === board)
-  const { ctx } = fakeContext({ now: NOW, db })
+  const { ctx } = fakeContext({ now, db })
   return Board.parse(await found?.run({}, ctx))
 }
 /** Every button's command fits Telegram's button data ("wb:" and the command). */
@@ -64,7 +67,7 @@ describe('/todo', () => {
     const reply = await send('')
     expect(reply.text).toContain('**Next:**')
     expect(reply.text).toContain('sort the mail')
-    expect(reply.text).toContain('Up next:')
+    expect(reply.text).toContain('**On today**\n- 🩷 water the plants (15 min)')
     expect(reply.buttons?.flat().map((b) => b.text)).toEqual([
       'Start 15 min',
       'Just 5 min',
@@ -74,6 +77,107 @@ describe('/todo', () => {
     expect(fits(reply)).toBe(true)
     const started = await send(reply.buttons?.[0]?.[0]?.command.replace('/todo ', '') ?? '')
     expect(started.text).toBe("On it with you: **sort the mail**, 15 min. I'll ping at 09:15.")
+  })
+
+  it("answers today's list: open, the carried ones as one group to settle, done today, and the Backlog", async () => {
+    const monday = async (arg: string) => await command?.run(arg, fakeContext({ now: NOW, db }).ctx)
+    await monday('add Example task A')
+    await monday('add Example task B')
+    expect((await monday('add Example task C backlog'))?.text).toContain(', in the Backlog.')
+    expect((await monday('add Example task D tomorrow'))?.text).toContain(', for tomorrow.')
+    expect((await monday('add Example task G 10m fri'))?.text).toContain(
+      '**Example task G** (10 min, Other), for Friday.',
+    )
+
+    const done = await sendAt(TUESDAY, 'add Example task E')
+    await sendAt(TUESDAY, done.buttons?.[0]?.[0]?.command.replace('/todo start', 'done') ?? '')
+    await sendAt(TUESDAY, 'add Example task F')
+    const today = await sendAt(TUESDAY, '')
+    expect(today.text).toBe(
+      [
+        '**Next:** 🩷 Example task D (15 min)',
+        '',
+        '**On today**',
+        '- 🩷 Example task F (15 min)',
+        '',
+        '**Carried over**',
+        '- 🩷 Example task A (15 min)',
+        '- 🩷 Example task B (15 min)',
+        '',
+        '**Done today**',
+        '- ✓ Example task E',
+      ].join('\n'),
+    )
+    expect(today.buttons?.slice(1).map((row) => row.map((b) => [b.text, b.command]))).toEqual([
+      [
+        ['Not now', expect.stringMatching(/^\/todo skip /)],
+        ['Done', expect.any(String)],
+      ],
+      [
+        ['Keep all', '/todo settle keep'],
+        ['Backlog all', '/todo settle backlog'],
+      ],
+      [['Backlog', '/todo backlog']],
+    ])
+    expect(fits(today)).toBe(true)
+
+    // Backlog all: the carried group goes, in one press.
+    const settled = await sendAt(TUESDAY, 'settle backlog')
+    expect(settled.text).toMatch(/^In the Backlog\.\n/)
+    expect(settled.text).not.toContain('Carried over')
+
+    // The Backlog, oldest first, each with its timer length and a start button.
+    const backlog = await sendAt(TUESDAY, 'backlog')
+    expect(backlog.text).toBe(
+      [
+        '📥 **Backlog**',
+        '- 🩷 Example task A (15 min)',
+        '- 🩷 Example task B (15 min)',
+        '- 🩷 Example task C (15 min)',
+      ].join('\n'),
+    )
+    expect(backlog.buttons?.map((row) => row[0]?.text)).toEqual([
+      '▶ 15 min · Example task A',
+      '▶ 15 min · Example task B',
+      '▶ 15 min · Example task C',
+      "Today's list",
+    ])
+    expect(fits(backlog)).toBe(true)
+    const started = await sendAt(
+      TUESDAY,
+      backlog.buttons?.[0]?.[0]?.command.replace('/todo ', '') ?? '',
+    )
+    expect(started.text).toContain('On it with you: **Example task A**, 15 min.')
+    // Started from the Backlog, it stays there.
+    const b = await boardNow(TUESDAY)
+    expect(b.tasks.find((t) => t.title === 'Example task A')?.day).toBeNull()
+
+    // An old button's command still answers: Not now on today's next pick.
+    const skipped = await sendAt(TUESDAY, `skip ${b.next[0] ?? ''}`)
+    expect(skipped.text).toMatch(/^Okay, later\./)
+  })
+
+  it("adds no copy of an open task from /todo add or a photo's list, and names it (#1095)", async () => {
+    await send('add Example task 15m #home')
+    const again = await send('add example   TASK tomorrow')
+    expect(again.text).toBe('Already on the list: 🩷 **Example task** (15 min, home).')
+    vi.mocked(suggestionById).mockResolvedValue({
+      id: SUGGESTION,
+      at: NOW.toISOString(),
+      summary: 'A synthetic desk.',
+      tips: [],
+      tasks: [
+        { title: 'Example task', minutes: 10, areaId: null },
+        { title: 'Example task 2', minutes: 5, areaId: null },
+      ],
+      addedAt: null,
+    })
+    const photo = await send(`addphoto ${SUGGESTION}`)
+    expect(photo.text).toBe('Added 1 task. **Example task** is already on the list.')
+    expect((await boardNow()).tasks.map((t) => [t.title, t.minutes])).toEqual([
+      ['Example task', 15],
+      ['Example task 2', 5],
+    ])
   })
 
   it('adds to the shopping list in one line, then lists it with a tick button per line', async () => {

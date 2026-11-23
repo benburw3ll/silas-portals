@@ -24,20 +24,20 @@ export const tasks = sqliteTable(
     title: text('title').notNull(),
     /** Null: in no area ("Anywhere"). Cleared when its area is deleted. */
     areaId: text('area_id'),
+    /** The room it is in (todo_rooms); null for none. Cleared when its room is removed. */
+    roomId: text('room_id'),
     minutes: integer('minutes'),
     note: text('note').notNull().default(''),
     repeatDays: integer('repeat_days'),
-    /** Resting until this owner day (YYYY-MM-DD). */
-    notBefore: text('not_before'),
+    /**
+     * The owner day (YYYY-MM-DD) it is planned for; null is the Backlog (ADR-0055). An open task
+     * whose day has passed is carried: read, never written.
+     */
+    day: text('day'),
     /** 'open', 'done' or 'dropped' (taken off the list, kept for the history). */
     status: text('status').notNull(),
-    /** The owner day of the last "Not now", and how many there were that day. */
+    /** The owner day of the last "Not now": it goes last in today's order for the rest of it. */
     notNowOn: text('not_now_on'),
-    notNowCount: integer('not_now_count').notNull().default(0),
-    /** On how many different days it was put off. */
-    skipDays: integer('skip_days').notNull().default(0),
-    /** 1 once put off on three different days: on the Stuck shelf. */
-    stuck: integer('stuck').notNull().default(0),
     /** 'widget', 'silas', 'telegram' or 'photo'. */
     source: text('source').notNull(),
     createdAt: text('created_at').notNull(),
@@ -46,8 +46,30 @@ export const tasks = sqliteTable(
     /** When it was dropped; null unless its status is 'dropped'. */
     droppedAt: text('dropped_at'),
   },
-  (t) => [index('todo_tasks_status').on(t.status)],
+  (t) => [
+    index('todo_tasks_status').on(t.status),
+    index('todo_tasks_day').on(t.day),
+    index('todo_tasks_room').on(t.roomId),
+  ],
 )
+
+/**
+ * The rooms of the owner's home (ADR-0055, point 8), in the owner's order: set up once by the
+ * owner's own list (todo.setRooms). Never a room's name in code, tests or logs.
+ */
+export const rooms = sqliteTable('todo_rooms', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  sort: integer('sort').notNull(),
+  /**
+   * When todo.quietRoom last started for it: once per quiet spell, so it may start again only
+   * after a task was done in it since. Null while it never did.
+   */
+  cuedAt: text('cued_at'),
+  /** When it was set up: a room's quiet days count from here until a task is done in it. */
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
 
 /** Every timed block, work or break. Kept after its task is deleted: it is what patterns read. */
 export const sessions = sqliteTable(
@@ -83,11 +105,9 @@ export const sessions = sqliteTable(
   (t) => [index('todo_sessions_day').on(t.day)],
 )
 
-/** One row per owner day the rotation touched: today's lanes and the close-out. */
+/** One row per owner day the owner closed out ("Done for today"). */
 export const days = sqliteTable('todo_days', {
   day: text('day').primaryKey(),
-  /** JSON array of area ids, or null when the rotation picks. */
-  lanes: text('lanes'),
   closedAt: text('closed_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
@@ -158,6 +178,8 @@ export const settings = sqliteTable('todo_settings', {
   chime: integer('chime').notNull(),
   /** Null: never offer to close out. */
   dayCap: integer('day_cap'),
+  /** A room with nothing done in it for this many days is quiet. */
+  roomQuietDays: integer('room_quiet_days').notNull().default(14),
   /** JSON array of { kind, until }. */
   muted: text('muted').notNull().default('[]'),
   createdAt: text('created_at').notNull(),
