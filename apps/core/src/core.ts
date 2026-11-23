@@ -7,9 +7,8 @@ import { WebSocketServer } from 'ws'
 import { CapsStore } from './ai/caps.ts'
 import type { AiService } from './ai/service.ts'
 import { CORE_ALERTS } from './alerts/core-alerts.ts'
-import { AlertService, alertsJob } from './alerts/service.ts'
+import { AlertService } from './alerts/service.ts'
 import { AUTOMATION_ALERT, AUTOMATION_STOPPED, AutomationEngine } from './automations/engine.ts'
-import { wantsOf } from './masters/masters.ts'
 import { QuietCheck, QuietSwitch } from './coach/quiet.ts'
 import { NudgeEngine, nudgeAlerts } from './nudges/engine.ts'
 import { NudgeOwnerActions } from './nudges/owner-actions.ts'
@@ -43,42 +42,38 @@ import { createTelegram, createTelegramClient } from './telegram/setup.ts'
 import { TelegramStore } from './telegram/store.ts'
 import type { TokenRegistry } from './auth/tokens.ts'
 import { recordBuildStart, type BuildStart } from './build-start.ts'
-import { aliveJob, BACK_ALERT, readAlive, sayBack, writeAlive } from './telegram/back.ts'
+import { BACK_ALERT, readAlive, sayBack, writeAlive } from './telegram/back.ts'
 import type { Config } from './config.ts'
 import { removeCoreFile, writeCoreFile } from './core-file.ts'
-import { DailySummary } from './daily/summary.ts'
+import type { DailySummary } from './daily/summary.ts'
 import { exists } from './backup/format.ts'
 import { RESTORE_INTERRUPTED } from './backup/restore.ts'
 import { openDatabase, type Db } from './db/client.ts'
 import { EventBus } from './events/bus.ts'
-import { Delivery } from './events/delivery.ts'
 import { lockHome, type HomeLock } from './home-lock.ts'
 import { createApp } from './http/app.ts'
 import { BROWSER_PROTOCOL } from './http/routes/browser.ts'
 import { EVENTS_PROTOCOL } from './http/routes/events.ts'
-import { coreJobs } from './jobs/core-jobs.ts'
-import { Scheduler } from './jobs/scheduler.ts'
+import type { Scheduler } from './jobs/scheduler.ts'
 import { publishScene, scenePortals, watchScene } from './layout/scene.ts'
 import { standIns } from './plugins/stand-ins.ts'
 import { createLogger, flushLogger, type Logger } from './log.ts'
 import { adoptLegacyHome, legacyLines, type Keyring } from './ops/legacy-home.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { BlobService } from './plugins/blobs.ts'
-import { ExportService } from './plugins/exports.ts'
-import { readPortalFolders } from './plugins/folders.ts'
-import { CallAudit } from './plugins/audit.ts'
-import { PluginHost } from './plugins/host.ts'
-import { LoopbackService, openInBrowser, type UrlOpener } from './plugins/loopback.ts'
+import type { PluginHost } from './plugins/host.ts'
+import type { UrlOpener } from './plugins/loopback.ts'
 import type { ProfileStore } from './profile/store.ts'
-import { PLUGINS, WIDGET_IDS } from './plugins/plugins.gen.ts'
-import { listensTargets, PluginRegistry, usesTargets } from './plugins/registry.ts'
-import { PortalSwitches, watchSwitches } from './plugins/switches.ts'
+import { PLUGINS } from './plugins/plugins.gen.ts'
+import { PluginRegistry } from './plugins/registry.ts'
+import type { PortalSwitches } from './plugins/switches.ts'
 import { Scrubber } from './secrets/scrubber.ts'
 import type { SecretStore } from './secrets/store.ts'
 import { clockTime } from './time.ts'
 import { API_VERSION, APP_VERSION, BUILD, DEV_BUILD, type BuildInfo } from './version.ts'
 import { wireAi } from './wire/ai.ts'
 import { wireBrowser, type BrowserWiring } from './wire/browser.ts'
+import { wirePlugins, type PluginsWiring } from './wire/plugins.ts'
 import { wireStorage, type Stores } from './wire/storage.ts'
 
 /** Incoming event-socket messages are small subscribe/unsubscribe requests. */
@@ -214,7 +209,6 @@ async function startLocked(
   let telegramClient: TelegramClient
   let alerts: AlertService
   let daily: DailySummary
-  let audit: CallAudit
   let browser: BrowserWiring
   let automations: AutomationEngine
   let nudgeEngine: NudgeEngine
@@ -229,32 +223,12 @@ async function startLocked(
   let findings: FindingsStore
   let confirms: ConfirmService
   let telegramStore: TelegramStore
-  let switches: PortalSwitches
-  let switchedOn: ReadonlySet<string>
-  let registry: PluginRegistry
-  let pluginIds: string[]
+  let portals: PluginsWiring
   try {
-    // Only the portals switched on in this home run (#201). An off one's migrations wait too:
-    // its tables stay as they are until it's switched on, and that start migrates them.
-    switches = new PortalSwitches(db, compiled, config.devPlugins)
-    // Read once: the registry and the services (ADR-0034) follow the same switches.
-    const states = await switches.list()
-    const onIds = new Set(states.filter((s) => s.on).map((s) => s.id))
-    const on = compiled.filter((p) => onIds.has(p.manifest.id))
-    // A service starts only for a portal the home's own switch turned on, never one
-    // SILAS_DEV_PLUGINS alone did.
-    switchedOn = new Set(states.filter((s) => s.chosen === true).map((s) => s.id))
-    registry = new PluginRegistry(
-      on,
-      compiled.filter((p) => !on.includes(p)),
-    )
-    pluginIds = registry.plugins.map((p) => p.manifest.id)
+    portals = await wirePlugins(base, compiled)
+    const { registry, audit } = portals
     stores = await wireStorage(base, registry)
-    const { profile, timeZone, logs, assistantStore, masters, masterKey, secrets, tokens, layout } =
-      stores
-    audit = new CallAudit(db)
-    scheduler = new Scheduler({ db, log, scrubber, timeZone })
-
+    const { profile, timeZone, assistantStore, masters, secrets, tokens, layout } = stores
     browser = await wireBrowser(base, { tokens, registry, audit })
 
     ai = wireAi(base, stores)
@@ -321,115 +295,93 @@ async function startLocked(
     const desktop = desktopTools({
       store: () => layout,
       plugins: () => registry.plugins,
-      widgets: opts.widgets ?? WIDGET_IDS,
+      widgets: portals.widgets,
       publish: (scene) => {
         publishScene(bus, scene, new Date())
       },
       log,
     })
-    plugins = new PluginHost(registry, {
-      bus,
-      log,
-      ai,
-      profile: () => profile.get(),
-      home: config.home,
-      db: db.plugins,
-      exports: new ExportService({
-        folders: () => profile.exportFolders(),
-        portalFolder: async (id) => (await readPortalFolders(db))[id] ?? null,
+    // The actions that are no portal's: Silas's own, then the owner's lock rules.
+    const extraActions = [
+      new AssistantActions({
+        store: assistantStore,
+        assistant: () => assistant,
+        proposals,
+        desktop,
+        // Silas reads back every portal's days (#1000); the summary is made below.
+        days: {
+          daily: () => daily,
+          off: () =>
+            new Map(
+              compiled
+                .filter((p) => !registry.plugins.includes(p))
+                .map((p) => [p.manifest.id, p.manifest.name]),
+            ),
+          log,
+        },
+        ruleChanges: { confirms, log },
+        nudgeStats: new NudgeStatsReader({ db, timeZone }),
+        // Read and switched by asking Silas (#292); both are made below, read at call time.
+        automations: {
+          engine: () => automations,
+          mayFor: (name) => plugins.mayFor(name),
+          // What an automation may name (#291), as the hub's route reads it.
+          catalog: () =>
+            new CatalogService({
+              registry,
+              statuses: () => assistant.portals.all(),
+              mayFor: (name) => plugins.mayFor(name),
+              engine: automations,
+            }).catalog(),
+          changes: { confirms, deps: automationChanges },
+        },
+        // Reads only (#671): the tools file a proposal and never reach the masters' writes.
+        lightRules: {
+          plugins: () => registry.plugins,
+          quietHours: async () => (await nudgeSettings.get()).quietHours,
+          // Read at call time, after `lightKinds` below exists.
+          lights: () => lightKinds(),
+          lock: lockState,
+          nudges: () =>
+            nudgeViews({
+              db,
+              plugins: () => registry.plugins,
+              masters: {
+                refresh: () => masters.refresh(),
+                values: (id) => masters.values(id),
+              },
+              timeZone,
+            }),
+          pending: () => proposals.pending(),
+        },
+      }),
+      // The owner's lock-rule actions from a portal's window (ADR-0037 decision 2).
+      new NudgeOwnerActions({
+        plugins: () => registry.plugins,
+        masters: {
+          update: (plugin, patch) => masters.update(plugin, patch),
+          clearLight: (light) => masters.clearLight(light),
+          setBack: (light, minutes) => masters.setBack(light, minutes),
+        },
+        quietHours: async () => (await nudgeSettings.get()).quietHours,
+        // Read at call time, after `lightKinds` below exists: the same read the approval makes.
+        lights: () => lightKinds(),
+        lock: lockState,
         log,
       }),
-      secrets,
-      blobs: new BlobService({ dir: paths.blobs, log }),
-      loopback: new LoopbackService({ log, open: opts.openUrl ?? openInBrowser }),
+    ]
+    const hosted = portals.host({
+      stores,
+      ai,
       browser: browser.source,
       alerts,
       proposals,
       // ctx.nudges (#525): the one engine, made below, read when a portal starts a nudge.
       nudges: () => nudgeEngine,
-      extraActions: [
-        new AssistantActions({
-          store: assistantStore,
-          assistant: () => assistant,
-          proposals,
-          desktop,
-          // Silas reads back every portal's days (#1000); the summary is made below.
-          days: {
-            daily: () => daily,
-            off: () =>
-              new Map(
-                compiled
-                  .filter((p) => !registry.plugins.includes(p))
-                  .map((p) => [p.manifest.id, p.manifest.name]),
-              ),
-            log,
-          },
-          ruleChanges: { confirms, log },
-          nudgeStats: new NudgeStatsReader({ db, timeZone }),
-          // Read and switched by asking Silas (#292); both are made below, read at call time.
-          automations: {
-            engine: () => automations,
-            mayFor: (name) => plugins.mayFor(name),
-            // What an automation may name (#291), as the hub's route reads it.
-            catalog: () =>
-              new CatalogService({
-                registry,
-                statuses: () => assistant.portals.all(),
-                mayFor: (name) => plugins.mayFor(name),
-                engine: automations,
-              }).catalog(),
-            changes: { confirms, deps: automationChanges },
-          },
-          // Reads only (#671): the tools file a proposal and never reach the masters' writes.
-          lightRules: {
-            plugins: () => registry.plugins,
-            quietHours: async () => (await nudgeSettings.get()).quietHours,
-            // Read at call time, after `lightKinds` below exists.
-            lights: () => lightKinds(),
-            lock: lockState,
-            nudges: () =>
-              nudgeViews({
-                db,
-                plugins: () => registry.plugins,
-                masters: {
-                  refresh: () => masters.refresh(),
-                  values: (id) => masters.values(id),
-                },
-                timeZone,
-              }),
-            pending: () => proposals.pending(),
-          },
-        }),
-        // The owner's lock-rule actions from a portal's window (ADR-0037 decision 2).
-        new NudgeOwnerActions({
-          plugins: () => registry.plugins,
-          masters: {
-            update: (plugin, patch) => masters.update(plugin, patch),
-            clearLight: (light) => masters.clearLight(light),
-            setBack: (light, minutes) => masters.setBack(light, minutes),
-          },
-          quietHours: async () => (await nudgeSettings.get()).quietHours,
-          // Read at call time, after `lightKinds` below exists: the same read the approval makes.
-          lights: () => lightKinds(),
-          lock: lockState,
-          log,
-        }),
-      ],
-      audit,
-      // Read afresh for each call, like the assistant does per message (ADR-0025).
-      // Core's action a portal names (ADR-0037) reads it from that portal's master.
-      ownerMay: async (action, portal) => {
-        await masters.refresh()
-        return masters.values(portal ?? ownerOf(action)).may[action]
-      },
-      // A portal's own wants (#683), read afresh like `may`, so the hub's change shows next call.
-      ownerWants: async (portal) => {
-        await masters.refresh()
-        const master = registry.plugins.find((p) => p.manifest.id === portal)?.manifest.master
-        return wantsOf(master, masters.values(portal))
-      },
+      extraActions,
     })
-    daily = new DailySummary({ db, host: plugins, log, timeZone, bus })
+    plugins = hosted.host
+    daily = hosted.daily
     // Automations (#109): defaults upserted and events followed once delivery starts, below.
     automations = new AutomationEngine({
       db,
@@ -595,82 +547,43 @@ async function startLocked(
       plans,
     })
 
-    const own = [
-      ...coreJobs({
+    scheduler = await portals.jobs({
+      host: plugins,
+      daily,
+      stores,
+      automations,
+      nudges: nudgeEngine,
+      proposals,
+      trust,
+      // One question for a portal gone quiet (#513), off until the owner switches it on.
+      quiet: new QuietCheck({
         db,
-        paths,
-        key: masterKey,
+        host: plugins,
         log,
-        daily,
-        audit,
-        automations,
-        logs,
-        proposals,
-        nudges: nudgeEngine,
-        trust,
-        // One question for a portal gone quiet (#513), off until the owner switches it on.
-        quiet: new QuietCheck({
-          db,
-          host: plugins,
-          log,
-          timeZone,
-          switch: new QuietSwitch(db),
-          file: (input) => proposals.propose(input, 'core'),
-        }),
+        timeZone,
+        switch: new QuietSwitch(db),
+        file: (input) => proposals.propose(input, 'core'),
       }),
-      aliveJob({ db, plugins: pluginIds }),
-      alertsJob(alerts),
-    ]
-    for (const job of [...own, ...plugins.jobs()]) await scheduler.add(job)
+      alerts,
+    })
   } catch (err) {
     db.close()
     throw err
   }
-  log.info(
-    {
-      plugins: pluginIds,
-      off: compiled.map((p) => p.manifest.id).filter((id) => !pluginIds.includes(id)),
-      actions: registry.actions.length,
-      jobs: registry.jobs.length,
-    },
-    'plugins loaded',
-  )
-  // Listeners get other portals' events after emit returns (ADR-0026, #156). A `listens` target
-  // that doesn't run here is logged once; core still starts.
-  const delivery = new Delivery({
-    bus,
-    log,
-    retained: (topic) => registry.event(topic)?.retain ?? false,
-  })
-  for (const listener of plugins.listeners()) delivery.subscribe(listener)
+  const delivery = portals.deliver(plugins)
   nudgeEngine.start()
   // A failure here leaves automations stopped (none run, the safe side); core still starts.
   await automations.start(delivery).catch((err: unknown) => {
     log.error({ error: err instanceof Error ? err.name : typeof err }, "automations didn't start")
   })
-  const known = listensTargets(compiled)
-  for (const { plugin, topic, problem } of listensTargets(registry.plugins)) {
-    if (problem === 'alias') continue // resolved; `pnpm check` warns about it
-    const unknown = known.some((t) => t.topic === topic && t.problem === 'unknown')
-    log.warn(
-      { plugin, topic },
-      unknown ? 'listens to an unknown event' : 'listens to an off portal',
-    )
-  }
-  // A `uses` target that doesn't run here is logged once; a call to it answers `portal_off`.
-  const knownUses = usesTargets(compiled)
-  for (const { plugin, action, problem } of usesTargets(registry.plugins)) {
-    if (problem === 'alias') continue // resolved; `pnpm check` warns about it
-    const unknown = knownUses.some((t) => t.action === action && t.problem === 'unknown')
-    log.warn({ plugin, action }, unknown ? 'uses an unknown action' : 'uses an off portal')
-  }
+  portals.warnAbsent()
 
   let port = 0
   const startedAt = Date.now()
   // Dev homes only (config refuses the variable on the real one): listings, never plugins (#395).
   const stands = standIns(
     config.syntheticPortals,
-    new Set(pluginIds),
+    new Set(portals.pluginIds),
     new Set(compiled.map((p) => p.manifest.id)),
   )
   const standInIds = stands.map((s) => s.id)
@@ -687,7 +600,7 @@ async function startLocked(
     log,
     tokens: stores.tokens,
     host: plugins,
-    widgets: opts.widgets ?? WIDGET_IDS,
+    widgets: portals.widgets,
     standIns: stands,
     bus,
     scheduler,
@@ -703,13 +616,13 @@ async function startLocked(
     masters: stores.masters,
     nudges: { settings: nudgeSettings, db, timeZone: () => stores.profile.timeZone() },
     daily,
-    audit,
+    audit: portals.audit,
     automations,
     proposals,
     quiet: new QuietSwitch(db),
     confirms,
     findings,
-    switches,
+    switches: portals.switches,
     allowedOrigins: config.allowedOrigins,
     port: () => port,
     startedAt,
@@ -745,7 +658,7 @@ async function startLocked(
   // How long core was down: the last record before this start writes its own (#195).
   const now = new Date()
   const previousAlive = await readAlive(db).catch(() => null)
-  const alive = () => writeAlive(db, { at: new Date().toISOString(), plugins: pluginIds })
+  const alive = () => writeAlive(db, { at: new Date().toISOString(), plugins: portals.pluginIds })
   await alive().catch((err: unknown) => {
     log.warn({ err }, "couldn't note that core is alive")
   })
@@ -757,7 +670,7 @@ async function startLocked(
     name: () => stores.assistantStore.get().name,
     build,
     previous: previousAlive,
-    plugins: pluginIds,
+    plugins: portals.pluginIds,
     now,
     alerts: alerts.forOwner('core'),
     telegram,
@@ -773,7 +686,7 @@ async function startLocked(
     store: telegramStore,
     bot: { key: config.telegramKey, client: config.telegramClient },
     name: assistant.store.updatedAt === null ? null : assistant.store.get().name,
-    plugins: registry.plugins,
+    plugins: portals.registry.plugins,
     dev: config.devPlugins || (opts.build ?? BUILD).id === DEV_BUILD.id,
     telegram,
     log,
@@ -791,19 +704,7 @@ async function startLocked(
   })
   log.info({ port, version: APP_VERSION, apiVersion: API_VERSION }, 'core listening')
 
-  // A switch changed while core runs (the hub, the CLI): restart, so every door and the shell's
-  // widget windows follow it.
-  const unwatch = watchSwitches({
-    switches,
-    running: new Set(pluginIds),
-    everyMs: opts.switchWatch?.everyMs ?? 1_000,
-    settleMs: opts.switchWatch?.settleMs ?? config.switchSettleMs,
-    log,
-    onChange: () => {
-      log.info({}, 'portals switched on or off: core restarts to apply them')
-      opts.onRestart?.('portals switched')
-    },
-  })
+  const unwatch = portals.watch()
   // The desktop scene (#387, ADR-0030): its settings go out as retained state. No change to them
   // restarts core: the scene is the only mode (ADR-0039).
   // A link made or undone by the CLI while core runs: restart, so the token registry knows it.
@@ -811,7 +712,7 @@ async function startLocked(
   const unwatchScene = watchScene({
     store: stores.layout,
     bus,
-    portals: () => [...scenePortals(registry.plugins, opts.widgets ?? WIDGET_IDS), ...standInIds],
+    portals: () => [...scenePortals(portals.registry.plugins, portals.widgets), ...standInIds],
     everyMs: opts.switchWatch?.everyMs ?? 1_000,
     now: () => new Date(),
     log,
@@ -820,7 +721,7 @@ async function startLocked(
   // Portal services (ADR-0034), once core is up: only for a running portal the home's own switch
   // turned on. Not awaited: a slow or failing start never holds core up, and one that throws
   // leaves its portal failing.
-  const servicesStarted = plugins.startServices(switchedOn)
+  const servicesStarted = plugins.startServices(portals.switchedOn)
 
   let stopping: Promise<void> | undefined
   const stop = (reason: string): Promise<void> => {
@@ -886,7 +787,7 @@ async function startLocked(
     telegram,
     alerts,
     proposals,
-    switches,
+    switches: portals.switches,
     build,
     back,
     menu,
