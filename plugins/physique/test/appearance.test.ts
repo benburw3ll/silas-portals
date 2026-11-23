@@ -28,7 +28,12 @@ const ON = {
 const verdict = (over: Record<string, unknown> = {}) => ({
   scores: { hair: 6.4, facial_hair: 12, skin: 8, clothes_fit: 7, posture: 0, overall: 7.2 },
   notes: ['Synthetic note one', 'Synthetic note two', 'three', 'four', 'five'],
-  do_next: ['Synthetic item A', 'Synthetic item B', 'Synthetic item C', 'Synthetic item D'],
+  do_next: [
+    { item: 'Synthetic item A', youtube_search: 'synthetic how-to (A)' },
+    { item: 'Synthetic item B', youtube_search: '' },
+    { item: 'Synthetic item C', youtube_search: '' },
+    { item: 'Synthetic item D', youtube_search: 'd' },
+  ],
   previous: [],
   ...over,
 })
@@ -311,7 +316,7 @@ describe('the appearance check judged (#687)', () => {
         'Hair 6 · Facial hair 10 · Skin 8 · Clothes fit 7 · Posture 1',
         '',
         '**Do next**',
-        '- Synthetic item A',
+        '- Synthetic item A · [▶ how-to videos](https://www.youtube.com/results?search_query=synthetic+how-to+A)',
         '- Synthetic item B',
         '- Synthetic item C',
       ].join('\n'),
@@ -319,6 +324,28 @@ describe('the appearance check judged (#687)', () => {
     const [row] = await h.rows()
     expect(JSON.parse(row?.notes ?? '[]')).toHaveLength(4)
     expect(row?.judgedAt).not.toBeNull()
+
+    // Silas reads what the judge saw and said, never the photo, with no AI call.
+    const read = (await h.call('physique.appearanceChecks', {}, at('2026-11-26', '17:00'))) as {
+      checks: Record<string, unknown>[]
+    }
+    expect(h.requests).toHaveLength(1)
+    expect(read.checks).toHaveLength(1)
+    expect(read.checks[0]).toMatchObject({
+      weekOf: MONDAY,
+      answeredOn: '2026-11-26',
+      scores: { overall: 7, clothes_fit: 7 },
+      notes: ['Synthetic note one', 'Synthetic note two', 'three', 'four'],
+      doNext: [
+        {
+          item: 'Synthetic item A',
+          youtube: 'https://www.youtube.com/results?search_query=synthetic+how-to+A',
+        },
+        { item: 'Synthetic item B', youtube: null },
+        { item: 'Synthetic item C', youtube: null },
+      ],
+    })
+    expect(JSON.stringify(read)).not.toContain('appearance/')
 
     next = {
       previous: [
@@ -340,7 +367,7 @@ describe('the appearance check judged (#687)', () => {
       ].join('\n'),
     )
     // No score, note or item reaches a log line.
-    for (const secret of ['Synthetic', '7.2', 'note one']) {
+    for (const secret of ['Synthetic', 'synthetic', '7.2', 'note one']) {
       expect(h.lines.join('\n')).not.toContain(secret)
     }
   })

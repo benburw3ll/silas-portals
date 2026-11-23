@@ -28,7 +28,7 @@ All three end in `Assistant.ask()` in `assistant/assistant.ts`. It checks the da
 
 `touchedPortals()` in `assistant/select.ts` picks the portals a message is about, once, before the first round:
 
-1. **Named:** `namedPortals()` looks for each portal's name, id and keywords, through one typo ("ligfhts" is lights), and for terms from the owner's data, such as a room, matched exactly. A reply that names nothing takes the names in the message it quotes.
+1. **Named:** `namedPortals()` looks for each portal's name, id and keywords, through one typo ("ligfhts" is lights), and for terms from the owner's data, such as a room, matched exactly. A reply that names nothing takes the names in the message it quotes. A reply to a message chat memory still keeps (a portal's alert or reply under two hours old, or one of Silas's answers) also takes that message's portals first, whatever its own words name: `ChatMemory.quotedFrom()` finds it by the quote's first words (`isQuoteOf()`, no AI).
 2. **A follow-up:** naming none within 10 minutes of the last turn keeps that turn's portals.
 3. **The router:** only a message with neither gets one small call to the cheapest model (`aiRouter()`), under the AI caps.
 

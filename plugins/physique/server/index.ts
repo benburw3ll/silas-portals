@@ -25,6 +25,9 @@ import {
   addCheckin,
   addInspiration,
   appearanceChecked,
+  appearanceChecks,
+  APPEARANCE_CHECKS_DEFAULT,
+  APPEARANCE_CHECKS_MAX,
   AppearancePrevious,
   APPEARANCE_STATES,
   archiveInspiration,
@@ -46,6 +49,7 @@ import {
   setPrompt,
   setProgressAuto,
   updated,
+  youtubeSearch,
   type AppearanceState,
   type Checkin,
   type Dashboard,
@@ -233,10 +237,13 @@ const PREVIOUS_MARKS: Record<string, string> = { done: '✅', not_done: '❌', c
 
 /**
  * A judged appearance check as Telegram Markdown (#687): the overall out of 10, the categories on
- * one line, "Do next" and, when there were items last time, "Last time" with each one's state.
- * Never logged.
+ * one line, "Do next" with each item's YouTube how-to search when the judge gave one, and, when
+ * there were items last time, "Last time" with each one's state. Never logged.
  */
-export function appearanceText(row: Pick<AppearanceRow, 'scores' | 'doNext' | 'previous'>): string {
+export function appearanceText(
+  row: Pick<AppearanceRow, 'scores' | 'doNext' | 'previous'> &
+    Partial<Pick<AppearanceRow, 'watch'>>,
+): string {
   const scores = (parseJson(row.scores) ?? {}) as Record<string, unknown>
   const num = (k: string) => (typeof scores[k] === 'number' ? String(scores[k]) : '--')
   const doNext = parseJson(row.doNext)
@@ -246,7 +253,13 @@ export function appearanceText(row: Pick<AppearanceRow, 'scores' | 'doNext' | 'p
     APPEARANCE_CATEGORIES.map(([k, label]) => `${label} ${num(k)}`).join(' · '),
   ]
   if (Array.isArray(doNext) && doNext.length > 0) {
-    lines.push('', '**Do next**', ...doNext.map((d) => `- ${plainText(String(d))}`))
+    const watch = parseJson(row.watch ?? null)
+    const link = (i: number) => {
+      const words: unknown = Array.isArray(watch) ? (watch as unknown[])[i] : undefined
+      const url = typeof words === 'string' ? youtubeSearch(words) : null
+      return url === null ? '' : ` · [▶ how-to videos](${url})`
+    }
+    lines.push('', '**Do next**', ...doNext.map((d, i) => `- ${plainText(String(d))}${link(i)}`))
   }
   if (Array.isArray(previous) && previous.length > 0) {
     lines.push(
@@ -599,6 +612,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
           scores: JSON.stringify(result.scores),
           notes: JSON.stringify(result.notes),
           doNext: JSON.stringify(result.doNext),
+          watch: JSON.stringify(result.watch),
           previous: JSON.stringify(result.previous),
           judgedAt: ctx.now().toISOString(),
           model: result.model,
@@ -1214,6 +1228,54 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
           doNext: strings(parseJson(row.doNext)).length,
           model: row.model ?? '',
           usd,
+        }
+      }),
+
+      // What the judge saw and said, for Silas (a reply under the check asks about it): never the
+      // photo, and no AI call.
+      implement(appearanceChecks, async ({ limit }, ctx) => {
+        const n = Math.max(
+          1,
+          Math.min(APPEARANCE_CHECKS_MAX, Number(limit) || APPEARANCE_CHECKS_DEFAULT),
+        )
+        const rows = await ctx.db
+          .select()
+          .from(appearance)
+          .where(isNotNull(appearance.judgedAt))
+          .orderBy(desc(appearance.id))
+          .limit(n)
+        const wants = await ctx.wants()
+        return {
+          ok: true as const,
+          on: wants.appearanceCheck === true,
+          checks: rows.map((r) => {
+            const scores = parseJson(r.scores)
+            const watch = parseJson(r.watch)
+            const previous = parseJson(r.previous)
+            return {
+              weekOf: mondayOf(r.week),
+              answeredOn: r.answeredAt === null ? null : ctx.dayOf(new Date(r.answeredAt)),
+              scores:
+                scores !== null && typeof scores === 'object' && !Array.isArray(scores)
+                  ? Object.fromEntries(
+                      Object.entries(scores).filter(
+                        (e): e is [string, number] => typeof e[1] === 'number',
+                      ),
+                    )
+                  : {},
+              notes: strings(parseJson(r.notes)),
+              doNext: strings(parseJson(r.doNext)).map((item, i) => {
+                const words = Array.isArray(watch) ? (watch as unknown[])[i] : undefined
+                return { item, youtube: typeof words === 'string' ? youtubeSearch(words) : null }
+              }),
+              previous: Array.isArray(previous)
+                ? (previous as unknown[]).flatMap((p) => {
+                    const parsed = AppearancePrevious.safeParse(p)
+                    return parsed.success ? [parsed.data] : []
+                  })
+                : [],
+            }
+          }),
         }
       }),
 

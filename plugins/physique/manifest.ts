@@ -19,7 +19,16 @@ export const manifest = defineManifest({
   // Its own line view (#942): the trend in numbers on the console's tile and the Portals page,
   // falling back to the daily line's words before there is a trend.
   scene: { glyph: 'frame', glance: [{ id: 'line', label: 'Body trend', shape: 'line' }] },
-  keywords: ['progress photo', 'body', 'inspiration', 'pose', 'progress', 'body change'],
+  keywords: [
+    'progress photo',
+    'body',
+    'inspiration',
+    'pose',
+    'progress',
+    'body change',
+    'appearance',
+    'grooming',
+  ],
   // Weight's history, for each week's average weight in body change over time (#942), through
   // core only; when Weight is off, the check-ins' own weights are used.
   uses: ['weight.history'],
@@ -32,6 +41,7 @@ export const manifest = defineManifest({
         'Check-ins: progress photos, an optional weight, a note, and scores by category once judged.',
         'Weekly progress: each week’s average weight and newest scores, and the 1, 4 and 12-week changes.',
         'A weekly read of what changed in the photos against earlier check-ins, at most one a week.',
+        'Appearance checks: scores, what the judge saw, what to do next with a YouTube how-to search.',
       ],
     },
     wants: z.object({

@@ -90,6 +90,11 @@ export const appearance = sqliteTable('physique_appearance', {
   scores: text('scores'),
   notes: text('notes'),
   doNext: text('do_next'),
+  /**
+   * The judge's YouTube search words for each do_next item, in its order ("" for none), as JSON;
+   * null on a check judged before they were asked for.
+   */
+  watch: text('watch'),
   previous: text('previous'),
   judgedAt: text('judged_at'),
   model: text('model'),

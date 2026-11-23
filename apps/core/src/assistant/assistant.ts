@@ -548,7 +548,8 @@ export class Assistant {
   }
 
   /**
-   * The portals a message touches (select.ts): named in it or in the message it replies to, left
+   * The portals a message touches (select.ts): named in it or in the message it replies to, the
+   * portal that sent the message it replies to (with whatever it names), left
    * by the chat's last turn under RECENT_MS ago (with those of the portals that sent something
    * since, #208), or picked by the router. Once per message.
    */
@@ -566,9 +567,14 @@ export class Assistant {
     const earlier = [opts.attached, opts.quoted].filter((s) => s !== undefined)
     const quoted = earlier.length === 0 ? undefined : earlier.join('\n')
     const said = quoted === undefined ? text : `${quoted}\n${text}`
+    // The portal that sent the quoted message (an alert, a portal's reply) keeps it, whatever the
+    // words name.
+    const quotedFrom =
+      opts.quoted === undefined ? [] : await this.#memory.quotedFrom(channel, chat, opts.quoted, at)
     return await touchedPortals({
       text,
       ...(quoted === undefined ? {} : { quoted }),
+      quotedFrom,
       portals,
       terms: await this.#terms.get(),
       recent: await this.#memory.followUp(channel, chat, at, RECENT_MS),

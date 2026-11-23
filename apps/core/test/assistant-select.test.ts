@@ -92,6 +92,14 @@ async function setup(respond: FakeResponder) {
   return { app, turns, routerCalls, toolsOf, ask }
 }
 
+/** A Telegram reply: the owner's words under the message they quote. */
+const ask2 = (
+  app: Awaited<ReturnType<typeof testApp>>,
+  chat: string,
+  text: string,
+  quoted: string,
+) => app.assistant.ask('telegram', chat, text, AbortSignal.timeout(10_000), { quoted })
+
 const at = (ms: number) => {
   vi.setSystemTime(new Date(T0.getTime() + ms))
 }
@@ -368,6 +376,39 @@ describe('plain words and an alert’s portal (#1116)', () => {
     })
     at(50 * MINUTE)
     expect((await ask('quiet', 'and again')).portalReason).toBe('router-none')
+  })
+
+  it('keeps the portal whose message a reply quotes, beside the one its words name', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    at(0)
+    const { app } = await setup(fake(() => []))
+    // A portal command's reply, as dispatch notes it, with Markdown the owner never saw.
+    await app.assistant.noteSent('telegram', 'chat', {
+      kind: 'reply',
+      portal: 'habits',
+      about: '/habits',
+      text: 'Example check: **5/10**\nPart one 5 · Part two 4\n\n**Do next**\n- Try [the example](https://example.com/x) first.',
+    })
+    at(20 * MINUTE)
+    const quoted =
+      'Example check: 5/10\nPart one 5 · Part two 4\n\nDo next\n• Try the example first.'
+    // The words name Meals; the quoted message was Habits': both, Habits first.
+    expect(await ask2(app, 'chat', 'why are my meals bad', quoted)).toMatchObject({
+      portals: ['habits', 'meals'],
+      portalReason: 'named',
+    })
+    // A quote of no kept message adds nothing, and a quote too short to tell matches none.
+    expect(
+      await ask2(app, 'chat', 'why are my meals bad', 'Something else entirely here'),
+    ).toMatchObject({
+      portals: ['meals'],
+    })
+    expect(await ask2(app, 'chat', 'meals?', 'Example check')).toMatchObject({ portals: ['meals'] })
+    // Past the note's two hours it is no guide.
+    at(3 * 60 * MINUTE)
+    expect(await ask2(app, 'chat', 'why are my meals bad', quoted)).toMatchObject({
+      portals: ['meals'],
+    })
   })
 
   it('names a portal by an owner’s term exactly, and never by an everyday word in it', () => {

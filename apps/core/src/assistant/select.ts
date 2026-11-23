@@ -112,6 +112,12 @@ export interface SelectInput {
   text: string
   /** The message the owner replied to, if any: its names count only when `text` names none. */
   quoted?: string
+  /**
+   * The portals that sent the message the owner replied to (an alert, a portal's reply) or that
+   * its answer used, when chat memory still has it: they join whatever `text` names, since the
+   * reply is about that message. Empty or absent when there is no such message.
+   */
+  quotedFrom?: readonly string[]
   /** The portals that are on and have tools, in the plugins' order. */
   portals: readonly PortalInfo[]
   /** Terms from the owner's data, by portal id. */
@@ -228,6 +234,26 @@ const ownTermsOf = (p: PortalInfo): string[][] =>
 const ownerTermsOf = (owned: readonly string[]): string[][] =>
   owned.map(words).filter((t) => t.length > 1 || (t.length === 1 && !COMMON_WORDS.has(t[0] ?? '')))
 
+/** How many of a quote's first words must run on in a kept message for it to be that message. */
+export const QUOTE_WORDS = 8
+/** A quote shorter than this ("ok", "done") could be any message: it matches none. */
+export const QUOTE_MIN_WORDS = 3
+
+/**
+ * Whether a reply's quote is this kept message (an answer, or a note of what was sent): the
+ * quote's first words run on, in order, in the kept text's words. Telegram quotes what the owner
+ * read, so a Markdown link is matched by its words, not its address. No AI.
+ */
+export function isQuoteOf(kept: string, quoted: string): boolean {
+  const quote = words(quoted).slice(0, QUOTE_WORDS)
+  if (quote.length < QUOTE_MIN_WORDS) return false
+  const text = words(kept.replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, '$1'))
+  for (let i = 0; i + quote.length <= text.length; i++) {
+    if (quote.every((w, k) => text[i + k] === w)) return true
+  }
+  return false
+}
+
 /** The portals a message names, in the plugins' order. */
 export function namedPortals(
   text: string,
@@ -257,7 +283,12 @@ export async function touchedPortals(input: SelectInput): Promise<Selection> {
     typed.length === 0 && input.quoted !== undefined
       ? namedPortals(input.quoted, portals, input.terms)
       : []
-  const named = typed.length > 0 ? typed : quoted.length <= MAX_PORTALS ? quoted : []
+  const fromWords = typed.length > 0 ? typed : quoted.length <= MAX_PORTALS ? quoted : []
+  // A reply to a portal's own message keeps that portal, first, beside what the words name: "why
+  // are my clothes fitting bad, I just buy XL" under the appearance check is Physique's, not
+  // only the Amazon its "buy" names.
+  const from = portals.map((p) => p.id).filter((id) => input.quotedFrom?.includes(id) === true)
+  const named = [...new Set([...from, ...fromWords])]
   const pick = (ids: string[], reason: SelectReason, usd = 0): Selection => ({
     ids,
     all: false,

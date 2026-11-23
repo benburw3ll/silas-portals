@@ -295,6 +295,63 @@ export const judgeAppearance = defineAction({
   timeoutMs: 200_000,
 })
 
+/** A YouTube search page for a how-to, built from the judge's few words; never a guessed video. */
+export const youtubeSearch = (words: string): string | null => {
+  const q = words
+    .replace(/[^\p{L}\p{N} -]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80)
+    .trim()
+  return q === ''
+    ? null
+    : `https://www.youtube.com/results?search_query=${q.split(' ').map(encodeURIComponent).join('+')}`
+}
+
+/** A "do next" item of an appearance check, with its how-to search when the judge gave one. */
+export const AppearanceStep = z.object({
+  item: z.string(),
+  /** A YouTube search page (https://www.youtube.com/results?…), or null. */
+  youtube: z.string().nullable(),
+})
+
+/** How many judged appearance checks the tool answers by default, and at most. */
+export const APPEARANCE_CHECKS_DEFAULT = 3
+export const APPEARANCE_CHECKS_MAX = 8
+
+export const appearanceChecks = defineAction({
+  name: 'physique.appearanceChecks',
+  description:
+    'Physique: the judged appearance checks (a candid photo judged on hair, facial hair, skin, clothes fit and posture), newest first: the scores, what the judge saw in the photo (notes), what to do next with a YouTube how-to search, and how last time’s items went. Never the photo. Use for questions about an appearance check, its scores or advice, grooming, shaving, hair, clothes fit or posture.',
+  input: z.object({
+    limit: z
+      .number()
+      .int()
+      .optional()
+      .describe(
+        `How many recent checks, default ${String(APPEARANCE_CHECKS_DEFAULT)}, at most ${String(APPEARANCE_CHECKS_MAX)}`,
+      ),
+  }),
+  output: z.object({
+    ok: z.literal(true),
+    /** The weekly check is switched on. */
+    on: z.boolean(),
+    checks: z.array(
+      z.object({
+        /** The Monday that starts its week. */
+        weekOf: z.iso.date(),
+        /** The owner's day the photo came in. */
+        answeredOn: z.iso.date().nullable(),
+        /** hair, facial_hair, skin, clothes_fit, posture and overall, 1–10. */
+        scores: z.record(z.string(), z.number()),
+        notes: z.array(z.string()),
+        doNext: z.array(AppearanceStep),
+        previous: z.array(AppearancePrevious),
+      }),
+    ),
+  }),
+})
+
 export const updated = defineEvent({
   topic: 'physique.updated',
   description: 'Sent when check-ins, inspiration or settings change. It carries no content.',
