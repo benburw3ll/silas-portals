@@ -16,6 +16,7 @@ import { LOCATION_SHARED } from '../events/core-events.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { TgMessage } from './client.ts'
+import { forwardedOf } from './kinds.ts'
 
 export const AT_PLACE_LINE = 'At one of your places.'
 export const NOT_AT_PLACE_LINE = 'Not at a place you named.'
@@ -49,12 +50,7 @@ export interface OwnLocation {
 export function ownLocationOf(m: TgMessage, now: Date): OwnLocation | undefined {
   const loc = m.location
   if (loc === undefined || loc === null) return undefined
-  if (
-    m.venue !== undefined ||
-    m.forward_origin !== undefined ||
-    m.forward_date !== undefined ||
-    m.via_bot !== undefined
-  ) {
+  if (m.venue !== undefined || forwardedOf(m) || m.via_bot !== undefined) {
     return undefined
   }
   const seconds = m.edit_date ?? m.date

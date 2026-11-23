@@ -44,7 +44,7 @@ import {
 } from './chat-photo.ts'
 import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.ts'
 import type { Remembered } from './memory.ts'
-import { callShape, namedBy } from './named.ts'
+import { callShape, namedBy, namedWholly } from './named.ts'
 import { OUTSIDE_HOLD, PHOTO_CLOSE, PHOTO_OPEN, wrapOutside } from './outside.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
 import { AUTOMATION_CHANGE_KIND, changesAutomation } from './automation-change.ts'
@@ -112,6 +112,12 @@ export interface HeldCall {
   action: string
   label: string
   input: unknown
+  /**
+   * It may come from text the owner didn't type (#306): held in a turn that read some, or in a
+   * chat whose memory holds some while the owner's words don't name it. A list marks it and
+   * shows its input whole.
+   */
+  outside?: true
 }
 
 /** A tool's result that left a question for the owner (#290). */
@@ -202,6 +208,12 @@ export interface TurnInput {
      * the same shape runs by name, never another op or a switch the other way.
      */
     ran?: Set<string>
+    /**
+     * The chat's memory still holds a turn that read outside text (#306): the first change runs
+     * only when the owner's `words` name its input too, an op's name included (named.ts
+     * `namedWholly`); a later one as ever.
+     */
+    named?: boolean
   } | null
   /**
    * Tools the turn answers itself, by action name (ADR-0050: `assistant.planEdit`, which changes
@@ -501,7 +513,9 @@ export async function runTurn(
     // The first change of a plain message runs, and so does a later one of the same action on
     // what the owner's words name; any other later one is held (ADR-0050, ADR-0056). Decided
     // before the first await, so parallel calls are counted in the order Claude asked. A call the
-    // action would refuse for its input counts as none: it never runs.
+    // action would refuse for its input counts as none: it never runs. While the chat's memory
+    // holds an outside turn (`named`, #306), the first change must be named by the words too,
+    // its op with it: no call of its shape ran before it to vouch for that.
     let first = false
     if (
       holdAfter !== null &&
@@ -513,7 +527,10 @@ export async function runTurn(
       !(input.started === true && ownerAskedOnly(tool.action, call.input)) &&
       (impl?.contract.input.safeParse(call.input).success ?? true)
     ) {
-      if (holdAfter.left > 0) {
+      if (
+        holdAfter.left > 0 &&
+        (holdAfter.named !== true || namedWholly(holdAfter.words ?? [], call.input))
+      ) {
         holdAfter.left--
         first = true
         holdAfter.ran?.add(callShape(tool.action, call.input))
@@ -601,7 +618,18 @@ export async function runTurn(
         // Asked for again, it is still held once: Run must not do it twice.
         const same = JSON.stringify(call.input)
         if (!held.some((h) => h.action === tool.action && JSON.stringify(h.input) === same)) {
-          held.push({ tool: call.name, action: tool.action, label: tool.label, input: call.input })
+          // Marked for whoever lists it (#306): the turn read outside text, or the chat's memory
+          // holds some and the owner's words don't name this change.
+          const marked =
+            why === OUTSIDE_HOLD ||
+            (holdAfter?.named === true && !namedWholly(holdAfter.words ?? [], call.input))
+          held.push({
+            tool: call.name,
+            action: tool.action,
+            label: tool.label,
+            input: call.input,
+            ...(marked ? { outside: true as const } : {}),
+          })
         }
         result = { held: true, reason: why }
       }

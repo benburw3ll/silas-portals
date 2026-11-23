@@ -47,11 +47,20 @@ import {
   type TelegramClient,
   type TgUpdate,
 } from './client.ts'
-import { forwardedOf, type AlbumClaim, type Rerun, type TelegramDispatch } from './dispatch.ts'
+import type { AlbumClaim, Rerun, TelegramDispatch } from './dispatch.ts'
 import type { TelegramJournal, Unfinished } from './journal.ts'
 import { keptLine, ownLocationOf, type TelegramLocations } from './location.ts'
 import { deliver, esc, type Reply } from './format.ts'
-import { EDITED_LINE, FAILED_LINE, kindOf, quotedOf, unreadLine, wordsOf } from './kinds.ts'
+import {
+  EDITED_LINE,
+  FAILED_LINE,
+  forwardedOf,
+  kindOf,
+  quotedIdOf,
+  quotedOf,
+  unreadLine,
+  wordsOf,
+} from './kinds.ts'
 import { ALBUM_LINE, ALBUM_LOST_LINE, sentPhotoOf, type SentPhoto } from './photos.ts'
 import { sentVoiceOf } from './voice.ts'
 import { SEND_BUDGET_MS } from './send.ts'
@@ -692,7 +701,16 @@ export class TelegramService {
           kind,
           // Late or not is decided when its lane gets to it, not when it arrived.
           (signal) =>
-            this.#dispatch.message(chat, words, signal, from, quoted, this.#lateOf(m.date)),
+            this.#dispatch.message(
+              chat,
+              words,
+              signal,
+              from,
+              quoted,
+              this.#lateOf(m.date),
+              // Whether the reply is to one of Silas's own answers is the dispatch's to say (#306).
+              quotedIdOf(m),
+            ),
           from === 'forward' ? 0 : this.#dispatch.limitMs(words),
           id,
         )

@@ -677,6 +677,12 @@ export function userTurn(
    * that waits now (`planPart`); null for any other turn.
    */
   plan: string | null = null,
+  /**
+   * What core attaches for the message to answer (a proposal after its Edit press, #148): shown
+   * as the earlier message, and never inside the outside wrapper, since the turn is not an
+   * outside one (#306).
+   */
+  attached?: string | null,
 ): string {
   const full = (d: Date) =>
     d.toLocaleString('en-US', { timeZone, dateStyle: 'full', timeStyle: 'short' })
@@ -689,12 +695,21 @@ export function userTurn(
       ? now
       : `${now}\n[Sent ${full(sentAt)}, ${ago(at.getTime() - sentAt.getTime())} ago: it waited before core could answer. Changes wait for the owner's OK.]`) +
     (today === undefined || today === null ? '' : `\n${today}`)
-  const lines = quoted?.split('\n').map((l) => `> ${l}`)
-  // A quote is text the owner didn't type now (#306): inside the outside wrapper.
+  const quote = (s: string) =>
+    s
+      .split('\n')
+      .map((l) => `> ${l}`)
+      .join('\n')
+  // A quote is text the owner didn't type now (#306): inside the outside wrapper. What core
+  // attached goes before it, unwrapped.
+  const earlier = [
+    ...(attached === undefined || attached === null ? [] : [quote(attached)]),
+    ...(quoted === undefined ? [] : [wrapOutside('quote', quote(quoted))]),
+  ]
   const said =
-    lines === undefined
+    earlier.length === 0
       ? text
-      : `[Replying to this earlier message:]\n${wrapOutside('quote', lines.join('\n'))}\n[The reply:]\n${text}`
+      : `[Replying to this earlier message:]\n${earlier.join('\n')}\n[The reply:]\n${text}`
   // What Silas sent since the last turn goes first, apart from what the owner wrote.
   return `${head}\n${sent === undefined || sent === null ? said : withSent(sent, said)}`
 }

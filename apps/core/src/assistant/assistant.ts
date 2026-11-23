@@ -28,6 +28,7 @@ import type { AlbumSender, PhotoSender } from './chat-photo.ts'
 import { endedEarly, runTurn, type HeldCall, type TurnResult } from './loop.ts'
 import type { ChatMemory } from './memory.ts'
 import { noteLine, withNotes, type SentNote } from './notes.ts'
+import { MEMORY_HOLD } from './outside.ts'
 import { TurnWatch, type ProgressListener } from './progress.ts'
 import {
   ASSISTANT_PLUGIN,
@@ -148,6 +149,12 @@ export interface AskResult extends TurnResult {
   plan?: Plan | null
   /** The plan that waited when the turn began, for a door that shows it in a message. */
   planWas?: Pick<Plan, 'id' | 'msg'> | null
+  /**
+   * The chat's memory held a turn that read outside text when this one ran, or a first try that
+   * a retry replaced read some (#306): the answer may repeat those words, so a door never counts
+   * it as Silas's own clean answer.
+   */
+  afterOutside?: true
 }
 
 /**
@@ -549,16 +556,19 @@ export class Assistant {
     channel: Channel,
     chat: string,
     text: string,
-    opts: { quoted?: string; think?: boolean },
+    opts: { quoted?: string; attached?: string; think?: boolean },
     settings: AssistantSettings,
     at: Date,
     signal: AbortSignal,
   ): Promise<Selection> {
     const portals = portalsOf(this.#groups(settings), this.#host.registry.plugins)
-    const said = opts.quoted === undefined ? text : `${opts.quoted}\n${text}`
+    // What core attached (a proposal) names portals as a quote does.
+    const earlier = [opts.attached, opts.quoted].filter((s) => s !== undefined)
+    const quoted = earlier.length === 0 ? undefined : earlier.join('\n')
+    const said = quoted === undefined ? text : `${quoted}\n${text}`
     return await touchedPortals({
       text,
-      ...(opts.quoted === undefined ? {} : { quoted: opts.quoted }),
+      ...(quoted === undefined ? {} : { quoted }),
       portals,
       terms: await this.#terms.get(),
       recent: await this.#memory.followUp(channel, chat, at, RECENT_MS),
@@ -628,6 +638,11 @@ export class Assistant {
        * turn only: chat memory keeps just what the owner typed.
        */
       quoted?: string
+      /**
+       * What core attaches for the message to answer (a proposal after its Edit press, #148):
+       * context for this turn only, like `quoted`, but core's own, so never outside text (#306).
+       */
+      attached?: string
       /** /think: the owner asks for the escalation model (#139). */
       think?: boolean
       /** The hub's "Try it" picked this model for the message (#139). */
@@ -753,6 +768,9 @@ export class Assistant {
             sent.photo = true
             await album(photos)
           }
+    // The chat still remembers a turn that read text the owner didn't type (#306): this turn runs
+    // at once only the changes its own words name, as ADR-0056 has it for a later change.
+    const afterOutside = await this.#memory.holdsOutside(channel, chat)
     // What the last answer's tools did, and what Silas sent outside a turn (#208): before the
     // message that followed them, or this one's.
     const { history, before: noted } = withNotes(
@@ -793,6 +811,7 @@ export class Assistant {
         DOORS[channel],
         opts.spoken === true,
         planning ? planPart(waiting) : null,
+        opts.attached,
       ),
       image:
         opts.image === undefined
@@ -817,9 +836,19 @@ export class Assistant {
       // A plain Telegram message runs its first change, and each later one of the same action on
       // what its words name; it holds the rest (ADR-0050, ADR-0056). The count and the actions
       // that ran are shared with a retry, so the second try never runs an unnamed second change.
-      holdAfter: second
-        ? { left: 1, reason: secondReason(), words: words(text), ran: new Set<string>() }
-        : null,
+      // After an outside turn in the chat's memory (#306) the first change must be named too, on
+      // every door; a turn Silas started has no words of the owner's, so it names nothing.
+      holdAfter: afterOutside
+        ? {
+            left: 1,
+            reason: MEMORY_HOLD,
+            words: opts.started === true ? [] : words(text),
+            ran: new Set<string>(),
+            named: true,
+          }
+        : second
+          ? { left: 1, reason: secondReason(), words: words(text), ran: new Set<string>() }
+          : null,
       // Silas's change to the waiting list is answered here, for this chat only.
       inTurn:
         planning && book !== undefined
@@ -827,6 +856,8 @@ export class Assistant {
           : null,
     }
     let result = await runTurn(deps, { ...input, model: route.model })
+    // Kept though a retry's answer replaces this one: the first try's reads are part of the turn.
+    const firstOutside = result.outside === true
     let answered: Route = route
     if (!signal.aborted && !sent.photo && shouldRetry(route, result, settings)) {
       // Once more on the escalation model, from the same history without the chat model's
@@ -888,6 +919,8 @@ export class Assistant {
         at,
         leftForFollowUp(picked, calledPortals(input.prompt.groups, result.tools)),
         result.ran,
+        // The turn read text the owner didn't type (#306): the chat's next turns are told so.
+        firstOutside || result.outside === true,
       )
       // Only a real signal starts the sticky window: never a sticky turn (it would renew
       // itself) or a model picked in "Try it".
@@ -921,6 +954,7 @@ export class Assistant {
         tools: result.tools,
         held: result.held?.length ?? 0,
         ...(result.outside === true ? { outside: true } : {}),
+        ...(afterOutside ? { afterOutside: true } : {}),
         ...(missing.length === 0 ? {} : { notAttached: missing.map((p) => p.id) }),
         usd: result.usd,
         ms: Math.round(performance.now() - t0),
@@ -944,6 +978,7 @@ export class Assistant {
     return {
       ...result,
       ...(left.length === 0 ? {} : { leftOut: left }),
+      ...(afterOutside || firstOutside ? { afterOutside: true as const } : {}),
       ...(plan === undefined ? {} : { plan }),
       ...(book === undefined
         ? {}

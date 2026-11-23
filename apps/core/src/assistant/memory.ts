@@ -13,6 +13,9 @@
 // An answer keeps core's record of what its tools did beside it (`ran`: names and outcomes,
 // never inputs or results), and the next question carries it (notes.ts). Without it Silas saw
 // its own "moved" with no proof, took it back and promised to check later.
+//
+// A turn that read text the owner didn't type is kept with that mark (#306): its words stay in
+// the conversation, so the next typed messages run only the changes their own words name.
 import { AI_MODELS, type AiModel } from '@silas/sdk'
 import { and, desc, eq, isNotNull, lt, ne, notInArray, or } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
@@ -131,6 +134,20 @@ export class ChatMemory {
   }
 
   /**
+   * Whether the chat still keeps a turn that read text the owner didn't type (#306). Asked of
+   * every question and answer it stores, not only those a read shows now: one a burst of notes
+   * hides comes back, and its words may be in a later answer meanwhile.
+   */
+  async holdsOutside(channel: string, chat: string): Promise<boolean> {
+    const [row] = await this.#db.orm
+      .select({ id: assistantMessages.id })
+      .from(assistantMessages)
+      .where(and(chatOf(channel, chat), eq(assistantMessages.outside, true)))
+      .limit(1)
+    return row !== undefined
+  }
+
+  /**
    * The chat's memory, oldest first: its last `turns` questions and answers, with the notes of
    * what was sent between them (#208), which share their budget.
    */
@@ -142,7 +159,7 @@ export class ChatMemory {
   /**
    * Keeps one question and its answer, with the portals the turn used (#140) and what its tools
    * did, then forgets all but the last `turns` of the chat's questions and answers. Notes are
-   * left alone.
+   * left alone. `outside`: the turn read text the owner didn't type (#306), kept with both rows.
    */
   async remember(
     channel: string,
@@ -153,14 +170,16 @@ export class ChatMemory {
     at: Date,
     portals: readonly string[] = [],
     ran: readonly KeptRun[] = [],
+    outside = false,
   ): Promise<void> {
     const where = and(chatOf(channel, chat), ne(assistantMessages.role, 'note'))
     const iso = at.toISOString()
     const runs = ran
       .slice(0, MAX_RUNS)
       .map(({ tool, writes, outcome }) => ({ tool, writes, outcome }))
+    const flag = outside ? true : null
     await this.#db.orm.insert(assistantMessages).values([
-      { channel, chat, role: 'user', text: question, at: iso },
+      { channel, chat, role: 'user', text: question, at: iso, outside: flag },
       {
         channel,
         chat,
@@ -169,6 +188,7 @@ export class ChatMemory {
         at: iso,
         portals: portals.length === 0 ? null : [...portals],
         ran: runs.length === 0 ? null : runs,
+        outside: flag,
       },
     ])
     // The trim is safe to repeat, so it needs no transaction with the insert.

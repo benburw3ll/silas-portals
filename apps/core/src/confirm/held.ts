@@ -2,14 +2,25 @@
 // owner's Run sends them through the plugin host, with no AI, in the order Claude asked. Each
 // is checked again as it runs: its contract, its portal (switched off by now?) and what the
 // owner lets it do now (`may`, ADR-0025): `never` doesn't run; the Run press is the OK for `ask`.
+//
+// What Run shows is all of what it runs (#306): the question shows every held input whole, with
+// any character nothing draws written out. A question too long for one message gets no Run, and
+// stores no call: the owner asks again in their own words.
 import type { May } from '@silas/sdk'
 import { z } from 'zod'
 import type { HeldCall } from '../assistant/loop.ts'
+import type { TurnConfirm } from '../assistant/rule-change.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { esc } from '../telegram/format.ts'
 import type { MayTrust } from '../coach/trust.ts'
-import { RUN_OR_CANCEL, type ConfirmHandler, type ConfirmService } from './service.ts'
+import {
+  CANCEL,
+  RUN_OR_CANCEL,
+  type ConfirmButton,
+  type ConfirmHandler,
+  type ConfirmService,
+} from './service.ts'
 
 export const HELD_KIND = 'held'
 /**
@@ -19,9 +30,36 @@ export const HELD_KIND = 'held'
  * the action.
  */
 export const OUTSIDE_KIND = 'outside'
+/**
+ * The calls a turn of the hub's chat held (#306), asked there with Confirm and Cancel, the two
+ * buttons its page draws. A kind of its own: the hub lists and presses only what its own chat
+ * asked, never a Telegram question's held calls.
+ */
+export const HUB_HELD_KIND = 'hub-held'
+const CONFIRM_OR_CANCEL: readonly ConfirmButton[] = [
+  { id: 'confirm', text: '✅ Confirm' },
+  { id: CANCEL, text: '✖ Cancel' },
+]
 
-/** How much of a call's input the question shows. */
+/** How much of a call's input a line shows when it is only a preview. */
 const SHOWN_INPUT_CHARS = 120
+/**
+ * The most the lines of a question that shows every input whole may come to: with its first and
+ * last line it stays one Telegram message (4,096 characters), so it is never split.
+ */
+export const HELD_WHOLE_CHARS = 3500
+
+/** What a question that can't show its calls whole ends with, in place of Run. */
+export const HELD_TOO_LONG =
+  "That is too long to show whole, so it can't be run from here. Nothing ran: ask for it again in your own words."
+
+/**
+ * `s` with every character nothing draws written as `\u{…}`: format and control characters (a
+ * zero-width space, a direction override, the invisible tag letters), unassigned and private ones.
+ * An input never holds words the owner can't see before they press Run.
+ */
+export const visible = (s: string): string =>
+  s.replace(/[\p{C}\u{E0100}-\u{E01EF}]/gu, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`)
 
 const Payload = z.object({
   calls: z.array(z.object({ action: z.string(), label: z.string(), input: z.unknown() })),
@@ -33,13 +71,75 @@ export const heldPayload = (calls: readonly HeldCall[]): Payload => ({
   calls: calls.map(({ action, label, input }) => ({ action, label, input })),
 })
 
-/** The question's lines: each call's label and, briefly, its input. */
-export function heldLines(calls: readonly HeldCall[]): string[] {
+/** A call's input as the question shows it: JSON, with nothing invisible in it. */
+const shownInput = (input: unknown): string => visible(JSON.stringify(input ?? {}))
+
+/** The question's lines: each call's label and its input, cut at `max` characters. */
+export function heldLines(calls: readonly HeldCall[], max = SHOWN_INPUT_CHARS): string[] {
   return calls.map((c) => {
-    const input = JSON.stringify(c.input ?? {})
-    const shown = input.length > SHOWN_INPUT_CHARS ? `${input.slice(0, SHOWN_INPUT_CHARS)}…` : input
+    const input = shownInput(c.input)
+    const shown = input.length > max ? `${input.slice(0, max)}…` : input
     return `• ${esc(c.label)} <code>${esc(shown)}</code>`
   })
+}
+
+/**
+ * The question's lines with every input whole. Not `whole` when they pass `room` characters:
+ * the lines are then a preview that fits, and the door gives the question no Run.
+ */
+export function heldWhole(
+  calls: readonly HeldCall[],
+  room = HELD_WHOLE_CHARS,
+): { lines: string[]; whole: boolean } {
+  const size = (lines: readonly string[]) => lines.reduce((n, l) => n + l.length + 1, 0)
+  const lines = heldLines(calls, Infinity)
+  if (size(lines) <= room) return { lines, whole: true }
+  const preview: string[] = []
+  for (const line of heldLines(calls)) {
+    if (size(preview) + line.length + 1 > room) break
+    preview.push(line)
+  }
+  return { lines: preview, whole: false }
+}
+
+/** What the hub's question says of its calls, in plain words: each label and its whole input. */
+const hubChange = (calls: Payload['calls']): string =>
+  calls.map((c) => `${c.label} ${shownInput(c.input)}`).join(' · ')
+
+/** Why the hub's chat held calls: its turn read outside text, or the chat's memory holds some. */
+export const HUB_HELD_TITLE = 'Held, not run yet'
+export const HUB_HELD_OUTSIDE =
+  "This answer read words you didn't type, so nothing that changes something ran. Confirm runs exactly this."
+export const HUB_HELD_MEMORY =
+  "An earlier message in this chat carried words you didn't type, and this one doesn't name this change. Confirm runs exactly this."
+/** What the hub's answer ends with when a held change could not be kept for a button. */
+export const HUB_HELD_LOST =
+  "What I'd change did not run, and I couldn't keep it for a button. Ask for it again."
+
+/**
+ * The question for the calls a turn of the hub's chat held (#306), as its page draws one: the
+ * calls whole, with Confirm and Cancel. When they are too long to show whole, or the question
+ * can't be kept, nothing is stored and `line` says so for the answer's text: the calls never run.
+ */
+export async function askHeldInHub(
+  confirms: Pick<ConfirmService, 'question'> | undefined,
+  held: readonly HeldCall[],
+  outside: boolean,
+  log: Logger | undefined,
+): Promise<{ confirm: TurnConfirm } | { line: string }> {
+  const payload = heldPayload(held)
+  const change = hubChange(payload.calls)
+  if (change.length > HELD_WHOLE_CHARS) return { line: HELD_TOO_LONG }
+  try {
+    if (confirms === undefined) throw new Error('no questions in this core')
+    const { id, buttons } = await confirms.question(HUB_HELD_KIND, payload)
+    const detail = outside ? HUB_HELD_OUTSIDE : HUB_HELD_MEMORY
+    return { confirm: { id, kind: HUB_HELD_KIND, title: HUB_HELD_TITLE, change, detail, buttons } }
+  } catch (err) {
+    // Its name only: a database error can quote the row it was writing.
+    log?.warn({ held: held.length, error: (err as Error).name }, 'could not ask about held calls')
+    return { line: HUB_HELD_LOST }
+  }
 }
 
 /** The actions a held question holds, for its Cancel (#515); none when it doesn't parse. */
@@ -107,7 +207,7 @@ export function heldHandler(deps: {
  * The held kind on core's questions: Run runs the calls, and with `trust` (#515) the owner's Run
  * counts `ok` and Cancel `cancel` once per distinct action held. An expired question counts
  * nothing: its press claims no row, so neither runs. The outside kind (#306) too, with the same
- * Run and Cancel and no count.
+ * Run and Cancel and no count, and the hub's kind, which alone the hub may list and press.
  */
 export function registerHeld(
   confirms: Pick<ConfirmService, 'on'>,
@@ -136,5 +236,16 @@ export function registerHeld(
     OUTSIDE_KIND,
     heldHandler({ host: deps.host, may: deps.may, log: deps.log }),
     RUN_OR_CANCEL,
+  )
+  confirms.on(
+    HUB_HELD_KIND,
+    heldHandler({ host: deps.host, may: deps.may, log: deps.log }),
+    CONFIRM_OR_CANCEL,
+    {
+      hub: (payload) => ({
+        title: HUB_HELD_TITLE,
+        change: hubChange(Payload.parse(payload).calls),
+      }),
+    },
   )
 }

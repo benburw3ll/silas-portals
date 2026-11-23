@@ -63,6 +63,8 @@ export const PlanItem = z.object({
   show: z.union([TilesShow, TextShow]).optional().catch(undefined),
   /** It already ran before the list was made: shown, never saved again. */
   done: z.literal(true).optional(),
+  /** It may come from text the owner didn't type (#306), as core says: marked, rows shown. */
+  outside: z.literal(true).optional().catch(undefined),
 })
 export type PlanItem = z.infer<typeof PlanItem>
 
@@ -105,6 +107,8 @@ export interface PlanState {
 export const GONE_LINE = 'That plan was already used or has run out. Nothing more was saved.'
 export const LEFT_OUT = 'Left out'
 export const RAN_BEFORE = 'Already saved'
+/** Beside an item core marks as maybe coming from text the owner didn't type (#306). */
+export const OUTSIDE_MARK = "may come from text you didn't type"
 
 /** The items a Save can still run: every one but those that ran before the list was made. */
 export const waiting = (items: readonly PlanItem[]): PlanItem[] =>
@@ -228,6 +232,10 @@ export function PlanView({
                   <span className={styles.itemN}>{item.n}</span>
                   {/* The portal's line in place of the label (#1117: "Tick Food A"). */}
                   <span className={styles.itemLabel}>{item.line ?? item.label}</span>
+                  {/* Core's mark (#306), in the warning tone until the plan is saved. */}
+                  {item.outside === true && !ran && results === null && (
+                    <span className={`${styles.itemResult} ${styles.waits}`}>{OUTSIDE_MARK}</span>
+                  )}
                   {ran ? (
                     <span className={styles.itemResult} data-tone="done">
                       {RAN_BEFORE}
@@ -325,8 +333,9 @@ function Words({ show }: { show: TextShow }) {
 function ItemInput({ item }: { item: PlanItem }) {
   // The tiles read better as tiles than as rows of ids; they are the same list.
   if (item.show !== undefined && 'tiles' in item.show) return <Tiles show={item.show} />
-  // The line is the item's heading; the rows stay unless it says all they hold (#1117).
-  const rows = item.covers === true ? [] : inputRows(item.input)
+  // The line is the item's heading; the rows stay unless it says all they hold (#1117). An item
+  // that may come from text the owner didn't type (#306) always shows them.
+  const rows = item.covers === true && item.outside !== true ? [] : inputRows(item.input)
   return (
     <>
       {item.show !== undefined && <Words show={item.show} />}

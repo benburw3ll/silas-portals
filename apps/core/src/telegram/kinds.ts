@@ -56,6 +56,21 @@ export function kindOf(m: TgMessage): MessageKind {
   return m.text === undefined ? 'other' : 'text'
 }
 
+/**
+ * A forwarded message: someone else's words, never the owner's own (#306, as ADR-0036 has it for
+ * a location). Any of the fields Telegram marks a forward with counts, whoever sent the original
+ * and whether or not they hide their name.
+ */
+export const forwardedOf = (m: TgMessage): boolean =>
+  m.forward_origin !== undefined ||
+  m.forward_date !== undefined ||
+  m.forward_from !== undefined ||
+  m.forward_from_chat !== undefined ||
+  m.forward_from_message_id !== undefined ||
+  m.forward_sender_name !== undefined ||
+  m.forward_signature !== undefined ||
+  m.is_automatic_forward !== undefined
+
 /** The message's words: its text, or a file's caption. */
 export const wordsOf = (m: TgMessage): string | undefined => m.text ?? m.caption
 
@@ -67,6 +82,9 @@ export function unreadLine(kind: MessageKind): string {
     : "Type it out as text and I'll answer that."
   return `I can't read ${noun} yet. ${instead}`
 }
+
+/** The id of the message a reply quotes, when Telegram gave one (#306). */
+export const quotedIdOf = (m: TgMessage): number | undefined => m.reply_to_message?.message_id
 
 /** The words of the message a reply quotes, trimmed, or undefined when it has none. */
 export function quotedOf(m: TgMessage): string | undefined {

@@ -10,7 +10,7 @@ import { sniffImageType, type IncomingPhoto } from '@silas/sdk'
 import { z } from 'zod'
 import { TgPhotoSize, type TelegramClient, type TgMessage } from './client.ts'
 import { fetchCapped } from './download.ts'
-import { quotedOf } from './kinds.ts'
+import { forwardedOf, quotedOf } from './kinds.ts'
 
 /**
  * The largest photo core takes: base64 of it stays under the 5 MB Claude's API takes per image.
@@ -32,6 +32,11 @@ export const SentPhoto = z.object({
   sizes: z.array(TgPhotoSize),
   caption: z.string(),
   quoted: z.string().optional(),
+  /**
+   * It was forwarded (#306): someone else's photo and caption, so never a command, a claim or a
+   * finding, and its caption reaches Silas as outside text.
+   */
+  forwarded: z.literal(true).optional(),
 })
 export type SentPhoto = z.output<typeof SentPhoto>
 
@@ -43,6 +48,7 @@ export function sentPhotoOf(m: TgMessage): SentPhoto | undefined {
     sizes: m.photo.filter((s) => s !== null),
     caption: (m.caption ?? '').trim(),
     ...(quoted === undefined ? {} : { quoted }),
+    ...(forwardedOf(m) ? { forwarded: true as const } : {}),
   }
 }
 

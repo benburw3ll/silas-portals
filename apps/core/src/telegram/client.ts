@@ -24,8 +24,15 @@ const present = opt(z.unknown())
 /** A field core keeps only as `true`: whether it is there, its content dropped as it is read. */
 const flag = opt(z.unknown().transform(() => true as const))
 
-/** The earlier message a reply quotes: only its words are read. */
-const Quoted = z.object({ text: opt(z.string()), caption: opt(z.string()) })
+/**
+ * The earlier message a reply quotes: its words are read, and its id says whether it is one of
+ * Silas's own answers (#306).
+ */
+const Quoted = z.object({
+  message_id: opt(z.number()),
+  text: opt(z.string()),
+  caption: opt(z.string()),
+})
 
 /** One size Telegram offers a photo in (#211); `file_size` may be missing. */
 export const TgPhotoSize = z.object({
@@ -91,9 +98,19 @@ export const TgMessage = z.object({
   sticker: present,
   /** A venue: a place someone picked, not where the owner is; its fields are never kept. */
   venue: flag,
-  /** A forwarded message: someone else's, so never the owner's own location (ADR-0036). */
+  /**
+   * A forwarded message: someone else's, so never the owner's own location (ADR-0036) or words
+   * (#306). `forward_origin` is there for every kind of sender, a hidden one too; the others are
+   * the fields older versions of the Bot API sent. Any one of them means forwarded (kinds.ts).
+   */
   forward_origin: flag,
   forward_date: flag,
+  forward_from: flag,
+  forward_from_chat: flag,
+  forward_from_message_id: flag,
+  forward_sender_name: flag,
+  forward_signature: flag,
+  is_automatic_forward: flag,
   /** Sent through an inline bot: a result someone picked, not the owner's own location. */
   via_bot: flag,
   video: present,
