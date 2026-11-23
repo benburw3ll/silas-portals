@@ -71,6 +71,13 @@ export const forwardedOf = (m: TgMessage): boolean =>
   m.forward_signature !== undefined ||
   m.is_automatic_forward !== undefined
 
+/**
+ * A message whose words the owner didn't type (#306): a forwarded one, or one sent through an
+ * inline bot (`via_bot`), whose text that bot wrote. Never a command, a claim or a finding, and
+ * its turn is an outside one.
+ */
+export const notTypedOf = (m: TgMessage): boolean => forwardedOf(m) || m.via_bot !== undefined
+
 /** The message's words: its text, or a file's caption. */
 export const wordsOf = (m: TgMessage): string | undefined => m.text ?? m.caption
 

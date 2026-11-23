@@ -769,9 +769,10 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
               }),
               // A line that says all its input holds stands alone (#1117).
               item(4, { input: { item: 'Food A' }, line: 'Tick Food A', covers: true }),
-              // One that may come from text the owner didn't type (#306): marked, rows shown.
+              // One that may come from text the owner didn't type (#306): marked, rows shown,
+              // and an invisible "tag" letter in its input written out.
               item(5, {
-                input: { item: 'Food B' },
+                input: { item: 'Food B\u{E0041}' },
                 line: 'Tick Food B',
                 covers: true,
                 outside: true,
@@ -794,6 +795,7 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     expect(fourth?.textContent).not.toContain('item:')
     expect(fourth?.textContent).not.toContain(OUTSIDE_MARK)
     expect(fifth?.textContent).toMatch(/Tick Food B.*may come from text you didn't type.*item:/)
+    expect(fifth?.textContent).toContain(String.raw`Food B\u{e0041}`)
     expect(within(third ?? t.plan).getByRole('alert').textContent).toBe(
       'Can’t be saved: spec.trigger: Required',
     )

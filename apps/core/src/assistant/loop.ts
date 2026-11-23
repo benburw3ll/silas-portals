@@ -44,7 +44,7 @@ import {
 } from './chat-photo.ts'
 import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.ts'
 import type { Remembered } from './memory.ts'
-import { callShape, namedBy, namedWholly } from './named.ts'
+import { callShape, namedBy } from './named.ts'
 import { OUTSIDE_HOLD, PHOTO_CLOSE, PHOTO_OPEN, wrapOutside } from './outside.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
 import { AUTOMATION_CHANGE_KIND, changesAutomation } from './automation-change.ts'
@@ -210,8 +210,8 @@ export interface TurnInput {
     ran?: Set<string>
     /**
      * The chat's memory still holds a turn that read outside text (#306): the first change runs
-     * only when the owner's `words` name its input too, an op's name included (named.ts
-     * `namedWholly`); a later one as ever.
+     * only when the owner's `words` name its input too, by the same rule as a later one
+     * (named.ts `namedBy`).
      */
     named?: boolean
   } | null
@@ -514,8 +514,7 @@ export async function runTurn(
     // what the owner's words name; any other later one is held (ADR-0050, ADR-0056). Decided
     // before the first await, so parallel calls are counted in the order Claude asked. A call the
     // action would refuse for its input counts as none: it never runs. While the chat's memory
-    // holds an outside turn (`named`, #306), the first change must be named by the words too,
-    // its op with it: no call of its shape ran before it to vouch for that.
+    // holds an outside turn (`named`, #306), the first change must be named by the words too.
     let first = false
     if (
       holdAfter !== null &&
@@ -529,7 +528,7 @@ export async function runTurn(
     ) {
       if (
         holdAfter.left > 0 &&
-        (holdAfter.named !== true || namedWholly(holdAfter.words ?? [], call.input))
+        (holdAfter.named !== true || namedBy(holdAfter.words ?? [], call.input))
       ) {
         holdAfter.left--
         first = true
@@ -622,7 +621,7 @@ export async function runTurn(
           // holds some and the owner's words don't name this change.
           const marked =
             why === OUTSIDE_HOLD ||
-            (holdAfter?.named === true && !namedWholly(holdAfter.words ?? [], call.input))
+            (holdAfter?.named === true && !namedBy(holdAfter.words ?? [], call.input))
           held.push({
             tool: call.name,
             action: tool.action,

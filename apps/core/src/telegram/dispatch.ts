@@ -33,8 +33,8 @@
 // a photo are text the owner didn't type: the turn is told so (`outside`), the words go to Silas
 // inside the outside wrapper, and every change it asks for waits for Run and Cancel, as an old
 // message's do. Such a turn never joins the chat's waiting list. A forwarded message of any kind
-// (words, a photo, a voice note) is never a command, a claim or a finding: it only goes to Silas,
-// its caption wrapped too. The owner's own words and the caption of their own photo or note are
+// (words, a photo, a voice note), and one sent through an inline bot, which wrote its words, is
+// never a command, a claim or a finding: it only goes to Silas, its caption wrapped too. The owner's own words and the caption of their own photo or note are
 // never wrapped. One reply is not outside by itself: a reply to an answer Silas wrote in a turn
 // that read no outside text, known by the ids of those messages, which core keeps in memory only
 // (a restart forgets them, and a reply to an answer from before it holds its changes again).
@@ -193,7 +193,7 @@ const planItemLine = (i: PlanItem, max: number, preview = false): string => {
   if (text !== undefined) {
     // Never cut: these words are all the owner sees of a spec or a rule before the Save. A list
     // they make too long for one message gets no Save (PLAN_TOO_LONG), as any long list does.
-    what = `${esc(i.portalName)} · ${esc(i.label)}: ${esc(text.problem ?? text.lines.join(' · '))}`
+    what = `${esc(i.portalName)} · ${esc(i.label)}: ${esc(shown(text.problem ?? text.lines.join(' · ')))}`
   } else {
     // The portal's line in place of the label (#1117: "Tick Food A"), and the input beside it
     // only when it holds more than the line says.

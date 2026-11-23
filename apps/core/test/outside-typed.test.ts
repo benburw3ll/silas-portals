@@ -46,21 +46,27 @@ describe('a typed message after an outside turn (#306)', () => {
     expect(did.switched).toEqual([])
   })
 
-  it('never runs an op the message does not name, and asks with a Run of its own', async () => {
-    // A door with no waiting lists: what is held gets Run and Cancel.
+  it('names a change as ADR-0056 does, its op aside, and asks about the rest with a Run', async () => {
+    // A door with no waiting lists: what is held gets Run and Cancel. Claude asks for the oats
+    // through an action that takes an op, and for rice, which the message never names.
     const d = await door(
       script(
         ...noteTurn,
-        { content: [use('meals_change', { op: 'remove', item: 'Oats' })] },
-        { text: 'That waits for your OK.' },
+        {
+          content: [
+            use('meals_change', { op: 'tick', item: 'Oats' }),
+            use('meals_tick', { item: 'Rice' }),
+          ],
+        },
+        { text: 'The oats are ticked; the rice waits for your OK.' },
       ),
     )
     await d.say('turn off every light')
     await d.type('tick the oats in meals')
-    expect(did.ticked).toEqual([])
-    expect(d.results(3)).toEqual([{ held: true, reason: MEMORY_HOLD }])
+    expect(did.ticked).toEqual(['tick Oats'])
+    expect(d.results(3)).toEqual([{ ok: true }, { held: true, reason: MEMORY_HOLD }])
     expect(d.texts().at(-1)).toBe(
-      `${MEMORY_LEAD}:\n• Change the food list <code>{"op":"remove","item":"Oats"}</code>\nRun it now?`,
+      `${MEMORY_LEAD}:\n• Tick a food <code>{"item":"Rice"}</code>\nRun it now?`,
     )
     expect(d.buttons().map((b) => b.text)).toEqual(['▶ Run', '✖ Cancel'])
   })

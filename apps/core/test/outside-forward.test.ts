@@ -1,12 +1,18 @@
-// #306: a forwarded message of any kind is someone else's. It is never a command, a claim or a
-// finding, and the turn that reads it holds every change. Synthetic words, bytes and portals.
-import { beforeEach, describe, expect, it } from 'vitest'
+// #306: a forwarded message of any kind is someone else's, and so is one an inline bot wrote. It
+// is never a command, a claim or a finding, and the turn that reads it holds every change.
+// Synthetic words, bytes and portals.
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseUpdates } from '../src/telegram/client.ts'
-import { OUTSIDE_LEAD, RESET_TEXT } from '../src/telegram/dispatch.ts'
-import { forwardedOf } from '../src/telegram/kinds.ts'
+import { PluginCommands } from '../src/telegram/commands.ts'
+import { OUTSIDE_LEAD, RESET_TEXT, TelegramDispatch } from '../src/telegram/dispatch.ts'
+import { TelegramJournal } from '../src/telegram/journal.ts'
+import { forwardedOf, notTypedOf } from '../src/telegram/kinds.ts'
 import { sentPhotoOf } from '../src/telegram/photos.ts'
+import { TelegramService } from '../src/telegram/service.ts'
+import { TelegramStore } from '../src/telegram/store.ts'
 import { sentVoiceOf } from '../src/telegram/voice.ts'
-import { always, CHAT, did, door, forget, lightsOff } from './outside-door.ts'
+import { silentLogger, testApp } from './helpers.ts'
+import { always, CHAT, did, door, forget, lightsOff, PORTALS } from './outside-door.ts'
 
 beforeEach(forget)
 
@@ -88,5 +94,55 @@ describe('a forwarded message of any kind (#306)', () => {
     expect(forwardedOf(own)).toBe(false)
     expect(sentPhotoOf(own)?.forwarded).toBeUndefined()
     expect(sentVoiceOf(spoken)?.forwarded).toBe(true)
+  })
+
+  it('reads a message an inline bot wrote as words the owner did not type', async () => {
+    // Through the poller, as Telegram sends it: "weight 95" is the scale's when typed.
+    const t = await testApp({ plugins: PORTALS, respond: always(lightsOff) })
+    const client = t.fakeTelegram
+    const store = new TelegramStore(t.db)
+    await store.update({ mode: 'on', chatId: CHAT })
+    const log = silentLogger()
+    const commands = new PluginCommands(t.host, log)
+    const service = new TelegramService({
+      bot: { key: 'dev', client: 'fake' },
+      client,
+      store,
+      dispatch: new TelegramDispatch({ client, assistant: t.assistant, log, commands }),
+      journal: new TelegramJournal(t.db),
+      log,
+      sleep: () => Promise.resolve(),
+    })
+    await service.start()
+    try {
+      const [sent] = parseUpdates([
+        {
+          update_id: 1,
+          message: {
+            message_id: 5,
+            chat: { id: CHAT, type: 'private' },
+            date: 1_900_000_000,
+            text: 'weight 95',
+            via_bot: { id: 9, is_bot: true, first_name: 'A Synthetic Bot' },
+          },
+        },
+      ])
+      if (sent?.message === undefined) throw new Error('the update did not parse')
+      expect(forwardedOf(sent.message)).toBe(false)
+      expect(notTypedOf(sent.message)).toBe(true)
+      client.push(sent)
+      await vi.waitFor(() => {
+        expect(t.fakeAi.requests.length).toBeGreaterThanOrEqual(2)
+      })
+      await service.idle()
+    } finally {
+      await service.stop()
+    }
+    // No claim and no change: Silas read it as a quote, and what it asked for was held.
+    expect(did.weighed).toEqual([])
+    expect(did.switched).toEqual([])
+    expect(JSON.stringify(t.fakeAi.requests[0]?.messages.at(-1)?.content)).toContain(
+      String.raw`<outside source=\"quote\">\nweight 95\n</outside>`,
+    )
   })
 })

@@ -50,23 +50,3 @@ export function namedBy(message: readonly string[], input: unknown): boolean {
   const values = inputValues(input)
   return values.length > 0 && values.every((v) => named(message, v))
 }
-
-/** Every text and number of an input at any depth, an op's name included. */
-const everyValue = (input: unknown): string[] => {
-  if (typeof input === 'string') return [input]
-  if (typeof input === 'number') return [String(input)]
-  if (Array.isArray(input)) return input.flatMap(everyValue)
-  if (typeof input === 'object' && input !== null) return Object.values(input).flatMap(everyValue)
-  return []
-}
-
-/**
- * As `namedBy`, with an op's name counted too (#306). `namedBy` leaves an op out because a call
- * runs by name only after one of the same shape, op and all, already ran. A first change has no
- * such call before it, so while the chat's memory holds outside text the owner's words must name
- * the op as well ("remove" is never run on a thing the message only asked to tick).
- */
-export function namedWholly(message: readonly string[], input: unknown): boolean {
-  const values = everyValue(input)
-  return values.length > 0 && values.every((v) => named(message, v))
-}

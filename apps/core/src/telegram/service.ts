@@ -54,7 +54,7 @@ import { deliver, esc, type Reply } from './format.ts'
 import {
   EDITED_LINE,
   FAILED_LINE,
-  forwardedOf,
+  notTypedOf,
   kindOf,
   quotedIdOf,
   quotedOf,
@@ -690,10 +690,11 @@ export class TelegramService {
       }
       const words = wordsOf(m)
       if (words !== undefined) {
-        // A caption is the message's text (a photo's goes with it, above). A forwarded one is
-        // someone else's words (#306): only Silas reads them, in a turn of its own.
+        // A caption is the message's text (a photo's goes with it, above). A forwarded one, or
+        // one an inline bot wrote, is someone else's words (#306): only Silas reads them, in a
+        // turn of its own.
         const quoted = quotedOf(m)
-        const from = forwardedOf(m) ? 'forward' : 'text'
+        const from = notTypedOf(m) ? 'forward' : 'text'
         const lane = from === 'forward' || this.#dispatch.needsTurn(words) ? 'turn' : 'free'
         this.#enqueue(
           lane,
@@ -1042,7 +1043,7 @@ function rerunOf(u: TgUpdate): Rerun | null {
     return {
       text: words,
       ...(quoted === undefined ? {} : { quoted }),
-      ...(forwardedOf(m) ? { forwarded: true as const } : {}),
+      ...(notTypedOf(m) ? { forwarded: true as const } : {}),
     }
   }
   const q = u.callback_query

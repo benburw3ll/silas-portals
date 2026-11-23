@@ -3,7 +3,7 @@
 // and the text is logged nowhere.
 import { formatSeconds } from '../ai/transcribe.ts'
 import type { TgMessage, TgVoice } from './client.ts'
-import { forwardedOf, quotedOf } from './kinds.ts'
+import { notTypedOf, quotedOf } from './kinds.ts'
 
 export const VOICE_SETUP_LINE =
   "Voice notes aren't set up yet. On the hub, <code>cli ai voice</code> shows the two steps. Until then, type it out."
@@ -24,8 +24,8 @@ export interface SentVoice {
   caption: string
   quoted?: string
   /**
-   * It was forwarded (#306): someone else's note and caption, so never a command or a claim, and
-   * both reach Silas as outside text.
+   * It was forwarded, or sent through an inline bot (#306): someone else's note and caption, so
+   * never a command or a claim, and both reach Silas as outside text.
    */
   forwarded?: true
 }
@@ -38,7 +38,7 @@ export function sentVoiceOf(m: TgMessage): SentVoice | undefined {
     voice: m.voice,
     caption: (m.caption ?? '').trim(),
     ...(quoted === undefined ? {} : { quoted }),
-    ...(forwardedOf(m) ? { forwarded: true as const } : {}),
+    ...(notTypedOf(m) ? { forwarded: true as const } : {}),
   }
 }
 

@@ -110,6 +110,20 @@ export const RAN_BEFORE = 'Already saved'
 /** Beside an item core marks as maybe coming from text the owner didn't type (#306). */
 export const OUTSIDE_MARK = "may come from text you didn't type"
 
+/**
+ * `s` with every character nothing draws written as `\u{…}`, as core writes a held input out in
+ * Telegram (#306): format and control characters, unassigned and private ones. A marked item
+ * never holds words the owner can't see before the Save.
+ */
+export const visible = (s: string): string =>
+  s.replace(/[\p{C}\u{E0100}-\u{E01EF}]/gu, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`)
+
+/** A marked item's text with nothing invisible in it; any other item's as it is. */
+const shownOf =
+  (item: Pick<PlanItem, 'outside'>) =>
+  (s: string): string =>
+    item.outside === true ? visible(s) : s
+
 /** The items a Save can still run: every one but those that ran before the list was made. */
 export const waiting = (items: readonly PlanItem[]): PlanItem[] =>
   items.filter((i) => i.done !== true)
@@ -231,7 +245,7 @@ export function PlanView({
                   {/* Its number, so "leave the second one out" names something on screen. */}
                   <span className={styles.itemN}>{item.n}</span>
                   {/* The portal's line in place of the label (#1117: "Tick Food A"). */}
-                  <span className={styles.itemLabel}>{item.line ?? item.label}</span>
+                  <span className={styles.itemLabel}>{shownOf(item)(item.line ?? item.label)}</span>
                   {/* Core's mark (#306), in the warning tone until the plan is saved. */}
                   {item.outside === true && !ran && results === null && (
                     <span className={`${styles.itemResult} ${styles.waits}`}>{OUTSIDE_MARK}</span>
@@ -336,15 +350,23 @@ function ItemInput({ item }: { item: PlanItem }) {
   // The line is the item's heading; the rows stay unless it says all they hold (#1117). An item
   // that may come from text the owner didn't type (#306) always shows them.
   const rows = item.covers === true && item.outside !== true ? [] : inputRows(item.input)
+  const shown = shownOf(item)
+  const words =
+    item.show === undefined
+      ? undefined
+      : {
+          lines: item.show.lines.map(shown),
+          ...(item.show.problem === undefined ? {} : { problem: shown(item.show.problem) }),
+        }
   return (
     <>
-      {item.show !== undefined && <Words show={item.show} />}
+      {words !== undefined && <Words show={words} />}
       {rows.length > 0 && (
         <dl className={styles.input}>
           {rows.map((row, i) => (
             <div key={i} className={styles.inputRow} style={{ paddingLeft: row.depth * 14 }}>
-              <dt>{row.field}:</dt>
-              {row.value !== null && <dd>{row.value}</dd>}
+              <dt>{shown(row.field)}:</dt>
+              {row.value !== null && <dd>{shown(row.value)}</dd>}
             </div>
           ))}
         </dl>
