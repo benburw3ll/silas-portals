@@ -142,9 +142,10 @@ const rowNames = (el: HTMLElement) =>
   [...el.querySelectorAll('[data-person]')].map((li) => li.getAttribute('data-person'))
 
 describe("People's body", () => {
-  it('says whose birthday is today, lists Coming up and says when the texts go out', async () => {
+  it('says how many people and whose birthday is today, lists Coming up and when the texts go out', async () => {
     show(coreWith())
-    expect(await screen.findByText('Birthday today: Person C')).toBeTruthy()
+    // The `line` view's sentence: four kept (Person D is archived), one birthday today.
+    expect(await screen.findByText("4 people · Person C's birthday today")).toBeTruthy()
     const coming = await screen.findByRole('region', { name: 'Coming up' })
     const rows = within(coming).getAllByRole('button')
     expect(rows.map((r) => r.textContent)).toEqual([
@@ -156,6 +157,22 @@ describe("People's body", () => {
     )
     // Nothing in Coming up is red or amber: no tone at all.
     expect(coming.innerHTML).not.toMatch(/tone-(bad|warn)/)
+  })
+
+  it('puts Everyone above Coming up, and Coming up shows at most three rows', async () => {
+    const soon: UpcomingBirthday[] = [
+      ...COMING,
+      { personId: 'p-a', name: 'Person A', on: '2026-12-01', inDays: 8, turns: null },
+      { personId: 'p-e', name: 'Person E', on: '2026-12-10', inDays: 17, turns: null },
+    ]
+    show(coreWith().handle(upcoming, () => ({ today: TODAY, birthdays: soon, texts: TEXTS })))
+    const coming = await screen.findByRole('region', { name: 'Coming up' })
+    const everyone = screen.getByRole('region', { name: 'Everyone' })
+    expect(everyone.compareDocumentPosition(coming) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(coming).getAllByRole('button')).toHaveLength(3)
+    expect(within(coming).getByText(/more in the next/).textContent).toBe(
+      '+1 more in the next 30 days',
+    )
   })
 
   it('says how to switch the texts on when no time is set', async () => {
@@ -295,7 +312,7 @@ describe("People's body", () => {
     )
     expect(screen.getByRole('form', { name: 'Add a person' })).toBeTruthy()
     expect(screen.queryByRole('searchbox')).toBeNull()
-    expect(screen.getByText('No birthdays yet')).toBeTruthy()
+    expect(screen.getByText('No one yet')).toBeTruthy()
   })
 
   it("on the portal's page, shows the next birthday's card beside the list, and the one pressed", async () => {

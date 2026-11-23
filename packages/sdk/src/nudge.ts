@@ -89,6 +89,13 @@ export interface PluginNudges {
    * the key.
    */
   start(nudge: string, key: string): Promise<NudgeStartAnswer>
+  /**
+   * Whether the owner has one of this portal's own nudges (`<id>.<name>`) switched on: false
+   * for one that is off or not declared, and where nudges don't run. A portal reads it before
+   * work done only for that nudge, such as an AI call ahead of its text (#1127). Throws for
+   * another portal's nudge (a bug).
+   */
+  on(nudge: string): Promise<boolean>
 }
 
 /** The most steps a declared ladder may have. */

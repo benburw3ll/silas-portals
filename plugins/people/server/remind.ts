@@ -3,20 +3,30 @@
 // the run's day from the engine, and dates.ts says whose birthday falls on it (a 29 February one
 // on 28 February in a year without it) and whose is exactly `daysAhead` days away, which counts
 // back from that same day. Only people with `remind` on who are not archived are ever in a text.
-// The text itself is a pure function, tested without a clock. No AI. Logs hold counts, never a
-// name, a note or a gift idea.
+// The text itself is a pure function, tested without a clock. No AI here: nudgeText runs within a
+// hook's second, so the ahead people's gift ideas (#1127) are worked out before by gifts.ts's job
+// into people_gift_ideas, and only read here. Logs hold counts, never a name, a note or a gift
+// idea.
 import { MAX_NUDGE_TEXT_CHARS, type PluginContext, type PortalKnows } from '@silas/sdk'
-import type { BirthdayTexts, Person, UpcomingBirthday } from '../contract.ts'
+import { eq } from 'drizzle-orm'
+import {
+  GIFT_IDEA_CHARS,
+  type BirthdayTexts,
+  type Person,
+  type UpcomingBirthday,
+} from '../contract.ts'
 import { inDaysLabel, shortDay, upcomingBirthdays } from '../dates.ts'
-import { loadNotes, loadPeople } from './store.ts'
+import { giftIdeas } from './schema.ts'
+import { loadPeople, noteCount } from './store.ts'
 
 /** The nudge whose text this builds, and the wants it reads. */
 export const BIRTHDAYS_NUDGE = 'people.birthdays'
 export const TEXT_AT = 'textAt'
 export const DAYS_AHEAD = 'daysAhead'
-/** The most gift ideas an ahead line repeats, newest first, and the longest each may be. */
-export const GIFTS_SHOWN = 2
-export const GIFT_CHARS = 60
+/** How many gift ideas an ahead line carries. */
+export const GIFTS_IN_TEXT = 2
+/** An ahead person with notes and no ideas kept for the day: the owner can still ask. */
+export const ASK_SILAS = 'Ask Silas for gift ideas'
 
 const FOOT = '/people shows everyone coming up.'
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
@@ -75,11 +85,20 @@ function fitted(prefix: string, items: readonly string[], max: number): string {
 
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
+/** What an ahead line says about gifts: its ideas, ASK_SILAS for an empty list, or nothing. */
+function giftPart(ideas: readonly string[] | undefined): string {
+  if (ideas === undefined) return ''
+  if (ideas.length === 0) return `. ${ASK_SILAS}`
+  const shown = ideas.slice(0, GIFTS_IN_TEXT).map((g) => clip(g, GIFT_IDEA_CHARS))
+  return `. Gift ideas: ${shown.join(' · ')}`
+}
+
 /**
  * The text: "🎂 Today: Person A turns 31 · Person C", then a line per person `daysAhead` away
  * ("In 7 days (Sat 29 Nov): Person B, turns 40. Gift ideas: a climbing book · tea"), then the
  * /people line. Within MAX_NUDGE_TEXT_CHARS, cut at a line end; '' when no one is named.
- * `gifts` holds each ahead person's newest gift ideas by person id.
+ * `gifts` holds the ahead people's gift ideas by person id: an empty list for one with notes but
+ * no ideas, whose line says ASK_SILAS; nothing for one without notes. Today's line carries none.
  */
 export function birthdayText(
   texted: Texted,
@@ -103,16 +122,23 @@ export function birthdayText(
     push(fitted('🎂 Today: ', names, room - 1))
   }
   for (const b of texted.ahead) {
-    const ideas = (gifts.get(b.personId) ?? [])
-      .slice(0, GIFTS_SHOWN)
-      .map((g) => clip(g, GIFT_CHARS))
     const line =
       `${upper(inDaysLabel(b.inDays))} (${shortDay(b.on)}): ${b.name}` +
       (b.turns === null ? '' : `, turns ${String(b.turns)}`) +
-      (ideas.length === 0 ? '' : `. Gift ideas: ${ideas.join(' · ')}`)
+      giftPart(gifts.get(b.personId))
     if (!push(clip(line, room - 1))) break
   }
   return [...lines, FOOT].join('\n')
+}
+
+/** A kept row's ideas: '[]', or anything that is not a list of strings, is none. */
+export function keptIdeas(json: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(json)
+    return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string') : []
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -127,27 +153,36 @@ export const met: NonNullable<PortalKnows['met']> = async (want, day, ctx) => {
 }
 
 /**
- * The `people.birthdays` message for the run's day, with each ahead person's two newest gift
- * ideas: '' when no one is left to name (archived or switched off since `met` ran).
+ * The `people.birthdays` message for the run's day, each ahead person with the gift ideas the job
+ * kept for that day, or ASK_SILAS when they have notes but none were kept: '' when no one is left
+ * to name (archived or switched off since `met` ran).
  */
 export const nudgeText: NonNullable<PortalKnows['nudgeText']> = async (run, ctx) => {
   if (run.nudge !== BIRTHDAYS_NUDGE) return null
   const { daysAhead } = await birthdayTexts(ctx)
   const texted = textedOn(await loadPeople(ctx), run.day, daysAhead)
   const gifts = new Map<string, string[]>()
-  for (const b of texted.ahead) {
-    const notes = await loadNotes(ctx, b.personId)
-    gifts.set(
-      b.personId,
-      notes
-        .filter((n) => n.kind === 'gift')
-        .slice(0, GIFTS_SHOWN)
-        .map((n) => n.text),
-    )
+  if (texted.ahead.length > 0) {
+    const rows = await ctx.db
+      .select({ personId: giftIdeas.personId, ideas: giftIdeas.ideas })
+      .from(giftIdeas)
+      .where(eq(giftIdeas.day, run.day))
+    const kept = new Map(rows.map((r) => [r.personId, keptIdeas(r.ideas)]))
+    for (const b of texted.ahead) {
+      const ideas = kept.get(b.personId) ?? []
+      if (ideas.length > 0 || (await noteCount(ctx, b.personId)) > 0) gifts.set(b.personId, ideas)
+    }
   }
   const text = birthdayText(texted, gifts)
+  const withIdeas = [...gifts.values()].filter((g) => g.length > 0).length
   ctx.log.info(
-    { today: texted.today.length, ahead: texted.ahead.length, chars: text.length },
+    {
+      today: texted.today.length,
+      ahead: texted.ahead.length,
+      withIdeas,
+      ask: gifts.size - withIdeas,
+      chars: text.length,
+    },
     'birthday text built',
   )
   return text

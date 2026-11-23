@@ -84,6 +84,8 @@ export interface FakeContextOptions {
   calls?: Record<string, (input: unknown) => unknown>
   /** What ctx.nudges.start answers (#525); `{ started: true }` by default. */
   nudges?: (nudge: string, key: string) => NudgeStartAnswer
+  /** The portal's nudges ctx.nudges.on answers true for (#1127); none by default. */
+  nudgesOn?: readonly string[]
   /**
    * Plays the owner's browser for ctx.browser (ADR-0051): `state` is what `state()` answers
    * (not linked by default), and `page` answers each URL `get()` and `getDrawn()` ask for, with a
@@ -567,6 +569,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
         nudgesStarted.push({ nudge, key, answer })
         return Promise.resolve(answer)
       },
+      on: (nudge) => Promise.resolve(opts.nudgesOn?.includes(nudge) ?? false),
     },
     dataHome: opts.dataHome ?? null,
   }
