@@ -277,6 +277,20 @@ export function coreRules(owner: Owner, offered: ReadonlySet<string>): string[] 
   ]
 }
 
+/** The longest a change's words may be when they come from its description (#1117). */
+const CHANGE_WORDS_CHARS = 80
+
+/**
+ * A change without a label in words (#1117): its description's first sentence, cut short, so a
+ * waiting list never shows its dotted name. `pnpm check` wants a label on every plugin's change,
+ * so this is for one that slipped through.
+ */
+export function changeWords(contract: { name: string; description: string }): string {
+  const first = (contract.description.trim().split(/(?<=[.!?])\s/)[0] ?? '').replace(/[.!?]$/, '')
+  if (first === '') return contract.name
+  return first.length > CHANGE_WORDS_CHARS ? `${first.slice(0, CHANGE_WORDS_CHARS - 1)}…` : first
+}
+
 /**
  * The assistant's tools by area, in a fixed order: each plugin with tools, in the plugins'
  * order, then the assistant's own.
@@ -308,7 +322,7 @@ export function toolGroups(input: {
       return {
         action: name,
         tool: toolName(name),
-        label: a.contract.label ?? name,
+        label: a.contract.label ?? (a.contract.mutates ? changeWords(a.contract) : name),
         description: a.contract.description,
         on: may !== 'never',
         may,

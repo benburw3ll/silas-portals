@@ -37,6 +37,7 @@ export const ask = defineAction({
 
 export const addNote = defineAction({
   name: 'example.addNote',
+  label: 'Add a note',
   description: 'Saves a short note in the example table. For testing plugin storage.',
   input: z.object({ text: z.string().min(1).max(200).describe('The note.') }),
   output: z.object({ id: z.number().int() }),

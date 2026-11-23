@@ -114,6 +114,48 @@ function scheduleOf(change: Change, today: string): Omit<PlanPin, 'id' | 'name'>
   throw new ActionError('invalid_change', `${change.op} needs days or everyDays.`, 400)
 }
 
+/** One change in words, from its input alone (#1117): every name and number it holds, op aside. */
+function changeWords(c: Change): string {
+  const name = c.item ?? c.id ?? ''
+  const folder = c.folder ?? c.group
+  const schedule =
+    c.days !== undefined
+      ? ` on ${c.days.join('/')}`
+      : c.everyDays !== undefined
+        ? ` every ${String(c.everyDays)} days`
+        : ''
+  switch (c.op) {
+    case 'add_item':
+      return `Add ${c.text ?? ''}${folder === undefined ? '' : ` to ${folder}`}`
+    case 'remove_item':
+      return `Remove ${name}`
+    case 'rename_item':
+      return `Change ${name} to ${c.text ?? ''}`
+    case 'move_item':
+      return folder === undefined ? `Move ${name} out of its folder` : `Move ${name} to ${folder}`
+    case 'add_folder':
+    case 'add_group':
+      return `Add the folder ${folder ?? ''}`
+    case 'rename_folder':
+      return `Rename the folder ${folder ?? ''} to ${c.text ?? ''}`
+    case 'remove_folder':
+    case 'remove_group':
+      return `Remove the folder ${folder ?? ''}`
+    case 'set_split':
+      return `Set the training split to ${(c.split ?? []).join(', ')}`
+    case 'add_pin':
+      return `Add the pin ${c.text ?? ''}${schedule}`
+    case 'remove_pin':
+      return `Remove the pin ${name}`
+    case 'reschedule_pin':
+      return `Move ${name} to be due${schedule}`
+  }
+}
+
+/** A held change_plan call in words (#1117): its changes in order, "; " between them. */
+export const changesLine = (changes: readonly Change[]): string =>
+  changes.map(changeWords).join('; ')
+
 const when = (p: Omit<PlanPin, 'id' | 'name'>): string =>
   p.days !== undefined
     ? `on ${p.days.join('/')}`

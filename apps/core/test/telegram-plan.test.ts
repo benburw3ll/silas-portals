@@ -59,6 +59,36 @@ const zorb = definePlugin({
         return { ok: true }
       },
     ),
+    // A change with a portal's own line and a result in words (#1117).
+    implement(
+      defineAction({
+        name: 'zorb.tick',
+        label: 'Tick a thing',
+        description: 'Ticks one of the zorbulon’s things for today.',
+        input: z.object({ item: z.string().min(1) }),
+        output: z.object({ ok: z.boolean(), result: z.string() }),
+        mutates: true,
+      }),
+      (input) => {
+        set.push(input)
+        return { ok: true, result: `Ticked ${input.item} for today.` }
+      },
+      { describe: ({ item }) => `Tick ${item}` },
+    ),
+    // A change with neither a label nor a line: it is named by its description (#1117).
+    implement(
+      defineAction({
+        name: 'zorb.hum',
+        description: 'Makes the zorbulon hum a tune. It stops by itself.',
+        input: z.object({ tune: z.string() }),
+        output: z.object({ ok: z.boolean() }),
+        mutates: true,
+      }),
+      (input) => {
+        set.push(input)
+        return { ok: true }
+      },
+    ),
   ],
 })
 
@@ -169,7 +199,51 @@ async function door(
 }
 
 const line = (n: number, level: number, done = false) =>
-  `${String(n)}. ${done ? '✅ ' : ''}Example Portal · Set the glow <code>{"level":${String(level)}}</code>${done ? ' (already done)' : ''}`
+  `${String(n)}. ${done ? '✅ ' : ''}Example Portal · Set the glow <code>level: ${String(level)}</code>${done ? ' (already done)' : ''}`
+
+describe('a waiting list in words (#1117)', () => {
+  it('shows each change in words, and the Save in the words of what it did', async () => {
+    const tick = (item: string) => use('zorb.tick', { item })
+    const d = await door(
+      script(
+        { content: [tick('Food A'), tick('Food B'), use('zorb.hum', { tune: 'Lullaby' })] },
+        { text: 'Three are on the list.' },
+        { text: 'All saved.' },
+      ),
+    )
+    await d.send(message('/hold Tick Food A and Food B, and hum.'))
+    const plan = await d.plan()
+    // The portal's line stands alone when it says all the input holds; with no line, the
+    // description's words and the input as words, never the action's name or JSON.
+    expect(d.texts()[1]).toBe(
+      [
+        '<b>To save</b> (3 waiting, nothing of it is saved yet):',
+        '1. Example Portal · Tick Food A',
+        '2. Example Portal · Tick Food B',
+        '3. Example Portal · Makes the zorbulon hum a tune <code>tune: Lullaby</code>',
+        'Save runs what waits. Or tell me what to change: "leave out 2", "add …".',
+      ].join('\n'),
+    )
+    expect(plan.items.map((i) => i.covers)).toEqual([true, true, undefined])
+    await d.send(press(`wc:${String(plan.id)}:save`, plan.msg))
+    expect(set).toEqual([{ item: 'Food A' }, { item: 'Food B' }, { tune: 'Lullaby' }])
+    expect(d.edits().at(-1)?.text).toBe(
+      [
+        '💾 Saved:',
+        '1. ✅ Example Portal · Ticked Food A for today.',
+        '2. ✅ Example Portal · Ticked Food B for today.',
+        '3. ✅ Example Portal · Makes the zorbulon hum a tune',
+      ].join('\n'),
+    )
+    // The next turn reads what the Save did in the same words, with no action's name.
+    await d.send(message('Anything left?'))
+    const sent = JSON.stringify(d.t.fakeAi.requests.at(-1)?.messages)
+    expect(sent).toContain(
+      'the owner pressed Save on your plan: Ticked Food A for today; Ticked Food B for today; Makes the zorbulon hum a tune: saved',
+    )
+    expect(sent).not.toMatch(/zorb\.(tick|hum)/)
+  })
+})
 
 describe('Telegram plans first (#1002)', () => {
   it('holds every change of a /hold message and sends one list with Save and Cancel', async () => {
@@ -423,7 +497,7 @@ describe('Telegram plans first (#1002)', () => {
     const plan = await d.plan()
     const shown = lines.join('\n')
     expect(shown).toContain('To save (2 waiting, nothing of it is saved yet):')
-    expect(shown).toContain('1. Example Portal · Set the glow {"level":1}')
+    expect(shown).toContain('1. Example Portal · Set the glow level: 1')
     expect(shown).toMatch(new RegExp(`\\[\\d+\\] 💾 Save \\(wc:${String(plan.id)}:save\\)`))
     expect(shown).toMatch(new RegExp(`\\[\\d+\\] ✖ Cancel \\(wc:${String(plan.id)}:cancel\\)`))
     // A change shows as the edited message, with the new list's buttons.
@@ -591,7 +665,7 @@ describe('a late message’s held call that only asks (#293)', () => {
 })
 
 describe('planListText', () => {
-  it('shows a portal’s own line beside the label, before the input (#992)', () => {
+  it('shows a portal’s own line in place of the label, before an input it doesn’t say (#992, #1117)', () => {
     const item = {
       n: 1,
       portal: 'zorb',
@@ -602,7 +676,7 @@ describe('planListText', () => {
       input: { id: 'g1' },
     }
     expect(planListText({ items: [item] }).text).toContain(
-      '1. Example Portal · Drop a glow The &lt;quiet&gt; zorbulon <code>{"id":"g1"}</code>',
+      '1. Example Portal · The &lt;quiet&gt; zorbulon <code>id: g1</code>',
     )
   })
 

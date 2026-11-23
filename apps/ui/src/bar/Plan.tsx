@@ -1,6 +1,7 @@
 // Silas's plan in the prompt's chat (#976, #1001; ADR-0049, ADR-0050): every entry it would make,
 // grouped under each portal's name. An entry is a ticked box, its number on the list, the
-// action's label and its input as "field: value" rows. What is shown as "will be saved" is each
+// portal's line for it or the action's label, and its input as "field: value" rows, unless the
+// line says all they hold (#1117). What is shown as "will be saved" is each
 // item's `input` from core, never Silas's words, and the page only ticks and unticks: it never
 // edits an input. The list is the chat's one open plan, as core answers it after each turn. One
 // gold button saves what is left ticked; nothing is saved before it.
@@ -56,6 +57,8 @@ export const PlanItem = z.object({
   input: z.unknown(),
   /** The portal's own line for what the input would change (#992): a task's title for its id. */
   line: z.string().optional().catch(undefined),
+  /** The line says every word and number of the input (#1117): it stands alone, with no rows. */
+  covers: z.literal(true).optional().catch(undefined),
   // A picture this page doesn't know reads as none: the item shows its input's rows.
   show: z.union([TilesShow, TextShow]).optional().catch(undefined),
   /** It already ran before the list was made: shown, never saved again. */
@@ -223,7 +226,8 @@ export function PlanView({
                   />
                   {/* Its number, so "leave the second one out" names something on screen. */}
                   <span className={styles.itemN}>{item.n}</span>
-                  <span className={styles.itemLabel}>{item.label}</span>
+                  {/* The portal's line in place of the label (#1117: "Tick Food A"). */}
+                  <span className={styles.itemLabel}>{item.line ?? item.label}</span>
                   {ran ? (
                     <span className={styles.itemResult} data-tone="done">
                       {RAN_BEFORE}
@@ -321,10 +325,10 @@ function Words({ show }: { show: TextShow }) {
 function ItemInput({ item }: { item: PlanItem }) {
   // The tiles read better as tiles than as rows of ids; they are the same list.
   if (item.show !== undefined && 'tiles' in item.show) return <Tiles show={item.show} />
-  const rows = inputRows(item.input)
+  // The line is the item's heading; the rows stay unless it says all they hold (#1117).
+  const rows = item.covers === true ? [] : inputRows(item.input)
   return (
     <>
-      {item.line !== undefined && <p className={styles.itemLine}>{item.line}</p>}
       {item.show !== undefined && <Words show={item.show} />}
       {rows.length > 0 && (
         <dl className={styles.input}>

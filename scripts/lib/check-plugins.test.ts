@@ -18,6 +18,7 @@ import {
   MIN_TOOL_DESCRIPTION_WORDS,
   namedEventPresenceProblems,
   placeholderDescription,
+  labelProblems,
   riskProblems,
   scenePresenceProblems,
   serviceProblems,
@@ -242,6 +243,29 @@ describe('checkDefinition', () => {
     ])
     await write('server/index.ts', 'throw new Error("boom")')
     expect(await checkDefinition(dir, 'notes')).toEqual(["server/index.ts doesn't load: boom"])
+  })
+})
+
+describe('labelProblems (#1117)', () => {
+  const act = (name: string, more: object) => ({
+    contract: { name, description: 'An invented action.', tool: true, ...more },
+  })
+  it('wants a label on a tool that changes something, and on nothing else', () => {
+    expect(labelProblems({ actions: [act('zorbulon.set', { mutates: true })] })).toEqual([
+      'action "zorbulon.set": a tool that changes something needs a label, the few words a waiting list names it by ("Tick a food"), never its name (#1117)',
+    ])
+    expect(
+      labelProblems({ actions: [act('zorbulon.set', { mutates: true, label: 'zorbulon.set' })] }),
+    ).toHaveLength(1)
+    expect(
+      labelProblems({
+        actions: [
+          act('zorbulon.set', { mutates: true, label: 'Set the glow' }),
+          act('zorbulon.read', { mutates: false }),
+          act('zorbulon.widget', { mutates: true, tool: false }),
+        ],
+      }),
+    ).toEqual([])
   })
 })
 

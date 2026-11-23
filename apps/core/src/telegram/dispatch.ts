@@ -33,6 +33,9 @@ import type { AlbumSender, PhotoSender } from '../assistant/chat-photo.ts'
 import { cancelText, earlyEndText, type HeldCall, type ToolRun } from '../assistant/loop.ts'
 import { HELD_KIND, heldLines, heldPayload } from '../confirm/held.ts'
 import {
+  DONE_LINE,
+  inputText,
+  itemWords,
   PLAN_KIND,
   PlanText,
   type Plan,
@@ -145,16 +148,18 @@ const cutTo = (s: string, max: number): string => (s.length > max ? `${s.slice(0
  * shows its portal's line when it has one (#992: a task's title), then its input, which stays.
  */
 const planItemLine = (i: PlanItem, max: number): string => {
-  const head = `${esc(i.portalName)} · ${esc(i.label)}`
   const text = PlanText.safeParse(i.show).data
   let what: string
   if (text !== undefined) {
     // Never cut: these words are all the owner sees of a spec or a rule before the Save. A list
     // they make too long for one message gets no Save (PLAN_TOO_LONG), as any long list does.
-    what = `${head}: ${esc(text.problem ?? text.lines.join(' · '))}`
+    what = `${esc(i.portalName)} · ${esc(i.label)}: ${esc(text.problem ?? text.lines.join(' · '))}`
   } else {
-    const line = i.line === undefined ? '' : ` ${esc(cutTo(i.line, max))}`
-    what = `${head}${line} <code>${esc(cutTo(JSON.stringify(i.input ?? {}), max))}</code>`
+    // The portal's line in place of the label (#1117: "Tick Food A"), and the input beside it
+    // only when it holds more than the line says.
+    const head = `${esc(i.portalName)} · ${esc(cutTo(itemWords(i), max))}`
+    const input = i.covers === true ? '' : inputText(i.input, max)
+    what = input === '' ? head : `${head} <code>${esc(input)}</code>`
   }
   return i.done === true ? `${String(i.n)}. ✅ ${what} (already done)` : `${String(i.n)}. ${what}`
 }
@@ -190,12 +195,14 @@ export function planListText(plan: Pick<Plan, 'items'>): { text: string; whole: 
 export function planSavedText(items: readonly PlanItem[], results: readonly PlanResult[]): string {
   const by = new Map(results.map((r) => [r.n, r]))
   const lines = items.map((i) => {
-    const what = `${esc(i.portalName)} · ${esc(i.label)}`
+    const portal = esc(i.portalName)
+    const what = `${portal} · ${esc(itemWords(i))}`
     if (i.done === true) return `${String(i.n)}. ✅ ${what} (done before)`
     const r = by.get(i.n)
     if (r === undefined) return `${String(i.n)}. ➖ ${what}: left out`
+    // What it did, in its own words when it gave them (#1117: "Ticked Food A").
     return r.ok
-      ? `${String(i.n)}. ✅ ${what}${r.message === 'Done' ? '' : `: ${esc(r.message)}`}`
+      ? `${String(i.n)}. ✅ ${r.message === DONE_LINE ? what : `${portal} · ${esc(r.message)}`}`
       : `${String(i.n)}. ⚠️ ${what}: ${esc(r.message)}`
   })
   return ['💾 Saved:', ...lines].join('\n')
