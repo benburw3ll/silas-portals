@@ -32,7 +32,7 @@ All three end in `Assistant.ask()` in `assistant/assistant.ts`. It checks the da
 2. **A follow-up:** naming none within 10 minutes of the last turn keeps that turn's portals.
 3. **The router:** only a message with neither gets one small call to the cheapest model (`aiRouter()`), under the AI caps.
 
-Every doubt sends all portals, such as more than four named, four or fewer on, `/think`, or a router that failed or picked more than half. A missing tool costs more than a few extra ones. How the tool list stays bounded as portals keep coming is ADR-0057 (`docs/adr/0057-silas-tools-stay-bounded.md`). A desktop prompt turn takes every portal with a tool that changes something (`planPortals()`), with no router call.
+Every doubt sends all portals, such as more than four named, four or fewer on, `/think`, or a router that failed or picked more than half. A missing tool costs more than a few extra ones. Such a turn keeps core's tools and up to four portals' loaded and sends the rest deferred behind the API's tool search (`sentTools()` in `assistant/prompt.ts`, ADR-0057). A desktop prompt turn takes every portal with a tool that changes something (`planPortals()`), with no router call.
 
 ## 3. Picking the model
 
@@ -72,6 +72,7 @@ Some changes are held: Claude gets "held" and why, and the change waits for the 
 - **A late message** (Telegram, over 5 minutes old): every change waits for a Run button.
 - **A turn Silas starts on his own:** its `ask` changes wait for Run. Nothing starts one yet.
 - **A turn that plans:** every change waits on the list.
+- **A turn that read text the owner didn't type** (a voice note, a quote or forward, a photo, an outside service's result; `assistant/outside.ts`): every change waits for Run, and the next typed messages run only what they name (ADR-0058).
 - **A plain Telegram message:** its first change runs, and each later one of the same kind on what the owner's words name ("tick A, B and C"); any other waits on a list.
 
 An answer that promises to check later (`promisesLater()`) goes back once to check now. A turn stopped by a cap or a time limit answers with what its tools already did.
