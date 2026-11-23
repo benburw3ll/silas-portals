@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { COMPACT_STATE_TEXT, WidgetPageContext } from '@silas/ui'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import {
   ask,
@@ -539,6 +539,82 @@ describe('the meal widget', () => {
     expect(await screen.findByText('You skip the rice.')).toBeTruthy()
     expect(inputs(mock, 'meal.edit_plan')).toEqual([{ change: 'toast instead of flakes' }])
     expect(inputs(mock, 'meal.ask')).toEqual([{ question: 'what do I miss?' }])
+  })
+
+  it('shows no streak chip at 0 days, and "1 day" from one (#1076)', async () => {
+    const chip = () => screen.queryByTitle(/^Perfect days in a row/)
+    show(() => ({ ...data(), streak: 0 }))
+    await screen.findByRole('region', { name: 'Lunch box' }, { timeout: 5000 })
+    expect(chip()).toBeNull()
+    expect(screen.queryByText(reads('0 days'))).toBeNull()
+    cleanup()
+    client?.close()
+    show(() => ({ ...data(), streak: 1 }))
+    await screen.findByRole('region', { name: 'Lunch box' }, { timeout: 5000 })
+    expect(chip()?.textContent).toBe('1 day')
+    expect(nums(screen.getByText(reads('1 day')))).toEqual(['1'])
+  })
+
+  it('dismisses the plan box’s reply with its ✕ (#1076)', async () => {
+    show()
+    await screen.findByRole('region', { name: 'Lunch box' }, { timeout: 5000 })
+    fold('Ask or change the plan')
+    fireEvent.change(screen.getByLabelText('Change the plan or ask'), {
+      target: { value: 'toast instead of flakes' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+    expect(await screen.findByText('Swapped flakes for toast.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss the reply' }))
+    expect(screen.queryByText('Swapped flakes for toast.')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Dismiss the reply' })).toBeNull()
+  })
+
+  it('folds the reply to its first line after a minute; "more" opens it, a new one starts open (#1076)', async () => {
+    // Only the timers are fake, and they move with real time too, so the reads still resolve.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+    try {
+      const mock = show()
+      mock.handle(ask, () => ({ ok: true, answer: 'You skip the rice.\nAnd the soup on Fridays.' }))
+      await screen.findByRole('region', { name: 'Lunch box' }, { timeout: 5000 })
+      fold('Ask or change the plan')
+      const box = screen.getByLabelText('Change the plan or ask')
+      const ask1 = () => {
+        fireEvent.change(box, { target: { value: 'what do I miss?' } })
+        fireEvent.submit(box)
+      }
+      const rest = () => screen.queryByText(/And the soup on Fridays\./)
+      ask1()
+      expect((await screen.findByText(/And the soup on Fridays\./)).textContent).toBe(
+        'You skip the rice.\nAnd the soup on Fridays.',
+      )
+      expect(screen.queryByRole('button', { name: 'more' })).toBeNull()
+      act(() => {
+        vi.advanceTimersByTime(55_000)
+      })
+      expect(rest()).toBeTruthy()
+      act(() => {
+        vi.advanceTimersByTime(5_000)
+      })
+      // Folded: the first line only, and "more" to open it.
+      expect(rest()).toBeNull()
+      expect(screen.getByText('You skip the rice.')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'more' }))
+      expect(rest()?.textContent).toBe('You skip the rice.\nAnd the soup on Fridays.')
+      expect(screen.queryByRole('button', { name: 'more' })).toBeNull()
+      // Opened by hand, it stays open; and a new reply starts whole.
+      act(() => {
+        vi.advanceTimersByTime(120_000)
+      })
+      expect(rest()).toBeTruthy()
+      mock.handle(ask, () => ({ ok: true, answer: 'Two things.\nThe rice and the soup.' }))
+      ask1()
+      expect((await screen.findByText(/The rice and the soup\./)).textContent).toBe(
+        'Two things.\nThe rice and the soup.',
+      )
+      expect(screen.queryByRole('button', { name: 'more' })).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('ends the day under More, and clears the week only on a second tap', async () => {

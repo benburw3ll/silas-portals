@@ -82,8 +82,10 @@ test('the console opens the hub on its own screen, every page works, and Escape 
   await expect(strip).toBeVisible()
   // Opened again by its control, the close control leaves too.
   const [again] = await Promise.all([context.waitForEvent('page'), open.click()])
+  // The click closes the page it is made on, so its own after-click wait may see the page gone
+  // (#996): let that pass, and wait on the close itself, which still must happen.
   const shut = again.waitForEvent('close')
-  await again.getByRole('button', { name: 'Leave the hub' }).click()
-  await shut
+  const leave = again.getByRole('button', { name: 'Leave the hub' })
+  await Promise.all([shut, leave.click().catch(() => undefined)])
   await expect(strip).toBeVisible()
 })

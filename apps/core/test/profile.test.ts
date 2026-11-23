@@ -299,9 +299,10 @@ describe('the owner profile in a running core', () => {
       const { jobs } = (await (await fetch(`${base}/jobs`, { headers })).json()) as {
         jobs: { name: string; nextRunAt: string }[]
       }
-      // core.dailySummary runs at 00:15 in the owner's zone: 15:15 UTC the day before, in Tokyo.
+      // core.dailySummary runs at 00:15 and 05:15 in the owner's zone (#961): 15:15 or 20:15 UTC
+      // the day before, in Tokyo.
       expect(jobs.find((j) => j.name === 'core.dailySummary')?.nextRunAt).toMatch(
-        /T15:15:00\.000Z$/,
+        /T(15|20):15:00\.000Z$/,
       )
     } finally {
       await core.stop('test done')
