@@ -52,6 +52,7 @@ const broccoli: Usual = {
   image: null,
   priceNow: { minor: 307, currency: 'USD', seenAt: '2026-06-15T07:20:00.000Z' },
   lowest: { minor: 307, currency: 'USD' },
+  store: null,
 }
 const oatMilk: Usual = {
   asin: 'B0TEST0002',
@@ -64,6 +65,7 @@ const oatMilk: Usual = {
   image: null,
   priceNow: null,
   lowest: null,
+  store: null,
 }
 
 const emptyBasket: Basket = { lines: [], units: 0, cartUrl: null, estimate: null, sentAt: null }
@@ -71,6 +73,7 @@ const fullBasket: Basket = {
   lines: [
     {
       ...broccoli,
+      store: { brand: 'QW1hem9uIEZyZXNo', name: 'Amazon Fresh' },
       quantity: 2,
       query: 'broccoli',
       price: broccoli.lastPrice,
@@ -305,6 +308,8 @@ describe('the Amazon body', () => {
     const cart = await screen.findByRole('list', { name: 'Cart' })
     expect(cart.textContent).toContain('Synthetic broccoli crowns')
     expect(cart.textContent).toContain('$3.49 each · your usual')
+    // A local-market store's product says whose cart it goes in (#1131).
+    expect(cart.textContent).toContain('Amazon Fresh · $3.49 each')
     expect(screen.getByTestId('amazon-estimate').textContent).toBe('about $6.98')
     expect(container.querySelector('[data-testid="amazon-columns"]')).not.toBeNull()
     fireEvent.click(

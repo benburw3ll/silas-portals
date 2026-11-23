@@ -206,6 +206,21 @@ export const Usual = z.object({
     .nullable()
     .describe("Today's price on the owner's Buy Again page, when it was read; else null."),
   lowest: Price.describe('The lowest price paid or seen in the last 12 months, or null.'),
+  store: z
+    .object({
+      brand: z
+        .string()
+        .describe("The local-market store's id, as Amazon's own links carry it (almBrandId)."),
+      name: z
+        .string()
+        .describe(
+          'Its name, such as "Amazon Fresh" or "Whole Foods"; "your grocery store" when not known.',
+        ),
+    })
+    .nullable()
+    .describe(
+      "The local-market store whose own cart the product goes in, from the owner's latest order of it that named one; null means the main Amazon store.",
+    ),
 })
 export type Usual = z.infer<typeof Usual>
 

@@ -196,6 +196,7 @@ const lineOf = (
           image: null,
           priceNow: null,
           lowest: null,
+          store: null,
         }
       : toUsual(shop, p)
   const pick = picked.get(r.asin)

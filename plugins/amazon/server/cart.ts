@@ -57,6 +57,24 @@ export const ordersHost = (websites: readonly (string | null)[]): string | null 
 export const productUrl = (host: string, asin: string): string =>
   `https://${safeHost(host)}/dp/${encodeURIComponent(asin)}`
 
+/**
+ * A local-market store's id as its links carry it (`almBrandId`, #1131), once URL-decoded: base64
+ * letters and a few signs, 4 to 40 of them. Anything else is not kept.
+ */
+const ALM_BRAND = /^[A-Za-z0-9+/=_-]{4,40}$/
+export const isAlmBrand = (value: string): boolean => ALM_BRAND.test(value)
+
+/**
+ * A local-market store's own cart on that store (Amazon Fresh's, Whole Foods'): the add-to-cart
+ * form never reaches it (#1131). The brand is URL-encoded; the host is an allowed one.
+ */
+export const localCartUrl = (host: string, brand: string): string =>
+  `https://${safeHost(host)}/cart/localmarket?almBrandId=${encodeURIComponent(brand)}`
+
+/** A product's page on that store, as the local-market store sells it. */
+export const localProductUrl = (host: string, asin: string, brand: string): string =>
+  `https://${safeHost(host)}/dp/${encodeURIComponent(asin)}?almBrandId=${encodeURIComponent(brand)}&fpw=alm`
+
 /** An order id as Amazon writes them ("111-2223334-4445556", "D01-…"). */
 const ORDER_ID = /^[A-Za-z0-9][A-Za-z0-9-]{4,39}$/
 

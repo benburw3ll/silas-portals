@@ -13,7 +13,7 @@
 // changes a page, this table is the one place to fix, and the fixtures under fixtures/pages/
 // (hand-written in the pages' shape, invented products only) pin what it reads.
 import type { OrderStatus } from '../contract.ts'
-import { isOrderId } from './cart.ts'
+import { isAlmBrand, isOrderId } from './cart.ts'
 import { addDays, calendarDay, statusDay } from './days.ts'
 import { all, attr, first, has, parseHtml, text, within, type Element } from './html.ts'
 
@@ -527,6 +527,34 @@ function asinFromHref(href: string | null): string | null {
   }
 }
 
+/**
+ * A product link's local-market store (`almBrandId`, #1131): a grocery card's links read
+ * `/dp/<ASIN>?almBrandId=<id>&…&fpw=alm`. The raw value is URL-decoded (a `+` stays a `+`: it is
+ * base64) and kept only in its shape (isAlmBrand); else null.
+ */
+const ALM_BRAND_IN = /[?&]almBrandId=([^&#]*)/
+function almBrandFromHref(href: string | null): string | null {
+  if (href === null) return null
+  const raw = ALM_BRAND_IN.exec(href.slice(0, 2000))?.[1]
+  if (raw === undefined || raw.length > 200) return null
+  try {
+    const brand = decodeURIComponent(raw)
+    return isAlmBrand(brand) ? brand : null
+  } catch {
+    return null
+  }
+}
+
+/** The first local-market store a link under `root` (or `root` itself) names, or null. */
+function almBrandIn(root: Element | null): string | null {
+  if (root === null) return null
+  for (const a of [root, ...all(root, 'a[href]').slice(0, 20)]) {
+    const brand = almBrandFromHref(attr(a, 'href'))
+    if (brand !== null) return brand
+  }
+  return null
+}
+
 /** The first ASIN any link under `root` names, or its own or a child's `data-asin`, or null. */
 function firstAsin(root: Element | null): string | null {
   if (root === null) return null
@@ -659,6 +687,8 @@ export interface ListedItem {
    * badge is a weight (a thing sold by weight is one line).
    */
   quantity: number | null
+  /** The local-market store its link names (`almBrandId`, #1131), or null for none. */
+  almBrand: string | null
 }
 
 /** One order as its card on the list showed it. */
@@ -762,6 +792,7 @@ function listedItem(unit: Element): ListedItem | null {
     name: name.trim() === '' ? null : cutText(name, ORDER_NAME_CHARS),
     imageSrc: imageOf(img),
     quantity,
+    almBrand: almBrandIn(unit),
   }
 }
 
@@ -860,6 +891,7 @@ function listedOrder(
               name: had.name ?? item.name,
               imageSrc: had.imageSrc ?? item.imageSrc,
               quantity: (had.quantity ?? 1) + (item.quantity ?? 1),
+              almBrand: had.almBrand ?? item.almBrand,
             },
       )
     }
@@ -983,6 +1015,8 @@ export interface DetailItem {
   /** The price of one in minor units of the store's currency, or null when none is shown. */
   unitPriceMinor: number | null
   imageSrc: string | null
+  /** The local-market store its link names (`almBrandId`, #1131), or null for none. */
+  almBrand: string | null
 }
 
 /** An order's details page as read. Never its address, payment, recipient or tracking blocks. */
@@ -1009,6 +1043,7 @@ function mergeItems(rows: readonly DetailItem[]): DetailItem[] {
       quantity: (had?.quantity ?? 0) + row.quantity,
       unitPriceMinor: had?.unitPriceMinor ?? row.unitPriceMinor,
       imageSrc: had?.imageSrc ?? row.imageSrc,
+      almBrand: had?.almBrand ?? row.almBrand,
     })
   }
   return [...items.values()]
@@ -1046,6 +1081,7 @@ function readDataComponents(
           ? null
           : parsePrice(text(first(priceBox, SELECTORS.priceText), 60), currency),
       imageSrc: imageOf(first(block, 'img')),
+      almBrand: almBrandIn(title) ?? almBrandIn(first(block, SELECTORS.detailsItemImage)),
     })
   }
   let totalMinor: number | null = null
@@ -1185,6 +1221,7 @@ function readUfpo(doc: ReturnType<typeof parseHtml>, currency: string): OrderDet
         quantity,
         unitPriceMinor: null,
         imageSrc: imageOf(first(rowEl, SELECTORS.ufpoImage)),
+        almBrand: almBrandIn(link),
       },
       paid: price.minor,
     })

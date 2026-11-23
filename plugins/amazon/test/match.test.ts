@@ -9,6 +9,7 @@ const product = (asin: string, name: string, times: number, units = times): Prod
   lastAt: '2024-01-01T00:00:00.000Z',
   lastPriceMinor: null,
   currency: null,
+  almBrand: null,
 })
 
 // Invented products.

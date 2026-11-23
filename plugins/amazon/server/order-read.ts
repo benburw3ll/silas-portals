@@ -335,6 +335,7 @@ export async function readListed(
         status: LINE_STATUS[order.status],
         website: store,
         totalMinor: null,
+        almBrand: item.almBrand ?? onList.get(item.asin)?.almBrand ?? null,
       })
       pictures.push({
         asin: item.asin,
@@ -378,6 +379,8 @@ export async function readListed(
         status: LINE_STATUS[status],
         website: store,
         totalMinor: null,
+        // Filled only on a stored line that has none (lineWrites, #1131).
+        almBrand: item.almBrand,
       })
     }
     if (status === 'delivered' && was.status !== 'delivered' && isNews(was.day)) {

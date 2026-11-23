@@ -15,6 +15,11 @@ export interface Product {
   /** The price of one in the last order that had one, in minor units, and its currency. */
   lastPriceMinor: number | null
   currency: string | null
+  /**
+   * The local-market store of its most recent line that names one (`almBrandId`, #1131): its
+   * cart is that store's. Null for the main store.
+   */
+  almBrand: string | null
 }
 
 /** Words that never decide a match. */

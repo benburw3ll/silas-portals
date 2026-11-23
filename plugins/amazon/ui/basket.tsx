@@ -254,6 +254,8 @@ function BasketRow({
           </div>
           <div style={muted}>
             {[
+              // The local-market store whose own cart it goes in (#1131).
+              line.store?.name ?? null,
               line.price === null ? 'Price not known' : `${money(line.price)} each`,
               whyText(line),
               line.state === 'sent' ? 'sent' : null,
