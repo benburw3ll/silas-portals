@@ -1,13 +1,24 @@
 // `cli install` (#192) on a temp home and a temp install folder. The builds are a few small
 // files with a stamp, and the running app is a stand-in: asking it to quit, starting it and its
 // health are injected, so no shell runs and nothing outside the temp folder is touched.
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { writeCoreFile } from '../src/core-file.ts'
@@ -21,6 +32,7 @@ import {
   rollback,
   SHELL_FILE,
   STAGE_FILES,
+  tidy,
   type InstallOptions,
   type InstallRecord,
   type InstallSystem,
@@ -105,6 +117,7 @@ function fakeSystem(over: Partial<InstallSystem> = {}) {
     start: note('start'),
     probe: (expect) => Promise.resolve({ ok: true, detail: `build ${expect.id} answers` }),
     rename,
+    unlink,
     sleep: (ms) => {
       clock += ms
       return Promise.resolve()
@@ -120,6 +133,108 @@ function fakeSystem(over: Partial<InstallSystem> = {}) {
 
 const leftovers = async (): Promise<string[]> =>
   (await readdir(join(opts.install, '..'))).filter((name) => name !== 'App').sort()
+
+/** Every path in a folder, relative to it. */
+const tree = async (dir: string): Promise<string[]> =>
+  (await readdir(dir, { recursive: true })).sort()
+
+/**
+ * An unlink that fails, as Windows' does, for a keyring module while `held()`: a helper from an
+ * older build that keeps running has it loaded.
+ */
+const holding =
+  (held: () => boolean) =>
+  (file: string): Promise<void> =>
+    held() && basename(file) === 'keyring.node'
+      ? Promise.reject(
+          Object.assign(new Error(`EPERM: operation not permitted, unlink '${file}'`), {
+            code: 'EPERM',
+          }),
+        )
+      : unlink(file)
+
+/** The keyring's native module for this machine, as the app ships it; null when there is none. */
+function keyringModule(): string | null {
+  try {
+    const keyring = createRequire(import.meta.url).resolve('@napi-rs/keyring')
+    return createRequire(keyring).resolve(
+      `@napi-rs/keyring-${process.platform}-${process.arch}-msvc`,
+    )
+  } catch {
+    return null
+  }
+}
+const KEYRING = process.platform === 'win32' ? keyringModule() : null
+
+describe('tidy', () => {
+  it('removes everything but a file it cannot delete, and returns', async () => {
+    const dir = join(root, 'held')
+    await mkdir(join(dir, 'core', 'deep'), { recursive: true })
+    await writeFile(join(dir, 'a.txt'), 'a')
+    await writeFile(join(dir, 'core', 'deep', 'b.txt'), 'b')
+    await writeFile(join(dir, 'core', 'keyring.node'), 'module')
+    let held = true
+    const sys = { unlink: holding(() => held) }
+
+    expect(await tidy(dir, sys)).toBe(false)
+    expect(await tree(dir)).toEqual(['core', join('core', 'keyring.node')])
+    held = false
+    expect(await tidy(dir, sys)).toBe(true)
+    expect(existsSync(dir)).toBe(false)
+    expect(await tidy(dir, sys)).toBe(true)
+  })
+
+  // The real thing, on Windows: a recursive rm with retries never returns while a helper process
+  // has the module loaded, where deleting that one file fails at once.
+  it.skipIf(KEYRING === null)(
+    'returns at once while another process has a native module in the folder loaded',
+    async () => {
+      const dir = join(root, 'held')
+      await mkdir(join(dir, 'core', 'deep'), { recursive: true })
+      await writeFile(join(dir, 'a.txt'), 'a')
+      await writeFile(join(dir, 'core', 'deep', 'b.txt'), 'b')
+      const file = join(dir, 'core', 'keyring.node')
+      await copyFile(KEYRING ?? '', file)
+      const helper = spawn(
+        process.execPath,
+        [
+          '-e',
+          "process.dlopen({ exports: {} }, process.argv[1]); console.log('loaded'); " +
+            'setInterval(() => {}, 1000)',
+          file,
+        ],
+        { stdio: ['ignore', 'pipe', 'inherit'] },
+      )
+      const exited = new Promise<void>((done) => {
+        helper.once('exit', () => {
+          done()
+        })
+        helper.once('error', () => {
+          done()
+        })
+      })
+      try {
+        await new Promise<void>((loaded, failed) => {
+          helper.stdout.once('data', () => {
+            loaded()
+          })
+          void exited.then(() => {
+            failed(new Error('the helper ended before it loaded the module'))
+          })
+        })
+        const started = performance.now()
+        expect(await tidy(dir, { unlink })).toBe(false)
+        expect(performance.now() - started).toBeLessThan(3000)
+        expect(await tree(dir)).toEqual(['core', join('core', 'keyring.node')])
+      } finally {
+        helper.kill()
+        await exited
+      }
+      expect(await tidy(dir, { unlink })).toBe(true)
+    },
+    20_000,
+  )
+})
 
 describe('install', () => {
   it('goes from a staged build to a healthy app and keeps the previous install', async () => {
@@ -297,6 +412,51 @@ describe('install', () => {
     expect(await leftovers()).toEqual(['App.prev'])
     // Nothing was installed, so nothing was asked to quit.
     expect(calls).toEqual(['start'])
+  })
+
+  it("finishes when an older build's helper still holds files, and a later run clears them", async () => {
+    // Two older builds whose helpers still run, each with its keyring module loaded: one in .prev,
+    // and one an earlier run set aside in .prev.old and never got to remove.
+    for (const { dir, id } of [
+      { dir: `${opts.install}.prev`, id: 'cccccccccc' },
+      { dir: `${opts.install}.prev.old`, id: 'dddddddddd' },
+    ]) {
+      await makeBuild(dir, id)
+      await writeFile(join(dir, 'core', 'keyring.node'), id)
+    }
+    let helpersRun = true
+    const { sys, said, calls } = fakeSystem({ unlink: holding(() => helpersRun) })
+    expect(await install(opts, sys)).toBe(0)
+
+    expect(buildId(opts.install)).toBe(NEW)
+    expect(buildId(`${opts.install}.prev`)).toBe(OLD)
+    expect(calls).toEqual(['quit', 'start'])
+    expect(said.at(-1)).toBe(`Healthy: build ${NEW} answers.`)
+    // Before the swap, the old .prev.old; after it, the .prev it replaced: each set aside with
+    // only its held file left, and said once.
+    expect(await leftovers()).toEqual(['App.leftover-1', 'App.leftover-2', 'App.prev'])
+    for (const n of ['1', '2']) {
+      const aside = `${opts.install}.leftover-${n}`
+      expect(await tree(aside)).toEqual(['core', join('core', 'keyring.node')])
+      expect(said).toContain(
+        `${opts.install}.prev.old is still in use by an older build's helper and was left as ` +
+          `${aside}; the next install clears it.`,
+      )
+    }
+
+    // A run while they still run leaves them, and says so.
+    const again = fakeSystem({ unlink: holding(() => helpersRun) })
+    expect(await install(opts, again.sys)).toBe(0)
+    expect(again.said).toContain(
+      `${opts.install}.leftover-1 is still in use by an older build's helper and was left; ` +
+        'the next install clears it.',
+    )
+    expect(await leftovers()).toEqual(['App.leftover-1', 'App.leftover-2', 'App.prev'])
+
+    // Once the helpers have ended, the next run removes them.
+    helpersRun = false
+    expect(await install(opts, again.sys)).toBe(0)
+    expect(await leftovers()).toEqual(['App.prev'])
   })
 
   it('refuses a half-made stage and a second run, changing nothing', async () => {

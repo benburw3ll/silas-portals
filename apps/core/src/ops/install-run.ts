@@ -1,7 +1,7 @@
 // `cli install` on the real machine: its flags, and the InstallSystem that asks the real shell to
 // quit, starts it through Explorer and reads the running core's health (install.ts has the steps).
 import { spawn } from 'node:child_process'
-import { open, rename } from 'node:fs/promises'
+import { open, rename, unlink } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -262,6 +262,7 @@ export function realSystem(o: {
     },
     probe: (expect) => probeHome(o.home, expect),
     rename,
+    unlink,
     sleep: (ms) => delay(ms),
     now: () => Date.now(),
     say: (line) => {
