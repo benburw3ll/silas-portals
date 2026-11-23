@@ -10,11 +10,44 @@ import { orderUrl, storeHost } from './cart.ts'
 import type { ParsedLine } from './csv.ts'
 import { lines, orders, unread } from './schema.ts'
 import { productLink } from './shop.ts'
+import { listedOf } from './state.ts'
 
 type OrderFilter = (typeof ORDER_FILTERS)[number]
 
-/** The statuses of an order still on its way. */
-export const OPEN: readonly OrderStatus[] = ['ordered', 'shipped', 'out-for-delivery', 'unknown']
+/** The statuses a page gives an order still on its way. */
+const ON_THE_WAY: readonly OrderStatus[] = ['ordered', 'shipped', 'out-for-delivery']
+
+/**
+ * Where a stored order stands today: its status, with what the portal needs to tell whether an
+ * on-the-way status still holds. The day is the owner's; `listed` holds the orders the list's first
+ * page showed at the last read (state.ts).
+ */
+export interface Standing {
+  today: string
+  listed: ReadonlySet<string>
+}
+
+export const standingOf = async (ctx: PluginContext): Promise<Standing> => ({
+  today: ctx.dayOf(),
+  listed: new Set(await listedOf(ctx)),
+})
+
+/**
+ * The status the portal gives out for a stored order. A page's "on the way" holds while the day
+ * Amazon named is still to come, or, with no day to come, while the list's first page showed the
+ * order at the last read: the daily read sees only that page, so nothing ever says when an order
+ * past it came, and a card of the walk back that reads "ordered" with no day says nothing of
+ * today. Such an order's status is unknown, and it is never on the way (#1090).
+ */
+export function statusNow(
+  row: { orderId: string; status: string; expectedDay: string | null },
+  at: Standing,
+): OrderStatus {
+  const status = row.status as OrderStatus
+  if (!ON_THE_WAY.includes(status)) return status
+  const toCome = row.expectedDay !== null && row.expectedDay >= at.today
+  return toCome || at.listed.has(row.orderId) ? status : 'unknown'
+}
 
 const CANCELLED = new Set(['cancelled', 'canceled'])
 
@@ -166,6 +199,7 @@ async function toOrders(
   rows: readonly (typeof orders.$inferSelect)[],
   host: string,
 ): Promise<Order[]> {
+  const at = await standingOf(ctx)
   // A product links to its order's own store when it is an allowed one, else the portal's.
   const stores = new Map(rows.map((r) => [r.orderId, storeHost(r.store) ?? host]))
   const items = await itemsOf(
@@ -178,7 +212,7 @@ async function toOrders(
     orderedAt: r.orderedAt,
     day: r.day,
     total: priceOf(r.totalMinor, r.currency),
-    status: r.status as OrderStatus,
+    status: statusNow(r, at),
     read: true,
     expectedDay: r.expectedDay,
     deliveredDay: r.deliveredDay,
@@ -189,23 +223,27 @@ async function toOrders(
 }
 
 /**
- * On the way today: a status that says so, or a status the reader could not read (`unknown`, #1034)
- * while Amazon's expected day is still to come, so an order whose words are new never sits in
- * Arriving for good.
+ * On the way on a day, statusNow() as a query: a status that says so, while Amazon's expected day
+ * is still to come or the list's first page showed the order at the last read; or a status the
+ * reader could not read (`unknown`, #1034) while its expected day is to come. So no order sits in
+ * Arriving for good: not one whose words are new, nor one the list no longer shows (#1090).
  */
-const openNow = (today: string) =>
+const openNow = (at: Standing) =>
   or(
-    inArray(
-      orders.status,
-      OPEN.filter((s) => s !== 'unknown'),
+    and(
+      inArray(orders.status, [...ON_THE_WAY]),
+      or(
+        gte(orders.expectedDay, at.today),
+        at.listed.size === 0 ? undefined : inArray(orders.orderId, [...at.listed]),
+      ),
     ),
-    and(eq(orders.status, 'unknown'), gte(orders.expectedDay, today)),
+    and(eq(orders.status, 'unknown'), gte(orders.expectedDay, at.today)),
   )
 
-const openWhere = (today: string, withToday: boolean) =>
+const openWhere = (at: Standing, withToday: boolean) =>
   withToday
-    ? or(openNow(today), and(eq(orders.status, 'delivered'), eq(orders.deliveredDay, today)))
-    : openNow(today)
+    ? or(openNow(at), and(eq(orders.status, 'delivered'), eq(orders.deliveredDay, at.today)))
+    : openNow(at)
 
 /**
  * The orders on the way, soonest first (an order with no day after those with one), and with
@@ -216,11 +254,10 @@ export async function listArriving(
   withToday: boolean,
   host: string,
 ): Promise<Order[]> {
-  const today = ctx.dayOf()
   const rows = await ctx.db
     .select()
     .from(orders)
-    .where(openWhere(today, withToday))
+    .where(openWhere(await standingOf(ctx), withToday))
     .orderBy(
       sql`case when ${orders.status} = 'delivered' then 1 else 0 end`,
       sql`case when ${orders.expectedDay} is null then 1 else 0 end`,
@@ -233,12 +270,13 @@ export async function listArriving(
 /** LIKE's own characters, escaped with a backslash. */
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`)
 
-const FILTER: Record<OrderFilter, readonly OrderStatus[] | null> = {
-  all: null,
-  arriving: OPEN,
-  delivered: ['delivered'],
-  cancelled: ['cancelled', 'returned'],
-}
+/** A filter's orders: Arriving is what is on the way today, as the Arriving list has it. */
+const filterWhere = (filter: OrderFilter, at: Standing): SQL | undefined =>
+  filter === 'all'
+    ? undefined
+    : filter === 'arriving'
+      ? openNow(at)
+      : inArray(orders.status, filter === 'delivered' ? ['delivered'] : ['cancelled', 'returned'])
 
 /**
  * The orders Amazon's list showed that the reader could not read (amazon_unread), newest first:
@@ -305,7 +343,7 @@ export async function listOrders(
   host: string,
 ): Promise<{ orders: Order[]; more: boolean }> {
   const words = (input.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
-  const statuses = FILTER[input.status]
+  const every = input.status === 'all'
   const matching =
     words.length === 0
       ? undefined
@@ -324,14 +362,14 @@ export async function listOrders(
     .where(
       and(
         matching,
-        statuses === null ? undefined : inArray(orders.status, [...statuses]),
+        filterWhere(input.status, await standingOf(ctx)),
         input.before === undefined ? undefined : lt(orders.orderedAt, input.before),
       ),
     )
     .orderBy(desc(orders.orderedAt), asc(orders.orderId))
     .limit(input.limit + 1)
   const notRead =
-    statuses === null && words.length === 0
+    every && words.length === 0
       ? await unreadRows(
           ctx,
           input.before === undefined ? undefined : lt(unread.orderedAt, input.before),
@@ -403,7 +441,7 @@ export async function arrivingOn(ctx: PluginContext, day: string): Promise<numbe
   const [r] = await ctx.db
     .select({ n: sql<number>`count(*)` })
     .from(orders)
-    .where(and(openNow(day), eq(orders.expectedDay, day)))
+    .where(and(openNow({ ...(await standingOf(ctx)), today: day }), eq(orders.expectedDay, day)))
   return r?.n ?? 0
 }
 
@@ -411,7 +449,7 @@ export async function arrivingCount(ctx: PluginContext): Promise<number> {
   const [r] = await ctx.db
     .select({ n: sql<number>`count(*)` })
     .from(orders)
-    .where(openNow(ctx.dayOf()))
+    .where(openNow(await standingOf(ctx)))
   return r?.n ?? 0
 }
 

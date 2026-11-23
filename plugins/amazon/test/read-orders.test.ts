@@ -505,6 +505,66 @@ describe('amazon.readOrders', () => {
     expect(stored).toEqual(['113-0000002-0000002', '113-0000003-0000003', '113-0000004-0000004'])
   })
 
+  it('keeps an order with no day named on the way only while the first page shows it', async () => {
+    const said: { fields: unknown; msg: string }[] = []
+    const keep = (fields: unknown, msg: string) => {
+      said.push({ fields, msg })
+    }
+    const log = { debug: keep, info: keep, warn: keep, error: keep }
+    const card = (id: string, placed: string, status: string) => `
+      <div class="order-card"><ul>
+        <li class="order-header__header-list-item">
+          <span class="a-text-caps">Order placed</span><span class="a-size-base">${placed}</span>
+        </li>
+        <li class="order-header__header-list-item"><div class="yohtmlc-order-id">
+          <span class="a-color-secondary a-text-caps">Order #</span>
+          <span class="a-color-secondary">${id}</span>
+        </div></li></ul>
+        <div class="delivery-box"><span class="delivery-box__primary-text">${status}</span>
+          <div class="item-box"><a href="/dp/B0EXDISH01">Example Dish Soap</a></div>
+        </div>
+      </div>`
+    const list = (cards: string) => `<div class="js-yo-main-content">${cards}</div>`
+    const at = (hours: number, html: string) =>
+      fakeContext({
+        now: new Date(NOW.getTime() + hours * HOUR),
+        db,
+        log,
+        wants: { store: 'amazon.com' },
+        browser: browser(html),
+      })
+    const waiting = '113-0000002-0000002'
+
+    // The first page shows it, not yet shipped and with no day: on its way, as the page says.
+    const first = at(0, list(card(waiting, 'March 9, 2026', 'Not yet shipped')))
+    await readJob(first.ctx)
+    expect((await run(arriving, {}, first.ctx)).orders.map((o) => [o.orderId, o.status])).toEqual([
+      [waiting, 'ordered'],
+    ])
+    // Its status line, masked, once: what a card with no day says.
+    expect(
+      said.filter((l) => l.msg === 'order on its way with no day').map((l) => l.fields),
+    ).toEqual([{ step: 'list', reason: 'no-day', history: false, words: 'not yet shipped' }])
+
+    // An hour later the page shows another order only: nothing says the first is still coming.
+    const later = at(1, list(card('113-0000004-0000004', 'March 10, 2026', 'Delivered today')))
+    await readJob(later.ctx)
+    expect((await run(arriving, {}, later.ctx)).orders).toEqual([])
+    expect((await run(overview, {}, later.ctx)).arriving).toBe(0)
+    const all = await run(orderList, {}, later.ctx)
+    expect(all.orders.map((o) => [o.orderId, o.status])).toEqual([
+      ['113-0000004-0000004', 'delivered'],
+      [waiting, 'unknown'],
+    ])
+    const told = (await run(ordersAction, {}, later.ctx)).lines.filter((l) => l.orderId === waiting)
+    expect(told.map((l) => [l.orderStatus, l.status])).toEqual(told.map(() => ['unknown', null]))
+    expect(told.length).toBeGreaterThan(0)
+    // What the page said stays stored: the list showing the order again makes it so again.
+    const again = at(2, list(card(waiting, 'March 9, 2026', 'Not yet shipped')))
+    await readJob(again.ctx)
+    expect((await run(arriving, {}, again.ctx)).orders.map((o) => o.orderId)).toEqual([waiting])
+  })
+
   it('never closes a sent line on an order the portal held before the confirm', async () => {
     // Order 1 placed today, read before the cart was sent with the same product again.
     const today = fixture('orders-drawn.html').replace('>March 9, 2026<', '>March 10, 2026<')

@@ -102,6 +102,9 @@ import {
   listOrders,
   listUnread,
   orderById,
+  standingOf,
+  statusNow,
+  type Standing,
 } from './orders.ts'
 import { readOrders, type OrdersRead } from './order-read.ts'
 import { minorDigits } from './pages.ts'
@@ -448,20 +451,27 @@ const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`)
 const toOrderLine = (
   r: typeof lines.$inferSelect,
   o: typeof orderRows.$inferSelect | null,
-): OrderLine => ({
-  orderId: r.orderId,
-  orderedAt: r.orderedAt,
-  day: r.day,
-  asin: r.asin,
-  name: r.name,
-  quantity: r.quantity,
-  unitPrice: price(r.unitPriceMinor, r.currency),
-  status: r.status,
-  orderStatus: (o?.status as OrderLine['orderStatus'] | undefined) ?? null,
-  expectedDay: o?.expectedDay ?? null,
-  deliveredDay: o?.deliveredDay ?? null,
-  image: r.image,
-})
+  at: Standing,
+): OrderLine => {
+  // On the way only while it still is (orders.ts, #1090): the tools never say a stale "shipped",
+  // by the order's status or by the word the reader left on its lines.
+  const now = o === null ? null : statusNow(o, at)
+  const stale = now === 'unknown' && (r.status === 'Ordered' || r.status === 'Shipped')
+  return {
+    orderId: r.orderId,
+    orderedAt: r.orderedAt,
+    day: r.day,
+    asin: r.asin,
+    name: r.name,
+    quantity: r.quantity,
+    unitPrice: price(r.unitPriceMinor, r.currency),
+    status: stale ? null : r.status,
+    orderStatus: now,
+    expectedDay: o?.expectedDay ?? null,
+    deliveredDay: o?.deliveredDay ?? null,
+    image: r.image,
+  }
+}
 
 // --- Shopping (#1019) -----------------------------------------------------------------------
 
@@ -1008,8 +1018,9 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
           .where(where)
           .orderBy(desc(lines.orderedAt), asc(lines.orderId), asc(lines.asin))
           .limit(limit)
+        const at = await standingOf(ctx)
         return {
-          lines: rows.map((r) => toOrderLine(r.line, r.order)),
+          lines: rows.map((r) => toOrderLine(r.line, r.order, at)),
           total: total?.n ?? 0,
           // The orders in those days the reader could not read (#1034): a link each.
           unread: await listUnread(ctx, { since, before, limit }, (await loadShop(ctx)).host),
