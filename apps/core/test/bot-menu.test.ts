@@ -19,6 +19,8 @@ const CORE_MENU = [
   // The list first, then one Save (#1002).
   'hold',
   'rules',
+  // In /help's order, so the inbox is a tap away on the phone (#1077).
+  'proposals',
   'day',
   'automations',
   'finding',
