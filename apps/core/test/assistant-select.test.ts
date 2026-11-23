@@ -308,6 +308,13 @@ describe("a portal's words match their forms (#1066)", () => {
     expect(wordMatches('late', 'ate')).toBe(false)
     expect(wordMatches('lbsx', 'lbs')).toBe(false)
     expect(wordMatches('weightless', 'weigh')).toBe(false)
+    // A 4-letter term keeps its "e": "living" and "saving" are everyday words.
+    expect(wordMatches('living', 'live')).toBe(false)
+    expect(wordMatches('saving', 'save')).toBe(false)
+    expect(wordMatches('changed', 'change')).toBe(true)
+    // No "er": it makes other words of a keyword.
+    expect(wordMatches('lighter', 'light')).toBe(false)
+    expect(wordMatches('strainer', 'strain')).toBe(false)
     // "eaten" names Meal once, and "later" adds nothing.
     expect(named('eaten later')).toEqual(['meal'])
   })
