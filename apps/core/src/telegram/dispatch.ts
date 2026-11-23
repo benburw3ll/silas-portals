@@ -384,7 +384,7 @@ export interface DispatchDeps {
    * The chats' open plans (ADR-0050, #1002): with them and core's questions, a message's second
    * change and a /hold end as one list with Save and Cancel. Without them a message runs as ever.
    */
-  plans?: Pick<Plans, 'pressed' | 'cancelled' | 'sent' | 'belongs'> | null
+  plans?: Pick<Plans, 'pressed' | 'cancelled' | 'sent' | 'belongs' | 'open' | 'end'> | null
 }
 
 export class TelegramDispatch {

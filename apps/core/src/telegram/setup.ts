@@ -71,7 +71,7 @@ export function createTelegram(deps: {
   /** Counts the owner's Run and Cancel on held calls per action (#515). */
   trust?: Pick<MayTrust, 'answered'>
   /** The chats' open plans (ADR-0050, #1002): a Telegram chat's list, its Save and its Cancel. */
-  plans?: Pick<Plans, 'pressed' | 'cancelled' | 'sent' | 'belongs'>
+  plans?: Pick<Plans, 'pressed' | 'cancelled' | 'sent' | 'belongs' | 'open' | 'end'>
 }): TelegramService {
   const { config } = deps
   const client = deps.client ?? createTelegramClient(config, deps.secrets, deps.scrubber)
