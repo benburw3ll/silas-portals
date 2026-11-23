@@ -121,13 +121,15 @@ describe('a day for every task', () => {
 
 describe('carry-over', () => {
   it('carries an unchecked task to today as a view, and keep, Backlog and cancel each do what they say', async () => {
-    const monday = on(0)
-    const kept = await run(add, { title: 'Example task A' }, monday.ctx)
-    const cancelled = await run(add, { title: 'Example task B' }, monday.ctx)
-    await run(add, { title: 'Example task C' }, monday.ctx)
-    const ahead = await run(add, { title: 'Example task D', day: '2026-03-04' }, monday.ctx)
-    const finished = await run(add, { title: 'Example task E' }, monday.ctx)
-    await run(done, { id: finished.id }, monday.ctx)
+    // A minute apart: the carried list below is in the order added, and two adds at one moment
+    // fall back on their ids, whose order within a millisecond is random.
+    const monday = (min: number) => on(0, min).ctx
+    const kept = await run(add, { title: 'Example task A' }, monday(1))
+    const cancelled = await run(add, { title: 'Example task B' }, monday(2))
+    await run(add, { title: 'Example task C' }, monday(3))
+    const ahead = await run(add, { title: 'Example task D', day: '2026-03-04' }, monday(4))
+    const finished = await run(add, { title: 'Example task E' }, monday(5))
+    await run(done, { id: finished.id }, monday(6))
 
     // Tuesday: Monday's unchecked tasks show on today, carried, and nowhere else. Nothing was
     // written overnight and nothing is sent: no job carries, the tick raises nothing.
