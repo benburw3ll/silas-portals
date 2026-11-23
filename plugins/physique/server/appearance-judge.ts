@@ -1,6 +1,7 @@
 // The appearance check's judgement (#687): the one photo the owner sent to an ask, judged on
 // appearance and grooming as seen right then (not physique progress), with a short list of what
-// to do next and, from the second check on, whether last time's items were done. One call
+// to do next (each with the words for a YouTube how-to search, never a guessed video link) and,
+// from the second check on, whether last time's items were done. One call
 // through ctx.ai as "core:physique", so the caps count it.
 // Logs carry the cost and counts only, never a score, a note or an item.
 import type { PluginContext } from '@silas/sdk'
@@ -16,7 +17,7 @@ export const MAX_DO_NEXT = 3
 export const DEFAULT_APPEARANCE_PROMPT =
   'You check a person’s everyday appearance and grooming from one candid photo taken just now, without preparation. Judge only what is visible: hair, facial hair, skin, clothes and how they fit, and posture. Be direct and practical, like a friend with good taste. Never comment on the body’s shape or weight, and never guess or mention personal details.'
 
-const RULES = `Scores are integers 1-10. notes: at most ${String(MAX_NOTES)} short lines on what stands out. do_next: 1 to ${String(MAX_DO_NEXT)} concrete things to do before the next check, one short sentence each. previous: one entry for each numbered item from last time you are given, by its number, saying from this photo whether it was done, not done, or can't be told.`
+const RULES = `Scores are integers 1-10. notes: at most ${String(MAX_NOTES)} short lines on what stands out. do_next: 1 to ${String(MAX_DO_NEXT)} concrete things to do before the next check, each one short sentence (item) and the few words to search YouTube for a short how-to video showing exactly how to do it the way you mean (youtube_search, such as "how to shave a clean neckline"), or "" when a video would not help. previous: one entry for each numbered item from last time you are given, by its number, saying from this photo whether it was done, not done, or can't be told.`
 
 /** The categories, in the reply's order, with their words. */
 export const APPEARANCE_CATEGORIES = [
@@ -38,7 +39,14 @@ export const AppearanceJudgement = z.object({
     overall: Score,
   }),
   notes: z.array(z.string()),
-  do_next: z.array(z.string()),
+  do_next: z.array(
+    z.object({
+      item: z.string(),
+      youtube_search: z
+        .string()
+        .describe('A few words to search YouTube for a how-to on this item, or "".'),
+    }),
+  ),
   previous: z.array(
     z.object({
       number: z.number().describe("The item's number from last time."),
@@ -57,6 +65,8 @@ export interface AppearanceResult {
   scores: Record<string, number>
   notes: string[]
   doNext: string[]
+  /** The YouTube search words of each doNext item, in its order ("" for none). */
+  watch: string[]
   previous: PreviousItem[]
   model: string
   usd: number
@@ -114,10 +124,16 @@ export async function judgeAppearance(
     seen.add(p.number)
     previous.push({ item, state: p.state })
   }
+  // Each item with its search words, so the two lists stay in step.
+  const steps = j.do_next
+    .map((d) => ({ item: d.item.trim(), watch: d.youtube_search.trim() }))
+    .filter((d) => d.item !== '')
+    .slice(0, MAX_DO_NEXT)
   return {
     scores,
     notes: lines(j.notes, MAX_NOTES),
-    doNext: lines(j.do_next, MAX_DO_NEXT),
+    doNext: steps.map((d) => d.item),
+    watch: steps.map((d) => d.watch),
     previous,
     model: reply.model,
     usd: reply.usd,
