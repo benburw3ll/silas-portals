@@ -5,11 +5,22 @@
 // count and, when it is quiet, one muted plain line ("Nothing done in 16 days"), never red and
 // never a count of what was missed. Rows are the day's own rows; one not on today says where it
 // is planned ("Thursday", "Backlog") beside its start. "Edit rooms" opens the same box.
+// A room with kept photos (ADR-0057) says how many and when the last was taken, and its "Photos"
+// opens them newest first (ui/room-photos.tsx), read only then. Photos in no room get a small
+// group of their own after the rooms, hidden while there are none, so they can be placed or deleted.
 import { Button, Num } from '@silas/ui'
 import { useState, type CSSProperties } from 'react'
-import { MAX_ROOMS, setRooms, type Board, type Room, type Task } from '../contract.ts'
+import {
+  MAX_ROOM_PHOTOS_READ,
+  MAX_ROOMS,
+  setRooms,
+  type Board,
+  type Room,
+  type Task,
+} from '../contract.ts'
 import { useChange } from './hooks.ts'
 import { Fold, TaskRow, type RowPlace } from './list.tsx'
+import { PastDay, PHOTO_PAGE, PhotoRows, RoomPhotosShown, useRoomPhotos } from './room-photos.tsx'
 import { alertLine, buttons, field, heading, muted, plainList, quiet, stack } from './styles.ts'
 import { addDays, dateWords, dayName } from './time.ts'
 
@@ -40,18 +51,22 @@ export function RoomsFold({ b }: { b: Board }) {
 
 function RoomsPanel({ b }: { b: Board }) {
   const [editing, setEditing] = useState(false)
-  if (b.rooms.length === 0 || editing) {
+  if (editing) {
     return (
       <RoomsSetup
         rooms={b.rooms}
-        onDone={
-          b.rooms.length === 0
-            ? undefined
-            : () => {
-                setEditing(false)
-              }
-        }
+        onDone={() => {
+          setEditing(false)
+        }}
       />
+    )
+  }
+  if (b.rooms.length === 0) {
+    return (
+      <div style={stack(14)}>
+        <RoomsSetup rooms={b.rooms} onDone={undefined} />
+        <LoosePhotos b={b} />
+      </div>
     )
   }
   const open = b.tasks.filter((t) => t.status === 'open')
@@ -64,6 +79,7 @@ function RoomsPanel({ b }: { b: Board }) {
         <RoomGroup key={r.id} room={r} tasks={open.filter((t) => t.roomId === r.id)} b={b} />
       ))}
       {loose.length > 0 && <RoomGroup room={null} tasks={loose} b={b} />}
+      <LoosePhotos b={b} />
       <span>
         <Button
           style={quiet}
@@ -86,6 +102,8 @@ function RoomGroup(props: { room: Room | null; tasks: readonly Task[]; b: Board 
   const { room, tasks, b } = props
   const name = room?.name ?? 'No room'
   const [shown, setShown] = useState(room !== null)
+  const [photosShown, setPhotosShown] = useState(false)
+  const photos = room?.photos ?? 0
   return (
     <section aria-label={name} data-room={room?.id ?? ''} style={stack(4)}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -107,11 +125,37 @@ function RoomGroup(props: { room: Room | null; tasks: readonly Task[]; b: Board 
             {shown ? 'Hide' : 'Show'}
           </Button>
         )}
+        {room !== null && photos > 0 && (
+          <Button
+            style={{ ...quiet, marginLeft: 'auto' }}
+            aria-expanded={photosShown}
+            aria-label={`${photosShown ? 'Hide' : 'Show'} the photos of ${name}`}
+            onClick={() => {
+              setPhotosShown(!photosShown)
+            }}
+          >
+            {photosShown ? 'Hide photos' : 'Photos'}
+          </Button>
+        )}
       </div>
       {room?.quiet === true && (
         <p style={muted} data-quiet="">
           Nothing done in <Num>{room.quietDays}</Num> {room.quietDays === 1 ? 'day' : 'days'}
         </p>
+      )}
+      {room !== null && photos > 0 && (
+        <p style={muted} data-photos="">
+          <Num>{photos}</Num> {photos === 1 ? 'photo' : 'photos'}
+          {room.lastPhotoDay !== null && (
+            <>
+              {' · last taken '}
+              <PastDay day={room.lastPhotoDay} today={b.day} />
+            </>
+          )}
+        </p>
+      )}
+      {room !== null && photosShown && (
+        <RoomPhotosShown room={room.id} rooms={b.rooms} today={b.day} />
       )}
       {!shown ? null : tasks.length === 0 ? (
         <p style={muted}>Nothing open here.</p>
@@ -128,6 +172,55 @@ function RoomGroup(props: { room: Room | null; tasks: readonly Task[]; b: Board 
             />
           ))}
         </ul>
+      )}
+    </section>
+  )
+}
+
+/**
+ * The photos in no room (none was named, or their room was removed): a heading with their count,
+ * the rows one "Show" away, so they can be placed or deleted. Nothing at all while there are none.
+ */
+function LoosePhotos({ b }: { b: Board }) {
+  const [limit, setLimit] = useState(PHOTO_PAGE)
+  const [shown, setShown] = useState(false)
+  const q = useRoomPhotos(null, limit)
+  const total = q.data?.total ?? 0
+  if (q.data === undefined || total === 0) return null
+  return (
+    <section aria-label="Photos in no room" data-loose-photos="" style={stack(4)}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        <h3 style={{ ...heading, margin: 0 }}>
+          <span>Photos in no room</span>
+          <span>
+            <Num>{total}</Num>
+          </span>
+        </h3>
+        <Button
+          style={{ ...quiet, marginLeft: 'auto' }}
+          aria-expanded={shown}
+          aria-label={shown ? 'Hide the photos in no room' : 'Show the photos in no room'}
+          onClick={() => {
+            setShown(!shown)
+          }}
+        >
+          {shown ? 'Hide' : 'Show'}
+        </Button>
+      </div>
+      {shown && (
+        <PhotoRows
+          photos={q.data.photos}
+          total={total}
+          rooms={b.rooms}
+          today={b.day}
+          onMore={
+            limit >= MAX_ROOM_PHOTOS_READ
+              ? undefined
+              : () => {
+                  setLimit(Math.min(MAX_ROOM_PHOTOS_READ, limit + PHOTO_PAGE))
+                }
+          }
+        />
       )}
     </section>
   )
