@@ -71,7 +71,7 @@ describe('the birthday texts (#1006)', () => {
     expect(sent()).toEqual([])
   })
 
-  it('sends one message at 09:00 on a birthday, with the age and the gift ideas 7 days ahead', async () => {
+  it('sends one message at 09:00 on a birthday, with the age and the one 7 days ahead', async () => {
     const { t, add, row, sent } = await setup()
     await add({ name: 'Person A', birthday: { month: 6, day: 15, year: 1999 } })
     const b = await add({ name: 'Person B', birthday: { month: 6, day: 22 } })
@@ -89,7 +89,8 @@ describe('the birthday texts (#1006)', () => {
     expect(sent()[0]?.text).toBe(
       [
         '🎂 Today: Person A turns 31',
-        'In 7 days (Sat 22 Jun): Person B. Gift ideas: a kite · a climbing book',
+        // No job ran before 09:00, so no ideas were kept: the owner can still ask (#1127).
+        'In 7 days (Sat 22 Jun): Person B. Ask Silas for gift ideas',
         '/people shows everyone coming up.',
       ].join('\n'),
     )

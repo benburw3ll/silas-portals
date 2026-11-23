@@ -327,6 +327,7 @@ export const LogResult = z.object({
 
 export const log = defineAction({
   name: 'quit-that.log',
+  label: 'Log one or an urge waited out',
   description:
     'Quit That: record that the owner had one ("had") or waited out an urge ("waited"), now or earlier today. Each call records one more: a reported use or urge waited out is a new entry even when today already has some, so log it without asking; ask only when the words say it may be one already logged ("that one I told you about"). Returns how many that makes today, against the limit.',
   input: z.object({
@@ -431,6 +432,7 @@ export const series = defineAction({
 
 export const addHabit = defineAction({
   name: 'quit-that.addHabit',
+  label: 'Start tracking a habit',
   description:
     'Quit That: start tracking a habit to quit or cut down on. By default its plan measures a baseline week, then drops the daily limit by 1 every 7 days down to 0. Its benefits list is drafted in the widget.',
   input: z
@@ -453,6 +455,7 @@ export const addHabit = defineAction({
 
 export const updateHabit = defineAction({
   name: 'quit-that.updateHabit',
+  label: 'Change a habit',
   description:
     'Quit That: rename a habit, change its aliases, switch its fresh AI take or its easing line on every check-in, change its plan, change the waking day its pacing spreads uses across, or set its amount unit, presets and what the limit counts, or switch the cue before its usual hours. A plan change, or a change of what the limit counts, restarts the plan from today; the history stays. The waking day, the unit, the presets, the easing line and the cue keep the plan.',
   input: z

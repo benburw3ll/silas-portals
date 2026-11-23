@@ -1,6 +1,7 @@
 // The rooms (ADR-0055 point 8, #1097): one fold, closed until pressed. With no rooms yet, the
 // set-up step: one box, a room per line, and Save rooms (todo.setRooms), once. With rooms, every
-// open task grouped by room in the owner's order, "No room" last; a room's heading has its open
+// open task grouped by room in the owner's order, "No room" last as its heading and count, its
+// rows one "Show" away (they are the rest of the list, shown above); a room's heading has its open
 // count and, when it is quiet, one muted plain line ("Nothing done in 16 days"), never red and
 // never a count of what was missed. Rows are the day's own rows; one not on today says where it
 // is planned ("Thursday", "Backlog") beside its start. "Edit rooms" opens the same box.
@@ -77,24 +78,42 @@ function RoomsPanel({ b }: { b: Board }) {
   )
 }
 
-/** One room's heading and its open tasks; `room` null is the tasks in no room. */
+/**
+ * One room's heading and its open tasks; `room` null is the tasks in no room. Those are most of
+ * the list, which the day and the Backlog show already, so they stay behind a "Show" (#1111).
+ */
 function RoomGroup(props: { room: Room | null; tasks: readonly Task[]; b: Board }) {
   const { room, tasks, b } = props
   const name = room?.name ?? 'No room'
+  const [shown, setShown] = useState(room !== null)
   return (
     <section aria-label={name} data-room={room?.id ?? ''} style={stack(4)}>
-      <h3 style={{ ...heading, margin: 0 }}>
-        <span>{name}</span>
-        <span>
-          <Num>{room?.open ?? tasks.length}</Num>
-        </span>
-      </h3>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        <h3 style={{ ...heading, margin: 0 }}>
+          <span>{name}</span>
+          <span>
+            <Num>{room?.open ?? tasks.length}</Num>
+          </span>
+        </h3>
+        {room === null && (
+          <Button
+            style={{ ...quiet, marginLeft: 'auto' }}
+            aria-expanded={shown}
+            aria-label={shown ? 'Hide the tasks in no room' : 'Show the tasks in no room'}
+            onClick={() => {
+              setShown(!shown)
+            }}
+          >
+            {shown ? 'Hide' : 'Show'}
+          </Button>
+        )}
+      </div>
       {room?.quiet === true && (
         <p style={muted} data-quiet="">
           Nothing done in <Num>{room.quietDays}</Num> {room.quietDays === 1 ? 'day' : 'days'}
         </p>
       )}
-      {tasks.length === 0 ? (
+      {!shown ? null : tasks.length === 0 ? (
         <p style={muted}>Nothing open here.</p>
       ) : (
         <ul style={plainList}>

@@ -268,11 +268,17 @@ function portalProposals(
  * context's chain, which a dodge's event carries on, as ctx.emit's does.
  */
 function portalNudges(
-  engine: () => Pick<NudgeEngine, 'startRun'> | undefined,
+  engine: () => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined,
   pluginId: string,
   chain: Cause,
 ): PluginNudges {
   return {
+    on: (nudge) => {
+      if (!nudge.startsWith(`${pluginId}.`)) {
+        return Promise.reject(new Error(`${pluginId} may only read its own nudges.`))
+      }
+      return Promise.resolve(engine()?.switchedOn(nudge) ?? false)
+    },
     start: async (nudge, key) => {
       if (key.length < 1 || key.length > MAX_NUDGE_KEY_CHARS) {
         throw new Error(`A nudge's key is 1 to ${String(MAX_NUDGE_KEY_CHARS)} characters.`)
@@ -345,7 +351,7 @@ export class PluginHost {
   readonly #browser: BrowserSource | null
   readonly #alerts: AlertService | null
   readonly #proposals: Pick<ProposalService, 'propose'> | null
-  readonly #nudges: (() => Pick<NudgeEngine, 'startRun'> | undefined) | null
+  readonly #nudges: (() => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined) | null
   readonly #extra: readonly ActionSource[]
   readonly #audit: CallAudit | null
   readonly #ownerMay: (action: string, portal?: string) => Promise<May | undefined>
@@ -385,7 +391,7 @@ export class PluginHost {
       /** The proposals inbox (#148); ctx.proposals is unavailable when not given. */
       proposals?: Pick<ProposalService, 'propose'>
       /** The nudge engine (#525), made after the host; ctx.nudges is unavailable when not given. */
-      nudges?: () => Pick<NudgeEngine, 'startRun'> | undefined
+      nudges?: () => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined
       /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
       extraActions?: readonly ActionSource[]
       /** Where portals' and automations' calls are audited (#157); nowhere when not given. */

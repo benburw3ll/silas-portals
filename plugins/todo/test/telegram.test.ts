@@ -80,7 +80,14 @@ describe('/todo', () => {
   })
 
   it("answers today's list: open, the carried ones as one group to settle, done today, and the Backlog", async () => {
-    const monday = async (arg: string) => await command?.run(arg, fakeContext({ now: NOW, db }).ctx)
+    // A minute apart: "oldest first" below needs each add at its own time, since two at one
+    // moment fall back on their ids, whose order within a millisecond is random.
+    let minute = 0
+    const monday = async (arg: string) =>
+      await command?.run(
+        arg,
+        fakeContext({ now: new Date(NOW.getTime() + minute++ * 60_000), db }).ctx,
+      )
     await monday('add Example task A')
     await monday('add Example task B')
     expect((await monday('add Example task C backlog'))?.text).toContain(', in the Backlog.')

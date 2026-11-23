@@ -3,6 +3,7 @@
 - Status: Accepted for building (2026-11-22, from the owner's direction of that day; the security review of the chat's read under the `commands` scope, of how far back a turn reads and of Telegram's plan is in the pull request that builds it)
 - Date: 2026-11-22
 - Deciders: Benny (owner: the prompt's one message and one reply should be a chat that stays open, where a day is talked through before anything is saved; Silas should read back across every portal; Telegram should talk the same way); drafted by Claude from that conversation and the issues #998 to #1002
+- Superseded in part: decision 11, its second point, by [0056](0056-a-telegram-message-runs-the-changes-it-names.md) (a plain Telegram message runs every change it names).
 - Extends: [0049](0049-the-prompt-is-a-row-of-the-console.md) (decisions 5 and 7). For Telegram it narrows [0025](0025-portal-masters.md): the second change of one message waits.
 
 ## Context
@@ -32,7 +33,7 @@ What is true today:
 10. **A report is an answer, not a job.** A weekly report asked for in a chat is one turn under the caps: `assistant.days` first, then at most three portals' read tools. Nothing is scheduled, proposed or saved. The scheduled weekly review with proposals stays #110's.
 11. **When Telegram plans first.**
     - A message that makes one change runs it as today.
-    - A message whose turn asks for a second change: the first has run; the second and every later one of that turn are held, and the turn ends as a plan whose list shows the first as done.
+    - A message whose turn asks for a second change: the first has run; the second and every later one of that turn are held, and the turn ends as a plan whose list shows the first as done. _Superseded by [0056](0056-a-telegram-message-runs-the-changes-it-names.md): a later change of the same action on what the message names runs too._
     - A message sent with `/hold` is a plan turn: every change is held. The command is not `/plan`, as the issues have it: that one is the Meals portal's, and a portal's command is never taken from it. "Hold" is the word core already uses for a change that waits.
     - While a chat has a plan waiting, every message in it is a plan turn, so "add the walk too" joins the list and "leave out 2" takes from it.
     - A late message stays #86's: everything held, asked about with Run and Cancel, and never part of a plan.

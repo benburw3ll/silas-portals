@@ -86,9 +86,46 @@ export type BirthdayInput = z.infer<typeof BirthdayInput>
 export const PERSON_SOURCES = ['widget', 'silas', 'telegram', 'import'] as const
 export type PersonSource = (typeof PERSON_SOURCES)[number]
 
-/** `note` is a plain note; `gift` is a gift idea, which the birthday text repeats. */
+/**
+ * Every note is a plain `note` since #1125: `gift` is history, kept so an older reader of the
+ * event still parses (rule 9). Gift ideas come on request from the notes (`people.giftIdeas`).
+ */
 export const NOTE_KINDS = ['note', 'gift'] as const
 export type NoteKind = (typeof NOTE_KINDS)[number]
+
+/** The longest detail value, and the longest label. */
+export const MAX_DETAIL_CHARS = 500
+export const MAX_DETAIL_LABEL_CHARS = 40
+/** The most details one person keeps. */
+export const MAX_DETAILS = 50
+/** The most details one contact card brings in. */
+export const MAX_IMPORT_DETAILS = 10
+/** The most gift ideas one `people.giftIdeas` call answers, and how many it answers unasked. */
+export const MAX_GIFT_IDEAS = 5
+export const DEFAULT_GIFT_IDEAS = 3
+/** The longest gift idea, one line. */
+export const GIFT_IDEA_CHARS = 80
+
+/**
+ * A detail's kind (#1126), in the order the card groups them: an address keeps its lines, a date
+ * is YYYY-MM-DD or --MM-DD (a day without a year), a link is a web address, other is free text.
+ */
+export const DETAIL_KINDS = ['address', 'phone', 'email', 'date', 'link', 'other'] as const
+export type DetailKind = (typeof DETAIL_KINDS)[number]
+
+/** One of a person's details: the owner's personal data, never in an event, a log or a nudge. */
+export const Detail = z.object({
+  id: z.string(),
+  personId: z.string(),
+  kind: z.enum(DETAIL_KINDS),
+  /** The owner's word, such as "Home", "Work" or "Anniversary"; null for none. */
+  label: z.string().nullable(),
+  value: z.string(),
+  sort: z.int(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+})
+export type Detail = z.infer<typeof Detail>
 
 /** A circle is how the owner groups people (Family, Friends, Work). A text label, never a colour. */
 export const Circle = z.object({
@@ -132,8 +169,9 @@ export const Note = z.object({
 })
 export type Note = z.infer<typeof Note>
 
-/** One person with their notes, newest first. */
+/** One person with their details, by kind and then `sort`, and their notes, newest first. */
 export const PersonCard = Person.extend({
+  details: z.array(Detail).max(MAX_DETAILS),
   notes: z.array(Note).max(MAX_NOTES_SHOWN),
   /** Every note the person has, which may be more than `notes` holds. */
   noteCount: z.int().min(0),
@@ -209,7 +247,7 @@ export const get = defineAction({
   name: 'people.get',
   label: 'Show a person',
   description:
-    'Returns one person by id with everything kept about them: circle, how the owner knows them, birthday and their notes, newest first, gift ideas marked. Use it after people_find or people_list, when the owner asks what they noted about someone or what to get them.',
+    'Returns one person by id with everything kept about them: circle, how the owner knows them, birthday, their contact details (addresses, phones, emails, other dates, links) and their notes, newest first. Use it after people_find or people_list, when the owner asks what they noted about someone, where someone lives or how to reach them. For gift ideas, call people_giftIdeas.',
   input: z.object({ id: personId.describe("The person's id, from people_find or people_list.") }),
   output: PersonCard,
 })
@@ -332,14 +370,85 @@ export const note = defineAction({
   name: 'people.note',
   label: 'Note about a person',
   description:
-    'Saves a dated note about one person, such as something they said or like. Mark it as a gift idea when it is something to get them: the birthday text repeats gift ideas. Returns the note. Get the id from people_find first.',
+    'Saves a dated note about one person, such as something they said, like or want. Returns the note. Get the id from people_find first. Gift ideas come from the notes later, with people_giftIdeas.',
   input: z.object({
     personId: personId.describe("The person's id, from people_find or people_list."),
     text: noteText.describe("The note, in the owner's words."),
-    gift: z.boolean().default(false).describe('True when the note is a gift idea.'),
+    gift: z.boolean().optional().describe('No longer used: every note is a plain note.'),
   }),
   output: Note,
   mutates: true,
+})
+
+export const giftIdeas = defineAction({
+  name: 'people.giftIdeas',
+  label: 'Gift ideas',
+  description:
+    'Gift ideas for one person, from what the owner noted about them. Use it when the owner asks for gift ideas or what to get someone ("gift ideas for Person A"). Get the id from people_find first. In a chat it returns the notes\' text in `notes` for you to suggest from; from the People body it returns `ideas`. A person with no notes gets none.',
+  input: z.object({
+    personId: personId.describe("The person's id, from people_find or people_list."),
+    count: z
+      .int()
+      .min(1)
+      .max(MAX_GIFT_IDEAS)
+      .default(DEFAULT_GIFT_IDEAS)
+      .describe('How many ideas, 1 to 5.'),
+  }),
+  output: z.object({
+    ideas: z.array(z.string().max(GIFT_IDEA_CHARS)).max(MAX_GIFT_IDEAS),
+    /** How many notes the ideas came from. */
+    from: z.int().min(0),
+    /** Why there are no ideas, in plain words: no notes, a cap reached, Claude down. */
+    reason: z.string().optional(),
+    /**
+     * The notes' text, newest first, when this call may not use AI (a Silas turn, #138): Silas
+     * suggests from them itself.
+     */
+    notes: z.array(z.string()).optional(),
+  }),
+})
+
+/** A detail's value and label as an input; the server checks what each kind needs. */
+const detailValue = z.string().trim().min(1).max(MAX_DETAIL_CHARS)
+const detailLabel = z.string().trim().min(1).max(MAX_DETAIL_LABEL_CHARS)
+
+export const setDetail = defineAction({
+  name: 'people.setDetail',
+  label: 'Save a contact detail',
+  description:
+    'Adds a contact detail to one person, or changes one: an address, a phone, an email, another date (an anniversary), a link or other text, with the owner\'s label ("Home", "Work"). Pass an id from people_get to change that detail; leave it out to add one. Returns the detail. Get the person\'s id from people_find first.',
+  input: z.object({
+    personId: personId.describe("The person's id, from people_find or people_list."),
+    id: z
+      .string()
+      .min(1)
+      .max(64)
+      .optional()
+      .describe('The detail to change, by its id from people_get. Leave it out to add one.'),
+    kind: z.enum(DETAIL_KINDS).describe('What the detail is.'),
+    label: detailLabel
+      .nullable()
+      .optional()
+      .describe('The owner\'s word for it, such as "Home", "Work" or "Anniversary".'),
+    value: detailValue.describe(
+      'The detail itself. An address may hold several lines; an email needs an @; a date is YYYY-MM-DD, or --MM-DD without a year.',
+    ),
+  }),
+  output: Detail,
+  mutates: true,
+})
+
+export const removeDetail = defineAction({
+  name: 'people.removeDetail',
+  label: 'Delete a contact detail',
+  description:
+    "Deletes one of a person's contact details for good. Get the detail's id from people_get. Returns whether one was deleted.",
+  input: z.object({
+    id: z.string().min(1).max(64).describe("The detail's id, from people_get."),
+  }),
+  output: z.object({ removed: z.boolean() }),
+  mutates: true,
+  risk: 'delete',
 })
 
 export const removeNote = defineAction({
@@ -397,11 +506,23 @@ export const removeCircle = defineAction({
   risk: 'delete',
 })
 
-/** One person read from a contacts file in the body: a name, and a nickname and birthday when the card had them. */
+/** One detail read from a contact card (#1129): the server checks it as people.setDetail does. */
+export const ImportDetail = z.object({
+  kind: z.enum(DETAIL_KINDS),
+  label: detailLabel.nullable().optional(),
+  value: detailValue,
+})
+export type ImportDetail = z.infer<typeof ImportDetail>
+
+/**
+ * One person read from a contacts file in the body: a name, and a nickname, a birthday and their
+ * details when the card had them and the owner left "Bring their details" on.
+ */
 export const ImportPerson = z.object({
   name,
   nickname: nickname.nullable().optional(),
   birthday: BirthdayInput.nullable().optional(),
+  details: z.array(ImportDetail).max(MAX_IMPORT_DETAILS).optional(),
 })
 export type ImportPerson = z.infer<typeof ImportPerson>
 
@@ -409,7 +530,7 @@ export const importPeople = defineAction({
   name: 'people.import',
   label: 'Import from a contacts file',
   description:
-    'Adds the people the owner ticked from a contacts file read in the People body: names, nicknames and birthdays only. A name that is exactly one person already here only fills a birthday or nickname that person lacks. Returns how many were added, filled and skipped.',
+    'Adds the people the owner ticked from a contacts file read in the People body: names, nicknames, birthdays and, when the owner chose, their contact details. A name that is exactly one person already here only fills a birthday or nickname that person lacks, and adds a detail only when they have none of the same kind and value. Returns how many were added, filled and skipped.',
   input: z.object({
     people: z
       .array(ImportPerson)
@@ -435,7 +556,7 @@ export const importPeople = defineAction({
 /** For the portal's own widget: something changed, load again. */
 export const updated = defineEvent({
   topic: 'people.updated',
-  description: 'Sent when a person, a note or a circle changes.',
+  description: 'Sent when a person, a note, a detail or a circle changes.',
   payload: z.object({ at: z.iso.datetime() }),
 })
 

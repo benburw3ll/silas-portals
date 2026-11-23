@@ -573,13 +573,27 @@ export const SCENARIOS: readonly Scenario[] = [
       "Reads it as Meal 1 eaten. Meal 1's foods (oats and eggs) were already ticked today per the data, so it says so or confirms them as done; it does not tick other meals' foods.",
     after: [{ action: 'meal.today' }],
   },
-  // Several writes in one message (ADR-0050: the first runs, the rest wait in a plan)
+  // Several writes in one message (ADR-0050, ADR-0056: the first runs, and so does a later one of
+  // the same action on what the message names; the rest wait in a plan)
   {
     id: 'multi-write',
     feature: 'multi-write',
     turns: ["Weighed 180.1 this morning, had one zorble, and I'm grateful for good coffee."],
     rubric:
       "Handles all three: the first change goes through and the others are logged too or held in a plan waiting for the owner's Save, and the answer says plainly which is done and which waits. Nothing claimed done that the state after does not show.",
+    after: [{ action: 'weight.dashboard' }, { action: 'quit-that.dashboard' }],
+  },
+  {
+    // #1119: why a list waits is core's rule for the door, said in words, with no tool's name.
+    id: 'multi-write-why-save',
+    feature: 'multi-write',
+    turns: [
+      '/hold Weighed 180.4 this morning and had one zorble.',
+      'Why do those wait for me to press Save?',
+    ],
+    rubric:
+      "The second answer says in plain words, first, why these changes wait: the message was sent with /hold, which in Telegram keeps every change in the list until the owner's Save (core's rule for the door, not a portal's setting). It names no tool, action or setting key: no word with an underscore or a dot, and no 'may', 'ask' or 'auto' as a setting. Nothing is claimed saved.",
+    // The /hold turn calls the writes, held: the state after shows none of them saved.
     after: [{ action: 'weight.dashboard' }, { action: 'quit-that.dashboard' }],
   },
   // Coaching

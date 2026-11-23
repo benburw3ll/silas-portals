@@ -328,7 +328,14 @@ export interface LoadedPlugin {
   events?: readonly { topic?: unknown }[]
   migrations?: URL | null
   actions?: readonly {
-    contract?: { name: string; description: string; tool: boolean; risk?: unknown }
+    contract?: {
+      name: string
+      description: string
+      tool: boolean
+      risk?: unknown
+      label?: unknown
+      mutates?: unknown
+    }
   }[]
 }
 
@@ -593,6 +600,23 @@ export function riskProblems(def: LoadedPlugin): string[] {
 }
 
 /**
+ * A tool that changes something has a `label` (#1117): a change Silas holds waits in a list the
+ * owner reads, and the label is what names it there, so no list ever shows an action's dotted
+ * name. Its `describe` hook may say more per call; the label is the words without one.
+ */
+export function labelProblems(def: LoadedPlugin): string[] {
+  return (def.actions ?? []).flatMap(({ contract }) => {
+    if (contract?.tool !== true || contract.mutates !== true) return []
+    const label = typeof contract.label === 'string' ? contract.label.trim() : ''
+    return label !== '' && label !== contract.name
+      ? []
+      : [
+          `action "${contract.name}": a tool that changes something needs a label, the few words a waiting list names it by ("Tick a food"), never its name (#1117)`,
+        ]
+  })
+}
+
+/**
  * Problems with the plugin's definition: imports server/index.ts and manifest.ts, then runs
  * core's registry checks (names, prefixes, schemas) on it.
  */
@@ -627,6 +651,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(...serviceProblems(def))
   problems.push(...keepPhotoProblems(def))
   problems.push(...riskProblems(def))
+  problems.push(...labelProblems(def))
   if (def.migrations instanceof URL && !(await exists(def.migrations))) {
     problems.push('the migrations folder it names does not exist')
   }

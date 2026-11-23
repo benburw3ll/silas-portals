@@ -767,11 +767,13 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
                 input: { action: 'save', title: 'Glow at dawn', spec: '{}' },
                 show: { lines: [], problem: 'Can’t be saved: spec.trigger: Required' },
               }),
+              // A line that says all its input holds stands alone (#1117).
+              item(4, { input: { item: 'Food A' }, line: 'Tick Food A', covers: true }),
             ],
           },
         }),
     })
-    const [first, second, third] = within(t.plan)
+    const [first, second, third, fourth] = within(t.plan)
       .getAllByRole('checkbox')
       .flatMap((box): HTMLElement[] => {
         const row = box.closest('div')
@@ -781,6 +783,8 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     expect(first?.textContent).toMatch(/Feed the blorp.*id:.*g1/)
     expect(second?.textContent).toMatch(/Change rule 2: Keep it dim\. → Keep it bright\..*text:/)
     expect(third?.textContent).toContain('Glow at dawn')
+    expect(fourth?.textContent).toContain('Tick Food A')
+    expect(fourth?.textContent).not.toContain('item:')
     expect(within(third ?? t.plan).getByRole('alert').textContent).toBe(
       'Can’t be saved: spec.trigger: Required',
     )

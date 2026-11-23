@@ -1,39 +1,44 @@
-// People's rows: people, circles and notes, read and written through awaited ctx.db calls only.
+// People's rows: people, circles, notes and the reads of details (details.ts writes them), through
+// awaited ctx.db calls only.
 // Every change emits people.updated for the widget; the named events carry ids, switches, enums
 // and times only. Ids are UUIDv7 (ADR-0020); times come from ctx.now(), days from ctx.dayOf().
 // Writes that land together go in one ctx.db.batch: a person with their first note and a circle
-// the call names, a person with every note, a circle with its people's places. Logs carry ids and
-// counts, never a name, a how-met or a note.
+// the call names, a person with every note, detail and gift idea, a circle with its people's places.
+// Logs carry ids and counts, never a name, a how-met, a note or a detail.
 import { ActionError, type PluginContext } from '@silas/sdk'
-import { and, asc, desc, eq, isNull, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, isNull, sql, type SQL } from 'drizzle-orm'
 import { randomUUIDv7 } from 'node:crypto'
 import {
   added,
   BirthdayInput,
+  DETAIL_KINDS,
   MAX_NOTES_SHOWN,
   noted,
   PERSON_SOURCES,
   updated,
   type Circle,
+  type Detail,
   type Note,
   type NoteKind,
   type Person,
   type PersonCard,
   type PersonSource,
 } from '../contract.ts'
+import { kindOrder } from '../detail-values.ts'
 import { fold, queryWords } from '../match.ts'
-import { circles, notes, people } from './schema.ts'
+import { circles, details, giftIdeas, notes, people } from './schema.ts'
 
 export type PersonRow = typeof people.$inferSelect
 export type CircleRow = typeof circles.$inferSelect
 export type NoteRow = typeof notes.$inferSelect
+export type DetailRow = typeof details.$inferSelect
 
 /** The widget reads again on this, and core asks for the terms again (#140). */
 export function changed(ctx: PluginContext): void {
   ctx.emit(updated, { at: ctx.now().toISOString() })
 }
 
-const personNotFound = () =>
+export const personNotFound = () =>
   new ActionError('not_found', 'No person with that id. Find them with people_find first.', 404)
 const circleNotFound = () =>
   new ActionError(
@@ -97,6 +102,19 @@ export function toNote(row: NoteRow): Note {
     kind: row.kind === 'gift' ? 'gift' : 'note',
     day: row.day,
     createdAt: row.createdAt,
+  }
+}
+
+export function toDetail(row: DetailRow): Detail {
+  return {
+    id: row.id,
+    personId: row.personId,
+    kind: DETAIL_KINDS.find((k) => k === row.kind) ?? 'other',
+    label: row.label,
+    value: row.value,
+    sort: row.sort,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
   }
 }
 
@@ -198,12 +216,43 @@ export async function noteCount(ctx: PluginContext, personId: string): Promise<n
   return row?.n ?? 0
 }
 
-/** One person with their newest notes (at most MAX_NOTES_SHOWN) and how many they have. */
+/** One person's details: by kind in DETAIL_KINDS' order, then their own order. */
+export async function loadDetails(ctx: PluginContext, personId: string): Promise<Detail[]> {
+  const rows = await ctx.db.select().from(details).where(eq(details.personId, personId))
+  return rows
+    .sort(
+      (a, b) =>
+        kindOrder(a.kind) - kindOrder(b.kind) ||
+        a.sort - b.sort ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    )
+    .map(toDetail)
+}
+
+export async function detailRow(ctx: PluginContext, id: string): Promise<DetailRow | undefined> {
+  const [row] = await ctx.db.select().from(details).where(eq(details.id, id))
+  return row
+}
+
+/** How many details one person has. */
+export async function detailCount(ctx: PluginContext, personId: string): Promise<number> {
+  const [row] = await ctx.db
+    .select({ n: sql<number>`count(*)` })
+    .from(details)
+    .where(eq(details.personId, personId))
+  return row?.n ?? 0
+}
+
+/**
+ * One person with their details, their newest notes (at most MAX_NOTES_SHOWN) and how many notes
+ * they have. Only people.get answers details: the lists, the search and the views never do.
+ */
 export async function loadCard(ctx: PluginContext, id: string): Promise<PersonCard> {
   const person = await loadPerson(ctx, id)
   if (person === undefined) throw personNotFound()
   return {
     ...person,
+    details: await loadDetails(ctx, id),
     notes: await loadNotes(ctx, id, MAX_NOTES_SHOWN),
     noteCount: await noteCount(ctx, id),
   }
@@ -476,19 +525,25 @@ export async function updatePerson(
   return person
 }
 
-/** Deletes a person and every note about them in one batch. */
+/** Deletes a person with every note, detail and gift idea of theirs in one batch. */
 export async function removePerson(
   ctx: PluginContext,
   id: string,
 ): Promise<{ removed: boolean; notes: number }> {
-  const [goneNotes = [], gonePeople = []] = await ctx.db.batch([
+  const [goneNotes = [], goneDetails = [], goneIdeas = [], gonePeople = []] = await ctx.db.batch([
     ctx.db.delete(notes).where(eq(notes.personId, id)).returning({ id: notes.id }),
+    ctx.db.delete(details).where(eq(details.personId, id)).returning({ id: details.id }),
+    ctx.db.delete(giftIdeas).where(eq(giftIdeas.personId, id)).returning({ id: giftIdeas.id }),
     ctx.db.delete(people).where(eq(people.id, id)).returning({ id: people.id }),
   ])
   const removed = gonePeople.length > 0
   const count = goneNotes.length
-  if (!removed && count === 0) return { removed: false, notes: 0 }
-  ctx.log.info({ person: id, notes: count }, 'person deleted')
+  const rest = goneDetails.length + goneIdeas.length
+  if (!removed && count === 0 && rest === 0) return { removed: false, notes: 0 }
+  ctx.log.info(
+    { person: id, notes: count, details: goneDetails.length, giftIdeas: goneIdeas.length },
+    'person deleted',
+  )
   changed(ctx)
   return { removed, notes: count }
 }
@@ -551,6 +606,12 @@ export async function deleteNote(ctx: PluginContext, noteId: string): Promise<bo
     .returning({ id: notes.id, personId: notes.personId })
   const [note] = gone
   if (note === undefined) return false
+  // Ideas worked out ahead from the notes may hold the deleted note's words: empty them from
+  // today on, so the birthday text says "Ask Silas" instead, with no new AI call.
+  await ctx.db
+    .update(giftIdeas)
+    .set({ ideas: '[]', updatedAt: ctx.now().toISOString() })
+    .where(and(eq(giftIdeas.personId, note.personId), gte(giftIdeas.day, ctx.dayOf())))
   ctx.log.info({ person: note.personId, note: note.id }, 'note deleted')
   changed(ctx)
   return true

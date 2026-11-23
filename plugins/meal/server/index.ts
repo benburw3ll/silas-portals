@@ -43,7 +43,7 @@ import {
 import { MEAL_NEXT_VIEW, nextFood } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { active, dailyLine } from './daily.ts'
-import { applyChanges } from './change.ts'
+import { applyChanges, changesLine } from './change.ts'
 import {
   HISTORY_FILE,
   PLAN_FILE,
@@ -501,6 +501,17 @@ export function mealPlugin() {
     }
   }
 
+  /**
+   * The due food or pin some words name, as a list line shows it ("Meal 2: Rice (1 cup)"), or the
+   * words themselves when none is due by them (#1117). Only reads.
+   */
+  async function dueName(ctx: PluginContext, words: string): Promise<string> {
+    const s = await readState(ctx)
+    const hit = findDue(await readPlan(ctx), s.week, s.cur, words)
+    if (hit === undefined) return words
+    return hit.pin || hit.group === '' ? hit.text : `${hit.group}: ${hit.text}`
+  }
+
   async function checkText(ctx: PluginContext, words: string): Promise<string> {
     const s = await readState(ctx)
     const hit = findDue(await readPlan(ctx), s.week, s.cur, words)
@@ -514,7 +525,7 @@ export function mealPlugin() {
     await setTick(ctx, s.cur, hit.id, true)
     await saveState(ctx, s)
     ctx.log.info({}, 'item checked')
-    return `Checked ${hit.text} for ${on}.`
+    return `Ticked ${hit.text} for ${on}.`
   }
 
   async function endTheDay(ctx: PluginContext): Promise<string> {
@@ -633,58 +644,78 @@ export function mealPlugin() {
         }
       }),
 
-      implement(check, async ({ item }, ctx) => {
-        const result = await checkText(ctx, item)
-        await changed(ctx)
-        const ask = await trainingAsk(ctx)
-        return { ok: true, result, ...(ask === null ? {} : { ask }) }
-      }),
+      implement(
+        check,
+        async ({ item }, ctx) => {
+          const result = await checkText(ctx, item)
+          await changed(ctx)
+          const ask = await trainingAsk(ctx)
+          return { ok: true, result, ...(ask === null ? {} : { ask }) }
+        },
+        // A held tick in words (#1117): "Tick Meal 2: Rice (1 cup)", as /check would find it.
+        { describe: async ({ item }, ctx) => `Tick ${await dueName(ctx, item)}` },
+      ),
 
-      implement(train, async ({ split: said }, ctx) => {
-        const plan = await readPlan(ctx)
-        const s = await readState(ctx)
-        const next = trainingFrom(said, plan.split)
-        await saveTraining(ctx, s, plan.split, next)
-        ctx.log.info({ days: next.length }, 'training logged')
-        await changed(ctx)
-        const on = `${s.cur} ${dayDate(s.week, s.cur)}`
-        return {
-          ok: true,
-          result:
-            next.length === 0
-              ? `Cleared the training for ${on}.`
-              : `Logged ${next.join(' + ')} for ${on}.`,
-          trained: next,
-        }
-      }),
+      implement(
+        train,
+        async ({ split: said }, ctx) => {
+          const plan = await readPlan(ctx)
+          const s = await readState(ctx)
+          const next = trainingFrom(said, plan.split)
+          await saveTraining(ctx, s, plan.split, next)
+          ctx.log.info({ days: next.length }, 'training logged')
+          await changed(ctx)
+          const on = `${s.cur} ${dayDate(s.week, s.cur)}`
+          return {
+            ok: true,
+            result:
+              next.length === 0
+                ? `Cleared the training for ${on}.`
+                : `Logged ${next.join(' + ')} for ${on}.`,
+            trained: next,
+          }
+        },
+        // The held log in words (#1117), as the owner's words name the days.
+        {
+          describe: ({ split }) =>
+            split.length === 0
+              ? "Clear the day's training"
+              : `Log ${split.join(' + ')} as the day's training`,
+        },
+      ),
 
       implement(editPlan, async ({ change }, ctx) => ({
         ok: true,
         result: await edit(ctx, change),
       })),
 
-      implement(changePlan, async ({ changes }, ctx) => {
-        if (editing)
-          throw new ActionError('busy', 'Busy with another edit, try again in a moment.', 409)
-        // Held while it reads and saves, so an AI edit or a PDF can't start on the old plan.
-        editing = true
-        try {
-          const { plan: next, summary } = applyChanges(
-            await readPlan(ctx),
-            changes,
-            calendarDay(ctx),
-          )
-          await replacePlan(ctx, next, 'change')
-          ctx.log.info(
-            { changes: changes.length, foods: next.foods.length, folders: next.folders.length },
-            'plan changed',
-          )
-          await changed(ctx)
-          return { ok: true, result: summary }
-        } finally {
-          editing = false
-        }
-      }),
+      implement(
+        changePlan,
+        async ({ changes }, ctx) => {
+          if (editing)
+            throw new ActionError('busy', 'Busy with another edit, try again in a moment.', 409)
+          // Held while it reads and saves, so an AI edit or a PDF can't start on the old plan.
+          editing = true
+          try {
+            const { plan: next, summary } = applyChanges(
+              await readPlan(ctx),
+              changes,
+              calendarDay(ctx),
+            )
+            await replacePlan(ctx, next, 'change')
+            ctx.log.info(
+              { changes: changes.length, foods: next.foods.length, folders: next.folders.length },
+              'plan changed',
+            )
+            await changed(ctx)
+            return { ok: true, result: summary }
+          } finally {
+            editing = false
+          }
+        },
+        // The held changes in words (#1117): "Add Toast to Meal 1; Make Rice optional".
+        { describe: ({ changes }) => changesLine(changes) },
+      ),
 
       implement(historyAction, async ({ from, to }, ctx) => {
         if (from !== undefined && to !== undefined && from > to) {
@@ -701,11 +732,15 @@ export function mealPlugin() {
         return { ok: true, streak: n, ...stats }
       }),
 
-      implement(endDay, async (_input, ctx) => {
-        const result = await endTheDay(ctx)
-        await changed(ctx)
-        return { ok: true, result }
-      }),
+      implement(
+        endDay,
+        async (_input, ctx) => {
+          const result = await endTheDay(ctx)
+          await changed(ctx)
+          return { ok: true, result }
+        },
+        { describe: () => 'End the meal day and log it' },
+      ),
 
       implement(ask, async ({ question }, ctx) => {
         const plan = await readPlan(ctx)
@@ -745,13 +780,17 @@ export function mealPlugin() {
         })
       }),
 
-      implement(clearWeek, async (_input, ctx) => {
-        const s = await readState(ctx)
-        await ctx.db.batch([ctx.db.delete(checks), stateWrite(ctx, { ...s, trained: [] })])
-        ctx.log.info({}, 'week cleared')
-        await changed(ctx)
-        return { ok: true, result: `Cleared every tick for the week of ${s.week}.` }
-      }),
+      implement(
+        clearWeek,
+        async (_input, ctx) => {
+          const s = await readState(ctx)
+          await ctx.db.batch([ctx.db.delete(checks), stateWrite(ctx, { ...s, trained: [] })])
+          ctx.log.info({}, 'week cleared')
+          await changed(ctx)
+          return { ok: true, result: `Cleared every tick for the week of ${s.week}.` }
+        },
+        { describe: () => 'Untick everything in the week in progress' },
+      ),
 
       implement(toggle, async ({ day, id, done }, ctx) => {
         const s = await readState(ctx)

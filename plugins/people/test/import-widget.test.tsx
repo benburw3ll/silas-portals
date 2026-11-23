@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-// Import contacts in People's body (#1008), against a mock core: the preview's ticks and labels,
-// that Add sends only the ticked people's name, nickname and birthday (never a card's phone
-// numbers, emails, addresses, notes or photos), the result line, more than one call's worth, a
-// file with no cards, and the empty home's way in. The card file is invented here, never an export.
+// Import contacts in People's body (#1008, #1129), against a mock core: the preview's ticks,
+// labels and detail counts, the "Bring their details" switch (on: the ticked cards' details go
+// too; off: only the name, nickname and birthday; never a note or a photo), the result line, more
+// than one call's worth, a file with no cards, and the empty home's way in. The card file is
+// invented here, never an export.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
@@ -140,28 +141,37 @@ describe("People's contacts import", () => {
     show(coreWith(HERE))
     await pick(FILE)
     const birthdays = await screen.findByRole('region', { name: 'With a birthday' })
+    // Each row counts its card's details by kind; none, nothing.
     expect(rowsOf(birthdays)).toEqual([
-      '[x] Person Alpha Al15 Aprnew',
+      '[x] Person Alpha Al1 address · 1 phone · 1 email15 Aprnew',
       '[x] Person Bravo12 Junnew',
       '[ ] Person Charlie1 Janalready here',
       '[x] Person Delta2 Marfills a birthday',
     ])
     expect(rowsOf(screen.getByRole('region', { name: 'No birthday in the file' }))).toEqual([
-      '[ ] Person Echonew',
+      '[ ] Person Echo1 phonenew',
       '[ ] Person Foxtrotnew',
     ])
+    expect(
+      screen.getByRole('switch', { name: 'Bring their details' }).getAttribute('aria-checked'),
+    ).toBe('true')
     expect(document.querySelector('[data-import-counts]')?.textContent).toBe(
       '1 card without a name left out; 1 birthday could not be read, so that person comes in without one.',
     )
     expect(screen.getByRole('button', { name: 'Add 3' })).toBeTruthy()
   })
 
-  it("sends only the ticked people's name, nickname and birthday, and says what happened", async () => {
+  it("with Bring their details off, sends only the ticked people's name, nickname and birthday", async () => {
     const core = coreWith(HERE).handle(importPeople, () => ({ added: 3, filled: 1, skipped: 0 }))
     show(core)
     await pick(FILE)
     const none = await screen.findByRole('region', { name: 'No birthday in the file' })
     fireEvent.click(within(none).getByRole('checkbox', { name: /^Person Echo/ }))
+    const bring = screen.getByRole('switch', { name: 'Bring their details' })
+    fireEvent.click(bring)
+    expect(bring.getAttribute('aria-checked')).toBe('false')
+    // Off, the rows stop counting what won't come.
+    expect(document.querySelector('[data-detail-counts]')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Add 4' }))
     const result = await screen.findByText(
       (_, el) => el?.hasAttribute('data-import-result') === true,
@@ -183,6 +193,60 @@ describe("People's contacts import", () => {
     expect(sent).not.toMatch(/TEL|EMAIL|ADR|NOTE|PHOTO/)
     // The preview is gone; the line stays.
     expect(screen.queryByRole('region', { name: 'Found in the file' })).toBeNull()
+  })
+
+  it("brings each ticked card's details by default, never a note or a photo, and never calls a detail a birthday", async () => {
+    // Person Golf is here with the file's birthday: the file can only bring them a phone.
+    const here = [person('p-golf', 'Person Golf', { birthday: { month: 5, day: 9, year: null } })]
+    const file = [
+      FILE.split('\r\nBEGIN:VCARD\r\nFN:Person Bravo')[0] ?? '',
+      'BEGIN:VCARD',
+      'FN:Person Golf',
+      'BDAY:--0509',
+      'TEL;TYPE=WORK:+1 555 0177',
+      'END:VCARD',
+    ].join('\r\n')
+    const core = coreWith(here).handle(importPeople, () => ({ added: 1, filled: 1, skipped: 0 }))
+    show(core)
+    await pick(file)
+    const birthdays = await screen.findByRole('region', { name: 'With a birthday' })
+    expect(rowsOf(birthdays)).toEqual([
+      '[x] Person Alpha Al1 address · 1 phone · 1 email15 Aprnew',
+      '[ ] Person Golf1 phone9 Mayalready here',
+    ])
+    // The owner ticks the person already here, for their phone.
+    fireEvent.click(within(birthdays).getByRole('checkbox', { name: /^Person Golf/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add 2' }))
+    const result = await screen.findByText(
+      (_, el) => el?.hasAttribute('data-import-result') === true,
+    )
+    // Person Golf gained only a phone: "filled in", never "filled 1 birthday".
+    expect(result.textContent).toBe('Added 1, filled in 1, skipped 0')
+
+    expect(importsOf(core)).toEqual([
+      {
+        people: [
+          {
+            name: 'Person Alpha',
+            nickname: 'Al',
+            birthday: { month: 4, day: 15, year: 1990 },
+            details: [
+              { kind: 'phone', label: 'Cell', value: '+1 555 0100' },
+              { kind: 'email', label: 'Home', value: 'alpha@example.com' },
+              { kind: 'address', label: 'Home', value: '1 Example Street\nExample Town\n00000' },
+            ],
+          },
+          {
+            name: 'Person Golf',
+            nickname: null,
+            birthday: { month: 5, day: 9, year: null },
+            details: [{ kind: 'phone', label: 'Work', value: '+1 555 0177' }],
+          },
+        ],
+      },
+    ])
+    const sent = JSON.stringify(importsOf(core))
+    for (const words of ['Secret note', 'QUJDREVG']) expect(sent).not.toContain(words)
   })
 
   it('sends more than one call holds in pieces, and adds the answers up', async () => {

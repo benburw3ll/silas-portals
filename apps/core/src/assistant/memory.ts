@@ -223,8 +223,9 @@ export class ChatMemory {
 
   /**
    * The portals a follow-up keeps (#140): those the chat's last turn left, if it was under
-   * `recentMs` before `now`, with those of the notes since it (#208) under `recentMs` old. A last
-   * turn that left none (`[]`) keeps meaning every portal. Null when neither is that recent.
+   * `recentMs` before `now`, with those of every note (#208: an alert) under `recentMs` old,
+   * before that turn or since it (#1116). A last turn that left none (`[]`) keeps meaning every
+   * portal, unless a portal sent something since: then those. Null when nothing is that recent.
    * Never sent to Claude.
    */
   async followUp(
@@ -257,17 +258,23 @@ export class ChatMemory {
     }
     const ids = (p: unknown): string[] =>
       Array.isArray(p) ? p.filter((x): x is string => typeof x === 'string') : []
-    const sent = new Set<string>()
+    // What portals sent under `recentMs` ago (#1116: an alert), after the last turn or before it,
+    // and what that turn left, when it is that recent too.
+    const after = new Set<string>()
+    const before = new Set<string>()
+    let last: string[] | null = null
     for (const row of rows) {
+      if (!recent(row.at)) break
       if (isNote(row)) {
-        if (recent(row.at)) for (const id of ids(row.portals)) sent.add(id)
+        for (const id of ids(row.portals)) (last === null ? after : before).add(id)
         continue
       }
-      if (!recent(row.at)) break
-      const left = ids(row.portals)
-      return left.length === 0 ? [] : [...new Set([...left, ...sent])]
+      last ??= ids(row.portals)
     }
-    return sent.size === 0 ? null : [...sent]
+    if (last === null) return after.size === 0 ? null : [...after]
+    // A turn that left none means every portal, unless a portal sent something since.
+    if (last.length === 0) return [...after]
+    return [...new Set([...last, ...after, ...before])]
   }
 
   /** Forgets a chat (/reset), its notes too, and the model its last turn ran on. */

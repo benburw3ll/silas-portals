@@ -74,6 +74,46 @@ describe('the whoop master', () => {
     // A day before the snapshot gets no line, never a later refresh's (#108).
     expect(await plugin.knows?.dailyLine('2026-03-03', ctx)).toBeNull()
   })
+
+  it('gives no line while WHOOP is not connected, today or after (#1143)', async () => {
+    const { ctx, line, save } = setup()
+    await save({ status: 'not_connected', updated_at: '2026-03-05T08:00:00.000Z' })
+    expect(await line()).toBeNull()
+    await ctx.db.delete(snapshots)
+    await save(
+      { status: 'not_connected', updated_at: '2026-03-04T08:00:00.000Z' },
+      '2026-03-04T08:00:00.000Z',
+    )
+    expect(await line()).toBeNull()
+  })
+
+  it('never says a failing fetch synced, unless it kept the last good scores (#1143)', async () => {
+    const { ctx, line, save } = setup()
+    const failing = (status: 'error' | 'reauth_needed', lastGood?: Data) => ({
+      status,
+      error: 'WHOOP answered 503',
+      error_at: '2026-03-05T08:00:00.000Z',
+      ...(lastGood === undefined ? {} : { last_good: lastGood }),
+    })
+    const again = async (json: unknown, savedAt?: string) => {
+      await ctx.db.delete(snapshots)
+      await save(json, savedAt)
+      return line()
+    }
+    expect(await again(failing('error'))).toBe("WHOOP couldn't sync.")
+    expect(await again(failing('error'), '2026-03-04T08:00:00.000Z')).toBe("WHOOP couldn't sync.")
+    expect(await again(failing('reauth_needed'))).toBe('WHOOP needs signing in again.')
+    // The last good scores, as the rings keep showing them.
+    expect(await again(failing('error', data(90, 20, null)))).toBe('Sleep 90%, recovery 20%.')
+    // The day it last synced is the last good data's, not the failing fetch's.
+    const older = { ...data(null, null, null), updated_at: '2026-03-02T08:00:00.000Z' }
+    expect(await again(failing('error', older))).toBe(
+      "WHOOP couldn't sync; it last synced on 2026-03-02.",
+    )
+    expect(await again(failing('reauth_needed', older), '2026-03-04T08:00:00.000Z')).toBe(
+      'WHOOP needs signing in again; it last synced on 2026-03-02.',
+    )
+  })
 })
 
 describe("the console tile's rings", () => {

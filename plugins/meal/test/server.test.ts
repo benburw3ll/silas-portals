@@ -216,16 +216,78 @@ describe('the list of foods (ADR-0043)', () => {
     }
   })
 
+  it('makes a food optional and required again, and an optional one leaves the day’s count (#1121)', async () => {
+    const s = await setup()
+    // Wednesday's due items that count: Oats, Eggs, Chicken, Rice and Vitamin D; Rice and
+    // Vitamin D are ticked, and Greens is optional already.
+    const line = async () => await s.plugin.knows?.dailyLine('2026-03-04', s.make().ctx)
+    expect(await line()).toBe('2 of 5 meal items checked off.')
+    const change = async (item: string, optional: boolean) =>
+      await s.run('meal.change_plan', { changes: [{ op: 'set_optional', item, optional }] })
+    expect(await change('Rice', true)).toMatchObject({
+      result: 'Made Rice (1 cup, optional) optional.',
+    })
+    const d = await s.dash()
+    expect(row(d, 'Rice (1 cup, optional)')).toMatchObject({ folder: 'Meal 2', optional: true })
+    // Its tick stays with it, but an optional food no longer counts toward the day.
+    expect(cell(d, 'Rice (1 cup, optional)', 'Wed')).toMatchObject({ done: true })
+    expect(await line()).toBe('1 of 4 meal items checked off.')
+    expect(await change('Rice', true)).toMatchObject({
+      result: 'Rice (1 cup, optional) is already optional.',
+    })
+    expect(await change('Greens', false)).toMatchObject({ result: 'Made Greens required.' })
+    expect(await change('Rice', false)).toMatchObject({ result: 'Made Rice (1 cup) required.' })
+    expect(row(await s.dash(), 'Rice (1 cup)').optional).toBe(false)
+    expect(await line()).toBe('2 of 6 meal items checked off.')
+    // An unknown food is a plain error that names only the plan's foods.
+    await expect(change('Nothing like it', true)).rejects.toThrow(
+      /^No food matching "Nothing like it"\. The plan has: /,
+    )
+    // The held call in words (#1117).
+    const a = s.action('meal.change_plan')
+    const input = { changes: [{ op: 'set_optional', item: 'Oats', optional: true }] }
+    expect(await a.describe?.(a.contract.input.parse(input), s.make().ctx)).toBe(
+      'Make Oats optional',
+    )
+  })
+
+  it('says each held change in words, with every name it holds (#1117)', async () => {
+    const s = await setup()
+    const line = async (name: string, input: object) => {
+      const a = s.action(name)
+      return await a.describe?.(a.contract.input.parse(input), s.make().ctx)
+    }
+    // A tick names the food as the list shows it, so the line holds the words that were passed.
+    expect(await line('meal.check', { item: 'eggs' })).toBe('Tick Meal 1: Eggs (3)')
+    expect(await line('meal.check', { item: 'Nothing like it' })).toBe('Tick Nothing like it')
+    expect(
+      await line('meal.change_plan', {
+        changes: [
+          { op: 'add_item', text: 'Toast (2)', folder: 'Meal 1' },
+          { op: 'rename_item', item: 'Rice', text: 'Quinoa (1 cup)' },
+          { op: 'reschedule_pin', item: 'Fish oil', everyDays: 2 },
+        ],
+      }),
+    ).toBe(
+      'Add Toast (2) to Meal 1; Change Rice to Quinoa (1 cup); Move Fish oil to be due every 2 days',
+    )
+    expect(await line('meal.end_day', {})).toBe('End the meal day and log it')
+    // Every write Silas may hold has a label too, the words a list names it by without a line.
+    for (const a of s.plugin.actions.filter((x) => x.contract.tool && x.contract.mutates)) {
+      expect(a.contract.label, a.contract.name).toMatch(/^[A-Z][a-z]/)
+    }
+  })
+
   it('names a loose food and a folder food with one text apart, and keeps them apart', async () => {
     const s = await setup()
     // A loose "Eggs (3)" beside Meal 1's: allowed, as the twin rule is per folder.
     await s.run('meal.change_plan', { changes: [{ op: 'add_item', text: 'Eggs (3)' }] })
     expect(await s.run('meal.check', { item: 'Meal 1: Eggs (3)' })).toMatchObject({
-      result: 'Checked Eggs (3) for Wed 2026-03-04.',
+      result: 'Ticked Eggs (3) for Wed 2026-03-04.',
     })
     // The bare text names the loose one, so /check ticks it rather than Meal 1's again.
     expect(await s.run('meal.check', { item: 'Eggs (3)' })).toMatchObject({
-      result: 'Checked Eggs (3) for Wed 2026-03-04.',
+      result: 'Ticked Eggs (3) for Wed 2026-03-04.',
     })
     const d = await s.dash()
     expect(d.foods.filter((r) => r.text === 'Eggs (3)').map((r) => r.folder)).toEqual([
@@ -359,10 +421,10 @@ describe('the list of foods (ADR-0043)', () => {
       ],
     })
     expect(await s.run('meal.check', { item: 'water' })).toMatchObject({
-      result: 'Checked Water (2 l) for Wed 2026-03-04.',
+      result: 'Ticked Water (2 l) for Wed 2026-03-04.',
     })
     expect((await s.command('check').run('Meal 1: toast', s.make().ctx)).text).toBe(
-      '✅ Checked Toast (2) for Wed 2026-03-04.',
+      '✅ Ticked Toast (2) for Wed 2026-03-04.',
     )
     const d = await s.dash()
     expect(cell(d, 'Water (2 l)', 'Wed')?.done).toBe(true)
@@ -489,7 +551,7 @@ describe('writing', () => {
     const s = await setup()
     expect(await s.run('meal.check', { item: 'chick' })).toEqual({
       ok: true,
-      result: 'Checked Chicken (6 oz) for Wed 2026-03-04.',
+      result: 'Ticked Chicken (6 oz) for Wed 2026-03-04.',
     })
     expect(cell(await s.dash(), 'Chicken (6 oz)', 'Wed')?.done).toBe(true)
     // Ticking it again says so, with the day, so nobody mistakes an old tick for today's.
@@ -849,7 +911,7 @@ describe('Telegram commands, as v0.1’s', () => {
       '⬜ Oats (1 cup)',
     ])
     expect((await s.command('check').run('oats', ctx)).text).toBe(
-      '✅ Checked Oats (1 cup) for Wed 2026-03-04.',
+      '✅ Ticked Oats (1 cup) for Wed 2026-03-04.',
     )
     expect((await s.command('check').run('pizza', ctx)).text).toBe(
       "⚠️ No item matching 'pizza' due on Wed.",

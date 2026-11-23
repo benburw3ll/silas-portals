@@ -32,6 +32,7 @@ import {
 } from './chat-photo.ts'
 import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.ts'
 import type { Remembered } from './memory.ts'
+import { callShape, namedBy } from './named.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
 import { AUTOMATION_CHANGE_KIND, changesAutomation } from './automation-change.ts'
 import {
@@ -155,11 +156,22 @@ export interface TurnInput {
    */
   hold?: string | null
   /**
-   * A plain Telegram message (ADR-0050): the first `left` changes run as ever, and every later
-   * one of the turn is held with `reason`, as a plan turn holds them. The count is the caller's
-   * object, so a retry of the turn goes on where the first try stopped.
+   * A plain Telegram message (ADR-0050, ADR-0056): the first `left` changes run as ever, and so
+   * does a later change shaped as one that already ran when the owner's `words` name its input
+   * (named.ts). Every other later one is held with `reason`, as a plan turn holds them. The object
+   * is the caller's, `ran` with it, so a retry of the turn goes on where the first try stopped.
    */
-  holdAfter?: { left: number; reason: string } | null
+  holdAfter?: {
+    left: number
+    reason: string
+    /** The owner's own words of this message (select.ts `words`); none: nothing runs by name. */
+    words?: readonly string[] | null
+    /**
+     * The calls that ran this turn, by their shape (named.ts `callShape`): only a later call of
+     * the same shape runs by name, never another op or a switch the other way.
+     */
+    ran?: Set<string>
+  } | null
   /**
    * Tools the turn answers itself, by action name (ADR-0050: `assistant.planEdit`, which changes
    * only this chat's waiting list). The input is checked against the action's contract first;
@@ -427,7 +439,8 @@ export async function runTurn(
             : null
     // Answered by the turn itself, never by the plugin host (ADR-0050).
     const own = tool === undefined ? undefined : input.inTurn?.get(tool.action)
-    // The first change of a plain message runs; the second and later are held (ADR-0050). Decided
+    // The first change of a plain message runs, and so does a later one of the same action on
+    // what the owner's words name; any other later one is held (ADR-0050, ADR-0056). Decided
     // before the first await, so parallel calls are counted in the order Claude asked. A call the
     // action would refuse for its input counts as none: it never runs.
     let first = false
@@ -443,6 +456,13 @@ export async function runTurn(
     ) {
       if (holdAfter.left > 0) {
         holdAfter.left--
+        first = true
+        holdAfter.ran?.add(callShape(tool.action, call.input))
+      } else if (
+        holdAfter.ran?.has(callShape(tool.action, call.input)) === true &&
+        namedBy(holdAfter.words ?? [], call.input)
+      ) {
+        // Named by the owner (ADR-0056): it runs as the first did, and a list shows it as done.
         first = true
       } else {
         why = holdAfter.reason

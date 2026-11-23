@@ -1,6 +1,7 @@
 // People on the server: its actions, events and Telegram command. Everything comes from ctx:
-// ctx.now(), ctx.owner(), ctx.dayOf(), ctx.emit(), ctx.db and ctx.log. No AI anywhere in this
-// portal. Logs hold ids and counts, never a name, a how-met or a note.
+// ctx.now(), ctx.owner(), ctx.dayOf(), ctx.emit(), ctx.db and ctx.log. AI only for gift ideas
+// (gifts.ts), from notes' text alone. Logs hold ids and counts, never a name, a how-met, a note or
+// a detail.
 // - store.ts keeps the rows: people, circles and notes, and the shapes the contract answers.
 // - telegram.ts is /people. Days, ages and the daily line come from ../dates.ts, and every
 //   search from ../match.ts, which the widget shares.
@@ -32,6 +33,8 @@ import {
 import { dailyLine, upcomingBirthdays } from '../dates.ts'
 import { manifest } from '../manifest.ts'
 import { matchPeople } from '../match.ts'
+import { removeDetailAction, setDetailAction } from './details.ts'
+import { birthdayGiftsJob, giftIdeasAction } from './gifts.ts'
 import { glance } from './glance.ts'
 import { importAction } from './import.ts'
 import { birthdayTexts, met, nudgeText } from './remind.ts'
@@ -136,12 +139,9 @@ export default definePlugin({
     }),
 
     // Notes
-    implement(
-      note,
-      async ({ personId, text, gift }, ctx) =>
-        await addNote(ctx, personId, text, gift ? 'gift' : 'note'),
-      { describe: async ({ personId }, ctx) => await personName(ctx, personId) },
-    ),
+    implement(note, async ({ personId, text }, ctx) => await addNote(ctx, personId, text, 'note'), {
+      describe: async ({ personId }, ctx) => await personName(ctx, personId),
+    }),
     implement(removeNote, async ({ noteId }, ctx) => ({ removed: await deleteNote(ctx, noteId) }), {
       describe: async ({ noteId }, ctx) => {
         const row = await noteRow(ctx, noteId)
@@ -152,6 +152,11 @@ export default definePlugin({
       },
     }),
 
+    // Details (#1126) and gift ideas (#1125)
+    setDetailAction,
+    removeDetailAction,
+    giftIdeasAction,
+
     // Circles
     implement(setCircle, async (input, ctx) => await saveCircle(ctx, input)),
     implement(removeCircle, async ({ id }, ctx) => ({ removed: await deleteCircle(ctx, id) }), {
@@ -159,6 +164,8 @@ export default definePlugin({
         (await circleRows(ctx)).find((c) => c.id === id)?.name ?? null,
     }),
   ],
+  // The evening before a birthday text, its gift ideas (#1127): nudgeText may not call AI.
+  jobs: [birthdayGiftsJob],
   events: [updated, added, noted],
   commands: [peopleCommand],
   // A message naming one of the owner's people or circles gets People's tools (#140); core asks
