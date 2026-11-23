@@ -569,9 +569,9 @@ export function strictCost(schema: unknown): { optional: number; unions: number 
  * schema-valid input, so it goes to the tools that take input, as many as fit the API's limits
  * on strict tools (MAX_STRICT_*); the rest are sent as plain tools. The plugin host re-checks
  * every input with zod either way. A `deferred` group's tools (ADR-0057) carry `defer_loading`
- * and get strict mode only after every loaded tool had its turn: the API builds the strict
- * grammar from the whole list, so the limits count them all. With no group deferred this is the
- * list as it always was.
+ * and never get strict mode: on the real model the API refused a list with strict deferred tools
+ * ("the compiled grammar is too large", 2026-11-22), and took the same list with strict mode on
+ * its loaded tools only. With no group deferred this is the list as it always was.
  */
 export function claudeTools(
   groups: readonly ToolGroup[],
@@ -588,10 +588,7 @@ export function claudeTools(
   let optional = 0
   let unions = 0
   const strictTools = new Set<string>()
-  for (const tool of [
-    ...tools.filter((t) => !later.has(t.name)),
-    ...tools.filter((t) => later.has(t.name)),
-  ]) {
+  for (const tool of tools.filter((t) => !later.has(t.name))) {
     const takesInput = Object.keys(tool.input_schema.properties ?? {}).length > 0
     const cost = strictCost(tool.input_schema)
     if (

@@ -227,8 +227,10 @@ describe('an every-portal turn defers what it does not point at (ADR-0057)', () 
     )
     expect(sent?.tools?.at(-1)).toEqual(TOOL_SEARCH)
     expect(deferred.every((x) => x.cache_control == null)).toBe(true)
-    // Strict mode went to the loaded tools first: core's own that take input have it.
+    // Strict mode goes to the loaded tools only: core's own that take input have it, and no
+    // deferred tool does (the real API refuses strict deferred tools: the grammar is too large).
     expect(loaded.find((x) => x.name === 'assistant_rules')?.strict).toBe(true)
+    expect(deferred.every((x) => x.strict !== true)).toBe(true)
 
     // The prompt names the deferred portals, never their tools, and says to search.
     const system = systemOf(sent)
