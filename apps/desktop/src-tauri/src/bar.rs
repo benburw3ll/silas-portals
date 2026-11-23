@@ -563,15 +563,18 @@ pub fn close(app: &AppHandle) {
 }
 
 fn close_now(app: &AppHandle) {
+    // Forgotten even when the window is gone already (a core restart closes every window by
+    // itself), so a docked prompt opened after a lone one is never placed or closed as lone.
+    // ONE is held, so this never clears a lone prompt that is still opening.
+    BEFORE.store(0, Ordering::SeqCst);
+    LONE.store(false, Ordering::SeqCst);
+    *LONE_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let Some(w) = app.get_webview_window(BAR) else {
         return;
     };
     let revoked = windows::close_revoking(app, &[BAR.to_string()], || {
         windows::close_and_wait(app, vec![w]);
     });
-    BEFORE.store(0, Ordering::SeqCst);
-    LONE.store(false, Ordering::SeqCst);
-    *LONE_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     if app.get_webview_window(BAR).is_some() {
         error!(
             "the prompt did not close ({})",
