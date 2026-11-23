@@ -161,7 +161,7 @@ export default function Widget() {
 
   return (
     <WidgetFrame
-      family="glass"
+      family="panel"
       title={manifest.name}
       width={360}
       page={page ? 'wide' : undefined}
