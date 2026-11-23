@@ -301,6 +301,8 @@ describe('the Amazon body', () => {
       .handle(basketSet, () => emptyBasket)
       .handle(basketConfirm, () => ({
         cartUrl: CART,
+        localLinks: [],
+        acting: false,
         lines: fullBasket.lines,
         units: 3,
         estimate: { minor: 698, currency: 'USD' },
@@ -341,11 +343,48 @@ describe('the Amazon body', () => {
     }
     show(core(overviewOf(sent)))
     const note = await screen.findByTestId('amazon-sent')
-    expect(note.textContent).toContain('Finish the order there.')
-    expect(note.textContent).toMatch(/^Sent to Amazon 2 ?min/)
+    expect(note.textContent).toContain(
+      'press Add to cart on Amazon’s page, then finish the order there.',
+    )
+    expect(note.textContent).toMatch(/^Sent 2 ?min/)
     expect(screen.queryByRole('button', { name: /^Confirm and open/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Open again' }))
     expect(open).toHaveBeenCalledWith(CART, '_blank', 'noopener')
+  })
+
+  it("gives a sent Fresh line its store's own pages, and never says a link adds it (#1135)", async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const FRESH = 'QW1hem9uIEZyZXNo'
+    const product = `https://www.amazon.com/dp/B0TEST0001?almBrandId=${FRESH}&fpw=alm`
+    const fresh = `https://www.amazon.com/cart/localmarket?almBrandId=${FRESH}`
+    const sent: Basket = {
+      ...fullBasket,
+      lines: fullBasket.lines.map((l) => ({ ...l, state: 'sent' as const })),
+      cartUrl: 'https://www.amazon.com/gp/aws/cart/add.html?ASIN.1=B0TEST0002&Quantity.1=1',
+      localLinks: [
+        {
+          store: { brand: FRESH, name: 'Amazon Fresh' },
+          cartUrl: fresh,
+          products: [
+            { asin: 'B0TEST0001', name: 'Synthetic broccoli crowns', quantity: 2, url: product },
+          ],
+        },
+      ],
+      estimate: null,
+      sentAt: new Date(NOW.getTime() - 120_000).toISOString(),
+    }
+    show(core(overviewOf(sent)))
+    const local = await screen.findByTestId('amazon-local-links')
+    expect(local.textContent).toContain(
+      'Amazon Fresh: on each product’s page, press Add to cart in its Amazon Fresh box.',
+    )
+    fireEvent.click(
+      within(local).getByRole('link', { name: 'Open Synthetic broccoli crowns on Amazon' }),
+    )
+    expect(open).toHaveBeenCalledWith(product, '_blank', 'noopener')
+    fireEvent.click(within(local).getByRole('button', { name: 'Open the Amazon Fresh cart' }))
+    expect(open).toHaveBeenCalledWith(fresh, '_blank', 'noopener')
+    expect(screen.getByRole('region', { name: 'Cart' }).textContent).not.toMatch(/will add/i)
   })
 
   it("shows a wish's candidates and picks one", async () => {

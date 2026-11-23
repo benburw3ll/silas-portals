@@ -187,7 +187,7 @@ describe('the cart taken to checkout (#1048)', () => {
       state: 'stopped',
       line: 'The cart is filled; the cart page did not show Proceed to checkout. The tab is in front of you in the browser.',
     })
-    expect(new URL(sent.cartUrl).pathname).toBe('/gp/aws/cart/add.html')
+    expect(new URL(sent.cartUrl ?? '').pathname).toBe('/gp/aws/cart/add.html')
   })
 
   it('with acting off, confirms exactly as before: a link and no act', async () => {

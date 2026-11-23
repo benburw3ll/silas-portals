@@ -78,7 +78,15 @@ import {
   type Wish,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { amazonHost, CART_LIMIT, cartUrl, currencyOf, productUrl } from './cart.ts'
+import {
+  amazonHost,
+  CART_LIMIT,
+  cartUrl,
+  currencyOf,
+  localLinks,
+  productUrl,
+  type LocalLinks,
+} from './cart.ts'
 import { readCarts, type CartsRead } from './carts.ts'
 import {
   buyNow,
@@ -114,7 +122,7 @@ import { minorDigits } from './pages.ts'
 import { priceChanges, readPrices, risesOn } from './prices.ts'
 import type { FetchPicture } from './pictures.ts'
 import { readProducts } from './product-page.ts'
-import { sourceView, STOP_TEXT, type SourceView } from './reading.ts'
+import { linkState, sourceView, STOP_TEXT, type SourceView } from './reading.ts'
 import { basket as basketRows, lines, orders as orderRows, wishes as wishRows } from './schema.ts'
 import {
   aggregate,
@@ -243,11 +251,17 @@ const basketView = async (ctx: PluginContext, shop: Shop): Promise<Basket> => {
       r.state === 'sent' && r.sentAt !== null && (at === null || r.sentAt > at) ? r.sentAt : at,
     null,
   )
+  // The links exist only once the owner confirmed: the confirm is the one gate (#1019). The add
+  // page fills the main store's cart only; a local-market store's lines get its own (#1135).
+  const local = localLinks(shop.host, sent)
   return {
     lines: out,
     units: out.reduce((n, l) => n + l.quantity, 0),
-    // The link exists only once the owner confirmed: the confirm is the one gate (#1019).
-    cartUrl: sent.length === 0 ? null : cartUrl(shop.host, sent),
+    cartUrl: cartUrl(
+      shop.host,
+      sent.filter((l) => l.store === null),
+    ),
+    ...(local.length === 0 ? {} : { localLinks: local }),
     estimate: estimateOf(out.filter((l) => l.state !== 'sent')),
     sentAt,
     ...(await currentCheckout(ctx).then((c) => (c === null ? {} : { checkout: c }))),
@@ -303,8 +317,17 @@ const basketPut = (
 }
 
 /**
- * The one gate (#1019): Amazon's add-to-cart link for the lines not yet sent (at most
- * CART_LIMIT), and those lines marked sent. Nothing is bought: the link opens Amazon's own page.
+ * What the confirm says with acting off (#1135): the owner's switch in the extension, and where
+ * the body opens it.
+ */
+export const howToAct = (host: string): string =>
+  `To let Silas fill the cart next time, turn on “Let Silas click and type on this site” for ${host.replace(/^www\./, '')} in the Silas extension: the Checkout line in the Amazon portal’s Connection tab opens it.`
+
+/**
+ * The one gate (#1019): the lines not yet sent (at most CART_LIMIT) marked sent, with Amazon's
+ * add-to-cart link for the main store's lines and, for a local-market store's lines, which the
+ * add page can't reach, that store's own links (#1135). Nothing is bought: each link opens
+ * Amazon's own page, where the owner presses Add to cart.
  */
 const confirmBasket = async (
   ctx: PluginContext,
@@ -313,10 +336,13 @@ const confirmBasket = async (
 ) => {
   const before = await basketView(ctx, shop)
   const waiting = before.lines.filter((l) => l.state !== 'sent').slice(0, CART_LIMIT)
-  const link = cartUrl(shop.host, waiting)
-  if (link === null) {
+  if (waiting.length === 0) {
     throw new ActionError('nothing_to_confirm', 'Nothing in the cart waits for a confirm.', 409)
   }
+  const main = waiting.filter((l) => l.store === null)
+  const link = cartUrl(shop.host, main)
+  const local = localLinks(shop.host, waiting)
+  const acting = (await linkState(ctx)).acting.includes(shop.host)
   const at = ctx.now().toISOString()
   await ctx.db
     .update(basketRows)
@@ -331,15 +357,18 @@ const confirmBasket = async (
   await basketWritten(ctx, shop)
   const units = waiting.reduce((n, l) => n + l.quantity, 0)
   const estimate = estimateOf(waiting)
-  // With acting on for the store (ADR-0054), Silas fills the cart and takes it to checkout; the
-  // owner then presses Buy now, Edit or Cancel. With it off, the link is the owner's, as before.
-  const checkout = await startCheckout(ctx, {
-    host: shop.host,
-    addUrl: link,
-    units,
-    estimate,
-    currency: currencyOf(shop.host),
-  })
+  // With acting on for the store (ADR-0054), Silas fills the main cart and takes it to checkout;
+  // the owner then presses Buy now, Edit or Cancel. With it off, the links are the owner's.
+  const checkout =
+    link === null
+      ? null
+      : await startCheckout(ctx, {
+          host: shop.host,
+          addUrl: link,
+          units: main.reduce((n, l) => n + l.quantity, 0),
+          estimate: estimateOf(main),
+          currency: currencyOf(shop.host),
+        })
   // The Telegram message with the same buttons answers a confirm from the chat, never the body's.
   if (checkout !== null && via !== 'widget') {
     await ctx.alerts.raise(checkoutReady, String(checkout.id), readyMessage(checkout))
@@ -347,11 +376,48 @@ const confirmBasket = async (
   if (checkout !== null) await emitUpdated(ctx)
   return {
     cartUrl: link,
+    localLinks: local,
     lines: waiting.map((l) => ({ ...l, state: 'sent' as const })),
     units,
     estimate,
+    acting,
+    ...(acting ? {} : { howToAct: howToAct(shop.host) }),
     ...(checkout === null ? {} : { checkout }),
   }
+}
+
+/** A local-market store's links in words (#1135): what the owner presses, and where. */
+const localText = (groups: readonly LocalLinks[]): string[] =>
+  groups.flatMap((g) => [
+    `${g.store.name}: on each product's page, press Add to cart in its ${g.store.name} box.`,
+    ...g.products.map((p) => `${String(p.quantity)}x ${p.name}: ${p.url}`),
+    `Your ${g.store.name} cart: ${g.cartUrl}`,
+  ])
+
+/**
+ * /amazon confirm's answer (#1135): the checkout's line when Silas reached one, else the add
+ * page's link and what the owner presses there; each local-market store's links; and, with
+ * acting off, how to let Silas fill the cart. No link is said to add anything by itself.
+ */
+export function confirmText(sent: {
+  cartUrl: string | null
+  localLinks: readonly LocalLinks[]
+  units: number
+  howToAct?: string
+  checkout?: { line: string }
+}): string {
+  const head =
+    sent.checkout === undefined
+      ? `**Amazon:** Confirmed ${plural(sent.units, 'item', 'items')}.`
+      : `**Amazon:** ${sent.checkout.line}`
+  return [
+    head,
+    ...(sent.checkout === undefined && sent.cartUrl !== null
+      ? [`Amazon's add page shows them: press Add to cart there. ${sent.cartUrl}`]
+      : []),
+    ...localText(sent.localLinks),
+    ...(sent.howToAct === undefined ? [] : [sent.howToAct]),
+  ].join('\n')
 }
 
 /** After a press in the body: the Telegram message, if one was sent, says what happened. */
@@ -693,8 +759,9 @@ const cartReply = async (ctx: PluginContext, lead: string): Promise<CommandReply
     buttons.push([{ text: 'Confirm and open', command: '/amazon confirm' }])
   }
   if (sent.length > 0 && view.cartUrl !== null) {
-    text.push(`Sent to Amazon: finish the order there. ${view.cartUrl}`)
+    text.push(`Sent: Amazon's add page shows them; press Add to cart there. ${view.cartUrl}`)
   }
+  if (sent.length > 0) text.push(...localText(view.localLinks ?? []))
   for (const w of open) {
     if (w.state === 'looking') {
       text.push(`Looking for ${w.words}…${w.waiting === null ? '' : ` ${w.waiting}`}`)
@@ -792,13 +859,8 @@ const commandReply =
       case 'confirm': {
         try {
           const sent = await confirmBasket(ctx, await loadShop(ctx), 'telegram')
-          if (sent.checkout !== undefined) {
-            // The message with Buy now, Edit and Cancel follows as its own.
-            return { text: `**Amazon:** ${sent.checkout.line}` }
-          }
-          return {
-            text: `**Amazon:** Sent ${plural(sent.units, 'item', 'items')} to Amazon's cart page. Finish the order there: ${sent.cartUrl}`,
-          }
+          // With a checkout, the message with Buy now, Edit and Cancel follows as its own.
+          return { text: confirmText(sent) }
         } catch (err) {
           if (err instanceof ActionError) return { text: `**Amazon:** ${err.message}` }
           throw err

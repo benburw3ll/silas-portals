@@ -648,7 +648,11 @@ export async function startCheckout(
   },
 ): Promise<Checkout | null> {
   const link = await ctx.browser.state().catch(() => null)
-  if (link?.acting.includes(opts.host) !== true) return null
+  if (link?.acting.includes(opts.host) !== true) {
+    // The owner's switch is off for the store: the confirm's links are theirs (#1135).
+    ctx.log.info({ why: 'acting-off' }, 'checkout not started')
+    return null
+  }
   let result: Awaited<ReturnType<typeof ctx.browser.act>>
   try {
     result = await ctx.browser.act(cartSteps(opts.host, opts.addUrl), {

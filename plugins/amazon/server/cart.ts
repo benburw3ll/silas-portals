@@ -78,6 +78,45 @@ export const mainCartUrl = (host: string): string => `https://${safeHost(host)}/
 export const localProductUrl = (host: string, asin: string, brand: string): string =>
   `https://${safeHost(host)}/dp/${encodeURIComponent(asin)}?almBrandId=${encodeURIComponent(brand)}&fpw=alm`
 
+/** A local-market store's confirmed lines, with that store's own links (#1135). */
+export interface LocalLinks {
+  store: { brand: string; name: string }
+  cartUrl: string
+  products: { asin: string; name: string; quantity: number; url: string }[]
+}
+
+/**
+ * The lines of local-market stores, by store in the order first seen, each with that store's own
+ * cart and its products' pages there: the add-to-cart form never reaches those carts. A line of
+ * the main store (no store) has none.
+ */
+export const localLinks = (
+  host: string,
+  lines: readonly {
+    asin: string
+    name: string
+    quantity: number
+    store: { brand: string; name: string } | null
+  }[],
+): LocalLinks[] => {
+  const by = new Map<string, LocalLinks>()
+  for (const l of lines) {
+    if (l.store === null) continue
+    let group = by.get(l.store.brand)
+    if (group === undefined) {
+      group = { store: l.store, cartUrl: localCartUrl(host, l.store.brand), products: [] }
+      by.set(l.store.brand, group)
+    }
+    group.products.push({
+      asin: l.asin,
+      name: l.name,
+      quantity: l.quantity,
+      url: localProductUrl(host, l.asin, l.store.brand),
+    })
+  }
+  return [...by.values()]
+}
+
 /** An order id as Amazon writes them ("111-2223334-4445556", "D01-…"). */
 const ORDER_ID = /^[A-Za-z0-9][A-Za-z0-9-]{4,39}$/
 

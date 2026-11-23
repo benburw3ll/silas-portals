@@ -1,8 +1,9 @@
-// The cart: what will go into Amazon's cart, each line with its picture and name (which open its
+// The cart: what waits for Amazon's cart, each line with its picture and name (which open its
 // page), the price of one and a stepper, an estimated total marked "about", and the body's one
-// primary button, which opens
-// Amazon's add-to-cart page. Amazon shows its own page to confirm; nothing is bought here. A
-// press shows its result at once and goes back, with one quiet line, if core refuses.
+// primary button, the confirm, which opens Amazon's add page for the main store's lines: the
+// owner presses Add to cart there. A local-market store's lines (Amazon Fresh) get that store's
+// own cart and product pages instead (#1135). Nothing is bought here. A press shows its result
+// at once and goes back, with one quiet line, if core refuses.
 import { useAction } from '@silas/sdk/react'
 import { Button, Card, formatAge } from '@silas/ui'
 import { useState, type CSSProperties, type ReactNode } from 'react'
@@ -14,6 +15,7 @@ import {
   overview,
   type Basket,
   type BasketLine,
+  type LocalLink,
 } from '../contract.ts'
 import { CheckoutPanel } from './checkout.tsx'
 import { counted, estimateOf, money } from './format.ts'
@@ -111,6 +113,8 @@ export function BasketCard({ basket, acting = false }: { basket: Basket; acting?
   const waiting = shown.filter((l) => l.state !== 'sent' && l.quantity > 0)
   const estimate = estimateOf(waiting)
   const empty = basket.lines.length === 0
+  const local = basket.localLinks ?? []
+  const sentLinks = basket.cartUrl !== null || local.length > 0
   const quiet = refused ?? (clear.error ?? confirm.error)?.message ?? null
   const onSet = (line: BasketLine, quantity: number) => {
     setRefused(null)
@@ -166,8 +170,11 @@ export function BasketCard({ basket, acting = false }: { basket: Basket; acting?
                   { via: 'widget' },
                   {
                     onSuccess: (sent) => {
-                      // With a checkout reached, its buttons are here; else Amazon's page opens.
-                      if (sent.checkout === undefined) openOnAmazon(sent.cartUrl)
+                      // With a checkout reached, its buttons are here; else Amazon's add page
+                      // opens for the main store's lines. A local store's links wait below.
+                      if (sent.checkout === undefined && sent.cartUrl !== null) {
+                        openOnAmazon(sent.cartUrl)
+                      }
                     },
                   },
                 )
@@ -182,19 +189,26 @@ export function BasketCard({ basket, acting = false }: { basket: Basket; acting?
             </p>
           )}
           {basket.checkout !== undefined && <CheckoutPanel checkout={basket.checkout} />}
-          {basket.sentAt !== null && basket.cartUrl !== null && basket.checkout === undefined && (
+          {basket.sentAt !== null && sentLinks && basket.checkout === undefined && (
             <div style={{ marginTop: 10 }} data-testid="amazon-sent">
               <p style={{ margin: 0 }}>
-                {`Sent to Amazon ${sentAgo(basket.sentAt)}. Finish the order there.`}
+                {basket.cartUrl === null
+                  ? `Sent ${sentAgo(basket.sentAt)}.`
+                  : `Sent ${sentAgo(basket.sentAt)}: press Add to cart on Amazon’s page, then finish the order there.`}
               </p>
+              {local.map((g) => (
+                <LocalCart key={g.store.brand} links={g} />
+              ))}
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
-                <Button
-                  onClick={() => {
-                    if (basket.cartUrl !== null) openOnAmazon(basket.cartUrl)
-                  }}
-                >
-                  Open again
-                </Button>
+                {basket.cartUrl !== null && (
+                  <Button
+                    onClick={() => {
+                      if (basket.cartUrl !== null) openOnAmazon(basket.cartUrl)
+                    }}
+                  >
+                    Open again
+                  </Button>
+                )}
                 <Button
                   disabled={clear.isPending}
                   onClick={() => {
@@ -205,6 +219,11 @@ export function BasketCard({ basket, acting = false }: { basket: Basket; acting?
                 </Button>
               </div>
             </div>
+          )}
+          {confirm.data?.howToAct !== undefined && (
+            <p style={{ ...muted, margin: '6px 0 0' }} data-testid="amazon-how-to-act">
+              {confirm.data.howToAct}
+            </p>
           )}
           {basket.sentAt === null && (
             <Button
@@ -221,7 +240,7 @@ export function BasketCard({ basket, acting = false }: { basket: Basket; acting?
             <p style={{ ...muted, margin: '6px 0 0' }}>
               {acting
                 ? 'Silas takes the cart to Amazon’s checkout; only your Buy now places the order.'
-                : 'Amazon shows its own page to confirm; nothing is bought here.'}
+                : 'Amazon’s own page opens: you press Add to cart there. Nothing is bought here.'}
             </p>
           )}
         </>
@@ -232,6 +251,41 @@ export function BasketCard({ basket, acting = false }: { basket: Basket; acting?
         </p>
       )}
     </Card>
+  )
+}
+
+/**
+ * A local-market store's sent lines (#1135): Amazon's add page can't reach that store's cart, so
+ * each product's page there (where the owner presses Add to cart in the store's box) and the
+ * store's own cart.
+ */
+function LocalCart({ links }: { links: LocalLink }) {
+  const store = links.store.name
+  return (
+    <div style={{ marginTop: 8 }} data-testid="amazon-local-links">
+      <p style={{ ...muted, margin: 0 }}>
+        {`${store}: on each product’s page, press Add to cart in its ${store} box.`}
+      </p>
+      <ul style={{ ...list, marginTop: 4 }} aria-label={`${store} products`}>
+        {links.products.map((p) => (
+          <li key={p.asin} style={row}>
+            <ProductLink url={p.url} name={p.name}>
+              <div style={{ ...name, ...grow }} title={p.name}>
+                {`${String(p.quantity)} × ${p.name}`}
+              </div>
+            </ProductLink>
+          </li>
+        ))}
+      </ul>
+      <Button
+        style={{ marginTop: 6 }}
+        onClick={() => {
+          openOnAmazon(links.cartUrl)
+        }}
+      >
+        {`Open the ${store} cart`}
+      </Button>
+    </div>
   )
 }
 

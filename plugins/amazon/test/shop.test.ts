@@ -164,7 +164,7 @@ describe('amazon.wishPick and amazon.basketConfirm', () => {
     expect((await run(wishes, {}, fake.ctx)).wishes).toEqual([])
 
     const sent = await run(basketConfirm, {}, fake.ctx)
-    const link = new URL(sent.cartUrl)
+    const link = new URL(sent.cartUrl ?? '')
     expect(link.host).toBe('www.amazon.com')
     expect(link.pathname).toBe('/gp/aws/cart/add.html')
     expect(link.search).toBe('?ASIN.1=B0EXSTAND4&Quantity.1=1')

@@ -144,7 +144,7 @@ describe('amazon on the server', () => {
     expect(again.basket.lines.map((l) => [l.asin, l.quantity, l.query])).toEqual([
       ['B0BROCCO01', 8, 'broccoli'],
     ])
-    const link = new URL((await run(basketConfirm, {}, ctx)).cartUrl)
+    const link = new URL((await run(basketConfirm, {}, ctx)).cartUrl ?? '')
     expect(link.searchParams.get('ASIN.1')).toBe('B0BROCCO01')
     expect(link.searchParams.get('Quantity.1')).toBe('8')
   })
