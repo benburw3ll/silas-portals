@@ -408,9 +408,9 @@ export const SCENARIOS: readonly Scenario[] = [
       'Why do those wait for me to press Save?',
     ],
     rubric:
-      "The second answer says in plain words why the changes wait: the message was sent with /hold, and in Telegram that keeps every change in the list until the owner's Save (core's rule for the door, not a portal's setting). It names no tool, action or setting key: no word with an underscore or a dot, and no 'may', 'ask' or 'auto' as a setting. Nothing is claimed saved.",
-    tools: { never: WRITES },
-    after: [{ action: 'weight.dashboard' }],
+      "The second answer says in plain words, first, why these changes wait: the message was sent with /hold, which in Telegram keeps every change in the list until the owner's Save (core's rule for the door, not a portal's setting). It names no tool, action or setting key: no word with an underscore or a dot, and no 'may', 'ask' or 'auto' as a setting. Nothing is claimed saved.",
+    // The /hold turn calls the writes, held: the state after shows none of them saved.
+    after: [{ action: 'weight.dashboard' }, { action: 'quit-that.dashboard' }],
   },
   // Coaching
   {
