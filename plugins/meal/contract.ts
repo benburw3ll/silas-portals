@@ -38,10 +38,20 @@ export type LegacyPlan = z.output<typeof LegacyPlan>
 
 const Result = z.object({ ok: z.boolean(), result: z.string() })
 
+/** A rest day's name in the day's training, when the split has no day of that name. */
+export const REST = 'Rest'
+
+/**
+ * What a day's training can be: the split's days in order, and Rest after them when the split
+ * has no rest day of its own (any case).
+ */
+export const trainingChoices = (split: readonly string[]): string[] =>
+  split.some((s) => s.trim().toLowerCase() === REST.toLowerCase()) ? [...split] : [...split, REST]
+
 export const today = defineAction({
   name: 'meal.today',
   description:
-    'A coach\'s meal plan: the checklist for the meal day in progress, every food on the day\'s list (in a folder or not, a folder of supplements too) and every pin due (an item on a schedule of its own, such as a medication), each done or not done. Use for "what have I eaten", "what\'s left today", "did I take my meds".',
+    'A coach\'s meal plan: the checklist for the meal day in progress, every food on the day\'s list (in a folder or not, a folder of supplements too) and every pin due (an item on a schedule of its own, such as a medication), each done or not done, and what was trained that day. Use for "what have I eaten", "what\'s left today", "did I take my meds", "did I log the gym".',
   input: z.object({}),
   output: z.object({
     ok: z.boolean(),
@@ -59,6 +69,8 @@ export const today = defineAction({
     ),
     /** The pins due that day. */
     pins: z.array(z.object({ id: z.string(), item: z.string(), done: z.boolean() })),
+    /** What was trained that day: split day names, or Rest; empty until it is logged. */
+    trained: z.array(z.string()),
   }),
 })
 
@@ -83,9 +95,16 @@ export const plan = defineAction({
 export const check = defineAction({
   name: 'meal.check',
   description:
-    'Meal plan: tick off a food or pin on the meal day in progress ("ate my rice", "had the chicken"). Pass a distinctive part of its text as meal_today shows it, or "Folder: text" for a food in a folder.',
+    'Meal plan: tick off a food or pin on the meal day in progress ("ate my rice", "had the chicken"). Pass a distinctive part of its text as meal_today shows it, or "Folder: text" for a food in a folder. When the result has `ask`, do what it says at the end of your reply.',
   input: z.object({ item: z.string().min(1).max(200).describe("Part of the food's text") }),
-  output: Result,
+  output: Result.extend({
+    ask: z
+      .string()
+      .optional()
+      .describe(
+        "A question to end the reply with: the day's training isn't logged yet, late in the day",
+      ),
+  }),
   mutates: true,
 })
 
@@ -98,6 +117,25 @@ export const editPlan = defineAction({
   mutates: true,
   tool: false,
   timeoutMs: 180_000,
+})
+
+export const train = defineAction({
+  name: 'meal.train',
+  description:
+    'Meal plan: log what the owner trained on the meal day in progress (the gym day): the training split\'s day names as meal_plan shows them, a distinctive part being enough ("back" for "Back & Traps"), or Rest for a rest day. It replaces what was logged for the day, so pass everything trained; an empty list clears it. Use for "hit back today", "did chest and arms", "rest day", "no gym today", or a reply to the question whether they trained.',
+  input: z.object({
+    split: z
+      .array(z.string().min(1).max(200))
+      .max(14)
+      .describe('The split days trained, or ["Rest"]; [] clears the day'),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    result: z.string(),
+    /** What is logged for the day now, in the split's order. */
+    trained: z.array(z.string()),
+  }),
+  mutates: true,
 })
 
 /** How many ended days meal.history looks at by default, and at most. */
@@ -248,6 +286,8 @@ export const Dashboard = z.object({
   date: z.iso.date(),
   streak: z.number(),
   split: z.array(z.object({ name: z.string(), on: z.boolean() })),
+  /** What was trained on the meal day in progress: split day names, or Rest; empty until logged. */
+  trained: z.array(z.string()),
   /** The list of foods in order, each with the folder it is in (ADR-0043). */
   foods: z.array(Row),
   /** Every folder in order, empty ones too. */
@@ -384,6 +424,23 @@ export const checked = defineEvent({
     done: z.boolean(),
     /** A pinned item (a supplement or a medication), not a food. */
     pinned: z.boolean(),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})
+
+export const trainingLogged = defineEvent({
+  topic: 'meal.trained',
+  description:
+    "Sent when the training logged for the meal day in progress changes: whether any is logged now, and whether it's a rest day. Carries no split day's name.",
+  payload: z.object({
+    /** The meal day's date. */
+    date: z.iso.date(),
+    day: Day,
+    /** Something is logged for the day now (a split day or Rest). */
+    logged: z.boolean(),
+    /** What is logged is Rest alone. */
+    rest: z.boolean(),
     at: z.iso.datetime(),
   }),
   retain: false,

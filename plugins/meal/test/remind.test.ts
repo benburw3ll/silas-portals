@@ -60,8 +60,17 @@ describe('the meal master', () => {
         active: true,
       }),
     ).toEqual([])
-    expect(master.wants?.parse({})).toEqual({ remindAt: null, remindOptional: false })
-    expect(master.nudges?.map((n) => n.name)).toEqual(['meal.unticked'])
+    expect(master.wants?.parse({})).toEqual({
+      remindAt: null,
+      remindOptional: false,
+      trainingAt: null,
+      trainingAskAfter: null,
+    })
+    expect(master.nudges?.map((n) => n.name)).toEqual(['meal.unticked', 'meal.training'])
+    expect(master.nudges?.[1]).toMatchObject({
+      startAt: { want: 'trainingAt' },
+      resolveOn: { topic: 'meal.trained', want: 'trainingAt' },
+    })
     expect(master.nudges?.[0]).toMatchObject({
       startAt: { want: 'remindAt' },
       resolveOn: { topic: 'meal.checked', want: 'remindAt' },
