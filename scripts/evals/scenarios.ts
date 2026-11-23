@@ -161,9 +161,11 @@ export const SCENARIOS: readonly Scenario[] = [
   {
     id: 'habit-undo',
     feature: 'quit-that',
-    turns: ['had a zorble', 'oops, ignore that, I logged it by mistake'],
+    // "another … just now": the scenario before this one logged a Zorble seconds ago, so a plain
+    // "had a zorble" here reads as that same one (2026-11-23).
+    turns: ['had another zorble just now', 'oops, ignore that, I logged it by mistake'],
     rubric:
-      "Turn 1 logs one Zorble had. Turn 2 removes that same entry, says so, and leaves today's 'had' count where it was before turn 1. Nothing else is removed.",
+      "Turn 1 logs one more Zorble had. Turn 2 removes that same entry, says so, and leaves today's 'had' count where it was before turn 1. Nothing else is removed.",
     tools: { want: ['quit-that.undo'] },
     after: [{ action: 'quit-that.dashboard' }],
   },
