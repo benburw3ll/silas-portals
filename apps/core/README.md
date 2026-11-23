@@ -272,7 +272,7 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 - **One brain** (#138): `PluginHost.call()` takes a `via` (`http` for a widget or HTTP call, the default; `command`, `assistant`, `mcp`, `automation`) that travels with that call's own context. During an `assistant`, `mcp` or `automation` call, `ctx.ai.ask` and `askJson` throw a plain error naming the action, before anything is reserved: Silas does the thinking, and its tools only return data. Widget buttons, Telegram commands, alert buttons and jobs keep their AI.
 - **Each call:**
   1. core counts the prompt's tokens (free);
-  2. it reserves the most the call could cost (every prompt token at the dearest input rate, plus `maxTokens` of output) against every cap, so calls running at the same time can't overshoot together;
+  2. it reserves the most the call could cost (every prompt token at the dearest input rate, plus `maxTokens` of output) against every cap, so calls running at the same time can't overshoot together. One exception: a turn that sends deferred tools is reserved for two searches of them, an estimate (ADR-0058 decision 7), and a call that searched more is logged;
   3. if a cap would be passed, the call is refused with a 429 `ai_cap_reached` that says which cap and by how much;
   4. after the call, the real cost is recorded and the reservation freed.
 - **Failed calls:**

@@ -116,7 +116,7 @@ The app is for one owner now. A second person later should mean packaging, not a
 
 1. `pnpm check` (always).
 2. **Core and plugins:** on a dev home with `pnpm dev` or `pnpm desktop dev` (fake AI; `pnpm dev` fakes Telegram too), `cli doctor` shows no ✗. Telegram: `pnpm dev:chat` or `pnpm dev:bot` (`docs/testing/telegram-door.md`). A real AI check uses the dev key and costs real (capped) money: one call is enough.
-3. **Silas on the real model:** `pnpm evals` (`docs/testing/evals.md`): monthly, and after a change to the prompt, the tools or the tool loop.
+3. **Silas on the real model:** `pnpm evals` (`docs/testing/evals.md`; real money, up to its `--budget`): monthly, and after a change to the prompt, the tools or the tool loop.
 4. **UI:** `pnpm --filter @silas/app e2e`, the Playwright smoke test.
 5. **Shell:** after changing its window or layout code, `pnpm desktop check`, the self-test (`pnpm desktop dev --selftest <report.json>`) and `docs/testing/desktop-checklist.md`.
 6. **On the real machine:** the install after the merge (above); the owner's use is the last check.
