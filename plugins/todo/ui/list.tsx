@@ -117,6 +117,8 @@ export interface RowProps {
   pointed?: boolean
   /** For a narrow column (the week's days): the title wraps, its start and "more" sit under it. */
   stacked?: boolean
+  /** Where the task is planned, in a word ("Thursday", "Backlog"), where the list mixes days. */
+  when?: string | undefined
 }
 
 /**
@@ -131,6 +133,7 @@ export function TaskRow({
   compact = false,
   pointed = false,
   stacked = false,
+  when,
 }: RowProps) {
   const finishing = useChange(done)
   const reopening = useChange(reopen)
@@ -254,6 +257,11 @@ export function TaskRow({
               : {}),
           }}
         >
+          {when !== undefined && (
+            <span style={{ ...muted, fontSize: 11, whiteSpace: 'nowrap', marginRight: 4 }}>
+              {when}
+            </span>
+          )}
           {gold !== false && stacked && gold}
           {running && <span style={muted}>on the timer</span>}
           {quietStart && (

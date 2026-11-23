@@ -2,17 +2,29 @@
 // set-up step: one box, a room per line, and Save rooms (todo.setRooms), once. With rooms, every
 // open task grouped by room in the owner's order, "No room" last; a room's heading has its open
 // count and, when it is quiet, one muted plain line ("Nothing done in 16 days"), never red and
-// never a count of what was missed. Rows are the day's own rows. "Edit rooms" opens the same box.
+// never a count of what was missed. Rows are the day's own rows; one not on today says where it
+// is planned ("Thursday", "Backlog") beside its start. "Edit rooms" opens the same box.
 import { Button, Num } from '@silas/ui'
 import { useState, type CSSProperties } from 'react'
 import { MAX_ROOMS, setRooms, type Board, type Room, type Task } from '../contract.ts'
 import { useChange } from './hooks.ts'
 import { Fold, TaskRow, type RowPlace } from './list.tsx'
 import { alertLine, buttons, field, heading, muted, plainList, quiet, stack } from './styles.ts'
+import { addDays, dateWords, dayName } from './time.ts'
 
 /** Where a row sits, for the moves that make sense on it. */
 const placeOf = (t: Task, b: Board): RowPlace =>
   t.day === null ? 'backlog' : t.day <= b.day ? 'today' : 'day'
+
+/**
+ * A room mixes today, days to come and the Backlog, so a row not on today says where it is:
+ * "Backlog", "Tomorrow", "Thursday" within the week, else its date. Today's rows say nothing.
+ */
+export function whenOf(t: Task, today: string): string | undefined {
+  if (t.day === null) return 'Backlog'
+  if (t.day <= today) return undefined
+  return t.day < addDays(today, 7) ? dayName(t.day, today) : dateWords(t.day)
+}
 
 const box: CSSProperties = { ...field, minHeight: 96, resize: 'vertical', lineHeight: 1.5 }
 
@@ -87,7 +99,14 @@ function RoomGroup(props: { room: Room | null; tasks: readonly Task[]; b: Board 
       ) : (
         <ul style={plainList}>
           {tasks.map((t) => (
-            <TaskRow key={t.id} t={t} b={b} place={placeOf(t, b)} compact={t.carried} />
+            <TaskRow
+              key={t.id}
+              t={t}
+              b={b}
+              place={placeOf(t, b)}
+              compact={t.carried}
+              when={whenOf(t, b.day)}
+            />
           ))}
         </ul>
       )}

@@ -138,6 +138,12 @@ describe('the Rooms fold', () => {
     expect(rowsOf('Example Room')).toEqual(['t1', 't3'])
     expect(rowsOf('Example Hall')).toEqual(['t2'])
     expect(rowsOf('No room')).toEqual(['t4'])
+    // A room mixes days: a row not on today says where it is; today's rows say nothing.
+    expect(
+      within(fold)
+        .getAllByText(/^(Backlog|Tomorrow)$/)
+        .map((w) => w.closest('[data-task]')?.getAttribute('data-task')),
+    ).toEqual(['t3'])
     // Quiet is one plain, muted line, on the quiet room only.
     expect(
       within(fold)
