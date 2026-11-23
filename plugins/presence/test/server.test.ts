@@ -229,10 +229,17 @@ describe('the Presence portal', () => {
     }
   })
 
-  it("is off by default, offers Silas no tool, and keeps the owner's actions to the owner", () => {
+  it("is off by default, offers Silas only home or away, and keeps the owner's actions to the owner", () => {
     expect(manifest.offByDefault).toBe(true)
     expect(manifest.devOnly).toBeUndefined()
-    expect(plugin.actions.filter((a) => a.contract.tool)).toEqual([])
+    // Silas's one read (#1083): its output names no place, coordinate or device.
+    expect(plugin.actions.filter((a) => a.contract.tool).map((a) => a.contract.name)).toEqual([
+      'presence.status',
+    ])
+    expect(manifest.master?.may?.['presence.status']).toBe('auto')
+    expect(Object.keys(status.output.shape).sort()).toEqual(
+      ['awayAfterMinutes', 'home', 'paused', 'setup', 'since'].sort(),
+    )
     for (const name of [
       'presence.kept',
       'presence.forget',

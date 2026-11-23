@@ -35,6 +35,7 @@ import {
   saveGroup,
   setPaused,
   setSettings,
+  summary,
   today,
   unlocked,
   updated,
@@ -289,6 +290,26 @@ export function activityPlugin(): PluginDef {
     return { titles: rowsOf(ti), spans: rowsOf(sp) }
   }
 
+  /** Today's minutes by group id (OTHER for spans in no group), and the groups by label. */
+  async function dayMinutes(ctx: PluginContext) {
+    const day = ctx.dayOf()
+    const all = await ctx.db
+      .select({ id: groups.id, label: groups.label })
+      .from(groups)
+      .orderBy(asc(groups.label))
+    const rows = await ctx.db
+      .select({ groupId: spans.groupId, fromAt: spans.fromAt, toAt: spans.toAt })
+      .from(spans)
+      .where(eq(spans.day, day))
+    const ms = new Map<string, number>()
+    for (const r of rows) {
+      const key = r.groupId !== null && all.some((g) => g.id === r.groupId) ? r.groupId : OTHER
+      ms.set(key, (ms.get(key) ?? 0) + new Date(r.toAt).getTime() - new Date(r.fromAt).getTime())
+    }
+    const minutes = (key: string) => Math.round((ms.get(key) ?? 0) / MINUTE)
+    return { day, all, minutes }
+  }
+
   const status = async (ctx: PluginContext): Promise<PortalStatus> => {
     if (pruneFailed) return failing(PRUNE_CAUSE)
     const [named] = await ctx.db.select({ n: count() }).from(apps)
@@ -303,25 +324,8 @@ export function activityPlugin(): PluginDef {
     knows: { dailyLine: () => null },
     actions: [
       implement(today, async (_input, ctx) => {
-        const day = ctx.dayOf()
+        const { day, all, minutes } = await dayMinutes(ctx)
         const st = await readState(ctx)
-        const all = await ctx.db
-          .select({ id: groups.id, label: groups.label })
-          .from(groups)
-          .orderBy(asc(groups.label))
-        const rows = await ctx.db
-          .select({ groupId: spans.groupId, fromAt: spans.fromAt, toAt: spans.toAt })
-          .from(spans)
-          .where(eq(spans.day, day))
-        const ms = new Map<string, number>()
-        for (const r of rows) {
-          const key = r.groupId !== null && all.some((g) => g.id === r.groupId) ? r.groupId : OTHER
-          ms.set(
-            key,
-            (ms.get(key) ?? 0) + new Date(r.toAt).getTime() - new Date(r.fromAt).getTime(),
-          )
-        }
-        const minutes = (key: string) => Math.round((ms.get(key) ?? 0) / MINUTE)
         const fresh =
           st.lastAt !== null && ctx.now().getTime() - new Date(st.lastAt).getTime() <= GAP_MS
         let current = null
@@ -339,6 +343,15 @@ export function activityPlugin(): PluginDef {
           current,
           paused: st.paused,
         }
+      }),
+      // Silas's read (#1083): labels and minutes only. The total is the sum of the parts shown,
+      // so the numbers Silas gives always add up.
+      implement(summary, async (_input, ctx) => {
+        const { day, all, minutes } = await dayMinutes(ctx)
+        const byGroup = all.map((g) => ({ label: g.label, minutes: minutes(g.id) }))
+        const otherMinutes = minutes(OTHER)
+        const totalMinutes = byGroup.reduce((sum, g) => sum + g.minutes, otherMinutes)
+        return { day, groups: byGroup, otherMinutes, totalMinutes }
       }),
       implement(listApps, async (_input, ctx) => {
         const st = await readState(ctx)
