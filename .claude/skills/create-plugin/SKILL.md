@@ -64,7 +64,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
 
 ## 4. Server (`server/index.ts`)
 - Write each action as `implement(contract, (input, ctx) => …)`. Input arrives checked, and output is checked against the contract.
-- **An action whose input is only an id** (`{ id }` for remove, done, update) gets a third argument, `{ describe: (input, ctx) => … }`: one plain line for what that input names (a task's title), or null. Core shows it beside the call when it waits for the owner's OK (a plan's item, #992). It only reads, calls no AI and has 2 seconds.
+- **A write whose input holds an id** (`{ id }` for remove, done, update; a habit, a switch, an offer) gets a third argument, `{ describe: (input, ctx) => … }`: one plain line for the change, naming what the id names (a task's title) and saying each value it sets, or null when that is gone. Core shows it when the call waits for the owner's OK (a plan's item, #992), alone when the line says every word and number of the input, else with the input beside it (#1117). It only reads, calls no AI and has 2 seconds. Test it with synthetic data.
 - **Expected failures:** throw `ActionError(code, message, status)`; the message reaches the user. Anything else becomes a generic 500 and a log line.
 - **Use only `ctx`** for the clock, the owner and the AI:
   - `ctx.now()`, never `new Date()`;
