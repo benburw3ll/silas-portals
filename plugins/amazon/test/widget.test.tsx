@@ -36,6 +36,7 @@ import {
 import { splitCsv } from '../ui/format.ts'
 import Widget, { compactLine } from '../ui/index.tsx'
 import { stateText } from '../ui/state.tsx'
+import { changeText } from '../ui/usual.tsx'
 
 type Overview = z.input<(typeof overview)['output']>
 
@@ -459,6 +460,28 @@ describe('the Amazon body', () => {
         items: [{ query: 'B0TEST0002', quantity: 1 }],
       })
     })
+  })
+
+  it('says in Buy again when a price rose 5% or more, in the warn tone, and a drop as before (#1138)', async () => {
+    const priced = (asin: string, name: string, was: number, now: number): Usual => ({
+      ...oatMilk,
+      asin,
+      name,
+      lastPrice: { minor: was, currency: 'USD' },
+      priceNow: { minor: now, currency: 'USD', seenAt: NOW.toISOString() },
+    })
+    const rose = priced('B0TEST0004', 'Synthetic dish soap', 200, 236)
+    const little = priced('B0TEST0005', 'Synthetic paper towels', 200, 208)
+    show(core({ ...overviewOf(emptyBasket), top: [broccoli, rose, little] }))
+    await openTab(/^Buy again/)
+    const most = await screen.findByRole('list', { name: 'Bought most' })
+    const more = within(most).getByText('18% more than last time')
+    expect(more.style.color).toBe('var(--wb-tone-warn)')
+    // 4% over shows no line; the drop is still green.
+    expect(within(most).getAllByText(/more than last time/)).toHaveLength(1)
+    expect(within(most).getByText('12% less than last time').style.color).toBe(
+      'var(--wb-tone-good)',
+    )
   })
 
   it("reads the owner's carts on Amazon only on Look, with each one's count, subtotal and Open (#1133)", async () => {
@@ -1043,5 +1066,22 @@ describe('the checkout in the body (ADR-0054)', () => {
         card: '9876',
       })
     })
+  })
+})
+
+describe('changeText (#1138)', () => {
+  const at = (was: number, now: number, currency = 'USD'): Usual => ({
+    ...broccoli,
+    lastPrice: { minor: was, currency: 'USD' },
+    priceNow: { minor: now, currency, seenAt: NOW.toISOString() },
+  })
+
+  it('says a rise from exactly 5%, never at 4.9%, a drop as before, and nothing across currencies', () => {
+    expect(changeText(at(200, 210))).toEqual({ text: '5% more than last time', tone: 'warn' })
+    expect(changeText(at(1000, 1049))).toBeNull()
+    expect(changeText(at(200, 236))).toEqual({ text: '18% more than last time', tone: 'warn' })
+    expect(changeText(at(349, 307))).toEqual({ text: '12% less than last time', tone: 'good' })
+    expect(changeText(at(200, 200))).toBeNull()
+    expect(changeText(at(200, 300, 'EUR'))).toBeNull()
   })
 })
