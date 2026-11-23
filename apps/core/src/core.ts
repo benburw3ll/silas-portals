@@ -6,13 +6,8 @@ import type { AddressInfo } from 'node:net'
 import { WebSocketServer } from 'ws'
 import { CapsStore } from './ai/caps.ts'
 import type { AiService } from './ai/service.ts'
-import { CORE_ALERTS } from './alerts/core-alerts.ts'
-import { AlertService } from './alerts/service.ts'
-import {
-  AUTOMATION_ALERT,
-  AUTOMATION_STOPPED,
-  type AutomationEngine,
-} from './automations/engine.ts'
+import type { AlertService } from './alerts/service.ts'
+import type { AutomationEngine } from './automations/engine.ts'
 import { QuietSwitch } from './coach/quiet.ts'
 import type { NudgeEngine } from './nudges/engine.ts'
 import { NudgeStatsReader } from './nudges/stats.ts'
@@ -37,14 +32,11 @@ import { ChatMemory } from './assistant/memory.ts'
 import { registerRuleChange, rulePlanHooks } from './assistant/rule-change.ts'
 import { ConfirmService } from './confirm/service.ts'
 import type { TelegramClient } from './telegram/client.ts'
-import { PluginCommands } from './telegram/commands.ts'
 import type { TelegramService } from './telegram/service.ts'
-import { syncMenu, type MenuSync } from './telegram/menu.ts'
-import { createTelegram, createTelegramClient } from './telegram/setup.ts'
-import { TelegramStore } from './telegram/store.ts'
+import type { MenuSync } from './telegram/menu.ts'
 import type { TokenRegistry } from './auth/tokens.ts'
 import { recordBuildStart, type BuildStart } from './build-start.ts'
-import { BACK_ALERT, readAlive, sayBack, writeAlive } from './telegram/back.ts'
+import { readAlive, type sayBack, writeAlive } from './telegram/back.ts'
 import type { Config } from './config.ts'
 import { removeCoreFile, writeCoreFile } from './core-file.ts'
 import type { DailySummary } from './daily/summary.ts'
@@ -72,10 +64,11 @@ import type { PortalSwitches } from './plugins/switches.ts'
 import { Scrubber } from './secrets/scrubber.ts'
 import type { SecretStore } from './secrets/store.ts'
 import { clockTime } from './time.ts'
-import { API_VERSION, APP_VERSION, BUILD, DEV_BUILD, type BuildInfo } from './version.ts'
+import { API_VERSION, APP_VERSION, BUILD, type BuildInfo } from './version.ts'
 import { wireAi } from './wire/ai.ts'
 import { wireAutomations, type AutomationsWiring, type Engines } from './wire/automations.ts'
 import { wireBrowser, type BrowserWiring } from './wire/browser.ts'
+import { wireDoors, type DoorsWiring, type TelegramWiring } from './wire/doors.ts'
 import { wirePlugins, type PluginsWiring } from './wire/plugins.ts'
 import { wireStorage, type Stores } from './wire/storage.ts'
 
@@ -206,11 +199,9 @@ async function startLocked(
   let ai: AiService
   let plugins: PluginHost
   let assistant: Assistant
-  let telegram: TelegramService
-  let commands: PluginCommands
   let plans: Plans
-  let telegramClient: TelegramClient
-  let alerts: AlertService
+  let doors: DoorsWiring
+  let tg: TelegramWiring
   let daily: DailySummary
   let browser: BrowserWiring
   let automations: AutomationEngine
@@ -220,18 +211,30 @@ async function startLocked(
   let proposals: ProposalService
   let findings: FindingsStore
   let confirms: ConfirmService
-  let telegramStore: TelegramStore
   let portals: PluginsWiring
   try {
     portals = await wirePlugins(base, compiled)
     const { registry, audit } = portals
     stores = await wireStorage(base, registry)
-    const { profile, timeZone, assistantStore, masters, secrets, tokens, layout } = stores
+    const { profile, timeZone, assistantStore, masters, tokens, layout } = stores
     browser = await wireBrowser(base, { tokens, registry, audit })
 
     ai = wireAi(base, stores)
-    telegramClient = opts.telegramClient ?? createTelegramClient(config, secrets, scrubber)
-    telegramStore = new TelegramStore(db)
+    auto = wireAutomations(base, {
+      registry,
+      stores,
+      host: () => plugins,
+      nudges: () => nudgeEngine,
+    })
+    doors = wireDoors(base, {
+      registry,
+      pluginIds: portals.pluginIds,
+      stores,
+      nudgeDefs: auto.nudgeDefs,
+      host: () => plugins,
+      assistant: () => assistant,
+    })
+    const { telegramClient, telegramStore, alerts } = doors
     // Core's questions (#86): Telegram's buttons, and the hub's presses and Silas's rule changes
     // (#290), all through the one service.
     confirms = new ConfirmService({
@@ -250,30 +253,6 @@ async function startLocked(
       log,
     }
     registerAutomationChange(confirms, automationChanges)
-    auto = wireAutomations(base, {
-      registry,
-      stores,
-      host: () => plugins,
-      nudges: () => nudgeEngine,
-    })
-    const { nudgeDefs } = auto
-    alerts = new AlertService({
-      defs: [...registry.alerts, ...nudgeDefs, ...CORE_ALERTS],
-      hidden: nudgeDefs.map((d) => d.name),
-      db,
-      telegram: telegramStore,
-      client: telegramClient,
-      host: () => plugins,
-      log,
-      off: (id) => registry.offPlugin(id),
-      timeZone,
-      // Nothing answers them, so the next raise sends afresh.
-      closeOnSend: [BACK_ALERT.name, AUTOMATION_ALERT.name, AUTOMATION_STOPPED.name],
-      portalName: (id) => registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id,
-      // What went joins the owner's conversation (#208); alerts go only to the owner's chat.
-      noteSent: (chat, note) => assistant.noteSent('telegram', String(chat), note),
-      bus,
-    })
     // Silas and the portals propose into it (#148); only the doors approve.
     proposals = new ProposalService({
       store: new ProposalStore(db),
@@ -438,26 +417,14 @@ async function startLocked(
       log,
       profile: () => profile.get(),
     })
-    // Once, for the bot and the command bar (#504), so a home with no bot still has the bar.
-    commands = new PluginCommands(plugins, log)
-    telegram = createTelegram({
-      config,
-      db,
-      secrets,
-      scrubber,
-      assistant,
-      log,
+    tg = doors.telegram({
       host: plugins,
-      commands,
-      client: telegramClient,
-      store: telegramStore,
-      alerts,
       daily,
+      assistant,
       proposals,
       confirms,
-      automations: { door: automations, timeZone },
+      automations,
       findings,
-      bus,
       trust,
       plans,
     })
@@ -512,10 +479,10 @@ async function startLocked(
     profile: stores.profile,
     layout: stores.layout,
     assistant,
-    commands,
+    commands: tg.commands,
     plans,
-    telegram,
-    alerts,
+    telegram: tg.telegram,
+    alerts: doors.alerts,
     masters: stores.masters,
     nudges: { settings: auto.nudgeSettings, db, timeZone: () => stores.profile.timeZone() },
     daily,
@@ -566,36 +533,8 @@ async function startLocked(
     log.warn({ err }, "couldn't note that core is alive")
   })
   scheduler.start()
-  await telegram.start()
-  // Not awaited: the line waits for the poller, and the start never waits for the line.
-  const backStop = new AbortController()
-  const back = sayBack({
-    name: () => stores.assistantStore.get().name,
-    build,
-    previous: previousAlive,
-    plugins: portals.pluginIds,
-    now,
-    alerts: alerts.forOwner('core'),
-    telegram,
-    store: telegramStore,
-    log,
-    signal: backStop.signal,
-    ...(opts.backSettleMs === undefined ? {} : { settleMs: opts.backSettleMs, tickMs: 10 }),
-  })
-  // The bot's profile and menu follow the portals (#203): set once the poller is up, and only
-  // what changed since core last set it. Not awaited either.
-  const menu = syncMenu({
-    client: telegramClient,
-    store: telegramStore,
-    bot: { key: config.telegramKey, client: config.telegramClient },
-    name: assistant.store.updatedAt === null ? null : assistant.store.get().name,
-    plugins: portals.registry.plugins,
-    dev: config.devPlugins || (opts.build ?? BUILD).id === DEV_BUILD.id,
-    telegram,
-    log,
-    signal: backStop.signal,
-    ...(opts.backSettleMs === undefined ? {} : { settleMs: opts.backSettleMs, tickMs: 10 }),
-  })
+  await tg.telegram.start()
+  const said = tg.announce({ build, previous: previousAlive, now })
 
   await writeCoreFile(paths.coreFile, {
     port,
@@ -637,18 +576,18 @@ async function startLocked(
       // A clean stop ends no nudge and no lock: the rows stay and the next start picks them up.
       nudgeEngine.stop()
       delivery.stop()
-      backStop.abort()
+      said.abort()
       // The services stop alongside Telegram and the jobs, two seconds at most, and are awaited
       // before the database closes, so their last state write lands (ADR-0034).
       const servicesStopped = plugins.stopServices()
       // Telegram's stop lets a running answer finish (3 s at most, #202), and the jobs wind down,
       // while the back line gets its time: together well inside the shell's 5 seconds.
-      const telegramStopped = telegram.stop()
+      const telegramStopped = tg.telegram.stop()
       const jobsStopped = scheduler.stop(3_000)
       // A send stuck inside Telegram must not hold the quit up: two seconds at most.
       let backTimer: NodeJS.Timeout | undefined
       await Promise.race([
-        Promise.all([back, menu]),
+        Promise.all([said.back, said.menu]),
         new Promise((resolve) => {
           backTimer = setTimeout(resolve, 2_000)
         }),
@@ -687,13 +626,13 @@ async function startLocked(
     ai,
     profile: stores.profile,
     assistant,
-    telegram,
-    alerts,
+    telegram: tg.telegram,
+    alerts: doors.alerts,
     proposals,
     switches: portals.switches,
     build,
-    back,
-    menu,
+    back: said.back,
+    menu: said.menu,
     servicesStarted,
     stop,
   }
