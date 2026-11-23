@@ -26,7 +26,7 @@ import type { AlbumSender, PhotoSender } from './chat-photo.ts'
 import { endedEarly, runTurn, type HeldCall, type TurnResult } from './loop.ts'
 import type { ChatMemory } from './memory.ts'
 import { noteLine, withNotes, type SentNote } from './notes.ts'
-import type { ProgressListener } from './progress.ts'
+import { TurnWatch, type ProgressListener } from './progress.ts'
 import {
   ASSISTANT_PLUGIN,
   buildSystem,
@@ -217,6 +217,8 @@ export class Assistant {
   readonly store: AssistantStore
   /** Each portal's state (#206): one that needs setup offers Silas no tools. */
   readonly portals: PortalStatuses
+  /** The desktop prompt's running turn (#1070): its tools' portals' names, and nothing else. */
+  readonly planTurn = new TurnWatch()
   readonly #memory: ChatMemory
   readonly #host: PluginHost
   readonly #ai: AiService
