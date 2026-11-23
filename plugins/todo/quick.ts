@@ -2,7 +2,9 @@
 // "sort the mail 15m #home" is the task "sort the mail", a 15-minute block, in the area "home".
 // Nothing here blocks: no minutes takes the default, no tag leaves it in no area, and an unknown
 // tag makes the area (the server's job). Durations count only at the end of the line, so "take 2
-// mins to breathe" keeps its words. No Node imports: the widget uses it too.
+// mins to breathe" keeps its words. A day word counts only as the last word of the title
+// ("call the vet tomorrow", "mow the lawn sat", "sort the shed backlog"); no day word leaves
+// `when` null, and the task goes on today. No Node imports: the widget uses it too.
 import { MAX_BLOCK_MINUTES, MAX_SHOP_ADD, MAX_SHOP_QUANTITY, MAX_TITLE_CHARS } from './contract.ts'
 
 export interface QuickAdd {
@@ -10,6 +12,33 @@ export interface QuickAdd {
   minutes: number | null
   /** The area's name as typed, without the "#"; null when there is no tag. */
   area: string | null
+  /** The day word at the end of the line, if any; `whenToDay` turns it into a day. */
+  when: QuickWhen | null
+}
+
+/** A day as the quick line names it: today, tomorrow, the next such weekday (0 is Sunday), or the Backlog. */
+export type QuickWhen =
+  | { kind: 'today' }
+  | { kind: 'tomorrow' }
+  | { kind: 'weekday'; weekday: number }
+  | { kind: 'backlog' }
+
+const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const
+/** The last word of what is left, after an optional "on": a day word. */
+const WHEN =
+  /\s(?:on\s+)?(today|tomorrow|backlog|sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?)\s*$/iu
+
+/**
+ * The owner day a day word means, counted from `today` ("YYYY-MM-DD"); null is the Backlog. A
+ * weekday is the next such day after today, so "fri" said on a Friday is a week away.
+ */
+export function whenToDay(when: QuickWhen, today: string): string | null {
+  if (when.kind === 'backlog') return null
+  const start = Date.parse(`${today}T00:00:00Z`)
+  let ahead = 0
+  if (when.kind === 'tomorrow') ahead = 1
+  if (when.kind === 'weekday') ahead = (when.weekday - new Date(start).getUTCDay() + 7) % 7 || 7
+  return new Date(start + ahead * 86_400_000).toISOString().slice(0, 10)
 }
 
 /** A tag starts with a letter, so "fix #3" stays in the title. */
@@ -75,6 +104,7 @@ export function parseQuickAdd(line: string): QuickAdd | null {
   let rest = ` ${line.trim()} `
   let area: string | null = null
   let minutes: number | null = null
+  let when: QuickWhen | null = null
 
   const tag = TAG.exec(rest)
   if (tag !== null) {
@@ -94,7 +124,19 @@ export function parseQuickAdd(line: string): QuickAdd | null {
   }
   if (minutes !== null && (minutes < 1 || minutes > MAX_BLOCK_MINUTES)) minutes = null
 
+  const day = WHEN.exec(rest)
+  // A day word alone is a title ("tomorrow"), never a task with no words.
+  if (day !== null && rest.slice(0, day.index).trim() !== '') {
+    const word = (day[1] ?? '').toLowerCase()
+    const weekday = WEEKDAYS.findIndex((w) => word.startsWith(w))
+    when =
+      word === 'today' || word === 'tomorrow' || word === 'backlog'
+        ? { kind: word }
+        : { kind: 'weekday', weekday }
+    rest = cut(rest, day)
+  }
+
   const title = rest.replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE_CHARS).trimEnd()
   if (title === '') return null
-  return { title, minutes, area }
+  return { title, minutes, area, when }
 }
