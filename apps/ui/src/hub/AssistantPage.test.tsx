@@ -63,6 +63,8 @@ const viewFor = (s: AssistantSettings): AssistantView => ({
   ],
   system: systemFor(s),
   tools: [{ name: 'lights_set' }, { name: 'lights_status' }],
+  // As core counts them (ADR-0057): two loaded, and five more that a search would find.
+  counts: { loaded: 2, deferred: 5, how: 'search' },
   userTurn: '[Tuesday, November 3, 2026 at 12:00 PM]\n<the message>',
 })
 
@@ -273,6 +275,10 @@ describe('the Assistant tab', () => {
     })
     expect(screen.getByLabelText('Message format').textContent).toBe(
       '[Tuesday, November 3, 2026 at 12:00 PM]\n<the message>',
+    )
+    // How many tools the shown prompt loads and how many it defers (ADR-0057).
+    expect(screen.getByLabelText('Tools on this prompt').textContent).toBe(
+      '2 tools loaded in full, 5 deferred: the assistant finds those by search when a message names no portal.',
     )
     expect(screen.getByText('taught in a chat')).toBeTruthy()
     expect(screen.getByText("Sam won't name the portal.")).toBeTruthy()

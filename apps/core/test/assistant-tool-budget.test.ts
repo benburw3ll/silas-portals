@@ -1,6 +1,7 @@
 // Silas's tools stay bounded (ADR-0057 decision 5, #1147): the shipped plugins' every-portal tool
-// list fits ALL_TOOLS_CHARS, and the same check fails once a portal pushes it past. `toolLoad()`
-// is checked against the definitions `claudeTools()` sends. Synthetic portals only.
+// list fits ALL_TOOLS_CHARS, and the same check fails once a portal pushes it past. So does what
+// such a turn loads in full now that it defers the rest (#1148). `toolLoad()` is checked against
+// the definitions `claudeTools()` sends. Synthetic portals only.
 import { defineAction, defineManifest, definePlugin, implement, type ActionImpl } from '@silas/sdk'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
@@ -9,10 +10,13 @@ import {
   ALL_TOOLS_CHARS,
   everyPortalLoad,
   formatToolLoad,
+  loadedAtMost,
+  loadedOverBudget,
   overBudget,
   toolLoad,
 } from '../src/assistant/budget.ts'
 import { claudeTools, toolGroups } from '../src/assistant/prompt.ts'
+import { MAX_PORTALS } from '../src/assistant/select.ts'
 import { defaultSettings } from '../src/assistant/settings.ts'
 import { PLUGINS } from '../src/plugins/plugins.gen.ts'
 
@@ -128,6 +132,34 @@ describe('the every-portal tool list (ADR-0057)', () => {
     const load = everyPortalLoad([...PLUGINS, big])
     expect(load.chars).toBeGreaterThan(ALL_TOOLS_CHARS)
     expect(overBudget(load)).toMatch(/past ALL_TOOLS_CHARS \(122,000, ADR-0057\)/)
+  })
+})
+
+describe('what an every-portal turn loads in full (ADR-0057, #1148)', () => {
+  it('fits ALL_TOOLS_CHARS for the shipped plugins: core’s own tools and the largest portals’', () => {
+    const load = everyPortalLoad(PLUGINS)
+    const most = loadedAtMost(load)
+    const largest = [...load.portals].sort((a, b) => b.chars - a.chars).slice(0, MAX_PORTALS)
+    expect(most).toEqual({
+      tools: (load.core?.tools ?? 0) + largest.reduce((n, p) => n + p.tools, 0),
+      chars: (load.core?.chars ?? 0) + largest.reduce((n, p) => n + p.chars, 0),
+    })
+    // The rest go deferred, so this is less than the whole list.
+    expect(most.chars).toBeLessThan(load.chars)
+    expect(loadedOverBudget(load)).toBeNull()
+    expect(loadedOverBudget(everyPortalLoad(PLUGINS, { plan: true }))).toBeNull()
+  })
+
+  it('fails once the loaded part alone passes ALL_TOOLS_CHARS', () => {
+    const words = 'The zorbulon glows. '
+    const big = zorbulon([
+      zorb('lore', { description: words.repeat(Math.ceil(ALL_TOOLS_CHARS / words.length)) }),
+    ])
+    const load = everyPortalLoad([...PLUGINS, big])
+    expect(loadedAtMost(load).chars).toBeGreaterThan(ALL_TOOLS_CHARS)
+    expect(loadedOverBudget(load)).toMatch(
+      /loads in full .+ past ALL_TOOLS_CHARS \(122,000, ADR-0057\)/,
+    )
   })
 })
 

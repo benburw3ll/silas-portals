@@ -2,7 +2,8 @@
 // the exact definitions `claudeTools()` sends, so the gate measures the tool list instead of a
 // hand count. `pnpm check` (scripts/lib/check-plugins.ts) counts one portal's tools with it, the
 // budget test (test/assistant-tool-budget.test.ts) holds the every-portal list under
-// ALL_TOOLS_CHARS, and `cli assistant tools` prints it. Nothing here calls AI or runs a tool.
+// ALL_TOOLS_CHARS, and what such a turn loads in full (`loadedAtMost`), and `cli assistant tools`
+// prints it. Nothing here calls AI or runs a tool.
 import type Anthropic from '@anthropic-ai/sdk'
 import type { ActionImpl, PluginDef } from '@silas/sdk'
 import { pino } from 'pino'
@@ -16,6 +17,7 @@ import {
   toolGroups,
   type ToolGroup,
 } from './prompt.ts'
+import { MAX_PORTALS } from './select.ts'
 import { defaultSettings } from './settings.ts'
 import type { AssistantStore } from './store.ts'
 
@@ -98,6 +100,27 @@ export function toolLoad(
 export function overBudget(load: ToolLoad, max = ALL_TOOLS_CHARS): string | null {
   if (load.chars <= max) return null
   return `the every-portal tool list takes ${load.chars.toLocaleString('en-US')} characters, past ALL_TOOLS_CHARS (${max.toLocaleString('en-US')}, ADR-0057): widen or split a portal's tools, or raise the figure in the ADR with the measurement`
+}
+
+/**
+ * The most a turn that would send every portal loads in full (ADR-0057): core's own tools and
+ * the tools of the MAX_PORTALS largest portals, whichever ones the turn points at. Every other
+ * portal's tools go deferred and weigh nothing until a search finds one.
+ */
+export function loadedAtMost(load: ToolLoad): { tools: number; chars: number } {
+  const largest = [...load.portals].sort((a, b) => b.chars - a.chars).slice(0, MAX_PORTALS)
+  const parts = [...largest, ...(load.core === null ? [] : [load.core])]
+  return {
+    tools: parts.reduce((n, p) => n + p.tools, 0),
+    chars: parts.reduce((n, p) => n + p.chars, 0),
+  }
+}
+
+/** Why the loaded part of an every-portal turn is over the budget, in one line; null while it fits. */
+export function loadedOverBudget(load: ToolLoad, max = ALL_TOOLS_CHARS): string | null {
+  const { chars } = loadedAtMost(load)
+  if (chars <= max) return null
+  return `what an every-portal turn loads in full (core's own tools and the ${String(MAX_PORTALS)} largest portals') takes ${chars.toLocaleString('en-US')} characters, past ALL_TOOLS_CHARS (${max.toLocaleString('en-US')}, ADR-0057): widen or split a portal's tools, or raise the figure in the ADR with the measurement`
 }
 
 const notRun = (): never => {

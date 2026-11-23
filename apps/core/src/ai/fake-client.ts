@@ -46,10 +46,73 @@ export type FakeResponder = (
 export const estimateTokens = (value: unknown): number =>
   Math.ceil(JSON.stringify(value ?? '').length / 4)
 
+/** A tool sent deferred (ADR-0057): out of Claude's context until a search finds it. */
+const isDeferred = (t: Anthropic.ToolUnion): boolean => 'defer_loading' in t && t.defer_loading
+
+/**
+ * What the API puts in a reply when Claude searches its deferred tools (ADR-0057): the search
+ * it asked for and the tools found, the two blocks that come before its call of one of them.
+ * `found: null` is a search that failed, which the API also answers with HTTP 200. A test puts
+ * them in a reply's `content`, followed by a `tool_use` of a found tool.
+ */
+export function toolSearchBlocks(
+  id: string,
+  query: string,
+  found: readonly string[] | null,
+): Anthropic.ContentBlock[] {
+  const use = `srvtoolu_${id}`
+  return [
+    {
+      type: 'server_tool_use',
+      id: use,
+      name: 'tool_search_tool_bm25',
+      input: { query },
+      caller: { type: 'direct' },
+    },
+    {
+      type: 'tool_search_tool_result',
+      tool_use_id: use,
+      content:
+        found === null
+          ? {
+              type: 'tool_search_tool_result_error',
+              error_code: 'unavailable',
+              error_message: null,
+            }
+          : {
+              type: 'tool_search_tool_search_result',
+              tool_references: found.map((tool_name) => ({ type: 'tool_reference', tool_name })),
+            },
+    },
+  ]
+}
+
+/**
+ * What the API refuses about deferred tools (ADR-0057), as a 400: a `tool_result` for a server
+ * tool's use (the search ran on the API's side), a deferred tool with `cache_control`, and a
+ * list with every tool deferred. Null for a request it would take.
+ */
+function deferRefusal(p: Anthropic.MessageCreateParamsNonStreaming): string | null {
+  const tools = p.tools ?? []
+  const deferred = tools.filter(isDeferred)
+  if (deferred.some((t) => t.cache_control != null)) return 'a deferred tool has cache_control'
+  if (tools.length > 0 && deferred.length === tools.length) return 'every tool is deferred'
+  for (const m of p.messages) {
+    if (typeof m.content === 'string') continue
+    for (const block of m.content) {
+      if (block.type === 'tool_result' && block.tool_use_id.startsWith('srvtoolu_')) {
+        return 'a tool_result answers a server tool use'
+      }
+    }
+  }
+  return null
+}
+
+/** What a request's prompt holds: a deferred tool's definition isn't read, so it isn't counted. */
 const promptOf = (p: Anthropic.MessageCountTokensParams) => ({
   system: p.system,
   messages: p.messages,
-  tools: p.tools,
+  tools: p.tools?.filter((t) => !isDeferred(t)),
   format: p.output_config?.format,
 })
 
@@ -172,6 +235,9 @@ export class FakeAiClient implements AiClient {
   ): Promise<Anthropic.Message> {
     signal.throwIfAborted()
     this.requests.push(params)
+    // Before Claude begins answering, as the API's own 400 is.
+    const refused = deferRefusal(params)
+    if (refused !== null) throw new Error(`The fake API refuses this request (400): ${refused}.`)
     const reply = await this.#respond(params, signal)
     const text = reply.text ?? ''
     const content: Anthropic.ContentBlock[] =

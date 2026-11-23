@@ -293,6 +293,15 @@ export const AssistantView = z.object({
   ),
   system: z.string(),
   tools: z.array(z.looseObject({ name: z.string() })),
+  /**
+   * How the shown prompt's tools go (ADR-0057): how many Claude sees from the start, and how
+   * many are deferred for it to find by search or, where search is off, left out.
+   */
+  counts: z.object({
+    loaded: z.number(),
+    deferred: z.number(),
+    how: z.enum(['search', 'reads-only']).nullable(),
+  }),
   userTurn: z.string(),
 })
 export type AssistantView = z.output<typeof AssistantView>

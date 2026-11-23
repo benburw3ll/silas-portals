@@ -265,10 +265,13 @@ describe('lean context (#140)', () => {
       routed = bad
       const failed = await ask(`c${String(i)}`, 'how am I doing?')
       expect(failed).toMatchObject({ allPortals: true, portalReason: 'router-failed' })
-      expect(toolsOf(turns().at(-1))).toHaveLength(PORTALS.length + 6)
+      // Every portal's tool is still sent: deferred, beside the API's search tool (ADR-0057).
+      const sent = toolsOf(turns().at(-1))
+      expect(sent).toHaveLength(PORTALS.length + 6 + 1)
+      expect(sent.at(-1)).toBe('tool_search_tool_bm25')
     }
 
-    // Over half the portals is no pick at all.
+    // Over half the portals is no pick at all: every portal, with the picks kept loaded.
     expect(
       await touchedPortals({
         text: 'hmm',
@@ -277,7 +280,7 @@ describe('lean context (#140)', () => {
         recent: null,
         router: () => Promise.resolve({ ids: ['lights', 'habits', 'meals'], usd: 0 }),
       }),
-    ).toMatchObject({ all: true, reason: 'router-wide' })
+    ).toMatchObject({ all: true, reason: 'router-wide', kept: ['lights', 'habits', 'meals'] })
   })
 })
 

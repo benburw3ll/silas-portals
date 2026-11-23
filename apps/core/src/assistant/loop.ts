@@ -21,12 +21,18 @@
 // carries outside text, or once such a result comes back, holds every call that changes
 // something for the owner's Run button, over every other rule that would run it. Reads still
 // run, `never` is still refused, and the log says only that it held and why.
+//
+// Deferred tools (ADR-0057): a turn that would send every portal sends most of their tools with
+// `defer_loading`, and Claude finds one with the API's search tool. The search runs on the API's
+// side: its two blocks (`server_tool_use`, `tool_search_tool_result`) go back unchanged with the
+// rest of Claude's turn and get no result from here. A found tool's call is a call like any
+// other: it goes through `runTool`, so what it may do is what this turn offered, no more.
 import type Anthropic from '@anthropic-ai/sdk'
 import { ActionError, NOT_SET_UP, onlyReads, type AiImageType, type AiModel } from '@silas/sdk'
 import { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
 import type { AiStreamListener } from '../ai/client.ts'
-import type { AiService } from '../ai/service.ts'
+import { TOOL_SEARCH_NAMES, type AiService } from '../ai/service.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { AssistantPrompt } from './assistant.ts'
@@ -45,6 +51,7 @@ import { AUTOMATION_CHANGE_KIND, changesAutomation } from './automation-change.t
 import {
   ASSISTANT_PLUGIN,
   AUTOMATIONS_ACTION,
+  needsNaming,
   offeredTools,
   RULES_ACTION,
   SET_TILES_ACTION,
@@ -137,6 +144,11 @@ export interface TurnResult {
    * outside action's result came back. What it held waits for Run; absent for any other turn.
    */
   outside?: true
+  /**
+   * How many times Claude searched the deferred tools (ADR-0057), failed searches included;
+   * absent when it never did.
+   */
+  searches?: number
 }
 
 export interface TurnInput {
@@ -344,6 +356,14 @@ export async function runTurn(
   const switchedOff = new Set(
     prompt.groups.flatMap((g) => g.tools.filter((t) => !t.on).map((t) => t.tool)),
   )
+  /**
+   * The tools the fallback left out (ADR-0057: tool search off, so a portal the turn doesn't
+   * point at sent its read tools only), each with its portal's name: never offered, and answered
+   * with the words that a change there needs the portal named.
+   */
+  const unnamed = new Map(
+    prompt.groups.flatMap((g) => (g.writesOff ?? []).map((tool) => [tool, g.name] as const)),
+  )
   const image = input.image ?? null
   const messages: Anthropic.MessageParam[] = [
     ...input.history.map((m) => ({ role: m.role, content: m.text })),
@@ -377,6 +397,8 @@ export async function runTurn(
   const hold = input.hold ?? null
   const holdAfter = input.holdAfter ?? null
   let usd = 0
+  /** How many times Claude searched the deferred tools (ADR-0057). */
+  let searches = 0
   /** The answer went back once for promising a later check: the next one stands. */
   let sentBack = false
 
@@ -387,6 +409,7 @@ export async function runTurn(
     ...(wrote.length === 0 ? {} : { wrote: [...wrote] }),
     ...(confirms.length === 0 ? {} : { confirms: [...confirms] }),
     ...(outside ? { outside: true as const } : {}),
+    ...(searches === 0 ? {} : { searches }),
   })
   /** The reply for a turn that stops here: why, then what ran. */
   const early = (stop: TurnStop, why: string, rounds: number): TurnResult => {
@@ -505,9 +528,18 @@ export async function runTurn(
       }
     }
     const step = notSetUp.get(call.name)
+    const portal = unnamed.get(call.name)
     if (tool === undefined && step !== undefined) {
       failed = true
       result = { error: NOT_SET_UP, step } satisfies ToolError
+    } else if (tool === undefined && portal !== undefined) {
+      // Left out by the fallback (ADR-0057): refused, and Claude is told what the owner must do.
+      failed = true
+      result = {
+        error: 'failed',
+        code: 'not_attached',
+        message: needsNaming(portal),
+      } satisfies ToolError
     } else if (tool === undefined || tool.may === 'never') {
       failed = true
       const off = switchedOff.has(call.name)
@@ -713,9 +745,27 @@ export async function runTurn(
       })
     }
     const calls = reply.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use')
-    // Claude's turn goes back exactly as it came, thinking blocks and all.
+    // A search of the deferred tools (ADR-0057) ran on the API's side: its two blocks are not
+    // calls of ours, and the tool it found is called like any other. Counted, never read.
+    searches += reply.content.filter(
+      (b) => b.type === 'server_tool_use' && TOOL_SEARCH_NAMES.has(b.name),
+    ).length
+    const missed = reply.content.flatMap((b) =>
+      b.type === 'tool_search_tool_result' && b.content.type === 'tool_search_tool_result_error'
+        ? [b.content.error_code]
+        : [],
+    )
+    if (missed.length > 0) deps.log.warn({ codes: missed }, 'a search of the deferred tools failed')
+    // Claude's turn goes back exactly as it came, thinking blocks and all: a search's blocks
+    // too, and its `server_tool_use` gets no result from here (the API refuses one).
     messages.push({ role: 'assistant', content: reply.content })
-    if (reply.stopReason === 'pause_turn' && round < TOOL_ROUNDS) continue
+    // The API paused its own loop of server tools: the same turn sent back goes on. Only a turn
+    // that holds a server tool's block can go back with no user message after it.
+    const paused =
+      reply.stopReason === 'pause_turn' &&
+      calls.length === 0 &&
+      reply.content.some((b) => b.type === 'server_tool_use')
+    if (paused && round < TOOL_ROUNDS) continue
     if (calls.length === 0 || round >= TOOL_ROUNDS) {
       const text = textOf(reply.content) || '(no answer)'
       // A promise to check later is checked now: once, and only while a round may still call

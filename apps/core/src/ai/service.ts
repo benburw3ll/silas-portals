@@ -32,8 +32,10 @@ import { coreSource } from './ledger.ts'
 import {
   costUsd,
   isPricedModel,
+  TOOL_SEARCH_STEPS,
   WEB_FETCH_MAX_TOKENS,
   webFeeUsd,
+  worstCaseSearchUsage,
   worstCaseUsage,
   worstCaseWebUsage,
 } from './pricing.ts'
@@ -159,10 +161,18 @@ export function estimateUsd(pluginId: string, estimate: AiEstimate): number {
 export interface ConverseRequest {
   model?: AiModel
   system?: string
-  tools: readonly Anthropic.Tool[]
+  /**
+   * The caller's tools, and the API's tool search beside any sent with `defer_loading`
+   * (ADR-0057). A request that defers tools is reserved for the steps a search adds.
+   */
+  tools: readonly Anthropic.ToolUnion[]
   /** "none" lets Claude answer but not call a tool (Sonnet 5.5 refuses forced tool use). */
   toolChoice?: 'auto' | 'none'
-  /** The conversation so far; the last message must be the user's (tool results count). */
+  /**
+   * The conversation so far; the last message must be the user's (tool results count), or
+   * Claude's own turn that the API paused inside a server tool (`pause_turn`), sent back as it
+   * came so the API goes on with it.
+   */
   messages: readonly Anthropic.MessageParam[]
   maxTokens: number
   effort?: AiEffort
@@ -191,13 +201,37 @@ const Converse = z
     messages: z
       .array(z.object({ role: z.enum(['user', 'assistant']) }).loose())
       .min(1)
-      .refine((m) => m.at(-1)?.role === 'user', 'the last message must be the user’s'),
+      .refine((m) => {
+        const last = m.at(-1)
+        return last?.role === 'user' || (last !== undefined && pausedTurn(last.content))
+      }, 'the last message must be the user’s, or a turn of Claude’s paused in a server tool'),
     maxTokens: z.int().min(1).max(MAX_OUTPUT_TOKENS),
     effort: z.enum(AI_EFFORTS).optional(),
     cache: z.boolean().optional(),
     aboutOwner: z.boolean().optional(),
   })
   .refine((r) => new Set(r.tools.map((t) => t.name)).size === r.tools.length, 'tool names repeat')
+
+/**
+ * Whether an assistant message's content holds a server tool's block: the only kind of turn the
+ * API takes back as the last message, to go on where it paused (`pause_turn`).
+ */
+function pausedTurn(content: unknown): boolean {
+  return (
+    Array.isArray(content) &&
+    content.some((b) => (b as { type?: unknown } | null)?.type === 'server_tool_use')
+  )
+}
+
+/** Whether a tool is sent deferred, for the API's tool search to find (ADR-0057). */
+const isDeferred = (tool: Anthropic.ToolUnion): boolean =>
+  'defer_loading' in tool && tool.defer_loading
+
+/** The API's own tools that search the deferred ones (ADR-0057), by the name in their block. */
+export const TOOL_SEARCH_NAMES: ReadonlySet<string> = new Set([
+  'tool_search_tool_bm25',
+  'tool_search_tool_regex',
+])
 
 type Format = Anthropic.JSONOutputFormat
 
@@ -237,6 +271,8 @@ interface CallOptions {
   onStream?: AiStreamListener | undefined
   /** Set when the call has the web tools: their limits widen the worst case. */
   web?: WebLimits | undefined
+  /** The call sends deferred tools (ADR-0057): the steps a search adds widen the worst case. */
+  search?: boolean | undefined
 }
 
 export interface AiServiceOptions {
@@ -466,6 +502,7 @@ export class AiService {
       cache,
       feature,
       onStream: onStream === undefined ? undefined : this.#guarded(onStream),
+      search: request.tools.some(isDeferred),
     })
     return {
       content: message.content,
@@ -619,7 +656,7 @@ export class AiService {
     caller: string,
     params: Anthropic.MessageCreateParamsNonStreaming,
     signal: AbortSignal,
-    { cache, feature, onStream, web }: CallOptions,
+    { cache, feature, onStream, web, search }: CallOptions,
   ): Promise<Called> {
     const model = params.model as AiModel
     const source = coreSource(caller)
@@ -635,11 +672,15 @@ export class AiService {
     }
     // On top of the count: an image's share of it is an estimate, and never trusted alone.
     prompt += imagesIn(params.messages) * IMAGE_RESERVE_TOKENS
-    // With the web tools, the results Claude reads and every search's fee count too.
+    // With the web tools, the results Claude reads and every search's fee count too. With
+    // deferred tools (ADR-0057), each search of them is a step that reads the prompt again,
+    // with the tools it found.
     const worst =
-      web === undefined
-        ? worstCaseUsage(prompt, params.max_tokens, cache)
-        : worstCaseWebUsage(prompt, params.max_tokens, cache, web.searches, web.fetches)
+      web !== undefined
+        ? worstCaseWebUsage(prompt, params.max_tokens, cache, web.searches, web.fetches)
+        : search === true
+          ? worstCaseSearchUsage(prompt, params.max_tokens, cache)
+          : worstCaseUsage(prompt, params.max_tokens, cache)
     const worstUsd = costUsd(model, worst) + webFeeUsd(web?.searches ?? 0)
     const reservation = await this.#budget.reserve(source, worstUsd)
 
@@ -666,10 +707,31 @@ export class AiService {
       })
       const ms = Math.round(performance.now() - started)
       const webUse = web === undefined && searches + fetches === 0 ? {} : { searches, fetches }
+      // Searches of the deferred tools (ADR-0057): no fee, but each is a step the call paid for.
+      const toolSearches = message.content.filter(
+        (b) => b.type === 'server_tool_use' && TOOL_SEARCH_NAMES.has(b.name),
+      ).length
+      const searchUse = toolSearches === 0 ? {} : { toolSearches }
       this.#log.info(
-        { source, feature, model: message.model, usd, ...usage, ...webUse, stopReason, ms },
+        {
+          source,
+          feature,
+          model: message.model,
+          usd,
+          ...usage,
+          ...webUse,
+          ...searchUse,
+          stopReason,
+          ms,
+        },
         'AI call',
       )
+      if (toolSearches > TOOL_SEARCH_STEPS) {
+        this.#log.warn(
+          { source, feature, toolSearches, reservedFor: TOOL_SEARCH_STEPS },
+          'a call searched its deferred tools more often than was reserved for',
+        )
+      }
       return { message, usd, usage, searches, fetches }
     } catch (err) {
       // Once Claude began answering, a call that broke off may still be billed: charge the most
