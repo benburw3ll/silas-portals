@@ -328,7 +328,7 @@ export const LogResult = z.object({
 export const log = defineAction({
   name: 'quit-that.log',
   description:
-    'Quit That: record that the owner had one ("had") or waited out an urge ("waited"), now or earlier today. Returns how many that makes today, against the limit.',
+    'Quit That: record that the owner had one ("had") or waited out an urge ("waited"), now or earlier today. Each call records one more: a reported use or urge waited out is a new entry even when today already has some, so log it without asking; ask only when the words say it may be one already logged ("that one I told you about"). Returns how many that makes today, against the limit.',
   input: z.object({
     habit: HabitRef,
     kind: Kind.default('had').describe('"had" for a use, "waited" for an urge waited out.'),
@@ -666,7 +666,7 @@ export const checkedIn = defineEvent({
 export const logged = defineEvent({
   topic: 'quit-that.logged',
   description:
-    'Sent when a decision is logged for a habit: had one, or waited out an urge. Carries the habit id, never its name.',
+    "Sent when a decision is logged for a habit: had one, or waited out an urge. Carries the habit id, never its name, and the day's count against its limit: overLimit is true only on the use that takes the day past its limit.",
   payload: z.object({
     habitId: EventId,
     /** The entry's id, as quit-that.undo takes it. */
@@ -676,6 +676,12 @@ export const logged = defineEvent({
     day: Day,
     /** When it happened: earlier than now when it was logged after the fact. */
     at: At,
+    /** The day's total after this entry, in what the limit counts (uses or the amount, #1067). */
+    count: z.number().min(0),
+    /** The day's limit under the habit's plan; null with none (a baseline day). */
+    limit: z.number().min(0).nullable(),
+    /** True only on the entry that took `count` past `limit`; never on an urge waited out. */
+    overLimit: z.boolean(),
   }),
   retain: false,
 })

@@ -13,6 +13,7 @@ import {
   saveGroup,
   setPaused,
   setSettings,
+  summary,
   today,
 } from '../contract.ts'
 import { activityPlugin, NAME_STEP, PRUNE_CAUSE } from '../server/index.ts'
@@ -119,6 +120,31 @@ describe('PC activity samples', () => {
     )
     expect(view.otherMinutes).toBe(2)
     expect(view.current).toEqual({ appId: OTHER, label: 'Other' })
+  })
+
+  it("gives Silas today's minutes by group label and the total, with no app or what is in front (#1083)", async () => {
+    const t = setup()
+    await named(t)
+    for (let m = 0; m <= 10; m++)
+      await t.send(m, { locked: false, exe: 'app-a.exe', idleSeconds: 0 })
+    for (let m = 11; m <= 14; m++)
+      await t.send(m, { locked: false, exe: 'app-b.exe', idleSeconds: 0 })
+    for (let m = 15; m <= 17; m++)
+      await t.send(m, { locked: false, exe: 'app-c.exe', idleSeconds: 0 })
+    const out = await t.call<Record<string, unknown>>(summary, {}, at(17))
+    expect(out).toEqual({
+      day: '2026-03-02',
+      groups: [
+        { label: 'Zorbulon drift', minutes: 4 },
+        { label: 'Zorbulon focus', minutes: 11 },
+      ],
+      otherMinutes: 2,
+      totalMinutes: 17,
+    })
+    expect(JSON.stringify(out)).not.toMatch(/current|appId|app-|App [ABC]/)
+    // A tool for Silas, unlike the widget's view.
+    expect(summary.tool).toBe(true)
+    expect(today.tool).toBe(false)
   })
 
   it('stores nothing and answers collect: false while paused', async () => {

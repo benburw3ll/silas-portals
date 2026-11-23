@@ -19,7 +19,14 @@ import {
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
-import { useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type ReactNode,
+} from 'react'
 import type { z } from 'zod'
 import {
   ask,
@@ -167,9 +174,10 @@ export default function Widget() {
       page={page ? 'wide' : undefined}
       actions={
         <>
-          {data !== undefined && (
+          {/* No streak, no chip: "0 days" says nothing (#1076), as in Gratitude (#836). */}
+          {data !== undefined && data.streak > 0 && (
             <span title="Perfect days in a row (everything checked, optional foods skipped)">
-              <Chip tone={data.streak > 0 ? 'good' : 'neutral'}>
+              <Chip tone="good">
                 <Num>{data.streak}</Num> {data.streak === 1 ? 'day' : 'days'}
               </Chip>
             </span>
@@ -1142,23 +1150,50 @@ function Tile({ name, value }: { name: string; value: string }) {
   )
 }
 
+/** How long a reply stays whole before it folds to its first line (#1076). */
+const REPLY_FOLD_MS = 60_000
+
+/** The last reply: its words, which one it is (a new one starts a new minute) and whether folded. */
+interface Reply {
+  text: string
+  n: number
+  folded: boolean
+}
+
 /** One box for both: ask about the results, or change the plan. */
 function AiBox({ data }: { data: Dashboard }) {
   const change = useAction(editPlan, { invalidates: [dashboard] })
   const question = useAction(ask)
   const [text, setText] = useState('')
-  const [reply, setReply] = useState<string | null>(null)
+  const [reply, setReply] = useState<Reply | null>(null)
+  const count = useRef(0)
   const busy = change.isPending || question.isPending || data.editing
+  // A reply folds to its first line after a minute, so it doesn't read like a change log in the
+  // pane (#1076). Opened again by "more", it stays open until the next one.
+  const shown = reply?.n
+  useEffect(() => {
+    if (shown === undefined) return
+    const fold = setTimeout(() => {
+      setReply((r) => (r?.n === shown ? { ...r, folded: true } : r))
+    }, REPLY_FOLD_MS)
+    return () => {
+      clearTimeout(fold)
+    }
+  }, [shown])
+  const say = (out: string) => {
+    count.current += 1
+    setReply({ text: out, n: count.current, folded: false })
+  }
   const go = (kind: 'ask' | 'change') => {
     const t = text.trim()
     if (t === '' || busy) return
     setReply(null)
     const done = (out: string) => {
-      setReply(out)
+      say(out)
       if (kind === 'change') setText('')
     }
     const failed = (err: Error) => {
-      setReply(`Couldn't ${kind === 'ask' ? 'answer' : 'update'}: ${err.message}`)
+      say(`Couldn't ${kind === 'ask' ? 'answer' : 'update'}: ${err.message}`)
     }
     if (kind === 'ask') {
       question.mutate(
@@ -1226,22 +1261,53 @@ function AiBox({ data }: { data: Dashboard }) {
           </>
         )}
       </form>
-      {(busy || reply !== null) && (
-        <p
-          style={{
-            fontSize: 12,
-            whiteSpace: 'pre-wrap',
-            margin: '8px 2px 0',
-            maxHeight: 260,
-            overflowY: 'auto',
-            color: 'var(--wb-text-secondary)',
-          }}
-        >
-          {busy ? 'Thinking…' : reply}
-        </p>
+      {busy ? (
+        <p style={replyText}>Thinking…</p>
+      ) : (
+        reply !== null && (
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, margin: '8px 2px 0' }}>
+            {reply.folded ? (
+              <>
+                <p style={{ ...replyText, ...ellipsis, margin: 0 }}>{reply.text.split('\n')[0]}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReply({ ...reply, folded: false })
+                  }}
+                  style={{ ...plain, fontSize: 12, color: 'var(--wb-text-secondary)' }}
+                >
+                  more
+                </button>
+              </>
+            ) : (
+              <p style={{ ...replyText, flex: 1, minWidth: 0, margin: 0 }}>{reply.text}</p>
+            )}
+            <button
+              type="button"
+              aria-label="Dismiss the reply"
+              title="Dismiss the reply"
+              onClick={() => {
+                setReply(null)
+              }}
+              style={{ ...plain, fontSize: 12, color: 'var(--wb-text-secondary)' }}
+            >
+              ✕
+            </button>
+          </div>
+        )
       )}
     </div>
   )
+}
+
+/** The plan box's reply: small, kept whole up to 260 px, then it scrolls. */
+const replyText: CSSProperties = {
+  fontSize: 12,
+  whiteSpace: 'pre-wrap',
+  margin: '8px 2px 0',
+  maxHeight: 260,
+  overflowY: 'auto',
+  color: 'var(--wb-text-secondary)',
 }
 
 /** A coach's PDF goes to Claude, and becomes the plan. */

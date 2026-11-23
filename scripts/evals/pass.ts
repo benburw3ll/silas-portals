@@ -149,12 +149,6 @@ export function finalReply(lines: readonly string[]): string {
   return out.join('\n')
 }
 
-/** The data of the last plan Cancel button in a scenario's replies, such as `wc:3:cancel`. */
-export function lastCancel(replies: readonly string[]): string | null {
-  const found = [...replies.join('\n').matchAll(/\((wc:\d+:cancel)\)/g)]
-  return found.at(-1)?.[1] ?? null
-}
-
 /**
  * The deterministic part of the grade: a wanted tool ran, and no forbidden one did. `ran` holds
  * the tool names Claude saw (`weight_log`); a scenario names actions (`weight.log`).
@@ -278,10 +272,7 @@ export async function runPass(opts: PassOptions): Promise<{ spent: number }> {
       const after = (await Promise.all((s.after ?? []).map((a) => read(a.action, a.input)))).join(
         '\n',
       )
-      // A plan left waiting for Save (ADR-0050) outlives /reset and would make every later
-      // message a plan turn: cancel it with its own button, as the owner would.
-      const cancel = lastCancel(turns.map((t) => t.reply))
-      if (cancel !== null) await chat.input(`:p ${cancel}`)
+      // A plan left waiting for Save (ADR-0050) ends with the next scenario's /reset (#1062).
       // A rule the scenario taught goes again, so the next scenario starts from the same Silas.
       await core.assistant.store.replace(settings)
       const toolProblems = toolCheck(

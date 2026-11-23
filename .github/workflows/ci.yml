@@ -345,10 +345,16 @@ jobs:
   # The desktop shell (apps/desktop) builds only on Windows: rustfmt, clippy with warnings as
   # errors, and the Rust tests (`pnpm desktop check`). Windows minutes cost more, so this job runs
   # only when the shell changes. The toolchain comes from apps/desktop/src-tauri/rust-toolchain.toml.
+  #
+  # It starts once the heavy Node jobs (lint, typecheck, test, the UI smoke) have finished, whatever
+  # their result, so the Rust build never shares the PC with them. While the repo is private every
+  # runner is on one machine, and a Rust build beside the four lint shards made `test` and the
+  # smoke time out in four runs of one PR (#1060). It costs a shell PR a few minutes, and nothing
+  # for the rest. The runners themselves (how many, CI_RUNNER) are not this file's to change.
   desktop:
     name: desktop shell (Rust)
-    needs: changes
-    if: needs.changes.outputs.desktop == 'true'
+    needs: [changes, lint, typecheck, test, ui-smoke]
+    if: ${{ !cancelled() && needs.changes.outputs.desktop == 'true' }}
     runs-on: ${{ vars.CI_RUNNER || 'windows-latest' }}
     timeout-minutes: 30
     env:

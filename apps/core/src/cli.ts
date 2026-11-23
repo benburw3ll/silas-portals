@@ -106,7 +106,7 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        Show, set or clear a portal's own folder (ADR-0041), a
                                        full path outside the data home that must exist: the
                                        portal writes plain copies there (Photos: each photo).
-  layout list                          Each portal's cluster.
+  layout list                          Each portal with a widget.
   layout scene show                    The desktop scene's settings: the gate's monitor, the
                                        portal order, slots, focus and kept bodies.
   layout scene set <part> <json>       Change one part (gate, belt, slots or focus), such as
@@ -306,9 +306,9 @@ async function run(args: readonly string[]): Promise<number> {
   }
 
   if (command === 'layout' && sub === 'list' && rest.length === 0) {
-    const widgets = await listLayout(config)
-    if (widgets.length === 0) console.log('No portal with a widget is on.')
-    for (const w of widgets) console.log(`${w.widget}  ${w.cluster}`)
+    const portals = await listLayout(config)
+    if (portals.length === 0) console.log('No portal with a widget is on.')
+    for (const id of portals) console.log(id)
     return 0
   }
 

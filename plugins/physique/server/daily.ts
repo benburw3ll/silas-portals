@@ -1,16 +1,21 @@
 // The physique portal's daily line (ADR-0025): when the last check-in on or before the day was,
-// from its own table. A later check-in never counts for an earlier day (#108). On the day a
+// and a candid photo on the day (#682), from its own table. A later check-in never counts for an earlier day (#108). On the day a
 // weekly read of body change lands (#942), the line is the trend in numbers instead, with no AI.
 import type { PluginContext } from '@silas/sdk'
 import { desc } from 'drizzle-orm'
 import { loadProgress } from './progress.ts'
 import { checkins, progressReads } from './schema.ts'
 
-/** A check-in's date (YYYY-MM-DD), or null when its data has none. */
-function dateOf(data: string): string | null {
+/**
+ * An entry's date (YYYY-MM-DD) and kind (#682: only "candid" is candid, so an entry from before
+ * kinds is a check-in), or null when its data has no date.
+ */
+function entryOf(data: string): { date: string; candid: boolean } | null {
   try {
-    const date = (JSON.parse(data) as { date?: unknown }).date
-    return typeof date === 'string' && date !== '' ? date.slice(0, 10) : null
+    const e = JSON.parse(data) as { date?: unknown; kind?: unknown }
+    return typeof e.date === 'string' && e.date !== ''
+      ? { date: e.date.slice(0, 10), candid: e.kind === 'candid' }
+      : null
   } catch {
     return null
   }
@@ -32,7 +37,15 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
     .select({ data: checkins.data })
     .from(checkins)
     .orderBy(desc(checkins.ord))
-  const date = rows.map((r) => dateOf(r.data)).find((d) => d !== null && d <= day)
-  if (date === undefined || date === null) return null
-  return date === day ? 'Checked in.' : `Last check-in on ${date}.`
+  const entries = rows.flatMap((r) => {
+    const e = entryOf(r.data)
+    return e !== null && e.date <= day ? [e] : []
+  })
+  // The day's check-in, or the last one before it; a candid photo on the day says so too.
+  const checkin = entries.find((e) => !e.candid)?.date
+  const parts: string[] = []
+  if (checkin === day) parts.push('Checked in.')
+  else if (checkin !== undefined) parts.push(`Last check-in on ${checkin}.`)
+  if (entries.some((e) => e.candid && e.date === day)) parts.push('Candid photo.')
+  return parts.length === 0 ? null : parts.join(' ')
 }

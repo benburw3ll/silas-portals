@@ -377,15 +377,12 @@ describe('the scene on a dev home', () => {
 })
 
 describe('cli layout', () => {
-  it('has no mode or tidy command, in its commands or its help', async () => {
+  it('has no mode, tidy or cluster, in its commands, its help or its list', async () => {
     const home = await tempHome()
     try {
       const cli = join(import.meta.dirname, '..', 'src', 'cli.ts')
       const env = { ...process.env, SILAS_HOME: home.home, SILAS_KEY_PROVIDER: 'file' }
-      for (const args of [
-        ['layout', 'mode', 'windows'],
-        ['layout', 'tidy'],
-      ]) {
+      const runCli = async (args: string[]) => {
         const run = spawn(process.execPath, [cli, ...args], {
           env,
           stdio: ['ignore', 'pipe', 'pipe'],
@@ -394,12 +391,26 @@ describe('cli layout', () => {
         run.stdout.on('data', (d: Buffer) => (out += d.toString()))
         run.stderr.on('data', (d: Buffer) => (out += d.toString()))
         const code = await new Promise<number | null>((resolve) => run.once('exit', resolve))
+        return { code, out }
+      }
+      for (const args of [
+        ['layout', 'mode', 'windows'],
+        ['layout', 'tidy'],
+      ]) {
+        const { code, out } = await runCli(args)
         // An unknown command: the help, and exit code 2.
         expect(code, out).toBe(2)
         expect(out).toContain('layout scene set <part> <json>')
+        expect(out).toContain('layout list                          Each portal with a widget.')
         expect(out).not.toMatch(/layout (mode|tidy)/)
         expect(out).not.toMatch(/style|idleSize|doorScale/)
+        expect(out).not.toMatch(/cluster/i)
       }
+      // `layout list` (#953): one portal id a line, with no cluster column.
+      const { code, out } = await runCli(['layout', 'list'])
+      expect(code, out).toBe(0)
+      expect(out).not.toMatch(/cluster/i)
+      for (const line of out.trim().split(/\r?\n/)) expect(line).toMatch(/^[a-z0-9-]+$/)
     } finally {
       await home.cleanup()
     }
