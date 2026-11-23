@@ -23,6 +23,7 @@ import { assistantMessages, settings } from '../db/schema/core.ts'
 import type { ToolRun } from './loop.ts'
 import { NOTE_TTL_MS } from './notes.ts'
 import type { LastRoute } from './route.ts'
+import { isQuoteOf } from './select.ts'
 
 export interface Remembered {
   role: 'user' | 'assistant'
@@ -295,6 +296,38 @@ export class ChatMemory {
     // A turn that left none means every portal, unless a portal sent something since.
     if (last.length === 0) return [...after]
     return [...new Set([...last, ...after, ...before])]
+  }
+
+  /**
+   * The portals of the message a reply quotes, when the chat still keeps it: a note's sender
+   * (under NOTE_TTL_MS old) or the portals an answer used. The newest such row the quote matches
+   * (`isQuoteOf`), or none. No AI.
+   */
+  async quotedFrom(channel: string, chat: string, quoted: string, now: Date): Promise<string[]> {
+    const rows = await this.#db.orm
+      .select({
+        role: assistantMessages.role,
+        text: assistantMessages.text,
+        portals: assistantMessages.portals,
+        at: assistantMessages.at,
+      })
+      .from(assistantMessages)
+      .where(
+        and(
+          chatOf(channel, chat),
+          ne(assistantMessages.role, 'user'),
+          isNotNull(assistantMessages.portals),
+        ),
+      )
+      .orderBy(desc(assistantMessages.id))
+      .limit(READ_ROWS)
+    for (const row of rows) {
+      if (isNote(row) && now.getTime() - new Date(row.at).getTime() >= NOTE_TTL_MS) continue
+      if (!isQuoteOf(row.text, quoted)) continue
+      const ids = row.portals
+      return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
+    }
+    return []
   }
 
   /** Forgets a chat (/reset), its notes too, and the model its last turn ran on. */
