@@ -127,6 +127,15 @@ export const PLAN_EMPTY_LINE = '✖ The list is empty now. Nothing was saved.'
 export const PLAN_TOO_LONG =
   'Too long to show whole in one message, so it has no Save here: tell me what to leave out, or cancel it.'
 export const PLAN_CANCELLED_AFTER = '✖ Cancelled. Nothing more was saved.'
+/** What a waiting list's message says once /reset cancelled it (#1062): its buttons are gone. */
+export const RESET_PLAN_LINE = '✖ Cancelled by /reset. Nothing in it was saved.'
+export const RESET_TEXT = '🧹 Conversation memory cleared.'
+
+/** /reset's answer (#1062): as before, or with the waiting list it cancelled. */
+export const resetText = (waiting: number | null): string =>
+  waiting === null
+    ? RESET_TEXT
+    : `🧹 Conversation memory cleared, and the waiting list of ${String(waiting)} ${waiting === 1 ? 'change' : 'changes'} was cancelled. Nothing in it was saved.`
 
 const cutTo = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max)}…` : s)
 
@@ -249,7 +258,7 @@ Commands:
 /day [YYYY-MM-DD] — how a day went, a line from each portal
 /automations — see your automations and switch them
 /finding &lt;text&gt; — save a finding about the app (or start with "Clunky:")
-/reset — clear our conversation memory
+/reset — clear our conversation memory, and cancel a list waiting for Save
 /help — this list`
 
 /** The command's name for the log, never its text: "/plan <change>" is "/plan", text is "ask". */
@@ -390,7 +399,7 @@ export class TelegramDispatch {
   readonly #proposals: ProposalTelegram | null
   readonly #automations: { door: AutomationsDoor; timeZone: () => string } | null
   readonly #findings: FindingsStore | null
-  readonly #plans: Pick<Plans, 'sent'>
+  readonly #plans: Pick<Plans, 'sent' | 'open' | 'end'>
   /** Whether this door plans (ADR-0050): it has the plans and the questions for their buttons. */
   readonly #planning: boolean
   /** Off once Telegram refuses a draft, until core starts again (#210). */
@@ -413,7 +422,11 @@ export class TelegramDispatch {
     const plans = deps.plans ?? null
     this.#planning = plans !== null && this.#confirms !== null
     // Never called while this door does not plan.
-    this.#plans = plans ?? { sent: () => Promise.resolve() }
+    this.#plans = plans ?? {
+      sent: () => Promise.resolve(),
+      open: () => Promise.resolve(null),
+      end: () => Promise.resolve(false),
+    }
     // Save on a plan's list (ADR-0050): the press claimed the row, so it runs once, with no AI;
     // the message becomes each item's result. Only this chat's own plan runs from here.
     if (plans !== null) {
@@ -1142,9 +1155,13 @@ export class TelegramDispatch {
   ): Promise<Reply> {
     const commands = this.#commands
     switch (cmd) {
-      case '/reset':
+      case '/reset': {
+        // The chat's waiting list ends first, with nothing run (#1062), so no note of it is left
+        // in the memory the reset clears.
+        const waiting = await this.#endPlan(chat)
         await this.#assistant.reset('telegram', String(chat))
-        return { text: '🧹 Conversation memory cleared.' }
+        return { text: resetText(waiting) }
+      }
       case '/ask':
       case '/think':
       case '/hold': {
@@ -1327,6 +1344,22 @@ export class TelegramDispatch {
       buttons,
       sent: (messageId) => this.#plans.sent(plan.id, messageId),
     })
+  }
+
+  /**
+   * Ends the chat's waiting list for /reset (#1062), the way its Cancel does: nothing in it runs,
+   * and its message loses its Save and Cancel. Answers how many changes were waiting, or null
+   * when none was.
+   */
+  async #endPlan(chat: number): Promise<number | null> {
+    if (!this.#planning) return null
+    const plan = await this.#plans.open(planChat(chat))
+    if (plan === null || !(await this.#plans.end(planChat(chat)))) return null
+    const waiting = plan.items.filter((i) => i.done !== true).length
+    if (plan.msg !== undefined) await this.#editPlan(chat, plan.msg, RESET_PLAN_LINE)
+    // The plan's id and a count only: its items are the owner's.
+    this.#log.info({ plan: plan.id, waiting }, 'reset cancelled a waiting plan')
+    return waiting
   }
 
   /** Puts new words (and buttons) in a plan's list message; false when it can't be edited. */
