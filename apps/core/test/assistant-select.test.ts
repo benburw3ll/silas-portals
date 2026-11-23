@@ -381,7 +381,7 @@ describe('plain words and an alert’s portal (#1116)', () => {
   it('keeps the portal whose message a reply quotes, beside the one its words name', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     at(0)
-    const { app, ask } = await setup(fake(() => []))
+    const { app } = await setup(fake(() => []))
     // A portal command's reply, as dispatch notes it, with Markdown the owner never saw.
     await app.assistant.noteSent('telegram', 'chat', {
       kind: 'reply',
