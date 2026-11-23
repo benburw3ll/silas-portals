@@ -80,14 +80,35 @@ export async function active(ctx: PluginContext): Promise<HabitRow[]> {
     .orderBy(asc(habits.sort), asc(habits.createdAt))
 }
 
-/** The tracked habit with this id, name or alias, if any. */
+/**
+ * A normalized ref's singular and plural forms (#1164): a trailing "s" or "es" dropped or added,
+ * so "zorble" also reads as "zorbles" and "cigarettes" as "cigarette". Nothing fuzzier.
+ */
+export function wordForms(key: string): string[] {
+  const forms = new Set([`${key}s`, `${key}es`])
+  if (key.endsWith('s')) forms.add(key.slice(0, -1))
+  if (key.endsWith('es')) forms.add(key.slice(0, -2))
+  forms.delete(key)
+  forms.delete('')
+  return [...forms]
+}
+
+/**
+ * The tracked habit with this id, name or alias, if any. An exact name or alias wins; then a
+ * singular or plural form of the ref finds a habit, but only when exactly one habit has it.
+ */
 export async function find(ctx: PluginContext, ref: string): Promise<HabitRow | undefined> {
   const list = await active(ctx)
   const byId = list.find((h) => h.id === ref.trim())
   if (byId !== undefined) return byId
   const key = normalize(ref)
   if (key === '') return undefined
-  return list.find((h) => [h.name, ...h.aliases].some((n) => normalize(n) === key))
+  const keys = (h: HabitRow) => [h.name, ...h.aliases].map(normalize)
+  const exact = list.find((h) => keys(h).includes(key))
+  if (exact !== undefined) return exact
+  const forms = new Set(wordForms(key))
+  const byForm = list.filter((h) => keys(h).some((n) => forms.has(n)))
+  return byForm.length === 1 ? byForm[0] : undefined
 }
 
 export async function resolve(ctx: PluginContext, ref: string): Promise<HabitRow> {
