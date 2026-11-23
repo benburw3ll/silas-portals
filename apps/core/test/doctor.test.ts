@@ -10,6 +10,7 @@ import { writeExported, writeFolder } from '../src/backup/settings.ts'
 import { fileProvider } from '../src/secrets/key-provider.ts'
 import { DEFAULT_HOME_DIR, loadConfig, type Config } from '../src/config.ts'
 import { startCore, type RunningCore } from '../src/core.ts'
+import { backupFileName } from '../src/db/backup.ts'
 import { openDatabase } from '../src/db/client.ts'
 import { diskProbeCommands, doctor, type Check, type RunCommand } from '../src/ops/doctor.ts'
 import { CliError } from '../src/ops/database.ts'
@@ -364,6 +365,38 @@ describe('doctor: database size (#1150)', () => {
     expect(levels(checks)['Database size']).toBe('fail')
     expect(detail(checks, 'Database size')).toMatch(/quick_check found 1 problem/)
     expect(levels(await run(config))['Database size']).toBe('ok')
+  })
+})
+
+describe('doctor: plain copies (#1151)', () => {
+  it('warns when 21 plain copies remain, and names manual when they are most of them', async () => {
+    const config = await preparedHome()
+    const { backups } = resolvePaths(home)
+    const at = (n: number) => new Date(Date.UTC(2026, 0, n, 3))
+    /** The backups folder holding only these plain copies (synthetic bytes). */
+    const only = async (names: string[]) => {
+      await rm(backups, { recursive: true, force: true })
+      await mkdir(backups)
+      await Promise.all(names.map((n) => writeFile(join(backups, n), 'synthetic')))
+    }
+    const daily = (n: number) =>
+      Array.from({ length: n }, (_, i) => backupFileName('daily', at(i + 1)))
+    const manual = (n: number) =>
+      Array.from({ length: n }, (_, i) => backupFileName('manual', at(i + 1)))
+
+    await only(daily(20))
+    expect(levels(await run(config))['Plain copies']).toBe('ok')
+
+    await only(daily(21))
+    let checks = await run(config)
+    expect(levels(checks)['Plain copies']).toBe('warn')
+    expect(detail(checks, 'Plain copies')).toMatch(/^21 in the data home's backups folder, /)
+    expect(detail(checks, 'Plain copies')).not.toMatch(/manual/)
+
+    await only([...daily(6), ...manual(15)])
+    checks = await run(config)
+    expect(levels(checks)['Plain copies']).toBe('warn')
+    expect(detail(checks, 'Plain copies')).toMatch(/15 are manual copies, which nothing removes/)
   })
 })
 

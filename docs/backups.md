@@ -67,7 +67,7 @@ $app = "$env:LOCALAPPDATA\Programs\SilasPortals"
 - `backup now` makes a `manual` snapshot in the folder (or the data home), reads it back and prints where it went. It exits 1 when the folder failed and the snapshot went to the data home instead.
 - `backup list` lists the snapshots in the folder and in the data home, newest first: time and kind from each manifest, size, files, and whether it is whole. A snapshot made with another key, or one that can't be read, says so. Plain database copies (`cli install`'s, and older ones) are counted.
 - `backup verify <snapshot>` stages a snapshot in the data home and checks it as a restore would: every chunk, the database's hash and `integrity_check`, that no newer app made it, every stored secret against the key, and every portal file against its id. Then it throws the staging folder away. It changes nothing in the home, so it is safe on real data. It exits 1 when a file is missing or doesn't match. `<snapshot>` is a file name from `backup list` or a full path.
-- `doctor` shows the backup folder, the last good snapshot with its kind, age and place, and warns when no folder is set, when the folder failed, when the last good snapshot is over a day old or gone, when the last one went to the data home because the folder failed (with the age of the newest copy in the folder), when a portal file in the data home is damaged or can't be read, when pruning stopped, when the data home sits in a synced folder, and until a kept copy of the recovery key has passed `recovery-key check`. A restore that was cut off is a ✗.
+- `doctor` shows the backup folder, the last good snapshot with its kind, age and place, and warns when no folder is set, when the folder failed, when the last good snapshot is over a day old or gone, when the last one went to the data home because the folder failed (with the age of the newest copy in the folder), when a portal file in the data home is damaged or can't be read, when pruning stopped, when more than 20 plain copies (or 500 MB of them) are left in the data home ("Plain copies" below), when the data home sits in a synced folder, and until a kept copy of the recovery key has passed `recovery-key check`. A restore that was cut off is a ✗.
 - `backup list` and `backup verify` open snapshots made under the home's earlier keys too (kept in the keyring under their key id), such as the `prerestore` snapshot a restore leaves.
 - `recovery-key export`, `recovery-key check`, `recovery-key import` and `backup restore` are below.
 
@@ -149,10 +149,27 @@ $app = "$env:LOCALAPPDATA\Programs\SilasPortals"
 & "$app\node.exe" "$app\core\cli.mjs" backup restore "<full path to the snapshot>" --replace
 ```
 
+## Plain copies
+
+A plain copy is the whole database, unencrypted, in the data home's `backups\` folder as `silas-portals-<time>-<kind>.db`. They never leave the data home, and the backup folder never holds one.
+
+| Kind         | Made by                                                                       | Goes when                                                             |
+| ------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `install`    | `cli install`, before it swaps the app's folder                               | it isn't among the newest 5 and a verified snapshot is newer than it  |
+| `premigrate` | core's start, only when the master key isn't in place before the migrations   | it is over 30 days old (or past the newest 5) and a snapshot is newer |
+| `daily`      | nothing since the encrypted snapshots (ADR-0021); older homes still have some | it is over 30 days old (or past the newest 7) and a snapshot is newer |
+| `weekly`     | the same                                                                      | it is over 30 days old (or past the newest 4) and a snapshot is newer |
+| `manual`     | nothing since the encrypted snapshots; older homes may still have some        | never by itself: delete the ones you no longer need                   |
+
+- **"A verified snapshot is newer"** means the last good snapshot the backup status records (one that was written and read back, every chunk authenticated) was made after the copy, and its file is still there. With none, no plain copy is removed at all, so a home whose snapshots have never worked keeps every fallback.
+- **When:** the prune runs after each plain copy is made: `cli install`'s, and core's start when it makes a plain `premigrate` copy. A copy that is due waits for the next of those.
+- **Leftovers:** a `-shm` or `-wal` file in `backups\` whose `.db` is gone (such as those left under the product's old name when an old home was adopted) goes in the same prune. One beside its `.db` stays.
+- **Logs** say how many files went, never their names or any path outside the data home.
+- **`cli doctor`'s "Plain copies" line** says how many are left and their total size. It warns past 20 copies or 500 MB, and names the `manual` ones when they are most of it, since nothing removes those.
+
 ## Left as it was
 
-- **`cli install`** still takes a plain database copy (kind `install`) in the data home's `backups\` before it swaps the app's folder, and so does core's start in the rare case the master key isn't in place before the migrations. Those never leave the data home.
-- **Older plain copies** (`silas-portals-<time>-daily.db` and the like) from before this change stay in `backups\`. Delete them once a few encrypted snapshots exist.
+- **`cli install`** still takes a plain database copy (kind `install`) before it swaps the app's folder, and so does core's start in the rare case the master key isn't in place before the migrations ("Plain copies" above says when they go).
 - **A synced folder is a mirror, not a vault** (ADR-0021): against ransomware or a deleted folder, only the provider's own version history helps.
 - **Disk encryption** (BitLocker) on the hub is required for v1 (ADR-0029, where the data lives): the live database and files are plain; backup encryption protects only the copies. `cli doctor` says whether the data home's disk is encrypted (its "Disk encryption" line); it only reads the status and never turns BitLocker on. It asks Explorer's BitLocker property first, which needs no admin rights: Microsoft does not document its values, so it reads 1, 3 and 5 as on, 2 as off, and anything else as "cannot tell". Then it asks `manage-bde` and the CIM status, which need admin rights. When nothing answers for lack of rights, the line says "cannot tell (access denied)"; an admin probe that runs past 4 seconds says "cannot tell (timed out)".
 - **Changing the key isn't built** (ADR-0021): if the recovery key leaks, a new master key means re-encrypting the secrets and starting a new set of backups.

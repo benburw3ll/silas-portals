@@ -26,6 +26,7 @@ import {
 import { dbStats, judgeDbStats, type DbStatsOptions } from './db-stats.ts'
 import { isRealHome, type Config } from '../config.ts'
 import { probeCore, type CoreProbe } from '../core-file.ts'
+import { plainCopies } from '../db/backup.ts'
 import { hasTable, openDatabase, type Db } from '../db/client.ts'
 import { EventBus } from '../events/bus.ts'
 import { secrets as secretsTable, tokens as tokenRows } from '../db/schema/core.ts'
@@ -578,6 +579,7 @@ async function checkBackups(db: Db, homeBackups: string, add: Add, now: Date): P
       add('Backups', 'warn', `${text}; ${off}`)
     } else add('Backups', 'ok', text)
   }
+  await checkPlainCopies(homeBackups, add)
   if (blobProblems.length > 0) {
     const list = blobProblems
       .map(
@@ -598,6 +600,38 @@ async function checkBackups(db: Db, homeBackups: string, add: Add, now: Date): P
       `stopped, because ${pruneStopped}; old snapshots pile up until that file is moved away`,
     )
   }
+}
+
+/** The doctor warns past these many plain copies, or this many bytes of them (#1151). */
+export const PLAIN_COPY_LIMITS = { count: 20, bytes: 500e6 } as const
+
+/**
+ * The plain (unencrypted) database copies left in the data home's backups folder (#1151): how
+ * many and how large. Warns past 20 or 500 MB, and names the manual ones when they are most of
+ * it, since nothing removes those. Reads the folder only.
+ */
+async function checkPlainCopies(homeBackups: string, add: Add): Promise<void> {
+  const plain = await plainCopies(homeBackups)
+  if (plain.count === 0) {
+    add('Plain copies', 'ok', "none in the data home's backups folder")
+    return
+  }
+  const text = `${String(plain.count)} in the data home's backups folder, ${(plain.bytes / 1e6).toFixed(1)} MB`
+  if (plain.count <= PLAIN_COPY_LIMITS.count && plain.bytes <= PLAIN_COPY_LIMITS.bytes) {
+    add('Plain copies', 'ok', text)
+    return
+  }
+  const manualMost = plain.manual * 2 > plain.count || plain.manualBytes * 2 > plain.bytes
+  add(
+    'Plain copies',
+    'warn',
+    `${text}: past ${String(PLAIN_COPY_LIMITS.count)} copies or ` +
+      `${String(PLAIN_COPY_LIMITS.bytes / 1e6)} MB. ` +
+      (manualMost
+        ? `${String(plain.manual)} are manual copies, which nothing removes: delete the ones ` +
+          `you no longer need from ${homeBackups}`
+        : 'Older ones go once a newer snapshot is verified; see docs/backups.md (Plain copies)'),
+  )
 }
 
 /**

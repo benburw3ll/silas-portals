@@ -54,7 +54,7 @@ import { exists, keyIdOf } from './backup/format.ts'
 import { RESTORE_INTERRUPTED } from './backup/restore.ts'
 import { premigrateSnapshot } from './backup/run.ts'
 import { recordKeyId } from './backup/settings.ts'
-import { backupDatabase, pruneBackups } from './db/backup.ts'
+import { backupDatabase, pruneBackups, verifiedSnapshotAt } from './db/backup.ts'
 import { openDatabase, type Db } from './db/client.ts'
 import { migrate } from './db/migrate.ts'
 import { CORE_MIGRATIONS } from './db/sources.ts'
@@ -297,8 +297,8 @@ async function startLocked(
           const key = await keys.loadKey()
           if (key === null) {
             const file = await backupDatabase(db.sqlite, paths.backups, 'premigrate')
-            await pruneBackups(paths.backups)
-            log.info({ file }, 'backed up the database before migrating')
+            const pruned = await pruneBackups(paths.backups, await verifiedSnapshotAt(db))
+            log.info({ file, pruned: pruned.length }, 'backed up the database before migrating')
             return
           }
           const name = await premigrateSnapshot({ sqlite: db.sqlite, paths, key, log })
