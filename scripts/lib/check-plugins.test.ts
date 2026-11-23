@@ -287,7 +287,8 @@ describe('tools per portal (ADR-0058)', () => {
     })
 
   it('warns for a portal with 21 tools and refuses one with 41, counted as Silas is offered them', async () => {
-    expect(BIG_PORTALS).toEqual([])
+    // To-do is ADR-0058's one exception until #1176 widens its tools.
+    expect(BIG_PORTALS).toEqual(['todo'])
     expect(toolCountProblems('zorbulon', await toolCount(zorbulon(20)))).toEqual({
       warnings: [],
       problems: [],

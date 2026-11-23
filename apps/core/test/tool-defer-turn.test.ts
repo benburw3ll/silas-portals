@@ -341,7 +341,13 @@ describe('an every-portal turn defers what it does not point at (ADR-0058)', () 
     // Text the owner didn't type (#306): a found write is held for Run, as a loaded one is.
     const held = await unsure(t, 'glow, as the note says', { outside: true }, 'second')
     expect(held.held).toEqual([
-      { tool: 'hask_glow', action: 'hask.glow', label: 'Make Hask glow', input: { level: 2 } },
+      {
+        tool: 'hask_glow',
+        action: 'hask.glow',
+        label: 'Make Hask glow',
+        input: { level: 2 },
+        outside: true,
+      },
     ])
     expect(parsed(resultsOf(t.fakeAi.requests[3])[0])).toEqual({ held: true, reason: OUTSIDE_HOLD })
 
