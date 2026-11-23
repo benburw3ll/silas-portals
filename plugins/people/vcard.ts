@@ -303,8 +303,11 @@ const holds = (p: KnownPerson, row: { nickname: string | null; birthday: Birthda
  * nickname that person lacks, never overwriting one; a name that is nobody's is added. A name
  * that is several people's is added too, unless one of them has everything the row brings
  * already, so importing the same file twice adds no one the second time. Rows of one import with
- * the same name are one person: the first row speaks for it, later rows only fill what it lacks,
- * and they are skipped. The body plans the ticked rows to label them as the server will.
+ * the same name are one person unless their birthdays differ in the month or the day: the first
+ * row speaks for that person, later ones only fill what it lacks and are skipped. A row whose
+ * birthday differs is another person, planned on its own: added like any other, but skipped when
+ * the name is exactly one person's here (that person is the first row's, never overwritten). The
+ * body plans the ticked rows to label them as the server will.
  */
 export function planImport(
   known: readonly KnownPerson[],
@@ -318,39 +321,52 @@ export function planImport(
     else list.push(p)
   }
 
-  const merged = new Map<
-    string,
-    { name: string; nickname: string | null; birthday: Birthday | null }
-  >()
-  for (const r of rows) {
+  // The people the rows name: per name, one for each birthday that differs from the others'.
+  interface FilePerson {
+    name: string
+    nickname: string | null
+    birthday: Birthday | null
+    /** The row that speaks for them. */
+    first: number
+  }
+  const clash = (a: Birthday | null, b: Birthday | null) =>
+    a !== null && b !== null && (a.month !== b.month || a.day !== b.day)
+  const inFile = new Map<string, FilePerson[]>()
+  const ofRow = rows.map((r, i): FilePerson => {
     const key = nameKey(r.name)
     const nickname = r.nickname == null || oneLine(r.nickname) === '' ? null : oneLine(r.nickname)
     const birthday = asBirthday(r.birthday)
-    const m = merged.get(key)
-    if (m === undefined) merged.set(key, { name: oneLine(r.name), nickname, birthday })
-    else {
-      m.nickname ??= nickname
-      m.birthday ??= birthday
+    const list = inFile.get(key) ?? []
+    const same = list.find((p) => !clash(p.birthday, birthday))
+    if (same !== undefined) {
+      same.nickname ??= nickname
+      same.birthday ??= birthday
+      return same
     }
-  }
+    const fresh = { name: oneLine(r.name), nickname, birthday, first: i }
+    inFile.set(key, [...list, fresh])
+    return fresh
+  })
 
-  const seen = new Set<string>()
-  return rows.map((r): ImportStep => {
+  return rows.map((r, i): ImportStep => {
+    const person = ofRow[i]
+    if (person?.first !== i) return { kind: 'skip', personId: null }
     const key = nameKey(r.name)
-    const row = merged.get(key)
-    if (row === undefined || seen.has(key)) return { kind: 'skip', personId: null }
-    seen.add(key)
+    const { name, nickname, birthday } = person
     const matches = byName.get(key) ?? []
     const [only] = matches
     if (only !== undefined && matches.length === 1) {
-      const birthday = only.birthday === null ? row.birthday : null
-      const nickname = only.nickname === null ? row.nickname : null
-      return birthday === null && nickname === null
+      if (inFile.get(key)?.[0] !== person) return { kind: 'skip', personId: only.id }
+      const fillBirthday = only.birthday === null ? birthday : null
+      const fillNickname = only.nickname === null ? nickname : null
+      return fillBirthday === null && fillNickname === null
         ? { kind: 'skip', personId: only.id }
-        : { kind: 'fill', personId: only.id, nickname, birthday }
+        : { kind: 'fill', personId: only.id, nickname: fillNickname, birthday: fillBirthday }
     }
-    const twin = matches.find((p) => holds(p, row))
-    return twin === undefined ? { kind: 'add', ...row } : { kind: 'skip', personId: twin.id }
+    const twin = matches.find((p) => holds(p, person))
+    return twin === undefined
+      ? { kind: 'add', name, nickname, birthday }
+      : { kind: 'skip', personId: twin.id }
   })
 }
 

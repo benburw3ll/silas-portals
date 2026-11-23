@@ -99,4 +99,30 @@ describe('people.import', () => {
       skipped: 4,
     })
   })
+
+  it('adds two people who share a name but not a birthday; a row with no birthday still merges', async () => {
+    const rows: ImportPerson[] = [
+      { name: 'Sam Example', birthday: { month: 4, day: 15 } },
+      { name: 'Sam Example', birthday: { month: 9, day: 9 } },
+      { name: 'sam example', nickname: 'Sammy' },
+    ]
+    expect(await run(importPeople, { people: rows }, at().ctx)).toEqual({
+      added: 2,
+      filled: 0,
+      skipped: 1,
+    })
+    const now = (await everyone()).map((p) => [p.nickname, p.birthday])
+    expect(now).toHaveLength(2)
+    expect(now).toEqual(
+      expect.arrayContaining([
+        ['Sammy', { month: 4, day: 15, year: null }],
+        [null, { month: 9, day: 9, year: null }],
+      ]),
+    )
+    expect(await run(importPeople, { people: rows }, at().ctx)).toEqual({
+      added: 0,
+      filled: 0,
+      skipped: 3,
+    })
+  })
 })
