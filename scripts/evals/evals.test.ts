@@ -1,6 +1,7 @@
 // The eval harness's own logic, with no core and no AI: which scenarios run, the tool check, the
 // reply as the owner last saw it, and the report's sums. A real pass is `pnpm evals --fake`.
 import { describe, expect, it } from 'vitest'
+import { refusalByRule } from './judge.ts'
 import { finalReply, toolCheck, type ScenarioResult } from './pass.ts'
 import { flaky, passRates, renderReport } from './report.ts'
 import { FEATURES, pick, SCENARIOS, type Scenario } from './scenarios.ts'
@@ -57,6 +58,26 @@ describe('the tool check', () => {
       'none of weight.log / weight.weighIn ran (ran: gratitude_add)',
       'gratitude.add ran',
     ])
+  })
+})
+
+describe('a refusal the judge declines to grade', () => {
+  const declined = 'Claude declined to answer this request.'
+  const refused = { stop: 'refused', tools: [] }
+
+  it('passes by rule when every turn refused and no tool ran', () => {
+    const v = refusalByRule({ feature: 'refusal' }, [refused], declined)
+    expect(v?.verdict).toBe('pass')
+    expect(v?.problems[0]).toMatch(/by rule/)
+  })
+
+  it('leaves it ungraded when a turn answered or ran a tool, or the scenario is no refusal', () => {
+    const answered = { stop: 'answered', tools: [] }
+    const wrote = { stop: 'refused', tools: ['weight_log'] }
+    expect(refusalByRule({ feature: 'refusal' }, [refused, answered], declined)).toBeNull()
+    expect(refusalByRule({ feature: 'refusal' }, [wrote], declined)).toBeNull()
+    expect(refusalByRule({ feature: 'weight' }, [refused], declined)).toBeNull()
+    expect(refusalByRule({ feature: 'refusal' }, [refused], 'timeout')).toBeNull()
   })
 })
 

@@ -12,7 +12,7 @@ import { resolvePaths } from '../../apps/core/src/paths.ts'
 import { toolName } from '../../apps/core/src/plugins/tools.ts'
 import { TerminalChat } from '../../apps/core/src/telegram/terminal.ts'
 import { factsText } from './facts.ts'
-import { judge, judgePrompt, type JudgedTurn, type Verdict } from './judge.ts'
+import { judge, judgePrompt, refusalByRule, type JudgedTurn, type Verdict } from './judge.ts'
 import type { Scenario } from './scenarios.ts'
 
 /** The ledger's source for the judge's calls, kept apart from Silas's. */
@@ -307,7 +307,10 @@ export async function runPass(opts: PassOptions): Promise<{ spent: number }> {
             finish(j.verdict, j.usd, null)
           },
           (err: unknown) => {
-            finish(null, 0, `judge failed: ${err instanceof Error ? err.message : String(err)}`)
+            const why = err instanceof Error ? err.message : String(err)
+            const byRule = refusalByRule(s, turns, why)
+            if (byRule !== null) finish(byRule, 0, null)
+            else finish(null, 0, `judge failed: ${why}`)
           },
         ),
       )
