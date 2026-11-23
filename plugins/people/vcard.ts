@@ -1,12 +1,20 @@
 // Reading a contacts file (vCard, .vcf, as iCloud, Google Contacts and Android export it) in the
-// People body, so the file never leaves the PC whole: only a name, a nickname and a birthday come
-// out of a card, by type. Every other property (phone numbers, emails, addresses, notes, photos)
+// People body, so the file never leaves the PC whole: only a name, a nickname, a birthday and the
+// contact details (#1129: addresses, phones, emails, web addresses, the company and an
+// anniversary) come out of a card, by type. Every other property (notes, photos, custom fields)
 // is skipped as it is read and never decoded. Also the import's plan, shared by the body's preview
 // ("new", "fills a birthday", "already here") and `people.import` on the server, so the two can't
 // drift. Widget-safe: no Node, no React. Linear in the file's size: a large file with thousands of
 // cards and their photos reads in one pass, with no string built up line by line.
-import { Birthday, MAX_NAME_CHARS, MAX_NICKNAME_CHARS } from './contract.ts'
-import type { ImportPerson, Person } from './contract.ts'
+import {
+  Birthday,
+  MAX_DETAIL_CHARS,
+  MAX_IMPORT_DETAILS,
+  MAX_NAME_CHARS,
+  MAX_NICKNAME_CHARS,
+} from './contract.ts'
+import type { DetailKind, ImportDetail, ImportPerson, Person } from './contract.ts'
+import { detailKey, detailProblem, keptDetails, keptLabel, keptValue } from './detail-values.ts'
 import { fold } from './match.ts'
 
 /** What comes out of one card: nothing else of it, by type. */
@@ -14,6 +22,8 @@ export interface VcardPerson {
   name: string
   nickname: string | null
   birthday: Birthday | null
+  /** At most MAX_IMPORT_DETAILS, each as kept and checked, in the card's order, no repeats. */
+  details: ImportDetail[]
 }
 
 export interface VcardFile {
@@ -24,8 +34,37 @@ export interface VcardFile {
   badBirthdays: number
 }
 
+/** The properties that become a detail (#1129), and the kind each becomes. */
+const DETAIL_PROPS: ReadonlyMap<string, DetailKind> = new Map([
+  ['ADR', 'address'],
+  ['TEL', 'phone'],
+  ['EMAIL', 'email'],
+  ['URL', 'link'],
+  ['ORG', 'other'],
+  ['ANNIVERSARY', 'date'],
+])
+
 /** The only properties a card is read for. */
-const WANTED = new Set(['FN', 'N', 'NICKNAME', 'BDAY'])
+const WANTED = new Set(['FN', 'N', 'NICKNAME', 'BDAY', ...DETAIL_PROPS.keys()])
+
+/** Types that say how a value is sent or ranked, not whose it is: never a label. */
+const NOT_LABELS = new Set([
+  'pref',
+  'voice',
+  'internet',
+  'x400',
+  'postal',
+  'parcel',
+  'dom',
+  'intl',
+  'quoted-printable',
+  'base64',
+  'b',
+  '7bit',
+  '8bit',
+  'text',
+  'uri',
+])
 
 /** A year before this is a placeholder for none: Apple writes 1604, with or without X-APPLE-OMIT-YEAR. */
 const NO_YEAR_BEFORE = 1900
@@ -134,12 +173,90 @@ export function readBirthday(
   return checked.success ? checked.data : null
 }
 
-/** What one card has said so far: the first of each. */
+/** A detail's escapes undone: `\,` `\;` `\:` `\\`, and `\n` as a new line (an address keeps them). */
+const unescapeDetail = (value: string): string =>
+  value.replace(/\\(.)/gu, (_, c: string) => (c === 'n' || c === 'N' ? '\n' : c))
+
+/**
+ * A property's types, lower-cased: `TYPE=HOME`, `TYPE=work,pref`, `type="cell"`, and vCard 2.1's
+ * bare `HOME` (a parameter with no "=").
+ */
+function typesOf(params: readonly string[]): string[] {
+  const types: string[] = []
+  for (const p of params) {
+    const eq = p.indexOf('=')
+    const values =
+      eq < 0
+        ? [p]
+        : p.slice(0, eq).toUpperCase() === 'TYPE'
+          ? p
+              .slice(eq + 1)
+              .replace(/"/gu, '')
+              .split(',')
+          : []
+    for (const v of values) types.push(v.trim().toLowerCase())
+  }
+  return types
+}
+
+/** The label from a property's types: the first that says whose it is ("Home", "Work", "Cell"). */
+function labelOf(types: readonly string[]): string | null {
+  const type = types.find((t) => t !== '' && !NOT_LABELS.has(t) && !t.startsWith('x-'))
+  return type === undefined ? null : keptLabel(type.charAt(0).toUpperCase() + type.slice(1))
+}
+
+const pad = (n: number): string => String(n).padStart(2, '0')
+
+/**
+ * One detail from a property we want, or null for one that is empty, can't be read or isn't a
+ * value its kind can hold: an address's parts joined into lines, a company's parts on one line,
+ * an anniversary as YYYY-MM-DD or --MM-DD, and the rest as written, a phone's "tel:" left off.
+ */
+function readDetail(
+  name: string,
+  value: string,
+  types: readonly string[],
+  omitYear: string | null,
+  thisYear: number,
+): ImportDetail | null {
+  const kind = DETAIL_PROPS.get(name)
+  if (kind === undefined) return null
+  let text: string
+  let label = labelOf(types)
+  if (name === 'ADR') {
+    // box;extended;street;locality;region;code;country, each part maybe several values: a line each.
+    text = splitValue(value, ';')
+      .flatMap((p) => splitValue(p, ','))
+      .map(unescapeDetail)
+      .join('\n')
+  } else if (name === 'ORG') {
+    // company;unit;...: one line.
+    text = splitValue(value, ';')
+      .map((p) => unescapeDetail(p).trim())
+      .filter((p) => p !== '')
+      .join(', ')
+    label = 'Work'
+  } else if (name === 'ANNIVERSARY') {
+    const day = readBirthday(value, thisYear, omitYear)
+    if (day === null) return null
+    text = `${day.year === null ? '-' : String(day.year)}-${pad(day.month)}-${pad(day.day)}`
+    label = 'Anniversary'
+  } else {
+    text = unescapeDetail(value).replace(/^(tel|mailto):/iu, '')
+  }
+  const kept = keptValue(kind, cut(keptValue(kind, text), MAX_DETAIL_CHARS))
+  return detailProblem(kind, kept) === null ? { kind, label, value: kept } : null
+}
+
+/** What one card has said so far: the first of each, and its details in order. */
 interface Card {
   fn: string | null
   n: string | null
   nickname: string | null
   bday: { value: string; omitYear: string | null } | null
+  details: ImportDetail[]
+  /** The details' keys (detail-values.ts `detailKey`): a repeat is left out. */
+  seen: Set<string>
 }
 
 /** A property being read that we want: its lines, still folded, and how its value is encoded. */
@@ -149,6 +266,8 @@ interface Prop {
   qp: boolean
   charset: string | null
   omitYear: string | null
+  /** Its types, lower-cased, for a detail's label. */
+  types: string[]
 }
 
 function nameOf(card: Card): string {
@@ -166,10 +285,12 @@ function nameOf(card: Card): string {
 
 /**
  * The people in a contacts file: each card's name (FN, else one built from N), its first
- * nickname and its birthday, trimmed and cut to the contract's limits so every one passes
- * `ImportPerson`. Lines are unfolded and QUOTED-PRINTABLE values decoded; nothing else of a card
- * is read. A card with no name is left out and counted; a birthday that can't be read, is an
- * impossible day or a year after `thisYear` is left off and counted.
+ * nickname, its birthday and its details (ADR, TEL, EMAIL, URL, ORG and ANNIVERSARY, labelled by
+ * their types, at most MAX_IMPORT_DETAILS), trimmed and cut to the contract's limits so every one
+ * passes `ImportPerson`. Lines are unfolded and QUOTED-PRINTABLE values decoded; nothing else of a
+ * card is read. A card with no name is left out and counted; a birthday that can't be read, is an
+ * impossible day or a year after `thisYear` is left off and counted. A detail its kind can't hold
+ * (an email with no @, an anniversary that can't be read) and a repeat are left out.
  */
 export function parseVcards(text: string, thisYear: number): VcardFile {
   const file: VcardFile = { people: [], noName: 0, badBirthdays: 0 }
@@ -188,7 +309,12 @@ export function parseVcards(text: string, thisYear: number): VcardFile {
     const nickname = c.nickname === null ? '' : cut(oneLine(c.nickname), MAX_NICKNAME_CHARS)
     const birthday = c.bday === null ? null : readBirthday(c.bday.value, thisYear, c.bday.omitYear)
     if (c.bday !== null && birthday === null) file.badBirthdays++
-    file.people.push({ name, nickname: nickname === '' ? null : nickname, birthday })
+    file.people.push({
+      name,
+      nickname: nickname === '' ? null : nickname,
+      birthday,
+      details: c.details,
+    })
   }
 
   const endProp = (p: Prop) => {
@@ -204,6 +330,13 @@ export function parseVcards(text: string, thisYear: number): VcardFile {
       if (first !== undefined) card.nickname = first
     } else if (p.name === 'BDAY' && card.bday === null) {
       card.bday = { value, omitYear: p.omitYear }
+    } else if (card.details.length < MAX_IMPORT_DETAILS) {
+      const detail = readDetail(p.name, value, p.types, p.omitYear, thisYear)
+      const key = detail === null ? '' : detailKey(detail.kind, detail.value)
+      if (detail !== null && !card.seen.has(key)) {
+        card.seen.add(key)
+        card.details.push(detail)
+      }
     }
   }
 
@@ -234,7 +367,9 @@ export function parseVcards(text: string, thisYear: number): VcardFile {
     const value = line.slice(colon + 1)
     if (name === 'BEGIN' && value.trim().toUpperCase() === 'VCARD') {
       depth++
-      if (depth === 1) card = { fn: null, n: null, nickname: null, bday: null }
+      if (depth === 1) {
+        card = { fn: null, n: null, nickname: null, bday: null, details: [], seen: new Set() }
+      }
       continue
     }
     if (name === 'END' && value.trim().toUpperCase() === 'VCARD') {
@@ -254,6 +389,7 @@ export function parseVcards(text: string, thisYear: number): VcardFile {
       qp,
       charset: params.get('CHARSET') ?? null,
       omitYear: params.get('X-APPLE-OMIT-YEAR') ?? null,
+      types: DETAIL_PROPS.has(name) ? typesOf(rawParams) : [],
     }
   }
   if (prop !== null) endProp(prop)
@@ -267,17 +403,34 @@ export function parseVcards(text: string, thisYear: number): VcardFile {
 /** What the plan reads of a person already here. */
 export type KnownPerson = Pick<Person, 'id' | 'name' | 'nickname' | 'birthday'>
 
-/** What one row of an import does, row for row. */
+/**
+ * What one row of an import does, row for row. Each carries the details the file brings for its
+ * person (#1129), the rows of one person merged and their repeats left out: a person new to the
+ * portal gets them all, and one already here gets those they have none of the same kind and value
+ * (the server knows which; the plan doesn't). A row that speaks for nobody here carries none.
+ */
 export type ImportStep =
   /** A person new to the portal, with what the file had (null for none). */
-  | { kind: 'add'; name: string; nickname: string | null; birthday: Birthday | null }
+  | {
+      kind: 'add'
+      name: string
+      nickname: string | null
+      birthday: Birthday | null
+      details: ImportDetail[]
+    }
   /** Fills what the one person by that name lacks: null leaves that field as it is. */
-  | { kind: 'fill'; personId: string; nickname: string | null; birthday: Birthday | null }
+  | {
+      kind: 'fill'
+      personId: string
+      nickname: string | null
+      birthday: Birthday | null
+      details: ImportDetail[]
+    }
   /**
-   * Changes nothing: the person has it all already, or has their own (never overwritten). The
+   * Changes no field: the person has them all already, or has their own (never overwritten). The
    * person's id, or null for a name an earlier row of the same import already speaks for.
    */
-  | { kind: 'skip'; personId: string | null }
+  | { kind: 'skip'; personId: string | null; details: ImportDetail[] }
 
 /** How names are compared: case, spacing and accents aside. */
 const nameKey = (name: string): string => fold(name).replace(/\s+/gu, '')
@@ -306,8 +459,9 @@ const holds = (p: KnownPerson, row: { nickname: string | null; birthday: Birthda
  * the same name are one person unless their birthdays differ in the month or the day: the first
  * row speaks for that person, later ones only fill what it lacks and are skipped. A row whose
  * birthday differs is another person, planned on its own: added like any other, but skipped when
- * the name is exactly one person's here (that person is the first row's, never overwritten). The
- * body plans the ticked rows to label them as the server will.
+ * the name is exactly one person's here (that person is the first row's, never overwritten). Each
+ * step carries its person's details from every row (ImportStep), checked as people.setDetail
+ * checks them. The body plans the ticked rows to label them as the server will.
  */
 export function planImport(
   known: readonly KnownPerson[],
@@ -326,11 +480,22 @@ export function planImport(
     name: string
     nickname: string | null
     birthday: Birthday | null
+    /** Every row's details, checked, with no repeats. */
+    details: ImportDetail[]
+    seen: Set<string>
     /** The row that speaks for them. */
     first: number
   }
   const clash = (a: Birthday | null, b: Birthday | null) =>
     a !== null && b !== null && (a.month !== b.month || a.day !== b.day)
+  const take = (p: FilePerson, details: ImportPerson['details']) => {
+    for (const d of keptDetails(details, MAX_IMPORT_DETAILS)) {
+      const key = detailKey(d.kind, d.value)
+      if (p.seen.has(key)) continue
+      p.seen.add(key)
+      p.details.push(d)
+    }
+  }
   const inFile = new Map<string, FilePerson[]>()
   const ofRow = rows.map((r, i): FilePerson => {
     const key = nameKey(r.name)
@@ -341,32 +506,48 @@ export function planImport(
     if (same !== undefined) {
       same.nickname ??= nickname
       same.birthday ??= birthday
+      take(same, r.details)
       return same
     }
-    const fresh = { name: oneLine(r.name), nickname, birthday, first: i }
+    const fresh: FilePerson = {
+      name: oneLine(r.name),
+      nickname,
+      birthday,
+      details: [],
+      seen: new Set(),
+      first: i,
+    }
+    take(fresh, r.details)
     inFile.set(key, [...list, fresh])
     return fresh
   })
 
   return rows.map((r, i): ImportStep => {
     const person = ofRow[i]
-    if (person?.first !== i) return { kind: 'skip', personId: null }
+    if (person?.first !== i) return { kind: 'skip', personId: null, details: [] }
     const key = nameKey(r.name)
-    const { name, nickname, birthday } = person
+    const { name, nickname, birthday, details } = person
     const matches = byName.get(key) ?? []
     const [only] = matches
     if (only !== undefined && matches.length === 1) {
-      if (inFile.get(key)?.[0] !== person) return { kind: 'skip', personId: only.id }
+      // Another person of the file by that name: the one here is the first's, never theirs.
+      if (inFile.get(key)?.[0] !== person) return { kind: 'skip', personId: only.id, details: [] }
       const fillBirthday = only.birthday === null ? birthday : null
       const fillNickname = only.nickname === null ? nickname : null
       return fillBirthday === null && fillNickname === null
-        ? { kind: 'skip', personId: only.id }
-        : { kind: 'fill', personId: only.id, nickname: fillNickname, birthday: fillBirthday }
+        ? { kind: 'skip', personId: only.id, details }
+        : {
+            kind: 'fill',
+            personId: only.id,
+            nickname: fillNickname,
+            birthday: fillBirthday,
+            details,
+          }
     }
     const twin = matches.find((p) => holds(p, person))
     return twin === undefined
-      ? { kind: 'add', name, nickname, birthday }
-      : { kind: 'skip', personId: twin.id }
+      ? { kind: 'add', name, nickname, birthday, details }
+      : { kind: 'skip', personId: twin.id, details }
   })
 }
 

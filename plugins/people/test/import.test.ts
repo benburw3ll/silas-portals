@@ -6,7 +6,7 @@ import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
-import { add, importPeople, list, type ImportPerson } from '../contract.ts'
+import { add, get, importPeople, list, setDetail, type ImportPerson } from '../contract.ts'
 import plugin from '../server/index.ts'
 
 let db: PluginDb
@@ -123,6 +123,108 @@ describe('people.import', () => {
       added: 0,
       filled: 0,
       skipped: 3,
+    })
+  })
+})
+
+describe("people.import's details (#1129)", () => {
+  const detailsOf = async (id: string) =>
+    (await run(get, { id }, at().ctx)).details.map((d) => [d.kind, d.label, d.value])
+
+  it('adds a new person with their details; the same file again adds no duplicate', async () => {
+    const rows: ImportPerson[] = [
+      {
+        name: 'Person A',
+        details: [
+          { kind: 'phone', label: 'Cell', value: '555-0100' },
+          { kind: 'email', value: 'a@example.invalid' },
+          { kind: 'address', label: 'Home', value: '1 Example Street\nExampletown' },
+        ],
+      },
+      // The same person again in the file: their new detail joins, their repeat doesn't.
+      {
+        name: 'person a',
+        details: [
+          { kind: 'phone', value: '555 0100' },
+          { kind: 'date', label: 'Anniversary', value: '--06-12' },
+        ],
+      },
+    ]
+    expect(await run(importPeople, { people: rows }, at().ctx)).toEqual({
+      added: 1,
+      filled: 0,
+      skipped: 1,
+    })
+    const [a] = await everyone()
+    const first = await detailsOf(a?.id ?? '')
+    expect(first).toEqual([
+      ['address', 'Home', '1 Example Street\nExampletown'],
+      ['phone', 'Cell', '555-0100'],
+      ['email', null, 'a@example.invalid'],
+      ['date', 'Anniversary', '--06-12'],
+    ])
+
+    // Again, the values written another way: case, spacing and a phone's punctuation aside.
+    const again: ImportPerson[] = [
+      {
+        name: 'Person A',
+        details: [
+          { kind: 'phone', label: 'Home', value: '(555) 0100' },
+          { kind: 'email', value: 'A@Example.INVALID' },
+          { kind: 'address', value: '1 example street\nExampletown ' },
+        ],
+      },
+    ]
+    for (const people of [rows, again]) {
+      expect(await run(importPeople, { people }, at().ctx)).toEqual({
+        added: 0,
+        filled: 0,
+        skipped: people.length,
+      })
+    }
+    expect(await detailsOf(a?.id ?? '')).toEqual(first)
+  })
+
+  it('a person here keeps every detail they had, gains only the new ones, and counts as filled', async () => {
+    const { ctx } = at()
+    const a = await run(add, { name: 'Person A', birthday: { month: 4, day: 15 } }, ctx)
+    await run(setDetail, { personId: a.id, kind: 'phone', label: 'Work', value: '555-0100' }, ctx)
+    await run(setDetail, { personId: a.id, kind: 'other', value: 'Met at the example club' }, ctx)
+    const b = await run(add, { name: 'Person B' }, ctx)
+    await run(setDetail, { personId: b.id, kind: 'email', value: 'b@example.invalid' }, ctx)
+
+    const rows: ImportPerson[] = [
+      // Nothing to fill but a new email: filled, its phone kept as the owner labelled it.
+      {
+        name: 'Person A',
+        birthday: { month: 4, day: 15 },
+        details: [
+          { kind: 'phone', label: 'Cell', value: '555 0100' },
+          { kind: 'email', label: 'Home', value: 'a@example.invalid' },
+        ],
+      },
+      // A birthday to fill, and a detail they have already.
+      {
+        name: 'Person B',
+        birthday: { month: 1, day: 2 },
+        details: [{ kind: 'email', value: 'B@example.invalid' }],
+      },
+    ]
+    expect(await run(importPeople, { people: rows }, at().ctx)).toEqual({
+      added: 0,
+      filled: 2,
+      skipped: 0,
+    })
+    expect(await detailsOf(a.id)).toEqual([
+      ['phone', 'Work', '555-0100'],
+      ['email', 'Home', 'a@example.invalid'],
+      ['other', null, 'Met at the example club'],
+    ])
+    expect(await detailsOf(b.id)).toEqual([['email', null, 'b@example.invalid']])
+    expect(await run(importPeople, { people: rows }, at().ctx)).toEqual({
+      added: 0,
+      filled: 0,
+      skipped: 2,
     })
   })
 })

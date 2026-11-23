@@ -1,11 +1,12 @@
-// A contact detail's value (#1126): the one shape it is kept in and what each kind needs.
-// people.setDetail uses these, and the card's form may too, so a detail is checked one way
-// wherever it comes from. Widget-safe: no Node, no React.
+// A contact detail's value (#1126): the one shape it is kept in, what each kind needs, and when two
+// are the same. people.setDetail, the import's plan (vcard.ts, #1129) and the server's import all
+// use these, so a detail is checked one way wherever it comes from. Widget-safe: no Node, no React.
 import {
   DETAIL_KINDS,
   MAX_DETAIL_CHARS,
   MAX_DETAIL_LABEL_CHARS,
   type DetailKind,
+  type ImportDetail,
 } from './contract.ts'
 
 const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const
@@ -71,4 +72,36 @@ export function detailProblem(kind: DetailKind, value: string): string | null {
 export const kindOrder = (kind: string): number => {
   const at = DETAIL_KINDS.findIndex((k) => k === kind)
   return at < 0 ? DETAIL_KINDS.length : at
+}
+
+/**
+ * When two details are the same: the same kind and value, case and spacing aside, and a phone by
+ * its digits alone ("555 0100" is "555-0100").
+ */
+export function detailKey(kind: string, value: string): string {
+  const folded = oneLine(value).toLowerCase()
+  if (kind !== 'phone') return `${kind}:${folded}`
+  const digits = value.replace(/\D/gu, '')
+  return `phone:${digits === '' ? folded : digits}`
+}
+
+/**
+ * Details from a contacts file as an import keeps them: each value and label as kept, the ones
+ * their kind can't hold and the repeats left out, at most `max`, in their order.
+ */
+export function keptDetails(
+  details: readonly ImportDetail[] | undefined,
+  max: number,
+): ImportDetail[] {
+  const kept: ImportDetail[] = []
+  const seen = new Set<string>()
+  for (const d of details ?? []) {
+    if (kept.length >= max) break
+    const value = keptValue(d.kind, d.value)
+    const key = detailKey(d.kind, value)
+    if (detailProblem(d.kind, value) !== null || seen.has(key)) continue
+    seen.add(key)
+    kept.push({ kind: d.kind, label: keptLabel(d.label), value })
+  }
+  return kept
 }

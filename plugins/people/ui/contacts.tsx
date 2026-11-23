@@ -73,7 +73,7 @@ export function previewOf(
   const steps = planImport(known, ordered)
   const rows = ordered.map((person, i): Row => ({
     person,
-    step: steps[i] ?? { kind: 'skip', personId: null },
+    step: steps[i] ?? { kind: 'skip', personId: null, details: [] },
   }))
   return {
     rows,
