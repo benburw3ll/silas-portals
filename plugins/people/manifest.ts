@@ -6,15 +6,36 @@ export const manifest = defineManifest({
   version: '0.1.0',
   description: 'The people the owner knows, their birthdays and notes.',
   apiVersion: SDK_API_VERSION,
-  // Words besides the name that mean this portal, such as 'lamp' or 'scene': a message with one
-  // of them gets this portal's tools. Words from the owner's data come from definePlugin's terms.
-  keywords: [],
-  // Its face in the desktop scene (#388): the orb's glyph (lamp, door, dish, scale, band, frame,
-  // chain, jar, hourglass or generic) and its glance views, each { id, label, shape } with shape
-  // line, still, graph or due and a payload from definePlugin's `glance` hook. With a widget it
-  // already has the free `line` view, from its state and daily line.
+  // Generic words that mean this portal (#140). The owner's people and circles are its terms.
+  keywords: [
+    'people',
+    'person',
+    'birthday',
+    'birthdays',
+    'bday',
+    'name',
+    'friend',
+    'friends',
+    'family',
+    'neighbour',
+    'neighbor',
+    'coworker',
+  ],
   scene: { glyph: 'generic' },
-  // The portal master (ADR-0025): what it knows, wants, watches, nudges, may do and learns. Wants
-  // default to no goal, nudges and automations ship off, and a write ships as ask, never auto.
-  master: defineMaster({}),
+  // The portal master (ADR-0025): no wants or nudges yet. Reads are auto and writes ask, the
+  // defaults; the deletes are listed to say so.
+  master: defineMaster({
+    knows: {
+      catalog: [
+        'The people the owner knows: name, nickname, circle and how they know them',
+        'Birthdays: the month and day, and the year when known',
+        'Dated notes about each person, some marked as gift ideas',
+      ],
+    },
+    may: {
+      'people.remove': 'ask',
+      'people.removeNote': 'ask',
+      'people.removeCircle': 'ask',
+    },
+  }),
 })

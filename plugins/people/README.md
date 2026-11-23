@@ -1,11 +1,66 @@
-# people
+# People
 
-The people the owner knows, their birthdays and notes.
+The people the owner knows: the circle each is in, how the owner knows them, their birthday (a month and a day, the year only when known) and dated notes, so a name or a detail comes back months later. A person is found by any word the owner remembers, not only by name. Nothing to connect: the portal is `ready` on an empty home. There is no AI anywhere in it; Silas's own turn is the only AI, under the caps.
 
-- **Actions:** `people.status`, the current state, and `people.add`, which adds one for today.
-- **Events:** `people.updated` (retained), sent when it changes, for the widget. Named events (ADR-0026), for other portals, automations and nudges:
-  - `people.added` (not retained), when one is added for today: `{ day, count, at }`, today's date, its new count and when.
-- **Jobs:** `people.refresh`, every 15 minutes.
-- **Telegram:** `/people` shows the status.
-- **Widget:** `ui/index.tsx`, in the panel family.
-- **Data:** where it comes from. Its table: `people_days`, one row per day with that day's count (sensitivity: `general`).
+## Data
+
+Every table follows ADR-0020: UUIDv7 text ids, UTC ISO times, `created_at` and `updated_at` on each.
+
+| Table            | Sensitivity | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ---------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `people_people`  | `general`   | One row per person: `name` (not unique: two people may share one), `nickname`, `circle_id` (null for no circle), `how_met` (where and how the owner knows them), `met_on` (a day), `birthday_month` and `birthday_day` (both set or both null, the day checked against the month, 29 February allowed), `birth_year` (only with a birthday), `remind` (default on: whether the birthday is in the texts), `source` (`widget`, `silas`, `telegram`, `import`), `archived_at` (kept, hidden, never in a text). |
+| `people_circles` | `general`   | How the owner groups people (Family, Friends, Work): `name`, `name_key` (the name's words in lower case, unique, so "Family" and "family" are one circle) and `sort`. A person is in one circle or none.                                                                                                                                                                                                                                                                                                     |
+| `people_notes`   | `general`   | Dated notes about one person: `person_id`, `text`, `kind` (`note`, or `gift` for a gift idea) and `day` (the owner's day it was written). Deleted with the person.                                                                                                                                                                                                                                                                                                                                           |
+
+A birthday in the contract is `{ month, day, year }` with `year` null when it isn't known, or null: never a date with an invented year.
+
+## Actions
+
+Reads (`may: auto`):
+
+- `people.find` `{ query, archived }`: up to 10 people whose name, nickname, circle, how the owner knows them or a note has the query's words (each word the start of a word, in any order, case and accents ignored), name and nickname hits first; each hit says where it matched, with the matching note as a snippet. For "what was the name of…" questions.
+- `people.get` `{ id }`: one person with their notes, newest first (at most 50), and how many notes they have.
+- `people.list` `{ circle, archived }`: everyone by name without their notes, or only one circle's people; archived people only when asked. Answers the owner's day too.
+- `people.upcoming` `{ days }`: the birthdays in the next `days` (30 unless asked), today first, with the age turned only when the year is known; a 29 February birthday falls on 28 February in a year without one. Archived people are left out.
+- `people.circles`: the circles in the owner's order with how many people each holds, and how many are in no circle.
+
+Writes (`may: ask`, the default, so Silas shows what it will save and waits for the owner's OK):
+
+- `people.add` `{ name, nickname, circle, howMet, metOn, birthday, note }`: adds a person; only the name is needed. A circle name that is no circle yet makes it. Answers the person.
+- `people.update` `{ id, name, nickname, circle, howMet, metOn, birthday, remind, archived }`: changes what it names; null clears a field. Answers the person.
+- `people.note` `{ personId, text, gift }`: saves a dated note, or a gift idea.
+- `people.removeNote` `{ noteId }`: deletes one note.
+- `people.remove` `{ id }`: deletes the person and every note about them; answers how many notes went.
+- `people.setCircle` `{ id, name }`: makes a circle, or renames one; a name another circle has is refused.
+- `people.removeCircle` `{ id }`: deletes a circle; its people stay, in no circle.
+- `people.import` `{ people }` (not a tool, not for automations): adds the people the owner ticked from a contacts file read in the body, names, nicknames and birthdays only.
+
+The deletes (`people.remove`, `people.removeNote`, `people.removeCircle`) are listed in the portal master's `may` as `ask`. When one waits for the owner's OK, it shows the person's name, the note or the circle it names.
+
+## Events
+
+- `people.updated` (retained): `{ at }`, when a person, a note or a circle changes, for the widget; core asks for the terms again on it.
+- Named events (ADR-0026), ids, switches, enums and times only, never a name or a note:
+  - `people.added` (not retained): `{ personId, hasBirthday, source, at }`, when a person is added.
+  - `people.noted` (not retained): `{ personId, noteId, kind, at }`, when a note is saved (`kind` is `note` or `gift`).
+
+## Telegram
+
+`/people` (no AI) comes in the same pull request as this portal: `/people` answers today's birthdays and the next three within 30 days, one line each; `/people <words>` answers up to five people the search finds, each with their circle and how the owner knows them; `/people add <name>, <how you know them>` adds one (the part after the first comma is how the owner knows them). Nothing found says so in one line.
+
+## Portal master
+
+- **Knows:** the people the owner knows (name, nickname, circle and how they know them), birthdays (the month and day, and the year when known), and dated notes about each person, some marked as gift ideas. Its daily line: "Birthday today: <name> (turns <n>)", else "Next birthday: <name> in <n> days" within 30 days, else none.
+- **May:** reads are `auto`, writes `ask`; nothing ships `auto`.
+- No wants, nudges or automations: nothing in the portal talks first.
+
+## Being found
+
+A message reaches People's tools through its name, the manifest's `keywords` (`people`, `person`, `birthday`, `birthdays`, `bday`, `name`, `friend`, `friends`, `family`, `neighbour`, `neighbor`, `coworker`) and its terms: every person's name and nickname and every circle's name, so "when is Person A's birthday" and "who is in the Climbing circle" find it.
+
+## Boundaries
+
+- No phone numbers, emails, addresses or photos of people. Nothing is synced or sent anywhere.
+- Nothing is on by default, and every write ships as `ask`.
+- Logs hold ids and counts, never a name, a how-met or a note.
+- Tests use invented people only ("Person A", "Café Example").
