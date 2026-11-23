@@ -258,8 +258,17 @@ const foldButton: CSSProperties = {
 }
 
 /** A fold: one line with a count, closed until pressed. */
-export function Fold(props: { label: string; count?: number; children: () => ReactNode }) {
-  const [open, setOpen] = useState(false)
+export function Fold(props: {
+  label: string
+  count?: number
+  /** Set with `onToggle` when something else opens the fold too; closed and its own otherwise. */
+  open?: boolean
+  onToggle?: (open: boolean) => void
+  children: () => ReactNode
+}) {
+  const [own, setOwn] = useState(false)
+  const open = props.open ?? own
+  const setOpen = props.onToggle ?? setOwn
   const ring = useFocusRing()
   return (
     <section aria-label={props.label} style={stack(6)} data-fold={props.label}>

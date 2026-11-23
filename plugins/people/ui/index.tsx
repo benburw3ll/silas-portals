@@ -1,6 +1,7 @@
 // People's body (#1007). The screens are in docs/design/people.md. In the pane: the search at
-// the top, then adding a person by name, Coming up and Everyone; while the owner types, the hits
-// take the place of all three. A person's card opens in place of the list, with Back. On the
+// the top, then adding a person by name, Coming up, Everyone and the Import contacts fold (#1008,
+// ui/contacts.tsx), which the empty home opens too; while the owner types, the hits take the
+// place of all of them. A person's card opens in place of the list, with Back. On the
 // portal's page two columns: the same list on the left; on the right the open card (the first
 // coming-up person when none is open) and every birthday by month under it.
 // Every day comes from the server's own (`today` in people.list and people.upcoming), never this
@@ -13,14 +14,26 @@ import { nextSubtitle, YEAR_DAYS } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { AddPerson } from './add.tsx'
 import { ComingUp } from './coming.tsx'
+import { ImportContacts } from './contacts.tsx'
 import { Everyone } from './everyone.tsx'
 import { PersonView } from './person.tsx'
-import { muted, stack, useCircles, useComing, usePeople } from './pieces.tsx'
+import { Fold, muted, stack, useCircles, useComing, usePeople } from './pieces.tsx'
 import { SearchBox, SearchResults, useSearch } from './search.tsx'
 import { ComingTile } from './tile.tsx'
 import { YearByMonth } from './year.tsx'
 
-export const EMPTY_HOME = 'No one here yet. Add a person by name; the rest can wait.'
+export const EMPTY_HOME = 'No one here yet. Add a person by name (the rest can wait),'
+/** The empty home's way to the import: the end of its sentence, as a button. */
+export const EMPTY_HOME_IMPORT = 'or bring birthdays in from a contacts file'
+
+/** A button that reads as the words of a sentence. */
+const linkButton: CSSProperties = {
+  all: 'unset',
+  cursor: 'pointer',
+  color: 'var(--wb-text)',
+  textDecoration: 'underline',
+  textUnderlineOffset: 2,
+}
 
 const columns: CSSProperties = {
   display: 'grid',
@@ -38,6 +51,7 @@ export default function Widget() {
   const circlesQ = useCircles()
   const [open, setOpen] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+  const [importing, setImporting] = useState(false)
   const data = peopleQ.data
   const everyone = data?.people ?? []
   const search = useSearch(everyone, query)
@@ -88,7 +102,19 @@ export default function Widget() {
         <div style={searching ? { display: 'none' } : stack(20)}>
           <AddPerson circles={circles} today={today} />
           {everyone.length === 0 ? (
-            <p style={muted}>{EMPTY_HOME}</p>
+            <p style={muted} data-empty-home="">
+              {EMPTY_HOME}{' '}
+              <button
+                type="button"
+                style={linkButton}
+                onClick={() => {
+                  setImporting(true)
+                }}
+              >
+                {EMPTY_HOME_IMPORT}
+              </button>
+              .
+            </p>
           ) : (
             <>
               {comingQ.data !== undefined && (
@@ -101,6 +127,10 @@ export default function Widget() {
               <Everyone people={everyone} circles={circles} onOpen={setOpen} />
             </>
           )}
+          {/* In the same place with or without people, so a finished import keeps its line. */}
+          <Fold label="Import contacts" open={importing} onToggle={setImporting}>
+            {() => <ImportContacts known={everyone} today={today} />}
+          </Fold>
         </div>
       </div>
     )

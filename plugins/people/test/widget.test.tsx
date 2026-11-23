@@ -23,7 +23,7 @@ import {
   type UpcomingBirthday,
 } from '../contract.ts'
 import type { PersonViewProps } from '../ui/person.tsx'
-import Widget, { cards, EMPTY_HOME } from '../ui/index.tsx'
+import Widget, { cards, EMPTY_HOME, EMPTY_HOME_IMPORT } from '../ui/index.tsx'
 
 // The card says whose it is, with Back when it has one.
 vi.mock('../ui/person.tsx', async () => {
@@ -268,8 +268,11 @@ describe("People's body", () => {
   })
 
   it('says the empty home in one line, with the add row and no search', async () => {
-    show(coreWith([]))
-    expect(await screen.findByText(EMPTY_HOME)).toBeTruthy()
+    const { container } = show(coreWith([]))
+    await screen.findByRole('button', { name: EMPTY_HOME_IMPORT })
+    expect(container.querySelector('[data-empty-home]')?.textContent).toBe(
+      `${EMPTY_HOME} ${EMPTY_HOME_IMPORT}.`,
+    )
     expect(screen.getByRole('form', { name: 'Add a person' })).toBeTruthy()
     expect(screen.queryByRole('searchbox')).toBeNull()
     expect(screen.getByText('No birthdays yet')).toBeTruthy()
