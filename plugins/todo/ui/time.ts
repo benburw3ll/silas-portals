@@ -72,6 +72,22 @@ export const dateWords = (day: string): string =>
     Date.parse(`${day}${MIDDAY}`),
   )
 
+/** "Mon", in the screen's own words; a day key read in UTC, so no zone moves it. */
+export const weekdayWords = (day: string): string =>
+  new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' }).format(
+    Date.parse(`${day}${MIDDAY}`),
+  )
+
+/**
+ * The day header's two parts, so the weekday shows on every day: the name ("Today", "Wednesday")
+ * and the line beside it. Today, tomorrow and yesterday name the weekday on that line ("Sun, Nov
+ * 22"); any other day's name is its weekday already, so its line is the date alone ("Nov 25").
+ */
+export function dayHeader(day: string, today: string): { name: string; weekday: string | null } {
+  const near = day === today || day === addDays(today, 1) || day === addDays(today, -1)
+  return { name: dayName(day, today), weekday: near ? weekdayWords(day) : null }
+}
+
 /**
  * Today's list from the board, in the board's order: the open tasks planned for today or before
  * (the earlier ones are carried) and the ones done today (ADR-0055).

@@ -60,7 +60,10 @@ export function useClock(): number {
   return now
 }
 
-/** The body's own width, from its box; 0 until measured (and where there is no ResizeObserver). */
+/**
+ * An element's own width (the body's, a row's moves'), from its box; 0 until measured (and where
+ * there is no ResizeObserver).
+ */
 export function useWidth(): [number, (el: HTMLElement | null) => void] {
   const [width, setWidth] = useState(0)
   const observer = useRef<ResizeObserver | null>(null)

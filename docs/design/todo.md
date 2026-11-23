@@ -146,7 +146,7 @@ A thing to buy is not a task: it has no timer, no area and no place in the rotat
 A room (ADR-0055 point 8, #1097) is where a task is, beside its category: the category is the kind of work and carries the colour, so a task keeps both. Rooms are the owner's data, kept in the home, and set up once.
 
 - **Set up once:** the body's **Rooms** fold, closed by default, opens on one box, a room per line, and **Save rooms** (`todo.setRooms`); Silas can take the list too. Nothing else makes a room: a task given a name that is not one is refused, so the list stays the owner's. **Edit rooms** opens the same box; the body never pushes it.
-- **By room:** the fold groups every open task by room in the owner's order, "No room" last, with the day's own rows. A row's moves get a **Room** select once rooms exist. Silas answers "what's left in Example Room?" from `todo.rooms`.
+- **By room:** the fold groups every open task by room in the owner's order, "No room" last, with the day's own rows; "No room" shows its count and keeps its rows behind a **Show**, since they are the rest of the list the day and the Backlog show already (#1111). A row's moves get a **Room** select once rooms exist. Silas answers "what's left in Example Room?" from `todo.rooms`.
 - **Quiet:** a room with nothing done in it for the owner's `roomQuietDays` (14) is quiet, counted from the later of its last done task and the day it was set up. The fold says so in one muted line, "Nothing done in 16 days": never red, never a count of what was missed.
 - **The cue** (`todo.quietRoom`) ships off. Once the owner turns it on, the daily job names one room a day at most, the quietest, and each room once per quiet spell; a task done there ends it.
 

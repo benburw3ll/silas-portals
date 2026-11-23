@@ -137,7 +137,14 @@ describe('the Rooms fold', () => {
         .map((li) => li.getAttribute('data-task'))
     expect(rowsOf('Example Room')).toEqual(['t1', 't3'])
     expect(rowsOf('Example Hall')).toEqual(['t2'])
+    // "No room" is the rest of the list, shown above already: its count, its rows one press away.
+    const loose = within(fold).getByRole('region', { name: 'No room' })
+    expect(within(loose).queryAllByRole('listitem')).toHaveLength(0)
+    fireEvent.click(within(loose).getByRole('button', { name: 'Show the tasks in no room' }))
     expect(rowsOf('No room')).toEqual(['t4'])
+    fireEvent.click(within(loose).getByRole('button', { name: 'Hide the tasks in no room' }))
+    expect(within(loose).queryAllByRole('listitem')).toHaveLength(0)
+    fireEvent.click(within(loose).getByRole('button', { name: 'Show the tasks in no room' }))
     // A room mixes days: a row not on today says where it is; today's rows say nothing.
     expect(
       within(fold)
