@@ -1,9 +1,11 @@
-// A person's card: everything kept about one person, their notes and gift ideas, with Edit,
-// Archive and Delete. It opens in place of the list in the pane, and beside it on the wide page.
+// A person's card: the person first (#1128), in order the name and nickname, the circle and how
+// the owner knows them, their details by kind (ui/details.tsx), the birthday as one row, then
+// their plain notes; with Gift ideas (from the notes, on a press only), Edit, Archive and Delete.
+// It opens in place of the list in the pane, and beside it on the wide page.
 // docs/design/people.md has the words; every day and age comes from dates.ts.
 import { useAction, useQuery } from '@silas/sdk/react'
 import type { ActionContract } from '@silas/sdk'
-import { Button, Card, Chip, Num, Toggle } from '@silas/ui'
+import { Button, Card, Num, Toggle } from '@silas/ui'
 import {
   useEffect,
   useId,
@@ -18,12 +20,15 @@ import {
   circles,
   find,
   get,
+  giftIdeas,
   list,
   MAX_NAME_CHARS,
   MAX_NOTE_CHARS,
   note,
   remove,
+  removeDetail,
   removeNote,
+  setDetail,
   upcoming,
   update,
   updated,
@@ -46,6 +51,13 @@ import {
   secondary,
   stack,
 } from './card-look.ts'
+import {
+  detailChanges,
+  detailDraftOf,
+  DetailFields,
+  DetailsCard,
+  type DetailDraft,
+} from './details.tsx'
 import { draftOf, draftPatch, PersonFields, type PersonDraft } from './fields.tsx'
 
 export interface PersonViewProps {
@@ -71,7 +83,7 @@ export function deleteQuestion(name: string, notes: number): string {
 }
 
 /**
- * "15 Apr · turns 31 in 144 days" with a year, "15 Apr" without one: never an age without a year.
+ * "15 Apr, turns 31 in 144 days" with a year, "15 Apr" without one: never an age without a year.
  * The day, the age and the days in the number face.
  */
 export function BirthdayLine({ birthday, today }: { birthday: Birthday; today: string }) {
@@ -79,11 +91,11 @@ export function BirthdayLine({ birthday, today }: { birthday: Birthday; today: s
   const age = turns(birthday, on)
   const n = daysBetween(today, on)
   return (
-    <p data-birthday-line="" style={{ margin: 0, fontSize: 13, color: 'var(--wb-text)' }}>
+    <span data-birthday-line="">
       <Num>{birthdayLabel(birthday)}</Num>
       {age !== null && (
         <>
-          {' · turns '}
+          {', turns '}
           <Num>{age}</Num>
           {n === 0 ? (
             ' today'
@@ -96,7 +108,7 @@ export function BirthdayLine({ birthday, today }: { birthday: Birthday; today: s
           )}
         </>
       )}
-    </p>
+    </span>
   )
 }
 
@@ -197,6 +209,8 @@ function Loaded(props: {
 }) {
   const { p, today, mode, setMode } = props
   const archiving = useChange(update)
+  // Asked on a press only, never on open; nothing is saved.
+  const ideas = useAction(giftIdeas)
   const archived = p.archivedAt !== null
   const headingId = useId()
   return (
@@ -205,6 +219,18 @@ function Loaded(props: {
         {props.back}
         {mode === 'view' && (
           <div style={{ ...row, gap: 2, marginLeft: 'auto' }}>
+            {p.noteCount > 0 && (
+              <Button
+                style={quiet}
+                disabled={ideas.isPending}
+                title="Gift ideas from their notes"
+                onClick={() => {
+                  ideas.mutate({ personId: p.id })
+                }}
+              >
+                Gift ideas
+              </Button>
+            )}
             <Button
               style={quiet}
               onClick={() => {
@@ -243,6 +269,16 @@ function Loaded(props: {
           {messageOf(archiving.error)}
         </p>
       )}
+      {mode === 'view' && !ideas.isIdle && (
+        <GiftIdeas
+          pending={ideas.isPending}
+          answer={ideas.data}
+          error={ideas.error}
+          onHide={() => {
+            ideas.reset()
+          }}
+        />
+      )}
       {mode === 'confirm' && (
         <ConfirmDelete
           p={p}
@@ -262,11 +298,18 @@ function Loaded(props: {
           }}
         />
       ) : (
-        <Facts p={p} headingId={headingId} heading={props.heading} />
+        <>
+          <Facts p={p} headingId={headingId} heading={props.heading} />
+          <div data-part="details" style={{ display: 'contents' }}>
+            <DetailsCard details={p.details} />
+          </div>
+          {/* While editing, the form holds the birthday: the card would say it twice. */}
+          <BirthdayRow p={p} today={today} />
+        </>
       )}
-      {/* While editing, the form holds the birthday: the card would say it twice. */}
-      {mode !== 'edit' && <BirthdayCard p={p} today={today} />}
-      <Notes p={p} primary={mode === 'view'} />
+      <div data-part="notes" style={{ display: 'contents' }}>
+        <Notes p={p} primary={mode === 'view'} />
+      </div>
     </article>
   )
 }
@@ -284,7 +327,7 @@ function Facts({
   const archived = p.archivedAt !== null
   const placed = p.circle !== null || p.metOn !== null
   return (
-    <header style={stack(4)}>
+    <header data-part="facts" style={stack(4)}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
         <h2
           id={headingId}
@@ -318,17 +361,44 @@ function Facts({
   )
 }
 
-/** The birthday and its "Birthday text" switch, or a quiet line when there is none yet. */
-function BirthdayCard({ p, today }: { p: PersonCard; today: string }) {
+/**
+ * The birthday as one row: "Birthday · 15 Apr, turns 40 in 6 days" (no age without a year), or
+ * "Birthday · not set", with the "Birthday text" switch at the right once there is one.
+ */
+function BirthdayRow({ p, today }: { p: PersonCard; today: string }) {
   const switching = useChange(update)
   // While the switch saves, it shows where it is going.
   const remind = switching.isPending ? (switching.variables.remind ?? p.remind) : p.remind
   return (
-    <Card
-      title="Birthday"
-      aside={
-        p.birthday === null ? undefined : (
-          <label style={{ ...row, gap: 6, cursor: 'pointer' }}>
+    <div data-part="birthday" style={stack(4)}>
+      <div
+        style={{
+          ...row,
+          justifyContent: 'space-between',
+          padding: '8px 0',
+          borderTop: '1px solid var(--wb-card-border)',
+          borderBottom: '1px solid var(--wb-card-border)',
+        }}
+      >
+        <p data-birthday-row="" style={{ margin: 0, fontSize: 13, color: 'var(--wb-text)' }}>
+          <span style={{ color: 'var(--wb-text-secondary)' }}>Birthday</span>
+          {' · '}
+          {p.birthday === null ? (
+            <span style={{ color: 'var(--wb-text-muted)' }}>not set</span>
+          ) : (
+            <BirthdayLine birthday={p.birthday} today={today} />
+          )}
+        </p>
+        {p.birthday !== null && (
+          <label
+            style={{
+              ...row,
+              gap: 6,
+              cursor: 'pointer',
+              fontSize: 12,
+              color: 'var(--wb-text-secondary)',
+            }}
+          >
             <span>Birthday text</span>
             <Toggle
               label="Birthday text"
@@ -339,26 +409,23 @@ function BirthdayCard({ p, today }: { p: PersonCard; today: string }) {
               }}
             />
           </label>
-        )
-      }
-    >
-      <div style={stack(6)}>
-        {p.birthday === null ? (
-          <p style={muted}>No birthday yet. Edit adds one, the year only if you know it.</p>
-        ) : (
-          <BirthdayLine birthday={p.birthday} today={today} />
-        )}
-        {switching.error !== null && (
-          <p role="alert" style={failure}>
-            {messageOf(switching.error)}
-          </p>
         )}
       </div>
-    </Card>
+      {switching.error !== null && (
+        <p role="alert" style={failure}>
+          {messageOf(switching.error)}
+        </p>
+      )}
+    </div>
   )
 }
 
-/** Edit: the name and every other field in place, saved with people.update (null clears one). */
+/**
+ * Edit: the name, every other field and the details in place. Save sends what changed: the
+ * fields with people.update (null clears one), then each removed detail with people.removeDetail
+ * and each new or changed one with people.setDetail. A refusal stops there and says the server's
+ * words; what already saved stays saved, so pressing Save again sends only the rest.
+ */
 function EditPerson({
   p,
   today,
@@ -371,25 +438,49 @@ function EditPerson({
   onDone: () => void
 }) {
   const saving = useChange(update)
+  const setting = useAction(setDetail, { invalidates: [get, find] })
+  const removing = useAction(removeDetail, { invalidates: [get, find] })
   const owned = useQuery(circles, {}, { refreshOn: [updated] })
   const [was] = useState<PersonDraft>(() => draftOf(p))
   const [draft, setDraft] = useState<PersonDraft>(was)
+  const [details, setDetails] = useState<DetailDraft[]>(() => p.details.map(detailDraftOf))
   const [name, setName] = useState(p.name)
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  // The stored details as they were when Save was last pressed, kept current as each one lands.
+  const stored = useRef(p.details)
   const trimmed = name.replace(/\s+/g, ' ').trim()
-  const submit = (e: SyntheticEvent) => {
-    e.preventDefault()
-    if (trimmed === '') return
+  const save = async () => {
     const patch = draftPatch(draft, was)
     const renamed = trimmed !== p.name
-    if (!renamed && Object.keys(patch).length === 0) {
-      onDone()
-      return
+    const changes = detailChanges(p.id, details, stored.current)
+    if (renamed || Object.keys(patch).length > 0) {
+      await saving.mutateAsync({ id: p.id, ...(renamed ? { name: trimmed } : {}), ...patch })
     }
-    saving
-      .mutateAsync({ id: p.id, ...(renamed ? { name: trimmed } : {}), ...patch })
+    for (const id of changes.remove) {
+      await removing.mutateAsync({ id })
+      stored.current = stored.current.filter((d) => d.id !== id)
+    }
+    for (const { key, ...input } of changes.set) {
+      const saved = await setting.mutateAsync(input)
+      stored.current = [...stored.current.filter((d) => d.id !== saved.id), saved]
+      // A new detail has its id now: pressing Save again changes it, never adds it twice.
+      setDetails((now) => now.map((d) => (d.key === key ? { ...d, id: saved.id } : d)))
+    }
+  }
+  const submit = (e: SyntheticEvent) => {
+    e.preventDefault()
+    if (trimmed === '' || busy) return
+    setBusy(true)
+    setProblem(null)
+    save()
       .then(onDone)
-      .catch(() => {
-        // The error shows under the form; the draft stays as typed.
+      .catch((err: unknown) => {
+        // Said under the form; the draft stays as typed.
+        setProblem(messageOf(err))
+      })
+      .finally(() => {
+        setBusy(false)
       })
   }
   return (
@@ -423,16 +514,17 @@ function EditPerson({
         circles={owned.data?.circles ?? []}
         today={today}
       />
+      <DetailFields value={details} onChange={setDetails} />
       <div style={row}>
-        <Button type="submit" variant="primary" disabled={trimmed === '' || saving.isPending}>
-          {saving.isPending ? 'Saving…' : 'Save'}
+        <Button type="submit" variant="primary" disabled={trimmed === '' || busy}>
+          {busy ? 'Saving…' : 'Save'}
         </Button>
         <Button onClick={onDone}>Cancel</Button>
       </div>
       {trimmed === '' && <p style={muted}>A person needs a name.</p>}
-      {saving.error !== null && (
+      {problem !== null && (
         <p role="alert" style={failure}>
-          {messageOf(saving.error)}
+          {problem}
         </p>
       )}
     </form>
@@ -500,14 +592,75 @@ function ConfirmDelete({
   )
 }
 
-/** The notes, newest first, each with its day and a "Gift idea" mark, and the add-note row. */
+/** What people.giftIdeas answers the body: the ideas, how many notes they came from, or why none. */
+interface GiftAnswer {
+  ideas: readonly string[]
+  from: number
+  reason?: string | undefined
+}
+
+/**
+ * Gift ideas under the buttons, from the notes: the ideas and "From 3 notes", or the answer's
+ * reason when there are none. Nothing is saved; Hide puts it away.
+ */
+function GiftIdeas(props: {
+  pending: boolean
+  answer: GiftAnswer | undefined
+  error: unknown
+  onHide: () => void
+}) {
+  const { answer } = props
+  return (
+    <Card
+      title="Gift ideas"
+      aside={
+        props.pending ? undefined : (
+          <Button style={quiet} onClick={props.onHide}>
+            Hide
+          </Button>
+        )
+      }
+    >
+      <div data-gift-ideas="" style={stack(8)}>
+        {props.pending ? (
+          <p style={muted}>Reading the notes…</p>
+        ) : props.error !== null ? (
+          <p role="alert" style={failure}>
+            {messageOf(props.error)}
+          </p>
+        ) : answer === undefined ? null : answer.ideas.length === 0 ? (
+          <p style={muted}>{answer.reason ?? 'No gift ideas from these notes.'}</p>
+        ) : (
+          <>
+            <ul style={{ ...plainList, ...stack(4) }}>
+              {answer.ideas.map((idea, i) => (
+                <li
+                  // Ideas may repeat word for word; the place keeps each row its own.
+                  key={`${String(i)}:${idea}`}
+                  style={{ fontSize: 13, color: 'var(--wb-text)', overflowWrap: 'anywhere' }}
+                >
+                  {idea}
+                </li>
+              ))}
+            </ul>
+            <p style={muted}>
+              From <Num>{answer.from}</Num> {answer.from === 1 ? 'note' : 'notes'}
+            </p>
+          </>
+        )}
+      </div>
+    </Card>
+  )
+}
+
+/** The notes, newest first, each with its day, and the add-note row. */
 function Notes({ p, primary }: { p: PersonCard; primary: boolean }) {
   return (
     <Card title="Notes" aside={p.noteCount > 0 ? <Num>{p.noteCount}</Num> : undefined}>
       <div style={stack(10)}>
         <AddNote personId={p.id} primary={primary} />
         {p.notes.length === 0 ? (
-          <p style={muted}>No notes yet. What they like, what they said, a gift idea.</p>
+          <p style={muted}>No notes yet. What they like, what they said, what they want.</p>
         ) : (
           <ul style={{ ...plainList, ...stack(0) }}>
             {p.notes.map((n) => (
@@ -525,11 +678,10 @@ function Notes({ p, primary }: { p: PersonCard; primary: boolean }) {
   )
 }
 
-/** One line for a note and a "Gift idea" tick; Enter adds it. */
+/** One line for a note and Add; Enter adds it. A note is plain: gift ideas come from it later. */
 function AddNote({ personId, primary }: { personId: string; primary: boolean }) {
   const noting = useAction(note, { invalidates: [get, find] })
   const [text, setText] = useState('')
-  const [gift, setGift] = useState(false)
   const body = text.trim()
   // The field clears at once; a note that fails comes back, unless something new is typed.
   const submit = (e: SyntheticEvent) => {
@@ -537,10 +689,8 @@ function AddNote({ personId, primary }: { personId: string; primary: boolean }) 
     if (body === '') return
     const line = text
     setText('')
-    setGift(false)
-    noting.mutateAsync({ personId, text: body, gift }).catch(() => {
+    noting.mutateAsync({ personId, text: body }).catch(() => {
       setText((now) => (now === '' ? line : now))
-      setGift(gift)
     })
   }
   return (
@@ -563,17 +713,6 @@ function AddNote({ personId, primary }: { personId: string; primary: boolean }) 
           }}
           style={{ ...field, flex: '1 1 200px' }}
         />
-        <label style={{ ...row, gap: 6, fontSize: 12, color: 'var(--wb-text-secondary)' }}>
-          <input
-            type="checkbox"
-            checked={gift}
-            onChange={(e) => {
-              setGift(e.currentTarget.checked)
-            }}
-            style={{ margin: 0 }}
-          />
-          Gift idea
-        </label>
         <Button type="submit" variant={primary ? 'primary' : 'default'} disabled={body === ''}>
           Add
         </Button>
@@ -587,7 +726,7 @@ function AddNote({ personId, primary }: { personId: string; primary: boolean }) 
   )
 }
 
-/** A note: its words, its day, the "Gift idea" mark, and Delete, which asks once on itself. */
+/** A note: its words, its day, and Delete, which asks once on itself. */
 function NoteRow({ n }: { n: Note }) {
   const dropping = useAction(removeNote, { invalidates: [get, find] })
   const [sure, setSure] = useState(false)
@@ -610,7 +749,6 @@ function NoteRow({ n }: { n: Note }) {
       </p>
       <div style={{ ...row, gap: 8 }}>
         <span style={{ ...muted, ...number }}>{fullDay(n.day)}</span>
-        {n.kind === 'gift' && <Chip>Gift idea</Chip>}
         <Button
           style={{ ...quiet, marginLeft: 'auto' }}
           aria-label={sure ? 'Yes, delete the note' : `Delete the note "${short}"`}

@@ -143,11 +143,12 @@ describe('People on the server', () => {
     const { ctx } = at()
     const a = await run(add, { name: 'Person A', note: 'Moved to a new flat' }, ctx)
     const b = await run(add, { name: 'Person B' }, ctx)
+    // An older caller's `gift: true` is ignored: every note is plain (#1125).
     await run(note, { personId: a.id, text: 'A book on birds', gift: true }, at(1).ctx)
     const kept = await run(note, { personId: b.id, text: 'Plays chess' }, ctx)
 
     const card = await run(get, { id: a.id }, ctx)
-    expect(card.notes.map((n) => n.kind)).toEqual(['gift', 'note'])
+    expect(card.notes.map((n) => n.kind)).toEqual(['note', 'note'])
     expect(await impl(remove).describe?.({ id: a.id }, ctx)).toBe('Person A, with 2 notes')
 
     expect(await run(remove, { id: a.id }, ctx)).toEqual({ removed: true, notes: 2 })

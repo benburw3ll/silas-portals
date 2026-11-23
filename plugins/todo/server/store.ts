@@ -157,6 +157,10 @@ export function freeColor(taken: readonly string[]): AreaColor {
   )
 }
 
+const unknownArea = () => new ActionError('unknown_area', 'That area no longer exists.', 404)
+const tooManyAreas = () =>
+  new ActionError('too_many_areas', `At most ${String(MAX_AREAS)} areas.`, 409)
+
 /** An area by id or name; a name that is no area yet makes one, with a free colour. */
 export async function resolveArea(
   ctx: PluginContext,
@@ -169,10 +173,8 @@ export async function resolveArea(
   const name = ref.trim()
   if (name === '') throw new ActionError('blank_area', 'An area needs a name.')
   // An id that names no area (deleted since) never becomes an area called by that id.
-  if (UUID.test(name)) throw new ActionError('unknown_area', 'That area no longer exists.', 404)
-  if (list.length >= MAX_AREAS) {
-    throw new ActionError('too_many_areas', `At most ${String(MAX_AREAS)} areas.`, 409)
-  }
+  if (UUID.test(name)) throw unknownArea()
+  if (list.length >= MAX_AREAS) throw tooManyAreas()
   const at = ctx.now().toISOString()
   const [row] = await ctx.db
     .insert(areas)
@@ -418,8 +420,26 @@ async function areaIdOf(ctx: PluginContext, ref: string | null | undefined) {
     : (await resolveArea(ctx, ref)).id
 }
 
-const hasArea = (ref: string | null | undefined) =>
+const hasArea = (ref: string | null | undefined): ref is string =>
   ref !== undefined && ref !== null && ref.trim() !== ''
+
+/**
+ * Refuses a list whose named categories can't all be had, before any is made (#1113): an id that
+ * names no area, or more new names than there is room for. resolveArea would refuse the same one
+ * later, after an earlier task's new category was already saved.
+ */
+async function checkAreas(ctx: PluginContext, list: readonly NewTask[]): Promise<void> {
+  const refs = list.map((t) => t.area).filter(hasArea)
+  if (refs.length === 0) return
+  const known = await allAreas(ctx)
+  const fresh = new Set<string>()
+  for (const ref of refs) {
+    if (known.some((a) => a.id === ref || sameName(a.name, ref))) continue
+    if (UUID.test(ref.trim())) throw unknownArea()
+    fresh.add(areaKey(ref))
+  }
+  if (known.length + fresh.size > MAX_AREAS) throw tooManyAreas()
+}
 
 /**
  * The category of a new task that named none: "Other", made the first time. Null only when the
@@ -443,7 +463,8 @@ export interface Added {
  * Adds tasks in one batch, in the order given (each a millisecond apart, so the order holds). No
  * silent copies (#1095): a title an open task already has (any case or spacing) adds nothing and
  * comes back in `already`, and a title twice in the list is added once. Logs hold counts only.
- * A refused add writes nothing: every day and room is checked before a category is made.
+ * A refused add writes nothing: every day, room and named category is checked before a category
+ * is made.
  */
 export async function addTasks(
   ctx: PluginContext,
@@ -473,6 +494,8 @@ export async function addTasks(
       fresh.push(t)
     }
   }
+  // Every category the new ones name can be had, or nothing is made (#1113).
+  await checkAreas(ctx, fresh)
   if (already.length > 0) ctx.log.info({ already: already.length, source }, 'already on the list')
   return { added: await insertTasks(ctx, fresh, source), already }
 }
@@ -495,13 +518,20 @@ async function insertTasks(
   source: TaskSource,
 ): Promise<TaskRow[]> {
   const now = ctx.now().getTime()
+  // The named categories first (checkAreas made sure each can be had), then "Other" for the
+  // rest, which never refuses: "Other" can't take the room a named one needed.
+  const named = new Map<string, string | null>()
+  for (const t of list) {
+    if (hasArea(t.area) && !named.has(t.area)) named.set(t.area, await areaIdOf(ctx, t.area))
+  }
+  const other = list.some((t) => !hasArea(t.area)) ? await otherAreaId(ctx) : null
   const rows: TaskRow[] = []
   for (const [i, t] of list.entries()) {
     const at = new Date(now + i).toISOString()
     rows.push({
       id: randomUUIDv7(),
       title: cleanTitle(t.title),
-      areaId: hasArea(t.area) ? await areaIdOf(ctx, t.area) : await otherAreaId(ctx),
+      areaId: hasArea(t.area) ? (named.get(t.area) ?? null) : other,
       roomId: t.roomId,
       minutes: t.minutes ?? null,
       note: t.note?.trim() ?? '',

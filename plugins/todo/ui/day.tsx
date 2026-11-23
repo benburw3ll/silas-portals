@@ -18,7 +18,7 @@ import {
   weekHead,
   weekHeadLine,
 } from './styles.ts'
-import { addDays, backlogOf, dateWords, dayName, picksOf, todaysTasks } from './time.ts'
+import { addDays, backlogOf, dateWords, dayHeader, picksOf, todaysTasks } from './time.ts'
 
 const head: CSSProperties = {
   display: 'flex',
@@ -27,15 +27,15 @@ const head: CSSProperties = {
   minHeight: 30,
   minWidth: 0,
 }
+// One line of text, never wrapped: at the narrow body's width it would end in an ellipsis first.
 const dayTitle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'baseline',
-  gap: 8,
   margin: '0 4px',
   minWidth: 0,
   fontSize: 15,
   fontWeight: 600,
   whiteSpace: 'nowrap',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
 }
 const step: CSSProperties = { ...quiet, ...iconButton, fontSize: 16 }
 
@@ -164,6 +164,7 @@ export function DayColumn(props: {
   const { b, day, onStep, pointed } = props
   const id = useId()
   const isToday = day === b.day
+  const title = dayHeader(day, b.day)
   const go = (next: string) => {
     onStep(next === b.day ? null : next)
   }
@@ -180,8 +181,9 @@ export function DayColumn(props: {
           ‹
         </Button>
         <h2 id={id} style={dayTitle} data-day-title="">
-          <span>{dayName(day, b.day)}</span>
+          {title.name}{' '}
           <span style={{ ...muted, fontWeight: 400 }}>
+            · {title.weekday !== null && `${title.weekday}, `}
             <Num>{dateWords(day)}</Num>
           </span>
         </h2>

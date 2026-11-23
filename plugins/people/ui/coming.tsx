@@ -1,7 +1,7 @@
-// Coming up: the birthdays in the next 30 days, at most five rows, each the day in the number
-// face ("Sat 29 Nov", or "Today"), the name, "turns 40" only with a year, and the days to it at
-// the right ("6d"). One muted line under it says when the birthday texts go out. The rows are
-// ../glance.ts' comingRow, as the console tile draws them.
+// Coming up, under Everyone: the birthdays in the next 30 days, at most three rows, each the day
+// in the number face ("Sat 29 Nov", or "Today"), the name, "turns 40" only with a year, and the
+// days to it at the right ("6d"). One muted line under it says when the birthday texts go out.
+// The rows are ../glance.ts' comingRow, as the console tile draws them.
 import { Num } from '@silas/ui'
 import type { CSSProperties } from 'react'
 import { DEFAULT_UPCOMING_DAYS, type BirthdayTexts, type UpcomingBirthday } from '../contract.ts'
@@ -9,7 +9,7 @@ import { comingRow, type ComingRow } from '../glance.ts'
 import { ellipsis, muted, number, Part, plainList, useFocusRing } from './pieces.tsx'
 
 /** The most rows Coming up shows. */
-export const COMING_ROWS = 5
+export const COMING_ROWS = 3
 
 /** "Texts at 09:00, and 7 days before", "Texts at 09:00", or how to switch them on. */
 export function TextsLine({ texts }: { texts: BirthdayTexts }) {

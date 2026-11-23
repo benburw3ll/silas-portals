@@ -26,19 +26,13 @@ import {
   weekHead,
   weekHeadLine,
 } from './styles.ts'
-import { dateWords } from './time.ts'
+import { dateWords, weekdayWords } from './time.ts'
 
 /** The days a week shows. */
 const WEEK = 7
 
 /** The Monday that starts the week holding `day`. */
 export const weekOf = (day: string): string => weekStart(day)
-
-/** "Mon", in the screen's own words; a day key read in UTC, so no zone moves it. */
-const weekdayWords = (day: string): string =>
-  new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' }).format(
-    Date.parse(`${day}T12:00:00Z`),
-  )
 
 /** The narrowest a day's column reads well: a title over its start, today's gold on one line. */
 const DAY_MIN = 160

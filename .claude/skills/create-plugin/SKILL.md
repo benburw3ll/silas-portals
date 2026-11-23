@@ -49,7 +49,8 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
 - **A photo for the chat:** a top-level `chatPhoto: ChatPhoto` in an action's output is sent to the Telegram chat when the assistant calls it, and Claude sees a note instead of the bytes.
 - **Action options:**
   - `mutates: true` for anything that changes state;
-  - `tool: false` for actions Claude should never call. An action that calls `ctx.ai` must be one: core refuses `ctx.ai` during an assistant tool, MCP or automation call (#138), so give Silas a tool that returns data instead;
+  - `tool: false` for actions Claude should never call. An action that calls `ctx.ai` must be one: core refuses `ctx.ai` during an assistant tool, MCP or automation call (#138), so give Silas a tool that returns data instead. One exception, when Silas should have the tool too: catch the `ActionError` with code `no_ai` and return the data the model would have read, for Silas to think from (`people.giftIdeas` returns the notes' text in `notes`; `plugins/people/server/gifts.ts`);
+  - a portal's own nudge text (`knows.nudgeText`) gets about a second and no AI: work anything slow out ahead in a job into a table, and read it at send time. Check `await ctx.nudges.on('<id>.<nudge>')` first so nothing runs while the owner has it off (People's `people.birthdayGifts`);
   - `timeoutMs` for slow ones (30 s by default).
 - **Events:** retained by default, so a widget that opens late gets the last value; set `retain: false` for one-off signals. Core checks every payload on emit: a field outside the schema, or a missing or ill-typed one, is logged as `event refused` at error level in the portal's log, and nothing is sent; the call itself goes on. In tests, `fakeContext()` throws a `PayloadError` for it.
   - `<id>.updated` is for the portal's own widget, and may carry what the widget shows, within its tables' class.

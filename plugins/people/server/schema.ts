@@ -60,14 +60,14 @@ export const people = sqliteTable(
   ],
 )
 
-/** Dated notes about one person; `gift` marks a gift idea. Deleted with the person. */
+/** Dated notes about one person, plain since #1125. Deleted with the person. */
 export const notes = sqliteTable(
   'people_notes',
   {
     id: text('id').primaryKey(),
     personId: text('person_id').notNull(),
     text: text('text').notNull(),
-    /** 'note' or 'gift'. */
+    /** Always 'note' since #1125, whose migration turned every 'gift' into one. */
     kind: text('kind').notNull(),
     /** The owner's day it was written on (ctx.dayOf()). */
     day: text('day').notNull(),
@@ -75,4 +75,48 @@ export const notes = sqliteTable(
     updatedAt: text('updated_at').notNull(),
   },
   (t) => [index('people_notes_person').on(t.personId, t.createdAt)],
+)
+
+/**
+ * A person's contact details (#1126): addresses, phones, emails, other dates, links and other
+ * text, each with the owner's label. The owner's personal data: never in an event, a log, a daily
+ * line or a nudge. Deleted with the person.
+ */
+export const details = sqliteTable(
+  'people_details',
+  {
+    id: text('id').primaryKey(),
+    personId: text('person_id').notNull(),
+    /** 'address', 'phone', 'email', 'date', 'link' or 'other' (contract.ts DETAIL_KINDS). */
+    kind: text('kind').notNull(),
+    /** The owner's word, such as "Home", "Work" or "Anniversary"; null for none. */
+    label: text('label'),
+    /** An address keeps its lines; a date is YYYY-MM-DD or --MM-DD. */
+    value: text('value').notNull(),
+    /** The order within the person's details of one kind. */
+    sort: integer('sort').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [index('people_details_person').on(t.personId, t.kind, t.sort)],
+)
+
+/**
+ * Gift ideas for the birthday text (#1127), worked out by the evening job for the day a text
+ * goes: one row per person and day, the ideas as a JSON array of strings. Read at send time,
+ * since nudgeText may not call AI. Old rows go when the job runs; deleted with the person.
+ */
+export const giftIdeas = sqliteTable(
+  'people_gift_ideas',
+  {
+    id: text('id').primaryKey(),
+    personId: text('person_id').notNull(),
+    /** The owner's day the text goes out on. */
+    day: text('day').notNull(),
+    /** A JSON array of one-line ideas; '[]' when the call was refused or failed. */
+    ideas: text('ideas').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [uniqueIndex('people_gift_ideas_person_day').on(t.personId, t.day)],
 )
