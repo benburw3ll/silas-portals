@@ -139,8 +139,11 @@ function dayOf(from: string | undefined) {
   return { today: DAY, days: [{ day, tasks }], backlog: [] }
 }
 
-/** A body this wide: jsdom has no ResizeObserver, so the stand-in reports the width once. */
-function atWidth(width: number) {
+/**
+ * A body this wide: jsdom has no ResizeObserver, so the stand-in reports the width once, or an
+ * element's own where `of` gives one.
+ */
+function atWidth(width: number, of?: (el: Element) => number | undefined) {
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -148,9 +151,9 @@ function atWidth(width: number) {
       constructor(run: (entries: { contentRect: { width: number } }[]) => void) {
         this.#run = run
       }
-      observe() {
+      observe(el: Element) {
         queueMicrotask(() => {
-          this.#run([{ contentRect: { width } }])
+          this.#run([{ contentRect: { width: of?.(el) ?? width } }])
         })
       }
       disconnect = vi.fn()
@@ -360,6 +363,36 @@ describe('the To-do widget at the pane width', () => {
     await waitFor(() => {
       expect(callsOf(core, 'todo.update')[1]).toEqual({ id: 't2', title: 'Renamed example' })
     })
+  })
+
+  it("puts a Backlog row's labels over its moves in the pane's column, beside them where a line fits", async () => {
+    // The pane's Backlog column is about 277 px; jsdom lays nothing out, so the stand-in says so
+    // and gives the rest the pane's width.
+    atWidth(PANE, (el) => (el.closest('[data-col="backlog"]') === null ? undefined : 277))
+    const { container } = show(coreWith(), createElement(Widget))
+    const movesOf = async (id: string, title: string) => {
+      fireEvent.click(await screen.findByRole('button', { name: `More for ${title}` }))
+      return must(rowOf(container, id).querySelector<HTMLElement>('[data-task-more]') ?? undefined)
+    }
+    const narrow = await movesOf('t3', 'Backlog example')
+    const wide = await movesOf('t2', 'Second example')
+    await waitFor(() => {
+      expect(wide.dataset.moves).toBe('beside')
+    })
+    // Over: each label on its own line and the moves from the tick box, so nothing wraps under it.
+    expect(narrow.dataset.moves).toBe('over')
+    expect(narrow.style.paddingLeft).toBe('9px')
+    const group = within(narrow).getByRole('group', { name: 'Move Backlog example' })
+    expect(group.style.display).toBe('grid')
+    expect(group.firstElementChild?.textContent).toBe('Move to')
+    expect(within(group).getByRole('button', { name: 'Tomorrow' }).parentElement).toBe(
+      group.lastElementChild,
+    )
+    // Beside, where the widest line fits: indented to the title, as before.
+    expect(wide.style.paddingLeft).toBe('39px')
+    expect(within(wide).getByRole('group', { name: 'Move Second example' }).style.display).toBe(
+      'flex',
+    )
   })
 
   it("keeps a task ticked today on today's list, ticked, and unticking it reopens it", async () => {

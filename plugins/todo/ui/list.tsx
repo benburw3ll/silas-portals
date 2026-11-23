@@ -21,7 +21,7 @@ import {
   type Task,
 } from '../contract.ts'
 import { CheckGlyph, PlayGlyph } from './glyphs.tsx'
-import { useChange } from './hooks.ts'
+import { useChange, useWidth } from './hooks.ts'
 import { areaColor } from './palette.ts'
 import { useFocusRing } from './panel-shared.tsx'
 import {
@@ -92,6 +92,13 @@ const startQuiet: CSSProperties = {
 /** The gold start keeps its words on one line, however narrow the column. */
 const startGold: CSSProperties = { whiteSpace: 'nowrap', flex: 'none' }
 const moveLabel: CSSProperties = { ...cap, flex: 'none', width: 64 }
+/**
+ * The moves' width from which each label sits beside its controls, indented to the title: the
+ * widest line (a day's Move to: Today, Tomorrow, the date, Backlog) then fits on one line. Below it
+ * (the pane's two columns, the narrow body, the week's days) each label goes over its controls and
+ * the moves start at the tick box, so no control wraps under a label (#1112).
+ */
+const MOVES_BESIDE_FROM = 420
 /** A stacked row's title: it wraps, up to three lines (its tooltip has the rest). */
 const clamp: CSSProperties = {
   display: 'block',
@@ -350,10 +357,29 @@ function Rename(props: {
   )
 }
 
+/** One labelled line of a row's moves: the label beside its controls, or over them. */
+function MoveLine(props: { label: string; beside: boolean; group?: string; children: ReactNode }) {
+  return (
+    <div
+      role={props.group === undefined ? undefined : 'group'}
+      aria-label={props.group}
+      style={
+        props.beside
+          ? { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }
+          : { display: 'grid', gap: 4, minWidth: 0 }
+      }
+    >
+      <span style={props.beside ? moveLabel : cap}>{props.label}</span>
+      <div style={{ ...buttons, gap: 6, flex: '1 1 auto' }}>{props.children}</div>
+    </div>
+  )
+}
+
 /**
  * A row's moves, under it: move it to today, tomorrow, a picked day or the Backlog; its length;
  * its category; its room once rooms are set up; then Rename, Just 5 min, Not now (today's
- * rows), Shrink it and Drop.
+ * rows), Shrink it and Drop. Each label sits beside its controls where a whole line fits, else
+ * over them (MOVES_BESIDE_FROM).
  */
 function Moves(props: {
   t: Task
@@ -382,13 +408,18 @@ function Moves(props: {
   const areas = [...b.areas].sort((x, y) => x.sort - y.sort)
   const inArea = t.areaId !== null && areas.some((a) => a.id === t.areaId)
   const line: CSSProperties = { ...buttons, gap: 6, flexWrap: 'wrap' }
+  const [width, watch] = useWidth()
+  // 0 is not measured yet: over, as in most places the moves open.
+  const beside = width >= MOVES_BESIDE_FROM
+  const indent = props.stacked ? 0 : beside ? 39 : 9
   return (
     <div
+      ref={watch}
       data-task-more=""
-      style={{ display: 'grid', gap: 8, padding: props.stacked ? '2px 0 10px' : '2px 0 10px 39px' }}
+      data-moves={beside ? 'beside' : 'over'}
+      style={{ display: 'grid', gap: 8, padding: `2px 0 10px ${String(indent)}px` }}
     >
-      <div style={line} role="group" aria-label={`Move ${t.title}`}>
-        <span style={moveLabel}>Move to</span>
+      <MoveLine label="Move to" beside={beside} group={`Move ${t.title}`}>
         {t.day !== today && (
           <Button
             style={quiet}
@@ -433,9 +464,8 @@ function Moves(props: {
             Backlog
           </Button>
         )}
-      </div>
-      <div style={line} role="group" aria-label={`Length of ${t.title}`}>
-        <span style={moveLabel}>Length</span>
+      </MoveLine>
+      <MoveLine label="Length" beside={beside} group={`Length of ${t.title}`}>
         {BLOCK_PRESETS.map((m) => (
           <Button
             key={m}
@@ -450,9 +480,8 @@ function Moves(props: {
             <Num>{m}</Num>
           </Button>
         ))}
-      </div>
-      <div style={line}>
-        <span style={moveLabel}>Category</span>
+      </MoveLine>
+      <MoveLine label="Category" beside={beside}>
         <select
           aria-label={`Category for ${t.title}`}
           value={inArea ? (t.areaId ?? '') : ''}
@@ -473,10 +502,9 @@ function Moves(props: {
             </option>
           ))}
         </select>
-      </div>
+      </MoveLine>
       {b.rooms.length > 0 && (
-        <div style={line}>
-          <span style={moveLabel}>Room</span>
+        <MoveLine label="Room" beside={beside}>
           <select
             aria-label={`Room for ${t.title}`}
             value={t.roomId ?? ''}
@@ -496,7 +524,7 @@ function Moves(props: {
                 </option>
               ))}
           </select>
-        </div>
+        </MoveLine>
       )}
       <div style={line}>
         <Button
