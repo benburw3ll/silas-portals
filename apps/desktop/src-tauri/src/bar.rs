@@ -15,7 +15,8 @@
 // - What is above the row never covers the strip, and never the rail while the console is open
 //   (#1004, layout.rs `prompt_grown`): closed, it sits over the tiles above the strip; open, in
 //   the pane beside the rail. The window is one rectangle from its top to the row's bottom, and
-//   its region is the two parts, so the strip between them shows and takes its clicks. The shell
+//   its region is the two parts, so the strip between them shows and takes its clicks. Each part
+//   (and the row alone) has the strip's rounded corners in the region (#993). The shell
 //   tells the page where its two parts are with two CSS variables (the gap between them, and
 //   how far the upper one starts from the left); the page still asks only through its title.
 // - The focus: only the owner's click in it, its hotkey (shortcuts.rs) or the strip's control
@@ -45,11 +46,11 @@ use tauri::{
 };
 
 use crate::core_api::Core;
-use crate::layout::Monitor;
 use crate::layout::scene::console::{
-    PANEL_W, PROMPT_ABOVE_MAX, PROMPT_H, PROMPT_ROW_MAX, prompt_grown, prompt_region,
+    PANEL_W, PROMPT_ABOVE_MAX, PROMPT_H, PROMPT_RADIUS, PROMPT_ROW_MAX, prompt_grown, prompt_region,
 };
-use crate::layout::scene::{LRect, scene_physical, scene_work};
+use crate::layout::scene::{LRect, Shape, scene_physical, scene_work};
+use crate::layout::{Monitor, Rect};
 use crate::log::{error, info, warn};
 use crate::scene;
 use crate::win::{self, Hwnd, monitors};
@@ -162,7 +163,7 @@ const LONE_SIDE: f64 = 16.0;
 /// A lone prompt's window (#1043) on a work area (scene_work's space): the console's prompt
 /// width at most, centred, its row's bottom LONE_FOOT above the foot, and what is open above the
 /// row growing upward to LONE_TOP under the work area's top at most. One rectangle: with no
-/// strip to leave alone, it needs no region.
+/// strip to leave alone, its region only rounds its corners (#993).
 fn lone_window(work: &LRect, row_h: f64, above: f64) -> LRect {
     let width = PANEL_W.min(work.width - 2.0 * LONE_SIDE).max(1.0);
     let bottom = (work.bottom() - LONE_FOOT).max(work.y + PROMPT_H);
@@ -328,7 +329,23 @@ fn open_lone(app: &AppHandle) {
     }
 }
 
-/// Where a lone prompt goes (#1043): lone_window on its monitor, one rectangle with no region.
+/// The whole window as one part of its region, for the row alone and the lone prompt.
+fn whole(r: &Rect) -> Vec<Shape> {
+    vec![Shape::Rect(Rect {
+        x: 0,
+        y: 0,
+        width: r.width,
+        height: r.height,
+    })]
+}
+
+/// The corners of the prompt's parts on this monitor, in physical px (#993): the strip's.
+fn corner(m: &Monitor) -> i32 {
+    (PROMPT_RADIUS * m.scale).round() as i32
+}
+
+/// Where a lone prompt goes (#1043): lone_window on its monitor, one rectangle with the strip's
+/// corners (#993).
 fn place_lone(app: &AppHandle, w: &WebviewWindow) {
     let Some(m) = LONE_AT.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
         return;
@@ -343,9 +360,10 @@ fn place_lone(app: &AppHandle, w: &WebviewWindow) {
     let _ = w.set_position(PhysicalPosition::new(r.x, r.y));
     let _ = w.set_size(size);
     let h = windows::hwnd(w);
+    let (shapes, radius) = (whole(&r), corner(&m));
     let _ = app.run_on_main_thread(move || {
-        if !win::region::clear(h) {
-            warn!("the prompt: could not clear its window region");
+        if !win::region::set_rounded(h, &shapes, radius) {
+            warn!("the prompt: could not set its window region");
         }
     });
     let _ = w.eval(
@@ -356,8 +374,9 @@ fn place_lone(app: &AppHandle, w: &WebviewWindow) {
 
 fn build(app: &AppHandle, core: &Core, token: &str) -> Result<WebviewWindow, String> {
     let url = WebviewUrl::App("bar.html".into());
-    // Opaque, in the console's colour until its page paints (#890): a rectangle with no region
-    // takes every click on it, so it is never an invisible window over the desktop.
+    // Opaque, in the console's colour until its page paints (#890): its region is its plates with
+    // their corners rounded (#993), and every pixel in it is drawn, so it is never an invisible
+    // window over the desktop.
     windows::builder(app, BAR, url, Some((core, token)))
         .title("Silas Portals: prompt")
         .inner_size(PANEL_W, PROMPT_H)
@@ -395,14 +414,12 @@ fn place(app: &AppHandle, w: &WebviewWindow) {
     let r = scene_physical(&m, &g.window);
     let size = PhysicalSize::new(r.width.max(1) as u32, r.height.max(1) as u32);
     let shrinks = w.outer_size().is_ok_and(|s| s.height > size.height);
-    let shapes = prompt_region(&m, &g);
+    // Its two parts, or the row alone, each with the strip's corners (#993).
+    let shapes = prompt_region(&m, &g).unwrap_or_else(|| whole(&r));
+    let radius = corner(&m);
     let h = windows::hwnd(w);
     let shape = move || {
-        let set = match &shapes {
-            Some(shapes) => win::region::set(h, shapes),
-            None => win::region::clear(h),
-        };
-        if !set {
+        if !win::region::set_rounded(h, &shapes, radius) {
             warn!("the prompt: could not set its window region");
         }
     };

@@ -26,7 +26,9 @@
 }
 
 /* What is above the row, on a plate of its own: as tall as its content, and scrolling once the
-   shell has given all the room there is. While the console is open it starts past the rail. */
+   shell has given all the room there is. While the console is open it starts past the rail. Each
+   plate has the strip's corners and its one frame, and the shell rounds the window's region to
+   match (#993, bar.rs). */
 .above {
   flex: 0 1 auto;
   min-height: 0;
@@ -35,6 +37,7 @@
   padding: 5px 12px;
   background: var(--wb-window-bg);
   border: 1px solid var(--wb-window-border);
+  border-radius: var(--wb-window-radius);
   overflow-y: auto;
 }
 
@@ -53,7 +56,8 @@
   flex-direction: column;
 }
 
-/* The row's own plate: the whole window while nothing is above it. */
+/* The row's own plate: the whole window while nothing is above it. The field sits on it with no
+   box of its own (#993): the plate's frame is the one frame, and it carries the focus ring. */
 .row {
   flex: none;
   box-sizing: border-box;
@@ -63,6 +67,14 @@
   padding: 5px 12px;
   background: var(--wb-window-bg);
   border: 1px solid var(--wb-window-border);
+  border-radius: var(--wb-window-radius);
+}
+
+/* The design system's focus ring (--wb-focus is a shadow), inside the plate: the window's region
+   would cut one drawn outside it. */
+.row:has(.field:focus-visible) {
+  border-color: transparent;
+  box-shadow: inset var(--wb-focus);
 }
 
 .field {
@@ -76,8 +88,8 @@
   font-size: 14px;
   line-height: 20px;
   color: var(--wb-text);
-  background: var(--wb-control-bg);
-  border: 1px solid var(--wb-control-border);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: var(--wb-control-radius);
   outline: none;
   resize: none;
@@ -86,12 +98,6 @@
 
 .field::placeholder {
   color: var(--wb-text-muted);
-}
-
-/* The design system's focus ring, as Button draws it (--wb-focus is a shadow, not a colour). */
-.field:focus-visible {
-  border-color: transparent;
-  box-shadow: var(--wb-focus);
 }
 
 /* Beside the field: who is answering, or that core is away. Amber is "waits", never an error. */

@@ -135,8 +135,9 @@ function refusal(deps: DesktopTools, list: readonly SlotView[], kept: readonly s
 }
 
 /**
- * The plan's picture of a held `setTiles` call: the tiles it would leave, in the list's order,
- * each marked against what is on the desktop now, then the ones it removes. An entry that can't
+ * The plan's picture of a held `setTiles` call: the tiles it would leave, in the order the console
+ * draws them (the scene's portal order, whatever the call's order, #993), each marked against what is on
+ * the desktop now, then the ones it removes, in that order too. An entry that can't
  * be saved (no such portal or view) is marked `unknown`, so the owner sees it before Save. Null
  * when the input isn't a tile list at all.
  */
@@ -147,8 +148,16 @@ export async function tilesPreview(
   const parsed = setTilesAction.input.safeParse(input)
   if (!parsed.success) return null
   const scene = await deps.store().scene(deps.portals())
-  const now = scene.slots.views
-  const next = parsed.data.tiles
+  // The console's own portal order (the saved one, then the derived), as it draws the tiles.
+  const order = scene.belt.order
+  // A portal this core doesn't run has no place in the order: after the rest, as given.
+  const place = (e: SlotView) => {
+    const i = order.indexOf(e.portal)
+    return i < 0 ? order.length : i
+  }
+  const drawn = (l: readonly SlotView[]) => l.toSorted((a, b) => place(a) - place(b))
+  const now = drawn(scene.slots.views)
+  const next = drawn(parsed.data.tiles)
   const mark = (e: SlotView): TileMark | null => {
     if (refusal(deps, [e], scene.kept.ids) !== null) return 'unknown'
     const was = now.find((n) => n.portal === e.portal)

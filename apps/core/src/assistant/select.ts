@@ -43,7 +43,7 @@ const MAX_TERM_CHARS = 80
  *   router call), `router-failed` (an error, a cap, a stop or an answer that doesn't fit) and
  *   `router-wide` (it picked more than half).
  * - `plan`: a turn from the desktop prompt (ADR-0049): every portal with a tool that changes
- *   something, with no router call.
+ *   something, with no router call; the read tools only of those it names, if any (#995).
  */
 export const SELECT_REASONS = [
   'named',
@@ -373,15 +373,20 @@ export const MAX_PLAN_TOOLS = 120
 
 /**
  * The portals of a plan turn (ADR-0049, #975): every portal that has a tool which changes
- * something, with no router call. `strictTools` is how many tools get the API's strict mode
- * (prompt.ts `MAX_STRICT_TOOLS`): past it the portals the message names come first, so their
- * tools are the strict ones; otherwise the plugins' order stands and the cached prefix with it.
- * Past `maxTools` a portal is left out whole, unless the message names it.
+ * something, with no router call. A message that names some of them (#995) carries their read
+ * tools and only the write tools of the rest; one that names none carries every tool, as before.
+ * `strictTools` is how many tools get the API's strict mode (prompt.ts `MAX_STRICT_TOOLS`): past
+ * it the portals the message names come first, so their tools are the strict ones; otherwise the
+ * plugins' order stands and the cached prefix with it. Past `maxTools` a portal is left out
+ * whole, unless the message names it.
  */
 export function planPortals(input: {
   text: string
-  /** The portals with at least one write tool, in the plugins' order, with their tool counts. */
-  portals: readonly (PortalInfo & { tools: number })[]
+  /**
+   * The portals with at least one write tool, in the plugins' order, with their tool counts:
+   * all of them (`tools`), and the write tools among them (`writes`, all when not given).
+   */
+  portals: readonly (PortalInfo & { tools: number; writes?: number })[]
   terms: ReadonlyMap<string, readonly string[]>
   /** Core's own tools, which every message carries. */
   ownTools: number
@@ -390,8 +395,10 @@ export function planPortals(input: {
 }): { picked: Selection; left: string[] } {
   const { portals } = input
   const named = namedPortals(input.text, portals, input.terms)
-  const total = input.ownTools + portals.reduce((n, p) => n + p.tools, 0)
   const first = new Set(named)
+  const carried = (p: (typeof portals)[number]): number =>
+    named.length === 0 || first.has(p.id) ? p.tools : (p.writes ?? p.tools)
+  const total = input.ownTools + portals.reduce((n, p) => n + carried(p), 0)
   const order =
     total > input.strictTools
       ? [...portals.filter((p) => first.has(p.id)), ...portals.filter((p) => !first.has(p.id))]
@@ -401,9 +408,9 @@ export function planPortals(input: {
   const left: string[] = []
   let count = input.ownTools
   for (const p of order) {
-    if (first.has(p.id) || count + p.tools <= max) {
+    if (first.has(p.id) || count + carried(p) <= max) {
       ids.push(p.id)
-      count += p.tools
+      count += carried(p)
     } else left.push(p.id)
   }
   return {
@@ -411,3 +418,11 @@ export function planPortals(input: {
     left,
   }
 }
+
+/**
+ * The portals a plan turn gives their read tools, day lines and masters, in full (#995): those
+ * its message names. Null for a plan turn that names none, which gives them to every portal it
+ * carries, fitted to the turn's limits as before, and for any other turn.
+ */
+export const planFocus = (picked: Selection | null): ReadonlySet<string> | null =>
+  picked?.reason === 'plan' && picked.named.length > 0 ? new Set(picked.named) : null

@@ -137,6 +137,8 @@ describe('the commands token (#504)', () => {
     'POST /v1/commands/plan',
     'POST /v1/commands/plan/:id/run',
     'POST /v1/commands/plan/:id/cancel',
+    // Which portals a running plan turn reads, by name (#1070).
+    'GET /v1/commands/plan/progress',
     // The chat that stays open (#1001): the desktop chat's own turns, and forgetting them.
     'GET /v1/commands/chat',
     'POST /v1/commands/chat/reset',

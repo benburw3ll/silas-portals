@@ -9,8 +9,9 @@
 // the numbers of the items kept, run once and with no AI; POST /plan/:id/cancel ends the plan.
 // The chat that stays open (ADR-0050, #1001): GET /chat answers the desktop chat's own recent
 // turns from chat memory and its open plan, and POST /chat/reset forgets that chat and cancels its
-// plan. It is the one read this scope has, and it is the desktop chat only: never Telegram's or
-// the hub's turns, and never another chat's plan.
+// plan. It is the desktop chat only: never Telegram's or the hub's turns, and never another
+// chat's plan. GET /plan/progress (#1070) is this scope's other read: while a plan turn runs, the
+// names of the portals its tools are in, and nothing else of the turn.
 // None of them reads a portal's data by itself or changes a setting. There is no route that
 // asks Silas and lets a write run at once (#504's /ask is gone): from this scope every change
 // waits for the owner's Save.
@@ -103,7 +104,7 @@ export function commandRoutes(deps: {
   host: PluginHost
   plans: Plans
   /** The desktop chat's own turns, and forgetting them (ADR-0050); no other chat is asked for. */
-  assistant: Pick<Assistant, 'thread' | 'reset'>
+  assistant: Pick<Assistant, 'thread' | 'reset' | 'planTurn'>
   log: Logger
 }): Hono<{ Variables: AuthVariables }> {
   const { commands, host, plans, assistant } = deps
@@ -176,6 +177,10 @@ export function commandRoutes(deps: {
     )
     return c.json({ text: out.text, usd: out.usd, model: out.model, plan })
   })
+
+  // While a plan turn runs (#1070): the portals of the tools it ran last, by name, and nothing
+  // of its answer, a tool's input or its result. The row asks it while it waits; never logged.
+  r.get('/plan/progress', (c) => c.json(assistant.planTurn.now()))
 
   // The desktop chat as its window shows it: what chat memory still holds, and the open plan.
   r.get('/chat', async (c) => {
