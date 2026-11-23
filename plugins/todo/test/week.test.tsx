@@ -223,6 +223,7 @@ describe("To-do's full page, the week", () => {
       'Numbers',
       'Patterns and notes',
       'Categories',
+      'Rooms',
       'Photo to list',
       'Done and dropped',
     ])
