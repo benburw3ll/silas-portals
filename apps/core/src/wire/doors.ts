@@ -12,15 +12,10 @@ import {
   type AutomationEngine,
 } from '../automations/engine.ts'
 import type { BuildStart } from '../build-start.ts'
-import type { MayTrust } from '../coach/trust.ts'
-import type { Plans } from '../confirm/plan.ts'
-import type { ConfirmService } from '../confirm/service.ts'
 import type { CoreBase } from '../core.ts'
 import type { DailySummary } from '../daily/summary.ts'
-import type { FindingsStore } from '../findings/store.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { PluginRegistry } from '../plugins/registry.ts'
-import type { ProposalService } from '../proposals/service.ts'
 import { BACK_ALERT, sayBack, type Alive } from '../telegram/back.ts'
 import type { TelegramClient } from '../telegram/client.ts'
 import { PluginCommands } from '../telegram/commands.ts'
@@ -29,6 +24,7 @@ import type { TelegramService } from '../telegram/service.ts'
 import { createTelegram, createTelegramClient } from '../telegram/setup.ts'
 import { TelegramStore } from '../telegram/store.ts'
 import { BUILD, DEV_BUILD } from '../version.ts'
+import type { AssistantWiring, Silas } from './assistant.ts'
 import type { Stores } from './storage.ts'
 
 /** What this start says through the bot once it runs; neither promise ever rejects. */
@@ -59,16 +55,12 @@ export interface DoorsWiring {
   telegramStore: TelegramStore
   alerts: AlertService
   /** The portals' commands, then the bot. */
-  telegram: (deps: {
+  telegram: (made: {
     host: PluginHost
     daily: DailySummary
-    assistant: Assistant
-    proposals: ProposalService
-    confirms: ConfirmService
     automations: AutomationEngine
-    findings: FindingsStore
-    trust: MayTrust
-    plans: Plans
+    brain: Pick<AssistantWiring, 'proposals' | 'confirms' | 'findings'>
+    silas: Silas
   }) => TelegramWiring
 }
 
@@ -112,7 +104,8 @@ export function wireDoors(
     telegramStore,
     alerts,
     telegram: (made) => {
-      const { host, assistant, plans } = made
+      const { host, brain } = made
+      const { assistant, trust, plans } = made.silas
       // Once, for the bot and the command bar (#504), so a home with no bot still has the bar.
       const commands = new PluginCommands(host, log)
       const telegram = createTelegram({
@@ -128,12 +121,12 @@ export function wireDoors(
         store: telegramStore,
         alerts,
         daily: made.daily,
-        proposals: made.proposals,
-        confirms: made.confirms,
+        proposals: brain.proposals,
+        confirms: brain.confirms,
         automations: { door: made.automations, timeZone },
-        findings: made.findings,
+        findings: brain.findings,
         bus,
-        trust: made.trust,
+        trust,
         plans,
       })
       const announce: TelegramWiring['announce'] = ({ build, previous, now }) => {

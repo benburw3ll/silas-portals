@@ -1,46 +1,48 @@
 // Starts and stops one core instance. main.ts wires it to the process; tests drive it directly.
+// Each part of core is built in its own file under wire/ (#1154). This file keeps the order those
+// files are called in, what a running core is, and the shutdown.
 import type { PluginDef } from '@silas/sdk'
 import type { AiService } from './ai/service.ts'
 import type { AlertService } from './alerts/service.ts'
-import type { AutomationEngine } from './automations/engine.ts'
-import type { NudgeEngine } from './nudges/engine.ts'
-import type { ProposalService } from './proposals/service.ts'
 import type { Assistant } from './assistant/assistant.ts'
-import type { TelegramClient } from './telegram/client.ts'
-import type { TelegramService } from './telegram/service.ts'
-import type { MenuSync } from './telegram/menu.ts'
 import type { TokenRegistry } from './auth/tokens.ts'
+import type { AutomationEngine } from './automations/engine.ts'
+import { exists } from './backup/format.ts'
+import { RESTORE_INTERRUPTED } from './backup/restore.ts'
 import { recordBuildStart, type BuildStart } from './build-start.ts'
-import { readAlive, type sayBack, writeAlive } from './telegram/back.ts'
 import type { Config } from './config.ts'
 import { removeCoreFile, writeCoreFile } from './core-file.ts'
 import type { DailySummary } from './daily/summary.ts'
-import { exists } from './backup/format.ts'
-import { RESTORE_INTERRUPTED } from './backup/restore.ts'
 import { openDatabase, type Db } from './db/client.ts'
 import { EventBus } from './events/bus.ts'
 import { lockHome, type HomeLock } from './home-lock.ts'
 import type { Scheduler } from './jobs/scheduler.ts'
 import { createLogger, flushLogger, type Logger } from './log.ts'
+import type { NudgeEngine } from './nudges/engine.ts'
 import { adoptLegacyHome, legacyLines, type Keyring } from './ops/legacy-home.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import type { PluginHost } from './plugins/host.ts'
 import type { UrlOpener } from './plugins/loopback.ts'
-import type { ProfileStore } from './profile/store.ts'
 import { PLUGINS } from './plugins/plugins.gen.ts'
 import { PluginRegistry } from './plugins/registry.ts'
 import type { PortalSwitches } from './plugins/switches.ts'
+import type { ProfileStore } from './profile/store.ts'
+import type { ProposalService } from './proposals/service.ts'
 import { Scrubber } from './secrets/scrubber.ts'
 import type { SecretStore } from './secrets/store.ts'
+import { readAlive, type sayBack, writeAlive } from './telegram/back.ts'
+import type { TelegramClient } from './telegram/client.ts'
+import type { MenuSync } from './telegram/menu.ts'
+import type { TelegramService } from './telegram/service.ts'
 import { API_VERSION, APP_VERSION, BUILD, type BuildInfo } from './version.ts'
 import { wireAi } from './wire/ai.ts'
-import { wireAssistant, type AssistantWiring, type Silas } from './wire/assistant.ts'
-import { wireAutomations, type AutomationsWiring, type Engines } from './wire/automations.ts'
-import { wireBrowser, type BrowserWiring } from './wire/browser.ts'
-import { wireDoors, type DoorsWiring, type TelegramWiring } from './wire/doors.ts'
+import { wireAssistant } from './wire/assistant.ts'
+import { wireAutomations } from './wire/automations.ts'
+import { wireBrowser } from './wire/browser.ts'
+import { wireDoors } from './wire/doors.ts'
 import { wireHttp } from './wire/http.ts'
-import { wirePlugins, type PluginsWiring } from './wire/plugins.ts'
-import { wireStorage, type Stores } from './wire/storage.ts'
+import { wirePlugins } from './wire/plugins.ts'
+import { wireStorage } from './wire/storage.ts'
 
 export interface RunningCore {
   port: number
@@ -114,6 +116,18 @@ export interface CoreBase {
   db: Db
 }
 
+/**
+ * The parts made after a part that calls them. That part is handed a function, such as
+ * `() => late.host`, and calls it only when it runs, never while core is being wired.
+ */
+interface Late {
+  host: PluginHost
+  daily: DailySummary
+  automations: AutomationEngine
+  nudges: NudgeEngine
+  assistant: Assistant
+}
+
 export async function startCore(config: Config, opts: StartOptions = {}): Promise<RunningCore> {
   // A home from before the rename (ADR-0018), adopted before anything opens a file in it.
   const legacyHome = adoptLegacyHome(config.home, config.localAppData)
@@ -129,6 +143,89 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     homeLock.release()
     throw err
   })
+}
+
+/**
+ * Builds every part of core but the HTTP server, in the order core has always started. The order
+ * of these calls is the start order: a new part takes its place among them, in its area's file.
+ */
+async function wireAll(base: CoreBase, compiled: readonly PluginDef[]) {
+  const late = {} as Late
+  const portals = await wirePlugins(base, compiled)
+  const { registry, pluginIds, audit } = portals
+  const stores = await wireStorage(base, registry)
+  const browser = await wireBrowser(base, { tokens: stores.tokens, registry, audit })
+  const ai = wireAi(base, stores)
+  const auto = wireAutomations(base, {
+    registry,
+    stores,
+    host: () => late.host,
+    nudges: () => late.nudges,
+  })
+  const doors = wireDoors(base, {
+    registry,
+    pluginIds,
+    stores,
+    nudgeDefs: auto.nudgeDefs,
+    host: () => late.host,
+    assistant: () => late.assistant,
+  })
+  const { alerts } = doors
+  const brain = wireAssistant(base, {
+    portals,
+    stores,
+    ai,
+    doors,
+    lights: auto.lights,
+    host: () => late.host,
+    daily: () => late.daily,
+    automations: () => late.automations,
+    assistant: () => late.assistant,
+  })
+  const { proposals } = brain
+  const { host, daily } = portals.host({
+    stores,
+    ai,
+    browser: browser.source,
+    alerts,
+    proposals,
+    // ctx.nudges (#525): the one engine, read when a portal starts a nudge.
+    nudges: () => late.nudges,
+    // The actions that are no portal's: Silas's own, then the owner's lock rules.
+    extraActions: [brain.actions, auto.ownerActions],
+  })
+  late.host = host
+  late.daily = daily
+  const engines = auto.engines({ host, alerts, proposals })
+  late.automations = engines.automations
+  late.nudges = engines.nudges
+  const silas = await brain.finish({ host, daily, automations: engines.automations })
+  late.assistant = silas.assistant
+  const tg = doors.telegram({ host, daily, automations: engines.automations, brain, silas })
+  const scheduler = await portals.jobs({
+    host,
+    daily,
+    stores,
+    engines,
+    proposals,
+    trust: silas.trust,
+    alerts,
+  })
+  return {
+    portals,
+    stores,
+    browser,
+    ai,
+    auto,
+    doors,
+    brain,
+    host,
+    daily,
+    engines,
+    silas,
+    tg,
+    scheduler,
+  }
 }
 
 async function startLocked(
@@ -161,155 +258,53 @@ async function startLocked(
 
   const db = openDatabase(paths.db)
   const base: CoreBase = { config, opts, paths, log, scrubber, bus, db }
-  let stores: Stores
-  let scheduler: Scheduler
-  let ai: AiService
-  let plugins: PluginHost
-  let assistant: Assistant
-  let doors: DoorsWiring
-  let tg: TelegramWiring
-  let daily: DailySummary
-  let browser: BrowserWiring
-  let automations: AutomationEngine
-  let nudgeEngine: NudgeEngine
-  let auto: AutomationsWiring
-  let engines: Engines
-  let brain: AssistantWiring
-  let silas: Silas
-  let portals: PluginsWiring
-  try {
-    portals = await wirePlugins(base, compiled)
-    const { registry, audit } = portals
-    stores = await wireStorage(base, registry)
-    browser = await wireBrowser(base, { tokens: stores.tokens, registry, audit })
-
-    ai = wireAi(base, stores)
-    auto = wireAutomations(base, {
-      registry,
-      stores,
-      host: () => plugins,
-      nudges: () => nudgeEngine,
-    })
-    doors = wireDoors(base, {
-      registry,
-      pluginIds: portals.pluginIds,
-      stores,
-      nudgeDefs: auto.nudgeDefs,
-      host: () => plugins,
-      assistant: () => assistant,
-    })
-    const { alerts } = doors
-    brain = wireAssistant(base, {
-      portals,
-      stores,
-      ai,
-      doors,
-      lights: auto.lights,
-      host: () => plugins,
-      daily: () => daily,
-      automations: () => automations,
-      assistant: () => assistant,
-    })
-    const { proposals, confirms, findings } = brain
-    const hosted = portals.host({
-      stores,
-      ai,
-      browser: browser.source,
-      alerts,
-      proposals,
-      // ctx.nudges (#525): the one engine, made below, read when a portal starts a nudge.
-      nudges: () => nudgeEngine,
-      // The actions that are no portal's: Silas's own, then the owner's lock rules.
-      extraActions: [brain.actions, auto.ownerActions],
-    })
-    plugins = hosted.host
-    daily = hosted.daily
-    engines = auto.engines({ host: plugins, alerts, proposals })
-    automations = engines.automations
-    nudgeEngine = engines.nudges
-    silas = await brain.finish({ host: plugins, daily, automations })
-    assistant = silas.assistant
-    const { trust, plans } = silas
-    tg = doors.telegram({
-      host: plugins,
-      daily,
-      assistant,
-      proposals,
-      confirms,
-      automations,
-      findings,
-      trust,
-      plans,
-    })
-
-    scheduler = await portals.jobs({
-      host: plugins,
-      daily,
-      stores,
-      automations,
-      nudges: nudgeEngine,
-      proposals,
-      trust,
-      quiet: engines.quiet,
-      alerts,
-    })
-  } catch (err) {
+  const parts = await wireAll(base, compiled).catch((err: unknown) => {
     db.close()
     throw err
-  }
-  const delivery = portals.deliver(plugins)
+  })
+  const { portals, stores, browser, host, engines, tg, scheduler } = parts
+  // Listeners get other portals' events after emit returns (ADR-0026, #156); the nudges and the
+  // automations follow them once delivery runs.
+  const delivery = portals.deliver(host)
   await engines.start(delivery)
   portals.warnAbsent()
 
-  const http = await wireHttp(base, {
-    portals,
-    stores,
-    browser,
-    ai,
-    auto,
-    doors,
-    brain,
-    host: plugins,
-    daily,
-    engines,
-    silas,
-    tg,
-    scheduler,
-  })
-  const { port, startedAt, proofKey } = http
+  const http = await wireHttp(base, parts)
+  const { port } = http
   // The server is up, so this start counts: note the build it runs.
   const build = await recordBuildStart(db, opts.build ?? BUILD, log)
   log.info({ build }, 'build')
   // How long core was down: the last record before this start writes its own (#195).
   const now = new Date()
-  const previousAlive = await readAlive(db).catch(() => null)
+  const previous = await readAlive(db).catch(() => null)
   const alive = () => writeAlive(db, { at: new Date().toISOString(), plugins: portals.pluginIds })
   await alive().catch((err: unknown) => {
     log.warn({ err }, "couldn't note that core is alive")
   })
   scheduler.start()
   await tg.telegram.start()
-  const said = tg.announce({ build, previous: previousAlive, now })
+  const said = tg.announce({ build, previous, now })
 
   await writeCoreFile(paths.coreFile, {
     port,
     pid: process.pid,
     apiVersion: API_VERSION,
     version: APP_VERSION,
-    startedAt: new Date(startedAt).toISOString(),
-    proofKey,
+    startedAt: new Date(http.startedAt).toISOString(),
+    proofKey: http.proofKey,
   })
   log.info({ port, version: APP_VERSION, apiVersion: API_VERSION }, 'core listening')
 
+  // What changed outside this core while it runs: a portal switched on or off and a browser link
+  // made or undone ask for a restart; the desktop scene is published again.
   const unwatch = portals.watch()
-  // A link made or undone by the CLI while core runs: restart, so the token registry knows it.
   const unwatchLink = browser.watch()
   const unwatchScene = http.watchScene()
 
   // Portal services (ADR-0034), once core is up: only for a running portal the home's own switch
   // turned on. Not awaited: a slow or failing start never holds core up, and one that throws
   // leaves its portal failing.
-  const servicesStarted = plugins.startServices(portals.switchedOn)
+  const servicesStarted = host.startServices(portals.switchedOn)
 
   let stopping: Promise<void> | undefined
   const stop = (reason: string): Promise<void> => {
@@ -318,14 +313,14 @@ async function startLocked(
       unwatch()
       unwatchLink()
       unwatchScene()
-      automations.stop()
+      engines.automations.stop()
       // A clean stop ends no nudge and no lock: the rows stay and the next start picks them up.
-      nudgeEngine.stop()
+      engines.nudges.stop()
       delivery.stop()
       said.abort()
       // The services stop alongside Telegram and the jobs, two seconds at most, and are awaited
       // before the database closes, so their last state write lands (ADR-0034).
-      const servicesStopped = plugins.stopServices()
+      const servicesStopped = host.stopServices()
       // Telegram's stop lets a running answer finish (3 s at most, #202), and the jobs wind down,
       // while the back line gets its time: together well inside the shell's 5 seconds.
       const telegramStopped = tg.telegram.stop()
@@ -344,7 +339,7 @@ async function startLocked(
       await alive().catch((err: unknown) => {
         log.warn({ err }, "couldn't note that core is alive")
       })
-      plugins.stop()
+      host.stop()
       await http.close()
       await servicesStopped
       db.close()
@@ -361,15 +356,15 @@ async function startLocked(
     db,
     secrets: stores.secrets,
     tokens: stores.tokens,
-    plugins,
+    plugins: host,
     bus,
     scheduler,
-    ai,
+    ai: parts.ai,
     profile: stores.profile,
-    assistant: silas.assistant,
+    assistant: parts.silas.assistant,
     telegram: tg.telegram,
-    alerts: doors.alerts,
-    proposals: brain.proposals,
+    alerts: parts.doors.alerts,
+    proposals: parts.brain.proposals,
     switches: portals.switches,
     build,
     back: said.back,

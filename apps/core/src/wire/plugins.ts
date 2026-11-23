@@ -6,8 +6,6 @@
 import { ownerOf, type PluginDef } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
 import { alertsJob, type AlertService } from '../alerts/service.ts'
-import type { AutomationEngine } from '../automations/engine.ts'
-import type { QuietCheck } from '../coach/quiet.ts'
 import type { MayTrust } from '../coach/trust.ts'
 import type { CoreBase } from '../core.ts'
 import { DailySummary } from '../daily/summary.ts'
@@ -28,6 +26,7 @@ import { listensTargets, PluginRegistry, usesTargets } from '../plugins/registry
 import { PortalSwitches, watchSwitches } from '../plugins/switches.ts'
 import type { ProposalService } from '../proposals/service.ts'
 import { aliveJob } from '../telegram/back.ts'
+import type { Engines } from './automations.ts'
 import type { Stores } from './storage.ts'
 
 /** What the host is built from, besides what wirePlugins() already has. */
@@ -49,11 +48,9 @@ export interface JobsDeps {
   host: PluginHost
   daily: DailySummary
   stores: Pick<Stores, 'timeZone' | 'masterKey' | 'logs'>
-  automations: AutomationEngine
-  nudges: NudgeEngine
+  engines: Pick<Engines, 'automations' | 'nudges' | 'quiet'>
   proposals: ProposalService
   trust: MayTrust
-  quiet: QuietCheck
   alerts: AlertService
 }
 
@@ -190,7 +187,8 @@ async function wireJobs(
   deps: JobsDeps,
 ): Promise<Scheduler> {
   const { paths, db, log, scrubber } = base
-  const { host, daily, automations, proposals, trust, quiet, alerts } = deps
+  const { host, daily, proposals, trust, alerts } = deps
+  const { automations, nudges, quiet } = deps.engines
   const scheduler = new Scheduler({ db, log, scrubber, timeZone: deps.stores.timeZone })
   const own = [
     ...coreJobs({
@@ -203,7 +201,7 @@ async function wireJobs(
       automations,
       logs: deps.stores.logs,
       proposals,
-      nudges: deps.nudges,
+      nudges,
       trust,
       quiet,
     }),
