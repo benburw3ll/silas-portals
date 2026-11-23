@@ -36,8 +36,7 @@ export function CartsLine() {
     <Card>
       <div style={row} data-testid="amazon-carts">
         <p style={{ margin: 0, flex: 1, minWidth: 0 }}>
-          In your Amazon carts:{' '}
-          {said ?? <span style={muted}>Look reads them on Amazon.</span>}
+          In your Amazon carts: {said ?? <span style={muted}>Look reads them on Amazon.</span>}
         </p>
         <Button
           disabled={look.isPending}
