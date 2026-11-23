@@ -39,6 +39,7 @@ you › :p 4
 - **A list to save** (#1002, ADR-0050): `/hold <your day>` holds every change Silas asks for and shows them as one message, numbered, with `[n] 💾 Save` and `[n] ✖ Cancel`; a plain line that asks for two or more changes runs the first and lists the rest, the first marked "already done". While the list waits, the next lines change it ("leave out 2") and it shows again as `✎ (edited)` with new buttons; `:p <n>` on Save runs what waits and the message becomes each item's result. The fake AI answers one fixed line and asks for no change, so the list needs `--real-ai`; `apps/core/test/telegram-plan.test.ts` drives the same dispatcher and this client with scripted answers.
 - **`:p <n>`** presses button `[n]`. **`:p <data>`** presses by data, as an old button would.
 - **`:action <name> [json]`** calls an action as a widget does, and **`:job <name>`** runs a job now, so the alerts they raise show up.
+- **`:photo <file> [caption]`** sends a JPEG or PNG file as a photo, as the phone would, so a portal's photo claim can be tried. Use a made-up picture, and a path with no spaces.
 - **`:voice <seconds> <text>`** sends a voice note that says `<text>` (#212): the fake transcriber reads it back. Turn voice notes on for the dev home first with `pnpm dev:chat ai voice set transcriber=groq` (the fake needs no key).
 - **`:help`** lists these commands, and **`:q`** quits. Lines can be piped in. The chat exits with 1 if anything printed a `✗`.
 - **`pnpm dev:chat <command>`** runs a `cli` command on the same dev home, such as `secrets set` or `doctor`.
