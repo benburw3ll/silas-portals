@@ -100,6 +100,6 @@ describe('day words', () => {
     expect(shortDay('2026-11-29')).toBe('Sun 29 Nov')
     expect(fullDay('2026-11-20')).toBe('20 Nov 2026')
     expect(birthdayLabel(bday(4, 15))).toBe('15 Apr')
-    expect(birthdayLabel(bday(4, 15, 1990))).toBe('15 Apr 1990')
+    expect(birthdayLabel(bday(4, 15, 1990))).toBe('15 Apr')
   })
 })

@@ -124,10 +124,9 @@ export function fullDay(day: string): string {
   return `${String(d)} ${monthName(m)} ${String(y)}`
 }
 
-/** A birthday as it is known: "15 Apr", or "15 Apr 1990" with the year. */
-export function birthdayLabel(birthday: MonthDay & { readonly year?: number | null }): string {
-  const md = `${String(birthday.day)} ${monthName(birthday.month)}`
-  return birthday.year == null ? md : `${md} ${String(birthday.year)}`
+/** A birthday as every row shows it: "15 Apr". Never the year: an age is said in words (`turns`). */
+export function birthdayLabel(birthday: MonthDay): string {
+  return `${String(birthday.day)} ${monthName(birthday.month)}`
 }
 
 /** "today", "in 1 day", "in 12 days". */
