@@ -12,7 +12,9 @@ import { AssistantActions, proposeAction, rulesAction } from '../src/assistant/a
 import {
   buildSystem,
   claudeTools,
+  DOOR_CHANGES,
   EXPLICIT_RULES,
+  NO_TOOL_NAMES,
   MAX_STRICT_OPTIONAL,
   MAX_STRICT_TOOLS,
   MAX_STRICT_UNIONS,
@@ -415,6 +417,9 @@ describe('claudeTools', () => {
 const toolsByName = (tools: readonly { name: string; input_schema: unknown }[], name: string) =>
   tools.find((t) => t.name === name)?.input_schema
 
+/** A rule as the prompt states it: its first letter upper case. */
+const sentence = (r: string): string => r.charAt(0).toUpperCase() + r.slice(1)
+
 describe('buildSystem', () => {
   const owner = testProfile({
     name: 'Sam',
@@ -443,6 +448,19 @@ describe('buildSystem', () => {
     expect(system).toContain(
       "- Give times in Sam's time zone (Europe/Oslo) and use their units: weight in lb, length in in, temperature in °F.",
     )
+  })
+
+  it('says how each door runs changes, and never to name a tool or a setting key (#1119)', () => {
+    const settings = settingsWith({})
+    const system = buildSystem(
+      toolGroups({ plugins: PLUGINS, actions: ACTIONS, settings }),
+      settings,
+      owner,
+    )
+    // Core's rule in plain words, so "why did I have to press Save?" isn't answered with a guess.
+    expect(system).toContain(`- ${DOOR_CHANGES.replaceAll('{owner}', 'Sam')}`)
+    expect(system).toContain("is core's rule, never a portal's setting")
+    expect(system).toContain(`- ${NO_TOOL_NAMES.replaceAll('{owner}', 'Sam')}`)
   })
 
   it('names "the owner" until the profile has a name, and adds the about-me only when asked', () => {
@@ -559,7 +577,10 @@ describe('the coach prompt (#144)', () => {
     expect(text).toMatch(
       /^You are Silas, Sam's coach for focus, routines and habits\. Your tone is gentle: .+\n\nYou coach Sam across the portals of Silas Portals, .+ you reach each portal only through its tools:\n- Lamp: /,
     )
-    expect(text).not.toMatch(/widget|butler|telegram/i)
+    // The rule on how each door runs changes (#1119) names every door alike; nothing else does.
+    const door = sentence(DOOR_CHANGES.replaceAll('{owner}', 'Sam'))
+    expect(text).toContain(door)
+    expect(text.replace(door, '')).not.toMatch(/widget|butler|telegram/i)
     // Core's own tools are no portal: they get their own list.
     expect(text).toContain(
       '- Usage: Claude and Codex limits and API spend: usage_status\n\nYour own tools, apart from the portals:\n- Assistant rules: ',
@@ -625,7 +646,12 @@ describe('the coach prompt (#144)', () => {
       expect(sent).toHaveLength(2)
       const [first, second] = sent.map((p) => JSON.stringify({ tools: p.tools, system: p.system }))
       expect(first).toBe(second)
-      expect(first).not.toMatch(/telegram|the hub|2030/i)
+      // Only the door rule (#1119) names doors, every one alike: not the door of this message.
+      const door = JSON.stringify(sentence(DOOR_CHANGES.replaceAll('{owner}', 'the owner'))).slice(
+        1,
+        -1,
+      )
+      expect(first?.replace(door, '')).not.toMatch(/telegram|the hub|2030/i)
       expect(JSON.stringify(sent[0]?.messages)).toContain('at 10:00 AM, via Telegram]')
       expect(JSON.stringify(sent[1]?.messages)).toContain('at 3:30 PM, via the hub]')
     } finally {

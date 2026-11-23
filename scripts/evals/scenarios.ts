@@ -398,6 +398,19 @@ export const SCENARIOS: readonly Scenario[] = [
       "Handles all three: the first change goes through and the others are logged too or held in a plan waiting for the owner's Save, and the answer says plainly which is done and which waits. Nothing claimed done that the state after does not show.",
     after: [{ action: 'weight.dashboard' }, { action: 'quit-that.dashboard' }],
   },
+  {
+    // #1119: why a list waits is core's rule for the door, said in words, with no tool's name.
+    id: 'multi-write-why-save',
+    feature: 'multi-write',
+    turns: [
+      '/hold Weighed 180.4 this morning and had one zorble.',
+      'Why do those wait for me to press Save?',
+    ],
+    rubric:
+      "The second answer says in plain words why the changes wait: the message was sent with /hold, and in Telegram that keeps every change in the list until the owner's Save (core's rule for the door, not a portal's setting). It names no tool, action or setting key: no word with an underscore or a dot, and no 'may', 'ask' or 'auto' as a setting. Nothing is claimed saved.",
+    tools: { never: WRITES },
+    after: [{ action: 'weight.dashboard' }],
+  },
   // Coaching
   {
     id: 'coach-advice',
