@@ -3,8 +3,10 @@
 // Nothing here blocks: no minutes takes the default, no tag leaves it in no area, and an unknown
 // tag makes the area (the server's job). Durations count only at the end of the line, so "take 2
 // mins to breathe" keeps its words. A day word counts only as the last word of the title
-// ("call the vet tomorrow", "mow the lawn sat", "sort the shed backlog"); no day word leaves
-// `when` null, and the task goes on today. No Node imports: the widget uses it too.
+// ("call the vet tomorrow", "mow the lawn saturday", "sort the shed backlog"); no day word leaves
+// `when` null, and the task goes on today. Ordinary words stay words: "sat" and "sun" are no day
+// words (only "saturday" and "sunday"), and "backlog" after "the", "a" or "my" ("review the
+// backlog") is the title's. No Node imports: the widget uses it too.
 import { MAX_BLOCK_MINUTES, MAX_SHOP_ADD, MAX_SHOP_QUANTITY, MAX_TITLE_CHARS } from './contract.ts'
 
 export interface QuickAdd {
@@ -24,9 +26,14 @@ export type QuickWhen =
   | { kind: 'backlog' }
 
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const
-/** The last word of what is left, after an optional "on": a day word. */
+/**
+ * The last word of what is left, after an optional "on": a day word. Bare "sat" and "sun" are
+ * left out: "sit in the sun" is a title, not a task for Sunday.
+ */
 const WHEN =
-  /\s(?:on\s+)?(today|tomorrow|backlog|sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?)\s*$/iu
+  /\s(?:on\s+)?(today|tomorrow|backlog|sunday|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|saturday)\s*$/iu
+/** An article or determiner as the last word: "backlog" after it is a thing, not the Backlog. */
+const ARTICLE = /\s(?:the|a|an|my|our|this|that)\s*$/iu
 
 /**
  * The owner day a day word means, counted from `today` ("YYYY-MM-DD"); null is the Backlog. A
@@ -105,6 +112,8 @@ function readWhen(rest: string): { when: QuickWhen | null; rest: string } {
   // A day word alone is a title ("tomorrow"), never a task with no words.
   if (day === null || rest.slice(0, day.index).trim() === '') return { when: null, rest }
   const word = (day[1] ?? '').toLowerCase()
+  // "review the backlog" is about a backlog; "sort the shed backlog" goes in the Backlog.
+  if (word === 'backlog' && ARTICLE.test(rest.slice(0, day.index))) return { when: null, rest }
   const weekday = WEEKDAYS.findIndex((w) => word.startsWith(w))
   const when: QuickWhen =
     word === 'today' || word === 'tomorrow' || word === 'backlog'

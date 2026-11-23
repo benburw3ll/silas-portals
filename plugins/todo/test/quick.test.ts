@@ -106,7 +106,7 @@ describe('a day word in quick add (ADR-0055)', () => {
       area: null,
       when: { kind: 'tomorrow' },
     })
-    expect(parseQuickAdd('mow the lawn 25m #garden on sat')).toEqual({
+    expect(parseQuickAdd('mow the lawn 25m #garden on saturday')).toEqual({
       title: 'mow the lawn',
       minutes: 25,
       area: 'garden',
@@ -129,6 +129,46 @@ describe('a day word in quick add (ADR-0055)', () => {
       when: null,
     })
     expect(parseQuickAdd('plan saturday picnic')?.when).toBeNull()
+  })
+
+  it('keeps bare "sat" and "sun" as words, and reads "saturday" and "sunday" as days', () => {
+    expect(parseQuickAdd('sit in the sun')).toEqual({
+      title: 'sit in the sun',
+      minutes: null,
+      area: null,
+      when: null,
+    })
+    expect(parseQuickAdd('Example task sat')).toMatchObject({
+      title: 'Example task sat',
+      when: null,
+    })
+    expect(parseQuickAdd('Example task sunday')).toMatchObject({
+      title: 'Example task',
+      when: { kind: 'weekday', weekday: 0 },
+    })
+    expect(parseQuickAdd('Example task Saturday 25m')).toMatchObject({
+      title: 'Example task',
+      minutes: 25,
+      when: { kind: 'weekday', weekday: 6 },
+    })
+  })
+
+  it('keeps "backlog" in the title after an article, and reads it as the Backlog otherwise', () => {
+    expect(parseQuickAdd('review the backlog')).toEqual({
+      title: 'review the backlog',
+      minutes: null,
+      area: null,
+      when: null,
+    })
+    expect(parseQuickAdd('groom my backlog 25m')).toMatchObject({
+      title: 'groom my backlog',
+      minutes: 25,
+      when: null,
+    })
+    expect(parseQuickAdd('Example task backlog')).toMatchObject({
+      title: 'Example task',
+      when: { kind: 'backlog' },
+    })
   })
 
   it('turns a day word into an owner day, a weekday always ahead', () => {
