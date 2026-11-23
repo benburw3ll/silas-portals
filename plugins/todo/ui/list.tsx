@@ -76,7 +76,7 @@ const rowGrid = (compact: boolean, stacked: boolean): CSSProperties => ({
   display: 'grid',
   // Stacked (a week's narrow day column): the start and "more" go under the title.
   gridTemplateColumns: stacked ? '3px 28px minmax(0, 1fr)' : '3px 28px minmax(0, 1fr) auto',
-  columnGap: stacked ? 6 : 8,
+  columnGap: 6,
   alignItems: stacked ? 'start' : 'center',
   minHeight: compact ? 28 : 34,
 })
@@ -85,8 +85,8 @@ const startQuiet: CSSProperties = {
   ...quiet,
   display: 'inline-flex',
   alignItems: 'center',
-  gap: 5,
-  padding: '3px 7px',
+  gap: 4,
+  padding: '3px 5px',
   whiteSpace: 'nowrap',
 }
 const moveLabel: CSSProperties = { ...cap, flex: 'none', width: 64 }

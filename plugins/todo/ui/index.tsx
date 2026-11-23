@@ -141,7 +141,8 @@ function Body(props: { b: Board; cols: Layout; timeZone: string | undefined }) {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)',
+          // The day leads; the Backlog keeps room for its titles beside their starts.
+          gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 1fr)',
           gap: 20,
           alignItems: 'start',
           minWidth: 0,
