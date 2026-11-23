@@ -1,0 +1,87 @@
+// The eval home as a pass gets it (#1149), made with the fake AI client: every portal the
+// coverage check counts is on, the six everyday portals have their rows, Red Light's rule is on
+// its goal's master, and each past day's daily lines were built with those portals on.
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it } from 'vitest'
+import { openDatabase } from '../../apps/core/src/db/client.ts'
+import { MasterStore } from '../../apps/core/src/masters/masters.ts'
+import { resolvePaths } from '../../apps/core/src/paths.ts'
+import { PLUGINS } from '../../apps/core/src/plugins/plugins.gen.ts'
+import { PortalSwitches } from '../../apps/core/src/plugins/switches.ts'
+import {
+  AMAZON_ORDERS,
+  DAYS,
+  DEALS,
+  EVERYDAY_PORTALS,
+  LIGHT_RULE,
+  PEOPLE,
+  TODO_SHOPPING,
+  TODO_TASKS,
+} from '../../apps/core/test/fixtures/brain-home.ts'
+import { evalPortals, makeEvalHome } from './home.ts'
+
+const dirs: string[] = []
+
+afterAll(async () => {
+  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+})
+
+describe('the eval home', () => {
+  it('has every eval portal on, with rows for the six everyday ones', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'silas-evals-'))
+    dirs.push(dir)
+    const { config, today } = await makeEvalHome(join(dir, 'home'), { capUsd: 1, devKey: null })
+    const db = openDatabase(resolvePaths(config.home).db)
+    try {
+      const on = await new PortalSwitches(db, PLUGINS, config.devPlugins).on()
+      expect(on.map((p) => p.manifest.id)).toEqual(evalPortals().map((p) => p.manifest.id))
+      expect(on.map((p) => p.manifest.id)).toEqual(expect.arrayContaining([...EVERYDAY_PORTALS]))
+
+      const count = (table: string) =>
+        (db.sqlite.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n
+      const ended = DAYS.length - 1
+      expect({
+        tasks: count('todo_tasks'),
+        shopping: count('todo_shopping'),
+        people: count('people_people'),
+        notes: count('people_notes'),
+        orders: count('amazon_orders'),
+        lines: count('amazon_lines'),
+        offers: count('deals_offers'),
+        checkins: count('physique_checkins'),
+        runs: count('red_light_runs'),
+      }).toEqual({
+        tasks: TODO_TASKS.length,
+        shopping: TODO_SHOPPING.length,
+        people: PEOPLE.length,
+        notes: PEOPLE.reduce((n, p) => n + p.notes.length, 0),
+        orders: AMAZON_ORDERS.length,
+        lines: AMAZON_ORDERS.reduce((n, o) => n + o.lines.length, 0),
+        offers: DEALS.offers.length,
+        checkins: 1,
+        runs: ended,
+      })
+
+      // The rule: its goal's time, the nudge on, and the one bulb.
+      expect((await MasterStore.open(db)).values(LIGHT_RULE.portal)).toMatchObject({
+        wants: { [LIGHT_RULE.want]: LIGHT_RULE.time },
+        nudges: { [LIGHT_RULE.nudge]: { on: true, lock: { lights: [LIGHT_RULE.light] } } },
+      })
+
+      // Built again once every portal was on: yesterday's row has Red Light's and To-do's lines.
+      const yesterday = new Date(Date.parse(`${today}T00:00:00.000Z`) - 86_400_000)
+        .toISOString()
+        .slice(0, 10)
+      const row = db.sqlite
+        .prepare('SELECT lines FROM daily_summary WHERE day = ?')
+        .get(yesterday) as { lines: string } | undefined
+      expect(Object.keys(JSON.parse(row?.lines ?? '{}') as object)).toEqual(
+        expect.arrayContaining(['red-light']),
+      )
+    } finally {
+      db.close()
+    }
+  })
+})

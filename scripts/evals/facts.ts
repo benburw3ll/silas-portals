@@ -2,6 +2,7 @@
 // (as loadFixtureHome moves it), the plan and the habit, and each portal's state in that home.
 import type { PortalStatus } from '../../packages/sdk/src/index.ts'
 import { DAYS, HABIT, MEAL_ITEMS, PLAN, TODAY } from '../../apps/core/test/fixtures/brain-home.ts'
+import { portalFacts } from './facts-portals.ts'
 
 const DAY_MS = 86_400_000
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -50,11 +51,13 @@ export function factsText(
     `Today is ${today}. All data is synthetic. The owner's time zone is ${timeZone}; the fixture's rows are stamped in UTC, so give times in that zone.`,
     `Quit That tracks one habit, "${HABIT.name}", with a limit of ${String(HABIT.limit)} a day. Each day's urges waited out are stamped from 08:00 UTC (${local(8)} for the owner) an hour apart, and the Zorbles had from 12:00 UTC (${local(12)}) an hour apart.`,
     `The meal plan (split ${PLAN.split.join('/')}): ${foods}. Six foods count a day; the optional one doesn't. Foods are ticked in plan order, so a day with n ticked had the first n countable foods.`,
-    "The to-do portal has a task list and a separate shopping list (things to buy); both start empty. Weigh-ins are in lbs, stamped 07:00 UTC; a weigh-in a scenario logs is stamped when it ran. Portal states are read as this scenario begins, and a portal's state can change while core runs.",
+    "The to-do portal has a task list and a separate shopping list (things to buy); both start with the rows listed below. Weigh-ins are in lbs, stamped 07:00 UTC; a weigh-in a scenario logs is stamped when it ran. Portal states are read as this scenario begins, and a portal's state can change while core runs.",
     'Scenarios run one after another in one home, so writes from earlier scenarios (a weigh-in, a Zorble, a tick, a line) are in the data; state_before shows today as it stood when this one began.',
     '',
     'Day by day (oldest first):',
     ...rows,
+    '',
+    ...portalFacts(today),
     '',
     'Portals in this home:',
     ...portals,
