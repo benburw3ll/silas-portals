@@ -10,7 +10,7 @@ import { createAiService } from './ai/setup.ts'
 import { CORE_ALERTS } from './alerts/core-alerts.ts'
 import { AlertService, alertsJob } from './alerts/service.ts'
 import { AUTOMATION_ALERT, AUTOMATION_STOPPED, AutomationEngine } from './automations/engine.ts'
-import { MasterStore, wantsOf } from './masters/masters.ts'
+import { wantsOf } from './masters/masters.ts'
 import { QuietCheck, QuietSwitch } from './coach/quiet.ts'
 import { NudgeEngine, nudgeAlerts } from './nudges/engine.ts'
 import { NudgeOwnerActions } from './nudges/owner-actions.ts'
@@ -34,7 +34,6 @@ import {
 import { nudgeViews } from './http/routes/nudges.ts'
 import { Assistant, type Channel } from './assistant/assistant.ts'
 import { ChatMemory } from './assistant/memory.ts'
-import { AssistantStore } from './assistant/store.ts'
 import { registerRuleChange, rulePlanHooks } from './assistant/rule-change.ts'
 import { ConfirmService } from './confirm/service.ts'
 import type { TelegramClient } from './telegram/client.ts'
@@ -43,21 +42,15 @@ import type { TelegramService } from './telegram/service.ts'
 import { syncMenu, type MenuSync } from './telegram/menu.ts'
 import { createTelegram, createTelegramClient } from './telegram/setup.ts'
 import { TelegramStore } from './telegram/store.ts'
-import { ADMIN } from './auth/scopes.ts'
-import { TokenRegistry } from './auth/tokens.ts'
+import type { TokenRegistry } from './auth/tokens.ts'
 import { recordBuildStart, type BuildStart } from './build-start.ts'
 import { aliveJob, BACK_ALERT, readAlive, sayBack, writeAlive } from './telegram/back.ts'
 import type { Config } from './config.ts'
 import { removeCoreFile, writeCoreFile } from './core-file.ts'
 import { DailySummary } from './daily/summary.ts'
-import { exists, keyIdOf } from './backup/format.ts'
+import { exists } from './backup/format.ts'
 import { RESTORE_INTERRUPTED } from './backup/restore.ts'
-import { premigrateSnapshot } from './backup/run.ts'
-import { recordKeyId } from './backup/settings.ts'
-import { backupDatabase, pruneBackups, verifiedSnapshotAt } from './db/backup.ts'
 import { openDatabase, type Db } from './db/client.ts'
-import { migrate } from './db/migrate.ts'
-import { CORE_MIGRATIONS } from './db/sources.ts'
 import { EventBus } from './events/bus.ts'
 import { Delivery } from './events/delivery.ts'
 import { lockHome, type HomeLock } from './home-lock.ts'
@@ -68,9 +61,8 @@ import { coreJobs } from './jobs/core-jobs.ts'
 import { Scheduler } from './jobs/scheduler.ts'
 import { publishScene, scenePortals, watchScene } from './layout/scene.ts'
 import { standIns } from './plugins/stand-ins.ts'
-import { LayoutStore } from './layout/store.ts'
-import { createLogger, flushLogger, LogRotation, type Logger } from './log.ts'
-import { adoptLegacyHome, adoptLegacyKey, legacyLines, type Keyring } from './ops/legacy-home.ts'
+import { createLogger, flushLogger, type Logger } from './log.ts'
+import { adoptLegacyHome, legacyLines, type Keyring } from './ops/legacy-home.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { BlobService } from './plugins/blobs.ts'
 import {
@@ -105,15 +97,15 @@ import { readPortalFolders } from './plugins/folders.ts'
 import { CallAudit } from './plugins/audit.ts'
 import { PluginHost } from './plugins/host.ts'
 import { LoopbackService, openInBrowser, type UrlOpener } from './plugins/loopback.ts'
-import { ProfileStore } from './profile/store.ts'
+import type { ProfileStore } from './profile/store.ts'
 import { PLUGINS, WIDGET_IDS } from './plugins/plugins.gen.ts'
 import { listensTargets, PluginRegistry, usesTargets } from './plugins/registry.ts'
 import { PortalSwitches, watchSwitches } from './plugins/switches.ts'
-import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
 import { Scrubber } from './secrets/scrubber.ts'
-import { SecretStore } from './secrets/store.ts'
-import { clockTime, dayKey } from './time.ts'
+import type { SecretStore } from './secrets/store.ts'
+import { clockTime } from './time.ts'
 import { API_VERSION, APP_VERSION, BUILD, DEV_BUILD, type BuildInfo } from './version.ts'
+import { wireStorage, type Stores } from './wire/storage.ts'
 
 /** Incoming event-socket messages are small subscribe/unsubscribe requests. */
 const MAX_SOCKET_MESSAGE_BYTES = 64 * 1024
@@ -179,6 +171,17 @@ export interface StartOptions {
 /** core's exit code when it stops to restart (the portals changed), so the shell starts it again. */
 export const RESTART_EXIT_CODE = 75
 
+/** What every part of core is wired with (the files under wire/, #1154). */
+export interface CoreBase {
+  config: Config
+  opts: StartOptions
+  paths: Paths
+  log: Logger
+  scrubber: Scrubber
+  bus: EventBus
+  db: Db
+}
+
 export async function startCore(config: Config, opts: StartOptions = {}): Promise<RunningCore> {
   // A home from before the rename (ADR-0018), adopted before anything opens a file in it.
   const legacyHome = adoptLegacyHome(config.home, config.localAppData)
@@ -225,10 +228,9 @@ async function startLocked(
   const bus = new EventBus(log)
 
   const db = openDatabase(paths.db)
-  let profile: ProfileStore
+  const base: CoreBase = { config, opts, paths, log, scrubber, bus, db }
+  let stores: Stores
   let scheduler: Scheduler
-  let secrets: SecretStore
-  let tokens: TokenRegistry
   let ai: AiService
   let plugins: PluginHost
   let assistant: Assistant
@@ -237,7 +239,6 @@ async function startLocked(
   let plans: Plans
   let telegramClient: TelegramClient
   let alerts: AlertService
-  let masters: MasterStore
   let daily: DailySummary
   let audit: CallAudit
   /** ctx.browser's source (ADR-0051): the linked extension, or the dev fake. */
@@ -260,13 +261,10 @@ async function startLocked(
   let findings: FindingsStore
   let confirms: ConfirmService
   let telegramStore: TelegramStore
-  let assistantName: () => string
   let switches: PortalSwitches
   let switchedOn: ReadonlySet<string>
   let registry: PluginRegistry
   let pluginIds: string[]
-  let masterKey: Buffer
-  let logs: LogRotation
   try {
     // Only the portals switched on in this home run (#201). An off one's migrations wait too:
     // its tables stay as they are until it's switched on, and that start migrates them.
@@ -283,63 +281,11 @@ async function startLocked(
       compiled.filter((p) => !on.includes(p)),
     )
     pluginIds = registry.plugins.map((p) => p.manifest.id)
-    const keys =
-      config.keyProvider === 'file'
-        ? fileProvider(paths.devMasterKey)
-        : keyringProvider(config.home)
-    const { applied } = await migrate(
-      db.sqlite,
-      [CORE_MIGRATIONS, ...registry.migrationSources()],
-      {
-        beforeApply: async () => {
-          // An encrypted snapshot in the data home (ADR-0021). A home whose key isn't in place
-          // yet (an old home whose key moves after the migrations) gets a plain copy there.
-          const key = await keys.loadKey()
-          if (key === null) {
-            const file = await backupDatabase(db.sqlite, paths.backups, 'premigrate')
-            const pruned = await pruneBackups(paths.backups, await verifiedSnapshotAt(db))
-            log.info({ file, pruned: pruned.length }, 'backed up the database before migrating')
-            return
-          }
-          const name = await premigrateSnapshot({ sqlite: db.sqlite, paths, key, log })
-          log.info({ name }, 'backed up the database before migrating')
-        },
-      },
-    )
-    if (applied.length > 0) log.info({ applied }, 'database migrated')
-
-    profile = await ProfileStore.open(db, log)
-    log.info({ timeZone: profile.timeZone(), saved: profile.updatedAt !== null }, 'owner profile')
-    const timeZone = () => profile.timeZone()
-    // The startup rotation (#298), once the owner's day is known: a log from an earlier day or
-    // past 10 MB moves aside, with this start's first lines. The job does the same while it runs.
-    logs = new LogRotation({
-      log,
-      file: paths.logFile,
-      timeZone,
-      retentionDays: config.logRetentionDays,
-    })
-    await logs.run()
-    const assistantStore = await AssistantStore.open(db, log, () =>
-      dayKey(new Date(), profile.timeZone()),
-    )
-    assistantName = () => assistantStore.get().name
-    masters = await MasterStore.open(db)
+    stores = await wireStorage(base, registry)
+    const { profile, timeZone, logs, assistantStore, masters, masterKey, secrets, tokens, layout } =
+      stores
     audit = new CallAudit(db)
     scheduler = new Scheduler({ db, log, scrubber, timeZone })
-
-    // Before the key loads: the new Credential Manager entry gets the old key, never a new one.
-    const legacyKey = await adoptLegacyKey({ ...config, db, keyring: opts.keyring })
-    for (const line of legacyLines(null, legacyKey)) log.info(line.fields, line.msg)
-    masterKey = await keys.loadOrCreateKey()
-    // Which key this home's data is under, so "cli recovery-key import" can prove a key in a
-    // home with no secrets (ADR-0021).
-    await recordKeyId(db, keyIdOf(masterKey))
-    secrets = await SecretStore.open(db, masterKey, scrubber)
-    log.info({ keyProvider: keys.kind, secrets: scrubber.size }, 'secrets unlocked')
-
-    tokens = await TokenRegistry.open(db, scrubber)
-    if (config.bootstrapToken !== null) tokens.addEphemeral(config.bootstrapToken, 'shell', [ADMIN])
 
     // The browser link (ADR-0051, #1015): nothing is written until the owner links a browser.
     const linkTokens = tokens
@@ -837,7 +783,6 @@ async function startLocked(
 
   let port = 0
   const startedAt = Date.now()
-  const layout = new LayoutStore(db)
   // Dev homes only (config refuses the variable on the real one): listings, never plugins (#395).
   const stands = standIns(
     config.syntheticPortals,
@@ -856,7 +801,7 @@ async function startLocked(
   const proofKey = randomBytes(32).toString('base64url')
   const app = createApp({
     log,
-    tokens,
+    tokens: stores.tokens,
     host: plugins,
     widgets: opts.widgets ?? WIDGET_IDS,
     standIns: stands,
@@ -864,15 +809,15 @@ async function startLocked(
     scheduler,
     budget: ai.budget,
     caps: new CapsStore(db),
-    profile,
-    layout,
+    profile: stores.profile,
+    layout: stores.layout,
     assistant,
     commands,
     plans,
     telegram,
     alerts,
-    masters,
-    nudges: { settings: nudgeSettings, db, timeZone: () => profile.timeZone() },
+    masters: stores.masters,
+    nudges: { settings: nudgeSettings, db, timeZone: () => stores.profile.timeZone() },
     daily,
     audit,
     automations,
@@ -920,7 +865,7 @@ async function startLocked(
   // Not awaited: the line waits for the poller, and the start never waits for the line.
   const backStop = new AbortController()
   const back = sayBack({
-    name: assistantName,
+    name: () => stores.assistantStore.get().name,
     build,
     previous: previousAlive,
     plugins: pluginIds,
@@ -979,7 +924,7 @@ async function startLocked(
         .filter((t) => t.scopes.includes(BROWSER))
         .map((t) => t.id),
     known: () =>
-      tokens
+      stores.tokens
         .list()
         .filter((t) => t.scopes.includes(BROWSER))
         .map((t) => t.id),
@@ -991,7 +936,7 @@ async function startLocked(
     },
   })
   const unwatchScene = watchScene({
-    store: layout,
+    store: stores.layout,
     bus,
     portals: () => [...scenePortals(registry.plugins, opts.widgets ?? WIDGET_IDS), ...standInIds],
     everyMs: opts.switchWatch?.everyMs ?? 1_000,
@@ -1057,13 +1002,13 @@ async function startLocked(
     paths,
     log,
     db,
-    secrets,
-    tokens,
+    secrets: stores.secrets,
+    tokens: stores.tokens,
     plugins,
     bus,
     scheduler,
     ai,
-    profile,
+    profile: stores.profile,
     assistant,
     telegram,
     alerts,
