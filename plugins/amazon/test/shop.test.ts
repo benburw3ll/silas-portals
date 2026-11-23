@@ -50,7 +50,7 @@ const CSV = [
 const SEARCH = fixture('search.html')
 
 /** A home with one order, a browser linked and allowed, the search page for every search. */
-const home = async (browser: FakeContextOptions['browser'] = {}) => {
+const home = async (browser: FakeContextOptions['browser'] = {}, csv = CSV) => {
   const fake = fakeContext({
     now: NOW,
     db: testDb(plugin.migrations),
@@ -60,7 +60,7 @@ const home = async (browser: FakeContextOptions['browser'] = {}) => {
       ...browser,
     },
   })
-  await run(importOrders, { csv: CSV }, fake.ctx)
+  await run(importOrders, { csv }, fake.ctx)
   return fake
 }
 
@@ -120,6 +120,33 @@ describe('amazon.shop', () => {
     )
     expect(busy.fetched).toEqual([])
   })
+
+  it('searches for words that only begin a word of something bought, and never carts it (#1132)', async () => {
+    const fake = await home(
+      {},
+      [
+        'Website,Order ID,Order Date,Currency,Unit Price,ASIN,Quantity,Order Status,Product Name',
+        'Amazon.com,111-0000002-0000002,2026-03-01T15:00:00Z,USD,3.29,B0EXRICE01,1,Closed,Example Lightly Salted Rice Cakes',
+        '',
+      ].join('\n'),
+    )
+    const out = await run(shop, { items: [{ query: 'salt' }] }, fake.ctx)
+    expect(out.carted).toEqual([])
+    expect(out.wishes.map((w) => w.words)).toEqual(['salt'])
+    expect(fake.fetched).toEqual(['https://www.amazon.com/s?k=salt'])
+    expect((await run(basket, {}, fake.ctx)).lines).toEqual([])
+    // Added by words, it is unmatched, with the rice cakes as the closest thing bought.
+    const added = await run(
+      basketAdd,
+      { items: [{ query: 'salt' }, { query: 'rice cakes' }] },
+      fake.ctx,
+    )
+    expect(added.unmatched).toEqual(['salt'])
+    expect(added.closest).toEqual([
+      { query: 'salt', name: 'Example Lightly Salted Rice Cakes', asin: 'B0EXRICE01' },
+    ])
+    expect(added.lines.map((l) => l.asin)).toEqual(['B0EXRICE01'])
+  })
 })
 
 describe('amazon.wishPick and amazon.basketConfirm', () => {
@@ -137,7 +164,7 @@ describe('amazon.wishPick and amazon.basketConfirm', () => {
     expect((await run(wishes, {}, fake.ctx)).wishes).toEqual([])
 
     const sent = await run(basketConfirm, {}, fake.ctx)
-    const link = new URL(sent.cartUrl)
+    const link = new URL(sent.cartUrl ?? '')
     expect(link.host).toBe('www.amazon.com')
     expect(link.pathname).toBe('/gp/aws/cart/add.html')
     expect(link.search).toBe('?ASIN.1=B0EXSTAND4&Quantity.1=1')

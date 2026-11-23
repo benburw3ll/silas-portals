@@ -3,6 +3,7 @@
 // works here works on the phone, with no network. What core sends is shown as text: a photo as
 // one line with its kind, size and caption (an album as a line per photo), and every button numbered, so it is pressed by its
 // number or its data. A portal's action or job can be run too, to raise its alerts.
+import { readFile } from 'node:fs/promises'
 import type { Config } from '../config.ts'
 import { startCore, type RunningCore, type StartOptions } from '../core.ts'
 import type {
@@ -29,6 +30,7 @@ export const TERMINAL_HELP = `Type as you would in Telegram: words, or a command
   :action <name> [json]   call a portal's action as a widget does (it may raise an alert)
   :job <name>             run a portal's job now
   :voice <seconds> <text> send a voice note that says <text> (once voice notes are on)
+  :photo <file> [caption] send a JPEG or PNG file as a photo (a path with no spaces)
   :help                   this list
   :q                      quit (or Ctrl+C)
 Start a message with :: to send one that begins with a colon.`
@@ -247,6 +249,9 @@ export class TerminalChat {
       case 'voice':
         await this.voice(arg)
         break
+      case 'photo':
+        await this.photo(arg)
+        break
       default:
         this.#print(TERMINAL_HELP)
     }
@@ -276,6 +281,36 @@ export class TerminalChat {
     this.client.files.set(fileId, { data: new TextEncoder().encode(words.join(' ')) })
     const voice = { file_id: fileId, duration: seconds, mime_type: 'audio/ogg' }
     this.client.push({ update_id, message: { ...this.#message(this.#nextMessage++), voice } })
+    await this.#answered(update_id)
+  }
+
+  /**
+   * Sends an image file as a photo with its caption, as the phone would (#1099): a portal's photo
+   * claim, Photos' keep and Silas all get it the way a real one arrives. Use a made-up picture.
+   */
+  async photo(arg: string): Promise<void> {
+    const [file = '', ...words] = arg.split(/\s+/)
+    let data: Uint8Array
+    try {
+      data = await readFile(file)
+    } catch {
+      this.#print('Usage: :photo <file> [caption], such as :photo C:/tmp/room.jpg todo the study')
+      return
+    }
+    const update_id = this.#nextUpdate++
+    const fileId = `terminal-photo-${String(update_id)}`
+    this.client.files.set(fileId, { data })
+    // Core tells the type and the size from the bytes; Telegram's own numbers are not trusted.
+    const photo = [{ file_id: fileId, width: 1, height: 1, file_size: data.length }]
+    const caption = words.join(' ')
+    this.client.push({
+      update_id,
+      message: {
+        ...this.#message(this.#nextMessage++),
+        photo,
+        ...(caption === '' ? {} : { caption }),
+      },
+    })
     await this.#answered(update_id)
   }
 

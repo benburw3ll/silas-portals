@@ -8,15 +8,19 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  addMany,
   FINDING_KINDS,
   fromPhoto,
+  roomPhoto,
   setArea,
+  suggestion,
+  suggestionAdd,
+  suggestionEdit,
   update,
   type Area,
   type Finding,
   type FindingKind,
   type PhotoAdvice,
+  type Room,
   type Task,
 } from '../contract.ts'
 import { AreasPanel } from '../ui/areas.tsx'
@@ -79,27 +83,62 @@ describe('the areas panel', () => {
 })
 
 describe('photo to list', () => {
-  it('ticks the first three tasks and adds the ticked ones with the suggestion id', async () => {
-    const advice: PhotoAdvice = {
-      id: 's1',
-      at: AT,
-      summary: 'A desk under a few piles of paper.',
-      tips: ['Start with the pile nearest the chair.'],
-      tasks: [
-        { title: 'Bin the junk mail', minutes: 5, areaId: 'a1' },
-        { title: 'Stack the books', minutes: 5, areaId: null },
-        { title: 'File the letters', minutes: 10, areaId: 'a1' },
-        { title: 'Wipe the desk', minutes: null, areaId: null },
-      ],
-    }
+  const study: Room = {
+    id: 'r1',
+    name: 'Study',
+    sort: 0,
+    open: 0,
+    doneLately: 0,
+    lastDoneDay: null,
+    quietDays: 0,
+    quiet: false,
+    photos: 1,
+    lastPhotoDay: '2026-03-02',
+  }
+  // A 1×1 PNG: the kept photo the thumbnail reads.
+  const PNG =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+  const advice = (over: Partial<PhotoAdvice> = {}): PhotoAdvice => ({
+    id: 's1',
+    at: AT,
+    summary: 'A desk under a few piles of paper.',
+    tips: ['Start with the pile nearest the chair.'],
+    tasks: [
+      { n: 1, title: 'Bin the junk mail', minutes: 5, areaId: 'a1' },
+      { n: 2, title: 'Stack the books', minutes: 5, areaId: null },
+      { n: 3, title: 'File the letters', minutes: 10, areaId: 'a1' },
+    ],
+    photoId: 'p1',
+    roomId: 'r1',
+    roomName: 'Study',
+    addedAt: null,
+    ...over,
+  })
+  const numbers = (container: HTMLElement) =>
+    [...container.querySelectorAll('[data-n]')].map((li) => li.getAttribute('data-n'))
+
+  it('sends the photo with its room, then shows the list it made and adds it by its id', async () => {
+    let open: PhotoAdvice | null = null
     const mock = new MockCore()
-      .handle(addMany, (input) => ({
-        added: input.tasks.map((t, i) => task(`t${String(i)}`, t.title, { source: 'photo' })),
-        already: [],
-      }))
-      .handle(fromPhoto, () => advice)
+      .handle(suggestion, () => ({ suggestion: open }))
+      .handle(fromPhoto, () => {
+        open = advice()
+        return open
+      })
+      .handle(roomPhoto, () => ({ type: 'image/png', data: PNG }))
+      .handle(suggestionAdd, () => {
+        open = null
+        return {
+          added: [task('t1', 'Bin the junk mail', { source: 'photo', roomId: 'r1' })],
+          already: [],
+        }
+      })
     const onDone = vi.fn()
-    const { container } = show(mock, <PhotoPanel areas={[home]} onDone={onDone} />)
+    const { container } = show(mock, <PhotoPanel areas={[home]} rooms={[study]} onDone={onDone} />)
+    await screen.findByRole('button', { name: 'Take or choose a photo' })
+    // The old promise is gone: the photo is kept, with its room.
+    expect(container.textContent).not.toMatch(/never kept/)
+    expect(container.textContent).toContain('kept with its room until you delete it')
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')
     if (input === null) throw new Error('no file input')
     // A few PNG-signature bytes: jsdom has no canvas, so the original goes as it is.
@@ -107,29 +146,61 @@ describe('photo to list', () => {
       type: 'image/png',
     })
     fireEvent.change(input, { target: { files: [photo] } })
-    fireEvent.click(await screen.findByRole('button', { name: 'Get tips and tasks' }))
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Which room is this?' }), {
+      target: { value: 'r1' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Get tips and tasks' }))
     await screen.findByText('A desk under a few piles of paper.')
-    const boxes = screen.getAllByRole('checkbox')
-    expect(boxes.map((b) => b.getAttribute('aria-checked'))).toEqual([
-      'true',
-      'true',
-      'true',
-      'false',
-    ])
+    expect(numbers(container)).toEqual(['1', '2', '3'])
+    const sent = mock.calls.find((c) => c.action === 'todo.fromPhoto')?.input
+    expect(sent).toMatchObject({ mediaType: 'image/png', image: 'iVBORwECAw==', room: 'r1' })
     fireEvent.click(screen.getByRole('button', { name: 'Add 3 tasks' }))
     await waitFor(() => {
       expect(onDone).toHaveBeenCalledOnce()
     })
-    const sent = mock.calls.find((c) => c.action === 'todo.fromPhoto')?.input
-    expect(sent).toMatchObject({ mediaType: 'image/png', image: 'iVBORwECAw==' })
-    expect(mock.calls.find((c) => c.action === 'todo.addMany')?.input).toEqual({
+    expect(mock.calls.find((c) => c.action === 'todo.suggestionAdd')?.input).toEqual({ id: 's1' })
+    expect(mock.calls.some((c) => c.action === 'todo.addMany')).toBe(false)
+  })
+
+  it('shows an open list by its own numbers, drops one by its number and adds what is left', async () => {
+    // Started in Telegram, where the second was dropped: the numbers keep their gap.
+    let open = advice({
       tasks: [
-        { title: 'Bin the junk mail', area: 'a1', minutes: 5 },
-        { title: 'Stack the books', minutes: 5 },
-        { title: 'File the letters', area: 'a1', minutes: 10 },
+        { n: 1, title: 'Bin the junk mail', minutes: 5, areaId: 'a1' },
+        { n: 3, title: 'File the letters', minutes: 10, areaId: 'a1' },
+        { n: 4, title: 'Wipe the desk', minutes: null, areaId: null },
       ],
-      suggestion: 's1',
     })
+    const mock = new MockCore()
+      .handle(suggestion, () => ({ suggestion: open }))
+      .handle(roomPhoto, () => ({ type: 'image/png', data: PNG }))
+      .handle(suggestionEdit, (input) => {
+        open = { ...open, tasks: open.tasks.filter((t) => !(input.drop ?? []).includes(t.n)) }
+        return open
+      })
+      .handle(suggestionAdd, () => ({ added: [], already: [] }))
+    const { container } = show(mock, <PhotoPanel areas={[home]} rooms={[study]} onDone={vi.fn()} />)
+    await screen.findByText('A desk under a few piles of paper.')
+    expect(numbers(container)).toEqual(['1', '3', '4'])
+    const thumb = await screen.findByRole('img', { name: 'The photo these came from' })
+    expect(thumb.getAttribute('src')).toBe(`data:image/png;base64,${PNG}`)
+    expect(
+      screen.getByRole<HTMLSelectElement>('combobox', { name: 'Room for this photo' }).value,
+    ).toBe('r1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Drop task 3' }))
+    await waitFor(() => {
+      expect(numbers(container)).toEqual(['1', '4'])
+    })
+    expect(mock.calls.find((c) => c.action === 'todo.suggestionEdit')?.input).toEqual({
+      id: 's1',
+      drop: [3],
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add 2 tasks' }))
+    await waitFor(() => {
+      expect(mock.calls.find((c) => c.action === 'todo.suggestionAdd')?.input).toEqual({ id: 's1' })
+    })
+    expect(mock.calls.some((c) => c.action === 'todo.addMany')).toBe(false)
   })
 })
 

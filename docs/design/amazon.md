@@ -31,7 +31,7 @@ The tabs stay. Shop and Orders are one tab, "Shop · Orders" with both counts, w
 Colour is state, from the design system's tones only:
 
 - **Green** (`--wb-tone-good`): an order out for delivery; a price now lower than last time ("12% less than last time").
-- **Amber** (`--wb-tone-warn`): a day that has passed; the attention text; Shop's dot while a wish waits for a pick; Connection's words that wait on the owner.
+- **Amber** (`--wb-tone-warn`): a day that has passed; a price now 5% or more over last time ("18% more than last time", #1138); the attention text; Shop's dot while a wish waits for a pick; Connection's words that wait on the owner.
 - **Violet** (`--wb-tone-info` in the console family): the chosen tab's underline.
 - **Plain** everything else, the closed browser included. Nothing in the body is red.
 

@@ -4,7 +4,7 @@
 // decision logged emits quit-that.logged for other portals (ADR-0026). Logs carry
 // habit ids and counts only, never names.
 import { ActionError, type PluginContext } from '@silas/sdk'
-import { and, asc, eq, gte, isNull, lte } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, isNull, lte } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
 import type { z } from 'zod'
 import {
@@ -12,6 +12,7 @@ import {
   MAX_BACKDATE_DAYS,
   MAX_HABITS,
   MAX_PRESETS,
+  MAX_UNDOABLE,
   UNDO_MINUTES,
   checkedIn,
   logged,
@@ -20,6 +21,7 @@ import {
   type Habit,
   type PlanSettings,
   type Status,
+  type Undoable,
 } from '../contract.ts'
 import { totalsByDay } from './amount.ts'
 import { addDays, dayRange, minuteOfDay } from './days.ts'
@@ -80,14 +82,35 @@ export async function active(ctx: PluginContext): Promise<HabitRow[]> {
     .orderBy(asc(habits.sort), asc(habits.createdAt))
 }
 
-/** The tracked habit with this id, name or alias, if any. */
+/**
+ * A normalized ref's singular and plural forms (#1164): a trailing "s" or "es" dropped or added,
+ * so "zorble" also reads as "zorbles" and "cigarettes" as "cigarette". Nothing fuzzier.
+ */
+export function wordForms(key: string): string[] {
+  const forms = new Set([`${key}s`, `${key}es`])
+  if (key.endsWith('s')) forms.add(key.slice(0, -1))
+  if (key.endsWith('es')) forms.add(key.slice(0, -2))
+  forms.delete(key)
+  forms.delete('')
+  return [...forms]
+}
+
+/**
+ * The tracked habit with this id, name or alias, if any. An exact name or alias wins; then a
+ * singular or plural form of the ref finds a habit, but only when exactly one habit has it.
+ */
 export async function find(ctx: PluginContext, ref: string): Promise<HabitRow | undefined> {
   const list = await active(ctx)
   const byId = list.find((h) => h.id === ref.trim())
   if (byId !== undefined) return byId
   const key = normalize(ref)
   if (key === '') return undefined
-  return list.find((h) => [h.name, ...h.aliases].some((n) => normalize(n) === key))
+  const keys = (h: HabitRow) => [h.name, ...h.aliases].map(normalize)
+  const exact = list.find((h) => keys(h).includes(key))
+  if (exact !== undefined) return exact
+  const forms = new Set(wordForms(key))
+  const byForm = list.filter((h) => keys(h).some((n) => forms.has(n)))
+  return byForm.length === 1 ? byForm[0] : undefined
 }
 
 export async function resolve(ctx: PluginContext, ref: string): Promise<HabitRow> {
@@ -404,10 +427,33 @@ function streakFrom(row: HabitRow, list: readonly EntryRow[], today: string): nu
   return n
 }
 
+/**
+ * The habit's entries undoEntry() can still take back, newest first (#1166): Silas's chat keeps
+ * no tool results between messages, so "oops, that was a mistake" finds the entry's id here.
+ */
+export async function undoableOf(
+  ctx: PluginContext,
+  habitId: string,
+): Promise<z.output<typeof Undoable>[]> {
+  const since = new Date(ctx.now().getTime() - UNDO_MINUTES * 60_000).toISOString()
+  return await ctx.db
+    .select({ entryId: entries.id, kind: entries.kind, at: entries.at })
+    .from(entries)
+    .where(and(eq(entries.habitId, habitId), gte(entries.createdAt, since)))
+    .orderBy(desc(entries.createdAt), desc(entries.id))
+    .limit(MAX_UNDOABLE)
+}
+
 export async function statusOf(
   ctx: PluginContext,
   row: HabitRow,
-): Promise<z.output<typeof Status> & { easing: z.output<typeof Easing>; facts: Facts }> {
+): Promise<
+  z.output<typeof Status> & {
+    easing: z.output<typeof Easing>
+    facts: Facts
+    undoable: z.output<typeof Undoable>[]
+  }
+> {
   const now = ctx.now()
   const today = ctx.dayOf(now)
   const window = addDays(today, -STATUS_DAYS)
@@ -449,7 +495,9 @@ export async function statusOf(
   })
   // The check-in's "If you wait": the research, else this line, else the saved benefits.
   const inspiration = evidence === null ? pickLine(facts, row.recentLines) : null
-  return { ...status, evidence, easing, facts, inspiration }
+  // Only quit-that.habits' output keeps it; the other outputs' schemas leave it out.
+  const undoable = await undoableOf(ctx, row.id)
+  return { ...status, evidence, easing, facts, inspiration, undoable }
 }
 
 /**

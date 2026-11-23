@@ -41,6 +41,7 @@ const kettle: Usual = {
   image: null,
   priceNow: null,
   lowest: null,
+  store: null,
 }
 
 const cart: Basket = {

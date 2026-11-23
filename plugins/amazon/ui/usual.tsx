@@ -119,20 +119,35 @@ function Products({
   )
 }
 
+/** How far over the last price paid today's price shows its line under a Buy again row (#1138). */
+export const RISE_LINE_PCT = 5
+
 /**
- * Today's price against the last one paid: green with "12% less than last time" when lower,
- * nothing when it is the same or higher (the price itself is on the line above).
+ * Today's price against the last one paid (#1138): "12% less than last time" in the good tone
+ * when lower, "18% more than last time" in the warn tone from RISE_LINE_PCT over; nothing for a
+ * smaller rise, the same price or another currency (the price itself is on the line above).
+ * The owner reads it; nothing is sent.
  */
-export function lessText(p: Usual): string | null {
+export function changeText(p: Usual): { text: string; tone: 'good' | 'warn' } | null {
   const was = p.lastPrice
   const now = p.priceNow
   if (was === null || now?.currency !== was.currency || was.minor <= 0) return null
-  const pct = Math.round(((was.minor - now.minor) / was.minor) * 100)
-  return pct > 0 ? `${String(pct)}% less than last time` : null
+  const up = now.minor - was.minor
+  // In whole minor units, so exactly 5% is 5% and 4.9% is never rounded up to it.
+  if (up * 100 >= RISE_LINE_PCT * was.minor) {
+    return {
+      text: `${String(Math.round((up * 100) / was.minor))}% more than last time`,
+      tone: 'warn',
+    }
+  }
+  const pct = Math.round((-up * 100) / was.minor)
+  return pct > 0 ? { text: `${String(pct)}% less than last time`, tone: 'good' } : null
 }
 
+const TONE_COLOR = { good: 'var(--wb-tone-good)', warn: 'var(--wb-tone-warn)' } as const
+
 function PriceNow({ product }: { product: Usual }) {
-  const less = lessText(product)
-  if (less === null) return null
-  return <div style={{ fontSize: 11, color: 'var(--wb-tone-good)' }}>{less}</div>
+  const change = changeText(product)
+  if (change === null) return null
+  return <div style={{ fontSize: 11, color: TONE_COLOR[change.tone] }}>{change.text}</div>
 }

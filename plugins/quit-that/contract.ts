@@ -285,10 +285,16 @@ export const CheckIn = Status.extend({
   freshAi: z.boolean(),
 })
 
+/** An entry still inside its undo window, as quit-that.undo takes it (#1166). */
+export const Undoable = z.object({ entryId: z.number().int(), kind: Kind, at: At })
+
+/** The most entries a habit's "undoable" list holds: the newest. */
+export const MAX_UNDOABLE = 5
+
 export const habits = defineAction({
   name: 'quit-that.habits',
   description:
-    "Quit That widget (habits the owner is quitting or cutting down on, each with a step-down daily limit): every habit with today's count and limit, the last use, a verdict (measuring, moderation, cutting down or excessive) and whether its pull is easing. Use for questions about these habits.",
+    "Quit That widget (habits the owner is quitting or cutting down on, each with a step-down daily limit): every habit with today's count and limit, the last use, a verdict (measuring, moderation, cutting down or excessive), whether its pull is easing and the entries quit-that.undo can still take back. Use for questions about these habits.",
   input: z.object({}),
   output: z.object({
     today: Day,
@@ -297,6 +303,8 @@ export const habits = defineAction({
         aliases: z.array(z.string()),
         // No research text for the assistant: only the doors quote it.
         easing: Easing.omit({ recovery: true }).nullable().default(null),
+        /** Entries logged in the last UNDO_MINUTES minutes, newest first (#1166). */
+        undoable: z.array(Undoable).max(MAX_UNDOABLE).default([]),
       }),
     ),
   }),
@@ -583,14 +591,23 @@ export const freshTake = defineAction({
   timeoutMs: 30_000,
 })
 
+// A tool for Silas (#1166), so "oops, I logged that by mistake" takes the entry back in the same
+// chat. It keeps risk 'delete': its may is the default for a write, and core never offers to make
+// a risky action run without asking (#515).
 export const undo = defineAction({
   name: 'quit-that.undo',
+  label: 'Take back an entry',
   risk: 'delete',
-  description: `Quit That: removes an entry logged in the last ${String(UNDO_MINUTES)} minutes.`,
-  input: z.object({ entryId: z.number().int().min(1) }),
+  description: `Quit That: takes back one entry the owner says was logged by mistake or twice ("oops", "ignore that", a duplicate), within ${String(UNDO_MINUTES)} minutes of logging it. It needs that entry's entryId: from the quit-that.log result, else from the habit's "undoable" list in quit-that.habits (its entries logged in the last ${String(UNDO_MINUTES)} minutes, newest first). Never guess an id; with none listed there is nothing left to take back. Past ${String(UNDO_MINUTES)} minutes it answers that it's too late: say so plainly, since nothing in Quit That removes an older entry.`,
+  input: z.object({
+    entryId: z
+      .number()
+      .int()
+      .min(1)
+      .describe('The entry to take back, from quit-that.log or the "undoable" list.'),
+  }),
   output: z.object({ undone: z.boolean(), message: z.string() }),
   mutates: true,
-  tool: false,
 })
 
 export const dashboard = defineAction({

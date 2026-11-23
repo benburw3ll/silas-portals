@@ -90,7 +90,9 @@ function Body(props: { b: Board; cols: Layout; width: number; timeZone: string |
     </Fold>
   )
   const photo = (
-    <Fold label="Photo to list">{(close) => <PhotoPanel areas={b.areas} onDone={close} />}</Fold>
+    <Fold label="Photo to list">
+      {(close) => <PhotoPanel areas={b.areas} rooms={b.rooms} onDone={close} />}
+    </Fold>
   )
   const past = <Fold label="Done and dropped">{() => <PastTasks areas={b.areas} />}</Fold>
   // On the full page only: the patterns, the notes and "What am I missing?".

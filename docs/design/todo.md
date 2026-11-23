@@ -88,13 +88,14 @@ The body is an easy list of the day with the Backlog beside it (#1096, ADR-0055)
 
 ## 8. Photo to list
 
-**Photo to list** is the widget's button, or a photo sent to the bot with the caption "todo". It is one capped Claude call (Haiku) through core's AI service (`todo.fromPhoto`):
+**Photo to list** is the widget's button, or a photo sent to the bot whose caption says "todo" (ADR-0057). Both take one path:
 
-- At most three tips, each under 15 words.
-- Three to six tasks, each starting with a verb, five to 20 minutes, the easiest win first.
-- The first three come ticked, with **Add 3 tasks** and **Start the first one**.
-- It never judges the mess, never describes people and never reads documents.
-- The photo is never kept.
+- **The photo is kept first,** with its room and the day, in the data home under To-do's blobs, until the owner deletes it. A cap or a missing key costs the list, never the photo.
+- **The room comes from the owner's words:** the caption names it, or the widget's pick does. Never from the picture. With rooms set up and none named, the bot asks "Which room is this?" with a button per room.
+- **One capped Claude call** (Haiku, through core's AI service): at most three tips, each under 15 words, and three to six tasks, each starting with a verb, five to 20 minutes, the easiest win first. It never judges the mess, never describes people and never reads documents.
+- **The list waits.** Its tasks are numbered, and a number stays with its task: "the second one" means the same task two messages later. Nothing is on the to-do list yet.
+- **Worked out by talking.** "Drop 2", "make 3 ten minutes", "add a bin run", "it's the study": Silas changes the stored list with tools that call no AI. "Add them" puts what is left on the list, in the photo's room. The widget's fold and the bot's buttons work on the same list.
+- **The room keeps its photos,** newest first: "when did I last photograph the study?" has an answer. Photos keeps its own copy of a photo sent to the bot; deleting one does not delete the other.
 
 ## 9. Patterns
 
@@ -117,7 +118,7 @@ Patterns are deterministic and free. They read the blocks only:
 
 ## 10. Silas
 
-- Every action is a tool, except the AI buttons: core refuses an AI call inside a tool (#138), so `fromPhoto`, `shrink` and `askInsights` are widget-only, and `muteFinding` is too.
+- Every action is a tool, except the AI buttons: core refuses an AI call inside a tool (#138), so `fromPhoto`, `shrink` and `askInsights` are widget-only, and `muteFinding` and `roomPhoto` (a picture's bytes) are too. A photo's list is changed and added through tools that call no AI (section 8).
 - The shopping list's **Look up prices** and **Add to the Amazon basket** (`shopLookUp`, `shopToAmazon`) are the body's and the bot's presses only: core runs another portal's `ask` write only in a chain the owner started there. Silas answers "where is my shopping list cheapest" from `todo.shopPrices`, and looks up or fills the basket with `deals.findMany` and `amazon.basketAdd` itself, each asking first.
 - The portal master's writes ship as `ask`. The owner sets them to `auto` in the hub.
 - The nudge that ends in a light, the quiet-room message (section 12) and the light automations ship off. The owner turns them on.

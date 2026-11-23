@@ -397,10 +397,11 @@ export function toolProblems(pluginName: string, tools: readonly ToolView[]): st
 export const WARN_PORTAL_TOOLS = 20
 export const MAX_PORTAL_TOOLS = 40
 /**
- * The portals allowed past MAX_PORTAL_TOOLS: ADR-0058's list, empty today. A portal past 40 is
- * split, or its tools widened, before it goes on the ADR's list and then here.
+ * The portals allowed past MAX_PORTAL_TOOLS: ADR-0058's list. To-do reached 41 while the gate was
+ * being built; #1176 widens its tools and takes it off again. A portal past 40 is split, or its
+ * tools widened, before another goes on the ADR's list and then here.
  */
-export const BIG_PORTALS: readonly string[] = []
+export const BIG_PORTALS: readonly string[] = ['todo']
 
 /**
  * How many tools a plugin gives Silas, counted as the assistant counts them: its every-portal

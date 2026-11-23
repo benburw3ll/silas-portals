@@ -5,7 +5,7 @@ export const manifest = defineManifest({
   name: 'To-do',
   version: '0.1.0',
   description:
-    'An ADHD-friendly to-do list in categories, planned by the day with a Backlog: add tasks to a day, tell Silas what you are starting and when you are done and it times and logs it, see what you finished, turn photos into tasks, and patterns from what you did.',
+    'An ADHD-friendly to-do list in categories, planned by the day with a Backlog: add tasks to a day, tell Silas what you are starting and when you are done and it times and logs it, see what you finished, work a photo of a room into a list with Silas, and patterns from what you did.',
   apiVersion: SDK_API_VERSION,
   // Words besides the name that mean this portal; the owner's area names come from `terms`.
   // Never a word another portal owns (Presence has "home").
@@ -73,6 +73,8 @@ export const manifest = defineManifest({
         'Notes on how the owner works best',
         'The shopping list: what to buy, how many, and what was bought',
         "The rooms of the owner's home, each task's room, and the rooms with nothing done lately",
+        'Photos of the rooms, each kept with its room and the day it was taken',
+        "The list being worked out from a room's photo, before anything is added",
       ],
     },
     nudges: [
@@ -102,6 +104,7 @@ export const manifest = defineManifest({
       'todo.removeArea': 'ask',
       // It removes the rooms left out of the list.
       'todo.setRooms': 'ask',
+      'todo.removeRoomPhoto': 'ask',
       'todo.forget': 'ask',
       'todo.shopRemove': 'ask',
       'todo.shopLookUp': 'ask',

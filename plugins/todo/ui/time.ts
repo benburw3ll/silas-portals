@@ -77,6 +77,21 @@ export const weekdayWords = (day: string): string =>
     Date.parse(`${day}${MIDDAY}`),
   )
 
+/** Whole days from one "YYYY-MM-DD" day to another: 3 from Feb 27 to Mar 2. */
+export const daysBetween = (from: string, to: string): number =>
+  Math.round((Date.parse(`${to}${MIDDAY}`) - Date.parse(`${from}${MIDDAY}`)) / 86_400_000)
+
+/**
+ * A past day in a word, for a photo's date: "today", "yesterday", "3 days ago" within the week,
+ * else its date ("Feb 10"). Lower case, to sit inside a line; the caller capitalises a lead.
+ */
+export function pastDayWords(day: string, today: string): string {
+  const n = daysBetween(day, today)
+  if (n <= 0) return 'today'
+  if (n === 1) return 'yesterday'
+  return n < 7 ? `${String(n)} days ago` : dateWords(day)
+}
+
 /**
  * The day header's two parts, so the weekday shows on every day: the name ("Today", "Wednesday")
  * and the line beside it. Today, tomorrow and yesterday name the weekday on that line ("Sun, Nov

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { amazonHost, cartUrl, productUrl } from '../server/cart.ts'
+import { amazonHost, cartUrl, localCartUrl, localProductUrl, productUrl } from '../server/cart.ts'
+import { localMarketName } from '../stores.ts'
 
 describe('amazonHost', () => {
   it('picks the store most orders came from, and ignores what is not a store', () => {
@@ -39,5 +40,32 @@ describe('cartUrl', () => {
     const url = cartUrl('www.amazon.com', many) ?? ''
     expect(url).toContain('ASIN.50=')
     expect(url).not.toContain('ASIN.51=')
+  })
+})
+
+describe('a local-market store (#1131)', () => {
+  const FRESH = 'QW1hem9uIEZyZXNo'
+
+  it('links its own cart and its product pages on an allowed host, the id encoded', () => {
+    expect(localCartUrl('www.amazon.com', FRESH)).toBe(
+      `https://www.amazon.com/cart/localmarket?almBrandId=${FRESH}`,
+    )
+    expect(localProductUrl('www.amazon.com', 'B000000001', FRESH)).toBe(
+      `https://www.amazon.com/dp/B000000001?almBrandId=${FRESH}&fpw=alm`,
+    )
+    // A host from anywhere else is never used; the id can't add to the query.
+    expect(localCartUrl('shop.example', 'ab+c/=&x=1')).toBe(
+      'https://www.amazon.com/cart/localmarket?almBrandId=ab%2Bc%2F%3D%26x%3D1',
+    )
+    expect(localProductUrl('evil.example', 'B000000001', FRESH)).toMatch(
+      /^https:\/\/www\.amazon\.com\/dp\//,
+    )
+  })
+
+  it('names the ids it knows, and any other "your grocery store"', () => {
+    expect(localMarketName('www.amazon.com', FRESH)).toBe('Amazon Fresh')
+    expect(localMarketName('www.amazon.com', 'VUZHIFdob2xlIEZvb2Rz')).toBe('Whole Foods')
+    expect(localMarketName('www.amazon.com', 'RXhhbXBsZQ==')).toBe('your grocery store')
+    expect(localMarketName('www.amazon.co.uk', FRESH)).toBe('your grocery store')
   })
 })

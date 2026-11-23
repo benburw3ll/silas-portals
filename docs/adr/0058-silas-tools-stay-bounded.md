@@ -37,7 +37,7 @@ What was checked against the Claude API's documentation (the tool search page, r
 5. **The gate keeps the catalogue bounded** (option C):
    - `toolLoad(groups)` in `apps/core/src/assistant/budget.ts` counts each portal's tools and characters from the exact definitions `claudeTools()` sends.
    - `ALL_TOOLS_CHARS = 122,000`: the every-portal list's size on 2026-11-22 (101,638 characters with core's own tools) plus 20%. `apps/core/test/assistant-tool-budget.test.ts` fails when the shipped plugins' every-portal list passes it, and, once the turns above defer, when what such a turn loads in full passes it. Raising the figure is a decision: it changes here, with the measurement that justifies it.
-   - `pnpm check` warns when one portal has more than 20 tools and refuses more than 40, unless the portal is on this list: _(none)_. A portal past 40 is split, or its tools widened, before it is listed here.
+   - `pnpm check` warns when one portal has more than 20 tools and refuses more than 40, unless the portal is on this list: To-do (41 tools on 2026-11-23: two pull requests added tools to it while this gate was being built; #1176 widens its tools and takes it off the list). A portal past 40 is split, or its tools widened, before another is listed here.
    - `cli assistant tools` prints each portal's count and characters and the total, largest first.
 6. **Logs and the hub's Silas page** carry how many tools a turn loaded and how many it deferred or left out: counts and portal ids, never a message.
 
@@ -47,7 +47,7 @@ What was checked against the Claude API's documentation (the tool search page, r
 - Finding a deferred tool costs one extra model step inside the same request (the search runs on Anthropic's side). A message that should have named its portal and didn't is slower by that step, where before it was dearer by every portal's schemas.
 - The tool loop has two more block kinds to carry back untouched, and the fake AI client has to be able to answer with them, so tests can prove a deferred tool is found and run.
 - The model can fail to find a tool it would have seen before. The line naming the deferred portals is the guard; the real-model eval's unnamed-portal scenarios (#1148, #1149) measure it. If those fail on BM25, try the regex variant before anything else.
-- To-do's 35 tools are a warning in `pnpm check` from now on. That is the next place to widen tools (one tool with an `op` instead of five), and the warning is the reminder.
+- To-do passed 40 tools the day the gate landed, and the catalogue stood at 92% of `ALL_TOOLS_CHARS` (112,402 characters) once that day's other pull requests were merged in. Widening To-do's tools (one tool with an `op` instead of five) is #1176, and it is the next thing this decision needs.
 - Revisit when: the loaded part of an every-portal turn nears `ALL_TOOLS_CHARS` by itself; the API changes how deferred tools meet strict mode or the cache; or the eval shows Silas missing tools it used to find.
 
 ## Alternatives considered

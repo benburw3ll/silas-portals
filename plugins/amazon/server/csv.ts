@@ -20,6 +20,11 @@ export interface ParsedLine {
   website: string | null
   /** What the line cost in all (the export's Total Owed: tax and shipping in), or null. */
   totalMinor: number | null
+  /**
+   * The local-market store an order page's link named (#1131), checked by the page reader; the
+   * export never says, so it leaves this out.
+   */
+  almBrand?: string | null
 }
 
 export interface ParseResult {

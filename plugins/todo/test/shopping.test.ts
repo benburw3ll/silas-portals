@@ -82,9 +82,38 @@ describe('the shopping list', () => {
     ])
     expect(back.bought).toEqual([])
 
-    expect(await action(shopRemove).run({ name: 'EGGS' }, at(5).ctx)).toEqual({ removed: true })
-    expect(await action(shopRemove).run({ name: 'eggs' }, at(6).ctx)).toEqual({ removed: false })
+    expect(await action(shopRemove).run({ name: 'EGGS' }, at(5).ctx)).toEqual({
+      removed: true,
+      left: 1,
+    })
+    expect(await action(shopRemove).run({ name: 'eggs' }, at(6).ctx)).toEqual({
+      removed: false,
+      left: 1,
+    })
     expect(lines((await listAt(6)).items)).toEqual([['oat milk', 3]])
+  })
+
+  it('says how many lines are left after a tick, an untick and a removal (#1065)', async () => {
+    const { ctx } = at(0)
+    await action(shopAdd).run(
+      { items: [{ name: 'bread' }, { name: 'apples', quantity: 4 }, { name: 'rice' }] },
+      ctx,
+    )
+    const ticked = shopBought.output.parse(
+      await action(shopBought).run({ name: 'bread', bought: true }, at(1).ctx),
+    )
+    expect(ticked).toMatchObject({ name: 'bread', status: 'bought', left: 2 })
+    const back = await action(shopBought).run({ id: ticked.id, bought: false }, at(2).ctx)
+    expect(back).toMatchObject({ name: 'bread', status: 'open', left: 3 })
+    expect(await action(shopRemove).run({ name: 'rice' }, at(3).ctx)).toEqual({
+      removed: true,
+      left: 2,
+    })
+    // Nothing taken off still says what is left.
+    expect(await action(shopRemove).run({ name: 'rice' }, at(4).ctx)).toEqual({
+      removed: false,
+      left: 2,
+    })
   })
 
   it('keeps shopping lines out of the board, the rotation, patterns, history and the daily line', async () => {
