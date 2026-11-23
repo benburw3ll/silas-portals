@@ -21,6 +21,7 @@ import { overview, updated, wishes } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { ArrivingSection } from './arriving.tsx'
 import { BasketCard } from './basket.tsx'
+import { CartsLine } from './carts.tsx'
 import { ConnectionPanel } from './connection.tsx'
 import { counted } from './format.ts'
 import { OrdersCard } from './orders.tsx'
@@ -153,6 +154,7 @@ function Tabbed({ data, page, reload }: { data: Overview; page: boolean; reload:
     <>
       <ShoppingSection />
       <BasketCard basket={data.basket} acting={data.source.acting} />
+      <CartsLine />
     </>
   )
   const orders = (

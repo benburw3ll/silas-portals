@@ -143,6 +143,43 @@ async function startRoseNudge(ctx: PluginContext): Promise<string> {
   }
 }
 
+/**
+ * The write that keeps today's price of products the owner bought (Buy Again's, or a cart's,
+ * #1133), one row each per day, a later read of the day replacing an earlier one; none for none.
+ */
+export const priceWrites = (
+  ctx: PluginContext,
+  seen: readonly { asin: string; priceMinor: number | null; inStock: boolean }[],
+  currency: string,
+): BatchItem<'sqlite'>[] => {
+  if (seen.length === 0) return []
+  const day = ctx.dayOf()
+  const at = ctx.now().toISOString()
+  return [
+    ctx.db
+      .insert(prices)
+      .values(
+        seen.map((p) => ({
+          asin: p.asin,
+          day,
+          priceMinor: p.priceMinor,
+          currency: p.priceMinor === null ? null : currency,
+          inStock: p.inStock,
+          seenAt: at,
+        })),
+      )
+      .onConflictDoUpdate({
+        target: [prices.asin, prices.day],
+        set: {
+          priceMinor: sql`excluded.price_minor`,
+          currency: sql`excluded.currency`,
+          inStock: sql`excluded.in_stock`,
+          seenAt: sql`excluded.seen_at`,
+        },
+      }),
+  ]
+}
+
 /** What a price read did: how many pages, and why it read none when it didn't. */
 export interface PricesRead {
   pages: number
@@ -211,33 +248,8 @@ export async function readPrices(
   await pageGood(ctx)
   // Only what the owner bought: Buy Again lists those, and nothing else is kept.
   const mine = found.filter((p) => shop.bought.has(p.asin))
-  const at = ctx.now().toISOString()
   const writes: BatchItem<'sqlite'>[] = [
-    ...(mine.length === 0
-      ? []
-      : [
-          ctx.db
-            .insert(prices)
-            .values(
-              mine.map((p) => ({
-                asin: p.asin,
-                day: today,
-                priceMinor: p.priceMinor,
-                currency: p.priceMinor === null ? null : currency,
-                inStock: p.inStock,
-                seenAt: at,
-              })),
-            )
-            .onConflictDoUpdate({
-              target: [prices.asin, prices.day],
-              set: {
-                priceMinor: sql`excluded.price_minor`,
-                currency: sql`excluded.currency`,
-                inStock: sql`excluded.in_stock`,
-                seenAt: sql`excluded.seen_at`,
-              },
-            }),
-        ]),
+    ...priceWrites(ctx, mine, currency),
     ctx.db.delete(prices).where(lt(prices.day, dayBefore(ctx, KEEP_DAYS))),
     stateWrite(ctx, PRICES_DAY, { day: today, pages: (done?.pages ?? 0) + pages, known }),
     // Only the day's first read moves the turn on: a second one leaves it where it was.

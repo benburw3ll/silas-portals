@@ -71,6 +71,9 @@ export const isAlmBrand = (value: string): boolean => ALM_BRAND.test(value)
 export const localCartUrl = (host: string, brand: string): string =>
   `https://${safeHost(host)}/cart/localmarket?almBrandId=${encodeURIComponent(brand)}`
 
+/** The store's main cart (#1133): what the add-to-cart form fills. */
+export const mainCartUrl = (host: string): string => `https://${safeHost(host)}/gp/cart/view.html`
+
 /** A product's page on that store, as the local-market store sells it. */
 export const localProductUrl = (host: string, asin: string, brand: string): string =>
   `https://${safeHost(host)}/dp/${encodeURIComponent(asin)}?almBrandId=${encodeURIComponent(brand)}&fpw=alm`

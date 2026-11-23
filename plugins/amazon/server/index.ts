@@ -52,6 +52,7 @@ import {
   checkoutUsual,
   checkoutUsualView,
   basketSet,
+  cart as cartAction,
   delivered,
   imported,
   importOrders,
@@ -69,6 +70,7 @@ import {
   wishDrop,
   wishes,
   wishPick,
+  type AmazonCart,
   type Basket,
   type BasketLine,
   type OrderLine,
@@ -77,6 +79,7 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { amazonHost, CART_LIMIT, cartUrl, currencyOf, productUrl } from './cart.ts'
+import { readCarts, type CartsRead } from './carts.ts'
 import {
   buyNow,
   cancelCheckout,
@@ -723,12 +726,48 @@ const cartReply = async (ctx: PluginContext, lead: string): Promise<CommandReply
   return { text: text.join('\n'), ...(buttons.length > 0 ? { buttons } : {}) }
 }
 
-/** /amazon, /amazon shop <things>, /amazon confirm, /amazon pick <id> <asin>, /amazon drop <id>, /amazon clear. */
+/** A cart's name in words: its local-market store's, or "Amazon" for the main one. */
+const cartName = (c: AmazonCart): string => c.store?.name ?? 'Amazon'
+
+/**
+ * /amazon cart (#1133): each of the owner's carts on Amazon by name, one line per product with
+ * its quantity and price, then its subtotal and its link; the note when one wasn't read.
+ */
+export function cartsText(read: CartsRead): string {
+  if (read.carts.length === 0) return `**Amazon:** ${read.note ?? 'No cart was read.'}`
+  const text: string[] = ['**Amazon:** Your carts on Amazon now:']
+  for (const c of read.carts) {
+    if (c.state !== 'items') {
+      text.push(`${cartName(c)} cart: ${c.state === 'empty' ? 'empty' : 'not read'}. ${c.link}`)
+      continue
+    }
+    const shown = c.lines.slice(0, COMMAND_LINES)
+    const more = c.lines.length - shown.length
+    text.push(
+      `${cartName(c)} cart:`,
+      ...shown.map(
+        (l) =>
+          `${String(l.quantity)}x ${l.name}${l.price === null ? '' : ` · ${moneyText(l.price)}`}${l.inStock ? '' : ' · out of stock'}`,
+      ),
+      ...(more > 0 ? [`and ${plural(more, 'more product', 'more products')}.`] : []),
+      `${c.subtotal === null ? 'Subtotal not shown' : `Subtotal ${moneyText(c.subtotal)}`}: ${c.link}`,
+    )
+  }
+  if (read.note !== null) text.push(read.note)
+  return text.join('\n')
+}
+
+/** /amazon, /amazon cart, /amazon shop <things>, /amazon confirm, /amazon pick <id> <asin>, /amazon drop <id>, /amazon clear. */
 const commandReply =
-  (fetchPicture: FetchPicture) =>
+  (fetchPicture: FetchPicture, writeSkeleton: WriteSkeleton) =>
   async (arg: string, ctx: PluginContext): Promise<CommandReply> => {
     const [verb = '', ...rest] = arg.trim().split(/\s+/)
     switch (verb.toLowerCase()) {
+      case 'cart':
+      case 'carts':
+        return {
+          text: cartsText(await readCarts(ctx, await loadShop(ctx), 'all', { writeSkeleton })),
+        }
       case 'shop': {
         const things = rest
           .join(' ')
@@ -1094,6 +1133,11 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
 
       implement(basket, async (_input, ctx) => basketView(ctx, await loadShop(ctx))),
 
+      // The owner's own carts on Amazon, read from their pages (#1133): read only.
+      implement(cartAction, async ({ which }, ctx) =>
+        readCarts(ctx, await loadShop(ctx), which, { writeSkeleton }),
+      ),
+
       implement(basketAdd, async ({ items }, ctx) => {
         const shop = await loadShop(ctx)
         if (shop.rows.length === 0) throw new NotSetUpError(IMPORT_STEP)
@@ -1288,8 +1332,8 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
       defineCommand({
         command: 'amazon',
         description:
-          'What arrives, the Amazon cart and its confirm; "/amazon shop oat drink, phone stand" shops for things.',
-        run: commandReply(fetchPicture),
+          'What arrives, the Amazon cart and its confirm; "/amazon cart" reads your carts on Amazon; "/amazon shop oat drink, phone stand" shops for things.',
+        run: commandReply(fetchPicture, writeSkeleton),
       }),
     ],
     migrations: new URL('../migrations/', import.meta.url),

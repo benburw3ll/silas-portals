@@ -16,6 +16,7 @@ import {
   basketAdd,
   basketConfirm,
   basketSet,
+  cart,
   checkoutBuy,
   checkoutUsual,
   checkoutUsualView,
@@ -419,6 +420,45 @@ describe('the Amazon body', () => {
         items: [{ query: 'B0TEST0002', quantity: 1 }],
       })
     })
+  })
+
+  it("reads the owner's carts on Amazon only on Look, with each one's count, subtotal and Open (#1133)", async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const MAIN = 'https://www.amazon.com/gp/cart/view.html'
+    const mock = core(overviewOf(emptyBasket)).handle(cart, () => ({
+      carts: [
+        {
+          store: { brand: 'QW1hem9uIEZyZXNo', name: 'Amazon Fresh' },
+          state: 'items' as const,
+          lines: [
+            {
+              asin: 'B0TEST0001',
+              name: 'Synthetic broccoli crowns',
+              quantity: 3,
+              price: { minor: 411, currency: 'USD' },
+              inStock: true,
+            },
+          ],
+          subtotal: { minor: 1234, currency: 'USD' },
+          link: 'https://www.amazon.com/cart/localmarket?almBrandId=QW1hem9uIEZyZXNo',
+        },
+        { store: null, state: 'empty' as const, lines: [], subtotal: null, link: MAIN },
+      ],
+      readAt: NOW.toISOString(),
+      note: null,
+    }))
+    show(mock)
+    const line = await screen.findByTestId('amazon-carts')
+    // Nothing goes to Amazon until the owner's Look.
+    expect(mock.calls.some((c) => c.action === 'amazon.cart')).toBe(false)
+    fireEvent.click(within(line).getByRole('button', { name: 'Look' }))
+    await waitFor(() => {
+      expect(line.textContent).toContain(
+        'In your Amazon carts: Amazon Fresh 3 items, $12.34 · Amazon 0',
+      )
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Open your Amazon cart on Amazon' }))
+    expect(open).toHaveBeenCalledWith(MAIN, '_blank', 'noopener')
   })
 
   it('says when it read, what Amazon wants, and that the browser is closed', async () => {
