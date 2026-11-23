@@ -1306,15 +1306,27 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let tall = place
         .as_ref()
         .map(|(m, c)| scene_physical(m, &grown_place(m, c).window));
-    // Grown while another window has the focus: over the console, and on top of no other app
-    // (#991): not topmost, and the scene window is below it.
-    // Directly above one of the shell's own windows: no app is between it and the console.
-    let right_over_ours = || {
-        let next = below(h).first().copied();
-        next.is_some_and(|n| app.webview_windows().values().any(|w| hwnd(w) == n))
+    // Grown while another window has the focus: over the console, and on top of no app (#991):
+    // not topmost, the scene window below it, and no visible window but the shell's own between
+    // them (the system's invisible windows, such as a window's IME window, may be).
+    let apps_between = || {
+        let ours: Vec<Hwnd> = app.webview_windows().values().map(hwnd).collect();
+        let under = below(h);
+        under.iter().position(|w| *w == scene_hwnd(app)).map(|at| {
+            under[..at]
+                .iter()
+                .filter(|w| !ours.contains(w) && probe::is_visible(**w))
+                .count()
+        })
     };
-    let over_scene =
-        || !probe::is_topmost(h) && below(h).contains(&scene_hwnd(app)) && right_over_ours();
+    let over_scene = || !probe::is_topmost(h) && apps_between() == Some(0);
+    let held_at = || {
+        json!({
+            "topmost": probe::is_topmost(h),
+            "aboveTheScene": below(h).contains(&scene_hwnd(app)),
+            "visibleAppWindowsBetweenItAndTheScene": apps_between(),
+        })
+    };
     title("Prompt (312)");
     settle(tall.map(|r| r.height));
     let grown_at = rect_of(h);
@@ -1325,6 +1337,7 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
             (g.y + g.height - (r.y + r.height)).abs() <= 1 && (g.width - r.width).abs() <= 1
         });
     let on_top = wait_until(over_scene);
+    let grown_held = held_at();
     // Grown, it never covers the strip, and never the rail while the console is open (#1004):
     // closed and open in turn, no point of the strip (or the rail) is in the prompt's region,
     // and the middle of what it opened is. Then the console is as it was.
@@ -1379,9 +1392,7 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let grown_left = json!({
         "tookTheKeyboard": took_grown,
         "gaveItBack": left_grown,
-        "topmost": probe::is_topmost(h),
-        "aboveTheScene": below(h).contains(&scene_hwnd(app)),
-        "directlyAboveTheShellsWindows": right_over_ours(),
+        "held": held_at(),
         "sizeKept": left_size,
         "hadAWindow": had != 0,
         "hadIsTheScene": had == scene_hwnd(app),
@@ -1455,6 +1466,7 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "grownUpwardFromItsRow": grown,
         "grown": grown_at.map(|r| [r.x, r.y, r.width, r.height]),
         "grownLeftIsNotTopmostAndAboveTheScene": on_top,
+        "grownHeld": grown_held,
         "grownLeavesTheStripWhileClosed": strip_clear,
         "grownLeavesTheStripAndTheRailWhileOpen": rail_clear,
         "grownStaysOverTheConsoleWhenItLosesTheFocus": grown_stays,

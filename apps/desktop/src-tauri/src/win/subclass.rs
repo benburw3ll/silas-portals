@@ -7,9 +7,11 @@
 // themselves the one sent to the bottom last is lowest. While the scene's hub is open, each time
 // it goes to the bottom the scene's other pinned windows go after it, so no tile, kept body or
 // the console covers the hub screen (#748). One pinned window may be lifted on top of every
-// window for a while (lift): the prompt while it is grown or has the focus (#974); it stays a
-// tool window, and goes back to the bottom when it is let down. One pinned window may have its
-// activation heard (watch_activation): the prompt's rule hears when it gains or loses the focus.
+// window for a while (lift): the prompt while it has the focus (#974, #991); it stays a tool
+// window, and goes back to the bottom when it is let down. One pinned window may be held over the
+// others the way the hub is (hold_over): the prompt grown without the focus (#991). One pinned
+// window may have its activation heard (watch_activation): the prompt's rule hears when it gains
+// or loses the focus, and a foreground hook remembers the window it took the focus from (#990).
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::Sender;
@@ -18,12 +20,12 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, HWND_BOTTOM,
-    HWND_NOTOPMOST, HWND_TOPMOST, PostMessageW, SPI_SETWORKAREA, STYLESTRUCT, SW_HIDE,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, WA_INACTIVE, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_APP,
-    WM_DISPLAYCHANGE, WM_NCDESTROY, WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED,
-    WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, HWND_TOPMOST,
+    PostMessageW, SPI_SETWORKAREA, STYLESTRUCT, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow, WA_INACTIVE,
+    WINDOWPOS, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_APP, WM_DISPLAYCHANGE, WM_NCDESTROY,
+    WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 use super::{Hwnd, h};
@@ -126,6 +128,9 @@ static PINNED: Mutex<Vec<Hwnd>> = Mutex::new(Vec::new());
 /// The one pinned window lifted on top of every window (lift), else 0: the subclass leaves its
 /// place in the z-order alone. Cleared when it is let down or destroyed.
 static LIFTED: AtomicIsize = AtomicIsize::new(0);
+/// The one pinned window held over the others (hold_over), else 0: the prompt grown without the
+/// keyboard. Cleared when it is lifted, let down or destroyed.
+static HELD: AtomicIsize = AtomicIsize::new(0);
 
 fn lifted(hwnd: Hwnd) -> bool {
     hwnd != 0 && LIFTED.load(Ordering::Relaxed) == hwnd
@@ -135,6 +140,8 @@ fn lifted(hwnd: Hwnd) -> bool {
 /// bottom, or lets it down to the bottom again, which drops its topmost flag. Still a tool window
 /// either way, and never activated. Main thread only. Whether it took.
 pub fn lift(hwnd: Hwnd, on: bool) -> bool {
+    // Lifted or let down, it is held over nothing any more.
+    let _ = HELD.compare_exchange(hwnd, 0, Ordering::Relaxed, Ordering::Relaxed);
     unsafe {
         if on {
             LIFTED.store(hwnd, Ordering::Relaxed);
@@ -165,81 +172,54 @@ pub fn lift(hwnd: Hwnd, on: bool) -> bool {
     }
 }
 
-/// The highest of the windows given with how many windows are above each: the one with the
-/// fewest; None for none.
-fn highest(above: &[(Hwnd, usize)]) -> Option<Hwnd> {
-    above.iter().min_by_key(|(_, n)| *n).map(|(w, _)| *w)
-}
-
-/// Where a held window goes (hold_over), given `over`, the window just above the highest of the
-/// other pinned windows (0 for none), and whether `over` is topmost: just below `over`, so it is
-/// directly above the scene's windows and under every app. None when it is there already, or
-/// when `over` is topmost: out of the topmost band, it is then right above them already.
-fn hold_after(over: Hwnd, over_topmost: bool, hwnd: Hwnd) -> Option<Hwnd> {
-    (over != 0 && over != hwnd && !over_topmost).then_some(over)
-}
-
-fn topmost(hwnd: Hwnd) -> bool {
-    unsafe { GetWindowLongPtrW(h(hwnd), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 }
-}
-
-/// How many windows are above this one in the z-order.
-fn windows_above(hwnd: Hwnd) -> usize {
-    let mut n = 0;
-    // SAFETY: walking the z-order reads handles only.
-    let mut cur = unsafe { GetWindow(h(hwnd), GW_HWNDPREV) };
-    while !cur.is_null() {
-        n += 1;
-        cur = unsafe { GetWindow(cur, GW_HWNDPREV) };
-    }
-    n
-}
-
-/// Holds a pinned window above the scene's windows without being on top of any app (#991): out of
-/// the subclass's hold on the bottom like a lifted one, its topmost flag dropped, and directly
-/// above the highest of the other pinned windows, so it covers the console and nothing else,
-/// whichever window has the foreground (another app, a tile of the console, the taskbar or none).
-/// The scene's windows go back to the bottom on every change, so it stays above them. Main thread
-/// only. Whether it is not topmost now.
+/// Holds a pinned window over the scene's other windows without being on top of any app (#991):
+/// as the open hub is held (#748), it stays pinned at the bottom, and each time it goes there the
+/// other pinned windows go after it, so they end up below it. It covers the console and nothing
+/// else, whichever window has the foreground (another app, a tile of the console, the taskbar or
+/// none), and however the scene's windows move meanwhile. Not lifted any more, so its topmost flag
+/// goes with the move to the bottom. Main thread only. Whether it is not topmost now.
 pub fn hold_over(hwnd: Hwnd) -> bool {
-    let others: Vec<Hwnd> = PINNED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .copied()
-        .filter(|w| *w != hwnd)
-        .collect();
+    let _ = LIFTED.compare_exchange(hwnd, 0, Ordering::Relaxed, Ordering::Relaxed);
+    HELD.store(hwnd, Ordering::Relaxed);
     unsafe {
-        LIFTED.store(hwnd, Ordering::Relaxed);
-        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-        // Out of the topmost band first: a window placed after another keeps its own band.
-        SetWindowPos(h(hwnd), HWND_NOTOPMOST, 0, 0, 0, 0, flags);
-        let counted: Vec<(Hwnd, usize)> = others.iter().map(|w| (*w, windows_above(*w))).collect();
-        if let Some(top) = highest(&counted) {
-            let over = GetWindow(h(top), GW_HWNDPREV) as Hwnd;
-            let over_topmost = over != 0 && topmost(over);
-            if let Some(after) = hold_after(over, over_topmost, hwnd) {
-                SetWindowPos(h(hwnd), h(after), 0, 0, 0, 0, flags);
-            }
-        }
-        !topmost(hwnd)
+        SetWindowPos(
+            h(hwnd),
+            HWND_BOTTOM,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
     }
+    rebottom_after(hwnd);
+    unsafe { GetWindowLongPtrW(h(hwnd), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0 }
 }
 
-/// The windows to send to the bottom after `window` went there (#748): every other pinned window
-/// when it is the open hub, so they end up below it; none for any other window, so a window
-/// that goes back after the hub never sends anything back in turn.
-fn after_bottom(window: Hwnd, hub: Hwnd, pinned: &[Hwnd]) -> Vec<Hwnd> {
-    if hub == 0 || window != hub {
-        return Vec::new();
+/// The windows to send to the bottom after `window` went there (#748, #991): every other pinned
+/// window when it is the open hub, so they end up below it; every other pinned window but the hub
+/// when it is the held prompt, so they end up below it and the hub stays above; none for any
+/// other window, so a window that goes back after one of those two never sends anything back in
+/// turn, and the hub and the held prompt never send each other back and forth.
+fn after_bottom(window: Hwnd, hub: Hwnd, held: Hwnd, pinned: &[Hwnd]) -> Vec<Hwnd> {
+    if hub != 0 && window == hub {
+        return pinned.iter().copied().filter(|w| *w != hub).collect();
     }
-    pinned.iter().copied().filter(|w| *w != hub).collect()
+    if held != 0 && window == held {
+        return pinned
+            .iter()
+            .copied()
+            .filter(|w| *w != held && *w != hub)
+            .collect();
+    }
+    Vec::new()
 }
 
 /// Posts WM_REBOTTOM to each window after_bottom names for `window`.
 fn rebottom_after(window: Hwnd) {
     let pinned = PINNED.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    for w in after_bottom(window, HUB.load(Ordering::Relaxed), &pinned) {
+    let (hub, held) = (HUB.load(Ordering::Relaxed), HELD.load(Ordering::Relaxed));
+    for w in after_bottom(window, hub, held, &pinned) {
         unsafe {
             PostMessageW(h(w), WM_REBOTTOM, 0, 0);
         }
@@ -343,6 +323,7 @@ unsafe extern "system" fn desktop_proc(
                     .retain(|w| *w != me);
                 let _ = HUB.compare_exchange(me, 0, Ordering::Relaxed, Ordering::Relaxed);
                 let _ = LIFTED.compare_exchange(me, 0, Ordering::Relaxed, Ordering::Relaxed);
+                let _ = HELD.compare_exchange(me, 0, Ordering::Relaxed, Ordering::Relaxed);
                 let mut w = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
                 if w.is_some_and(|(at, _)| at == me) {
                     *w = None;
@@ -408,18 +389,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_held_window_goes_directly_above_the_highest_scene_window_and_under_every_app() {
-        let (prompt, scene, body, app) = (0x70, 0x71, 0x72, 0x73);
-        // The body the scene owns is above the scene: it is the highest of the pinned windows.
-        assert_eq!(highest(&[(scene, 40), (body, 39)]), Some(body));
-        assert_eq!(highest(&[]), None);
-        // An app just above it: the prompt goes just below that app, so directly above the body.
-        assert_eq!(hold_after(app, false, prompt), Some(app));
-        // Already there, nothing above, or a topmost window above (the taskbar): out of the
-        // topmost band, the prompt is right above the body already.
-        assert_eq!(hold_after(prompt, false, prompt), None);
-        assert_eq!(hold_after(0, false, prompt), None);
-        assert_eq!(hold_after(app, true, prompt), None);
+    fn a_held_prompt_stays_over_the_scenes_windows_and_under_the_open_hub() {
+        let (scene, hub, kept, prompt) = (0x70, 0x71, 0x72, 0x73);
+        let pinned = [scene, hub, kept, prompt];
+        // The held prompt went to the bottom: the scene's windows go after it, the hub does not.
+        assert_eq!(after_bottom(prompt, 0, prompt, &pinned), [scene, hub, kept]);
+        assert_eq!(after_bottom(prompt, hub, prompt, &pinned), [scene, kept]);
+        // The hub sends the prompt after it, and the prompt never sends the hub back: no loop.
+        assert!(after_bottom(hub, hub, prompt, &pinned).contains(&prompt));
+        // Those going after it send nothing in turn.
+        for w in [scene, kept] {
+            assert!(after_bottom(w, hub, prompt, &pinned).is_empty());
+        }
+        // Not held (the row, or lifted with the keyboard): it goes to the bottom alone.
+        assert!(after_bottom(prompt, 0, 0, &pinned).is_empty());
     }
 
     #[test]
@@ -427,14 +410,14 @@ mod tests {
         let (scene, hub, kept, card) = (0x50, 0x51, 0x52, 0x53);
         let pinned = [scene, hub, kept, card];
         // The open hub went to the bottom: every other pinned window goes after it, below it.
-        assert_eq!(after_bottom(hub, hub, &pinned), [scene, kept, card]);
+        assert_eq!(after_bottom(hub, hub, 0, &pinned), [scene, kept, card]);
         // Those going after it send nothing in turn, so nothing goes back and forth.
         for w in [scene, kept, card] {
-            assert!(after_bottom(w, hub, &pinned).is_empty());
+            assert!(after_bottom(w, hub, 0, &pinned).is_empty());
         }
         // No hub open: each window goes to the bottom alone, as before.
-        assert!(after_bottom(kept, 0, &pinned).is_empty());
-        assert!(after_bottom(0, 0, &pinned).is_empty());
+        assert!(after_bottom(kept, 0, 0, &pinned).is_empty());
+        assert!(after_bottom(0, 0, 0, &pinned).is_empty());
     }
 
     #[test]
