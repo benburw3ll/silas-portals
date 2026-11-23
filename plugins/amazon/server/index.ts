@@ -92,7 +92,7 @@ import { parseOrderCsv, type ParseResult } from './csv.ts'
 import { amazonGlance } from './glance.ts'
 import { historyView, readHistory, type HistoryView } from './history.ts'
 import { lineWrites } from './lines.ts'
-import { productTerms, rankUsual, type Product } from './match.ts'
+import { bestUsual, productTerms, rankUsual, type Product } from './match.ts'
 import {
   arrivingCount,
   arrivingOn,
@@ -477,21 +477,29 @@ const toOrderLine = (
 
 // --- Shopping (#1019) -----------------------------------------------------------------------
 
-/** The product the owner's words mean among what they bought: an ASIN as it is, else the best match. */
-const matchWant = (shop: Shop, raw: string): { product: Product; query: string | null } | null => {
+/**
+ * The product the owner's words mean among what they bought: an ASIN as it is, else the best
+ * match (bestUsual). `full` is false for a match that holds only because a word begins a word of
+ * its name ("salt" and salted rice cakes, #1132): never carted as the owner's usual.
+ */
+const matchWant = (
+  shop: Shop,
+  raw: string,
+): { product: Product; query: string | null; full: boolean } | null => {
   const words = raw.trim()
   const asin = words.toUpperCase()
   const exact = Asin.safeParse(asin).success ? shop.bought.get(asin) : undefined
-  if (exact !== undefined) return { product: exact, query: null }
-  const product = words === '' ? undefined : rankUsual(words, shop.products, 1)[0]
-  return product === undefined ? null : { product, query: words }
+  if (exact !== undefined) return { product: exact, query: null, full: true }
+  const best = words === '' ? null : bestUsual(words, shop.products)
+  return best === null ? null : { ...best, query: words }
 }
 
 type ShopInput = z.output<typeof shopAction.input>['items']
 
 /**
  * What the owner asked for, shopped: a thing bought before goes into the cart as proposed (your
- * usual); anything else becomes a wish and one search of the store, one at a time.
+ * usual); anything else becomes a wish and one search of the store, one at a time. Words that
+ * only begin a word of something bought ("salt", #1132) are a thing never bought: a wish.
  */
 const shopFor = async (
   ctx: PluginContext,
@@ -507,7 +515,7 @@ const shopFor = async (
   const asked: (typeof wishRows.$inferInsert)[] = []
   for (const item of items) {
     const found = matchWant(shop, item.query)
-    if (found !== null) {
+    if (found?.full === true) {
       const usual = toUsual(shop, found.product)
       const query = found.query ?? item.query.trim()
       carted.push({
@@ -1091,11 +1099,18 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
         if (shop.rows.length === 0) throw new NotSetUpError(IMPORT_STEP)
         const matched: BasketLine[] = []
         const unmatched: string[] = []
+        const closest: { query: string; name: string; asin: string }[] = []
         const adds = new Map<string, Parameters<typeof basketPut>[1]>()
         for (const want of items) {
           const found = matchWant(shop, want.query)
           if (found === null) {
             unmatched.push(want.query)
+            continue
+          }
+          // Words that only begin a word of it (#1132): not carted; Silas can ask about it.
+          if (!found.full) {
+            unmatched.push(want.query)
+            closest.push({ query: want.query, name: found.product.name, asin: found.product.asin })
             continue
           }
           const { product, query } = found
@@ -1120,13 +1135,14 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
             price: usual.lastPrice,
           })
         }
+        const near = closest.length === 0 ? {} : { closest }
         if (adds.size === 0)
-          return { lines: matched, unmatched, basket: await basketView(ctx, shop) }
+          return { lines: matched, unmatched, ...near, basket: await basketView(ctx, shop) }
         // One upsert per product: a product already in the basket adds to its amount, up to 99,
         // and keeps the words it came from unless these are newer words.
         const writes: BatchItem<'sqlite'>[] = [...adds.values()].map((a) => basketPut(ctx, a))
         await ctx.db.batch(writes as Batch)
-        return { lines: matched, unmatched, basket: await basketWritten(ctx, shop) }
+        return { lines: matched, unmatched, ...near, basket: await basketWritten(ctx, shop) }
       }),
 
       implement(basketSet, async ({ asin, quantity }, ctx) => {
