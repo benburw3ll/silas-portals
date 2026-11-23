@@ -4,7 +4,8 @@ import type { PluginDb } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { add, find, note, update, upcoming } from '../contract.ts'
+import { add, find, list, note, setDetail, update, upcoming } from '../contract.ts'
+import { PEOPLE_LINE_VIEW, PEOPLE_NEXT_VIEW } from '../glance.ts'
 import plugin from '../server/index.ts'
 import { run } from './helpers.ts'
 
@@ -43,6 +44,32 @@ describe('people.find', () => {
     await run(update, { id: a.id, archived: true }, ctx)
     expect((await run(find, { query: 'barista' }, ctx)).hits).toEqual([])
     expect((await run(find, { query: 'barista', archived: true }, ctx)).hits).toHaveLength(1)
+  })
+
+  it('never answers a detail, nor does people.list, people.upcoming or a glance view (#1126)', async () => {
+    const { ctx } = fakeContext({ now: new Date('2026-03-02T09:00:00.000Z'), db })
+    const a = await run(add, { name: 'Person A', birthday: { month: 3, day: 9 } }, ctx)
+    await run(
+      setDetail,
+      { personId: a.id, kind: 'address', label: 'Home', value: '1 Zebrafield Road' },
+      ctx,
+    )
+    await run(setDetail, { personId: a.id, kind: 'email', value: 'zebra@example.invalid' }, ctx)
+    // people.find doesn't match details (a call made in #1126).
+    expect((await run(find, { query: 'zebrafield' }, ctx)).hits).toEqual([])
+    const answers = [
+      await run(find, { query: 'person' }, ctx),
+      await run(list, {}, ctx),
+      await run(upcoming, {}, ctx),
+      await plugin.glance?.(PEOPLE_LINE_VIEW, ctx),
+      await plugin.glance?.(PEOPLE_NEXT_VIEW, ctx),
+    ]
+    expect(answers[0]).toMatchObject({ hits: [{ id: a.id }] })
+    const seen = JSON.stringify(answers)
+    expect(seen).toContain('Person A')
+    for (const words of ['Zebrafield', 'example.invalid', 'details']) {
+      expect(seen).not.toContain(words)
+    }
   })
 })
 
