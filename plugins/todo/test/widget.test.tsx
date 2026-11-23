@@ -264,6 +264,23 @@ describe('the To-do widget at the pane width', () => {
     expect(within(backlogCol).getByText('Backlog example')).toBeTruthy()
   })
 
+  it('names the weekday on every day the arrows step to', async () => {
+    // DAY is a Monday. Today, tomorrow and yesterday keep their word and gain the weekday; any
+    // other day leads with it. The date's own order is the screen's, so only the words are fixed.
+    const core = coreWith()
+    const { container } = show(core, createElement(Widget))
+    await screen.findByText('Example task')
+    expect(dayTitle(container)).toMatch(/^Today · Mon, /)
+    fireEvent.click(screen.getByRole('button', { name: 'Next day' }))
+    expect(dayTitle(container)).toMatch(/^Tomorrow · Tue, /)
+    fireEvent.click(screen.getByRole('button', { name: 'Next day' }))
+    expect(dayTitle(container)).toMatch(/^Wednesday · \S/)
+    expect(dayTitle(container)).not.toMatch(/Wed,/)
+    fireEvent.click(screen.getByRole('button', { name: 'Back to today' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Previous day' }))
+    expect(dayTitle(container)).toMatch(/^Yesterday · Sun, /)
+  })
+
   it('starts a Backlog task on its timer in one press', async () => {
     atWidth(PANE)
     const core = coreWith().handle(start, ({ id }) => ({ ...RUNNING, taskId: id ?? null }))
