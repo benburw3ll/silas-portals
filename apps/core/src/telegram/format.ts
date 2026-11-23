@@ -85,6 +85,8 @@ export function split(text: string): string[] {
 export interface SendOptions extends TryOptions {
   /** Delivered without a sound (Telegram's `disable_notification`). */
   silent?: boolean
+  /** Hears the id of each text message of the reply as it is sent (#306: Silas's own answers). */
+  onSent?: (messageId: number) => void
 }
 
 /** Telegram refused the HTML, so the same words go again as plain text. */
@@ -148,6 +150,7 @@ export async function sendReply(
       if (!refusedHtml(err)) throw err
       last = (await message({ ...base, text: plain(text) })).message_id
     }
+    opts.onSent?.(last)
   }
   return last
 }

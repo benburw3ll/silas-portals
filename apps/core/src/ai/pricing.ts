@@ -111,6 +111,40 @@ export function worstCaseWebUsage(
 }
 
 /**
+ * How many searches of its deferred tools one call is reserved for (ADR-0058). The search has no
+ * fee and no limit of its own to set; the API stops its own loop at 10 steps. One search finds
+ * a tool and a second covers a miss: a call that searched more is logged, and the ledger records
+ * what it really cost.
+ */
+export const TOOL_SEARCH_STEPS = 2
+
+/**
+ * About the most prompt tokens the tools one search finds add: five definitions, the search's
+ * usual answer, of the largest size a portal ships. Only the reservation: the ledger records
+ * what was really read.
+ */
+export const TOOL_SEARCH_RESULT_TOKENS = 8_000
+
+/**
+ * The most a call with deferred tools can use, for up to `steps` searches of them. A search is
+ * a step inside the same request, as a web tool's run is (`worstCaseWebUsage`, the same sum):
+ * Claude reads the whole conversation again, with what it wrote so far and the tools found by
+ * then. `prompt` is the request as it was counted, deferred tools as the API counts them. All
+ * of the later steps are priced as plain input.
+ */
+export function worstCaseSearchUsage(
+  prompt: number,
+  maxTokens: number,
+  cache: boolean,
+  steps = TOOL_SEARCH_STEPS,
+): AiUsage {
+  const base = worstCaseUsage(prompt, maxTokens, cache)
+  // The tools search k found are read at each of the steps from it on: steps - k + 1 times.
+  const found = (TOOL_SEARCH_RESULT_TOKENS * steps * (steps + 1)) / 2
+  return { ...base, inputTokens: base.inputTokens + steps * (prompt + maxTokens) + found }
+}
+
+/**
  * Groq's `whisper-large-v3-turbo` for recorded audio (ADR-0028), read on 2026-11-06: $0.04 an
  * hour, billed for at least 10 seconds a request.
  */

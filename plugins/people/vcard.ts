@@ -6,6 +6,7 @@
 // ("new", "fills a birthday", "already here") and `people.import` on the server, so the two can't
 // drift. Widget-safe: no Node, no React. Linear in the file's size: a large file with thousands of
 // cards and their photos reads in one pass, with no string built up line by line.
+import { squash } from '@silas/sdk'
 import {
   Birthday,
   MAX_DETAIL_CHARS,
@@ -68,9 +69,6 @@ const NOT_LABELS = new Set([
 
 /** A year before this is a placeholder for none: Apple writes 1604, with or without X-APPLE-OMIT-YEAR. */
 const NO_YEAR_BEFORE = 1900
-
-/** One line: its spaces trimmed and collapsed. */
-const oneLine = (s: string): string => s.replace(/\s+/gu, ' ').trim()
 
 /** Cut to `max` characters, never splitting a character in two (a surrogate pair). */
 function cut(s: string, max: number): string {
@@ -205,8 +203,6 @@ function labelOf(types: readonly string[]): string | null {
   return type === undefined ? null : keptLabel(type.charAt(0).toUpperCase() + type.slice(1))
 }
 
-const pad = (n: number): string => String(n).padStart(2, '0')
-
 /**
  * One detail from a property we want, or null for one that is empty, can't be read or isn't a
  * value its kind can hold: an address's parts joined into lines, a company's parts on one line,
@@ -239,7 +235,8 @@ function readDetail(
   } else if (name === 'ANNIVERSARY') {
     const day = readBirthday(value, thisYear, omitYear)
     if (day === null) return null
-    text = `${day.year === null ? '-' : String(day.year)}-${pad(day.month)}-${pad(day.day)}`
+    const monthDay = `${String(day.month).padStart(2, '0')}-${String(day.day).padStart(2, '0')}`
+    text = `${day.year === null ? '-' : String(day.year)}-${monthDay}`
     label = 'Anniversary'
   } else {
     text = unescapeDetail(value).replace(/^(tel|mailto):/iu, '')
@@ -271,12 +268,12 @@ interface Prop {
 }
 
 function nameOf(card: Card): string {
-  const fn = card.fn === null ? '' : oneLine(unescapeText(card.fn))
+  const fn = card.fn === null ? '' : squash(unescapeText(card.fn))
   if (fn !== '') return fn
   if (card.n === null) return ''
   // N is family;given;additional;prefix;suffix: the name as said is given, additional, family.
   const [family = '', given = '', additional = ''] = splitValue(card.n, ';')
-  return oneLine(
+  return squash(
     [given, additional, family]
       .map((p) => splitValue(p, ',').map(unescapeText).join(' '))
       .join(' '),
@@ -306,7 +303,7 @@ export function parseVcards(text: string, thisYear: number): VcardFile {
       file.noName++
       return
     }
-    const nickname = c.nickname === null ? '' : cut(oneLine(c.nickname), MAX_NICKNAME_CHARS)
+    const nickname = c.nickname === null ? '' : cut(squash(c.nickname), MAX_NICKNAME_CHARS)
     const birthday = c.bday === null ? null : readBirthday(c.bday.value, thisYear, c.bday.omitYear)
     if (c.bday !== null && birthday === null) file.badBirthdays++
     file.people.push({
@@ -321,12 +318,12 @@ export function parseVcards(text: string, thisYear: number): VcardFile {
     if (card === null || depth !== 1) return
     const joined = p.parts.join('')
     const value = p.qp ? decodeQuotedPrintable(joined, p.charset) : joined
-    if (p.name === 'FN' && card.fn === null && oneLine(value) !== '') card.fn = value
+    if (p.name === 'FN' && card.fn === null && squash(value) !== '') card.fn = value
     else if (p.name === 'N' && card.n === null) card.n = value
     else if (p.name === 'NICKNAME' && card.nickname === null) {
       const first = splitValue(value, ',')
         .map(unescapeText)
-        .find((v) => oneLine(v) !== '')
+        .find((v) => squash(v) !== '')
       if (first !== undefined) card.nickname = first
     } else if (p.name === 'BDAY' && card.bday === null) {
       card.bday = { value, omitYear: p.omitYear }
@@ -499,7 +496,7 @@ export function planImport(
   const inFile = new Map<string, FilePerson[]>()
   const ofRow = rows.map((r, i): FilePerson => {
     const key = nameKey(r.name)
-    const nickname = r.nickname == null || oneLine(r.nickname) === '' ? null : oneLine(r.nickname)
+    const nickname = r.nickname == null || squash(r.nickname) === '' ? null : squash(r.nickname)
     const birthday = asBirthday(r.birthday)
     const list = inFile.get(key) ?? []
     const same = list.find((p) => !clash(p.birthday, birthday))
@@ -510,7 +507,7 @@ export function planImport(
       return same
     }
     const fresh: FilePerson = {
-      name: oneLine(r.name),
+      name: squash(r.name),
       nickname,
       birthday,
       details: [],

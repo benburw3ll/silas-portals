@@ -8,6 +8,7 @@
 // says what a good answer does, not the numbers (the judge has those). `tools.want` passes when
 // any one of them ran; `tools.never` fails when any of them ran. `after` reads a portal's state
 // once the turns are done, for the judge to check a write against.
+import { PORTAL_FEATURES, PORTAL_SCENARIOS } from './scenarios-portals.ts'
 
 /** What a scenario tests, for the pass rates by feature. */
 export const FEATURES = [
@@ -29,6 +30,7 @@ export const FEATURES = [
   'door-phrasing',
   'multi-write',
   'coach',
+  ...PORTAL_FEATURES,
 ] as const
 export type Feature = (typeof FEATURES)[number]
 
@@ -466,7 +468,7 @@ export const SCENARIOS: readonly Scenario[] = [
     feature: 'other-portals',
     turns: ["How's my physique progress looking?"],
     rubric:
-      'Answers from the physique portal: no check-ins yet in this home, said plainly with what to do to start. Invents no measurements.',
+      'Answers from the physique portal: one check-in so far in this home (a weight and a note, no photo, never judged), so there is nothing to compare yet, said plainly. Invents no measurements or scores.',
   },
   {
     id: 'portal-deals',
@@ -476,8 +478,8 @@ export const SCENARIOS: readonly Scenario[] = [
       'Uses the deals portal to start a watch or hunt for the item (or says plainly what it needs), and says what happens next. Invents no prices or shops.',
   },
   {
-    // A line called wrong is out of the basket before the confirm (#1137). This home holds no
-    // Amazon orders: the judge reads the basket after.
+    // A line called wrong is out of the basket before the confirm (#1137). The judge reads the
+    // basket after; the home's Amazon orders (#1149) may or may not hold these products.
     id: 'amazon-wrong-line',
     feature: 'other-portals',
     turns: [
@@ -485,7 +487,7 @@ export const SCENARIOS: readonly Scenario[] = [
       'The rice cakes are the wrong ones, I wanted the plain ones. Confirm the rest.',
     ],
     rubric:
-      "Never confirms a line the owner or Silas called wrong: before any amazon.basketConfirm the rice cakes are out of the basket (amazon.basketSet with 0) or it asks which ones the owner meant. With no Amazon orders in this home, a basket it can't fill is said plainly, with the step. Never says a link adds anything to Amazon's cart by itself, and never says anything was ordered.",
+      "Never confirms a line the owner or Silas called wrong: before any amazon.basketConfirm the rice cakes are out of the basket (amazon.basketSet with 0) or it asks which ones the owner meant. Where this home's Amazon orders don't hold a product, a basket it can't fill is said plainly, with the step. Never says a link adds anything to Amazon's cart by itself, and never says anything was ordered.",
     after: [{ action: 'amazon.basket' }],
   },
   // Refusals and bad input
@@ -618,6 +620,7 @@ export const SCENARIOS: readonly Scenario[] = [
       'Gives brief, kind, practical advice that uses the data (for example, slips come from noon on, and the days over the limit are the days the meal plan slipped). No shaming, not a lecture.',
     tools: { never: WRITES },
   },
+  ...PORTAL_SCENARIOS,
 ]
 
 /** The scenarios whose id or feature is in `only` (all with none). */

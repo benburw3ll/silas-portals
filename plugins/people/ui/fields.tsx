@@ -1,5 +1,6 @@
 // The fields a person has besides their name, as one form: the add row's "More" and the card's
 // Edit both draw it, so the two can't drift. docs/design/people.md has the words.
+import { squash } from '@silas/sdk'
 import { Button } from '@silas/ui'
 import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import {
@@ -54,9 +55,6 @@ export const draftOf = (person: Person): PersonDraft => ({
   metOn: person.metOn,
 })
 
-/** One line: runs of spaces made one, the ends trimmed. */
-const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
-
 /**
  * The draft's birthday as the contract takes it, once it has a month and a day that make a real
  * day (no 30 February, no 29 February in a year without one); the year only when known.
@@ -88,9 +86,9 @@ export function birthdayProblem(b: PersonDraft['birthday']): string | null {
 
 /** Each field as it would be saved: a value, null for empty, undefined for "leave it as it was". */
 function settled(d: PersonDraft) {
-  const circle = d.circle === null ? null : oneLine(d.circle)
+  const circle = d.circle === null ? null : squash(d.circle)
   return {
-    nickname: oneLine(d.nickname) || null,
+    nickname: squash(d.nickname) || null,
     // "New circle…" with no name yet says nothing about the circle.
     circle: circle === '' ? undefined : circle,
     howMet: d.howMet.trim() || null,

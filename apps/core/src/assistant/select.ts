@@ -5,7 +5,9 @@
 // message they replied to. A message that names none follows the chat's last turn and what a
 // portal sent (an alert), each when under 10 minutes ago. Only a message with neither gets one
 // small Haiku call, charged to core:assistant as the feature "route". Every doubt sends all
-// portals, as before: a missing tool costs more than a few extra ones.
+// portals, as before: a missing tool costs more than a few extra ones. Since ADR-0058 such a turn
+// keeps the tools of the few portals it points at loaded (`kept`) and sends the rest deferred,
+// for Claude to find by search.
 //
 // Picked once per message, before the first round, and never changed inside the tool loop. Logs
 // carry portal ids and the reason; the message and the owner's terms stay out of them.
@@ -83,7 +85,18 @@ export interface Selection {
   typed: number
   /** What the router call cost, in US dollars; 0 when there was none. */
   usd: number
+  /**
+   * The portals the turn points at (ADR-0058), at most MAX_PORTALS, best first: those the message
+   * names, then the chat's recent ones, then the router's picks. Where a turn would send every
+   * portal (`all`, or a plan turn), their tools stay loaded and every other portal's are
+   * deferred. Empty for a turn that points at none.
+   */
+  kept: string[]
 }
+
+/** The first MAX_PORTALS of these portals, each once, in the order given (ADR-0058). */
+export const keptOf = (...lists: readonly (readonly string[])[]): string[] =>
+  [...new Set(lists.flat())].slice(0, MAX_PORTALS)
 
 /** The router's pick: some ids, none, or null when it failed; and what the call cost. */
 export interface Routed {
@@ -252,31 +265,34 @@ export async function touchedPortals(input: SelectInput): Promise<Selection> {
     named,
     typed: typed.length,
     usd,
+    kept: keptOf(ids),
   })
-  const every = (reason: SelectReason, usd = 0): Selection => ({
+  /** Every portal, with the few the turn points at (`near`) kept loaded (ADR-0058). */
+  const every = (reason: SelectReason, near: readonly string[] = [], usd = 0): Selection => ({
     ...pick(
       portals.map((p) => p.id),
       reason,
       usd,
     ),
     all: true,
+    kept: keptOf(near),
   })
-  if (named.length > MAX_PORTALS) return every('many')
+  if (named.length > MAX_PORTALS) return every('many', named)
   if (named.length > 0) return pick(named, 'named')
   if (input.recent !== null) {
     const recent = portals.map((p) => p.id).filter((id) => input.recent?.includes(id) === true)
     // A follow-up to a turn that left nothing to go on ("yes" after every portal) gets them all.
     return recent.length === 0 || recent.length > MAX_PORTALS
-      ? every('follow-up')
+      ? every('follow-up', recent)
       : pick(recent, 'recent')
   }
   if (input.think === true) return every('think')
   if (input.lowBudget === true) return every('low-budget')
   if (portals.length <= MAX_PORTALS) return every('few')
   const routed = await input.router(portals)
-  if (routed.ids === null) return every('router-failed', routed.usd)
+  if (routed.ids === null) return every('router-failed', [], routed.usd)
   const ids = portals.map((p) => p.id).filter((id) => routed.ids?.includes(id) === true)
-  if (ids.length > portals.length / 2) return every('router-wide', routed.usd)
+  if (ids.length > portals.length / 2) return every('router-wide', ids, routed.usd)
   return pick(ids, ids.length === 0 ? 'router-none' : 'router', routed.usd)
 }
 
@@ -406,10 +422,13 @@ export const MAX_PLAN_TOOLS = 120
  * `strictTools` is how many tools get the API's strict mode (prompt.ts `MAX_STRICT_TOOLS`): past
  * it the portals the message names come first, so their tools are the strict ones; otherwise the
  * plugins' order stands and the cached prefix with it. Past `maxTools` a portal is left out
- * whole, unless the message names it.
+ * whole, unless the message names it. The portals it names, then the chat's `recent` ones, are
+ * the ones whose tools stay loaded where the rest are deferred (`kept`, ADR-0058).
  */
 export function planPortals(input: {
   text: string
+  /** What the chat's last turn left, when it was under RECENT_MS ago; null or none: nothing. */
+  recent?: readonly string[] | null
   /**
    * The portals with at least one write tool, in the plugins' order, with their tool counts:
    * all of them (`tools`), and the write tools among them (`writes`, all when not given).
@@ -441,8 +460,13 @@ export function planPortals(input: {
       count += carried(p)
     } else left.push(p.id)
   }
+  const recent = ids.filter((id) => input.recent?.includes(id) === true)
+  const kept = keptOf(
+    named.filter((id) => ids.includes(id)),
+    recent,
+  )
   return {
-    picked: { ids, all: false, reason: 'plan', named, typed: named.length, usd: 0 },
+    picked: { ids, all: false, reason: 'plan', named, typed: named.length, usd: 0, kept },
     left,
   }
 }

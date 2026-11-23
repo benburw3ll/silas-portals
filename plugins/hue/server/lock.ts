@@ -25,7 +25,7 @@
 // lamp that never returns leaves nothing behind. Nothing else writes from it.
 // Logs and events carry room ids, light counts and times only: never names, keys or snapshots.
 import { createHash } from 'node:crypto'
-import { ActionError, type PluginContext } from '@silas/sdk'
+import { ActionError, clamp, type PluginContext } from '@silas/sdk'
 import { and, eq, inArray, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { lockChanged } from '../contract.ts'
@@ -132,7 +132,8 @@ function backAfterOf(row: Lock): Record<string, number | null> {
   return out
 }
 
-const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(v)))
+/** A value as the bridge takes it: a whole number inside the range. */
+const clampRound = (v: number, min: number, max: number) => clamp(Math.round(v), min, max)
 
 const has = (snapshot: Record<string, SnapLight>, id: string) => Object.hasOwn(snapshot, id)
 
@@ -212,15 +213,15 @@ function restored(st: LightState, s: SnapLight): boolean {
  */
 export function restoreBody(s: SnapLight): Record<string, unknown> {
   const body: Record<string, unknown> = { on: s.on }
-  if (s.bri !== undefined) body.bri = clamp(s.bri, 1, 254)
+  if (s.bri !== undefined) body.bri = clampRound(s.bri, 1, 254)
   const mode = modeOf(s)
   const [x, y] = s.xy ?? []
   if (mode === 'xy' && x !== undefined && y !== undefined) {
     body.xy = [Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y))]
-  } else if (mode === 'ct' && s.ct !== undefined) body.ct = clamp(s.ct, 153, 500)
+  } else if (mode === 'ct' && s.ct !== undefined) body.ct = clampRound(s.ct, 153, 500)
   else if (mode === 'hs' && s.hue !== undefined && s.sat !== undefined) {
-    body.hue = clamp(s.hue, 0, 65535)
-    body.sat = clamp(s.sat, 0, 254)
+    body.hue = clampRound(s.hue, 0, 65535)
+    body.sat = clampRound(s.sat, 0, 254)
   }
   body.transitiontime = RESTORE_TT
   return body

@@ -1,4 +1,5 @@
-import type { AiUsageStatus } from '@silas/sdk'
+import type { AiEstimate, AiUsageStatus } from '@silas/sdk'
+import { fakeContext } from '@silas/sdk/testing'
 import { describe, expect, it } from 'vitest'
 import { budgetOf, fits, huntCeilingUsd } from '../server/budget.ts'
 
@@ -12,25 +13,47 @@ const usage = (over: Partial<AiUsageStatus> = {}, deals = 0): AiUsageStatus => (
   ...over,
 })
 
+/** Core's estimate as the fake context gives it: today's prices. */
+const { ai } = fakeContext().ctx
+
 describe('hunt ceilings', () => {
-  it('prices a deep hunt above a quick one, and generics as an extra angle', () => {
-    const quick = huntCeilingUsd('quick', true)
+  it('prices a deep hunt above a quick one, and generics as an extra angle', async () => {
+    const quick = await huntCeilingUsd(ai, 'quick', true)
     expect(quick).toBeGreaterThan(0.03)
     expect(quick).toBeLessThan(0.25)
-    expect(huntCeilingUsd('quick', false)).toBeLessThan(quick)
-    expect(huntCeilingUsd('deep', true)).toBeGreaterThan(quick)
+    expect(await huntCeilingUsd(ai, 'quick', false)).toBeLessThan(quick)
+    expect(await huntCeilingUsd(ai, 'deep', true)).toBeGreaterThan(quick)
+  })
+
+  it("follows core's price for the hunt's models, with no table of its own (#1153)", async () => {
+    /** A stubbed price per million tokens, the same for every model, and a cent a search. */
+    const priced =
+      (input: number, output: number) =>
+      ({ promptTokens, outputTokens, searches }: AiEstimate): number =>
+        (promptTokens * input + outputTokens * output) / 1e6 + (searches ?? 0) * 0.01
+    const at = (input: number, output: number) =>
+      huntCeilingUsd(fakeContext({ estimate: priced(input, output) }).ctx.ai, 'quick', true)
+    const today = await at(0.1, 0.5)
+    expect(await at(0.2, 0.5)).toBeGreaterThan(today)
+    expect(await at(0.1, 1)).toBeGreaterThan(today)
+    // And so does how many quick hunts the day's room holds.
+    const dearer = fakeContext({ estimate: priced(1, 5) }).ctx.ai
+    const room = usage({}, 0.2)
+    expect((await budgetOf(room, dearer)).quickHuntsLeft).toBeLessThan(
+      (await budgetOf(room, ai)).quickHuntsLeft,
+    )
   })
 })
 
 describe('budgetOf', () => {
-  it('takes the tightest of the caps, never below 0', () => {
-    const b = budgetOf(usage({}, 0.2))
+  it('takes the tightest of the caps, never below 0', async () => {
+    const b = await budgetOf(usage({}, 0.2), ai)
     expect(b.todayUsd).toBe(0.2)
     expect(b.leftUsd).toBeCloseTo(0.3) // the portal's 0.50 a day
-    expect(b.quickHuntsLeft).toBe(Math.floor(0.3 / huntCeilingUsd('quick', true)))
+    expect(b.quickHuntsLeft).toBe(Math.floor(0.3 / (await huntCeilingUsd(ai, 'quick', true))))
 
-    expect(budgetOf(usage({ today: 1.2 })).leftUsd).toBe(0) // the whole day spent elsewhere
-    expect(budgetOf(usage({ month: 14.9 })).leftUsd).toBeCloseTo(0.1)
+    expect((await budgetOf(usage({ today: 1.2 }), ai)).leftUsd).toBe(0) // the whole day spent elsewhere
+    expect((await budgetOf(usage({ month: 14.9 }), ai)).leftUsd).toBeCloseTo(0.1)
   })
 })
 

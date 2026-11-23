@@ -1,0 +1,248 @@
+// Silas's wiring (#1154): core's questions and their kinds, the proposals inbox and its kinds, the
+// owner's findings, Silas's own actions, the plans and the assistant itself. Silas's actions are
+// handed to the host, and the assistant is built on the host, so wireAssistant() returns the
+// second half as a later step for core.ts to call once the host and the engines exist. A new
+// kind of question, a new proposal kind or a new tool of Silas's own is wired here.
+import type { AiService } from '../ai/service.ts'
+import { AssistantActions } from '../assistant/actions.ts'
+import { Assistant, type Channel } from '../assistant/assistant.ts'
+import {
+  automationPlanHooks,
+  registerAutomationChange,
+  type AutomationChanges,
+} from '../assistant/automation-change.ts'
+import { desktopPlanHooks, desktopTools } from '../assistant/desktop.ts'
+import { ChatMemory } from '../assistant/memory.ts'
+import { ASSISTANT_PLUGIN, AUTOMATIONS_ACTION, RULES_ACTION } from '../assistant/prompt.ts'
+import { registerRuleChange, rulePlanHooks } from '../assistant/rule-change.ts'
+import type { AutomationEngine } from '../automations/engine.ts'
+import { CatalogService } from '../catalog/service.ts'
+import { MayTrust, type TrustChecks } from '../coach/trust.ts'
+import { ownOf, Plans } from '../confirm/plan.ts'
+import { ConfirmService } from '../confirm/service.ts'
+import type { CoreBase } from '../core.ts'
+import type { DailySummary } from '../daily/summary.ts'
+import { FindingsStore } from '../findings/store.ts'
+import { nudgeViews } from '../http/routes/nudges.ts'
+import { publishScene } from '../layout/scene.ts'
+import { NudgeStatsReader } from '../nudges/stats.ts'
+import { BlobService } from '../plugins/blobs.ts'
+import type { PluginHost } from '../plugins/host.ts'
+import { automationKind, checkinKind, mayKind, nudgeKind, ruleKind } from '../proposals/appliers.ts'
+import { ProposalService } from '../proposals/service.ts'
+import { ProposalStore } from '../proposals/store.ts'
+import { clockTime } from '../time.ts'
+import type { LightReads } from './automations.ts'
+import type { DoorsWiring } from './doors.ts'
+import type { PluginsWiring } from './plugins.ts'
+import type { Stores } from './storage.ts'
+
+/** Silas, once the host and the engines exist. */
+export interface Silas {
+  /** Counts the owner's answers to held calls, and asks to stop asking (#515). */
+  trust: MayTrust
+  /** The chats' open plans (ADR-0049, ADR-0050). */
+  plans: Plans
+  assistant: Assistant
+}
+
+export interface AssistantWiring {
+  /** Core's questions (#86, #290): Telegram's buttons, the hub's presses and Silas's changes. */
+  confirms: ConfirmService
+  /** The proposals inbox (#148): Silas and the portals propose into it; only the doors approve. */
+  proposals: ProposalService
+  /** The owner's findings (#505), their captures in core's own blob folder. */
+  findings: FindingsStore
+  /** Silas's own actions, which the host runs beside the portals'. */
+  actions: AssistantActions
+  /** The inbox's kinds and its sweep, then the trust count, the plans and the assistant. */
+  finish: (made: {
+    host: PluginHost
+    daily: DailySummary
+    automations: AutomationEngine
+  }) => Promise<Silas>
+}
+
+export function wireAssistant(
+  base: CoreBase,
+  deps: {
+    portals: Pick<PluginsWiring, 'compiled' | 'registry' | 'widgets'>
+    stores: Pick<Stores, 'profile' | 'timeZone' | 'assistantStore' | 'masters' | 'layout'>
+    ai: AiService
+    doors: Pick<DoorsWiring, 'telegramClient' | 'telegramStore'>
+    /** What a light's lock rule reads (wire/automations.ts). */
+    lights: LightReads
+    /** Made after this step: each is read at call time, never while wiring. */
+    host: () => PluginHost
+    daily: () => DailySummary
+    automations: () => AutomationEngine
+    assistant: () => Assistant
+  },
+): AssistantWiring {
+  const { paths, db, log, bus } = base
+  const { compiled, registry, widgets } = deps.portals
+  const { profile, timeZone, assistantStore, masters, layout } = deps.stores
+  const { telegramClient, telegramStore } = deps.doors
+  const { lights } = deps
+
+  const confirms = new ConfirmService({
+    db,
+    client: telegramClient,
+    log,
+    owner: async () => (await telegramStore.get()).chatId,
+  })
+  // An automation the owner asks Silas for (#293): the engine and `may`, read at call time.
+  // Its question's Confirm and a plan's Save both end in the one apply step.
+  const automationChanges: AutomationChanges = {
+    engine: deps.automations,
+    mayFor: (name) => deps.host().mayFor(name),
+    clock: (at) => clockTime(at, timeZone(), new Date()),
+    log,
+  }
+  // The kinds of question core asks, one line each: a new kind registers here. One that needs the
+  // host or an engine reads it at call time (`deps.host()`), as the automation's does. (The held
+  // tool call's kind is registered with the bot, in telegram/setup.ts.)
+  registerRuleChange(confirms, assistantStore, log)
+  registerAutomationChange(confirms, automationChanges)
+
+  const proposals = new ProposalService({
+    store: new ProposalStore(db),
+    log,
+    timeZone,
+    // The change line names an action by its label (#812), as an automation's summary does.
+    actionLabel: (name) => registry.action(name)?.contract.label,
+  })
+  const findings = new FindingsStore({
+    db,
+    blobs: new BlobService({ dir: paths.blobs, log }).forCore(),
+    log,
+  })
+  // Silas's desktop tools (#977) and the plan's picture of them.
+  const desktop = desktopTools({
+    store: () => layout,
+    plugins: () => registry.plugins,
+    widgets,
+    publish: (scene) => {
+      publishScene(bus, scene, new Date())
+    },
+    log,
+  })
+  const actions = new AssistantActions({
+    store: assistantStore,
+    assistant: deps.assistant,
+    proposals,
+    desktop,
+    // Silas reads back every portal's days (#1000).
+    days: {
+      daily: deps.daily,
+      off: () =>
+        new Map(
+          compiled
+            .filter((p) => !registry.plugins.includes(p))
+            .map((p) => [p.manifest.id, p.manifest.name]),
+        ),
+      log,
+    },
+    ruleChanges: { confirms, log },
+    nudgeStats: new NudgeStatsReader({ db, timeZone }),
+    // Read and switched by asking Silas (#292).
+    automations: {
+      engine: deps.automations,
+      mayFor: (name) => deps.host().mayFor(name),
+      // What an automation may name (#291), as the hub's route reads it.
+      catalog: () =>
+        new CatalogService({
+          registry,
+          statuses: () => deps.assistant().portals.all(),
+          mayFor: (name) => deps.host().mayFor(name),
+          engine: deps.automations(),
+        }).catalog(),
+      changes: { confirms, deps: automationChanges },
+    },
+    // Reads only (#671): the tools file a proposal and never reach the masters' writes.
+    lightRules: {
+      plugins: () => registry.plugins,
+      quietHours: lights.quietHours,
+      lights: lights.lights,
+      lock: lights.lock,
+      nudges: () =>
+        nudgeViews({
+          db,
+          plugins: () => registry.plugins,
+          masters: {
+            refresh: () => masters.refresh(),
+            values: (id) => masters.values(id),
+          },
+          timeZone,
+        }),
+      pending: () => proposals.pending(),
+    },
+  })
+
+  const finish: AssistantWiring['finish'] = async ({ host, daily, automations }) => {
+    // The inbox's kinds (#148), one line each: a new kind registers here. Each kind's applier
+    // runs only on the owner's Approve.
+    proposals.register('rule', ruleKind(assistantStore))
+    proposals.register(
+      'automation',
+      automationKind({ engine: automations, mayFor: (a) => host.mayFor(a) }),
+    )
+    proposals.register('nudge', nudgeKind({ plugins: () => registry.plugins, masters, ...lights }))
+    // The quiet check's question (#513): its own buttons; Pause it switches a master's nudges off.
+    proposals.register('checkin', checkinKind({ plugins: () => registry.plugins, masters }))
+    await proposals.sweep()
+    // After repeated approvals, Silas asks to do it without asking (#515): the never-list reads
+    // the running portals, the owner's values and what Silas may do now.
+    const checks: TrustChecks = {
+      action: (name) => host.action(name),
+      plugin: (id) => registry.plugins.find((p) => p.manifest.id === id),
+      values: (id) => masters.values(id),
+      may: (name) => deps.assistant().may(name),
+    }
+    proposals.register('may', mayKind({ checks, masters }))
+    const trust = new MayTrust({
+      db,
+      log,
+      checks,
+      propose: (input) => proposals.propose(input, 'core'),
+    })
+    // The chats' open plans (ADR-0049, ADR-0050): held by a plan turn, changed by talking, run on
+    // the owner's Save. One engine for the desktop prompt's chat and each Telegram chat. Made
+    // before the assistant, which adds to them; its own calls back reach the assistant later.
+    const plans = new Plans({
+      db,
+      host,
+      may: (action) => deps.assistant().may(action),
+      portalName: (id) =>
+        id === ASSISTANT_PLUGIN
+          ? assistantStore.get().name
+          : (registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id),
+      log,
+      trust,
+      noted: (chat, what, lines) =>
+        deps.assistant().notePlan(chat.channel as Channel, chat.chat, what, lines),
+      ...desktopPlanHooks(desktop),
+      // A portal's own line for a held call (#992), so an input that is only an id can be read.
+      describe: (action, input) => host.describe(action, input),
+      // A rule's change and an automation's are applied by the Save itself (#1054, #293).
+      own: ownOf(
+        rulePlanHooks(RULES_ACTION, assistantStore, log),
+        automationPlanHooks(AUTOMATIONS_ACTION, automationChanges),
+      ),
+    })
+    const assistant = new Assistant({
+      store: assistantStore,
+      masters,
+      daily,
+      memory: new ChatMemory(db),
+      plans,
+      bus,
+      host,
+      ai: deps.ai,
+      log,
+      profile: () => profile.get(),
+    })
+    return { trust, plans, assistant }
+  }
+  return { confirms, proposals, findings, actions, finish }
+}

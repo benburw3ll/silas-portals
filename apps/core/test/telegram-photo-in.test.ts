@@ -187,8 +187,9 @@ describe('a saved photo whose caption asks something (#1120)', () => {
     // One turn, with the photo and the caption, which knows the photo was saved.
     expect(t.fakeAi.requests).toHaveLength(1)
     const blocks = t.fakeAi.requests[0]?.messages.at(-1)?.content as Anthropic.ContentBlockParam[]
-    expect(blocks[0]).toMatchObject({ type: 'image', source: { data: b64(data) } })
-    expect(blocks[1]?.type === 'text' ? blocks[1].text : '').toContain(
+    // The photo sits inside the outside wrapper (#306); the caption comes after it, unwrapped.
+    expect(blocks[1]).toMatchObject({ type: 'image', source: { data: b64(data) } })
+    expect(blocks[3]?.type === 'text' ? blocks[3].text : '').toContain(
       '[photo] candid, what should I change',
     )
     expect(JSON.stringify(t.fakeAi.requests[0]?.messages)).toContain('Saved as a candid photo.')
@@ -234,11 +235,13 @@ describe('a photo from the owner (#211)', () => {
     await send('what is this?', [size(client, 'p', data, 800)])
     const content = t.fakeAi.requests.at(-1)?.messages.at(-1)?.content
     const blocks = content as Anthropic.ContentBlockParam[]
-    expect(blocks[0]).toEqual({
-      type: 'image',
-      source: { type: 'base64', media_type: 'image/jpeg', data: b64(data) },
-    })
-    expect(blocks[1]?.type === 'text' ? blocks[1].text : '').toMatch(/\[photo\] what is this\?$/)
+    // Inside the outside wrapper (#306), then the caption's note, unwrapped.
+    expect(blocks.slice(0, 3)).toEqual([
+      { type: 'text', text: '<outside source="photo">' },
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64(data) } },
+      { type: 'text', text: '</outside>' },
+    ])
+    expect(blocks[3]?.type === 'text' ? blocks[3].text : '').toMatch(/\[photo\] what is this\?$/)
     expect(client.delivered.at(-1)?.text).toBe('A synthetic answer.')
 
     // The next message's history has the note, never the image.

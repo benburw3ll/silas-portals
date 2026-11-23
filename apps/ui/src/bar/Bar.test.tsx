@@ -5,7 +5,7 @@ import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { clock, GONE_LINE, LEFT_OUT, TILE_MARKS } from './Plan.tsx'
+import { clock, GONE_LINE, LEFT_OUT, OUTSIDE_MARK, TILE_MARKS } from './Plan.tsx'
 import {
   ABOVE_EDGE,
   Bar,
@@ -769,11 +769,19 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
               }),
               // A line that says all its input holds stands alone (#1117).
               item(4, { input: { item: 'Food A' }, line: 'Tick Food A', covers: true }),
+              // One that may come from text the owner didn't type (#306): marked, rows shown,
+              // and an invisible "tag" letter in its input written out.
+              item(5, {
+                input: { item: 'Food B\u{E0041}' },
+                line: 'Tick Food B',
+                covers: true,
+                outside: true,
+              }),
             ],
           },
         }),
     })
-    const [first, second, third, fourth] = within(t.plan)
+    const [first, second, third, fourth, fifth] = within(t.plan)
       .getAllByRole('checkbox')
       .flatMap((box): HTMLElement[] => {
         const row = box.closest('div')
@@ -785,6 +793,9 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     expect(third?.textContent).toContain('Glow at dawn')
     expect(fourth?.textContent).toContain('Tick Food A')
     expect(fourth?.textContent).not.toContain('item:')
+    expect(fourth?.textContent).not.toContain(OUTSIDE_MARK)
+    expect(fifth?.textContent).toMatch(/Tick Food B.*may come from text you didn't type.*item:/)
+    expect(fifth?.textContent).toContain(String.raw`Food B\u{e0041}`)
     expect(within(third ?? t.plan).getByRole('alert').textContent).toBe(
       'Can’t be saved: spec.trigger: Required',
     )

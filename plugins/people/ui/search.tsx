@@ -3,6 +3,7 @@
 // has two letters people.find is asked too (after a short pause) and the people it found in a
 // note are added under the rest, the note's words under the name. Enter opens the first hit;
 // Escape clears. No hit: "No one matches", and the words offered as a new person.
+import { squash } from '@silas/sdk'
 import { useQuery } from '@silas/sdk/react'
 import { Button } from '@silas/ui'
 import { useEffect, useState } from 'react'
@@ -24,11 +25,10 @@ export const FIND_PAUSE_MS = 250
 export const FIND_FROM_LETTERS = 2
 
 const letters = (q: string) => fold(q).replace(/[^\p{L}\p{N}]+/gu, '').length
-const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 /** The search's hits: the loaded list's, then the people only a note found, and whether more may come. */
 export function useSearch(people: readonly Person[], query: string) {
-  const q = oneLine(query)
+  const q = squash(query)
   const [asked, setAsked] = useState('')
   useEffect(() => {
     const t = setTimeout(() => {
@@ -99,7 +99,7 @@ export function SearchResults(props: {
   onAdded: (id: string) => void
 }) {
   const adding = useChange(add)
-  const words = oneLine(props.query).slice(0, MAX_NAME_CHARS)
+  const words = squash(props.query).slice(0, MAX_NAME_CHARS)
   if (props.hits.length === 0) {
     return (
       <section aria-label="Search results" style={stack(8)}>

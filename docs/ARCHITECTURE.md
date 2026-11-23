@@ -129,7 +129,7 @@ flowchart LR
 
 **Silas, the doors and the portals** (ADR-0011, ADR-0022)
 
-Silas is one part of core with many doors, and the portals stand around it. There is one assistant, one memory and one prompt, whichever door a message comes through.
+Silas is one part of core with many doors, and the portals stand around it. There is one assistant, one memory and one prompt, whichever door a message comes through. How one message moves through Silas, step by step, is [brain.md](brain.md).
 
 ```mermaid
 flowchart LR

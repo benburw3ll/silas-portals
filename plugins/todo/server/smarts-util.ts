@@ -1,14 +1,19 @@
 // Small helpers the smarts share (photo, insights, patterns, notes): text cleaning for Claude's
 // replies, owner-day arithmetic and a median. No database, no AI.
-import type { AiModel } from '@silas/sdk'
+import { squash, type AiModel } from '@silas/sdk'
 
 /** Every To-do AI call runs on Haiku, the cheapest model: short, structured answers only. */
 export const SMARTS_MODEL: AiModel = 'claude-haiku-5-5'
 
-/** One line: whitespace collapsed, trimmed, cut to `max` characters. */
-export function oneLine(text: string, max: number): string {
-  const line = text.replace(/\s+/g, ' ').trim()
-  return line.length <= max ? line : line.slice(0, max).trimEnd()
+/**
+ * One line, cut to `max` characters with no mark: the SDK's `oneLine` ends a cut text with "…",
+ * and a title or a prompt would keep that as text. The cut never splits an emoji in two.
+ */
+export function cutLine(text: string, max: number): string {
+  const line = squash(text)
+  if (line.length <= max) return line
+  const last = line.charCodeAt(max - 1)
+  return line.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max).trimEnd()
 }
 
 /** Claude's short lines, cleaned: one line each, empties and repeats dropped, at most `most`. */
@@ -16,7 +21,7 @@ export function cleanLines(lines: readonly string[], most: number, max = 200): s
   const seen = new Set<string>()
   const out: string[] = []
   for (const raw of lines) {
-    const line = oneLine(raw, max)
+    const line = cutLine(raw, max)
     const key = line.toLowerCase()
     if (line === '' || seen.has(key)) continue
     seen.add(key)
@@ -46,5 +51,3 @@ export function median(values: readonly number[]): number | null {
     ? (sorted[mid] ?? 0)
     : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2
 }
-
-export const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))

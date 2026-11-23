@@ -1,10 +1,11 @@
 // The assistant (ADR-0011): what it would be told right now, built from its settings, the owner
 // profile and every action core offers, and answering a message with it. The hub's Silas page
 // shows the prompt with every portal's tools; a message carries only the tools of the portals it
-// touches (select.ts, #140). Telegram and the hub's "Try it" box are channels; each chat in a
+// touches (select.ts, #140). Where that is every portal, core's own tools and the tools of the
+// few portals the turn points at are loaded and the rest are sent deferred, for Claude to find
+// by search (ADR-0058). Telegram and the hub's "Try it" box are channels; each chat in a
 // channel has its own memory, and the daily limit counts them all. The desktop prompt is a third
 // channel (ADR-0049): its turn plans, so every change is held for the owner's Save.
-import type Anthropic from '@anthropic-ai/sdk'
 import type { AiImageType, AiModel, May, OwnerProfile, PluginDef, PortalStatus } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
 import type { Plan, PlanChat, PlanEdit } from '../confirm/plan.ts'
@@ -27,11 +28,11 @@ import type { AlbumSender, PhotoSender } from './chat-photo.ts'
 import { endedEarly, runTurn, type HeldCall, type TurnResult } from './loop.ts'
 import type { ChatMemory } from './memory.ts'
 import { noteLine, withNotes, type SentNote } from './notes.ts'
+import { MEMORY_HOLD } from './outside.ts'
 import { TurnWatch, type ProgressListener } from './progress.ts'
 import {
   ASSISTANT_PLUGIN,
   buildSystem,
-  claudeTools,
   coreRules,
   holdReason,
   isAttached,
@@ -43,10 +44,13 @@ import {
   planReason,
   secondReason,
   sentStamp,
+  sentTools,
+  TOOL_SEARCH_ON,
   toolGroups,
   userTurn,
   withStatuses,
   type GroupTool,
+  type SentTool,
   type ToolGroup,
 } from './prompt.ts'
 import { routeTurn, shouldRetry, startsSticky, type Route, type RouteReason } from './route.ts'
@@ -54,6 +58,7 @@ import {
   aiRouter,
   hasExactTerm,
   leftForFollowUp,
+  MAX_PORTALS,
   planFocus,
   planPortals,
   PortalTermsCache,
@@ -67,13 +72,52 @@ import {
 import type { AssistantSettings } from './settings.ts'
 import type { AssistantStore } from './store.ts'
 
+/**
+ * How a prompt's tools go (ADR-0058), as counts and portal ids: for the turn's log line and the
+ * hub's Silas page. Never a tool's input or a message.
+ */
+export interface ToolCounts {
+  /** Silas's tools whose definitions Claude sees from the start. */
+  loaded: number
+  /** Those sent deferred, for Claude to find by search; with the fallback, those left out. */
+  deferred: number
+  /** The portals they belong to, by id, in the list's order. */
+  deferredPortals: string[]
+  /**
+   * `search`: deferred beside the search tool. `reads-only`: the fallback, their portals carry
+   * read tools only. Null when every tool is loaded.
+   */
+  how: 'search' | 'reads-only' | null
+}
+
 export interface AssistantPrompt {
   /** The groups whose tools are sent. */
   groups: ToolGroup[]
   /** The system prompt exactly as it is sent. */
   system: string
-  /** The tool definitions exactly as they are sent, in order. */
-  tools: Anthropic.Tool[]
+  /**
+   * The tool definitions exactly as they are sent, in order: Silas's own, and after them the
+   * API's search tool when some of them are deferred (ADR-0058).
+   */
+  tools: SentTool[]
+  counts: ToolCounts
+}
+
+/** What these groups and the list sent for them come to (ADR-0058). */
+export function toolCounts(groups: readonly ToolGroup[], tools: readonly SentTool[]): ToolCounts {
+  const later = tools.filter((t) => 'defer_loading' in t && t.defer_loading).length
+  const leftOut = groups.reduce((n, g) => n + (g.writesOff?.length ?? 0), 0)
+  return {
+    // The search tool is the API's, not one of Silas's: it is in neither count.
+    loaded: tools.length - later - (later > 0 ? 1 : 0),
+    deferred: later + leftOut,
+    deferredPortals: groups
+      .filter(
+        (g) => g.writesOff !== undefined || (g.deferred === true && offeredTools([g]).length > 0),
+      )
+      .map((g) => g.key),
+    how: later > 0 ? 'search' : leftOut > 0 ? 'reads-only' : null,
+  }
 }
 
 export interface AssistantView extends AssistantPrompt {
@@ -105,6 +149,12 @@ export interface AskResult extends TurnResult {
   plan?: Plan | null
   /** The plan that waited when the turn began, for a door that shows it in a message. */
   planWas?: Pick<Plan, 'id' | 'msg'> | null
+  /**
+   * The chat's memory held a turn that read outside text when this one ran, or a first try that
+   * a retry replaced read some (#306): the answer may repeat those words, so a door never counts
+   * it as Silas's own clean answer.
+   */
+  afterOutside?: true
 }
 
 /**
@@ -186,6 +236,11 @@ export interface AssistantDeps {
   /** Refreshes a portal's terms after it emits "<id>.updated"; without it they load once. */
   bus?: EventBus
   now?: () => Date
+  /**
+   * Whether tools may be deferred behind the API's tool search (ADR-0058). Core never passes
+   * it: the switch is `TOOL_SEARCH_ON` in prompt.ts. A test passes false to run the fallback.
+   */
+  toolSearch?: boolean
 }
 
 /** The portals Silas has tools for, as selection sees them, in the groups' order. */
@@ -247,8 +302,10 @@ export class Assistant {
   readonly #masters: MasterStore
   readonly #daily: DailySummary | undefined
   readonly #plans: PlanBook | undefined
+  readonly #toolSearch: boolean
 
   constructor(deps: AssistantDeps) {
+    this.#toolSearch = deps.toolSearch ?? TOOL_SEARCH_ON
     this.#plans = deps.plans
     this.store = deps.store
     this.#memory = deps.memory
@@ -324,6 +381,42 @@ export class Assistant {
   }
 
   /**
+   * The fallback's portal (ADR-0058, where tool search can't be sent): its read tools only. The
+   * tools left out are kept by name (`writesOff`), so a call of one is refused with the words
+   * that a change here needs the portal named.
+   */
+  #readsOnly(g: ToolGroup): ToolGroup {
+    const cut = g.tools.filter((t) => t.on && this.#writes(t))
+    if (cut.length === 0) return g
+    return {
+      ...g,
+      tools: g.tools.filter((t) => !cut.includes(t)),
+      writesOff: cut.map((t) => t.tool),
+    }
+  }
+
+  /**
+   * The portals whose tools a turn that would send every portal doesn't load (ADR-0058): all but
+   * the few it points at (`kept`). None while no more than MAX_PORTALS carry tools. The API wants
+   * one tool loaded beside the search tool, so with none of core's own on and nothing kept, the
+   * first portal stays loaded.
+   */
+  #beyond(
+    groups: readonly ToolGroup[],
+    attached: ReadonlySet<string> | null,
+    kept: readonly string[],
+  ): ReadonlySet<string> {
+    const carried = groups.filter(
+      (g) => isAttached(g.key, attached) && offeredTools([g]).length > 0,
+    )
+    const portals = carried.filter((g) => g.key !== ASSISTANT_PLUGIN)
+    if (portals.length <= MAX_PORTALS) return new Set()
+    const keep = new Set(kept.slice(0, MAX_PORTALS))
+    const rest = portals.filter((g) => !keep.has(g.key))
+    return new Set((rest.length < carried.length ? rest : rest.slice(1)).map((g) => g.key))
+  }
+
+  /**
    * The masters of the attached portals (all when `attached` is null), rendered from their
    * charters and the owner's values in the plugins' order, and fitted to the per-turn limits;
    * `whole` (the portals a plan turn names, #995) fits each to the whole turn's limit.
@@ -374,6 +467,12 @@ export class Assistant {
    * instead; none given: every portal is ready. For the same settings, portals, named portals and
    * setup states, the tools and the system prompt are the same byte for byte, so consecutive
    * messages read the cache.
+   *
+   * A turn that would send every portal (no selection, one that is `all`, or a plan turn) keeps
+   * the tools of the few portals it points at loaded (`picked.kept`) and sends every other
+   * portal's deferred, beside the API's search tool (ADR-0058); where tool search is off, those
+   * portals send their read tools only. A message that names its portals sends what it always
+   * did.
    */
   prompt(
     settings: AssistantSettings = this.store.get(),
@@ -384,13 +483,24 @@ export class Assistant {
   ): AssistantPrompt {
     const attached = picked === null || picked.all ? null : new Set(picked.ids)
     const focus = planFocus(picked)
-    const all = withStatuses(this.#groups(settings, plan), statuses).map((g) =>
+    const ready = withStatuses(this.#groups(settings, plan), statuses)
+    const carried = (g: ToolGroup): ToolGroup =>
       focus === null ||
       g.key === ASSISTANT_PLUGIN ||
       focus.has(g.key) ||
       !isAttached(g.key, attached)
         ? g
-        : this.#writesOnly(g),
+        : this.#writesOnly(g)
+    const wide = picked === null || picked.all || picked.reason === 'plan'
+    const beyond = wide
+      ? this.#beyond(ready.map(carried), attached, picked?.kept ?? [])
+      : new Set<string>()
+    const all = ready.map((g) =>
+      !beyond.has(g.key)
+        ? carried(g)
+        : this.#toolSearch
+          ? { ...carried(g), deferred: true }
+          : this.#readsOnly(g),
     )
     // In the picked order: the plugins' own, but for a plan turn that puts the named ones first.
     const at = (key: string) => (picked === null || picked.all ? -1 : picked.ids.indexOf(key))
@@ -399,6 +509,7 @@ export class Assistant {
       .map((g, i) => ({ g, i, k: g.key === ASSISTANT_PLUGIN ? Infinity : at(g.key) }))
       .sort((a, b) => a.k - b.k || a.i - b.i)
       .map(({ g }) => g)
+    const tools = sentTools(groups, (name) => this.#host.action(name))
     return {
       groups,
       system: buildSystem(
@@ -408,7 +519,8 @@ export class Assistant {
         attached,
         this.#masterTexts(all, focus ?? attached, focus !== null),
       ),
-      tools: claudeTools(groups, (name) => this.#host.action(name)),
+      tools,
+      counts: toolCounts(groups, tools),
     }
   }
 
@@ -444,16 +556,19 @@ export class Assistant {
     channel: Channel,
     chat: string,
     text: string,
-    opts: { quoted?: string; think?: boolean },
+    opts: { quoted?: string; attached?: string; think?: boolean },
     settings: AssistantSettings,
     at: Date,
     signal: AbortSignal,
   ): Promise<Selection> {
     const portals = portalsOf(this.#groups(settings), this.#host.registry.plugins)
-    const said = opts.quoted === undefined ? text : `${opts.quoted}\n${text}`
+    // What core attached (a proposal) names portals as a quote does.
+    const earlier = [opts.attached, opts.quoted].filter((s) => s !== undefined)
+    const quoted = earlier.length === 0 ? undefined : earlier.join('\n')
+    const said = quoted === undefined ? text : `${quoted}\n${text}`
     return await touchedPortals({
       text,
-      ...(opts.quoted === undefined ? {} : { quoted: opts.quoted }),
+      ...(quoted === undefined ? {} : { quoted }),
       portals,
       terms: await this.#terms.get(),
       recent: await this.#memory.followUp(channel, chat, at, RECENT_MS),
@@ -468,12 +583,14 @@ export class Assistant {
    * The portals of a plan turn (#975, select.ts `planPortals`): every portal that is on, set up
    * and has a tool that changes something; no router call. Those the message names carry every
    * tool, and the rest only their writes (#995). `left` are the names of those it could not
-   * carry.
+   * carry. `recent` is what the chat's last turn left: with the named ones, the portals whose
+   * tools stay loaded (ADR-0058).
    */
   async #selectPlan(
     text: string,
     settings: AssistantSettings,
     statuses: ReadonlyMap<string, PortalStatus>,
+    recent: readonly string[] | null,
   ): Promise<{ picked: Selection; left: string[] }> {
     const groups = withStatuses(this.#groups(settings, true), statuses)
     const writes = (g: ToolGroup) =>
@@ -486,6 +603,7 @@ export class Assistant {
     }))
     const { picked, left } = planPortals({
       text,
+      recent,
       portals,
       terms: await this.#terms.get(),
       ownTools: offered.get(ASSISTANT_PLUGIN)?.length ?? 0,
@@ -520,6 +638,11 @@ export class Assistant {
        * turn only: chat memory keeps just what the owner typed.
        */
       quoted?: string
+      /**
+       * What core attaches for the message to answer (a proposal after its Edit press, #148):
+       * context for this turn only, like `quoted`, but core's own, so never outside text (#306).
+       */
+      attached?: string
       /** /think: the owner asks for the escalation model (#139). */
       think?: boolean
       /** The hub's "Try it" picked this model for the message (#139). */
@@ -544,6 +667,11 @@ export class Assistant {
       image?: { mediaType: AiImageType; data: Uint8Array }
       /** The words are a voice note's text (#212): Claude is told names may be misheard. */
       spoken?: boolean
+      /**
+       * The message carries text the owner didn't type (#306: a voice note's words, a quote, a
+       * forwarded message), already wrapped by the door: every change is held for Run.
+       */
+      outside?: boolean
       /**
        * A plan turn (ADR-0049, #975): every call of an action that changes something is held
        * (`held`), whatever `may` says, and reads run. It carries the write tools of every portal
@@ -600,7 +728,14 @@ export class Assistant {
       opts.late === undefined &&
       (opts.plan === true || (opts.plan === 'second' && waiting !== null))
     const second = book !== undefined && opts.plan === 'second' && !planning
-    const planned = planning ? await this.#selectPlan(text, settings, statuses) : null
+    const planned = planning
+      ? await this.#selectPlan(
+          text,
+          settings,
+          statuses,
+          await this.#memory.followUp(channel, chat, at, RECENT_MS),
+        )
+      : null
     const picked =
       planned?.picked ?? (await this.#select(channel, chat, text, opts, settings, at, signal))
     // #141 (low-budget mode) isn't built yet: off.
@@ -633,6 +768,9 @@ export class Assistant {
             sent.photo = true
             await album(photos)
           }
+    // The chat still remembers a turn that read text the owner didn't type (#306): this turn runs
+    // at once only the changes its own words name, as ADR-0056 has it for a later change.
+    const afterOutside = await this.#memory.holdsOutside(channel, chat)
     // What the last answer's tools did, and what Silas sent outside a turn (#208): before the
     // message that followed them, or this one's.
     const { history, before: noted } = withNotes(
@@ -673,6 +811,7 @@ export class Assistant {
         DOORS[channel],
         opts.spoken === true,
         planning ? planPart(waiting) : null,
+        opts.attached,
       ),
       image:
         opts.image === undefined
@@ -682,6 +821,7 @@ export class Assistant {
               data: Buffer.from(opts.image.data).toString('base64'),
             },
       started: opts.started === true,
+      outside: opts.outside === true,
       signal,
       onProgress: opts.onProgress ?? null,
       sendPhoto,
@@ -696,9 +836,19 @@ export class Assistant {
       // A plain Telegram message runs its first change, and each later one of the same action on
       // what its words name; it holds the rest (ADR-0050, ADR-0056). The count and the actions
       // that ran are shared with a retry, so the second try never runs an unnamed second change.
-      holdAfter: second
-        ? { left: 1, reason: secondReason(), words: words(text), ran: new Set<string>() }
-        : null,
+      // After an outside turn in the chat's memory (#306) the first change must be named too, on
+      // every door; a turn Silas started has no words of the owner's, so it names nothing.
+      holdAfter: afterOutside
+        ? {
+            left: 1,
+            reason: MEMORY_HOLD,
+            words: opts.started === true ? [] : words(text),
+            ran: new Set<string>(),
+            named: true,
+          }
+        : second
+          ? { left: 1, reason: secondReason(), words: words(text), ran: new Set<string>() }
+          : null,
       // Silas's change to the waiting list is answered here, for this chat only.
       inTurn:
         planning && book !== undefined
@@ -706,6 +856,8 @@ export class Assistant {
           : null,
     }
     let result = await runTurn(deps, { ...input, model: route.model })
+    // Kept though a retry's answer replaces this one: the first try's reads are part of the turn.
+    const firstOutside = result.outside === true
     let answered: Route = route
     if (!signal.aborted && !sent.photo && shouldRetry(route, result, settings)) {
       // Once more on the escalation model, from the same history without the chat model's
@@ -727,6 +879,9 @@ export class Assistant {
           ...(result.wrote === undefined && retry.wrote === undefined
             ? {}
             : { wrote: [...(result.wrote ?? []), ...(retry.wrote ?? [])] }),
+          ...(result.searches === undefined && retry.searches === undefined
+            ? {}
+            : { searches: (result.searches ?? 0) + (retry.searches ?? 0) }),
         }
         answered = { model: settings.model.escalation, reason: 'retry' }
       } else if (retry !== null) {
@@ -736,10 +891,12 @@ export class Assistant {
     // The router's call is part of the message's cost.
     result = { ...result, usd: result.usd + picked.usd }
     // What the turn held joins the chat's waiting plan, or opens one (ADR-0050). A plan turn that
-    // held nothing still renews the plan's time.
+    // held nothing still renews the plan's time. A plain message's turn that read outside text
+    // opens none (#306): what it held waits for its own Run, apart from the owner's list.
     let plan: Plan | null | undefined
     let full = 0
-    if (book !== undefined && (planning || (second && (result.held?.length ?? 0) > 0))) {
+    const opens = second && (result.held?.length ?? 0) > 0 && result.outside !== true
+    if (book !== undefined && (planning || opens)) {
       const added = await book.add(
         planChat,
         result.held ?? [],
@@ -762,6 +919,8 @@ export class Assistant {
         at,
         leftForFollowUp(picked, calledPortals(input.prompt.groups, result.tools)),
         result.ran,
+        // The turn read text the owner didn't type (#306): the chat's next turns are told so.
+        firstOutside || result.outside === true,
       )
       // Only a real signal starts the sticky window: never a sticky turn (it would renew
       // itself) or a model picked in "Try it".
@@ -771,6 +930,7 @@ export class Assistant {
     }
     // An answer that names a portal the message didn't carry (#1116): core says so in its words.
     const missing = planning ? [] : this.#notAttached(picked, result, settings, statuses)
+    const { counts } = input.prompt
     // Counts, names and portal ids only: the message, the answer and the owner's terms are theirs.
     this.#log.info(
       {
@@ -782,9 +942,19 @@ export class Assistant {
         picked: picked.reason,
         // How many tools the request carried (#995): a plan turn's size, as a count.
         offered: input.prompt.tools.length,
+        // Of Silas's own, how many Claude saw from the start and how many were deferred or, with
+        // the fallback, left out (ADR-0058), with their portals' ids.
+        loaded: counts.loaded,
+        deferred: counts.deferred,
+        ...(counts.how === null
+          ? {}
+          : { deferredAs: counts.how, deferredPortals: counts.deferredPortals }),
+        ...(result.searches === undefined ? {} : { searches: result.searches }),
         rounds: result.rounds,
         tools: result.tools,
         held: result.held?.length ?? 0,
+        ...(result.outside === true ? { outside: true } : {}),
+        ...(afterOutside ? { afterOutside: true } : {}),
         ...(missing.length === 0 ? {} : { notAttached: missing.map((p) => p.id) }),
         usd: result.usd,
         ms: Math.round(performance.now() - t0),
@@ -808,6 +978,7 @@ export class Assistant {
     return {
       ...result,
       ...(left.length === 0 ? {} : { leftOut: left }),
+      ...(afterOutside || firstOutside ? { afterOutside: true as const } : {}),
       ...(plan === undefined ? {} : { plan }),
       ...(book === undefined
         ? {}

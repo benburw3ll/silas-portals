@@ -188,9 +188,14 @@ describe('a plan turn carries what the message names (#995)', () => {
     }
     // Core's own tools stay, reads among them.
     expect(names).toContain(toolName('assistant.desktop'))
-    // The prompt names an unnamed portal's write tools, and says its reads are not on this message.
+    // An unnamed portal's write tools are sent deferred (ADR-0058): the prompt names the portal,
+    // says a search finds its tools, and still says its reads are not on this message.
     expect(systemOf(req)).toContain(
-      `- Example Fern: An invented portal that keeps a made-up glow: ${toolName('fern.set')}, ${toolName('fern.note')} (read tools not attached to this message)`,
+      '- Example Fern: An invented portal that keeps a made-up glow (tools found by search; read tools not attached to this message)',
     )
+    const sent = (name: string) => (req.tools ?? []).find((x) => 'name' in x && x.name === name)
+    expect(sent(toolName('fern.set'))).toMatchObject({ defer_loading: true })
+    // The named portal's tools are loaded, as before.
+    expect(sent(toolName('kiln.set'))).not.toHaveProperty('defer_loading')
   })
 })

@@ -69,7 +69,9 @@ export type DealsDeps = Partial<HuntDeps>
 
 /** The hunt fits when the home's caps leave room for its most expensive run. */
 const fitsByCaps: HuntDeps['fitsHunt'] = async (hunt, ctx) =>
-  fits(await ctx.ai.usage(), huntCeilingUsd(hunt.depth, hunt.generics), { sweep: hunt.sweep })
+  fits(await ctx.ai.usage(), await huntCeilingUsd(ctx.ai, hunt.depth, hunt.generics), {
+    sweep: hunt.sweep,
+  })
 
 /** What the owner pays, in minor units: their currency, else the one used last, else USD. */
 async function paidOf(
@@ -148,7 +150,7 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
           listHunts({ limit: 5 }, ctx),
           ctx.ai.usage(),
         ])
-        return { ...known, recent, budget: budgetOf(usage) }
+        return { ...known, recent, budget: await budgetOf(usage, ctx.ai) }
       }),
       implement(find, async (input, ctx) => {
         const price = await paidOf(input, ctx)
@@ -175,7 +177,7 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
             ctx,
           ))
         await emitUpdated(ctx)
-        const budget = budgetOf(await ctx.ai.usage())
+        const budget = await budgetOf(await ctx.ai.usage(), ctx.ai)
         return { hunt, note: findNote(hunt, budget, open !== null, item !== null) }
       }),
       implement(compare, async ({ items: list }, ctx) => await priceList(list, ctx)),

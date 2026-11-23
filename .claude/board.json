@@ -5,7 +5,7 @@
   "projectUrl": "https://github.com/users/benburw3ll/projects/1",
   "visibility": "public",
   "roadmap": "docs/ARCHITECTURE.md",
-  "buildOrderFile": "AGENTS.md",
+  "buildOrderFile": ".claude/scribe.md",
   "checkBoxes": ["pnpm check"],
   "pathPrefixes": ["apps", "packages", "plugins", "scripts", "docs", ".claude", ".github"],
   "areas": {

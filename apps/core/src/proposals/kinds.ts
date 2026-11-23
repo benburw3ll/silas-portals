@@ -1,9 +1,9 @@
 // The payload of each proposal kind (#148), checked before a proposal is stored and again
 // before it applies. What is stored is the parsed payload, so what the owner sees in the change
 // line is what applies.
-import { AutomationSpec, EventId, MAX_NAME_LENGTH, QUALIFIED_NAME } from '@silas/sdk'
+import { AutomationSpec, EventId, MAX_NAME_LENGTH, QUALIFIED_NAME, squash } from '@silas/sdk'
 import { z } from 'zod'
-import { MAX_RULE_LEN, oneLine } from '../assistant/settings.ts'
+import { MAX_RULE_LEN } from '../assistant/settings.ts'
 import { OWNER_SLUG } from '../automations/engine.ts'
 import { HHMM } from '../nudges/lock-rules.ts'
 
@@ -39,14 +39,14 @@ export type MayPayload = z.output<typeof MayPayload>
 export const RulePayload = z.strictObject({
   text: z
     .string()
-    .transform((s) => oneLine(s))
+    .transform((s) => squash(s))
     .pipe(z.string().min(1).max(MAX_RULE_LEN)),
 })
 export type RulePayload = z.output<typeof RulePayload>
 
 const Title = z
   .string()
-  .transform((s) => oneLine(s))
+  .transform((s) => squash(s))
   .pipe(z.string().min(1).max(100))
 
 /** An automation, as `POST /v1/automations` takes it; `slug` defaults to one from the title. */
@@ -56,7 +56,7 @@ export const AutomationPayload = z
     title: Title,
     description: z
       .string()
-      .transform((s) => oneLine(s))
+      .transform((s) => squash(s))
       .pipe(z.string().max(500))
       .optional(),
     spec: AutomationSpec,

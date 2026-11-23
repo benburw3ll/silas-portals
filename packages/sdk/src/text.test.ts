@@ -1,10 +1,63 @@
 import { describe, expect, it } from 'vitest'
 import { LinePayload, MAX_GLANCE_TEXT_CHARS } from './glance.ts'
 import { exportPathSegments } from './exports.ts'
+import { clamp, oneLine, squash } from './index.ts'
 import { cleanStatus, MAX_STATUS_TEXT_CHARS } from './status.ts'
 
 /** A high surrogate with no low one after it: half an emoji, which shows as a broken glyph. */
 const LONE_HALF = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/
+
+describe('squash', () => {
+  it('makes every run of whitespace one space and trims the ends', () => {
+    expect(squash('  Example \n\t portal  line \r\n')).toBe('Example portal line')
+  })
+
+  it('gives "" for an empty text and for whitespace alone', () => {
+    expect(squash('')).toBe('')
+    expect(squash(' \n\t ')).toBe('')
+  })
+})
+
+describe('oneLine', () => {
+  it('keeps a text that fits whole, squashed', () => {
+    expect(oneLine(' two\n lines ', 9)).toBe('two lines')
+    expect(oneLine('', 5)).toBe('')
+  })
+
+  it('cuts a longer text to `max` with "…"', () => {
+    expect(oneLine('abcdefgh', 5)).toBe('abcd…')
+    expect(oneLine('abcdefgh', 1)).toBe('…')
+  })
+
+  it('never leaves half an emoji at the cut', () => {
+    // The emoji's two halves are at 3 and 4: a cut to 5 would keep only the first.
+    const cut = oneLine('abc😀defgh', 5)
+    expect(cut).toBe('abc…')
+    expect(cut).not.toMatch(LONE_HALF)
+    expect(oneLine('abc😀defgh', 6)).toBe('abc😀…')
+  })
+
+  it('is never longer than `max`, so a `max` under 1 gives ""', () => {
+    expect(oneLine('abc', 0)).toBe('')
+    expect(oneLine('abc', -2)).toBe('')
+    expect(oneLine('abc', Number.NaN)).toBe('')
+  })
+})
+
+describe('clamp', () => {
+  it('keeps a number inside the range and pulls one outside to the nearer end', () => {
+    expect(clamp(5, 1, 10)).toBe(5)
+    expect(clamp(-3, 1, 10)).toBe(1)
+    expect(clamp(99, 1, 10)).toBe(10)
+    expect(clamp(2.5, 0, 255)).toBe(2.5)
+    expect(clamp(Number.POSITIVE_INFINITY, 0, 255)).toBe(255)
+  })
+
+  it('leaves NaN as NaN, and gives `hi` for a range given backwards', () => {
+    expect(clamp(Number.NaN, 0, 255)).toBeNaN()
+    expect(clamp(5, 10, 1)).toBe(1)
+  })
+})
 
 describe('the one-line cut', () => {
   it('never leaves half an emoji in a glance text', () => {

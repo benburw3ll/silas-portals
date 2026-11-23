@@ -14,7 +14,7 @@ import {
   type PhotoAdvice,
 } from '../contract.ts'
 import { roomPhotos, suggestions } from './schema.ts'
-import { oneLine } from './smarts-util.ts'
+import { cutLine } from './smarts-util.ts'
 import {
   addTasks,
   allAreas,
@@ -215,7 +215,7 @@ export async function editSuggestion(
   let tasks = dropped(s.tasks, edit.drop ?? [])
   for (const c of edit.change ?? []) {
     if (!tasks.some((t) => t.n === c.n)) throw unknownNumber(c.n)
-    const title = c.title === undefined ? undefined : oneLine(c.title, MAX_TITLE_CHARS)
+    const title = c.title === undefined ? undefined : cutLine(c.title, MAX_TITLE_CHARS)
     if (title === '') throw new ActionError('blank_title', 'A task needs a few words.')
     tasks = tasks.map((t) =>
       t.n !== c.n
@@ -229,7 +229,7 @@ export async function editSuggestion(
   }
   let nextN = s.nextN
   for (const a of edit.add ?? []) {
-    const title = oneLine(a.title, MAX_TITLE_CHARS)
+    const title = cutLine(a.title, MAX_TITLE_CHARS)
     const key = title.toLowerCase()
     // A blank title, or one the list already has, is not added twice.
     if (title === '' || tasks.some((t) => t.title.toLowerCase() === key)) continue

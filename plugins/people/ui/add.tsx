@@ -4,14 +4,12 @@
 // while this one saves; a name that fails comes back. Once saved, one muted line says who was
 // added, with a way to their card, so a name added alone is a press away from its birthday. No
 // autoFocus: the body never grabs the keyboard.
+import { squash } from '@silas/sdk'
 import { Button } from '@silas/ui'
 import { useState, type CSSProperties, type SyntheticEvent } from 'react'
 import { add, MAX_NAME_CHARS, MAX_NOTE_CHARS, type Circle } from '../contract.ts'
 import { draftInput, EMPTY_DRAFT, PersonFields, type PersonDraft } from './fields.tsx'
 import { alertLine, field, heading, muted, quiet, stack, useChange } from './pieces.tsx'
-
-/** A name on one line: its spaces trimmed and collapsed. */
-const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 /** "More": the rest of the form, set apart from the lists under it. */
 const moreBox: CSSProperties = {
@@ -43,7 +41,7 @@ export function AddPerson(props: {
   const [note, setNote] = useState('')
   const [added, setAdded] = useState<{ id: string; name: string } | null>(null)
   const adding = useChange(add)
-  const clean = oneLine(name)
+  const clean = squash(name)
 
   const submit = (e: SyntheticEvent) => {
     e.preventDefault()

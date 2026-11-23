@@ -170,7 +170,7 @@ describe('deals.findMany', () => {
     )
     await startHunt(running.id, at(T0).ctx)
     // Room for two quick hunts in what the caps leave Deals today.
-    const room = huntCeilingUsd('quick', true) * 2.5
+    const room = (await huntCeilingUsd(fakeContext().ctx.ai, 'quick', true)) * 2.5
     const {
       ctx,
       job: jobCtx,
@@ -217,7 +217,7 @@ describe('deals.findMany', () => {
       },
       at(T0).ctx,
     )
-    const room = huntCeilingUsd('quick', true) * 2.5
+    const room = (await huntCeilingUsd(fakeContext().ctx.ai, 'quick', true)) * 2.5
     const { ctx } = fakeContext({
       now: new Date(T0),
       db,

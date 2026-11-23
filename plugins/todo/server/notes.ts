@@ -6,7 +6,7 @@ import { ActionError, type PluginContext } from '@silas/sdk'
 import { asc, count, eq } from 'drizzle-orm'
 import { MAX_NOTE_CHARS, type Note } from '../contract.ts'
 import { notes } from './schema.ts'
-import { oneLine } from './smarts-util.ts'
+import { cutLine } from './smarts-util.ts'
 
 /** The most notes kept: past it, adding one asks the owner to delete one first. */
 export const MAX_NOTES = 50
@@ -31,7 +31,7 @@ export async function addNote(
   text: string,
   source: Note['source'],
 ): Promise<Note> {
-  const clean = oneLine(text, MAX_NOTE_CHARS)
+  const clean = cutLine(text, MAX_NOTE_CHARS)
   if (clean === '') throw new ActionError('empty_note', 'A note needs some words.', 400)
   const [held] = await ctx.db.select({ n: count() }).from(notes)
   if ((held?.n ?? 0) >= MAX_NOTES) {

@@ -62,6 +62,7 @@ import {
 import { catalogRead } from './catalog-read.ts'
 import type { Catalog } from '../catalog/service.ts'
 import { askRuleChange, TurnConfirm } from './rule-change.ts'
+import { askHeldInHub } from '../confirm/held.ts'
 import type { ConfirmService } from '../confirm/service.ts'
 import type { Logger } from '../log.ts'
 import { NudgeStats, type NudgeStatsReader } from '../nudges/stats.ts'
@@ -443,7 +444,10 @@ export const askAction = defineAction({
     portals: z.array(z.string()),
     allPortals: z.boolean(),
     portalReason: z.enum(SELECT_REASONS).nullable(),
-    /** Questions the turn left for the owner (#290), shown with Confirm and Cancel. */
+    /**
+     * Questions the turn left for the owner, shown with Confirm and Cancel: a rule's change
+     * (#290), or what the turn held because of text the owner didn't type (#306).
+     */
     confirms: z.array(TurnConfirm).optional(),
   }),
   mutates: true,
@@ -469,7 +473,14 @@ export const planAction = defineAction({
     /** The calls kept back, in the order Silas asked; each input is exactly what would run. */
     held: z
       .array(
-        z.object({ tool: z.string(), action: z.string(), label: z.string(), input: z.unknown() }),
+        z.object({
+          tool: z.string(),
+          action: z.string(),
+          label: z.string(),
+          input: z.unknown(),
+          /** It may come from text the owner didn't type (#306, `HeldCall.outside`). */
+          outside: z.literal(true).optional(),
+        }),
       )
       .optional(),
     /** The portals with a write tool the turn could not carry (#975). */
@@ -706,9 +717,21 @@ export class AssistantActions implements ActionSource {
         throw err
       }
     })
-    const ask = implement(askAction, ({ text, model }, ctx) =>
-      assistant().ask('hub', HUB_CHAT, text, ctx.signal, model === undefined ? {} : { model }),
-    )
+    const ask = implement(askAction, async ({ text, model }, ctx) => {
+      const opts = model === undefined ? {} : { model }
+      const result = await assistant().ask('hub', HUB_CHAT, text, ctx.signal, opts)
+      const held = result.held ?? []
+      if (held.length === 0) return result
+      // The hub's chat holds a change only for outside text (#306: this turn read some, or the
+      // chat's memory still holds some). It is asked here, with Confirm and Cancel under the
+      // answer, through core's questions (the rule changes' service); one that can't be asked
+      // says in the answer that it did not run.
+      const rc = deps.ruleChanges
+      const asked = await askHeldInHub(rc?.confirms, held, result.outside === true, rc?.log)
+      return 'line' in asked
+        ? { ...result, text: `${result.text}\n\n${asked.line}` }
+        : { ...result, confirms: [...(result.confirms ?? []), asked.confirm] }
+    })
     // The prompt's row reads which portals the turn is in while it waits (#1070).
     const plan = implement(planAction, ({ text }, ctx) => {
       const silas = assistant()

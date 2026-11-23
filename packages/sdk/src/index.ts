@@ -40,6 +40,7 @@ export {
   AI_MODELS,
   type AiContent,
   type AiEffort,
+  type AiEstimate,
   type AiImageType,
   type AiJsonReply,
   type AiMessage,
@@ -335,3 +336,4 @@ export {
   type PortalStatus,
   type PortalStatusHook,
 } from './status.ts'
+export { clamp, oneLine, squash } from './text.ts'

@@ -49,7 +49,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { backupDatabase, pruneBackups } from '../db/backup.ts'
+import { backupDatabase, pruneBackups, verifiedSnapshotAt } from '../db/backup.ts'
 import { openDatabase } from '../db/client.ts'
 import { resolvePaths } from '../paths.ts'
 import { BUILD_FILE, DEV_BUILD, readBuild, sameBuild, type BuildInfo } from '../version.ts'
@@ -262,7 +262,7 @@ async function backUp(home: string, installedCore: string): Promise<Before | nul
   try {
     await mkdir(paths.backups, { recursive: true })
     const file = await backupDatabase(db.sqlite, paths.backups, 'install')
-    await pruneBackups(paths.backups)
+    await pruneBackups(paths.backups, await verifiedSnapshotAt(db))
     return { file, applied: appliedMigrations(db.sqlite), ships: migrationOwners(installedCore) }
   } finally {
     db.close()

@@ -4,6 +4,7 @@
 // codes and durations, never a payload, an input, an output, alert text or a param's value.
 import {
   AutomationSpec,
+  clamp,
   COOLDOWN_SECONDS,
   MAX_RUNS_PER_HOUR,
   type AutomationSpec as Spec,
@@ -71,10 +72,9 @@ type Raw = typeof automations.$inferSelect
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
-const clamp = (v: unknown, range: { min: number; max: number }): unknown =>
-  typeof v === 'number' && Number.isFinite(v)
-    ? Math.min(range.max, Math.max(range.min, Math.trunc(v)))
-    : v
+/** A stored number bound to `range` as a whole one; anything else is left for the spec's check. */
+const bound = (v: unknown, range: { min: number; max: number }): unknown =>
+  typeof v === 'number' && Number.isFinite(v) ? clamp(Math.trunc(v), range.min, range.max) : v
 
 /**
  * A stored spec with its rate limits pulled back into their ranges, so a row edited by hand can
@@ -83,8 +83,8 @@ const clamp = (v: unknown, range: { min: number; max: number }): unknown =>
 function clamped(raw: unknown): unknown {
   if (!isRecord(raw)) return raw
   const out = { ...raw }
-  if ('cooldownSeconds' in raw) out.cooldownSeconds = clamp(raw.cooldownSeconds, COOLDOWN_SECONDS)
-  if ('maxRunsPerHour' in raw) out.maxRunsPerHour = clamp(raw.maxRunsPerHour, MAX_RUNS_PER_HOUR)
+  if ('cooldownSeconds' in raw) out.cooldownSeconds = bound(raw.cooldownSeconds, COOLDOWN_SECONDS)
+  if ('maxRunsPerHour' in raw) out.maxRunsPerHour = bound(raw.maxRunsPerHour, MAX_RUNS_PER_HOUR)
   return out
 }
 

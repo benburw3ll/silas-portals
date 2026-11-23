@@ -32,10 +32,28 @@ Read `AGENTS.md` ("Terms", "Workflow") first. Memory notes from earlier sessions
 - **The owner's calls are few** (AGENTS.md, "Workflow"): a `Decide:` draft only for what cannot be undone, money and the AI caps, security and privacy, the owner's own hands, or what the product is for. Anything else, the builder decides and says so in the PR.
 - **No cue the owner did not ask for:** cut a reminder, nudge, alert, light cue or default automation from any story that adds one unasked, even "shipped off", and say where the owner makes it instead (asking Silas, or Red Light).
 - **A Status cell** says the state in words, never a count that goes stale ("Built except #682", not "5 of 8 closed").
-- **The Build order line** is the "Build order" row of the field table in `AGENTS.md` ("O22 = 1, O27 = 2, …, O5–O6 = 10–11, …": a range only where the codes run on). `outcome.mjs new` rewrites it; run `pnpm format` on `AGENTS.md` and `docs/ARCHITECTURE.md` afterwards. The audit sets the Build order of open issues only: a closed issue keeps the number it had.
+- **The Build order line** is the "Build order" row of the field table below ("O22 = 1, O27 = 2, …, O5–O6 = 10–11, …": a range only where the codes run on; `board.json` names this page as its `buildOrderFile`). `outcome.mjs new` rewrites it; run `pnpm format` on `docs/ARCHITECTURE.md` afterwards (this page is hand-kept: `.claude/` is outside Prettier). The audit sets the Build order of open issues only: a closed issue keeps the number it had.
 - **Versions:** no suffix is v1, which any run takes in build order (there is no testing week: testing is daily use, the owner's word of 2026-11-22); `(v1.1)` is an Advanced outcome waiting its turn, taken only as a run's focus (O5, O6, O20, O25, O15); `(later)` and `(parked)` are Later (O7–O11). The Roadmap row repeats the suffix (`O5 Silas the coach (v1.1)`).
 - **The owner's profile README** (`benburw3ll/benburw3ll`) draws the outcomes from the milestones every three hours: a new milestone appears there by itself.
 - **The assayer's pulse:** `node .claude/skills/assayer/scripts/pulse.mjs` gives velocity and the buildable frontier; run it before picking what to file next and at the start of a findings run. The worker skill's helpers (`issue.sh`, `tick.sh`, `pr-brief.sh` in `~/.claude/skills/automatic-worker-lib/scripts`) still read and tick issues.
+
+## The Project's fields
+
+`AGENTS.md` ("Workflow") says every new issue goes into the Project with Area, Version and Agent set (Build order and Status too when known). `file.mjs`, `place.mjs` and `audit.mjs` set them; by hand, add the issue, then set each field from the table below (`gh project field-list 1 --owner benburw3ll --format json` re-reads the ids):
+
+```sh
+gh project item-add 1 --owner benburw3ll --url <issue url> --format json --jq .id   # prints the item id
+gh project item-edit --project-id PVT_kwHOBKmb4s4BqjlA --id <item id> --field-id <field id> --single-select-option-id <option id>
+gh project item-edit --project-id PVT_kwHOBKmb4s4BqjlA --id <item id> --field-id PVTF_lAHOBKmb4s4BqjlAzho6O1Q --number <n>   # Build order
+```
+
+| Field                    | Field id                         | Options (option id)                                                                                                                                                                                                                                                                                                                         |
+| ------------------------ | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Area                     | `PVTSSF_lAHOBKmb4s4BqjlAzho6PbE` | Design `a7cbc41f`, Security `4e1dbab4`, Silas `4dba7e91`, Portals `68c4d0ba`, Doors `9acc93e0`, Screens `b4f88399`, Operations `a013a93d`, AI cost `eb814628`, CI and tooling `37128253`, Docs and decisions `46c8aeec`                                                                                                                     |
+| Version                  | `PVTSSF_lAHOBKmb4s4BqjlAzho6O1M` | v1 `d1cdd4ad`, v1.1 `01745bd9`, Later `3a7e8972`                                                                                                                                                                                                                                                                                            |
+| Agent                    | `PVTSSF_lAHOBKmb4s4BqjlAzho6O1U` | Claude `2229b588` (Codex `819650bd` is history). A hint, never routing                                                                                                                                                                                                                                                                      |
+| Status                   | `PVTSSF_lAHOBKmb4s4BqjlAzho6OwE` | Todo `9dd9c4b0`, In Progress `1134ee5e`, Done `0a63b235`, Needs Benny `857b39d5`                                                                                                                                                                                                                                                            |
+| Build order (`--number`) | `PVTF_lAHOBKmb4s4BqjlAzho6O1Q`   | The outcome's place in the Roadmap: O22 = 1, O27 = 2, O21 = 3, O19 = 4, O28 = 5, O32 = 6, O35 = 7, O2 = 8, O34 = 9, O29 = 10, O31 = 11, O30 = 12, O33 = 13, O36 = 14, O5–O6 = 15–16, O20 = 17, O25 = 18, O15 = 19, O7–O11 = 20–24, O1 = 25, N1–N6 = 26–31, O4 = 32, O12 = 33, O16 = 34, O18 = 35, O13–O14 = 36–37, O17 = 38, O23–O24 = 39–40, O26 = 41, O3 = 42 |
 
 ## Lore
 

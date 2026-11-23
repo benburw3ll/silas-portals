@@ -12,6 +12,8 @@ Everything a plugin needs, on both sides of core's API.
 
 Contracts have no Node or server code in them, so a widget imports the very contract its plugin's server implements.
 
+`@silas/sdk` also has the small text and number helpers every portal needs, for a server and a widget alike: `squash(text)` (whitespace to one space, trimmed), `oneLine(text, max)` (squashed, and cut with "…" without splitting an emoji) and `clamp(n, lo, hi)`. Import them instead of writing your own: `pnpm check` refuses a plugin file that defines one of those three names. A helper that works differently takes a name that says how.
+
 ## On the server
 
 Details are in `apps/core/README.md` ("Plugins", "The assistant", "Telegram").

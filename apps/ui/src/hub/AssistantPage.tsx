@@ -668,6 +668,19 @@ function DaysCard() {
   )
 }
 
+/**
+ * How the shown prompt's tools go (ADR-0058), in words: how many the assistant sees from the
+ * start, and how many it finds by search (or, where search is off, doesn't get).
+ */
+function toolLine(counts: AssistantView['counts']): string {
+  const loaded = `${String(counts.loaded)} ${counts.loaded === 1 ? 'tool' : 'tools'} loaded in full`
+  if (counts.deferred === 0) return `${loaded}, none deferred.`
+  if (counts.how === 'reads-only') {
+    return `${loaded}, ${String(counts.deferred)} left out: a change in their portals needs the portal named.`
+  }
+  return `${loaded}, ${String(counts.deferred)} deferred: the assistant finds those by search when a message names no portal.`
+}
+
 function PromptCard({ view, dirty }: { view: AssistantView; dirty: boolean }) {
   return (
     <Card title="Exact prompt">
@@ -683,6 +696,9 @@ function PromptCard({ view, dirty }: { view: AssistantView; dirty: boolean }) {
       <pre className={styles.pre} aria-label="Message format">
         {view.userTurn}
       </pre>
+      <p className={styles.muted} aria-label="Tools on this prompt">
+        {toolLine(view.counts)}
+      </p>
       <details>
         <summary>Tool definitions ({view.tools.length})</summary>
         <pre className={styles.pre} aria-label="Tool definitions">

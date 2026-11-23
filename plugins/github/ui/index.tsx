@@ -62,7 +62,7 @@ const quiet: CSSProperties = {
 const BAD = 'var(--wb-tone-bad)'
 const WARN = 'var(--wb-tone-warn)'
 /** One line, cut with an ellipsis. */
-const oneLine: CSSProperties = {
+const ellipsis: CSSProperties = {
   minWidth: 0,
   overflow: 'hidden',
   whiteSpace: 'nowrap',
@@ -318,7 +318,7 @@ function RunnersPart({ data }: { data: Snapshot }) {
                 fontSize: 12,
               }}
             >
-              <span style={{ ...oneLine, color: 'var(--wb-text-secondary)' }} title={repo.name}>
+              <span style={{ ...ellipsis, color: 'var(--wb-text-secondary)' }} title={repo.name}>
                 {labelOf(repo, data.account)}
               </span>
               <span
@@ -523,7 +523,7 @@ function PullRow({ pull, now, formats }: { pull: Pull; now: number; formats: For
         </span>
       </span>
       <p
-        style={{ ...muted, ...oneLine, gridColumn: '2 / 4' }}
+        style={{ ...muted, ...ellipsis, gridColumn: '2 / 4' }}
         title={pull.summary === '' ? pull.branch : `${pull.branch} · ${pull.summary}`}
       >
         <span style={number}>{pull.branch}</span>

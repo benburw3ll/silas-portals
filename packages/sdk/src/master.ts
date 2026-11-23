@@ -104,7 +104,7 @@ export function wantKind(
 const isTimeField = (f: z.ZodType): boolean =>
   f.safeParse('07:30').success && !f.safeParse('7.30 pm').success
 
-const oneLine = (s: unknown): boolean =>
+const isOneLine = (s: unknown): boolean =>
   typeof s === 'string' && s.trim() !== '' && s.length <= MAX_MASTER_TEXT_CHARS && !/[\r\n]/.test(s)
 
 /**
@@ -151,7 +151,7 @@ export function masterProblems(
     if (names.has(n.name)) problems.push(`nudge "${n.name}" is listed twice`)
     names.add(n.name)
     if (!isCheckIn(n)) {
-      if (!oneLine(n.title)) {
+      if (!isOneLine(n.title)) {
         problems.push(
           `nudge "${n.name}": the title is one line, ${String(MAX_MASTER_TEXT_CHARS)} characters at most`,
         )
@@ -160,7 +160,7 @@ export function masterProblems(
       problems.push(...nudgeProblems(id, n, { wants: wantKinds, ...events }, MAX_MASTER_TEXT_CHARS))
       continue
     }
-    if (!oneLine(n.title) || !oneLine(n.checkIn.label)) {
+    if (!isOneLine(n.title) || !isOneLine(n.checkIn.label)) {
       problems.push(
         `nudge "${n.name}": title and label are one line, ${String(MAX_MASTER_TEXT_CHARS)} characters at most`,
       )
@@ -176,7 +176,7 @@ export function masterProblems(
     problems.push('master "learns.quiet" needs the plugin\'s knows.active')
   }
   const catalog = master.knows?.catalog ?? []
-  if (catalog.length > MAX_MASTER_ITEMS || !catalog.every(oneLine)) {
+  if (catalog.length > MAX_MASTER_ITEMS || !catalog.every(isOneLine)) {
     problems.push(
       `master "knows.catalog" holds at most ${String(MAX_MASTER_ITEMS)} one-line entries`,
     )
@@ -187,7 +187,7 @@ export function masterProblems(
   const shipped = wants.safeParse({})
   if (!shipped.success) problems.push('master "wants": every field needs a default')
   for (const [field, schema] of Object.entries(shape)) {
-    if (!oneLine(describedAs(schema))) {
+    if (!isOneLine(describedAs(schema))) {
       problems.push(
         `want "${field}" needs a .describe() of one line, ${String(MAX_MASTER_TEXT_CHARS)} characters at most`,
       )

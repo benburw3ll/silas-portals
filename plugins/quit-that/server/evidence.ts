@@ -2,7 +2,7 @@
 // web search), imported from a file as proposals, reviewed by the owner in the widget, and only
 // then shown by the check-in. No AI here: the pick is plain rules. The text and links live in core's
 // database only (ADR-0013); logs carry habit ids and counts, never a claim or a link.
-import { ActionError, type PluginContext } from '@silas/sdk'
+import { ActionError, squash, type PluginContext } from '@silas/sdk'
 import { and, desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { updated, type EvidenceItem, type EvidencePick, type EvidenceStatus } from '../contract.ts'
@@ -26,12 +26,11 @@ const changed = (ctx: PluginContext, habitId: string) => {
  * Text from a file on one line: whitespace runs become one space, and control and format
  * characters (line breaks, bidi overrides, zero-width marks) are dropped.
  */
-const oneLine = (s: string) =>
-  s
-    .replace(/\s+/g, ' ')
+const visibleLine = (s: string) =>
+  squash(s)
     .replace(/[\p{Cc}\p{Cf}]/gu, '')
     .trim()
-const Text = (max: number) => z.string().transform(oneLine).pipe(z.string().min(1).max(max))
+const Text = (max: number) => z.string().transform(visibleLine).pipe(z.string().min(1).max(max))
 
 /** One research file item: the shape a research run writes, nothing more. */
 const FileItem = z.strictObject({

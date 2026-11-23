@@ -50,7 +50,8 @@ export interface RunResult {
   pruned: PruneResult | null
 }
 
-const oneLine = (err: unknown): string =>
+/** An error's message, its first line only. */
+const firstLine = (err: unknown): string =>
   (err instanceof Error ? err.message : String(err)).split('\n')[0] ?? ''
 
 /** For the log: the folders a file error may quote (the user name with them) become words. */
@@ -130,7 +131,7 @@ async function runNow(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<RunR
           keep: outcome.name,
         })
       } catch (err) {
-        pruned = { snapshots: [], blobs: 0, stopped: oneLine(err) }
+        pruned = { snapshots: [], blobs: 0, stopped: firstLine(err) }
       }
     }
     return { outcome, kind, place, dir, pruned }
@@ -141,7 +142,7 @@ async function runNow(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<RunR
     try {
       result = { ...(await attempt('home', deps.paths.backups, false)), fellBack: null }
     } catch (err) {
-      await record(deps, { at: now.toISOString(), place: 'home', message: oneLine(err) })
+      await record(deps, { at: now.toISOString(), place: 'home', message: firstLine(err) })
       throw err
     }
   } else {
@@ -149,7 +150,7 @@ async function runNow(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<RunR
       result = { ...(await attempt('folder', folder, false)), fellBack: null }
     } catch (err) {
       deps.signal?.throwIfAborted()
-      const failure: Failure = { at: now.toISOString(), place: 'folder', message: oneLine(err) }
+      const failure: Failure = { at: now.toISOString(), place: 'folder', message: firstLine(err) }
       deps.log.warn(
         { err: forLog(failure.message, places) },
         'backup: the backup folder failed; using the data home',
@@ -161,7 +162,7 @@ async function runNow(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<RunR
         await record(deps, {
           at: now.toISOString(),
           place: 'home',
-          message: `the backup folder failed (${failure.message}), and the data home too (${oneLine(inner)})`,
+          message: `the backup folder failed (${failure.message}), and the data home too (${firstLine(inner)})`,
         })
         throw inner
       }
@@ -224,7 +225,7 @@ async function record(deps: RunDeps, failure: Failure): Promise<void> {
   try {
     await writeStatus(deps.db, { ...(await readStatus(deps.db)), failed: failure })
   } catch (err) {
-    deps.log.warn({ err: oneLine(err) }, "backup: couldn't record the failure")
+    deps.log.warn({ err: firstLine(err) }, "backup: couldn't record the failure")
   }
 }
 
@@ -262,7 +263,10 @@ export async function premigrateSnapshot(
           keep: outcome.name,
         })
       } catch (err) {
-        deps.log.warn({ err: oneLine(err) }, 'backup: pruning after the premigrate snapshot failed')
+        deps.log.warn(
+          { err: firstLine(err) },
+          'backup: pruning after the premigrate snapshot failed',
+        )
       }
       return outcome.name
     })

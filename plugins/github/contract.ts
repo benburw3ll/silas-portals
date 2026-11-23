@@ -102,6 +102,7 @@ export const status = defineAction({
   label: 'Show GitHub',
   description:
     "The owner's GitHub as last seen: each watched repository's open pull requests (title, number, branch, checks, age, first line of the description), the ones merged in the last day, and its self-hosted runners online, busy and in all. Call it when the owner asks what the pull requests are, what got merged, whether CI is passing or whether the runners are up.",
+  outside: true,
   input: z.object({}),
   output: Snapshot,
 })
@@ -111,6 +112,7 @@ export const refresh = defineAction({
   label: 'Look again now',
   description:
     'Asks GitHub again now instead of waiting for the next minute, and returns what it found. The widget calls it; Silas reads github_status instead.',
+  outside: true,
   input: z.object({}),
   output: Snapshot,
   mutates: true,
@@ -122,6 +124,7 @@ export const setSettings = defineAction({
   label: 'Choose the repositories',
   description:
     'Sets which repositories the GitHub portal watches; an empty list watches the recently pushed ones. The widget calls it.',
+  outside: true,
   input: Settings,
   output: Snapshot,
   mutates: true,

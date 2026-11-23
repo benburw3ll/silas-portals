@@ -123,6 +123,13 @@ export const assistantMessages = sqliteTable(
     ran: text('ran', { mode: 'json' }).$type<
       { tool: string; writes: boolean; outcome: 'done' | 'failed' | 'unsure' }[]
     >(),
+    /**
+     * On a question and its answer: the turn read text the owner didn't type (#306: a voice
+     * note's words, a quote, a forwarded message, a photo, an outside action's result). While the
+     * chat keeps such a turn, a typed message runs only the changes its own words name. Null for
+     * every other turn, on notes, and on rows from before.
+     */
+    outside: integer('outside', { mode: 'boolean' }),
   },
   (t) => [index('assistant_messages_chat').on(t.channel, t.chat, t.id)],
 )

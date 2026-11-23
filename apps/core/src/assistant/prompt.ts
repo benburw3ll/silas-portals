@@ -18,6 +18,7 @@ import { toClaudeTool, toolName } from '../plugins/tools.ts'
 import { ago, clockTime, dayKey } from '../time.ts'
 import { planLine, type Plan } from '../confirm/plan.ts'
 import { clean, RAN_HEAD, withSent } from './notes.ts'
+import { OUTSIDE_RULE, wrapOutside } from './outside.ts'
 import type { AssistantSettings, CoachTone } from './settings.ts'
 
 /** The assistant's own actions are filed under this id (reserved). */
@@ -94,6 +95,17 @@ export interface ToolGroup {
    * prompt says its read tools aren't attached to this message.
    */
   readsOff?: boolean
+  /**
+   * A turn that would send every portal (ADR-0058): this one's tools go with `defer_loading`,
+   * for Claude to find with the search tool, and the prompt names the portal, not its tools.
+   */
+  deferred?: boolean
+  /**
+   * The same turn where tool search can't be sent (ADR-0058's fallback): this portal carries its
+   * read tools only. These are the tools left out, by the name Claude would call them: a call of
+   * one is refused with the words that a change here needs the portal named.
+   */
+  writesOff?: readonly string[]
 }
 
 /** The coach's rules (#144); {owner} is the owner's name. */
@@ -223,6 +235,7 @@ export const CORE_RULES: readonly string[] = [
   NO_TOOL_NAMES,
   `A portal marked "${NOT_ATTACHED}" has tools, just not on this message. If a request needs one of them, don't guess and don't answer from memory: say which portal it needs, and ask {owner} to say it again naming that portal.`,
   EXPLICIT_RULES,
+  OUTSIDE_RULE,
   REMEMBER,
   FROM_NOW_ON,
   CHANGE_RULE,
@@ -394,12 +407,50 @@ export function withStatuses(
 }
 
 /**
+ * Whether a turn that would send every portal may defer tools behind the API's tool search
+ * (ADR-0058). A switch in code, never a setting: off only where tool search can't be sent (a
+ * model or a gateway that refuses it), and then such a turn sends the read tools only of the
+ * portals it doesn't point at (the ADR's fallback).
+ */
+export const TOOL_SEARCH_ON = true
+
+/**
+ * The API's tool search (ADR-0058), sent beside deferred tools: BM25, so Claude searches in
+ * plain words, as the tools are described. The regex variant (`tool_search_tool_regex_20251119`,
+ * named `tool_search_tool_regex`) is the swap if a real-model run shows it finds tools better.
+ */
+export const TOOL_SEARCH: Anthropic.ToolSearchToolBm25_20251119 = {
+  type: 'tool_search_tool_bm25_20251119',
+  name: 'tool_search_tool_bm25',
+}
+
+/** A tool as a turn sends it: one of Silas's own, or the API's search tool beside deferred ones. */
+export type SentTool = Anthropic.Tool | Anthropic.ToolSearchToolBm25_20251119
+
+/** How the system prompt marks a portal whose tools a message sends deferred (ADR-0058). */
+export const FOUND_BY_SEARCH = 'tools found by search'
+
+/**
+ * The one line that names the portals whose tools a message sends deferred (ADR-0058), so Silas
+ * searches instead of saying it can't. Their names, never their tools, in the plugins' order,
+ * each with its id in brackets: every tool's name starts with it, so it is a good search word.
+ */
+export const searchLine = (portals: readonly Pick<ToolGroup, 'key' | 'name'>[]): string =>
+  `The tools of these portals are not loaded on this message: ${portals.map((p) => `${p.name} (${p.key})`).join(', ')}. When a request needs one of them, first search for its tools with ${TOOL_SEARCH.name}, in plain words (the portal's word in brackets, then what to do), then call the tool the search finds. Never say you can't do something in one of them before you have searched.`
+
+/** What Claude gets for a call of a tool the fallback left out (ADR-0058): the portal must be named. */
+export const needsNaming = (portal: string): string =>
+  `${portal}'s tools that change something are not on this message, because the message doesn't name ${portal}. Nothing was changed. Don't guess and don't answer from memory: say the change needs ${portal} named, and ask the owner to say it again naming it.`
+
+/**
  * The system prompt, from the groups and settings (#144): Silas's name and tone, the frame (a
  * coach across the portals, each reached only through its tools), every portal's line in the
  * groups' order, the built-in rules, then what the owner wrote (the voice and their own rules,
  * framed so neither overrides the rules), the about-me and the rendered masters (ADR-0025). A
  * portal whose tools aren't `attached` (#140) names none and says so, one whose reads are off
- * (`readsOff`, #995) says that, and one that needs setup (#206) names its step instead. It never
+ * (`readsOff`, #995) says that, and one that needs setup (#206) names its step instead. A portal
+ * whose tools are sent deferred (ADR-0058) names none either, and one line after the portals
+ * names every such portal and says to search. It never
  * names the message's door (the door rule names every door alike, #1119), and nothing in it
  * changes from one message to the next, so the cached prefix holds: only a setting, a portal's
  * setup state or a plan turn's named portals changes it.
@@ -417,19 +468,32 @@ export function buildSystem(
   const offered = new Set(offeredTools(groups).map((t) => t.action))
   const lineOf = (g: ToolGroup): string[] => {
     const names = g.tools.filter((t) => t.on).map((t) => t.tool)
-    const toolless = g.tools.length === 0 && g.key !== ASSISTANT_PLUGIN
+    // The fallback's portal (ADR-0058) keeps its line, even with every tool of it left out.
+    const cut = g.writesOff !== undefined
+    const toolless = g.tools.length === 0 && g.key !== ASSISTANT_PLUGIN && !cut
     // A portal whose tools the owner switched off stays out, as before.
-    if (names.length === 0 && !toolless) return []
+    if (names.length === 0 && !toolless && !cut) return []
     // One line in place of the tool names: the step is one line of at most 140 characters.
     if (g.setup !== undefined) return [`- ${g.name}: ${g.about} (${NEEDS_SETUP}: ${g.setup})`]
     if (toolless) return [`- ${g.name}: ${g.about} (${NO_TOOLS})`]
+    if (!isAttached(g.key, attached) || names.length === 0) {
+      return [`- ${g.name}: ${g.about} (${NOT_ATTACHED})`]
+    }
+    // Its tools are sent deferred (ADR-0058): the portal is named, and the search finds them. A
+    // plan turn's portal whose reads are off (#995) still says so.
+    if (g.deferred === true) {
+      const reads = g.readsOff === true ? `; read ${NOT_ATTACHED}` : ''
+      return [`- ${g.name}: ${g.about} (${FOUND_BY_SEARCH}${reads})`]
+    }
     // A plan turn's portal the message doesn't name (#995): its writes, and its reads marked off.
-    const reads = g.readsOff === true ? ` (read ${NOT_ATTACHED})` : ''
-    return isAttached(g.key, attached)
-      ? [`- ${g.name}: ${g.about}: ${names.join(', ')}${reads}`]
-      : [`- ${g.name}: ${g.about} (${NOT_ATTACHED})`]
+    const off =
+      g.readsOff === true ? ` (read ${NOT_ATTACHED})` : cut ? ` (change ${NOT_ATTACHED})` : ''
+    return [`- ${g.name}: ${g.about}: ${names.join(', ')}${off}`]
   }
   const portals = groups.filter((g) => g.key !== ASSISTANT_PLUGIN).flatMap(lineOf)
+  const searched = groups
+    .filter((g) => g.deferred === true && isAttached(g.key, attached))
+    .filter((g) => offeredTools([g]).length > 0)
   // Core's own tools belong to no portal, so they get their own list.
   const own = groups.filter((g) => g.key === ASSISTANT_PLUGIN).flatMap(lineOf)
   const portalGroups = groups.filter((g) => g.key !== ASSISTANT_PLUGIN)
@@ -449,7 +513,7 @@ export function buildSystem(
 
 You coach ${o} across the portals of Silas Portals, one for each area of ${o}'s life, and you reach each portal only through its tools:
 ${portals.join('\n')}
-${own.length === 0 ? '' : `\nYour own tools, apart from the portals:\n${own.join('\n')}\n`}
+${searched.length === 0 ? '' : `\n${searchLine(searched)}\n`}${own.length === 0 ? '' : `\nYour own tools, apart from the portals:\n${own.join('\n')}\n`}
 How you work:
 ${core.map((r) => '- ' + r).join('\n')}` +
     (settings.voice === ''
@@ -509,19 +573,27 @@ export function strictCost(schema: unknown): { optional: number; unions: number 
  * The Claude tools for the switched-on actions, in prompt order. Strict mode only guarantees
  * schema-valid input, so it goes to the tools that take input, as many as fit the API's limits
  * on strict tools (MAX_STRICT_*); the rest are sent as plain tools. The plugin host re-checks
- * every input with zod either way.
+ * every input with zod either way. A `deferred` group's tools (ADR-0058) carry `defer_loading`
+ * and never get strict mode: on the real model the API refused a list with strict deferred tools
+ * ("the compiled grammar is too large", 2026-11-22), and took the same list with strict mode on
+ * its loaded tools only. With no group deferred this is the list as it always was.
  */
 export function claudeTools(
   groups: readonly ToolGroup[],
   action: (name: string) => ActionImpl | undefined,
 ): Anthropic.Tool[] {
+  const later = new Set(
+    groups.filter((g) => g.deferred === true).flatMap((g) => g.tools.map((t) => t.tool)),
+  )
+  const tools = offeredTools(groups).flatMap((t) => {
+    const a = action(t.action)
+    return a === undefined ? [] : [toClaudeTool(a.contract)]
+  })
   let strict = 0
   let optional = 0
   let unions = 0
-  return offeredTools(groups).flatMap((t) => {
-    const a = action(t.action)
-    if (a === undefined) return []
-    const tool = toClaudeTool(a.contract)
+  const strictTools = new Set<string>()
+  for (const tool of tools.filter((t) => !later.has(t.name))) {
     const takesInput = Object.keys(tool.input_schema.properties ?? {}).length > 0
     const cost = strictCost(tool.input_schema)
     if (
@@ -533,11 +605,28 @@ export function claudeTools(
       strict++
       optional += cost.optional
       unions += cost.unions
-      return [tool]
+      strictTools.add(tool.name)
     }
+  }
+  return tools.map((tool): Anthropic.Tool => {
     const { name, description, input_schema } = tool
-    return [{ name, ...(description === undefined ? {} : { description }), input_schema }]
+    const sent = strictTools.has(name)
+      ? tool
+      : { name, ...(description === undefined ? {} : { description }), input_schema }
+    return later.has(name) ? { ...sent, defer_loading: true } : sent
   })
+}
+
+/**
+ * The tool list a turn sends (ADR-0058): `claudeTools`, and the search tool after them when any
+ * of them is deferred. At least one tool must stay loaded beside it, which the caller sees to.
+ */
+export function sentTools(
+  groups: readonly ToolGroup[],
+  action: (name: string) => ActionImpl | undefined,
+): SentTool[] {
+  const tools = claudeTools(groups, action)
+  return tools.some((t) => t.defer_loading === true) ? [...tools, TOOL_SEARCH] : tools
 }
 
 const STAMP = {
@@ -593,6 +682,12 @@ export function userTurn(
    * that waits now (`planPart`); null for any other turn.
    */
   plan: string | null = null,
+  /**
+   * What core attaches for the message to answer (a proposal after its Edit press, #148): shown
+   * as the earlier message, and never inside the outside wrapper, since the turn is not an
+   * outside one (#306).
+   */
+  attached?: string | null,
 ): string {
   const full = (d: Date) =>
     d.toLocaleString('en-US', { timeZone, dateStyle: 'full', timeStyle: 'short' })
@@ -605,11 +700,21 @@ export function userTurn(
       ? now
       : `${now}\n[Sent ${full(sentAt)}, ${ago(at.getTime() - sentAt.getTime())} ago: it waited before core could answer. Changes wait for the owner's OK.]`) +
     (today === undefined || today === null ? '' : `\n${today}`)
-  const lines = quoted?.split('\n').map((l) => `> ${l}`)
+  const quote = (s: string) =>
+    s
+      .split('\n')
+      .map((l) => `> ${l}`)
+      .join('\n')
+  // A quote is text the owner didn't type now (#306): inside the outside wrapper. What core
+  // attached goes before it, unwrapped.
+  const earlier = [
+    ...(attached === undefined || attached === null ? [] : [quote(attached)]),
+    ...(quoted === undefined ? [] : [wrapOutside('quote', quote(quoted))]),
+  ]
   const said =
-    lines === undefined
+    earlier.length === 0
       ? text
-      : `[Replying to this earlier message:]\n${lines.join('\n')}\n[The reply:]\n${text}`
+      : `[Replying to this earlier message:]\n${earlier.join('\n')}\n[The reply:]\n${text}`
   // What Silas sent since the last turn goes first, apart from what the owner wrote.
   return `${head}\n${sent === undefined || sent === null ? said : withSent(sent, said)}`
 }

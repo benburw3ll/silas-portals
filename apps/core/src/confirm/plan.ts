@@ -24,6 +24,7 @@ import type { May } from '@silas/sdk'
 import { ActionError, ownerOf } from '@silas/sdk'
 import { z } from 'zod'
 import type { HeldCall } from '../assistant/loop.ts'
+import { OUTSIDE_NOTE } from '../assistant/outside.ts'
 import type { MayTrust } from '../coach/trust.ts'
 import type { Db } from '../db/client.ts'
 import type { Logger } from '../log.ts'
@@ -54,6 +55,8 @@ const Call = z.object({
   done: z.literal(true).optional(),
   /** What one of core's own calls rested on as it joined the list (`PlanOwn.pin`). */
   pin: z.unknown().optional(),
+  /** It may come from text the owner didn't type (#306, `HeldCall.outside`): the list marks it. */
+  outside: z.literal(true).optional(),
 })
 type Call = z.output<typeof Call>
 
@@ -96,6 +99,12 @@ export const PlanItemShape = z.object({
   show: z.unknown().optional(),
   /** It already ran, before the list was made; a Save leaves it alone. */
   done: z.literal(true).optional(),
+  /**
+   * It may come from text the owner didn't type (#306): Silas asked for it in a turn that read
+   * some, or while the chat's memory held some and the owner's words didn't name it. Every door
+   * marks it (OUTSIDE_MARK) and shows its input whole, so the owner sees it before a Save runs it.
+   */
+  outside: z.literal(true).optional(),
 })
 export type PlanItem = z.output<typeof PlanItemShape>
 
@@ -234,7 +243,8 @@ export function inputText(input: unknown, max = PLAN_INPUT_CHARS): string {
  */
 export function planLine(item: PlanItem, max = PLAN_INPUT_CHARS): string {
   const input = item.covers === true ? '' : inputText(item.input, max)
-  return `${String(item.n)}. ${item.portalName} · ${itemWords(item)}${input === '' ? '' : ` (${input})`}`
+  const mark = item.outside === true ? ` [${OUTSIDE_NOTE}]` : ''
+  return `${String(item.n)}. ${item.portalName} · ${itemWords(item)}${input === '' ? '' : ` (${input})`}${mark}`
 }
 
 /** What `edit` takes: the tool's input (`assistant.planEdit`). */
@@ -317,6 +327,13 @@ const resultLine = (output: unknown): string | null => {
   return line === '' ? null : line
 }
 
+/**
+ * Whether the owner's Save or Cancel of an item counts toward its action's trust (#515). One
+ * that may come from text the owner didn't type never does (#306): the answer is about where the
+ * words came from, not about the action.
+ */
+const counts = (c: Call): boolean => c.outside !== true
+
 const sameChat = (p: Payload, chat: PlanChat): boolean =>
   p.channel === chat.channel && p.chat === chat.chat
 
@@ -383,6 +400,7 @@ export class Plans {
           ...(said !== '' && lineCovers(said, c.input) ? { covers: true as const } : {}),
           ...(show === undefined || show === null ? {} : { show }),
           ...(c.done === true ? { done: true as const } : {}),
+          ...(c.outside === true ? { outside: true as const } : {}),
         }
       }),
     )
@@ -448,6 +466,7 @@ export class Plans {
         label: h.label,
         input: h.input,
         ...(pin === undefined ? {} : { pin }),
+        ...(h.outside === true ? { outside: true as const } : {}),
       })
       added++
     }
@@ -657,7 +676,7 @@ export class Plans {
             ...(err instanceof ActionError ? {} : { note: 'unclear, it may have been saved' }),
           }
         }
-        if (mine.ok) ran.push(call.action)
+        if (mine.ok && counts(call)) ran.push(call.action)
         results.push({ n, ok: mine.ok, message: mine.message })
         const more = mine.note === undefined ? '' : ` (${mine.note})`
         lines.push(`${words}: ${mine.ok ? 'saved' : 'not saved'}${more}`)
@@ -669,7 +688,7 @@ export class Plans {
         caller: { kind: 'assistant', id: 'plan' },
       })
       if (outcome.ok) {
-        ran.push(call.action)
+        if (counts(call)) ran.push(call.action)
         // The action's own line for what it did ("Ticked Food A"), when it gives one (#1117).
         const did = resultLine(outcome.output)
         results.push({ n, ok: true, message: did ?? DONE_LINE })
@@ -720,7 +739,7 @@ export class Plans {
   async #ended(payload: Payload): Promise<void> {
     const waiting = payload.calls.filter((c) => c.done !== true)
     await this.#deps.trust?.answered(
-      waiting.map((c) => c.action),
+      waiting.filter(counts).map((c) => c.action),
       'cancel',
     )
     await this.#deps.noted?.(
@@ -764,7 +783,7 @@ export class Plans {
       return false
     this.#log.info({ id: found.row.id }, 'a plan ended with its chat')
     await this.#deps.trust?.answered(
-      found.payload.calls.filter((c) => c.done !== true).map((c) => c.action),
+      found.payload.calls.filter((c) => c.done !== true && counts(c)).map((c) => c.action),
       'cancel',
     )
     return true

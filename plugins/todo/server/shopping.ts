@@ -23,7 +23,7 @@ export type ShopSource = 'widget' | 'silas' | 'telegram'
 export const shopKey = (name: string): string =>
   name.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()
 
-const clamp = (n: number) => Math.min(Math.max(Math.trunc(n), 1), MAX_SHOP_QUANTITY)
+const clampQuantity = (n: number) => Math.min(Math.max(Math.trunc(n), 1), MAX_SHOP_QUANTITY)
 
 const notFound = () =>
   new ActionError('not_found', 'No such line on the shopping list. Read it first.', 404)
@@ -32,7 +32,7 @@ export function toShopItem(row: ShopRow): ShopItem {
   return {
     id: row.id,
     name: row.name,
-    quantity: clamp(row.quantity),
+    quantity: clampQuantity(row.quantity),
     note: row.note,
     status: row.status === 'bought' ? 'bought' : row.status === 'removed' ? 'removed' : 'open',
     createdAt: row.createdAt,
@@ -100,13 +100,13 @@ export async function addShopItems(
     const name = line.name.replace(/\s+/g, ' ').trim()
     if (name === '') throw new ActionError('blank_name', 'A thing to buy needs a name.')
     const key = shopKey(name)
-    const quantity = clamp(line.quantity ?? 1)
+    const quantity = clampQuantity(line.quantity ?? 1)
     const note = line.note?.trim() ?? ''
     const there = open.get(key)
     if (there !== undefined) {
       const row: ShopRow = {
         ...there,
-        quantity: clamp(there.quantity + quantity),
+        quantity: clampQuantity(there.quantity + quantity),
         note: there.note === '' ? note : there.note,
         updatedAt: at,
       }
@@ -202,7 +202,7 @@ export async function setBought(
       .returning()
     // Ticked meanwhile by another press: that press sent the event.
     if (saved === undefined) return (await rowById(ctx, row.id)) ?? row
-    ctx.emit(itemBought, { itemId: saved.id, quantity: clamp(saved.quantity), at })
+    ctx.emit(itemBought, { itemId: saved.id, quantity: clampQuantity(saved.quantity), at })
     ctx.log.info({ line: saved.id }, 'shopping line bought')
     changed(ctx)
     return saved
@@ -222,7 +222,7 @@ export async function setBought(
         .where(eq(shopping.id, row.id)),
       ctx.db
         .update(shopping)
-        .set({ quantity: clamp(twin.quantity + row.quantity), updatedAt: at })
+        .set({ quantity: clampQuantity(twin.quantity + row.quantity), updatedAt: at })
         .where(eq(shopping.id, twin.id)),
     ])
     ctx.log.info({ line: row.id, into: twin.id }, 'shopping line put back')

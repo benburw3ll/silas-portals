@@ -1,7 +1,7 @@
 // The assistant's settings, kept as one row in `settings` (owner "assistant", key "settings") and
 // cached in memory. Until they are first saved, the defaults apply. Adding and switching rules
 // follows v0.1's addRule() and setRule(), so the assistant_rules tool behaves as bot_rules did.
-import { ActionError } from '@silas/sdk'
+import { ActionError, squash } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
@@ -13,7 +13,6 @@ import {
   MAX_RULE_LEN,
   MAX_RULES,
   newRuleId,
-  oneLine,
   type AssistantSettings,
   type Rule,
   type RuleSource,
@@ -79,7 +78,7 @@ export class AssistantStore {
    */
   async addRule(text: string, from: RuleSource): Promise<{ rule: Rule; note?: string }> {
     const s = this.get()
-    const t = oneLine(text).slice(0, MAX_RULE_LEN)
+    const t = squash(text).slice(0, MAX_RULE_LEN)
     if (t === '') throw new ActionError('empty_rule', 'Empty rule')
     const same = s.rules.find((r) => r.text.toLowerCase() === t.toLowerCase())
     if (same !== undefined) {
@@ -117,7 +116,7 @@ export class AssistantStore {
    */
   async editRule(id: string, text: string): Promise<Rule> {
     const s = this.get()
-    const t = oneLine(text).slice(0, MAX_RULE_LEN)
+    const t = squash(text).slice(0, MAX_RULE_LEN)
     if (t === '') throw new ActionError('empty_rule', 'Empty rule')
     const r = s.rules.find((x) => x.id === id)
     if (r === undefined) throw new ActionError('unknown_rule', `No rule "${id}".`)

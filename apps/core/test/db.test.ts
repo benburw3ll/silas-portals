@@ -177,7 +177,8 @@ describe('backups', () => {
       ...Array.from({ length: 9 }, (_, i) => backupFileName('manual', day(i + 1))),
       'unrelated.txt',
     ]
-    const doomed = planPrune(names)
+    // A verified snapshot newer than them all, and none of them past 30 days: the counts decide.
+    const doomed = planPrune(names, { snapshotAt: day(20), now: day(20) })
     expect(doomed).toEqual(
       expect.arrayContaining([
         backupFileName('daily', day(1)),

@@ -7,13 +7,13 @@
 // each door says it its own way. Logs carry ids, counts, sizes and the cost: never the reply's
 // text, a caption, a room's name or the bytes.
 import { randomUUIDv7 } from 'node:crypto'
-import type { AiImageType, AiRequest, PluginContext } from '@silas/sdk'
+import { clamp, type AiImageType, type AiRequest, type PluginContext } from '@silas/sdk'
 import { asc } from 'drizzle-orm'
 import { z } from 'zod'
 import { MAX_BLOCK_MINUTES, MAX_TITLE_CHARS, type PhotoAdvice } from '../contract.ts'
 import { keepPhoto, type RoomPhotoRow } from './room-photos.ts'
 import { areas } from './schema.ts'
-import { clamp, cleanLines, oneLine, SMARTS_MODEL } from './smarts-util.ts'
+import { cleanLines, cutLine, SMARTS_MODEL } from './smarts-util.ts'
 import { saveSuggestion, toAdvice, type StoredSuggestion } from './suggestions.ts'
 
 export interface PhotoInput {
@@ -72,7 +72,7 @@ export function photoRequest(
       ? 'The owner has no areas yet: use null for every area.'
       : `The owner's areas: ${areaNames.map((n) => JSON.stringify(n)).join(', ')}.`,
   ]
-  const question = oneLine(input.question, 300)
+  const question = cutLine(input.question, 300)
   if (question !== '') lines.push(`The owner asks: ${JSON.stringify(question)}`)
   return {
     model: SMARTS_MODEL,
@@ -99,7 +99,7 @@ export function cleanAdvice(
   const seen = new Set<string>()
   const tasks: Omit<PhotoAdvice['tasks'][number], 'n'>[] = []
   for (const t of reply.tasks) {
-    const title = oneLine(t.title, MAX_TITLE_CHARS)
+    const title = cutLine(t.title, MAX_TITLE_CHARS)
     const key = title.toLowerCase()
     if (title === '' || seen.has(key)) continue
     seen.add(key)
@@ -108,12 +108,12 @@ export function cleanAdvice(
       minutes: Number.isFinite(t.minutes)
         ? clamp(Math.round(t.minutes), 1, MAX_BLOCK_MINUTES)
         : null,
-      areaId: t.area === null ? null : (areaIds.get(oneLine(t.area, 200).toLowerCase()) ?? null),
+      areaId: t.area === null ? null : (areaIds.get(cutLine(t.area, 200).toLowerCase()) ?? null),
     })
     if (tasks.length === MAX_TASKS) break
   }
   return {
-    summary: oneLine(reply.summary, 200),
+    summary: cutLine(reply.summary, 200),
     tips: cleanLines(reply.tips, MAX_TIPS, 160),
     tasks,
   }
