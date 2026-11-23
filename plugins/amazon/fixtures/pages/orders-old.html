@@ -1,0 +1,148 @@
+<!doctype html>
+<!--
+  Hand-written in the shape of Amazon's orders list (/your-orders/orders) as the owner's browser
+  draws it (ADR-0052): two cards that came, neither saying "Delivered" (#1091).
+    22. a delivery service's name on the first line, and under it a delivery note
+    21. a grocery order some weeks old: the service's name, and under it only the day it was
+        placed ("Ordered on …"), which Amazon shows once it has dropped the delivery line
+  The status lines are in the words the real cards use; the service names, orders, products, days
+  and prices are invented, and no real page was saved.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Example Your Orders</title>
+  </head>
+  <body>
+    <div id="a-page">
+      <section class="your-orders-content-container aok-relative js-yo-container">
+        <div class="your-orders-content-container__content js-yo-main-content">
+          <!-- 22. A delivery note, no "Delivered" -->
+          <div class="order-card js-order-card">
+            <div class="a-box-group a-spacing-base">
+              <div class="a-box a-color-offset-background order-header">
+                <ul class="order-header__header-list">
+                  <li class="order-header__header-list-item">
+                    <div class="a-row a-size-mini">
+                      <span class="a-color-secondary a-text-caps">Order placed</span>
+                    </div>
+                    <div class="a-row">
+                      <span class="a-size-base a-color-secondary">March 4, 2026</span>
+                    </div>
+                  </li>
+                  <li class="order-header__header-list-item">
+                    <div class="a-row a-size-mini">
+                      <span class="a-color-secondary a-text-caps">Total</span>
+                    </div>
+                    <div class="a-row">
+                      <span class="a-size-base a-color-secondary">$12.98</span>
+                    </div>
+                  </li>
+                  <li class="order-header__header-list-item">
+                    <div class="yohtmlc-order-id">
+                      <span class="a-color-secondary a-text-caps">Order #</span>
+                      <span class="a-color-secondary">113-0000022-0000022</span>
+                    </div>
+                  </li>
+                  <li class="order-header__header-list-item yohtmlc-order-level-connections">
+                    <a
+                      class="a-link-normal"
+                      href="/your-orders/order-details?orderID=113-0000022-0000022&amp;ref=example"
+                      >View order details</a
+                    >
+                  </li>
+                </ul>
+              </div>
+              <div class="a-box delivery-box">
+                <div class="a-box-inner">
+                  <span class="a-size-medium delivery-box__primary-text a-text-bold"
+                    >Example Now Delivery</span
+                  >
+                  <span class="delivery-box__secondary-text"
+                    >Your package was left near the front door or porch.</span
+                  >
+                  <div class="item-box">
+                    <div class="yohtmlc-product-title">
+                      <a class="a-link-normal" href="/dp/B0EXSODA01?ref=example"
+                        >Example Sparkling Water 12 Pack</a
+                      >
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="a-box brand-info-box">
+                <img alt="The brand image for your Example Now order" />
+              </div>
+            </div>
+          </div>
+
+          <!-- 21. Only the day it was placed -->
+          <div class="order-card js-order-card">
+            <div class="a-box-group a-spacing-base">
+              <div class="a-box a-color-offset-background order-header">
+                <ul class="order-header__header-list">
+                  <li class="order-header__header-list-item">
+                    <div class="a-row a-size-mini">
+                      <span class="a-color-secondary a-text-caps">Order placed</span>
+                    </div>
+                    <div class="a-row">
+                      <span class="a-size-base a-color-secondary">March 2, 2026</span>
+                    </div>
+                  </li>
+                  <li class="order-header__header-list-item">
+                    <div class="a-row a-size-mini">
+                      <span class="a-color-secondary a-text-caps">Total</span>
+                    </div>
+                    <div class="a-row">
+                      <span class="a-size-base a-color-secondary">$23.47</span>
+                    </div>
+                  </li>
+                  <li class="order-header__header-list-item">
+                    <div class="yohtmlc-order-id">
+                      <span class="a-color-secondary a-text-caps">Order #</span>
+                      <span class="a-color-secondary">113-0000021-0000021</span>
+                    </div>
+                  </li>
+                  <li class="order-header__header-list-item yohtmlc-order-level-connections">
+                    <a
+                      class="a-link-normal"
+                      href="/your-orders/order-details?orderID=113-0000021-0000021&amp;ref=example"
+                      >View order details</a
+                    >
+                  </li>
+                </ul>
+              </div>
+              <div class="a-box delivery-box">
+                <div class="a-box-inner">
+                  <span class="a-size-medium delivery-box__primary-text a-text-bold"
+                    >Example Fresh delivery</span
+                  >
+                  <span class="delivery-box__secondary-text">Ordered on Monday, March 2, 2026</span>
+                  <div class="yo-enhanced-grid">
+                    <div class="yo-enhanced-grid-cell">
+                      <div class="product-grid-image">
+                        <a href="/dp/B0EXOATS01?almBrandId=example"
+                          ><img alt="Example Rolled Oats 1 kg"
+                        /></a>
+                      </div>
+                    </div>
+                    <div class="yo-enhanced-grid-cell">
+                      <div class="product-grid-image">
+                        <a href="/dp/B0EXMILK01?almBrandId=example"
+                          ><img alt="Example Oat Drink 1 L"
+                        /></a>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="a-box brand-info-box">
+                <img alt="The brand image for your Example Fresh order" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </body>
+</html>

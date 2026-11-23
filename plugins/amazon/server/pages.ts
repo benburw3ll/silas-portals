@@ -14,7 +14,7 @@
 // (hand-written in the pages' shape, invented products only) pin what it reads.
 import type { OrderStatus } from '../contract.ts'
 import { isOrderId } from './cart.ts'
-import { calendarDay, statusDay } from './days.ts'
+import { addDays, calendarDay, statusDay } from './days.ts'
 import { all, attr, first, has, parseHtml, text, within, type Element } from './html.ts'
 
 export const SELECTORS = {
@@ -69,6 +69,11 @@ export const SELECTORS = {
   detailsChargeRow: 'div.od-line-item-row',
   detailsChargeLabel: '.od-line-item-row-label',
   detailsChargeValue: '.od-line-item-row-content',
+  // Where a shipment stands, on the details page (#1091): one block per shipment, its lines each
+  // an `od-status-message` (the first a heading, the second a row under it), in the words the
+  // list's card uses. The tracking link beside them is never read.
+  detailsShipmentStatus: '[data-component=shipmentStatus]',
+  detailsStatusLine: '.od-status-message',
   // The details page's second layout (grocery and same-day orders): every block named `ufpo-…`,
   // all of it inside a `div.hide` the page's scripts show (read anyway). One table of products:
   // a header row, then a row per product with its picture (no link), its name's link, a quantity
@@ -95,6 +100,10 @@ export const SELECTORS = {
   ufpoChargeLabel: 'dt',
   ufpoChargeValue: 'dd',
   ufpoNotes: 'span.a-color-tertiary',
+  // The second layout's status (#1091): two lines at the top, the first often a delivery
+  // service's name, the second where the order stands.
+  ufpoStatusPrimary: '#ufpo-order-status-primary',
+  ufpoStatusSecondary: '#ufpo-order-status-secondary',
   // Amazon's sign-in, its one-time code and its account check: the portal never goes past one.
   signIn: ['form[name=signIn]', 'input#ap_email', 'input#ap_password', 'form#auth-mfa-form'],
   // The robot check ("enter the characters you see"): never solved, never retried at once.
@@ -598,9 +607,20 @@ export interface ShipmentStatus {
 }
 
 /**
+ * How many days after an "Ordered on <day>" line with nothing else an order is taken as come.
+ * A grocery order's card says "Delivered <day>" for some weeks, then only when it was placed.
+ */
+export const ORDERED_ON_DAYS = 7
+
+/**
  * A shipment's status from one of its lines, in English, or null when the line says none the
  * reader knows ("Same-Day delivery" names a service, not where it stands). The day is the one
  * the line names, near `today`: when it is expected, or when it came.
+ *
+ * Two lines say an order came without the word (#1091, both seen on real cards): a delivery
+ * note ("Your package was left near the front door or porch."), the day not known; and "Ordered
+ * on <day>" as the whole status once that day is ORDERED_ON_DAYS back, since an order still
+ * coming says when it arrives and one cancelled says so.
  */
 export function shipmentStatus(line: string, today: string): ShipmentStatus | null {
   const l = line.slice(0, 200).toLowerCase()
@@ -613,10 +633,18 @@ export function shipmentStatus(line: string, today: string): ShipmentStatus | nu
   }
   if (/\bout for delivery\b/.test(l)) return { status: 'out-for-delivery', day: today }
   if (/\bdelivered\b/.test(l)) return { status: 'delivered', day: statusDay(l, today, false) }
+  if (/\b(?:package|parcel|order|item)s? (?:was|were) left\b/.test(l)) {
+    return { status: 'delivered', day: null }
+  }
   if (/\b(?:arriving|arrives|expected|shipped|on the way|in transit|delayed)\b/.test(l)) {
     return { status: 'shipped', day: statusDay(l, today, true) }
   }
-  if (/\b(?:ordered|order placed)\b/.test(l)) return { status: 'ordered', day: null }
+  if (/\b(?:ordered|order placed)\b/.test(l)) {
+    const on = /\bordered on\b/.test(l) ? statusDay(l, today, false) : null
+    return on !== null && on <= addDays(today, -ORDERED_ON_DAYS)
+      ? { status: 'delivered', day: null }
+      : { status: 'ordered', day: null }
+  }
   return null
 }
 
@@ -739,7 +767,7 @@ function listedItem(unit: Element): ListedItem | null {
 
 /** The whole order's status from its shipments: open while any is on its way. */
 function orderStatus(ships: readonly ShipmentStatus[]): {
-  status: ListedOrder['status']
+  status: ShipmentStatus['status']
   expectedDay: string | null
   deliveredDay: string | null
 } {
@@ -1073,8 +1101,14 @@ const NOT_CAME =
 const SWAPPED = /\b(?:substitut\w*|replac\w*)\b/
 
 /** The second layout (`ufpo-…`): one table of products, the charges as a list of terms. */
-function readUfpo(doc: ReturnType<typeof parseHtml>, currency: string): OrderDetails | DetailsLeft {
-  // The id and the day: the small grey lines first, then a link's `orderID`; one id, or none.
+/**
+ * The second layout's order id and the small grey lines that hold it: the lines first, then a
+ * link's `orderID`; one id, or none.
+ */
+function ufpoOrderId(doc: ReturnType<typeof parseHtml>): {
+  orderId: string | null
+  notes: string[]
+} {
   const notes = all(doc, SELECTORS.ufpoNotes)
     .slice(0, 40)
     .map((s) => text(s, 100))
@@ -1093,7 +1127,12 @@ function readUfpo(doc: ReturnType<typeof parseHtml>, currency: string): OrderDet
     }
   }
   const [orderId] = ids
-  if (ids.size !== 1 || orderId === undefined) return { reason: 'no-id' }
+  return { orderId: ids.size === 1 && orderId !== undefined ? orderId : null, notes }
+}
+
+function readUfpo(doc: ReturnType<typeof parseHtml>, currency: string): OrderDetails | DetailsLeft {
+  const { orderId, notes } = ufpoOrderId(doc)
+  if (orderId === null) return { reason: 'no-id' }
   const day = notes.map(calendarDay).find((d) => d !== null) ?? null
 
   const table = first(doc, SELECTORS.ufpoTable)
@@ -1204,6 +1243,52 @@ export function readOrderDetails(html: string, currency: string): OrderDetails |
   if (has(doc, SELECTORS.detailsOrderId)) return readDataComponents(doc, currency)
   if (SELECTORS.detailsUfpoPage.some((s) => has(doc, s))) return readUfpo(doc, currency)
   return { reason: 'no-id' }
+}
+
+/** Where an order stands, as its own details page says it. */
+export interface OrderStanding {
+  orderId: string
+  /** Null when a shipment's words are new to the reader, or the page names no status. */
+  standing: {
+    status: Exclude<OrderStatus, 'unknown'>
+    expectedDay: string | null
+    deliveredDay: string | null
+  } | null
+}
+
+/**
+ * Where an order stands, from its details page in either layout (#1091): the same status lines
+ * the list's card shows, read by the same shipmentStatus(), a shipment's first line and then its
+ * second. Null when the page isn't an order's details page or names no single order id. Only the
+ * status lines are read: never the address, the payment or the tracking beside them.
+ */
+export function readOrderStanding(html: string, today: string): OrderStanding | null {
+  const doc = parseHtml(html)
+  let orderId: string | null
+  let shipments: [string, string][]
+  if (has(doc, SELECTORS.detailsOrderId)) {
+    orderId = orderIdIn(text(first(doc, SELECTORS.detailsOrderId), 100))
+    shipments = outermost(all(doc, SELECTORS.detailsShipmentStatus).slice(0, 20))
+      .slice(0, 10)
+      .map((block) => {
+        const said = all(block, SELECTORS.detailsStatusLine)
+          .slice(0, 2)
+          .map((el) => text(el, 200))
+        return [said[0] ?? '', said[1] ?? '']
+      })
+  } else if (SELECTORS.detailsUfpoPage.some((s) => has(doc, s))) {
+    orderId = ufpoOrderId(doc).orderId
+    const primary = first(doc, SELECTORS.ufpoStatusPrimary)
+    const secondary = first(doc, SELECTORS.ufpoStatusSecondary)
+    shipments =
+      primary === null && secondary === null ? [] : [[text(primary, 200), text(secondary, 200)]]
+  } else {
+    return null
+  }
+  if (orderId === null) return null
+  const ships = shipments.map(([a, b]) => shipmentStatus(a, today) ?? shipmentStatus(b, today))
+  if (ships.length === 0 || ships.some((s) => s === null)) return { orderId, standing: null }
+  return { orderId, standing: orderStatus(ships.filter((s): s is ShipmentStatus => s !== null)) }
 }
 
 /** An order's details page as readOrderDetails() reads it, or null when it gives no order. */
