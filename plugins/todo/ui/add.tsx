@@ -31,6 +31,28 @@ export function joinAreaTags(line: string, areas: readonly Pick<Area, 'name'>[])
   return out
 }
 
+/**
+ * What todo.add gets for one quick line, or null when it holds no title. The day is the line's day
+ * word, else `dayInView` (today when that is today or a past day); null is the Backlog, and today
+ * is left out, as the server's default.
+ */
+export function addInput(text: string, b: Pick<Board, 'day' | 'areas'>, dayInView: string) {
+  const parsed = parseQuickAdd(joinAreaTags(text, b.areas))
+  if (parsed === null) return null
+  const target =
+    parsed.when === null ? (dayInView > b.day ? dayInView : b.day) : whenToDay(parsed.when, b.day)
+  const known =
+    parsed.area === null
+      ? undefined
+      : b.areas.find((a) => areaKey(a.name) === areaKey(parsed.area ?? ''))
+  return {
+    title: parsed.title,
+    ...(parsed.minutes === null ? {} : { minutes: parsed.minutes }),
+    ...(parsed.area === null ? {} : { area: known?.name ?? parsed.area }),
+    ...(target === b.day ? {} : { day: target }),
+  }
+}
+
 /** Where an open task is, in words: "on today", "in the Backlog", "on Thursday, Mar 5". */
 function whereOf(t: Task, today: string): string {
   if (t.day === null) return 'in the Backlog'
@@ -42,39 +64,29 @@ function whereOf(t: Task, today: string): string {
 export function AddLine(props: {
   b: Board
   viewDay: string
+  /** Every day on the screen (the week's seven); the one in view when not given. */
+  shownDays?: readonly string[]
   /** Points at a task's row by its id; null lets go. */
   onPoint: (id: string | null) => void
   /** Shows a day: null is today. */
   onShow: (day: string | null) => void
 }) {
   const { b, viewDay, onPoint, onShow } = props
+  const shown = props.shownDays ?? [viewDay]
   // Whether a task's row is on the screen now: the Backlog always is, a day only while in view.
   const inView = (t: Task) =>
-    t.day === null || (t.day <= b.day ? viewDay === b.day : t.day === viewDay)
+    t.day === null || (t.day <= b.day ? shown.includes(b.day) : shown.includes(t.day))
   const [text, setText] = useState('')
   // What the last line did, when it is worth a word: "already on the list", or where it went.
   const [said, setSaid] = useState<{ line: string; show: Task | null } | null>(null)
   const adding = useChange(add)
-  const parsed = parseQuickAdd(joinAreaTags(text, b.areas))
+  const input = addInput(text, b, viewDay)
   // A brain dump: the field clears at once, so the next line can be typed while this one saves.
   // A line that fails comes back into the field, unless something new is already typed there.
   const submit = (e: SyntheticEvent) => {
     e.preventDefault()
-    if (parsed === null) return
+    if (input === null) return
     const line = text
-    // The day: the line's day word, else the day in view (today for a past one); null is the Backlog.
-    const target =
-      parsed.when === null ? (viewDay > b.day ? viewDay : b.day) : whenToDay(parsed.when, b.day)
-    const known =
-      parsed.area === null
-        ? undefined
-        : b.areas.find((a) => areaKey(a.name) === areaKey(parsed.area ?? ''))
-    const input = {
-      title: parsed.title,
-      ...(parsed.minutes === null ? {} : { minutes: parsed.minutes }),
-      ...(parsed.area === null ? {} : { area: known?.name ?? parsed.area }),
-      ...(target === b.day ? {} : { day: target }),
-    }
     setText('')
     setSaid(null)
     onPoint(null)
@@ -119,7 +131,7 @@ export function AddLine(props: {
           }}
           style={{ ...field, flex: 1, fontSize: 14, padding: '8px 10px' }}
         />
-        <Button type="submit" disabled={parsed === null}>
+        <Button type="submit" disabled={input === null}>
           Add
         </Button>
       </div>

@@ -41,7 +41,7 @@ function primaryOf(b: Board, open: readonly Task[]): string | undefined {
 }
 
 /** The carried tasks: one compact, muted group with Keep all and Backlog all. Never red. */
-function Carried(props: { tasks: Task[]; b: Board; pointed: string | null }) {
+function Carried(props: { tasks: Task[]; b: Board; pointed: string | null; stacked: boolean }) {
   const settling = useChange(settle)
   const { tasks, b } = props
   // What the owner sees is what is settled: the ids, unless there are more than one call takes.
@@ -76,7 +76,14 @@ function Carried(props: { tasks: Task[]; b: Board; pointed: string | null }) {
           </Button>
         </span>
       </div>
-      <Rows tasks={tasks} b={b} place="today" compact pointed={props.pointed} />
+      <Rows
+        tasks={tasks}
+        b={b}
+        place="today"
+        compact
+        pointed={props.pointed}
+        stacked={props.stacked}
+      />
       {settling.error !== null && (
         <p role="alert" style={alertLine}>
           {settling.error.message}
@@ -86,8 +93,10 @@ function Carried(props: { tasks: Task[]; b: Board; pointed: string | null }) {
   )
 }
 
-/** Today's rows from the board. */
-function TodayRows({ b, pointed }: { b: Board; pointed: string | null }) {
+/** Today's rows from the board; stacked in a narrow column (the week's today). */
+export function TodayRows(props: { b: Board; pointed: string | null; stacked?: boolean }) {
+  const { b, pointed } = props
+  const stacked = props.stacked ?? false
   const tasks = todaysTasks(b)
   const open = tasks.filter((t) => t.status === 'open' && !t.carried)
   const carried = tasks.filter((t) => t.status === 'open' && t.carried)
@@ -96,15 +105,22 @@ function TodayRows({ b, pointed }: { b: Board; pointed: string | null }) {
   return (
     <>
       {open.length > 0 && (
-        <Rows tasks={open} b={b} place="today" primaryId={primaryOf(b, open)} pointed={pointed} />
+        <Rows
+          tasks={open}
+          b={b}
+          place="today"
+          primaryId={primaryOf(b, open)}
+          pointed={pointed}
+          stacked={stacked}
+        />
       )}
       {open.length === 0 && ticked.length > 0 && carried.length === 0 && (
         <p style={muted}>All clear for today.</p>
       )}
-      {carried.length > 0 && <Carried tasks={carried} b={b} pointed={pointed} />}
+      {carried.length > 0 && <Carried tasks={carried} b={b} pointed={pointed} stacked={stacked} />}
       {ticked.length > 0 && (
         <div data-ticked="" style={{ marginTop: open.length + carried.length > 0 ? 6 : 0 }}>
-          <Rows tasks={ticked} b={b} place="today" pointed={pointed} />
+          <Rows tasks={ticked} b={b} place="today" pointed={pointed} stacked={stacked} />
         </div>
       )}
     </>
@@ -191,7 +207,8 @@ export function DayColumn(props: {
 }
 
 /** The Backlog: what the owner put off, each with its length and a one-press start. */
-export function BacklogColumn({ b, pointed }: { b: Board; pointed: string | null }) {
+export function BacklogColumn(props: { b: Board; pointed: string | null; stacked?: boolean }) {
+  const { b, pointed } = props
   const tasks = backlogOf(b)
   return (
     <section aria-label="Backlog" data-backlog="" style={{ display: 'grid', gap: 2, minWidth: 0 }}>
@@ -204,7 +221,13 @@ export function BacklogColumn({ b, pointed }: { b: Board; pointed: string | null
       {tasks.length === 0 ? (
         <p style={muted}>Nothing put off. End a line with &ldquo;backlog&rdquo; to put it here.</p>
       ) : (
-        <Rows tasks={tasks} b={b} place="backlog" pointed={pointed} />
+        <Rows
+          tasks={tasks}
+          b={b}
+          place="backlog"
+          pointed={pointed}
+          stacked={props.stacked ?? false}
+        />
       )}
     </section>
   )

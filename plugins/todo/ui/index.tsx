@@ -3,11 +3,13 @@
 // top: one add line, the timer strip while a timer runs, then the day (‹ and › step one day at a
 // time) and the Backlog, two columns from 520 px (the console's pane is 656) and one below. Under
 // them, folded and one press away each: Shopping, the numbers and today's blocks, one finding,
-// the categories, photo to list, and done and dropped. On the portal's page a third column holds
-// the numbers, the patterns and the same folds. The console card is `cards.card` (ui/card.tsx).
+// the categories, photo to list, and done and dropped. On the portal's full page (#1098) the
+// add line and the strip stay on top, the week takes the middle (ui/week.tsx: seven days side by
+// side and the Backlog), and the same folds sit under it, with the patterns and notes. The
+// console card is `cards.card` (ui/card.tsx).
 import { useConnection, useOwner } from '@silas/sdk/react'
 import { COMPACT_STATE_TEXT, StaleBadge, useWidgetPage, WidgetFrame } from '@silas/ui'
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Board, Finding } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { AddLine } from './add.tsx'
@@ -24,23 +26,41 @@ import { RoomsFold } from './rooms.tsx'
 import { ShoppingSection } from './shopping.tsx'
 import { muted, stack } from './styles.ts'
 import { backlogOf, timeOfDay, todaysTasks } from './time.ts'
+import { Week, weekDays, weekOf } from './week.tsx'
 
 /** Two columns from this body width (the console's pane is 656). */
 const TWO_FROM = 520
-/** The page drops to two columns below this. */
-const THREE_FROM = 760
+/** How the body lays out: one column, two (the pane), or the week (the full page). */
+type Layout = 1 | 2 | 'week'
 
-function Body(props: { b: Board; cols: 1 | 2 | 3; timeZone: string | undefined }) {
+function Body(props: { b: Board; cols: Layout; timeZone: string | undefined }) {
   const { b, cols, timeZone } = props
   // The day being looked at: null is today, so the view follows the day when it turns.
   const [viewing, setViewing] = useState<string | null>(null)
   const day = viewing ?? b.day
+  // The week on the full page, by its Monday: null is this week, so it follows the week's turn.
+  const [week, setWeek] = useState<string | null>(null)
+  const from = week ?? weekOf(b.day)
   // The row the add line points at ("already on the list"), until the next line is typed.
   const [pointed, setPointed] = useState<string | null>(null)
   const finding = useOneFinding(b)
   const shop = useShopping()
 
-  const adding = <AddLine b={b} viewDay={day} onPoint={setPointed} onShow={setViewing} />
+  const adding =
+    cols === 'week' ? (
+      <AddLine
+        b={b}
+        viewDay={b.day}
+        shownDays={weekDays(from)}
+        onPoint={setPointed}
+        onShow={(shown) => {
+          const monday = weekOf(shown ?? b.day)
+          setWeek(monday === weekOf(b.day) ? null : monday)
+        }}
+      />
+    ) : (
+      <AddLine b={b} viewDay={day} onPoint={setPointed} onShow={setViewing} />
+    )
   const strip = <TimerStrip b={b} timeZone={timeZone} />
   const dayCol = <DayColumn b={b} day={day} onStep={setViewing} pointed={pointed} />
   const backlog = <BacklogColumn b={b} pointed={pointed} />
@@ -73,11 +93,16 @@ function Body(props: { b: Board; cols: 1 | 2 | 3; timeZone: string | undefined }
     <Fold label="Photo to list">{(close) => <PhotoPanel areas={b.areas} onDone={close} />}</Fold>
   )
   const past = <Fold label="Done and dropped">{() => <PastTasks areas={b.areas} />}</Fold>
+  // On the full page only: the patterns, the notes and "What am I missing?".
+  const patternsAndNotes = (
+    <Fold label="Patterns and notes">{() => <PatternsPanel areas={b.areas} />}</Fold>
+  )
   const folds = (
     <div style={stack(0)} data-folds="">
       {shopping}
       {numbers}
       {noticed}
+      {cols === 'week' && patternsAndNotes}
       {categories}
       <RoomsFold b={b} />
       {photo}
@@ -101,54 +126,35 @@ function Body(props: { b: Board; cols: 1 | 2 | 3; timeZone: string | undefined }
       </div>
     )
 
-  const columns: CSSProperties = {
-    display: 'grid',
-    gridTemplateColumns:
-      cols === 3
-        ? 'minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr)'
-        : 'minmax(0, 1.25fr) minmax(0, 1fr)',
-    gap: cols === 3 ? 28 : 20,
-    alignItems: 'start',
-    minWidth: 0,
-  }
-  if (cols === 2)
+  if (cols === 'week')
     return (
       <div style={stack(14)}>
         {top}
-        <div style={columns}>
-          <div style={stack(14)} data-col="day">
-            {dayCol}
-          </div>
-          <div style={stack(14)} data-col="backlog">
-            {backlog}
-          </div>
-        </div>
+        <Week b={b} from={from} onWeek={setWeek} pointed={pointed} />
         {folds}
       </div>
     )
+
   return (
     <div style={stack(14)}>
       {top}
-      <div style={columns}>
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)',
+          gap: 20,
+          alignItems: 'start',
+          minWidth: 0,
+        }}
+      >
         <div style={stack(14)} data-col="day">
           {dayCol}
         </div>
         <div style={stack(14)} data-col="backlog">
           {backlog}
         </div>
-        <div style={stack(16)} data-col="side">
-          {finding !== null && found(finding)}
-          <Numbers areas={b.areas} />
-          <Trail b={b} />
-          <PatternsPanel areas={b.areas} />
-          <div style={stack(0)} data-folds="">
-            {shopping}
-            {categories}
-            {photo}
-            {past}
-          </div>
-        </div>
       </div>
+      {folds}
     </div>
   )
 }
@@ -159,14 +165,8 @@ export default function Widget() {
   const owner = useOwner()
   const { page } = useWidgetPage()
   const [width, watch] = useWidth()
-  // The page is wide whatever it measures (an unmeasured body is 0); the rest goes by its width.
-  const cols: 1 | 2 | 3 = page
-    ? width === 0 || width >= THREE_FROM
-      ? 3
-      : 2
-    : width >= TWO_FROM
-      ? 2
-      : 1
+  // The full page is the week whatever it measures; the rest goes by its width.
+  const cols: Layout = page ? 'week' : width >= TWO_FROM ? 2 : 1
   const b = q.data
   const s = b?.running ?? null
   const today = b === undefined ? [] : todaysTasks(b)

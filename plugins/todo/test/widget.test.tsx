@@ -502,14 +502,12 @@ describe('the rest of the body', () => {
     expect(order).toEqual(['Add a task', 'day', 'Backlog', 'folds'])
   })
 
-  it('lays the page out in three columns: the day, the Backlog and the rest', async () => {
+  it('opens the full page as the week, the timer strip still on top (week.test.tsx has the rest)', async () => {
     const core = coreWith({ running: RUNNING, next: ['t2'] })
     const { container } = show(core, createElement(Widget), true)
     await screen.findByRole('timer')
-    expect(container.querySelector('[data-cols="3"]')).not.toBeNull()
-    for (const col of ['day', 'backlog', 'side'])
-      expect(container.querySelector(`[data-col="${col}"]`)).not.toBeNull()
-    expect(container.querySelector('[data-col="side"] [data-fold="Shopping"]')).not.toBeNull()
+    expect(container.querySelector('[data-cols="week"]')).not.toBeNull()
+    expect(container.querySelectorAll('[data-week-day]')).toHaveLength(7)
     expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy()
   })
 })

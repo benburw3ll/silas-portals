@@ -68,13 +68,13 @@ An area is a shape and a state is a colour. The twelve area keys are `rose`, `cl
 
 The body is an easy list of the day with the Backlog beside it (#1096, ADR-0055). From the top: one add line, the timer strip while a timer runs, then the day and the Backlog, and everything else folded under them.
 
-| Screen                      | Holds                                                                                                                   |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Console card, 288 by 80     | The title, the countdown or the next pick with its length, and one **Done**.                                            |
-| Pane, 656 px (two columns)  | The add line and the timer strip across the top; the day on the left, the Backlog on the right; the folds under both.   |
-| Narrow body, about 360 px   | One column: the add line, the timer strip, the day, the Backlog, the folds.                                             |
-| Full page, in three columns | The day, the Backlog, and a third column with the one finding, the numbers, today's blocks, the patterns and the folds. |
-| Shopping, in its fold       | The add field, a line per thing to buy with its tick box and how many, then the Bought fold (section 11).               |
+| Screen                     | Holds                                                                                                                                                       |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Console card, 288 by 80    | The title, the countdown or the next pick with its length, and one **Done**.                                                                                |
+| Pane, 656 px (two columns) | The add line and the timer strip across the top; the day on the left, the Backlog on the right; the folds under both.                                       |
+| Narrow body, about 360 px  | One column: the add line, the timer strip, the day, the Backlog, the folds.                                                                                 |
+| Full page, the week        | The add line and the timer strip on top; seven days side by side, Monday first, and the Backlog as a column at the right (#1098); the folds under the week. |
+| Shopping, in its fold      | The add field, a line per thing to buy with its tick box and how many, then the Bought fold (section 11).                                                   |
 
 - **The add line** reads the quick line Telegram reads (`plugins/todo/quick.ts`): "sort the mail 25m #home tomorrow" is a 25-minute task in Home, on tomorrow. It never refuses: a line with no `#tag` goes in "Other", and a category whose name has spaces is matched whole ("#Garden Shed"). With no day word, the task goes on the day being looked at (today when that is a past day). A title already open adds nothing: the line says where that task is and points at its row.
 - **The timer strip** is one line: the task, the countdown and when it ends, **Done** (the gold action while a block runs), **+5 min** and **Stop here**. Time's up turns it amber, never red. After Done or Stop here it offers the pause, **Break 5 min** and **Done for today**; a closed or full day is one quiet line. Nothing running and nothing to say: no strip.
@@ -83,6 +83,7 @@ The body is an easy list of the day with the Backlog beside it (#1096, ADR-0055)
 - **Carried tasks** are one muted group at the end of today's open rows, "From earlier days", with **Keep all** and **Backlog all**. Each still ticks, starts and opens its moves; cancelling is one task at a time (**Drop**). Never red, never "late".
 - **The Backlog** is the open tasks on no day, each with its length and a one-press start; starting one does not move it.
 - **The folds**, closed until pressed: Shopping (with its count), Numbers (the tiles, done by category, today's blocks), About your list (the one finding, when there is one), Categories, Photo to list, Done and dropped.
+- **The week** (the full page, `plugins/todo/ui/week.tsx`) reads `todo.days` for seven days in one call, Monday first; today's column comes from the board, as in the pane. ‹ and › step a week at a time and **This week** comes back. Each day shows its weekday and date, then its tasks as stacked rows (the title wraps, its start and "more" sit under it): what is planned on a day to come; today's open tasks, the carried group and what was done today; what was done on a past day. Today's column is marked calmly: "Today" in its header and the card surface, never gold. A day to come or today has **+ Add** at its foot, the same quick line, on that day unless it names another. The Backlog column keeps its one-press starts. Moves are the row's own (to a day, the Backlog, out of it, rename, length, drop): no drag between days. The folds add **Patterns and notes** (patterns, notes, "What am I missing?"). Narrower than about 1,050 px the week scrolls sideways inside itself rather than squeeze a day under a short title.
 - **A finding that asks carries the button that does it** (`FINDING_BUTTON` in `plugins/todo/ui/patterns.tsx`): "no category" names the task and gives it one from a pick. A finding that only says something has only **Not useful**.
 
 ## 8. Photo to list

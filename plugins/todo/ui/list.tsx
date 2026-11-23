@@ -72,11 +72,12 @@ const box = (on: boolean): CSSProperties => ({
   borderRadius: 4,
   border: `1.5px solid ${on ? 'var(--wb-text-secondary)' : 'var(--wb-text-muted)'}`,
 })
-const rowGrid = (compact: boolean): CSSProperties => ({
+const rowGrid = (compact: boolean, stacked: boolean): CSSProperties => ({
   display: 'grid',
-  gridTemplateColumns: '3px 28px minmax(0, 1fr) auto',
-  columnGap: 8,
-  alignItems: 'center',
+  // Stacked (a week's narrow day column): the start and "more" go under the title.
+  gridTemplateColumns: stacked ? '3px 28px minmax(0, 1fr)' : '3px 28px minmax(0, 1fr) auto',
+  columnGap: stacked ? 6 : 8,
+  alignItems: stacked ? 'start' : 'center',
   minHeight: compact ? 28 : 34,
 })
 /** The quiet start: a play mark and the length, so starting is one look and one press. */
@@ -89,6 +90,15 @@ const startQuiet: CSSProperties = {
   whiteSpace: 'nowrap',
 }
 const moveLabel: CSSProperties = { ...cap, flex: 'none', width: 64 }
+/** A stacked row's title: it wraps, up to three lines (its tooltip has the rest). */
+const clamp: CSSProperties = {
+  display: 'block',
+  lineHeight: 1.3,
+  maxHeight: '3.9em',
+  overflow: 'hidden',
+  overflowWrap: 'anywhere',
+  minWidth: 0,
+}
 
 /** Where a row sits: decides which moves make sense on it. */
 export type RowPlace = 'today' | 'day' | 'backlog'
@@ -103,6 +113,8 @@ export interface RowProps {
   compact?: boolean
   /** The add line pointed here ("already on the list"). */
   pointed?: boolean
+  /** For a narrow column (the week's days): the title wraps, its start and "more" sit under it. */
+  stacked?: boolean
 }
 
 /**
@@ -116,6 +128,7 @@ export function TaskRow({
   primary = false,
   compact = false,
   pointed = false,
+  stacked = false,
 }: RowProps) {
   const finishing = useChange(done)
   const reopening = useChange(reopen)
@@ -136,7 +149,7 @@ export function TaskRow({
   const minutes = t.blockMinutes
   const fade = isDone || compact
   const titleStyle: CSSProperties = {
-    ...ellipsis,
+    ...(stacked ? clamp : ellipsis),
     fontSize: compact ? 12 : 13,
     color: fade ? 'var(--wb-text-muted)' : 'var(--wb-text)',
     ...(isDone ? { textDecoration: 'line-through' } : {}),
@@ -157,8 +170,15 @@ export function TaskRow({
         outlineOffset: -1,
       }}
     >
-      <div style={rowGrid(compact)}>
-        <span aria-hidden style={{ ...bar(areaColor(b.areas, t.areaId)), margin: '6px 0' }} />
+      <div style={rowGrid(compact, stacked)}>
+        <span
+          aria-hidden
+          style={{
+            ...bar(areaColor(b.areas, t.areaId)),
+            margin: '6px 0',
+            ...(stacked ? { gridRow: '1 / span 2' } : {}),
+          }}
+        />
         <button
           type="button"
           role="checkbox"
@@ -213,7 +233,14 @@ export function TaskRow({
             </span>
           )}
         </span>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+        <span
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 2,
+            ...(stacked ? { gridColumn: 3, flexWrap: 'wrap', paddingBottom: 4 } : {}),
+          }}
+        >
           {running && <span style={muted}>on the timer</span>}
           {!isDone && !running && !primary && (
             <Button
@@ -247,6 +274,7 @@ export function TaskRow({
           t={t}
           b={b}
           place={place}
+          stacked={stacked}
           onRename={() => {
             setNaming(true)
           }}
@@ -309,6 +337,7 @@ function Moves(props: {
   t: Task
   b: Board
   place: RowPlace
+  stacked: boolean
   onRename: () => void
   onDone: () => void
 }) {
@@ -332,7 +361,10 @@ function Moves(props: {
   const inArea = t.areaId !== null && areas.some((a) => a.id === t.areaId)
   const line: CSSProperties = { ...buttons, gap: 6, flexWrap: 'wrap' }
   return (
-    <div data-task-more="" style={{ display: 'grid', gap: 8, padding: '2px 0 10px 39px' }}>
+    <div
+      data-task-more=""
+      style={{ display: 'grid', gap: 8, padding: props.stacked ? '2px 0 10px' : '2px 0 10px 39px' }}
+    >
       <div style={line} role="group" aria-label={`Move ${t.title}`}>
         <span style={moveLabel}>Move to</span>
         {t.day !== today && (
@@ -515,6 +547,7 @@ export function Rows(props: {
   primaryId?: string | undefined
   compact?: boolean
   pointed?: string | null
+  stacked?: boolean
 }) {
   return (
     <ul style={plainList}>
@@ -527,6 +560,7 @@ export function Rows(props: {
           primary={t.id === props.primaryId}
           compact={props.compact ?? false}
           pointed={t.id === props.pointed}
+          stacked={props.stacked ?? false}
         />
       ))}
     </ul>
