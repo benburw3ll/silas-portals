@@ -8,12 +8,17 @@
 // and its Buy Now, the recommendations' adds, and the carts' checkout and delivery-time controls.
 // A stop ends its act with how far it got; the units it didn't reach go first into the next act,
 // and a product whose page never showed the store's button isn't tried again. A sign-in, a pause,
-// a refused click or a refusal ends the filling. Logs hold counts and codes, never a name or a URL.
+// a refused click or a refusal ends the filling. Then the store's cart is read once (#1136) and
+// compared by ASIN: a line it holds in full is sent, the rest wait for the next confirm with why.
+// Logs hold counts and codes, never a name, a price or a URL.
 import { isBrowserError, type ActStep, type PluginContext } from '@silas/sdk'
-import { LOCAL_UNIT_LIMIT, type Missing } from '../contract.ts'
-import { localProductUrl } from './cart.ts'
+import { LOCAL_UNIT_LIMIT, type AmazonCart, type InCart, type Missing } from '../contract.ts'
+import { currencyOf, localCartUrl, localProductUrl } from './cart.ts'
+import { cartOf, keepCartPrices, readCartPage } from './carts.ts'
 import { NEVER } from './checkout.ts'
-import type { ReadStop } from './reading.ts'
+import { pageGood, type ReadStop } from './reading.ts'
+import type { Shop } from './shop.ts'
+import type { WriteSkeleton } from './skeleton.ts'
 
 export { LOCAL_UNIT_LIMIT }
 
@@ -202,44 +207,124 @@ export async function fillStore(
   }
 }
 
+/** How one store's lines stand after its cart was read back (#1136). */
+export interface Compared {
+  missing: Missing[]
+  /** The products its cart holds in full: sent. */
+  sent: string[]
+  /** The products its cart holds fewer of, with how many are still to go in. */
+  fewer: Map<string, number>
+}
+
 /**
- * The confirmed local-market lines that didn't all go in, by how far the acts got: not on the
- * store, past the confirm's limit, or not added (a stop, or the filling ended first).
+ * One store's confirmed lines against its cart as read after the acts (null when it wasn't read:
+ * `failed` when a read was tried), by ASIN: in full is sent; fewer, out of stock, absent (not on
+ * the store when its page had no button), past the confirm's limit, or not known when the cart
+ * couldn't be read. Something in the cart before the confirm counts as the owner's: a line the
+ * cart holds in full is sent, whoever put it there.
  */
-export function notAdded(
+export function compareCart(
   lines: readonly LocalLine[],
   planned: ReadonlyMap<string, number>,
   filled: Filled,
-): Missing[] {
-  const out: Missing[] = []
+  cart: AmazonCart | null,
+  failed: boolean,
+): Compared {
+  const rows = new Map((cart?.lines ?? []).map((l) => [l.asin, l]))
+  const out: Compared = { missing: [], sent: [], fewer: new Map() }
   for (const l of lines) {
-    const went = filled.went.get(l.asin) ?? 0
-    if (went >= l.quantity) continue
-    const plan = planned.get(l.asin) ?? 0
-    const why: Missing['why'] = filled.notOnStore.has(l.asin)
-      ? 'not-on-store'
-      : plan < l.quantity && went >= plan
-        ? 'over-limit'
-        : 'not-added'
-    out.push({ asin: l.asin, name: l.name, why })
+    const miss = (why: Missing['why'], inCart?: number) =>
+      out.missing.push({
+        asin: l.asin,
+        name: l.name,
+        why,
+        ...(inCart === undefined ? {} : { inCart }),
+      })
+    const row = rows.get(l.asin)
+    const off = filled.notOnStore.has(l.asin)
+    if ((planned.get(l.asin) ?? 0) === 0) miss('over-limit')
+    else if (cart === null) {
+      miss(off ? 'not-on-store' : failed || filled.went.has(l.asin) ? 'not-read' : 'not-added')
+    } else if (row === undefined) miss(off ? 'not-on-store' : 'not-added')
+    else if (!row.inStock) miss('out-of-stock', row.quantity)
+    else if (row.quantity >= l.quantity) out.sent.push(l.asin)
+    else {
+      miss('fewer', row.quantity)
+      out.fewer.set(l.asin, l.quantity - row.quantity)
+    }
   }
   return out
 }
 
+/** A read cart as the confirm quotes it: what it holds now, at Amazon's price. */
+const inCartOf = (c: AmazonCart & { store: LocalLine['store'] }): InCart => ({
+  store: c.store,
+  lines: c.lines.map((l) => ({ asin: l.asin, name: l.name, quantity: l.quantity, price: l.price })),
+  subtotal: c.subtotal,
+  link: c.link,
+})
+
+/** Read stops after which nothing more goes to Amazon in this confirm. */
+const READ_ENDS: ReadonlySet<ReadStop> = new Set(['sign-in', 'paused', 'away', 'not-linked'])
+
+/** What the confirm's local-market part did: the acts, the carts read and what isn't in them. */
+export interface LocalOutcome {
+  filled: Filled
+  inCart: InCart[]
+  missing: Missing[]
+}
+
 /**
- * The confirm's local-market lines into their stores' carts: the units planned, then each store's
- * acts, one store after another, until the filling ends. Logs counts and the code that ended it.
+ * The confirm's local-market lines into their stores' carts, one store after another: its acts,
+ * then one read of its cart (readCartPage, drawn when the fetch doesn't read and the owner turned
+ * that on), compared by ASIN; `settle` then writes that store's lines at once, so a confirm cut
+ * short keeps what the stores before it settled. A store whose acts the filling ended in, or one
+ * never reached, isn't read. Today's prices of things bought that a cart showed are kept. Logs
+ * counts and the code that ended it.
  */
 export async function fillLocal(
   ctx: PluginContext,
-  host: string,
+  shop: Shop,
   lines: readonly LocalLine[],
-): Promise<{ filled: Filled; missing: Missing[] }> {
+  opts: {
+    drawn: boolean
+    writeSkeleton: WriteSkeleton
+    settle: (done: Compared) => Promise<void>
+  },
+): Promise<LocalOutcome> {
   const { stores, planned } = planUnits(lines)
+  const currency = currencyOf(shop.host)
   const filled = noneFilled()
+  const out: LocalOutcome = { filled, inCart: [], missing: [] }
+  let read = 0
   for (const plan of stores) {
-    if (filled.ended !== null) break
-    await fillStore(ctx, host, plan, filled)
+    const before = filled.acts
+    if (filled.ended === null) await fillStore(ctx, shop.host, plan, filled)
+    let cart: AmazonCart | null = null
+    let failed = false
+    if (filled.acts > before && filled.ended === null) {
+      const target = { store: plan.store, url: localCartUrl(shop.host, plan.store.brand) }
+      const got = await readCartPage(ctx, target.url, {
+        currency,
+        drawn: opts.drawn,
+        writeSkeleton: opts.writeSkeleton,
+      })
+      if ('stop' in got) {
+        failed = true
+        if (READ_ENDS.has(got.stop)) filled.ended = got.stop
+      } else if (got.read.kind === 'unknown') {
+        failed = true
+      } else {
+        cart = cartOf(target, got.read, currency)
+        out.inCart.push(inCartOf({ ...cart, store: plan.store }))
+        read += 1
+        await pageGood(ctx)
+        await keepCartPrices(ctx, shop, [cart], currency)
+      }
+    }
+    const done = compareCart(plan.lines, planned, filled, cart, failed)
+    out.missing.push(...done.missing)
+    await opts.settle(done)
   }
   ctx.log.info(
     {
@@ -247,8 +332,10 @@ export async function fillLocal(
       units: [...filled.went.values()].reduce((n, u) => n + u, 0),
       stopped: filled.stopped,
       ended: filled.ended,
+      read,
+      missing: out.missing.length,
     },
     'local carts filled',
   )
-  return { filled, missing: notAdded(lines, planned, filled) }
+  return out
 }

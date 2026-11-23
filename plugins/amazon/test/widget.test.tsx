@@ -41,6 +41,7 @@ import { changeText } from '../ui/usual.tsx'
 type Overview = z.input<(typeof overview)['output']>
 
 const NOW = new Date('2026-06-15T12:00:00.000Z')
+const usd = (minor: number) => ({ minor, currency: 'USD' })
 const CART = 'https://www.amazon.com/gp/aws/cart/add.html?ASIN.1=B0TEST0001&Quantity.1=2'
 
 const broccoli: Usual = {
@@ -386,6 +387,76 @@ describe('the Amazon body', () => {
     fireEvent.click(within(local).getByRole('button', { name: 'Open the Amazon Fresh cart' }))
     expect(open).toHaveBeenCalledWith(fresh, '_blank', 'noopener')
     expect(screen.getByRole('region', { name: 'Cart' }).textContent).not.toMatch(/will add/i)
+  })
+
+  it('says what the Fresh cart holds once Silas filled it, one line with its Open (#1136)', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const FRESH = 'QW1hem9uIEZyZXNo'
+    const fresh = `https://www.amazon.com/cart/localmarket?almBrandId=${FRESH}`
+    const store = { brand: FRESH, name: 'Amazon Fresh' }
+    const mock = core(overviewOf(fullBasket, { ...linked, acting: true })).handle(
+      basketConfirm,
+      () => ({
+        cartUrl: null,
+        localLinks: [
+          {
+            store,
+            cartUrl: fresh,
+            products: [
+              {
+                asin: 'B0TEST0001',
+                name: 'Synthetic broccoli crowns',
+                quantity: 2,
+                url: `https://www.amazon.com/dp/B0TEST0001?almBrandId=${FRESH}&fpw=alm`,
+              },
+            ],
+          },
+        ],
+        acting: true,
+        lines: fullBasket.lines,
+        units: 3,
+        estimate: { minor: 698, currency: 'USD' },
+        inCart: [
+          {
+            store,
+            lines: [
+              { asin: 'B0TEST0009', name: 'Synthetic bread', quantity: 2, price: usd(250) },
+              {
+                asin: 'B0TEST0001',
+                name: 'Synthetic broccoli crowns',
+                quantity: 1,
+                price: usd(329),
+              },
+            ],
+            subtotal: usd(829),
+            link: fresh,
+          },
+        ],
+        missing: [
+          {
+            asin: 'B0TEST0001',
+            name: 'Synthetic broccoli crowns',
+            why: 'fewer' as const,
+            inCart: 1,
+          },
+        ],
+      }),
+    )
+    show(mock, true)
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Confirm and get it ready · 3 items · about $6.98',
+      }),
+    )
+    const said = await screen.findByTestId('amazon-in-cart')
+    expect(said.textContent).toContain(
+      'In your Amazon Fresh cart: 3 items, $8.29 · 1 not added: Synthetic broccoli crowns (1 of 2)',
+    )
+    expect(said.textContent).toContain('Nothing was ordered')
+    fireEvent.click(
+      within(said).getByRole('button', { name: 'Open your Amazon Fresh cart on Amazon' }),
+    )
+    expect(open).toHaveBeenCalledWith(fresh, '_blank', 'noopener')
   })
 
   it("shows a wish's candidates and picks one", async () => {

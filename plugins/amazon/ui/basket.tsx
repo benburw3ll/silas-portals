@@ -2,8 +2,9 @@
 // page), the price of one and a stepper, an estimated total marked "about", and the body's one
 // primary button, the confirm, which opens Amazon's add page for the main store's lines: the
 // owner presses Add to cart there. A local-market store's lines (Amazon Fresh) get that store's
-// own cart and product pages instead (#1135). Nothing is bought here. A press shows its result
-// at once and goes back, with one quiet line, if core refuses.
+// own cart and product pages instead (#1135); with acting on, Silas fills that cart itself and
+// the confirm's answer says what it holds now, one line per cart (#1136). Nothing is bought here.
+// A press shows its result at once and goes back, with one quiet line, if core refuses.
 import { useAction } from '@silas/sdk/react'
 import { Button, Card, formatAge } from '@silas/ui'
 import { useState, type CSSProperties, type ReactNode } from 'react'
@@ -15,7 +16,9 @@ import {
   overview,
   type Basket,
   type BasketLine,
+  type InCart,
   type LocalLink,
+  type Missing,
 } from '../contract.ts'
 import { CheckoutPanel } from './checkout.tsx'
 import { counted, estimateOf, money } from './format.ts'
@@ -188,6 +191,14 @@ export function BasketCard({ basket, acting = false }: { basket: Basket; acting?
               Getting your order ready at Amazon’s checkout…
             </p>
           )}
+          {confirm.data?.inCart !== undefined && (
+            <FilledCarts
+              inCart={confirm.data.inCart}
+              missing={confirm.data.missing ?? []}
+              lines={confirm.data.lines}
+              localLinks={confirm.data.localLinks}
+            />
+          )}
           {basket.checkout !== undefined && <CheckoutPanel checkout={basket.checkout} />}
           {basket.sentAt !== null && sentLinks && basket.checkout === undefined && (
             <div style={{ marginTop: 10 }} data-testid="amazon-sent">
@@ -197,7 +208,7 @@ export function BasketCard({ basket, acting = false }: { basket: Basket; acting?
                   : `Sent ${sentAgo(basket.sentAt)}: press Add to cart on Amazon’s page, then finish the order there.`}
               </p>
               {local.map((g) => (
-                <LocalCart key={g.store.brand} links={g} />
+                <LocalCart key={g.store.brand} links={g} acting={acting} />
               ))}
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
                 {basket.cartUrl !== null && (
@@ -255,16 +266,83 @@ export function BasketCard({ basket, acting = false }: { basket: Basket; acting?
 }
 
 /**
+ * "In your Amazon Fresh cart: 3 items, $12.34 · 1 not added: Example Peas" (#1136): a cart as the
+ * confirm read it back, with what of the store's confirmed lines it doesn't hold in full.
+ */
+export function inCartWords(
+  cart: InCart,
+  missing: readonly Missing[],
+  lines: readonly BasketLine[],
+): string {
+  const n = units(cart.lines)
+  const subtotal = cart.subtotal === null ? '' : `, ${money(cart.subtotal)}`
+  const gone = missing.flatMap((m) => {
+    const line = lines.find((l) => l.asin === m.asin)
+    if (line?.store?.brand !== cart.store.brand) return []
+    return m.why === 'fewer'
+      ? [`${m.name} (${String(m.inCart ?? 0)} of ${String(line.quantity)})`]
+      : [m.name]
+  })
+  const tail = gone.length === 0 ? '' : ` · ${String(gone.length)} not added: ${gone.join(', ')}`
+  return `In your ${cart.store.name} cart: ${counted(n, 'item', 'items')}${subtotal}${tail}`
+}
+
+/**
+ * After a confirm that filled local-market carts (#1136): one line per cart, as read back at
+ * Amazon's prices, with its Open; a cart that couldn't be read says so. Nothing was ordered.
+ */
+function FilledCarts({
+  inCart,
+  missing,
+  lines,
+  localLinks,
+}: {
+  inCart: readonly InCart[]
+  missing: readonly Missing[]
+  lines: readonly BasketLine[]
+  localLinks: readonly LocalLink[]
+}) {
+  return (
+    <div style={{ marginTop: 10 }} data-testid="amazon-in-cart">
+      {localLinks.map((g) => {
+        const read = inCart.find((c) => c.store.brand === g.store.brand)
+        const link = read?.link ?? g.cartUrl
+        return (
+          <div key={g.store.brand} style={{ ...row, marginTop: 4 }}>
+            <p style={{ margin: 0, flex: 1, minWidth: 0 }}>
+              {read === undefined
+                ? `Your ${g.store.name} cart wasn’t read: open it to see what went in.`
+                : inCartWords(read, missing, lines)}
+            </p>
+            <Button
+              aria-label={`Open your ${g.store.name} cart on Amazon`}
+              onClick={() => {
+                openOnAmazon(link)
+              }}
+            >
+              Open
+            </Button>
+          </div>
+        )
+      })}
+      <p style={{ ...muted, margin: '4px 0 0' }}>Nothing was ordered: it waits in your cart.</p>
+    </div>
+  )
+}
+
+/**
  * A local-market store's sent lines (#1135): Amazon's add page can't reach that store's cart, so
  * each product's page there (where the owner presses Add to cart in the store's box) and the
- * store's own cart.
+ * store's own cart. With acting on, Silas pressed it already (#1134): they are in that cart.
  */
-function LocalCart({ links }: { links: LocalLink }) {
+function LocalCart({ links, acting }: { links: LocalLink; acting: boolean }) {
   const store = links.store.name
   return (
     <div style={{ marginTop: 8 }} data-testid="amazon-local-links">
       <p style={{ ...muted, margin: 0 }}>
-        {`${store}: on each product’s page, press Add to cart in its ${store} box.`}
+        {acting
+          ? `${store}: in your ${store} cart.`
+          : `${store}: on each product’s page, press Add to cart in its ${store} box.`}
       </p>
       <ul style={{ ...list, marginTop: 4 }} aria-label={`${store} products`}>
         {links.products.map((p) => (

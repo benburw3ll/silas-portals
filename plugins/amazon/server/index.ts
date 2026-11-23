@@ -30,6 +30,7 @@ import {
   inArray,
   lt,
   max,
+  ne,
   min,
   sql,
   sum,
@@ -74,6 +75,7 @@ import {
   type AmazonCart,
   type Basket,
   type BasketLine,
+  type InCart,
   type Missing,
   type OrderLine,
   type Usual,
@@ -105,7 +107,7 @@ import { parseOrderCsv, type ParseResult } from './csv.ts'
 import { amazonGlance } from './glance.ts'
 import { historyView, readHistory, type HistoryView } from './history.ts'
 import { lineWrites } from './lines.ts'
-import { fillLocal } from './local-cart.ts'
+import { fillLocal, type Compared } from './local-cart.ts'
 import { bestUsual, productTerms, rankUsual, type Product } from './match.ts'
 import {
   arrivingCount,
@@ -331,12 +333,14 @@ export const howToAct = (host: string): string =>
  * add-to-cart link for the main store's lines and, for a local-market store's lines, which the
  * add page can't reach, that store's own links (#1135). Nothing is bought: each link opens
  * Amazon's own page, where the owner presses Add to cart. With acting on, the main lines go to
- * checkout (ADR-0054) and then the local-market lines into their stores' own carts (#1134).
+ * checkout (ADR-0054) and then the local-market lines into their stores' own carts (#1134): those
+ * are sent only once the cart read back holds them in full (#1136); the rest wait, with why.
  */
 const confirmBasket = async (
   ctx: PluginContext,
   shop: Shop,
-  via: 'widget' | 'silas' | 'telegram' = 'silas',
+  via: 'widget' | 'silas' | 'telegram',
+  deps: { writeSkeleton: WriteSkeleton },
 ) => {
   const before = await basketView(ctx, shop)
   const waiting = before.lines.filter((l) => l.state !== 'sent').slice(0, CART_LIMIT)
@@ -347,17 +351,23 @@ const confirmBasket = async (
   const locals = waiting.flatMap((l) => (l.store === null ? [] : [{ ...l, store: l.store }]))
   const link = cartUrl(shop.host, main)
   const local = localLinks(shop.host, waiting)
-  const acting = (await linkState(ctx)).acting.includes(shop.host)
+  const browser = await linkState(ctx)
+  const acting = browser.acting.includes(shop.host)
+  const filling = acting && locals.length > 0
   const at = ctx.now().toISOString()
-  await ctx.db
-    .update(basketRows)
-    .set({ state: 'sent', sentAt: at, updatedAt: at })
-    .where(
-      inArray(
-        basketRows.asin,
-        waiting.map((l) => l.asin),
-      ),
-    )
+  // With acting on, a local-market line waits for its cart's read-back to be sent.
+  const sentNow = filling ? main : waiting
+  if (sentNow.length > 0) {
+    await ctx.db
+      .update(basketRows)
+      .set({ state: 'sent', sentAt: at, updatedAt: at })
+      .where(
+        inArray(
+          basketRows.asin,
+          sentNow.map((l) => l.asin),
+        ),
+      )
+  }
   ctx.log.info({ lines: waiting.length }, 'cart confirmed')
   await basketWritten(ctx, shop)
   const units = waiting.reduce((n, l) => n + l.quantity, 0)
@@ -379,19 +389,51 @@ const confirmBasket = async (
     await ctx.alerts.raise(checkoutReady, String(checkout.id), readyMessage(checkout))
   }
   if (checkout !== null) await emitUpdated(ctx)
-  // Then the local-market lines, into their stores' own carts: never a checkout (#1134).
-  const filled = acting && locals.length > 0 ? await fillLocal(ctx, shop.host, locals) : null
+  // Then the local-market lines, into their stores' own carts: never a checkout (#1134), each
+  // store's cart read back and its lines settled as it ends (#1136).
+  const sent = new Set(sentNow.map((l) => l.asin))
+  const settle = async (done: Compared) => {
+    const stamp = ctx.now().toISOString()
+    const writes: BatchItem<'sqlite'>[] = []
+    for (const a of done.sent) sent.add(a)
+    if (done.sent.length > 0) {
+      writes.push(
+        ctx.db
+          .update(basketRows)
+          .set({ state: 'sent', sentAt: at, updatedAt: stamp })
+          .where(inArray(basketRows.asin, done.sent)),
+      )
+    }
+    // A line the cart holds fewer of waits for the rest only, so the next confirm doesn't double it.
+    for (const [asin, left] of done.fewer) {
+      writes.push(
+        ctx.db
+          .update(basketRows)
+          .set({ quantity: left, updatedAt: stamp })
+          .where(and(eq(basketRows.asin, asin), ne(basketRows.state, 'sent'))),
+      )
+    }
+    if (writes.length > 0) await ctx.db.batch(writes as Batch)
+  }
+  const filled = filling
+    ? await fillLocal(ctx, shop, locals, {
+        drawn: browser.drawn.includes(shop.host),
+        writeSkeleton: deps.writeSkeleton,
+        settle,
+      })
+    : null
+  if (filled !== null) await basketWritten(ctx, shop)
   const ended = filled?.filled.ended ?? null
   return {
     cartUrl: link,
     localLinks: local,
-    lines: waiting.map((l) => ({ ...l, state: 'sent' as const })),
+    lines: waiting.map((l) => (sent.has(l.asin) ? { ...l, state: 'sent' as const } : l)),
     units,
     estimate,
     acting,
     ...(acting ? {} : { howToAct: howToAct(shop.host) }),
     ...(checkout === null ? {} : { checkout }),
-    ...(filled === null ? {} : { missing: filled.missing }),
+    ...(filled === null ? {} : { inCart: filled.inCart, missing: filled.missing }),
     ...(ended === null ? {} : { note: STOP_TEXT[ended] }),
   }
 }
@@ -404,36 +446,60 @@ const localText = (groups: readonly LocalLinks[]): string[] =>
     `Your ${g.store.name} cart: ${g.cartUrl}`,
   ])
 
-/** Why a line isn't in its store's cart, in a few words. */
-const MISSING_WORDS: Record<Missing['why'], string> = {
-  'not-added': 'not added',
-  'not-on-store': 'not sold there now',
-  'over-limit': `over the ${String(LOCAL_UNIT_LIMIT)} items one confirm puts in`,
+/** Why a line isn't in its store's cart in full, in a few words. */
+const missingWords = (m: Missing, confirmed: number): string => {
+  switch (m.why) {
+    case 'fewer':
+      return `${String(m.inCart ?? 0)} of ${String(confirmed)} in the cart`
+    case 'out-of-stock':
+      return 'out of stock'
+    case 'not-on-store':
+      return 'not sold there now'
+    case 'over-limit':
+      return `over the ${String(LOCAL_UNIT_LIMIT)} items one confirm puts in`
+    case 'not-read':
+      return "not known: the cart wasn't read"
+    case 'not-added':
+      return 'not added'
+  }
 }
 
 /**
- * With acting on (#1134): each local-market store's cart Silas filled, and what didn't go in, with
- * its product's page there for the owner's own press.
+ * With acting on (#1134, #1136): each local-market store's cart as read back, in one line ("In
+ * your Amazon Fresh cart: 3 items, $12.34 · 1 not added: Example Peas") with its link, then what
+ * isn't in it with its product's page there for the owner's own press; a cart not read says so.
  */
-const filledText = (groups: readonly LocalLinks[], missing: readonly Missing[]): string[] =>
+const filledText = (
+  groups: readonly LocalLinks[],
+  inCart: readonly InCart[],
+  missing: readonly Missing[],
+): string[] =>
   groups.flatMap((g) => {
-    const out = g.products.flatMap((p) => {
+    const gone = g.products.flatMap((p) => {
       const m = missing.find((x) => x.asin === p.asin)
-      return m === undefined ? [] : [`${p.name} (${MISSING_WORDS[m.why]}): ${p.url}`]
+      return m === undefined ? [] : [{ p, words: missingWords(m, p.quantity) }]
     })
+    const read = inCart.find((c) => c.store.brand === g.store.brand)
+    const names = gone.map(({ p }) => p.name).join(', ')
+    const tail = gone.length === 0 ? '' : ` · ${String(gone.length)} not added: ${names}`
     const head =
-      out.length < g.products.length ? `${g.store.name}: Silas pressed Add to cart there. ` : ''
-    return [
-      `${head}Your ${g.store.name} cart: ${g.cartUrl}`,
-      ...(out.length === 0 ? [] : [`Not in it: ${String(out.length)}.`, ...out]),
-    ]
+      read === undefined
+        ? `Your ${g.store.name} cart: ${g.cartUrl}`
+        : `In your ${g.store.name} cart: ${cartSum(read)}${tail}. ${read.link}`
+    return [head, ...gone.map(({ p, words }) => `${p.name} (${words}): ${p.url}`)]
   })
+
+/** "3 items, $12.34": what a read cart holds, and its subtotal when known. */
+const cartSum = (c: InCart): string => {
+  const n = c.lines.reduce((sum, l) => sum + l.quantity, 0)
+  return `${plural(n, 'item', 'items')}${c.subtotal === null ? '' : `, ${moneyText(c.subtotal)}`}`
+}
 
 /**
  * /amazon confirm's answer (#1135): the checkout's line when Silas reached one, else the add
  * page's link and what the owner presses there; each local-market store's links, or with acting
- * on what Silas put in its cart and what not (#1134); and, with acting off, how to let Silas fill
- * the cart. No link is said to add anything by itself.
+ * on its cart as read back and what isn't in it (#1136), and that nothing was ordered; and, with
+ * acting off, how to let Silas fill the cart. No link is said to add anything by itself.
  */
 export function confirmText(sent: {
   cartUrl: string | null
@@ -441,6 +507,7 @@ export function confirmText(sent: {
   units: number
   howToAct?: string
   checkout?: { line: string }
+  inCart?: readonly InCart[]
   missing?: readonly Missing[]
   note?: string
 }): string {
@@ -455,7 +522,10 @@ export function confirmText(sent: {
       : []),
     ...(sent.missing === undefined
       ? localText(sent.localLinks)
-      : filledText(sent.localLinks, sent.missing)),
+      : [
+          ...filledText(sent.localLinks, sent.inCart ?? [], sent.missing),
+          'Nothing was ordered: it waits in your cart on Amazon.',
+        ]),
     ...(sent.note === undefined ? [] : [sent.note]),
     ...(sent.howToAct === undefined ? [] : [sent.howToAct]),
   ].join('\n')
@@ -899,7 +969,9 @@ const commandReply =
       }
       case 'confirm': {
         try {
-          const sent = await confirmBasket(ctx, await loadShop(ctx), 'telegram')
+          const sent = await confirmBasket(ctx, await loadShop(ctx), 'telegram', {
+            writeSkeleton,
+          })
           // With a checkout, the message with Buy now, Edit and Cancel follows as its own.
           return { text: confirmText(sent) }
         } catch (err) {
@@ -1368,7 +1440,7 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
       }),
 
       implement(basketConfirm, async (input, ctx) =>
-        confirmBasket(ctx, await loadShop(ctx), input.via),
+        confirmBasket(ctx, await loadShop(ctx), input.via, { writeSkeleton }),
       ),
       // The owner's own presses (ADR-0054): none is a tool, none is automatable.
       implement(checkoutBuy, async ({ id }, ctx) => settled(ctx, await buyNow(ctx, id))),

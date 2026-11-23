@@ -87,13 +87,29 @@ export const cartTargets = (
   ...(which === 'main' ? [] : locals.map((s) => ({ store: s, url: localCartUrl(store, s.brand) }))),
 ]
 
-/** One cart page as read, or the stop that kept it from being read. */
-export type CartPage = { read: CartRead } | { stop: ReadStop }
+/**
+ * One cart page as read, or the stop that kept it from being read. `moved`: a local-market cart
+ * the browser ended up somewhere else for (Amazon's main cart, after a redirect), so not read.
+ */
+export type CartPage = { read: CartRead; moved?: true } | { stop: ReadStop }
+
+/** A local-market store's own cart page's path (localCartUrl). */
+const LOCAL_CART_PATH = '/cart/localmarket'
+
+const pathOf = (url: string): string => {
+  try {
+    return new URL(url).pathname
+  } catch {
+    return ''
+  }
+}
 
 /**
  * One cart's page: fetched, and read once more after the browser drew it (`drawn`, the owner's
  * switch for the store) when the fetch didn't read as a cart. A page still unknown sets "Amazon
- * changed its pages" and writes its skeleton. A stop answers as it is, for the caller to weigh.
+ * changed its pages" and writes its skeleton. A stop answers as it is, for the caller to weigh. A
+ * local-market cart whose page came from another path (Amazon redirected it to the main cart) is
+ * never read as that store's: it answers unknown and `moved`, with no attention and no skeleton.
  */
 export async function readCartPage(
   ctx: PluginContext,
@@ -105,9 +121,12 @@ export async function readCartPage(
     page.html = html
     return Promise.resolve()
   }
+  const local = pathOf(url) === LOCAL_CART_PATH
+  const moved = (at: string) => local && pathOf(at) !== LOCAL_CART_PATH
   let read: CartRead = { kind: 'unknown' }
   const fetched = await readPage(ctx, url, 'cart', { quiet: true, onChanged: keep })
   if (fetched.ok) {
+    if (moved(fetched.url)) return { read, moved: true }
     page.html = fetched.html
     read = parseCart(fetched.html, opts.currency)
   } else if (fetched.stop !== 'changed') {
@@ -120,6 +139,7 @@ export async function readCartPage(
       onChanged: keep,
     })
     if (drawn.ok) {
+      if (moved(drawn.url)) return { read: { kind: 'unknown' }, moved: true }
       page.html = drawn.html
       read = parseCart(drawn.html, opts.currency)
     } else if (ENDS.has(drawn.stop)) {
@@ -140,8 +160,12 @@ export interface CartsRead {
   note: string | null
 }
 
+/** What a local-market cart's read says when the browser ended up on another page. */
+export const movedText = (store: string): string =>
+  `Amazon showed another page instead of your ${store} cart, so that cart wasn't read: open it on Amazon.`
+
 /** A cart as amazon.cart answers it. */
-function cartOf(target: CartTarget, read: CartRead, currency: string): AmazonCart {
+export function cartOf(target: CartTarget, read: CartRead, currency: string): AmazonCart {
   const base = { store: target.store, link: target.url }
   if (read.kind !== 'cart') {
     return {
@@ -218,6 +242,12 @@ export async function readCarts(
       carts.push(cartOf(target, { kind: 'unknown' }, currency))
       continue
     }
+    if (got.moved === true) {
+      // Another page answered for this store's cart: not read, and not a page that changed.
+      note ??= movedText(target.store?.name ?? 'Amazon')
+      carts.push(cartOf(target, got.read, currency))
+      continue
+    }
     if (got.read.kind === 'unknown') {
       unknown += 1
       note ??= STOP_TEXT.changed
@@ -226,7 +256,31 @@ export async function readCarts(
   }
   const read = carts.filter((c) => c.state !== 'unknown').length
   if (read > 0 && unknown === 0 && !ended) await pageGood(ctx)
-  // Today's price of what the owner bought, once per product, the first cart's.
+  const prices = await keepCartPrices(ctx, shop, carts, currency)
+  ctx.log.info(
+    {
+      which,
+      carts: carts.length,
+      lines: carts.reduce((n, c) => n + c.lines.length, 0),
+      unknown,
+      prices,
+      ended,
+    },
+    'carts read',
+  )
+  return { carts, readAt, note }
+}
+
+/**
+ * Today's price of each product the owner bought that a cart showed, once per product (the first
+ * cart's), as Buy Again's read keeps it. Answers how many were kept.
+ */
+export async function keepCartPrices(
+  ctx: PluginContext,
+  shop: Shop,
+  carts: readonly AmazonCart[],
+  currency: string,
+): Promise<number> {
   const seen = new Map<string, { asin: string; priceMinor: number | null; inStock: boolean }>()
   for (const c of carts) {
     for (const l of c.lines) {
@@ -238,16 +292,5 @@ export async function readCarts(
   if (writes.length > 0) {
     await ctx.db.batch(writes as [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]])
   }
-  ctx.log.info(
-    {
-      which,
-      carts: carts.length,
-      lines: carts.reduce((n, c) => n + c.lines.length, 0),
-      unknown,
-      prices: seen.size,
-      ended,
-    },
-    'carts read',
-  )
-  return { carts, readAt, note }
+  return seen.size
 }

@@ -2,23 +2,25 @@
 // browser over a store with an Amazon Fresh cart: each act walks the hand-written pages as the
 // extension would (a wait or a click needs its control on the page, and a click inside or holding
 // a `never` selector is refused, matched by jsdom as the browser matches it), and a press of the
-// Fresh row's Add to cart puts one of that product in the fake cart. Invented products, ids and
-// prices only; nothing is bought and no act reaches a checkout.
+// Fresh row's Add to cart puts one of that product in the fake cart, whose page the read-back
+// (#1136) then reads. Invented products, ids and prices only; nothing is bought and no act
+// reaches a checkout.
 import {
   MAX_ACT_NEVER,
   type ActionContract,
   type ActOptions,
   type ActResult,
   type ActStep,
+  type BrowserPage,
   type PluginContext,
 } from '@silas/sdk'
-import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
+import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { inArray } from 'drizzle-orm'
 import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
 import type { z } from 'zod'
-import { basketAdd, basketConfirm, basketSet, importOrders } from '../contract.ts'
+import { basket, basketAdd, basketConfirm, basketSet, importOrders, overview } from '../contract.ts'
 import { localProductUrl } from '../server/cart.ts'
 import { cartSteps, NEVER, SELECTORS } from '../server/checkout.ts'
 import { amazonPlugin } from '../server/index.ts'
@@ -30,6 +32,7 @@ const NOW = new Date('2026-04-02T12:00:00.000Z')
 const HOST = 'www.amazon.com'
 const FRESH = 'QW1hem9uIEZyZXNo'
 const at = (path: string) => `https://${HOST}${path}`
+const usd = (minor: number) => ({ minor, currency: 'USD' })
 const plugin = amazonPlugin({
   fetchPicture: () => Promise.reject(new Error('no pictures here')),
   writeSkeleton: () => Promise.resolve(),
@@ -75,12 +78,61 @@ const domOf = (html: string) => new JSDOM(html).window.document
 const refused = (el: Element, never: readonly string[]) =>
   never.some((n) => el.closest(n) !== null || el.querySelector(n) !== null)
 
+/** The Fresh cart's prices now: none is a price the owner paid before. */
+const NOW_PRICES: Record<string, string> = {
+  B0EXFRESH0: '5.99',
+  B0EXFRESH1: '2.29',
+  B0EXFRESH2: '2.79',
+  B0EXFRESH3: '0.89',
+  B0EXFRESH9: '3.00',
+}
+const NAMES: Record<string, string> = {
+  B0EXFRESH0: 'Example Sparkling Water',
+  B0EXFRESH1: 'Example Broccoli Crowns',
+  B0EXFRESH2: 'Example Frozen Peas',
+  B0EXFRESH3: 'Example Bananas',
+  B0EXFRESH9: 'Example Oat Bread',
+}
+
+interface StoreOptions {
+  /** Products whose page has no Fresh row. */
+  without?: readonly string[]
+  /** Products whose Fresh button goes through but the cart doesn't take. */
+  drops?: readonly string[]
+  /** The most of a product the cart takes. */
+  most?: Readonly<Record<string, number>>
+  /** What the Fresh cart held before the confirm. */
+  before?: Readonly<Record<string, number>>
+  /** The Fresh cart's address answers with the main cart, as a redirect there would. */
+  moved?: boolean
+}
+
 /**
  * The owner's browser over a store with an Amazon Fresh cart. A product's page has the Fresh row
- * unless `without` names it; the Fresh row's button puts one in `cart`.
+ * unless `without` names it; the Fresh row's button puts one in `cart`, and the Fresh cart's page
+ * shows `cart` at today's prices, with its subtotal.
  */
-function freshStore(without: readonly string[] = []) {
-  const cart = new Map<string, number>()
+function freshStore(o: StoreOptions = {}) {
+  const without = o.without ?? []
+  const cart = new Map<string, number>(Object.entries(o.before ?? {}))
+  const cartPage = () => {
+    const rows = [...cart].map(
+      ([asin, q]) =>
+        `<div class="a-row sc-list-item" data-asin="${asin}" data-itemtype="active" data-price="${NOW_PRICES[asin] ?? ''}" data-quantity="${String(q)}" data-producttitle="${NAMES[asin] ?? ''}" data-outofstock="0"></div>`,
+    )
+    const cents = [...cart].reduce(
+      (n, [asin, q]) => n + Math.round(Number(NOW_PRICES[asin]) * 100) * q,
+      0,
+    )
+    const subtotal = `<div id="sc-subtotal-amount-activecart"><span class="a-price"><span class="a-offscreen">$${(cents / 100).toFixed(2)}</span></span></div>`
+    return fixture('cart-local-checkout.html').replace('<!-- ROWS -->', rows.join('') + subtotal)
+  }
+  const page = (url: string): Partial<BrowserPage> => {
+    if (new URL(url).pathname !== '/cart/localmarket') return { url, status: 404 }
+    return o.moved === true
+      ? { url: at('/gp/cart/view.html'), html: fixture('cart-main.html') }
+      : { url, html: cartPage() }
+  }
   const pageOf = (url: string): string | undefined => {
     const u = new URL(url)
     const asin = PRODUCT.exec(u.pathname)?.[1]
@@ -115,7 +167,8 @@ function freshStore(without: readonly string[] = []) {
         if (refused(el, opts.never ?? [])) return stop('buy-control')
         if (step.selector === LOCAL_SELECTORS.addButton) {
           const asin = PRODUCT.exec(new URL(url).pathname)?.[1] ?? ''
-          cart.set(asin, (cart.get(asin) ?? 0) + 1)
+          const next = Math.min((cart.get(asin) ?? 0) + 1, o.most?.[asin] ?? Infinity)
+          if (!(o.drops ?? []).includes(asin)) cart.set(asin, next)
         }
         url = CLICKS[step.selector] ?? url
       }
@@ -132,21 +185,18 @@ function freshStore(without: readonly string[] = []) {
       stop: null,
     }
   }
-  return { cart, act }
+  return { cart, act, page }
 }
 
-type Browser = NonNullable<FakeContextOptions['browser']>
-
 /** A home with the products bought, the Fresh ones from Amazon Fresh, and acting on. */
-async function home(store = freshStore(), browser: Partial<Browser> = {}) {
+async function home(store = freshStore()) {
   const fake = fakeContext({
     now: NOW,
     db: testDb(plugin.migrations),
     browser: {
       state: { linked: true, allowed: [HOST], drawn: [HOST], acting: [HOST] },
       act: store.act,
-      page: (url) => ({ url, status: 404 }),
-      ...browser,
+      page: store.page,
     },
   })
   await run(importOrders, { csv: CSV }, fake.ctx)
@@ -182,6 +232,7 @@ describe('the local-market acts (#1134)', () => {
     expect(act?.steps.some((s) => s.kind === 'type')).toBe(false)
     expect(Object.fromEntries(store.cart)).toEqual({ B0EXFRESH1: 3, B0EXFRESH2: 1 })
     expect(sent.missing).toEqual([])
+    expect(sent.lines.map((l) => l.state)).toEqual(['sent', 'sent'])
     // No main-store line: no checkout.
     expect([sent.cartUrl, sent.checkout]).toEqual([null, undefined])
   })
@@ -205,7 +256,7 @@ describe('the local-market acts (#1134)', () => {
   })
 
   it('stops a unit whose page has no Fresh button, and the other products still go in', async () => {
-    const store = freshStore(['B0EXFRESH0'])
+    const store = freshStore({ without: ['B0EXFRESH0'] })
     const fake = await home(store)
     await set(fake.ctx, { B0EXFRESH0: 1, B0EXFRESH1: 2, B0EXFRESH2: 1 })
     const sent = await run(basketConfirm, { via: 'widget' }, fake.ctx)
@@ -268,5 +319,89 @@ describe('the local-market acts (#1134)', () => {
     expect(fake.acts[0]?.opts).toMatchObject({ end: 'hold', onStop: 'hand-over' })
     expect(sent.checkout).toMatchObject({ state: 'ready', units: 2 })
     expect(Object.fromEntries(store.cart)).toEqual({ B0EXFRESH1: 1 })
+  })
+})
+
+const waitingIn = async (ctx: PluginContext) =>
+  Object.fromEntries(
+    (await run(basket, {}, ctx)).lines
+      .filter((l) => l.state !== 'sent')
+      .map((l) => [l.asin, l.quantity]),
+  )
+
+describe("the confirm's read-back (#1136)", () => {
+  it("quotes the Fresh cart as read, at Amazon's prices, and names the line it doesn't hold", async () => {
+    const store = freshStore({ drops: ['B0EXFRESH3'], before: { B0EXFRESH9: 1 } })
+    const fake = await home(store)
+    await set(fake.ctx, { B0EXFRESH1: 2, B0EXFRESH2: 1, B0EXFRESH3: 1 })
+    const sent = await run(basketConfirm, { via: 'widget' }, fake.ctx)
+    expect(fake.fetched).toEqual([`https://${HOST}/cart/localmarket?almBrandId=${FRESH}`])
+    // What the cart holds now, the owner's own bread too, at the cart's prices: never last paid.
+    expect(sent.inCart).toEqual([
+      {
+        store: { brand: FRESH, name: 'Amazon Fresh' },
+        lines: [
+          { asin: 'B0EXFRESH9', name: 'Example Oat Bread', quantity: 1, price: usd(300) },
+          { asin: 'B0EXFRESH1', name: 'Example Broccoli Crowns', quantity: 2, price: usd(229) },
+          { asin: 'B0EXFRESH2', name: 'Example Frozen Peas', quantity: 1, price: usd(279) },
+        ],
+        subtotal: usd(300 + 2 * 229 + 279),
+        link: `https://${HOST}/cart/localmarket?almBrandId=${FRESH}`,
+      },
+    ])
+    expect(sent.missing).toEqual([
+      { asin: 'B0EXFRESH3', name: 'Example Bananas', why: 'not-added' },
+    ])
+    // The lines the cart holds in full are sent; the bananas wait for the next confirm.
+    expect(sent.lines.map((l) => [l.asin, l.state])).toEqual([
+      ['B0EXFRESH1', 'sent'],
+      ['B0EXFRESH2', 'sent'],
+      ['B0EXFRESH3', 'added'],
+    ])
+    expect(await waitingIn(fake.ctx)).toEqual({ B0EXFRESH3: 1 })
+  })
+
+  it('says a line the cart holds fewer of, with its count, and keeps the rest waiting', async () => {
+    const fake = await home(freshStore({ most: { B0EXFRESH1: 2 } }))
+    await set(fake.ctx, { B0EXFRESH1: 3 })
+    const sent = await run(basketConfirm, { via: 'widget' }, fake.ctx)
+    expect(sent.missing).toEqual([
+      { asin: 'B0EXFRESH1', name: 'Example Broccoli Crowns', why: 'fewer', inCart: 2 },
+    ])
+    // Only the one still to go in waits, so the next confirm doesn't double the two.
+    expect(await waitingIn(fake.ctx)).toEqual({ B0EXFRESH1: 1 })
+  })
+
+  it('never reads the main cart as the Fresh one: a redirect there leaves the lines waiting, not read', async () => {
+    const fake = await home(freshStore({ moved: true }))
+    await set(fake.ctx, { B0EXFRESH1: 2 })
+    const sent = await run(basketConfirm, { via: 'widget' }, fake.ctx)
+    expect(sent.inCart).toEqual([])
+    expect(sent.missing).toEqual([
+      { asin: 'B0EXFRESH1', name: 'Example Broccoli Crowns', why: 'not-read' },
+    ])
+    expect(await waitingIn(fake.ctx)).toEqual({ B0EXFRESH1: 2 })
+    // A redirect is no changed page: no attention.
+    expect((await run(overview, {}, fake.ctx)).source.attention).toBeNull()
+  })
+
+  it("tells Silas to quote the cart's subtotal, the missing line and the link, never the estimate, and that nothing was ordered", async () => {
+    const words = basketConfirm.description
+    for (const w of ['`inCart`', 'subtotal', '`missing`', 'never quote `estimate`']) {
+      expect(words).toContain(w)
+    }
+    expect(words).toMatch(/nothing was ordered/i)
+    // What Silas gets back holds each of those; /amazon confirm says them in its words.
+    const fake = await home(freshStore({ drops: ['B0EXFRESH3'] }))
+    await set(fake.ctx, { B0EXFRESH1: 2, B0EXFRESH3: 1 })
+    const command = plugin.commands.find((c) => c.command === 'amazon')
+    const reply = (await command?.run('confirm', fake.ctx))?.text ?? ''
+    const fresh = `https://${HOST}/cart/localmarket?almBrandId=${FRESH}`
+    expect(reply.split('\n')).toEqual([
+      '**Amazon:** Confirmed 3 items.',
+      `In your Amazon Fresh cart: 2 items, $4.58 · 1 not added: Example Bananas. ${fresh}`,
+      `Example Bananas (not added): ${localProductUrl(HOST, 'B0EXFRESH3', FRESH)}`,
+      'Nothing was ordered: it waits in your cart on Amazon.',
+    ])
   })
 })

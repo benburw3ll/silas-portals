@@ -51,8 +51,14 @@ const CSV = [
 
 type Browser = NonNullable<FakeContextOptions['browser']>
 
-/** A home with two products bought, the broccoli from Amazon Fresh, and the browser linked. */
-async function home(pages: Record<string, string>, state: Browser['state'] = {}) {
+/**
+ * A home with two products bought, the broccoli from Amazon Fresh, and the browser linked. A page
+ * is a fixture's name, or one the browser ended up at another address for (`at`, a redirect).
+ */
+async function home(
+  pages: Record<string, string | { file: string; at: string }>,
+  state: Browser['state'] = {},
+) {
   skeletons.length = 0
   const fake = fakeContext({
     now: NOW,
@@ -61,7 +67,10 @@ async function home(pages: Record<string, string>, state: Browser['state'] = {})
       state: { linked: true, allowed: [HOST], ...state },
       page: (url, how) => {
         const file = pages[`${how.drawn ? 'drawn:' : ''}${url}`] ?? pages[url]
-        return file === undefined ? { url, status: 404 } : { url, html: fixture(file) }
+        if (file === undefined) return { url, status: 404 }
+        return typeof file === 'string'
+          ? { url, html: fixture(file) }
+          : { url: file.at, html: fixture(file.file) }
       },
     },
   })
@@ -172,6 +181,24 @@ describe('amazon.cart', () => {
     expect(skeletons.map((s) => s.kind)).toEqual(['cart'])
     // Structure only: the page's words never reach the skeleton.
     expect(skeletons[0]?.text).not.toContain('Oat Drink')
+  })
+
+  it("never gives the main cart's rows as the Fresh cart's when Amazon redirects there (#1136)", async () => {
+    const fake = await home({
+      [MAIN]: 'cart-main.html',
+      [LOCAL]: { file: 'cart-main.html', at: MAIN },
+    })
+    const out = await run(cart, {}, fake.ctx)
+    expect(out.carts.map((c) => [c.store?.name ?? null, c.state, c.lines.length])).toEqual([
+      [null, 'items', 3],
+      ['Amazon Fresh', 'unknown', 0],
+    ])
+    expect(out.note).toBe(
+      "Amazon showed another page instead of your Amazon Fresh cart, so that cart wasn't read: open it on Amazon.",
+    )
+    // Not a changed page: no attention, no skeleton.
+    expect((await run(overview, {}, fake.ctx)).source.attention).toBeNull()
+    expect(skeletons).toEqual([])
   })
 
   it('reads nothing with the browser closed, and nothing more after a sign-in', async () => {
