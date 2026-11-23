@@ -9,7 +9,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Board, board, Shopping, shopping } from '../contract.ts'
 import plugin from '../server/index.ts'
-import { adviseFromPhoto } from '../server/photo.ts'
+import { adviseFromPhoto, suggestionById } from '../server/photo.ts'
 import { claimsText, photoQuestion } from '../server/telegram.ts'
 
 vi.mock('../server/photo.ts', () => ({
@@ -155,6 +155,29 @@ describe('/todo', () => {
     // An old button's command still answers: Not now on today's next pick.
     const skipped = await sendAt(TUESDAY, `skip ${b.next[0] ?? ''}`)
     expect(skipped.text).toMatch(/^Okay, later\./)
+  })
+
+  it("adds no copy of an open task from /todo add or a photo's list, and names it (#1095)", async () => {
+    await send('add Example task 15m #home')
+    const again = await send('add example   TASK tomorrow')
+    expect(again.text).toBe('Already on the list: 🩷 **Example task** (15 min, home).')
+    vi.mocked(suggestionById).mockResolvedValue({
+      id: SUGGESTION,
+      at: NOW.toISOString(),
+      summary: 'A synthetic desk.',
+      tips: [],
+      tasks: [
+        { title: 'Example task', minutes: 10, areaId: null },
+        { title: 'Example task 2', minutes: 5, areaId: null },
+      ],
+      addedAt: null,
+    })
+    const photo = await send(`addphoto ${SUGGESTION}`)
+    expect(photo.text).toBe('Added 1 task. **Example task** is already on the list.')
+    expect((await boardNow()).tasks.map((t) => [t.title, t.minutes])).toEqual([
+      ['Example task', 15],
+      ['Example task 2', 5],
+    ])
   })
 
   it('adds to the shopping list in one line, then lists it with a tick button per line', async () => {

@@ -4,6 +4,9 @@
 // can act on first, and every text plain and kind: a dropped task is a decision, never a failure.
 // Silas reads it (todo.review), the body shows the first one or two under the numbers, and the
 // weekly line (todo.listReview, off until the owner turns it on) sends the same.
+// Only `loose` asks (#1095): it names one task and the body's button gives that task a category.
+// Every other kind has no button that does what it would ask, so it says what it sees and never
+// ends in a question.
 import { defineAlert, type AlertDef, type PluginContext } from '@silas/sdk'
 import { asc, eq, gte, or, sql } from 'drizzle-orm'
 import {
@@ -49,6 +52,7 @@ interface Row {
   status: 'open' | 'done' | 'dropped'
   /** The owner day it is planned for; null is the Backlog. */
   day: string | null
+  createdAt: string
   createdDay: string
   /** The owner day it was done or dropped on; null while open. */
   endedDay: string | null
@@ -88,7 +92,8 @@ async function load(ctx: PluginContext): Promise<Data> {
         droppedAt: tasks.droppedAt,
       })
       .from(tasks)
-      .where(or(eq(tasks.status, 'open'), gte(tasks.doneAt, from), gte(tasks.droppedAt, from))),
+      .where(or(eq(tasks.status, 'open'), gte(tasks.doneAt, from), gte(tasks.droppedAt, from)))
+      .orderBy(asc(tasks.createdAt), asc(tasks.id)),
     ctx.db
       .select({ areaId: tasks.areaId, n: sql<number>`count(*)` })
       .from(tasks)
@@ -107,6 +112,7 @@ async function load(ctx: PluginContext): Promise<Data> {
       areaId: t.areaId !== null && known.has(t.areaId) ? t.areaId : null,
       status,
       day: t.day,
+      createdAt: t.createdAt,
       createdDay: ctx.dayOf(new Date(t.createdAt)),
       endedDay,
       endedAt: endedAt ?? '',
@@ -128,7 +134,6 @@ async function load(ctx: PluginContext): Promise<Data> {
 
 const normalise = (title: string) => title.trim().toLowerCase().replace(/\s+/g, ' ')
 const isOther = (name: string) => areaKey(name) === areaKey(DEFAULT_AREA_NAME)
-const tasksWord = (n: number) => (n === 1 ? '1 task' : `${String(n)} tasks`)
 const timesWord = (n: number) => (n === 2 ? 'twice' : `${String(n)} times`)
 
 const finding = (
@@ -186,7 +191,7 @@ function comesBack(data: Data): Finding[] {
     const text =
       open === undefined
         ? `${latest.title} has been added and let go ${timesWord(n)}. If it still matters, try a smaller first step.`
-        : `${open.title} is back on the list after being let go ${timesWord(n)}. Make it smaller, or leave it off for good?`
+        : `${open.title} is back on the list after being let go ${timesWord(n)}. A smaller first step may help it stick.`
     const f = finding(
       'comesBack',
       text,
@@ -227,7 +232,7 @@ function waiting(data: Data): Finding[] {
   return [
     finding(
       'waiting',
-      `${best.area.name} has ${String(n)} open tasks and none done in ${String(WAITING_DAYS / 7)} weeks. Start with the smallest one, or park a few?`,
+      `${best.area.name} has ${String(n)} open tasks and none done in ${String(WAITING_DAYS / 7)} weeks. The smallest one is an easy way back in.`,
       { areaId: best.area.id },
       n,
     ),
@@ -245,36 +250,54 @@ function split(data: Data): Finding[] {
   return [
     finding(
       'split',
-      `${biggest.name} holds ${String(biggest.n)} open tasks, a lot to scan. Split it into two categories?`,
+      `${biggest.name} holds ${String(biggest.n)} open tasks, a lot to scan. Two categories would read faster.`,
       { areaId: biggest.id },
       biggest.n,
     ),
   ]
 }
 
-/** Open tasks in no category, or left in "Other", where one that names none goes. */
+/**
+ * Open tasks in no category, or left in "Other", where one that names none goes. The one kind
+ * that asks: it names the oldest of them (`taskId`), and the body's button gives it a category.
+ */
 function loose(data: Data): Finding[] {
   const open = tally(data, 'open', '')
   const none = open.get(null) ?? 0
   const other = data.areas.find((a) => isOther(a.name))
   const inOther = other === undefined ? 0 : (open.get(other.id) ?? 0)
+  // The rows are oldest first.
+  const oldest = (inArea: (r: Row) => boolean) =>
+    data.rows.find((r) => r.status === 'open' && inArea(r))
   if (other !== undefined && inOther > 0 && none + inOther >= LOOSE_FROM) {
-    const where = none > 0 ? `${other.name} or no category` : other.name
+    const task = oldest((r) => r.areaId === null || r.areaId === other.id)
+    if (task === undefined) return []
+    const where = task.areaId === null ? 'has no category' : `sits in ${other.name}`
+    const rest = none + inOther - 1
+    const place = none > 0 ? `${other.name} or no category` : other.name
+    const others = `, and ${String(rest)} more ${rest === 1 ? 'sits' : 'sit'} in ${place}`
     return [
       finding(
         'loose',
-        `${tasksWord(none + inOther)} sit in ${where}. Do a few belong in a category of their own?`,
-        { areaId: other.id },
+        `"${task.title}" ${where}${others}. Give it a category of its own?`,
+        { areaId: other.id, taskId: task.id },
         none + inOther,
       ),
     ]
   }
   if (none === 0) return []
-  const text =
-    none === 1
-      ? '1 task has no category. Give it one so it sits with the rest?'
-      : `${String(none)} tasks have no category. Give them one so they sit with the rest?`
-  return [finding('loose', text, {}, none)]
+  const task = oldest((r) => r.areaId === null)
+  if (task === undefined) return []
+  const others =
+    none === 1 ? '' : `, and ${String(none - 1)} more ${none === 2 ? 'has' : 'have'} none`
+  return [
+    finding(
+      'loose',
+      `"${task.title}" has no category${others}. Give it one so it sits with the rest?`,
+      { taskId: task.id },
+      none,
+    ),
+  ]
 }
 
 /** Categories that only ever held the one task still open in them. */
@@ -292,10 +315,10 @@ function merge(data: Data): Finding[] {
   if (first === undefined) return []
   const text =
     second === undefined
-      ? `${first.name} holds one task. Fold it into another category?`
+      ? `${first.name} holds one task, so it could fold into another category.`
       : `${first.name}${rest.length === 0 ? '' : `, ${second.name}`} and ${
           rest.length === 0 ? second.name : `${String(rest.length)} more`
-        } hold one task each. Fold them into another category?`
+        } hold one task each, so they could fold into another category.`
   return [finding('merge', text, { areaId: second === undefined ? first.id : null }, single.length)]
 }
 
@@ -306,7 +329,7 @@ function mostDropped(data: Data): Finding[] {
   return [
     finding(
       'mostDropped',
-      `${top.name} tasks get let go most: ${String(top.n)} in the last ${String(DROPPED_DAYS)} days. Add fewer there, or make them smaller?`,
+      `${top.name} tasks get let go most: ${String(top.n)} in the last ${String(DROPPED_DAYS)} days. Fewer or smaller ones there may stick better.`,
       { areaId: top.id },
       top.n,
     ),

@@ -170,19 +170,23 @@ export default definePlugin({
     implement(shopPrices, async (_input, ctx) => await priceTheList(ctx)),
 
     // Tasks
-    implement(add, async (input, ctx) => ({
-      ...toTask(await addTask(ctx, input, ACTION_SOURCE), await taskView(ctx)),
-      already: false,
-    })),
+    // A title an open task already has adds nothing: that task comes back, marked (#1095).
+    implement(add, async (input, ctx) => {
+      const { task, already } = await addTask(ctx, input, ACTION_SOURCE)
+      return { ...toTask(task, await taskView(ctx)), already }
+    }),
     implement(addMany, async ({ tasks: list, day, suggestion }, ctx) => {
-      const rows = await addTasks(
+      const out = await addTasks(
         ctx,
         day === undefined ? list : list.map((t) => ({ ...t, day })),
         suggestion === undefined ? ACTION_SOURCE : 'photo',
       )
       if (suggestion !== undefined) await markSuggestionAdded(ctx, suggestion)
       const view = await taskView(ctx)
-      return { added: rows.map((r) => toTask(r, view)), already: [] }
+      return {
+        added: out.added.map((r) => toTask(r, view)),
+        already: out.already.map((r) => toTask(r, view)),
+      }
     }),
     implement(
       update,

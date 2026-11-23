@@ -50,9 +50,18 @@ export function dayWords(day: string, today: string): string {
   return `${weekday.slice(0, 3)} ${String(at.getUTCDate())} ${MONTHS[at.getUTCMonth()] ?? ''}`
 }
 
-/** Where a task was planned, after "Added: …": "", ", for tomorrow", ", in the Backlog". */
+/**
+ * Where a task is planned, after "Added: …": "", ", for tomorrow", ", in the Backlog", or
+ * ", carried over" for one from an earlier day.
+ */
 export const plannedWords = (day: string | null, today: string): string =>
-  day === null ? ', in the Backlog' : day === today ? '' : `, for ${dayWords(day, today)}`
+  day === null
+    ? ', in the Backlog'
+    : day === today
+      ? ''
+      : day < today
+        ? ', carried over'
+        : `, for ${dayWords(day, today)}`
 
 /** The next pick in words, for after a block ends. */
 export const nextWords = (next: { title: string } | undefined): string =>

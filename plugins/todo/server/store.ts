@@ -373,8 +373,54 @@ async function otherAreaId(ctx: PluginContext): Promise<string | null> {
   return list.length >= MAX_AREAS ? null : (await resolveArea(ctx, DEFAULT_AREA_NAME)).id
 }
 
-/** Adds tasks in one batch, in the order given (each a millisecond apart, so the order holds). */
+/** What an add did: the rows it added, and the open tasks that already had those titles. */
+export interface Added {
+  added: TaskRow[]
+  /** Open tasks with a title asked for again: nothing was added for them, nothing changed. */
+  already: TaskRow[]
+}
+
+/**
+ * Adds tasks in one batch, in the order given (each a millisecond apart, so the order holds). No
+ * silent copies (#1095): a title an open task already has (any case or spacing) adds nothing and
+ * comes back in `already`, and a title twice in the list is added once. Logs hold counts only.
+ */
 export async function addTasks(
+  ctx: PluginContext,
+  list: readonly NewTask[],
+  source: TaskSource,
+): Promise<Added> {
+  const open = new Map((await openTasks(ctx)).map((t) => [titleKey(t.title), t]))
+  const fresh: NewTask[] = []
+  const already: TaskRow[] = []
+  const seen = new Set<string>()
+  for (const t of list) {
+    const key = titleKey(cleanTitle(t.title))
+    const found = open.get(key)
+    if (found !== undefined) {
+      if (!already.includes(found)) already.push(found)
+    } else if (!seen.has(key)) {
+      seen.add(key)
+      fresh.push(t)
+    }
+  }
+  if (already.length > 0) ctx.log.info({ already: already.length, source }, 'already on the list')
+  return { added: await insertTasks(ctx, fresh, source), already }
+}
+
+/** One add: the new task, or the open one that already has its title (`already` true). */
+export async function addTask(
+  ctx: PluginContext,
+  input: NewTask,
+  source: TaskSource,
+): Promise<{ task: TaskRow; already: boolean }> {
+  const { added: rows, already } = await addTasks(ctx, [input], source)
+  const task = rows[0] ?? already[0]
+  if (task === undefined) throw new Error('no task added')
+  return { task, already: rows.length === 0 }
+}
+
+async function insertTasks(
   ctx: PluginContext,
   list: readonly NewTask[],
   source: TaskSource,
@@ -409,16 +455,6 @@ export async function addTasks(
   ctx.log.info({ tasks: rows.length, source }, 'tasks added')
   changed(ctx)
   return rows
-}
-
-export async function addTask(
-  ctx: PluginContext,
-  input: NewTask,
-  source: TaskSource,
-): Promise<TaskRow> {
-  const [row] = await addTasks(ctx, [input], source)
-  if (row === undefined) throw new Error('no task added')
-  return row
 }
 
 async function save(ctx: PluginContext, id: string, set: Partial<TaskRow>): Promise<TaskRow> {

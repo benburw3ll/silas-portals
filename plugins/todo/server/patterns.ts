@@ -3,7 +3,9 @@
 // owner works: findings (drift, repeats, quiet, choppy, best hours), time per area and
 // per hour. The findings look back over fixed windows of their own (LOOKBACK_DAYS at most), so
 // the board's one finding and the patterns' list agree whatever window the patterns show. Every
-// text is plain and kind: never "overdue", never a count of what was missed.
+// text is plain and kind: never "overdue", never a count of what was missed. A kind that asks has
+// the body's button that does it (#1095): drift, repeats, quiet (its taskId is the task to start)
+// and choppy; bestHours only says what it sees.
 import type { PluginContext } from '@silas/sdk'
 import { and, asc, eq, gte, max, min, or } from 'drizzle-orm'
 import {
@@ -259,9 +261,12 @@ function quiet(data: Data): Finding[] {
         // On today's list or in the Backlog: a task planned for a day to come is not waiting.
         (t.day === null || t.day <= data.today),
     )
-    if (waiting.length === 0) continue
-    const oldest = waiting.map((t) => t.createdDay).sort()[0] ?? data.today
-    const since = data.lastWorked.get(area.id) ?? oldest
+    // The oldest waiting task: the one the body's "Start a 10-minute one" starts (`taskId`).
+    const first = [...waiting].sort(
+      (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+    )[0]
+    if (first === undefined) continue
+    const since = data.lastWorked.get(area.id) ?? first.createdDay
     const days = daysBetween(since, data.today)
     const worked = [
       ...new Set(
@@ -274,8 +279,8 @@ function quiet(data: Data): Finding[] {
     found.push({
       f: finding(
         'quiet',
-        `${area.name} hasn't had a block in ${String(days)} days. Queue a 10-minute one?`,
-        { areaId: area.id },
+        `${area.name} hasn't had a block in ${String(days)} days. Start a 10-minute one?`,
+        { areaId: area.id, taskId: first.id },
         days,
       ),
       how: days / threshold,

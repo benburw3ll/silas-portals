@@ -245,7 +245,7 @@ async function quickAdd(ctx: PluginContext, line: string): Promise<CommandReply>
   const parsed = parseQuickAdd(line)
   if (parsed === null) return { text: `Add what? ${ADD_HINT}` }
   const today = ctx.dayOf()
-  const row = await addTask(
+  const { task: row, already } = await addTask(
     ctx,
     {
       title: parsed.title,
@@ -259,8 +259,10 @@ async function quickAdd(ctx: PluginContext, line: string): Promise<CommandReply>
   const area = areas.find((a) => a.id === row.areaId)
   const minutes = blockOf(row, areas, await getSettings(ctx))
   const where = area === undefined ? '' : `, ${area.name}`
+  // An open task with that title: nothing added, and it says which one it is.
+  const lead = already ? 'Already on the list:' : 'Added:'
   return {
-    text: `Added: ${dot(area?.color)} **${row.title}** (${duration(minutes)}${where})${plannedWords(row.day, today)}.`,
+    text: `${lead} ${dot(area?.color)} **${row.title}** (${duration(minutes)}${where})${plannedWords(row.day, today)}.`,
     buttons: [[{ text: `Start ${String(minutes)} min`, command: `/todo start ${row.id}` }]],
   }
 }
@@ -332,6 +334,20 @@ async function shop(ctx: PluginContext, arg: string): Promise<CommandReply> {
   }
 }
 
+const tasksWord = (n: number) => `${String(n)} ${n === 1 ? 'task' : 'tasks'}`
+
+/** "**Sweep the hall** is already on the list.", naming up to three, for a list with copies. */
+function alreadyWords(rows: readonly TaskRow[]): string {
+  const names = rows.map((t) => `**${t.title}**`)
+  const shown =
+    names.length > 3 ? [...names.slice(0, 3), `${String(names.length - 3)} more`] : names
+  const list =
+    shown.length === 1
+      ? (shown[0] ?? '')
+      : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1) ?? ''}`
+  return `${list} ${rows.length === 1 ? 'is' : 'are'} already on the list.`
+}
+
 /** "/todo addphoto <id> [go]": a photo's tasks onto the list, and with "go" the first started. */
 async function addPhoto(ctx: PluginContext, id: string, go: boolean): Promise<CommandReply> {
   const s = await suggestionById(ctx, id)
@@ -339,7 +355,7 @@ async function addPhoto(ctx: PluginContext, id: string, go: boolean): Promise<Co
   let text = 'Those are on your list already.'
   if (s.addedAt === null) {
     const known = new Set((await allAreas(ctx)).map((a) => a.id))
-    const rows = await addTasks(
+    const { added: rows, already } = await addTasks(
       ctx,
       s.tasks.map((t) => ({
         title: t.title,
@@ -349,7 +365,10 @@ async function addPhoto(ctx: PluginContext, id: string, go: boolean): Promise<Co
       'photo',
     )
     await markSuggestionAdded(ctx, id)
-    text = `Added ${String(rows.length)} ${rows.length === 1 ? 'task' : 'tasks'}.`
+    text = [
+      ...(rows.length === 0 ? [] : [`Added ${tasksWord(rows.length)}.`]),
+      ...(already.length === 0 ? [] : [alreadyWords(already)]),
+    ].join(' ')
   }
   const first = s.tasks[0]
   if (!go || first === undefined)

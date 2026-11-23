@@ -45,16 +45,17 @@ One model (ADR-0055, which has the carry-over research and what became of the ol
 
 ## 5. Words
 
-| Where         | Text                                                                                                                     |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Buttons       | Start 15 min · Just 5 min · Not now · Done · +5 min · Stop here · Break 5 min · Done for today · Keep all · Backlog all  |
-| Empty list    | "Nothing on the bench. Add one line to start."                                                                           |
-| Today clear   | "All clear for today." The Backlog and the days to come stay one press away.                                             |
-| Carried       | "Carried over", muted, as one group with **Keep all** and **Backlog all**. Never "late", "overdue" or "missed".          |
-| The Backlog   | "Backlog", each task with its timer length: "Sort the shed (15 min)", and a start.                                       |
-| Closed day    | "Done for today. 5 blocks, 1 h 40 min. Rest counts too."                                                                 |
-| Repeat chores | Only ever **Due**. Never "overdue" and never "N days late".                                                              |
-| Hidden        | How long a task has been carried, how often it was put off, and the block log are never shown, in any screen or message. |
+| Where         | Text                                                                                                                            |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Buttons       | Start 15 min · Just 5 min · Not now · Done · +5 min · Stop here · Break 5 min · Done for today · Keep all · Backlog all         |
+| Empty list    | "Nothing on the bench. Add one line to start."                                                                                  |
+| Today clear   | "All clear for today." The Backlog and the days to come stay one press away.                                                    |
+| Carried       | "Carried over", muted, as one group with **Keep all** and **Backlog all**. Never "late", "overdue" or "missed".                 |
+| The Backlog   | "Backlog", each task with its timer length: "Sort the shed (15 min)", and a start.                                              |
+| Closed day    | "Done for today. 5 blocks, 1 h 40 min. Rest counts too."                                                                        |
+| A copy        | A title an open task already has (any case or spacing) adds nothing: "Already on the list: **Sort the mail**", from every door. |
+| Repeat chores | Only ever **Due**. Never "overdue" and never "N days late".                                                                     |
+| Hidden        | How long a task has been carried, how often it was put off, and the block log are never shown, in any screen or message.        |
 
 ## 6. Colour
 
@@ -96,6 +97,7 @@ Patterns are deterministic and free. They read the blocks only:
 
 - The Stuck shelf and its `stuck` finding are gone (ADR-0055): a task the owner keeps putting off goes to the Backlog by their own move, and nothing counts put-offs.
 - The list review (`todo.review`, `server/review.ts`) reads the tasks alone. Its finding of a category with tasks waiting three weeks is `waiting` (it was `backlog`), so "Backlog" means one thing.
+- **A finding that asks carries the button that does it** and names what it means (#1095): `drift` (Use 30 min), `repeats` (Repeat every 7 days), `quiet` (Start a 10-minute one, on its `taskId`), `choppy` (Use 15 min), and the review's `loose`, which names the oldest task in no category or in "Other" (`taskId`) for a button that gives it a category. Every other kind (`bestHours`, `comesBack`, `waiting`, `split`, `merge`, `mostDropped`, `mostDone`) says what it sees and never ends in a question.
 - The body shows one finding at a time. **Not useful** (`todo.muteFinding`) mutes that kind for 30 days.
 - **AI only on the owner's press:** "What am I missing?" (`todo.askInsights`) and Shrink (`todo.shrink`). Each is capped, through core's AI service.
 - Notes about how the owner works (`todo.remember`) live in the portal until core's memory (#150) takes portal notes.

@@ -4,6 +4,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   add,
+  addMany,
   AREA_COLORS,
   Board,
   board,
@@ -86,6 +87,50 @@ describe('To-do on the server', () => {
       areaId: one.areaId,
       at: new Date(T0).toISOString(),
     })
+  })
+
+  it("adds no second row for an open task's title, and answers that it is already on the list (#1095)", async () => {
+    const logged: string[] = []
+    const sink = (obj: object, msg?: string) => logged.push(JSON.stringify([obj, msg]))
+    const { ctx } = fakeContext({
+      now: new Date(T0),
+      db,
+      log: { debug: sink, info: sink, warn: sink, error: sink },
+    })
+    const first = Task.parse(await action(add).run({ title: 'Example task', area: 'Home' }, ctx))
+    // Any case or spacing: the open task comes back, marked, and nothing about it changes.
+    const again = await action(add).run(
+      { title: '  example   TASK ', area: 'Garden', day: null },
+      ctx,
+    )
+    expect(again).toMatchObject({
+      id: first.id,
+      already: true,
+      areaId: first.areaId,
+      day: first.day,
+    })
+    const many = (await action(addMany).run(
+      {
+        tasks: [
+          { title: 'Example Task' },
+          { title: 'Example task 2' },
+          { title: 'example task 2' },
+        ],
+      },
+      ctx,
+    )) as { added: Task[]; already: Task[] }
+    expect(many.added.map((t) => t.title)).toEqual(['Example task 2'])
+    expect(many.already.map((t) => t.id)).toEqual([first.id])
+    const b = Board.parse(await action(board).run({}, ctx))
+    expect(b.tasks.map((t) => t.title)).toEqual(['Example task', 'Example task 2'])
+    // The copy's category was never made.
+    expect(b.areas.map((a) => a.name)).toEqual(['Home', 'Other'])
+    // Done, the title is free again.
+    await action(done).run({ id: first.id }, ctx)
+    expect(await action(add).run({ title: 'Example task' }, ctx)).toMatchObject({ already: false })
+    // Logs hold ids and counts, never a title.
+    expect(logged.some((l) => l.includes('already on the list'))).toBe(true)
+    expect(logged.join('\n')).not.toMatch(/example/i)
   })
 
   it('brings a repeating chore back after its interval when done, found by its title', async () => {

@@ -205,13 +205,16 @@ export async function startBlock(
       throw notOpen()
     }
   } else if (input.title !== undefined && input.title.trim() !== '') {
+    // The open task with that title, wherever it is planned; else a new one on today.
     task =
       (await openTaskByTitle(ctx, input.title)) ??
-      (await addTask(
-        ctx,
-        { title: input.title, area: input.area ?? null, minutes: input.minutes ?? null },
-        input.source,
-      ))
+      (
+        await addTask(
+          ctx,
+          { title: input.title, area: input.area ?? null, minutes: input.minutes ?? null },
+          input.source,
+        )
+      ).task
   } else {
     task = await firstPick(ctx, { reopening: true })
     if (task === undefined) {
