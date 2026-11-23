@@ -21,7 +21,16 @@ export const manifest = defineManifest({
     'neighbor',
     'coworker',
   ],
-  scene: { glyph: 'generic' },
+  // The next birthday as a line and as a due item with no clock time, and the Coming up tile
+  // (#1007): plugins/people/glance.ts builds them. The tile fills no slot until the owner picks it.
+  scene: {
+    glyph: 'generic',
+    glance: [
+      { id: 'line', label: 'At a glance', shape: 'line' },
+      { id: 'next', label: 'Next birthday', shape: 'due' },
+      { id: 'coming', label: 'Coming up', shape: 'card' },
+    ],
+  },
   // The portal master (ADR-0025): no wants or nudges yet. Reads are auto and writes ask, the
   // defaults; the deletes are listed to say so.
   master: defineMaster({

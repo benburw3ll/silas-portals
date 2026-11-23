@@ -44,6 +44,27 @@ The deletes (`people.remove`, `people.removeNote`, `people.removeCircle`) are li
   - `people.added` (not retained): `{ personId, hasBirthday, source, at }`, when a person is added.
   - `people.noted` (not retained): `{ personId, noteId, kind, at }`, when a note is saved (`kind` is `note` or `gift`).
 
+## Widget
+
+The body (`ui/index.tsx`; its rules are in `docs/design/people.md`) reads `people.list` (everyone, the archived too), `people.upcoming` and `people.circles`, again on every `people.updated`. Every day it shows comes from the server's `today`, never the window's clock.
+
+- **Header:** "People", with "Birthday today: Person A" or "Next: Person B in 6 days" under it.
+- **Search** at the top: as the owner types, `match.ts` filters the loaded list (names, nicknames, circles, how the owner knows them); from two letters `people.find` is asked too, after a short pause, and the people only a note found are added under the rest with the note's words. Enter opens the first hit, Escape clears it; no hit says "No one matches" and offers to add the words as a person. The rest of the list makes way while searching.
+- **Add a person:** one row, the name first; Enter saves with the name alone. "More" opens the card's own form (`ui/fields.tsx`) and a first note.
+- **Coming up:** the birthdays in the next 30 days, at most five rows: the day in the number face ("Sun 29 Nov", or "Today"), the name, "turns 40" only with a year, the days to it ("6d"). One muted line under it says when the birthday texts go out, from the `texts` part of `people.upcoming`.
+- **Everyone:** Circles (the default; the owner's circles in their order, "No circle" last), A–Z, or Recent (the day they met, else the day they were added, newest first). Each row: the name and nickname, how the owner knows them, the birthday ("15 Apr", never a year). Archived people are in a closed "Archived" fold at the foot.
+- **A person's card** (`ui/person.tsx`) opens in place of the list, with Back.
+- **Empty home:** "No one here yet. Add a person by name; the rest can wait."
+- **The portal's page:** two columns, the list on the left; on the right the open card (the next birthday's person when none is open) and every birthday by month (`ui/year.tsx`).
+
+A circle is a text label, never a colour, and nothing in the body is red or amber.
+
+**Glance views** (`glance.ts`, shared by the server's hook in `server/glance.ts` and the body):
+
+- `line` ("At a glance", in place of the free one): value "Today", "6d" or "--", state "Person B's birthday" or "No birthdays yet", always neutral.
+- `next` ("Next birthday", `due`): title "Person B · Sun 29 Nov", state "in 6 days" or "today", and `at` null, since a birthday has no clock time: the strip never counts down to it. None without a birthday.
+- `coming` ("Coming up", `card`): the next three birthdays on one tile (`cards.coming`, `ui/tile.tsx`); a press opens the body. The owner picks it for a slot in the hub; it fills none by default.
+
 ## Telegram
 
 `/people` (no AI) comes in the same pull request as this portal: `/people` answers today's birthdays and the next three within 30 days, one line each; `/people <words>` answers up to five people the search finds, each with their circle and how the owner knows them; `/people add <name>, <how you know them>` adds one (the part after the first comma is how the owner knows them). Nothing found says so in one line.

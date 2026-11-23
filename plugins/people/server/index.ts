@@ -26,6 +26,7 @@ import {
   updated,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { glance } from './glance.ts'
 import {
   addNote,
   addPerson,
@@ -66,6 +67,7 @@ export default definePlugin({
   manifest,
   knows: { dailyLine: () => null },
   status: portalStatus,
+  glance,
   actions: [
     // Reads
     implement(get, async ({ id }, ctx) => await loadCard(ctx, id), {
