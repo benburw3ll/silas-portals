@@ -380,13 +380,34 @@ Core never makes a new key over existing secrets: if no stored key opens them, i
 
   `scripts/bundle-core.test.ts` builds it outside the repo, runs it and runs its `doctor` on every `pnpm check`, so CI runs the licence check too.
 
+## Wiring
+
+`startCore()` builds core from the files under `src/wire/`, one per area, and calls them in a fixed order (`wireAll()` in `src/core.ts`). Each file exports one function that takes what it needs and returns what the others use. `core.ts` keeps only the order of those calls, what a running core is (`RunningCore`) and the shutdown, so a feature is wired in its area's file and `core.ts` stays as it is (#1154).
+
+| What you are adding                                                                                                      | Where it is wired         |
+| ------------------------------------------------------------------------------------------------------------------------ | ------------------------- |
+| A setting or a store core opens at start; a step of the migrations, the master key, the secrets or the tokens            | `src/wire/storage.ts`     |
+| What the AI service is built from (with `src/ai/setup.ts`)                                                               | `src/wire/ai.ts`          |
+| A job (core's own are in `src/jobs/core-jobs.ts`); something new the host hands a portal's code (`ctx`); event delivery  | `src/wire/plugins.ts`     |
+| A proposal kind (`proposals.register`); a kind of question (`confirms`); a tool of Silas's own; the plans; the assistant | `src/wire/assistant.ts`   |
+| An engine that follows events or ticks on a job (automations, nudges); the quiet check; what a light's lock rule reads   | `src/wire/automations.ts` |
+| A door, which is another way to reach Silas beside Telegram; what the alerts are built from                              | `src/wire/doors.ts`       |
+| A route: add what it needs to `createApp()`'s deps in `src/http/app.ts`, and pass it in                                  | `src/wire/http.ts`        |
+| The browser link (ADR-0051)                                                                                              | `src/wire/browser.ts`     |
+
+- **Two steps in one file.** The host needs the alerts and the inbox, and both need the registry, so some areas are built in two steps with another area between them. The file's one function returns its later step (`portals.host()`, `auto.engines()`, `brain.finish()`, `doors.telegram()`), and `wireAll()` calls it in its place.
+- **A part made later.** A part that calls one made after it is handed a function, such as `host: () => late.host`, and calls it only when it runs, never while core is being wired. `late` is in `core.ts`; it grows only for a new reference of that kind.
+- **The order is checked.** `test/core-wiring-order.test.ts` starts and stops a synthetic home twice and compares the log lines, and the steps around them, with the order written in the test. A change that adds a line to the start or the stop, or moves one, changes that test in the same commit.
+- **When `core.ts` does change:** only for a new step in the start or stop order itself, such as a new wire file or a new thing the shutdown waits for.
+
 ## Layout
 
 | Path                                   | What                                                                                                                                    |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/main.ts`                          | Process entry: config, start, signals, stdin lifeline                                                                                   |
 | `src/cli.ts`, `src/ops/`               | The command line: `doctor`, `secrets ...`, `layout ...`                                                                                 |
-| `src/core.ts`                          | `startCore()`: dirs, logger, HTTP server, `core.json`; used by tests too                                                                |
+| `src/core.ts`                          | `startCore()`: dirs, logger, the order of the wiring, `core.json`, the shutdown; used by tests too                                      |
+| `src/wire/`                            | One file per area that builds its part of core at start (see "Wiring")                                                                  |
 | `src/config.ts`                        | Environment parsing (zod)                                                                                                               |
 | `src/paths.ts`                         | Every location, derived from the data home                                                                                              |
 | `src/log.ts`                           | pino logger with redaction, startup log rotation                                                                                        |
