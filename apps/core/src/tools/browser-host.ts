@@ -17,6 +17,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import type { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { AsyncEntry } from '@napi-rs/keyring'
 import { healthProof } from '../core-file.ts'
@@ -210,21 +211,95 @@ function argOf(args: readonly string[], name: string): string | undefined {
   return i < 0 ? undefined : args[i + 1]
 }
 
+/** The extension's side of a host, as `serveExtension` keeps it. */
+export interface ExtensionSide {
+  /** The extension's last hello, with its later state folded in; null before one. */
+  readonly hello: unknown
+  /** Whether the host is ending: the browser closed its end, or its build was replaced. */
+  readonly ended: boolean
+}
+
+/**
+ * The host's side toward the extension: frames from `input` (the browser's stdin) go on to core
+ * through `send`, and the last hello is kept for a reconnect. After each chunk, and on a slow
+ * timer while idle, it checks that the build stamped in `dir` (the host's own folder) is still
+ * the one it started with (#1124). Once an install replaced it, what just came is passed on, the
+ * socket is closed and the host exits a moment later; the browser starts the new build's host
+ * with its next message. When the browser closes its end, the host exits at once. `main` wires it
+ * to stdin, core's socket and process.exit; a test, to a fake install folder.
+ */
+export function serveExtension(opts: {
+  input: Readable
+  dir: string
+  send: (message: object) => void
+  close: (reason: string) => void
+  exit: (code: number) => void
+  read?: (dir: string) => BuildInfo
+}): ExtensionSide {
+  const { input, dir, send, close, exit, read = readBuild } = opts
+  const mine = read(dir)
+  const reader = new FrameReader()
+  let hello: unknown = null
+  let ended = false
+  const stop = (reason: string) => {
+    ended = true
+    clearInterval(timer)
+    close(reason)
+  }
+  const leaveIfReplaced = () => {
+    if (ended || !replaced(dir, mine, read)) return
+    stop('replaced by a newer build')
+    // What was just passed on gets a moment to reach core; the browser starts the new host.
+    setTimeout(() => exit(0), LEAVE_MS)
+  }
+  const timer = setInterval(leaveIfReplaced, BUILD_CHECK_MS)
+  timer.unref()
+  input.on('data', (chunk: Buffer) => {
+    if (ended) return
+    for (const m of reader.push(chunk)) {
+      hello = nextHello(hello, m)
+      for (const out of toCore(m)) send(out)
+    }
+    leaveIfReplaced()
+  })
+  input.on('end', () => {
+    stop('browser closed')
+    exit(0)
+  })
+  return {
+    get hello() {
+      return hello
+    },
+    get ended() {
+      return ended
+    },
+  }
+}
+
 async function main(args: readonly string[]): Promise<void> {
   const home = argOf(args, '--home')
   const keys = argOf(args, '--keys') ?? 'keyring'
   // The browser names its caller; a stranger's manifest pointing here gets nothing.
   if (home === undefined || !args.includes(EXTENSION_ORIGIN)) process.exit(1)
   let socket: WebSocket | null = null
-  let hello: unknown = null
-  let ended = false
 
   const write = (message: unknown) => {
     process.stdout.write(encodeFrame(message))
   }
 
+  // The build this host runs is the one stamped beside its own code (#1124).
+  const side = serveExtension({
+    input: process.stdin,
+    dir: dirname(fileURLToPath(import.meta.url)),
+    send: (out) => {
+      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(out))
+    },
+    close: (reason) => socket?.close(1000, reason),
+    exit: (code) => process.exit(code),
+  })
+
   const connect = async (): Promise<void> => {
-    if (ended) return
+    if (side.ended) return
     const found = await readCore(home)
     const token = found === null ? null : await readToken(home, keys)
     if (
@@ -245,7 +320,7 @@ async function main(args: readonly string[]): Promise<void> {
     let refused = false
     ws.addEventListener('open', () => {
       socket = ws
-      if (hello !== null) ws.send(JSON.stringify(hello))
+      if (side.hello !== null) ws.send(JSON.stringify(side.hello))
     })
     ws.addEventListener('message', (evt) => {
       if (typeof evt.data === 'string') {
@@ -261,38 +336,11 @@ async function main(args: readonly string[]): Promise<void> {
     })
     ws.addEventListener('close', () => {
       if (socket === ws) socket = null
-      if (!ended) setTimeout(() => void connect(), refused ? HELD_RETRY_MS : RETRY_MS).unref()
+      if (!side.ended) setTimeout(() => void connect(), refused ? HELD_RETRY_MS : RETRY_MS).unref()
     })
     ws.addEventListener('error', () => undefined)
   }
 
-  // The build this host runs, from beside its own code; checked again as it works (#1124).
-  const dir = dirname(fileURLToPath(import.meta.url))
-  const mine = readBuild(dir)
-  const leaveIfReplaced = () => {
-    if (ended || !replaced(dir, mine)) return
-    ended = true
-    socket?.close(1000, 'replaced by a newer build')
-    // What was just passed on gets a moment to reach core; the browser starts the new host.
-    setTimeout(() => process.exit(0), LEAVE_MS)
-  }
-  setInterval(leaveIfReplaced, BUILD_CHECK_MS).unref()
-
-  const reader = new FrameReader()
-  process.stdin.on('data', (chunk: Buffer) => {
-    for (const m of reader.push(chunk)) {
-      hello = nextHello(hello, m)
-      for (const out of toCore(m)) {
-        if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(out))
-      }
-    }
-    leaveIfReplaced()
-  })
-  process.stdin.on('end', () => {
-    ended = true
-    socket?.close(1000, 'browser closed')
-    process.exit(0)
-  })
   await connect()
 }
 
