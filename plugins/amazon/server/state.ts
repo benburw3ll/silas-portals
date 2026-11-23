@@ -13,6 +13,11 @@ export const KEYS = {
   /** When the orders list was last read and understood (an ISO time), even with no order on it. */
   ordersAt: 'ordersAt',
   /**
+   * The ids of the orders the list's first page showed at the last read: an order with no day to
+   * come is on its way only while it is one of them (orders.ts, #1090).
+   */
+  listed: 'listed',
+  /**
    * The walk back through older orders (#1038): the filter's name and value, the page reached,
    * and whether it ended (at the years asked for, or at the list's end).
    */
@@ -64,6 +69,14 @@ export const readAtOf = (ctx: PluginContext): Promise<string | null> => timeOf(c
 
 /** When the orders list was last read, or null while it never was (#1031). */
 export const ordersAtOf = (ctx: PluginContext): Promise<string | null> => timeOf(ctx, KEYS.ordersAt)
+
+/** The orders the list's first page showed at the last read; none before the first such read. */
+export const listedOf = async (ctx: PluginContext): Promise<string[]> => {
+  const v = await getState(ctx, KEYS.listed)
+  return Array.isArray(v)
+    ? v.filter((id): id is string => typeof id === 'string').slice(0, 100)
+    : []
+}
 
 export const attentionOf = async (ctx: PluginContext): Promise<Attention | null> => {
   const v = await getState(ctx, KEYS.attention)

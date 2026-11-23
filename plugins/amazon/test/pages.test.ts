@@ -138,6 +138,27 @@ describe('parseOrderList', () => {
     expect(list?.newWords.map((n) => n.words)).toEqual(['handed to * at locker *'])
   })
 
+  it('names the line that put an order on its way with no day, masked for the log', () => {
+    // Invented words: a first line naming a service, a second saying only when it was ordered.
+    const html = `<div class="js-yo-main-content"><div class="order-card">
+      <ul><li class="order-header__header-list-item"><div class="yohtmlc-order-id">
+        <span class="a-color-secondary a-text-caps">Order #</span>
+        <span class="a-color-secondary">113-0000042-0000042</span>
+      </div></li></ul>
+      <div class="delivery-box"><span class="delivery-box__primary-text">Example Fresh</span>
+        <span class="delivery-box__secondary-text">Ordered March 2</span>
+        <div class="item-box"><a href="/dp/B0EXHIST03">Example thing</a></div>
+      </div>
+    </div></div>`
+    const list = parseOrderList(html, { today: TODAY, currency: 'USD' })
+    expect(list?.orders.map((o) => [o.status, o.expectedDay])).toEqual([['ordered', null]])
+    expect(list?.noDay).toEqual([{ orderId: '113-0000042-0000042', words: 'ordered * #' }])
+    // An order with a day to come, or one that came, has no such line.
+    expect(
+      parseOrderList(fixture('orders-drawn.html'), { today: TODAY, currency: 'USD' })?.noDay,
+    ).toEqual([])
+  })
+
   it("reads Amazon's words for where a shipment stands, and the day they name", () => {
     expect(shipmentStatus('Arriving Thursday', TODAY)).toEqual({
       status: 'shipped',

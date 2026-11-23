@@ -16,7 +16,7 @@ import {
 } from '../contract.ts'
 import { rowButton } from './arriving.tsx'
 import { openOnAmazon } from './basket.tsx'
-import { dateText, dayOf, money, STATUS_WORDS } from './format.ts'
+import { dateText, dayOf, money, statusChip, todayIn } from './format.ts'
 import { OrderDetails } from './order.tsx'
 import { Picture, Pictures } from './picture.tsx'
 import { grow, input, list, muted, numbers, useKept } from './shared.tsx'
@@ -30,16 +30,6 @@ const FILTER_WORDS: Record<Filter, string> = {
   arriving: 'Arriving',
   delivered: 'Delivered',
   cancelled: 'Cancelled',
-}
-
-const TONE: Record<string, 'good' | 'warn' | 'bad' | 'info' | 'neutral'> = {
-  delivered: 'good',
-  'out-for-delivery': 'good',
-  shipped: 'info',
-  ordered: 'info',
-  unknown: 'info',
-  cancelled: 'neutral',
-  returned: 'neutral',
 }
 
 const pressed = (on: boolean): CSSProperties =>
@@ -253,6 +243,7 @@ function OrderRow({
   onToggle: () => void
 }) {
   if (order.read === false) return <UnreadRow order={order} timeZone={timeZone} />
+  const chip = statusChip(order, todayIn(timeZone))
   return (
     <li>
       <button type="button" style={rowButton} aria-expanded={open} onClick={onToggle}>
@@ -263,9 +254,7 @@ function OrderRow({
             {order.total === null ? '--' : money(order.total)}
           </span>
         </span>
-        <Chip tone={TONE[order.status] ?? 'neutral'}>
-          {STATUS_WORDS[order.status] ?? order.status}
-        </Chip>
+        <Chip tone={chip.tone}>{chip.text}</Chip>
       </button>
       {open && <OrderDetails order={order} />}
     </li>

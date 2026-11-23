@@ -663,6 +663,12 @@ export interface OrderList {
    * log: what the reader should learn next. The id is for the caller to match, never to log.
    */
   newWords: { orderId: string; words: string }[]
+  /**
+   * Each order read on its way with no day named, and the status line that said so, masked the
+   * same way: the reader's weakest reading (a card that only says when it was ordered reads so),
+   * for the log to show what such cards say (#1090).
+   */
+  noDay: { orderId: string; words: string }[]
 }
 
 /**
@@ -774,7 +780,7 @@ function listedOrder(
   card: Element,
   today: string,
   currency: string,
-): { order: ListedOrder; words: string | null } | LeftOut {
+): { order: ListedOrder; words: string | null; noDay: string | null } | LeftOut {
   const orderId = cardOrderId(card)
   let day: string | null = null
   let totalMinor: number | null = null
@@ -790,15 +796,25 @@ function listedOrder(
   if (boxes.length === 0) return left('no-shipment')
   const ships: ShipmentStatus[] = []
   let words: string | null = null
+  let noDay: string | null = null
   const items = new Map<string, ListedItem>()
   let found = 0
   for (const box of boxes) {
     const primary = text(first(box, SELECTORS.shipmentPrimary), 200)
     const secondary = text(first(box, SELECTORS.shipmentSecondary), 200)
-    const ship = shipmentStatus(primary, today) ?? shipmentStatus(secondary, today)
-    // Only the first line's words reach the log: the second may name who took the parcel.
+    const fromFirst = shipmentStatus(primary, today)
+    const ship = fromFirst ?? shipmentStatus(secondary, today)
+    // Of a shipment the reader doesn't know, only the first line's words reach the log: the
+    // second may name who took the parcel.
     if (ship === null) words ??= statusWords(primary)
-    else ships.push(ship)
+    else {
+      ships.push(ship)
+      // On its way with no day: the line that said so, masked the same way. It is a line the
+      // reader took for "ordered" or "shipped", so a status line, not one naming a person.
+      if (ship.day === null && (ship.status === 'ordered' || ship.status === 'shipped')) {
+        noDay ??= statusWords(fromFirst === null ? secondary : primary)
+      }
+    }
     const units = unitsOf(box, SELECTORS.orderItem, MAX_ORDER_ITEMS + 1)
     if (units.length > MAX_ORDER_ITEMS) return left('too-many')
     found += units.length
@@ -832,7 +848,13 @@ function listedOrder(
           expectedDay: ships.length > 0 ? orderStatus(ships).expectedDay : null,
           deliveredDay: null,
         }
-  return { order: { orderId, day, totalMinor, ...where, items: [...items.values()] }, words }
+  const open =
+    where.status === 'ordered' || where.status === 'shipped' || where.status === 'out-for-delivery'
+  return {
+    order: { orderId, day, totalMinor, ...where, items: [...items.values()] },
+    words,
+    noDay: open && where.expectedDay === null ? noDay : null,
+  }
 }
 
 /**
@@ -855,6 +877,7 @@ export function parseOrderList(
   const orders: ListedOrder[] = []
   const unread: LeftOut[] = []
   const newWords: OrderList['newWords'] = []
+  const noDay: OrderList['noDay'] = []
   const seen = new Set<string>()
   for (const card of cards) {
     const read = listedOrder(card, opts.today, opts.currency)
@@ -866,9 +889,10 @@ export function parseOrderList(
       seen.add(read.order.orderId)
       orders.push(read.order)
       if (read.words !== null) newWords.push({ orderId: read.order.orderId, words: read.words })
+      if (read.noDay !== null) noDay.push({ orderId: read.order.orderId, words: read.noDay })
     }
   }
-  return { cards: cards.length, orders, unknown: unread.length, unread, newWords }
+  return { cards: cards.length, orders, unknown: unread.length, unread, newWords, noDay }
 }
 
 /** The time filter's query name as the page names it: letters only, short. */

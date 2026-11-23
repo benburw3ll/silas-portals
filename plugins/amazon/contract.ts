@@ -40,7 +40,7 @@ export const ORDER_STATUSES = [
 export const OrderStatus = z
   .enum(ORDER_STATUSES)
   .describe(
-    'Where the order stands: ordered, shipped, out-for-delivery, delivered, cancelled, returned or unknown.',
+    "Where the order stands: ordered, shipped, out-for-delivery, delivered, cancelled or returned; unknown when Amazon's page did not say, or when the order was last seen on its way with no day still to come and the list no longer shows it (it has most likely come).",
   )
 export type OrderStatus = z.infer<typeof OrderStatus>
 

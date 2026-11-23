@@ -15,6 +15,7 @@ import { arriving, importOrders, orderList, overview } from '../contract.ts'
 import { amazonPlugin, DRAWN_STEP, SET_UP_STEP } from '../server/index.ts'
 import { pageGood, readPage } from '../server/reading.ts'
 import { basket, lines, orders, state } from '../server/schema.ts'
+import { statusChip } from '../ui/format.ts'
 import { fixture } from './fixtures.ts'
 
 const NOW = new Date('2026-03-10T12:00:00.000Z')
@@ -179,6 +180,52 @@ describe('orders', () => {
     expect((await run(overview, {}, fake.ctx)).arriving).toBe(1)
   })
 
+  it('takes an order with no day to come as on the way only while the list still shows it', async () => {
+    const fake = home()
+    await fake.ctx.db.insert(orders).values([
+      // The walk back found it weeks later, its card saying only that it was ordered.
+      browserOrder('112-0000008-0000008', 'ordered', null),
+      // Shipped, its day gone by, and past the list's first page since.
+      browserOrder('112-0000009-0000009', 'shipped', '2026-03-08'),
+      // The first page showed it at the last read: not yet shipped, no day named.
+      browserOrder('112-0000010-0000010', 'ordered', null),
+      // Past the first page too, but the day Amazon named is still to come.
+      browserOrder('112-0000011-0000011', 'shipped', '2026-03-12'),
+    ])
+    await fake.ctx.db.insert(state).values({
+      key: 'listed',
+      value: JSON.stringify(['112-0000010-0000010']),
+      updatedAt: T,
+    })
+    const open = await run(arriving, {}, fake.ctx)
+    expect(open.orders.map((o) => [o.orderId, o.status])).toEqual([
+      ['112-0000011-0000011', 'shipped'],
+      ['112-0000010-0000010', 'ordered'],
+    ])
+    expect((await run(overview, {}, fake.ctx)).arriving).toBe(2)
+    // Orders says the same: its Arriving filter, and no "ordered" or "shipped" left on the others.
+    const filtered = await run(orderList, { status: 'arriving' }, fake.ctx)
+    expect(filtered.orders.map((o) => o.orderId).sort()).toEqual([
+      '112-0000010-0000010',
+      '112-0000011-0000011',
+    ])
+    const all = await run(orderList, {}, fake.ctx)
+    expect(all.orders.map((o) => [o.orderId, o.status])).toEqual([
+      ['112-0000008-0000008', 'unknown'],
+      ['112-0000009-0000009', 'unknown'],
+      ['112-0000010-0000010', 'ordered'],
+      ['112-0000011-0000011', 'shipped'],
+    ])
+    // The chip claims nothing of an order whose status isn't known and has no day to come.
+    expect(statusChip({ status: 'unknown', expectedDay: null }, '2026-03-10')).toEqual({
+      text: 'Status unknown',
+      tone: 'neutral',
+    })
+    expect(statusChip({ status: 'unknown', expectedDay: '2026-03-11' }, '2026-03-10').text).toBe(
+      'On the way',
+    )
+  })
+
   it('gives a home from before its orders at the migration', async () => {
     const from = fileURLToPath(new URL('../migrations/', import.meta.url))
     const dir = mkdtempSync(join(tmpdir(), 'amazon-orders-'))
@@ -256,7 +303,8 @@ describe('amazon.orderList', () => {
     const fake = home()
     const at = (day: string) => `${day}T15:00:00.000Z`
     const order = (id: string, day: string, status: string, store: string | null) => ({
-      ...browserOrder(id, status, null),
+      // The one on its way has a day still to come.
+      ...browserOrder(id, status, status === 'shipped' ? '2026-03-12' : null),
       orderedAt: at(day),
       day,
       store,
