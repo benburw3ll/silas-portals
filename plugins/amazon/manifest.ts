@@ -46,8 +46,10 @@ export const manifest = defineManifest({
   master: defineMaster({
     knows: {
       catalog: [
-        'A cart line is only a proposal until the owner confirms; only their own Buy now press places an order',
-        'Orders, deliveries, usual buys, prices and shopping wishes',
+        'A basket line is only a proposal until the owner confirms; only their own Buy now press places an order',
+        // The basket (above) is Silas's; Amazon's own carts are the store's (#1137). Kept short:
+        // the whole line must fit the master's share.
+        "Orders, usual buys, prices, wishes; Amazon's carts: main, Fresh, Whole Foods",
       ],
     },
     wants: z.object({

@@ -15,6 +15,11 @@ export interface Product {
   /** The price of one in the last order that had one, in minor units, and its currency. */
   lastPriceMinor: number | null
   currency: string | null
+  /**
+   * The local-market store of its most recent line that names one (`almBrandId`, #1131): its
+   * cart is that store's. Null for the main store.
+   */
+  almBrand: string | null
 }
 
 /** Words that never decide a match. */
@@ -180,23 +185,28 @@ const quality = (q: string, n: string, fuzzy: boolean): number => {
   return 0
 }
 
-/** The query's score for one product name, or null when a word that must match doesn't. */
+/**
+ * The query's score for one product name, and whether a word that must match does so only as
+ * the start of a name word (#1132); null when a word that must match doesn't.
+ */
 const score = (
   query: readonly string[],
   name: readonly string[],
   fuzzy: boolean,
-): number | null => {
+): { total: number; prefix: boolean } | null => {
   const needed = query.filter((w) => !WEAK.has(w))
   // Weak words alone ("organic") never make a match.
   if (needed.length === 0) return null
   let total = 0
+  let prefix = false
   for (const q of query) {
     let best = 0
     for (const n of name) best = Math.max(best, quality(q, n, fuzzy))
     if (best === 0 && !WEAK.has(q)) return null
+    if (best === PREFIX && !WEAK.has(q)) prefix = true
     total += best
   }
-  return total
+  return { total, prefix }
 }
 
 /** Where a product name's parts split: "Oat Milk, Original", "Peanut Butter (Creamy)". */
@@ -227,11 +237,48 @@ const byUsage = (a: Product, b: Product): number =>
   (b.lastAt < a.lastAt ? -1 : b.lastAt > a.lastAt ? 1 : 0) ||
   (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
 
-/** One product that matched, whether it is named for the query's last word, and how well. */
+/**
+ * One product that matched, whether it is named for the query's last word, how well, and
+ * whether the match is full: not one that holds only because a word begins a name word (#1132).
+ */
 interface Match {
   product: Product
   head: boolean
   score: number
+  full: boolean
+}
+
+/** Every product that matches `query`, ranked as rankUsual() says; the ASIN's own first. */
+const matches = (query: string, products: readonly Product[]): Match[] => {
+  const q = query.trim()
+  const byAsin = /^[a-z0-9]{10}$/i.test(q)
+    ? products.find((p) => p.asin.toUpperCase() === q.toUpperCase())
+    : undefined
+  const wanted = tokens(q)
+  const strong = wanted.filter((w) => !WEAK.has(w))
+  const last = strong[strong.length - 1]
+  const match = (fuzzy: boolean): Match[] => {
+    const out: Match[] = []
+    if (last === undefined) return out
+    for (const product of products) {
+      if (product === byAsin) continue
+      const s = score(wanted, tokens(product.name), fuzzy)
+      if (s === null) continue
+      const head = isHead(last, headOf(product.name), fuzzy)
+      // "salt" begins "Salted", and rice cakes are not salt; "choc bar" is a bar all the same.
+      out.push({ product, head, score: s.total, full: head || !s.prefix })
+    }
+    return out
+  }
+  // Misspellings only when nothing matches as written: an edit never adds a near-miss product.
+  let scored = match(false)
+  if (scored.length === 0 && byAsin === undefined) scored = match(true)
+  scored.sort(
+    (a, b) => Number(b.head) - Number(a.head) || b.score - a.score || byUsage(a.product, b.product),
+  )
+  return byAsin === undefined
+    ? scored
+    : [{ product: byAsin, head: true, score: 0, full: true }, ...scored]
 }
 
 /**
@@ -249,38 +296,28 @@ interface Match {
  * Chocolate Bar", however much more chocolate was bought. Then better matches, then the product
  * bought in the most orders, the most units, the most recently.
  */
-export const rankUsual = (
+export const rankUsual = (query: string, products: readonly Product[], limit: number): Product[] =>
+  limit <= 0
+    ? []
+    : matches(query, products)
+        .slice(0, limit)
+        .map((m) => m.product)
+
+/**
+ * The one product the owner's words mean, for the cart (#1132): the best full match, else the
+ * best match with `full` false, else null. A match is full when every word that must match does
+ * so exactly, as a plural or (when nothing else matched) as a misspelling, or when the query's
+ * last word is the name's head. One that holds only because a word begins a name word ("salt" in
+ * "Lightly Salted Rice Cakes") is not: the owner never bought that thing, so it is searched for,
+ * not guessed. An ASIN is full.
+ */
+export const bestUsual = (
   query: string,
   products: readonly Product[],
-  limit: number,
-): Product[] => {
-  if (limit <= 0) return []
-  const q = query.trim()
-  const byAsin = /^[a-z0-9]{10}$/i.test(q)
-    ? products.find((p) => p.asin.toUpperCase() === q.toUpperCase())
-    : undefined
-  const wanted = tokens(q)
-  const strong = wanted.filter((w) => !WEAK.has(w))
-  const last = strong[strong.length - 1]
-  const match = (fuzzy: boolean): Match[] => {
-    const out: Match[] = []
-    if (last === undefined) return out
-    for (const product of products) {
-      if (product === byAsin) continue
-      const s = score(wanted, tokens(product.name), fuzzy)
-      if (s !== null)
-        out.push({ product, head: isHead(last, headOf(product.name), fuzzy), score: s })
-    }
-    return out
-  }
-  // Misspellings only when nothing matches as written: an edit never adds a near-miss product.
-  let scored = match(false)
-  if (scored.length === 0 && byAsin === undefined) scored = match(true)
-  scored.sort(
-    (a, b) => Number(b.head) - Number(a.head) || b.score - a.score || byUsage(a.product, b.product),
-  )
-  const ranked = scored.map((s) => s.product)
-  return (byAsin === undefined ? ranked : [byAsin, ...ranked]).slice(0, limit)
+): { product: Product; full: boolean } | null => {
+  const found = matches(query, products)
+  const best = found.find((m) => m.full) ?? found[0]
+  return best === undefined ? null : { product: best.product, full: best.full }
 }
 
 /**

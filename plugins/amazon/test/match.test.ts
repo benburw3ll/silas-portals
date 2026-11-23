@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { productTerms, rankUsual, type Product } from '../server/match.ts'
+import { bestUsual, productTerms, rankUsual, type Product } from '../server/match.ts'
 
 const product = (asin: string, name: string, times: number, units = times): Product => ({
   asin,
@@ -9,6 +9,7 @@ const product = (asin: string, name: string, times: number, units = times): Prod
   lastAt: '2024-01-01T00:00:00.000Z',
   lastPriceMinor: null,
   currency: null,
+  almBrand: null,
 })
 
 // Invented products.
@@ -75,6 +76,35 @@ describe('rankUsual', () => {
 
   it('puts the product with that ASIN first', () => {
     expect(asins('b000000006')).toEqual([TOMATOES.asin])
+  })
+})
+
+describe('bestUsual (#1132)', () => {
+  const RICE_CAKES = product('B000000031', 'Example Lightly Salted Rice Cakes, 4.9 oz', 6)
+  const CHOCOLATE = product('B000000032', 'Example Milk Chocolate Bar, 3.5 oz', 4)
+  const shelf = [...ALL, RICE_CAKES, CHOCOLATE]
+  const best = (q: string) => {
+    const found = bestUsual(q, shelf)
+    return found === null ? null : [found.product.asin, found.full]
+  }
+
+  it('takes a word that only begins a name word for no full match', () => {
+    expect(best('salt')).toEqual([RICE_CAKES.asin, false])
+    expect(best('choc')).toEqual([CHOCOLATE.asin, false])
+    // The prefix rule still lists it where Silas or the owner chooses.
+    expect(rankUsual('choc', shelf, 5).map((p) => p.asin)).toEqual([CHOCOLATE.asin])
+    // The last word the head of the name: it is that thing.
+    expect(best('choc bar')).toEqual([CHOCOLATE.asin, true])
+    expect(best('rice cake')).toEqual([RICE_CAKES.asin, true])
+    expect(best('cereal')).toBeNull()
+  })
+
+  it('takes an exact word, a plural, a typo and an ASIN for full', () => {
+    expect(best('broccoli')).toEqual([FLORETS.asin, true])
+    expect(best('oat milk')).toEqual([OAT_MILK.asin, true])
+    expect(best('tomato')).toEqual([TOMATOES.asin, true])
+    expect(best('brocolli')).toEqual([FLORETS.asin, true])
+    expect(best('b000000007')).toEqual([PEAS.asin, true])
   })
 })
 

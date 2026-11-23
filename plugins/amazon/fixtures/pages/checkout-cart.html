@@ -1,8 +1,18 @@
-<!-- Hand-written for the checkout tests and the dev app (ADR-0054): the shapes Amazon's add, cart and review pages are known to use; never a real page. Invented products, address and card. -->
+<!-- Hand-written for the checkout tests and the dev app (ADR-0054): the shapes Amazon's add, cart and review pages are known to use (the cart row's data- attributes also serve amazon.cart, #1133); never a real page. Invented products, address and card. -->
 <html>
   <body>
     <form id="activeCartViewForm" action="/gp/cart/view.html">
-      <div class="sc-list-item">Example Oat Drink 1 L</div>
+      <div
+        class="sc-list-item"
+        data-asin="B0EXAMPLE1"
+        data-itemtype="active"
+        data-price="4.99"
+        data-quantity="2"
+        data-producttitle="Example Oat Drink 1 L"
+        data-outofstock="0"
+      >
+        Example Oat Drink 1 L
+      </div>
       <span id="sc-subtotal-label-activecart">Subtotal (2 items):</span
       ><input type="submit" name="proceedToRetailCheckout" value="Proceed to checkout" />
     </form>

@@ -105,7 +105,14 @@ import { adviseFromPhoto, markSuggestionAdded } from './photo.ts'
 import { listReviewAlert, reviewList, weeklyReview } from './review.ts'
 import { tasks } from './schema.ts'
 import { muteKind, updateSettings } from './settings.ts'
-import { addShopItems, removeShopItem, setBought, shoppingList, toShopItem } from './shopping.ts'
+import {
+  addShopItems,
+  openShopCount,
+  removeShopItem,
+  setBought,
+  shoppingList,
+  toShopItem,
+} from './shopping.ts'
 import {
   addTask,
   addTasks,
@@ -273,12 +280,18 @@ export default definePlugin({
     })),
     implement(
       shopBought,
-      async ({ bought, ...ref }, ctx) => toShopItem(await setBought(ctx, ref, bought)),
+      async ({ bought, ...ref }, ctx) => ({
+        ...toShopItem(await setBought(ctx, ref, bought)),
+        left: await openShopCount(ctx),
+      }),
       shopBoughtWords,
     ),
     implement(
       shopRemove,
-      async (ref, ctx) => ({ removed: await removeShopItem(ctx, ref) }),
+      async (ref, ctx) => ({
+        removed: await removeShopItem(ctx, ref),
+        left: await openShopCount(ctx),
+      }),
       shopRemoveWords,
     ),
     implement(shopLookUp, async (_input, ctx) => await lookUpPrices(ctx)),

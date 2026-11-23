@@ -65,6 +65,34 @@ export const STORE_OF_REGION: Readonly<Partial<Record<string, StoreName>>> = Obj
   TR: 'amazon.com.tr',
 })
 
+/**
+ * The local-market stores each Amazon store keeps a cart of its own for (#1131), by the id its
+ * links carry (`almBrandId`, public: base64 of a store's name). Only ids seen on a real page are
+ * named; any other is "your grocery store".
+ */
+export const LOCAL_MARKETS: Readonly<Partial<Record<StoreName, Readonly<Record<string, string>>>>> =
+  Object.freeze({
+    'amazon.com': Object.freeze({
+      QW1hem9uIEZyZXNo: 'Amazon Fresh',
+      VUZHIFdob2xlIEZvb2Rz: 'Whole Foods',
+    }),
+  })
+
+/** What a local-market store with no known name is called. */
+export const UNKNOWN_MARKET = 'your grocery store'
+
+/** A local-market store's name on a store's host ("www.amazon.com"), or UNKNOWN_MARKET. */
+export function localMarketName(host: string, brand: string): string {
+  const store = host
+    .trim()
+    .toLowerCase()
+    .replace(/^www\./, '') as StoreName
+  const known = LOCAL_MARKETS[store]
+  return known !== undefined && Object.hasOwn(known, brand)
+    ? (known[brand] ?? UNKNOWN_MARKET)
+    : UNKNOWN_MARKET
+}
+
 /** The store a language tag's region points to ("en-GB": amazon.co.uk), or null. */
 export function storeOfLanguage(tag: string | undefined): StoreName | null {
   if (tag === undefined || tag === '') return null

@@ -1,0 +1,40 @@
+<!doctype html>
+<!--
+  A guess at a local-market store's own cart with products in it and its controls
+  (/cart/localmarket?almBrandId=…, #1134, #1136). The real shape is UNSEEN: only the empty page
+  was looked at. Its rows are the guessed `div.sc-list-item[data-itemtype="active"]` family of
+  cart-local.html; a test puts them where the ROWS comment is. Around them, the controls no act may
+  press: the store's checkout (`proceedToALMCheckout…`, a link to /alm/checkout), its delivery
+  time ("Reserve a time") and a recommendation's add posting to /cart/add-to-cart/ref=…. Invented
+  products and prices only.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Amazon Fresh Shopping Cart</title>
+  </head>
+  <body>
+    <h1>Amazon Fresh Cart</h1>
+    <div class="sc-list">
+      <!-- ROWS -->
+    </div>
+    <div id="alm-buy-box">
+      <form method="post" action="/cart/localmarket/checkout">
+        <span class="a-button"
+          ><input
+            type="submit"
+            name="proceedToALMCheckout-QW1hem9uIEZyZXNo"
+            value="Checkout Fresh Cart"
+        /></span>
+      </form>
+      <a class="a-link-normal" href="/alm/checkout?almBrandId=QW1hem9uIEZyZXNo">Check out</a>
+      <span class="a-button"><input type="submit" value="Reserve a time" /></span>
+    </div>
+    <div class="a-carousel-container">
+      <form method="post" action="/cart/add-to-cart/ref=sc_rec_atc_1">
+        <input type="hidden" name="items[0.base][asin]" value="B0EXAMPLE8" />
+        <input type="submit" name="submit.addToCart" value="Add to cart" />
+      </form>
+    </div>
+  </body>
+</html>

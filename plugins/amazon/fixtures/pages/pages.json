@@ -18,6 +18,7 @@
   "https://www.amazon.com/dp/B0EXSTAND1": "product.html",
   "https://www.amazon.com/gp/aws/cart/add.html": "checkout-add.html",
   "https://www.amazon.com/gp/cart/view.html": "checkout-cart.html",
+  "https://www.amazon.com/cart/localmarket": "cart-local-empty.html",
   "https://www.amazon.com/gp/buy/spc/handlers/display.html": "checkout-review.html",
   "https://www.amazon.com/gp/buy/thankyou/handlers/display.html": "checkout-placed.html"
 }

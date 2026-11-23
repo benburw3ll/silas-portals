@@ -4,8 +4,8 @@
   draws it (ADR-0052), with grocery cards only: grid cards whose `div.brand-info-box` (the store's
   logo) comes LAST in the card's `div.a-box-group`, after the shipment, and whose first status
   line names a delivery service, not where the order stands.
-    11. product links (/dp/…?almBrandId…); a "2" badge, a "0.5" badge (a thing sold by weight)
-        and no badge
+    11. product links (/dp/…?almBrandId=…&fpw=alm, the id Amazon Fresh's public one, #1131); a
+        "2" badge, a "0.5" badge (a thing sold by weight) and no badge
     12. a same-day service's storefront links only (ingressAction…): one with its ingressAsin,
         one with none (that product is left out, the card is kept)
     13. storefront links with no ingressAsin at all: the card is kept with no product, and its
@@ -88,7 +88,7 @@
                                 <div class="product-grid-image">
                                   <a
                                     class="a-link-normal"
-                                    href="/dp/B0EXAPPLE1?almBrandId=example&amp;ref=example&amp;fpw=alm"
+                                    href="/dp/B0EXAPPLE1?almBrandId=QW1hem9uIEZyZXNo&amp;ref=example&amp;fpw=alm"
                                     ><img
                                       src="https://m.media-amazon.com/images/I/71exApple01._AC_SY90_.jpg"
                                       alt="Example Apples, 6 Pack"
@@ -100,7 +100,7 @@
                                 <div class="product-grid-image">
                                   <a
                                     class="a-link-normal"
-                                    href="/dp/B0EXBANAN1?almBrandId=example&amp;ref=example&amp;fpw=alm"
+                                    href="/dp/B0EXBANAN1?almBrandId=QW1hem9uIEZyZXNo&amp;ref=example&amp;fpw=alm"
                                     ><img
                                       src="https://m.media-amazon.com/images/I/71exBanan01._AC_SY90_.jpg"
                                       alt="Example Bananas, by weight"
@@ -112,7 +112,7 @@
                                 <div class="product-grid-image">
                                   <a
                                     class="a-link-normal"
-                                    href="/dp/B0EXMILK01?almBrandId=example&amp;ref=example&amp;fpw=alm"
+                                    href="/dp/B0EXMILK01?almBrandId=QW1hem9uIEZyZXNo&amp;ref=example&amp;fpw=alm"
                                     ><img
                                       src="https://m.media-amazon.com/images/I/71exMilk001._AC_SY90_.jpg"
                                       alt="Example Oat Milk 1 L"

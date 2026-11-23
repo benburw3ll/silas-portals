@@ -30,6 +30,7 @@ import {
   inArray,
   lt,
   max,
+  ne,
   min,
   sql,
   sum,
@@ -52,6 +53,7 @@ import {
   checkoutUsual,
   checkoutUsualView,
   basketSet,
+  cart as cartAction,
   delivered,
   imported,
   importOrders,
@@ -69,14 +71,28 @@ import {
   wishDrop,
   wishes,
   wishPick,
+  LOCAL_UNIT_LIMIT,
+  type AmazonCart,
   type Basket,
   type BasketLine,
+  type InCart,
+  type Missing,
   type OrderLine,
   type Usual,
   type Wish,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { amazonHost, CART_LIMIT, cartUrl, currencyOf, productUrl } from './cart.ts'
+import {
+  amazonHost,
+  CART_LIMIT,
+  cartUrl,
+  currencyOf,
+  localLinks,
+  mainCartUrl,
+  productUrl,
+  type LocalLinks,
+} from './cart.ts'
+import { readCarts, type CartsRead } from './carts.ts'
 import {
   buyNow,
   cancelCheckout,
@@ -92,7 +108,8 @@ import { parseOrderCsv, type ParseResult } from './csv.ts'
 import { amazonGlance } from './glance.ts'
 import { historyView, readHistory, type HistoryView } from './history.ts'
 import { lineWrites } from './lines.ts'
-import { productTerms, rankUsual, type Product } from './match.ts'
+import { fillLocal, type Compared } from './local-cart.ts'
+import { bestUsual, productTerms, rankUsual, type Product } from './match.ts'
 import {
   arrivingCount,
   arrivingOn,
@@ -111,7 +128,7 @@ import { minorDigits } from './pages.ts'
 import { priceChanges, readPrices, risesOn } from './prices.ts'
 import type { FetchPicture } from './pictures.ts'
 import { readProducts } from './product-page.ts'
-import { sourceView, STOP_TEXT, type SourceView } from './reading.ts'
+import { linkState, sourceView, STOP_TEXT, type SourceView } from './reading.ts'
 import { basket as basketRows, lines, orders as orderRows, wishes as wishRows } from './schema.ts'
 import {
   aggregate,
@@ -196,6 +213,7 @@ const lineOf = (
           image: null,
           priceNow: null,
           lowest: null,
+          store: null,
         }
       : toUsual(shop, p)
   const pick = picked.get(r.asin)
@@ -239,11 +257,17 @@ const basketView = async (ctx: PluginContext, shop: Shop): Promise<Basket> => {
       r.state === 'sent' && r.sentAt !== null && (at === null || r.sentAt > at) ? r.sentAt : at,
     null,
   )
+  // The links exist only once the owner confirmed: the confirm is the one gate (#1019). The add
+  // page fills the main store's cart only; a local-market store's lines get its own (#1135).
+  const local = localLinks(shop.host, sent)
   return {
     lines: out,
     units: out.reduce((n, l) => n + l.quantity, 0),
-    // The link exists only once the owner confirmed: the confirm is the one gate (#1019).
-    cartUrl: sent.length === 0 ? null : cartUrl(shop.host, sent),
+    cartUrl: cartUrl(
+      shop.host,
+      sent.filter((l) => l.store === null),
+    ),
+    ...(local.length === 0 ? {} : { localLinks: local }),
     estimate: estimateOf(out.filter((l) => l.state !== 'sent')),
     sentAt,
     ...(await currentCheckout(ctx).then((c) => (c === null ? {} : { checkout: c }))),
@@ -299,55 +323,213 @@ const basketPut = (
 }
 
 /**
- * The one gate (#1019): Amazon's add-to-cart link for the lines not yet sent (at most
- * CART_LIMIT), and those lines marked sent. Nothing is bought: the link opens Amazon's own page.
+ * What the confirm says with acting off (#1135): the owner's switch in the extension, and where
+ * the body opens it.
+ */
+export const howToAct = (host: string): string =>
+  `To let Silas fill the cart next time, turn on “Let Silas click and type on this site” for ${host.replace(/^www\./, '')} in the Silas extension: the Checkout line in the Amazon portal’s Connection tab opens it.`
+
+/**
+ * The one gate (#1019): the lines not yet sent (at most CART_LIMIT) marked sent, with Amazon's
+ * add-to-cart link for the main store's lines and, for a local-market store's lines, which the
+ * add page can't reach, that store's own links (#1135). Nothing is bought: each link opens
+ * Amazon's own page, where the owner presses Add to cart. With acting on, the main lines go to
+ * checkout (ADR-0054) and then the local-market lines into their stores' own carts (#1134): those
+ * are sent only once the cart read back holds them in full (#1136); the rest wait, with why.
  */
 const confirmBasket = async (
   ctx: PluginContext,
   shop: Shop,
-  via: 'widget' | 'silas' | 'telegram' = 'silas',
+  via: 'widget' | 'silas' | 'telegram',
+  deps: { writeSkeleton: WriteSkeleton },
 ) => {
   const before = await basketView(ctx, shop)
   const waiting = before.lines.filter((l) => l.state !== 'sent').slice(0, CART_LIMIT)
-  const link = cartUrl(shop.host, waiting)
-  if (link === null) {
+  if (waiting.length === 0) {
     throw new ActionError('nothing_to_confirm', 'Nothing in the cart waits for a confirm.', 409)
   }
+  const main = waiting.filter((l) => l.store === null)
+  const locals = waiting.flatMap((l) => (l.store === null ? [] : [{ ...l, store: l.store }]))
+  const link = cartUrl(shop.host, main)
+  const local = localLinks(shop.host, waiting)
+  const browser = await linkState(ctx)
+  const acting = browser.acting.includes(shop.host)
+  const filling = acting && locals.length > 0
   const at = ctx.now().toISOString()
-  await ctx.db
-    .update(basketRows)
-    .set({ state: 'sent', sentAt: at, updatedAt: at })
-    .where(
-      inArray(
-        basketRows.asin,
-        waiting.map((l) => l.asin),
-      ),
-    )
+  // With acting on, a local-market line waits for its cart's read-back to be sent.
+  const sentNow = filling ? main : waiting
+  if (sentNow.length > 0) {
+    await ctx.db
+      .update(basketRows)
+      .set({ state: 'sent', sentAt: at, updatedAt: at })
+      .where(
+        inArray(
+          basketRows.asin,
+          sentNow.map((l) => l.asin),
+        ),
+      )
+  }
   ctx.log.info({ lines: waiting.length }, 'cart confirmed')
   await basketWritten(ctx, shop)
   const units = waiting.reduce((n, l) => n + l.quantity, 0)
   const estimate = estimateOf(waiting)
-  // With acting on for the store (ADR-0054), Silas fills the cart and takes it to checkout; the
-  // owner then presses Buy now, Edit or Cancel. With it off, the link is the owner's, as before.
-  const checkout = await startCheckout(ctx, {
-    host: shop.host,
-    addUrl: link,
-    units,
-    estimate,
-    currency: currencyOf(shop.host),
-  })
+  // With acting on for the store (ADR-0054), Silas fills the main cart and takes it to checkout;
+  // the owner then presses Buy now, Edit or Cancel. With it off, the links are the owner's.
+  const checkout =
+    link === null
+      ? null
+      : await startCheckout(ctx, {
+          host: shop.host,
+          addUrl: link,
+          units: main.reduce((n, l) => n + l.quantity, 0),
+          estimate: estimateOf(main),
+          currency: currencyOf(shop.host),
+        })
   // The Telegram message with the same buttons answers a confirm from the chat, never the body's.
   if (checkout !== null && via !== 'widget') {
     await ctx.alerts.raise(checkoutReady, String(checkout.id), readyMessage(checkout))
   }
   if (checkout !== null) await emitUpdated(ctx)
+  // Then the local-market lines, into their stores' own carts: never a checkout (#1134), each
+  // store's cart read back and its lines settled as it ends (#1136).
+  const sent = new Set(sentNow.map((l) => l.asin))
+  const settle = async (done: Compared) => {
+    const stamp = ctx.now().toISOString()
+    const writes: BatchItem<'sqlite'>[] = []
+    for (const a of done.sent) sent.add(a)
+    if (done.sent.length > 0) {
+      writes.push(
+        ctx.db
+          .update(basketRows)
+          .set({ state: 'sent', sentAt: at, updatedAt: stamp })
+          .where(inArray(basketRows.asin, done.sent)),
+      )
+    }
+    // A line the cart holds fewer of waits for the rest only, so the next confirm doesn't double it.
+    for (const [asin, left] of done.fewer) {
+      writes.push(
+        ctx.db
+          .update(basketRows)
+          .set({ quantity: left, updatedAt: stamp })
+          .where(and(eq(basketRows.asin, asin), ne(basketRows.state, 'sent'))),
+      )
+    }
+    if (writes.length > 0) await ctx.db.batch(writes as Batch)
+  }
+  const filled = filling
+    ? await fillLocal(ctx, shop, locals, {
+        drawn: browser.drawn.includes(shop.host),
+        writeSkeleton: deps.writeSkeleton,
+        settle,
+      })
+    : null
+  if (filled !== null) await basketWritten(ctx, shop)
+  const ended = filled?.filled.ended ?? null
   return {
     cartUrl: link,
-    lines: waiting.map((l) => ({ ...l, state: 'sent' as const })),
+    localLinks: local,
+    lines: waiting.map((l) => (sent.has(l.asin) ? { ...l, state: 'sent' as const } : l)),
     units,
     estimate,
+    acting,
+    ...(acting ? {} : { howToAct: howToAct(shop.host) }),
     ...(checkout === null ? {} : { checkout }),
+    ...(filled === null ? {} : { inCart: filled.inCart, missing: filled.missing }),
+    ...(ended === null ? {} : { note: STOP_TEXT[ended] }),
   }
+}
+
+/** A local-market store's links in words (#1135): what the owner presses, and where. */
+const localText = (groups: readonly LocalLinks[]): string[] =>
+  groups.flatMap((g) => [
+    `${g.store.name}: on each product's page, press Add to cart in its ${g.store.name} box.`,
+    ...g.products.map((p) => `${String(p.quantity)}x ${p.name}: ${p.url}`),
+    `Your ${g.store.name} cart: ${g.cartUrl}`,
+  ])
+
+/** Why a line isn't in its store's cart in full, in a few words. */
+const missingWords = (m: Missing, confirmed: number): string => {
+  switch (m.why) {
+    case 'fewer':
+      return `${String(m.inCart ?? 0)} of ${String(confirmed)} in the cart`
+    case 'out-of-stock':
+      return 'out of stock'
+    case 'not-on-store':
+      return 'not sold there now'
+    case 'over-limit':
+      return `over the ${String(LOCAL_UNIT_LIMIT)} items one confirm puts in`
+    case 'not-read':
+      return "not known: the cart wasn't read"
+    case 'not-added':
+      return 'not added'
+  }
+}
+
+/**
+ * With acting on (#1134, #1136): each local-market store's cart as read back, in one line ("In
+ * your Amazon Fresh cart: 3 items, $12.34 · 1 not added: Example Peas") with its link, then what
+ * isn't in it with its product's page there for the owner's own press; a cart not read says so.
+ */
+const filledText = (
+  groups: readonly LocalLinks[],
+  inCart: readonly InCart[],
+  missing: readonly Missing[],
+): string[] =>
+  groups.flatMap((g) => {
+    const gone = g.products.flatMap((p) => {
+      const m = missing.find((x) => x.asin === p.asin)
+      return m === undefined ? [] : [{ p, words: missingWords(m, p.quantity) }]
+    })
+    const read = inCart.find((c) => c.store.brand === g.store.brand)
+    const names = gone.map(({ p }) => p.name).join(', ')
+    const tail = gone.length === 0 ? '' : ` · ${String(gone.length)} not added: ${names}`
+    const head =
+      read === undefined
+        ? `Your ${g.store.name} cart: ${g.cartUrl}`
+        : `In your ${g.store.name} cart: ${cartSum(read)}${tail}. ${read.link}`
+    return [head, ...gone.map(({ p, words }) => `${p.name} (${words}): ${p.url}`)]
+  })
+
+/** "3 items, $12.34": what a read cart holds, and its subtotal when known. */
+const cartSum = (c: InCart): string => {
+  const n = c.lines.reduce((sum, l) => sum + l.quantity, 0)
+  return `${plural(n, 'item', 'items')}${c.subtotal === null ? '' : `, ${moneyText(c.subtotal)}`}`
+}
+
+/**
+ * /amazon confirm's answer (#1135): the checkout's line when Silas reached one, else the add
+ * page's link and what the owner presses there; each local-market store's links, or with acting
+ * on its cart as read back and what isn't in it (#1136), and that nothing was ordered; and, with
+ * acting off, how to let Silas fill the cart. No link is said to add anything by itself.
+ */
+export function confirmText(sent: {
+  cartUrl: string | null
+  localLinks: readonly LocalLinks[]
+  units: number
+  howToAct?: string
+  checkout?: { line: string }
+  inCart?: readonly InCart[]
+  missing?: readonly Missing[]
+  note?: string
+}): string {
+  const head =
+    sent.checkout === undefined
+      ? `**Amazon:** Confirmed ${plural(sent.units, 'item', 'items')}.`
+      : `**Amazon:** ${sent.checkout.line}`
+  return [
+    head,
+    ...(sent.checkout === undefined && sent.cartUrl !== null
+      ? [`Amazon's add page shows them: press Add to cart there. ${sent.cartUrl}`]
+      : []),
+    ...(sent.missing === undefined
+      ? localText(sent.localLinks)
+      : [
+          ...filledText(sent.localLinks, sent.inCart ?? [], sent.missing),
+          'Nothing was ordered: it waits in your cart on Amazon.',
+        ]),
+    ...(sent.note === undefined ? [] : [sent.note]),
+    ...(sent.howToAct === undefined ? [] : [sent.howToAct]),
+  ].join('\n')
 }
 
 /** After a press in the body: the Telegram message, if one was sent, says what happened. */
@@ -476,21 +658,29 @@ const toOrderLine = (
 
 // --- Shopping (#1019) -----------------------------------------------------------------------
 
-/** The product the owner's words mean among what they bought: an ASIN as it is, else the best match. */
-const matchWant = (shop: Shop, raw: string): { product: Product; query: string | null } | null => {
+/**
+ * The product the owner's words mean among what they bought: an ASIN as it is, else the best
+ * match (bestUsual). `full` is false for a match that holds only because a word begins a word of
+ * its name ("salt" and salted rice cakes, #1132): never carted as the owner's usual.
+ */
+const matchWant = (
+  shop: Shop,
+  raw: string,
+): { product: Product; query: string | null; full: boolean } | null => {
   const words = raw.trim()
   const asin = words.toUpperCase()
   const exact = Asin.safeParse(asin).success ? shop.bought.get(asin) : undefined
-  if (exact !== undefined) return { product: exact, query: null }
-  const product = words === '' ? undefined : rankUsual(words, shop.products, 1)[0]
-  return product === undefined ? null : { product, query: words }
+  if (exact !== undefined) return { product: exact, query: null, full: true }
+  const best = words === '' ? null : bestUsual(words, shop.products)
+  return best === null ? null : { ...best, query: words }
 }
 
 type ShopInput = z.output<typeof shopAction.input>['items']
 
 /**
  * What the owner asked for, shopped: a thing bought before goes into the cart as proposed (your
- * usual); anything else becomes a wish and one search of the store, one at a time.
+ * usual); anything else becomes a wish and one search of the store, one at a time. Words that
+ * only begin a word of something bought ("salt", #1132) are a thing never bought: a wish.
  */
 const shopFor = async (
   ctx: PluginContext,
@@ -506,7 +696,7 @@ const shopFor = async (
   const asked: (typeof wishRows.$inferInsert)[] = []
   for (const item of items) {
     const found = matchWant(shop, item.query)
-    if (found !== null) {
+    if (found?.full === true) {
       const usual = toUsual(shop, found.product)
       const query = found.query ?? item.query.trim()
       carted.push({
@@ -731,8 +921,22 @@ const cartReply = async (ctx: PluginContext, lead: string): Promise<CommandReply
     )
     buttons.push([{ text: 'Confirm and open', command: '/amazon confirm' }])
   }
+  // With acting on, Silas pressed Add to cart itself: the carts, never another press (#1134).
+  const acting = (await linkState(ctx)).acting.includes(shop.host)
   if (sent.length > 0 && view.cartUrl !== null) {
-    text.push(`Sent to Amazon: finish the order there. ${view.cartUrl}`)
+    text.push(
+      acting
+        ? `Sent: in your Amazon cart. ${mainCartUrl(shop.host)}`
+        : `Sent: Amazon's add page shows them; press Add to cart there. ${view.cartUrl}`,
+    )
+  }
+  if (sent.length > 0) {
+    const groups = view.localLinks ?? []
+    text.push(
+      ...(acting
+        ? groups.map((g) => `In your ${g.store.name} cart: ${g.cartUrl}`)
+        : localText(groups)),
+    )
   }
   for (const w of open) {
     if (w.state === 'looking') {
@@ -765,12 +969,48 @@ const cartReply = async (ctx: PluginContext, lead: string): Promise<CommandReply
   return { text: text.join('\n'), ...(buttons.length > 0 ? { buttons } : {}) }
 }
 
-/** /amazon, /amazon shop <things>, /amazon confirm, /amazon pick <id> <asin>, /amazon drop <id>, /amazon clear. */
+/** A cart's name in words: its local-market store's, or "Amazon" for the main one. */
+const cartName = (c: AmazonCart): string => c.store?.name ?? 'Amazon'
+
+/**
+ * /amazon cart (#1133): each of the owner's carts on Amazon by name, one line per product with
+ * its quantity and price, then its subtotal and its link; the note when one wasn't read.
+ */
+export function cartsText(read: CartsRead): string {
+  if (read.carts.length === 0) return `**Amazon:** ${read.note ?? 'No cart was read.'}`
+  const text: string[] = ['**Amazon:** Your carts on Amazon now:']
+  for (const c of read.carts) {
+    if (c.state !== 'items') {
+      text.push(`${cartName(c)} cart: ${c.state === 'empty' ? 'empty' : 'not read'}. ${c.link}`)
+      continue
+    }
+    const shown = c.lines.slice(0, COMMAND_LINES)
+    const more = c.lines.length - shown.length
+    text.push(
+      `${cartName(c)} cart:`,
+      ...shown.map(
+        (l) =>
+          `${String(l.quantity)}x ${l.name}${l.price === null ? '' : ` · ${moneyText(l.price)}`}${l.inStock ? '' : ' · out of stock'}`,
+      ),
+      ...(more > 0 ? [`and ${plural(more, 'more product', 'more products')}.`] : []),
+      `${c.subtotal === null ? 'Subtotal not shown' : `Subtotal ${moneyText(c.subtotal)}`}: ${c.link}`,
+    )
+  }
+  if (read.note !== null) text.push(read.note)
+  return text.join('\n')
+}
+
+/** /amazon, /amazon cart, /amazon shop <things>, /amazon confirm, /amazon pick <id> <asin>, /amazon drop <id>, /amazon clear. */
 const commandReply =
-  (fetchPicture: FetchPicture) =>
+  (fetchPicture: FetchPicture, writeSkeleton: WriteSkeleton) =>
   async (arg: string, ctx: PluginContext): Promise<CommandReply> => {
     const [verb = '', ...rest] = arg.trim().split(/\s+/)
     switch (verb.toLowerCase()) {
+      case 'cart':
+      case 'carts':
+        return {
+          text: cartsText(await readCarts(ctx, await loadShop(ctx), 'all', { writeSkeleton })),
+        }
       case 'shop': {
         const things = rest
           .join(' ')
@@ -794,14 +1034,11 @@ const commandReply =
       }
       case 'confirm': {
         try {
-          const sent = await confirmBasket(ctx, await loadShop(ctx), 'telegram')
-          if (sent.checkout !== undefined) {
-            // The message with Buy now, Edit and Cancel follows as its own.
-            return { text: `**Amazon:** ${sent.checkout.line}` }
-          }
-          return {
-            text: `**Amazon:** Sent ${plural(sent.units, 'item', 'items')} to Amazon's cart page. Finish the order there: ${sent.cartUrl}`,
-          }
+          const sent = await confirmBasket(ctx, await loadShop(ctx), 'telegram', {
+            writeSkeleton,
+          })
+          // With a checkout, the message with Buy now, Edit and Cancel follows as its own.
+          return { text: confirmText(sent) }
         } catch (err) {
           if (err instanceof ActionError) return { text: `**Amazon:** ${err.message}` }
           throw err
@@ -1136,16 +1373,28 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
 
       implement(basket, async (_input, ctx) => basketView(ctx, await loadShop(ctx))),
 
+      // The owner's own carts on Amazon, read from their pages (#1133): read only.
+      implement(cartAction, async ({ which }, ctx) =>
+        readCarts(ctx, await loadShop(ctx), which, { writeSkeleton }),
+      ),
+
       implement(basketAdd, async ({ items }, ctx) => {
         const shop = await loadShop(ctx)
         if (shop.rows.length === 0) throw new NotSetUpError(IMPORT_STEP)
         const matched: BasketLine[] = []
         const unmatched: string[] = []
+        const closest: { query: string; name: string; asin: string }[] = []
         const adds = new Map<string, Parameters<typeof basketPut>[1]>()
         for (const want of items) {
           const found = matchWant(shop, want.query)
           if (found === null) {
             unmatched.push(want.query)
+            continue
+          }
+          // Words that only begin a word of it (#1132): not carted; Silas can ask about it.
+          if (!found.full) {
+            unmatched.push(want.query)
+            closest.push({ query: want.query, name: found.product.name, asin: found.product.asin })
             continue
           }
           const { product, query } = found
@@ -1170,13 +1419,14 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
             price: usual.lastPrice,
           })
         }
+        const near = closest.length === 0 ? {} : { closest }
         if (adds.size === 0)
-          return { lines: matched, unmatched, basket: await basketView(ctx, shop) }
+          return { lines: matched, unmatched, ...near, basket: await basketView(ctx, shop) }
         // One upsert per product: a product already in the basket adds to its amount, up to 99,
         // and keeps the words it came from unless these are newer words.
         const writes: BatchItem<'sqlite'>[] = [...adds.values()].map((a) => basketPut(ctx, a))
         await ctx.db.batch(writes as Batch)
-        return { lines: matched, unmatched, basket: await basketWritten(ctx, shop) }
+        return { lines: matched, unmatched, ...near, basket: await basketWritten(ctx, shop) }
       }),
 
       implement(
@@ -1267,7 +1517,7 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
       ),
 
       implement(basketConfirm, async (input, ctx) =>
-        confirmBasket(ctx, await loadShop(ctx), input.via),
+        confirmBasket(ctx, await loadShop(ctx), input.via, { writeSkeleton }),
       ),
       // The owner's own presses (ADR-0054): none is a tool, none is automatable.
       implement(checkoutBuy, async ({ id }, ctx) => settled(ctx, await buyNow(ctx, id))),
@@ -1334,8 +1584,10 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
       defineCommand({
         command: 'amazon',
         description:
-          'What arrives, the Amazon cart and its confirm; "/amazon shop oat drink, phone stand" shops for things.',
-        run: commandReply(fetchPicture),
+          'What arrives, the Amazon cart and its confirm; "/amazon cart" reads your carts on Amazon; "/amazon shop oat drink, phone stand" shops for things.',
+        // The confirm runs the checkout's act and the local-market acts, as amazon.basketConfirm.
+        timeoutMs: basketConfirm.timeoutMs,
+        run: commandReply(fetchPicture, writeSkeleton),
       }),
     ],
     migrations: new URL('../migrations/', import.meta.url),

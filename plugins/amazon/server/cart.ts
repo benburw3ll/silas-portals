@@ -57,6 +57,66 @@ export const ordersHost = (websites: readonly (string | null)[]): string | null 
 export const productUrl = (host: string, asin: string): string =>
   `https://${safeHost(host)}/dp/${encodeURIComponent(asin)}`
 
+/**
+ * A local-market store's id as its links carry it (`almBrandId`, #1131), once URL-decoded: base64
+ * letters and a few signs, 4 to 40 of them. Anything else is not kept.
+ */
+const ALM_BRAND = /^[A-Za-z0-9+/=_-]{4,40}$/
+export const isAlmBrand = (value: string): boolean => ALM_BRAND.test(value)
+
+/**
+ * A local-market store's own cart on that store (Amazon Fresh's, Whole Foods'): the add-to-cart
+ * form never reaches it (#1131). The brand is URL-encoded; the host is an allowed one.
+ */
+export const localCartUrl = (host: string, brand: string): string =>
+  `https://${safeHost(host)}/cart/localmarket?almBrandId=${encodeURIComponent(brand)}`
+
+/** The store's main cart (#1133): what the add-to-cart form fills. */
+export const mainCartUrl = (host: string): string => `https://${safeHost(host)}/gp/cart/view.html`
+
+/** A product's page on that store, as the local-market store sells it. */
+export const localProductUrl = (host: string, asin: string, brand: string): string =>
+  `https://${safeHost(host)}/dp/${encodeURIComponent(asin)}?almBrandId=${encodeURIComponent(brand)}&fpw=alm`
+
+/** A local-market store's confirmed lines, with that store's own links (#1135). */
+export interface LocalLinks {
+  store: { brand: string; name: string }
+  cartUrl: string
+  products: { asin: string; name: string; quantity: number; url: string }[]
+}
+
+/**
+ * The lines of local-market stores, by store in the order first seen, each with that store's own
+ * cart and its products' pages there: the add-to-cart form never reaches those carts. A line of
+ * the main store (no store) has none.
+ */
+export const localLinks = (
+  host: string,
+  lines: readonly {
+    asin: string
+    name: string
+    quantity: number
+    store: { brand: string; name: string } | null
+  }[],
+): LocalLinks[] => {
+  const by = new Map<string, LocalLinks>()
+  for (const l of lines) {
+    if (l.store === null) continue
+    let group = by.get(l.store.brand)
+    if (group === undefined) {
+      group = { store: l.store, cartUrl: localCartUrl(host, l.store.brand), products: [] }
+      by.set(l.store.brand, group)
+    }
+    group.products.push({
+      asin: l.asin,
+      name: l.name,
+      quantity: l.quantity,
+      url: localProductUrl(host, l.asin, l.store.brand),
+    })
+  }
+  return [...by.values()]
+}
+
 /** An order id as Amazon writes them ("111-2223334-4445556", "D01-…"). */
 const ORDER_ID = /^[A-Za-z0-9][A-Za-z0-9-]{4,39}$/
 
