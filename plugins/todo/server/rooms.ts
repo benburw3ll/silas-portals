@@ -1,7 +1,7 @@
 // Rooms (ADR-0055, point 8, #1097): where a task is, beside its category. The owner types the list
 // once (todo.setRooms, the body's set-up step, or Silas); nothing makes a room but that list.
 // - Each room's numbers are read, never stored: its open tasks, what was done in it lately, the
-//   day one was last done, and its quiet days, counted from the later of that day and the day
+//   day one was last done, its kept photos (ADR-0057) and its quiet days, counted from the later of that day and the day
 //   the room was set up. Quiet is quietDays >= the owner's roomQuietDays.
 // - The cue (todo.quietRoom) is a master nudge that ships off. The daily job starts it for one
 //   room a day at most, the quietest, and each room once per quiet spell: cuedAt marks it, and
@@ -12,7 +12,8 @@ import { and, eq, gte, inArray, isNotNull, max, sql } from 'drizzle-orm'
 import { randomUUIDv7 } from 'node:crypto'
 import { ROOM_DONE_DAYS, type Room } from '../contract.ts'
 import { areaKey } from '../quick.ts'
-import { rooms, tasks } from './schema.ts'
+import { photoCounts } from './room-photos.ts'
+import { roomPhotos, rooms, suggestions, tasks } from './schema.ts'
 import { getSettings } from './settings.ts'
 import { daysBetween } from './smarts-util.ts'
 import { allRooms, changed, findRoomIn, unknownRoom, type RoomRow } from './store.ts'
@@ -26,13 +27,16 @@ interface Stats {
   doneLately: number
   /** When a task in it was last done; null when none ever was. */
   lastDoneAt: string | null
+  /** Its kept photos (ADR-0057), and the owner day of the newest. */
+  photos: number
+  lastPhotoDay: string | null
 }
 
-/** Each room's counts from its tasks: three small grouped or bounded queries. */
+/** Each room's counts from its tasks and photos: four small grouped or bounded queries. */
 async function roomStats(ctx: PluginContext, today: string): Promise<Map<string, Stats>> {
   const inRoom = isNotNull(tasks.roomId)
   const from = addDays(today, -(ROOM_DONE_DAYS - 1))
-  const [open, last, recent] = await Promise.all([
+  const [open, last, recent, photos] = await Promise.all([
     ctx.db
       .select({ roomId: tasks.roomId, n: sql<number>`count(*)` })
       .from(tasks)
@@ -54,12 +58,13 @@ async function roomStats(ctx: PluginContext, today: string): Promise<Map<string,
           gte(tasks.doneAt, `${addDays(from, -1)}T00:00:00.000Z`),
         ),
       ),
+    photoCounts(ctx),
   ])
   const out = new Map<string, Stats>()
   const of = (id: string) => {
     const found = out.get(id)
     if (found !== undefined) return found
-    const fresh: Stats = { open: 0, doneLately: 0, lastDoneAt: null }
+    const fresh: Stats = { open: 0, doneLately: 0, lastDoneAt: null, photos: 0, lastPhotoDay: null }
     out.set(id, fresh)
     return fresh
   }
@@ -69,6 +74,7 @@ async function roomStats(ctx: PluginContext, today: string): Promise<Map<string,
     if (r.roomId === null || r.doneAt === null) continue
     if (ctx.dayOf(new Date(r.doneAt)) >= from) of(r.roomId).doneLately += 1
   }
+  for (const [roomId, p] of photos) Object.assign(of(roomId), p)
   return out
 }
 
@@ -94,6 +100,8 @@ function toRoom(
     lastDoneDay,
     quietDays,
     quiet: quietDays >= quietAfter,
+    photos: stats?.photos ?? 0,
+    lastPhotoDay: stats?.lastPhotoDay ?? null,
   }
 }
 
@@ -121,7 +129,7 @@ const cleanName = (name: string) => name.replace(/\s+/g, ' ').trim()
 /**
  * todo.setRooms: the whole list, in order. A name that is a room already (case and spacing
  * ignored) keeps its id and tasks, and takes the new spelling; a new one is added; a room left
- * out is removed and its tasks stay, in no room. A name twice is one room. One batch.
+ * out is removed and its tasks and photos stay, in no room. A name twice is one room. One batch.
  */
 export async function setRooms(ctx: PluginContext, names: readonly string[]): Promise<Room[]> {
   const list: string[] = []
@@ -160,6 +168,13 @@ export async function setRooms(ctx: PluginContext, names: readonly string[]): Pr
             .update(tasks)
             .set({ roomId: null, updatedAt: at })
             .where(inArray(tasks.roomId, gone)),
+          // Its photos stay, in no room, as its tasks do; so do the lists made of them.
+          ctx.db
+            .update(roomPhotos)
+            .set({ roomId: null, updatedAt: at })
+            .where(inArray(roomPhotos.roomId, gone)),
+          // A list's updated_at says when it was last worked on (SUGGESTION_OPEN_HOURS): left.
+          ctx.db.update(suggestions).set({ roomId: null }).where(inArray(suggestions.roomId, gone)),
           ctx.db.delete(rooms).where(inArray(rooms.id, gone)),
         ]
   const [first, ...rest] = [...writes, ...removals]

@@ -3,14 +3,17 @@ import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { PhotoAdvice } from '../contract.ts'
-import { adviseFromPhoto, markSuggestionAdded, suggestionById } from '../server/photo.ts'
-import { areas, suggestions } from '../server/schema.ts'
+import { photoToList } from '../server/photo.ts'
+import { areas, roomPhotos, suggestions } from '../server/schema.ts'
+import { markSuggestionAdded, suggestionById, toAdvice } from '../server/suggestions.ts'
+import { base64, png } from './synthetic-image.ts'
 
 const MIGRATIONS = new URL('../migrations/', import.meta.url)
 const NOW = new Date('2026-03-10T09:00:00.000Z')
 const LATER = new Date('2026-03-10T09:30:00.000Z')
-// Synthetic bytes standing in for a photo.
-const IMAGE = Buffer.from('synthetic photo bytes').toString('base64')
+// A synthetic picture standing in for a photo.
+const PHOTO = png(4, 3)
+const IMAGE = base64(PHOTO)
 
 const reply = {
   summary: '  A kitchen counter with dishes\nand a stack of mail. ',
@@ -42,31 +45,33 @@ function setup() {
 }
 
 describe('todo photo advice', () => {
-  it('maps the reply to area ids, cuts it to the contract and keeps it, never the photo', async () => {
-    const { ctx, db, asked, lines } = setup()
+  it('keeps the photo, maps the reply to area ids, cuts it to the contract and numbers it', async () => {
+    const { ctx, db, asked, lines, blobs } = setup()
     const at = NOW.toISOString()
     await db.insert(areas).values([
       { id: 'a-home', name: 'Home', color: 'green', sort: 0, createdAt: at, updatedAt: at },
       { id: 'a-desk', name: 'Desk', color: 'blue', sort: 1, createdAt: at, updatedAt: at },
     ])
 
-    const advice = PhotoAdvice.parse(
-      await adviseFromPhoto(ctx, {
-        image: IMAGE,
-        mediaType: 'image/jpeg',
-        question: 'Where do I start?',
-        source: 'telegram',
-      }),
-    )
+    const out = await photoToList(ctx, {
+      data: PHOTO,
+      question: 'Where do I start?',
+      source: 'telegram',
+      roomId: null,
+    })
+    const advice = PhotoAdvice.parse(out.advice)
     expect(advice).toMatchObject({
       at,
       summary: 'A kitchen counter with dishes and a stack of mail.',
       tips: ['Start with the sink.', 'Keep a bin by the door.', 'Three.'],
       tasks: [
-        { title: 'Clear the sink counter', minutes: 8, areaId: 'a-home' },
-        { title: 'Sort the mail', minutes: 240, areaId: 'a-desk' },
-        { title: 'Wipe the table', minutes: 10, areaId: null },
+        { n: 1, title: 'Clear the sink counter', minutes: 8, areaId: 'a-home' },
+        { n: 2, title: 'Sort the mail', minutes: 240, areaId: 'a-desk' },
+        { n: 3, title: 'Wipe the table', minutes: 10, areaId: null },
       ],
+      photoId: out.photo.id,
+      roomId: null,
+      addedAt: null,
     })
 
     // One Haiku call: the photo first, then the area names and the question as data.
@@ -78,13 +83,18 @@ describe('todo photo advice', () => {
     })
     const content = asked[0]?.messages[0]?.content
     const parts = typeof content === 'string' || content === undefined ? [] : content
-    expect(parts[0]).toEqual({ type: 'image', mediaType: 'image/jpeg', data: IMAGE })
+    expect(parts[0]).toEqual({ type: 'image', mediaType: 'image/png', data: IMAGE })
     const second = parts[1]
     const text = second?.type === 'text' ? second.text : ''
     expect(text).toContain('"Home", "Desk"')
     expect(text).toContain('The owner asks: "Where do I start?"')
 
-    // Kept for the Telegram button, without the photo; the logs carry ids and counts only.
+    // The photo is a blob with its own row; the list's row never holds it; the logs carry ids,
+    // counts and sizes only.
+    expect([...blobs.values()]).toEqual([PHOTO])
+    expect(await db.select().from(roomPhotos)).toMatchObject([
+      { id: out.photo.id, width: 4, height: 3, day: '2026-03-10', source: 'telegram' },
+    ])
     const rows = await db.select().from(suggestions)
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ id: advice.id, source: 'telegram', addedAt: null })
@@ -92,21 +102,23 @@ describe('todo photo advice', () => {
     const logged = JSON.stringify(lines)
     for (const secret of [IMAGE, 'sink', 'kitchen', 'Home']) expect(logged).not.toContain(secret)
 
-    expect(await suggestionById(ctx, advice.id)).toEqual({ ...advice, addedAt: null })
+    const stored = await suggestionById(ctx, advice.id)
+    expect(stored === null ? null : toAdvice(stored)).toEqual(advice)
     expect(await suggestionById(ctx, 'missing')).toBeNull()
   })
 
   it('stamps a suggestion added once', async () => {
     const { ctx } = setup()
-    const advice = await adviseFromPhoto(ctx, {
-      image: IMAGE,
-      mediaType: 'image/png',
+    const { advice } = await photoToList(ctx, {
+      data: png(2, 2),
       question: '',
       source: 'widget',
+      roomId: null,
     })
-    await markSuggestionAdded(ctx, advice.id)
+    const id = advice?.id ?? ''
+    await markSuggestionAdded(ctx, id)
     const later = fakeContext({ now: LATER, db: ctx.db })
-    await markSuggestionAdded(later.ctx, advice.id)
-    expect((await suggestionById(ctx, advice.id))?.addedAt).toBe(NOW.toISOString())
+    await markSuggestionAdded(later.ctx, id)
+    expect((await suggestionById(ctx, id))?.addedAt).toBe(NOW.toISOString())
   })
 })

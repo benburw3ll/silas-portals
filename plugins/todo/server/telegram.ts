@@ -6,15 +6,20 @@
 //   the line ends in a day word or "backlog".
 // - /todo backlog: the Backlog, each task with its timer length and a start button.
 // - /todo start [<id> [<minutes>] | <line>], done [<id>], skip <id>, stop [done], more [<n>],
-//   break [<n>], close, settle keep|backlog, addphoto <suggestion id> [go]: the buttons'
-//   commands. They carry ids only; every old button's command still answers.
+//   break [<n>], close, settle keep|backlog, addphoto <suggestion id> [go], photoroom <photo id>
+//   <n>: the buttons' commands. They carry ids (and a room's place in the list, since two ids
+//   don't fit Telegram's 64 bytes); every old button's command still answers.
 // - The words "todo", "to do", "to-do" or "tasks" sent alone are claimed: they answer /todo.
 // - /todo shop: the shopping list, each line's cheapest store and price from Deals when known, a
 //   tick button per line (/todo shop got <id>) and "Look up prices" (/todo shop lookup) when some
 //   have none; /todo shop add milk, eggs x2 adds (quick.ts). "shopping list" alone answers it.
-// - A photo captioned "todo ..." (or "to do", "to-do", "tasks") is claimed: the rest of the
-//   caption is the question, Claude reads the photo (capped), and the reply lists tips and tasks
-//   with "Add these" and "Start the first one".
+// - A photo is claimed (ADR-0057, point 8) when its caption starts with "todo", "to do", "to-do"
+//   or "tasks" (the rest is the question), or holds "todo", "to-do" or "to do list" as whole
+//   words anywhere (the whole caption is the question). It takes photo.ts's one path: the photo
+//   is kept with the room the caption names (room-photos.ts), Claude reads it (capped), and the
+//   reply lists the numbered tasks first, then the tips, and says nothing is added yet: the owner
+//   works the list out with Silas (suggestions.ts). "Add these" and "Start the first one" add it
+//   as it then stands, in the photo's room. Rooms set up and none named: "Which room is this?".
 import {
   ActionError,
   defineCommand,
@@ -30,22 +35,27 @@ import { dailyLine } from './daily.ts'
 import { lookUpPrices, shopPrices } from './prices.ts'
 import { getSettings } from './settings.ts'
 import { addShopItems, setBought, shoppingList } from './shopping.ts'
-import { adviseFromPhoto, markSuggestionAdded, suggestionById } from './photo.ts'
+import { photoToList, type PhotoOutcome } from './photo.ts'
+import { placePhoto, roomFromWords } from './room-photos.ts'
 import {
   addTask,
-  addTasks,
   allAreas,
+  allRooms,
   settleCarried,
   skipTask,
   type AreaRow,
+  type RoomRow,
   type TaskRow,
 } from './store.ts'
+import { addSuggestion, type SuggestionAdded } from './suggestions.ts'
 import { clock, duration } from './time.ts'
 import { closeDay, extendBlock, finishTask, startBlock, stopBlock, takeBreak } from './timers.ts'
 import { dot, nextWords, plannedWords, startedText } from './words.ts'
 
-/** A photo's question, after its caption's keyword. */
+/** A photo's question, after its caption's first word. */
 const CAPTION = /^(?:todo|to do|to-do|tasks)(?![\p{L}\p{N}_-])[\s:,.!?-]*(.*)$/isu
+/** The words that claim a photo anywhere in its caption: never "to do" alone ("what to do?"). */
+const CAPTION_ANYWHERE = /(?<![\p{L}\p{N}_-])(?:todo|to-do|to\s+do\s+list)(?![\p{L}\p{N}_-])/iu
 /** The words claimed alone. */
 const CLAIMED = new Set(['todo', 'to do', 'to-do', 'tasks'])
 /** The words claimed alone for the shopping list. */
@@ -71,11 +81,22 @@ const SETTLE_BUTTONS: CommandButton[] = [
   { text: 'Backlog all', command: '/todo settle backlog' },
 ]
 const PHOTO_FAILED = "⚠️ Couldn't read that photo. Try again in a moment."
+const NO_LIST = "I couldn't make a list of it just now. Send it again in a moment."
+const NOTHING_ADDED =
+  'Nothing is on your list yet. Say what to change ("drop 2", "make 3 ten minutes") or "add them".'
+const LIST_GONE = "That photo's list is gone. Send the photo again."
+/** Room buttons per row under "Which room is this?". */
+const ROOMS_PER_ROW = 3
 
-/** The question a photo's caption asks, or null when the photo isn't To-do's. */
+/**
+ * The question a photo's caption asks, or null when the photo isn't To-do's: the rest after a
+ * first keyword, or the whole caption when it names the list anywhere. Pure and fast: no database.
+ */
 export function photoQuestion(caption: string): string | null {
-  const m = CAPTION.exec(caption.trim())
-  return m === null ? null : (m[1] ?? '').trim()
+  const text = caption.trim()
+  const m = CAPTION.exec(text)
+  if (m !== null) return (m[1] ?? '').trim()
+  return CAPTION_ANYWHERE.test(text) ? text : null
 }
 
 /** Whether a whole message is one of the words To-do answers. */
@@ -348,33 +369,103 @@ function alreadyWords(rows: readonly TaskRow[]): string {
   return `${list} ${rows.length === 1 ? 'is' : 'are'} already on the list.`
 }
 
-/** "/todo addphoto <id> [go]": a photo's tasks onto the list, and with "go" the first started. */
+/**
+ * "/todo addphoto <id> [go]": a photo's list onto the to-do list as it now stands (after the
+ * owner's changes), in its room, through the same code as todo.suggestionAdd; with "go" its first
+ * task started. A list added before adds nothing and says so.
+ */
 async function addPhoto(ctx: PluginContext, id: string, go: boolean): Promise<CommandReply> {
-  const s = await suggestionById(ctx, id)
-  if (s === null) return { text: "That photo's list is gone. Send the photo again." }
-  let text = 'Those are on your list already.'
-  if (s.addedAt === null) {
-    const known = new Set((await allAreas(ctx)).map((a) => a.id))
-    const { added: rows, already } = await addTasks(
-      ctx,
-      s.tasks.map((t) => ({
-        title: t.title,
-        minutes: t.minutes,
-        area: t.areaId !== null && known.has(t.areaId) ? t.areaId : null,
-      })),
-      'photo',
-    )
-    await markSuggestionAdded(ctx, id)
-    text = [
-      ...(rows.length === 0 ? [] : [`Added ${tasksWord(rows.length)}.`]),
-      ...(already.length === 0 ? [] : [alreadyWords(already)]),
-    ].join(' ')
+  let done: SuggestionAdded
+  try {
+    done = await addSuggestion(ctx, { id })
+  } catch (err) {
+    if (err instanceof ActionError && err.code === 'no_list') return { text: LIST_GONE }
+    throw err
   }
+  const s = done.suggestion
+  const where = s.roomName === null ? '' : ` in **${s.roomName}**`
+  const text = done.again
+    ? 'Those are on your list already.'
+    : [
+        ...(done.added.length === 0 ? [] : [`Added ${tasksWord(done.added.length)}${where}.`]),
+        ...(done.already.length === 0 ? [] : [alreadyWords(done.already)]),
+      ].join(' ')
   const first = s.tasks[0]
   if (!go || first === undefined)
     return { text, buttons: [[{ text: 'What now?', command: '/todo' }]] }
   const row = await startBlock(ctx, { title: first.title, source: 'photo' })
   return { text: `${text} ${startedText(row, ctx.owner().timeZone)}`, buttons: RUNNING_BUTTONS }
+}
+
+/**
+ * "/todo photoroom <photo id> <n>": the room button under "Which room is this?". The photo and its
+ * list not added yet go in the owner's nth room; one line answers.
+ */
+async function photoRoom(
+  ctx: PluginContext,
+  id: string | undefined,
+  nth: string | undefined,
+): Promise<CommandReply> {
+  const rooms = await allRooms(ctx)
+  const room = nth !== undefined && /^\d{1,2}$/.test(nth) ? rooms[Number(nth) - 1] : undefined
+  if (id === undefined || !ID.test(id) || room === undefined) {
+    return { text: "That room isn't on the list now. Tell me which room it is." }
+  }
+  await placePhoto(ctx, id, room.id)
+  return { text: `Kept with **${room.name}**.` }
+}
+
+/** One button per room, a few to a row: the room's place in the list, so the data fits. */
+function roomButtons(photoId: string, rooms: readonly RoomRow[]): CommandButton[][] {
+  const rows: CommandButton[][] = []
+  rooms.forEach((r, i) => {
+    const button = {
+      text: r.name.slice(0, BUTTON_TITLE),
+      command: `/todo photoroom ${photoId} ${String(i + 1)}`,
+    }
+    if (i % ROOMS_PER_ROW === 0) rows.push([button])
+    else rows.at(-1)?.push(button)
+  })
+  return rows
+}
+
+/**
+ * A photo's reply: what happened first ("**Study** · photo kept."), the numbered list (chat memory
+ * keeps a reply's first 500 characters, and Silas works from it), the tips, then that nothing is
+ * added yet. "Which room is this?" when rooms are set up and none is named.
+ */
+function photoReply(out: PhotoOutcome, rooms: readonly RoomRow[]): CommandReply {
+  const room = rooms.find((r) => r.id === out.photo.roomId)
+  const head = room === undefined ? 'Photo kept.' : `**${room.name}** · photo kept.`
+  const ask = room === undefined && rooms.length > 0
+  const roomRows = ask ? roomButtons(out.photo.id, rooms) : []
+  const askLines = ask ? ['', 'Which room is this?'] : []
+  if (out.advice === null) {
+    const why = out.error instanceof ActionError ? `⚠️ ${out.error.message}` : NO_LIST
+    return { text: [`${head} ${why}`, ...askLines].join('\n'), buttons: roomRows }
+  }
+  const { summary, tips, tasks } = out.advice
+  const lines = [summary === '' ? head : `${head} ${summary}`]
+  if (tasks.length > 0) {
+    lines.push(
+      '',
+      ...tasks.map(
+        (t) =>
+          `${String(t.n)}. ${t.title}${t.minutes === null ? '' : ` (${String(t.minutes)} min)`}`,
+      ),
+    )
+  }
+  if (tips.length > 0) lines.push('', ...tips.map((t) => `- ${t}`))
+  if (tasks.length > 0) lines.push('', NOTHING_ADDED)
+  const id = out.advice.id
+  const buttons: CommandButton[][] =
+    tasks.length === 0
+      ? []
+      : [
+          [{ text: `Add these ${String(tasks.length)}`, command: `/todo addphoto ${id}` }],
+          [{ text: 'Start the first one', command: `/todo addphoto ${id} go` }],
+        ]
+  return { text: [...lines, ...askLines].join('\n'), buttons: [...buttons, ...roomRows] }
 }
 
 /** The replies to /todo's words, each short. */
@@ -443,8 +534,10 @@ async function run(arg: string, ctx: PluginContext): Promise<CommandReply> {
       return { text: `🌙 Done for today. ${line} Rest counts too.` }
     }
     case 'addphoto':
-      if (first === undefined) return { text: "That photo's list is gone. Send the photo again." }
+      if (first === undefined) return { text: LIST_GONE }
       return await addPhoto(ctx, first, words[1]?.toLowerCase() === 'go')
+    case 'photoroom':
+      return await photoRoom(ctx, first, words[1])
     default:
       return await nowReply(ctx, `I didn't get that. ${ADD_HINT}`)
   }
@@ -486,37 +579,34 @@ export const todoCommand = defineCommand({
   photo: {
     claim: (photo) => photoQuestion(photo.caption),
     run: async (question, photo, ctx) => {
+      // The room from the owner's own words, never from the picture.
+      const rooms = await allRooms(ctx)
+      let out: PhotoOutcome
       try {
-        const advice = await adviseFromPhoto(ctx, {
-          image: Buffer.from(photo.data).toString('base64'),
-          mediaType: photo.mediaType,
+        out = await photoToList(ctx, {
+          data: photo.data,
+          width: photo.width,
+          height: photo.height,
           question,
           source: 'telegram',
+          roomId: roomFromWords(photo.caption, rooms),
         })
-        const lines = [advice.summary]
-        if (advice.tips.length > 0) lines.push('', ...advice.tips.map((t) => `- ${t}`))
-        if (advice.tasks.length > 0) {
-          lines.push('')
-          advice.tasks.forEach((t, i) => {
-            const m = t.minutes === null ? '' : ` (${String(t.minutes)} min)`
-            lines.push(`${String(i + 1)}. ${t.title}${m}`)
-          })
-        }
-        const n = advice.tasks.length
-        const buttons: CommandButton[][] =
-          n === 0
-            ? []
-            : [
-                [{ text: `Add these ${String(n)}`, command: `/todo addphoto ${advice.id}` }],
-                [{ text: 'Start the first one', command: `/todo addphoto ${advice.id} go` }],
-              ]
-        ctx.log.info({ tips: advice.tips.length, tasks: n }, 'photo read')
-        return { text: lines.join('\n'), buttons }
       } catch (err) {
+        // Keeping it failed: nothing was kept.
         if (err instanceof ActionError) return { text: `⚠️ ${err.message}` }
         ctx.log.warn({ error: err instanceof Error ? err.name : 'unknown' }, 'photo failed')
         return { text: PHOTO_FAILED }
       }
+      ctx.log.info(
+        {
+          photo: out.photo.id,
+          inRoom: out.photo.roomId !== null,
+          tips: out.advice?.tips.length ?? 0,
+          tasks: out.advice?.tasks.length ?? 0,
+        },
+        'photo read',
+      )
+      return photoReply(out, rooms)
     },
   },
 })

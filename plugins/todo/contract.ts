@@ -1,8 +1,9 @@
 // To-do's public contract: what its widget, Silas and HTTP callers see. An ADHD-friendly list:
 // colour-coded areas the owner names, every open task either on a day or in the Backlog
-// (ADR-0055), a timer on any of them, photos turned into tips and tasks, and patterns from what
-// was done. No server code
-// here, so the widget imports it too. Names are public: renaming one later needs an alias.
+// (ADR-0055), a timer on any of them, a room's photo kept with its room and turned into a list
+// worked out with Silas before anything is added (ADR-0057), and patterns from what was done. No
+// server code here, so the widget imports it too. Names are public: renaming one later needs an
+// alias.
 import { AI_IMAGE_TYPES, defineAction, defineEvent, EventId } from '@silas/sdk'
 import { z } from 'zod'
 
@@ -1294,7 +1295,8 @@ export const suggestionEdit = defineAction({
         )
         .min(1)
         .max(MAX_SUGGESTED_TASKS)
-        .optional(),
+        .optional()
+        .describe('Tasks to change, each by its number, with a new title or length.'),
       add: z
         .array(
           z.object({
@@ -1305,7 +1307,10 @@ export const suggestionEdit = defineAction({
         )
         .min(1)
         .max(MAX_SUGGESTED_TASKS)
-        .optional(),
+        .optional()
+        .describe(
+          'Tasks the owner names to add to the list; each gets the next number. An area that is not one stays empty here.',
+        ),
       room: taskRoom
         .optional()
         .describe(
@@ -1354,8 +1359,17 @@ export const roomPhotos = defineAction({
     room: taskRoom
       .optional()
       .describe('One room, by its name or id; null for the photos in no room.'),
-    limit: z.int().min(1).max(MAX_ROOM_PHOTOS_READ).default(12),
-    offset: z.int().min(0).default(0),
+    limit: z
+      .int()
+      .min(1)
+      .max(MAX_ROOM_PHOTOS_READ)
+      .default(12)
+      .describe('How many photos to answer, newest first.'),
+    offset: z
+      .int()
+      .min(0)
+      .default(0)
+      .describe('How many of the newest to skip, for the next page.'),
   }),
   output: z.object({ photos: z.array(RoomPhoto), total: z.int().min(0) }),
 })
