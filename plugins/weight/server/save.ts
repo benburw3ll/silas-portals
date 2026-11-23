@@ -69,6 +69,25 @@ export async function dashboardOf(ctx: PluginContext) {
 }
 
 /**
+ * A held weigh-in in words (#1117): "Log 180.4 lb for today", or "for 2026-03-02", and what it
+ * replaces when that day has one. The weight is said as given, so the line says all the input
+ * holds.
+ */
+export async function weighInLine(
+  ctx: PluginContext,
+  { weight, date }: { weight: number; date?: string | undefined },
+): Promise<string> {
+  const unit = unitOf(ctx)
+  const today = ctx.dayOf()
+  const day = date ?? today
+  const on = date === undefined ? 'today' : date === today ? `today, ${date}` : date
+  const prev = (await readRows(ctx)).find((r) => r.day === day)
+  const was =
+    prev === undefined ? '' : `, in place of ${String(stats.toUnit(prev.lbs, unit))} ${unit}`
+  return `Log ${String(weight)} ${unit} for ${on}${was}`
+}
+
+/**
  * Saves a weigh-in in the owner's unit, for `date` or today, replacing that day's: weight.log's
  * body, and /weight's. Throws `out_of_range` or `future_date` before it writes anything.
  */

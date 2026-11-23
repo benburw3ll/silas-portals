@@ -75,6 +75,20 @@ describe('the Echo portal without its bridge', () => {
     })
   })
 
+  it('says a held switch or saying by its label, never its id (#1117)', async () => {
+    const { ctx } = home()
+    const switchId = (await call(addSwitch, { label: 'Switch A' }, ctx)).choices[0]?.id ?? ''
+    const sayingId = (await call(addSaying, { label: 'Saying A' }, ctx)).choices[0]?.id ?? ''
+    const line = async (contract: { name: string }, input: object) =>
+      await action(contract).describe?.(input, ctx)
+    expect(await line(setSwitch, { switchId, on: true })).toBe('Turn the Switch A switch on')
+    expect(await line(removeSwitch, { switchId })).toBe('Remove the Switch A switch')
+    expect(await line(say, { sayingId })).toBe('Say Saying A now')
+    expect(await line(removeSaying, { sayingId })).toBe('Remove the saying Saying A')
+    // A switch that is gone has no line: its id is all there is to show.
+    expect(await line(removeSwitch, { switchId: 'sw-gonegone' })).toBeNull()
+  })
+
   it('says the bridge is stopped until it runs', async () => {
     const { ctx } = home()
     expect(await call(status, {}, ctx)).toEqual({

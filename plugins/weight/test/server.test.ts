@@ -111,6 +111,21 @@ describe('the weight plugin', () => {
     )
   })
 
+  it("says a held weigh-in in words, in the owner's unit (#1117)", async () => {
+    const t = setup({ unit: 'kg' })
+    const f = t.make()
+    const a = t.action('weight.log')
+    const line = async (input: object) => await a.describe?.(a.contract.input.parse(input), f.ctx)
+    expect(await line({ weight: 80.4 })).toBe('Log 80.4 kg for today')
+    expect(await line({ weight: 80.4, date: '2026-03-05' })).toBe(
+      'Log 80.4 kg for today, 2026-03-05',
+    )
+    await a.run({ weight: 81, date: '2026-03-02' }, f.ctx)
+    expect(await line({ weight: 80.2, date: '2026-03-02' })).toBe(
+      'Log 80.2 kg for 2026-03-02, in place of 81 kg',
+    )
+  })
+
   it('exports nightly', async () => {
     const t = setup()
     await t.action('weight.log').run({ weight: 180 }, t.make().ctx)
