@@ -18,6 +18,7 @@ import { toClaudeTool, toolName } from '../plugins/tools.ts'
 import { ago, clockTime, dayKey } from '../time.ts'
 import { planLine, type Plan } from '../confirm/plan.ts'
 import { clean, RAN_HEAD, withSent } from './notes.ts'
+import { OUTSIDE_RULE, wrapOutside } from './outside.ts'
 import type { AssistantSettings, CoachTone } from './settings.ts'
 
 /** The assistant's own actions are filed under this id (reserved). */
@@ -218,6 +219,7 @@ export const CORE_RULES: readonly string[] = [
   NO_TOOL_NAMES,
   `A portal marked "${NOT_ATTACHED}" has tools, just not on this message. If a request needs one of them, don't guess and don't answer from memory: say which portal it needs, and ask {owner} to say it again naming that portal.`,
   EXPLICIT_RULES,
+  OUTSIDE_RULE,
   REMEMBER,
   FROM_NOW_ON,
   CHANGE_RULE,
@@ -601,10 +603,11 @@ export function userTurn(
       : `${now}\n[Sent ${full(sentAt)}, ${ago(at.getTime() - sentAt.getTime())} ago: it waited before core could answer. Changes wait for the owner's OK.]`) +
     (today === undefined || today === null ? '' : `\n${today}`)
   const lines = quoted?.split('\n').map((l) => `> ${l}`)
+  // A quote is text the owner didn't type now (#306): inside the outside wrapper.
   const said =
     lines === undefined
       ? text
-      : `[Replying to this earlier message:]\n${lines.join('\n')}\n[The reply:]\n${text}`
+      : `[Replying to this earlier message:]\n${wrapOutside('quote', lines.join('\n'))}\n[The reply:]\n${text}`
   // What Silas sent since the last turn goes first, apart from what the owner wrote.
   return `${head}\n${sent === undefined || sent === null ? said : withSent(sent, said)}`
 }

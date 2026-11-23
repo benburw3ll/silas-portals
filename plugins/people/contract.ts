@@ -229,6 +229,7 @@ export const find = defineAction({
   label: 'Find a person',
   description:
     'Finds people the owner knows by any words they remember: a name, a nickname, a circle, where or how they met, or something from a note. Use it for "what was the name of…" and "who was the…" questions; the owner may remember only a place, a job or a detail, so pass those words. Returns up to 10 people, best match first, each with where it matched. Call people_get with a hit\'s id for their notes.',
+  outside: true,
   input: z.object({
     query: z
       .string()
@@ -248,6 +249,7 @@ export const get = defineAction({
   label: 'Show a person',
   description:
     'Returns one person by id with everything kept about them: circle, how the owner knows them, birthday, their contact details (addresses, phones, emails, other dates, links) and their notes, newest first. Use it after people_find or people_list, when the owner asks what they noted about someone, where someone lives or how to reach them. For gift ideas, call people_giftIdeas.',
+  outside: true,
   input: z.object({ id: personId.describe("The person's id, from people_find or people_list.") }),
   output: PersonCard,
 })
@@ -257,6 +259,7 @@ export const list = defineAction({
   label: 'List people',
   description:
     'Lists everyone the owner keeps, by name, without their notes: circle, how the owner knows them and birthday. Pass a circle to list only the people in it ("who is in Family"). To find one person from a detail, call people_find instead.',
+  outside: true,
   input: z.object({
     circle: circleName.optional().describe("Only the people in this circle, by the circle's name."),
     archived: z.boolean().default(false).describe('Also list archived people.'),
@@ -274,6 +277,7 @@ export const upcoming = defineAction({
   label: 'Upcoming birthdays',
   description:
     "Returns the birthdays coming up, today's first: who, the day, how many days away and the age they turn when the year is known. Use it when the owner asks whose birthday is next, coming up, this week or this month. It also says when the birthday texts go out.",
+  outside: true,
   input: z.object({
     days: z
       .int()
@@ -335,6 +339,7 @@ export const update = defineAction({
   label: 'Change a person',
   description:
     'Changes what is kept about one person: their name, nickname, circle, how the owner knows them, the day they met, their birthday, whether their birthday is in the texts, or whether they are archived. Pass only what changes; null clears a field. Returns the person. Get the id from people_find first.',
+  outside: true,
   input: z.object({
     id: personId.describe("The person's id, from people_find or people_list."),
     name: name.optional().describe('A new name.'),
@@ -385,6 +390,7 @@ export const giftIdeas = defineAction({
   label: 'Gift ideas',
   description:
     'Gift ideas for one person, from what the owner noted about them. Use it when the owner asks for gift ideas or what to get someone ("gift ideas for Person A"). Get the id from people_find first. In a chat it returns the notes\' text in `notes` for you to suggest from; from the People body it returns `ideas`. A person with no notes gets none.',
+  outside: true,
   input: z.object({
     personId: personId.describe("The person's id, from people_find or people_list."),
     count: z

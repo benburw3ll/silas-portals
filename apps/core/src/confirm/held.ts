@@ -12,6 +12,13 @@ import type { MayTrust } from '../coach/trust.ts'
 import { RUN_OR_CANCEL, type ConfirmHandler, type ConfirmService } from './service.ts'
 
 export const HELD_KIND = 'held'
+/**
+ * The held calls of a turn that read text the owner didn't type (#306): the same Run and Cancel,
+ * run the same way. A kind of its own, so the log tells the two apart and the owner's answer
+ * never counts toward an action's trust (#515): it is about where the words came from, not about
+ * the action.
+ */
+export const OUTSIDE_KIND = 'outside'
 
 /** How much of a call's input the question shows. */
 const SHOWN_INPUT_CHARS = 120
@@ -99,7 +106,8 @@ export function heldHandler(deps: {
 /**
  * The held kind on core's questions: Run runs the calls, and with `trust` (#515) the owner's Run
  * counts `ok` and Cancel `cancel` once per distinct action held. An expired question counts
- * nothing: its press claims no row, so neither runs.
+ * nothing: its press claims no row, so neither runs. The outside kind (#306) too, with the same
+ * Run and Cancel and no count.
  */
 export function registerHeld(
   confirms: Pick<ConfirmService, 'on'>,
@@ -123,5 +131,10 @@ export function registerHeld(
     trust === undefined
       ? {}
       : { cancelled: (payload) => trust.answered(heldActions(payload), 'cancel') },
+  )
+  confirms.on(
+    OUTSIDE_KIND,
+    heldHandler({ host: deps.host, may: deps.may, log: deps.log }),
+    RUN_OR_CANCEL,
   )
 }

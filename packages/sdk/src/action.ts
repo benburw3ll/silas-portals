@@ -49,6 +49,13 @@ export interface ActionContract<I extends z.ZodType = z.ZodType, O extends z.Zod
    */
   readonly risk?: ActionRisk
   /**
+   * Its result carries text an outside service wrote, not the owner (#306): an order line or a
+   * product name read from a store's pages, a pull request's title, an imported contact. Silas
+   * gets that result marked as outside data, and once it comes back, every later change of the
+   * same turn waits for the owner's Run button. Read or write alike. False unless set.
+   */
+  readonly outside?: boolean
+  /**
    * For an action that `mutates` and also reads through the same input (a list beside its
    * writes): whether this input only reads. A turn that holds every change runs such a call and
    * holds the rest (`onlyReads`). It gets input that passed the schema, and must be pure. Absent:
@@ -122,6 +129,7 @@ export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
   automatable?: boolean
   internal?: boolean
   risk?: ActionRisk
+  outside?: boolean
   reads?: (input: z.output<I>) => boolean
 }): ActionContract<I, O> {
   assertQualifiedName('Action', def.name)

@@ -47,7 +47,7 @@ import {
   type TelegramClient,
   type TgUpdate,
 } from './client.ts'
-import type { AlbumClaim, Rerun, TelegramDispatch } from './dispatch.ts'
+import { forwardedOf, type AlbumClaim, type Rerun, type TelegramDispatch } from './dispatch.ts'
 import type { TelegramJournal, Unfinished } from './journal.ts'
 import { keptLine, ownLocationOf, type TelegramLocations } from './location.ts'
 import { deliver, esc, type Reply } from './format.ts'
@@ -681,17 +681,19 @@ export class TelegramService {
       }
       const words = wordsOf(m)
       if (words !== undefined) {
-        // A caption is the message's text (a photo's goes with it, above).
+        // A caption is the message's text (a photo's goes with it, above). A forwarded one is
+        // someone else's words (#306): only Silas reads them, in a turn of its own.
         const quoted = quotedOf(m)
-        const lane = this.#dispatch.needsTurn(words) ? 'turn' : 'free'
+        const from = forwardedOf(m) ? 'forward' : 'text'
+        const lane = from === 'forward' || this.#dispatch.needsTurn(words) ? 'turn' : 'free'
         this.#enqueue(
           lane,
           chat,
           kind,
           // Late or not is decided when its lane gets to it, not when it arrived.
           (signal) =>
-            this.#dispatch.message(chat, words, signal, 'text', quoted, this.#lateOf(m.date)),
-          this.#dispatch.limitMs(words),
+            this.#dispatch.message(chat, words, signal, from, quoted, this.#lateOf(m.date)),
+          from === 'forward' ? 0 : this.#dispatch.limitMs(words),
           id,
         )
       } else {
@@ -1019,7 +1021,11 @@ function rerunOf(u: TgUpdate): Rerun | null {
   const words = m === undefined ? undefined : wordsOf(m)
   if (m !== undefined && words !== undefined) {
     const quoted = quotedOf(m)
-    return quoted === undefined ? { text: words } : { text: words, quoted }
+    return {
+      text: words,
+      ...(quoted === undefined ? {} : { quoted }),
+      ...(forwardedOf(m) ? { forwarded: true as const } : {}),
+    }
   }
   const q = u.callback_query
   if (q === undefined) return null

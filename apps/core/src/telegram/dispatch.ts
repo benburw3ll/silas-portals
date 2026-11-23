@@ -28,13 +28,21 @@
 // change something held for a Run button, and a command, a claimed message or a button press is
 // asked about first ("This came in 3 h ago: /x. Run it now?"). Core's read-only commands (/help,
 // /start, /rules, /day) just answer.
+//
+// Outside content is data (#306). A voice note's words, a reply's quote, a forwarded message and
+// a photo are text the owner didn't type: the turn is told so (`outside`), the words go to Silas
+// inside the outside wrapper, and every change it asks for waits for Run and Cancel, as an old
+// message's do. Such a turn never joins the chat's waiting list. A forwarded message is never a
+// command, a claim or a finding: it only goes to Silas. The owner's own words and a caption are
+// never wrapped.
 import { ActionError, type AiImageType } from '@silas/sdk'
 import { z } from 'zod'
 import { timedOut } from '../abort.ts'
 import type { Assistant } from '../assistant/assistant.ts'
 import type { AlbumSender, PhotoSender } from '../assistant/chat-photo.ts'
 import { cancelText, earlyEndText, type HeldCall, type ToolRun } from '../assistant/loop.ts'
-import { HELD_KIND, heldLines, heldPayload } from '../confirm/held.ts'
+import { wrapOutside } from '../assistant/outside.ts'
+import { HELD_KIND, heldLines, heldPayload, OUTSIDE_KIND } from '../confirm/held.ts'
 import {
   DONE_LINE,
   inputText,
@@ -98,6 +106,14 @@ import {
 } from './voice.ts'
 
 export { CORE_CALLBACK }
+
+/** A forwarded message: someone else's words, never the owner's own (#306, as ADR-0036 has it). */
+export const forwardedOf = (m: TgMessage): boolean =>
+  m.forward_origin !== undefined || m.forward_date !== undefined
+
+/** What the owner is told above the Run and Cancel of a turn that read outside text (#306). */
+export const OUTSIDE_LEAD =
+  "That carried words you didn't type, so I held what would change something"
 
 /**
  * A finding sent by text (#505): "Clunky: <text>" (any case) or "/finding <text>". Its words, ''
@@ -224,7 +240,7 @@ export interface AlertButtons {
 }
 
 /** How a message reached its handler, for the log. */
-type Via = 'text' | 'slash' | 'button' | 'claim' | 'photo' | 'voice'
+type Via = 'text' | 'slash' | 'button' | 'claim' | 'photo' | 'voice' | 'forward'
 
 interface LogName {
   command: string
@@ -303,7 +319,12 @@ const RerunPayload = z.union([
   z.object({ sentPhoto: SentPhoto, album: z.literal(true).optional() }),
   // A voice note (#212): core keeps neither its audio nor its text, so it is never run again.
   z.object({ voice: z.literal(true) }),
-  z.object({ text: z.string(), quoted: z.string().optional() }),
+  // A forwarded message (#306) runs again as one: someone else's words, only for Silas.
+  z.object({
+    text: z.string(),
+    quoted: z.string().optional(),
+    forwarded: z.literal(true).optional(),
+  }),
   AlertPressPayload,
 ])
 /** What a cut-off update was: a message's words (and its quote), a photo, or a press's button. */
@@ -493,7 +514,8 @@ export class TelegramDispatch {
       if ('sentPhoto' in what) {
         await this.photo(chat, what.sentPhoto, signal)
       } else if ('text' in what) {
-        await this.message(chat, what.text, signal, 'text', what.quoted)
+        const from = what.forwarded === true ? 'forward' : 'text'
+        await this.message(chat, what.text, signal, from, what.quoted)
       } else {
         const message = pressedOn(chat, what)
         const update: TgUpdate = {
@@ -609,33 +631,58 @@ export class TelegramDispatch {
 
   /**
    * A text message from the allowed chat, or the command a button carries. `late` when it was
-   * sent over 5 minutes ago, or pressed while core was away (#86).
+   * sent over 5 minutes ago, or pressed while core was away (#86). `forward`: a forwarded
+   * message (#306), someone else's words, which only go to Silas, wrapped as outside text.
    */
   async message(
     chat: number,
     text: string,
     signal: AbortSignal,
-    from: 'text' | 'button' = 'text',
+    from: 'text' | 'button' | 'forward' = 'text',
     /** The words of the message this one replies to, as context for Silas (#196). */
     quoted?: string,
     late: Late | null = null,
   ): Promise<void> {
     const t0 = performance.now()
-    const name: LogName = {
-      command: commandName(text),
-      via: from === 'button' ? 'button' : text.trim().startsWith('/') ? 'slash' : 'text',
-    }
+    const name: LogName =
+      from === 'forward'
+        ? { command: 'ask', via: 'forward' }
+        : {
+            command: commandName(text),
+            via: from === 'button' ? 'button' : text.trim().startsWith('/') ? 'slash' : 'text',
+          }
     let reply: Reply
     // Messages that go after the reply: an old question's held calls, with their buttons.
     const after: SentLater[] = []
     try {
-      // The words after an Edit press (#148) go to Silas with the proposal attached; any next
-      // message ends the window, and a command keeps its own meaning.
-      const edit = from === 'text' ? await this.#proposals?.takeEdit(chat) : null
-      const words = typeof edit === 'string' && !text.trim().startsWith('/')
-      // A reply-to quote stays, after the proposal.
-      const attached = !words ? quoted : quoted === undefined ? edit : `${edit}\n${quoted}`
-      reply = await this.#command(chat, text, signal, name, attached, late, after)
+      if (from === 'forward') {
+        // Never a command, a claim or a finding: someone else's words are only read (#306).
+        const words = wrapOutside('quote', text.trim())
+        const outside = true
+        reply = await this.#ask(
+          chat,
+          words,
+          signal,
+          quoted,
+          false,
+          late,
+          after,
+          undefined,
+          false,
+          false,
+          outside,
+        )
+      } else {
+        // The words after an Edit press (#148) go to Silas with the proposal attached; any next
+        // message ends the window, and a command keeps its own meaning.
+        const edit = from === 'text' ? await this.#proposals?.takeEdit(chat) : null
+        const words = typeof edit === 'string' && !text.trim().startsWith('/')
+        // A reply-to quote stays, after the proposal.
+        const attached = !words ? quoted : quoted === undefined ? edit : `${edit}\n${quoted}`
+        // A reply's quote is text the owner didn't type now (#306); a proposal's alone is not.
+        const outside = quoted !== undefined
+        reply = await this.#command(chat, text, signal, name, attached, late, after, outside)
+      }
     } catch (err) {
       await this.#failed(chat, name, err, t0, signal)
       return
@@ -885,7 +932,8 @@ export class TelegramDispatch {
       if (cmd !== '/ask' && cmd !== '/think') {
         name.command = cmd
         name.via = 'slash'
-        return await this.#command(chat, words, signal, name, sent.quoted, null, after)
+        const quotes = sent.quoted !== undefined
+        return await this.#command(chat, words, signal, name, sent.quoted, null, after, quotes)
       }
       think = cmd === '/think'
       said = words.replace(/^\S+\s*/, '')
@@ -956,9 +1004,7 @@ export class TelegramDispatch {
     const { text } = heard
     // What was heard, before anything acts on it: the transcriber's words, quietly.
     await deliver(this.#client, chat, { text: `🎤 ${esc(text)}` }, this.#log, { silent: true })
-    // A caption goes first, both as plain words: a command in it doesn't run.
-    const words = sent.caption === '' ? text : `${sent.caption}\n${text}`
-    await this.spoken(chat, words, signal, sent.quoted, late)
+    await this.spoken(chat, text, signal, sent.quoted, late, sent.caption)
   }
 
   /**
@@ -1000,8 +1046,10 @@ export class TelegramDispatch {
 
   /**
    * Spoken words, handled as a typed message would be, but never as a command (#212): a portal's
-   * claim first (it sees them without their last full stop, question or exclamation mark), then
-   * Silas, told they were spoken. A late one is asked about, or its changes held, as typed words.
+   * claim first (it sees them, after the caption, without their last full stop, question or
+   * exclamation mark), then Silas, told they were spoken. The words are outside text (#306): a
+   * voice note can catch other voices, so Silas gets them wrapped, after the owner's own caption,
+   * and every change waits for Run. A late one is asked about, or its changes held, as typed words.
    */
   async spoken(
     chat: number,
@@ -1009,14 +1057,18 @@ export class TelegramDispatch {
     signal: AbortSignal,
     quoted?: string,
     late: Late | null = null,
+    /** The note's caption: the owner's own words, which go first and are never wrapped. */
+    caption = '',
   ): Promise<void> {
     const t0 = performance.now()
     const name: LogName = { command: 'ask', via: 'voice' }
     const after: SentLater[] = []
+    // A caption goes first, both as plain words: a command in it doesn't run.
+    const words = caption === '' ? text : `${caption}\n${text}`
     let reply: Reply
     try {
       const commands = this.#commands
-      const said = forClaims(text)
+      const said = forClaims(words)
       const claimed = commands === null ? null : await commands.claim(said, signal)
       if (commands !== null && claimed !== null) {
         name.command = `/${claimed.command.def.command}`
@@ -1026,7 +1078,18 @@ export class TelegramDispatch {
             ? await commands.run(claimed.command, claimed.arg, signal)
             : await this.#askFirst(`/${claimed.command.def.command}`, claimed.arg, said, late)
       } else {
-        reply = await this.#ask(chat, text, signal, quoted, false, late, after, undefined, true)
+        const heard = wrapOutside('transcript', text)
+        reply = await this.#ask(
+          chat,
+          caption === '' ? heard : `${caption}\n${heard}`,
+          signal,
+          quoted,
+          false,
+          late,
+          after,
+          undefined,
+          true,
+        )
       }
     } catch (err) {
       await this.#failed(chat, name, err, t0, signal)
@@ -1040,7 +1103,7 @@ export class TelegramDispatch {
         ok: true,
         sent: landed,
         ms: Math.round(performance.now() - t0),
-        inChars: text.length,
+        inChars: words.length,
         ...(late === null ? {} : { lateMs: late.ageMs ?? 'away' }),
       },
       'telegram voice',
@@ -1107,6 +1170,8 @@ export class TelegramDispatch {
     quoted: string | undefined,
     late: Late | null,
     after: SentLater[],
+    /** The message carries text the owner didn't type (#306): a turn holds its changes. */
+    outside = false,
   ): Promise<Reply> {
     const trimmed = text.trim()
     const commands = this.#commands
@@ -1127,7 +1192,19 @@ export class TelegramDispatch {
         }
         return await commands.run(claimed.command, claimed.arg, signal)
       }
-      return await this.#ask(chat, trimmed, signal, quoted, false, late, after)
+      return await this.#ask(
+        chat,
+        trimmed,
+        signal,
+        quoted,
+        false,
+        late,
+        after,
+        undefined,
+        false,
+        false,
+        outside,
+      )
     }
     const first = /^\S+/.exec(trimmed)?.[0] ?? ''
     const cmd = first.toLowerCase().replace(/@.*$/, '')
@@ -1167,6 +1244,7 @@ export class TelegramDispatch {
           undefined,
           false,
           cmd === '/hold',
+          outside,
         )
       case '/reset':
         if (late !== null) return await this.#askFirst(cmd, arg, trimmed, late)
@@ -1306,7 +1384,15 @@ export class TelegramDispatch {
     spoken = false,
     /** Sent with /hold (ADR-0050): every change of the turn is held for the list. */
     planFirst = false,
+    /**
+     * The message carries text the owner didn't type (#306), already wrapped: a quote or a
+     * forwarded message. A photo and spoken words always do.
+     */
+    quotes = false,
   ): Promise<Reply> {
+    // Fixed by where the words came from, never by AI: any of these holds the turn's changes for
+    // Run and Cancel, and keeps it off the chat's waiting list.
+    const outside = quotes || image !== undefined || spoken
     const typing = () => {
       this.#client.sendChatAction(chat, 'typing').catch(() => undefined)
     }
@@ -1343,9 +1429,11 @@ export class TelegramDispatch {
         ...(sentAt === null ? {} : { late: { sentAt } }),
         ...(image === undefined ? {} : { image }),
         ...(spoken ? { spoken } : {}),
+        ...(outside ? { outside } : {}),
         // A fresh message plans (ADR-0050): everything with /hold or while a plan waits, else
-        // from its second change on. A late one never does: its changes stay #86's.
-        ...(late === null && this.#planning
+        // from its second change on. A late one never does: its changes stay #86's. Nor does one
+        // with outside text (#306): its changes wait for their own Run.
+        ...(late === null && this.#planning && !outside
           ? { plan: planFirst ? (true as const) : ('second' as const) }
           : {}),
         onProgress: drafts.update,
@@ -1355,7 +1443,7 @@ export class TelegramDispatch {
         // What was held is on the chat's list: it is shown, or changed where it stands.
         await this.#showPlan(chat, result.plan, result.planWas ?? null, after)
       } else if (held.length > 0) {
-        after.push(await this.#heldQuestion(held, late))
+        after.push(await this.#heldQuestion(held, late, result.outside === true))
       }
       // A rule's edit or removal waits for Confirm (#290): its preview, with the buttons.
       for (const c of result.confirms ?? []) after.push(confirmReply(c))
@@ -1437,13 +1525,28 @@ export class TelegramDispatch {
     }
   }
 
-  /** The held calls of an old question, with Run and Cancel (#86). */
-  async #heldQuestion(held: readonly HeldCall[], late: Late | null): Promise<Reply> {
-    const lead = late === null ? 'I held' : `${lateLead(late)}, so I held`
-    const lines = [`${lead} what would change something:`, ...heldLines(held)]
+  /**
+   * The held calls of an old question (#86), or of a turn that read outside text (#306, a kind of
+   * its own), with Run and Cancel.
+   */
+  async #heldQuestion(
+    held: readonly HeldCall[],
+    late: Late | null,
+    outside = false,
+  ): Promise<Reply> {
+    const what = 'what would change something'
+    const lead = outside
+      ? OUTSIDE_LEAD
+      : late === null
+        ? `I held ${what}`
+        : `${lateLead(late)}, so I held ${what}`
+    const lines = [`${lead}:`, ...heldLines(held)]
     if (this.#confirms === null) return { text: [...lines, 'Send it again to run it.'].join('\n') }
     try {
-      const buttons = await this.#confirms.ask(HELD_KIND, heldPayload(held))
+      const buttons = await this.#confirms.ask(
+        outside ? OUTSIDE_KIND : HELD_KIND,
+        heldPayload(held),
+      )
       return { text: [...lines, 'Run it now?'].join('\n'), buttons }
     } catch (err) {
       this.#log.error({ err, held: held.length }, 'could not keep held calls for a Run button')

@@ -15,6 +15,12 @@
 // Silas can't come back to a conversation on its own, so an answer that promises to check or
 // get back later (`promisesLater`) goes back to Claude once, with tools still allowed,
 // to do that check now and answer again. The owner only ever gets the answer after it.
+//
+// Outside content is data (#306): a photo, and the result of an action whose contract says
+// `outside`, reach Claude inside the outside wrapper (outside.ts). A turn whose door says it
+// carries outside text, or once such a result comes back, holds every call that changes
+// something for the owner's Run button, over every other rule that would run it. Reads still
+// run, `never` is still refused, and the log says only that it held and why.
 import type Anthropic from '@anthropic-ai/sdk'
 import { ActionError, NOT_SET_UP, onlyReads, type AiImageType, type AiModel } from '@silas/sdk'
 import { z } from 'zod'
@@ -33,6 +39,7 @@ import {
 import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.ts'
 import type { Remembered } from './memory.ts'
 import { callShape, namedBy } from './named.ts'
+import { OUTSIDE_HOLD, PHOTO_CLOSE, PHOTO_OPEN, wrapOutside } from './outside.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
 import { AUTOMATION_CHANGE_KIND, changesAutomation } from './automation-change.ts'
 import {
@@ -125,6 +132,11 @@ export interface TurnResult {
    * asked to show with their buttons; absent when none.
    */
   confirms?: TurnConfirm[]
+  /**
+   * The turn read text the owner didn't type (#306): its door said so, it had a photo, or an
+   * outside action's result came back. What it held waits for Run; absent for any other turn.
+   */
+  outside?: true
 }
 
 export interface TurnInput {
@@ -137,9 +149,16 @@ export interface TurnInput {
   message: string
   /**
    * A photo the owner sent with the message (#211), base64: it goes before the text in this
-   * turn's request only. Chat memory keeps the message's words, never the image.
+   * turn's request only, inside the outside wrapper, and makes the turn an outside one (#306).
+   * Chat memory keeps the message's words, never the image.
    */
   image?: { mediaType: AiImageType; data: string } | null
+  /**
+   * The message carries text the owner didn't type (#306): a voice note's words, a quoted or
+   * forwarded message. Every call that changes something is held with OUTSIDE_HOLD for the
+   * owner's Run button, over `holdAfter` and every other rule that would run it; reads run.
+   */
+  outside?: boolean
   /**
    * Cancels the turn, and carries why: a time limit (`AbortSignal.timeout()`) or anything else,
    * such as core stopping. The AI call in flight is dropped; a tool that is running is left to
@@ -334,14 +353,22 @@ export async function runTurn(
         image === null
           ? input.message
           : [
+              // A photo's words are outside text too (#306): it sits inside the wrapper.
+              { type: 'text', text: PHOTO_OPEN },
               {
                 type: 'image',
                 source: { type: 'base64', media_type: image.mediaType, data: image.data },
               },
+              { type: 'text', text: PHOTO_CLOSE },
               { type: 'text', text: input.message },
             ],
     },
   ]
+  /**
+   * The turn carries text the owner didn't type (#306): from its door, or from the moment an
+   * outside action's result came back. Never unset within the turn.
+   */
+  let outside = input.outside === true || image !== null
   const used: string[] = []
   const ran: ToolRun[] = []
   const held: HeldCall[] = []
@@ -359,6 +386,7 @@ export async function runTurn(
     ...(held.length === 0 ? {} : { held: [...held] }),
     ...(wrote.length === 0 ? {} : { wrote: [...wrote] }),
     ...(confirms.length === 0 ? {} : { confirms: [...confirms] }),
+    ...(outside ? { outside: true as const } : {}),
   })
   /** The reply for a turn that stops here: why, then what ran. */
   const early = (stop: TurnStop, why: string, rounds: number): TurnResult => {
@@ -427,16 +455,24 @@ export async function runTurn(
     const impl = tool === undefined ? undefined : deps.host.action(tool.action)
     // A call that only reads (#989): a read action, or the list of a tool that also writes.
     const reads = impl !== undefined && onlyReads(impl.contract, call.input)
-    // An old message holds every write (#86), whatever `may` says; a turn Silas started holds
-    // every `ask` call (ADR-0025). `never` isn't offered, and is refused here if asked for.
+    // A turn that read outside text holds every write (#306), and so does an old message (#86),
+    // whatever `may` says; a turn Silas started holds every `ask` call (ADR-0025). The outside
+    // hold comes first: it wins over every rule below that would run a change, a plain message's
+    // names included. `never` isn't offered, and is refused here if asked for. Decided before the
+    // first await: a call asked for beside an outside read, in the same round, was chosen before
+    // its result came back.
     let why =
       tool === undefined
         ? null
-        : hold !== null && !reads
-          ? hold
-          : input.started === true && tool.may !== 'auto'
-            ? STARTED_HOLD
-            : null
+        : outside && !reads
+          ? OUTSIDE_HOLD
+          : hold !== null && !reads
+            ? hold
+            : input.started === true && tool.may !== 'auto'
+              ? STARTED_HOLD
+              : null
+    /** This call reached an action whose result is an outside service's text (#306). */
+    let readOutside = false
     // Answered by the turn itself, never by the plugin host (ADR-0050).
     const own = tool === undefined ? undefined : input.inTurn?.get(tool.action)
     // The first change of a plain message runs, and so does a later one of the same action on
@@ -552,6 +588,15 @@ export async function runTurn(
         via: 'assistant',
         caller: { kind: 'assistant', id: 'loop' },
       })
+      // Its result is an outside service's text (#306), an error's message too: Claude gets it
+      // marked, and from now on every change of this turn waits for the owner.
+      if (impl?.contract.outside === true) {
+        readOutside = true
+        if (!outside) {
+          outside = true
+          deps.log.info({ tool: call.name }, 'a tool read outside text: later changes are held')
+        }
+      }
       failed = !outcome.ok
       // The tool's own question, of its one kind: nothing has changed yet.
       const kind = ASKING.get(tool.action)
@@ -585,8 +630,10 @@ export async function runTurn(
         result = toolError(outcome)
       }
     }
-    // Valid JSON however long the result: a long one is trimmed, and says so.
-    const content = resultText(result)
+    // Valid JSON however long the result: a long one is trimmed, and says so. An outside
+    // action's goes inside the outside wrapper, after the trim (#306).
+    const trimmed = resultText(result)
+    const content = readOutside ? wrapOutside('tool', trimmed) : trimmed
     // Metadata only: arguments, results and photos are the owner's data.
     const sent = photo?.photos ?? []
     const trouble = sent.some((n) => n === 'failed' || n === 'unsure') || photo?.album === 'refused'
@@ -595,6 +642,9 @@ export async function runTurn(
         tool: call.name,
         ok: !failed,
         ...(kept ? { held: true } : {}),
+        // The hold's reason by name, never the outside text (#306).
+        ...(kept && why === OUTSIDE_HOLD ? { hold: 'outside' } : {}),
+        ...(readOutside ? { outside: true } : {}),
         ms: Math.round(performance.now() - t0),
         inputChars: JSON.stringify(call.input).length,
         resultChars: content.length,

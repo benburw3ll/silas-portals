@@ -545,6 +545,11 @@ export class Assistant {
       /** The words are a voice note's text (#212): Claude is told names may be misheard. */
       spoken?: boolean
       /**
+       * The message carries text the owner didn't type (#306: a voice note's words, a quote, a
+       * forwarded message), already wrapped by the door: every change is held for Run.
+       */
+      outside?: boolean
+      /**
        * A plan turn (ADR-0049, #975): every call of an action that changes something is held
        * (`held`), whatever `may` says, and reads run. It carries the write tools of every portal
        * with one, and no router call picks them. A message that names some of them (#995) carries
@@ -682,6 +687,7 @@ export class Assistant {
               data: Buffer.from(opts.image.data).toString('base64'),
             },
       started: opts.started === true,
+      outside: opts.outside === true,
       signal,
       onProgress: opts.onProgress ?? null,
       sendPhoto,
@@ -736,10 +742,12 @@ export class Assistant {
     // The router's call is part of the message's cost.
     result = { ...result, usd: result.usd + picked.usd }
     // What the turn held joins the chat's waiting plan, or opens one (ADR-0050). A plan turn that
-    // held nothing still renews the plan's time.
+    // held nothing still renews the plan's time. A plain message's turn that read outside text
+    // opens none (#306): what it held waits for its own Run, apart from the owner's list.
     let plan: Plan | null | undefined
     let full = 0
-    if (book !== undefined && (planning || (second && (result.held?.length ?? 0) > 0))) {
+    const opens = second && (result.held?.length ?? 0) > 0 && result.outside !== true
+    if (book !== undefined && (planning || opens)) {
       const added = await book.add(
         planChat,
         result.held ?? [],
@@ -785,6 +793,7 @@ export class Assistant {
         rounds: result.rounds,
         tools: result.tools,
         held: result.held?.length ?? 0,
+        ...(result.outside === true ? { outside: true } : {}),
         ...(missing.length === 0 ? {} : { notAttached: missing.map((p) => p.id) }),
         usd: result.usd,
         ms: Math.round(performance.now() - t0),

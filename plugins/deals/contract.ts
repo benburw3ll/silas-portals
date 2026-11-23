@@ -211,6 +211,7 @@ export const overview = defineAction({
   label: 'Show the overview',
   description:
     'Deals at a glance: the latest hunts and what they found, how many items the owner buys are watched, hunts waiting, and the AI budget left today. Call it when the owner asks about deals, savings or hunts in general.',
+  outside: true,
   input: z.object({}),
   output: z.object({
     items: z.int().min(0).describe('How many things the owner buys the portal knows.'),
@@ -226,6 +227,7 @@ export const find = defineAction({
   label: 'Find it cheaper',
   description:
     'Starts a hunt for a product for less: other stores, coupons, bigger packs and, unless told not to, generic versions that hold up. It only queues the hunt; the results come by message within a few minutes and in deals.results. Use it whenever the owner asks to find something cheaper, a better deal, a coupon or a generic version. Give what they pay now when they say it.',
+  outside: true,
   input: z.object({
     query: z
       .string()
@@ -259,6 +261,7 @@ export const results = defineAction({
   label: 'Show a hunt',
   description:
     'One hunt with everything it found, best first: price, store, link, coupon, unit price, savings and why it holds up. Leave huntId out for the latest. Call it when the owner asks what a hunt found or follows up on a deal Silas sent.',
+  outside: true,
   input: z.object({
     huntId: z
       .string()
@@ -273,6 +276,7 @@ export const hunts = defineAction({
   label: 'List hunts',
   description:
     'Lists hunts, newest first, with their status and best find; filter by words in what was hunted. Call it when the owner asks what deals Silas has looked for or found.',
+  outside: true,
   input: z.object({
     query: z.string().max(200).optional().describe('Words in what was hunted. Leave out for all.'),
     status: HuntStatus.optional().describe('Only hunts with this status.'),
@@ -286,6 +290,7 @@ export const cancel = defineAction({
   label: 'Cancel a hunt',
   description:
     'Stops a hunt that is queued or waiting for budget, before it runs. Call it when the owner no longer wants a hunt they asked for.',
+  outside: true,
   input: z.object({ huntId: z.string().describe('The hunt to stop.') }),
   output: z.object({ hunt: Hunt }),
   mutates: true,
@@ -296,6 +301,7 @@ export const items = defineAction({
   label: 'List what I buy',
   description:
     'Lists the things the owner buys again and again, as the portal learned them from receipts, Amazon and what they said: last price, how often, when next, whether watched, and the best deal found. Call it when the owner asks what they buy regularly or what is watched.',
+  outside: true,
   input: z.object({
     query: z.string().max(200).optional().describe('Words in the item name. Leave out for all.'),
     watching: z.boolean().optional().describe('true for only watched items.'),
@@ -309,6 +315,7 @@ export const watch = defineAction({
   label: 'Watch an item',
   description:
     'Starts or stops watching something the owner buys: a watched item is hunted again by itself, and the owner gets a message when it is found cheaper. Adds the item when it is new. Use it when the owner says to keep an eye on a price or stop watching.',
+  outside: true,
   input: z.object({
     name: z
       .string()
@@ -327,6 +334,7 @@ export const bought = defineAction({
   label: 'Note a purchase',
   description:
     'Notes that the owner bought something, what it cost and where, so the portal learns what they buy, how often and what they pay. Use it when the owner says they bought or ordered something.',
+  outside: true,
   input: z.object({
     name: z.string().min(2).max(200).describe('What they bought, with brand and size when said.'),
     ...paidFields,
@@ -353,6 +361,7 @@ export const rate = defineAction({
   label: 'Rate a find',
   description:
     'Tells the portal whether a find was good or wrong (the wrong product, a bad store, a price that was not there), so later hunts learn from it. Use it when the owner says a deal was good or wrong.',
+  outside: true,
   input: z.object({
     offerId: z.string().describe('The offer, from deals.results.'),
     verdict: z.enum(['good', 'wrong']).describe('good, or wrong when it misled.'),
@@ -369,6 +378,7 @@ export const readReceipt = defineAction({
   label: 'Read a receipt',
   description:
     'Reads a receipt (a photo or a PDF) and notes every line as a purchase, so the portal learns what the owner buys and pays. Only the widget calls it.',
+  outside: true,
   input: z.object({
     data: z.base64().max(14_000_000).describe('The file, base64 without a data: prefix.'),
     mediaType: z.enum(RECEIPT_TYPES).describe('The file type.'),
@@ -440,6 +450,7 @@ export const compare = defineAction({
   label: 'Price a list',
   description:
     "Prices a list of things, such as a shopping list, from what the portal already knows, with no web search and no AI: for each, its cheapest store and price among the last hunt's find, what the owner last paid and where, and the last Amazon price; whether that price is fresh (seen in the last 7 days); and a look-up under way. Also the stores that are cheapest for something, with their totals, cheapest first, and the AI budget left. Call it when the owner asks where their list is cheapest or what the things on it cost.",
+  outside: true,
   input: z.object({
     items: z
       .array(

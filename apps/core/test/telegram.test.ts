@@ -814,7 +814,7 @@ describe('Every kind the owner sends (#196)', () => {
     expect(asked[0]).toContain('what is in the fridge?')
     // The quote is this turn's context; chat memory keeps the caption as the owner sent it.
     expect(asked[1]).toContain(
-      String.raw`[Replying to this earlier message:]\n> Water the ferns?\n[The reply:]\nyes, that one`,
+      String.raw`[Replying to this earlier message:]\n<outside source=\"quote\">\n> Water the ferns?\n</outside>\n[The reply:]\nyes, that one`,
     )
     // Stamped with when it was sent (#637).
     expect(asked[1]).toMatch(/^"\[[^\]]+, today\]\\nwhat is in the fridge\?" \| /)
