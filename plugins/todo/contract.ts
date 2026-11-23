@@ -52,6 +52,13 @@ export const BLOCK_PRESETS = [5, 10, 15, 25, 45] as const
 export const MAX_DAYS_READ = 14
 /** The soft cap on work blocks a day before the rotation offers to close the day out. */
 export const DEFAULT_DAY_CAP = 8
+/** The most rooms a home keeps. */
+export const MAX_ROOMS = 40
+export const MAX_ROOM_NAME_CHARS = 40
+/** A room is quiet after this many days with nothing done in it, unless the owner set another. */
+export const DEFAULT_ROOM_QUIET_DAYS = 14
+/** How many days back a room's "done lately" counts. */
+export const ROOM_DONE_DAYS = 30
 
 export const Area = z.object({
   id: z.string(),
@@ -64,6 +71,27 @@ export const Area = z.object({
 })
 export type Area = z.infer<typeof Area>
 
+/**
+ * A room of the owner's home (ADR-0055, point 8): where a task is, beside its category (the kind
+ * of work, which carries the colour). Rooms are the owner's data, kept in the home and set up
+ * once; no room's name is ever in code, tests or logs.
+ */
+export const Room = z.object({
+  id: z.string(),
+  name: z.string(),
+  sort: z.int(),
+  open: z.int().min(0).describe('How many open tasks are in it.'),
+  /** Tasks done in it over the last ROOM_DONE_DAYS days. */
+  doneLately: z.int().min(0),
+  /** The owner day a task in it was last done; null when none ever was. */
+  lastDoneDay: z.iso.date().nullable(),
+  /** Whole days since the later of `lastDoneDay` and the day the room was set up. */
+  quietDays: z.int().min(0),
+  /** Nothing done in it for the owner's `roomQuietDays` or longer. Said plainly, never as a failure. */
+  quiet: z.boolean(),
+})
+export type Room = z.infer<typeof Room>
+
 export const TASK_SOURCES = ['widget', 'silas', 'telegram', 'photo'] as const
 /** `dropped`: taken off the list without doing it. It is kept, so the history shows what was let go. */
 export const TASK_STATUSES = ['open', 'done', 'dropped'] as const
@@ -72,6 +100,8 @@ export const Task = z.object({
   id: z.string(),
   title: z.string(),
   areaId: z.string().nullable(),
+  /** The room it is in; null for a task in no room. A removed room's tasks stay, in no room. */
+  roomId: z.string().nullable(),
   /** The block length for this task; null takes the owner's default block. */
   minutes: z.int().min(1).max(MAX_BLOCK_MINUTES).nullable(),
   note: z.string(),
@@ -139,6 +169,8 @@ export const Settings = z.object({
   chime: z.boolean(),
   /** After this many work blocks in a day the rotation offers to close the day out; null for never. */
   dayCap: z.int().min(1).max(48).nullable(),
+  /** A room with nothing done in it for this many days is quiet. */
+  roomQuietDays: z.int().min(1).max(365),
   /** Finding kinds the owner said were not useful, each muted until its day. */
   muted: z.array(z.object({ kind: z.string(), until: z.iso.date() })),
 })
@@ -209,6 +241,8 @@ export const Board = z.object({
    * the Backlog is the open ones with no day.
    */
   tasks: z.array(Task),
+  /** The owner's rooms, in their order; empty until the owner sets them up. */
+  rooms: z.array(Room),
   running: Session.nullable(),
   /** What to do next from today's list, best first, rotating across areas: task ids, at most three. */
   next: z.array(z.string()).max(3),
@@ -465,6 +499,18 @@ const areaRef = z
   .describe(
     'The area (the owner calls it a category), by its name (such as "Home") or id. A name that is not an area yet makes a new one with a free colour.',
   )
+const roomRef = z
+  .string()
+  .min(1)
+  .max(MAX_ROOM_NAME_CHARS)
+  .describe(
+    'A room of the home, by its name or id, from todo_rooms. Only a room the owner set up: a name that is not one is refused, never made.',
+  )
+const taskRoom = roomRef
+  .nullable()
+  .describe(
+    'The room it is in, by its name or id, from todo_rooms; null takes it out of its room. Only pass one the owner named or the task plainly names.',
+  )
 const minutes = z
   .int()
   .min(1)
@@ -595,6 +641,7 @@ export const add = defineAction({
   input: z.object({
     title: z.string().min(1).max(MAX_TITLE_CHARS).describe('What to do, in a few words.'),
     area: areaRef.optional(),
+    room: taskRoom.optional(),
     minutes: minutes.optional(),
     note: z
       .string()
@@ -637,6 +684,7 @@ export const addMany = defineAction({
       .max(20)
       .describe('The tasks, each a title with an optional area and block length.'),
     day: planDay.optional(),
+    room: taskRoom.optional().describe('The room every one of them is in, by its name or id.'),
     suggestion: z
       .string()
       .max(64)
@@ -673,6 +721,7 @@ export const update = defineAction({
       .optional()
       .describe('Every how many days it comes back; null makes it a one-off.'),
     day: planDay.optional(),
+    room: taskRoom.optional(),
   }),
   output: Task,
   mutates: true,
@@ -804,6 +853,54 @@ export const removeArea = defineAction({
 })
 
 // ---------------------------------------------------------------------------------------------
+// Rooms (ADR-0055, point 8)
+
+/** A room with its open tasks, as todo.rooms answers it. */
+export const RoomList = Room.extend({ tasks: z.array(Task) })
+export type RoomList = z.infer<typeof RoomList>
+
+export const rooms = defineAction({
+  name: 'todo.rooms',
+  label: 'Show the rooms',
+  description:
+    'The rooms of the owner\'s home with what is left in each: its open tasks, how many were done lately, the day one was last done, and quiet true for a room with nothing done in it for quietAfterDays or longer. Call it when the owner asks "what is left in the kitchen?", "which rooms have I left alone?" or about a room by name; pass room to answer one room only. A quiet room is said plainly, never as a failure. An empty list means the owner has not set up their rooms yet.',
+  input: z.object({ room: roomRef.optional() }),
+  output: z.object({
+    today: z.iso.date(),
+    /** The owner's `roomQuietDays`. */
+    quietAfterDays: z.int().min(1),
+    rooms: z.array(RoomList),
+  }),
+})
+
+export const setRooms = defineAction({
+  name: 'todo.setRooms',
+  label: 'Set up the rooms',
+  description:
+    'Sets the rooms of the home in one go: the whole list, in order. A name that is already a room (case and spacing ignored) keeps its tasks; a new name is added; a room left out is removed, and its tasks stay on the list in no room. Use it only when the owner lists their rooms or asks to add or remove one: read todo_rooms first and pass the whole list, changed. To rename one, call todo_renameRoom. Returns the rooms.',
+  input: z.object({
+    rooms: z
+      .array(z.string().min(1).max(MAX_ROOM_NAME_CHARS))
+      .max(MAX_ROOMS)
+      .describe('Every room, by name, in the order the owner gave them.'),
+  }),
+  output: z.object({ rooms: z.array(Room) }),
+  mutates: true,
+})
+
+export const renameRoom = defineAction({
+  name: 'todo.renameRoom',
+  label: 'Rename a room',
+  description: 'Renames a room; its tasks stay in it. Returns the room.',
+  input: z.object({
+    room: roomRef,
+    name: z.string().min(1).max(MAX_ROOM_NAME_CHARS).describe('The new name.'),
+  }),
+  output: Room,
+  mutates: true,
+})
+
+// ---------------------------------------------------------------------------------------------
 // Timers and the rotation
 
 export const start = defineAction({
@@ -910,6 +1007,12 @@ export const setSettings = defineAction({
       .nullable()
       .optional()
       .describe('The most work blocks a day; null for no cap.'),
+    roomQuietDays: z
+      .int()
+      .min(1)
+      .max(365)
+      .optional()
+      .describe('After how many days with nothing done in it a room counts as quiet.'),
   }),
   output: Settings,
   mutates: true,
@@ -1163,8 +1266,14 @@ export const added = defineEvent({
 
 export const taskDone = defineEvent({
   topic: 'todo.taskDone',
-  description: 'Sent when a task is marked done.',
-  payload: z.object({ taskId: EventId, areaId: EventId.nullable(), at: z.iso.datetime() }),
+  description: 'Sent when a task is marked done, with its room when it has one.',
+  payload: z.object({
+    taskId: EventId,
+    areaId: EventId.nullable(),
+    /** The task's room: the neglected-room cue of that room ends on it. */
+    roomId: EventId.nullable(),
+    at: z.iso.datetime(),
+  }),
   retain: false,
 })
 

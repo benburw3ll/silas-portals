@@ -43,7 +43,7 @@ Constraints: no calendar connection; nothing that talks first; nothing changes w
 
 6. **Migration, nothing lost.** A stuck task goes to the Backlog. A task resting until a day (`notBefore`) is planned for that day. Every other open task was "on the list now": it is given the day before it was created, so it shows on today as carried and the owner settles the old list in one step. Done and dropped tasks and every block are untouched. The migration is plain SQL from the row's own values (no clock), so it runs the same on every home.
 7. **Reading it:** `todo.days` answers one day or several in a row with the Backlog (Silas's "what's on Thursday?", the pane's day view, the week page). `/todo` answers today's list and offers the Backlog.
-8. **Rooms** (#1097) are a property of a task beside its category, not a replacement: a category is the kind of work and carries the colour; a room is where it is. Rooms are the owner's data, kept in the home and set up once.
+8. **Rooms** (#1097) are a property of a task beside its category, not a replacement: a category is the kind of work and carries the colour; a room is where it is. Rooms are the owner's data, kept in the home and set up once: the owner types the list (or tells Silas), in one sitting (`todo.setRooms`). A name that is not a room is refused on a task, never made, so the list stays the owner's. A room is **quiet** when nothing was done in it for the owner's `roomQuietDays` (14 unless changed), counted from the later of its last done task and the day it was set up; the body and `todo.rooms` say so plainly. The cue for a quiet room (`todo.quietRoom`) is a nudge that ships off: once the owner turns it on, it names one room a day at most, each room once per quiet spell, and ends when a task in that room is done.
 
 ## Consequences
 
@@ -64,4 +64,5 @@ Constraints: no calendar connection; nothing that talks first; nothing changes w
 - **A separate "inbox" for tasks with no day.** A third place for open tasks; the Backlog already holds "not on a day".
 - **New tasks land in the Backlog.** It would make the Backlog an inbox instead of "what I keep putting off", and capture would need a second step to reach today.
 - **Bulk cancel in the settle step.** One press that drops several tasks is the one mistake the step could make expensive.
+- **Silas reads the floor plan to set up the rooms.** One AI call under the caps and a confirm step, to save typing a short list once; the plan is a picture of the owner's home that would then pass through the AI service for no lasting gain.
 - **Rooms replace categories for home tasks.** Simpler to read, but a task would lose its colour and its category's timer length, and non-home tasks would need a second scheme.
