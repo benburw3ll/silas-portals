@@ -2,7 +2,15 @@
 // (ADR-0018), the coach's tone (#144), the owner's rules, the tools switched off, the limits and the model. Stored rows
 // are read leniently, cleaned the way v0.1's clean() does it (fields no longer used, such as the migration's `areas`, are dropped),
 // so a hand edit never stops the assistant. Changes over HTTP are checked strictly.
-import { AI_EFFORTS, AI_MODELS, QUALIFIED_NAME, type AiEffort, type AiModel } from '@silas/sdk'
+import {
+  AI_EFFORTS,
+  AI_MODELS,
+  clamp,
+  QUALIFIED_NAME,
+  squash,
+  type AiEffort,
+  type AiModel,
+} from '@silas/sdk'
 import { z } from 'zod'
 
 export const MAX_RULES = 50
@@ -111,7 +119,7 @@ function cleanWords(raw: unknown): string[] {
   const seen = new Set<string>()
   const words: string[] = []
   for (const w of raw) {
-    const word = oneLine(w).slice(0, MAX_WORD_LEN)
+    const word = lineOf(w).slice(0, MAX_WORD_LEN)
     if (word === '' || seen.has(word.toLowerCase())) continue
     seen.add(word.toLowerCase())
     words.push(word)
@@ -152,16 +160,17 @@ function ruleText(id: string, from: RuleSource, text: string): string {
 const RULE_ID = /^[\w-]{1,40}$/
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 
-export const oneLine = (s: unknown): string =>
-  (typeof s === 'string' ? s : typeof s === 'number' ? String(s) : '').replace(/\s+/g, ' ').trim()
+/** A stored value on one line: a string or a number squashed, anything else "". */
+const lineOf = (s: unknown): string =>
+  squash(typeof s === 'string' ? s : typeof s === 'number' ? String(s) : '')
 
 export const newRuleId = (): string =>
   'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
 
 /** v0.1's clamp: a number in range, or the default when it isn't a number at all. */
-function clamp(v: unknown, lo: number, hi: number, d: number): number {
+function clampOr(v: unknown, lo: number, hi: number, d: number): number {
   const n = Number(v)
-  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d
+  return Number.isFinite(n) ? clamp(n, lo, hi) : d
 }
 
 const obj = (v: unknown): Record<string, unknown> =>
@@ -187,7 +196,7 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
       const from = oneOf(RULE_SOURCES, r.from, 'hub')
       return {
         id,
-        text: ruleText(id, from, oneLine(r.text).slice(0, MAX_RULE_LEN)),
+        text: ruleText(id, from, lineOf(r.text).slice(0, MAX_RULE_LEN)),
         on: r.on !== false,
         from,
         added: DAY.test(str(r.added)) ? str(r.added) : today,
@@ -200,8 +209,8 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
   const escalation = obj(s.escalation)
   const { asksPerDay, memoryTurns, turnSeconds, maxTokens, longChars } = LIMITS
   return {
-    name: oneLine(s.name).slice(0, MAX_NAME_LEN) || DEFAULT_NAME,
-    voice: oneLine(s.voice).slice(0, MAX_VOICE_LEN),
+    name: lineOf(s.name).slice(0, MAX_NAME_LEN) || DEFAULT_NAME,
+    voice: lineOf(s.voice).slice(0, MAX_VOICE_LEN),
     coach: { tone: oneOf(COACH_TONES, obj(s.coach).tone, DEFAULT_TONE) },
     rules,
     tools: Object.fromEntries(
@@ -211,13 +220,13 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
     ),
     limits: {
       asksPerDay: Math.round(
-        clamp(limits.asksPerDay, asksPerDay.min, asksPerDay.max, asksPerDay.default),
+        clampOr(limits.asksPerDay, asksPerDay.min, asksPerDay.max, asksPerDay.default),
       ),
       memoryTurns: Math.round(
-        clamp(limits.memoryTurns, memoryTurns.min, memoryTurns.max, memoryTurns.default),
+        clampOr(limits.memoryTurns, memoryTurns.min, memoryTurns.max, memoryTurns.default),
       ),
       turnSeconds: Math.round(
-        clamp(limits.turnSeconds, turnSeconds.min, turnSeconds.max, turnSeconds.default),
+        clampOr(limits.turnSeconds, turnSeconds.min, turnSeconds.max, turnSeconds.default),
       ),
     },
     model: {
@@ -226,14 +235,14 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
       escalation: oneOf(AI_MODELS, model.escalation ?? model.model, DEFAULT_MODEL.escalation),
       effort: oneOf(AI_EFFORTS, model.effort, DEFAULT_MODEL.effort),
       maxTokens: Math.round(
-        clamp(model.maxTokens, maxTokens.min, maxTokens.max, maxTokens.default),
+        clampOr(model.maxTokens, maxTokens.min, maxTokens.max, maxTokens.default),
       ),
     },
     escalation: {
       on: escalation.on !== false,
       words: cleanWords(escalation.words),
       longChars: Math.round(
-        clamp(escalation.longChars, longChars.min, longChars.max, longChars.default),
+        clampOr(escalation.longChars, longChars.min, longChars.max, longChars.default),
       ),
       sticky: escalation.sticky !== false,
     },

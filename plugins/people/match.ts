@@ -4,6 +4,7 @@
 // knows them or one of their notes; case and accents don't count ("cafe" finds "Café"). Plain
 // code over the portal's own rows: a home keeps hundreds of people, not millions, so no index.
 // Widget-safe: no Node, no React.
+import { squash } from '@silas/sdk'
 import { FIND_LIMIT, MATCH_FIELDS, SNIPPET_CHARS } from './contract.ts'
 import type { MatchField, Note, Person, PersonHit } from './contract.ts'
 
@@ -62,9 +63,6 @@ const has = (words: readonly Word[], q: string): boolean =>
 
 /** Where a match ranks: a name or nickname, then the circle or how they met, then a note. */
 const TIER: Record<MatchField, number> = { name: 0, nickname: 0, circle: 1, howMet: 1, note: 2 }
-
-/** One run of spaces, no line breaks: how a note reads in one line. */
-const squash = (text: string): string => text.replace(/\s+/gu, ' ').trim()
 
 const newestFirst = (a: Note, b: Note): number =>
   cmp(b.createdAt, a.createdAt) || cmp(b.day, a.day) || cmp(b.id, a.id)

@@ -2,6 +2,7 @@
 // A light's state as the colour the widget paints it, ported from v0.1's widget (XyRgb, CtRgb,
 // HsRgb and StColor in hue-widget.ps1): CIE xy through the Hue gamut matrix with sRGB gamma,
 // colour temperature by Tanner Helland's fit, and hue/saturation as plain HSV.
+import { clamp } from '@silas/sdk'
 
 export interface LightColourState {
   colormode?: string | undefined
@@ -16,9 +17,8 @@ type Rgb = readonly [number, number, number]
 /** A warm white, for lights that report no colour (v0.1's fallback). */
 const WARM: Rgb = [255, 214, 160]
 
-const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)))
 const hex = ([r, g, b]: Rgb) =>
-  `#${[r, g, b].map((v) => clamp(v).toString(16).padStart(2, '0')).join('')}`
+  `#${[r, g, b].map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('')}`
 const gamma = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)
 
 export function xyRgb(x: number, y: number): Rgb {

@@ -6,7 +6,7 @@
 // text is plain and kind: never "overdue", never a count of what was missed. A kind that asks has
 // the body's button that does it (#1095): drift, repeats, quiet (its taskId is the task to start)
 // and choppy; bestHours only says what it sees.
-import type { PluginContext } from '@silas/sdk'
+import { clamp, type PluginContext } from '@silas/sdk'
 import { and, asc, eq, gte, max, min, or } from 'drizzle-orm'
 import {
   MAX_BLOCK_MINUTES,
@@ -18,7 +18,7 @@ import {
 } from '../contract.ts'
 import { listNotes } from './notes.ts'
 import { areas, sessions, tasks } from './schema.ts'
-import { clamp, daysBetween, median, shiftDay } from './smarts-util.ts'
+import { daysBetween, median, shiftDay } from './smarts-util.ts'
 
 /** The furthest back any finding looks: a repeat needs a few gaps of up to a month. */
 export const LOOKBACK_DAYS = 120

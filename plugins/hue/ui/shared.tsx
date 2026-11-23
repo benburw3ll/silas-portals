@@ -1,6 +1,7 @@
 // What the Lights widget's two bodies share (#938): the narrow body (index.tsx) and the studio
 // (studio.tsx) draw the same state lines, dots, colour picker and mood box from here. Colours
 // come from the family's tokens or from the lights themselves, never written inline.
+import { clamp } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useAction } from '@silas/sdk/react'
 import { Button, COMPACT_STATE_TEXT, Num, Slider } from '@silas/ui'
@@ -214,11 +215,14 @@ export function colourName(hex: string): string {
   const max = Math.max(r, g, b)
   if (max === 0) return 'Off'
   const k = 255 / max
-  const clamp = (v: number) => Math.max(0, Math.min(255, v))
   // Near the white curve: say how warm it is (the server paints a white with ctRgb).
   let near = { ct: 0, d: Number.POSITIVE_INFINITY }
   for (const w of WHITES) {
-    const d = Math.hypot(r * k - clamp(w.rgb[0]), g * k - clamp(w.rgb[1]), b * k - clamp(w.rgb[2]))
+    const d = Math.hypot(
+      r * k - clamp(w.rgb[0], 0, 255),
+      g * k - clamp(w.rgb[1], 0, 255),
+      b * k - clamp(w.rgb[2], 0, 255),
+    )
     if (d < near.d) near = { ct: w.ct, d }
   }
   if (near.d < 28) return near.ct >= 330 ? 'Warm white' : near.ct >= 220 ? 'White' : 'Cool white'

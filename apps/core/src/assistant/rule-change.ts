@@ -4,13 +4,13 @@
 // It checks the rule is still as the preview showed it, so a stale button can't change another.
 //
 // Logs hold rule ids and the operation, never a rule's text.
-import { ActionError } from '@silas/sdk'
+import { ActionError, squash } from '@silas/sdk'
 import { z } from 'zod'
 import type { PlanOwn } from '../confirm/plan.ts'
 import { CANCEL, type ConfirmButton, type ConfirmService } from '../confirm/service.ts'
 import type { Button } from '../telegram/client.ts'
 import type { Logger } from '../log.ts'
-import { MAX_RULE_LEN, oneLine, type Rule } from './settings.ts'
+import { MAX_RULE_LEN, type Rule } from './settings.ts'
 import type { AssistantStore } from './store.ts'
 
 export const RULE_CHANGE_KIND = 'rule-change'
@@ -127,7 +127,7 @@ function changeOf(
 ): { rule: Rule; payload: Payload } {
   const r = findRule(store, ref)
   // Cleaned as editRule cleans it, so the preview shows exactly what would be saved.
-  const after = op === 'edit' ? oneLine(text ?? '').slice(0, MAX_RULE_LEN) : undefined
+  const after = op === 'edit' ? squash(text ?? '').slice(0, MAX_RULE_LEN) : undefined
   if (op === 'edit' && after === '') throw new ActionError('empty_rule', 'Empty rule')
   if (op === 'edit' && after === r.text) {
     throw new ActionError('unchanged_rule', 'The rule already reads like that.')

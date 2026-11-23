@@ -7,7 +7,14 @@
 // job keeps one row per person and day in people_gift_ideas, which nudgeText reads at send time
 // since it may not call AI (remind.ts). Logs hold ids, counts and error codes, never a note or an
 // idea.
-import { ActionError, defineJob, implement, type AiRequest, type PluginContext } from '@silas/sdk'
+import {
+  ActionError,
+  defineJob,
+  implement,
+  squash,
+  type AiRequest,
+  type PluginContext,
+} from '@silas/sdk'
 import { eq, lt } from 'drizzle-orm'
 import { randomUUIDv7 } from 'node:crypto'
 import { z } from 'zod'
@@ -48,9 +55,6 @@ const system = (count: number) =>
   `${String(GIFT_IDEA_CHARS)} characters, each grounded in something the notes say. Name no ` +
   'person. If nothing in the notes points to a gift, answer an empty list.'
 
-/** One line: its spaces collapsed and trimmed. */
-const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
-
 /** At most `max` characters, cut at a word and marked with "…". */
 function cut(text: string, max: number): string {
   if (text.length <= max) return text
@@ -63,7 +67,7 @@ export function clampIdeas(raw: readonly string[], count: number): string[] {
   const seen = new Set<string>()
   const ideas: string[] = []
   for (const r of raw) {
-    const idea = cut(oneLine(r), GIFT_IDEA_CHARS)
+    const idea = cut(squash(r), GIFT_IDEA_CHARS)
     const key = idea.toLowerCase()
     if (idea === '' || seen.has(key)) continue
     seen.add(key)
@@ -78,7 +82,7 @@ async function notesToSend(ctx: PluginContext, personId: string): Promise<string
   const sent: string[] = []
   let chars = 0
   for (const n of await loadNotes(ctx, personId, MAX_GIFT_NOTES)) {
-    const text = oneLine(n.text)
+    const text = squash(n.text)
     if (text === '') continue
     if (chars + text.length > MAX_GIFT_NOTE_CHARS) break
     sent.push(text)

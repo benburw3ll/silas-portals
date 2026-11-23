@@ -1,3 +1,4 @@
+import { clamp } from '@silas/sdk'
 import { cx } from '../cx.ts'
 import type { Tone } from '../tokens.ts'
 import styles from './Charts.module.css'
@@ -81,12 +82,11 @@ export function ComboChart({
   const slot = pw / n
   const offset = n - days.length
   const barW = Math.max(4, slot - 12)
-  const clamp = (v: number, max: number) => Math.min(max, Math.max(0, v))
   const tickY = (y: number) => Math.max(0, Math.min(ph - 10, y - 6)) + 5
   const points = days.flatMap((d, i) => {
     if (d.line === null) return []
     const cx = LEFT_W + slot * (i + offset) + slot / 2
-    return [{ x: cx, y: ph * (1 - clamp(d.line, lineMax) / lineMax), title: d.title }]
+    return [{ x: cx, y: ph * (1 - clamp(d.line, 0, lineMax) / lineMax), title: d.title }]
   })
   return svg(
     <>
@@ -114,7 +114,7 @@ export function ComboChart({
       ))}
       {days.map((d, i) => {
         const cx = LEFT_W + slot * (i + offset) + slot / 2
-        const h = d.bar === null ? 0 : Math.max(2, (ph * clamp(d.bar, barMax)) / barMax)
+        const h = d.bar === null ? 0 : Math.max(2, (ph * clamp(d.bar, 0, barMax)) / barMax)
         return (
           <g key={i}>
             {d.bar !== null && (

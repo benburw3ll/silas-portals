@@ -1,6 +1,7 @@
 // A contact detail's value (#1126): the one shape it is kept in, what each kind needs, and when two
 // are the same. people.setDetail, the import's plan (vcard.ts, #1129) and the server's import all
 // use these, so a detail is checked one way wherever it comes from. Widget-safe: no Node, no React.
+import { squash } from '@silas/sdk'
 import {
   DETAIL_KINDS,
   MAX_DETAIL_CHARS,
@@ -12,9 +13,6 @@ import {
 const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const
 const leap = (year: number) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
 
-/** One line: its spaces trimmed and collapsed. */
-const oneLine = (s: string): string => s.replace(/\s+/gu, ' ').trim()
-
 /**
  * A value as it is kept: an address keeps its lines (each trimmed, blank ones dropped), other
  * text is trimmed, and a phone, an email, a date or a link is one line.
@@ -23,16 +21,16 @@ export function keptValue(kind: DetailKind, value: string): string {
   if (kind === 'address') {
     return value
       .split(/\r\n|\r|\n/u)
-      .map(oneLine)
+      .map(squash)
       .filter((line) => line !== '')
       .join('\n')
   }
-  return kind === 'other' ? value.trim() : oneLine(value)
+  return kind === 'other' ? value.trim() : squash(value)
 }
 
 /** A label as kept: one line, null for none. */
 export function keptLabel(label: string | null | undefined): string | null {
-  const kept = label == null ? '' : oneLine(label)
+  const kept = label == null ? '' : squash(label)
   return kept === '' ? null : kept.slice(0, MAX_DETAIL_LABEL_CHARS).trimEnd()
 }
 
@@ -79,7 +77,7 @@ export const kindOrder = (kind: string): number => {
  * its digits alone ("555 0100" is "555-0100").
  */
 export function detailKey(kind: string, value: string): string {
-  const folded = oneLine(value).toLowerCase()
+  const folded = squash(value).toLowerCase()
   if (kind !== 'phone') return `${kind}:${folded}`
   const digits = value.replace(/\D/gu, '')
   return `phone:${digits === '' ? folded : digits}`

@@ -15,6 +15,7 @@ import { sceneProblems } from '../../packages/sdk/src/glance.ts'
 import { ACTION_RISKS, namesDeletion } from '../../packages/sdk/src/action.ts'
 import { PHOTO_KEEPERS } from '../../packages/sdk/src/plugin.ts'
 import { mayRunService } from '../../packages/sdk/src/service.ts'
+import { sharedHelperProblems } from './check-shared-helpers.ts'
 
 const PLUGIN_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const NODE_MODULES: ReadonlySet<string> = new Set(builtinModules)
@@ -263,6 +264,7 @@ export async function checkFiles(dir: string, id: string): Promise<string[]> {
         `${file} uses ${found.join(', ')}; await ctx.db queries, and send writes that must land together with ctx.db.batch`,
       )
     }
+    problems.push(...sharedHelperProblems(file, source))
   }
 
   if (hasUi) {

@@ -5,6 +5,7 @@
 // with no outcome: `sweep()` at start marks it failed, so nothing reads "Approved" that isn't.
 //
 // Logs hold ids, kinds and states, never a title, a why or a payload.
+import { squash } from '@silas/sdk'
 import type { z } from 'zod'
 import type { Logger } from '../log.ts'
 import { dayKey } from '../time.ts'
@@ -116,8 +117,6 @@ export interface ProposeInput {
 type Listener = (p: ProposalRow, choice?: string) => void | Promise<void>
 type Topic = 'created' | 'expired' | 'decided'
 
-const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
-
 export class ProposalService {
   readonly #store: ProposalStore
   readonly #log: Logger
@@ -196,8 +195,8 @@ export class ProposalService {
         `kind: core takes a "${input.kind}" proposal only from a portal allowed to make one`,
       ])
     }
-    const title = oneLine(input.title)
-    const why = oneLine(input.why)
+    const title = squash(input.title)
+    const why = squash(input.why)
     const problems: string[] = []
     if (title === '' || title.length > MAX_TITLE_LEN) {
       problems.push(`title: one line of 1 to ${String(MAX_TITLE_LEN)} characters`)

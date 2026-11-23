@@ -3,14 +3,13 @@
 import type { Board, Session, Task, TrailBlock } from '../contract.ts'
 import type { z } from 'zod'
 
-const pad = (n: number) => String(n).padStart(2, '0')
-
 /** "14:59", or "1:02:03" from an hour: a whole number of seconds, never below zero. */
 export function clockFace(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds))
   const h = Math.floor(s / 3600)
   const m = Math.floor(s / 60) % 60
-  return h > 0 ? `${String(h)}:${pad(m)}:${pad(s % 60)}` : `${pad(m)}:${pad(s % 60)}`
+  const rest = `${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+  return h > 0 ? `${String(h)}:${rest}` : rest
 }
 
 /** Where a block stands at `now`: the seconds left (rounded up, so a new block reads 15:00), or over. */

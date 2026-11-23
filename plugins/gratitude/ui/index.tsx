@@ -450,8 +450,10 @@ function Countdown({ nextDayAt, onNewDay }: { nextDayAt: string; onNewDay: () =>
   const h = Math.floor(left / 3_600_000)
   const m = Math.floor((left % 3_600_000) / 60_000)
   const s = Math.floor((left % 60_000) / 1000)
-  const two = (n: number) => String(n).padStart(2, '0')
-  const time = h >= 1 ? `${String(h)}h ${two(m)}m` : `${String(m)}m ${two(s)}s`
+  const time =
+    h >= 1
+      ? `${String(h)}h ${String(m).padStart(2, '0')}m`
+      : `${String(m)}m ${String(s).padStart(2, '0')}s`
   return (
     <span>
       <LineText text={`⏳ New day in ${time}`} />

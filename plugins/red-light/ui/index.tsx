@@ -184,11 +184,12 @@ const fastest = (seconds: number | null) =>
       ? `${String(seconds)} s`
       : duration(Math.ceil(seconds / 60))
 
-const pad = (n: number) => String(n).padStart(2, '0')
 /** "01:02:03": hours, minutes and seconds between two times, never below zero. */
 export function hms(from: number, to: number): string {
   const s = Math.max(0, Math.floor((to - from) / 1000))
-  return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`
+  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':')
 }
 /** "2026-11-19" in the owner's zone. */
 const dayIn = (at: Date, timeZone: string | undefined) =>

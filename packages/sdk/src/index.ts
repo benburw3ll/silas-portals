@@ -336,3 +336,4 @@ export {
   type PortalStatus,
   type PortalStatusHook,
 } from './status.ts'
+export { clamp, oneLine, squash } from './text.ts'

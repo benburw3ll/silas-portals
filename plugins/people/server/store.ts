@@ -5,7 +5,7 @@
 // Writes that land together go in one ctx.db.batch: a person with their first note and a circle
 // the call names, a person with every note, detail and gift idea, a circle with its people's places.
 // Logs carry ids and counts, never a name, a how-met, a note or a detail.
-import { ActionError, type PluginContext } from '@silas/sdk'
+import { ActionError, squash, type PluginContext } from '@silas/sdk'
 import { and, asc, desc, eq, gte, isNull, sql, type SQL } from 'drizzle-orm'
 import { randomUUIDv7 } from 'node:crypto'
 import {
@@ -48,9 +48,6 @@ const circleNotFound = () =>
   )
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-/** A name on one line: its spaces trimmed and collapsed. */
-const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 /**
  * A circle name's key: its words in lower case, split on spaces and punctuation, so "Family",
@@ -353,7 +350,7 @@ async function circleFor(
 ): Promise<{ id: string | SQL; make: ReturnType<typeof makeCircle> | null }> {
   const found = await findCircle(ctx, ref)
   if (found !== undefined) return { id: found.id, make: null }
-  const name = oneLine(ref)
+  const name = squash(ref)
   // An id that names no circle (deleted since) never becomes a circle called by that id.
   if (UUID.test(name)) throw circleNotFound()
   const key = circleKey(name)
@@ -424,7 +421,7 @@ export async function addPerson(
   source: PersonSource,
 ): Promise<Person> {
   const at = ctx.now().toISOString()
-  const name = oneLine(input.name)
+  const name = squash(input.name)
   if (name === '') throw new ActionError('blank_name', 'A person needs a name.')
   const circle = input.circle === undefined ? null : await circleFor(ctx, input.circle, at)
   const birthday = birthdayColumns(input.birthday ?? null)
@@ -436,7 +433,7 @@ export async function addPerson(
     ctx.db.insert(people).values({
       id,
       name,
-      nickname: input.nickname === undefined ? null : oneLine(input.nickname) || null,
+      nickname: input.nickname === undefined ? null : squash(input.nickname) || null,
       circleId: circle?.id ?? null,
       howMet: trimmedOrNull(input.howMet),
       metOn: input.metOn ?? null,
@@ -489,7 +486,7 @@ export async function updatePerson(
 ): Promise<Person> {
   const row = await mustPersonRow(ctx, id)
   const at = ctx.now().toISOString()
-  const name = patch.name === undefined ? undefined : oneLine(patch.name)
+  const name = patch.name === undefined ? undefined : squash(patch.name)
   if (name === '') throw new ActionError('blank_name', 'A person needs a name.')
   const circle =
     patch.circle === undefined || patch.circle === null
@@ -499,7 +496,7 @@ export async function updatePerson(
     ...(name === undefined ? {} : { name }),
     ...(patch.nickname === undefined
       ? {}
-      : { nickname: patch.nickname === null ? null : oneLine(patch.nickname) || null }),
+      : { nickname: patch.nickname === null ? null : squash(patch.nickname) || null }),
     ...(patch.circle === undefined ? {} : { circleId: circle?.id ?? null }),
     ...(patch.howMet === undefined ? {} : { howMet: trimmedOrNull(patch.howMet) }),
     ...(patch.metOn === undefined ? {} : { metOn: patch.metOn }),
@@ -628,7 +625,7 @@ export async function saveCircle(
   ctx: PluginContext,
   input: { id?: string | undefined; name: string },
 ): Promise<Circle> {
-  const name = oneLine(input.name)
+  const name = squash(input.name)
   if (name === '') throw new ActionError('blank_circle', 'A circle needs a name.')
   const key = circleKey(name)
   const list = await circleRows(ctx)

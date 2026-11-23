@@ -100,7 +100,7 @@ const moveLabel: CSSProperties = { ...cap, flex: 'none', width: 64 }
  */
 const MOVES_BESIDE_FROM = 420
 /** A stacked row's title: it wraps, up to three lines (its tooltip has the rest). */
-const clamp: CSSProperties = {
+const threeLines: CSSProperties = {
   display: 'block',
   lineHeight: 1.3,
   maxHeight: '3.9em',
@@ -161,7 +161,7 @@ export function TaskRow({
   const minutes = t.blockMinutes
   const fade = isDone || compact
   const titleStyle: CSSProperties = {
-    ...(stacked ? clamp : ellipsis),
+    ...(stacked ? threeLines : ellipsis),
     fontSize: compact ? 12 : 13,
     color: fade ? 'var(--wb-text-muted)' : 'var(--wb-text)',
     ...(isDone ? { textDecoration: 'line-through' } : {}),

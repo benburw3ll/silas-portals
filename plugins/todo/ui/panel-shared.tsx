@@ -135,8 +135,8 @@ export function todayIn(timeZone: string | undefined, now = new Date()): string 
     const part = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
     return `${part('year')}-${part('month')}-${part('day')}`
   } catch {
-    const pad = (n: number) => String(n).padStart(2, '0')
-    return `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+    const month = String(now.getMonth() + 1).padStart(2, '0')
+    return `${String(now.getFullYear())}-${month}-${String(now.getDate()).padStart(2, '0')}`
   }
 }
 
