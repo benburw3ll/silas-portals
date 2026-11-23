@@ -8,7 +8,16 @@ import { useId, type CSSProperties } from 'react'
 import { settle, type Board, type Task } from '../contract.ts'
 import { useChange, useDay } from './hooks.ts'
 import { Rows } from './list.tsx'
-import { alertLine, heading, iconButton, muted, quiet } from './styles.ts'
+import {
+  alertLine,
+  cap,
+  heading,
+  iconButton,
+  muted,
+  quiet,
+  weekHead,
+  weekHeadLine,
+} from './styles.ts'
 import { addDays, backlogOf, dateWords, dayName, picksOf, todaysTasks } from './time.ts'
 
 const head: CSSProperties = {
@@ -212,12 +221,22 @@ export function BacklogColumn(props: { b: Board; pointed: string | null; stacked
   const tasks = backlogOf(b)
   return (
     <section aria-label="Backlog" data-backlog="" style={{ display: 'grid', gap: 2, minWidth: 0 }}>
-      <div style={head}>
-        <h2 style={heading}>
-          <span>Backlog</span>
-          {tasks.length > 0 && <Num>{tasks.length}</Num>}
+      {props.stacked === true ? (
+        // Beside the week's days: headed as a day is (a label over a line), so the rows line up.
+        <h2 style={weekHead}>
+          <span style={cap}>Backlog</span>
+          <span style={weekHeadLine}>
+            <Num>{tasks.length}</Num> {tasks.length === 1 ? 'task' : 'tasks'}
+          </span>
         </h2>
-      </div>
+      ) : (
+        <div style={head}>
+          <h2 style={heading}>
+            <span>Backlog</span>
+            {tasks.length > 0 && <Num>{tasks.length}</Num>}
+          </h2>
+        </div>
+      )}
       {tasks.length === 0 ? (
         <p style={muted}>Nothing put off. End a line with &ldquo;backlog&rdquo; to put it here.</p>
       ) : (

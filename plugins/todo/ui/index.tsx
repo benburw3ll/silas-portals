@@ -33,7 +33,7 @@ const TWO_FROM = 520
 /** How the body lays out: one column, two (the pane), or the week (the full page). */
 type Layout = 1 | 2 | 'week'
 
-function Body(props: { b: Board; cols: Layout; timeZone: string | undefined }) {
+function Body(props: { b: Board; cols: Layout; width: number; timeZone: string | undefined }) {
   const { b, cols, timeZone } = props
   // The day being looked at: null is today, so the view follows the day when it turns.
   const [viewing, setViewing] = useState<string | null>(null)
@@ -130,7 +130,7 @@ function Body(props: { b: Board; cols: Layout; timeZone: string | undefined }) {
     return (
       <div style={stack(14)}>
         {top}
-        <Week b={b} from={from} onWeek={setWeek} pointed={pointed} />
+        <Week b={b} from={from} onWeek={setWeek} pointed={pointed} width={props.width} />
         {folds}
       </div>
     )
@@ -204,7 +204,7 @@ export default function Widget() {
         {b === undefined ? (
           <p style={muted}>{q.isError ? COMPACT_STATE_TEXT.failing : 'Loading…'}</p>
         ) : (
-          <Body b={b} cols={cols} timeZone={owner?.timeZone} />
+          <Body b={b} cols={cols} width={width} timeZone={owner?.timeZone} />
         )}
       </div>
     </WidgetFrame>

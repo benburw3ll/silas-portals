@@ -89,6 +89,8 @@ const startQuiet: CSSProperties = {
   padding: '3px 5px',
   whiteSpace: 'nowrap',
 }
+/** The gold start keeps its words on one line, however narrow the column. */
+const startGold: CSSProperties = { whiteSpace: 'nowrap', flex: 'none' }
 const moveLabel: CSSProperties = { ...cap, flex: 'none', width: 64 }
 /** A stacked row's title: it wraps, up to three lines (its tooltip has the rest). */
 const clamp: CSSProperties = {
@@ -157,6 +159,12 @@ export function TaskRow({
   const startIt = () => {
     starting.mutate({ id: t.id })
   }
+  const quietStart = !isDone && !running && !primary
+  const gold = primary && !isDone && !running && (
+    <Button variant="primary" disabled={busy} style={startGold} onClick={startIt}>
+      Start timer · <Num>{minutes}</Num> min
+    </Button>
+  )
   return (
     <li
       ref={me}
@@ -220,13 +228,7 @@ export function TaskRow({
               {t.title}
             </span>
           )}
-          {primary && !isDone && !running && (
-            <span>
-              <Button variant="primary" disabled={busy} onClick={startIt}>
-                Start timer · <Num>{minutes}</Num> min
-              </Button>
-            </span>
-          )}
+          {gold !== false && !stacked && <span>{gold}</span>}
           {failed !== null && (
             <span role="alert" style={{ ...alertLine, fontSize: 11 }}>
               {failed.message}
@@ -238,11 +240,23 @@ export function TaskRow({
             display: 'flex',
             alignItems: 'center',
             gap: 2,
-            ...(stacked ? { gridColumn: 3, flexWrap: 'wrap', paddingBottom: 4 } : {}),
+            ...(stacked
+              ? {
+                  // In a narrow column the gold start takes the whole line under the title, from
+                  // the tick box, so its words never wrap or spill into the next day.
+                  gridColumn: gold === false ? 3 : '2 / -1',
+                  // The quiet start's play mark lines up with the title's first letter.
+                  marginLeft: quietStart ? -5 : 0,
+                  flexWrap: 'wrap',
+                  rowGap: 4,
+                  paddingBottom: 4,
+                }
+              : {}),
           }}
         >
+          {gold !== false && stacked && gold}
           {running && <span style={muted}>on the timer</span>}
-          {!isDone && !running && !primary && (
+          {quietStart && (
             <Button
               style={startQuiet}
               aria-label={`Start timer on ${t.title} · ${String(minutes)} min`}

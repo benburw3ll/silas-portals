@@ -23,6 +23,7 @@ import {
   type Task,
 } from '../contract.ts'
 import Widget from '../ui/index.tsx'
+import { weekShape } from '../ui/week.tsx'
 
 /** A Wednesday: its week runs from Monday the 2nd to Sunday the 8th. */
 const DAY = '2026-03-04'
@@ -188,6 +189,16 @@ const daysHolding = (container: HTMLElement, title: string) =>
   [...container.querySelectorAll('[data-week-day]')]
     .filter((col) => within(col as HTMLElement).queryByText(title) !== null)
     .map((col) => col.getAttribute('data-week-day'))
+
+describe("the week's shape at a width", () => {
+  it('keeps seven days across while each has room, else rows of four or two, the Backlog under them when narrow', () => {
+    expect(weekShape(0)).toEqual({ perRow: 7, beside: true })
+    expect(weekShape(1868)).toEqual({ perRow: 7, beside: true })
+    expect(weekShape(948)).toEqual({ perRow: 4, beside: true })
+    expect(weekShape(708)).toEqual({ perRow: 4, beside: false })
+    expect(weekShape(400)).toEqual({ perRow: 2, beside: false })
+  })
+})
 
 describe("To-do's full page, the week", () => {
   it('shows seven day columns with their tasks, today marked, and the Backlog beside them', async () => {

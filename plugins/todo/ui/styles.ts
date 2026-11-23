@@ -95,6 +95,18 @@ export const heading: CSSProperties = {
   gap: 8,
   minWidth: 0,
 }
+/** A week column's heading: a label over a line (a day's weekday and date, the Backlog's count). */
+export const weekHead: CSSProperties = {
+  margin: '0 0 4px',
+  display: 'grid',
+  gap: 1,
+  padding: '0 2px',
+}
+export const weekHeadLine: CSSProperties = {
+  fontSize: 15,
+  fontWeight: 600,
+  color: 'var(--wb-text-secondary)',
+}
 /** A row of buttons that wraps rather than widen the body. */
 export const buttons: CSSProperties = {
   display: 'flex',

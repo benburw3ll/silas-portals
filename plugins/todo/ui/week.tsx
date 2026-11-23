@@ -1,5 +1,7 @@
 // The week, on To-do's full page (#1098, ADR-0055): seven days side by side, Monday first, like a
-// calendar's week view, and the Backlog as a column of its own at the right. It reads todo.days
+// calendar's week view, and the Backlog as a column of its own at the right. Where seven don't
+// fit (a smaller or upright hub screen), the days go in rows of four, then two, and the Backlog
+// under them once four don't fit beside it: never a sideways scroll (weekShape). It reads todo.days
 // for the seven days in one call (today from the board, as the pane does). ‹ and › step a week
 // at a time and "This week" comes back. Each day: its name and date, then its tasks as stacked
 // rows (the category's bar, tick, title, its length with its start, and "more" with the pane's
@@ -14,7 +16,16 @@ import { addInput } from './add.tsx'
 import { BacklogColumn, TodayRows } from './day.tsx'
 import { useChange } from './hooks.ts'
 import { Rows } from './list.tsx'
-import { alertLine, cap, field, iconButton, muted, quiet } from './styles.ts'
+import {
+  alertLine,
+  cap,
+  field,
+  iconButton,
+  muted,
+  quiet,
+  weekHead,
+  weekHeadLine,
+} from './styles.ts'
 import { dateWords } from './time.ts'
 
 /** The days a week shows. */
@@ -29,17 +40,48 @@ const weekdayWords = (day: string): string =>
     Date.parse(`${day}T12:00:00Z`),
   )
 
-const grid: CSSProperties = {
-  display: 'grid',
-  // A day column never narrower than a short title and its start: below that, the week scrolls
-  // sideways inside itself rather than squeeze.
-  gridTemplateColumns: `repeat(${String(WEEK)}, minmax(118px, 1fr)) minmax(150px, 1.25fr)`,
-  gap: 6,
-  alignItems: 'stretch',
-  overflowX: 'auto',
-  minWidth: 0,
-  paddingBottom: 4,
+/** The narrowest a day's column reads well: a title over its start, today's gold on one line. */
+const DAY_MIN = 160
+/** The Backlog's column beside the days, at its widest. */
+const BACKLOG_MAX = 240
+const GAP = 6
+
+/** How the week lays out at a width: days in a row, and the Backlog beside them or under. */
+export interface WeekShape {
+  perRow: 7 | 4 | 2
+  beside: boolean
 }
+
+/**
+ * The week at the body's width: all seven days side by side while each gets DAY_MIN, else in
+ * rows of four (Monday to Thursday, then Friday to Sunday), else two; the Backlog beside them
+ * while four days fit beside it, else under them. Nothing scrolls sideways or spills into the next
+ * day. 0 (not measured yet) is the widest.
+ */
+export function weekShape(width: number): WeekShape {
+  if (width <= 0) return { perRow: WEEK, beside: true }
+  const fits = (n: number, room: number) => room >= n * DAY_MIN + (n - 1) * GAP
+  const besideRoom = width - BACKLOG_MAX - GAP
+  const beside = fits(4, besideRoom)
+  const room = beside ? besideRoom : width
+  return { perRow: fits(WEEK, room) ? WEEK : fits(4, room) ? 4 : 2, beside }
+}
+
+const grid = (beside: boolean): CSSProperties => ({
+  display: 'grid',
+  gridTemplateColumns: beside ? `minmax(0, 1fr) minmax(200px, ${String(BACKLOG_MAX)}px)` : '1fr',
+  gap: GAP,
+  alignItems: 'stretch',
+  minWidth: 0,
+})
+const dayGrid = (perRow: number): CSSProperties => ({
+  display: 'grid',
+  gridTemplateColumns: `repeat(${String(perRow)}, minmax(0, 1fr))`,
+  columnGap: GAP,
+  rowGap: 14,
+  alignItems: 'stretch',
+  minWidth: 0,
+})
 const column = (today: boolean): CSSProperties => ({
   display: 'grid',
   alignContent: 'start',
@@ -149,14 +191,13 @@ function DayCell(props: {
       data-today={isToday ? '' : undefined}
       style={column(isToday)}
     >
-      <h3 style={{ margin: '0 0 4px', display: 'grid', gap: 1, padding: '0 2px' }}>
+      <h3 style={weekHead}>
         <span style={{ ...cap, color: isToday ? 'var(--wb-text)' : 'var(--wb-text-muted)' }}>
           {isToday ? `Today · ${weekday}` : weekday}
         </span>
         <span
           style={{
-            fontSize: 15,
-            fontWeight: 600,
+            ...weekHeadLine,
             color: isToday
               ? 'var(--wb-text)'
               : past
@@ -188,8 +229,11 @@ export function Week(props: {
   from: string
   onWeek: (from: string | null) => void
   pointed: string | null
+  /** The body's width, for the week's shape (weekShape); 0 until measured. */
+  width: number
 }) {
   const { b, from, onWeek, pointed } = props
+  const shape = weekShape(props.width)
   const q = useQuery(days, { from, days: WEEK }, { refreshOn: [updated] })
   const thisWeek = weekOf(b.day)
   const shown = weekDays(from)
@@ -236,26 +280,37 @@ export function Week(props: {
           </Button>
         )}
       </div>
-      <div style={grid} data-week-grid="">
-        {shown.map((day) => (
-          <DayCell
-            key={day}
-            b={b}
-            day={day}
-            tasks={byDay.get(day)}
-            failed={q.isError}
-            pointed={pointed}
-          />
-        ))}
+      <div
+        style={grid(shape.beside)}
+        data-week-grid=""
+        data-per-row={shape.perRow}
+        data-backlog-at={shape.beside ? 'beside' : 'under'}
+      >
+        <div style={dayGrid(shape.perRow)}>
+          {shown.map((day) => (
+            <DayCell
+              key={day}
+              b={b}
+              day={day}
+              tasks={byDay.get(day)}
+              failed={q.isError}
+              pointed={pointed}
+            />
+          ))}
+        </div>
         <div
           data-col="backlog"
           style={{
-            ...column(false),
-            borderLeft: '1px solid var(--wb-card-border)',
-            borderRadius: 0,
+            display: 'grid',
+            alignContent: 'start',
+            gap: 4,
+            minWidth: 0,
+            padding: shape.beside ? '8px 6px 10px' : '12px 0 0',
+            borderLeft: shape.beside ? '1px solid var(--wb-card-border)' : 'none',
+            borderTop: shape.beside ? 'none' : '1px solid var(--wb-card-border)',
           }}
         >
-          <BacklogColumn b={b} pointed={pointed} stacked />
+          <BacklogColumn b={b} pointed={pointed} stacked={shape.beside} />
         </div>
       </div>
     </section>
