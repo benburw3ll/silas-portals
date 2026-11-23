@@ -19,14 +19,17 @@
 //   tells the page where its two parts are with two CSS variables (the gap between them, and
 //   how far the upper one starts from the left); the page still asks only through its title.
 // - The focus: only the owner's click in it, its hotkey (shortcuts.rs) or the strip's control
-//   (scene.rs, scene_bar) gives it the keyboard; opening it never does, and no page can. Before
-//   the shell gives it the focus it remembers the window that had it; the hotkey again, or
-//   `Prompt (close)`, gives the focus back to that window when it still exists. Losing the focus
-//   changes nothing in it: no shrink, no close.
-// - On top (on_top): on top of every window while it is grown (a list or a result is open, even
-//   after the owner went elsewhere) or while it has the focus, so a prompt focused from an app
-//   that covers the console is seen; otherwise at the bottom with the scene's windows. The shell
-//   hears its activation from Windows (win/subclass.rs, watch_activation), never from the page.
+//   (scene.rs, scene_bar) gives it the keyboard; opening it never does, and no page can. It
+//   remembers the window that had the foreground before it, however it got the keyboard (#990:
+//   for a click, the window the foreground hook heard last, win/subclass.rs before_watched); the
+//   hotkey again, or `Prompt (close)`, gives the focus back to that window when it still exists.
+//   Losing the focus changes nothing in it: no shrink, no close.
+// - On top (on_top, ADR-0049 decision 1 as narrowed by #991): on top of every window only while
+//   it has the focus, so a prompt focused from an app that covers the console is seen. Grown
+//   without it (a list or a result left open), it is held over the scene's windows, just below
+//   the app the owner went to, never over another app; the row without it is at the bottom with
+//   the scene's windows. The shell hears its activation from Windows (win/subclass.rs,
+//   watch_activation), never from the page.
 // - A tool window pinned at the bottom with the scene's windows (win/subclass.rs): out of the
 //   taskbar and Alt+Tab, undecorated, not resizable, opaque in the console's colour until its page
 //   paints. It is not owned by the scene window as the bodies are: Windows keeps an owned window's
@@ -96,12 +99,19 @@ fn settle(h: Hwnd, focused: bool) {
 }
 
 /// The prompt became the active window or stopped being it (win/subclass.rs hears it, on the main
-/// thread): on top while it has the focus, and down again with it unless it is grown. Leaving
-/// also forgets the window the shell gave it the focus from, so a click back into it and
-/// `Prompt (close)` never send the keyboard somewhere stale. Nothing in the window changes.
+/// thread): on top while it has the focus; without it, over the console while it is grown, else
+/// at the bottom. Gaining it by the owner's click, which the shell never saw, remembers the
+/// window that had the foreground before (#990), so `Prompt (close)` gives the keyboard back to
+/// it. Leaving forgets that window, so a click back into it and `Prompt (close)` never send the
+/// keyboard somewhere stale. Nothing in the window changes.
 fn activated(h: Hwnd, active: bool) {
     FOCUSED.store(active, Ordering::SeqCst);
-    if !active {
+    if active {
+        let had = win::subclass::before_watched();
+        if had != 0 && had != h {
+            let _ = BEFORE.compare_exchange(0, had, Ordering::SeqCst, Ordering::SeqCst);
+        }
+    } else {
         BEFORE.store(0, Ordering::SeqCst);
     }
     settle(h, active);

@@ -1303,6 +1303,19 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let still_row = row.zip(rect_of(h)).is_some_and(|(r, g)| near(g, r))
         && (had == 0 || wait_until(|| !probe::is_topmost(h)));
 
+    // A click's activation (#990): Windows gives the prompt the keyboard, which the shell never
+    // asked for, and `Prompt (close)` still gives it back to the window that had it.
+    let had = focus::foreground();
+    let clicked = had != h
+        && on_main(app, move || focus::force_foreground(h)).unwrap_or(false)
+        && wait_foreground(|fg| fg == h);
+    title("Prompt (close)");
+    let click_back = had == 0 || wait_foreground(|fg| fg == had);
+    title("Prompt");
+    sleep(Duration::from_millis(300));
+    let click_gives_back = clicked && click_back;
+    let click_had = had != 0;
+
     // The owner's app has the focus again for the stages after this one.
     let t = Instant::now();
     let app_back = user_app == 0
@@ -1318,7 +1331,8 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "ok": clear && served && at_row && token && tool && hides && refused && grown && on_top
             && strip_clear && rail_clear
             && grown_stays && back && let_down && took && on_top_focused && gave_back
-            && bottom_again && took_again && closed_back && still_row && app_back,
+            && bottom_again && took_again && closed_back && still_row && click_gives_back
+            && app_back,
         "sceneRegionLeavesItsRect": clear,
         "servedFromCore": served,
         "atPromptRect": at_row,
@@ -1340,6 +1354,8 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "hotkeyAgainGivesItBack": gave_back,
         "atTheBottomAgainWhenItLosesTheFocus": bottom_again,
         "closeGivesItBack": took_again && closed_back && still_row,
+        "closeAfterAClickGivesItBack": click_gives_back,
+        "aWindowHadItBeforeTheClick": click_had,
         "userAppHasTheFocusAgain": app_back,
     })
 }

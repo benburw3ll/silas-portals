@@ -15,11 +15,13 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::Sender;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, HWND_TOPMOST, PostMessageW, SPI_SETWORKAREA,
-    STYLESTRUCT, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, WA_INACTIVE, WINDOWPOS, WM_ACTIVATE, WM_APP,
+    EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, HWND_NOTOPMOST,
+    HWND_TOPMOST, PostMessageW, SPI_SETWORKAREA, STYLESTRUCT, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, WA_INACTIVE, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_APP,
     WM_DISPLAYCHANGE, WM_NCDESTROY, WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED,
     WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
@@ -43,9 +45,76 @@ fn watched() -> Option<Heard> {
 
 /// Hears a pinned window's activation (the prompt, #974): `heard(hwnd, active)` runs on the main
 /// thread each time it becomes the active window or stops being it, a real activation change and
-/// never the page moving the focus inside it. One window at a time; the latest call wins.
+/// never the page moving the focus inside it. One window at a time; the latest call wins. Main
+/// thread: it also starts hearing the foreground (before_watched).
 pub fn watch_activation(hwnd: Hwnd, heard: fn(Hwnd, bool)) {
     *WATCHED.lock().unwrap_or_else(|e| e.into_inner()) = Some((hwnd, heard));
+    hear_foreground();
+}
+
+/// The last window other than the watched one that had the foreground (#990), else 0: the window
+/// the prompt gives the keyboard back to when Windows itself gave the prompt the keyboard (the
+/// owner's click), so the shell never remembered one.
+static LAST_OTHER: AtomicIsize = AtomicIsize::new(0);
+static HEARING: AtomicBool = AtomicBool::new(false);
+
+/// The window that had the foreground before the watched window took it, as the foreground hook
+/// heard it; 0 when none was heard.
+pub fn before_watched() -> Hwnd {
+    LAST_OTHER.load(Ordering::Relaxed)
+}
+
+/// What the foreground hook keeps of a change: the new foreground window, unless it is the
+/// watched one (or none), so the window before it stays remembered.
+fn keep_foreground(last: Hwnd, now: Hwnd, watched: Hwnd) -> Hwnd {
+    if now == 0 || now == watched {
+        last
+    } else {
+        now
+    }
+}
+
+unsafe extern "system" fn foreground_changed(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    hwnd: HWND,
+    _object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    let watched = watched().map_or(0, |(w, _)| w);
+    let last = LAST_OTHER.load(Ordering::Relaxed);
+    LAST_OTHER.store(
+        keep_foreground(last, hwnd as Hwnd, watched),
+        Ordering::Relaxed,
+    );
+}
+
+/// Hears every foreground change, once per run, out of context on the main thread's messages.
+fn hear_foreground() {
+    if HEARING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    // The window in front now, before any change is heard.
+    let watched = watched().map_or(0, |(w, _)| w);
+    let now = super::focus::foreground();
+    LAST_OTHER.store(keep_foreground(0, now, watched), Ordering::Relaxed);
+    // SAFETY: an out-of-context hook with a plain callback; it lives as long as the process.
+    let hook = unsafe {
+        SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            std::ptr::null_mut(),
+            Some(foreground_changed),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        )
+    };
+    if hook.is_null() {
+        HEARING.store(false, Ordering::SeqCst);
+    }
 }
 /// Set while a widget moves itself to the bottom, so that move doesn't post another one. Every
 /// widget window belongs to the main thread, so one flag covers them all.
@@ -290,5 +359,17 @@ mod tests {
         // No hub open: each window goes to the bottom alone, as before.
         assert!(after_bottom(kept, 0, &pinned).is_empty());
         assert!(after_bottom(0, 0, &pinned).is_empty());
+    }
+
+    #[test]
+    fn the_window_before_the_prompt_is_the_last_other_foreground_heard() {
+        let (prompt, editor, browser) = (0x60, 0x61, 0x62);
+        // The owner was in the editor, then clicked the prompt: the editor stays remembered.
+        let last = keep_foreground(0, editor, prompt);
+        assert_eq!(last, editor);
+        assert_eq!(keep_foreground(last, prompt, prompt), editor);
+        // A moment with no foreground forgets nothing; another app is the new one.
+        assert_eq!(keep_foreground(editor, 0, prompt), editor);
+        assert_eq!(keep_foreground(editor, browser, prompt), browser);
     }
 }
