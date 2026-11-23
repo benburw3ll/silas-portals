@@ -45,6 +45,9 @@ export function whyText(line: BasketLine): string | null {
   return null
 }
 
+/** The store's main cart page, on the add link's own host (the server's, from an allow-list). */
+export const mainCartOf = (addUrl: string): string => `${new URL(addUrl).origin}/gp/cart/view.html`
+
 /** Opens an Amazon page in the browser, without giving it this window. */
 export function openOnAmazon(url: string): void {
   window.open(url, '_blank', 'noopener')
@@ -205,7 +208,9 @@ export function BasketCard({ basket, acting = false }: { basket: Basket; acting?
               <p style={{ margin: 0 }}>
                 {basket.cartUrl === null
                   ? `Sent ${sentAgo(basket.sentAt)}.`
-                  : `Sent ${sentAgo(basket.sentAt)}: press Add to cart on Amazon’s page, then finish the order there.`}
+                  : acting
+                    ? `Sent ${sentAgo(basket.sentAt)}: in your Amazon cart.`
+                    : `Sent ${sentAgo(basket.sentAt)}: press Add to cart on Amazon’s page, then finish the order there.`}
               </p>
               {local.map((g) => (
                 <LocalCart key={g.store.brand} links={g} acting={acting} />
@@ -214,10 +219,13 @@ export function BasketCard({ basket, acting = false }: { basket: Basket; acting?
                 {basket.cartUrl !== null && (
                   <Button
                     onClick={() => {
-                      if (basket.cartUrl !== null) openOnAmazon(basket.cartUrl)
+                      // With acting on, Silas pressed Add to cart: the cart, never the add page again.
+                      if (basket.cartUrl !== null) {
+                        openOnAmazon(acting ? mainCartOf(basket.cartUrl) : basket.cartUrl)
+                      }
                     }}
                   >
-                    Open again
+                    {acting ? 'Open your Amazon cart' : 'Open again'}
                   </Button>
                 )}
                 <Button

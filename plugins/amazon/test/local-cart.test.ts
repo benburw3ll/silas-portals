@@ -14,7 +14,7 @@ import {
   type BrowserPage,
   type PluginContext,
 } from '@silas/sdk'
-import { fakeContext } from '@silas/sdk/testing'
+import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { inArray } from 'drizzle-orm'
 import { JSDOM } from 'jsdom'
@@ -188,10 +188,19 @@ function freshStore(o: StoreOptions = {}) {
   return { cart, act, page }
 }
 
-/** A home with the products bought, the Fresh ones from Amazon Fresh, and acting on. */
-async function home(store = freshStore()) {
+/** A fake store, whose act a test may wrap to answer a refusal code instead. */
+type Store = Omit<ReturnType<typeof freshStore>, 'act'> & {
+  act: NonNullable<NonNullable<FakeContextOptions['browser']>['act']>
+}
+
+/**
+ * A home with the products bought, the Fresh ones from Amazon Fresh, and acting on. `signal` is
+ * the call's, so a test can run its time out.
+ */
+async function home(store: Store = freshStore(), signal?: AbortSignal) {
   const fake = fakeContext({
     now: NOW,
+    ...(signal === undefined ? {} : { signal }),
     db: testDb(plugin.migrations),
     browser: {
       state: { linked: true, allowed: [HOST], drawn: [HOST], acting: [HOST] },
@@ -380,7 +389,8 @@ describe("the confirm's read-back (#1136)", () => {
     expect(sent.missing).toEqual([
       { asin: 'B0EXFRESH1', name: 'Example Broccoli Crowns', why: 'not-read' },
     ])
-    expect(await waitingIn(fake.ctx)).toEqual({ B0EXFRESH1: 2 })
+    // Its two presses count: nothing waits to go in twice.
+    expect(await waitingIn(fake.ctx)).toEqual({})
     // A redirect is no changed page: no attention.
     expect((await run(overview, {}, fake.ctx)).source.attention).toBeNull()
   })
@@ -403,5 +413,67 @@ describe("the confirm's read-back (#1136)", () => {
       `Example Bananas (not added): ${localProductUrl(HOST, 'B0EXFRESH3', FRESH)}`,
       'Nothing was ordered: it waits in your cart on Amazon.',
     ])
+  })
+})
+
+describe("the review's fixes (#1134, #1136)", () => {
+  it('gives /amazon the confirm’s time, and a call cut short still settles what went in', async () => {
+    expect(plugin.commands.find((c) => c.command === 'amazon')?.timeoutMs).toBe(
+      basketConfirm.timeoutMs,
+    )
+    const store = freshStore()
+    const call = new AbortController()
+    let acts = 0
+    const act: Store['act'] = (steps, opts) => {
+      acts += 1
+      if (acts === 2) {
+        // The call's time runs out while the second act is under way.
+        call.abort()
+        throw new DOMException('The operation was aborted.', 'AbortError')
+      }
+      return store.act(steps, opts)
+    }
+    const fake = await home({ ...store, act }, call.signal)
+    await set(fake.ctx, { B0EXFRESH1: 6 })
+    const sent = await run(basketConfirm, { via: 'widget' }, fake.ctx)
+    expect(sent.note).toBe('The browser gave no answer in time.')
+    expect(fake.fetched).toEqual([])
+    // The four that went in count; only the two still to press wait.
+    expect(sent.missing).toEqual([
+      { asin: 'B0EXFRESH1', name: 'Example Broccoli Crowns', why: 'not-read' },
+    ])
+    expect(await waitingIn(fake.ctx)).toEqual({ B0EXFRESH1: 2 })
+  })
+
+  it('still reads the cart when the filling ended early, and only the rest waits', async () => {
+    const store = freshStore()
+    let acts = 0
+    const act: Store['act'] = (steps, opts) => {
+      acts += 1
+      // The second act gets no answer from the browser.
+      return acts === 2 ? 'timeout' : store.act(steps, opts)
+    }
+    const fake = await home({ ...store, act })
+    await set(fake.ctx, { B0EXFRESH1: 6 })
+    const sent = await run(basketConfirm, { via: 'widget' }, fake.ctx)
+    expect(fake.fetched).toEqual([`https://${HOST}/cart/localmarket?almBrandId=${FRESH}`])
+    expect(sent.missing).toEqual([
+      { asin: 'B0EXFRESH1', name: 'Example Broccoli Crowns', why: 'fewer', inCart: 4 },
+    ])
+    expect(await waitingIn(fake.ctx)).toEqual({ B0EXFRESH1: 2 })
+  })
+
+  it('with acting on, /amazon points at the carts and never asks for another Add to cart', async () => {
+    const fake = await home()
+    await run(basketAdd, { items: [{ query: 'oat drink', quantity: 1 }] }, fake.ctx)
+    await set(fake.ctx, { B0EXFRESH1: 1 })
+    await run(basketConfirm, { via: 'widget' }, fake.ctx)
+    const command = plugin.commands.find((c) => c.command === 'amazon')
+    const text = (await command?.run('', fake.ctx))?.text ?? ''
+    expect(text).toContain(`Sent: in your Amazon cart. https://${HOST}/gp/cart/view.html`)
+    expect(text).toContain(
+      `In your Amazon Fresh cart: https://${HOST}/cart/localmarket?almBrandId=${FRESH}`,
+    )
+    expect(text).not.toMatch(/press Add to cart/)
   })
 })

@@ -375,7 +375,7 @@ export const Missing = z.object({
   why: z
     .enum(MISSING_WHYS)
     .describe(
-      `not-added: the cart doesn't hold it; out-of-stock: the cart says it is out of stock; fewer: the cart holds fewer than confirmed (inCart says how many); not-on-store: its page showed no Add to cart for that store (not sold there now); over-limit: past the ${String(LOCAL_UNIT_LIMIT)} items one confirm puts in; not-read: its cart couldn't be read afterwards, so whether it went in isn't known: the owner looks at the cart.`,
+      `not-added: the cart doesn't hold it; out-of-stock: the cart says it is out of stock; fewer: the cart holds fewer than confirmed (inCart says how many); not-on-store: its page showed no Add to cart for that store (not sold there now); over-limit: past the ${String(LOCAL_UNIT_LIMIT)} items one confirm puts in; not-read: its cart couldn't be read afterwards, so whether it went in isn't known: Silas counts the Add to cart presses it made, only the rest waits, and the owner looks at the cart.`,
     ),
   inCart: z
     .int()
@@ -1064,7 +1064,7 @@ export const basketConfirm = defineAction({
       .array(Missing)
       .optional()
       .describe(
-        "With acting on, the local-market lines their store's cart doesn't hold in full, each with why; they wait in the basket for the next confirm. Empty when all went in; absent with acting off or no local-market line.",
+        "With acting on, the local-market lines their store's cart doesn't hold in full, each with why; they wait in the basket for the next confirm (a not-read line only for what Silas didn't press). Empty when all went in; absent with acting off or no local-market line.",
       ),
     note: z
       .string()

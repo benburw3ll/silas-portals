@@ -354,6 +354,27 @@ describe('the Amazon body', () => {
     expect(open).toHaveBeenCalledWith(CART, '_blank', 'noopener')
   })
 
+  it('with acting on, says the sent lines are in the Amazon cart and opens the cart, not the add page', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const sent: Basket = {
+      ...fullBasket,
+      lines: fullBasket.lines.map((l) => ({ ...l, state: 'sent' as const })),
+      cartUrl: CART,
+      estimate: null,
+      sentAt: new Date(NOW.getTime() - 120_000).toISOString(),
+    }
+    show(core(overviewOf(sent, { ...linked, acting: true })))
+    const note = await screen.findByTestId('amazon-sent')
+    expect(note.textContent).toMatch(/^Sent 2 ?min ago: in your Amazon cart\./)
+    expect(note.textContent).not.toMatch(/press Add to cart/)
+    fireEvent.click(screen.getByRole('button', { name: 'Open your Amazon cart' }))
+    expect(open).toHaveBeenCalledWith(
+      'https://www.amazon.com/gp/cart/view.html',
+      '_blank',
+      'noopener',
+    )
+  })
+
   it("gives a sent Fresh line its store's own pages, and never says a link adds it (#1135)", async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const FRESH = 'QW1hem9uIEZyZXNo'

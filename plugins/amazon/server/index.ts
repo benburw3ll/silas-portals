@@ -88,6 +88,7 @@ import {
   cartUrl,
   currencyOf,
   localLinks,
+  mainCartUrl,
   productUrl,
   type LocalLinks,
 } from './cart.ts'
@@ -869,10 +870,23 @@ const cartReply = async (ctx: PluginContext, lead: string): Promise<CommandReply
     )
     buttons.push([{ text: 'Confirm and open', command: '/amazon confirm' }])
   }
+  // With acting on, Silas pressed Add to cart itself: the carts, never another press (#1134).
+  const acting = (await linkState(ctx)).acting.includes(shop.host)
   if (sent.length > 0 && view.cartUrl !== null) {
-    text.push(`Sent: Amazon's add page shows them; press Add to cart there. ${view.cartUrl}`)
+    text.push(
+      acting
+        ? `Sent: in your Amazon cart. ${mainCartUrl(shop.host)}`
+        : `Sent: Amazon's add page shows them; press Add to cart there. ${view.cartUrl}`,
+    )
   }
-  if (sent.length > 0) text.push(...localText(view.localLinks ?? []))
+  if (sent.length > 0) {
+    const groups = view.localLinks ?? []
+    text.push(
+      ...(acting
+        ? groups.map((g) => `In your ${g.store.name} cart: ${g.cartUrl}`)
+        : localText(groups)),
+    )
+  }
   for (const w of open) {
     if (w.state === 'looking') {
       text.push(`Looking for ${w.words}…${w.waiting === null ? '' : ` ${w.waiting}`}`)
@@ -1508,6 +1522,8 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
         command: 'amazon',
         description:
           'What arrives, the Amazon cart and its confirm; "/amazon cart" reads your carts on Amazon; "/amazon shop oat drink, phone stand" shops for things.',
+        // The confirm runs the checkout's act and the local-market acts, as amazon.basketConfirm.
+        timeoutMs: basketConfirm.timeoutMs,
         run: commandReply(fetchPicture, writeSkeleton),
       }),
     ],

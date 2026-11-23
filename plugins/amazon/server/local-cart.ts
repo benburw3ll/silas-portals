@@ -183,6 +183,11 @@ export async function fillStore(
         onStop: 'close',
       })
     } catch (err) {
+      // The call's time ran out: what went in still settles, and nothing more goes to Amazon.
+      if (ctx.signal.aborted) {
+        filled.ended = 'timeout'
+        break
+      }
       // Refused before anything opened (paused, off, the pace, an old extension).
       if (!isBrowserError(err)) throw err
       filled.ended = err.code
@@ -245,6 +250,10 @@ export function compareCart(
     if ((planned.get(l.asin) ?? 0) === 0) miss('over-limit')
     else if (cart === null) {
       miss(off ? 'not-on-store' : failed || filled.went.has(l.asin) ? 'not-read' : 'not-added')
+      // Not read: what the acts pressed counts, so only the rest waits and nothing is doubled.
+      const went = filled.went.get(l.asin) ?? 0
+      if (went >= l.quantity) out.sent.push(l.asin)
+      else if (went > 0) out.fewer.set(l.asin, l.quantity - went)
     } else if (row === undefined) miss(off ? 'not-on-store' : 'not-added')
     else if (!row.inStock) miss('out-of-stock', row.quantity)
     else if (row.quantity >= l.quantity) out.sent.push(l.asin)
@@ -267,6 +276,18 @@ const inCartOf = (c: AmazonCart & { store: LocalLine['store'] }): InCart => ({
 /** Read stops after which nothing more goes to Amazon in this confirm. */
 const READ_ENDS: ReadonlySet<ReadStop> = new Set(['sign-in', 'paused', 'away', 'not-linked'])
 
+/**
+ * Ends of the filling after which its store's cart isn't read either: Amazon wants the owner, the
+ * extension is paused, or the owner switched acting or the site off. After any other end (a
+ * refused click, the browser's own timeout, the pace) the cart is still read once.
+ */
+const NO_READ: ReadonlySet<ReadStop> = new Set([
+  'needs-sign-in',
+  'paused',
+  'act-not-granted',
+  'host-not-allowed',
+])
+
 /** What the confirm's local-market part did: the acts, the carts read and what isn't in them. */
 export interface LocalOutcome {
   filled: Filled
@@ -278,9 +299,10 @@ export interface LocalOutcome {
  * The confirm's local-market lines into their stores' carts, one store after another: its acts,
  * then one read of its cart (readCartPage, drawn when the fetch doesn't read and the owner turned
  * that on), compared by ASIN; `settle` then writes that store's lines at once, so a confirm cut
- * short keeps what the stores before it settled. A store whose acts the filling ended in, or one
- * never reached, isn't read. Today's prices of things bought that a cart showed are kept. Logs
- * counts and the code that ended it.
+ * short keeps what the stores before it settled. A store whose filling ended on a sign-in, a pause
+ * or the owner's switch, or with the call's time run out, isn't read, nor one never reached: its
+ * lines count the units the acts pressed. Today's prices of things bought that a cart showed are
+ * kept. Logs counts and the code that ended it.
  */
 export async function fillLocal(
   ctx: PluginContext,
@@ -302,7 +324,8 @@ export async function fillLocal(
     if (filled.ended === null) await fillStore(ctx, shop.host, plan, filled)
     let cart: AmazonCart | null = null
     let failed = false
-    if (filled.acts > before && filled.ended === null) {
+    const readable = filled.ended === null || !NO_READ.has(filled.ended)
+    if (filled.acts > before && readable && !ctx.signal.aborted) {
       const target = { store: plan.store, url: localCartUrl(shop.host, plan.store.brand) }
       const got = await readCartPage(ctx, target.url, {
         currency,
