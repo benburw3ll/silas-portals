@@ -77,7 +77,7 @@ function listCore() {
         items: [...rest.filter((l) => l.status === 'open'), ...(bought ? [] : [moved])],
         bought: [...(bought ? [moved] : []), ...rest.filter((l) => l.status === 'bought')],
       }
-      return moved
+      return { ...moved, left: list.items.length }
     })
   return core
 }

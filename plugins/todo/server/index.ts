@@ -106,7 +106,14 @@ import { listPhotos, photoBytes, placePhoto, removePhoto } from './room-photos.t
 import { listReviewAlert, reviewList, weeklyReview } from './review.ts'
 import { tasks } from './schema.ts'
 import { muteKind, updateSettings } from './settings.ts'
-import { addShopItems, removeShopItem, setBought, shoppingList, toShopItem } from './shopping.ts'
+import {
+  addShopItems,
+  openShopCount,
+  removeShopItem,
+  setBought,
+  shoppingList,
+  toShopItem,
+} from './shopping.ts'
 import {
   addedAlready,
   addSuggestion,
@@ -278,10 +285,14 @@ export default definePlugin({
     implement(shopAdd, async ({ items: list, via }, ctx) => ({
       added: (await addShopItems(ctx, list, via ?? 'silas')).map(toShopItem),
     })),
-    implement(shopBought, async ({ bought, ...ref }, ctx) =>
-      toShopItem(await setBought(ctx, ref, bought)),
-    ),
-    implement(shopRemove, async (ref, ctx) => ({ removed: await removeShopItem(ctx, ref) })),
+    implement(shopBought, async ({ bought, ...ref }, ctx) => ({
+      ...toShopItem(await setBought(ctx, ref, bought)),
+      left: await openShopCount(ctx),
+    })),
+    implement(shopRemove, async (ref, ctx) => ({
+      removed: await removeShopItem(ctx, ref),
+      left: await openShopCount(ctx),
+    })),
     implement(shopLookUp, async (_input, ctx) => await lookUpPrices(ctx)),
     implement(shopToAmazon, async (_input, ctx) => await toAmazon(ctx)),
 

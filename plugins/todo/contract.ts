@@ -480,6 +480,9 @@ export const Shopping = z.object({
 })
 export type Shopping = z.infer<typeof Shopping>
 
+/** How many lines are still to buy after a tick or a removal (#1065), so Silas never guesses. */
+export const ShopLeft = z.int().min(0).describe('How many lines are still to buy after the change.')
+
 /** Money as whole minor units (cents) and its currency code, as the Deals portal answers it. */
 export const ShopMoney = z.object({
   minor: z.int().describe('The amount in minor units, such as cents.'),
@@ -1152,12 +1155,12 @@ export const shopBought = defineAction({
   name: 'todo.shopBought',
   label: 'Tick it bought',
   description:
-    'Ticks a shopping line bought, by id or by name; bought false puts a bought line back on the list. Returns the line.',
+    'Ticks a shopping line bought, by id or by name; bought false puts a bought line back on the list. Returns the line, and left: how many lines are still to buy after the change, so say that number rather than guessing whether the list is clear.',
   input: z.object({
     ...shopRef,
     bought: z.boolean().default(true).describe('false puts a bought line back on the list.'),
   }),
-  output: ShopItem,
+  output: ShopItem.extend({ left: ShopLeft }),
   mutates: true,
 })
 
@@ -1165,9 +1168,9 @@ export const shopRemove = defineAction({
   name: 'todo.shopRemove',
   label: 'Take off the shopping list',
   description:
-    'Takes a line off the shopping list without buying it, by id or by name. Returns whether one was taken off.',
+    'Takes a line off the shopping list without buying it, by id or by name. Returns whether one was taken off, and left: how many lines are still to buy after it.',
   input: z.object(shopRef),
-  output: z.object({ removed: z.boolean() }),
+  output: z.object({ removed: z.boolean(), left: ShopLeft }),
   mutates: true,
   risk: 'delete',
 })

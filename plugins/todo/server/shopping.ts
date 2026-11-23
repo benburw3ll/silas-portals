@@ -3,7 +3,7 @@
 // the review, the history, the insights or the daily line. Every change emits todo.updated; a
 // tick emits todo.itemBought (ids and numbers only). Logs carry ids and counts, never a name.
 import { ActionError, type PluginContext } from '@silas/sdk'
-import { and, asc, desc, eq, inArray } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import { randomUUIDv7 } from 'node:crypto'
 import {
@@ -47,6 +47,15 @@ export async function openShopRows(ctx: PluginContext): Promise<ShopRow[]> {
     .from(shopping)
     .where(eq(shopping.status, 'open'))
     .orderBy(asc(shopping.createdAt), asc(shopping.id))
+}
+
+/** How many lines are still to buy (#1065). */
+export async function openShopCount(ctx: PluginContext): Promise<number> {
+  const [row] = await ctx.db
+    .select({ n: count() })
+    .from(shopping)
+    .where(eq(shopping.status, 'open'))
+  return row?.n ?? 0
 }
 
 /** The open lines, oldest first, and the last bought, newest first. */
