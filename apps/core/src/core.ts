@@ -1,6 +1,6 @@
 // Starts and stops one core instance. main.ts wires it to the process; tests drive it directly.
 import { serve, type ServerType, type WebSocketServerLike } from '@hono/node-server'
-import { ownerOf, type PluginDef } from '@silas/sdk'
+import type { PluginDef } from '@silas/sdk'
 import { randomBytes } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { WebSocketServer } from 'ws'
@@ -8,18 +8,20 @@ import { CapsStore } from './ai/caps.ts'
 import type { AiService } from './ai/service.ts'
 import { CORE_ALERTS } from './alerts/core-alerts.ts'
 import { AlertService } from './alerts/service.ts'
-import { AUTOMATION_ALERT, AUTOMATION_STOPPED, AutomationEngine } from './automations/engine.ts'
-import { QuietCheck, QuietSwitch } from './coach/quiet.ts'
-import { NudgeEngine, nudgeAlerts } from './nudges/engine.ts'
-import { NudgeOwnerActions } from './nudges/owner-actions.ts'
+import {
+  AUTOMATION_ALERT,
+  AUTOMATION_STOPPED,
+  type AutomationEngine,
+} from './automations/engine.ts'
+import { QuietSwitch } from './coach/quiet.ts'
+import type { NudgeEngine } from './nudges/engine.ts'
 import { NudgeStatsReader } from './nudges/stats.ts'
-import { lockReadiness, NudgeSettingsStore } from './nudges/settings.ts'
 import { MayTrust, type TrustChecks } from './coach/trust.ts'
 import { automationKind, checkinKind, mayKind, nudgeKind, ruleKind } from './proposals/appliers.ts'
 import { ProposalService } from './proposals/service.ts'
 import { FindingsStore } from './findings/store.ts'
 import { ProposalStore } from './proposals/store.ts'
-import { AssistantActions, type ListedLight } from './assistant/actions.ts'
+import { AssistantActions } from './assistant/actions.ts'
 import { desktopPlanHooks, desktopTools } from './assistant/desktop.ts'
 import { ASSISTANT_PLUGIN, AUTOMATIONS_ACTION, RULES_ACTION } from './assistant/prompt.ts'
 import { ownOf, Plans } from './confirm/plan.ts'
@@ -72,6 +74,7 @@ import type { SecretStore } from './secrets/store.ts'
 import { clockTime } from './time.ts'
 import { API_VERSION, APP_VERSION, BUILD, DEV_BUILD, type BuildInfo } from './version.ts'
 import { wireAi } from './wire/ai.ts'
+import { wireAutomations, type AutomationsWiring, type Engines } from './wire/automations.ts'
 import { wireBrowser, type BrowserWiring } from './wire/browser.ts'
 import { wirePlugins, type PluginsWiring } from './wire/plugins.ts'
 import { wireStorage, type Stores } from './wire/storage.ts'
@@ -212,13 +215,8 @@ async function startLocked(
   let browser: BrowserWiring
   let automations: AutomationEngine
   let nudgeEngine: NudgeEngine
-  const nudgeSettings = new NudgeSettingsStore(db)
-  // The settings' lock action and why it can't run now (#673), read at call time, once the host is
-  // made: for a rule's write, `nudges.allowLock` and Silas's light-rule tool.
-  const lockState = async () => {
-    const s = await nudgeSettings.get()
-    return { action: s.lockAction, why: (await lockReadiness(plugins, s)).why }
-  }
+  let auto: AutomationsWiring
+  let engines: Engines
   let proposals: ProposalService
   let findings: FindingsStore
   let confirms: ConfirmService
@@ -252,13 +250,13 @@ async function startLocked(
       log,
     }
     registerAutomationChange(confirms, automationChanges)
-    // Each nudge's message is a hidden alert (#145, ADR-0033), its presses answered by the engine.
-    const nudgeDefs = nudgeAlerts(
-      registry.plugins,
-      new Set(registry.alerts.map((a) => a.name)),
-      log,
-      () => nudgeEngine,
-    )
+    auto = wireAutomations(base, {
+      registry,
+      stores,
+      host: () => plugins,
+      nudges: () => nudgeEngine,
+    })
+    const { nudgeDefs } = auto
     alerts = new AlertService({
       defs: [...registry.alerts, ...nudgeDefs, ...CORE_ALERTS],
       hidden: nudgeDefs.map((d) => d.name),
@@ -338,10 +336,9 @@ async function startLocked(
         // Reads only (#671): the tools file a proposal and never reach the masters' writes.
         lightRules: {
           plugins: () => registry.plugins,
-          quietHours: async () => (await nudgeSettings.get()).quietHours,
-          // Read at call time, after `lightKinds` below exists.
-          lights: () => lightKinds(),
-          lock: lockState,
+          quietHours: auto.lights.quietHours,
+          lights: auto.lights.lights,
+          lock: auto.lights.lock,
           nudges: () =>
             nudgeViews({
               db,
@@ -355,20 +352,7 @@ async function startLocked(
           pending: () => proposals.pending(),
         },
       }),
-      // The owner's lock-rule actions from a portal's window (ADR-0037 decision 2).
-      new NudgeOwnerActions({
-        plugins: () => registry.plugins,
-        masters: {
-          update: (plugin, patch) => masters.update(plugin, patch),
-          clearLight: (light) => masters.clearLight(light),
-          setBack: (light, minutes) => masters.setBack(light, minutes),
-        },
-        quietHours: async () => (await nudgeSettings.get()).quietHours,
-        // Read at call time, after `lightKinds` below exists: the same read the approval makes.
-        lights: () => lightKinds(),
-        lock: lockState,
-        log,
-      }),
+      auto.ownerActions,
     ]
     const hosted = portals.host({
       stores,
@@ -382,64 +366,9 @@ async function startLocked(
     })
     plugins = hosted.host
     daily = hosted.daily
-    // Automations (#109): defaults upserted and events followed once delivery starts, below.
-    automations = new AutomationEngine({
-      db,
-      registry,
-      host: plugins,
-      // A `nudge` action (#525) goes to the one nudge engine, made below.
-      nudges: () => nudgeEngine,
-      alerts,
-      bus,
-      profile: () => profile.get(),
-      log,
-    })
-    // Nudges (#145): every lock and every nudge ships off; the job moves the switched-on ones.
-    nudgeEngine = new NudgeEngine({
-      db,
-      plugins: () => registry.plugins,
-      host: plugins,
-      alerts,
-      defs: nudgeDefs,
-      bus,
-      masters,
-      settings: nudgeSettings,
-      timeZone,
-      log,
-    })
-    // A read of the portal the lock step calls (`hue.rooms`, `hue.lights` by default), with no AI:
-    // only a read, never one the owner set to Never; null when it can't be read (a portal off).
-    const lightsRead = async (what: 'rooms' | 'lights') => {
-      const name = `${ownerOf((await nudgeSettings.get()).lockAction)}.${what}`
-      const read = plugins.action(name)
-      if (read === undefined || read.contract.mutates) return null
-      if ((await plugins.mayFor(name)) === 'never') return null
-      const out = await plugins.call(name, {}, { via: 'automation' })
-      if (!out.ok) return null
-      const { choices } = out.output as {
-        choices?: { id: string; kind?: unknown; label?: unknown; room?: unknown }[]
-      }
-      return Array.isArray(choices) ? choices : null
-    }
-    // Its lights (`hue.lights`), each with what it can show (ADR-0037 decision 8), the same way,
-    // with its name and room for Silas's light-rule tools (#671).
-    const lightKinds = async (): Promise<ListedLight[] | null> => {
-      const choices = await lightsRead('lights')
-      return (
-        choices?.flatMap((c) =>
-          typeof c.kind === 'string'
-            ? [
-                {
-                  id: c.id,
-                  kind: c.kind,
-                  label: typeof c.label === 'string' ? c.label : '',
-                  room: typeof c.room === 'string' ? c.room : null,
-                },
-              ]
-            : [],
-        ) ?? null
-      )
-    }
+    engines = auto.engines({ host: plugins, alerts, proposals })
+    automations = engines.automations
+    nudgeEngine = engines.nudges
     // The proposals inbox (#148): each kind's applier runs only on the owner's Approve.
     proposals.register('rule', ruleKind(assistantStore))
     proposals.register(
@@ -451,21 +380,7 @@ async function startLocked(
       nudgeKind({
         plugins: () => registry.plugins,
         masters,
-        quietHours: async () => (await nudgeSettings.get()).quietHours,
-        // The rooms of the portal the lock step calls (`hue.rooms` by default), read with no AI:
-        // only a read, and never one the owner set to Never.
-        rooms: async () => {
-          const choices = await lightsRead('rooms')
-          return choices?.map((c) => c.id) ?? null
-        },
-        lights: () => lightKinds(),
-        lock: lockState,
-        lockMay: async () => {
-          const action = (await nudgeSettings.get()).lockAction
-          const owner = ownerOf(action)
-          const portal = registry.plugins.find((p) => p.manifest.id === owner)?.manifest.name
-          return { action, portal: portal ?? owner, may: await plugins.mayFor(action) }
-        },
+        ...auto.lights,
       }),
     )
     // The quiet check's question (#513): its own buttons; Pause it switches a master's nudges off.
@@ -555,15 +470,7 @@ async function startLocked(
       nudges: nudgeEngine,
       proposals,
       trust,
-      // One question for a portal gone quiet (#513), off until the owner switches it on.
-      quiet: new QuietCheck({
-        db,
-        host: plugins,
-        log,
-        timeZone,
-        switch: new QuietSwitch(db),
-        file: (input) => proposals.propose(input, 'core'),
-      }),
+      quiet: engines.quiet,
       alerts,
     })
   } catch (err) {
@@ -571,11 +478,7 @@ async function startLocked(
     throw err
   }
   const delivery = portals.deliver(plugins)
-  nudgeEngine.start()
-  // A failure here leaves automations stopped (none run, the safe side); core still starts.
-  await automations.start(delivery).catch((err: unknown) => {
-    log.error({ error: err instanceof Error ? err.name : typeof err }, "automations didn't start")
-  })
+  await engines.start(delivery)
   portals.warnAbsent()
 
   let port = 0
@@ -614,7 +517,7 @@ async function startLocked(
     telegram,
     alerts,
     masters: stores.masters,
-    nudges: { settings: nudgeSettings, db, timeZone: () => stores.profile.timeZone() },
+    nudges: { settings: auto.nudgeSettings, db, timeZone: () => stores.profile.timeZone() },
     daily,
     audit: portals.audit,
     automations,
