@@ -27,6 +27,10 @@ export function photosOf(entry: Entry): string[] {
   return p.filter((x): x is string => typeof x === 'string' && x !== '')
 }
 
+/** An entry's kind (#682): only "candid" is candid, so one saved before kinds is a check-in. */
+export const kindOf = (entry: Entry): 'checkin' | 'candid' =>
+  entry.kind === 'candid' ? 'candid' : 'checkin'
+
 export const renderList = (list: readonly Entry[]): string => `${JSON.stringify(list, null, 2)}\n`
 
 function parts(at: Date, timeZone: string): Record<string, string> {

@@ -64,9 +64,18 @@ export const Advice = z.object({
   ref_note: z.string().nullable(),
 })
 
+/**
+ * What an entry is (#682): the week's check-in, or a candid photo on another day. An entry saved
+ * before kinds reads as a check-in. The random appearance check keeps its own table.
+ */
+export const CHECKIN_KINDS = ['checkin', 'candid'] as const
+export const Kind = z.enum(CHECKIN_KINDS)
+export type KindT = z.output<typeof Kind>
+
 export const Checkin = z.object({
   /** Its place in the list, oldest first: what the widget selects and judges by. */
   index: z.number().int(),
+  kind: Kind.default('checkin'),
   date: z.string(),
   weight: z.number().nullable(),
   note: z.string(),
@@ -132,6 +141,8 @@ export const Dashboard = z.object({
   unit: Unit,
   appearance: Appearance,
   checkins: z.array(Checkin),
+  /** The kind a check-in saved now takes when none is chosen: by the check-in day (#682). */
+  todayKind: Kind.default('checkin'),
   /** The focus list shown before any judgement (v0.1's default, or the owner's). */
   defaultFocus: z.array(z.string()),
   inspiration: z.array(Inspiration),
@@ -168,13 +179,15 @@ const Upload = z.object({
 
 export const addCheckin = defineAction({
   name: 'physique.addCheckin',
-  description: 'Saves a check-in: photos, a weight in the owner’s unit, or both, and a note.',
+  description:
+    'Saves a check-in: photos, a weight in the owner’s unit, or both, and a note. Its kind is a check-in or a candid photo; with none given, the check-in day picks it.',
   input: z.object({
     weight: z.number().optional(),
     note: z.string().max(2000).default(''),
     photos: z.array(Upload).max(12).default([]),
+    kind: Kind.optional(),
   }),
-  output: z.object({ index: z.number().int(), photos: z.number().int() }),
+  output: z.object({ index: z.number().int(), photos: z.number().int(), kind: Kind }),
   mutates: true,
   tool: false,
   timeoutMs: 60_000,
@@ -273,7 +286,7 @@ export const updated = defineEvent({
 export const checkedIn = defineEvent({
   topic: 'physique.checkedIn',
   description:
-    'Sent once per check-in, when it is created: its index, how many photos it has and whether it has a weight. A door photo that joins an existing check-in sends physique.updated only. Carries no weight, note or photo.',
+    'Sent once per check-in, when it is created: its index, how many photos it has and whether it has a weight. A door photo that joins an existing check-in, and a candid photo, send physique.updated only. Carries no weight, note or photo.',
   payload: z.object({
     /** Its index, as physique.checkins and physique.judge take it. */
     index: z.number().int().min(0),

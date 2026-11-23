@@ -259,7 +259,7 @@ describe('the Physique widget', () => {
       .handle(dashboard, () => data())
       .handle(addCheckin, (input) => {
         added.push(input)
-        return { index: 2, photos: 0 }
+        return { index: 2, photos: 0, kind: 'checkin' as const }
       })
     show(mock)
     await userEvent.click(await screen.findByRole('button', { name: '+ Add check-in' }))
@@ -268,7 +268,49 @@ describe('the Physique widget', () => {
     await userEvent.type(screen.getByLabelText('Weight (lb)'), '180.6')
     await userEvent.click(screen.getByRole('button', { name: 'Save check-in' }))
     await screen.findByText('Check-in saved.')
-    expect(added).toEqual([{ weight: 180.6, note: '', photos: [] }])
+    expect(added).toEqual([{ weight: 180.6, note: '', photos: [], kind: 'checkin' }])
+  })
+
+  it('marks each entry Check-in or Candid, and saves the kind the add card shows (#682)', async () => {
+    const added: unknown[] = []
+    const base = data()
+    const [first, second] = base.checkins
+    if (first === undefined || second === undefined) throw new Error('the fixture has two')
+    const mock = new MockCore()
+      .handle(dashboard, () => ({
+        ...base,
+        // The first has no kind, as an entry saved before kinds: it reads as a check-in.
+        checkins: [first, { ...second, kind: 'candid' as const }],
+        todayKind: 'candid' as const,
+      }))
+      .handle(addCheckin, (input) => {
+        added.push(input)
+        return { index: 2, photos: 0, kind: input.kind ?? 'checkin' }
+      })
+    show(mock)
+    await screen.findByText('Candid #2 · Sunday · scores pending')
+    const marks = [...document.querySelectorAll('[data-kind]')].map((b) => b.textContent)
+    expect(marks[0]).toMatch(/^Candid · /)
+    expect(marks[1]).toMatch(/^Check-in · /)
+    // The add card starts on the day's kind, and the owner can switch it before saving.
+    await userEvent.click(screen.getByRole('button', { name: '+ Add check-in' }))
+    const saveAs = screen.getByRole('group', { name: 'Save as' })
+    expect(
+      within(saveAs).getByRole('button', { name: 'Candid' }).getAttribute('aria-pressed'),
+    ).toBe('true')
+    await userEvent.type(screen.getByLabelText('Weight (lb)'), '180.6')
+    await userEvent.click(screen.getByRole('button', { name: 'Save candid photo' }))
+    await screen.findByText('Candid photo saved.')
+    await userEvent.click(screen.getByRole('button', { name: '+ Add check-in' }))
+    await userEvent.click(
+      within(screen.getByRole('group', { name: 'Save as' })).getByRole('button', {
+        name: 'Check-in',
+      }),
+    )
+    await userEvent.type(screen.getByLabelText('Weight (lb)'), '180.2')
+    await userEvent.click(screen.getByRole('button', { name: 'Save check-in' }))
+    await screen.findByText('Check-in saved.')
+    expect(added).toMatchObject([{ kind: 'candid' }, { kind: 'checkin' }])
   })
 })
 

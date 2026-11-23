@@ -76,8 +76,13 @@ export function weekday(date: string): string {
     : d.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' })
 }
 
-/** "Check-in #14 · Sunday": the check-in's number from one and its day. */
-const checkinName = (c: Checkin) => `Check-in #${String(c.index + 1)} · ${weekday(c.date)}`
+/** What an entry is, as the body writes it (#682). An entry with no kind is a check-in. */
+export const kindLabel = (kind: Checkin['kind'] | undefined) =>
+  kind === 'candid' ? 'Candid' : 'Check-in'
+
+/** "Check-in #14 · Sunday" (or "Candid #15 · Tuesday"): the entry's number from one and its day. */
+const checkinName = (c: Checkin) =>
+  `${kindLabel(c.kind)} #${String(c.index + 1)} · ${weekday(c.date)}`
 
 /** The status line under the title: the shown check-in, and whether it waits for scores. */
 export function statusLine(c: Checkin | undefined): string {
@@ -140,6 +145,7 @@ export default function Widget() {
         <AddCard
           kind={adding}
           unit={data.unit}
+          todayKind={data.todayKind}
           onDone={(text) => {
             setAdding(null)
             if (text !== null) setNote({ text, tone: 'good' })
@@ -344,11 +350,12 @@ function Main(props: {
               <Button
                 key={c.index}
                 aria-pressed={c.index === index}
+                data-kind={c.kind}
                 onClick={() => {
                   props.onSelect(c.index)
                 }}
               >
-                {`${dayLabel(c.date)} · ${c.weight === null ? '' : `${String(c.weight)} ${unitWord(data.unit)} · `}${count(c.photos.length, 'photo')} · ${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
+                {`${kindLabel(c.kind)} · ${dayLabel(c.date)} · ${c.weight === null ? '' : `${String(c.weight)} ${unitWord(data.unit)} · `}${count(c.photos.length, 'photo')} · ${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
               </Button>
             ))}
           </Fold>
@@ -794,9 +801,12 @@ function PromptEditor({ data }: { data: Data }) {
 function AddCard(props: {
   kind: 'checkin' | 'inspo'
   unit: Data['unit']
+  /** The kind the check-in saves with unless the owner switches it (#682). */
+  todayKind: Checkin['kind']
   onDone: (note: string | null) => void
 }) {
   const isInspo = props.kind === 'inspo'
+  const [entryKind, setEntryKind] = useState<Checkin['kind']>(props.todayKind)
   const [queue, setQueue] = useState<File[]>([])
   const [first, setFirst] = useState('')
   const [second, setSecond] = useState('')
@@ -854,9 +864,11 @@ function AddCard(props: {
           ...(weight === undefined ? {} : { weight }),
           note: second,
           photos: uploads,
+          kind: entryKind,
         })
+        const what = r.kind === 'candid' ? 'Candid photo' : 'Check-in'
         props.onDone(
-          r.photos > 0 ? `Check-in saved with ${count(r.photos, 'photo')}.` : 'Check-in saved.',
+          r.photos > 0 ? `${what} saved with ${count(r.photos, 'photo')}.` : `${what} saved.`,
         )
       }
     } catch (err) {
@@ -869,6 +881,23 @@ function AddCard(props: {
   return (
     <div onPaste={onPaste}>
       <Card title={isInspo ? 'Add inspiration' : 'Add check-in'}>
+        {!isInspo && (
+          // The kind it saves with (#682): the check-in day's pick, which the owner can switch.
+          <div role="group" aria-label="Save as" style={row}>
+            {(['checkin', 'candid'] as const).map((k) => (
+              <Button
+                key={k}
+                aria-pressed={entryKind === k}
+                {...(entryKind === k ? { variant: 'primary' as const } : {})}
+                onClick={() => {
+                  setEntryKind(k)
+                }}
+              >
+                {kindLabel(k)}
+              </Button>
+            ))}
+          </div>
+        )}
         <p style={muted}>
           Choose photos, or paste (Ctrl+V) an image or copied image files. Paste again to add more.
         </p>
@@ -931,7 +960,13 @@ function AddCard(props: {
               void save()
             }}
           >
-            {busy ? 'Saving…' : isInspo ? 'Save' : 'Save check-in'}
+            {busy
+              ? 'Saving…'
+              : isInspo
+                ? 'Save'
+                : entryKind === 'candid'
+                  ? 'Save candid photo'
+                  : 'Save check-in'}
           </Button>
           <Button
             disabled={busy}

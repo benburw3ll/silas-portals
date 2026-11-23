@@ -35,6 +35,7 @@ const pic = (name: string) => ({ name, original: ID, view: null, thumb: null })
 
 const checkin = (index: number, date: string) => ({
   index,
+  kind: 'checkin' as const,
   date,
   weight: null,
   note: '',
