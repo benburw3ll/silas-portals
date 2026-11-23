@@ -21,7 +21,7 @@ import {
 } from '../contract.ts'
 import { areaKey } from '../quick.ts'
 import { blockMinutesFor } from './rotation.ts'
-import { areas, days, sessions, tasks } from './schema.ts'
+import { areas, days, rooms, sessions, tasks } from './schema.ts'
 import { getSettings } from './settings.ts'
 import { addDays } from './time.ts'
 
@@ -29,6 +29,7 @@ export type AreaRow = typeof areas.$inferSelect
 export type TaskRow = typeof tasks.$inferSelect
 export type SessionRow = typeof sessions.$inferSelect
 export type DayRow = typeof days.$inferSelect
+export type RoomRow = typeof rooms.$inferSelect
 export type TaskSource = Task['source']
 
 /** The widget reads the board again on this. */
@@ -79,6 +80,7 @@ export function toTask(row: TaskRow, view: TaskView): Task {
     id: row.id,
     title: row.title,
     areaId: row.areaId,
+    roomId: row.roomId,
     minutes: row.minutes,
     note: row.note,
     repeatDays: row.repeatDays,
@@ -251,6 +253,35 @@ export async function deleteArea(ctx: PluginContext, ref: string): Promise<boole
 }
 
 // ---------------------------------------------------------------------------------------------
+// Rooms (rooms.ts has their numbers, the set-up and the cue)
+
+/** The rooms, in the owner's order. */
+export async function allRooms(ctx: PluginContext): Promise<RoomRow[]> {
+  return await ctx.db.select().from(rooms).orderBy(asc(rooms.sort), asc(rooms.id))
+}
+
+/** A room by its id, or by its name with case and spacing ignored ("example-room" finds "Example Room"). */
+export function findRoomIn(list: readonly RoomRow[], ref: string): RoomRow | undefined {
+  return list.find((r) => r.id === ref) ?? list.find((r) => sameName(r.name, ref))
+}
+
+/** A name that is not one of the rooms: refused, never made (the list is the owner's). */
+export const unknownRoom = () =>
+  new ActionError(
+    'unknown_room',
+    'That is not one of the rooms. Read todo_rooms for their names; only setting up the rooms (todo_setRooms) adds one.',
+    404,
+  )
+
+/** A task's room from a reference: null takes it out of its room; a name not a room is refused. */
+export function roomIdIn(list: readonly RoomRow[], ref: string | null): string | null {
+  if (ref === null) return null
+  const found = findRoomIn(list, ref.trim())
+  if (found === undefined) throw unknownRoom()
+  return found.id
+}
+
+// ---------------------------------------------------------------------------------------------
 // Tasks
 
 export async function taskById(ctx: PluginContext, id: string): Promise<TaskRow | undefined> {
@@ -339,7 +370,12 @@ export interface NewTask {
   repeatDays?: number | null | undefined
   /** The day it is planned for; null is the Backlog; not given is today. */
   day?: string | null | undefined
+  /** Its room, by name or id; null or not given is no room. A name not a room is refused. */
+  room?: string | null | undefined
 }
+
+/** A new task with its room found. */
+type Placed = NewTask & { roomId: string | null }
 
 /** A day the owner plans a task for: today or later, or null for the Backlog. */
 export function planDay(day: string | null, today: string): string | null {
@@ -390,11 +426,14 @@ export async function addTasks(
   list: readonly NewTask[],
   source: TaskSource,
 ): Promise<Added> {
+  // A room that is not one is refused before anything is added, the copies included.
+  const roomList = list.some((t) => t.room != null) ? await allRooms(ctx) : []
+  const placed: Placed[] = list.map((t) => ({ ...t, roomId: roomIdIn(roomList, t.room ?? null) }))
   const open = new Map((await openTasks(ctx)).map((t) => [titleKey(t.title), t]))
-  const fresh: NewTask[] = []
+  const fresh: Placed[] = []
   const already: TaskRow[] = []
   const seen = new Set<string>()
-  for (const t of list) {
+  for (const t of placed) {
     const key = titleKey(cleanTitle(t.title))
     const found = open.get(key)
     if (found !== undefined) {
@@ -422,7 +461,7 @@ export async function addTask(
 
 async function insertTasks(
   ctx: PluginContext,
-  list: readonly NewTask[],
+  list: readonly Placed[],
   source: TaskSource,
 ): Promise<TaskRow[]> {
   const now = ctx.now().getTime()
@@ -434,6 +473,7 @@ async function insertTasks(
       id: randomUUIDv7(),
       title: cleanTitle(t.title),
       areaId: hasArea(t.area) ? await areaIdOf(ctx, t.area) : await otherAreaId(ctx),
+      roomId: t.roomId,
       minutes: t.minutes ?? null,
       note: t.note?.trim() ?? '',
       repeatDays: t.repeatDays ?? null,
@@ -481,6 +521,7 @@ export async function changeTask(
     ...(patch.note === undefined ? {} : { note: patch.note.trim() }),
     ...(patch.repeatDays === undefined ? {} : { repeatDays: patch.repeatDays }),
     ...(patch.day === undefined ? {} : { day: planDay(patch.day, ctx.dayOf()) }),
+    ...(patch.room === undefined ? {} : { roomId: roomIdIn(await allRooms(ctx), patch.room) }),
   })
 }
 
@@ -524,7 +565,7 @@ export async function completeTask(
     if (repeat !== null) await ctx.db.delete(tasks).where(eq(tasks.id, repeat.id))
     return { task: await mustTask(ctx, id), repeat: null }
   }
-  ctx.emit(taskDone, { taskId: saved.id, areaId: saved.areaId, at })
+  ctx.emit(taskDone, { taskId: saved.id, areaId: saved.areaId, roomId: saved.roomId, at })
   if (repeat !== null) ctx.emit(added, { taskId: repeat.id, areaId: repeat.areaId, at })
   ctx.log.info({ task: saved.id, repeat: repeat !== null }, 'task done')
   changed(ctx)

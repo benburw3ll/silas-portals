@@ -20,6 +20,7 @@ import { TimerStrip, Trail } from './now.tsx'
 import { Numbers, PastTasks } from './numbers.tsx'
 import { FindingCard, PatternsPanel, useOneFinding } from './patterns.tsx'
 import { PhotoPanel } from './photo.tsx'
+import { RoomsFold } from './rooms.tsx'
 import { ShoppingSection } from './shopping.tsx'
 import { muted, stack } from './styles.ts'
 import { backlogOf, timeOfDay, todaysTasks } from './time.ts'
@@ -78,6 +79,7 @@ function Body(props: { b: Board; cols: 1 | 2 | 3; timeZone: string | undefined }
       {numbers}
       {noticed}
       {categories}
+      <RoomsFold b={b} />
       {photo}
       {past}
     </div>

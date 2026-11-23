@@ -13,6 +13,7 @@ const SHELF: Task = {
   id: 't-shelf',
   title: 'Fix the shelf',
   areaId: 'a-home',
+  roomId: null,
   minutes: null,
   note: 'Needs the small screwdriver.',
   repeatDays: null,

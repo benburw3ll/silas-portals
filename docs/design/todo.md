@@ -119,7 +119,7 @@ Patterns are deterministic and free. They read the blocks only:
 - Every action is a tool, except the AI buttons: core refuses an AI call inside a tool (#138), so `fromPhoto`, `shrink` and `askInsights` are widget-only, and `muteFinding` is too.
 - The shopping list's **Look up prices** and **Add to the Amazon basket** (`shopLookUp`, `shopToAmazon`) are the body's and the bot's presses only: core runs another portal's `ask` write only in a chain the owner started there. Silas answers "where is my shopping list cheapest" from `todo.shopPrices`, and looks up or fills the basket with `deals.findMany` and `amazon.basketAdd` itself, each asking first.
 - The portal master's writes ship as `ask`. The owner sets them to `auto` in the hub.
-- The nudge that ends in a light, and the light automations, ship off. The owner turns them on.
+- The nudge that ends in a light, the quiet-room message (section 12) and the light automations ship off. The owner turns them on.
 
 ## 11. Shopping
 
@@ -140,6 +140,15 @@ A thing to buy is not a task: it has no timer, no area and no place in the rotat
 - **Deals off:** the list works as before, and one quiet line says "Turn on Deals to see prices".
 - **Telegram:** `/todo shop` adds each line's cheapest store and price when known, and a "Look up prices" button when some have none.
 
-## 12. Changing this
+## 12. Rooms
+
+A room (ADR-0055 point 8, #1097) is where a task is, beside its category: the category is the kind of work and carries the colour, so a task keeps both. Rooms are the owner's data, kept in the home, and set up once.
+
+- **Set up once:** the body's **Rooms** fold, closed by default, opens on one box, a room per line, and **Save rooms** (`todo.setRooms`); Silas can take the list too. Nothing else makes a room: a task given a name that is not one is refused, so the list stays the owner's. **Edit rooms** opens the same box; the body never pushes it.
+- **By room:** the fold groups every open task by room in the owner's order, "No room" last, with the day's own rows. A row's moves get a **Room** select once rooms exist. Silas answers "what's left in Example Room?" from `todo.rooms`.
+- **Quiet:** a room with nothing done in it for the owner's `roomQuietDays` (14) is quiet, counted from the later of its last done task and the day it was set up. The fold says so in one muted line, "Nothing done in 16 days": never red, never a count of what was missed.
+- **The cue** (`todo.quietRoom`) ships off. Once the owner turns it on, the daily job names one room a day at most, the quietest, and each room once per quiet spell; a task done there ends it.
+
+## 13. Changing this
 
 These rules are the portal's contract with the owner. A change that adds guilt, choices or red needs its reason in the PR: a count of what was missed, a task that nags, one more thing to set up in the morning, or a state that looks like failing.

@@ -6,6 +6,7 @@ An ADHD-friendly to-do list in categories, planned by the day with a Backlog: ad
 
 - **Adding first.** The body opens on the add form: what to do, and its category from a dropdown of the ones there are, with "New category" last. The widget asks for a category on every task; Silas and the bot may still add one without.
 - **Areas** (the body calls them categories), each with a name and a colour the owner picks (or the first free one), and the open tasks in them. A task in no area is under "No category".
+- **Rooms** (ADR-0055 point 8, #1097, `server/rooms.ts`, `ui/rooms.tsx`): the rooms of the owner's home, beside the categories: a category is the kind of work and carries the colour, a room is where it is. The owner types the list once, one room per line, in the body's **Rooms** fold or by telling Silas (`todo.setRooms`); nothing else makes a room, so a name that is not one is refused on a task. The fold then shows every open task grouped by room in the owner's order, "No room" last, each room with its open count and, when it is **quiet**, one muted line ("Nothing done in 16 days"). A room is quiet when nothing was done in it for the owner's `roomQuietDays` (14 unless changed with `todo.setSettings`), counted from the later of its last done task and the day it was set up. A row's moves get a **Room** select once rooms exist. Room names are the owner's data: never in code, tests, docs or logs.
 - **Days and the Backlog** (ADR-0055, `docs/design/todo.md` section 2). Every open task is on a day (`day`) or in the Backlog (`day` null); a new one goes on today unless a day or the Backlog is named.
   - **Today's list:** the open tasks planned for today, then the ones **carried** over from an earlier day (`carried`: read, never written; nothing moves at midnight and nothing is sent), then the ones done today. The owner settles the carried ones as one group, **Keep all** or **Backlog all** (`todo.settle`), or drops one (`todo.remove`).
   - **The Backlog:** the open tasks on no day, oldest first, each with its timer length (`blockMinutes`: the task's own minutes, else its area's, else the owner's default of 15), started in one press without leaving it.
@@ -20,12 +21,13 @@ An ADHD-friendly to-do list in categories, planned by the day with a Backlog: ad
 
 ## Actions
 
-Reads (Silas's tools, `auto`): `todo.board` (the whole board: every open task with its day, the ones done today, what next), `todo.days` (one day or up to 14 in a row, and the Backlog: "what's on Thursday?"), `todo.shopping` (the open lines, oldest first, and the last 20 bought), `todo.shopPrices` (each open line's cheapest store and price from Deals, the stores to buy at and the look-ups left today; `available: false` when Deals is off), `todo.next` (the running block and up to three picks from today's list), `todo.areas`, `todo.history` (the past tasks, done and dropped, newest first, with the counts and the counts per area), `todo.patterns` (`days`, 7 to 90), `todo.review` (the look over the list: its findings and the counts per category), `todo.notes`, and `todo.insights` (the last "what am I missing", the widget only).
+Reads (Silas's tools, `auto`): `todo.board` (the whole board: every open task with its day, the ones done today, what next), `todo.days` (one day or up to 14 in a row, and the Backlog: "what's on Thursday?"), `todo.shopping` (the open lines, oldest first, and the last 20 bought), `todo.shopPrices` (each open line's cheapest store and price from Deals, the stores to buy at and the look-ups left today; `available: false` when Deals is off), `todo.next` (the running block and up to three picks from today's list), `todo.areas`, `todo.history` (the past tasks, done and dropped, newest first, with the counts and the counts per area), `todo.rooms` (each room with its numbers, `quiet`, and its open tasks; `room` answers one: "what's left in Example Room?"), `todo.patterns` (`days`, 7 to 90), `todo.review` (the look over the list: its findings and the counts per category), `todo.notes`, and `todo.insights` (the last "what am I missing", the widget only).
 
 Writes (Silas's tools, `ask` until the owner says otherwise):
 
 - Tasks: `todo.add` and `todo.addMany` (with a `day`, null for the Backlog, else today; `addMany` with the photo `suggestion` they came from; a title an open task already has, in any case or spacing, adds nothing: `add` answers that task with `already: true`, `addMany` lists them in `already`, and `/todo add` and a photo's list say it is already on the list, naming it), `todo.update` (its `day` too), `todo.done` (by id or title; ends its block; a repeating chore's next one is planned `repeatDays` after), `todo.reopen` (a task whose day has gone by comes back on today), `todo.plan` (move to a day, tomorrow by default, or the Backlog; the old name `todo.snooze` still answers, and its old `until` is not read), `todo.settle` (`keep` or `backlog` every carried task, or the ones named), `todo.skip` ("Not now": last in today's order), `todo.remove`.
 - Areas: `todo.setArea` (make, rename, recolour, its block length), `todo.removeArea` (its tasks stay, in no area).
+- Rooms: `todo.setRooms` (`ask`; the whole list in order: a known name keeps its id and tasks, a new one is added, one left out is removed and its tasks stay in no room, a name twice is one room), `todo.renameRoom`. A task's `room` on `todo.add`, `todo.addMany` (one room for all of them) and `todo.update`, by name (case and spacing ignored) or id; null takes it out. A repeating chore's next one and Shrink's steps keep the room.
 - Timers: `todo.start` (by id, on any day or in the Backlog, which it does not move; by title, added on today if no open task has it; else the first pick from today's list), `todo.takeBreak`, `todo.stop` (`done`, `switched` or `stopped`), `todo.extend`, `todo.closeDay` (answers the day's line), `todo.setSettings` (block, break, chime, day cap). `todo.setLanes` is gone with today's lanes (ADR-0055).
 - Notes: `todo.remember`, `todo.forget`.
 - The shopping list: `todo.shopAdd` (1 to 30 things, each a name with an optional quantity and note; `via: "widget"` from the body, else the line is Silas's), `todo.shopBought` (by id or name; `bought: false` puts it back), `todo.shopRemove` (`ask`, takes a line off without buying it), `todo.shopLookUp` (`deals.findMany` for the lines with no fresh price, within today's budget; answers its note) and `todo.shopToAmazon` (`amazon.basketAdd` for the lines cheapest on Amazon, with their quantities; answers what went in, what matched nothing and the cart link the owner confirms on Amazon). The last two reach the other portals' `ask` writes, which core runs only in a chain the owner started (a press in the body or a Telegram button), so they are the widget's and the bot's only (`tool: false`): Silas reads `todo.shopPrices` and calls `deals.findMany` and `amazon.basketAdd` itself, each asking first.
@@ -39,7 +41,7 @@ Tasks added through an action are recorded with the source `widget`; the bot's a
 - `todo.updated` (retained): `{ at }`, whenever the list, the areas, a timer or the shopping list change, for the widget.
 - Named events (ADR-0026), not retained, ids and times only:
   - `todo.added`: `{ taskId, areaId, at }`, a task added (a repeating chore's next one too).
-  - `todo.taskDone`: `{ taskId, areaId, at }`, a task marked done.
+  - `todo.taskDone`: `{ taskId, areaId, roomId, at }`, a task marked done, with its room (it ends that room's `todo.quietRoom`).
   - `todo.timerStarted`: `{ sessionId, kind, minutes, endsAt }`, a block (`work`) or a break started.
   - `todo.timeUp`: `{ sessionId, kind, at }`, once when a running block's time runs out.
   - `todo.itemBought`: `{ itemId, quantity, at }`, a shopping line ticked bought (once per tick). A named event holds no free text (ADR-0026), so a listener reads the line's name from `todo.shopping` by its id.
@@ -48,6 +50,8 @@ Tasks added through an action are recorded with the source `widget`; the bot's a
 ## Jobs
 
 `todo.weeklyReview`, Sunday at 18:00: sends the first two list review findings the owner has not muted, as the alert `todo.listReview`. Nothing while that alert is off, or when nothing stands out.
+
+`todo.quietRooms`, daily at 10:00, no AI: starts the nudge `todo.quietRoom` for the quietest room, one room a day at most and each room once per quiet spell (it is named again only after a task was done in it and it went quiet again). The nudge ships off, so core answers "off" and nothing is marked until the owner turns it on.
 
 No job carries tasks over: carry-over is a view of each task's `day` (ADR-0055), so it cannot miss a night when the hub is off and never sends anything.
 
@@ -67,7 +71,8 @@ In quiet hours an alert does what its `quiet` setting says, and the default hold
 
 - **Knows:** its catalog lines and the daily line, such as "3 done · 5 timed blocks, 1 h 40 min: Home, Admin" (deterministic, from its own tables).
 - **Nudges:** `todo.timeUpCue`, a short breath of light when a timer runs out, beside the message; resolved by `todo.timerEnded` for that block. It ships off: `cli` or the hub turns it on, and its light needs the light action at `may: auto`.
-- **May:** reads auto, writes ask. **Learns:** memory, and the outcomes of `todo.timeUpCue`.
+- **Nudges:** `todo.quietRoom`, one message naming a room left alone ("**Example Room** has had nothing done in 14 days.", written from To-do's own table by `nudgeText`, never a telling-off); resolved by `todo.taskDone` for that room. It ships off: the owner turns it on with `cli` or the hub.
+- **May:** reads auto, writes ask (`todo.setRooms` listed, as it removes the rooms left out). **Learns:** memory, and the outcomes of `todo.timeUpCue` and `todo.quietRoom`.
 
 ## Telegram
 
@@ -83,6 +88,7 @@ In quiet hours an alert does what its `quiet` setting says, and the default hold
 In core's database only (ADR-0013); nothing is exported unless the owner sets a folder. Tables, each `general`:
 
 - `todo_areas`: the areas (name, colour, block length).
+- `todo_rooms`: the owner's rooms (name, order, when it was set up, and when `todo.quietRoom` last named it). A task's room is `todo_tasks.room_id`.
 - `todo_tasks`: the tasks, open, done and dropped, each with the `day` it is planned for (null: the Backlog) and the day of its last "Not now". The days migration (ADR-0055) put a stuck task in the Backlog, a resting one on its day and every other open one on the day before it was added, so it showed as carried once.
 - `todo_sessions`: every timed block, work or break, kept after its task is deleted: it is what patterns read.
 - `todo_days`: one row per day the owner closed out ("Done for today").

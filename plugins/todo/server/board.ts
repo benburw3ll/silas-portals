@@ -2,8 +2,9 @@
 // for today, then carried, then done today), the days to come, the Backlog, the running block and
 // today's trail. The glance hook reads it too, so it stays a few small queries.
 import type { PluginContext } from '@silas/sdk'
-import { MAX_DAYS_READ, type Board, type Days, type Settings } from '../contract.ts'
+import { MAX_DAYS_READ, type Board, type Days, type RoomList, type Settings } from '../contract.ts'
 import { topFinding } from './patterns.ts'
+import { roomList } from './rooms.ts'
 import { ANYWHERE, blockMinutesFor, isCarried, onToday, pickNext } from './rotation.ts'
 import { getSettings } from './settings.ts'
 import {
@@ -11,11 +12,13 @@ import {
   boardTasks,
   dayRow,
   doneBetween,
+  findRoomIn,
   runningRow,
   sessionsOn,
   toArea,
   toSession,
   toTask,
+  unknownRoom,
   viewOf,
   type AreaRow,
   type DayRow,
@@ -195,6 +198,7 @@ export async function loadBoard(
     tasks: [...g.today, ...g.carried, ...g.ahead, ...g.backlog, ...g.done].map((t) =>
       toTask(t, view),
     ),
+    rooms: (await roomList(ctx, state.settings.roomQuietDays)).rooms,
     running: state.running === undefined ? null : toSession(state.running),
     next: state.picks,
     today: {
@@ -206,6 +210,35 @@ export async function loadBoard(
     },
     finding,
     settings: state.settings,
+  }
+}
+
+/**
+ * todo.rooms: each room in the owner's order with its numbers and its open tasks, in the board's
+ * order (today's list first, then the days to come, then the Backlog); `room` answers one.
+ */
+export async function loadRooms(
+  ctx: PluginContext,
+  input: { room?: string | undefined },
+): Promise<{ today: string; quietAfterDays: number; rooms: RoomList[] }> {
+  const state = await rotationState(ctx)
+  const { rows, rooms, quietAfter } = await roomList(ctx, state.settings.roomQuietDays)
+  let wanted = rooms
+  if (input.room !== undefined) {
+    const row = findRoomIn(rows, input.room.trim())
+    if (row === undefined) throw unknownRoom()
+    wanted = rooms.filter((r) => r.id === row.id)
+  }
+  const g = grouped(state)
+  const open = [...g.today, ...g.carried, ...g.ahead, ...g.backlog]
+  const view = stateView(state)
+  return {
+    today: state.today,
+    quietAfterDays: quietAfter,
+    rooms: wanted.map((r) => ({
+      ...r,
+      tasks: open.filter((t) => t.roomId === r.id).map((t) => toTask(t, view)),
+    })),
   }
 }
 

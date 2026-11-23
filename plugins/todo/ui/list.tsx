@@ -302,7 +302,8 @@ function Rename(props: {
 
 /**
  * A row's moves, under it: move it to today, tomorrow, a picked day or the Backlog; its length;
- * its category; then Rename, Just 5 min, Not now (today's rows), Shrink it and Drop.
+ * its category; its room once rooms are set up; then Rename, Just 5 min, Not now (today's
+ * rows), Shrink it and Drop.
  */
 function Moves(props: {
   t: Task
@@ -419,6 +420,30 @@ function Moves(props: {
           ))}
         </select>
       </div>
+      {b.rooms.length > 0 && (
+        <div style={line}>
+          <span style={moveLabel}>Room</span>
+          <select
+            aria-label={`Room for ${t.title}`}
+            value={t.roomId ?? ''}
+            disabled={busy}
+            onChange={(e) => {
+              const room = e.currentTarget.value
+              changing.mutate({ id: t.id, room: room === '' ? null : room })
+            }}
+            style={{ ...select, padding: '3px 6px', fontSize: 12 }}
+          >
+            <option value="">No room</option>
+            {[...b.rooms]
+              .sort((x, y) => x.sort - y.sort)
+              .map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+          </select>
+        </div>
+      )}
       <div style={line}>
         <Button
           style={quiet}

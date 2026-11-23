@@ -7,6 +7,7 @@ import {
   DEFAULT_BLOCK_MINUTES,
   DEFAULT_BREAK_MINUTES,
   DEFAULT_DAY_CAP,
+  DEFAULT_ROOM_QUIET_DAYS,
   FINDING_KINDS,
   type FindingKind,
   type Settings,
@@ -22,6 +23,7 @@ export const DEFAULT_SETTINGS: Settings = {
   breakMinutes: DEFAULT_BREAK_MINUTES,
   chime: true,
   dayCap: DEFAULT_DAY_CAP,
+  roomQuietDays: DEFAULT_ROOM_QUIET_DAYS,
   muted: [],
 }
 
@@ -59,6 +61,7 @@ export async function getSettings(ctx: PluginContext): Promise<Settings> {
     breakMinutes: row.breakMinutes,
     chime: row.chime !== 0,
     dayCap: row.dayCap,
+    roomQuietDays: row.roomQuietDays,
     muted: mutedOf(row.muted, ctx.dayOf()),
   }
 }
@@ -70,6 +73,7 @@ async function save(ctx: PluginContext, next: Settings): Promise<Settings> {
     breakMinutes: next.breakMinutes,
     chime: next.chime ? 1 : 0,
     dayCap: next.dayCap,
+    roomQuietDays: next.roomQuietDays,
     muted: JSON.stringify(next.muted),
     updatedAt: at,
   }
@@ -91,6 +95,7 @@ export async function updateSettings(
     ...(patch.breakMinutes === undefined ? {} : { breakMinutes: patch.breakMinutes }),
     ...(patch.chime === undefined ? {} : { chime: patch.chime }),
     ...(patch.dayCap === undefined ? {} : { dayCap: patch.dayCap }),
+    ...(patch.roomQuietDays === undefined ? {} : { roomQuietDays: patch.roomQuietDays }),
   })
 }
 

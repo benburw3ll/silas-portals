@@ -24,6 +24,8 @@ export const tasks = sqliteTable(
     title: text('title').notNull(),
     /** Null: in no area ("Anywhere"). Cleared when its area is deleted. */
     areaId: text('area_id'),
+    /** The room it is in (todo_rooms); null for none. Cleared when its room is removed. */
+    roomId: text('room_id'),
     minutes: integer('minutes'),
     note: text('note').notNull().default(''),
     repeatDays: integer('repeat_days'),
@@ -44,8 +46,30 @@ export const tasks = sqliteTable(
     /** When it was dropped; null unless its status is 'dropped'. */
     droppedAt: text('dropped_at'),
   },
-  (t) => [index('todo_tasks_status').on(t.status), index('todo_tasks_day').on(t.day)],
+  (t) => [
+    index('todo_tasks_status').on(t.status),
+    index('todo_tasks_day').on(t.day),
+    index('todo_tasks_room').on(t.roomId),
+  ],
 )
+
+/**
+ * The rooms of the owner's home (ADR-0055, point 8), in the owner's order: set up once by the
+ * owner's own list (todo.setRooms). Never a room's name in code, tests or logs.
+ */
+export const rooms = sqliteTable('todo_rooms', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  sort: integer('sort').notNull(),
+  /**
+   * When todo.quietRoom last started for it: once per quiet spell, so it may start again only
+   * after a task was done in it since. Null while it never did.
+   */
+  cuedAt: text('cued_at'),
+  /** When it was set up: a room's quiet days count from here until a task is done in it. */
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
 
 /** Every timed block, work or break. Kept after its task is deleted: it is what patterns read. */
 export const sessions = sqliteTable(
@@ -154,6 +178,8 @@ export const settings = sqliteTable('todo_settings', {
   chime: integer('chime').notNull(),
   /** Null: never offer to close out. */
   dayCap: integer('day_cap'),
+  /** A room with nothing done in it for this many days is quiet. */
+  roomQuietDays: integer('room_quiet_days').notNull().default(14),
   /** JSON array of { kind, until }. */
   muted: text('muted').notNull().default('[]'),
   createdAt: text('created_at').notNull(),

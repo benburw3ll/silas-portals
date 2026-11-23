@@ -68,6 +68,7 @@ const settings = (muted: Settings['muted'] = []): Settings => ({
   breakMinutes: 5,
   chime: true,
   dayCap: 8,
+  roomQuietDays: 14,
   muted,
 })
 

@@ -132,7 +132,11 @@ describe('carry-over', () => {
     // Tuesday: Monday's unchecked tasks show on today, carried, and nowhere else. Nothing was
     // written overnight and nothing is sent: no job carries, the tick raises nothing.
     const tuesday = on(1)
-    expect(plugin.jobs.map((j) => j.name)).toEqual(['todo.tick', 'todo.weeklyReview'])
+    expect(plugin.jobs.map((j) => j.name)).toEqual([
+      'todo.tick',
+      'todo.weeklyReview',
+      'todo.quietRooms',
+    ])
     await plugin.jobs.find((j) => j.name === 'todo.tick')?.run(tuesday.job)
     const two = await run(days, { from: '2026-03-02', days: 2 }, tuesday.ctx)
     expect(dayList(two, '2026-03-02')).toEqual(['Example task E'])

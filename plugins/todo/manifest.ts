@@ -55,8 +55,9 @@ export const manifest = defineManifest({
       { id: 'card', label: 'Timer', shape: 'card' },
     ],
   },
-  // The portal master (ADR-0025): no goals; the light cue at a timer's end as a nudge that ships
-  // off; reads auto, writes ask until the owner says otherwise.
+  // The portal master (ADR-0025): no goals; two nudges, both shipped off: the light cue at a
+  // timer's end, and a message naming a room left alone (#1097); reads auto, writes ask until the
+  // owner says otherwise.
   master: defineMaster({
     knows: {
       catalog: [
@@ -71,6 +72,7 @@ export const manifest = defineManifest({
         'A look over the list: the categories most done, most dropped, waiting, or to split or merge',
         'Notes on how the owner works best',
         'The shopping list: what to buy, how many, and what was bought',
+        "The rooms of the owner's home, each task's room, and the rooms with nothing done lately",
       ],
     },
     nudges: [
@@ -84,16 +86,27 @@ export const manifest = defineManifest({
         resolveOn: { topic: 'todo.timerEnded', key: 'sessionId' },
         window: 15,
       },
+      {
+        name: 'todo.quietRoom',
+        title: 'A room left alone',
+        description:
+          'Names a room with nothing done in it for a while: one room a day at most, each once until something is done there.',
+        text: 'A room has had nothing done in a while.',
+        ladder: [{ kind: 'message', afterMinutes: 0 }],
+        resolveOn: { topic: 'todo.taskDone', key: 'roomId' },
+      },
     ],
     // Reads are auto and writes ask, the defaults; the deletes are listed to say so.
     may: {
       'todo.remove': 'ask',
       'todo.removeArea': 'ask',
+      // It removes the rooms left out of the list.
+      'todo.setRooms': 'ask',
       'todo.forget': 'ask',
       'todo.shopRemove': 'ask',
       'todo.shopLookUp': 'ask',
       'todo.shopToAmazon': 'ask',
     },
-    learns: { memory: true, outcomes: ['todo.timeUpCue'] },
+    learns: { memory: true, outcomes: ['todo.timeUpCue', 'todo.quietRoom'] },
   }),
 })

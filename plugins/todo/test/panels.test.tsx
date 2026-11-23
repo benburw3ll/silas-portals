@@ -41,6 +41,7 @@ const task = (id: string, title: string, over: Partial<Task> = {}): Task => ({
   id,
   title,
   areaId: 'a1',
+  roomId: null,
   minutes: null,
   note: '',
   repeatDays: null,

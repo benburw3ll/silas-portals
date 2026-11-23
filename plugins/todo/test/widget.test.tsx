@@ -50,6 +50,7 @@ function task(id: string, title: string, over: Partial<Task> = {}): Task {
     id,
     title,
     areaId: 'area-a',
+    roomId: null,
     minutes: null,
     note: '',
     repeatDays: null,
@@ -95,11 +96,19 @@ function boardOf(over: Partial<z.input<typeof Board>> = {}): z.input<typeof Boar
     day: DAY,
     areas: AREAS,
     tasks: TASKS,
+    rooms: [],
     running: null,
     next: ['t1', 't2'],
     today: { blocks: [], done: 1, focusMinutes: 0, closed: false, full: false },
     finding: null,
-    settings: { blockMinutes: 15, breakMinutes: 5, chime: false, dayCap: 8, muted: [] },
+    settings: {
+      blockMinutes: 15,
+      breakMinutes: 5,
+      chime: false,
+      dayCap: 8,
+      roomQuietDays: 14,
+      muted: [],
+    },
     ...over,
   }
 }
@@ -466,6 +475,7 @@ describe('the rest of the body', () => {
       'Shopping',
       'Numbers',
       'Categories',
+      'Rooms',
       'Photo to list',
       'Done and dropped',
     ])

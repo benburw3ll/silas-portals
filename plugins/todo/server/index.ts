@@ -48,9 +48,12 @@ import {
   remember,
   remove,
   removeArea,
+  renameRoom,
   reopen,
   review,
+  rooms,
   setArea,
+  setRooms,
   setSettings,
   settle,
   shopAdd,
@@ -76,8 +79,14 @@ import { nowGlance, NOW_VIEW } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { nextUpAlert, timeUpAlert } from './alerts.ts'
 import { automations } from './automations.ts'
-import { loadBoard, loadDays, pickedRows, rotationState, stateView } from './board.ts'
+import { loadBoard, loadDays, loadRooms, pickedRows, rotationState, stateView } from './board.ts'
 import { dailyLine } from './daily.ts'
+import {
+  cueQuietRoom,
+  nudgeText,
+  renameRoom as saveRoomName,
+  setRooms as saveRooms,
+} from './rooms.ts'
 import { loadHistory } from './history.ts'
 import { askForInsights, latestInsights, shrinkSteps } from './insights.ts'
 import { addNote, listNotes, removeNote } from './notes.ts'
@@ -92,6 +101,7 @@ import {
   addTask,
   addTasks,
   allAreas,
+  allRooms,
   areaList,
   changed,
   changeTask,
@@ -146,7 +156,7 @@ export default definePlugin({
   manifest,
   // Nothing to connect: an empty home is ready (#206).
   status: () => READY,
-  knows: { dailyLine },
+  knows: { dailyLine, nudgeText },
   glance,
   actions: [
     // Reads
@@ -175,10 +185,14 @@ export default definePlugin({
       const { task, already } = await addTask(ctx, input, ACTION_SOURCE)
       return { ...toTask(task, await taskView(ctx)), already }
     }),
-    implement(addMany, async ({ tasks: list, day, suggestion }, ctx) => {
+    implement(addMany, async ({ tasks: list, day, room, suggestion }, ctx) => {
       const out = await addTasks(
         ctx,
-        day === undefined ? list : list.map((t) => ({ ...t, day })),
+        list.map((t) => ({
+          ...t,
+          ...(day === undefined ? {} : { day }),
+          ...(room === undefined ? {} : { room }),
+        })),
         suggestion === undefined ? ACTION_SOURCE : 'photo',
       )
       if (suggestion !== undefined) await markSuggestionAdded(ctx, suggestion)
@@ -257,6 +271,11 @@ export default definePlugin({
     implement(setArea, async (input, ctx) => await saveArea(ctx, input)),
     implement(removeArea, async ({ area }, ctx) => ({ removed: await deleteArea(ctx, area) })),
 
+    // Rooms (ADR-0055, point 8): the owner's list, set once
+    implement(rooms, async (input, ctx) => await loadRooms(ctx, input)),
+    implement(setRooms, async ({ rooms: names }, ctx) => ({ rooms: await saveRooms(ctx, names) })),
+    implement(renameRoom, async ({ room, name }, ctx) => await saveRoomName(ctx, room, name)),
+
     // Timers and the day
     implement(
       start,
@@ -334,10 +353,20 @@ export default definePlugin({
       schedule: '0 18 * * 0',
       run: weeklyReview,
     }),
+    defineJob({
+      name: 'todo.quietRooms',
+      description:
+        "Daily at 10:00: starts the nudge todo.quietRoom (it ships off) for the quietest room with nothing done in it for the owner's roomQuietDays: one room a day at most, each room once until a task is done in it. No AI.",
+      schedule: '0 10 * * *',
+      run: cueQuietRoom,
+    }),
   ],
   commands: [todoCommand],
-  // A message naming one of the owner's areas gets To-do's tools (#140).
-  terms: async (ctx) => (await allAreas(ctx)).map((a) => a.name),
+  // A message naming one of the owner's areas or rooms gets To-do's tools (#140).
+  terms: async (ctx) => [
+    ...(await allAreas(ctx)).map((a) => a.name),
+    ...(await allRooms(ctx)).map((r) => r.name),
+  ],
   migrations: new URL('../migrations/', import.meta.url),
 })
 
@@ -381,6 +410,7 @@ async function shrinkTask(ctx: PluginContext, id: string) {
       note: '',
       repeatDays: null,
       day: task.day,
+      roomId: task.roomId,
       status: 'open',
       notNowOn: null,
       source: 'widget',
