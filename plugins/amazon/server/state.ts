@@ -24,6 +24,11 @@ export const KEYS = {
   history: 'history',
   /** The pages the walk asked the browser for on one of the owner's days: `{ day, pages }`. */
   historyDay: 'historyDay',
+  /**
+   * The held orders asked their own page of where they stand, and the owner's day each was last
+   * asked (`{ <order id>: day }`): one its page did not settle waits a week (settle.ts, #1091).
+   */
+  settle: 'settle',
 } as const
 
 /** What the body and /amazon say when Amazon wants something from the owner. */

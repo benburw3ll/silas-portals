@@ -525,15 +525,17 @@ describe('amazon.readOrders', () => {
         </div>
       </div>`
     const list = (cards: string) => `<div class="js-yo-main-content">${cards}</div>`
+    const waiting = '113-0000002-0000002'
+    // Its own page says the same as the card: asked there (#1091), it settles nothing.
+    const itsPage = fixture('order-details-2.html').replace('Delivered March 8', 'Not yet shipped')
     const at = (hours: number, html: string) =>
       fakeContext({
         now: new Date(NOW.getTime() + hours * HOUR),
         db,
         log,
         wants: { store: 'amazon.com' },
-        browser: browser(html),
+        browser: browser(html, (url) => (url === details(waiting) ? itsPage : null)),
       })
-    const waiting = '113-0000002-0000002'
 
     // The first page shows it, not yet shipped and with no day: on its way, as the page says.
     const first = at(0, list(card(waiting, 'March 9, 2026', 'Not yet shipped')))
@@ -583,5 +585,163 @@ describe('amazon.readOrders', () => {
     })
     await readJob(home(new Date(NOW.getTime() + 2 * HOUR), browser(today)).ctx)
     expect((await db.select().from(basket)).map((b) => b.state)).toEqual(['sent'])
+  })
+})
+
+describe('settling held orders (#1091)', () => {
+  const EMPTY = '<div class="js-yo-main-content"></div>'
+  const T = '2026-02-20T12:00:00.000Z'
+  /** An order the portal holds, placed `n` minutes after T (so a larger n is newer). */
+  const held = (n: number, status: string, expectedDay: string | null) => ({
+    orderId: `113-00000${String(n)}-00000${String(n)}`,
+    orderedAt: new Date(Date.parse(T) + n * 60_000).toISOString(),
+    day: '2026-02-20',
+    totalMinor: 499,
+    currency: 'USD',
+    status,
+    expectedDay,
+    deliveredDay: null,
+    store: STORE,
+    source: 'browser',
+    seenAt: T,
+    createdAt: T,
+    updatedAt: T,
+  })
+  const idOf = (url: string) => new URL(url).searchParams.get('orderID') ?? ''
+
+  it('asks five held orders their own page, takes what it says, and waits a week on the rest', async () => {
+    await db.insert(orders).values([
+      // The walk read it as "ordered" with no day; its page says only when it was placed.
+      held(21, 'ordered', null),
+      // Words the reader didn't know; its page holds a delivery note.
+      held(22, 'unknown', null),
+      // Shipped, its day gone by; its page's words are new to the reader.
+      held(23, 'shipped', '2026-03-01'),
+      // Three more: their pages don't answer.
+      held(17, 'unknown', null),
+      held(18, 'unknown', null),
+      held(19, 'unknown', null),
+      // Not for settling: still expected, and one that came.
+      held(24, 'shipped', '2026-03-12'),
+      held(25, 'delivered', null),
+    ])
+    await db.insert(lines).values({
+      orderId: '113-0000021-0000021',
+      asin: 'B0EXOATS01',
+      name: 'Example Rolled Oats 1 kg',
+      quantity: 1,
+      unitPriceMinor: 349,
+      currency: 'USD',
+      status: 'Ordered',
+      website: STORE,
+      orderedAt: T,
+      day: '2026-02-20',
+      source: 'browser',
+      image: null,
+      createdAt: T,
+      updatedAt: T,
+    })
+    const pages: Record<string, string> = {
+      '113-0000021-0000021': fixture('order-details-ufpo-ordered.html'),
+      '113-0000022-0000022': fixture('order-details-left.html'),
+      '113-0000023-0000023': fixture('order-details-left.html')
+        .replaceAll('113-0000022-0000022', '113-0000023-0000023')
+        .replace('Your package was left', 'Signed for'),
+    }
+    const at = (hours: number) =>
+      home(
+        new Date(NOW.getTime() + hours * HOUR),
+        browser(EMPTY, (url) => pages[idOf(url)] ?? null),
+      )
+    const statuses = async () =>
+      Object.fromEntries(
+        (await db.select().from(orders)).map((o) => [o.orderId.slice(9, 11), o.status]),
+      )
+
+    // The newest five that aren't known, each asked once.
+    const first = at(0)
+    await readJob(first.ctx)
+    expect(first.fetched.map(idOf)).toEqual([
+      '113-0000023-0000023',
+      '113-0000022-0000022',
+      '113-0000021-0000021',
+      '113-0000019-0000019',
+      '113-0000018-0000018',
+    ])
+    expect(await statuses()).toMatchObject({
+      21: 'delivered',
+      22: 'delivered',
+      23: 'shipped',
+      24: 'shipped',
+      19: 'unknown',
+    })
+    // The five pages count in the walk's pages for the day.
+    const day = (await db.select().from(state)).find((s) => s.key === 'historyDay')
+    expect(JSON.parse(day?.value ?? 'null')).toEqual({ day: '2026-03-10', pages: 5 })
+    // Its lines follow, and it is history: no order event.
+    expect((await db.select().from(lines)).map((l) => l.status)).toEqual(['Shipped'])
+    expect(topics(first, 'amazon.ordered')).toEqual([])
+    expect(topics(first, 'amazon.delivered')).toEqual([])
+    expect(
+      (await run(orderList, {}, first.ctx)).orders
+        .filter((o) => ['21', '22', '23'].includes(o.orderId.slice(9, 11)))
+        .map((o) => o.status),
+    ).toEqual(['unknown', 'delivered', 'delivered'])
+
+    // An hour later only the one not asked yet is; the ones its page didn't settle wait.
+    const second = at(1)
+    await readJob(second.ctx)
+    expect(second.fetched.map(idOf)).toEqual(['113-0000017-0000017'])
+    // After a week they are asked again, and so is the one whose day has gone by since.
+    const later = at(8 * 24)
+    await readJob(later.ctx)
+    expect(later.fetched.map(idOf)).toEqual([
+      '113-0000024-0000024',
+      '113-0000023-0000023',
+      '113-0000019-0000019',
+      '113-0000018-0000018',
+      '113-0000017-0000017',
+    ])
+  })
+
+  it("asks nothing after a sign-in page stopped the read, nor once the day's pages are spent", async () => {
+    await db.insert(orders).values(held(22, 'unknown', null))
+    const stopped = home(NOW, browser(fixture('sign-in.html')))
+    await readJob(stopped.ctx)
+    expect(stopped.fetched).toEqual([])
+    await db.insert(state).values({
+      key: 'historyDay',
+      value: JSON.stringify({ day: '2026-03-10', pages: 150 }),
+      updatedAt: T,
+    })
+    const spent = home(NOW, browser(EMPTY))
+    await readJob(spent.ctx)
+    expect(spent.fetched).toEqual([])
+  })
+
+  it('leaves an order the first page still shows to the daily read, which tells when it came', async () => {
+    const id = '113-0000002-0000002'
+    const card = (status: string) => `<div class="js-yo-main-content"><div class="order-card"><ul>
+      <li class="order-header__header-list-item">
+        <span class="a-text-caps">Order placed</span><span class="a-size-base">March 10, 2026</span>
+      </li>
+      <li class="order-header__header-list-item"><div class="yohtmlc-order-id">
+        <span class="a-color-secondary a-text-caps">Order #</span>
+        <span class="a-color-secondary">${id}</span>
+      </div></li></ul>
+      <div class="delivery-box"><span class="delivery-box__primary-text">${status}</span>
+        <div class="item-box"><a href="/dp/B0EXDISH01">Example Dish Soap</a></div>
+      </div>
+    </div></div>`
+    // Its card is in words the reader doesn't know; its own page (order-details-2) says it came.
+    const first = home(NOW, browser(card('Signed for at the desk')))
+    await readJob(first.ctx)
+    // One page: the reader's, for the new order's products. Settling did not ask it again.
+    expect(first.fetched).toEqual([details(id)])
+    expect((await db.select().from(orders)).map((o) => o.status)).toEqual(['unknown'])
+    // The next read's card says it came: the daily read tells it, once.
+    const later = home(new Date(NOW.getTime() + HOUR), browser(card('Delivered today')))
+    await readJob(later.ctx)
+    expect(topics(later, 'amazon.delivered')).toHaveLength(1)
   })
 })

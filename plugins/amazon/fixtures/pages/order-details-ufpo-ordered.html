@@ -1,0 +1,70 @@
+<!doctype html>
+<!--
+  Hand-written in the shape of an Amazon order's details page, the second layout (blocks named
+  `ufpo-…`), for a grocery order some weeks old (#1091): its status at the top is the delivery
+  service's name and, under it, only the day the order was placed. The status lines are in the
+  words the real page uses; the service name, order, products, days and prices are invented, and
+  no real page was saved.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Example Order Details</title>
+  </head>
+  <body>
+    <div id="a-page">
+      <div class="hide">
+        <div class="a-section ufpo-order-details-page-only">
+          <div id="progress-tracker" class="a-section">
+            <div id="ufpo-order-status-container" class="a-section a-spacing-top-base">
+              <h2 id="ufpo-order-status-primary" class="a-size-medium-plus a-spacing-none">
+                Example Fresh delivery
+              </h2>
+              <span id="ufpo-order-status-secondary" class="a-size-base a-color-secondary"
+                >Ordered on Monday, March 2, 2026</span
+              >
+            </div>
+          </div>
+          <div id="delivery-destination">
+            <div class="csd-encrypted-sensitive">Example Person, Zorbulon Lane 1</div>
+          </div>
+
+          <div class="ufpo-item-list-table">
+            <div class="a-row a-spacing-small a-grid-center">
+              <div class="a-column a-span8">Item</div>
+              <div class="a-column a-span2 a-text-center">Qty</div>
+              <div class="a-column a-span2 a-text-left a-span-last">Price</div>
+            </div>
+            <div class="a-row a-spacing-top-base a-grid-center">
+              <div class="a-column a-span2 ufpo-item-image-column">
+                <img alt="Example Rolled Oats 1 kg" />
+              </div>
+              <div class="a-column a-span6">
+                <a class="a-link-normal a-text-normal" href="/dp/B0EXOATS01"
+                  >Example Rolled Oats 1 kg</a
+                >
+              </div>
+              <div class="a-column a-span2 a-text-center"></div>
+              <div class="a-column a-span2 a-text-left a-span-last">$3.49</div>
+            </div>
+          </div>
+
+          <div id="order-summary">
+            <span class="a-size-small a-color-tertiary">Ordered March 2, 2026</span><br />
+            <span class="a-size-small a-color-tertiary">Order # 113-0000021-0000021</span>
+            <dl class="ufpo-charge-breakdown">
+              <div class="a-row">
+                <dt>Items subtotal:</dt>
+                <dd>$3.49</dd>
+              </div>
+              <div class="a-row">
+                <dt>Total:</dt>
+                <dd><span class="a-text-bold">$3.49</span></dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
