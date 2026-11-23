@@ -12,6 +12,7 @@ import {
   done,
   History,
   history,
+  MAX_AREAS,
   next,
   remove,
   reopen,
@@ -156,6 +157,54 @@ describe('To-do on the server', () => {
     const b = Board.parse(await action(board).run({}, ctx))
     expect(b.areas.map((a) => a.name)).toEqual(['Home'])
     expect(b.tasks).toMatchObject([{ id: task.id, areaId: task.areaId, day: task.day }])
+  })
+
+  it('leaves no new category behind when todo.addMany is refused (#1113)', async () => {
+    const { ctx } = at(0)
+    const names = async () => Board.parse(await action(board).run({}, ctx)).areas.map((a) => a.name)
+    // A later task names an area by an id that is gone: refused before the first one's new
+    // category, or "Other", is made.
+    await expect(
+      action(addMany).run(
+        {
+          tasks: [
+            { title: 'Example task' },
+            { title: 'Example task 2', area: 'Example Area' },
+            { title: 'Example task 3', area: '01900000-0000-7000-8000-00000000abcd' },
+          ],
+        },
+        ctx,
+      ),
+    ).rejects.toMatchObject({ code: 'unknown_area' })
+    expect(Board.parse(await action(board).run({}, ctx))).toMatchObject({ areas: [], tasks: [] })
+    // More new categories than there is room for: none of them is made.
+    for (let i = 1; i < MAX_AREAS; i++) {
+      await action(add).run({ title: `Example task ${String(i)}`, area: `Area ${String(i)}` }, ctx)
+    }
+    await expect(
+      action(addMany).run(
+        {
+          tasks: [
+            { title: 'Example new 1', area: 'Example Area' },
+            { title: 'Example new 2', area: 'Second Area' },
+          ],
+        },
+        ctx,
+      ),
+    ).rejects.toMatchObject({ code: 'too_many_areas' })
+    expect(await names()).toHaveLength(MAX_AREAS - 1)
+    // One new category beside a known one fits: both added, the new category made.
+    const ok = (await action(addMany).run(
+      {
+        tasks: [
+          { title: 'Example new 1', area: 'Example Area' },
+          { title: 'Example new 2', area: 'area 1' },
+        ],
+      },
+      ctx,
+    )) as { added: Task[] }
+    expect(ok.added).toHaveLength(2)
+    expect(await names()).toHaveLength(MAX_AREAS)
   })
 
   it('makes no second open copy when a task is put back or renamed (#1095)', async () => {
