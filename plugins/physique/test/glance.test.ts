@@ -38,7 +38,7 @@ describe('the line view', () => {
       { date: '2026-02-03', weight: 196, photos: ['b.jpg'], scores: { Overall: 7 } },
     ])
     const line = LinePayload.parse(await glance('line'))
-    expect(line.value).toBe('Weight −4.0 lb over 4 weeks (−1.0/week) · Overall 6 → 7 over 4 weeks')
+    expect(line.value).toBe('Overall 6 → 7 over 4 weeks')
     expect(line).toMatchObject({ state: '', tone: 'neutral' })
     expect(await glance('other')).toBeNull()
   })

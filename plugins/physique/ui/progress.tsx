@@ -1,9 +1,9 @@
 // Physique's Progress section (#942): how the body changes week by week, read passively from the
-// check-ins and the Weight portal's weigh-ins. The trend line, a chart of the weeks, the changes
-// over 1, 4 and 12 weeks and since the first, Claude's newest read with the earlier ones folded,
-// the compared check-ins' photos side by side, Read now and the automatic weekly read's switch.
-// Weight changes are shown in neutral: gaining or losing can both be the goal. Scores going up
-// are good, down bad.
+// check-ins. The trend line, a chart of the weeks' Overall score, the score changes over 1, 4 and
+// 12 weeks and since the first, Claude's newest read with the earlier ones folded, the compared
+// check-ins' photos side by side with the weight on their days, Read now and the automatic weekly
+// read's switch. No weight chart or change: the Weight portal has them. Scores going up are good,
+// down bad.
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useOwner, useQuery } from '@silas/sdk/react'
 import {
@@ -12,7 +12,6 @@ import {
   Chip,
   dayLabel,
   daysBetween,
-  niceRange,
   Num,
   shortDate,
   Toggle,
@@ -33,7 +32,7 @@ import {
   type ProgressT,
   type ProgressWeekT,
 } from '../contract.ts'
-import { signed, signedPerWeek } from '../format.ts'
+import { signed } from '../format.ts'
 import { ChartBox, count, Fold, inZone, muted, row, Thumb } from './pieces.tsx'
 
 type Checkin = z.output<typeof CheckinSchema>
@@ -41,7 +40,7 @@ type Note = { text: string; tone: Tone } | null
 
 /** The line before the first check-in or weigh-in: what will appear, and that it fills itself. */
 export const PROGRESS_EMPTY_LINE =
-  'Your body change week by week will show here: average weight, scores and a weekly read of your photos. It fills itself from your check-ins and weigh-ins.'
+  'Your body change week by week will show here: scores and a weekly read of your photos. It fills itself from your check-ins.'
 
 /** What Read now says when there was nothing to read (readProgress's `reason`). */
 export const READ_REASON: Record<'no-photos' | 'no-earlier', string> = {
@@ -64,9 +63,8 @@ export function deltaTone(v: number): Tone {
   return 'neutral'
 }
 
-/** No week has a weight or a check-in: nothing to show but the empty line. */
-export const isEmpty = (p: ProgressT) =>
-  p.weeks.every((w) => w.weight === null && w.checkin === null)
+/** No week has a check-in: nothing to show but the empty line (weigh-ins alone are Weight's). */
+export const isEmpty = (p: ProgressT) => p.weeks.every((w) => w.checkin === null)
 
 /** A change's name: "1 week", "4 weeks", and the last one "Since 11/3" (since the first week). */
 const changeName = (c: ProgressChangeT, last: boolean) =>
@@ -157,11 +155,13 @@ function Body({ p, checkins }: { p: ProgressT; checkins: readonly Checkin[] }) {
           {p.line}
         </p>
       )}
-      <ChartBox fallback={300}>
-        {(w) => <WeeksChart weeks={p.weeks} unit={p.unit} width={w} />}
-      </ChartBox>
-      {p.changes.length > 0 && <Changes changes={p.changes} unit={p.unit} />}
-      <ComparePhotos key={p.read?.judgedAt ?? 'none'} sets={compareSet(p, checkins)} />
+      <ChartBox fallback={300}>{(w) => <WeeksChart weeks={p.weeks} width={w} />}</ChartBox>
+      {p.changes.length > 0 && <Changes changes={p.changes} />}
+      <ComparePhotos
+        key={p.read?.judgedAt ?? 'none'}
+        sets={compareSet(p, checkins)}
+        unit={p.unit}
+      />
       <div style={{ ...row, alignItems: 'center' }}>
         <Button variant="primary" disabled={read.isPending} onClick={readNow}>
           {read.isPending ? 'Reading…' : 'Read now'}
@@ -189,7 +189,7 @@ function Body({ p, checkins }: { p: ProgressT; checkins: readonly Checkin[] }) {
         </p>
       )}
       {p.read === null ? (
-        <p style={muted}>No read yet: Claude reads the week’s photos against earlier ones.</p>
+        <p style={muted}>No read yet: Silas reads the week’s photos against earlier ones.</p>
       ) : (
         <ReadCard read={p.read} timeZone={timeZone} />
       )}
@@ -205,8 +205,8 @@ function Body({ p, checkins }: { p: ProgressT; checkins: readonly Checkin[] }) {
 }
 
 const H = 140
-const LEFT = 34
-const RIGHT = 28
+const LEFT = 22
+const RIGHT = 8
 const TOP = 18
 const AXIS = 16
 
@@ -231,15 +231,11 @@ const axisText: CSSProperties = {
 }
 
 /**
- * The weeks, oldest left and newest right: the average weight as a line on the left axis, in the
- * owner's unit, and the Overall score as dots joined by a thin line on the right axis, 0 to 10.
- * An empty week is a gap in both.
+ * The weeks, oldest left and newest right: the Overall score as dots joined by a line, 0 to 10.
+ * A week without a judged check-in is a gap. No weight here: the Weight portal charts it, and
+ * the check-ins show the weight on their own days.
  */
-export function WeeksChart(props: {
-  weeks: readonly ProgressWeekT[]
-  unit: ProgressT['unit']
-  width: number
-}) {
+export function WeeksChart(props: { weeks: readonly ProgressWeekT[]; width: number }) {
   const weeks = [...props.weeks].reverse()
   const width = Math.max(200, props.width)
   const n = Math.max(1, weeks.length)
@@ -247,18 +243,13 @@ export function WeeksChart(props: {
   const ph = H - TOP - AXIS
   const slot = pw / n
   const x = (i: number) => LEFT + slot * i + slot / 2
-  const weights = weeks.map((w) => w.weight)
   const overall = weeks.map((w) => w.scores?.Overall ?? null)
-  const known = weights.filter((v): v is number => v !== null)
-  const [lo, hi] = known.length === 0 ? [0, 1] : niceRange(Math.min(...known), Math.max(...known))
-  const yW = (v: number) => TOP + ph * (1 - (v - lo) / (hi - lo))
   const yS = (v: number) => TOP + ph * (1 - Math.min(10, Math.max(0, v)) / 10)
-  const points = (rs: { i: number; v: number }[], y: (v: number) => number) =>
-    rs.map((r) => `${x(r.i).toFixed(1)},${y(r.v).toFixed(1)}`).join(' ')
+  const points = (rs: { i: number; v: number }[]) =>
+    rs.map((r) => `${x(r.i).toFixed(1)},${yS(r.v).toFixed(1)}`).join(' ')
   // Dates under the slots, anchored on the newest, about 56 px apart.
   const step = Math.max(1, Math.ceil(56 / slot))
-  const unit = props.unit
-  const label = `Weekly average weight in ${unit} and Overall score, ${count(weeks.length, 'week')}`
+  const label = `Overall score by week, ${count(weeks.length, 'week')}`
   return (
     <figure style={{ margin: '0 0 4px' }}>
       <svg
@@ -270,9 +261,6 @@ export function WeeksChart(props: {
         style={{ display: 'block', overflow: 'visible' }}
       >
         <text x={0} y={6} style={axisText}>
-          {unit}
-        </text>
-        <text x={width} y={6} textAnchor="end" style={axisText}>
           /10
         </text>
         {[0, 0.5, 1].map((f) => {
@@ -286,12 +274,7 @@ export function WeeksChart(props: {
                 y2={gy}
                 style={{ stroke: 'var(--wb-chart-grid)' }}
               />
-              {known.length > 0 && (
-                <text x={0} y={gy} dominantBaseline="middle" style={axisText}>
-                  {(hi - (hi - lo) * f).toFixed(0)}
-                </text>
-              )}
-              <text x={LEFT + pw + 4} y={gy} dominantBaseline="middle" style={axisText}>
+              <text x={0} y={gy} dominantBaseline="middle" style={axisText}>
                 {(10 - 10 * f).toFixed(0)}
               </text>
             </g>
@@ -304,43 +287,16 @@ export function WeeksChart(props: {
             </text>
           ) : null,
         )}
-        {runs(weights).map((r) =>
-          r.length > 1 ? (
-            <polyline
-              key={`w${String(r[0]?.i)}`}
-              points={points(r, yW)}
-              style={{
-                fill: 'none',
-                stroke: 'var(--wb-chart-series-1)',
-                strokeWidth: 2,
-                strokeLinejoin: 'round',
-              }}
-            />
-          ) : null,
-        )}
-        {weeks.map((w, i) =>
-          w.weight === null ? null : (
-            <circle
-              key={`wd${w.weekOf}`}
-              cx={x(i)}
-              cy={yW(w.weight)}
-              r={2.5}
-              style={{ fill: 'var(--wb-chart-series-1)' }}
-            >
-              <title>{`Week of ${shortDate(w.weekOf)}: ${w.weight.toFixed(1)} ${unit} (${count(w.weighIns, 'weight')})`}</title>
-            </circle>
-          ),
-        )}
         {runs(overall).map((r) =>
           r.length > 1 ? (
             <polyline
               key={`s${String(r[0]?.i)}`}
-              points={points(r, yS)}
+              points={points(r)}
               style={{
                 fill: 'none',
                 stroke: 'var(--wb-chart-series-2)',
-                strokeWidth: 1,
-                strokeDasharray: '3 3',
+                strokeWidth: 2,
+                strokeLinejoin: 'round',
               }}
             />
           ) : null,
@@ -359,32 +315,18 @@ export function WeeksChart(props: {
           ),
         )}
       </svg>
-      <figcaption style={{ ...muted, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-        <span>
-          <span aria-hidden style={{ color: 'var(--wb-chart-series-1)' }}>
-            ━{' '}
-          </span>
-          {`Average weight (${unit})`}
+      <figcaption style={muted}>
+        <span aria-hidden style={{ color: 'var(--wb-chart-series-2)' }}>
+          ●{' '}
         </span>
-        <span>
-          <span aria-hidden style={{ color: 'var(--wb-chart-series-2)' }}>
-            ●{' '}
-          </span>
-          Overall score
-        </span>
+        Overall score by week
       </figcaption>
     </figure>
   )
 }
 
-/** The changes, one span at a time: the weight in neutral, the scores by category in state colours. */
-function Changes({
-  changes,
-  unit,
-}: {
-  changes: readonly ProgressChangeT[]
-  unit: ProgressT['unit']
-}) {
+/** The changes in score, one span at a time, by category in state colours. */
+function Changes({ changes }: { changes: readonly ProgressChangeT[] }) {
   const four = changes.findIndex((c) => c.weeks === 4)
   const [pick, setPick] = useState(four === -1 ? 0 : four)
   const c = changes[Math.min(pick, changes.length - 1)]
@@ -422,16 +364,6 @@ function Changes({
           listStyle: 'none',
         }}
       >
-        <li>
-          <Chip tone="neutral">
-            {'Weight '}
-            {c.weight === null ? (
-              '--'
-            ) : (
-              <Num>{`${signed(c.weight)} ${unit}${c.weightPerWeek === null ? '' : ` · ${signedPerWeek(c.weightPerWeek)}/wk`}`}</Num>
-            )}
-          </Chip>
-        </li>
         {cats.map((k) => {
           const v = c.scores?.[k] ?? 0
           return (
@@ -444,6 +376,9 @@ function Changes({
           )
         })}
       </ul>
+      {cats.length === 0 && (
+        <p style={muted}>No judged check-in at both ends of this span to compare.</p>
+      )}
     </div>
   )
 }
@@ -509,7 +444,7 @@ const pair: CSSProperties = {
  * The compared check-ins' photos side by side: an earlier one on the left, the newest on the
  * right. Buttons pick which earlier one and which pose (the photo's place in its check-in).
  */
-function ComparePhotos({ sets }: { sets: readonly Checkin[] }) {
+function ComparePhotos({ sets, unit }: { sets: readonly Checkin[]; unit: ProgressT['unit'] }) {
   const [other, setOther] = useState(sets.length > 2 ? 1 : sets.length - 1)
   const [pose, setPose] = useState(0)
   const now = sets[0]
@@ -531,7 +466,7 @@ function ComparePhotos({ sets }: { sets: readonly Checkin[] }) {
           <Thumb photo={ph} size="tall" title={`${name} · ${dayLabel(c.date.slice(0, 10))}`} />
         )}
         <figcaption style={{ ...muted, margin: '2px 2px 0' }}>
-          {`${name} · ${dayLabel(c.date.slice(0, 10))}`}
+          {`${name} · ${dayLabel(c.date.slice(0, 10))}${c.weighIn === null ? '' : ` · ${c.weighIn.weight.toFixed(1)} ${unit}`}`}
         </figcaption>
       </figure>
     )

@@ -21,6 +21,10 @@ afterEach(() => {
 const ID = 'a'.repeat(64)
 const pic = (name: string) => ({ name, original: ID, view: null, thumb: null })
 
+/** A tiny synthetic image file for the add card. */
+const photoFile = (name: string) =>
+  new File([new Uint8Array([1, 2, 3])], name, { type: 'image/jpeg' })
+
 function data(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Dashboard> {
   return {
     unit: 'lb',
@@ -58,6 +62,8 @@ function data(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Das
         index: 1,
         date: '2026-03-01',
         weight: 181.4,
+        // The Weight portal's weigh-in of the day before: none on the photos' day.
+        weighIn: { date: '2026-02-28', weight: 181.4 },
         note: 'Week one',
         status: 'pending review',
         scores: null,
@@ -148,14 +154,17 @@ describe('the Physique widget', () => {
     expect(screen.getByText('Area one')).toBeTruthy()
     expect(await screen.findAllByRole('img', { name: /20260301-070000-\d\.jpg/ })).toHaveLength(2)
     expect(screen.getByText('“Week one”')).toBeTruthy()
-    expect(screen.getByText('-0.6 lb since 2026-02-20')).toBeTruthy()
+    // Under the photos: their day and the weight on it, from the day before when that day had none.
+    expect(screen.getByText('Sun 3/1 · 181.4 lb (weighed Sat 2/28)')).toBeTruthy()
+    // No weight chart or trend anywhere in the body: the Weight portal has them.
+    expect(screen.queryByText(/Weight trend/)).toBeNull()
     // The rest waits under one More fold, closed by default.
     const more = screen.getByText('More').closest('details')
     expect(more?.open).toBe(false)
     expect(more?.textContent).toContain('Top 3 focus')
   })
 
-  it('a judged check-in with three photos: three named tiles, the Overall big and a toned chip per part', async () => {
+  it('a judged check-in with three photos: three tiles, the day under them, the Overall big and a toned chip per part', async () => {
     show(new MockCore().handle(dashboard, () => judged()))
     await screen.findByText('Check-in #14 · Sunday')
     const tiles = within(await screen.findByRole('group', { name: 'Photos' }))
@@ -165,7 +174,9 @@ describe('the Physique widget', () => {
       'Pose B.jpg',
       'Pose C.jpg',
     ])
-    expect(tiles.getByText('Pose A.jpg').tagName).toBe('FIGCAPTION')
+    // No file names under the tiles: one line with the day, and no weight when none is known.
+    expect(tiles.queryByText('Pose A.jpg')).toBeNull()
+    expect(screen.getByText(/^Sun \d+\/\d+$/)).toBeTruthy()
     const overall = screen.getByLabelText('Overall 7.8 out of 10')
     expect(overall.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('info')
     const chips = within(screen.getByRole('list', { name: 'Part scores' })).getAllByRole('listitem')
@@ -199,7 +210,7 @@ describe('the Physique widget', () => {
     await screen.findByText(`Advice  (${when})`, { normalizer: (s) => s })
   })
 
-  it('a check-in without photos shows one "No photos" tile', async () => {
+  it('a check-in without photos says so in its day line, with no empty tile', async () => {
     const d = judged()
     show(
       new MockCore().handle(dashboard, () => ({
@@ -207,13 +218,16 @@ describe('the Physique widget', () => {
         checkins: d.checkins.map((c) => ({ ...c, photos: [] })),
       })),
     )
-    expect(await screen.findByText('No photos')).toBeTruthy()
+    expect(await screen.findByText(/^Sun \d+\/\d+ · no photos$/)).toBeTruthy()
+    expect(screen.queryByRole('group', { name: 'Photos' })).toBeNull()
     expect(screen.queryAllByRole('img')).toHaveLength(0)
   })
 
   it('before the first check-in: one line, Add check-in as the primary, no Judge me (#842)', async () => {
     show(new MockCore().handle(dashboard, () => data({ checkins: [], inspiration: [] })))
-    await screen.findByText('Add a check-in: a few photos and, if you like, your weight.')
+    await screen.findByText(
+      'Add a check-in: a few photos. Your weight comes from the Weight portal by itself.',
+    )
     expect(screen.queryByText('No photos')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Judge me' })).toBeNull()
     // No inspiration saved: no Compare switch either (#906).
@@ -254,7 +268,7 @@ describe('the Physique widget', () => {
     expect(screen.queryByText('Send photos to Claude?')).toBeNull()
   })
 
-  it('adds a check-in with a weight, and says what is missing first', async () => {
+  it('adds a check-in with photos and no weight field, and says what is missing first', async () => {
     const added: unknown[] = []
     const mock = new MockCore()
       .handle(dashboard, () => data())
@@ -265,11 +279,16 @@ describe('the Physique widget', () => {
     show(mock)
     await userEvent.click(await screen.findByRole('button', { name: '+ Add check-in' }))
     await userEvent.click(screen.getByRole('button', { name: 'Save check-in' }))
-    expect(screen.getByRole('alert').textContent).toBe('Add photos or a weight')
-    await userEvent.type(screen.getByLabelText('Weight (lb)'), '180.6')
+    expect(screen.getByRole('alert').textContent).toBe('Add at least one photo.')
+    // The weight is the Weight portal's: the card has no field for it.
+    expect(screen.queryByLabelText(/Weight/)).toBeNull()
+    await userEvent.upload(screen.getByLabelText('Choose photos'), photoFile('front.jpg'))
     await userEvent.click(screen.getByRole('button', { name: 'Save check-in' }))
     await screen.findByText('Check-in saved.')
-    expect(added).toEqual([{ weight: 180.6, note: '', photos: [], kind: 'checkin' }])
+    expect(added).toMatchObject([
+      { note: '', photos: [{ fileName: 'front.jpg' }], kind: 'checkin' },
+    ])
+    expect(added[0]).not.toHaveProperty('weight')
   })
 
   it('marks each entry Check-in or Candid, and saves the kind the add card shows (#682)', async () => {
@@ -299,7 +318,7 @@ describe('the Physique widget', () => {
     expect(
       within(saveAs).getByRole('button', { name: 'Candid' }).getAttribute('aria-pressed'),
     ).toBe('true')
-    await userEvent.type(screen.getByLabelText('Weight (lb)'), '180.6')
+    await userEvent.upload(screen.getByLabelText('Choose photos'), photoFile('candid.jpg'))
     await userEvent.click(screen.getByRole('button', { name: 'Save candid photo' }))
     await screen.findByText('Candid photo saved.')
     await userEvent.click(screen.getByRole('button', { name: '+ Add check-in' }))
@@ -308,7 +327,7 @@ describe('the Physique widget', () => {
         name: 'Check-in',
       }),
     )
-    await userEvent.type(screen.getByLabelText('Weight (lb)'), '180.2')
+    await userEvent.upload(screen.getByLabelText('Choose photos'), photoFile('front.jpg'))
     await userEvent.click(screen.getByRole('button', { name: 'Save check-in' }))
     await screen.findByText('Check-in saved.')
     expect(added).toMatchObject([{ kind: 'candid' }, { kind: 'checkin' }])
@@ -367,7 +386,10 @@ describe('the appearance check section (#688)', () => {
       new MockCore().handle(dashboard, () => looks()),
       true,
     )
-    const fold = (await screen.findByText('Appearance check')).closest('details')
+    // The fold's title carries the newest judged week, so a closed fold still shows it.
+    const fold = (await screen.findByText('Appearance check (7/10 · week of Mon 11/30)')).closest(
+      'details',
+    )
     expect(fold?.open).toBe(true)
     expect(screen.getByLabelText('Appearance 7 out of 10').textContent).toBe('7/10')
     const chips = within(screen.getByRole('list', { name: 'Appearance scores' })).getAllByRole(
@@ -390,20 +412,21 @@ describe('the appearance check section (#688)', () => {
     const weeks = within(screen.getByRole('list', { name: 'Appearance history' })).getAllByRole(
       'listitem',
     )
-    expect(weeks.map((w) => w.textContent.replace(/\s+/g, ' '))).toEqual([
-      '2026-11-30 7/10 answered',
-      '2026-11-23 -- missed',
-      '2026-11-16 -- not asked',
+    // The earlier weeks only, in words: the newest is the card above.
+    expect(weeks.map((w) => w.textContent)).toEqual([
+      'Week of Mon 11/23 · missed',
+      'Week of Mon 11/16 · not asked',
     ])
   })
 
-  it('on the desktop it waits in More; off, it points to the hub with no form', async () => {
+  it('on the desktop it is its own closed fold with the score in its title; off, it points to the hub with no form', async () => {
     show(new MockCore().handle(dashboard, () => looks()))
-    const fold = (await screen.findByText('Appearance check')).closest('details')
-    expect(fold?.open).toBe(false)
-    expect(fold?.parentElement?.closest('details')?.querySelector('summary')?.textContent).toBe(
-      'More',
+    const fold = (await screen.findByText('Appearance check (7/10 · week of Mon 11/30)')).closest(
+      'details',
     )
+    expect(fold?.open).toBe(false)
+    // Not inside More: the small body shows the score without opening anything.
+    expect(fold?.parentElement?.closest('details')).toBeNull()
     cleanup()
 
     show(

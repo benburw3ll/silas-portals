@@ -1,8 +1,9 @@
 // Physique's widget (N6, docs/design/v1-screens.md section 2): the shown check-in (the latest
 // by default) as its first three photos, the Overall score big and the other scores as chips,
-// then the buttons to add a check-in, judge it and add inspiration, and the Compare switch.
-// Everything else (the focus, the weights, the advice, the history, the inspiration board, the
-// judge prompt) waits under one "More" fold. Judge me sends the photos to Claude at once: the
+// then the buttons to add a check-in, judge it and add inspiration, and the Compare switch. Under
+// the photos, their day and the weight on it from the Weight portal; no weight chart, as Weight
+// has its own. The appearance check is its own fold, its score in the title. Everything else (the
+// focus, the advice, the history, the inspiration board, the judge prompt) waits under "More". Judge me sends the photos to Claude at once: the
 // owner is the portal's only user, so there is no consent step (#756).
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
@@ -14,7 +15,6 @@ import {
   COMPACT_STATE_TONE,
   dayLabel,
   Num,
-  Sparkline,
   StaleBadge,
   Toggle,
   useWidgetPage,
@@ -40,18 +40,7 @@ import {
   type Dashboard,
 } from '../contract.ts'
 import { imagesOf, prepare } from './images.ts'
-import {
-  count,
-  Enlarged,
-  Fold,
-  inZone,
-  muted,
-  row,
-  TALL,
-  Thumb,
-  useBox,
-  type Photo,
-} from './pieces.tsx'
+import { count, Enlarged, Fold, inZone, muted, row, Thumb, useBox, type Photo } from './pieces.tsx'
 import { ProgressSection } from './progress.tsx'
 
 type Data = z.output<typeof Dashboard>
@@ -251,10 +240,10 @@ function Main(props: {
     start(current)
   }
 
-  const weights = data.checkins.filter((c) => c.weight !== null).slice(-5)
-  // The weekly appearance check (#688): open on the portal's page, waiting in More on the desktop.
+  // The weekly appearance check (#688): open on the portal's page, a closed fold on the desktop
+  // whose title carries the newest score, so the small body shows it without opening anything.
   const looks = (
-    <Fold title="Appearance check" open={page}>
+    <Fold title={appearanceTitle(data.appearance)} open={page}>
       <AppearanceSection data={data} />
     </Fold>
   )
@@ -263,11 +252,13 @@ function Main(props: {
       {current === undefined ? (
         // Before the first check-in: the one next step, not an empty tile and pending chips (#842).
         <Card>
-          <p style={{ margin: 0 }}>Add a check-in: a few photos and, if you like, your weight.</p>
+          <p style={{ margin: 0 }}>
+            Add a check-in: a few photos. Your weight comes from the Weight portal by itself.
+          </p>
         </Card>
       ) : (
         <>
-          <Photos key={current.index} checkin={current} />
+          <Photos key={current.index} checkin={current} unit={data.unit} />
           {current.note !== '' && (
             <p style={{ ...muted, fontStyle: 'italic' }}>{`“${current.note}”`}</p>
           )}
@@ -337,18 +328,15 @@ function Main(props: {
             props.onSelect(c.index)
           }}
         >
-          {`${kindLabel(c.kind)} · ${dayLabel(c.date)} · ${c.weight === null ? '' : `${String(c.weight)} ${unitWord(data.unit)} · `}${count(c.photos.length, 'photo')} · ${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
+          {`${kindLabel(c.kind)} · ${dayLabel(c.date)} · ${c.weighIn === null ? '' : `${c.weighIn.weight.toFixed(1)} ${unitWord(data.unit)} · `}${count(c.photos.length, 'photo')} · ${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
         </Button>
       ))}
     </Fold>
   )
   const more = (
     <Fold title="More">
-      {!page && looks}
       {current !== undefined && (
-        <p style={muted}>
-          {`${dayLabel(current.date)}${current.weight === null ? '' : ` · ${String(current.weight)} ${unitWord(data.unit)}`} · ${current.status}`}
-        </p>
+        <p style={muted}>{`${photoDayLine(current, data.unit)} · ${current.status}`}</p>
       )}
       <Card title="Top 3 focus">
         <ol style={{ margin: 0, paddingLeft: 18 }}>
@@ -357,24 +345,6 @@ function Main(props: {
           ))}
         </ol>
       </Card>
-      {weights.length > 1 && (
-        <Card title="Weight trend (last 5)">
-          <Sparkline
-            values={weights.map((w) => w.weight ?? 0)}
-            label={`The last ${String(weights.length)} check-in weights`}
-            width={WIDTH - 40}
-            height={40}
-          />
-          <WeightDelta first={weights[0]} last={weights.at(-1)} unit={data.unit} />
-        </Card>
-      )}
-      {weights.length === 1 && (
-        <Card title="Weight">
-          <p style={muted}>
-            {`${String(weights[0]?.weight)} ${unitWord(data.unit)} on ${weights[0]?.date ?? ''}`}
-          </p>
-        </Card>
-      )}
       {current !== undefined && current.photos.length > SHOWN_PHOTOS && (
         <Fold title={`More photos  (${String(Math.min(6, current.photos.length) - SHOWN_PHOTOS)})`}>
           <Thumbs photos={current.photos.slice(SHOWN_PHOTOS, 6)} />
@@ -416,11 +386,19 @@ function Main(props: {
   return (
     <>
       {checkin}
+      {looks}
       {progressFold}
-      {page && looks}
       {more}
     </>
   )
+}
+
+/** The appearance fold's title: the newest judged week's score and day, when there is one. */
+export function appearanceTitle(a: Data['appearance']): string {
+  const latest = a.latest
+  const overall = latest?.scores?.overall
+  if (latest === null || overall === undefined) return 'Appearance check'
+  return `Appearance check  (${String(overall)}/10 · week of ${dayLabel(latest.weekOf)})`
 }
 
 /** The wide body's two columns, even, with the page's gap between them. */
@@ -447,18 +425,28 @@ const caption: CSSProperties = {
   whiteSpace: 'nowrap',
 }
 
-/** The shown check-in's first three photos as tall tiles, each named; a click enlarges one. */
-function Photos({ checkin }: { checkin: Checkin | undefined }) {
+/**
+ * A check-in's day and the weight for its photos: "Mon 3/2 · 182.4 lb", with the weigh-in's day
+ * when it came from a day before; the day alone with no weight.
+ */
+export function photoDayLine(c: Checkin, unit: Data['unit']): string {
+  const day = c.date.slice(0, 10)
+  const w = c.weighIn
+  if (w === null) return dayLabel(day)
+  const at = w.date === day ? '' : ` (weighed ${dayLabel(w.date)})`
+  return `${dayLabel(day)} · ${w.weight.toFixed(1)} ${unitWord(unit)}${at}`
+}
+
+/**
+ * The shown check-in's first three photos as tall tiles, a click enlarges one, and under them its
+ * day and weight. A check-in without photos says so in a line, not an empty tile.
+ */
+function Photos({ checkin, unit }: { checkin: Checkin | undefined; unit: Data['unit'] }) {
   const [big, setBig] = useState<Photo | null>(null)
   const photos = checkin?.photos.slice(0, SHOWN_PHOTOS) ?? []
+  if (checkin === undefined) return null
   if (photos.length === 0) {
-    return (
-      <div role="group" aria-label="Photos" style={tiles}>
-        <div style={{ ...TALL, display: 'grid', placeItems: 'center' }}>
-          <span style={muted}>No photos</span>
-        </div>
-      </div>
-    )
+    return <p style={muted}>{`${photoDayLine(checkin, unit)} · no photos`}</p>
   }
   return (
     <>
@@ -472,10 +460,10 @@ function Photos({ checkin }: { checkin: Checkin | undefined }) {
                 setBig(p)
               }}
             />
-            <figcaption style={caption}>{p.name}</figcaption>
           </figure>
         ))}
       </div>
+      <p style={caption}>{photoDayLine(checkin, unit)}</p>
       {big !== null && <Enlarged photo={big} onClose={setBig} />}
     </>
   )
@@ -534,18 +522,6 @@ function Scores({ checkin }: { checkin: Checkin | undefined }) {
       </div>
     </Card>
   )
-}
-
-function WeightDelta(props: {
-  first: Checkin | undefined
-  last: Checkin | undefined
-  unit: Data['unit']
-}) {
-  const { first, last } = props
-  if (first?.weight == null || last?.weight == null) return null
-  const d = last.weight - first.weight
-  const text = `${d > 0 ? '+' : d < 0 ? '-' : ''}${Math.abs(d).toFixed(1)} ${unitWord(props.unit)} since ${first.date}`
-  return <p style={tone(d <= 0 ? 'good' : 'warn')}>{text}</p>
 }
 
 const ADVICE: [keyof NonNullable<Checkin['advice']>, string, Tone][] = [
@@ -760,7 +736,10 @@ export function AppearanceSection({ data }: { data: Data }) {
           )}
         </Card>
       )}
-      {a.history.length > 0 && <AppearanceHistory history={a.history} />}
+      {/* The earlier weeks only: the newest is the card above. */}
+      {a.history.some((h) => h.id !== latest?.id) && (
+        <AppearanceHistory history={a.history.filter((h) => h.id !== latest?.id)} />
+      )}
     </>
   )
 }
@@ -773,7 +752,7 @@ function AppearanceHistory({ history }: { history: Data['appearance']['history']
     >
       {history.map((h) => (
         <li key={h.id} style={muted}>
-          {`${h.weekOf}   ${h.overall === null ? '--' : `${String(h.overall)}/10`}   ${STATE_WORDS[h.state] ?? h.state}`}
+          {`Week of ${dayLabel(h.weekOf)} · ${h.overall === null ? (STATE_WORDS[h.state] ?? h.state) : `${String(h.overall)}/10`}`}
         </li>
       ))}
     </ul>
@@ -857,7 +836,7 @@ function PromptEditor({ data }: { data: Data }) {
     </>
   )
 }
-/** Adding a check-in or inspiration: choose or paste images, then a weight or a label, and a note. */
+/** Adding a check-in or inspiration: choose or paste images, an inspiration's label, and a note. */
 function AddCard(props: {
   kind: 'checkin' | 'inspo'
   unit: Data['unit']
@@ -893,24 +872,9 @@ function AddCard(props: {
 
   const save = async () => {
     setError(null)
-    let weight: number | undefined
-    if (!isInspo && first.trim() !== '') {
-      weight = Number(first.trim())
-      if (!Number.isFinite(weight)) {
-        setError(
-          props.unit === 'lb'
-            ? 'Enter a weight in lb (e.g. 192.4)'
-            : 'Enter a weight in kg (e.g. 87.3)',
-        )
-        return
-      }
-    }
-    if (isInspo && queue.length === 0) {
-      setError('Add at least one image.')
-      return
-    }
-    if (!isInspo && weight === undefined && queue.length === 0) {
-      setError('Add photos or a weight')
+    // A check-in's weight is the Weight portal's weigh-in on its day, read by the server.
+    if (queue.length === 0) {
+      setError(isInspo ? 'Add at least one image.' : 'Add at least one photo.')
       return
     }
     setBusy(true)
@@ -921,7 +885,6 @@ function AddCard(props: {
         props.onDone(`Added ${count(r.added, 'inspiration photo')}.`)
       } else {
         const r = await addC.mutateAsync({
-          ...(weight === undefined ? {} : { weight }),
           note: second,
           photos: uploads,
           kind: entryKind,
@@ -986,16 +949,18 @@ function AddCard(props: {
         <p style={muted}>
           {queue.length > 0 ? `${String(queue.length)} image(s) queued` : 'No images queued'}
         </p>
-        <label style={muted}>
-          {isInspo ? 'Name / label (optional)' : `Weight (${unitWord(props.unit)})`}
-          <input
-            value={first}
-            onChange={(e) => {
-              setFirst(e.target.value)
-            }}
-            style={{ display: 'block', width: '100%' }}
-          />
-        </label>
+        {isInspo && (
+          <label style={muted}>
+            Name / label (optional)
+            <input
+              value={first}
+              onChange={(e) => {
+                setFirst(e.target.value)
+              }}
+              style={{ display: 'block', width: '100%' }}
+            />
+          </label>
+        )}
         <label style={muted}>
           {isInspo ? 'What you like about the look (optional)' : 'Note (optional)'}
           <textarea

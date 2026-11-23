@@ -110,6 +110,23 @@ export interface JudgeLastRead {
   summary: string
 }
 
+/** The weight on the photos' day: the weigh-in's day and weight, in the owner's unit. */
+export interface JudgeWeighIn {
+  /** The photos' day. */
+  photoDay: string
+  /** The day it was weighed: the photos' day or one of the week before. */
+  date: string
+  weight: number
+  unit: 'kg' | 'lb'
+}
+
+/** The sentence the judge gets about the weight, after "Judge me."; "" with none. */
+export function weighInText(w: JudgeWeighIn | null | undefined): string {
+  if (w == null) return ''
+  const when = w.date === w.photoDay ? 'that day' : `on ${w.date}, the nearest weigh-in before`
+  return ` My weight ${when}: ${w.weight.toFixed(1)} ${w.unit}.`
+}
+
 /** What the judge is told about before (#942); null with nothing to tell. */
 export function historyText(
   previous: JudgePrevious | null | undefined,
@@ -139,6 +156,8 @@ export async function judgePhotos(
     previous?: JudgePrevious | null
     /** The newest weekly read of body change; none by default (#942). */
     lastRead?: JudgeLastRead | null
+    /** The weight on the photos' day, from the Weight portal; none by default. */
+    weighIn?: JudgeWeighIn | null
   },
 ): Promise<JudgeResult> {
   const history = historyText(opts.previous, opts.lastRead)
@@ -146,7 +165,7 @@ export async function judgePhotos(
     const content: AiContent[] = [
       {
         type: 'text',
-        text: `Here are ${String(opts.photos.length)} photo(s) of ME from my check-in. Judge me.`,
+        text: `Here are ${String(opts.photos.length)} photo(s) of ME from my check-in. Judge me.${weighInText(opts.weighIn)}`,
       },
       ...opts.photos.map(imageContent),
     ]

@@ -156,7 +156,7 @@ describe('physique.progress', () => {
     await seed(off.db)
     const q = Progress.parse((await off.call('physique.progress', { weeks: 2 })).out)
     expect(q.weeks[0]).toMatchObject({ weekOf: '2026-02-02', weight: 195.5, weighIns: 2 })
-    expect(q.line).toBe('Weight −4.5 lb over 4 weeks (−1.1/week) · Overall 6')
+    expect(q.line).toBe('Overall 6')
   })
 
   it('gives the trend as the daily line on the day a read lands', async () => {
@@ -164,7 +164,7 @@ describe('physique.progress', () => {
     await seed(s.db)
     await s.call('physique.readProgress')
     const { ctx } = s.make()
-    expect(await s.plugin.knows?.dailyLine('2026-02-09', ctx)).toMatch(/^Weight −4\.5 lb/)
+    expect(await s.plugin.knows?.dailyLine('2026-02-09', ctx)).toMatch(/^Overall 6/)
     expect(await s.plugin.knows?.dailyLine('2026-02-08', ctx)).toBe('Last check-in on 2026-02-05.')
   })
 })
@@ -177,5 +177,54 @@ describe('physique.checkins', () => {
       weight: number | null
     }[]
     expect(out.map((c) => c.weight)).toEqual([90.7, null, null, 88.9, 88.5])
+  })
+})
+
+describe("the weight on each check-in's day", () => {
+  /** Weight's log as weight.history answers a stretch: only the weigh-ins inside it. */
+  const log = [
+    { date: '2026-01-04', weight: 201 },
+    { date: '2026-02-03', weight: 190 },
+  ]
+  const history = (input: unknown) => {
+    const { from = '', to = '9999' } = input as { from?: string; to?: string }
+    const entries = log.filter((e) => e.date >= from && e.date <= to)
+    return { unit: 'lb', count: entries.length, entries }
+  }
+
+  it("takes that day's weigh-in, else the newest of the 7 days before, for the body and Silas", async () => {
+    const s = setup({ weight: history })
+    await seed(s.db)
+    const { out } = await s.call('physique.dashboard')
+    const days = (out.checkins as { date: string; weighIn: unknown }[]).map((c) => [
+      c.date,
+      c.weighIn,
+    ])
+    expect(days).toEqual([
+      ['2026-01-05', { date: '2026-01-04', weight: 201 }],
+      // The weigh-in of 01-04 is 8 days back: too old to be this photo's weight.
+      ['2026-01-12', null],
+      ['2026-01-26', null],
+      ['2026-02-03', { date: '2026-02-03', weight: 190 }],
+      ['2026-02-05', { date: '2026-02-03', weight: 190 }],
+    ])
+    const tool = await s.call('physique.checkins', { limit: 2 })
+    expect((tool.out.checkins as { weighIn: unknown }[]).map((c) => c.weighIn)).toEqual([
+      { date: '2026-02-03', weight: 190 },
+      { date: '2026-02-03', weight: 190 },
+    ])
+  })
+
+  it('falls back to the weight saved with the check-in when Weight is off', async () => {
+    const s = setup()
+    await seed(s.db)
+    const { out } = await s.call('physique.dashboard')
+    expect((out.checkins as { weighIn: unknown }[]).map((c) => c.weighIn)).toEqual([
+      { date: '2026-01-05', weight: 200 },
+      null,
+      null,
+      { date: '2026-02-03', weight: 196 },
+      { date: '2026-02-05', weight: 195 },
+    ])
   })
 })
