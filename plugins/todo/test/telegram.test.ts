@@ -9,14 +9,11 @@ import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Board, board, Shopping, shopping } from '../contract.ts'
 import plugin from '../server/index.ts'
-import { adviseFromPhoto, suggestionById } from '../server/photo.ts'
+import { photoToList } from '../server/photo.ts'
+import { saveSuggestion } from '../server/suggestions.ts'
 import { claimsText, photoQuestion } from '../server/telegram.ts'
 
-vi.mock('../server/photo.ts', () => ({
-  adviseFromPhoto: vi.fn(),
-  suggestionById: vi.fn(),
-  markSuggestionAdded: vi.fn(),
-}))
+vi.mock('../server/photo.ts', () => ({ photoToList: vi.fn() }))
 vi.mock('../server/patterns.ts', () => ({
   findPatterns: vi.fn(),
   topFinding: vi.fn(() => Promise.resolve(null)),
@@ -26,6 +23,7 @@ vi.mock('../server/patterns.ts', () => ({
 const NOW = new Date('2026-03-02T09:00:00.000Z')
 const TUESDAY = new Date('2026-03-03T09:00:00.000Z')
 const SUGGESTION = '01900000-0000-7000-8000-000000000001'
+const PHOTO = '01900000-0000-7000-8000-000000000002'
 let db: PluginDb
 const command = plugin.commands.find((c) => c.command === 'todo')
 const sendAt = async (now: Date, arg: string) => {
@@ -168,16 +166,17 @@ describe('/todo', () => {
     await send('add Example task 15m #home')
     const again = await send('add example   TASK tomorrow')
     expect(again.text).toBe('Already on the list: 🩷 **Example task** (15 min, home).')
-    vi.mocked(suggestionById).mockResolvedValue({
+    await saveSuggestion(fakeContext({ now: NOW, db }).ctx, {
       id: SUGGESTION,
-      at: NOW.toISOString(),
+      source: 'telegram',
       summary: 'A synthetic desk.',
       tips: [],
       tasks: [
         { title: 'Example task', minutes: 10, areaId: null },
         { title: 'Example task 2', minutes: 5, areaId: null },
       ],
-      addedAt: null,
+      photoId: null,
+      roomId: null,
     })
     const photo = await send(`addphoto ${SUGGESTION}`)
     expect(photo.text).toBe('Added 1 task. **Example task** is already on the list.')
@@ -251,26 +250,54 @@ describe('/todo', () => {
 })
 
 describe("a photo with To-do's caption", () => {
-  it('is claimed by its first word, the rest being the question', () => {
+  it('is claimed by its first word, the rest being the question, or by the list named anywhere', () => {
     expect(photoQuestion('todo')).toBe('')
     expect(photoQuestion('To-do: where do I start?')).toBe('where do I start?')
     expect(photoQuestion('tasks for this desk')).toBe('for this desk')
     expect(photoQuestion('to do')).toBe('')
     expect(photoQuestion('')).toBeNull()
     expect(photoQuestion('todos here')).toBeNull()
-    expect(photoQuestion('my todo list')).toBeNull()
+    // Named anywhere (ADR-0057, point 8): the whole caption is the question.
+    const owner = 'for my todo this is the Study right now, suggest a list'
+    expect(photoQuestion(owner)).toBe(owner)
+    expect(photoQuestion('my todo list')).toBe('my todo list')
+    expect(photoQuestion('put this on my to do list')).toBe('put this on my to do list')
+    // "to do" alone inside a sentence is not enough.
+    expect(photoQuestion('what to do about this?')).toBeNull()
   })
 
-  it('answers tips and tasks, with buttons to add them or start the first', async () => {
-    vi.mocked(adviseFromPhoto).mockResolvedValue({
-      id: SUGGESTION,
-      at: NOW.toISOString(),
-      summary: 'A desk with papers on it.',
-      tips: ['Start with the papers on the left.'],
-      tasks: [
-        { title: 'sort the papers', minutes: 10, areaId: null },
-        { title: 'wipe the desk', minutes: 5, areaId: null },
-      ],
+  it('answers the numbered tasks, then tips, with buttons to add them or start the first', async () => {
+    const at = NOW.toISOString()
+    vi.mocked(photoToList).mockResolvedValue({
+      photo: {
+        id: PHOTO,
+        blobId: 'synthetic',
+        roomId: null,
+        day: '2026-03-02',
+        mediaType: 'image/png',
+        width: 1,
+        height: 1,
+        bytes: 3,
+        source: 'telegram',
+        createdAt: at,
+        updatedAt: at,
+      },
+      again: false,
+      advice: {
+        id: SUGGESTION,
+        at,
+        summary: 'A desk with papers on it.',
+        tips: ['Start with the papers on the left.'],
+        tasks: [
+          { n: 1, title: 'sort the papers', minutes: 10, areaId: null },
+          { n: 2, title: 'wipe the desk', minutes: 5, areaId: null },
+        ],
+        photoId: PHOTO,
+        roomId: null,
+        roomName: null,
+        addedAt: null,
+      },
+      error: null,
     })
     const photo: IncomingPhoto = {
       mediaType: 'image/png',
@@ -284,20 +311,26 @@ describe("a photo with To-do's caption", () => {
     const arg = await claim?.claim(photo, ctx)
     expect(arg).toBe('where do I start?')
     const reply = await claim?.run(arg ?? '', photo, ctx)
-    expect(vi.mocked(adviseFromPhoto)).toHaveBeenCalledWith(ctx, {
-      image: 'AQID',
-      mediaType: 'image/png',
+    expect(vi.mocked(photoToList)).toHaveBeenCalledWith(ctx, {
+      data: photo.data,
+      width: 1,
+      height: 1,
       question: 'where do I start?',
       source: 'telegram',
+      roomId: null,
     })
+    // The list first (chat memory keeps a reply's first 500 characters), then the tips; no
+    // rooms are set up, so no room is asked for.
     expect(reply?.text).toBe(
       [
-        'A desk with papers on it.',
-        '',
-        '- Start with the papers on the left.',
+        'Photo kept. A desk with papers on it.',
         '',
         '1. sort the papers (10 min)',
         '2. wipe the desk (5 min)',
+        '',
+        '- Start with the papers on the left.',
+        '',
+        'Nothing is on your list yet. Say what to change ("drop 2", "make 3 ten minutes") or "add them".',
       ].join('\n'),
     )
     expect(reply?.buttons?.flat().map((b) => b.command)).toEqual([

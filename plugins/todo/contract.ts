@@ -1,8 +1,9 @@
 // To-do's public contract: what its widget, Silas and HTTP callers see. An ADHD-friendly list:
 // colour-coded areas the owner names, every open task either on a day or in the Backlog
-// (ADR-0055), a timer on any of them, photos turned into tips and tasks, and patterns from what
-// was done. No server code
-// here, so the widget imports it too. Names are public: renaming one later needs an alias.
+// (ADR-0055), a timer on any of them, a room's photo kept with its room and turned into a list
+// worked out with Silas before anything is added (ADR-0057), and patterns from what was done. No
+// server code here, so the widget imports it too. Names are public: renaming one later needs an
+// alias.
 import { AI_IMAGE_TYPES, defineAction, defineEvent, EventId } from '@silas/sdk'
 import { z } from 'zod'
 
@@ -89,8 +90,30 @@ export const Room = z.object({
   quietDays: z.int().min(0),
   /** Nothing done in it for the owner's `roomQuietDays` or longer. Said plainly, never as a failure. */
   quiet: z.boolean(),
+  /** How many photos of it are kept (ADR-0057). */
+  photos: z.int().min(0),
+  /** The owner day its newest photo was taken; null when it has none. */
+  lastPhotoDay: z.iso.date().nullable(),
 })
 export type Room = z.infer<typeof Room>
+
+/**
+ * A photo of a room, kept in the data home with its room and date (ADR-0057). Never its bytes:
+ * todo.roomPhoto answers those to the widget alone.
+ */
+export const RoomPhoto = z.object({
+  id: z.string(),
+  /** The room it is kept with; null for one in no room (none was named, or its room was removed). */
+  roomId: z.string().nullable(),
+  at: z.iso.datetime(),
+  /** The owner day it was taken on. */
+  day: z.iso.date(),
+  width: z.int().min(1),
+  height: z.int().min(1),
+  /** One line on what it showed, from the list made of it; "" when none was made. */
+  summary: z.string(),
+})
+export type RoomPhoto = z.infer<typeof RoomPhoto>
 
 export const TASK_SOURCES = ['widget', 'silas', 'telegram', 'photo'] as const
 /** `dropped`: taken off the list without doing it. It is kept, so the history shows what was let go. */
@@ -385,12 +408,29 @@ export const Insights = z.object({
 })
 export type Insights = z.infer<typeof Insights>
 
+/** The most tasks a photo's list holds while it is worked out: Claude's six and the owner's own. */
+export const MAX_SUGGESTED_TASKS = 12
+/** A photo's list stays open to work on this long after its last change. */
+export const SUGGESTION_OPEN_HOURS = 24
+/** The most room photos one read answers. */
+export const MAX_ROOM_PHOTOS_READ = 50
+
 export const SuggestedTask = z.object({
+  /**
+   * Its number in the list, kept for the list's whole life (as ADR-0050 keeps a plan's): a number
+   * taken out is never given to another task, so "the second one" means the same two turns later.
+   */
+  n: z.int().min(1),
   title: z.string().min(1).max(MAX_TITLE_CHARS),
   minutes: z.int().min(1).max(MAX_BLOCK_MINUTES).nullable(),
   areaId: z.string().nullable(),
 })
+export type SuggestedTask = z.infer<typeof SuggestedTask>
 
+/**
+ * A photo's list (ADR-0057): what Claude made of a photo, then whatever the owner changed by
+ * talking or in the widget. Nothing in it is on the to-do list until the owner adds it.
+ */
 export const PhotoAdvice = z.object({
   id: z.string(),
   at: z.iso.datetime(),
@@ -398,8 +438,15 @@ export const PhotoAdvice = z.object({
   summary: z.string(),
   /** At most three, each short: where to start, or one change that makes next time easier. */
   tips: z.array(z.string()).max(3),
-  /** Three to six, easiest win first; the widget ticks the first three. */
-  tasks: z.array(SuggestedTask).max(6),
+  /** Claude gives three to six, easiest win first; the owner's changes may leave none or more. */
+  tasks: z.array(SuggestedTask).max(MAX_SUGGESTED_TASKS),
+  /** The kept photo it was made from; null when the owner removed it, or for a list from before photos were kept. */
+  photoId: z.string().nullable(),
+  /** The room the photo and the tasks belong to; null while none is named. */
+  roomId: z.string().nullable(),
+  roomName: z.string().nullable(),
+  /** When its tasks were added to the list; null while it is still being worked out. */
+  addedAt: z.iso.datetime().nullable(),
 })
 export type PhotoAdvice = z.infer<typeof PhotoAdvice>
 
@@ -1185,9 +1232,9 @@ export const MAX_PHOTO_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4)
 
 export const fromPhoto = defineAction({
   name: 'todo.fromPhoto',
-  label: 'Tips from a photo',
+  label: 'A list from a photo',
   description:
-    'Looks at a photo (a messy room, a pile of mail) and answers a few tips and a list of tasks to pick from. Calls Claude, capped. The widget only.',
+    "Keeps a photo (a messy room, a pile of mail) in the data home with its room and date, then asks Claude, capped, for a few tips and a list of tasks to work out: the same path a photo sent to the bot takes. Nothing is added to the to-do list. The photo is kept even when Claude can't be asked. The widget only.",
   input: z.object({
     image: z
       .base64()
@@ -1199,12 +1246,166 @@ export const fromPhoto = defineAction({
       .max(300)
       .default('')
       .describe('What the owner wants to know, if anything.'),
+    room: roomRef.optional().describe('The room the photo shows, by its name or id.'),
   }),
   output: PhotoAdvice,
   mutates: true,
   tool: false,
   automatable: false,
   timeoutMs: 90_000,
+})
+
+// ---------------------------------------------------------------------------------------------
+// A photo's list, worked out by talking, and the room's photos (ADR-0057). None of these calls
+// Claude: only todo.fromPhoto and the bot's photo claim do, so Silas may use them as tools (#138).
+
+const suggestionId = z
+  .string()
+  .min(1)
+  .max(64)
+  .describe("The list's id, from todo_suggestion. Leave it out for the open one.")
+const taskNumbers = z
+  .array(z.int().min(1))
+  .min(1)
+  .max(MAX_SUGGESTED_TASKS)
+  .describe("Tasks by their number in the list, as todo_suggestion shows them (each task's n).")
+
+export const suggestion = defineAction({
+  name: 'todo.suggestion',
+  label: "Show the photo's list",
+  description:
+    'The list being worked out from a photo the owner sent: its numbered tasks (n, title, minutes), the tips, the room and the kept photo\'s id. Nothing in it is on the to-do list yet. Call it first whenever the owner talks about that list ("drop the second one", "make that one 10 minutes", "add them"), so the numbers are the stored ones and not from memory. Without an id it answers the open list: the newest list changed in the last day, while it is not yet added or put away; null once that one is added or put away, or when there is none.',
+  input: z.object({ id: suggestionId.optional() }),
+  output: z.object({ suggestion: PhotoAdvice.nullable() }),
+})
+
+export const suggestionEdit = defineAction({
+  name: 'todo.suggestionEdit',
+  label: "Change the photo's list",
+  description:
+    "Changes the list being worked out from a photo, never the to-do list: drop tasks by number, change a task's title or minutes, add tasks the owner names, set the room, or put the whole list away (discard; the photo stays kept). Make every change of one message in one call. A dropped number is never reused, and a new task gets the next number. Read todo_suggestion first for the numbers. Returns the list as it now stands: tell the owner the list, numbered, and that nothing is added yet.",
+  input: z
+    .object({
+      id: suggestionId.optional(),
+      drop: taskNumbers.optional(),
+      change: z
+        .array(
+          z.object({
+            n: z.int().min(1).describe("The task's number."),
+            title: z.string().min(1).max(MAX_TITLE_CHARS).optional(),
+            minutes: minutes.nullable().optional().describe('Its length; null for none.'),
+          }),
+        )
+        .min(1)
+        .max(MAX_SUGGESTED_TASKS)
+        .optional()
+        .describe('Tasks to change, each by its number, with a new title or length.'),
+      add: z
+        .array(
+          z.object({
+            title: z.string().min(1).max(MAX_TITLE_CHARS),
+            minutes: minutes.optional(),
+            area: areaRef.optional(),
+          }),
+        )
+        .min(1)
+        .max(MAX_SUGGESTED_TASKS)
+        .optional()
+        .describe(
+          'Tasks the owner names to add to the list; each gets the next number. An area that is not one stays empty here.',
+        ),
+      room: taskRoom
+        .optional()
+        .describe(
+          'The room the photo shows, by its name or id, when the owner says which: the photo is kept with it, and the tasks go in it when added. null for no room.',
+        ),
+      discard: z
+        .literal(true)
+        .optional()
+        .describe('Puts the list away without adding anything. Only when the owner says so.'),
+    })
+    .refine(
+      (v) =>
+        v.drop !== undefined ||
+        v.change !== undefined ||
+        v.add !== undefined ||
+        v.room !== undefined ||
+        v.discard === true,
+      'Say what to change.',
+    ),
+  output: PhotoAdvice,
+  mutates: true,
+})
+
+export const suggestionAdd = defineAction({
+  name: 'todo.suggestionAdd',
+  label: "Add the photo's list",
+  description:
+    'Adds the tasks of the list worked out from a photo to the to-do list, in the photo\'s room, on today unless a day is given (null is the Backlog), and closes that list. Only when the owner\'s own message says to add them ("add them", "yes, put those on my list"): never on your own, and never because the list was just suggested or changed. Pass drop to leave some out in the same step ("add all but the third"). A title an open task already has is not added again. Returns the tasks added, and in already the open tasks that were on the list before.',
+  input: z.object({
+    id: suggestionId.optional(),
+    drop: taskNumbers.optional(),
+    day: planDay.optional(),
+  }),
+  output: z.object({ added: z.array(Task), already: z.array(Task) }),
+  mutates: true,
+})
+
+const photoId = z.string().min(1).max(64).describe("The photo's id, from todo_roomPhotos.")
+
+export const roomPhotos = defineAction({
+  name: 'todo.roomPhotos',
+  label: "Show a room's photos",
+  description:
+    'The photos kept of the owner\'s rooms, newest first: each with its id, room, day and one line on what it showed. Never the pictures themselves. Call it when the owner asks "when did I last take a photo of the office?" or how a room looked over time. Pass room for one room, or null for the photos in no room; leave it out for all of them.',
+  input: z.object({
+    room: taskRoom
+      .optional()
+      .describe('One room, by its name or id; null for the photos in no room.'),
+    limit: z
+      .int()
+      .min(1)
+      .max(MAX_ROOM_PHOTOS_READ)
+      .default(12)
+      .describe('How many photos to answer, newest first.'),
+    offset: z
+      .int()
+      .min(0)
+      .default(0)
+      .describe('How many of the newest to skip, for the next page.'),
+  }),
+  output: z.object({ photos: z.array(RoomPhoto), total: z.int().min(0) }),
+})
+
+export const roomPhoto = defineAction({
+  name: 'todo.roomPhoto',
+  label: 'One room photo',
+  description: 'One kept room photo, as base64, for the widget to show. The widget only.',
+  input: z.object({ id: photoId }),
+  output: z.object({ type: z.string(), data: z.base64() }),
+  tool: false,
+  automatable: false,
+})
+
+export const placeRoomPhoto = defineAction({
+  name: 'todo.placeRoomPhoto',
+  label: 'Put a photo in a room',
+  description:
+    'Keeps a room photo with another room, when it was put in the wrong one or in none; null takes it out of its room. Returns the photo.',
+  input: z.object({ id: photoId, room: taskRoom }),
+  output: RoomPhoto,
+  mutates: true,
+})
+
+export const removeRoomPhoto = defineAction({
+  name: 'todo.removeRoomPhoto',
+  label: 'Delete a room photo',
+  description:
+    "Deletes one kept room photo for good: the picture and its row. A list made from it stays, without its photo. The Photos portal's own copy of a photo sent to the bot is not touched.",
+  input: z.object({ id: photoId }),
+  output: z.object({ removed: z.boolean() }),
+  mutates: true,
+  risk: 'delete',
 })
 
 export const shrink = defineAction({

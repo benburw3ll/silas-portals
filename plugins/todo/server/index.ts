@@ -1,11 +1,13 @@
 // To-do on the server: an ADHD-friendly list with colour-coded areas, every open task on a day or
-// in the Backlog (ADR-0055), a timer on any of them, photos turned into tips and tasks, and
-// patterns.
+// in the Backlog (ADR-0055), a timer on any of them, a room's photo kept with its room and turned
+// into a list worked out with Silas (ADR-0057), and patterns.
 // - store.ts keeps the rows, rotation.ts orders what is next on today's list, board.ts assembles
 //   the board and the days, timers.ts runs the blocks and the todo.tick job, alerts.ts says when
 //   time is up, telegram.ts is /todo and the photo claim. Carry-over is a view: no job writes it.
 // - photo.ts, insights.ts, patterns.ts and notes.ts are the AI and the patterns: Claude is called
 //   only from the widget's buttons and a photo sent to the bot, never from a Silas tool (#138).
+//   room-photos.ts keeps a room's photos (ctx.blobs) and suggestions.ts the list made of one,
+//   which Silas changes and adds with tools that call no AI.
 // - review.ts looks the list over (no AI): todo.review for Silas and the body, and the weekly line.
 // - shopping.ts is the shopping list (#980): things to buy, in their own table, never tasks;
 //   prices.ts reads each line's cheapest price from Deals and fills the Amazon basket (#983), and
@@ -47,10 +49,14 @@ import {
   plan,
   remember,
   remove,
+  placeRoomPhoto,
   removeArea,
+  removeRoomPhoto,
   renameRoom,
   reopen,
   review,
+  roomPhoto,
+  roomPhotos,
   rooms,
   setArea,
   setRooms,
@@ -67,6 +73,9 @@ import {
   skip,
   start,
   stop,
+  suggestion,
+  suggestionAdd,
+  suggestionEdit,
   takeBreak,
   taskDone,
   timerEnded,
@@ -92,7 +101,8 @@ import { askForInsights, latestInsights, shrinkSteps } from './insights.ts'
 import { addNote, listNotes, removeNote } from './notes.ts'
 import { findPatterns } from './patterns.ts'
 import { lookUpPrices, shopPrices as priceTheList, tickOrdered, toAmazon } from './prices.ts'
-import { adviseFromPhoto, markSuggestionAdded } from './photo.ts'
+import { photoToList } from './photo.ts'
+import { listPhotos, photoBytes, placePhoto, removePhoto } from './room-photos.ts'
 import { listReviewAlert, reviewList, weeklyReview } from './review.ts'
 import { tasks } from './schema.ts'
 import { muteKind, updateSettings } from './settings.ts'
@@ -104,6 +114,13 @@ import {
   shoppingList,
   toShopItem,
 } from './shopping.ts'
+import {
+  addedAlready,
+  addSuggestion,
+  editSuggestion,
+  markSuggestionAdded,
+  readSuggestion,
+} from './suggestions.ts'
 import {
   addTask,
   addTasks,
@@ -119,6 +136,7 @@ import {
   openTaskByTitle,
   planTask,
   reopenTask,
+  roomIdIn,
   runningRow,
   setArea as saveArea,
   settleCarried,
@@ -287,6 +305,24 @@ export default definePlugin({
     implement(setRooms, async ({ rooms: names }, ctx) => ({ rooms: await saveRooms(ctx, names) })),
     implement(renameRoom, async ({ room, name }, ctx) => await saveRoomName(ctx, room, name)),
 
+    // A room's photos and the list made of one (ADR-0057): none of these calls Claude
+    implement(suggestion, async ({ id }, ctx) => ({ suggestion: await readSuggestion(ctx, id) })),
+    implement(suggestionEdit, async (input, ctx) => await editSuggestion(ctx, input)),
+    implement(suggestionAdd, async (input, ctx) => {
+      const out = await addSuggestion(ctx, input)
+      // A second call adds nothing, and says so.
+      if (out.again) throw addedAlready()
+      const view = await taskView(ctx)
+      return {
+        added: out.added.map((r) => toTask(r, view)),
+        already: out.already.map((r) => toTask(r, view)),
+      }
+    }),
+    implement(roomPhotos, async (input, ctx) => await listPhotos(ctx, input)),
+    implement(roomPhoto, async ({ id }, ctx) => await photoBytes(ctx, id)),
+    implement(placeRoomPhoto, async ({ id, room }, ctx) => await placePhoto(ctx, id, room)),
+    implement(removeRoomPhoto, async ({ id }, ctx) => ({ removed: await removePhoto(ctx, id) })),
+
     // Timers and the day
     implement(
       start,
@@ -319,9 +355,19 @@ export default definePlugin({
     implement(forget, async ({ id }, ctx) => ({ removed: await removeNote(ctx, id) })),
 
     // The widget's AI buttons (tool: false)
-    implement(fromPhoto, async ({ image, mediaType, question }, ctx) =>
-      adviseFromPhoto(ctx, { image, mediaType, question, source: 'widget' }),
-    ),
+    // The photo is kept first, in the room picked (a name not a room is refused, never made),
+    // whatever Claude does; a refusal from the AI call then goes through to the widget.
+    implement(fromPhoto, async ({ image, question, room }, ctx) => {
+      const roomId = room === undefined ? null : roomIdIn(await allRooms(ctx), room)
+      const out = await photoToList(ctx, {
+        data: Buffer.from(image, 'base64'),
+        question,
+        source: 'widget',
+        roomId,
+      })
+      if (out.advice !== null) return out.advice
+      throw out.error instanceof Error ? out.error : new Error('the photo list failed')
+    }),
     implement(shrink, async ({ id }, ctx) => await shrinkTask(ctx, id)),
     implement(askInsights, async (_input, ctx) => await askForInsights(ctx)),
   ],

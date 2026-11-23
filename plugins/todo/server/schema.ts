@@ -1,6 +1,7 @@
 // To-do's tables, each named "todo_..." (ADR-0012), following the data rules (ADR-0020): one owner
 // per home, UUIDv7 text ids for rows made over time, times as UTC ISO strings with the owner's day
-// beside them where a row belongs to a day. After a change, run
+// beside them where a row belongs to a day. A room's photo is a blob of To-do's (ctx.blobs) with a
+// row in todo_room_photos (ADR-0057). After a change, run
 // `pnpm --filter @silas/plugin-todo db:generate --name <what-changed>` and commit the new folder
 // under migrations/. Never edit a migration that has been merged.
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
@@ -123,19 +124,59 @@ export const notes = sqliteTable('todo_notes', {
   updatedAt: text('updated_at').notNull(),
 })
 
-/** What Claude made of a photo: kept so a Telegram button can add its tasks later. Never the photo. */
+/**
+ * A photo's list (ADR-0057): what Claude made of a photo, then the owner's changes, until its tasks
+ * are added or it is put away. The photo itself is a row of todo_room_photos.
+ */
 export const suggestions = sqliteTable('todo_suggestions', {
   id: text('id').primaryKey(),
   /** 'widget' or 'telegram'. */
   source: text('source').notNull(),
   summary: text('summary').notNull(),
-  /** JSON arrays, as PhotoAdvice has them. */
+  /**
+   * JSON arrays, as PhotoAdvice has them. A task stored before numbers were kept has no `n`: it
+   * reads back numbered by its place in the list, from 1.
+   */
   tips: text('tips').notNull(),
   tasks: text('tasks').notNull(),
+  /** The kept photo it was made from (todo_room_photos); null once that photo is deleted. */
+  photoId: text('photo_id'),
+  /** The room its tasks go in when added; null while none is named. */
+  roomId: text('room_id'),
+  /** The number the next task added to it gets: a dropped number is never given again. */
+  nextN: integer('next_n'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
   addedAt: text('added_at'),
+  /** When the owner put it away without adding it. */
+  closedAt: text('closed_at'),
 })
+
+/**
+ * A room's photo (ADR-0057): its bytes are a blob under To-do (ctx.blobs), the same bytes are one
+ * row. Kept until the owner deletes it; a removed room's photos stay, in no room.
+ */
+export const roomPhotos = sqliteTable(
+  'todo_room_photos',
+  {
+    /** A UUIDv7: the time first. */
+    id: text('id').primaryKey(),
+    blobId: text('blob_id').notNull().unique(),
+    /** The room it is kept with (todo_rooms); null for none. */
+    roomId: text('room_id'),
+    /** The owner day it was kept on. */
+    day: text('day').notNull(),
+    mediaType: text('media_type').notNull(),
+    width: integer('width').notNull(),
+    height: integer('height').notNull(),
+    bytes: integer('bytes').notNull(),
+    /** 'widget' or 'telegram'. */
+    source: text('source').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [index('todo_room_photos_room').on(t.roomId)],
+)
 
 /** The "what am I missing" read-outs, newest last. */
 export const insights = sqliteTable('todo_insights', {
