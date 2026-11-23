@@ -1,9 +1,10 @@
 // Meal's widget (#358, ADR-0043): the day's list in one card, a loose food as a row and a folder
 // as a header with its foods under it, the pins due last as "Pins", and the day's bar.
 // A food's circle ticks it; a folder's circle ticks every food in it, one cell at a time; a food
-// dragged onto a folder moves into it, and onto "Not in a folder" out of it. Everything else
-// waits behind four folded lines at the bottom: This week (the week strip, the training split
-// and History), Ask or change the plan (the AI box), Edit the list (add a food, make, rename or
+// dragged onto a folder moves into it, and onto "Not in a folder" out of it. Under the day's bar,
+// "Trained today": the split's days and Rest as chips that log the day's training. Everything else
+// waits behind four folded lines at the bottom: This week (the week strip and History), Ask or
+// change the plan (the AI box), Edit the list (add a food, make, rename or
 // remove a folder, remove a food, with no AI) and More (End day, a coach's PDF, Clear this
 // week). On the portal's page on the hub screen (#470) the same pieces lie open side by side:
 // the day's list and the edit section on the left, the week, the plan box and More on the right.
@@ -39,8 +40,9 @@ import {
   importPdf,
   move,
   recent,
-  split,
   toggle,
+  train,
+  trainingChoices,
   updated,
   type Dashboard,
   type Day,
@@ -366,6 +368,7 @@ function Body({ data }: { data: Dashboard }) {
             <h3 style={heading}>Checklist · {WEEKDAY[day]}</h3>
             <DayStrip data={data} day={day} onDay={setDay} />
             <div style={{ marginTop: 12 }}>{bar}</div>
+            {day === data.cur && <Training data={data} />}
             {back}
             {alert}
             {rows}
@@ -398,6 +401,7 @@ function Body({ data }: { data: Dashboard }) {
     <>
       {rows}
       <div style={{ marginTop: 12 }}>{bar}</div>
+      {day === data.cur && <Training data={data} />}
       {back}
       {alert}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
@@ -857,52 +861,71 @@ function EditList(props: {
   )
 }
 
-/**
- * "This week": the strip of seven days (tap one to see or fix it), the split and History. On the
- * page the strip sits with the list instead, and History's grid keeps its ring size.
- */
-function Week(props: { data: Dashboard; day: Day; onDay: (d: Day) => void; page?: boolean }) {
-  const { data } = props
-  const chip = useAction(split, { invalidates: [dashboard] })
-  return (
-    <div style={{ marginTop: 8 }}>
-      {props.page !== true && <DayStrip data={data} day={props.day} onDay={props.onDay} />}
+const isRestDay = (name: string) => name.trim().toLowerCase() === 'rest'
 
-      {data.split.length > 0 && (
-        <div
-          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, marginTop: 10 }}
-        >
-          <span style={{ ...label, marginRight: 2 }}>Training</span>
-          {data.split.map((s) => (
-            <button
-              key={s.name}
-              type="button"
-              aria-pressed={s.on}
-              onClick={() => {
-                chip.mutate({ name: s.name })
-              }}
-              style={s.on ? pill(PRIMARY, 'var(--wb-control-primary-text)') : pill()}
-            >
-              {s.name}
-            </button>
-          ))}
+/**
+ * "Trained today" (the owner's ask, 2026-11-22): the split's days and Rest as chips, those logged
+ * for the meal day in progress lit. A tap adds a day or takes it off; Rest replaces the rest, and
+ * a split day replaces Rest. Silas logs the same from chat (meal.train). Only on the day in
+ * progress: an ended day's training is in its history.
+ */
+function Training({ data }: { data: Dashboard }) {
+  const log = useAction(train, { invalidates: [dashboard] })
+  if (data.split.length === 0) return null
+  const choices = trainingChoices(data.split.map((s) => s.name))
+  // A day the plan's split no longer has stays logged until a tap, which drops it.
+  const kept = data.trained.filter((t) => choices.includes(t))
+  const on = new Set(kept)
+  const flip = (name: string) => {
+    const next = on.has(name)
+      ? kept.filter((t) => t !== name)
+      : isRestDay(name)
+        ? [name]
+        : [...kept.filter((t) => !isRestDay(t)), name]
+    log.mutate({ split: next })
+  }
+  return (
+    <>
+      <div
+        role="group"
+        aria-label="Trained today"
+        style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, marginTop: 10 }}
+      >
+        <span style={{ ...label, marginRight: 2 }}>
+          {kept.length === 0 ? 'Trained today?' : 'Trained today'}
+        </span>
+        {choices.map((name) => (
           <button
+            key={name}
             type="button"
-            aria-label="Reset the split"
+            aria-pressed={on.has(name)}
+            disabled={log.isPending}
             onClick={() => {
-              chip.mutate({ reset: true })
+              flip(name)
             }}
-            style={{ ...plain, fontSize: 11, ...muted, marginLeft: 2 }}
+            style={on.has(name) ? pill(PRIMARY, 'var(--wb-control-primary-text)') : pill()}
           >
-            reset
+            {name}
           </button>
-        </div>
-      )}
-      {chip.error !== null && (
+        ))}
+      </div>
+      {log.error !== null && (
         <p role="alert" style={{ ...label, color: WARN, margin: '8px 2px 0' }}>
-          {chip.error.message}
+          {log.error.message}
         </p>
       )}
+    </>
+  )
+}
+
+/**
+ * "This week": the strip of seven days (tap one to see or fix it) and History. On the page the
+ * strip sits with the list instead, and History's grid keeps its ring size.
+ */
+function Week(props: { data: Dashboard; day: Day; onDay: (d: Day) => void; page?: boolean }) {
+  return (
+    <div style={{ marginTop: 8 }}>
+      {props.page !== true && <DayStrip data={props.data} day={props.day} onDay={props.onDay} />}
       <History page={props.page === true} />
     </div>
   )

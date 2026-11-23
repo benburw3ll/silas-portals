@@ -93,7 +93,7 @@ type DayState = { ended: true } | { ended: false; due: Entry[]; done: Set<string
  * the turn, is about the meal day still in progress, the day before. A past or future day is
  * taken as it is (a repeat after midnight still names the day it started on).
  */
-function mealDayOf(ctx: PluginContext, day: string): string {
+export function mealDayOf(ctx: PluginContext, day: string): string {
   if (day !== ctx.dayOf()) return day
   return mealDayAt(ctx.now(), ctx.owner().timeZone)
 }

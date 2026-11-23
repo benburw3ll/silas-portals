@@ -25,9 +25,17 @@ export const manifest = defineManifest({
     'meds',
     'pill',
     'checklist',
+    'gym',
+    'train',
+    'trained',
+    'training',
+    'workout',
+    'lifted',
+    'rest day',
   ],
-  // The portal master (ADR-0025): a reminder time with no goal set and its nudge (#782), shipped
-  // off; reads are auto and writes ask, until the owner says otherwise.
+  // The portal master (ADR-0025): a reminder time with no goal set and its nudge (#782), and the
+  // training question's two times and its nudge, all shipped off; reads are auto and writes ask,
+  // until the owner says otherwise.
   // One question when a portal used most days goes quiet (#513).
   master: defineMaster({
     wants: z.object({
@@ -38,6 +46,18 @@ export const manifest = defineManifest({
         .default(null)
         .describe('Say what is still unticked at'),
       remindOptional: z.boolean().default(false).describe('Include optional foods in the reminder'),
+      trainingAt: z
+        .string()
+        .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+        .nullable()
+        .default(null)
+        .describe("Ask what you trained at, when it isn't logged"),
+      trainingAskAfter: z
+        .string()
+        .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+        .nullable()
+        .default(null)
+        .describe("From this time, food you log in chat asks if training isn't logged"),
     }),
     nudges: [
       // The text comes from the portal at send time (knows.nudgeText, #780): the foods and pins
@@ -57,8 +77,22 @@ export const manifest = defineManifest({
         ],
         window: 120,
       },
+      // The day's training (the owner's ask, 2026-11-22): one message at the time set while
+      // nothing is logged for the day; the reply goes to Silas, which logs it with meal.train.
+      // The text lists the split's days at send time (knows.nudgeText).
+      {
+        name: 'meal.training',
+        title: 'Training not logged',
+        description:
+          "Asks which split day you trained, or Rest, at the time you set, when the day's training isn't logged.",
+        text: 'Did you train today? Tell me which split day, or Rest, and I will log it.',
+        startAt: { want: 'trainingAt' },
+        resolveOn: { topic: 'meal.trained', want: 'trainingAt' },
+        ladder: [{ kind: 'message', afterMinutes: 0 }],
+        window: 120,
+      },
     ],
     // Its outcomes count (#146): acted, snoozed, dismissed, ignored or dodged, by day and hour.
-    learns: { memory: false, outcomes: ['meal.unticked'], quiet: true },
+    learns: { memory: false, outcomes: ['meal.unticked', 'meal.training'], quiet: true },
   }),
 })

@@ -34,6 +34,8 @@ import {
   split as splitAction,
   today,
   toggle,
+  train,
+  trainingLogged,
   updated,
   type Dashboard,
   type Day,
@@ -67,6 +69,17 @@ import { met, nudgeText } from './remind.ts'
 import { checks, history, perfect, state } from './schema.ts'
 import { recentOf } from './recent.ts'
 import { historyStats } from './stats.ts'
+import {
+  isRest,
+  pastTime,
+  TRAINING_ASK_AFTER,
+  TRAINING_AT,
+  TRAINING_NUDGE,
+  trainingFrom,
+  trainingMet,
+  trainingNudgeText,
+  trainingQuestion,
+} from './training.ts'
 import {
   DAY_TURNS_AT_HOUR,
   dayDate,
@@ -188,6 +201,9 @@ const withIds = (plan: Plan): PlanWithIds => ({
 export function mealPlugin() {
   // Per core process: whether an edit is in progress.
   let editing = false
+  // Per core process: the meal day meal.check last asked Silas to ask about training, so it asks
+  // once a day (a restart may ask once more).
+  let askedOn: string | null = null
 
   /** Saves a changed plan; ticks for foods it no longer has go (v0.1's Remap-Checks). */
   const replacePlan = async (ctx: PluginContext, next: Plan, source: string) => {
@@ -310,6 +326,54 @@ export function mealPlugin() {
     await stateWrite(ctx, s)
   }
 
+  /**
+   * Saves the day's training and keeps the split's chips with it: a split day logged is on, one
+   * taken off the day is off again, and once every chip is on they start over (v0.1's rule).
+   * Sends meal.trained when what is logged changed.
+   */
+  const saveTraining = async (
+    ctx: PluginContext,
+    s: StateRow,
+    split: readonly string[],
+    next: readonly string[],
+  ) => {
+    let chips = { ...s.split }
+    for (const name of s.trained) if (!next.includes(name)) chips[name] = false
+    for (const name of next) if (split.includes(name)) chips[name] = true
+    if (split.length > 0 && split.every((d) => chips[d] === true)) chips = {}
+    await saveState(ctx, { ...s, split: chips, trained: [...next] })
+    sendTraining(ctx, s, next)
+  }
+
+  /** Sends meal.trained when the day's training in `s` changed to `next`. */
+  const sendTraining = (ctx: PluginContext, s: StateRow, next: readonly string[]) => {
+    if (s.trained.length === next.length && s.trained.every((t, i) => t === next[i])) return
+    ctx.emit(trainingLogged, {
+      date: dayDate(s.week, s.cur),
+      day: s.cur,
+      logged: next.length > 0,
+      rest: isRest(next),
+      at: ctx.now().toISOString(),
+    })
+  }
+
+  /**
+   * What meal.check asks Silas to end its reply with: the training question, once a meal day,
+   * when the owner set `trainingAskAfter`, it is that time or later on the calendar's meal day,
+   * and nothing is logged for it.
+   */
+  const trainingAsk = async (ctx: PluginContext): Promise<string | null> => {
+    const after = (await ctx.wants())[TRAINING_ASK_AFTER]
+    if (typeof after !== 'string') return null
+    const s = await loadState(ctx)
+    const date = dayDate(s.week, s.cur)
+    if (s.trained.length > 0 || askedOn === date || date !== calendarDay(ctx)) return null
+    if (!pastTime(ctx.now(), ctx.owner().timeZone, after)) return null
+    askedOn = date
+    ctx.log.info({}, 'training question added to a check')
+    return trainingQuestion((await readPlan(ctx)).split)
+  }
+
   const readTicks = async (ctx: PluginContext): Promise<TickRow[]> =>
     (await ctx.db.select().from(checks)).map((r) => ({
       day: r.day as Day,
@@ -403,6 +467,7 @@ export function mealPlugin() {
       date: dayDate(s.week, s.cur),
       streak: streak(perfectDays, s.week, s.cur),
       split: plan.split.map((name) => ({ name, on: s.split[name] === true })),
+      trained: [...s.trained],
       foods: plan.foods.map((f) => row(f.id, f.text, f.folder ?? null, () => true)),
       folders: [...plan.folders],
       pins: plan.pins.map((p) => row(p.id, p.name, null, (d) => pinDue(p, s.week, d))),
@@ -432,6 +497,7 @@ export function mealPlugin() {
           done: isDone(e.id),
         })),
       pins: due.filter((e) => e.pin).map((e) => ({ id: e.id, item: e.text, done: isDone(e.id) })),
+      trained: [...s.trained],
     }
   }
 
@@ -521,8 +587,26 @@ export function mealPlugin() {
 
   return definePlugin({
     manifest,
-    // The reminder's `met` and its text at send time (#782) read the stored day, never catching up.
-    knows: { dailyLine, active, met, nudgeText },
+    // The reminder's and the training question's `met` and their texts at send time (#782) read
+    // the stored day, never catching up.
+    knows: {
+      dailyLine,
+      active,
+      met: async (want, day, ctx) =>
+        want.name === TRAINING_AT ? await trainingMet(day, ctx) : await met(want, day, ctx),
+      nudgeText: async (run, ctx) =>
+        run.nudge === TRAINING_NUDGE
+          ? await trainingNudgeText(run, ctx)
+          : await nudgeText(run, ctx),
+    },
+    // The split's days mean the portal ("did chest today"), each part of a day's name too; a bare
+    // "rest" is too common a word ("rest day" is a keyword).
+    terms: async (ctx) => {
+      const split = (await readPlan(ctx)).split
+      const parts = split.flatMap((d) => d.split(/\s*(?:&|\+|\/|,|\band\b)\s*/i))
+      const terms = [...split, ...parts].map((t) => t.trim())
+      return [...new Set(terms.filter((t) => t.length > 2 && t.toLowerCase() !== 'rest'))]
+    },
     // The day's next check (#388), from the list the widget shows. Like the dashboard read, it may
     // roll a new day over first (one batch: whole or not at all).
     glance: async (viewId, ctx) =>
@@ -552,7 +636,26 @@ export function mealPlugin() {
       implement(check, async ({ item }, ctx) => {
         const result = await checkText(ctx, item)
         await changed(ctx)
-        return { ok: true, result }
+        const ask = await trainingAsk(ctx)
+        return { ok: true, result, ...(ask === null ? {} : { ask }) }
+      }),
+
+      implement(train, async ({ split: said }, ctx) => {
+        const plan = await readPlan(ctx)
+        const s = await readState(ctx)
+        const next = trainingFrom(said, plan.split)
+        await saveTraining(ctx, s, plan.split, next)
+        ctx.log.info({ days: next.length }, 'training logged')
+        await changed(ctx)
+        const on = `${s.cur} ${dayDate(s.week, s.cur)}`
+        return {
+          ok: true,
+          result:
+            next.length === 0
+              ? `Cleared the training for ${on}.`
+              : `Logged ${next.join(' + ')} for ${on}.`,
+          trained: next,
+        }
       }),
 
       implement(editPlan, async ({ change }, ctx) => ({
@@ -676,6 +779,7 @@ export function mealPlugin() {
           if (plan.split.every((d) => next[d] === true)) next = {}
         }
         await saveState(ctx, { ...s, split: next, trained })
+        sendTraining(ctx, s, trained)
         await changed(ctx)
         return await dashboardOf(ctx)
       }),
@@ -793,7 +897,7 @@ export function mealPlugin() {
         return await dashboardOf(ctx)
       }),
     ],
-    events: [updated, checked, dayEnded],
+    events: [updated, checked, trainingLogged, dayEnded],
     jobs: [
       defineJob({
         name: 'meal.turn_day',
