@@ -215,6 +215,35 @@ describe("the weight on each check-in's day", () => {
     ])
   })
 
+  it('reads a long log in stretches Weight answers day by day, skipping stretches no photo needs', async () => {
+    const asked: [string, string][] = []
+    // As Weight answers: over 90 days of daily weigh-ins comes back as weekly averages only.
+    const daily = (input: unknown) => {
+      const { from = '', to = '' } = input as { from?: string; to?: string }
+      asked.push([from, to])
+      const days = (Date.parse(to) - Date.parse(from)) / 86_400_000 + 1
+      if (days > 90) return { unit: 'lb', count: days, weeklyAvg: [{ weekOf: from, avg: 1, n: 7 }] }
+      const entries = [
+        { date: '2025-06-01', weight: 180 },
+        { date: '2026-02-05', weight: 181 },
+      ].filter((e) => e.date >= from && e.date <= to)
+      return { unit: 'lb', count: entries.length, entries }
+    }
+    const s = setup({ weight: daily })
+    await seed(s.db, [
+      { date: '2025-06-02', weight: null, photos: ['a.jpg'], scores: null },
+      { date: '2026-02-05', weight: null, photos: ['b.jpg'], scores: null },
+    ])
+    const { out } = await s.call('physique.dashboard')
+    expect((out.checkins as { weighIn: unknown }[]).map((c) => c.weighIn)).toEqual([
+      { date: '2025-06-01', weight: 180 },
+      { date: '2026-02-05', weight: 181 },
+    ])
+    // Every read is 90 days at most, and the months between the two photos aren't read.
+    expect(asked.every(([f, t]) => (Date.parse(t) - Date.parse(f)) / 86_400_000 < 90)).toBe(true)
+    expect(asked).toHaveLength(2)
+  })
+
   it('falls back to the weight saved with the check-in when Weight is off', async () => {
     const s = setup()
     await seed(s.db)

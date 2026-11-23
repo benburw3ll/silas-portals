@@ -307,10 +307,14 @@ export function weighInOn(weighIns: readonly WeighIn[], day: string): WeighInAt 
   return best === undefined ? null : { date: best.date, weight: round1(best.weight) }
 }
 
+/** The longest stretch one weight.history read covers here: Weight answers single weigh-ins up to 90. */
+const WEIGH_IN_WINDOW_DAYS = 90
+
 /**
- * Each photo day's weigh-in (`days` are the owner's), through core (`uses`): one read of Weight's
- * log over the whole stretch, or one read per day when that stretch answers in weekly averages
- * (over 90 weigh-ins). An empty map when the Weight portal is off or can't be read.
+ * Each photo day's weigh-in (`days` are the owner's), through core (`uses`): Weight's log read in
+ * stretches of WEIGH_IN_WINDOW_DAYS, skipping a stretch no photo day needs. Weight keeps one
+ * weigh-in a day, so a stretch that long always answers single weigh-ins, never weekly averages,
+ * and a year of check-ins costs about five reads. An empty map when Weight is off or can't be read.
  */
 export async function weighInsForDays(
   ctx: PluginContext,
@@ -330,12 +334,18 @@ export async function weighInsForDays(
       h.unit === unit ? v : h.unit === 'lb' ? v * KG_PER_LB : v / KG_PER_LB
     return h.entries.map((e) => ({ date: e.date, weight: inUnit(e.weight), n: 1 }))
   }
+  // Whether some photo day's week before it falls in the stretch: only those stretches are read.
+  const needed = (from: string, to: string) =>
+    sorted.some((d) => d >= from && addDays(d, -WEIGH_IN_BACK_DAYS) <= to)
   try {
-    const whole = await entriesOf(addDays(first, -WEIGH_IN_BACK_DAYS), last)
-    for (const day of sorted) {
-      const near = whole ?? (await entriesOf(addDays(day, -WEIGH_IN_BACK_DAYS), day)) ?? []
-      out.set(day, weighInOn(near, day))
+    const all: WeighIn[] = []
+    for (let from = addDays(first, -WEIGH_IN_BACK_DAYS); from <= last;) {
+      const end = addDays(from, WEIGH_IN_WINDOW_DAYS - 1)
+      const to = end < last ? end : last
+      if (needed(from, to)) all.push(...((await entriesOf(from, to)) ?? []))
+      from = addDays(to, 1)
     }
+    for (const day of sorted) out.set(day, weighInOn(all, day))
     return out
   } catch {
     // As weighInsOf: Weight off or failing is never an error here, and its message isn't logged.
