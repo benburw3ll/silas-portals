@@ -250,7 +250,9 @@ export function serveExtension(opts: {
     if (ended || !replaced(dir, mine, read)) return
     stop('replaced by a newer build')
     // What was just passed on gets a moment to reach core; the browser starts the new host.
-    setTimeout(() => exit(0), LEAVE_MS)
+    setTimeout(() => {
+      exit(0)
+    }, LEAVE_MS)
   }
   const timer = setInterval(leaveIfReplaced, BUILD_CHECK_MS)
   timer.unref()
@@ -294,7 +296,9 @@ async function main(args: readonly string[]): Promise<void> {
     send: (out) => {
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(out))
     },
-    close: (reason) => socket?.close(1000, reason),
+    close: (reason) => {
+      socket?.close(1000, reason)
+    },
     exit: (code) => process.exit(code),
   })
 
