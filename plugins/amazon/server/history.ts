@@ -71,6 +71,15 @@ type Cursor = z.infer<typeof Cursor>
 
 const DayCount = z.object({ day: z.iso.date(), pages: z.int().min(0) })
 
+/**
+ * The pages asked for so far on one of the owner's days: the walk's, and the settling's
+ * (settle.ts, #1091), which shares the day's budget.
+ */
+export async function dayPagesOf(ctx: PluginContext, today: string): Promise<number> {
+  const counted = DayCount.safeParse(await getState(ctx, KEYS.historyDay))
+  return counted.success && counted.data.day === today ? counted.data.pages : 0
+}
+
 /** The years the owner asked for (the `historyYears` want), HISTORY_YEARS while unset. */
 export async function historyYears(ctx: PluginContext): Promise<number> {
   const v = (await ctx.wants()).historyYears
@@ -200,8 +209,7 @@ export async function readHistory(
   }
   if (ended(cursor, years)) return out
   cursor = { ...cursor, done: null, years }
-  const counted = DayCount.safeParse(await getState(ctx, KEYS.historyDay))
-  let dayPages = counted.success && counted.data.day === today ? counted.data.pages : 0
+  let dayPages = await dayPagesOf(ctx, today)
   const save = async (c: Cursor) => {
     await ctx.db.batch([
       stateWrite(ctx, KEYS.history, c),

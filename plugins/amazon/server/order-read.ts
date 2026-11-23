@@ -60,7 +60,7 @@ const SINCE = 'ordersSince'
  * A line's status in the export's words, from its order's: the rule lineWrites() moves by. An
  * order whose status words are new (#1034) starts at the weakest, for a later read to move up.
  */
-const LINE_STATUS: Record<ListedOrder['status'], string> = {
+export const LINE_STATUS: Record<ListedOrder['status'], string> = {
   ordered: 'Ordered',
   shipped: 'Shipped',
   'out-for-delivery': 'Shipped',
@@ -131,7 +131,7 @@ function logLeft(ctx: PluginContext, left: readonly Left[]): void {
 }
 
 /** Whether a stop came from a page the browser did answer (Amazon's), not from the link. */
-const ANSWERED: ReadonlySet<ReadStop> = new Set(['sign-in', 'changed', 'failed'])
+export const ANSWERED: ReadonlySet<ReadStop> = new Set(['sign-in', 'changed', 'failed'])
 
 /**
  * A time inside the owner's day: the pages give the day an order was placed, not its hour, and
