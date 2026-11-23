@@ -440,7 +440,7 @@ describe('install', () => {
       expect(await tree(aside)).toEqual(['core', join('core', 'keyring.node')])
       expect(said).toContain(
         `${opts.install}.prev.old is still in use by an older build's helper and was left as ` +
-          `${aside}; the next install clears it.`,
+          `${aside}; the next install clears it, or close the browser to free it now.`,
       )
     }
 
@@ -449,7 +449,7 @@ describe('install', () => {
     expect(await install(opts, again.sys)).toBe(0)
     expect(again.said).toContain(
       `${opts.install}.leftover-1 is still in use by an older build's helper and was left; ` +
-        'the next install clears it.',
+        'the next install clears it, or close the browser to free it now.',
     )
     expect(await leftovers()).toEqual(['App.leftover-1', 'App.leftover-2', 'App.prev'])
 
@@ -457,6 +457,38 @@ describe('install', () => {
     helpersRun = false
     expect(await install(opts, again.sys)).toBe(0)
     expect(await leftovers()).toEqual(['App.prev'])
+  })
+
+  it('names the program that holds a set-aside folder, and waits on it 10 s at most (#1124)', async () => {
+    await makeBuild(`${opts.install}.prev`, 'cccccccccc')
+    await makeBuild(`${opts.install}.prev.old`, 'dddddddddd')
+    await writeFile(join(`${opts.install}.prev.old`, 'core', 'keyring.node'), 'module')
+    // A held file in .prev.old can't be deleted, and the folder's move aside is busy twice first.
+    const older = `${opts.install}.prev.old`
+    const tries: number[] = []
+    const clock = { now: () => 0 }
+    const { sys, said } = fakeSystem({
+      unlink: holding(() => true),
+      holders: () => Promise.resolve([{ pid: 4242, name: 'browser link host' }]),
+      rename: (from, to) => {
+        if (from !== older) return rename(from, to)
+        tries.push(clock.now())
+        if (tries.length > 2) return rename(from, to)
+        return Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' }))
+      },
+    })
+    clock.now = () => sys.now()
+    expect(await install(opts, sys)).toBe(0)
+    expect(said).toContain(
+      `${older} is still in use by the browser link host (process 4242) and was left as ` +
+        `${opts.install}.leftover-1; ` +
+        'the next install clears it, or close the browser to free it now.',
+    )
+    expect(said.at(-1)).toBe(`Healthy: build ${NEW} answers.`)
+    // Every try to move it aside came within 10 s of the first.
+    expect(tries).toHaveLength(3)
+    expect((tries.at(-1) ?? 0) - (tries[0] ?? 0)).toBeLessThanOrEqual(10_000)
+    expect(await tree(`${opts.install}.leftover-1`)).toEqual(['core', join('core', 'keyring.node')])
   })
 
   it('refuses a half-made stage and a second run, changing nothing', async () => {

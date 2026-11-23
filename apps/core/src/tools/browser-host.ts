@@ -9,13 +9,38 @@
 // goes to core in pieces under core's socket limit. It ends when the browser closes its end.
 // When core refuses it because another browser holds the link (#1033), it passes the refusal on
 // to the extension, whose menu says so, and tries again in a minute instead of 5 seconds.
+//
+// It ends by itself once an install replaces its build (#1124): the browser keeps a host running
+// across installs, and the old one kept its build's code and keyring module loaded in a folder
+// the install had set aside, which it could then not remove. The browser starts the new build's
+// host with its next message.
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { AsyncEntry } from '@napi-rs/keyring'
 import { healthProof } from '../core-file.ts'
 import { KEYRING_SERVICE } from '../secrets/key-provider.ts'
 import { EXTENSION_ORIGIN, linkAccount, linkKeyFile } from '../ops/browser-names.ts'
+import { readBuild, sameBuild, type BuildInfo } from '../version.ts'
+
+/** How often an idle host checks that its build is still the installed one (#1124). */
+export const BUILD_CHECK_MS = 60_000
+/** How long a replaced host lets what it just passed on reach core before it ends. */
+const LEAVE_MS = 1_000
+
+/**
+ * Whether the build in `dir` (the host's own folder) is no longer `mine`, the one it started with
+ * (#1124): an install put another there, or is putting one there. A run from source has no stamp
+ * and is never replaced.
+ */
+export function replaced(
+  dir: string,
+  mine: BuildInfo,
+  read: (dir: string) => BuildInfo = readBuild,
+): boolean {
+  return !sameBuild(read(dir), mine)
+}
 
 /** core's end: the socket's path and subprotocol. */
 const SOCKET_PATH = '/v1/browser/socket'
@@ -241,6 +266,18 @@ async function main(args: readonly string[]): Promise<void> {
     ws.addEventListener('error', () => undefined)
   }
 
+  // The build this host runs, from beside its own code; checked again as it works (#1124).
+  const dir = dirname(fileURLToPath(import.meta.url))
+  const mine = readBuild(dir)
+  const leaveIfReplaced = () => {
+    if (ended || !replaced(dir, mine)) return
+    ended = true
+    socket?.close(1000, 'replaced by a newer build')
+    // What was just passed on gets a moment to reach core; the browser starts the new host.
+    setTimeout(() => process.exit(0), LEAVE_MS)
+  }
+  setInterval(leaveIfReplaced, BUILD_CHECK_MS).unref()
+
   const reader = new FrameReader()
   process.stdin.on('data', (chunk: Buffer) => {
     for (const m of reader.push(chunk)) {
@@ -249,6 +286,7 @@ async function main(args: readonly string[]): Promise<void> {
         if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(out))
       }
     }
+    leaveIfReplaced()
   })
   process.stdin.on('end', () => {
     ended = true

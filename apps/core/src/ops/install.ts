@@ -128,6 +128,12 @@ export interface Health {
 /** A health check's last look, and how long it waited for it. */
 type Waited = Health & { waitedMs: number }
 
+/** A program that may hold a set-aside folder's files (#1124): its process id and what it is. */
+export interface Holder {
+  pid: number
+  name: string
+}
+
 /** The parts that touch the running app and the clock. */
 export interface InstallSystem {
   /** Asks the shell running on the home to quit, and returns once it has been asked. */
@@ -153,6 +159,13 @@ export interface InstallSystem {
   rename(from: string, to: string): Promise<void>
   /** Deletes one file; it fails for a file still in use, such as a module a program has loaded. */
   unlink(file: string): Promise<void>
+  /**
+   * The programs of an older build that may still hold files in the install's set-aside folders
+   * (#1124): the browser link's host, which the browser starts and no quit or restart ends,
+   * started before the installed build. Windows still names a renamed folder's program by its old
+   * path, so it is found by its command line. Ids and names only; none when it can't tell.
+   */
+  holders?(install: string): Promise<readonly Holder[]>
   sleep(ms: number): Promise<void>
   now(): number
   say(line: string): void
@@ -457,28 +470,39 @@ export async function tidy(path: string, sys: Pick<InstallSystem, 'unlink'>): Pr
   return gone(path)
 }
 
-const stillInUse = (path: string): string =>
-  `${path} is still in use by an older build's helper and was left; the next install clears it.`
+/**
+ * Who holds a folder's files, in words (#1124): the programs `holders` names, with their process
+ * ids, or "an older build's helper" when it names none or can't tell.
+ */
+async function holdersOf(install: string, sys: InstallSystem): Promise<string> {
+  const found = (await sys.holders?.(install).catch((): Holder[] => [])) ?? []
+  if (found.length === 0) return "an older build's helper"
+  return found.map((h) => `the ${h.name} (process ${String(h.pid)})`).join(', ')
+}
+
+/** What a run says of a folder it couldn't remove; it names who holds it, and how to free it. */
+const stillInUse = (path: string, who: string, aside?: string): string =>
+  `${path} is still in use by ${who} and was left${aside === undefined ? '' : ` as ${aside}`}; ` +
+  'the next install clears it, or close the browser to free it now.'
 
 /**
  * Removes a working folder so the step after can use its name. What can't be removed is set
- * aside as the first free .leftover-<n>, which a later run removes (clearLeftovers).
+ * aside as the first free .leftover-<n>, which a later run removes (clearLeftovers), and the line
+ * names what holds it (#1124). It never waits on it longer than renameSoon tries (10 s).
  */
 async function clear(path: string, install: string, sys: InstallSystem): Promise<void> {
   if (await tidy(path, sys)) return
   const f = beside(install)
   let n = 1
   while (existsSync(f.leftover(n))) n++
+  const who = await holdersOf(install, sys)
   try {
     await renameSoon(path, f.leftover(n), sys)
   } catch {
-    sys.say(stillInUse(path))
+    sys.say(stillInUse(path, who))
     return
   }
-  sys.say(
-    `${path} is still in use by an older build's helper and was left as ${f.leftover(n)}; ` +
-      'the next install clears it.',
-  )
+  sys.say(stillInUse(path, who, f.leftover(n)))
 }
 
 /** Removes the leftovers earlier runs set aside, once nothing holds their files. */
@@ -488,7 +512,7 @@ async function clearLeftovers(install: string, sys: InstallSystem): Promise<void
   for (const name of await readdir(parent).catch((): string[] => [])) {
     if (!name.startsWith(prefix) || !/^\d+$/.test(name.slice(prefix.length))) continue
     const path = join(parent, name)
-    if (!(await tidy(path, sys))) sys.say(stillInUse(path))
+    if (!(await tidy(path, sys))) sys.say(stillInUse(path, await holdersOf(install, sys)))
   }
 }
 
