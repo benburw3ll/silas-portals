@@ -2,6 +2,8 @@
 // ctx.now(), ctx.owner(), ctx.dayOf(), ctx.emit(), ctx.db and ctx.log. No AI anywhere in this
 // portal. Logs hold ids and counts, never a name, a how-met or a note.
 // - store.ts keeps the rows: people, circles and notes, and the shapes the contract answers.
+// - telegram.ts is /people. Days, ages and the daily line come from ../dates.ts, and every
+//   search from ../match.ts, which the widget shares.
 import {
   ActionError,
   definePlugin,
@@ -14,6 +16,7 @@ import {
   add,
   added,
   circles,
+  find,
   get,
   list,
   note,
@@ -22,10 +25,13 @@ import {
   removeCircle,
   removeNote,
   setCircle,
+  upcoming,
   update,
   updated,
 } from '../contract.ts'
+import { dailyLine, upcomingBirthdays } from '../dates.ts'
 import { manifest } from '../manifest.ts'
+import { matchPeople } from '../match.ts'
 import { glance } from './glance.ts'
 import { importAction } from './import.ts'
 import {
@@ -37,14 +43,17 @@ import {
   findCircle,
   loadCard,
   loadCircles,
+  loadNotes,
   loadPeople,
   noteCount,
   noteRow,
   personRow,
+  personTerms,
   removePerson,
   saveCircle,
   updatePerson,
 } from './store.ts'
+import { peopleCommand } from './telegram.ts'
 
 /** Nothing to connect: the portal is ready on an empty home (#206). */
 const portalStatus = (): PortalStatus => READY
@@ -66,11 +75,25 @@ const cut = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, n - 1).
 
 export default definePlugin({
   manifest,
-  knows: { dailyLine: () => null },
+  // Birthday today, else the next within 30 days: from the people not archived (dates.ts).
+  knows: { dailyLine: async (day, ctx) => dailyLine(await loadPeople(ctx), day) },
   status: portalStatus,
   glance,
   actions: [
     // Reads
+    implement(find, async ({ query, archived }, ctx) => ({
+      hits: matchPeople(await loadPeople(ctx, { archived }), await loadNotes(ctx), query, {
+        archived,
+      }),
+    })),
+    implement(upcoming, async ({ days }, ctx) => {
+      const today = ctx.dayOf()
+      return {
+        today,
+        birthdays: upcomingBirthdays(await loadPeople(ctx), today, days),
+        texts: { at: null, daysAhead: null },
+      }
+    }),
     implement(get, async ({ id }, ctx) => await loadCard(ctx, id), {
       describe: async ({ id }, ctx) => await personName(ctx, id),
     }),
@@ -135,5 +158,9 @@ export default definePlugin({
     }),
   ],
   events: [updated, added, noted],
+  commands: [peopleCommand],
+  // A message naming one of the owner's people or circles gets People's tools (#140); core asks
+  // again after people.updated.
+  terms: async (ctx) => await personTerms(ctx),
   migrations: new URL('../migrations/', import.meta.url),
 })

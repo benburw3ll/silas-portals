@@ -232,6 +232,19 @@ async function circleCount(ctx: PluginContext, id: string): Promise<number> {
   return row?.n ?? 0
 }
 
+/**
+ * The words from the owner's data that mean this portal (#140): every name and nickname of the
+ * people not archived, and every circle's name, each once.
+ */
+export async function personTerms(ctx: PluginContext): Promise<string[]> {
+  const rows = await ctx.db
+    .select({ name: people.name, nickname: people.nickname })
+    .from(people)
+    .where(isNull(people.archivedAt))
+  const names = rows.flatMap((r) => (r.nickname === null ? [r.name] : [r.name, r.nickname]))
+  return [...new Set([...names, ...(await circleRows(ctx)).map((c) => c.name)])]
+}
+
 // ---------------------------------------------------------------------------------------------
 // Circles a person names
 

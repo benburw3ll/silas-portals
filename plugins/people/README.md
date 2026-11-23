@@ -71,7 +71,13 @@ A circle is a text label, never a colour, and nothing in the body is red or ambe
 
 ## Telegram
 
-`/people` (no AI) comes in the same pull request as this portal: `/people` answers today's birthdays and the next three within 30 days, one line each; `/people <words>` answers up to five people the search finds, each with their circle and how the owner knows them; `/people add <name>, <how you know them>` adds one (the part after the first comma is how the owner knows them). Nothing found says so in one line.
+`/people` (`server/telegram.ts`, no AI):
+
+- `/people`: today's birthdays and the next three within 30 days, one line each ("🎂 Today, Sun 22 Nov: Person A (turns 36)", "Sun 29 Nov, in 7 days: Person B").
+- `/people <words>`: up to five people the words find, as `people.find` finds them, each with their nickname, circle, how the owner knows them and the note that matched ("Person A · Climbing · Belays on Tuesdays").
+- `/people add <name>, <how you know them>`: adds one as the owner's own press (`source` `telegram`); the part after the first comma is how the owner knows them.
+
+Nothing found says so in one line.
 
 ## Portal master
 
@@ -81,7 +87,9 @@ A circle is a text label, never a colour, and nothing in the body is red or ambe
 
 ## Being found
 
-A message reaches People's tools through its name, the manifest's `keywords` (`people`, `person`, `birthday`, `birthdays`, `bday`, `name`, `friend`, `friends`, `family`, `neighbour`, `neighbor`, `coworker`) and its terms: every person's name and nickname and every circle's name, so "when is Person A's birthday" and "who is in the Climbing circle" find it.
+A message reaches People's tools through its name, the manifest's `keywords` (`people`, `person`, `birthday`, `birthdays`, `bday`, `name`, `friend`, `friends`, `family`, `neighbour`, `neighbor`, `coworker`) and its terms: every name and nickname of the people not archived and every circle's name, read again after `people.updated`, so "when is Person A's birthday" and "who is in the Climbing circle" find it.
+
+Days, ages and the daily line come from `dates.ts`, and every search (`people.find`, `/people <words>`, the body's search box) from `match.ts`, so none of them can drift.
 
 ## Boundaries
 
