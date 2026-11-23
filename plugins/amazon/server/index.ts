@@ -452,21 +452,26 @@ const toOrderLine = (
   r: typeof lines.$inferSelect,
   o: typeof orderRows.$inferSelect | null,
   at: Standing,
-): OrderLine => ({
-  orderId: r.orderId,
-  orderedAt: r.orderedAt,
-  day: r.day,
-  asin: r.asin,
-  name: r.name,
-  quantity: r.quantity,
-  unitPrice: price(r.unitPriceMinor, r.currency),
-  status: r.status,
-  // On the way only while it still is (orders.ts): the tools never say a stale "shipped".
-  orderStatus: o === null ? null : statusNow(o, at),
-  expectedDay: o?.expectedDay ?? null,
-  deliveredDay: o?.deliveredDay ?? null,
-  image: r.image,
-})
+): OrderLine => {
+  // On the way only while it still is (orders.ts, #1090): the tools never say a stale "shipped",
+  // by the order's status or by the word the reader left on its lines.
+  const now = o === null ? null : statusNow(o, at)
+  const stale = now === 'unknown' && (r.status === 'Ordered' || r.status === 'Shipped')
+  return {
+    orderId: r.orderId,
+    orderedAt: r.orderedAt,
+    day: r.day,
+    asin: r.asin,
+    name: r.name,
+    quantity: r.quantity,
+    unitPrice: price(r.unitPriceMinor, r.currency),
+    status: stale ? null : r.status,
+    orderStatus: now,
+    expectedDay: o?.expectedDay ?? null,
+    deliveredDay: o?.deliveredDay ?? null,
+    image: r.image,
+  }
+}
 
 // --- Shopping (#1019) -----------------------------------------------------------------------
 

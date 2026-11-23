@@ -557,7 +557,7 @@ describe('amazon.readOrders', () => {
       [waiting, 'unknown'],
     ])
     const told = (await run(ordersAction, {}, later.ctx)).lines.filter((l) => l.orderId === waiting)
-    expect(told.map((l) => l.orderStatus)).toEqual(told.map(() => 'unknown'))
+    expect(told.map((l) => [l.orderStatus, l.status])).toEqual(told.map(() => ['unknown', null]))
     expect(told.length).toBeGreaterThan(0)
     // What the page said stays stored: the list showing the order again makes it so again.
     const again = at(2, list(card(waiting, 'March 9, 2026', 'Not yet shipped')))

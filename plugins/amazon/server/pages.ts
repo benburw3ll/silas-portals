@@ -804,11 +804,13 @@ function listedOrder(
     const secondary = text(first(box, SELECTORS.shipmentSecondary), 200)
     const fromFirst = shipmentStatus(primary, today)
     const ship = fromFirst ?? shipmentStatus(secondary, today)
-    // Only the first line's words reach the log: the second may name who took the parcel.
+    // Of a shipment the reader doesn't know, only the first line's words reach the log: the
+    // second may name who took the parcel.
     if (ship === null) words ??= statusWords(primary)
     else {
       ships.push(ship)
-      // On its way with no day: the line that said so (a status line, masked like the first).
+      // On its way with no day: the line that said so, masked the same way. It is a line the
+      // reader took for "ordered" or "shipped", so a status line, not one naming a person.
       if (ship.day === null && (ship.status === 'ordered' || ship.status === 'shipped')) {
         noDay ??= statusWords(fromFirst === null ? secondary : primary)
       }
