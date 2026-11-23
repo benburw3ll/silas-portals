@@ -10,27 +10,8 @@ import type { AlertService } from './alerts/service.ts'
 import type { AutomationEngine } from './automations/engine.ts'
 import { QuietSwitch } from './coach/quiet.ts'
 import type { NudgeEngine } from './nudges/engine.ts'
-import { NudgeStatsReader } from './nudges/stats.ts'
-import { MayTrust, type TrustChecks } from './coach/trust.ts'
-import { automationKind, checkinKind, mayKind, nudgeKind, ruleKind } from './proposals/appliers.ts'
-import { ProposalService } from './proposals/service.ts'
-import { FindingsStore } from './findings/store.ts'
-import { ProposalStore } from './proposals/store.ts'
-import { AssistantActions } from './assistant/actions.ts'
-import { desktopPlanHooks, desktopTools } from './assistant/desktop.ts'
-import { ASSISTANT_PLUGIN, AUTOMATIONS_ACTION, RULES_ACTION } from './assistant/prompt.ts'
-import { ownOf, Plans } from './confirm/plan.ts'
-import { CatalogService } from './catalog/service.ts'
-import {
-  automationPlanHooks,
-  registerAutomationChange,
-  type AutomationChanges,
-} from './assistant/automation-change.ts'
-import { nudgeViews } from './http/routes/nudges.ts'
-import { Assistant, type Channel } from './assistant/assistant.ts'
-import { ChatMemory } from './assistant/memory.ts'
-import { registerRuleChange, rulePlanHooks } from './assistant/rule-change.ts'
-import { ConfirmService } from './confirm/service.ts'
+import type { ProposalService } from './proposals/service.ts'
+import type { Assistant } from './assistant/assistant.ts'
 import type { TelegramClient } from './telegram/client.ts'
 import type { TelegramService } from './telegram/service.ts'
 import type { MenuSync } from './telegram/menu.ts'
@@ -49,12 +30,11 @@ import { createApp } from './http/app.ts'
 import { BROWSER_PROTOCOL } from './http/routes/browser.ts'
 import { EVENTS_PROTOCOL } from './http/routes/events.ts'
 import type { Scheduler } from './jobs/scheduler.ts'
-import { publishScene, scenePortals, watchScene } from './layout/scene.ts'
+import { scenePortals, watchScene } from './layout/scene.ts'
 import { standIns } from './plugins/stand-ins.ts'
 import { createLogger, flushLogger, type Logger } from './log.ts'
 import { adoptLegacyHome, legacyLines, type Keyring } from './ops/legacy-home.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
-import { BlobService } from './plugins/blobs.ts'
 import type { PluginHost } from './plugins/host.ts'
 import type { UrlOpener } from './plugins/loopback.ts'
 import type { ProfileStore } from './profile/store.ts'
@@ -63,9 +43,9 @@ import { PluginRegistry } from './plugins/registry.ts'
 import type { PortalSwitches } from './plugins/switches.ts'
 import { Scrubber } from './secrets/scrubber.ts'
 import type { SecretStore } from './secrets/store.ts'
-import { clockTime } from './time.ts'
 import { API_VERSION, APP_VERSION, BUILD, type BuildInfo } from './version.ts'
 import { wireAi } from './wire/ai.ts'
+import { wireAssistant, type AssistantWiring, type Silas } from './wire/assistant.ts'
 import { wireAutomations, type AutomationsWiring, type Engines } from './wire/automations.ts'
 import { wireBrowser, type BrowserWiring } from './wire/browser.ts'
 import { wireDoors, type DoorsWiring, type TelegramWiring } from './wire/doors.ts'
@@ -199,7 +179,6 @@ async function startLocked(
   let ai: AiService
   let plugins: PluginHost
   let assistant: Assistant
-  let plans: Plans
   let doors: DoorsWiring
   let tg: TelegramWiring
   let daily: DailySummary
@@ -208,16 +187,14 @@ async function startLocked(
   let nudgeEngine: NudgeEngine
   let auto: AutomationsWiring
   let engines: Engines
-  let proposals: ProposalService
-  let findings: FindingsStore
-  let confirms: ConfirmService
+  let brain: AssistantWiring
+  let silas: Silas
   let portals: PluginsWiring
   try {
     portals = await wirePlugins(base, compiled)
     const { registry, audit } = portals
     stores = await wireStorage(base, registry)
-    const { profile, timeZone, assistantStore, masters, tokens, layout } = stores
-    browser = await wireBrowser(base, { tokens, registry, audit })
+    browser = await wireBrowser(base, { tokens: stores.tokens, registry, audit })
 
     ai = wireAi(base, stores)
     auto = wireAutomations(base, {
@@ -234,105 +211,19 @@ async function startLocked(
       host: () => plugins,
       assistant: () => assistant,
     })
-    const { telegramClient, telegramStore, alerts } = doors
-    // Core's questions (#86): Telegram's buttons, and the hub's presses and Silas's rule changes
-    // (#290), all through the one service.
-    confirms = new ConfirmService({
-      db,
-      client: telegramClient,
-      log,
-      owner: async () => (await telegramStore.get()).chatId,
+    const { alerts } = doors
+    brain = wireAssistant(base, {
+      portals,
+      stores,
+      ai,
+      doors,
+      lights: auto.lights,
+      host: () => plugins,
+      daily: () => daily,
+      automations: () => automations,
+      assistant: () => assistant,
     })
-    registerRuleChange(confirms, assistantStore, log)
-    // An automation the owner asks Silas for (#293): the engine and `may`, read at call time.
-    // Its question's Confirm and a plan's Save both end in the one apply step.
-    const automationChanges: AutomationChanges = {
-      engine: () => automations,
-      mayFor: (name) => plugins.mayFor(name),
-      clock: (at) => clockTime(at, timeZone(), new Date()),
-      log,
-    }
-    registerAutomationChange(confirms, automationChanges)
-    // Silas and the portals propose into it (#148); only the doors approve.
-    proposals = new ProposalService({
-      store: new ProposalStore(db),
-      log,
-      timeZone,
-      // The change line names an action by its label (#812), as an automation's summary does.
-      actionLabel: (name) => registry.action(name)?.contract.label,
-    })
-    // The owner's findings (#505), their captures in core's own blob folder.
-    findings = new FindingsStore({
-      db,
-      blobs: new BlobService({ dir: paths.blobs, log }).forCore(),
-      log,
-    })
-    // Silas's desktop tools (#977) and the plan's picture of them: the layout store is made below
-    // and read at call time.
-    const desktop = desktopTools({
-      store: () => layout,
-      plugins: () => registry.plugins,
-      widgets: portals.widgets,
-      publish: (scene) => {
-        publishScene(bus, scene, new Date())
-      },
-      log,
-    })
-    // The actions that are no portal's: Silas's own, then the owner's lock rules.
-    const extraActions = [
-      new AssistantActions({
-        store: assistantStore,
-        assistant: () => assistant,
-        proposals,
-        desktop,
-        // Silas reads back every portal's days (#1000); the summary is made below.
-        days: {
-          daily: () => daily,
-          off: () =>
-            new Map(
-              compiled
-                .filter((p) => !registry.plugins.includes(p))
-                .map((p) => [p.manifest.id, p.manifest.name]),
-            ),
-          log,
-        },
-        ruleChanges: { confirms, log },
-        nudgeStats: new NudgeStatsReader({ db, timeZone }),
-        // Read and switched by asking Silas (#292); both are made below, read at call time.
-        automations: {
-          engine: () => automations,
-          mayFor: (name) => plugins.mayFor(name),
-          // What an automation may name (#291), as the hub's route reads it.
-          catalog: () =>
-            new CatalogService({
-              registry,
-              statuses: () => assistant.portals.all(),
-              mayFor: (name) => plugins.mayFor(name),
-              engine: automations,
-            }).catalog(),
-          changes: { confirms, deps: automationChanges },
-        },
-        // Reads only (#671): the tools file a proposal and never reach the masters' writes.
-        lightRules: {
-          plugins: () => registry.plugins,
-          quietHours: auto.lights.quietHours,
-          lights: auto.lights.lights,
-          lock: auto.lights.lock,
-          nudges: () =>
-            nudgeViews({
-              db,
-              plugins: () => registry.plugins,
-              masters: {
-                refresh: () => masters.refresh(),
-                values: (id) => masters.values(id),
-              },
-              timeZone,
-            }),
-          pending: () => proposals.pending(),
-        },
-      }),
-      auto.ownerActions,
-    ]
+    const { proposals, confirms, findings } = brain
     const hosted = portals.host({
       stores,
       ai,
@@ -341,82 +232,17 @@ async function startLocked(
       proposals,
       // ctx.nudges (#525): the one engine, made below, read when a portal starts a nudge.
       nudges: () => nudgeEngine,
-      extraActions,
+      // The actions that are no portal's: Silas's own, then the owner's lock rules.
+      extraActions: [brain.actions, auto.ownerActions],
     })
     plugins = hosted.host
     daily = hosted.daily
     engines = auto.engines({ host: plugins, alerts, proposals })
     automations = engines.automations
     nudgeEngine = engines.nudges
-    // The proposals inbox (#148): each kind's applier runs only on the owner's Approve.
-    proposals.register('rule', ruleKind(assistantStore))
-    proposals.register(
-      'automation',
-      automationKind({ engine: automations, mayFor: (a) => plugins.mayFor(a) }),
-    )
-    proposals.register(
-      'nudge',
-      nudgeKind({
-        plugins: () => registry.plugins,
-        masters,
-        ...auto.lights,
-      }),
-    )
-    // The quiet check's question (#513): its own buttons; Pause it switches a master's nudges off.
-    proposals.register('checkin', checkinKind({ plugins: () => registry.plugins, masters }))
-    await proposals.sweep()
-    // After repeated approvals, Silas asks to do it without asking (#515): the never-list reads
-    // the running portals, the owner's values and what Silas may do now.
-    const checks: TrustChecks = {
-      action: (name) => plugins.action(name),
-      plugin: (id) => registry.plugins.find((p) => p.manifest.id === id),
-      values: (id) => masters.values(id),
-      may: (name) => assistant.may(name),
-    }
-    proposals.register('may', mayKind({ checks, masters }))
-    const inbox = proposals
-    const trust = new MayTrust({
-      db,
-      log,
-      checks,
-      propose: (input) => inbox.propose(input, 'core'),
-    })
-    // The chats' open plans (ADR-0049, ADR-0050): held by a plan turn, changed by talking, run on
-    // the owner's Save. One engine for the desktop prompt's chat and each Telegram chat. Made
-    // before the assistant, which adds to them; its own calls back reach the assistant later.
-    plans = new Plans({
-      db,
-      host: plugins,
-      may: (action) => assistant.may(action),
-      portalName: (id) =>
-        id === ASSISTANT_PLUGIN
-          ? assistantStore.get().name
-          : (registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id),
-      log,
-      trust,
-      noted: (chat, what, lines) =>
-        assistant.notePlan(chat.channel as Channel, chat.chat, what, lines),
-      ...desktopPlanHooks(desktop),
-      // A portal's own line for a held call (#992), so an input that is only an id can be read.
-      describe: (action, input) => plugins.describe(action, input),
-      // A rule's change and an automation's are applied by the Save itself (#1054, #293).
-      own: ownOf(
-        rulePlanHooks(RULES_ACTION, assistantStore, log),
-        automationPlanHooks(AUTOMATIONS_ACTION, automationChanges),
-      ),
-    })
-    assistant = new Assistant({
-      store: assistantStore,
-      masters,
-      daily,
-      memory: new ChatMemory(db),
-      plans,
-      bus,
-      host: plugins,
-      ai,
-      log,
-      profile: () => profile.get(),
-    })
+    silas = await brain.finish({ host: plugins, daily, automations })
+    assistant = silas.assistant
+    const { trust, plans } = silas
     tg = doors.telegram({
       host: plugins,
       daily,
@@ -478,9 +304,9 @@ async function startLocked(
     caps: new CapsStore(db),
     profile: stores.profile,
     layout: stores.layout,
-    assistant,
+    assistant: silas.assistant,
     commands: tg.commands,
-    plans,
+    plans: silas.plans,
     telegram: tg.telegram,
     alerts: doors.alerts,
     masters: stores.masters,
@@ -488,10 +314,10 @@ async function startLocked(
     daily,
     audit: portals.audit,
     automations,
-    proposals,
+    proposals: brain.proposals,
     quiet: new QuietSwitch(db),
-    confirms,
-    findings,
+    confirms: brain.confirms,
+    findings: brain.findings,
     switches: portals.switches,
     allowedOrigins: config.allowedOrigins,
     port: () => port,
@@ -625,10 +451,10 @@ async function startLocked(
     scheduler,
     ai,
     profile: stores.profile,
-    assistant,
+    assistant: silas.assistant,
     telegram: tg.telegram,
     alerts: doors.alerts,
-    proposals,
+    proposals: brain.proposals,
     switches: portals.switches,
     build,
     back: said.back,
