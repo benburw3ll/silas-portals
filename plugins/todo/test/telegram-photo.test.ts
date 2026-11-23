@@ -120,6 +120,10 @@ describe("a room's photo in Telegram", () => {
     ])
     // Pressed again, nothing more is added.
     expect((await press(buttons[0]?.command ?? ''))?.text).toBe('Those are on your list already.')
+    // An old room button after the rooms changed: another room is now second, so it is refused.
+    await act(setRooms, { rooms: ['Example Room', 'Example Hall'] })
+    const stale = "That room isn't on the list now. Tell me which room it is."
+    expect((await press(buttons[3]?.command ?? ''))?.text).toBe(stale)
   })
 
   it('keeps the photo and says why there is no list when Claude cannot be asked', async () => {

@@ -158,12 +158,13 @@ export async function placePhoto(
 export async function removePhoto(ctx: PluginContext, id: string): Promise<boolean> {
   const row = await photoById(ctx, id)
   if (row === undefined) return false
+  // The picture first (a blob is one row's: the same bytes are never two rows): a delete that
+  // fails leaves the row for a retry, never a picture nothing points to.
+  await ctx.blobs.delete(row.blobId)
   await ctx.db.batch([
     ctx.db.update(suggestions).set({ photoId: null }).where(eq(suggestions.photoId, id)),
     ctx.db.delete(roomPhotos).where(eq(roomPhotos.id, id)),
   ])
-  // A blob is one row's: the same bytes are never two rows.
-  await ctx.blobs.delete(row.blobId)
   ctx.log.info({ photo: id, bytes: row.bytes }, 'room photo deleted')
   changed(ctx)
   return true

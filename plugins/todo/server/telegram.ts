@@ -7,8 +7,9 @@
 // - /todo backlog: the Backlog, each task with its timer length and a start button.
 // - /todo start [<id> [<minutes>] | <line>], done [<id>], skip <id>, stop [done], more [<n>],
 //   break [<n>], close, settle keep|backlog, addphoto <suggestion id> [go], photoroom <photo id>
-//   <n>: the buttons' commands. They carry ids (and a room's place in the list, since two ids
-//   don't fit Telegram's 64 bytes); every old button's command still answers.
+//   <n> <check>: the buttons' commands. They carry ids (and a room's place in the list with the
+//   end of its id, since two ids don't fit Telegram's 64 bytes); every old button's command
+//   still answers.
 // - The words "todo", "to do", "to-do" or "tasks" sent alone are claimed: they answer /todo.
 // - /todo shop: the shopping list, each line's cheapest store and price from Deals when known, a
 //   tick button per line (/todo shop got <id>) and "Look up prices" (/todo shop lookup) when some
@@ -398,30 +399,44 @@ async function addPhoto(ctx: PluginContext, id: string, go: boolean): Promise<Co
 }
 
 /**
- * "/todo photoroom <photo id> <n>": the room button under "Which room is this?". The photo and its
- * list not added yet go in the owner's nth room; one line answers.
+ * "/todo photoroom <photo id> <n> <check>": the room button under "Which room is this?". The photo
+ * and its list not added yet go in the owner's nth room, but only while that room's id still ends
+ * in `check`: an old button pressed after the rooms changed is refused, never put elsewhere. One
+ * line answers.
  */
 async function photoRoom(
   ctx: PluginContext,
   id: string | undefined,
   nth: string | undefined,
+  check: string | undefined,
 ): Promise<CommandReply> {
   const rooms = await allRooms(ctx)
   const room = nth !== undefined && /^\d{1,2}$/.test(nth) ? rooms[Number(nth) - 1] : undefined
-  if (id === undefined || !ID.test(id) || room === undefined) {
+  if (
+    id === undefined ||
+    !ID.test(id) ||
+    room === undefined ||
+    check?.toLowerCase() !== roomCheck(room)
+  ) {
     return { text: "That room isn't on the list now. Tell me which room it is." }
   }
   await placePhoto(ctx, id, room.id)
   return { text: `Kept with **${room.name}**.` }
 }
 
-/** One button per room, a few to a row: the room's place in the list, so the data fits. */
+/**
+ * A room's check on its button: its id's last characters. Four fit beside the photo's id and the
+ * room's place within Telegram's 64 bytes ("wb:" included); six would not.
+ */
+const roomCheck = (room: RoomRow) => room.id.slice(-4).toLowerCase()
+
+/** One button per room, a few to a row: the room's place and check, so the data fits. */
 function roomButtons(photoId: string, rooms: readonly RoomRow[]): CommandButton[][] {
   const rows: CommandButton[][] = []
   rooms.forEach((r, i) => {
     const button = {
       text: r.name.slice(0, BUTTON_TITLE),
-      command: `/todo photoroom ${photoId} ${String(i + 1)}`,
+      command: `/todo photoroom ${photoId} ${String(i + 1)} ${roomCheck(r)}`,
     }
     if (i % ROOMS_PER_ROW === 0) rows.push([button])
     else rows.at(-1)?.push(button)
@@ -537,7 +552,7 @@ async function run(arg: string, ctx: PluginContext): Promise<CommandReply> {
       if (first === undefined) return { text: LIST_GONE }
       return await addPhoto(ctx, first, words[1]?.toLowerCase() === 'go')
     case 'photoroom':
-      return await photoRoom(ctx, first, words[1])
+      return await photoRoom(ctx, first, words[1], words[2])
     default:
       return await nowReply(ctx, `I didn't get that. ${ADD_HINT}`)
   }

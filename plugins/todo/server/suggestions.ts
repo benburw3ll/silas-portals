@@ -136,24 +136,22 @@ export async function suggestionById(
 }
 
 /**
- * The open list: the newest neither added nor put away, changed in the last
- * SUGGESTION_OPEN_HOURS; null when there is none.
+ * The open list: the newest changed in the last SUGGESTION_OPEN_HOURS, while it is neither added
+ * nor put away; null when there is none, or when that newest one is added or put away.
  */
 export async function openSuggestion(ctx: PluginContext): Promise<StoredSuggestion | null> {
   const since = new Date(ctx.now().getTime() - SUGGESTION_OPEN_HOURS * 3_600_000).toISOString()
+  // The newest changed, whatever its state: once it is added or put away there is no open list,
+  // so "add them" never falls through to an older list the owner didn't mean. An older one is
+  // still reached by its own id (the Telegram buttons, the body).
   const [row] = await ctx.db
     .select()
     .from(suggestions)
-    .where(
-      and(
-        isNull(suggestions.addedAt),
-        isNull(suggestions.closedAt),
-        gte(suggestions.updatedAt, since),
-      ),
-    )
-    .orderBy(desc(suggestions.createdAt), desc(suggestions.id))
+    .where(gte(suggestions.updatedAt, since))
+    .orderBy(desc(suggestions.updatedAt), desc(suggestions.createdAt), desc(suggestions.id))
     .limit(1)
-  return row === undefined ? null : toStored(row, await allRooms(ctx))
+  if (row?.addedAt !== null || row.closedAt !== null) return null
+  return toStored(row, await allRooms(ctx))
 }
 
 const noList = () =>

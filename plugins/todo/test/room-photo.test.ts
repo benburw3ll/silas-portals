@@ -190,6 +190,21 @@ describe("a photo's list, worked out by talking", () => {
       code: 'list_added',
     })
     expect((await run(board, {})).tasks).toHaveLength(2)
+
+    // The room removed: its photo and the list made of it stay, in no room.
+    await run(setRooms, { rooms: ['Example Room'] })
+    expect((await run(roomPhotos, { room: null })).total).toBe(1)
+    expect((await run(suggestion, { id: made.id })).suggestion?.roomId).toBeNull()
+  })
+
+  it('answers no open list once the newest is added, never an older one of the same day', async () => {
+    const older = await run(fromPhoto, photo(1), on(0))
+    const newer = await run(fromPhoto, photo(2), on(0, 1))
+    expect((await run(suggestion, {}, on(0, 2))).suggestion?.id).toBe(newer.id)
+    await run(suggestionAdd, {}, on(0, 3))
+    expect((await run(suggestion, {}, on(0, 4))).suggestion).toBeNull()
+    // The older list is still reached by its own id, untouched.
+    expect((await run(suggestion, { id: older.id }, on(0, 4))).suggestion?.addedAt).toBeNull()
   })
 
   it('numbers a list stored before numbers were kept by its places', async () => {
@@ -210,5 +225,7 @@ describe("a photo's list, worked out by talking", () => {
     expect(open.suggestion?.tasks.map((t) => t.n)).toEqual([1, 2])
     const edited = await run(suggestionEdit, { add: [{ title: 'Example task 3' }] })
     expect(edited.tasks.map((t) => t.n)).toEqual([1, 2, 3])
+    // Last changed more than a day ago, it is no longer the open list.
+    expect((await run(suggestion, {}, on(1, 1))).suggestion).toBeNull()
   })
 })
