@@ -1,14 +1,8 @@
 // Starts and stops one core instance. main.ts wires it to the process; tests drive it directly.
-import { serve, type ServerType, type WebSocketServerLike } from '@hono/node-server'
 import type { PluginDef } from '@silas/sdk'
-import { randomBytes } from 'node:crypto'
-import type { AddressInfo } from 'node:net'
-import { WebSocketServer } from 'ws'
-import { CapsStore } from './ai/caps.ts'
 import type { AiService } from './ai/service.ts'
 import type { AlertService } from './alerts/service.ts'
 import type { AutomationEngine } from './automations/engine.ts'
-import { QuietSwitch } from './coach/quiet.ts'
 import type { NudgeEngine } from './nudges/engine.ts'
 import type { ProposalService } from './proposals/service.ts'
 import type { Assistant } from './assistant/assistant.ts'
@@ -26,12 +20,7 @@ import { RESTORE_INTERRUPTED } from './backup/restore.ts'
 import { openDatabase, type Db } from './db/client.ts'
 import { EventBus } from './events/bus.ts'
 import { lockHome, type HomeLock } from './home-lock.ts'
-import { createApp } from './http/app.ts'
-import { BROWSER_PROTOCOL } from './http/routes/browser.ts'
-import { EVENTS_PROTOCOL } from './http/routes/events.ts'
 import type { Scheduler } from './jobs/scheduler.ts'
-import { scenePortals, watchScene } from './layout/scene.ts'
-import { standIns } from './plugins/stand-ins.ts'
 import { createLogger, flushLogger, type Logger } from './log.ts'
 import { adoptLegacyHome, legacyLines, type Keyring } from './ops/legacy-home.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
@@ -49,11 +38,9 @@ import { wireAssistant, type AssistantWiring, type Silas } from './wire/assistan
 import { wireAutomations, type AutomationsWiring, type Engines } from './wire/automations.ts'
 import { wireBrowser, type BrowserWiring } from './wire/browser.ts'
 import { wireDoors, type DoorsWiring, type TelegramWiring } from './wire/doors.ts'
+import { wireHttp } from './wire/http.ts'
 import { wirePlugins, type PluginsWiring } from './wire/plugins.ts'
 import { wireStorage, type Stores } from './wire/storage.ts'
-
-/** Incoming event-socket messages are small subscribe/unsubscribe requests. */
-const MAX_SOCKET_MESSAGE_BYTES = 64 * 1024
 
 export interface RunningCore {
   port: number
@@ -274,80 +261,22 @@ async function startLocked(
   await engines.start(delivery)
   portals.warnAbsent()
 
-  let port = 0
-  const startedAt = Date.now()
-  // Dev homes only (config refuses the variable on the real one): listings, never plugins (#395).
-  const stands = standIns(
-    config.syntheticPortals,
-    new Set(portals.pluginIds),
-    new Set(compiled.map((p) => p.manifest.id)),
-  )
-  const standInIds = stands.map((s) => s.id)
-  if (stands.length > 0) log.info({ count: stands.length }, 'synthetic stand-in portals listed')
-  else if (config.syntheticPortals > 0) {
-    log.warn(
-      {},
-      'SILAS_SYNTHETIC_PORTALS needs the example portal on (SILAS_DEV_PLUGINS=1): none listed',
-    )
-  }
-  // This start's proof key (core-file.ts): the browser link's host checks it before its token.
-  const proofKey = randomBytes(32).toString('base64url')
-  const app = createApp({
-    log,
-    tokens: stores.tokens,
+  const http = await wireHttp(base, {
+    portals,
+    stores,
+    browser,
+    ai,
+    auto,
+    doors,
+    brain,
     host: plugins,
-    widgets: portals.widgets,
-    standIns: stands,
-    bus,
-    scheduler,
-    budget: ai.budget,
-    caps: new CapsStore(db),
-    profile: stores.profile,
-    layout: stores.layout,
-    assistant: silas.assistant,
-    commands: tg.commands,
-    plans: silas.plans,
-    telegram: tg.telegram,
-    alerts: doors.alerts,
-    masters: stores.masters,
-    nudges: { settings: auto.nudgeSettings, db, timeZone: () => stores.profile.timeZone() },
     daily,
-    audit: portals.audit,
-    automations,
-    proposals: brain.proposals,
-    quiet: new QuietSwitch(db),
-    confirms: brain.confirms,
-    findings: brain.findings,
-    switches: portals.switches,
-    allowedOrigins: config.allowedOrigins,
-    port: () => port,
-    startedAt,
-    build: opts.build ?? BUILD,
-    uiKey: config.bootstrapToken,
-    browser: {
-      service: browser.service,
-      source: browser.source,
-      link: browser.link,
-      launcher: browser.launcher,
-    },
-    proofKey,
+    engines,
+    silas,
+    tg,
+    scheduler,
   })
-  const wss = new WebSocketServer({
-    noServer: true,
-    maxPayload: MAX_SOCKET_MESSAGE_BYTES,
-    // Echo only our protocol back, never the "bearer.<token>" one.
-    handleProtocols: (offered) =>
-      offered.has(EVENTS_PROTOCOL)
-        ? EVENTS_PROTOCOL
-        : offered.has(BROWSER_PROTOCOL)
-          ? BROWSER_PROTOCOL
-          : false,
-  })
-  const server = await listen(app.fetch, config.port, wss).catch((err: unknown) => {
-    db.close()
-    throw err
-  })
-  port = (server.address() as AddressInfo).port
+  const { port, startedAt, proofKey } = http
   // The server is up, so this start counts: note the build it runs.
   const build = await recordBuildStart(db, opts.build ?? BUILD, log)
   log.info({ build }, 'build')
@@ -373,18 +302,9 @@ async function startLocked(
   log.info({ port, version: APP_VERSION, apiVersion: API_VERSION }, 'core listening')
 
   const unwatch = portals.watch()
-  // The desktop scene (#387, ADR-0030): its settings go out as retained state. No change to them
-  // restarts core: the scene is the only mode (ADR-0039).
   // A link made or undone by the CLI while core runs: restart, so the token registry knows it.
   const unwatchLink = browser.watch()
-  const unwatchScene = watchScene({
-    store: stores.layout,
-    bus,
-    portals: () => [...scenePortals(portals.registry.plugins, portals.widgets), ...standInIds],
-    everyMs: opts.switchWatch?.everyMs ?? 1_000,
-    now: () => new Date(),
-    log,
-  })
+  const unwatchScene = http.watchScene()
 
   // Portal services (ADR-0034), once core is up: only for a running portal the home's own switch
   // turned on. Not awaited: a slow or failing start never holds core up, and one that throws
@@ -425,12 +345,7 @@ async function startLocked(
         log.warn({ err }, "couldn't note that core is alive")
       })
       plugins.stop()
-      await closeSockets(wss)
-      await new Promise<void>((resolve) => {
-        server.close(() => {
-          resolve()
-        })
-      })
+      await http.close()
       await servicesStopped
       db.close()
       await removeCoreFile(paths.coreFile, process.pid)
@@ -462,36 +377,4 @@ async function startLocked(
     servicesStarted,
     stop,
   }
-}
-
-function listen(
-  fetch: Parameters<typeof serve>[0]['fetch'],
-  port: number,
-  wss: WebSocketServer,
-): Promise<ServerType> {
-  // ws types `options.noServer` as `boolean | undefined`, which exactOptionalPropertyTypes treats
-  // as different from node-server's `noServer?: boolean`; at runtime they are the same thing.
-  const websocket = { server: wss as WebSocketServerLike }
-  return new Promise((resolve, reject) => {
-    const server = serve({ fetch, hostname: '127.0.0.1', port, websocket }, () => {
-      server.off('error', reject)
-      resolve(server)
-    })
-    server.once('error', reject)
-  })
-}
-
-/** Asks every event socket to close, then cuts off any still open after a second. */
-async function closeSockets(wss: WebSocketServer): Promise<void> {
-  const open = [...wss.clients]
-  for (const ws of open) ws.close(1001, 'core stopping')
-  let timer: NodeJS.Timeout | undefined
-  await Promise.race([
-    Promise.all(open.map((ws) => new Promise((resolve) => ws.once('close', resolve)))),
-    new Promise((resolve) => {
-      timer = setTimeout(resolve, 1_000)
-    }),
-  ])
-  clearTimeout(timer)
-  for (const ws of wss.clients) ws.terminate()
 }

@@ -1,0 +1,200 @@
+// The HTTP server's wiring (#1154): the app with every route, the event and browser sockets, and
+// the loopback port they listen on. It is wired last, on every other part. A new route gets what
+// it needs here: add it to createApp()'s deps (http/app.ts) and pass it below.
+import { serve, type ServerType, type WebSocketServerLike } from '@hono/node-server'
+import { randomBytes } from 'node:crypto'
+import type { AddressInfo } from 'node:net'
+import { WebSocketServer } from 'ws'
+import { CapsStore } from '../ai/caps.ts'
+import type { AiService } from '../ai/service.ts'
+import type { AlertService } from '../alerts/service.ts'
+import { QuietSwitch } from '../coach/quiet.ts'
+import type { CoreBase } from '../core.ts'
+import type { DailySummary } from '../daily/summary.ts'
+import { createApp } from '../http/app.ts'
+import { BROWSER_PROTOCOL } from '../http/routes/browser.ts'
+import { EVENTS_PROTOCOL } from '../http/routes/events.ts'
+import type { Scheduler } from '../jobs/scheduler.ts'
+import { scenePortals, watchScene } from '../layout/scene.ts'
+import type { PluginHost } from '../plugins/host.ts'
+import { standIns } from '../plugins/stand-ins.ts'
+import { BUILD } from '../version.ts'
+import type { AssistantWiring, Silas } from './assistant.ts'
+import type { AutomationsWiring, Engines } from './automations.ts'
+import type { BrowserWiring } from './browser.ts'
+import type { TelegramWiring } from './doors.ts'
+import type { PluginsWiring } from './plugins.ts'
+import type { Stores } from './storage.ts'
+
+/** Incoming event-socket messages are small subscribe/unsubscribe requests. */
+const MAX_SOCKET_MESSAGE_BYTES = 64 * 1024
+
+/** Every part the routes serve. */
+export interface HttpDeps {
+  portals: Pick<
+    PluginsWiring,
+    'compiled' | 'registry' | 'pluginIds' | 'widgets' | 'switches' | 'audit'
+  >
+  stores: Pick<Stores, 'tokens' | 'profile' | 'layout' | 'masters'>
+  browser: Pick<BrowserWiring, 'service' | 'source' | 'link' | 'launcher'>
+  ai: AiService
+  auto: Pick<AutomationsWiring, 'nudgeSettings'>
+  doors: { alerts: AlertService }
+  brain: Pick<AssistantWiring, 'proposals' | 'confirms' | 'findings'>
+  host: PluginHost
+  daily: DailySummary
+  engines: Pick<Engines, 'automations'>
+  silas: Pick<Silas, 'assistant' | 'plans'>
+  tg: Pick<TelegramWiring, 'commands' | 'telegram'>
+  scheduler: Scheduler
+}
+
+export interface HttpWiring {
+  /** The loopback port core listens on. */
+  port: number
+  /** When this start began to serve (ms), as /v1/health and core.json say it. */
+  startedAt: number
+  /** This start's proof key (core-file.ts): the browser link's host checks it before its token. */
+  proofKey: string
+  /**
+   * Once core listens: the desktop scene (#387, ADR-0030) goes out as retained state, and again
+   * when it changes. No change to it restarts core: the scene is the only mode (ADR-0039).
+   * Returns the stop.
+   */
+  watchScene: () => () => void
+  /** At the stop: asks every socket to close, then stops listening. */
+  close: () => Promise<void>
+}
+
+/** Builds the app and listens. A port that can't be bound closes the database and throws. */
+export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiring> {
+  const { config, opts, db, log, bus } = base
+  const { portals, stores, browser } = deps
+  let port = 0
+  const startedAt = Date.now()
+  // Dev homes only (config refuses the variable on the real one): listings, never plugins (#395).
+  const stands = standIns(
+    config.syntheticPortals,
+    new Set(portals.pluginIds),
+    new Set(portals.compiled.map((p) => p.manifest.id)),
+  )
+  const standInIds = stands.map((s) => s.id)
+  if (stands.length > 0) log.info({ count: stands.length }, 'synthetic stand-in portals listed')
+  else if (config.syntheticPortals > 0) {
+    log.warn(
+      {},
+      'SILAS_SYNTHETIC_PORTALS needs the example portal on (SILAS_DEV_PLUGINS=1): none listed',
+    )
+  }
+  const proofKey = randomBytes(32).toString('base64url')
+  const app = createApp({
+    log,
+    tokens: stores.tokens,
+    host: deps.host,
+    widgets: portals.widgets,
+    standIns: stands,
+    bus,
+    scheduler: deps.scheduler,
+    budget: deps.ai.budget,
+    caps: new CapsStore(db),
+    profile: stores.profile,
+    layout: stores.layout,
+    assistant: deps.silas.assistant,
+    commands: deps.tg.commands,
+    plans: deps.silas.plans,
+    telegram: deps.tg.telegram,
+    alerts: deps.doors.alerts,
+    masters: stores.masters,
+    nudges: { settings: deps.auto.nudgeSettings, db, timeZone: () => stores.profile.timeZone() },
+    daily: deps.daily,
+    audit: portals.audit,
+    automations: deps.engines.automations,
+    proposals: deps.brain.proposals,
+    quiet: new QuietSwitch(db),
+    confirms: deps.brain.confirms,
+    findings: deps.brain.findings,
+    switches: portals.switches,
+    allowedOrigins: config.allowedOrigins,
+    port: () => port,
+    startedAt,
+    build: opts.build ?? BUILD,
+    uiKey: config.bootstrapToken,
+    browser: {
+      service: browser.service,
+      source: browser.source,
+      link: browser.link,
+      launcher: browser.launcher,
+    },
+    proofKey,
+  })
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_SOCKET_MESSAGE_BYTES,
+    // Echo only our protocol back, never the "bearer.<token>" one.
+    handleProtocols: (offered) =>
+      offered.has(EVENTS_PROTOCOL)
+        ? EVENTS_PROTOCOL
+        : offered.has(BROWSER_PROTOCOL)
+          ? BROWSER_PROTOCOL
+          : false,
+  })
+  const server = await listen(app.fetch, config.port, wss).catch((err: unknown) => {
+    db.close()
+    throw err
+  })
+  port = (server.address() as AddressInfo).port
+  return {
+    port,
+    startedAt,
+    proofKey,
+    watchScene: () =>
+      watchScene({
+        store: stores.layout,
+        bus,
+        portals: () => [...scenePortals(portals.registry.plugins, portals.widgets), ...standInIds],
+        everyMs: opts.switchWatch?.everyMs ?? 1_000,
+        now: () => new Date(),
+        log,
+      }),
+    close: async () => {
+      await closeSockets(wss)
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve()
+        })
+      })
+    },
+  }
+}
+
+function listen(
+  fetch: Parameters<typeof serve>[0]['fetch'],
+  port: number,
+  wss: WebSocketServer,
+): Promise<ServerType> {
+  // ws types `options.noServer` as `boolean | undefined`, which exactOptionalPropertyTypes treats
+  // as different from node-server's `noServer?: boolean`; at runtime they are the same thing.
+  const websocket = { server: wss as WebSocketServerLike }
+  return new Promise((resolve, reject) => {
+    const server = serve({ fetch, hostname: '127.0.0.1', port, websocket }, () => {
+      server.off('error', reject)
+      resolve(server)
+    })
+    server.once('error', reject)
+  })
+}
+
+/** Asks every event socket to close, then cuts off any still open after a second. */
+async function closeSockets(wss: WebSocketServer): Promise<void> {
+  const open = [...wss.clients]
+  for (const ws of open) ws.close(1001, 'core stopping')
+  let timer: NodeJS.Timeout | undefined
+  await Promise.race([
+    Promise.all(open.map((ws) => new Promise((resolve) => ws.once('close', resolve)))),
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, 1_000)
+    }),
+  ])
+  clearTimeout(timer)
+  for (const ws of wss.clients) ws.terminate()
+}
