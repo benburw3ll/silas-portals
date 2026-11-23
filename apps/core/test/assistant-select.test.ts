@@ -5,9 +5,13 @@ import { defineAction, defineManifest, definePlugin, implement } from '@silas/sd
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
-import { touchedPortals, wordMatches } from '../src/assistant/select.ts'
+import { namedPortals, touchedPortals, wordMatches } from '../src/assistant/select.ts'
 import { aiUsage } from '../src/db/schema/core.ts'
 import { testApp } from './helpers.ts'
+import { gratitudePlugin } from '../../../plugins/gratitude/server/index.ts'
+import { mealPlugin } from '../../../plugins/meal/server/index.ts'
+import { quitThatPlugin } from '../../../plugins/quit-that/server/index.ts'
+import { weightPlugin } from '../../../plugins/weight/server/index.ts'
 
 const MINUTE = 60_000
 const T0 = new Date('2030-03-04T10:00:00Z')
@@ -273,5 +277,38 @@ describe('lean context (#140)', () => {
         router: () => Promise.resolve({ ids: ['lights', 'habits', 'meals'], usd: 0 }),
       }),
     ).toMatchObject({ all: true, reason: 'router-wide' })
+  })
+})
+
+describe("a portal's words match their forms (#1066)", () => {
+  // The real portals' names and keywords, so a keyword change shows up here.
+  const real = [weightPlugin(), gratitudePlugin(), quitThatPlugin(), mealPlugin()].map((p) => ({
+    id: p.manifest.id,
+    name: p.manifest.name,
+    about: p.manifest.description,
+    keywords: p.manifest.keywords ?? [],
+  }))
+  const named = (text: string) => namedPortals(text, real, new Map())
+
+  it('names Weight by "weighed", and each portal by a form its keywords did not match before', () => {
+    expect(named('Weighed 180 this morning and grateful for tea')).toEqual(['weight', 'gratitude'])
+    expect(named('weighing myself after the run')).toEqual(['weight'])
+    expect(named('I have been journaling every night')).toEqual(['gratitude'])
+    expect(named('so many urges after lunch')).toEqual(['quit-that', 'meal'])
+    expect(named('two of the cravings got me')).toEqual(['quit-that'])
+    // A doubled last consonant and a dropped "e".
+    expect(wordMatches('quitting', 'quit')).toBe(true)
+    expect(wordMatches('logged', 'logg')).toBe(true)
+    expect(wordMatches('craved', 'crave')).toBe(true)
+  })
+
+  it('keeps a short term exact, so "late" and "lbsx" don\'t name Weight', () => {
+    expect(named('running late')).toEqual([])
+    expect(named('lbsx')).toEqual([])
+    expect(wordMatches('late', 'ate')).toBe(false)
+    expect(wordMatches('lbsx', 'lbs')).toBe(false)
+    expect(wordMatches('weightless', 'weigh')).toBe(false)
+    // "eaten" names Meal once, and "later" adds nothing.
+    expect(named('eaten later')).toEqual(['meal'])
   })
 })
