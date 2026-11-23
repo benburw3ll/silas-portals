@@ -262,6 +262,37 @@ describe('/v1/commands/plan (#975)', () => {
     expect(set).toEqual([])
   })
 
+  it('names the portals the turn is reading while it runs, and only their names (#1070)', async () => {
+    let progress = (): Promise<unknown> => Promise.resolve(null)
+    let during: unknown = null
+    const replies: FakeReply[] = [
+      { content: [use('zorb.status'), use('zorb.set', { level: 7 })] },
+      { text: 'The zorbulon glows at two; seven is on the list.' },
+    ]
+    const t = await testApp({
+      plugins: [zorb],
+      // The second round is asked once the tools have run: the row asks then, as it polls.
+      respond: async () => {
+        if (replies.length === 1) during = await progress()
+        return replies.shift() ?? { text: 'Listed.' }
+      },
+    })
+    const token = (await t.tokens.create('bar', ['commands'])).token
+    progress = async (): Promise<unknown> =>
+      (await t.call('GET', '/v1/commands/plan/progress', { token })).json()
+    const p = await prompt(t)
+    expect(await progress()).toEqual({ running: false, portals: [] })
+    const answer = await p.plan('Glow at seven.')
+    expect(during).toEqual({ running: true, portals: ['Example Portal'] })
+    // No word of the answer, no tool input and no result came out with it.
+    const said = JSON.stringify(during)
+    for (const leak of ['glows', 'seven', '7', 'level', '2']) expect(said).not.toContain(leak)
+    // The answer is as it was, and the turn's progress is gone once it ends.
+    expect(answer.text).toBe('The zorbulon glows at two; seven is on the list.')
+    expect(answer.plan?.items).toMatchObject([{ action: 'zorb.set', input: { level: 7 } }])
+    expect(await progress()).toEqual({ running: false, portals: [] })
+  })
+
   it('keeps the desktop chat apart from the hub chat', async () => {
     const t = await testApp({ plugins: [zorb], respond: () => ({ text: 'Noted.' }) })
     const p = await prompt(t)

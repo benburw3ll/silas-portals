@@ -290,6 +290,9 @@ pub mod scene {
         /// A draft of six lines (Bar.tsx): the row's 44 and five more lines of 20.
         pub const PROMPT_ROW_MAX: f64 = 144.0;
         pub const PROMPT_ABOVE_MAX: f64 = 2000.0;
+        /// The corners of the prompt's parts (#993): the strip's, `--wb-window-radius` in the
+        /// `console` family. The prompt's window region rounds each part by it.
+        pub const PROMPT_RADIUS: f64 = 10.0;
 
         /// What the console is placed from.
         #[derive(Clone, Copy, Debug)]

@@ -5,11 +5,12 @@ import type Anthropic from '@anthropic-ai/sdk'
 import { defineManifest, definePlugin, SDK_API_VERSION } from '@silas/sdk'
 import { describe, expect, it } from 'vitest'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
+import { tilesPreview } from '../src/assistant/desktop.ts'
 import { DESKTOP_ACTION, DESKTOP_RULE, SET_TILES_ACTION } from '../src/assistant/prompt.ts'
 import type { Plan } from '../src/confirm/plan.ts'
 import { SCENE_CHANGED } from '../src/events/core-events.ts'
 import { toolName } from '../src/plugins/tools.ts'
-import { testApp, type TestApp } from './helpers.ts'
+import { silentLogger, testApp, type TestApp } from './helpers.ts'
 
 const portal = (id: string, name: string) =>
   definePlugin({
@@ -108,19 +109,20 @@ describe("Silas's desktop tools (#977)", () => {
         show: {
           kind: 'tiles',
           tiles: [
-            {
-              portal: 'zorb',
-              portalName: 'Example Portal',
-              view: 'glow',
-              viewTitle: 'Glow over time',
-              mark: 'changed',
-            },
+            // In the order the console draws them (#993), not the call's.
             {
               portal: 'lab',
               portalName: 'Example Lab',
               view: 'line',
               viewTitle: 'At a glance',
               mark: 'new',
+            },
+            {
+              portal: 'zorb',
+              portalName: 'Example Portal',
+              view: 'glow',
+              viewTitle: 'Glow over time',
+              mark: 'changed',
             },
             {
               portal: 'blorp',
@@ -151,6 +153,29 @@ describe("Silas's desktop tools (#977)", () => {
     expect(await tiles(t)).toHaveLength(2)
     expect(announced).toHaveLength(1)
     expect(announced[0]).toMatchObject({ slots: { count: 2 } })
+  })
+
+  it('shows the kept tiles in the order the console draws them, the removed ones last (#993)', async () => {
+    const t = await testApp({ plugins: PORTALS, widgets: WIDGETS })
+    await t.layout.setSlots([tile('blorp', 'line'), tile('zorb', 'line')])
+    // A saved order unlike the plugins' and the names': the console draws lab, zorb, blorp.
+    await t.layout.setBelt({ order: ['lab', 'zorb', 'blorp'] })
+    const preview = await tilesPreview(
+      {
+        store: () => t.layout,
+        portals: () => known,
+        views: (p) => ({ name: p, views: [{ id: 'line', label: 'Line' }] }),
+        publish: () => undefined,
+        log: silentLogger(),
+      },
+      // Passed in another order than the console draws them.
+      { tiles: [tile('zorb', 'line'), tile('lab', 'line')] },
+    )
+    expect(preview?.tiles.map((x) => [x.portal, x.mark])).toEqual([
+      ['lab', 'new'],
+      ['zorb', null],
+      ['blorp', 'removed'],
+    ])
   })
 
   it('answers the list before, and that list sent back restores it', async () => {

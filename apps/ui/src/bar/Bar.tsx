@@ -72,10 +72,23 @@ const ChatRead = z.object({
   plan: OpenPlan.nullable(),
 })
 const ChatReset = z.object({ cleared: z.boolean() })
+/** While a plan turn runs (#1070): the names of the portals its tools are in, nothing else. */
+const TurnNow = z.object({ running: z.boolean(), portals: z.array(z.string()) })
 
 export const PLACEHOLDER = 'Tell Silas about your day, or type / for commands'
 export const NO_MATCH = 'No command matches. Type / to list them all.'
 export const OFFLINE = 'Offline'
+/** How often the row asks which portals a running turn is in. */
+export const PROGRESS_MS = 800
+
+/** The row's status while Silas works, from the portals' names only: "Silas is working: Meals…". */
+export function workingOn(portals: readonly string[]): string {
+  const last = portals.at(-1)
+  if (last === undefined) return 'Silas is working…'
+  const rest = portals.slice(0, -1)
+  return `Silas is working: ${rest.length === 0 ? last : `${rest.join(', ')} and ${last}`}…`
+}
+
 export const NEW_CHAT_ASK = 'Forget this chat and cancel the list that waits?'
 
 /** The row, in logical pixels (layout.rs `PROMPT_H`, bar.rs). */
@@ -205,6 +218,18 @@ export function Bar({ shell }: { shell: BarShell }) {
   const [picked, setPicked] = useState(0)
   const [shown, setShown] = useState<Shown | null>(null)
   const [busy, setBusy] = useState<Busy | null>(null)
+  /** The running Silas turn's own key, so one turn never shows another's portals. */
+  const [turn, setTurn] = useState(0)
+  // Asked while a Silas turn runs, and never again after it: only portals' names come back.
+  const progress = useQuery({
+    queryKey: ['bar', 'progress', turn],
+    queryFn: ({ signal }) =>
+      client.request('GET', '/v1/commands/plan/progress', TurnNow, { signal }),
+    enabled: busy === 'silas',
+    refetchInterval: PROGRESS_MS,
+    gcTime: 0,
+    retry: false,
+  })
   /** Escape hid the list: it stays hidden until the line changes. */
   const [hidden, setHidden] = useState(false)
   const [fieldH, setFieldH] = useState(FIELD_MIN)
@@ -386,6 +411,7 @@ export function Bar({ shell }: { shell: BarShell }) {
     setChatError(null)
     setConfirmNew(false)
     setEntries((now) => [...now, { key: mine, kind: 'owner', text }])
+    setTurn(mine)
     setBusy('silas')
     try {
       const a = await client.request('POST', '/v1/commands/plan', PlanAnswer, { body: { text } })
@@ -521,7 +547,7 @@ export function Bar({ shell }: { shell: BarShell }) {
   const status = offline
     ? OFFLINE
     : busy === 'silas'
-      ? 'Silas is working…'
+      ? workingOn(progress.data?.running === true ? progress.data.portals : [])
       : busy === 'command'
         ? 'Working…'
         : null

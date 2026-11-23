@@ -43,6 +43,16 @@ export const ONE_MASTER_CHARS = 1_200
 export const TODAY_CHARS = 1_600
 export const ONE_TODAY_CHARS = 400
 
+/**
+ * The limits for the portals a plan turn names (#995): each part may take the turn's whole
+ * `total`, never a share of it or the one-portal limit, so what the message is about goes in
+ * full. A bound all the same, should a portal give far more than it may.
+ */
+export const wholeLimits = (total: number, parts: number): { one: number; total: number } => ({
+  one: total,
+  total: total * Math.max(parts, 1),
+})
+
 /** The owner's values for one portal's master. Only what the owner set is stored. */
 export interface MasterValues {
   wants: Record<string, unknown>
@@ -820,6 +830,8 @@ export async function todayPart(
   statuses: ReadonlyMap<string, PortalStatus> = new Map(),
   /** The daily summary's lines (#108); without them, today's lines are asked for now. */
   lines?: DayLines,
+  /** The portals a plan turn names (#995): each part whole, within `wholeLimits`. */
+  whole = false,
 ): Promise<string | null> {
   const parts = await Promise.all(
     plugins.map(async (p) => {
@@ -866,7 +878,10 @@ export async function todayPart(
   )
   const kept = parts.filter((x): x is { id: string; text: string } => x !== null)
   if (kept.length === 0) return null
-  const fitted = fit(kept, { one: ONE_TODAY_CHARS, total: TODAY_CHARS }, deps.log, 'today part')
+  const limits = whole
+    ? wholeLimits(TODAY_CHARS, kept.length)
+    : { one: ONE_TODAY_CHARS, total: TODAY_CHARS }
+  const fitted = fit(kept, limits, deps.log, 'today part')
   const withPast = [...(lines?.past.values() ?? [])].some((d) => d.length > 0)
   const head = withPast
     ? '[Today in these portals, then their last days:]'

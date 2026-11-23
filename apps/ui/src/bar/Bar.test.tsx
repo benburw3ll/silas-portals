@@ -36,8 +36,10 @@ const COMMANDS: Command[] = [
 interface Mock {
   /** Core is away: every request fails before it is answered. */
   down?: boolean
-  /** What `/v1/commands/plan` answers; a Response to fail it. */
-  plan?: () => Response
+  /** What `/v1/commands/plan` answers; a Response to fail it, or one that waits. */
+  plan?: () => Response | Promise<Response>
+  /** What `/v1/commands/plan/progress` answers while a turn runs. */
+  progress?: { running: boolean; portals: string[] }
   /** What core remembers of the desktop chat: its turns and its open plan. */
   chat?: { turns: { who: string; at: string; text: string }[]; plan: unknown }
   /** What a plan's run answers. */
@@ -57,6 +59,9 @@ function mockCore(mock: Mock = {}) {
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
     if (path === '/v1/commands') return Promise.resolve(json({ commands: COMMANDS }))
     // The chat's read when the window opens: what core remembers, by default nothing.
+    if (path === '/v1/commands/plan/progress') {
+      return Promise.resolve(json(mock.progress ?? { running: false, portals: [] }))
+    }
     if (path === '/v1/commands/chat') {
       return Promise.resolve(json(mock.chat ?? { turns: [], plan: null }))
     }
@@ -305,6 +310,27 @@ describe('the prompt', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Chat' }))
     expect(screen.getByText('Purple, mostly.')).toBeTruthy()
     expect(t.calls).toHaveLength(1)
+  })
+
+  it('names the portals Silas is reading while the turn runs, then shows the answer (#1070)', async () => {
+    let answer: (r: Response) => void = () => undefined
+    const t = show({
+      plan: () => new Promise<Response>((done) => (answer = done)),
+      progress: { running: true, portals: ['Example Portal', 'Example Lab'] },
+    })
+    type(t.field, 'how bright was it')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    expect(screen.getByRole('status').textContent).toBe('Silas is working…')
+    await waitFor(() => {
+      expect(screen.getByRole('status').textContent).toBe(
+        'Silas is working: Example Portal and Example Lab…',
+      )
+    })
+    answer(json({ text: 'Purple, mostly.', usd: 0.0021, plan: null }))
+    expect(await screen.findByText('Purple, mostly.')).toBeTruthy()
+    expect(screen.queryByRole('status')).toBeNull()
+    // The progress reads are never part of what the row sent.
+    expect(t.calls).toEqual([{ path: '/v1/commands/plan', body: { text: 'how bright was it' } }])
   })
 
   it('grows from one line to six, then scrolls, and asks its window for the room', () => {

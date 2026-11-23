@@ -89,6 +89,11 @@ export interface ToolGroup {
    * none of its tools is offered, and the prompt names the step in their place.
    */
   setup?: string
+  /**
+   * A plan turn that names other portals (#995): this one carries its write tools only, and the
+   * prompt says its read tools aren't attached to this message.
+   */
+  readsOff?: boolean
 }
 
 /** The coach's rules (#144); {owner} is the owner's name. */
@@ -363,10 +368,10 @@ export function withStatuses(
  * coach across the portals, each reached only through its tools), every portal's line in the
  * groups' order, the built-in rules, then what the owner wrote (the voice and their own rules,
  * framed so neither overrides the rules), the about-me and the rendered masters (ADR-0025). A
- * portal whose tools aren't `attached` (#140) names none and says so, and one that needs setup
- * (#206) names its step instead. It never names a door, and nothing in it changes from one
- * message to the next, so the cached prefix holds: only a setting or a portal's setup state
- * changes it.
+ * portal whose tools aren't `attached` (#140) names none and says so, one whose reads are off
+ * (`readsOff`, #995) says that, and one that needs setup (#206) names its step instead. It never
+ * names a door, and nothing in it changes from one message to the next, so the cached prefix
+ * holds: only a setting, a portal's setup state or a plan turn's named portals changes it.
  */
 export function buildSystem(
   groups: readonly ToolGroup[],
@@ -387,8 +392,10 @@ export function buildSystem(
     // One line in place of the tool names: the step is one line of at most 140 characters.
     if (g.setup !== undefined) return [`- ${g.name}: ${g.about} (${NEEDS_SETUP}: ${g.setup})`]
     if (toolless) return [`- ${g.name}: ${g.about} (${NO_TOOLS})`]
+    // A plan turn's portal the message doesn't name (#995): its writes, and its reads marked off.
+    const reads = g.readsOff === true ? ` (read ${NOT_ATTACHED})` : ''
     return isAttached(g.key, attached)
-      ? [`- ${g.name}: ${g.about}: ${names.join(', ')}`]
+      ? [`- ${g.name}: ${g.about}: ${names.join(', ')}${reads}`]
       : [`- ${g.name}: ${g.about} (${NOT_ATTACHED})`]
   }
   const portals = groups.filter((g) => g.key !== ASSISTANT_PLUGIN).flatMap(lineOf)

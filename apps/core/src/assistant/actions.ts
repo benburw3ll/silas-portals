@@ -709,9 +709,13 @@ export class AssistantActions implements ActionSource {
     const ask = implement(askAction, ({ text, model }, ctx) =>
       assistant().ask('hub', HUB_CHAT, text, ctx.signal, model === undefined ? {} : { model }),
     )
-    const plan = implement(planAction, ({ text }, ctx) =>
-      assistant().ask('desktop', DESKTOP_CHAT, text, ctx.signal, { plan: true }),
-    )
+    // The prompt's row reads which portals the turn is in while it waits (#1070).
+    const plan = implement(planAction, ({ text }, ctx) => {
+      const silas = assistant()
+      return silas.planTurn.watch((onProgress) =>
+        silas.ask('desktop', DESKTOP_CHAT, text, ctx.signal, { plan: true, onProgress }),
+      )
+    })
     // Only a plan turn answers it, for its own chat: any other call has no list to change.
     const planEdit = implement(planEditAction, () => {
       throw new ActionError('not_in_a_plan_turn', 'Only Silas, inside a turn that plans.', 409)

@@ -741,6 +741,7 @@ describe('Telegram in a running core', () => {
       'think',
       'hold',
       'rules',
+      'proposals',
       'day',
       'automations',
       'finding',

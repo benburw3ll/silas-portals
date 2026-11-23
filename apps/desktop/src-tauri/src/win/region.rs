@@ -4,8 +4,8 @@
 // physical pixels from the window's top-left. Call from the thread that owns the window.
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, DeleteObject, GetWindowRgn, GetWindowRgnBox, HRGN, PtInRegion,
-    RGN_ERROR, RGN_OR, SetWindowRgn,
+    CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetWindowRgn, GetWindowRgnBox,
+    HRGN, PtInRegion, RGN_ERROR, RGN_OR, SetWindowRgn,
 };
 
 use super::{Hwnd, h};
@@ -13,6 +13,12 @@ use crate::layout::scene::Shape;
 
 /// Gives the window the union of the shapes as its region. Whether it was set.
 pub fn set(hwnd: Hwnd, shapes: &[Shape]) -> bool {
+    set_rounded(hwnd, shapes, 0)
+}
+
+/// As `set`, each shape with its corners rounded by `radius` physical px (the prompt's plates,
+/// #993, which have the console strip's corners); 0 is square.
+pub fn set_rounded(hwnd: Hwnd, shapes: &[Shape], radius: i32) -> bool {
     // SAFETY: plain GDI calls on regions this function owns until SetWindowRgn takes the union.
     unsafe {
         let union: HRGN = CreateRectRgn(0, 0, 0, 0);
@@ -21,7 +27,20 @@ pub fn set(hwnd: Hwnd, shapes: &[Shape]) -> bool {
         }
         for shape in shapes {
             let Shape::Rect(r) = shape;
-            let part = CreateRectRgn(r.x, r.y, r.x + r.width, r.y + r.height);
+            let part = if radius > 0 {
+                // A round rect's region leaves out its right and bottom edges: one more each way.
+                // The ellipse's size is the corner's diameter.
+                CreateRoundRectRgn(
+                    r.x,
+                    r.y,
+                    r.x + r.width + 1,
+                    r.y + r.height + 1,
+                    radius * 2,
+                    radius * 2,
+                )
+            } else {
+                CreateRectRgn(r.x, r.y, r.x + r.width, r.y + r.height)
+            };
             if !part.is_null() {
                 CombineRgn(union, union, part, RGN_OR);
                 DeleteObject(part);
