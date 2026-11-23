@@ -122,6 +122,7 @@ fn wait_served(label: &str, page: Served) -> bool {
 fn finding_check(app: &AppHandle, user_app: Hwnd) -> Value {
     scene::close_focus_view(app);
     sleep(Duration::from_millis(500));
+    let prompt = finding_prompt_check(app);
     let expected = expected_area(app);
     let opened = finding::open(app);
     let shown = wait_box(app, true);
@@ -138,20 +139,9 @@ fn finding_check(app: &AppHandle, user_app: Hwnd) -> Value {
     // The box shows now: a capture taken now must still not hold it.
     let again = finding::take(app);
     let again = again.png.as_deref().and_then(decode_png);
-    let in_box = |c: &capture::Canvas, a: Rect, b: Rect| -> Vec<u8> {
-        let (x0, y0) = ((b.x - a.x).max(0) as u32, (b.y - a.y).max(0) as u32);
-        let x1 = ((b.x - a.x + b.width).max(0) as u32).min(c.width);
-        let y1 = ((b.y - a.y + b.height).max(0) as u32).min(c.height);
-        (y0..y1)
-            .flat_map(|y| {
-                let at = ((y * c.width + x0) * 4) as usize;
-                c.rgba[at..at + ((x1.saturating_sub(x0)) * 4) as usize].to_vec()
-            })
-            .collect()
-    };
     let box_out = match (area, box_rect, &canvas, &again) {
         (Some(a), Some(b), Some(first), Some(second)) => {
-            in_box(first, a, b) == in_box(second, a, b)
+            pixels_in(first, a, b) == pixels_in(second, a, b)
         }
         _ => false,
     };
@@ -189,7 +179,8 @@ fn finding_check(app: &AppHandle, user_app: Hwnd) -> Value {
     json!({
         "ok": opened.is_ok() && shown.is_some() && size_ok && shows && box_out && refused
             && saved_ok && closed_on_save && dropped_on_save && reopened && closed_on_hotkey
-            && dropped_on_hotkey,
+            && dropped_on_hotkey && prompt["ok"] == true,
+        "prompt": prompt,
         "openError": opened.err(),
         "area": area.map(|a| [a.x, a.y, a.width, a.height]),
         "gateWorkArea": expected.map(|a| [a.x, a.y, a.width, a.height]),
@@ -209,6 +200,64 @@ fn finding_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "captureDroppedOnHotkey": dropped_on_hotkey,
         "focusBackToTheApp": focus_back,
     })
+}
+
+/// The prompt in a finding's capture (#1044): as the row, its rect is drawn in the capture; grown
+/// (`Prompt (312)`), what it has open is drawn too, so the capture differs inside the grown
+/// window's rect from the one taken with the row. Back to the row after.
+fn finding_prompt_check(app: &AppHandle) -> Value {
+    let Some(w) = app.get_webview_window(BAR) else {
+        return json!({ "ok": false, "error": "no prompt window" });
+    };
+    let h = hwnd(&w);
+    let title = |t: &str| {
+        let _ = w.eval(format!("document.title = '{t}'"));
+    };
+    let row = rect_of(h);
+    let as_row = finding::take(app);
+    let row_canvas = as_row.png.as_deref().and_then(decode_png);
+    let shows_row = match (as_row.area, row, &row_canvas) {
+        (Some(a), Some(r), Some(c)) => pixels_in(c, a, r).chunks(4).any(|p| p[3] != 0),
+        _ => false,
+    };
+    title("Prompt (312)");
+    let grew = wait_until(|| {
+        rect_of(h)
+            .zip(row)
+            .is_some_and(|(g, r)| g.height > r.height)
+    });
+    sleep(Duration::from_millis(500));
+    let tall = rect_of(h);
+    let as_grown = finding::take(app);
+    let grown_canvas = as_grown.png.as_deref().and_then(decode_png);
+    let differs = match (as_row.area, tall, &row_canvas, &grown_canvas) {
+        (Some(a), Some(t), Some(before), Some(after)) => {
+            as_grown.area == Some(a) && pixels_in(before, a, t) != pixels_in(after, a, t)
+        }
+        _ => false,
+    };
+    title("Prompt");
+    let back = wait_until(|| rect_of(h).zip(row).is_some_and(|(g, r)| near(g, r)));
+    json!({
+        "ok": shows_row && grew && differs && back,
+        "rowInTheCapture": shows_row,
+        "grown": grew,
+        "grownDiffersInsideItsRect": differs,
+        "backToTheRow": back,
+    })
+}
+
+/// The RGBA bytes of `canvas` (which covers `area`) inside `r`, row by row.
+fn pixels_in(c: &capture::Canvas, area: Rect, r: Rect) -> Vec<u8> {
+    let (x0, y0) = ((r.x - area.x).max(0) as u32, (r.y - area.y).max(0) as u32);
+    let x1 = ((r.x - area.x + r.width).max(0) as u32).min(c.width);
+    let y1 = ((r.y - area.y + r.height).max(0) as u32).min(c.height);
+    (y0..y1)
+        .flat_map(|y| {
+            let at = ((y * c.width + x0) * 4) as usize;
+            c.rgba[at..at + ((x1.saturating_sub(x0)) * 4) as usize].to_vec()
+        })
+        .collect()
 }
 
 /// The box once it shows (`open`), or None once it is gone from the app (`!open`); waits up to
