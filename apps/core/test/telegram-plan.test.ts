@@ -245,6 +245,60 @@ describe('a waiting list in words (#1117)', () => {
   })
 })
 
+describe('a message runs every change it names (ADR-0056, #1118)', () => {
+  const tick = (item: string) => use('zorb.tick', { item })
+
+  it('runs three ticks the message names, with no list', async () => {
+    const d = await door(
+      script({ content: [tick('Food A'), tick('Food B'), tick('Food C')] }, { text: 'All three.' }),
+    )
+    await d.send(message('Tick Food A, Food B and Food C.'))
+    expect(set).toEqual([{ item: 'Food A' }, { item: 'Food B' }, { item: 'Food C' }])
+    expect(d.texts()).toEqual(['All three.'])
+    expect(await d.t.plans.open(PHONE)).toBeNull()
+  })
+
+  it('holds a tick the message did not name, and lists it beside what ran', async () => {
+    const d = await door(
+      script({ content: [tick('Food A'), tick('Food B'), tick('Food C')] }, { text: 'Two ran.' }),
+    )
+    await d.send(message('Tick Food A and Food B.'))
+    expect(set).toEqual([{ item: 'Food A' }, { item: 'Food B' }])
+    const plan = await d.plan()
+    expect(plan.items.map((i) => [i.input, i.done])).toEqual([
+      [{ item: 'Food A' }, true],
+      [{ item: 'Food B' }, true],
+      [{ item: 'Food C' }, undefined],
+    ])
+    // Silas is told why, in core's rule, so it can say it.
+    const told = d.t.fakeAi.requests[1]?.messages.at(-1)
+      ?.content as Anthropic.ToolResultBlockParam[]
+    expect(JSON.parse(told[2]?.content as string)).toMatchObject({
+      held: true,
+      reason: expect.stringContaining("doesn't name this one") as unknown,
+    })
+  })
+
+  it('still holds every change of a /hold message and of a late one, named or not', async () => {
+    const d = await door(
+      script(
+        { content: [tick('Food A'), tick('Food B')] },
+        { text: 'Both wait.' },
+        { content: [tick('Food C'), tick('Food D')] },
+        { text: 'They wait for your OK.' },
+      ),
+    )
+    await d.send(message('/hold Tick Food A and Food B.'))
+    expect(set).toEqual([])
+    expect((await d.plan()).items).toHaveLength(2)
+    const plan = await d.plan()
+    await d.send(press(`wc:${String(plan.id)}:cancel`, plan.msg))
+    await d.send(message('Tick Food C and Food D.', Date.now() - 3 * 60 * 60_000))
+    expect(set).toEqual([])
+    expect(await d.t.plans.open(PHONE)).toBeNull()
+  })
+})
+
 describe('Telegram plans first (#1002)', () => {
   it('holds every change of a /hold message and sends one list with Save and Cancel', async () => {
     const d = await door(
@@ -329,7 +383,7 @@ describe('Telegram plans first (#1002)', () => {
     expect(JSON.parse(told[0]?.content as string)).toEqual({ ok: true })
     expect(JSON.parse(told[1]?.content as string)).toMatchObject({
       held: true,
-      reason: expect.stringMatching(/^this message asks for more than one change/) as unknown,
+      reason: expect.stringMatching(/^this change is held: in Telegram/) as unknown,
     })
 
     // "Leave out 2": while a plan waits the message is a plan turn, and the list is edited in

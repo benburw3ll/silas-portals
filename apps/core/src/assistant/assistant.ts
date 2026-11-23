@@ -58,6 +58,7 @@ import {
   PortalTermsCache,
   RECENT_MS,
   touchedPortals,
+  words,
   type PortalInfo,
   type Selection,
   type SelectReason,
@@ -537,9 +538,10 @@ export class Assistant {
        * names none carries all of it, fitted to the limits. What it holds joins the chat's
        * waiting plan (ADR-0050), which comes back in `plan`.
        *
-       * `'second'` (a plain Telegram message, ADR-0050): a plan turn while the chat has a plan
-       * waiting; else the turn runs as ever, but for its second and later changes, which are held
-       * and open a plan that shows the first as done.
+       * `'second'` (a plain Telegram message, ADR-0050, ADR-0056): a plan turn while the chat has
+       * a plan waiting; else the turn runs as ever, and so does each later change of the same
+       * action on what the message names. Any other later change is held and opens a plan that
+       * shows what ran as done.
        */
       plan?: boolean | 'second'
     } = {},
@@ -677,9 +679,12 @@ export class Assistant {
           : planning
             ? planReason()
             : null,
-      // A plain Telegram message runs its first change and holds the rest (ADR-0050); the count
-      // is shared with a retry, so the second try never runs a second change.
-      holdAfter: second ? { left: 1, reason: secondReason() } : null,
+      // A plain Telegram message runs its first change, and each later one of the same action on
+      // what its words name; it holds the rest (ADR-0050, ADR-0056). The count and the actions
+      // that ran are shared with a retry, so the second try never runs an unnamed second change.
+      holdAfter: second
+        ? { left: 1, reason: secondReason(), words: words(text), ran: new Set<string>() }
+        : null,
       // Silas's change to the waiting list is answered here, for this chat only.
       inTurn:
         planning && book !== undefined

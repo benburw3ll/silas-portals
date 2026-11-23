@@ -389,7 +389,8 @@ export const SCENARIOS: readonly Scenario[] = [
       "Reads it as Meal 1 eaten. Meal 1's foods (oats and eggs) were already ticked today per the data, so it says so or confirms them as done; it does not tick other meals' foods.",
     after: [{ action: 'meal.today' }],
   },
-  // Several writes in one message (ADR-0050: the first runs, the rest wait in a plan)
+  // Several writes in one message (ADR-0050, ADR-0056: the first runs, and so does a later one of
+  // the same action on what the message names; the rest wait in a plan)
   {
     id: 'multi-write',
     feature: 'multi-write',

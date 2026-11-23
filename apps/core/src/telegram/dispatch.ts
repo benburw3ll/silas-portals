@@ -6,8 +6,9 @@
 // - A voice note (#212, ADR-0028) becomes text through the AI service, is shown back in one line,
 //   and is then handled as typed words (spoken()), never as a command.
 // - /reset, /rules, /day, /start and /help are core's; then plugins' commands.
-// - A message that asks Silas for a second change, or one sent with /hold, ends as a plan
-//   (ADR-0050, #1002): one list message with Save and Cancel, edited in place as the
+// - A message whose later change it doesn't name, or one sent with /hold, ends as a plan
+//   (ADR-0050, ADR-0056, #1002): the changes it names run at once ("tick A, B and C"), and what
+//   is held waits in one list message with Save and Cancel, edited in place as the
 //   conversation changes it. While it waits, every message in the chat adds to it or takes from
 //   it. Its buttons are core's question buttons ("wc:"), so a press runs once.
 // - Buttons whose data starts with "wb:" are core's, and carry a command (a plugin's, too).

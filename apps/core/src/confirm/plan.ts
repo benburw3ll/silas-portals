@@ -187,7 +187,7 @@ export interface PlanOwn {
  * number at any depth but an op's name (`op`), which the line's verb says. Booleans and nulls say
  * nothing on their own.
  */
-const inputValues = (input: unknown, key = ''): string[] => {
+export const inputValues = (input: unknown, key = ''): string[] => {
   if (typeof input === 'string') return key === 'op' ? [] : [input]
   if (typeof input === 'number') return [String(input)]
   if (Array.isArray(input)) return input.flatMap((v) => inputValues(v))
