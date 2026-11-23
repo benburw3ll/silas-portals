@@ -472,9 +472,11 @@ export default function Widget() {
     .map((nudge) => ({ at: Date.parse(nudge.nextStart ?? ''), nudge }))
     .filter((n) => n.at > now.getTime())
     .sort((a, b) => a.at - b.at)[0]
+  // The rules' own 24-hour form on any screen (#1074): "Next at 09:00", "Red since 21:14".
   const clock = new Intl.DateTimeFormat(undefined, {
-    hour: 'numeric',
+    hour: '2-digit',
     minute: '2-digit',
+    hourCycle: 'h23',
     timeZone: owner?.timeZone,
   })
   // The goal the alarm names, whose rule shows as chips under it.

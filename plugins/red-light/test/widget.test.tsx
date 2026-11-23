@@ -149,6 +149,39 @@ describe('the Red Light widget', () => {
     )
   })
 
+  it('writes the alarm’s cap lines in the rules’ 24-hour form on a 12-hour screen (#1074)', async () => {
+    // A screen whose own locale writes 12-hour times: undefined resolves to en-US.
+    const Real = Intl.DateTimeFormat
+    class TwelveHour extends Real {
+      constructor(locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions) {
+        super(locales ?? 'en-US', options)
+      }
+    }
+    Intl.DateTimeFormat = TwelveHour as typeof Intl.DateTimeFormat
+    try {
+      expect(
+        new Intl.DateTimeFormat(undefined, { hour: 'numeric', timeZone: 'UTC' }).format(NOW),
+      ).toBe('12 PM')
+      // Nothing red, an invented rule due at 09:00 on the owner's clock (UTC on MockCore).
+      vi.setSystemTime(new Date('2026-11-19T08:00:00.000Z'))
+      const due = { ...nudge('example-portal', 'Zorb', 'Example Portal'), time: '09:00' }
+      const next = { ...due, nextStart: '2026-11-19T09:00:00.000Z' }
+      const first = show(() => base(), [next])
+      await waitFor(() => {
+        expect(first.view.container.querySelector('[data-next]')?.textContent).toBe('Next at 09:00')
+      })
+      cleanup()
+      client?.close()
+      // The same rule red since 21:14.
+      vi.setSystemTime(new Date('2026-11-19T21:30:00.000Z'))
+      const red = { ...RED, since: '2026-11-19T21:14:00.000Z' }
+      show(() => base({ red }), [due])
+      expect(await screen.findByText('Red since 21:14')).toBeTruthy()
+    } finally {
+      Intl.DateTimeFormat = Real
+    }
+  })
+
   it('shows the last 14 days from the score, and the score as one line that opens the panels', async () => {
     const { view, mock } = show(() => base())
     await screen.findByText('Last 14 days')
