@@ -6,7 +6,7 @@
 // the call names, a person with every note, detail and gift idea, a circle with its people's places.
 // Logs carry ids and counts, never a name, a how-met, a note or a detail.
 import { ActionError, type PluginContext } from '@silas/sdk'
-import { and, asc, desc, eq, isNull, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, isNull, sql, type SQL } from 'drizzle-orm'
 import { randomUUIDv7 } from 'node:crypto'
 import {
   added,
@@ -606,6 +606,12 @@ export async function deleteNote(ctx: PluginContext, noteId: string): Promise<bo
     .returning({ id: notes.id, personId: notes.personId })
   const [note] = gone
   if (note === undefined) return false
+  // Ideas worked out ahead from the notes may hold the deleted note's words: empty them from
+  // today on, so the birthday text says "Ask Silas" instead, with no new AI call.
+  await ctx.db
+    .update(giftIdeas)
+    .set({ ideas: '[]', updatedAt: ctx.now().toISOString() })
+    .where(and(eq(giftIdeas.personId, note.personId), gte(giftIdeas.day, ctx.dayOf())))
   ctx.log.info({ person: note.personId, note: note.id }, 'note deleted')
   changed(ctx)
   return true

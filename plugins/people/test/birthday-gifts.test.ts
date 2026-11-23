@@ -5,7 +5,7 @@ import { ActionError, MAX_NUDGE_TEXT_CHARS, type PluginContext, type PluginDb } 
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { add } from '../contract.ts'
+import { add, get, removeNote } from '../contract.ts'
 import plugin from '../server/index.ts'
 import { birthdayGiftsJob } from '../server/gifts.ts'
 import { ASK_SILAS, BIRTHDAYS_NUDGE } from '../server/remind.ts'
@@ -59,6 +59,23 @@ describe('the birthday text’s gift ideas', () => {
         FOOT,
       ].join('\n'),
     )
+  })
+
+  it('a deleted note takes the ideas worked out from it out of the text, with no new call', async () => {
+    const { ctx } = at(`${DAY}T07:00:00.000Z`)
+    const person = await run(
+      add,
+      { name: 'Person D', birthday: { month: 6, day: 22 }, note: 'Collects vinyl' },
+      ctx,
+    )
+    await jobAt(`${DAY}T07:05:00.000Z`, { json: ideas('A record cleaning kit') })
+    expect(await textOn(DAY, ctx)).toContain('Gift ideas: A record cleaning kit')
+
+    const card = await run(get, { id: person.id }, ctx)
+    await run(removeNote, { noteId: card.notes[0]?.id ?? '' }, ctx)
+    const after = await jobAt(`${DAY}T08:05:00.000Z`, { json: ideas('Something else') })
+    expect(after.asked).toEqual([])
+    expect(await textOn(DAY, ctx)).not.toContain('record')
   })
 
   it('five people ahead make three calls at most, and the text stays within its limit', async () => {
