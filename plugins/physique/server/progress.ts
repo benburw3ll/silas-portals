@@ -15,7 +15,7 @@ import {
   type ProgressWeekT,
 } from '../contract.ts'
 import { signed, signedPerWeek } from '../format.ts'
-import { photosOf, type Entry } from './files.ts'
+import { kindOf, photosOf, type Entry } from './files.ts'
 import { checkins, progressReads, settings } from './schema.ts'
 
 export type Unit = 'kg' | 'lb'
@@ -318,10 +318,16 @@ export async function progressAuto(ctx: PluginContext): Promise<boolean> {
   return s?.progressAuto ?? true
 }
 
-/** Every check-in, as the weeks read them, by index (oldest first in the table). */
+/**
+ * Every check-in, as the weeks read them, by index (oldest first in the table). A candid photo
+ * (#682) is left out: it is never the week's check-in nor offered to the weekly read.
+ */
 export async function progressCheckins(ctx: PluginContext): Promise<ProgressCheckin[]> {
   const rows = await ctx.db.select().from(checkins).orderBy(asc(checkins.ord))
-  return rows.map((r) => checkinOf(JSON.parse(r.data) as Entry, r.ord))
+  return rows.flatMap((r) => {
+    const entry = JSON.parse(r.data) as Entry
+    return kindOf(entry) === 'checkin' ? [checkinOf(entry, r.ord)] : []
+  })
 }
 
 /** physique.progress as of the owner's day `asOf`, from the tables and Weight's history. */

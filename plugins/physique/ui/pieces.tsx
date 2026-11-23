@@ -89,6 +89,44 @@ export function Fold(props: { title: string; open?: boolean; children: ReactNode
 }
 
 /**
+ * The width of the box `watch` is given, from its own layout, and whether it is at least `from`
+ * wide (#1075, as Hue's studio measures its body). Once wide it stays wide down to 24 px under
+ * `from`, so a scroll bar coming and going can't flip the body back and forth. 0 and narrow until
+ * measured: a test DOM without a ResizeObserver stays narrow.
+ */
+export function useBox(
+  from: number,
+): [{ width: number; wide: boolean }, (el: HTMLElement | null) => void] {
+  const [box, setBox] = useState({ width: 0, wide: false })
+  const observer = useRef<ResizeObserver | null>(null)
+  // One function for the box's life, so the observer isn't made again on every render.
+  const watch = useCallback(
+    (el: HTMLElement | null) => {
+      observer.current?.disconnect()
+      observer.current = null
+      if (el === null || typeof ResizeObserver === 'undefined') return
+      const fit = (w: number) => {
+        if (w <= 0) return
+        const width = Math.floor(w)
+        setBox((b) => {
+          const wide = width >= (b.wide ? from - 24 : from)
+          return b.width === width && b.wide === wide ? b : { width, wide }
+        })
+      }
+      // Measured once before the first paint, then on every change.
+      fit(el.getBoundingClientRect().width)
+      const o = new ResizeObserver(([entry]) => {
+        fit(entry?.contentRect.width ?? 0)
+      })
+      o.observe(el)
+      observer.current = o
+    },
+    [from],
+  )
+  return [box, watch]
+}
+
+/**
  * A box that tells its child how wide it is, from its own layout, so a chart fits the narrow pane
  * and the wide hub page alike. `fallback` until measured: a test DOM without a ResizeObserver
  * keeps it.

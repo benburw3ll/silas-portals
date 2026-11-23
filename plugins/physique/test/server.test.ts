@@ -100,7 +100,13 @@ async function seed(db: PluginDb, blobs: Map<string, Uint8Array>) {
   return { checkins: checkinList, photos, inspo }
 }
 
-function setup(opts: { unit?: 'kg' | 'lb'; json?: (r: AiRequest) => unknown } = {}) {
+function setup(
+  opts: {
+    unit?: 'kg' | 'lb'
+    json?: (r: AiRequest) => unknown
+    wants?: Record<string, unknown>
+  } = {},
+) {
   const plugin = physiquePlugin()
   const db = testDb(plugin.migrations)
   const exported = new Map<string, Uint8Array>()
@@ -122,6 +128,7 @@ function setup(opts: { unit?: 'kg' | 'lb'; json?: (r: AiRequest) => unknown } = 
         units: { weight: opts.unit ?? 'lb', length: 'cm', temperature: 'c' },
       },
       ...(opts.json === undefined ? {} : { json: opts.json }),
+      ...(opts.wants === undefined ? {} : { wants: opts.wants }),
     })
     return last
   }
@@ -213,7 +220,7 @@ describe('check-ins and inspiration', () => {
         { original: b64(original), view: b64(view), thumb: b64(thumb), fileName: 'C:\\x\\p.jpg' },
       ],
     })
-    expect(out).toEqual({ index: 0, photos: 1 })
+    expect(out).toEqual({ index: 0, photos: 1, kind: 'checkin' })
     expect(c.emitted.map((e) => e.topic)).toEqual(['physique.updated', 'physique.checkedIn'])
     expect(c.emitted[1]?.payload).toEqual({
       index: 0,
@@ -244,6 +251,7 @@ describe('check-ins and inspiration', () => {
       {
         date: '2026-03-05',
         saved_at: '2026-03-05T15:00:00.000+01:00',
+        kind: 'checkin',
         weight: 181.4,
         note: 'synthetic',
         photos: ['20260305-150000-1.jpg'],
@@ -443,7 +451,9 @@ describe('a photo from a door (#211, #677)', () => {
     const note = await s.handler.claim(s.sent('this is my weekly  Check In', data), ctx)
     expect(note).toBe('this is my weekly Check In')
     const reply = await s.handler.run(note ?? '', s.sent('this is my weekly Check In', data), ctx)
-    expect(reply.text).toMatch(/^Photo 1 of a new check-in for today/)
+    expect(reply.text).toMatch(
+      /^Saved as this week's check-in. Photo 1 of a new check-in for today/,
+    )
     const d = await s.dash()
     expect(d.checkins[0]).toMatchObject({
       note: 'this is my weekly Check In',
@@ -459,7 +469,9 @@ describe('a photo from a door (#211, #677)', () => {
     const note = await s.handler.claim(s.sent('Physique  synthetic note', data), ctx)
     expect(note).toBe('synthetic note')
     const reply = await s.handler.run(note ?? '', s.sent('Physique  synthetic note', data), ctx)
-    expect(reply.text).toMatch(/^Photo 1 of a new check-in for today \(up to 6 are judged\)/)
+    expect(reply.text).toMatch(
+      /^Saved as this week's check-in. Photo 1 of a new check-in for today \(up to 6 are judged\)/,
+    )
     const d = await s.dash()
     expect(d.checkins[0]).toMatchObject({
       note: 'synthetic note',
@@ -477,9 +489,13 @@ describe('a photo from a door (#211, #677)', () => {
       // Late the same day, in the owner's zone (23:00 in Madrid).
       await s.send('physique', new Date(NOW.getTime() + 8 * 60 * MINUTE)),
     ]
-    expect(sent[0]?.text).toMatch(/^Photo 1 of a new check-in for today/)
-    expect(sent[1]?.text).toMatch(/^Photo 2 in today's check-in \(up to 6 are judged\)\. Open/)
-    expect(sent[2]?.text).toMatch(/^Photo 3 in today's check-in/)
+    expect(sent[0]?.text).toMatch(
+      /^Saved as this week's check-in. Photo 1 of a new check-in for today/,
+    )
+    expect(sent[1]?.text).toMatch(
+      /^Saved as this week's check-in. Photo 2 in today's check-in \(up to 6 are judged\)\. Open/,
+    )
+    expect(sent[2]?.text).toMatch(/^Saved as this week's check-in. Photo 3 in today's check-in/)
 
     const d = await s.dash()
     expect(d.checkins).toHaveLength(1)
@@ -502,17 +518,23 @@ describe('a photo from a door (#211, #677)', () => {
     const s = door({ json: () => reply({}) })
     await s.send('physique')
     const nextDay = await s.send('physique', NEXT_DAY)
-    expect(nextDay.text).toMatch(/^Photo 1 of a new check-in for today/)
+    expect(nextDay.text).toMatch(
+      /^Saved as this week's check-in. Photo 1 of a new check-in for today/,
+    )
     expect(nextDay.emitted.map((e) => e.topic)).toContain('physique.checkedIn')
 
     await s.call('physique.judge', { index: 1 })
     const afterJudge = await s.send('physique')
-    expect(afterJudge.text).toMatch(/^Photo 1 of a new check-in for today/)
+    expect(afterJudge.text).toMatch(
+      /^Saved as this week's check-in. Photo 1 of a new check-in for today/,
+    )
     expect(await s.photoCounts()).toEqual([1, 1, 1])
 
     for (let n = 2; n <= 6; n++) expect((await s.send('physique')).text).toContain(`Photo ${n} in`)
     const seventh = await s.send('physique')
-    expect(seventh.text).toMatch(/^Photo 1 of a new check-in for today: the last one has 6 photos/)
+    expect(seventh.text).toMatch(
+      /^Saved as this week's check-in. Photo 1 of a new check-in for today: the last one has 6 photos/,
+    )
     expect(await s.photoCounts()).toEqual([1, 1, 6, 1])
     // The judged check-in kept its one photo and its scores.
     const judged = (await s.dash()).checkins[1]
@@ -523,10 +545,94 @@ describe('a photo from a door (#211, #677)', () => {
   it('never joins a check-in from the widget', async () => {
     const s = door()
     await s.call('physique.addCheckin', { note: '', photos: [{ original: b64(jpeg()) }] })
-    expect((await s.send('physique')).text).toMatch(/^Photo 1 of a new check-in/)
+    expect((await s.send('physique')).text).toMatch(
+      /^Saved as this week's check-in. Photo 1 of a new check-in/,
+    )
     expect(await s.photoCounts()).toEqual([1, 1])
     const tool = (await s.call('physique.checkins')).out.checkins as Record<string, unknown>[]
     expect(tool[0]).not.toHaveProperty('via')
+  })
+
+  describe('a check-in, a candid photo and the appearance check (#682)', () => {
+    // NOW is a Thursday in the owner's zone; NEXT_DAY a Friday. The day is a synthetic setting.
+    const ON_THURSDAY = { wants: { checkInDay: 'thu' } }
+    const topics = (x: { emitted: { topic: string }[] }) => x.emitted.map((e) => e.topic)
+    const kinds = async (s: ReturnType<typeof door>) => (await s.dash()).checkins.map((c) => c.kind)
+
+    it('saves "physique" as a check-in on the check-in day and as candid on another', async () => {
+      const s = door(ON_THURSDAY)
+      const onDay = await s.send('physique')
+      expect(onDay.text).toMatch(/^Saved as this week's check-in\. /)
+      expect(topics(onDay)).toEqual(['physique.updated', 'physique.checkedIn'])
+      const offDay = await s.send('physique', NEXT_DAY)
+      expect(offDay.text).toMatch(/^Saved as a candid photo\. Photo 1 of a new candid entry/)
+      expect(topics(offDay)).toEqual(['physique.updated'])
+      expect(await kinds(s)).toEqual(['checkin', 'candid'])
+      expect((await s.dash()).todayKind).toBe('checkin')
+    })
+
+    it('takes "candid" and "check in" at their word on any day', async () => {
+      const s = door(ON_THURSDAY)
+      expect(await s.handler.claim(s.sent('candid'), s.make().ctx)).toBe('candid')
+      expect((await s.send('candid at lunch')).text).toMatch(/^Saved as a candid photo\./)
+      const friday = await s.send('my check in', NEXT_DAY)
+      expect(friday.text).toMatch(/^Saved as this week's check-in\./)
+      expect(topics(friday)).toContain('physique.checkedIn')
+      expect(await kinds(s)).toEqual(['candid', 'checkin'])
+    })
+
+    it('saves every "physique" photo as a check-in with no check-in day set', async () => {
+      const s = door()
+      expect(topics(await s.send('physique', NEXT_DAY))).toContain('physique.checkedIn')
+      expect(await kinds(s)).toEqual(['checkin'])
+    })
+
+    it('keeps the kinds apart on one day, and counts only the check-in as the week’s', async () => {
+      const s = door(ON_THURSDAY)
+      await s.send('physique')
+      await s.send('candid')
+      await s.send('candid')
+      await s.send('physique')
+      expect(await kinds(s)).toEqual(['checkin', 'candid'])
+      expect(await s.photoCounts()).toEqual([2, 2])
+      const progress = (await s.call('physique.progress')).out as {
+        weeks: { checkin: number | null; photos: number }[]
+      }
+      expect(progress.weeks[0]).toMatchObject({ checkin: 0, photos: 2 })
+    })
+
+    it('reads an entry saved before kinds as a check-in', async () => {
+      const s = setup()
+      await s.seed()
+      expect((await s.dash()).checkins.map((c) => c.kind)).toEqual([
+        'checkin',
+        'checkin',
+        'checkin',
+      ])
+      const tool = (await s.call('physique.checkins')).out.checkins as Record<string, unknown>[]
+      expect(tool.map((c) => c.kind)).toEqual(['checkin', 'checkin', 'checkin'])
+    })
+
+    it('saves the kind physique.addCheckin names, else the day’s', async () => {
+      const s = setup(ON_THURSDAY)
+      const photos = [{ original: b64(jpeg()) }]
+      const named = await s.call('physique.addCheckin', { photos, kind: 'candid' })
+      expect(named.out).toMatchObject({ kind: 'candid' })
+      expect(named.c.emitted.map((e) => e.topic)).toEqual(['physique.updated'])
+      const picked = await s.call('physique.addCheckin', { photos })
+      expect(picked.out).toMatchObject({ kind: 'checkin' })
+      expect(picked.c.emitted.map((e) => e.topic)).toContain('physique.checkedIn')
+      expect((await s.dash()).checkins.map((c) => c.kind)).toEqual(['candid', 'checkin'])
+    })
+
+    it('says a check-in or a candid photo in the daily line', async () => {
+      const s = door(ON_THURSDAY)
+      await s.send('candid')
+      const line = async () => await s.plugin.knows?.dailyLine('2026-03-05', s.make().ctx)
+      expect(await line()).toBe('Candid photo.')
+      await s.send('check in')
+      expect(await line()).toBe('Checked in. Candid photo.')
+    })
   })
 
   it('adds a note on a new line unless the note already ends with that line', () => {

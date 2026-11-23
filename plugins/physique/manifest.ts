@@ -48,6 +48,13 @@ export const manifest = defineManifest({
         .nullable()
         .default(null)
         .describe('Minutes to answer an appearance check (30 when unset)'),
+      // The weekly check-in's day (#682): a photo captioned only "physique" is the check-in on it
+      // and candid on any other day. Unset, every such photo is a check-in, as before.
+      checkInDay: z
+        .enum(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'])
+        .nullable()
+        .default(null)
+        .describe('Check-in day'),
     }),
   }),
 })
