@@ -37,6 +37,13 @@ export interface CommandReply {
    * under it. A text over Telegram's 1,024-character caption follows the photo as its own message.
    */
   photo?: CommandPhoto
+  /**
+   * A claimed photo's reply only (#1120): the owner's words to hand to Silas with the photo once
+   * this reply is sent, when its caption asked something the portal doesn't answer itself ("candid,
+   * what should I change"). Core then runs one assistant turn, under the AI caps; on any other
+   * reply it is ignored. Leave it out when the caption asked nothing, so no AI is spent.
+   */
+  ask?: string
 }
 
 export interface CommandDef {

@@ -29,6 +29,11 @@ export interface Reply {
   photo?: CommandPhoto
   /** What the owner's conversation keeps of it once it's sent (#208); nothing when absent. */
   note?: SentNote
+  /**
+   * A claimed photo's caption that asked Silas something (#1120): the door runs one assistant
+   * turn with the photo after this reply. Never sent itself.
+   */
+  ask?: string
 }
 
 export const esc = (s: string): string =>

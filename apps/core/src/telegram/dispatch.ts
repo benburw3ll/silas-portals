@@ -3,6 +3,8 @@
 //   goes to the assistant, as /ask does.
 // - A photo (#211) is fetched under a size cap and offered to the plugins' photo claims the same
 //   way; unclaimed, it goes to the assistant as an image, with "[photo] <caption>" as its words.
+//   A claimed one whose reply hands its caption on (#1120: "candid, what should I change") is
+//   answered by the assistant too, with the photo, after the portal's reply.
 // - A voice note (#212, ADR-0028) becomes text through the AI service, is shown back in one line,
 //   and is then handled as typed words (spoken()), never as a command.
 // - /reset, /rules, /day, /start and /help are core's; then plugins' commands.
@@ -674,7 +676,11 @@ export class TelegramDispatch {
     const t0 = performance.now()
     const name: LogName = { command: 'photo', via: 'photo' }
     const after: SentLater[] = []
-    const got: { bytes: number; claim: AlbumClaim | null } = { bytes: 0, claim: null }
+    const got: { bytes: number; claim: AlbumClaim | null; image: TurnImage | null } = {
+      bytes: 0,
+      claim: null,
+      image: null,
+    }
     let reply: Reply
     try {
       reply = await this.#photo(chat, sent, signal, name, late, after, got)
@@ -685,8 +691,12 @@ export class TelegramDispatch {
       return
     }
     album?.outcome(got.claim)
-    const held = got.claim !== null && album?.hold(reply) === true
-    const landed = held ? false : await this.#send(chat, reply)
+    // A claimed photo whose caption asked something (#1120): its portal saved it, and Silas
+    // answers after its reply. Only a claim's reply may ask, and never one that isn't a photo's.
+    const { ask, ...shown } = reply
+    const asks = got.claim !== null && got.image !== null && ask !== undefined ? ask : null
+    const held = got.claim !== null && album?.hold(shown) === true
+    const landed = held ? false : await this.#send(chat, shown)
     await this.#sendLater(chat, after)
     this.#log.info(
       {
@@ -694,6 +704,7 @@ export class TelegramDispatch {
         ok: true,
         sent: landed,
         ...(held ? { held } : {}),
+        ...(asks === null ? {} : { asks: true }),
         ms: Math.round(performance.now() - t0),
         bytes: got.bytes,
         inChars: sent.caption.length,
@@ -701,6 +712,39 @@ export class TelegramDispatch {
       },
       'telegram photo',
     )
+    if (asks !== null && got.image !== null) await this.#askToo(chat, asks, got.image, sent, signal)
+  }
+
+  /**
+   * One assistant turn with a claimed photo and the caption's question (#1120), after its portal's
+   * reply: an AI call under the caps like any question, and answered as one. Never throws.
+   */
+  async #askToo(
+    chat: number,
+    question: string,
+    image: TurnImage,
+    sent: SentPhoto,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const t0 = performance.now()
+    const name: LogName = { command: 'photo', via: 'photo' }
+    const after: SentLater[] = []
+    try {
+      const answer = await this.#ask(
+        chat,
+        photoNote(question),
+        signal,
+        sent.quoted,
+        false,
+        null,
+        after,
+        image,
+      )
+      await this.#send(chat, answer)
+      await this.#sendLater(chat, after)
+    } catch (err) {
+      await this.#failed(chat, name, err, t0, signal)
+    }
   }
 
   /**
@@ -787,7 +831,7 @@ export class TelegramDispatch {
     name: LogName,
     late: Late | null,
     after: SentLater[],
-    got: { bytes: number; claim: AlbumClaim | null },
+    got: { bytes: number; claim: AlbumClaim | null; image: TurnImage | null },
   ): Promise<Reply> {
     // A finding in the caption (#505) is saved as typed words, before anything is fetched: the
     // photo isn't kept, and no claim or Silas sees it.
@@ -824,6 +868,8 @@ export class TelegramDispatch {
       name.command = `/${claimed.command.def.command}`
       name.via = 'claim'
       got.claim = claimed
+      // Kept for a question its caption asks Silas too (#1120); this turn only.
+      got.image = { mediaType: photo.mediaType, data: photo.data }
       return await commands.runPhoto(claimed.command, claimed.arg, photo, signal)
     }
     // The caption may still be a portal's keyword or a command, as it was before photos were
