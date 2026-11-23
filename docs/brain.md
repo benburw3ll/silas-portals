@@ -1,0 +1,105 @@
+# How a message moves through Silas
+
+Silas is one part of core with one brain for every door. This page follows one message from a door to the reply and names the file and function behind each step. Paths are under `apps/core/src/`; the words are defined in `AGENTS.md`, "Terms".
+
+```mermaid
+flowchart TD
+  D["A door"] --> C{"A portal claims it? Telegram only"}
+  C -- yes --> P["The portal answers, no AI"]
+  C -- no --> A["Assistant.ask"]
+  A --> S["touchedPortals: which portals"]
+  S --> R["routeTurn: which model"]
+  R --> B["buildSystem and userTurn: the prompt"]
+  B --> L["runTurn: the tool loop"]
+  L -- "a change that waits" --> H["A plan, Run or Confirm"]
+  H -- "the owner's press" --> X["Runs, no AI"]
+  L --> M["Chat memory, then the reply"]
+```
+
+## 1. The door
+
+- **Telegram:** `TelegramDispatch.message()` in `telegram/dispatch.ts`. A portal may first claim a plain message whole, such as a weigh-in (`PluginCommands.claim()` in `telegram/commands.ts`), and answer it with no AI; a portal's slash command goes to it too. The rest goes to Silas.
+- **The hub's Try it box:** the action `assistant.ask` in `assistant/actions.ts`.
+- **The desktop prompt:** the action `assistant.plan`, same file. Its turns always plan (step 6).
+
+All three end in `Assistant.ask()` in `assistant/assistant.ts`. It checks the daily question limit (50 by default), then reads each portal's state once: a portal that needs setup offers no tools, and the prompt gives its setup step instead.
+
+## 2. Picking the portals
+
+`touchedPortals()` in `assistant/select.ts` picks the portals a message is about, once, before the first round:
+
+1. **Named:** `namedPortals()` looks for each portal's name, id and keywords, through one typo ("ligfhts" is lights), and for terms from the owner's data, such as a room, matched exactly. A reply that names nothing takes the names in the message it quotes.
+2. **A follow-up:** naming none within 10 minutes of the last turn keeps that turn's portals.
+3. **The router:** only a message with neither gets one small call to the cheapest model (`aiRouter()`), under the AI caps.
+
+Every doubt sends all portals, such as more than four named, four or fewer on, `/think`, or a router that failed or picked more than half. A missing tool costs more than a few extra ones. How the tool list stays bounded as portals keep coming is ADR-0057 (`docs/adr/0057-silas-tools-stay-bounded.md`). A desktop prompt turn takes every portal with a tool that changes something (`planPortals()`), with no router call.
+
+## 3. Picking the model
+
+`routeTurn()` in `assistant/route.ts` picks the model once per message, with no AI: an owner setting, by default Haiku 5.5, and Sonnet 5.5 for `/think`, an analysis word, a long message or three or more portals named. A follow-up within 10 minutes keeps the model before it. When the smaller model was refused, cut short or used every round with no change done, `shouldRetry()` runs the turn once more on the larger one.
+
+## 4. The prompt
+
+It has two parts, so the part that rarely changes is cached.
+
+**The system prompt** (`buildSystem()` in `assistant/prompt.ts`) stays the same, byte for byte, while the settings and the picked portals do:
+
+- Silas's name and tone, then a line per portal with its tools ("tools not attached to this message" for one not picked).
+- The built-in rules (`coreRules()`): never claim what a tool didn't confirm, check now instead of later, save a rule only on "from now on…", and more.
+- The owner's voice and own rules, which never override the built-in ones.
+- The picked portals' masters, each written by `renderMaster()` in `masters/masters.ts` from its charter and the owner's values (goals, tools that wait for an OK), cut by `fit()` to 1,200 characters each.
+
+**The user turn** (`userTurn()`, same file) changes with each message:
+
+- "Now:" with the owner's date and time, and the door.
+- The touched portals' days, put together by `todayPart()` in `masters/masters.ts`: today's line and the last seven days' from the daily summary (`DailySummary.forTurn()` in `daily/summary.ts`), with the goals met and not met yet.
+- What the last answer's tools did and what Silas sent since, such as an alert (`withNotes()` in `assistant/notes.ts`).
+- In a turn that plans, the list waiting now (`planPart()`).
+- The owner's words, after the message they reply to, if any.
+
+The last few turns of chat memory go before it as plain text (step 7).
+
+## 5. The tool loop
+
+`runTurn()` in `assistant/loop.ts` sends the prompt, tools and conversation to Claude through `AiService.converse()` in `ai/service.ts`, which reserves the most a call could cost against the AI caps and records the real cost after. Tools Claude asks for run, and their results go back in the next round. Up to 6 rounds may call tools; a 7th may only answer.
+
+A tool is a portal's action, run through `PluginHost.call()` in `plugins/host.ts` as an assistant call: its input is checked against the contract, and any AI call inside it is refused. Silas thinks; tools only return data.
+
+A tool's `may` comes from the portal master (`mayOf()` in `masters/masters.ts`). `never` isn't offered. `ask` runs in a turn the owner started, and the master's text tells Silas to wait for an OK unless the message asked for it. `auto` runs. A change a portal ships as `auto` reads as `ask` until the owner makes it `auto`.
+
+Some changes are held: Claude gets "held" and why, and the change waits for the owner.
+
+- **A late message** (Telegram, over 5 minutes old): every change waits for a Run button.
+- **A turn Silas starts on his own:** its `ask` changes wait for Run. Nothing starts one yet.
+- **A turn that plans:** every change waits on the list.
+- **A plain Telegram message:** its first change runs, and each later one of the same kind on what the owner's words name ("tick A, B and C"); any other waits on a list.
+
+An answer that promises to check later (`promisesLater()`) goes back once to check now. A turn stopped by a cap or a time limit answers with what its tools already did.
+
+## 6. Plans and confirms
+
+What waits runs only on the owner's press, through the plugin host, with no AI:
+
+- **A plan:** a chat's one list of held changes. `Plans.add()` in `confirm/plan.ts` puts a turn's held calls on it; later turns add or take off. Save runs the stored calls, never Silas's words (`Plans.run()` from the desktop, `Plans.pressed()` from Telegram).
+- **Run and Cancel:** a late message's held calls (`confirm/held.ts`), pressed through `ConfirmService.press()` in `confirm/service.ts`.
+- **Confirm:** a change to one of Silas's rules or an automation is shown first (`assistant/rule-change.ts`, `assistant/automation-change.ts`).
+- **Proposals:** what Silas thinks of himself (a goal, a nudge, an automation, a rule) goes to the inbox with `assistant.propose` (`ProposalService.propose()` in `proposals/service.ts`, at most 3 a day) and changes nothing until the owner's Approve (`ProposalService.approve()`).
+
+## 7. Chat memory
+
+`ChatMemory` in `assistant/memory.ts` keeps each chat's last few questions and answers (6 by default) as text, never a tool call or result. `ChatMemory.remember()` stores each turn with core's record of what its tools did (done, failed or unsure), and the next message starts with it (`ranBlock()` in `assistant/notes.ts`), so Silas never doubts or repeats a change that went through. `ChatMemory.recent()` reads the turns back; `ChatMemory.followUp()` gives a follow-up its portals. `/reset` clears a chat.
+
+## 8. What runs with no AI
+
+Much of what Silas seems to do is core's, on its own clock:
+
+- **Automations:** `AutomationEngine.tick()` in `automations/engine.ts`, on an event or each minute; every write still needs its `may`. The owner makes them by asking Silas; a portal ships none unasked.
+- **Nudges:** `NudgeEngine.tick()` in `nudges/engine.ts` starts a master's nudge at its time unless its goal is met, and climbs its ladder.
+- **The daily summary:** `DailySummary.nightly()` in `daily/summary.ts`, run by the job `core.dailySummary` (`jobs/core-jobs.ts`), stores one row a day with each portal's line, from the portals' own tables.
+- **The trust offer:** `coach/trust.ts` files a proposal to stop asking after five Run presses in a row for one action.
+- **The quiet check:** `coach/quiet.ts`, off until the owner turns it on, asks one question when a portal used most days goes quiet.
+
+## 9. What Silas doesn't do yet
+
+- **Long-term memory** (#150 to #153, in O6): facts per portal that the owner sees and edits, recalled into a turn. Today "remember…" keeps nothing: a built-in rule (`REMEMBER` in `assistant/prompt.ts`) has Silas say memory is coming.
+- **Learning beyond proposals:** Silas learns nothing by himself. What he would change waits as a proposal for the owner's Approve; the trust offer and the quiet check are counts. Learning from nudges' outcomes, the timeline and a weekly review are O6's.
