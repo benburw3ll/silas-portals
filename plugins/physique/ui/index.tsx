@@ -318,7 +318,7 @@ function Main(props: {
   )
   // The check-ins, newest first: under More, or open under the check-in when the body is wide.
   const history = data.checkins.length > 1 && (
-    <Fold title={`History  (${String(data.checkins.length)} check-ins)`} open={wide}>
+    <Fold title={historyTitle(data.checkins)} open={wide}>
       {[...data.checkins].reverse().map((c) => (
         <Button
           key={c.index}
@@ -391,6 +391,16 @@ function Main(props: {
       {more}
     </>
   )
+}
+
+/**
+ * The History fold's title, counting each kind (#1108): "History  (4 check-ins · 1 candid)", or
+ * the check-ins alone when there is no candid entry.
+ */
+export function historyTitle(checkins: readonly Checkin[]): string {
+  const candid = checkins.filter((c) => c.kind === 'candid').length
+  const checks = count(checkins.length - candid, 'check-in')
+  return `History  (${candid === 0 ? checks : `${checks} · ${String(candid)} candid`})`
 }
 
 /** The appearance fold's title: the newest judged week's score and day, when there is one. */

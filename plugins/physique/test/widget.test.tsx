@@ -8,8 +8,16 @@ import { MockCore } from '@silas/sdk/testing'
 import { WidgetPageContext } from '@silas/ui'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
-import { addCheckin, CATEGORIES, dashboard, judge, photo, type Dashboard } from '../contract.ts'
-import Widget, { APPEARANCE_OFF_LINE, focusFor, scoreTone } from '../ui/index.tsx'
+import {
+  addCheckin,
+  CATEGORIES,
+  Checkin,
+  dashboard,
+  judge,
+  photo,
+  type Dashboard,
+} from '../contract.ts'
+import Widget, { APPEARANCE_OFF_LINE, focusFor, historyTitle, scoreTone } from '../ui/index.tsx'
 
 let client: CoreClient | undefined
 afterEach(() => {
@@ -335,6 +343,16 @@ describe('the Physique widget', () => {
 })
 
 describe('helpers', () => {
+  it('counts the history by kind: check-ins, then candid entries when there are any (#1108)', () => {
+    const [first] = data().checkins
+    if (first === undefined) throw new Error('the fixture has a check-in')
+    const entry = (kind: 'checkin' | 'candid') => Checkin.parse({ ...first, kind })
+    expect(historyTitle([entry('checkin'), entry('checkin'), entry('candid')])).toBe(
+      'History  (2 check-ins · 1 candid)',
+    )
+    expect(historyTitle([entry('checkin'), entry('checkin')])).toBe('History  (2 check-ins)')
+  })
+
   it.each([
     [8, 'good'],
     [6, 'info'],
