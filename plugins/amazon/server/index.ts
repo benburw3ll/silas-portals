@@ -70,9 +70,11 @@ import {
   wishDrop,
   wishes,
   wishPick,
+  LOCAL_UNIT_LIMIT,
   type AmazonCart,
   type Basket,
   type BasketLine,
+  type Missing,
   type OrderLine,
   type Usual,
   type Wish,
@@ -103,6 +105,7 @@ import { parseOrderCsv, type ParseResult } from './csv.ts'
 import { amazonGlance } from './glance.ts'
 import { historyView, readHistory, type HistoryView } from './history.ts'
 import { lineWrites } from './lines.ts'
+import { fillLocal } from './local-cart.ts'
 import { bestUsual, productTerms, rankUsual, type Product } from './match.ts'
 import {
   arrivingCount,
@@ -327,7 +330,8 @@ export const howToAct = (host: string): string =>
  * The one gate (#1019): the lines not yet sent (at most CART_LIMIT) marked sent, with Amazon's
  * add-to-cart link for the main store's lines and, for a local-market store's lines, which the
  * add page can't reach, that store's own links (#1135). Nothing is bought: each link opens
- * Amazon's own page, where the owner presses Add to cart.
+ * Amazon's own page, where the owner presses Add to cart. With acting on, the main lines go to
+ * checkout (ADR-0054) and then the local-market lines into their stores' own carts (#1134).
  */
 const confirmBasket = async (
   ctx: PluginContext,
@@ -340,6 +344,7 @@ const confirmBasket = async (
     throw new ActionError('nothing_to_confirm', 'Nothing in the cart waits for a confirm.', 409)
   }
   const main = waiting.filter((l) => l.store === null)
+  const locals = waiting.flatMap((l) => (l.store === null ? [] : [{ ...l, store: l.store }]))
   const link = cartUrl(shop.host, main)
   const local = localLinks(shop.host, waiting)
   const acting = (await linkState(ctx)).acting.includes(shop.host)
@@ -374,6 +379,9 @@ const confirmBasket = async (
     await ctx.alerts.raise(checkoutReady, String(checkout.id), readyMessage(checkout))
   }
   if (checkout !== null) await emitUpdated(ctx)
+  // Then the local-market lines, into their stores' own carts: never a checkout (#1134).
+  const filled = acting && locals.length > 0 ? await fillLocal(ctx, shop.host, locals) : null
+  const ended = filled?.filled.ended ?? null
   return {
     cartUrl: link,
     localLinks: local,
@@ -383,6 +391,8 @@ const confirmBasket = async (
     acting,
     ...(acting ? {} : { howToAct: howToAct(shop.host) }),
     ...(checkout === null ? {} : { checkout }),
+    ...(filled === null ? {} : { missing: filled.missing }),
+    ...(ended === null ? {} : { note: STOP_TEXT[ended] }),
   }
 }
 
@@ -394,10 +404,36 @@ const localText = (groups: readonly LocalLinks[]): string[] =>
     `Your ${g.store.name} cart: ${g.cartUrl}`,
   ])
 
+/** Why a line isn't in its store's cart, in a few words. */
+const MISSING_WORDS: Record<Missing['why'], string> = {
+  'not-added': 'not added',
+  'not-on-store': 'not sold there now',
+  'over-limit': `over the ${String(LOCAL_UNIT_LIMIT)} items one confirm puts in`,
+}
+
+/**
+ * With acting on (#1134): each local-market store's cart Silas filled, and what didn't go in, with
+ * its product's page there for the owner's own press.
+ */
+const filledText = (groups: readonly LocalLinks[], missing: readonly Missing[]): string[] =>
+  groups.flatMap((g) => {
+    const out = g.products.flatMap((p) => {
+      const m = missing.find((x) => x.asin === p.asin)
+      return m === undefined ? [] : [`${p.name} (${MISSING_WORDS[m.why]}): ${p.url}`]
+    })
+    const head =
+      out.length < g.products.length ? `${g.store.name}: Silas pressed Add to cart there. ` : ''
+    return [
+      `${head}Your ${g.store.name} cart: ${g.cartUrl}`,
+      ...(out.length === 0 ? [] : [`Not in it: ${String(out.length)}.`, ...out]),
+    ]
+  })
+
 /**
  * /amazon confirm's answer (#1135): the checkout's line when Silas reached one, else the add
- * page's link and what the owner presses there; each local-market store's links; and, with
- * acting off, how to let Silas fill the cart. No link is said to add anything by itself.
+ * page's link and what the owner presses there; each local-market store's links, or with acting
+ * on what Silas put in its cart and what not (#1134); and, with acting off, how to let Silas fill
+ * the cart. No link is said to add anything by itself.
  */
 export function confirmText(sent: {
   cartUrl: string | null
@@ -405,6 +441,8 @@ export function confirmText(sent: {
   units: number
   howToAct?: string
   checkout?: { line: string }
+  missing?: readonly Missing[]
+  note?: string
 }): string {
   const head =
     sent.checkout === undefined
@@ -415,7 +453,10 @@ export function confirmText(sent: {
     ...(sent.checkout === undefined && sent.cartUrl !== null
       ? [`Amazon's add page shows them: press Add to cart there. ${sent.cartUrl}`]
       : []),
-    ...localText(sent.localLinks),
+    ...(sent.missing === undefined
+      ? localText(sent.localLinks)
+      : filledText(sent.localLinks, sent.missing)),
+    ...(sent.note === undefined ? [] : [sent.note]),
     ...(sent.howToAct === undefined ? [] : [sent.howToAct]),
   ].join('\n')
 }
