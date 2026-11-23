@@ -618,6 +618,23 @@ describe('the coach prompt (#144)', () => {
     }
   })
 
+  it("says a new weigh-in replaces the day's without asking, whatever the settings (#1144)", () => {
+    const replace =
+      'A new reading for a day that has one (a second weigh-in today) replaces it: log it, then say what it replaced; never ask first'
+    const patches: Partial<AssistantSettings>[] = [
+      {},
+      { coach: { tone: 'direct' } },
+      { tools: { 'assistant.rules': false, 'assistant.propose': false } },
+      { name: 'Ada', voice: 'Dry and brief.' },
+    ]
+    for (const patch of patches) {
+      const text = system(patch)
+      expect(text).toContain(replace)
+      // A reading that looks wrong is still questioned.
+      expect(text).toContain('Only a reading that looks wrong')
+    }
+  })
+
   it('changes only the tone’s own sentence when the tone changes', () => {
     const gentle = system()
     const direct = system({ coach: { tone: 'direct' } })

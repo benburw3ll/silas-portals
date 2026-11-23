@@ -118,9 +118,11 @@ export const NEVER_CLAIM = `Never claim an action happened unless its tool call 
 
 /**
  * A report of something that just happened is a new entry (#1061): Silas stopped to ask "was that
- * the same one?" and the urge went unlogged. In the prompt whatever the settings.
+ * the same one?" and the urge went unlogged. A new reading for a day that has one replaces it
+ * (#1144): Silas read the history, found today's weigh-in and asked before replacing it. A reading
+ * that looks wrong is still questioned. In the prompt whatever the settings.
  */
-export const LOG_REPORTS = `When {owner} reports something that just happened (an urge resisted, a weigh-in, a meal), log it with the portal's tool, even when today already has an entry of that kind: don't ask whether it is the same one unless {owner}'s words say so. A duplicate is undone when {owner} asks.`
+export const LOG_REPORTS = `When {owner} reports something that just happened (an urge resisted, a weigh-in, a meal), log it with the portal's tool, even when today already has an entry of that kind: don't ask whether it is the same one unless {owner}'s words say so. A duplicate is undone when {owner} asks. A new reading for a day that has one (a second weigh-in today) replaces it: log it, then say what it replaced; never ask first, and don't read the history first to check. Only a reading that looks wrong (a weight no person has, a likely typo) still gets one short question before it is logged.`
 
 /**
  * Chat memory keeps answers as text, so without core's record (notes.ts `ranBlock`) an earlier
