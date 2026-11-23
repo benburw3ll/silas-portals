@@ -374,8 +374,8 @@ export interface NewTask {
   room?: string | null | undefined
 }
 
-/** A new task with its room found. */
-type Placed = NewTask & { roomId: string | null }
+/** A new task with its room found and its day settled (null is the Backlog). */
+type Placed = NewTask & { roomId: string | null; day: string | null }
 
 /** A day the owner plans a task for: today or later, or null for the Backlog. */
 export function planDay(day: string | null, today: string): string | null {
@@ -420,15 +420,22 @@ export interface Added {
  * Adds tasks in one batch, in the order given (each a millisecond apart, so the order holds). No
  * silent copies (#1095): a title an open task already has (any case or spacing) adds nothing and
  * comes back in `already`, and a title twice in the list is added once. Logs hold counts only.
+ * A refused add writes nothing: every day and room is checked before a category is made.
  */
 export async function addTasks(
   ctx: PluginContext,
   list: readonly NewTask[],
   source: TaskSource,
 ): Promise<Added> {
-  // A room that is not one is refused before anything is added, the copies included.
+  // A room that is not one, or a day gone by, is refused before anything is added or answered
+  // as already on the list, the copies included.
+  const today = ctx.dayOf()
   const roomList = list.some((t) => t.room != null) ? await allRooms(ctx) : []
-  const placed: Placed[] = list.map((t) => ({ ...t, roomId: roomIdIn(roomList, t.room ?? null) }))
+  const placed: Placed[] = list.map((t) => ({
+    ...t,
+    roomId: roomIdIn(roomList, t.room ?? null),
+    day: t.day === undefined ? today : planDay(t.day, today),
+  }))
   const open = new Map((await openTasks(ctx)).map((t) => [titleKey(t.title), t]))
   const fresh: Placed[] = []
   const already: TaskRow[] = []
@@ -465,7 +472,6 @@ async function insertTasks(
   source: TaskSource,
 ): Promise<TaskRow[]> {
   const now = ctx.now().getTime()
-  const today = ctx.dayOf()
   const rows: TaskRow[] = []
   for (const [i, t] of list.entries()) {
     const at = new Date(now + i).toISOString()
@@ -477,7 +483,7 @@ async function insertTasks(
       minutes: t.minutes ?? null,
       note: t.note?.trim() ?? '',
       repeatDays: t.repeatDays ?? null,
-      day: t.day === undefined ? today : planDay(t.day, today),
+      day: t.day,
       status: 'open',
       notNowOn: null,
       source,
@@ -514,14 +520,20 @@ export async function changeTask(
   patch: Omit<NewTask, 'title'> & { title?: string | undefined },
 ): Promise<TaskRow> {
   await mustTask(ctx, id)
+  // A new category name is saved at once, so everything that can refuse comes first: a refused
+  // change writes nothing.
+  const title = patch.title === undefined ? undefined : cleanTitle(patch.title)
+  const day = patch.day === undefined ? undefined : planDay(patch.day, ctx.dayOf())
+  const roomId = patch.room === undefined ? undefined : roomIdIn(await allRooms(ctx), patch.room)
+  const areaId = patch.area === undefined ? undefined : await areaIdOf(ctx, patch.area)
   return await save(ctx, id, {
-    ...(patch.title === undefined ? {} : { title: cleanTitle(patch.title) }),
-    ...(patch.area === undefined ? {} : { areaId: await areaIdOf(ctx, patch.area) }),
+    ...(title === undefined ? {} : { title }),
+    ...(areaId === undefined ? {} : { areaId }),
     ...(patch.minutes === undefined ? {} : { minutes: patch.minutes }),
     ...(patch.note === undefined ? {} : { note: patch.note.trim() }),
     ...(patch.repeatDays === undefined ? {} : { repeatDays: patch.repeatDays }),
-    ...(patch.day === undefined ? {} : { day: planDay(patch.day, ctx.dayOf()) }),
-    ...(patch.room === undefined ? {} : { roomId: roomIdIn(await allRooms(ctx), patch.room) }),
+    ...(day === undefined ? {} : { day }),
+    ...(roomId === undefined ? {} : { roomId }),
   })
 }
 

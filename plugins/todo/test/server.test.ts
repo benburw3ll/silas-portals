@@ -20,6 +20,7 @@ import {
   start,
   stop,
   Task,
+  update,
 } from '../contract.ts'
 import { NOW_VIEW } from '../glance.ts'
 import plugin from '../server/index.ts'
@@ -131,6 +132,30 @@ describe('To-do on the server', () => {
     // Logs hold ids and counts, never a title.
     expect(logged.some((l) => l.includes('already on the list'))).toBe(true)
     expect(logged.join('\n')).not.toMatch(/example/i)
+  })
+
+  it('writes nothing for a day gone by: no category, no "Other", and no "already" answer (#1094)', async () => {
+    const { ctx } = at(0)
+    const yesterday = '2026-03-01'
+    await expect(
+      action(add).run({ title: 'Example task', area: 'Example Area', day: yesterday }, ctx),
+    ).rejects.toMatchObject({ code: 'bad_day' })
+    await expect(
+      action(add).run({ title: 'Example task', day: yesterday }, ctx),
+    ).rejects.toMatchObject({ code: 'bad_day' })
+    expect(Board.parse(await action(board).run({}, ctx)).areas).toEqual([])
+    // A title already open is refused too, not answered as already on the list.
+    const task = Task.parse(await action(add).run({ title: 'Example task', area: 'Home' }, ctx))
+    await expect(
+      action(add).run({ title: 'example task', day: yesterday }, ctx),
+    ).rejects.toMatchObject({ code: 'bad_day' })
+    // A change with a day gone by leaves no new category behind, and the task as it was.
+    await expect(
+      action(update).run({ id: task.id, area: 'Example Area', day: yesterday }, ctx),
+    ).rejects.toMatchObject({ code: 'bad_day' })
+    const b = Board.parse(await action(board).run({}, ctx))
+    expect(b.areas.map((a) => a.name)).toEqual(['Home'])
+    expect(b.tasks).toMatchObject([{ id: task.id, areaId: task.areaId, day: task.day }])
   })
 
   it('brings a repeating chore back after its interval when done, found by its title', async () => {
