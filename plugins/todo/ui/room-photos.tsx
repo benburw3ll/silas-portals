@@ -2,10 +2,11 @@
 // photos newest first, each a thumbnail with its date and its one line on what it showed. A
 // picture is read (todo.roomPhoto) only when its row is on screen, never up front; a press on it
 // shows it larger. Each photo can be moved to another room (todo.placeRoomPhoto) or deleted for
-// good after one confirm (todo.removeRoomPhoto), the one place this body uses red.
-import { useAction, useQuery } from '@silas/sdk/react'
+// good after one confirm (todo.removeRoomPhoto), the one place this body uses red. A room's list
+// pages by offset (usePagedPhotos), so every photo can be reached, however many there are.
+import { useAction, useCore, useQuery } from '@silas/sdk/react'
 import { Button, Num } from '@silas/ui'
-import { useState, type CSSProperties, type ReactElement } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactElement } from 'react'
 import {
   board,
   MAX_ROOM_PHOTOS_READ,
@@ -84,30 +85,132 @@ function PhotoLarge(props: { id: string; alt: string }): ReactElement {
   )
 }
 
-/** One room's kept photos, newest first; `room` null is the photos in no room. */
-export function useRoomPhotos(room: string | null, limit: number) {
-  return useQuery(roomPhotos, { room, limit }, { refreshOn: [updated] })
+/** The pages read after the first, and the read of the first page they follow. */
+interface Rest {
+  at: number
+  rows: RoomPhoto[]
+  total: number
+}
+
+/** One room's photos (`room` null: those in no room), newest first, as paged so far. */
+export interface PagedPhotos {
+  /** False until the first page has been read. */
+  ready: boolean
+  failed: boolean
+  shown: RoomPhoto[]
+  total: number
+  /** The next page, while there are more than shown; undefined when there are none. */
+  more: (() => void) | undefined
+  reading: boolean
+}
+
+/**
+ * A room's photos, a page at a time by offset. The first page is a query, read again on every
+ * todo.updated and after a move or a delete; the pages after it are kept here, against the read
+ * of the first page they followed. When the first page is read again, they are read again from
+ * where it ends, as many as were shown, so the list never shows a gap or a repeat.
+ */
+/** `count` of a room's photos from `offset`, in reads of at most MAX_ROOM_PHOTOS_READ. */
+async function readPhotos(
+  client: ReturnType<typeof useCore>,
+  room: string | null,
+  offset: number,
+  count: number,
+): Promise<{ rows: RoomPhoto[]; total: number }> {
+  const rows: RoomPhoto[] = []
+  let total = 0
+  while (rows.length < count) {
+    const got = await client.call(roomPhotos, {
+      room,
+      offset: offset + rows.length,
+      limit: Math.min(MAX_ROOM_PHOTOS_READ, count - rows.length),
+    })
+    rows.push(...got.photos)
+    total = got.total
+    if (got.photos.length === 0 || offset + rows.length >= total) break
+  }
+  return { rows, total }
+}
+
+export function usePagedPhotos(room: string | null): PagedPhotos {
+  const client = useCore()
+  const first = useQuery(
+    roomPhotos,
+    { room, limit: PHOTO_PAGE, offset: 0 },
+    { refreshOn: [updated] },
+  )
+  const [rest, setRest] = useState<Rest | null>(null)
+  const [reading, setReading] = useState(false)
+  const at = first.dataUpdatedAt
+  const head = first.data?.photos ?? []
+  const current = rest !== null && rest.at === at ? rest : null
+  const seen = new Set(head.map((p) => p.id))
+  const shown = [...head, ...(current?.rows ?? []).filter((p) => !seen.has(p.id))]
+  const total = current?.total ?? first.data?.total ?? 0
+
+  // The first page was read again: read the rest again from where it now ends, as many as were
+  // shown. Until then only the first page shows.
+  const count = rest?.rows.length ?? 0
+  const stale = count > 0 && rest?.at !== at && first.data !== undefined
+  const from = head.length
+  useEffect(() => {
+    if (!stale) return
+    let gone = false
+    void readPhotos(client, room, from, count)
+      .then((got) => {
+        if (!gone) setRest({ at, ...got })
+      })
+      .catch(() => {
+        if (!gone) setRest(null)
+      })
+    return () => {
+      gone = true
+    }
+  }, [stale, at, from, count, room, client])
+
+  const more =
+    first.data === undefined || shown.length >= total
+      ? undefined
+      : () => {
+          const before = current?.rows ?? []
+          setReading(true)
+          void readPhotos(client, room, shown.length, PHOTO_PAGE)
+            .then((got) => {
+              setRest({ at, rows: [...before, ...got.rows], total: got.total })
+              setReading(false)
+            })
+            .catch(() => {
+              setReading(false)
+            })
+        }
+  return {
+    ready: first.data !== undefined,
+    failed: first.isError,
+    shown,
+    total,
+    more,
+    reading: reading || stale,
+  }
 }
 
 /** A room's photos as rows, with "Show more" while there are more than shown. */
 export function PhotoRows(props: {
-  photos: readonly RoomPhoto[]
-  total: number
+  paged: PagedPhotos
   rooms: readonly Room[]
   today: string
-  onMore: (() => void) | undefined
 }): ReactElement {
+  const { paged } = props
   return (
     <div style={stack(6)}>
       <ul style={{ ...plainList, ...stack(10) }} aria-label="Photos">
-        {props.photos.map((p) => (
+        {paged.shown.map((p) => (
           <PhotoRow key={p.id} p={p} rooms={props.rooms} today={props.today} />
         ))}
       </ul>
-      {props.onMore !== undefined && props.photos.length < props.total && (
+      {paged.more !== undefined && (
         <span>
-          <Button style={quiet} onClick={props.onMore}>
-            Show more
+          <Button style={quiet} disabled={paged.reading} onClick={paged.more}>
+            {paged.reading ? 'Loading…' : 'Show more'}
           </Button>
         </span>
       )}
@@ -121,26 +224,11 @@ export function RoomPhotosShown(props: {
   rooms: readonly Room[]
   today: string
 }): ReactElement {
-  const [limit, setLimit] = useState(PHOTO_PAGE)
-  const q = useRoomPhotos(props.room, limit)
-  if (q.data === undefined) {
-    return <p style={muted}>{q.isError ? "Couldn't read the photos." : 'Loading…'}</p>
+  const paged = usePagedPhotos(props.room)
+  if (!paged.ready) {
+    return <p style={muted}>{paged.failed ? "Couldn't read the photos." : 'Loading…'}</p>
   }
-  return (
-    <PhotoRows
-      photos={q.data.photos}
-      total={q.data.total}
-      rooms={props.rooms}
-      today={props.today}
-      onMore={
-        limit >= MAX_ROOM_PHOTOS_READ
-          ? undefined
-          : () => {
-              setLimit(Math.min(MAX_ROOM_PHOTOS_READ, limit + PHOTO_PAGE))
-            }
-      }
-    />
-  )
+  return <PhotoRows paged={paged} rooms={props.rooms} today={props.today} />
 }
 
 function PhotoRow(props: { p: RoomPhoto; rooms: readonly Room[]; today: string }): ReactElement {

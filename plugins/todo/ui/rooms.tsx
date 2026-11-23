@@ -10,17 +10,10 @@
 // group of their own after the rooms, hidden while there are none, so they can be placed or deleted.
 import { Button, Num } from '@silas/ui'
 import { useState, type CSSProperties } from 'react'
-import {
-  MAX_ROOM_PHOTOS_READ,
-  MAX_ROOMS,
-  setRooms,
-  type Board,
-  type Room,
-  type Task,
-} from '../contract.ts'
+import { MAX_ROOMS, setRooms, type Board, type Room, type Task } from '../contract.ts'
 import { useChange } from './hooks.ts'
 import { Fold, TaskRow, type RowPlace } from './list.tsx'
-import { PastDay, PHOTO_PAGE, PhotoRows, RoomPhotosShown, useRoomPhotos } from './room-photos.tsx'
+import { PastDay, PhotoRows, RoomPhotosShown, usePagedPhotos } from './room-photos.tsx'
 import { alertLine, buttons, field, heading, muted, plainList, quiet, stack } from './styles.ts'
 import { addDays, dateWords, dayName } from './time.ts'
 
@@ -182,11 +175,10 @@ function RoomGroup(props: { room: Room | null; tasks: readonly Task[]; b: Board 
  * the rows one "Show" away, so they can be placed or deleted. Nothing at all while there are none.
  */
 function LoosePhotos({ b }: { b: Board }) {
-  const [limit, setLimit] = useState(PHOTO_PAGE)
   const [shown, setShown] = useState(false)
-  const q = useRoomPhotos(null, limit)
-  const total = q.data?.total ?? 0
-  if (q.data === undefined || total === 0) return null
+  const paged = usePagedPhotos(null)
+  const total = paged.total
+  if (!paged.ready || total === 0) return null
   return (
     <section aria-label="Photos in no room" data-loose-photos="" style={stack(4)}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -207,21 +199,7 @@ function LoosePhotos({ b }: { b: Board }) {
           {shown ? 'Hide' : 'Show'}
         </Button>
       </div>
-      {shown && (
-        <PhotoRows
-          photos={q.data.photos}
-          total={total}
-          rooms={b.rooms}
-          today={b.day}
-          onMore={
-            limit >= MAX_ROOM_PHOTOS_READ
-              ? undefined
-              : () => {
-                  setLimit(Math.min(MAX_ROOM_PHOTOS_READ, limit + PHOTO_PAGE))
-                }
-          }
-        />
-      )}
+      {shown && <PhotoRows paged={paged} rooms={b.rooms} today={b.day} />}
     </section>
   )
 }

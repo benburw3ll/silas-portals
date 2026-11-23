@@ -283,6 +283,40 @@ describe('the Rooms fold', () => {
     })
   })
 
+  it('pages a room past its first photos by offset, the new rows after the old', async () => {
+    const PHOTOS: RoomPhoto[] = Array.from({ length: 14 }, (_, i) => ({
+      id: `ph${String(i + 1)}`,
+      roomId: 'room-study',
+      at: '2026-02-20T10:00:00.000Z',
+      day: '2026-02-20',
+      width: 1,
+      height: 1,
+      summary: '',
+    }))
+    const core = show({
+      rooms: [room('room-study', 'Study', 0, { photos: 14, lastPhotoDay: '2026-02-20' })],
+    }).handle(roomPhotos, ({ limit, offset }) => ({
+      photos: PHOTOS.slice(offset, offset + limit),
+      total: PHOTOS.length,
+    }))
+    const fold = await openRooms()
+    const study = within(fold).getByRole('region', { name: 'Study' })
+    fireEvent.click(within(study).getByRole('button', { name: 'Show the photos of Study' }))
+    const ids = () =>
+      [...study.querySelectorAll('[data-photo]')].map((li) => li.getAttribute('data-photo'))
+    await waitFor(() => {
+      expect(ids()).toHaveLength(12)
+    })
+    fireEvent.click(within(study).getByRole('button', { name: 'Show more' }))
+    await waitFor(() => {
+      expect(ids()).toEqual(PHOTOS.map((p) => p.id))
+    })
+    expect(
+      core.calls.filter((c) => c.action === 'todo.roomPhotos').map((c) => c.input),
+    ).toContainEqual({ room: 'room-study', limit: 12, offset: 12 })
+    expect(within(study).queryByRole('button', { name: 'Show more' })).toBeNull()
+  })
+
   it('sets the rooms up once from a list typed one per line', async () => {
     const core = show({ rooms: [] })
     const fold = await openRooms()
