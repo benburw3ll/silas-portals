@@ -158,11 +158,16 @@ const candids = definePlugin({
       description: 'A test body log.',
       run: () => ({ text: 'Send a photo captioned candid.' }),
       photo: {
-        claim: (p) => (p.caption.startsWith('candid') ? p.caption : null),
+        claim: (p) =>
+          p.caption.startsWith('candid') ? p.caption : p.caption === '' ? 'bare' : null,
         run: (arg, photo) => {
           took.push({ arg, photo })
           const asks = /\bwhat\b|\?/.test(photo.caption)
-          return { text: 'Saved as a candid photo.', ...(asks ? { ask: photo.caption } : {}) }
+          // A portal says yes to asking; a bare photo it takes asks nothing, whatever it says.
+          return {
+            text: 'Saved as a candid photo.',
+            ...(asks || arg === 'bare' ? { ask: true as const } : {}),
+          }
         },
       },
     }),
@@ -194,8 +199,12 @@ describe('a saved photo whose caption asks something (#1120)', () => {
     await send('candid', [size(client, 'a', jpeg(), 900)])
     expect(client.delivered.map((m) => m.text)).toEqual(['Saved as a candid photo.'])
     expect(t.fakeAi.requests).toHaveLength(0)
+    // A portal that says to ask about a photo the owner sent with no words runs no turn.
+    await send('', [size(client, 'e', jpeg(), 900)])
+    expect(took).toHaveLength(2)
+    expect(t.fakeAi.requests).toHaveLength(0)
     await send('what should I change?', [size(client, 'b', jpeg(), 900)])
-    expect(took).toHaveLength(1)
+    expect(took).toHaveLength(2)
     expect(t.fakeAi.requests).toHaveLength(1)
     expect(client.delivered.at(-1)?.text).toBe('A synthetic answer.')
   })

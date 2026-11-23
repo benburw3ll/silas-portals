@@ -38,12 +38,14 @@ export interface CommandReply {
    */
   photo?: CommandPhoto
   /**
-   * A claimed photo's reply only (#1120): the owner's words to hand to Silas with the photo once
-   * this reply is sent, when its caption asked something the portal doesn't answer itself ("candid,
-   * what should I change"). Core then runs one assistant turn, under the AI caps; on any other
-   * reply it is ignored. Leave it out when the caption asked nothing, so no AI is spent.
+   * A claimed photo's reply only (#1120): true hands the photo and the owner's own caption to
+   * Silas once this reply is sent, when the caption asked something the portal doesn't answer
+   * itself ("candid, what should I change"). Core then runs one assistant turn, under the AI caps,
+   * on the caption exactly as the owner sent it, never on a portal's words; a photo with no caption
+   * asks nothing, and on any other reply it is ignored. Leave it out when the caption asked
+   * nothing, so no AI is spent.
    */
-  ask?: string
+  ask?: true
 }
 
 export interface CommandDef {

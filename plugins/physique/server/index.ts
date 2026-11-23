@@ -1303,7 +1303,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
             ]
             // A caption that asks something is Silas's to answer too, after this reply (#1120):
             // one turn under the caps. A note asks nothing, and costs nothing.
-            const ask = asksSomething(photo.caption) ? { ask: photo.caption } : {}
+            const ask = asksSomething(photo.caption) ? { ask: true as const } : {}
             if (saved.joined) {
               return {
                 text: `${savedAs} Photo ${String(saved.photo)} in today's ${noun} ${judged}. ${open}`,

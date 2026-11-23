@@ -1,7 +1,7 @@
 // ADR-0056: whether the owner's own words name a call's input, so a plain Telegram message runs a
 // later change of the same action on what it names. Invented foods only.
 import { describe, expect, it } from 'vitest'
-import { namedBy } from '../src/assistant/named.ts'
+import { callShape, namedBy } from '../src/assistant/named.ts'
 import { words } from '../src/assistant/select.ts'
 
 const by = (message: string, input: unknown) => namedBy(words(message), input)
@@ -16,6 +16,21 @@ describe('namedBy (ADR-0056)', () => {
     // An op's name is the verb, not something the owner has to say.
     expect(by('make Food A optional', { changes: [{ op: 'set_optional', item: 'Food A' }] })).toBe(
       true,
+    )
+  })
+
+  it('tells a change of the same kind from another op or a switch the other way', () => {
+    const optional = (item: string, on: boolean) => ({
+      changes: [{ op: 'set_optional', item, optional: on }],
+    })
+    const ran = callShape('meal.change_plan', optional('Rice', true))
+    expect(callShape('meal.change_plan', optional('Oats', true))).toBe(ran)
+    expect(callShape('meal.change_plan', optional('Oats', false))).not.toBe(ran)
+    expect(
+      callShape('meal.change_plan', { changes: [{ op: 'remove_item', item: 'Oats' }] }),
+    ).not.toBe(ran)
+    expect(callShape('meal.check', { item: 'Food B' })).toBe(
+      callShape('meal.check', { item: 'Food A' }),
     )
   })
 

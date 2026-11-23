@@ -593,7 +593,7 @@ describe('a photo from a door (#211, #677)', () => {
       for (const caption of ['candid, what should I change', 'candid update: what next?']) {
         const reply = await run(caption)
         expect(reply?.text).toMatch(/^Saved as a candid photo\./)
-        expect(reply?.ask).toBe(caption)
+        expect(reply?.ask).toBe(true)
       }
       // A note asks nothing, so no AI is spent on it.
       expect((await run('candid at lunch'))?.ask).toBeUndefined()

@@ -692,9 +692,11 @@ export class TelegramDispatch {
     }
     album?.outcome(got.claim)
     // A claimed photo whose caption asked something (#1120): its portal saved it, and Silas
-    // answers after its reply. Only a claim's reply may ask, and never one that isn't a photo's.
+    // answers after its reply, on the owner's own caption: a portal says yes, never what to ask.
     const { ask, ...shown } = reply
-    const asks = got.claim !== null && got.image !== null && ask !== undefined ? ask : null
+    const caption = sent.caption.trim()
+    const asks =
+      got.claim !== null && got.image !== null && ask === true && caption !== '' ? caption : null
     const held = got.claim !== null && album?.hold(shown) === true
     const landed = held ? false : await this.#send(chat, shown)
     await this.#sendLater(chat, after)

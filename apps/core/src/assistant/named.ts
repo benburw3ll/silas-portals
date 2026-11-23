@@ -20,6 +20,29 @@ const named = (message: readonly string[], value: string): boolean =>
   forms(value).some((f) => hasExactTerm(message, words(f)))
 
 /**
+ * A call's shape (ADR-0056): its fields, ops and switches, with every text and number blanked. A
+ * later call runs by name only when a call of the same shape ran first, so "make A and B optional"
+ * never lets a remove of B, or a switch the other way, through.
+ */
+function shape(value: unknown, key = ''): unknown {
+  if (typeof value === 'string') return key === 'op' ? value : ''
+  if (typeof value === 'number') return 0
+  if (Array.isArray(value)) return value.map((v) => shape(v))
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => [k, shape(v, k)]),
+    )
+  }
+  return value
+}
+
+/** The action and the shape of its input, as one key: what "the same kind of change" means. */
+export const callShape = (action: string, input: unknown): string =>
+  `${action}\n${JSON.stringify(shape(input))}`
+
+/**
  * Whether the owner's words of this message name every text and number of a call's input (an op's
  * name aside). An input with neither names nothing: such a call is never run by name.
  */

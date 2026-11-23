@@ -234,9 +234,8 @@ export class PluginCommands {
       buttons: (reply.buttons ?? []).flat().map((b) => b.text),
       photo: reply.photo !== undefined,
     }
-    // A claimed photo's question for Silas (#1120) rides along; the door decides whether to ask.
-    const ask = typeof reply.ask === 'string' && reply.ask.trim() !== '' ? reply.ask.trim() : null
-    return { ...toTelegram(reply), note, ...(ask === null ? {} : { ask }) }
+    // A claimed photo's yes to asking Silas (#1120) rides along; the door asks with the caption.
+    return { ...toTelegram(reply), note, ...(reply.ask === true ? { ask: true as const } : {}) }
   }
 
   /**

@@ -32,7 +32,7 @@ import {
 } from './chat-photo.ts'
 import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.ts'
 import type { Remembered } from './memory.ts'
-import { namedBy } from './named.ts'
+import { callShape, namedBy } from './named.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
 import { AUTOMATION_CHANGE_KIND, changesAutomation } from './automation-change.ts'
 import {
@@ -157,7 +157,7 @@ export interface TurnInput {
   hold?: string | null
   /**
    * A plain Telegram message (ADR-0050, ADR-0056): the first `left` changes run as ever, and so
-   * does a later change of an action that already ran when the owner's `words` name its input
+   * does a later change shaped as one that already ran when the owner's `words` name its input
    * (named.ts). Every other later one is held with `reason`, as a plan turn holds them. The object
    * is the caller's, `ran` with it, so a retry of the turn goes on where the first try stopped.
    */
@@ -166,7 +166,10 @@ export interface TurnInput {
     reason: string
     /** The owner's own words of this message (select.ts `words`); none: nothing runs by name. */
     words?: readonly string[] | null
-    /** The actions that ran first this turn: only a later call of one of them runs by name. */
+    /**
+     * The calls that ran this turn, by their shape (named.ts `callShape`): only a later call of
+     * the same shape runs by name, never another op or a switch the other way.
+     */
     ran?: Set<string>
   } | null
   /**
@@ -454,9 +457,9 @@ export async function runTurn(
       if (holdAfter.left > 0) {
         holdAfter.left--
         first = true
-        holdAfter.ran?.add(tool.action)
+        holdAfter.ran?.add(callShape(tool.action, call.input))
       } else if (
-        holdAfter.ran?.has(tool.action) === true &&
+        holdAfter.ran?.has(callShape(tool.action, call.input)) === true &&
         namedBy(holdAfter.words ?? [], call.input)
       ) {
         // Named by the owner (ADR-0056): it runs as the first did, and a list shows it as done.
