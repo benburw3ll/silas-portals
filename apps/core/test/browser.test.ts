@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import {
   BrowserError,
@@ -15,7 +16,7 @@ import {
   type BrowserPage,
 } from '@silas/sdk'
 import { pino } from 'pino'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { BROWSER, HUB_ONLY_SCOPES } from '../src/auth/scopes.ts'
 import { fakeLauncher, windowsLauncher, type ProcessRunner } from '../src/ops/browser-launcher.ts'
 import {
@@ -42,7 +43,15 @@ import {
   type ToExtension,
 } from '../src/plugins/browser.ts'
 import { FakeBrowser } from '../src/plugins/browser-fake.ts'
-import { linkHolder, nextHello, piecesOf, provesCore, replaced } from '../src/tools/browser-host.ts'
+import {
+  encodeFrame,
+  linkHolder,
+  nextHello,
+  piecesOf,
+  provesCore,
+  replaced,
+  serveExtension,
+} from '../src/tools/browser-host.ts'
 import { BUILD_FILE, readBuild } from '../src/version.ts'
 import { healthProof } from '../src/core-file.ts'
 import { testApp, type TestApp } from './helpers.ts'
@@ -572,6 +581,78 @@ describe('the host program', () => {
       await rm(join(dir, BUILD_FILE))
       expect(replaced(dir, mine)).toBe(true)
     } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('ends on its next message once an install replaced its build, and when the browser closes (#1124)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wb-host-install-'))
+    const stamp = (id: string) =>
+      writeFile(
+        join(dir, BUILD_FILE),
+        JSON.stringify({ id, commit: null, commitTime: null, dirty: false, builtAt: null }),
+      )
+    const tick = () => new Promise((resolve) => setImmediate(resolve))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    try {
+      // A fake install folder with the build the host started from.
+      await stamp('aaaaaaaaaa')
+      const input = new PassThrough()
+      const sent: object[] = []
+      const closed: string[] = []
+      const exits: number[] = []
+      const side = serveExtension({
+        input,
+        dir,
+        send: (m) => sent.push(m),
+        close: (reason) => closed.push(reason),
+        exit: (code) => exits.push(code),
+      })
+      const hello = { type: 'hello', version: '0.2.0', protocol: 2, allowed: [HOST], paused: false }
+      input.write(encodeFrame(hello))
+      await tick()
+      expect(sent).toEqual([hello])
+      expect(side.hello).toEqual(hello)
+
+      // An install puts another build in the folder: nothing happens until the next message.
+      await stamp('bbbbbbbbbb')
+      await tick()
+      expect(exits).toEqual([])
+      const state = { type: 'state', allowed: [HOST], drawn: [], paused: true }
+      input.write(encodeFrame(state))
+      await tick()
+      // That message still goes on to core; then the socket closes and the host exits.
+      expect(sent).toEqual([hello, state])
+      expect(closed).toEqual(['replaced by a newer build'])
+      expect(side.ended).toBe(true)
+      expect(exits).toEqual([])
+      vi.advanceTimersByTime(1_000)
+      expect(exits).toEqual([0])
+      // Nothing more passes on once it is leaving.
+      input.write(encodeFrame({ type: 'state', allowed: [], drawn: [], paused: false }))
+      await tick()
+      expect(sent).toHaveLength(2)
+
+      // A host whose build is still the installed one exits when the browser closes its end.
+      const other = new PassThrough()
+      const ends: number[] = []
+      const reasons: string[] = []
+      serveExtension({
+        input: other,
+        dir,
+        send: () => undefined,
+        close: (reason) => reasons.push(reason),
+        exit: (code) => ends.push(code),
+      })
+      other.write(encodeFrame(hello))
+      await tick()
+      expect(ends).toEqual([])
+      other.end()
+      await tick()
+      expect(reasons).toEqual(['browser closed'])
+      expect(ends).toEqual([0])
+    } finally {
+      vi.useRealTimers()
       await rm(dir, { recursive: true, force: true })
     }
   })

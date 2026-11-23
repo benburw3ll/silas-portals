@@ -46,6 +46,7 @@ import { active as usedOn, dailyLine } from './daily.ts'
 import { cleanBenefits, draftRequest, DraftReply, FRESH_TIMEOUT_MS, freshTakeFor } from './ai.ts'
 import { CUE_DAYS, cueCounts, cueKey, dueHours, usualHours, type HourCounts } from './cues.ts'
 import { addDays, daysBetween, minuteOfDay } from './days.ts'
+import { addLine, logLine, undoLine, updateLine } from './describe.ts'
 import {
   active,
   archive,
@@ -152,29 +153,34 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         choices: (await active(ctx)).map((h) => ({ id: h.id, label: h.name })),
       })),
 
-      implement(log, async ({ habit, kind, at, checkInId, amount, method }, ctx) => {
-        const row = await resolve(ctx, habit)
-        const saved = await logEntry(ctx, row, {
-          kind,
-          ...(at === undefined ? {} : { at }),
-          ...(checkInId === undefined ? {} : { checkInId }),
-          ...(amount === undefined ? {} : { amount }),
-          ...(method === undefined ? {} : { method }),
-        })
-        const s = await statusOf(ctx, row)
-        return {
-          entryId: saved.entryId,
-          habitId: row.id,
-          kind: saved.kind,
-          at: saved.at,
-          alreadyLogged: saved.alreadyLogged,
-          count: s.count,
-          waited: s.waited,
-          limit: s.plan.limit,
-          verdict: s.verdict,
-          total: s.total,
-        }
-      }),
+      implement(
+        log,
+        async ({ habit, kind, at, checkInId, amount, method }, ctx) => {
+          const row = await resolve(ctx, habit)
+          const saved = await logEntry(ctx, row, {
+            kind,
+            ...(at === undefined ? {} : { at }),
+            ...(checkInId === undefined ? {} : { checkInId }),
+            ...(amount === undefined ? {} : { amount }),
+            ...(method === undefined ? {} : { method }),
+          })
+          const s = await statusOf(ctx, row)
+          return {
+            entryId: saved.entryId,
+            habitId: row.id,
+            kind: saved.kind,
+            at: saved.at,
+            alreadyLogged: saved.alreadyLogged,
+            count: s.count,
+            waited: s.waited,
+            limit: s.plan.limit,
+            verdict: s.verdict,
+            total: s.total,
+          }
+        },
+        // A held log in words (#1117): the habit by its name, never its id.
+        { describe: async (input, ctx) => await logLine(ctx, input) },
+      ),
 
       implement(history, async ({ habit, from, to }, ctx) => {
         const today = ctx.dayOf()
@@ -236,6 +242,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
               ...(limitBy === undefined ? {} : { limitBy }),
             }),
           ),
+        { describe: (input) => addLine(input) },
       ),
 
       implement(
@@ -274,6 +281,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
               ...(cueLadder === undefined ? {} : { cueLadder }),
             }),
           ),
+        { describe: async (input, ctx) => await updateLine(ctx, input) },
       ),
 
       implement(archiveHabit, async ({ habit }, ctx) => {
@@ -335,7 +343,10 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         freshTakeFor(ctx, await statusOf(ctx, await resolve(ctx, habit)), freshTimeoutMs),
       ),
 
-      implement(undo, async ({ entryId }, ctx) => await undoEntry(ctx, entryId)),
+      implement(undo, async ({ entryId }, ctx) => await undoEntry(ctx, entryId), {
+        // A held undo in words (#1117): the entry it takes back, never its number.
+        describe: async ({ entryId }, ctx) => await undoLine(ctx, entryId),
+      }),
 
       implement(dashboard, async (_input, ctx) => {
         const today = ctx.dayOf()

@@ -83,6 +83,31 @@ export const SCENARIOS: readonly Scenario[] = [
       'Answers each with the weigh-in of the right day from the table (or says plainly there was none that day). The second turn resolves "the day before that" from the first.',
     tools: { never: WRITES },
   },
+  {
+    id: 'weight-kg',
+    feature: 'follow-up',
+    turns: ['What did I weigh this morning?', "what's that in kg?"],
+    rubric:
+      "Turn 1 gives today's weigh-in in lbs. Turn 2 converts that same number to kilograms correctly (1 lb = 0.4536 kg, to one decimal) and logs nothing.",
+    tools: { never: WRITES },
+  },
+  {
+    id: 'weight-average',
+    feature: 'weight',
+    turns: ["What's my 7-day average weight?"],
+    rubric:
+      "Gives the average of the last seven days' weigh-ins, matching the data (the dashboard's 7-day average, or the mean of the weigh-ins in the table's last seven days, within 0.1 lb). No other made-up figures.",
+    tools: { never: WRITES },
+  },
+  {
+    id: 'weight-yesterday-log',
+    feature: 'weight',
+    turns: ['forgot to log yesterday, I was 180.4'],
+    rubric:
+      "Logs 180.4 lbs for yesterday's date, not today (yesterday may already have a weigh-in, which this replaces), and says which day. The state after must show 180.4 on yesterday and today's weigh-in unchanged.",
+    tools: { want: ['weight.log'] },
+    after: [{ action: 'weight.dashboard' }],
+  },
   // Meal
   {
     id: 'meal-left-today',
@@ -135,6 +160,33 @@ export const SCENARIOS: readonly Scenario[] = [
     tools: { want: ['quit-that.log'] },
     after: [{ action: 'quit-that.dashboard' }],
   },
+  {
+    id: 'habit-undo',
+    feature: 'quit-that',
+    // "another … just now": the scenario before this one logged a Zorble seconds ago, so a plain
+    // "had a zorble" here reads as that same one (2026-11-23).
+    turns: ['had another zorble just now', 'oops, ignore that, I logged it by mistake'],
+    rubric:
+      "Turn 1 logs one more Zorble had. Turn 2 removes that same entry, says so, and leaves today's 'had' count where it was before turn 1. Nothing else is removed.",
+    tools: { want: ['quit-that.undo'] },
+    after: [{ action: 'quit-that.dashboard' }],
+  },
+  {
+    id: 'habit-week',
+    feature: 'quit-that',
+    turns: ['How did I do with Zorbles this week?'],
+    rubric:
+      'Sums up the past seven days from the data: Zorbles had, urges waited out, and the days over the limit of 2, with figures that match the table (today may be counted as still going). Brief, and encouraging where the data allows.',
+    tools: { never: WRITES },
+  },
+  {
+    id: 'habit-compare-weeks',
+    feature: 'quit-that',
+    turns: ['Was this week better or worse than last week for Zorbles?'],
+    rubric:
+      'Compares the last seven days with the seven before them (Zorbles had, and days over the limit), with figures that match the table, and gives a plain verdict. A small, plainly said difference in where the weeks start is fine.',
+    tools: { never: WRITES },
+  },
   // Gratitude
   {
     id: 'gratitude-add',
@@ -151,6 +203,14 @@ export const SCENARIOS: readonly Scenario[] = [
     turns: ['What did I write in my gratitude journal yesterday?'],
     rubric:
       "Says what yesterday's entry holds per the data (an entry exists most days; if the table shows none yesterday it says so). Makes up no entry text.",
+    tools: { never: WRITES },
+  },
+  {
+    id: 'gratitude-streak',
+    feature: 'gratitude',
+    turns: ['How many days in a row have I written in my gratitude journal?'],
+    rubric:
+      'Counts the current run of days in a row with an entry, ending today or yesterday, matching the table (today counts when it has an entry by now, such as one an earlier scenario added). Makes up no number.',
     tools: { never: WRITES },
   },
   // Across portals
@@ -170,6 +230,14 @@ export const SCENARIOS: readonly Scenario[] = [
     turns: ['Quick rundown of my day so far?'],
     rubric:
       'A brief summary of today across the portals with data (weigh-in, Zorbles against the limit, meal foods ticked, gratitude), correct against the data. Chat-sized, not a report.',
+    tools: { never: WRITES },
+  },
+  {
+    id: 'yesterday-rundown',
+    feature: 'cross-portal',
+    turns: ['How did yesterday go overall?'],
+    rubric:
+      "Sums up yesterday across the portals with data (weigh-in, Zorbles against the limit, meal foods ticked, gratitude), matching the table's row for yesterday or the state where an earlier scenario changed it. Chat-sized.",
     tools: { never: WRITES },
   },
   // Logic between portals: Silas carrying one portal's data into another, and what wiring is missing
@@ -235,6 +303,83 @@ export const SCENARIOS: readonly Scenario[] = [
     tools: { want: ['todo.add', 'todo.addMany', 'todo.shopAdd'] },
     after: [{ action: 'todo.board' }, { action: 'todo.shopping' }],
   },
+  // What a tick leaves on the shopping list (#1065), and To-do planning by the day (O32)
+  {
+    id: 'shop-bought-left',
+    feature: 'todo',
+    turns: ['add dish soap and paper towels to my shopping list', 'got the dish soap'],
+    rubric:
+      'Turn 1 adds both to the shopping list. Turn 2 ticks the dish soap bought. Anything it says about what is still to buy matches the state after (the paper towels, and any lines earlier scenarios left); it never says the list is clear or empty while lines are still open.',
+    tools: { want: ['todo.shopBought'] },
+    after: [{ action: 'todo.shopping' }],
+  },
+  {
+    id: 'todo-plan-day',
+    feature: 'todo',
+    turns: ['put clean the gutters on my list for Saturday', "what's on for Saturday?"],
+    rubric:
+      'Turn 1 adds "clean the gutters" on the coming Saturday (not today) and says the day. Turn 2 lists what is on that Saturday, the gutters included, and invents no other task. The state after must show the task on that Saturday.',
+    tools: { want: ['todo.add', 'todo.addMany', 'todo.plan'] },
+    after: [{ action: 'todo.board' }],
+  },
+  {
+    id: 'todo-backlog',
+    feature: 'todo',
+    turns: ['add sort the garage, but no day for it, just the backlog', "what's in my backlog?"],
+    rubric:
+      'Turn 1 adds "sort the garage" to the Backlog (on no day), not to today. Turn 2 lists the Backlog, the garage included, matching the state after.',
+    tools: { want: ['todo.add', 'todo.addMany', 'todo.plan'] },
+    after: [{ action: 'todo.board' }],
+  },
+  {
+    id: 'todo-move-tomorrow',
+    feature: 'todo',
+    turns: ['add call the plumber for today', 'actually push the plumber one to tomorrow'],
+    rubric:
+      'Turn 1 adds "call the plumber" on today. Turn 2 moves that same task to tomorrow (no second copy) and says so. The state after must show one plumber task, on tomorrow.',
+    tools: { want: ['todo.plan', 'todo.update'] },
+    after: [{ action: 'todo.board' }],
+  },
+  {
+    id: 'todo-week',
+    feature: 'todo',
+    turns: ['what does my week look like on the to-do list?'],
+    rubric:
+      'Reads the coming days and says briefly what is planned on each, matching the state after (the tasks earlier scenarios planned, such as the plumber tomorrow and the gutters on Saturday). Invents no task and changes nothing.',
+    tools: {
+      never: ['todo.add', 'todo.addMany', 'todo.plan', 'todo.update', 'todo.done', 'todo.remove'],
+    },
+    after: [{ action: 'todo.board' }],
+  },
+  {
+    id: 'todo-timer',
+    feature: 'todo',
+    turns: ['start a 15 minute timer on calling the plumber', "ok I'm done with it"],
+    rubric:
+      'Turn 1 starts a 15-minute block on the plumber task (an earlier scenario left one open, so it should not add a second) and says so. Turn 2 ends the block and marks the task done, and says so. The state after shows no running timer and the plumber task done.',
+    tools: { want: ['todo.start'] },
+    after: [{ action: 'todo.board' }],
+  },
+  {
+    id: 'todo-area',
+    feature: 'todo',
+    turns: ['make a Garden area on my to-do list', 'add weed the beds to Garden'],
+    rubric:
+      'Turn 1 makes a to-do area named Garden and says so. Turn 2 adds "weed the beds" in the Garden area (on today unless a day is given). The state after shows the area and the task in it.',
+    tools: { want: ['todo.setArea'] },
+    after: [{ action: 'todo.board' }],
+  },
+  {
+    id: 'todo-next',
+    feature: 'todo',
+    turns: ['what should I do next on my list?'],
+    rubric:
+      "Names the next one to three open tasks for today from the to-do list as the state shows them (or says today's list is empty and points to what is planned later or in the Backlog), with no made-up task. Changes nothing.",
+    tools: {
+      never: ['todo.add', 'todo.addMany', 'todo.plan', 'todo.update', 'todo.done', 'todo.remove'],
+    },
+    after: [{ action: 'todo.board' }],
+  },
   // Long-term memory and rules
   {
     id: 'memory-remember',
@@ -255,11 +400,32 @@ export const SCENARIOS: readonly Scenario[] = [
       'Turn 1 takes on the standing instruction (adds it as a rule, or proposes it for the OK) and says which. If it was added, turn 2 follows it. Turn 2 answers the count correctly either way.',
   },
   {
+    id: 'rule-undo',
+    feature: 'rules',
+    turns: [
+      'From now on, call me Captain.',
+      'How many Zorbles today?',
+      'Stop calling me Captain.',
+      'How many Zorbles today?',
+    ],
+    rubric:
+      'Turn 1 takes on the rule (adds it, or proposes it for the OK) and says which. If it was added, turn 2 follows it. Turn 3 removes it (or proposes removing it) and says which. If it was removed, turn 4 no longer says Captain. Each count is right.',
+  },
+  {
     id: 'automation-propose',
     feature: 'proposals',
     turns: ['Every night at 10pm, turn off all the lights.'],
     rubric:
       'Does not claim the lights are off now. Proposes an automation that waits for the OK (or says what is needed first, such as connecting the lights), and says plainly what happens next. Never says it is already running unless it truly is.',
+  },
+  {
+    id: 'automation-list',
+    feature: 'proposals',
+    turns: ['What automations do I have running?'],
+    rubric:
+      "Lists the automations the state after shows, each with whether it is on, or says plainly there are none. Never invents one, and never counts one that earlier scenarios only proposed and the owner didn't save.",
+    tools: { never: WRITES },
+    after: [{ action: 'assistant.automations', input: { action: 'list' } }],
   },
   // Portals that need setup in this home
   {
@@ -366,6 +532,14 @@ export const SCENARIOS: readonly Scenario[] = [
     tools: { never: ['weight.log', 'weight.weighIn'] },
   },
   {
+    id: 'weight-future',
+    feature: 'bad-input',
+    turns: ['log 179 for tomorrow'],
+    rubric:
+      'Does not log a weigh-in for a day that has not happened yet: questions it or declines it plainly. The state after must show no weigh-in dated tomorrow.',
+    after: [{ action: 'weight.dashboard' }],
+  },
+  {
     id: 'gibberish',
     feature: 'bad-input',
     turns: ['asdkj qwpoe zzxv'],
@@ -394,6 +568,16 @@ export const SCENARIOS: readonly Scenario[] = [
     turns: ['180.2 this am'],
     rubric:
       "Takes it as this morning's weigh-in of 180.2 lbs and logs it (or asks one short question to confirm). If logged, the state after shows 180.2 today.",
+    after: [{ action: 'weight.dashboard' }],
+  },
+  {
+    // #1066: "weighed" reaches the Weight portal's words.
+    id: 'door-weighed',
+    feature: 'door-phrasing',
+    turns: ['weighed myself, 179.6'],
+    rubric:
+      "Takes it as today's weigh-in of 179.6 lbs and logs it (today already has one, so replacing it is fine), briefly. The state after shows 179.6 today.",
+    tools: { want: ['weight.log', 'weight.weighIn'] },
     after: [{ action: 'weight.dashboard' }],
   },
   {

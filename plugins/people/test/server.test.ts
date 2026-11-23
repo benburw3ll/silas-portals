@@ -193,6 +193,10 @@ describe('People on the server', () => {
     })
 
     expect(await impl(removeCircle).describe?.({ id: family.id }, ctx)).toBe('Family')
+    expect(await impl(setCircle).describe?.({ id: family.id, name: 'Kin' }, ctx)).toBe(
+      'Rename the Family circle to Kin',
+    )
+    expect(await impl(setCircle).describe?.({ name: 'Work' }, ctx)).toBe('New circle Work')
     expect(await run(removeCircle, { id: family.id }, ctx)).toEqual({ removed: true })
     expect(await run(removeCircle, { id: family.id }, ctx)).toEqual({ removed: false })
     expect((await run(get, { id: a.id }, ctx)).circle).toBeNull()

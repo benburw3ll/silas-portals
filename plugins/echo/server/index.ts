@@ -97,6 +97,27 @@ const sayingRows = (ctx: PluginContext): Promise<SayingRowAt[]> =>
     .from(sayings)
     .orderBy(asc(sayings.createdAt), sql`rowid`)
 
+/**
+ * A held change to a switch in words (#1117): the switch by its label, never its id. Null when
+ * the switch is gone, so its id shows as it is.
+ */
+const switchWords = <I extends { switchId: string }>(
+  line: (label: string, input: I) => string,
+) => ({
+  describe: async (input: I, ctx: PluginContext) => {
+    const row = (await rows(ctx)).find((r) => r.id === input.switchId)
+    return row === undefined ? null : line(row.label, input)
+  },
+})
+
+/** A held saying in words (#1117): the saying by its label, never its id. */
+const sayingWords = (line: (label: string) => string) => ({
+  describe: async ({ sayingId }: { sayingId: string }, ctx: PluginContext) => {
+    const row = (await sayingRows(ctx)).find((r) => r.id === sayingId)
+    return row === undefined ? null : line(row.label)
+  },
+})
+
 const errorName = (err: unknown) => (err instanceof Error ? err.name : typeof err)
 
 /** Whether core is stopping the service this context belongs to. */
@@ -498,36 +519,45 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
         await tellWidget(ctx)
         return listOf(await rows(ctx))
       }),
-      implement(removeSwitch, async ({ switchId }, ctx) => {
-        const gone = await ctx.db
-          .delete(switches)
-          .where(eq(switches.id, switchId))
-          .returning({ id: switches.id })
-        if (gone.length === 0) throw new ActionError('unknown_switch', 'No such Echo switch.', 404)
-        // The row first: a plug left behind is gone at the bridge's next start.
-        await bridge?.removeSwitch(switchId).catch((err: unknown) => {
-          ctx.log.warn({ switchId, error: errorName(err) }, 'echo plug not removed')
-        })
-        ctx.log.info({ switchId }, 'echo switch removed')
-        await tellWidget(ctx)
-        return listOf(await rows(ctx))
-      }),
-      implement(setSwitch, async ({ switchId, on }, ctx) => {
-        const hit = await ctx.db
-          .update(switches)
-          .set({ on, updatedAt: ctx.now().toISOString() })
-          .where(eq(switches.id, switchId))
-          .returning({ id: switches.id })
-        if (hit.length === 0) throw new ActionError('unknown_switch', 'No such Echo switch.', 404)
-        // The hub's own change: the plug follows so the controller's app shows it, and no
-        // `echo.switched` goes out, so an automation can't loop through it.
-        await bridge?.setSwitch(switchId, on).catch((err: unknown) => {
-          // The row stands; the bridge sets every plug from the table at its next start.
-          ctx.log.warn({ switchId, error: errorName(err) }, 'echo plug not set')
-        })
-        await tellWidget(ctx)
-        return { switchId, on }
-      }),
+      implement(
+        removeSwitch,
+        async ({ switchId }, ctx) => {
+          const gone = await ctx.db
+            .delete(switches)
+            .where(eq(switches.id, switchId))
+            .returning({ id: switches.id })
+          if (gone.length === 0)
+            throw new ActionError('unknown_switch', 'No such Echo switch.', 404)
+          // The row first: a plug left behind is gone at the bridge's next start.
+          await bridge?.removeSwitch(switchId).catch((err: unknown) => {
+            ctx.log.warn({ switchId, error: errorName(err) }, 'echo plug not removed')
+          })
+          ctx.log.info({ switchId }, 'echo switch removed')
+          await tellWidget(ctx)
+          return listOf(await rows(ctx))
+        },
+        switchWords((label) => `Remove the ${label} switch`),
+      ),
+      implement(
+        setSwitch,
+        async ({ switchId, on }, ctx) => {
+          const hit = await ctx.db
+            .update(switches)
+            .set({ on, updatedAt: ctx.now().toISOString() })
+            .where(eq(switches.id, switchId))
+            .returning({ id: switches.id })
+          if (hit.length === 0) throw new ActionError('unknown_switch', 'No such Echo switch.', 404)
+          // The hub's own change: the plug follows so the controller's app shows it, and no
+          // `echo.switched` goes out, so an automation can't loop through it.
+          await bridge?.setSwitch(switchId, on).catch((err: unknown) => {
+            // The row stands; the bridge sets every plug from the table at its next start.
+            ctx.log.warn({ switchId, error: errorName(err) }, 'echo plug not set')
+          })
+          await tellWidget(ctx)
+          return { switchId, on }
+        },
+        switchWords((label, { on }) => `Turn the ${label} switch ${on ? 'on' : 'off'}`),
+      ),
       implement(listSayings, (_input, ctx) => sayingList(ctx)),
       implement(addSaying, async ({ label }, ctx) => {
         const tooMany = new ActionError(
@@ -558,58 +588,66 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
         await tellWidget(ctx)
         return sayingList(ctx)
       }),
-      implement(removeSaying, async ({ sayingId }, ctx) => {
-        const gone = await ctx.db
-          .delete(sayings)
-          .where(eq(sayings.id, sayingId))
-          .returning({ id: sayings.id })
-        if (gone.length === 0) throw new ActionError('not_found', 'No such Echo saying.', 404)
-        closing.get(sayingId)?.()
-        closing.delete(sayingId)
-        lastSaid.delete(sayingId)
-        // The row first: a sensor left behind is gone at the bridge's next start.
-        await bridge?.removeSaying(sayingId).catch((err: unknown) => {
-          ctx.log.warn({ sayingId, error: errorName(err) }, 'echo sensor not removed')
-        })
-        ctx.log.info({ sayingId }, 'echo saying removed')
-        await tellWidget(ctx)
-        return sayingList(ctx)
-      }),
-      implement(say, async ({ sayingId }, ctx) => {
-        const row = (await sayingRows(ctx)).find((r) => r.id === sayingId)
-        if (row === undefined) throw new ActionError('not_found', 'No such Echo saying.', 404)
-        // From here to the hold nothing awaits, so two calls in one tick can't both flip.
-        const b = pairedBridge()
-        const now = ctx.now().getTime()
-        const left = holdLeft(row, now)
-        if (left > 0) return { said: false, retryInSeconds: Math.ceil(left / 1_000) }
-        const before = lastSaid.get(sayingId)
-        lastSaid.set(sayingId, now)
-        try {
-          await flip(b, sayingId, ctx)
-        } catch (err) {
-          // Nothing opened: the hold goes back, so the owner can try again.
-          if (lastSaid.get(sayingId) === now) {
-            if (before === undefined) lastSaid.delete(sayingId)
-            else lastSaid.set(sayingId, before)
+      implement(
+        removeSaying,
+        async ({ sayingId }, ctx) => {
+          const gone = await ctx.db
+            .delete(sayings)
+            .where(eq(sayings.id, sayingId))
+            .returning({ id: sayings.id })
+          if (gone.length === 0) throw new ActionError('not_found', 'No such Echo saying.', 404)
+          closing.get(sayingId)?.()
+          closing.delete(sayingId)
+          lastSaid.delete(sayingId)
+          // The row first: a sensor left behind is gone at the bridge's next start.
+          await bridge?.removeSaying(sayingId).catch((err: unknown) => {
+            ctx.log.warn({ sayingId, error: errorName(err) }, 'echo sensor not removed')
+          })
+          ctx.log.info({ sayingId }, 'echo saying removed')
+          await tellWidget(ctx)
+          return sayingList(ctx)
+        },
+        sayingWords((label) => `Remove the saying ${label}`),
+      ),
+      implement(
+        say,
+        async ({ sayingId }, ctx) => {
+          const row = (await sayingRows(ctx)).find((r) => r.id === sayingId)
+          if (row === undefined) throw new ActionError('not_found', 'No such Echo saying.', 404)
+          // From here to the hold nothing awaits, so two calls in one tick can't both flip.
+          const b = pairedBridge()
+          const now = ctx.now().getTime()
+          const left = holdLeft(row, now)
+          if (left > 0) return { said: false, retryInSeconds: Math.ceil(left / 1_000) }
+          const before = lastSaid.get(sayingId)
+          lastSaid.set(sayingId, now)
+          try {
+            await flip(b, sayingId, ctx)
+          } catch (err) {
+            // Nothing opened: the hold goes back, so the owner can try again.
+            if (lastSaid.get(sayingId) === now) {
+              if (before === undefined) lastSaid.delete(sayingId)
+              else lastSaid.set(sayingId, before)
+            }
+            ctx.log.warn({ sayingId, error: errorName(err) }, 'echo saying not flipped')
+            throw new ActionError('not_said', "The Echo bridge couldn't flip that saying.", 503)
           }
-          ctx.log.warn({ sayingId, error: errorName(err) }, 'echo saying not flipped')
-          throw new ActionError('not_said', "The Echo bridge couldn't flip that saying.", 503)
-        }
-        const at = new Date(now).toISOString()
-        ctx.emit(said, { sayingId, at })
-        ctx.log.info({ sayingId }, 'echo saying flipped')
-        // After the flip, whose close is timed already: a failed write leaves the hold in memory
-        // and costs only the wait after a restart and the daily line's count.
-        try {
-          await ctx.db.update(sayings).set({ lastSaidAt: at }).where(eq(sayings.id, sayingId))
-        } catch (err) {
-          ctx.log.warn({ sayingId, error: errorName(err) }, 'echo saying time not saved')
-        }
-        // The widget's wait and the daily line follow, whoever said it.
-        await tellWidget(ctx)
-        return { said: true }
-      }),
+          const at = new Date(now).toISOString()
+          ctx.emit(said, { sayingId, at })
+          ctx.log.info({ sayingId }, 'echo saying flipped')
+          // After the flip, whose close is timed already: a failed write leaves the hold in memory
+          // and costs only the wait after a restart and the daily line's count.
+          try {
+            await ctx.db.update(sayings).set({ lastSaidAt: at }).where(eq(sayings.id, sayingId))
+          } catch (err) {
+            ctx.log.warn({ sayingId, error: errorName(err) }, 'echo saying time not saved')
+          }
+          // The widget's wait and the daily line follow, whoever said it.
+          await tellWidget(ctx)
+          return { said: true }
+        },
+        sayingWords((label) => `Say ${label} now`),
+      ),
       implement(pair, async (_input, ctx) => {
         const b = running()
         if (b.view().controllers.length > 0) {

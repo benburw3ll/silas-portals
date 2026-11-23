@@ -43,12 +43,13 @@ import { huntJobs, type HuntDeps } from './jobs.ts'
 import { findMany as findList, noteListPurchase, priceList } from './list.ts'
 import { toMinor } from './money.ts'
 import { readAndNote } from './receipts.ts'
-import { forgetItem, listItems, notePurchase, setWatch } from './staples.ts'
+import { forgetItem, getItem, listItems, notePurchase, setWatch } from './staples.ts'
 import {
   cancelHunt,
   counts,
   emitUpdated,
   getHunt,
+  getOffer,
   huntsDoneOn,
   lastCurrency,
   linkItem,
@@ -183,21 +184,31 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
       implement(findMany, async ({ items: names }, ctx) => await findList(names, ctx)),
       implement(results, async ({ huntId }, ctx) => ({ hunt: await getHunt(huntId, ctx) })),
       implement(hunts, async (input, ctx) => ({ hunts: await listHunts(input, ctx) })),
-      implement(cancel, async ({ huntId }, ctx) => {
-        const hunt = await getHunt(huntId, ctx)
-        if (hunt === null) throw new ActionError('not_found', 'There is no such hunt.', 404)
-        if (!(await cancelHunt(hunt.id, ctx))) {
-          throw new ActionError(
-            'not_cancellable',
-            `That hunt is ${hunt.status}: only a queued or waiting hunt can be cancelled.`,
-            409,
-          )
-        }
-        // A notice that it waits for the budget may be open: it is over.
-        await ctx.alerts.resolve(found, hunt.id)
-        await emitUpdated(ctx)
-        return { hunt: (await getHunt(hunt.id, ctx)) ?? { ...hunt, status: 'cancelled' } }
-      }),
+      implement(
+        cancel,
+        async ({ huntId }, ctx) => {
+          const hunt = await getHunt(huntId, ctx)
+          if (hunt === null) throw new ActionError('not_found', 'There is no such hunt.', 404)
+          if (!(await cancelHunt(hunt.id, ctx))) {
+            throw new ActionError(
+              'not_cancellable',
+              `That hunt is ${hunt.status}: only a queued or waiting hunt can be cancelled.`,
+              409,
+            )
+          }
+          // A notice that it waits for the budget may be open: it is over.
+          await ctx.alerts.resolve(found, hunt.id)
+          await emitUpdated(ctx)
+          return { hunt: (await getHunt(hunt.id, ctx)) ?? { ...hunt, status: 'cancelled' } }
+        },
+        {
+          // Held writes in words (#1117): the hunt, item or offer by what it is, never its id.
+          describe: async ({ huntId }, ctx) => {
+            const hunt = await getHunt(huntId, ctx)
+            return hunt === null ? null : `Stop the hunt for ${hunt.query}`
+          },
+        },
+      ),
       implement(items, async (input, ctx) => ({
         items: await withBest(await listItems(input, ctx), ctx),
       })),
@@ -232,20 +243,41 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
         await emitUpdated(ctx)
         return { item: (await withBest([item], ctx))[0] ?? item }
       }),
-      implement(forget, async ({ itemId }, ctx) => {
-        // Unlink first: forgetItem clears the hunts' item id, after which its sweep hunts can't
-        // be found to cancel.
-        await unlinkItem(itemId, ctx)
-        const forgotten = await forgetItem(itemId, ctx)
-        if (forgotten) await emitUpdated(ctx)
-        return { forgotten }
-      }),
-      implement(rate, async ({ offerId, verdict, why }, ctx) => {
-        const offer = await rateOffer(offerId, verdict, text(why), ctx)
-        if (offer === null) throw new ActionError('not_found', 'There is no such offer.', 404)
-        await emitUpdated(ctx)
-        return { offer }
-      }),
+      implement(
+        forget,
+        async ({ itemId }, ctx) => {
+          // Unlink first: forgetItem clears the hunts' item id, after which its sweep hunts can't
+          // be found to cancel.
+          await unlinkItem(itemId, ctx)
+          const forgotten = await forgetItem(itemId, ctx)
+          if (forgotten) await emitUpdated(ctx)
+          return { forgotten }
+        },
+        {
+          describe: async ({ itemId }, ctx) => {
+            const item = await getItem(itemId, ctx)
+            return item === null ? null : `Forget ${item.name}`
+          },
+        },
+      ),
+      implement(
+        rate,
+        async ({ offerId, verdict, why }, ctx) => {
+          const offer = await rateOffer(offerId, verdict, text(why), ctx)
+          if (offer === null) throw new ActionError('not_found', 'There is no such offer.', 404)
+          await emitUpdated(ctx)
+          return { offer }
+        },
+        {
+          describe: async ({ offerId, verdict, why }, ctx) => {
+            const offer = await getOffer(offerId, ctx)
+            if (offer === null) return null
+            const because = text(why)
+            const line = `Rate ${offer.title} at ${offer.store} ${verdict}`
+            return because === null ? line : `${line}: ${because}`
+          },
+        },
+      ),
       implement(readReceipt, async ({ data, mediaType }, ctx) => {
         const bytes = new Uint8Array(Buffer.from(data, 'base64'))
         const read = await readAndNote({ mediaType, data: bytes }, ctx)
