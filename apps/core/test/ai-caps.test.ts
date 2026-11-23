@@ -74,7 +74,8 @@ describe('the AI caps setting', () => {
   it('reaches a plugin read-only: its context has no way to change the caps', async () => {
     const t = await testApp()
     const { ai } = t.host.context('example', new AbortController().signal)
-    expect(Object.keys(ai).sort()).toEqual(['ask', 'askJson', 'usage'])
+    // `estimateUsd` only reads core's prices (#1153): no call, no ledger row, nothing to set.
+    expect(Object.keys(ai).sort()).toEqual(['ask', 'askJson', 'estimateUsd', 'usage'])
     const seen = await ai.usage()
     expect(seen.caps).toEqual({
       dailyUsd: 1,
