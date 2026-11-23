@@ -47,6 +47,8 @@ export const DAYS_ACTION = 'assistant.days'
 export const NOT_ATTACHED = 'tools not attached to this message'
 /** How the system prompt marks a portal that needs the owner to set it up first (#206). */
 export const NEEDS_SETUP = 'needs setup, so no tools yet'
+/** How the system prompt marks a portal none of whose actions is a tool for Silas (#1063). */
+export const NO_TOOLS = 'no tools for Silas: the owner reads it in its widget'
 
 /**
  * Each tone as one fixed sentence (#144): the owner picks one, and none of them may shame,
@@ -208,6 +210,12 @@ export const CORE_RULES: readonly string[] = [
 /** The rule the prompt carries while a portal needs setup (#206); {owner} is the owner's name. */
 export const SETUP_RULE = `A portal marked "${NEEDS_SETUP}" can't be used until {owner} sets it up. If a request needs it, don't guess and don't answer from memory: say it isn't set up yet, and give the step it names.`
 
+/**
+ * The rule the prompt carries while a portal has no tools for Silas (#1063): without it, Silas
+ * said no portal covers what such a portal does.
+ */
+export const NO_TOOLS_RULE = `A portal marked "${NO_TOOLS}" exists, but you can't read or change it. When a question belongs to it, name that portal and say {owner} reads it in its widget; never say no portal covers it.`
+
 /** Core's own tools that a rules line names: the line drops out while its tool is off. */
 const TOOL_LINES = [
   RULES_ACTION,
@@ -295,9 +303,9 @@ export function toolGroups(input: {
       }
     })
 
+  // A portal with no tools for Silas keeps its group, empty, so the prompt can still name it (#1063).
   const groups = input.plugins.flatMap((p): ToolGroup[] => {
     const tools = toolsOf(p.manifest.id)
-    if (tools.length === 0) return []
     return [
       {
         key: p.manifest.id,
@@ -366,9 +374,12 @@ export function buildSystem(
   const offered = new Set(offeredTools(groups).map((t) => t.action))
   const lineOf = (g: ToolGroup): string[] => {
     const names = g.tools.filter((t) => t.on).map((t) => t.tool)
-    if (names.length === 0) return []
+    const toolless = g.tools.length === 0 && g.key !== ASSISTANT_PLUGIN
+    // A portal whose tools the owner switched off stays out, as before.
+    if (names.length === 0 && !toolless) return []
     // One line in place of the tool names: the step is one line of at most 140 characters.
     if (g.setup !== undefined) return [`- ${g.name}: ${g.about} (${NEEDS_SETUP}: ${g.setup})`]
+    if (toolless) return [`- ${g.name}: ${g.about} (${NO_TOOLS})`]
     return isAttached(g.key, attached)
       ? [`- ${g.name}: ${g.about}: ${names.join(', ')}`]
       : [`- ${g.name}: ${g.about} (${NOT_ATTACHED})`]
@@ -376,10 +387,16 @@ export function buildSystem(
   const portals = groups.filter((g) => g.key !== ASSISTANT_PLUGIN).flatMap(lineOf)
   // Core's own tools belong to no portal, so they get their own list.
   const own = groups.filter((g) => g.key === ASSISTANT_PLUGIN).flatMap(lineOf)
-  const setupRule = groups.some((g) => g.setup !== undefined && g.tools.some((t) => t.on))
+  const portalGroups = groups.filter((g) => g.key !== ASSISTANT_PLUGIN)
+  const setupRule = portalGroups.some(
+    (g) => g.setup !== undefined && (g.tools.length === 0 || g.tools.some((t) => t.on)),
+  )
     ? [sentence(SETUP_RULE.replaceAll('{owner}', o))]
     : []
-  const core = [...coreRules(owner, offered), ...setupRule]
+  const noToolsRule = portalGroups.some((g) => g.tools.length === 0 && g.setup === undefined)
+    ? [sentence(NO_TOOLS_RULE.replaceAll('{owner}', o))]
+    : []
+  const core = [...coreRules(owner, offered), ...setupRule, ...noToolsRule]
   const mine = settings.rules.filter((r) => r.on).map((r) => r.text)
   const about = settings.aboutMe ? ownerSection({ name: owner.name, aboutMe: owner.aboutMe }) : null
   return (

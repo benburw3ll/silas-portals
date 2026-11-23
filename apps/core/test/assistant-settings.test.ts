@@ -16,12 +16,15 @@ import {
   MAX_STRICT_OPTIONAL,
   MAX_STRICT_TOOLS,
   MAX_STRICT_UNIONS,
+  NEEDS_SETUP,
   NEVER_CLAIM,
+  NO_TOOLS,
   sentStamp,
   strictCost,
   TONES,
   toolGroups,
   userTurn,
+  withStatuses,
 } from '../src/assistant/prompt.ts'
 import {
   cleanSettings,
@@ -278,7 +281,7 @@ const PLUGINS = [LAMP, usagePlugin]
 const ACTIONS = PLUGINS.flatMap((p) => p.actions)
 
 describe('toolGroups', () => {
-  it('lists each plugin with tools in the plugins’ order, then the assistant’s own', async () => {
+  it('lists each plugin in the plugins’ order, one with no tools empty, then the assistant’s own', async () => {
     const own = new AssistantActions({
       store: await openStore(),
       assistant: () => {
@@ -309,6 +312,8 @@ describe('toolGroups', () => {
         ],
       ],
       ['usage', [['usage.status', true]]],
+      // Kept so the prompt can name it (#1063).
+      ['empty', []],
       [
         'assistant',
         [
@@ -454,6 +459,65 @@ describe('buildSystem', () => {
     expect(buildSystem(groups, settingsWith({ aboutMe: true }), nameless)).toContain(
       '<owner_profile>\nAbout them, in their own words: Likes tea.\n</owner_profile>',
     )
+  })
+
+  describe('a portal with no tools for Silas (#1063)', () => {
+    // Every action is `tool: false`: the widget's and other portals'.
+    const SENSOR = definePlugin({
+      manifest: defineManifest({
+        id: 'sensor',
+        name: 'Sensor',
+        version: '0.1.0',
+        description: 'Whether the room is busy.',
+        apiVersion: 1,
+      }),
+      actions: [
+        implement(
+          defineAction({
+            name: 'sensor.status',
+            description: 'For the widget.',
+            input: z.object({}),
+            output: z.unknown(),
+            tool: false,
+          }),
+          () => ({}),
+        ),
+      ],
+    })
+    const plugins = [...PLUGINS, SENSOR]
+    const actions = plugins.flatMap((p) => p.actions)
+    const settings = settingsWith()
+    const groups = () => toolGroups({ plugins, actions, settings })
+
+    it('names it with its about line and the rule, and with its step when it needs setup', () => {
+      const system = buildSystem(groups(), settings, owner)
+      expect(system).toContain(`- Sensor: Whether the room is busy (${NO_TOOLS})`)
+      expect(system).toContain(
+        `- A portal marked "${NO_TOOLS}" exists, but you can't read or change it. When a question belongs to it, name that portal and say Sam reads it in its widget; never say no portal covers it.`,
+      )
+      // Not attached to the message, it is still named the same way.
+      expect(buildSystem(groups(), settings, owner, new Set(['usage']))).toContain(
+        `- Sensor: Whether the room is busy (${NO_TOOLS})`,
+      )
+      const step = 'Pick the room on the Sensor page.'
+      const setUp = buildSystem(
+        withStatuses(groups(), new Map([['sensor', { state: 'needs-setup', step }]])),
+        settings,
+        owner,
+      )
+      expect(setUp).toContain(`- Sensor: Whether the room is busy (${NEEDS_SETUP}: ${step})`)
+      expect(setUp).toContain(`- A portal marked "${NEEDS_SETUP}" can't be used`)
+      expect(setUp).not.toContain(NO_TOOLS)
+    })
+
+    it('gives the same system prompt, byte for byte, for the same portals and states', () => {
+      const states = new Map([['sensor', { state: 'needs-setup' as const, step: 'Pick a room.' }]])
+      for (const s of [new Map(), states]) {
+        expect(buildSystem(withStatuses(groups(), s), settings, owner)).toBe(
+          buildSystem(withStatuses(groups(), s), settings, owner),
+        )
+      }
+    })
   })
 
   it('starts each message with the owner’s date and time, as v0.1 does', () => {
