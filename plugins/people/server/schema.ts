@@ -1,0 +1,4 @@
+// People's tables, each named "people_..." (ADR-0012), following the data rules (ADR-0020).
+// After a change, run `pnpm --filter @silas/plugin-people db:generate --name <what-changed>` and
+// commit the new folder under migrations/. Never edit a migration that has been merged.
+export {}
