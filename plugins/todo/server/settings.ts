@@ -7,6 +7,7 @@ import {
   DEFAULT_BLOCK_MINUTES,
   DEFAULT_BREAK_MINUTES,
   DEFAULT_DAY_CAP,
+  DEFAULT_ROOM_QUIET_DAYS,
   FINDING_KINDS,
   type FindingKind,
   type Settings,
@@ -22,12 +23,18 @@ export const DEFAULT_SETTINGS: Settings = {
   breakMinutes: DEFAULT_BREAK_MINUTES,
   chime: true,
   dayCap: DEFAULT_DAY_CAP,
+  roomQuietDays: DEFAULT_ROOM_QUIET_DAYS,
   muted: [],
 }
 
-const Muted = z.array(z.object({ kind: z.enum(FINDING_KINDS), until: z.iso.date() }))
+const Muted = z.object({ kind: z.enum(FINDING_KINDS), until: z.iso.date() })
+/** Kinds stored under an old name (ADR-0055): the list review's backlog is now waiting. */
+const RENAMED: Readonly<Record<string, FindingKind>> = { backlog: 'waiting' }
 
-/** The muted kinds as stored, a broken value read as none; expired ones left out. */
+/**
+ * The muted kinds as stored, a broken value read as none; expired ones left out. Each entry is
+ * read alone, so a kind that no longer exists (stuck) drops out without taking the rest with it.
+ */
 function mutedOf(raw: string, today: string): Settings['muted'] {
   let value: unknown
   try {
@@ -35,8 +42,15 @@ function mutedOf(raw: string, today: string): Settings['muted'] {
   } catch {
     return []
   }
-  const parsed = Muted.safeParse(value)
-  return parsed.success ? parsed.data.filter((m) => m.until >= today) : []
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry: unknown) => {
+    const renamed =
+      typeof entry === 'object' && entry !== null && 'kind' in entry
+        ? { ...entry, kind: RENAMED[String(entry.kind)] ?? entry.kind }
+        : entry
+    const parsed = Muted.safeParse(renamed)
+    return parsed.success && parsed.data.until >= today ? [parsed.data] : []
+  })
 }
 
 export async function getSettings(ctx: PluginContext): Promise<Settings> {
@@ -47,6 +61,7 @@ export async function getSettings(ctx: PluginContext): Promise<Settings> {
     breakMinutes: row.breakMinutes,
     chime: row.chime !== 0,
     dayCap: row.dayCap,
+    roomQuietDays: row.roomQuietDays,
     muted: mutedOf(row.muted, ctx.dayOf()),
   }
 }
@@ -58,6 +73,7 @@ async function save(ctx: PluginContext, next: Settings): Promise<Settings> {
     breakMinutes: next.breakMinutes,
     chime: next.chime ? 1 : 0,
     dayCap: next.dayCap,
+    roomQuietDays: next.roomQuietDays,
     muted: JSON.stringify(next.muted),
     updatedAt: at,
   }
@@ -79,6 +95,7 @@ export async function updateSettings(
     ...(patch.breakMinutes === undefined ? {} : { breakMinutes: patch.breakMinutes }),
     ...(patch.chime === undefined ? {} : { chime: patch.chime }),
     ...(patch.dayCap === undefined ? {} : { dayCap: patch.dayCap }),
+    ...(patch.roomQuietDays === undefined ? {} : { roomQuietDays: patch.roomQuietDays }),
   })
 }
 

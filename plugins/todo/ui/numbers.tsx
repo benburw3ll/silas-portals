@@ -70,61 +70,30 @@ function ByCategory({ h, areas }: { h: History; areas: readonly Area[] }): React
   )
 }
 
-/**
- * The numbers. Wide: four tiles and the categories. Narrow: one line of them, and "Numbers" to
- * open the tiles under it.
- */
-export function Numbers({ areas, wide }: { areas: readonly Area[]; wide: boolean }): ReactElement {
+/** The numbers: four tiles, then done per category. Counts only: nothing here is a score. */
+export function Numbers({ areas }: { areas: readonly Area[] }): ReactElement {
   const q = useHistory()
-  const [open, setOpen] = useState(false)
   const h = q.data
   if (h === undefined) {
     return (
-      <section aria-label="Numbers">
+      <section aria-label="Counts">
         <p style={muted}>{q.isError ? 'The numbers did not load.' : 'Counting…'}</p>
       </section>
     )
   }
   const t = h.totals
-  const shown = wide || open
   return (
-    <section aria-label="Numbers" data-numbers="" style={stack(10)}>
-      {!wide && (
-        <p
-          data-strip=""
-          style={{ ...muted, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}
-        >
-          <span>
-            <Num>{t.doneToday}</Num> done today
-          </span>
-          <span>
-            <Num>{t.doneWeek}</Num> this week
-          </span>
-          <Button
-            style={{ ...quiet, marginLeft: 'auto' }}
-            aria-expanded={open}
-            onClick={() => {
-              setOpen(!open)
-            }}
-          >
-            {open ? 'Less' : 'Numbers ›'}
-          </Button>
-        </p>
-      )}
-      {shown && (
-        <>
-          <div
-            data-panels=""
-            style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}
-          >
-            <Stat label="Done today" value={t.doneToday} />
-            <Stat label="Done this week" value={t.doneWeek} sub="last 7 days" />
-            <Stat label="Done all time" value={t.doneAll} sub={`${String(t.droppedAll)} dropped`} />
-            <Stat label="Open now" value={t.open} />
-          </div>
-          <ByCategory h={h} areas={areas} />
-        </>
-      )}
+    <section aria-label="Counts" data-numbers="" style={stack(10)}>
+      <div
+        data-panels=""
+        style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}
+      >
+        <Stat label="Done today" value={t.doneToday} />
+        <Stat label="Done this week" value={t.doneWeek} sub="last 7 days" />
+        <Stat label="Done all time" value={t.doneAll} sub={`${String(t.droppedAll)} dropped`} />
+        <Stat label="Open now" value={t.open} />
+      </div>
+      <ByCategory h={h} areas={areas} />
     </section>
   )
 }

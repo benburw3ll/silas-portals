@@ -1,8 +1,13 @@
 // To-do in Telegram (ADR-0014), answered by core without Silas, so it costs no AI except a photo.
-// - /todo: what is on now, or the next pick, then up next, with buttons.
-// - /todo add <line>: quick add ("sort the mail 15m #home", quick.ts).
+// - /todo: today's list (ADR-0055): what is on now or next, with buttons, the rest planned for
+//   today, the carried ones as one group with Keep all and Backlog all, and what is done today,
+//   then a Backlog button. Carry-over sends nothing by itself: this reply is where it shows.
+// - /todo add <line>: quick add ("sort the mail 15m #home tomorrow", quick.ts), on today unless
+//   the line ends in a day word or "backlog".
+// - /todo backlog: the Backlog, each task with its timer length and a start button.
 // - /todo start [<id> [<minutes>] | <line>], done [<id>], skip <id>, stop [done], more [<n>],
-//   break [<n>], close, addphoto <suggestion id> [go]: the buttons' commands. They carry ids only.
+//   break [<n>], close, settle keep|backlog, addphoto <suggestion id> [go]: the buttons'
+//   commands. They carry ids only; every old button's command still answers.
 // - The words "todo", "to do", "to-do" or "tasks" sent alone are claimed: they answer /todo.
 // - /todo shop: the shopping list, each line's cheapest store and price from Deals when known, a
 //   tick button per line (/todo shop got <id>) and "Look up prices" (/todo shop lookup) when some
@@ -19,17 +24,25 @@ import {
 } from '@silas/sdk'
 import { MAX_BLOCK_MINUTES, STARTER_MINUTES, type ShopPriceLine } from '../contract.ts'
 import { formatMoney, times } from '../money.ts'
-import { parseQuickAdd, parseShopAdd } from '../quick.ts'
-import { blockOf, pickedRows, rotationState } from './board.ts'
+import { parseQuickAdd, parseShopAdd, whenToDay } from '../quick.ts'
+import { blockOf, grouped, pickedRows, rotationState, type RotationState } from './board.ts'
 import { dailyLine } from './daily.ts'
 import { lookUpPrices, shopPrices } from './prices.ts'
 import { getSettings } from './settings.ts'
 import { addShopItems, setBought, shoppingList } from './shopping.ts'
 import { adviseFromPhoto, markSuggestionAdded, suggestionById } from './photo.ts'
-import { addTask, addTasks, allAreas, skipTask, type AreaRow, type TaskRow } from './store.ts'
+import {
+  addTask,
+  addTasks,
+  allAreas,
+  settleCarried,
+  skipTask,
+  type AreaRow,
+  type TaskRow,
+} from './store.ts'
 import { clock, duration } from './time.ts'
 import { closeDay, extendBlock, finishTask, startBlock, stopBlock, takeBreak } from './timers.ts'
-import { dot, nextWords, startedText } from './words.ts'
+import { dot, nextWords, plannedWords, startedText } from './words.ts'
 
 /** A photo's question, after its caption's keyword. */
 const CAPTION = /^(?:todo|to do|to-do|tasks)(?![\p{L}\p{N}_-])[\s:,.!?-]*(.*)$/isu
@@ -41,9 +54,22 @@ const ID = /^[0-9a-f-]{36}$/i
 const MINUTES = /^\d{1,3}$/
 
 const ADD_HINT = 'Add one like this: `/todo add sort the mail 15m #home`'
+const BACKLOG_HINT = 'End a line with "backlog" to put it there: `/todo add sort the shed backlog`'
 const SHOP_HINT = 'Add some like this: `/todo shop add milk, eggs x2`'
 /** The most tick buttons one reply carries. */
 const MAX_SHOP_BUTTONS = 20
+/** The most lines one part of /todo lists, and the most start buttons the Backlog's reply has. */
+const MAX_LINES = 10
+const MAX_BACKLOG = 15
+/** How much of a title a button shows. */
+const BUTTON_TITLE = 32
+
+const SHOW_TODAY: CommandButton = { text: "Today's list", command: '/todo' }
+const SHOW_BACKLOG: CommandButton = { text: 'Backlog', command: '/todo backlog' }
+const SETTLE_BUTTONS: CommandButton[] = [
+  { text: 'Keep all', command: '/todo settle keep' },
+  { text: 'Backlog all', command: '/todo settle backlog' },
+]
 const PHOTO_FAILED = "⚠️ Couldn't read that photo. Try again in a moment."
 
 /** The question a photo's caption asks, or null when the photo isn't To-do's. */
@@ -103,16 +129,33 @@ const BREAK_BUTTONS: CommandButton[][] = [
   ],
 ]
 
-/** /todo: what is on now, or next, then up next. */
+/** "- 🟩 sort the mail (15 min)": a task with its colour and its timer's length. */
+const taskLine = (state: RotationState, t: TaskRow): string =>
+  `- ${dot(colorOf(state.areas, t.areaId))} ${t.title} (${duration(blockOf(t, state.areas, state.settings))})`
+
+/** A titled part of a reply: its lines, at most MAX_LINES of them; nothing when it is empty. */
+function part(title: string, rows: readonly TaskRow[], line: (t: TaskRow) => string): string[] {
+  if (rows.length === 0) return []
+  const more = rows.length > MAX_LINES ? ['- …'] : []
+  return ['', title, ...rows.slice(0, MAX_LINES).map(line), ...more]
+}
+
+/**
+ * /todo: today's list. What is on now (or next, with its buttons), the rest planned for today in
+ * "what next" order, the carried ones as one group with Keep all and Backlog all, what is done
+ * today, and a button that lists the Backlog. Nothing here is counted against the owner.
+ */
 async function nowReply(ctx: PluginContext, lead = ''): Promise<CommandReply> {
   const state = await rotationState(ctx)
+  const g = grouped(state)
   const tz = ctx.owner().timeZone
   const head = lead === '' ? [] : [lead]
   const picks = pickedRows(state)
   const r = state.running
   const lines: string[] = []
   let buttons: CommandButton[][] = []
-  let rest = picks
+  // The task the first line is about, so it is not listed twice.
+  let headId: string | null = null
   if (r?.kind === 'break') {
     lines.push(`☕ **Break** until ${clock(r.endsAt, tz)}.`)
     buttons = BREAK_BUTTONS
@@ -126,11 +169,11 @@ async function nowReply(ctx: PluginContext, lead = ''): Promise<CommandReply> {
           : `until ${clock(r.endsAt, tz)}`
     lines.push(`⏱ **Now:** ${dot(colorOf(state.areas, r.areaId))} ${r.title}, ${when}`)
     buttons = RUNNING_BUTTONS
+    headId = r.taskId
   } else if (state.day?.closedAt != null) {
     const line = await dailyLine(state.today, ctx)
     lines.push(`🌙 Done for today.${line === null ? '' : ` ${line}`} Rest counts too.`)
     buttons = [[{ text: 'One more', command: '/todo start' }]]
-    rest = []
   } else if (picks[0] !== undefined) {
     const first = picks[0]
     const minutes = blockOf(first, state.areas, state.settings)
@@ -138,40 +181,88 @@ async function nowReply(ctx: PluginContext, lead = ''): Promise<CommandReply> {
       `**Next:** ${dot(colorOf(state.areas, first.areaId))} ${first.title} (${duration(minutes)})`,
     )
     buttons = pickButtons(first, minutes)
-    rest = picks.slice(1)
+    headId = first.id
+  } else if (state.tasks.some((t) => t.status === 'open')) {
+    lines.push('All clear for today.')
   } else {
-    lines.push(
-      state.tasks.some((t) => t.status === 'open')
-        ? "All clear. Everything's done or resting till later."
-        : `Nothing on the bench. ${ADD_HINT}`,
-    )
+    lines.push(`Nothing on the bench. ${ADD_HINT}`)
   }
-  if (rest.length > 0) {
-    lines.push('', 'Up next:')
-    for (const t of rest) lines.push(`- ${dot(colorOf(state.areas, t.areaId))} ${t.title}`)
-  }
+  const others = (rows: readonly TaskRow[]) => rows.filter((t) => t.id !== headId)
+  lines.push(
+    ...part('**On today**', others(g.today), (t) => taskLine(state, t)),
+    ...part('**Carried over**', others(g.carried), (t) => taskLine(state, t)),
+    ...part('**Done today**', g.done, (t) => `- ✓ ${t.title}`),
+  )
   const cap = state.settings.dayCap
   const work = state.todaySessions.filter((s) => s.kind === 'work').length
   if (state.day?.closedAt == null && cap !== null && work >= cap) {
     lines.push('', "That's a full day of blocks. `/todo close` when you're ready.")
   }
+  if (g.carried.length > 0) buttons = [...buttons, SETTLE_BUTTONS]
+  if (g.backlog.length > 0) buttons = [...buttons, [SHOW_BACKLOG]]
   return { text: [...head, ...lines].join('\n'), buttons }
+}
+
+/** /todo backlog: the open tasks on no day, oldest first, each with its length and a start button. */
+async function backlogReply(ctx: PluginContext): Promise<CommandReply> {
+  const state = await rotationState(ctx)
+  const { backlog } = grouped(state)
+  if (backlog.length === 0) {
+    return { text: `📥 The Backlog is empty. ${BACKLOG_HINT}`, buttons: [[SHOW_TODAY]] }
+  }
+  const shown = backlog.slice(0, MAX_BACKLOG)
+  const more = backlog.length > MAX_BACKLOG ? ['- …'] : []
+  const buttons: CommandButton[][] = shown.map((t) => {
+    const minutes = blockOf(t, state.areas, state.settings)
+    return [
+      {
+        text: `▶ ${String(minutes)} min · ${t.title.slice(0, BUTTON_TITLE)}`,
+        command: `/todo start ${t.id}`,
+      },
+    ]
+  })
+  return {
+    text: ['📥 **Backlog**', ...shown.map((t) => taskLine(state, t)), ...more].join('\n'),
+    buttons: [...buttons, [SHOW_TODAY]],
+  }
+}
+
+/** /todo settle keep|backlog: every carried task onto today, or into the Backlog. */
+async function settleReply(ctx: PluginContext, choice: string | undefined): Promise<CommandReply> {
+  const which = choice?.toLowerCase()
+  if (which !== 'keep' && which !== 'backlog') return await nowReply(ctx)
+  const n = await settleCarried(ctx, which)
+  const lead =
+    n === 0
+      ? 'Nothing is carried over now.'
+      : which === 'keep'
+        ? 'Kept on today.'
+        : 'In the Backlog.'
+  return await nowReply(ctx, lead)
 }
 
 async function quickAdd(ctx: PluginContext, line: string): Promise<CommandReply> {
   const parsed = parseQuickAdd(line)
   if (parsed === null) return { text: `Add what? ${ADD_HINT}` }
-  const row = await addTask(
+  const today = ctx.dayOf()
+  const { task: row, already } = await addTask(
     ctx,
-    { title: parsed.title, area: parsed.area, minutes: parsed.minutes },
+    {
+      title: parsed.title,
+      area: parsed.area,
+      minutes: parsed.minutes,
+      day: parsed.when === null ? undefined : whenToDay(parsed.when, today),
+    },
     'telegram',
   )
   const areas = await allAreas(ctx)
   const area = areas.find((a) => a.id === row.areaId)
-  const minutes = blockOf(row, areas, (await rotationState(ctx)).settings)
+  const minutes = blockOf(row, areas, await getSettings(ctx))
   const where = area === undefined ? '' : `, ${area.name}`
+  // An open task with that title: nothing added, and it says which one it is.
+  const lead = already ? 'Already on the list:' : 'Added:'
   return {
-    text: `Added: ${dot(area?.color)} **${row.title}** (${duration(minutes)}${where}).`,
+    text: `${lead} ${dot(area?.color)} **${row.title}** (${duration(minutes)}${where})${plannedWords(row.day, today)}.`,
     buttons: [[{ text: `Start ${String(minutes)} min`, command: `/todo start ${row.id}` }]],
   }
 }
@@ -243,6 +334,20 @@ async function shop(ctx: PluginContext, arg: string): Promise<CommandReply> {
   }
 }
 
+const tasksWord = (n: number) => `${String(n)} ${n === 1 ? 'task' : 'tasks'}`
+
+/** "**Sweep the hall** is already on the list.", naming up to three, for a list with copies. */
+function alreadyWords(rows: readonly TaskRow[]): string {
+  const names = rows.map((t) => `**${t.title}**`)
+  const shown =
+    names.length > 3 ? [...names.slice(0, 3), `${String(names.length - 3)} more`] : names
+  const list =
+    shown.length === 1
+      ? (shown[0] ?? '')
+      : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1) ?? ''}`
+  return `${list} ${rows.length === 1 ? 'is' : 'are'} already on the list.`
+}
+
 /** "/todo addphoto <id> [go]": a photo's tasks onto the list, and with "go" the first started. */
 async function addPhoto(ctx: PluginContext, id: string, go: boolean): Promise<CommandReply> {
   const s = await suggestionById(ctx, id)
@@ -250,7 +355,7 @@ async function addPhoto(ctx: PluginContext, id: string, go: boolean): Promise<Co
   let text = 'Those are on your list already.'
   if (s.addedAt === null) {
     const known = new Set((await allAreas(ctx)).map((a) => a.id))
-    const rows = await addTasks(
+    const { added: rows, already } = await addTasks(
       ctx,
       s.tasks.map((t) => ({
         title: t.title,
@@ -260,7 +365,10 @@ async function addPhoto(ctx: PluginContext, id: string, go: boolean): Promise<Co
       'photo',
     )
     await markSuggestionAdded(ctx, id)
-    text = `Added ${String(rows.length)} ${rows.length === 1 ? 'task' : 'tasks'}.`
+    text = [
+      ...(rows.length === 0 ? [] : [`Added ${tasksWord(rows.length)}.`]),
+      ...(already.length === 0 ? [] : [alreadyWords(already)]),
+    ].join(' ')
   }
   const first = s.tasks[0]
   if (!go || first === undefined)
@@ -280,6 +388,10 @@ async function run(arg: string, ctx: PluginContext): Promise<CommandReply> {
       return await nowReply(ctx)
     case 'add':
       return await quickAdd(ctx, trimmed.slice(verb.length))
+    case 'backlog':
+      return await backlogReply(ctx)
+    case 'settle':
+      return await settleReply(ctx, first)
     case 'shop':
       return await shop(ctx, trimmed.slice(verb.length))
     case 'start': {
@@ -366,7 +478,7 @@ async function answering(work: () => Promise<CommandReply>): Promise<CommandRepl
 export const todoCommand = defineCommand({
   command: 'todo',
   description:
-    'To-do: what is on now and next, with a timer, and the shopping list (/todo shop). Sending "todo" alone works too.',
+    'To-do: today\'s list with a timer, the Backlog (/todo backlog) and the shopping list (/todo shop). Sending "todo" alone works too.',
   // A photo's tips take one Claude call.
   timeoutMs: 90_000,
   claim: (text) => (claimsText(text) ? '' : claimsShopping(text) ? 'shop' : null),

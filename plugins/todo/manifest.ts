@@ -5,7 +5,7 @@ export const manifest = defineManifest({
   name: 'To-do',
   version: '0.1.0',
   description:
-    'An ADHD-friendly to-do list in categories: add tasks, tell Silas what you are starting and when you are done and it times and logs it, see what you finished, turn photos into tasks, and patterns from what you did.',
+    'An ADHD-friendly to-do list in categories, planned by the day with a Backlog: add tasks to a day, tell Silas what you are starting and when you are done and it times and logs it, see what you finished, turn photos into tasks, and patterns from what you did.',
   apiVersion: SDK_API_VERSION,
   // Words besides the name that mean this portal; the owner's area names come from `terms`.
   // Never a word another portal owns (Presence has "home").
@@ -14,6 +14,7 @@ export const manifest = defineManifest({
   keywords: [
     'list',
     'task',
+    'backlog',
     'chore',
     'timer',
     'do next',
@@ -54,21 +55,24 @@ export const manifest = defineManifest({
       { id: 'card', label: 'Timer', shape: 'card' },
     ],
   },
-  // The portal master (ADR-0025): no goals; the light cue at a timer's end as a nudge that ships
-  // off; reads auto, writes ask until the owner says otherwise.
+  // The portal master (ADR-0025): no goals; two nudges, both shipped off: the light cue at a
+  // timer's end, and a message naming a room left alone (#1097); reads auto, writes ask until the
+  // owner says otherwise.
   master: defineMaster({
     knows: {
       catalog: [
         "The owner's to-do areas, each with a colour, and the open tasks in them",
-        'Repeating chores and when each comes back',
+        'The day each open task is planned for, or the Backlog: the tasks put off on no day',
+        "Today's list: the tasks planned for today, the ones carried over from earlier days, and the ones done today",
+        "Each task's timer length: its own, else its category's, else the default",
+        'Repeating chores and the day each comes back',
         'The running timer: the task, when it started, and its length and end when it has one',
-        "Today's lanes: the areas the rotation draws from today",
         'Every timed block, work or break, and how it ended',
         'Every past task: the ones done and the ones dropped, with their category and day',
-        'Tasks put off on several days, on the Stuck shelf',
-        'A look over the list: the category most done and most dropped, backlogs, and categories to split or merge',
+        'A look over the list: the categories most done, most dropped, waiting, or to split or merge',
         'Notes on how the owner works best',
         'The shopping list: what to buy, how many, and what was bought',
+        "The rooms of the owner's home, each task's room, and the rooms with nothing done lately",
       ],
     },
     nudges: [
@@ -82,16 +86,27 @@ export const manifest = defineManifest({
         resolveOn: { topic: 'todo.timerEnded', key: 'sessionId' },
         window: 15,
       },
+      {
+        name: 'todo.quietRoom',
+        title: 'A room left alone',
+        description:
+          'Names a room with nothing done in it for a while: one room a day at most, each once until something is done there.',
+        text: 'A room has had nothing done in a while.',
+        ladder: [{ kind: 'message', afterMinutes: 0 }],
+        resolveOn: { topic: 'todo.taskDone', key: 'roomId' },
+      },
     ],
     // Reads are auto and writes ask, the defaults; the deletes are listed to say so.
     may: {
       'todo.remove': 'ask',
       'todo.removeArea': 'ask',
+      // It removes the rooms left out of the list.
+      'todo.setRooms': 'ask',
       'todo.forget': 'ask',
       'todo.shopRemove': 'ask',
       'todo.shopLookUp': 'ask',
       'todo.shopToAmazon': 'ask',
     },
-    learns: { memory: true, outcomes: ['todo.timeUpCue'] },
+    learns: { memory: true, outcomes: ['todo.timeUpCue', 'todo.quietRoom'] },
   }),
 })

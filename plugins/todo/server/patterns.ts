@@ -1,9 +1,11 @@
 // Patterns: deterministic, no AI (the list review, from the tasks alone, is review.ts). What the
 // blocks in todo_sessions and the tasks say about how the
-// owner works: findings (stuck, drift, repeats, quiet, choppy, best hours), time per area and
+// owner works: findings (drift, repeats, quiet, choppy, best hours), time per area and
 // per hour. The findings look back over fixed windows of their own (LOOKBACK_DAYS at most), so
 // the board's one finding and the patterns' list agree whatever window the patterns show. Every
-// text is plain and kind: never "overdue", never a count of what was missed.
+// text is plain and kind: never "overdue", never a count of what was missed. A kind that asks has
+// the body's button that does it (#1095): drift, repeats, quiet (its taskId is the task to start)
+// and choppy; bestHours only says what it sees.
 import type { PluginContext } from '@silas/sdk'
 import { and, asc, eq, gte, max, min, or } from 'drizzle-orm'
 import {
@@ -45,9 +47,9 @@ interface TaskRow {
   title: string
   areaId: string | null
   repeatDays: number | null
-  notBefore: string | null
+  /** The owner day it is planned for; null is the Backlog. */
+  day: string | null
   status: string
-  stuck: number
   createdAt: string
   doneAt: string | null
   /** The owner day it was done on, for a done task. */
@@ -105,9 +107,8 @@ async function load(ctx: PluginContext, span: number): Promise<Data> {
         title: tasks.title,
         areaId: tasks.areaId,
         repeatDays: tasks.repeatDays,
-        notBefore: tasks.notBefore,
+        day: tasks.day,
         status: tasks.status,
-        stuck: tasks.stuck,
         createdAt: tasks.createdAt,
         doneAt: tasks.doneAt,
       })
@@ -166,22 +167,6 @@ const finding = (
   taskId: ids.taskId ?? null,
   value,
 })
-
-/** Tasks on the Stuck shelf: shrink, park or drop. */
-function stuck(data: Data): Finding[] {
-  return data.tasks
-    .filter((t) => t.status === 'open' && t.stuck === 1)
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    .slice(0, MAX_PER_KIND)
-    .map((t) =>
-      finding(
-        'stuck',
-        `${t.title} has come up a few times. Shrink it, park it a week, or let it go?`,
-        { areaId: t.areaId, taskId: t.id },
-        null,
-      ),
-    )
-}
 
 /** Areas whose blocks run well over or under the plan: value is the block worth planning. */
 function drift(data: Data): Finding[] {
@@ -273,12 +258,15 @@ function quiet(data: Data): Finding[] {
       (t) =>
         t.areaId === area.id &&
         t.status === 'open' &&
-        t.stuck === 0 &&
-        (t.notBefore === null || t.notBefore <= data.today),
+        // On today's list or in the Backlog: a task planned for a day to come is not waiting.
+        (t.day === null || t.day <= data.today),
     )
-    if (waiting.length === 0) continue
-    const oldest = waiting.map((t) => t.createdDay).sort()[0] ?? data.today
-    const since = data.lastWorked.get(area.id) ?? oldest
+    // The oldest waiting task: the one the body's "Start a 10-minute one" starts (`taskId`).
+    const first = [...waiting].sort(
+      (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+    )[0]
+    if (first === undefined) continue
+    const since = data.lastWorked.get(area.id) ?? first.createdDay
     const days = daysBetween(since, data.today)
     const worked = [
       ...new Set(
@@ -291,8 +279,8 @@ function quiet(data: Data): Finding[] {
     found.push({
       f: finding(
         'quiet',
-        `${area.name} hasn't had a block in ${String(days)} days. Queue a 10-minute one?`,
-        { areaId: area.id },
+        `${area.name} hasn't had a block in ${String(days)} days. Start a 10-minute one?`,
+        { areaId: area.id, taskId: first.id },
         days,
       ),
       how: days / threshold,
@@ -362,16 +350,9 @@ function bestHours(data: Data): Finding[] {
   ]
 }
 
-/** Every finding, most useful first: stuck, drift, repeats, quiet, choppy, best hours. */
+/** Every finding, most useful first: drift, repeats, quiet, choppy, best hours. */
 function allFindings(data: Data): Finding[] {
-  return [
-    ...stuck(data),
-    ...drift(data),
-    ...repeats(data),
-    ...quiet(data),
-    ...choppy(data),
-    ...bestHours(data),
-  ]
+  return [...drift(data), ...repeats(data), ...quiet(data), ...choppy(data), ...bestHours(data)]
 }
 
 /** The patterns over the last `days` owner days, today included. */

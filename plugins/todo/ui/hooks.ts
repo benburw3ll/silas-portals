@@ -3,7 +3,7 @@
 import { useAction, useQuery } from '@silas/sdk/react'
 import type { ActionContract } from '@silas/sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { board, shopping, shopPrices, updated, type Session } from '../contract.ts'
+import { board, days, shopping, shopPrices, updated, type Session } from '../contract.ts'
 import { chime } from './chime.ts'
 
 /** The board, read again on every todo.updated and every five minutes besides. */
@@ -11,9 +11,17 @@ export function useBoard() {
   return useQuery(board, {}, { refreshOn: [updated], refetchIntervalMs: 5 * 60_000 })
 }
 
-/** An action that changes the list: the board is read again once it lands. */
+/** One day of the plan other than today (`null` reads nothing: today comes from the board). */
+export function useDay(day: string | null) {
+  return useQuery(days, day === null ? { days: 1 } : { from: day, days: 1 }, {
+    refreshOn: [updated],
+    enabled: day !== null,
+  })
+}
+
+/** An action that changes the list: the board and any day being shown are read again once it lands. */
 export function useChange<C extends ActionContract>(action: C) {
-  return useAction(action, { invalidates: [board] })
+  return useAction(action, { invalidates: [board, days] })
 }
 
 /** The shopping list, read again on every todo.updated. */

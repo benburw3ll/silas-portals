@@ -1,55 +1,46 @@
-// The list: adding a task (what, and its category from a dropdown), the open tasks grouped by
-// category, the Stuck shelf, and the folds that keep the body short. Skip counts and the block
-// log are never shown.
+// A task's row, the same on a day and in the Backlog (ADR-0055): its category's 3 px bar, a tick
+// box, the title, a start control that shows its length ("▶ 15 min"), and "more", which opens the
+// row's moves under it. The first open row of today carries the one gold action, "Start timer ·
+// 15 min". Also the folds that keep the body short, and the segmented tabs. Skip counts and the
+// block log are never shown.
 import { Button, Num } from '@silas/ui'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-  type SyntheticEvent,
-} from 'react'
-import {
-  add,
+  BLOCK_PRESETS,
   done,
-  MAX_AREA_NAME_CHARS,
-  MAX_AREAS,
   MAX_TITLE_CHARS,
+  plan,
   remove,
   reopen,
   shrink,
-  snooze,
+  skip,
   start,
+  STARTER_MINUTES,
   update,
   type Board,
   type Task,
 } from '../contract.ts'
 import { CheckGlyph, PlayGlyph } from './glyphs.tsx'
 import { useChange } from './hooks.ts'
-import { ANYWHERE_COLOR, ANYWHERE_NAME, AREA_HEX, areaColor } from './palette.ts'
+import { areaColor } from './palette.ts'
+import { useFocusRing } from './panel-shared.tsx'
 import {
   alertLine,
   bar,
   buttons,
+  cap,
+  chip,
   ellipsis,
   field,
-  heading,
   iconButton,
   muted,
   plainList,
   quiet,
-  square,
-  stack,
 } from './styles.ts'
-import { useFocusRing } from './panel-shared.tsx'
-import { addDays, blockMinutes, isResting } from './time.ts'
-
-/** The category select's value for "make a new one". */
-const NEW = '+new'
+import { addDays } from './time.ts'
 
 /** A select in the body's look: its size and shape; its colours come from the one select rule. */
-const select: CSSProperties = {
+export const select: CSSProperties = {
   padding: '6px 8px',
   borderRadius: 8,
   border: '1px solid var(--wb-control-border)',
@@ -57,132 +48,6 @@ const select: CSSProperties = {
   fontSize: 13,
   minWidth: 0,
   maxWidth: '100%',
-}
-
-/**
- * Add a task: what to do, and the category it goes in. The category is asked for every time: a
- * dropdown of the ones there are, with "New category" last, which opens a field for its name. The
- * one picked stays picked, so a run of tasks for one category is type, Enter, type, Enter. No
- * autoFocus: the body never grabs the keyboard.
- */
-export function AddTask({ b }: { b: Board }) {
-  const [text, setText] = useState('')
-  const [picked, setPicked] = useState<string | null>(null)
-  const [fresh, setFresh] = useState('')
-  const adding = useChange(add)
-  const pickField = useRef<HTMLSelectElement>(null)
-  const freshField = useRef<HTMLInputElement>(null)
-  const naming = useRef(false)
-  useEffect(() => {
-    if (!naming.current) return
-    naming.current = false
-    freshField.current?.focus()
-  })
-  const areas = [...b.areas].sort((x, y) => x.sort - y.sort)
-  // With no category yet, the first task names the first one.
-  const choice =
-    picked !== null && (picked === NEW || areas.some((a) => a.id === picked))
-      ? picked
-      : areas.length === 0
-        ? NEW
-        : ''
-  const title = text.replace(/\s+/g, ' ').trim()
-  const category = choice === NEW ? fresh.trim() : choice
-  // A brain dump: the field clears at once, so the next line can be typed while this one saves.
-  // A line that fails comes back into the field, unless something new is already typed there.
-  const submit = (e: SyntheticEvent) => {
-    e.preventDefault()
-    if (title === '') return
-    if (category === '') {
-      ;(choice === NEW ? freshField : pickField).current?.focus()
-      return
-    }
-    const line = text
-    const made = choice === NEW
-    setText('')
-    adding
-      .mutateAsync({ title, area: category })
-      .then((task) => {
-        if (!made) return
-        // The new category is the picked one from here on.
-        setPicked(task.areaId)
-        setFresh('')
-      })
-      .catch(() => {
-        setText((now) => (now === '' ? line : now))
-      })
-  }
-  return (
-    <form aria-label="Add a task" onSubmit={submit} style={stack(6)}>
-      <input
-        aria-label="Task"
-        placeholder="What needs doing?"
-        autoComplete="off"
-        enterKeyHint="done"
-        maxLength={MAX_TITLE_CHARS}
-        value={text}
-        onChange={(e) => {
-          setText(e.currentTarget.value)
-        }}
-        onKeyDown={(e) => {
-          if (e.key !== 'Escape' || text === '') return
-          e.preventDefault()
-          setText('')
-        }}
-        style={{ ...field, fontSize: 14, padding: '8px 10px' }}
-      />
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
-        <select
-          ref={pickField}
-          aria-label="Category"
-          value={choice}
-          onChange={(e) => {
-            setPicked(e.currentTarget.value)
-            // The owner picked "New category": the next thing typed is its name.
-            naming.current = e.currentTarget.value === NEW
-          }}
-          style={{ ...select, flex: '1 1 120px' }}
-        >
-          <option value="" disabled>
-            Category…
-          </option>
-          {areas.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-            </option>
-          ))}
-          {areas.length < MAX_AREAS && <option value={NEW}>+ New category…</option>}
-        </select>
-        {choice === NEW && (
-          <input
-            ref={freshField}
-            aria-label="New category name"
-            placeholder={areas.length === 0 ? 'First category, such as Home' : 'Its name'}
-            autoComplete="off"
-            maxLength={MAX_AREA_NAME_CHARS}
-            value={fresh}
-            onChange={(e) => {
-              setFresh(e.currentTarget.value)
-            }}
-            style={{ ...field, flex: '1 1 120px' }}
-          />
-        )}
-        <Button type="submit" variant="primary" disabled={title === '' || category === ''}>
-          Add
-        </Button>
-      </div>
-      {title !== '' && category === '' && (
-        <p data-add-hint="" style={muted}>
-          {choice === NEW ? 'Name the category to add it.' : 'Pick a category to add it.'}
-        </p>
-      )}
-      {adding.error !== null && (
-        <p role="alert" style={alertLine}>
-          {adding.error.message}
-        </p>
-      )}
-    </form>
-  )
 }
 
 const checkHit: CSSProperties = {
@@ -207,38 +72,124 @@ const box = (on: boolean): CSSProperties => ({
   borderRadius: 4,
   border: `1.5px solid ${on ? 'var(--wb-text-secondary)' : 'var(--wb-text-muted)'}`,
 })
-const row: CSSProperties = {
+const rowGrid = (compact: boolean, stacked: boolean): CSSProperties => ({
   display: 'grid',
-  gridTemplateColumns: '3px 28px minmax(0, 1fr) auto',
-  columnGap: 8,
+  // Stacked (a week's narrow day column): the start and "more" go under the title.
+  gridTemplateColumns: stacked ? '3px 28px minmax(0, 1fr)' : '3px 28px minmax(0, 1fr) auto',
+  columnGap: 6,
+  alignItems: stacked ? 'start' : 'center',
+  minHeight: compact ? 28 : 34,
+})
+/** The quiet start: a play mark and the length, so starting is one look and one press. */
+const startQuiet: CSSProperties = {
+  ...quiet,
+  display: 'inline-flex',
   alignItems: 'center',
-  minHeight: 32,
+  gap: 4,
+  padding: '3px 5px',
+  whiteSpace: 'nowrap',
+}
+/** The gold start keeps its words on one line, however narrow the column. */
+const startGold: CSSProperties = { whiteSpace: 'nowrap', flex: 'none' }
+const moveLabel: CSSProperties = { ...cap, flex: 'none', width: 64 }
+/** A stacked row's title: it wraps, up to three lines (its tooltip has the rest). */
+const clamp: CSSProperties = {
+  display: 'block',
+  lineHeight: 1.3,
+  maxHeight: '3.9em',
+  overflow: 'hidden',
+  overflowWrap: 'anywhere',
+  minWidth: 0,
+}
+
+/** Where a row sits: decides which moves make sense on it. */
+export type RowPlace = 'today' | 'day' | 'backlog'
+
+export interface RowProps {
+  t: Task
+  b: Board
+  place: RowPlace
+  /** The one gold "Start timer · 15 min": the first open row of today. */
+  primary?: boolean
+  /** A carried task: a smaller, muted row. */
+  compact?: boolean
+  /** The add line pointed here ("already on the list"). */
+  pointed?: boolean
+  /** For a narrow column (the week's days): the title wraps, its start and "more" sit under it. */
+  stacked?: boolean
+  /** Where the task is planned, in a word ("Thursday", "Backlog"), where the list mixes days. */
+  when?: string | undefined
 }
 
 /**
- * One task: its category's bar, a tick box, the title (muted while it rests: the resting day is
- * never shown), a timer button, and "more", which opens the row's two rare moves under it: another
- * category, and Drop. A dropped task is kept in the history, so Drop asks nothing.
+ * One task. Ticking it marks it done and it stays, ticked and muted, on today's list until the day
+ * ends; unticking it puts it back. A dropped task is kept in the history, so Drop asks nothing.
  */
-function TaskRow({ t, b }: { t: Task; b: Board }) {
+export function TaskRow({
+  t,
+  b,
+  place,
+  primary = false,
+  compact = false,
+  pointed = false,
+  stacked = false,
+  when,
+}: RowProps) {
   const finishing = useChange(done)
   const reopening = useChange(reopen)
   const starting = useChange(start)
-  const moving = useChange(update)
-  const dropping = useChange(remove)
   const [more, setMore] = useState(false)
+  const [naming, setNaming] = useState(false)
+  const renaming = useChange(update)
   const isDone = t.status === 'done'
-  const resting = !isDone && isResting(t, b.day)
   const running = b.running?.taskId === t.id
-  const calls = [finishing, reopening, starting, moving, dropping]
+  const calls = [finishing, reopening, starting, renaming]
   const busy = calls.some((c) => c.isPending)
   const failed = calls.find((c) => c.error !== null)?.error ?? null
   const ring = useFocusRing()
-  const inArea = t.areaId !== null && b.areas.some((a) => a.id === t.areaId)
+  const me = useRef<HTMLLIElement>(null)
+  useEffect(() => {
+    if (pointed) me.current?.scrollIntoView({ block: 'nearest' })
+  }, [pointed])
+  const minutes = t.blockMinutes
+  const fade = isDone || compact
+  const titleStyle: CSSProperties = {
+    ...(stacked ? clamp : ellipsis),
+    fontSize: compact ? 12 : 13,
+    color: fade ? 'var(--wb-text-muted)' : 'var(--wb-text)',
+    ...(isDone ? { textDecoration: 'line-through' } : {}),
+  }
+  const startIt = () => {
+    starting.mutate({ id: t.id })
+  }
+  const quietStart = !isDone && !running && !primary
+  const gold = primary && !isDone && !running && (
+    <Button variant="primary" disabled={busy} style={startGold} onClick={startIt}>
+      Start timer · <Num>{minutes}</Num> min
+    </Button>
+  )
   return (
-    <li data-task={t.id} style={{ borderBottom: '1px solid var(--wb-card-border)' }}>
-      <div style={row}>
-        <span aria-hidden style={{ ...bar(areaColor(b.areas, t.areaId)), margin: '6px 0' }} />
+    <li
+      ref={me}
+      data-task={t.id}
+      data-pointed={pointed ? '' : undefined}
+      data-primary={primary ? '' : undefined}
+      style={{
+        borderBottom: '1px solid var(--wb-card-border)',
+        borderRadius: pointed ? 6 : 0,
+        outline: pointed ? '1px solid var(--wb-tone-info)' : 'none',
+        outlineOffset: -1,
+      }}
+    >
+      <div style={rowGrid(compact, stacked)}>
+        <span
+          aria-hidden
+          style={{
+            ...bar(areaColor(b.areas, t.areaId)),
+            margin: '6px 0',
+            ...(stacked ? { gridRow: '1 / span 2' } : {}),
+          }}
+        />
         <button
           type="button"
           role="checkbox"
@@ -254,39 +205,75 @@ function TaskRow({ t, b }: { t: Task; b: Board }) {
         >
           <span style={box(isDone)}>{isDone && <CheckGlyph size={11} />}</span>
         </button>
-        <span style={{ display: 'grid', minWidth: 0, padding: '5px 0' }}>
-          <span
-            title={t.title}
-            style={{
-              ...ellipsis,
-              fontSize: 13,
-              ...(isDone || resting
-                ? { color: 'var(--wb-text-muted)' }
-                : { color: 'var(--wb-text)' }),
-              ...(isDone ? { textDecoration: 'line-through' } : {}),
-            }}
-          >
-            {t.title}
-          </span>
+        <span
+          style={{ display: 'grid', gap: 6, minWidth: 0, padding: compact ? '4px 0' : '6px 0' }}
+        >
+          {naming ? (
+            <Rename
+              t={t}
+              busy={renaming.isPending}
+              onSave={(title) => {
+                renaming.mutate(
+                  { id: t.id, title },
+                  {
+                    onSuccess: () => {
+                      setNaming(false)
+                    },
+                  },
+                )
+              }}
+              onCancel={() => {
+                setNaming(false)
+              }}
+            />
+          ) : (
+            <span title={t.title} style={titleStyle}>
+              {t.title}
+            </span>
+          )}
+          {gold !== false && !stacked && <span>{gold}</span>}
           {failed !== null && (
             <span role="alert" style={{ ...alertLine, fontSize: 11 }}>
               {failed.message}
             </span>
           )}
         </span>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+        <span
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 2,
+            ...(stacked
+              ? {
+                  // In a narrow column the gold start takes the whole line under the title, from
+                  // the tick box, so its words never wrap or spill into the next day.
+                  gridColumn: gold === false ? 3 : '2 / -1',
+                  // The quiet start's play mark lines up with the title's first letter.
+                  marginLeft: quietStart ? -5 : 0,
+                  flexWrap: 'wrap',
+                  rowGap: 4,
+                  paddingBottom: 4,
+                }
+              : {}),
+          }}
+        >
+          {when !== undefined && (
+            <span style={{ ...muted, fontSize: 11, whiteSpace: 'nowrap', marginRight: 4 }}>
+              {when}
+            </span>
+          )}
+          {gold !== false && stacked && gold}
           {running && <span style={muted}>on the timer</span>}
-          {!isDone && !resting && !running && (
+          {quietStart && (
             <Button
-              style={{ ...quiet, ...iconButton }}
-              aria-label={`Start a timer on ${t.title}`}
-              title={`Start a ${String(blockMinutes(t, b.areas, b.settings))}-minute timer`}
+              style={startQuiet}
+              aria-label={`Start timer on ${t.title} · ${String(minutes)} min`}
+              title={`Start a ${String(minutes)}-minute timer`}
               disabled={busy}
-              onClick={() => {
-                starting.mutate({ id: t.id })
-              }}
+              onClick={startIt}
             >
-              <PlayGlyph />
+              <PlayGlyph size={8} />
+              <Num>{minutes}</Num> min
             </Button>
           )}
           {!isDone && (
@@ -305,73 +292,302 @@ function TaskRow({ t, b }: { t: Task; b: Board }) {
         </span>
       </div>
       {more && !isDone && (
-        <div data-task-more="" style={{ ...buttons, padding: '0 0 8px 39px' }}>
-          <select
-            aria-label={`Category for ${t.title}`}
-            value={inArea ? (t.areaId ?? '') : ''}
-            disabled={busy}
-            onChange={(e) => {
-              moving.mutate({ id: t.id, area: e.currentTarget.value })
-            }}
-            style={{ ...select, padding: '3px 6px', fontSize: 12 }}
-          >
-            {!inArea && (
-              <option value="" disabled>
-                Category…
-              </option>
-            )}
-            {[...b.areas]
-              .sort((x, y) => x.sort - y.sort)
-              .map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-          </select>
-          <Button
-            style={quiet}
-            disabled={busy}
-            title="Takes it off the list. It stays in Done and dropped."
-            onClick={() => {
-              dropping.mutate({ id: t.id })
-            }}
-          >
-            Drop
-          </Button>
-        </div>
+        <Moves
+          t={t}
+          b={b}
+          place={place}
+          stacked={stacked}
+          onRename={() => {
+            setNaming(true)
+          }}
+          onDone={() => {
+            setMore(false)
+          }}
+        />
       )}
     </li>
   )
 }
 
-/** Open tasks by area order, resting ones last in each, then the oldest first. */
-function ordered(tasks: readonly Task[], b: Board): Task[] {
-  const sort = new Map(b.areas.map((a) => [a.id, a.sort]))
-  const rank = (t: Task) =>
-    t.areaId === null ? Number.MAX_SAFE_INTEGER : (sort.get(t.areaId) ?? Number.MAX_SAFE_INTEGER)
-  return [...tasks].sort(
-    (x, y) =>
-      rank(x) - rank(y) ||
-      Number(isResting(x, b.day)) - Number(isResting(y, b.day)) ||
-      x.createdAt.localeCompare(y.createdAt),
+/** The title as a field: Enter saves, Escape (or leaving it) keeps the old one. No autoFocus grab. */
+function Rename(props: {
+  t: Task
+  busy: boolean
+  onSave: (title: string) => void
+  onCancel: () => void
+}) {
+  const [text, setText] = useState(props.t.title)
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    // The owner pressed Rename: the field takes the keys it was asked for.
+    input.current?.focus()
+    input.current?.select()
+  }, [])
+  return (
+    <input
+      ref={input}
+      aria-label={`New name for ${props.t.title}`}
+      value={text}
+      maxLength={MAX_TITLE_CHARS}
+      disabled={props.busy}
+      onChange={(e) => {
+        setText(e.currentTarget.value)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          props.onCancel()
+        }
+        if (e.key !== 'Enter') return
+        e.preventDefault()
+        const title = text.replace(/\s+/g, ' ').trim()
+        if (title === '' || title === props.t.title) props.onCancel()
+        else props.onSave(title)
+      }}
+      onBlur={props.onCancel}
+      style={{ ...field, padding: '3px 8px' }}
+    />
   )
 }
 
-/** Open tasks off the Stuck shelf: the list's own count. */
-export const listed = (b: Board) => b.tasks.filter((t) => t.status === 'open' && !t.stuck)
-export const stuckOf = (b: Board) => b.tasks.filter((t) => t.status === 'open' && t.stuck)
+/**
+ * A row's moves, under it: move it to today, tomorrow, a picked day or the Backlog; its length;
+ * its category; its room once rooms are set up; then Rename, Just 5 min, Not now (today's
+ * rows), Shrink it and Drop.
+ */
+function Moves(props: {
+  t: Task
+  b: Board
+  place: RowPlace
+  stacked: boolean
+  onRename: () => void
+  onDone: () => void
+}) {
+  const { t, b, place, onRename, onDone } = props
+  const planning = useChange(plan)
+  const changing = useChange(update)
+  const skipping = useChange(skip)
+  const shrinking = useChange(shrink)
+  const dropping = useChange(remove)
+  const starting = useChange(start)
+  const calls = [planning, changing, skipping, shrinking, dropping, starting]
+  const busy = calls.some((c) => c.isPending)
+  const failed = calls.find((c) => c.error !== null)?.error ?? null
+  const today = b.day
+  const tomorrow = addDays(today, 1)
+  const closing = { onSuccess: onDone }
+  const moveTo = (day: string | null) => {
+    planning.mutate({ id: t.id, day }, closing)
+  }
+  const areas = [...b.areas].sort((x, y) => x.sort - y.sort)
+  const inArea = t.areaId !== null && areas.some((a) => a.id === t.areaId)
+  const line: CSSProperties = { ...buttons, gap: 6, flexWrap: 'wrap' }
+  return (
+    <div
+      data-task-more=""
+      style={{ display: 'grid', gap: 8, padding: props.stacked ? '2px 0 10px' : '2px 0 10px 39px' }}
+    >
+      <div style={line} role="group" aria-label={`Move ${t.title}`}>
+        <span style={moveLabel}>Move to</span>
+        {t.day !== today && (
+          <Button
+            style={quiet}
+            disabled={busy}
+            onClick={() => {
+              moveTo(today)
+            }}
+          >
+            Today
+          </Button>
+        )}
+        {t.day !== tomorrow && (
+          <Button
+            style={quiet}
+            disabled={busy}
+            onClick={() => {
+              moveTo(tomorrow)
+            }}
+          >
+            Tomorrow
+          </Button>
+        )}
+        <input
+          type="date"
+          aria-label={`Move ${t.title} to a day`}
+          min={today}
+          disabled={busy}
+          onChange={(e) => {
+            const day = e.currentTarget.value
+            if (/^\d{4}-\d{2}-\d{2}$/.test(day)) moveTo(day)
+          }}
+          style={{ ...field, padding: '2px 6px', fontSize: 12, colorScheme: 'dark' }}
+        />
+        {t.day !== null && (
+          <Button
+            style={quiet}
+            disabled={busy}
+            onClick={() => {
+              moveTo(null)
+            }}
+          >
+            Backlog
+          </Button>
+        )}
+      </div>
+      <div style={line} role="group" aria-label={`Length of ${t.title}`}>
+        <span style={moveLabel}>Length</span>
+        {BLOCK_PRESETS.map((m) => (
+          <Button
+            key={m}
+            aria-pressed={t.blockMinutes === m}
+            aria-label={`${String(m)} min`}
+            disabled={busy}
+            style={chip(t.blockMinutes === m)}
+            onClick={() => {
+              changing.mutate({ id: t.id, minutes: m })
+            }}
+          >
+            <Num>{m}</Num>
+          </Button>
+        ))}
+      </div>
+      <div style={line}>
+        <span style={moveLabel}>Category</span>
+        <select
+          aria-label={`Category for ${t.title}`}
+          value={inArea ? (t.areaId ?? '') : ''}
+          disabled={busy}
+          onChange={(e) => {
+            changing.mutate({ id: t.id, area: e.currentTarget.value })
+          }}
+          style={{ ...select, padding: '3px 6px', fontSize: 12 }}
+        >
+          {!inArea && (
+            <option value="" disabled>
+              Category…
+            </option>
+          )}
+          {areas.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {b.rooms.length > 0 && (
+        <div style={line}>
+          <span style={moveLabel}>Room</span>
+          <select
+            aria-label={`Room for ${t.title}`}
+            value={t.roomId ?? ''}
+            disabled={busy}
+            onChange={(e) => {
+              const room = e.currentTarget.value
+              changing.mutate({ id: t.id, room: room === '' ? null : room })
+            }}
+            style={{ ...select, padding: '3px 6px', fontSize: 12 }}
+          >
+            <option value="">No room</option>
+            {[...b.rooms]
+              .sort((x, y) => x.sort - y.sort)
+              .map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+          </select>
+        </div>
+      )}
+      <div style={line}>
+        <Button
+          style={quiet}
+          disabled={busy}
+          onClick={() => {
+            onRename()
+            onDone()
+          }}
+        >
+          Rename
+        </Button>
+        <Button
+          style={quiet}
+          disabled={busy}
+          title="A short start. The task keeps its own length."
+          onClick={() => {
+            starting.mutate({ id: t.id, minutes: STARTER_MINUTES }, closing)
+          }}
+        >
+          Just {STARTER_MINUTES} min
+        </Button>
+        {place === 'today' && !t.carried && (
+          <Button
+            style={quiet}
+            disabled={busy}
+            title="It goes last on today's list. It stays on today."
+            onClick={() => {
+              skipping.mutate({ id: t.id }, closing)
+            }}
+          >
+            Not now
+          </Button>
+        )}
+        <Button
+          style={quiet}
+          disabled={busy}
+          title="Splits it into up to three small steps. Uses Claude."
+          onClick={() => {
+            shrinking.mutate({ id: t.id }, closing)
+          }}
+        >
+          {shrinking.isPending ? 'Shrinking…' : 'Shrink it'}
+        </Button>
+        <Button
+          style={quiet}
+          disabled={busy}
+          title="Takes it off the list. It stays in Done and dropped."
+          onClick={() => {
+            dropping.mutate({ id: t.id }, closing)
+          }}
+        >
+          Drop
+        </Button>
+      </div>
+      {failed !== null && (
+        <p role="alert" style={alertLine}>
+          {failed.message}
+        </p>
+      )}
+    </div>
+  )
+}
 
-function Rows({ tasks, b }: { tasks: readonly Task[]; b: Board }) {
+/** Rows in the order given. */
+export function Rows(props: {
+  tasks: readonly Task[]
+  b: Board
+  place: RowPlace
+  primaryId?: string | undefined
+  compact?: boolean
+  pointed?: string | null
+  stacked?: boolean
+}) {
   return (
     <ul style={plainList}>
-      {tasks.map((t) => (
-        <TaskRow key={t.id} t={t} b={b} />
+      {props.tasks.map((t) => (
+        <TaskRow
+          key={t.id}
+          t={t}
+          b={props.b}
+          place={props.place}
+          primary={t.id === props.primaryId}
+          compact={props.compact ?? false}
+          pointed={t.id === props.pointed}
+          stacked={props.stacked ?? false}
+        />
       ))}
     </ul>
   )
 }
-
-const NONE = ''
 
 /** Segmented tabs: pressed buttons in a group, never RangePicker. */
 export function Tabs<T extends string>(props: {
@@ -418,122 +634,6 @@ export function Tabs<T extends string>(props: {
   )
 }
 
-/** The task list: a heading per category with its open tasks. Done ones are in "Done and dropped". */
-export function TaskList({ b }: { b: Board }) {
-  const open = ordered(listed(b), b)
-  const groups: { key: string; name: string; color: string; tasks: Task[] }[] = []
-  for (const a of [...b.areas].sort((x, y) => x.sort - y.sort)) {
-    const tasks = open.filter((t) => t.areaId === a.id)
-    if (tasks.length > 0) groups.push({ key: a.id, name: a.name, color: AREA_HEX[a.color], tasks })
-  }
-  const known = new Set(b.areas.map((a) => a.id))
-  const anywhere = open.filter((t) => t.areaId === null || !known.has(t.areaId))
-  if (anywhere.length > 0)
-    groups.push({ key: NONE, name: ANYWHERE_NAME, color: ANYWHERE_COLOR, tasks: anywhere })
-  return (
-    <div style={stack(14)} data-grouped="">
-      {groups.length === 0 && <p style={muted}>Nothing open. Add a task to start.</p>}
-      {groups.map((g) => (
-        <section key={g.key} aria-label={g.name} style={stack(2)}>
-          <h3 style={heading}>
-            <span aria-hidden style={square(g.color)} />
-            <span style={ellipsis}>{g.name}</span>
-            <Num>{g.tasks.length}</Num>
-          </h3>
-          <Rows tasks={g.tasks} b={b} />
-        </section>
-      ))}
-    </div>
-  )
-}
-
-/** One stuck task: Shrink (Claude splits it into small steps), Park a week, or Drop. */
-function StuckRow({ t, b }: { t: Task; b: Board }) {
-  const shrinking = useChange(shrink)
-  const parking = useChange(snooze)
-  const dropping = useChange(remove)
-  // Drop asks once more on the button itself: a stuck task was meant, once.
-  const [sure, setSure] = useState(false)
-  const busy = shrinking.isPending || parking.isPending || dropping.isPending
-  const failed = shrinking.error ?? parking.error ?? dropping.error
-  return (
-    <li
-      data-stuck={t.id}
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '3px minmax(0, 1fr)',
-        columnGap: 10,
-        padding: '6px 0',
-        borderBottom: '1px solid var(--wb-card-border)',
-      }}
-    >
-      <span aria-hidden style={bar(areaColor(b.areas, t.areaId))} />
-      <div style={stack(6)}>
-        <span title={t.title} style={{ ...ellipsis, fontSize: 13 }}>
-          {t.title}
-        </span>
-        <div style={buttons}>
-          <Button
-            disabled={busy}
-            onClick={() => {
-              shrinking.mutate({ id: t.id })
-            }}
-          >
-            {shrinking.isPending ? 'Shrinking…' : 'Shrink'}
-          </Button>
-          <Button
-            disabled={busy}
-            onClick={() => {
-              parking.mutate({ id: t.id, until: addDays(b.day, 7) })
-            }}
-          >
-            Park a week
-          </Button>
-          <Button
-            style={quiet}
-            disabled={busy}
-            onClick={() => {
-              if (sure) dropping.mutate({ id: t.id })
-              else setSure(true)
-            }}
-            onBlur={() => {
-              setSure(false)
-            }}
-            onKeyDown={(e) => {
-              if (e.key !== 'Escape' || !sure) return
-              e.preventDefault()
-              setSure(false)
-            }}
-          >
-            {sure ? 'Yes, drop it' : 'Drop'}
-          </Button>
-        </div>
-        {failed !== null && (
-          <p role="alert" style={alertLine}>
-            {failed.message}
-          </p>
-        )}
-      </div>
-    </li>
-  )
-}
-
-/** The Stuck shelf: tasks put off on several days, out of the rotation until dealt with. */
-export function StuckShelf({ b }: { b: Board }) {
-  const stuck = stuckOf(b)
-  if (stuck.length === 0) return <p style={muted}>Nothing stuck.</p>
-  return (
-    <div style={stack(6)} data-shelf="">
-      <p style={muted}>These keep slipping. Make one smaller, park it, or let it go.</p>
-      <ul style={plainList}>
-        {stuck.map((t) => (
-          <StuckRow key={t.id} t={t} b={b} />
-        ))}
-      </ul>
-    </div>
-  )
-}
-
 const foldButton: CSSProperties = {
   display: 'flex',
   alignItems: 'center',
@@ -556,7 +656,7 @@ const foldButton: CSSProperties = {
 /** A fold: one line with a count, closed until pressed. Its children get a way to close it. */
 export function Fold(props: {
   label: string
-  count?: number
+  count?: number | undefined
   /** The heading's level: 3 inside a part that has its own h2. */
   level?: 2 | 3
   children: (close: () => void) => ReactNode
@@ -565,7 +665,11 @@ export function Fold(props: {
   const ring = useFocusRing()
   const H = props.level === 3 ? 'h3' : 'h2'
   return (
-    <section aria-label={props.label} style={stack(8)} data-fold={props.label}>
+    <section
+      aria-label={props.label}
+      style={{ display: 'grid', gap: 8, minWidth: 0 }}
+      data-fold={props.label}
+    >
       <H style={{ margin: 0, fontSize: 'inherit' }}>
         <button
           type="button"

@@ -1,5 +1,5 @@
 // The widget's on-demand AI: "What am I missing?" over the patterns and notes, and "Shrink it"
-// for a stuck task. Each is one capped Claude call on Haiku, only on the owner's press, never on a
+// for any open task. Each is one capped Claude call on Haiku, only on the owner's press, never on a
 // schedule and never from a Silas tool. Titles, area names and notes are owner data sent to
 // Claude through ctx.ai, which caps and counts the call; they never reach a log, which carries
 // ids, counts and the cost. Cap and no-key ActionErrors from ctx.ai go through as they are.
@@ -194,7 +194,7 @@ export function shrinkRequest(task: Task, areaName: string | null): AiRequest {
   }
 }
 
-/** Up to three small steps (ten minutes or less each) for a stuck task. AI only: no writes. */
+/** Up to three small steps (ten minutes or less each) for an open task. AI only: no writes. */
 export async function shrinkSteps(
   ctx: PluginContext,
   task: Task,
@@ -217,7 +217,7 @@ export async function shrinkSteps(
   if (steps.length === 0) {
     throw new ActionError(
       'no_steps',
-      "Claude couldn't find smaller steps for that one. Park it a week, or let it go?",
+      "Claude couldn't find smaller steps for that one. It stays on the list as it is.",
       422,
     )
   }
