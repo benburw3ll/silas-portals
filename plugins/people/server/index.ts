@@ -34,6 +34,7 @@ import { manifest } from '../manifest.ts'
 import { matchPeople } from '../match.ts'
 import { glance } from './glance.ts'
 import { importAction } from './import.ts'
+import { birthdayTexts, met, nudgeText } from './remind.ts'
 import {
   addNote,
   addPerson,
@@ -75,8 +76,9 @@ const cut = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, n - 1).
 
 export default definePlugin({
   manifest,
-  // Birthday today, else the next within 30 days: from the people not archived (dates.ts).
-  knows: { dailyLine: async (day, ctx) => dailyLine(await loadPeople(ctx), day) },
+  // Birthday today, else the next within 30 days: from the people not archived (dates.ts). The
+  // birthday texts' `met` and their text at send time (#1006) are remind.ts's.
+  knows: { dailyLine: async (day, ctx) => dailyLine(await loadPeople(ctx), day), met, nudgeText },
   status: portalStatus,
   glance,
   actions: [
@@ -91,7 +93,7 @@ export default definePlugin({
       return {
         today,
         birthdays: upcomingBirthdays(await loadPeople(ctx), today, days),
-        texts: { at: null, daysAhead: null },
+        texts: await birthdayTexts(ctx),
       }
     }),
     implement(get, async ({ id }, ctx) => await loadCard(ctx, id), {

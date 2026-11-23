@@ -31,7 +31,7 @@ import { Assistant, type Channel } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
 import { DailySummary } from '../src/daily/summary.ts'
 import { AssistantStore } from '../src/assistant/store.ts'
-import { MasterStore } from '../src/masters/masters.ts'
+import { MasterStore, wantsOf } from '../src/masters/masters.ts'
 import { ProfileStore } from '../src/profile/store.ts'
 import { clockTime, dayKey } from '../src/time.ts'
 import { publishScene } from '../src/layout/scene.ts'
@@ -422,6 +422,12 @@ export async function testApp(
     ownerMay: async (action) => {
       await masters.refresh()
       return masters.values(ownerOf(action)).may[action]
+    },
+    // A portal's own wants (ctx.wants(), #683), read afresh as core does.
+    ownerWants: async (portal) => {
+      await masters.refresh()
+      const master = registry.plugins.find((p) => p.manifest.id === portal)?.manifest.master
+      return wantsOf(master, masters.values(portal))
     },
     // An automations test's plugins read its clock too (ctx.now()).
     ...((opts.automations === true || opts.nudges === true) && opts.now !== undefined

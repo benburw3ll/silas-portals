@@ -21,7 +21,7 @@ Reads (`may: auto`):
 - `people.find` `{ query, archived }`: up to 10 people whose name, nickname, circle, how the owner knows them or a note has the query's words (each word the start of a word, in any order, case and accents ignored), name and nickname hits first; each hit says where it matched, with the matching note as a snippet. For "what was the name of…" questions.
 - `people.get` `{ id }`: one person with their notes, newest first (at most 50), and how many notes they have.
 - `people.list` `{ circle, archived }`: everyone by name without their notes, or only one circle's people; archived people only when asked. Answers the owner's day too.
-- `people.upcoming` `{ days }`: the birthdays in the next `days` (30 unless asked), today first, with the age turned only when the year is known; a 29 February birthday falls on 28 February in a year without one. Archived people are left out.
+- `people.upcoming` `{ days }`: the birthdays in the next `days` (30 unless asked), today first, with the age turned only when the year is known; a 29 February birthday falls on 28 February in a year without one. Archived people are left out. Also `texts` `{ at, daysAhead }`: when the birthday texts go out, from the wants (null when not set).
 - `people.circles`: the circles in the owner's order with how many people each holds, and how many are in no circle.
 
 Writes (`may: ask`, the default, so Silas shows what it will save and waits for the owner's OK):
@@ -82,8 +82,16 @@ Nothing found says so in one line.
 ## Portal master
 
 - **Knows:** the people the owner knows (name, nickname, circle and how they know them), birthdays (the month and day, and the year when known), and dated notes about each person, some marked as gift ideas. Its daily line: "Birthday today: <name> (turns <n>)", else "Next birthday: <name> in <n> days" within 30 days, else none.
+- **Wants**, both no goal until the owner sets them (the hub's portal page or `cli masters set`): `textAt` ("Send birthday texts at", `HH:MM`) and `daysAhead` ("Also text this many days before a birthday", 1 to 30).
+- **Nudges:** `people.birthdays` ("Birthdays"), shipped off. At `textAt`, one message with sound (a window of 720 minutes, so a Snooze can bring it back the same day), its text built at send time (`server/remind.ts`, no AI):
+  - "🎂 Today: Person A turns 31 · Person C" (the age only with a year);
+  - with `daysAhead` set, a line per person whose next birthday is exactly that many days away: "In 7 days (Sat 29 Nov): Person B, turns 40. Gift ideas: a climbing book · tea", with up to two of their newest gift ideas, each cut to 60 characters;
+  - then "/people shows everyone coming up."
+
+  Only people with `remind` on who are not archived are named. A 29 February birthday is texted on 28 February in a year without one, and its early text counts back from that day. `met` says a day with nothing to say is met, so no run sends an empty message; a person archived since then leaves the message skipped. No light, automation, named event or job.
+
 - **May:** reads are `auto`, writes `ask`; nothing ships `auto`.
-- No wants, nudges or automations: nothing in the portal talks first.
+- **Learns:** no outcome counts: most days have nothing to say, which is no dodge worth learning from. No automations: nothing else in the portal talks first.
 
 ## Being found
 
