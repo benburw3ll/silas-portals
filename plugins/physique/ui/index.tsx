@@ -160,8 +160,8 @@ export default function Widget() {
       <div ref={watch}>
         {query.error !== null && <p role="alert">{query.error.message}</p>}
         {data !== undefined && adding !== null && (
-          // On the page the add card keeps the centred column's width it has without the wide frame.
-          <div style={page ? { maxWidth: 720 } : undefined}>
+          // On the page the add card keeps the narrow body's width, centred, as before the wide frame.
+          <div style={page ? { maxWidth: WIDTH, margin: '0 auto' } : undefined}>
             <AddCard
               kind={adding}
               unit={data.unit}
