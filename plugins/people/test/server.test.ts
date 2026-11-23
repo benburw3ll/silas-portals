@@ -16,6 +16,7 @@ import {
   update,
 } from '../contract.ts'
 import plugin from '../server/index.ts'
+import { loadNotes } from '../server/store.ts'
 
 // Invented people and places only.
 const T0 = Date.parse('2026-03-02T09:00:00.000Z')
@@ -159,6 +160,15 @@ describe('People on the server', () => {
     await expect(run(note, { personId: a.id, text: 'Too late' }, ctx)).rejects.toMatchObject({
       code: 'not_found',
     })
+  })
+
+  it('saves no note for a person who is not there, and answers not found', async () => {
+    const { ctx, emitted } = at()
+    await expect(
+      run(note, { personId: '01900000-0000-7000-8000-000000000001', text: 'Orphan' }, ctx),
+    ).rejects.toMatchObject({ code: 'not_found' })
+    expect(await loadNotes(ctx)).toEqual([])
+    expect(emitted).toEqual([])
   })
 
   it('makes and renames circles by words in any case, and removing one keeps its people', async () => {

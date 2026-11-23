@@ -96,7 +96,7 @@ Nothing found says so in one line.
 
 ## Being found
 
-A message reaches People's tools through its name, the manifest's `keywords` (`people`, `person`, `birthday`, `birthdays`, `bday`, `name`, `friend`, `friends`, `family`, `neighbour`, `neighbor`, `coworker`) and its terms: every name and nickname of the people not archived and every circle's name, read again after `people.updated`, so "when is Person A's birthday" and "who is in the Climbing circle" find it.
+A message reaches People's tools through its name, the manifest's `keywords` (`people`, `person`, `birthday`, `birthdays`, `bday`, `friend`, `friends`, `family`, `neighbour`, `neighbor`, `coworker`) and its terms: every name and nickname of the people not archived and every circle's name, read again after `people.updated`, leaving out a one-word one under 3 letters or that is also an everyday word ("Will", "May", "June": such a message goes to core's router instead of People alone), so "when is Person A's birthday" and "who is in the Climbing circle" find it.
 
 Days, ages and the daily line come from `dates.ts`, and every search (`people.find`, `/people <words>`, the body's search box) from `match.ts`, so none of them can drift.
 

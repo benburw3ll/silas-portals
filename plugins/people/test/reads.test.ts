@@ -80,11 +80,21 @@ describe('people.upcoming and the daily line', () => {
     )
   })
 
-  it('answers every name, nickname and circle as terms, archived people left out', async () => {
+  it('answers names, nicknames and circles as terms, but no everyday or short one-word one', async () => {
     const { ctx } = fakeContext({ now: new Date('2026-03-02T09:00:00.000Z'), db })
     await run(add, { name: 'Person A', nickname: 'Ace', circle: 'Climbing' }, ctx)
     const b = await run(add, { name: 'Person B' }, ctx)
     await run(update, { id: b.id, archived: true }, ctx)
-    expect([...((await plugin.terms?.(ctx)) ?? [])].sort()).toEqual(['Ace', 'Climbing', 'Person A'])
+    // "Will" would send "what will I eat tonight" to People alone; "Al" is too short to trust.
+    await run(add, { name: 'Person C', nickname: 'Will' }, ctx)
+    await run(add, { name: 'Al', nickname: 'MAY' }, ctx)
+    await run(add, { name: 'June Example' }, ctx)
+    expect([...((await plugin.terms?.(ctx)) ?? [])].sort()).toEqual([
+      'Ace',
+      'Climbing',
+      'June Example',
+      'Person A',
+      'Person C',
+    ])
   })
 })

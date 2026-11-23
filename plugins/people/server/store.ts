@@ -21,6 +21,7 @@ import {
   type PersonCard,
   type PersonSource,
 } from '../contract.ts'
+import { fold, queryWords } from '../match.ts'
 import { circles, notes, people } from './schema.ts'
 
 export type PersonRow = typeof people.$inferSelect
@@ -233,8 +234,50 @@ async function circleCount(ctx: PluginContext, id: string): Promise<number> {
 }
 
 /**
+ * One-word names that are also everyday English words: given names, months and the like. A
+ * message that names a portal gets that portal's tools alone (core's select.ts), so a person
+ * nicknamed "Will" would send "what will I eat tonight" to People and nowhere else. Left out of
+ * the terms, such a message goes to core's router, which still finds People by its description
+ * when the message is about someone. Folded (match.ts `fold`); keep it short.
+ */
+const COMMON_WORDS: ReadonlySet<string> = new Set([
+  'will',
+  'may',
+  'mark',
+  'grace',
+  'hope',
+  'joy',
+  'rose',
+  'art',
+  'bill',
+  'pat',
+  'max',
+  'jack',
+  'frank',
+  'guy',
+  'ray',
+  'dawn',
+  'june',
+  'april',
+  'august',
+  'summer',
+  'sunny',
+])
+/** A one-word term needs at least this many letters. */
+const MIN_ONE_WORD_TERM = 3
+
+/** Whether a name, nickname or circle name is safe to name the portal by on its own. */
+function safeTerm(term: string): boolean {
+  const words = queryWords(term)
+  if (words.length >= 2) return true
+  const [word] = words
+  return word !== undefined && word.length >= MIN_ONE_WORD_TERM && !COMMON_WORDS.has(fold(word))
+}
+
+/**
  * The words from the owner's data that mean this portal (#140): every name and nickname of the
- * people not archived, and every circle's name, each once.
+ * people not archived, and every circle's name, each once, leaving out a one-word one that is
+ * short or an everyday word (COMMON_WORDS).
  */
 export async function personTerms(ctx: PluginContext): Promise<string[]> {
   const rows = await ctx.db
@@ -242,7 +285,8 @@ export async function personTerms(ctx: PluginContext): Promise<string[]> {
     .from(people)
     .where(isNull(people.archivedAt))
   const names = rows.flatMap((r) => (r.nickname === null ? [r.name] : [r.name, r.nickname]))
-  return [...new Set([...names, ...(await circleRows(ctx)).map((c) => c.name)])]
+  const all = [...names, ...(await circleRows(ctx)).map((c) => c.name)]
+  return [...new Set(all.filter(safeTerm))]
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -452,14 +496,17 @@ export async function removePerson(
 // ---------------------------------------------------------------------------------------------
 // Notes
 
-/** Saves a dated note about one person, on the owner's day. */
+/**
+ * Saves a dated note about one person, on the owner's day. The insert selects from the person's
+ * own row, so a person deleted meanwhile (people.remove's batch) leaves no note behind: no row
+ * goes in, and the call answers not found.
+ */
 export async function addNote(
   ctx: PluginContext,
   personId: string,
   text: string,
   kind: NoteKind,
 ): Promise<Note> {
-  await mustPersonRow(ctx, personId)
   const body = text.trim()
   if (body === '') throw new ActionError('blank_note', 'A note needs a few words.')
   const at = ctx.now().toISOString()
@@ -472,7 +519,24 @@ export async function addNote(
     createdAt: at,
     updatedAt: at,
   }
-  await ctx.db.insert(notes).values(row)
+  const inserted = await ctx.db
+    .insert(notes)
+    .select(
+      ctx.db
+        .select({
+          id: sql<string>`${row.id}`.as('id'),
+          personId: people.id,
+          text: sql<string>`${row.text}`.as('text'),
+          kind: sql<string>`${row.kind}`.as('kind'),
+          day: sql<string>`${row.day}`.as('day'),
+          createdAt: sql<string>`${at}`.as('created_at'),
+          updatedAt: sql<string>`${at}`.as('updated_at'),
+        })
+        .from(people)
+        .where(eq(people.id, personId)),
+    )
+    .returning({ id: notes.id })
+  if (inserted.length === 0) throw personNotFound()
   ctx.emit(noted, { personId, noteId: row.id, kind, at })
   ctx.log.info({ person: personId, note: row.id, kind }, 'note saved')
   changed(ctx)

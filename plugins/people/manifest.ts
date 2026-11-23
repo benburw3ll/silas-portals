@@ -14,7 +14,6 @@ export const manifest = defineManifest({
     'birthday',
     'birthdays',
     'bday',
-    'name',
     'friend',
     'friends',
     'family',
