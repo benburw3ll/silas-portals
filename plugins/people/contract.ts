@@ -242,7 +242,7 @@ export const upcoming = defineAction({
       .min(1)
       .max(366)
       .default(DEFAULT_UPCOMING_DAYS)
-      .describe('How many days ahead to look, today included: 7 for this week, 366 for all.'),
+      .describe('How many days ahead to look: 7 for this week, 366 for every next birthday.'),
   }),
   output: z.object({
     today: z.iso.date(),
