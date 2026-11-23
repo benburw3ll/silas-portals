@@ -3,19 +3,7 @@
 // A, Food B and Food C"). Deterministic and with no AI, and it fails towards holding: a call
 // whose input holds anything the message doesn't say is held, as ADR-0050 holds it.
 import { inputValues } from '../confirm/plan.ts'
-import { words } from './select.ts'
-
-const singular = (w: string): string => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w)
-
-/** The message's words contain these words in order, next to each other; a plural counts. */
-function hasRun(message: readonly string[], run: readonly string[]): boolean {
-  if (run.length === 0) return false
-  const same = (a: string, b: string) => a === b || singular(a) === singular(b)
-  for (let i = 0; i + run.length <= message.length; i++) {
-    if (run.every((w, k) => same(message[i + k] ?? '', w))) return true
-  }
-  return false
-}
+import { hasExactTerm, words } from './select.ts'
 
 /**
  * The ways a text may be named: whole, without its amount in brackets ("Rice (1 cup)" as
@@ -29,7 +17,7 @@ function forms(text: string): string[] {
 
 /** Whether the message's words name this text or number. */
 const named = (message: readonly string[], value: string): boolean =>
-  forms(value).some((f) => hasRun(message, words(f)))
+  forms(value).some((f) => hasExactTerm(message, words(f)))
 
 /**
  * Whether the owner's words of this message name every text and number of a call's input (an op's

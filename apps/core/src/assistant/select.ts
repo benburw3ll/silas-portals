@@ -1,10 +1,11 @@
 // Which portals a message touches (#140, ADR-0023), so it carries only their tools, and later
-// their portal masters (#143, #144). Deterministic first: the portals' names, keywords and terms
-// from the owner's data (room or habit names), read through one typo, in what the owner typed or,
-// when that names none, in the message they replied to. A message that names none follows the
-// chat's last turn, when that was under 10 minutes ago. Only a message with neither gets one small
-// Haiku call, charged to core:assistant as the feature "route". Every doubt sends all portals, as
-// before: a missing tool costs more than a few extra ones.
+// their portal masters (#143, #144). Deterministic first: the portals' names and keywords, read
+// through one typo, and terms from the owner's data (room or habit names), matched exactly and
+// never an everyday word (#1116), in what the owner typed or, when that names none, in the
+// message they replied to. A message that names none follows the chat's last turn and what a
+// portal sent (an alert), each when under 10 minutes ago. Only a message with neither gets one
+// small Haiku call, charged to core:assistant as the feature "route". Every doubt sends all
+// portals, as before: a missing tool costs more than a few extra ones.
 //
 // Picked once per message, before the first round, and never changed inside the tool loop. Logs
 // carry portal ids and the reason; the message and the owner's terms stay out of them.
@@ -15,6 +16,7 @@ import type { EventBus } from '../events/bus.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { DEFAULT_MODEL, type AiService } from '../ai/service.ts'
+import { COMMON_WORDS } from './common-words.ts'
 
 /** More portals than this matching a message sends them all. */
 export const MAX_PORTALS = 4
@@ -187,9 +189,31 @@ export function hasTerm(message: readonly string[], term: readonly string[]): bo
   return false
 }
 
-/** Everything that names a portal: its name, its id, its keywords and the owner's terms. */
-const termsOf = (p: PortalInfo, owned: readonly string[]): string[][] =>
-  [p.name, p.id, ...p.keywords, ...owned].map(words).filter((t) => t.length > 0)
+/** The words are the same, or one is the other's plural: never a typo or another ending. */
+const sameWord = (a: string, b: string): boolean => a === b || singular(a) === singular(b)
+
+/**
+ * The message's words contain these words exactly (#1116), in order and next to each other; a
+ * plural counts. For the owner's own terms, where one typo or ending away is another word.
+ */
+export function hasExactTerm(message: readonly string[], term: readonly string[]): boolean {
+  if (term.length === 0) return false
+  for (let i = 0; i + term.length <= message.length; i++) {
+    if (term.every((t, k) => sameWord(message[i + k] ?? '', t))) return true
+  }
+  return false
+}
+
+/** What a portal's own words are: its name, its id and its keywords, read through one typo. */
+const ownTermsOf = (p: PortalInfo): string[][] =>
+  [p.name, p.id, ...p.keywords].map(words).filter((t) => t.length > 0)
+
+/**
+ * The owner's terms of a portal, as they may name it (#1116): matched exactly, and a one-word
+ * term that is an everyday word of a message ("paste", "give") left out.
+ */
+const ownerTermsOf = (owned: readonly string[]): string[][] =>
+  owned.map(words).filter((t) => t.length > 1 || (t.length === 1 && !COMMON_WORDS.has(t[0] ?? '')))
 
 /** The portals a message names, in the plugins' order. */
 export function namedPortals(
@@ -199,7 +223,11 @@ export function namedPortals(
 ): string[] {
   const message = words(text)
   return portals
-    .filter((p) => termsOf(p, terms.get(p.id) ?? []).some((t) => hasTerm(message, t)))
+    .filter(
+      (p) =>
+        ownTermsOf(p).some((t) => hasTerm(message, t)) ||
+        ownerTermsOf(terms.get(p.id) ?? []).some((t) => hasExactTerm(message, t)),
+    )
     .map((p) => p.id)
 }
 

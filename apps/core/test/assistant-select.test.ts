@@ -5,6 +5,7 @@ import { defineAction, defineManifest, definePlugin, implement } from '@silas/sd
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
+import { notAttachedLine } from '../src/assistant/assistant.ts'
 import { namedPortals, touchedPortals, wordMatches } from '../src/assistant/select.ts'
 import { aiUsage } from '../src/db/schema/core.ts'
 import { testApp } from './helpers.ts'
@@ -317,5 +318,86 @@ describe("a portal's words match their forms (#1066)", () => {
     expect(wordMatches('strainer', 'strain')).toBe(false)
     // "eaten" names Meal once, and "later" adds nothing.
     expect(named('eaten later')).toEqual(['meal'])
+  })
+})
+
+describe('plain words and an alert’s portal (#1116)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** An alert from a portal, as the alerts service notes it in the chat. */
+  const alert = (app: Awaited<ReturnType<typeof setup>>['app'], chat: string, portal: string) =>
+    app.assistant.noteSent('telegram', chat, {
+      kind: 'alert',
+      portal,
+      about: 'Example reminder',
+      text: 'Still unticked today.',
+      buttons: ['Done'],
+      photo: false,
+    })
+
+  it('gives a follow-up to an alert that portal’s tools, for 10 minutes, unless it names another', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    at(0)
+    const { app, ask } = await setup(fake(() => []))
+    await ask('chat', 'lamp off')
+    at(2 * MINUTE)
+    await alert(app, 'chat', 'habits')
+    at(4 * MINUTE)
+    // No portal's word: the last turn's portal, and the one that sent the alert since.
+    expect(await ask('chat', 'try now')).toMatchObject({
+      portals: ['lights', 'habits'],
+      portalReason: 'recent',
+    })
+    // A message that names a portal gets that one, not the alert's.
+    expect(await ask('chat', 'sleep well last night?')).toMatchObject({
+      portals: ['sleep'],
+      portalReason: 'named',
+    })
+    // An alert with no turn before it is followed up alone; past 10 minutes it is no guide.
+    at(30 * MINUTE)
+    await alert(app, 'quiet', 'habits')
+    at(33 * MINUTE)
+    expect(await ask('quiet', 'give me what to paste')).toMatchObject({
+      portals: ['habits'],
+      portalReason: 'recent',
+    })
+    at(50 * MINUTE)
+    expect((await ask('quiet', 'and again')).portalReason).toBe('router-none')
+  })
+
+  it('names a portal by an owner’s term exactly, and never by an everyday word in it', () => {
+    const shop = { id: 'shop', name: 'Example Shop', about: 'a shop', keywords: [] }
+    // Terms a shop's hook could make from synthetic product names, an everyday word among them.
+    const terms = new Map([
+      ['shop', ['tooth', 'paste', 'mint', 'tooth paste', 'broccoli', 'florets', 'oat milk']],
+    ])
+    const named = (text: string) => namedPortals(text, [shop], terms)
+    expect(named('give me what to paste')).toEqual([])
+    expect(named('try now')).toEqual([])
+    // One typo from an owner's term is another word.
+    expect(named('pasta for dinner')).toEqual([])
+    expect(named('brocolli')).toEqual([])
+    // A real product word, a plural and a pair still do.
+    expect(named('add broccoli')).toEqual(['shop'])
+    expect(named('we are out of oat milk')).toEqual(['shop'])
+    expect(named('buy more tooth paste')).toEqual(['shop'])
+  })
+
+  it('says in core’s words when the answer names a portal the message didn’t carry', async () => {
+    const { ask } = await setup(
+      fake(
+        () => [],
+        [{ text: 'Habits’ tools are not available right now.' }, { text: 'Habits look fine too.' }],
+      ),
+    )
+    const r = await ask('chat', 'lamp off')
+    expect(r.portals).toEqual(['lights'])
+    expect(r.text).toBe(
+      `Habits’ tools are not available right now.\n\n${notAttachedLine(['Habits'])}`,
+    )
+    // A coach's answer that mentions another portal, and says nothing it couldn't do, is left alone.
+    expect((await ask('other', 'den off')).text).toBe('Habits look fine too.')
   })
 })
