@@ -1,8 +1,8 @@
-// `cli layout list`, `cli layout scene` and `cli layout keep|unkeep`: each portal's cluster and
-// the desktop scene's settings (#387, #700). The scene is the only mode (ADR-0039).
+// `cli layout list`, `cli layout scene` and `cli layout keep|unkeep`: each portal with a widget
+// and the desktop scene's settings (#387, #700). The scene is the only mode (ADR-0039).
 import type { Config } from '../config.ts'
 import type { Scene, ScenePart } from '../layout/settings.ts'
-import { LayoutError, LayoutStore, setScenePart, type WidgetLayout } from '../layout/store.ts'
+import { LayoutError, LayoutStore, setScenePart } from '../layout/store.ts'
 import { WIDGET_IDS } from '../plugins/plugins.gen.ts'
 import { CliError, withDatabase } from './database.ts'
 import { listPlugins } from './plugins.ts'
@@ -12,10 +12,9 @@ async function onPortals(config: Config): Promise<string[]> {
   return (await listPlugins(config)).filter((p) => p.on && WIDGET_IDS.has(p.id)).map((p) => p.id)
 }
 
-/** `cli layout list`: each portal on with a widget, and each with a saved cluster. */
-export async function listLayout(config: Config): Promise<WidgetLayout[]> {
-  const portals = await onPortals(config)
-  return withDatabase(config, (db) => new LayoutStore(db).list(portals))
+/** `cli layout list` (#953): each portal on with a widget, by id. */
+export async function listLayout(config: Config): Promise<string[]> {
+  return (await onPortals(config)).sort((a, b) => a.localeCompare(b))
 }
 
 /** `cli layout scene show` (#387): the scene as the scene window reads it. */
