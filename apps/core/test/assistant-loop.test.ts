@@ -14,7 +14,13 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
-import { CHECK_NOW, promisesLater, TOOL_ROUNDS } from '../src/assistant/loop.ts'
+import {
+  CHECK_NOW,
+  promisesLater,
+  REFUSAL_REASONS,
+  REFUSED,
+  TOOL_ROUNDS,
+} from '../src/assistant/loop.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
 import { RAN_HEAD } from '../src/assistant/notes.ts'
 import { NEEDS_SETUP, sentStamp } from '../src/assistant/prompt.ts'
@@ -379,6 +385,32 @@ describe('the tool loop', () => {
     expect(dump?.is_error).toBeUndefined()
   })
 
+  it("keeps the API's refusal explanation out of the reply, with a sentence only for a known category (#1064)", async () => {
+    const noRetry = { escalation: { on: false } }
+    const refusal = async (category: string | null) => {
+      const app = await appWith(
+        script({
+          stop: 'refusal',
+          stopDetails: {
+            type: 'refusal',
+            category,
+            explanation:
+              'Safeguards flagged this message. Developers: see https://example.test/refusals.',
+          } as never,
+        }),
+      )
+      await app.assistant.store.update(noRetry)
+      return await ask(app, 'x')
+    }
+    const flagged = await refusal('cyber')
+    expect(flagged.stop).toBe('refused')
+    expect(flagged.tools).toEqual([])
+    expect(flagged.text).not.toMatch(/https?:|example\.test|Safeguards|Developers/)
+    expect(flagged.text).toBe(`${REFUSED} ${REFUSAL_REASONS.cyber ?? ''}`)
+    expect((await refusal('a_new_category')).text).toBe(REFUSED)
+    expect((await refusal(null)).text).toBe(REFUSED)
+  })
+
   it('answers a refusal, a cut-off reply and a reached cap the way v0.1 does', async () => {
     const refused = await appWith(
       script({
@@ -390,7 +422,7 @@ describe('the tool loop', () => {
     const noRetry = { escalation: { on: false } }
     await refused.assistant.store.update(noRetry)
     expect(await ask(refused, 'x')).toMatchObject({
-      text: "I can't help with that one (declined (cyber)).",
+      text: `${REFUSED} ${REFUSAL_REASONS.cyber ?? ''}`,
       stop: 'refused',
     })
     const cut = await appWith(script({ text: 'The answer is', stop: 'max_tokens' }))

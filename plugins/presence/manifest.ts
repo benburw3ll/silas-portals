@@ -9,9 +9,14 @@ export const manifest = defineManifest({
   keywords: ['home', 'away'],
   scene: { glyph: 'door' },
   master: defineMaster({
+    knows: {
+      catalog: ['Home or away and since when, read with presence.status: no place or device.'],
+    },
     // A sense (ADR-0036): what is kept, the pause, the delete and the settings are the owner's
     // alone, in the widget. Never: no automation, portal or nudge may call them (the host's guard).
     may: {
+      // Silas's one read (#1083): home or away, since when, and the pause.
+      'presence.status': 'auto',
       'presence.kept': 'never',
       'presence.setPaused': 'never',
       'presence.setSettings': 'never',

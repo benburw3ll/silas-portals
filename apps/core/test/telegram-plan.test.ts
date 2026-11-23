@@ -18,6 +18,7 @@ import {
   PLAN_CANCELLED_AFTER,
   PLAN_EMPTY_LINE,
   PLAN_TOO_LONG,
+  RESET_PLAN_LINE,
   planListText,
   TelegramDispatch,
 } from '../src/telegram/dispatch.ts'
@@ -331,6 +332,43 @@ describe('Telegram plans first (#1002)', () => {
     expect(d.edits().at(-1)?.reply_markup).toBeUndefined()
     expect(await d.t.plans.open(PHONE)).toBeNull()
     expect(set).toEqual([{ level: 1 }, { level: 4 }])
+  })
+
+  it('cancels the waiting list on /reset, takes its buttons off, and the next message is a fresh start (#1062)', async () => {
+    const d = await door(
+      script(
+        { content: [glow(1), glow(2), glow(3)] },
+        { text: 'One is done; two wait.' },
+        { content: [glow(6)] },
+        { text: 'Glowing at six.' },
+      ),
+    )
+    await d.send(message('Glow at one, then two, then three.'))
+    const plan = await d.plan()
+    await d.send(message('/reset'))
+    expect(d.texts().at(-1)).toBe(
+      '🧹 Conversation memory cleared, and the waiting list of 2 changes was cancelled. Nothing in it was saved.',
+    )
+    expect(d.edits().at(-1)).toMatchObject({ message_id: plan.msg, text: RESET_PLAN_LINE })
+    expect(d.edits().at(-1)?.reply_markup).toBeUndefined()
+    expect(await d.t.plans.open(PHONE)).toBeNull()
+    // Its Save no longer runs anything.
+    await d.send(press(`wc:${String(plan.id)}:save`, plan.msg))
+    expect(set).toEqual([{ level: 1 }])
+    // A plain message again: its one change runs as the first, and the cleared memory has no note.
+    await d.send(message('Glow at six.'))
+    expect(set).toEqual([{ level: 1 }, { level: 6 }])
+    expect(await d.t.plans.open(PHONE)).toBeNull()
+    const sent = JSON.stringify(d.t.fakeAi.requests.at(-2)?.messages)
+    expect(sent).not.toMatch(/cancelled|Set the glow/)
+    expect(sent).not.toContain('This turn plans')
+  })
+
+  it('answers /reset exactly as before when no list waits', async () => {
+    const d = await door(script())
+    await d.send(message('/reset'))
+    expect(d.texts().at(-1)).toBe('🧹 Conversation memory cleared.')
+    expect(d.edits()).toEqual([])
   })
 
   it('keeps the desktop’s open plan and the Telegram chat’s apart', async () => {
