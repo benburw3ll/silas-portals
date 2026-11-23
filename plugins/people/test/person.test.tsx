@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-// A person's card against a mock core: a birthday given from the card without a year shows the
-// day and no age, Delete asks first with how many notes go, and the form sends only what is set.
-// Invented people only.
+// A person's card against a mock core: the person first (details by kind, the birthday as one
+// row, then notes), a birthday given from the card without a year shows the day and no age,
+// details added, changed and removed in Edit, plain notes and gift ideas on a press, Delete asks
+// first with how many notes go, and the form sends only what is set. Invented people only.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
+import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -14,7 +15,11 @@ import {
   giftIdeas,
   note,
   remove,
+  removeDetail,
+  setDetail,
   update,
+  type Detail,
+  type DetailKind,
   type Note,
   type Person,
 } from '../contract.ts'
@@ -59,6 +64,14 @@ const noteOf = (id: string, text: string, kind: Note['kind'] = 'note'): Note => 
   createdAt: AT,
 })
 
+const detailOf = (
+  id: string,
+  kind: DetailKind,
+  label: string | null,
+  value: string,
+  sort = 0,
+): Detail => ({ id, personId: 'p1', kind, label, value, sort, createdAt: AT, updatedAt: AT })
+
 let client: CoreClient | undefined
 afterEach(() => {
   cleanup()
@@ -94,7 +107,7 @@ describe("a person's card", () => {
       })
     const { container } = show(core)
     expect(await screen.findByRole('heading', { name: 'Person A' })).toBeTruthy()
-    expect(screen.getByText(/No birthday yet/)).toBeTruthy()
+    expect(container.querySelector('[data-birthday-row]')?.textContent).toBe('Birthday · not set')
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
     fireEvent.change(screen.getByLabelText('Birthday month'), { target: { value: '4' } })
@@ -118,7 +131,149 @@ describe("a person's card", () => {
     const { container } = render(
       createElement(BirthdayLine, { birthday: { month: 4, day: 15, year: 1996 }, today: TODAY }),
     )
-    expect(container.textContent).toBe('15 Apr · turns 31 in 144 days')
+    expect(container.textContent).toBe('15 Apr, turns 31 in 144 days')
+  })
+
+  it('shows the person first: details by kind with their labels, then the birthday row, then notes', async () => {
+    const writes: string[] = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: (text: string) => {
+          writes.push(text)
+          return Promise.resolve()
+        },
+      },
+    })
+    const core = new MockCore().handle(get, () => ({
+      ...person({
+        nickname: 'Ace',
+        circleId: 'c-fr',
+        circle: 'Friends',
+        howMet: 'Climbing gym, Tuesdays',
+        birthday: { month: 11, day: 28, year: 1986 },
+      }),
+      // Out of order on purpose: the card groups them.
+      details: [
+        detailOf('d1', 'email', 'Work', 'person.a@example.com'),
+        detailOf('d2', 'other', null, 'Allergic to cats'),
+        detailOf('d3', 'address', 'Home', '1 Example Street\nExampletown'),
+        detailOf('d4', 'link', null, 'https://example.com/a'),
+        detailOf('d5', 'date', 'Anniversary', '--06-01'),
+        detailOf('d6', 'phone', 'Mobile', '555 0101'),
+      ],
+      notes: [noteOf('n1', 'Likes green tea')],
+      noteCount: 1,
+    }))
+    const { container } = show(core)
+    await screen.findByRole('heading', { name: 'Person A' })
+
+    const parts = [...container.querySelectorAll('[data-part]')].map((el) =>
+      el.getAttribute('data-part'),
+    )
+    expect(parts).toEqual(['facts', 'details', 'birthday', 'notes'])
+    expect(container.querySelector('[data-part="facts"]')?.textContent).toBe(
+      'Person AAceFriendsClimbing gym, Tuesdays',
+    )
+    const details = screen.getByRole('region', { name: 'Details' })
+    expect(
+      within(details)
+        .getAllByRole('heading', { level: 3 })
+        .map((h) => h.textContent),
+    ).toEqual(['Addresses', 'Phones', 'Emails', 'Dates', 'Links', 'Other'])
+    const rows = [...details.querySelectorAll('[data-detail]')].map((li) => [
+      li.firstElementChild?.textContent,
+      li.querySelector('[data-value]')?.textContent,
+    ])
+    expect(rows).toEqual([
+      ['Home', '1 Example Street\nExampletown'],
+      ['Mobile', '555 0101'],
+      ['Work', 'person.a@example.com'],
+      ['Anniversary', '1 Jun'],
+      ['', 'https://example.com/a'],
+      ['', 'Allergic to cats'],
+    ])
+    // No link to follow: Copy writes the address to the clipboard on the press, nothing more.
+    expect(details.querySelector('a')).toBeNull()
+    fireEvent.click(within(details).getByRole('button', { name: 'Copy Home address' }))
+    await waitFor(() => {
+      expect(writes).toEqual(['1 Example Street\nExampletown'])
+    })
+    expect(container.querySelector('[data-birthday-row]')?.textContent).toBe(
+      'Birthday · 28 Nov, turns 40 in 6 days',
+    )
+  })
+
+  it('adds, changes and removes a detail in Edit, and says a refusal in its own words', async () => {
+    let details = [
+      detailOf('d1', 'phone', 'Mobile', '555 0101'),
+      detailOf('d2', 'email', 'Work', 'person.a@example.com'),
+    ]
+    const core = new MockCore()
+      .handle(get, () => ({ ...person(), details, notes: [], noteCount: 0 }))
+      .handle(circles, () => ({ circles: [], noCircle: 1 }))
+      .handle(setDetail, ({ id, kind, label, value }) => {
+        if (kind === 'email' && !value.includes('@')) {
+          throw new MockActionError('invalid_detail', 'An email needs an @.')
+        }
+        const saved = detailOf(id ?? 'd3', kind, label ?? null, value)
+        details = [...details.filter((d) => d.id !== saved.id), saved]
+        return saved
+      })
+      .handle(removeDetail, ({ id }) => {
+        details = details.filter((d) => d.id !== id)
+        return { removed: true }
+      })
+    show(core)
+    await screen.findByRole('heading', { name: 'Person A' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    const phone = screen.getByRole('group', { name: 'Mobile phone' })
+    fireEvent.change(within(phone).getByRole('textbox', { name: 'Value' }), {
+      target: { value: '555 0199' },
+    })
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Work email' })).getByRole('button', {
+        name: 'Remove',
+      }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Add a detail' }))
+    const added = screen.getByRole('group', { name: 'Phone' })
+    fireEvent.change(within(added).getByRole('combobox', { name: 'Kind' }), {
+      target: { value: 'address' },
+    })
+    fireEvent.change(within(added).getByRole('textbox', { name: 'Label' }), {
+      target: { value: 'Home' },
+    })
+    fireEvent.change(within(added).getByRole('textbox', { name: 'Value' }), {
+      target: { value: ' 1 Example Street \n\n Exampletown ' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => {
+      expect(screen.queryByRole('form', { name: 'Edit Person A' })).toBeNull()
+    })
+    expect(callsOf(core, 'people.update')).toEqual([])
+    expect(callsOf(core, 'people.removeDetail')).toEqual([{ id: 'd2' }])
+    expect(callsOf(core, 'people.setDetail')).toEqual([
+      { personId: 'p1', id: 'd1', kind: 'phone', label: 'Mobile', value: '555 0199' },
+      { personId: 'p1', kind: 'address', label: 'Home', value: '1 Example Street\nExampletown' },
+    ])
+    expect(await screen.findByText('555 0199')).toBeTruthy()
+
+    // A refusal: the server's words under the form, which stays open as typed.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add a detail' }))
+    const email = screen.getByRole('group', { name: 'Phone' })
+    fireEvent.change(within(email).getByRole('combobox', { name: 'Kind' }), {
+      target: { value: 'email' },
+    })
+    fireEvent.change(within(email).getByRole('textbox', { name: 'Value' }), {
+      target: { value: 'not an email' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('An email needs an @.')
+    expect(screen.getByRole('form', { name: 'Edit Person A' })).toBeTruthy()
   })
 
   it('asks before Delete, saying how many notes go, then deletes and closes the card', async () => {

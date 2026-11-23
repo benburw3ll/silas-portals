@@ -1,13 +1,14 @@
-// People's glance views (#1007) and the words the body shares with them: the next birthday as a
-// line and as a due item, the Coming up rows (the body's and the console tile's), and the body's
-// subtitle. The server's glance hook and the widget build them with these same functions, from a
-// list of birthdays already in order (dates.ts' upcomingBirthdays, or people.upcoming), so the
-// scene and the body can't drift. Widget-safe: no Node, no React.
+// People's glance views (#1007) and the words the body shares with them: how many people are
+// kept and the next birthday as a line (the rail and the body's subtitle, #1128), the next
+// birthday as a due item, and the Coming up rows (the body's and the console tile's). The
+// server's glance hook and the widget build them with these same functions, from a list of
+// birthdays already in order (dates.ts' upcomingBirthdays, or people.upcoming), so the scene and
+// the body can't drift. Widget-safe: no Node, no React.
 import type { DueGlance, LineGlance } from '@silas/sdk'
-import type { UpcomingBirthday } from './contract.ts'
+import { DEFAULT_UPCOMING_DAYS, type UpcomingBirthday } from './contract.ts'
 import { inDaysLabel, shortDay } from './dates.ts'
 
-/** The `line` view, in place of the free one: the next birthday in a few words. */
+/** The `line` view, in place of the free one: the people kept and a birthday close by. */
 export const PEOPLE_LINE_VIEW = 'line'
 /** The `due` view: the next birthday, with no clock time (`at` is null). */
 export const PEOPLE_NEXT_VIEW = 'next'
@@ -18,8 +19,10 @@ export const PEOPLE_COMING_VIEW = 'coming'
 export const YEAR_DAYS = 366
 /** The Coming up tile's rows: the next three birthdays fill a console tile. */
 export const TILE_ROWS = 3
-/** What every view says before anyone has a birthday. */
+/** The Coming up tile's words before anyone has a birthday. */
 export const NO_BIRTHDAYS = 'No birthdays yet'
+/** The `line` view and the subtitle with nobody kept. */
+export const NO_ONE = 'No one yet'
 
 /** The birthdays on the nearest day of the list: one, or several sharing it. */
 function nearest(birthdays: readonly UpcomingBirthday[]): UpcomingBirthday[] {
@@ -42,20 +45,32 @@ export function names(birthdays: readonly Pick<UpcomingBirthday, 'name'>[], max:
 /** "Today" or "6d": the days to a birthday in a short value. */
 export const daysShort = (n: number): string => (n === 0 ? 'Today' : `${String(n)}d`)
 
+/** "1 person", "12 people". */
+const peopleCount = (n: number): string => `${String(n)} ${n === 1 ? 'person' : 'people'}`
+
 /**
- * The `line` view: value "Today", "6d" or "--"; state "Person B's birthday", "Person A and 1
- * more" when several share the day, or "No birthdays yet"; always neutral, since a birthday is
- * never a state to warn about.
+ * The line the rail and the body's subtitle both read: "No one yet" with nobody kept; "12 people ·
+ * Person B's birthday in 6d" ("… today", or "2 birthdays in 6d" when several share the day) when
+ * the nearest birthday is at most DEFAULT_UPCOMING_DAYS away; else "12 people". `count` is the
+ * people kept, archived people left out; `birthdays` is in order, nearest first.
  */
-export function nextLine(birthdays: readonly UpcomingBirthday[]): LineGlance {
+export function peopleLine(count: number, birthdays: readonly UpcomingBirthday[]): string {
+  if (count <= 0) return NO_ONE
+  const kept = peopleCount(count)
   const day = nearest(birthdays)
   const first = day[0]
-  if (first === undefined) return { value: '--', state: NO_BIRTHDAYS, tone: 'neutral' }
-  return {
-    value: daysShort(first.inDays),
-    state: day.length === 1 ? `${first.name}'s birthday` : names(day, 1),
-    tone: 'neutral',
-  }
+  if (first === undefined || first.inDays > DEFAULT_UPCOMING_DAYS) return kept
+  const whose = day.length === 1 ? `${first.name}'s birthday` : `${String(day.length)} birthdays`
+  const when = first.inDays === 0 ? 'today' : `in ${daysShort(first.inDays)}`
+  return `${kept} · ${whose} ${when}`
+}
+
+/**
+ * The `line` view: peopleLine as one sentence (the value; no state of its own, so the rail shows
+ * it whole), always neutral: a person or a birthday is never a state to warn about.
+ */
+export function nextLine(count: number, birthdays: readonly UpcomingBirthday[]): LineGlance {
+  return { value: peopleLine(count, birthdays), state: '', tone: 'neutral' }
 }
 
 /**
@@ -71,16 +86,6 @@ export function nextDue(birthdays: readonly UpcomingBirthday[]): DueGlance | nul
     at: null,
     state: inDaysLabel(first.inDays),
   }
-}
-
-/** The body's subtitle: "Birthday today: Person A", "Next: Person B in 6 days" or none yet. */
-export function nextSubtitle(birthdays: readonly UpcomingBirthday[]): string {
-  const day = nearest(birthdays)
-  const first = day[0]
-  if (first === undefined) return NO_BIRTHDAYS
-  return first.inDays === 0
-    ? `Birthday today: ${names(day, 2)}`
-    : `Next: ${names(day, 2)} ${inDaysLabel(first.inDays)}`
 }
 
 /** One Coming up row, as the body's list and the console tile show it. */

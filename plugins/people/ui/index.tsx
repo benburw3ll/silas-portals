@@ -1,7 +1,7 @@
 // People's body (#1007). The screens are in docs/design/people.md. In the pane: the search at
-// the top, then adding a person by name, Coming up, Everyone and the Import contacts fold (#1008,
-// ui/contacts.tsx), which the empty home opens too; while the owner types, the hits take the
-// place of all of them. A person's card opens in place of the list, with Back. On the
+// the top, then adding a person by name, Everyone, Coming up (#1128: the people first) and the
+// Import contacts fold (#1008, ui/contacts.tsx), which the empty home opens too; while the owner
+// types, the hits take the place of all of them. The subtitle is the `line` view's sentence. A person's card opens in place of the list, with Back. On the
 // portal's page two columns: the same list on the left; on the right the open card (the first
 // coming-up person when none is open) and every birthday by month under it.
 // Every day comes from the server's own (`today` in people.list and people.upcoming), never this
@@ -10,7 +10,7 @@ import { useConnection } from '@silas/sdk/react'
 import { COMPACT_STATE_TEXT, StaleBadge, useWidgetPage, WidgetFrame } from '@silas/ui'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { upcomingBirthdays } from '../dates.ts'
-import { nextSubtitle, YEAR_DAYS } from '../glance.ts'
+import { peopleLine, YEAR_DAYS } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { AddPerson } from './add.tsx'
 import { ComingUp } from './coming.tsx'
@@ -72,10 +72,14 @@ export default function Widget() {
   const close = () => {
     setOpen(null)
   }
+  // The same sentence as the rail's line: the people kept, and a birthday close by.
   const subtitle =
     data === undefined
       ? 'Loading…'
-      : nextSubtitle(upcomingBirthdays(everyone, data.today, YEAR_DAYS))
+      : peopleLine(
+          everyone.filter((p) => p.archivedAt === null).length,
+          upcomingBirthdays(everyone, data.today, YEAR_DAYS),
+        )
 
   let body: ReactNode
   if (data === undefined) {
@@ -130,13 +134,6 @@ export default function Widget() {
             </p>
           ) : (
             <>
-              {comingQ.data !== undefined && (
-                <ComingUp
-                  birthdays={comingQ.data.birthdays}
-                  texts={comingQ.data.texts}
-                  onOpen={setOpen}
-                />
-              )}
               <Everyone
                 people={everyone}
                 circles={circles}
@@ -144,6 +141,13 @@ export default function Widget() {
                 view={view}
                 onView={setView}
               />
+              {comingQ.data !== undefined && (
+                <ComingUp
+                  birthdays={comingQ.data.birthdays}
+                  texts={comingQ.data.texts}
+                  onOpen={setOpen}
+                />
+              )}
             </>
           )}
           {/* In the same place with or without people, so a finished import keeps its line. */}
