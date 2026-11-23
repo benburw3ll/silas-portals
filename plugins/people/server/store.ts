@@ -204,6 +204,7 @@ export async function loadCard(ctx: PluginContext, id: string): Promise<PersonCa
   if (person === undefined) throw personNotFound()
   return {
     ...person,
+    details: [],
     notes: await loadNotes(ctx, id, MAX_NOTES_SHOWN),
     noteCount: await noteCount(ctx, id),
   }

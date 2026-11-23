@@ -5,7 +5,7 @@ export const manifest = defineManifest({
   id: 'people',
   name: 'People',
   version: '0.1.0',
-  description: 'The people the owner knows, their birthdays and notes.',
+  description: 'The people the owner knows: their details, birthdays and notes.',
   apiVersion: SDK_API_VERSION,
   // Generic words that mean this portal (#140). The owner's people and circles are its terms.
   keywords: [
@@ -39,7 +39,8 @@ export const manifest = defineManifest({
       catalog: [
         'The people the owner knows: name, nickname, circle and how they know them',
         'Birthdays: the month and day, and the year when known',
-        'Dated notes about each person, some marked as gift ideas',
+        'Contact details: addresses, phones, emails, other dates and links',
+        'Dated notes about each person, and gift ideas from them on request',
       ],
     },
     wants: z.object({
@@ -76,6 +77,7 @@ export const manifest = defineManifest({
       'people.remove': 'ask',
       'people.removeNote': 'ask',
       'people.removeCircle': 'ask',
+      'people.removeDetail': 'ask',
     },
     // No outcome counts: most days have nothing to say, which is no dodge worth learning from.
     learns: { memory: false, outcomes: [] },

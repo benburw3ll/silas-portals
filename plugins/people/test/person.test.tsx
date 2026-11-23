@@ -69,7 +69,7 @@ describe("a person's card", () => {
   it('gives a person only a name a birthday without a year, and shows "15 Apr" and no age', async () => {
     let stored = person()
     const core = new MockCore()
-      .handle(get, () => ({ ...stored, notes: [], noteCount: 0 }))
+      .handle(get, () => ({ ...stored, details: [], notes: [], noteCount: 0 }))
       .handle(circles, () => ({ circles: [], noCircle: 1 }))
       .handle(update, ({ birthday }) => {
         if (birthday !== undefined) {
@@ -117,6 +117,7 @@ describe("a person's card", () => {
     const core = new MockCore()
       .handle(get, () => ({
         ...person({ birthday: { month: 4, day: 15, year: null } }),
+        details: [],
         notes: [
           noteOf('n3', 'Likes the window seat at Café Example'),
           noteOf('n2', 'A climbing chalk bag', 'gift'),
