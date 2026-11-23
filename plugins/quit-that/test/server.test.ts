@@ -509,5 +509,13 @@ describe('held writes in words (#1117)', () => {
     expect(await line(updateHabit, { habit: 'Habit A', limitBy: 'amount' })).toBe(
       'Change Habit A: the limit counts amount',
     )
+    // An undo names the entry it takes back, never its number.
+    const had = await call(log, { habit: 'Habit A' })
+    const waited = await call(log, { habit: 'Habit A', kind: 'waited' })
+    expect(await line(undo, { entryId: had.entryId })).toBe('Take back Habit A had at 10:00')
+    expect(await line(undo, { entryId: waited.entryId })).toBe(
+      'Take back the Habit A urge waited out at 10:00',
+    )
+    expect(await line(undo, { entryId: 9_999 })).toBeNull()
   })
 })

@@ -46,7 +46,7 @@ import { active as usedOn, dailyLine } from './daily.ts'
 import { cleanBenefits, draftRequest, DraftReply, FRESH_TIMEOUT_MS, freshTakeFor } from './ai.ts'
 import { CUE_DAYS, cueCounts, cueKey, dueHours, usualHours, type HourCounts } from './cues.ts'
 import { addDays, daysBetween, minuteOfDay } from './days.ts'
-import { addLine, logLine, updateLine } from './describe.ts'
+import { addLine, logLine, undoLine, updateLine } from './describe.ts'
 import {
   active,
   archive,
@@ -343,7 +343,10 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         freshTakeFor(ctx, await statusOf(ctx, await resolve(ctx, habit)), freshTimeoutMs),
       ),
 
-      implement(undo, async ({ entryId }, ctx) => await undoEntry(ctx, entryId)),
+      implement(undo, async ({ entryId }, ctx) => await undoEntry(ctx, entryId), {
+        // A held undo in words (#1117): the entry it takes back, never its number.
+        describe: async ({ entryId }, ctx) => await undoLine(ctx, entryId),
+      }),
 
       implement(dashboard, async (_input, ctx) => {
         const today = ctx.dayOf()

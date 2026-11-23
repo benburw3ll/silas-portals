@@ -3,10 +3,12 @@
 // sets, so a waiting list reads as the change. Core shows the line alone when it says every word
 // and number of the input; a value it can't say (an id, an ISO time) still shows beside it.
 import type { PluginContext } from '@silas/sdk'
+import { eq } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { addHabit, log, PlanSettings, Preset, updateHabit } from '../contract.ts'
 import { minuteOfDay } from './days.ts'
 import { find } from './habits.ts'
+import { entries, habits } from './schema.ts'
 
 type Plan = {
   [K in keyof z.output<typeof PlanSettings>]?: z.output<typeof PlanSettings>[K] | undefined
@@ -99,6 +101,27 @@ export async function logLine(
     method ?? '',
   ].filter((s) => s !== '')
   return `Log one ${name} had${how.length === 0 ? '' : ` (${how.join(', ')})`}${when}`
+}
+
+/**
+ * A held undo: the entry it takes back, "Take back Habit A had at 14:05" or "Take back the
+ * Habit A urge waited out at 14:05"; null when the entry is gone.
+ */
+export async function undoLine(ctx: PluginContext, entryId: number): Promise<string | null> {
+  const [entry] = await ctx.db
+    .select({ habitId: entries.habitId, kind: entries.kind, at: entries.at })
+    .from(entries)
+    .where(eq(entries.id, entryId))
+  if (entry === undefined) return null
+  const [row] = await ctx.db
+    .select({ name: habits.name })
+    .from(habits)
+    .where(eq(habits.id, entry.habitId))
+  const name = row?.name ?? 'a habit'
+  const when = whenWords(ctx, entry.at)
+  return entry.kind === 'waited'
+    ? `Take back the ${name} urge waited out at ${when}`
+    : `Take back ${name} had at ${when}`
 }
 
 /** A held new habit: "Start tracking Habit A; also called ha; start at 10 a day". */
