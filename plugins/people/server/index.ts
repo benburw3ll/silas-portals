@@ -139,12 +139,9 @@ export default definePlugin({
     }),
 
     // Notes
-    implement(
-      note,
-      async ({ personId, text, gift }, ctx) =>
-        await addNote(ctx, personId, text, gift ? 'gift' : 'note'),
-      { describe: async ({ personId }, ctx) => await personName(ctx, personId) },
-    ),
+    implement(note, async ({ personId, text }, ctx) => await addNote(ctx, personId, text, 'note'), {
+      describe: async ({ personId }, ctx) => await personName(ctx, personId),
+    }),
     implement(removeNote, async ({ noteId }, ctx) => ({ removed: await deleteNote(ctx, noteId) }), {
       describe: async ({ noteId }, ctx) => {
         const row = await noteRow(ctx, noteId)

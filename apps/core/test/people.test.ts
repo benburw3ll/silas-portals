@@ -89,7 +89,7 @@ describe('the birthday texts (#1006)', () => {
     expect(sent()[0]?.text).toBe(
       [
         '🎂 Today: Person A turns 31',
-        'In 7 days (Sat 22 Jun): Person B. Gift ideas: a kite · a climbing book',
+        'In 7 days (Sat 22 Jun): Person B',
         '/people shows everyone coming up.',
       ].join('\n'),
     )

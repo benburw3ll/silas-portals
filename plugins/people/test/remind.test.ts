@@ -64,7 +64,8 @@ describe('the birthday texts', () => {
     expect(await textOn('2030-06-15', ctx)).toBe(
       [
         '🎂 Today: Person A turns 31 · Person C',
-        'In 7 days (Sat 22 Jun): Person B, turns 40. Gift ideas: a very long gift idea word word word word word word word… · a climbing book',
+        // Notes are plain since #1125: no note is a gift idea any more.
+        'In 7 days (Sat 22 Jun): Person B, turns 40',
         FOOT,
       ].join('\n'),
     )
