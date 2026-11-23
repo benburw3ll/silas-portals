@@ -666,7 +666,7 @@ export const checkedIn = defineEvent({
 export const logged = defineEvent({
   topic: 'quit-that.logged',
   description:
-    'Sent when a decision is logged for a habit: had one, or waited out an urge. Carries the habit id, never its name.',
+    "Sent when a decision is logged for a habit: had one, or waited out an urge. Carries the habit id, never its name, and the day's count against its limit: overLimit is true only on the use that takes the day past its limit.",
   payload: z.object({
     habitId: EventId,
     /** The entry's id, as quit-that.undo takes it. */
@@ -676,6 +676,12 @@ export const logged = defineEvent({
     day: Day,
     /** When it happened: earlier than now when it was logged after the fact. */
     at: At,
+    /** The day's total after this entry, in what the limit counts (uses or the amount, #1067). */
+    count: z.number().min(0),
+    /** The day's limit under the habit's plan; null with none (a baseline day). */
+    limit: z.number().min(0).nullable(),
+    /** True only on the entry that took `count` past `limit`; never on an urge waited out. */
+    overLimit: z.boolean(),
   }),
   retain: false,
 })

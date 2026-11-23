@@ -161,9 +161,34 @@ describe('checking in and logging', () => {
           kind: 'had',
           day: '2026-03-03',
           at: T0.toISOString(),
+          count: 1,
+          limit: 3,
+          overLimit: false,
         },
       },
     ])
+  })
+
+  it('says on the logged event when the day went over its limit, on the crossing use only (#1067)', async () => {
+    const { call, make } = setup()
+    const f = make()
+    await call(addHabit, { name: 'Habit A', plan: { startLimit: 2 } })
+    for (const kind of ['had', 'had', 'waited', 'had', 'had', 'waited'] as const) {
+      await call(log, { habit: 'Habit A', kind }, f.ctx)
+    }
+    const payloads = f.emitted
+      .filter((e) => e.topic === 'quit-that.logged')
+      .map((e) => e.payload as { kind: string; count: number; limit: number; overLimit: boolean })
+    expect(payloads.map((p) => [p.kind, p.count, p.limit, p.overLimit])).toEqual([
+      ['had', 1, 2, false],
+      ['had', 2, 2, false],
+      ['waited', 2, 2, false],
+      ['had', 3, 2, true],
+      ['had', 4, 2, false],
+      ['waited', 4, 2, false],
+    ])
+    // Still no habit name in the payload.
+    expect(JSON.stringify(payloads)).not.toContain('Habit A')
   })
 
   it('logs with a preset or without, once per check-in, and never names a preset in the logs', async () => {
