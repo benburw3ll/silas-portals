@@ -328,7 +328,7 @@ export const LogResult = z.object({
 export const log = defineAction({
   name: 'quit-that.log',
   description:
-    'Quit That: record that the owner had one ("had") or waited out an urge ("waited"), now or earlier today. Returns how many that makes today, against the limit.',
+    'Quit That: record that the owner had one ("had") or waited out an urge ("waited"), now or earlier today. Each call records one more: a reported use or urge waited out is a new entry even when today already has some, so log it without asking; ask only when the words say it may be one already logged ("that one I told you about"). Returns how many that makes today, against the limit.',
   input: z.object({
     habit: HabitRef,
     kind: Kind.default('had').describe('"had" for a use, "waited" for an urge waited out.'),

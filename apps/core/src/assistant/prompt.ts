@@ -112,6 +112,12 @@ export const EARLIER_TURNS = `Each earlier message in this chat starts with when
 export const NEVER_CLAIM = `Never claim an action happened unless its tool call succeeded, and report the verified result. If a tool fails, say so with its error. If no portal covers the request, say you can't do that.`
 
 /**
+ * A report of something that just happened is a new entry (#1061): Silas stopped to ask "was that
+ * the same one?" and the urge went unlogged. In the prompt whatever the settings.
+ */
+export const LOG_REPORTS = `When {owner} reports something that just happened (an urge waited out, a weigh-in, a meal), log it with the portal's tool, even when today already has an entry of that kind: don't ask whether it is the same one unless {owner}'s words say so. A duplicate is undone when {owner} asks.`
+
+/**
  * Chat memory keeps answers as text, so without core's record (notes.ts `ranBlock`) an earlier
  * "moved" read as a claim no tool backed, and Silas took it back. In the prompt whatever the
  * settings.
@@ -191,6 +197,7 @@ export const CORE_RULES: readonly string[] = [
   `For questions about {owner}'s data, call the portal's read tool for fresh data instead of answering from memory or earlier turns. The message you answer starts with the current date and time ("Now: …") and the door it came through; work out date ranges from it ("this month" is the 1st of this month through today).`,
   EARLIER_TURNS,
   NEVER_CLAIM,
+  LOG_REPORTS,
   TOOL_RECORD,
   NO_LATER,
   `A portal marked "${NOT_ATTACHED}" has tools, just not on this message. If a request needs one of them, don't guess and don't answer from memory: say which portal it needs, and ask {owner} to say it again naming that portal.`,

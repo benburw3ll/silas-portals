@@ -17,6 +17,7 @@ import {
   MAX_STRICT_TOOLS,
   MAX_STRICT_UNIONS,
   NEEDS_SETUP,
+  LOG_REPORTS,
   NEVER_CLAIM,
   NO_TOOLS,
   sentStamp,
@@ -589,6 +590,8 @@ describe('the coach prompt (#144)', () => {
       expect(text).toContain(TONES[tone])
       expect(TONES[tone]).not.toMatch(/shame|guilt|blame|lazy|fail/i)
       expect(text).toContain(`\n- ${NEVER_CLAIM}\n`)
+      // A report of something that just happened is logged, not questioned (#1061).
+      expect(text).toContain(`\n- ${LOG_REPORTS.replaceAll('{owner}', 'Sam')}\n`)
       expect(text).toContain(`\n- ${EXPLICIT_RULES.replaceAll('{owner}', 'Sam')}\n`)
       expect(text).toContain('Never shame, guilt or lecture Sam: a missed goal is information')
     }
