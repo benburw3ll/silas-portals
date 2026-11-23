@@ -99,8 +99,9 @@ export function wireAssistant(
     clock: (at) => clockTime(at, timeZone(), new Date()),
     log,
   }
-  // The kinds of question core asks, one line each: a new kind registers here. (The held tool
-  // call's kind is registered with the bot, in telegram/setup.ts.)
+  // The kinds of question core asks, one line each: a new kind registers here. One that needs the
+  // host or an engine reads it at call time (`deps.host()`), as the automation's does. (The held
+  // tool call's kind is registered with the bot, in telegram/setup.ts.)
   registerRuleChange(confirms, assistantStore, log)
   registerAutomationChange(confirms, automationChanges)
 
