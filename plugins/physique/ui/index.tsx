@@ -40,7 +40,18 @@ import {
   type Dashboard,
 } from '../contract.ts'
 import { imagesOf, prepare } from './images.ts'
-import { count, Enlarged, Fold, inZone, muted, row, TALL, Thumb, type Photo } from './pieces.tsx'
+import {
+  count,
+  Enlarged,
+  Fold,
+  inZone,
+  muted,
+  row,
+  TALL,
+  Thumb,
+  useBox,
+  type Photo,
+} from './pieces.tsx'
 import { ProgressSection } from './progress.tsx'
 
 type Data = z.output<typeof Dashboard>
@@ -67,6 +78,8 @@ const unitWord = (u: Data['unit']) => (u === 'lb' ? 'lb' : 'kg')
 const score = (v: number) => v.toFixed(1)
 /** The widget's width: the dock column's (docs/design/v1-screens.md section 2). */
 const WIDTH = 340
+/** From this wide (the body's own box, on the portal's page) the body takes two columns (#1075). */
+export const WIDE_FROM = 640
 
 /** A check-in's day of the week, from its local date ("2026-03-01" is a Sunday). */
 export function weekday(date: string): string {
@@ -124,11 +137,15 @@ export default function Widget() {
   const count = data?.checkins.length ?? 0
   const index = selected === null || selected >= count ? count - 1 : selected
   const current = data?.checkins[index]
+  // On the portal's page the body takes the page's width, and lays out wide when it has the room.
+  const { page } = useWidgetPage()
+  const [box, watch] = useBox(WIDE_FROM)
   return (
     <WidgetFrame
       family="glass"
       title="Physique"
       width={WIDTH}
+      page={page ? 'wide' : undefined}
       compact={compactLine(data, query.error !== null, offline)}
       subtitle={data === undefined ? 'Loading…' : statusLine(current)}
       actions={
@@ -140,30 +157,36 @@ export default function Widget() {
         />
       }
     >
-      {query.error !== null && <p role="alert">{query.error.message}</p>}
-      {data !== undefined && adding !== null && (
-        <AddCard
-          kind={adding}
-          unit={data.unit}
-          todayKind={data.todayKind}
-          onDone={(text) => {
-            setAdding(null)
-            if (text !== null) setNote({ text, tone: 'good' })
-            if (adding === 'checkin') setSelected(null)
-          }}
-        />
-      )}
-      {data !== undefined && adding === null && (
-        <Main
-          data={data}
-          current={current}
-          index={index}
-          note={note}
-          setNote={setNote}
-          onAdd={setAdding}
-          onSelect={setSelected}
-        />
-      )}
+      <div ref={watch}>
+        {query.error !== null && <p role="alert">{query.error.message}</p>}
+        {data !== undefined && adding !== null && (
+          // On the page the add card keeps the centred column's width it has without the wide frame.
+          <div style={page ? { maxWidth: 720 } : undefined}>
+            <AddCard
+              kind={adding}
+              unit={data.unit}
+              todayKind={data.todayKind}
+              onDone={(text) => {
+                setAdding(null)
+                if (text !== null) setNote({ text, tone: 'good' })
+                if (adding === 'checkin') setSelected(null)
+              }}
+            />
+          </div>
+        )}
+        {data !== undefined && adding === null && (
+          <Main
+            data={data}
+            current={current}
+            index={index}
+            note={note}
+            wide={page && box.wide}
+            setNote={setNote}
+            onAdd={setAdding}
+            onSelect={setSelected}
+          />
+        )}
+      </div>
     </WidgetFrame>
   )
 }
@@ -173,11 +196,13 @@ function Main(props: {
   current: Checkin | undefined
   index: number
   note: Note
+  /** On the portal's page with the room (#1075): the check-in on the left, Progress on the right. */
+  wide: boolean
   setNote: (n: Note) => void
   onAdd: (k: 'checkin' | 'inspo') => void
   onSelect: (i: number) => void
 }) {
-  const { data, current, index, note, setNote } = props
+  const { data, current, index, note, setNote, wide } = props
   const { page } = useWidgetPage()
   // Times on the owner's clock, as the check-ins' days are the owner's, not this screen's.
   const timeZone = useOwner()?.timeZone
@@ -233,7 +258,7 @@ function Main(props: {
       <AppearanceSection data={data} />
     </Fold>
   )
-  return (
+  const checkin = (
     <>
       {current === undefined ? (
         // Before the first check-in: the one next step, not an empty tile and pending chips (#842).
@@ -292,83 +317,118 @@ function Main(props: {
           {note.text}
         </p>
       )}
-      {/* Body change week by week (#942): open on the portal's page, one closed line on the desktop. */}
-      <Fold title="Progress" open={page}>
-        <ProgressSection checkins={data.checkins} />
-      </Fold>
-      {page && looks}
-      <Fold title="More">
-        {!page && looks}
-        {current !== undefined && (
-          <p style={muted}>
-            {`${dayLabel(current.date)}${current.weight === null ? '' : ` · ${String(current.weight)} ${unitWord(data.unit)}`} · ${current.status}`}
-          </p>
-        )}
-        <Card title="Top 3 focus">
-          <ol style={{ margin: 0, paddingLeft: 18 }}>
-            {focusFor(data, index).map((f, i) => (
-              <li key={i}>{f}</li>
-            ))}
-          </ol>
-        </Card>
-        {weights.length > 1 && (
-          <Card title="Weight trend (last 5)">
-            <Sparkline
-              values={weights.map((w) => w.weight ?? 0)}
-              label={`The last ${String(weights.length)} check-in weights`}
-              width={WIDTH - 40}
-              height={40}
-            />
-            <WeightDelta first={weights[0]} last={weights.at(-1)} unit={data.unit} />
-          </Card>
-        )}
-        {weights.length === 1 && (
-          <Card title="Weight">
-            <p style={muted}>
-              {`${String(weights[0]?.weight)} ${unitWord(data.unit)} on ${weights[0]?.date ?? ''}`}
-            </p>
-          </Card>
-        )}
-        {current !== undefined && current.photos.length > SHOWN_PHOTOS && (
-          <Fold
-            title={`More photos  (${String(Math.min(6, current.photos.length) - SHOWN_PHOTOS)})`}
-          >
-            <Thumbs photos={current.photos.slice(SHOWN_PHOTOS, 6)} />
-          </Fold>
-        )}
-        {current?.advice !== null && current?.advice !== undefined && (
-          <Fold
-            title={`Advice${current.judgedAt === null ? '' : `  (${new Date(current.judgedAt).toLocaleString(undefined, inZone(timeZone))})`}`}
-            open
-          >
-            <AdviceCards advice={current.advice} />
-          </Fold>
-        )}
-        {data.checkins.length > 1 && (
-          <Fold title={`History  (${String(data.checkins.length)} check-ins)`}>
-            {[...data.checkins].reverse().map((c) => (
-              <Button
-                key={c.index}
-                aria-pressed={c.index === index}
-                data-kind={c.kind}
-                onClick={() => {
-                  props.onSelect(c.index)
-                }}
-              >
-                {`${kindLabel(c.kind)} · ${dayLabel(c.date)} · ${c.weight === null ? '' : `${String(c.weight)} ${unitWord(data.unit)} · `}${count(c.photos.length, 'photo')} · ${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
-              </Button>
-            ))}
-          </Fold>
-        )}
-        <Fold title={`Inspiration  (${String(data.inspiration.length)})`}>
-          <InspirationBoard data={data} />
-        </Fold>
-        <Fold title="Judge prompt">
-          <PromptEditor key={data.prompt} data={data} />
-        </Fold>
-      </Fold>
     </>
   )
+  // Body change week by week (#942): open on the portal's page, one closed line on the desktop.
+  const progressFold = (
+    <Fold title="Progress" open={page}>
+      <ProgressSection checkins={data.checkins} />
+    </Fold>
+  )
+  // The check-ins, newest first: under More, or open under the check-in when the body is wide.
+  const history = data.checkins.length > 1 && (
+    <Fold title={`History  (${String(data.checkins.length)} check-ins)`} open={wide}>
+      {[...data.checkins].reverse().map((c) => (
+        <Button
+          key={c.index}
+          aria-pressed={c.index === index}
+          data-kind={c.kind}
+          onClick={() => {
+            props.onSelect(c.index)
+          }}
+        >
+          {`${kindLabel(c.kind)} · ${dayLabel(c.date)} · ${c.weight === null ? '' : `${String(c.weight)} ${unitWord(data.unit)} · `}${count(c.photos.length, 'photo')} · ${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
+        </Button>
+      ))}
+    </Fold>
+  )
+  const more = (
+    <Fold title="More">
+      {!page && looks}
+      {current !== undefined && (
+        <p style={muted}>
+          {`${dayLabel(current.date)}${current.weight === null ? '' : ` · ${String(current.weight)} ${unitWord(data.unit)}`} · ${current.status}`}
+        </p>
+      )}
+      <Card title="Top 3 focus">
+        <ol style={{ margin: 0, paddingLeft: 18 }}>
+          {focusFor(data, index).map((f, i) => (
+            <li key={i}>{f}</li>
+          ))}
+        </ol>
+      </Card>
+      {weights.length > 1 && (
+        <Card title="Weight trend (last 5)">
+          <Sparkline
+            values={weights.map((w) => w.weight ?? 0)}
+            label={`The last ${String(weights.length)} check-in weights`}
+            width={WIDTH - 40}
+            height={40}
+          />
+          <WeightDelta first={weights[0]} last={weights.at(-1)} unit={data.unit} />
+        </Card>
+      )}
+      {weights.length === 1 && (
+        <Card title="Weight">
+          <p style={muted}>
+            {`${String(weights[0]?.weight)} ${unitWord(data.unit)} on ${weights[0]?.date ?? ''}`}
+          </p>
+        </Card>
+      )}
+      {current !== undefined && current.photos.length > SHOWN_PHOTOS && (
+        <Fold title={`More photos  (${String(Math.min(6, current.photos.length) - SHOWN_PHOTOS)})`}>
+          <Thumbs photos={current.photos.slice(SHOWN_PHOTOS, 6)} />
+        </Fold>
+      )}
+      {current?.advice !== null && current?.advice !== undefined && (
+        <Fold
+          title={`Advice${current.judgedAt === null ? '' : `  (${new Date(current.judgedAt).toLocaleString(undefined, inZone(timeZone))})`}`}
+          open
+        >
+          <AdviceCards advice={current.advice} />
+        </Fold>
+      )}
+      {!wide && history}
+      <Fold title={`Inspiration  (${String(data.inspiration.length)})`}>
+        <InspirationBoard data={data} />
+      </Fold>
+      <Fold title="Judge prompt">
+        <PromptEditor key={data.prompt} data={data} />
+      </Fold>
+    </Fold>
+  )
+  if (wide) {
+    // Two columns (#1075): the check-in, its history and the rest on the left, Progress beside it.
+    return (
+      <div data-layout="wide" style={columns}>
+        <div data-column="check-in" style={{ minWidth: 0 }}>
+          {checkin}
+          {history}
+          {looks}
+          {more}
+        </div>
+        <div data-column="progress" style={{ minWidth: 0 }}>
+          {progressFold}
+        </div>
+      </div>
+    )
+  }
+  return (
+    <>
+      {checkin}
+      {progressFold}
+      {page && looks}
+      {more}
+    </>
+  )
+}
+
+/** The wide body's two columns, even, with the page's gap between them. */
+const columns: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+  gap: 20,
+  alignItems: 'start',
 }
 
 /** How many photos the body shows; the rest wait under More. */
