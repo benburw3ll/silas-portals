@@ -517,13 +517,16 @@ export async function logEntry(
       `Entries can be logged up to ${String(MAX_BACKDATE_DAYS)} days back.`,
     )
   }
+  const day = ctx.dayOf(at)
+  // The day's total before this entry, so the event can say whether it crossed the limit (#1067).
+  const before = input.kind === 'had' ? ((await daysOf(ctx, row, day, day))[0]?.total ?? 0) : 0
   const [saved] = await ctx.db
     .insert(entries)
     .values({
       habitId: row.id,
       kind: input.kind,
       at: at.toISOString(),
-      day: ctx.dayOf(at),
+      day,
       checkInId: input.checkInId ?? null,
       amount,
       method,
@@ -536,12 +539,18 @@ export async function logEntry(
     'entry logged',
   )
   changed(ctx, row.id)
+  const after = (await daysOf(ctx, row, day, day))[0]
+  const count = after?.total ?? 0
+  const limit = after?.limit ?? null
   ctx.emit(logged, {
     habitId: row.id,
     entryId: saved.id,
     kind: input.kind,
-    day: ctx.dayOf(at),
+    day,
     at: at.toISOString(),
+    count,
+    limit,
+    overLimit: input.kind === 'had' && limit !== null && count > limit && before <= limit,
   })
   return { entryId: saved.id, at: at.toISOString(), alreadyLogged: false, kind: input.kind }
 }

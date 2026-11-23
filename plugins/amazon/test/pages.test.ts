@@ -10,6 +10,7 @@ import {
   parsePrice,
   parseSearch,
   readOrderDetails,
+  readOrderStanding,
   shipmentStatus,
   statusWords,
 } from '../server/pages.ts'
@@ -157,6 +158,44 @@ describe('parseOrderList', () => {
     expect(
       parseOrderList(fixture('orders-drawn.html'), { today: TODAY, currency: 'USD' })?.noDay,
     ).toEqual([])
+  })
+
+  it('reads an order that came from a delivery note, and from "Ordered on" a week back (#1091)', () => {
+    const list = parseOrderList(fixture('orders-old.html'), { today: TODAY, currency: 'USD' })
+    expect(list?.orders.map((o) => [o.orderId, o.status, o.deliveredDay, o.items.length])).toEqual([
+      ['113-0000022-0000022', 'delivered', null, 1],
+      ['113-0000021-0000021', 'delivered', null, 2],
+    ])
+    expect([list?.newWords, list?.noDay, list?.unread]).toEqual([[], [], []])
+    // Inside a week of the day it names, "Ordered on" is an order on its way, no day named.
+    expect(shipmentStatus('Ordered on Friday, March 6, 2026', TODAY)).toEqual({
+      status: 'ordered',
+      day: null,
+    })
+    // A note that names who took a parcel is still words the reader doesn't know.
+    expect(shipmentStatus('Handed to Jane at locker TBA123', TODAY)).toBeNull()
+    // The details pages hold the same lines, in both layouts.
+    const came = { status: 'delivered', expectedDay: null, deliveredDay: null }
+    expect(readOrderStanding(fixture('order-details-left.html'), TODAY)).toEqual({
+      orderId: '113-0000022-0000022',
+      standing: came,
+    })
+    expect(readOrderStanding(fixture('order-details-ufpo-ordered.html'), TODAY)).toEqual({
+      orderId: '113-0000021-0000021',
+      standing: came,
+    })
+    expect(readOrderStanding(fixture('order-details-1.html'), TODAY)?.standing).toEqual({
+      status: 'shipped',
+      expectedDay: '2026-03-11',
+      deliveredDay: null,
+    })
+    // Words the reader doesn't know settle nothing; a page of another kind is no order's.
+    const odd = fixture('order-details-left.html').replace('Your package was left', 'Signed for')
+    expect(readOrderStanding(odd, TODAY)).toEqual({
+      orderId: '113-0000022-0000022',
+      standing: null,
+    })
+    expect(readOrderStanding(fixture('search.html'), TODAY)).toBeNull()
   })
 
   it("reads Amazon's words for where a shipment stands, and the day they name", () => {

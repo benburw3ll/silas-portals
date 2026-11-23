@@ -143,7 +143,40 @@ export function oneEdit(a: string, b: string): boolean {
 export const wordMatches = (word: string, term: string): boolean =>
   word === term ||
   singular(word) === singular(term) ||
+  inflected(word, term) ||
   (term.length >= FUZZY_MIN && word.startsWith(term.charAt(0)) && oneEdit(word, term))
+
+/** The shortest term word whose endings match (#1066): "lb" and "ate" stay exact. */
+export const INFLECT_MIN = 4
+/**
+ * The common English endings a term word may carry (#1066). Not "er" or "ers": they make other
+ * words of a portal's keywords ("lighter", "dealer", "strainer").
+ */
+const ENDINGS = ['ed', 'ing', 's', 'es'] as const
+/** The endings that can double a last consonant ("logged") or drop a last "e" ("craved"). */
+const VOWEL_ENDINGS = ['ed', 'ing'] as const
+/**
+ * The shortest term whose last "e" may drop: a 4-letter one ("live", "save", "rate") would name
+ * its portal on everyday words ("living", "saving", "rated"), and a message naming only that
+ * portal never reaches the router.
+ */
+export const DROP_E_MIN = 5
+
+/**
+ * The word is the term with a common ending (#1066): "weighed", "weighing", "craved",
+ * "journaling". Deterministic, no AI.
+ */
+export function inflected(word: string, term: string): boolean {
+  if (term.length < INFLECT_MIN) return false
+  const rest = (stem: string, endings: readonly string[]) =>
+    word.startsWith(stem) && endings.includes(word.slice(stem.length))
+  const last = term.charAt(term.length - 1)
+  return (
+    rest(term, ENDINGS) ||
+    (!/[aeiouwy]/.test(last) && rest(term + last, VOWEL_ENDINGS)) ||
+    (last === 'e' && term.length >= DROP_E_MIN && rest(term.slice(0, -1), VOWEL_ENDINGS))
+  )
+}
 
 /** The message's words contain the term's words, in order and next to each other. */
 export function hasTerm(message: readonly string[], term: readonly string[]): boolean {

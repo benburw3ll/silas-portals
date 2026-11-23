@@ -12,6 +12,9 @@ import {
 } from '@silas/sdk'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CHECKIN_KIND, QuietCheck, quietVerdict, QuietSwitch } from '../src/coach/quiet.ts'
+import { coreJobs } from '../src/jobs/core-jobs.ts'
+import { Scheduler } from '../src/jobs/scheduler.ts'
+import { Scrubber } from '../src/secrets/scrubber.ts'
 import { addDays } from '../src/time.ts'
 import { silentLogger, testApp, type TestApp } from './helpers.ts'
 
@@ -157,6 +160,62 @@ describe('core.quietCheck', () => {
     ])
     expect(await check.run(clock)).toBeNull()
     expect(await filed(t)).toEqual([])
+  })
+
+  it('judges a caught-up night from now, not from the night it missed (#1078)', async () => {
+    // Core was off at TODAY's 02:40 and starts three days later at noon.
+    const now = new Date(`${addDays(TODAY, 3)}T12:00:00.000Z`)
+    const window = Array.from({ length: 28 }, (_, i) => addDays(TODAY, i - 25))
+    const asked: string[] = []
+    const zorbulon: PluginDef = {
+      ...portal('zorbulon', []),
+      knows: {
+        dailyLine: () => null,
+        active: (day: string) => {
+          asked.push(day)
+          return window.slice(0, 12).includes(day)
+        },
+      },
+    }
+    const { t, check } = await setup([zorbulon, portal('glim', [])])
+    // A question about another portal 6 hours before the missed slot.
+    clock = new Date(`${addDays(TODAY, -1)}T20:40:00.000Z`)
+    await t.proposals.propose(
+      {
+        kind: CHECKIN_KIND,
+        portal: 'glim',
+        from: 'silas',
+        title: 'You have not used Example glim for 5 days',
+        why: 'Used on 10 of the last 28 days, none of the last 5.',
+        payload: { portal: 'glim', usedDays: 10, quietDays: 5 },
+      },
+      'core',
+    )
+    clock = new Date(`${TODAY}T01:40:00.000Z`)
+    const scheduler = new Scheduler({
+      db: t.db,
+      log: silentLogger(),
+      scrubber: new Scrubber(),
+      now: () => clock,
+      timeZone: () => 'UTC',
+    })
+    const job = coreJobs({
+      db: t.db,
+      paths: { blobs: 'unused', backups: 'unused' },
+      key: Buffer.alloc(32),
+      log: silentLogger(),
+      daily: t.daily,
+      quiet: check,
+      now: () => clock,
+    }).find((j) => j.name === 'core.quietCheck')
+    if (job === undefined) throw new Error('no quiet check job')
+    await scheduler.add(job)
+    clock = now
+    scheduler.tick()
+    await scheduler.idle()
+    // The 28 days ending the day before now, and the old question no longer ends the night.
+    expect(asked).toEqual(window)
+    expect((await filed(t)).map((p) => p.portal)).toEqual(['glim', 'zorbulon'])
   })
 
   it('masterProblems refuses learns.quiet without knows.active', () => {

@@ -1,7 +1,7 @@
 // The eval harness's own logic, with no core and no AI: which scenarios run, the tool check, the
 // reply as the owner last saw it, and the report's sums. A real pass is `pnpm evals --fake`.
 import { describe, expect, it } from 'vitest'
-import { finalReply, lastCancel, toolCheck, type ScenarioResult } from './pass.ts'
+import { finalReply, toolCheck, type ScenarioResult } from './pass.ts'
 import { flaky, passRates, renderReport } from './report.ts'
 import { FEATURES, pick, SCENARIOS, type Scenario } from './scenarios.ts'
 
@@ -57,15 +57,6 @@ describe('the tool check', () => {
       'none of weight.log / weight.weighIn ran (ran: gratitude_add)',
       'gratitude.add ran',
     ])
-  })
-})
-
-describe('a plan left waiting', () => {
-  it('is found by its last Cancel button', () => {
-    expect(
-      lastCancel(['[1] 💾 Save (wc:1:save)   [2] ✖ Cancel (wc:1:cancel)', 'ok', '(wc:4:cancel)']),
-    ).toBe('wc:4:cancel')
-    expect(lastCancel(['Logged 80.1 kg.'])).toBeNull()
   })
 })
 

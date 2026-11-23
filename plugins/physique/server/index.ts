@@ -49,6 +49,7 @@ import {
   type AppearanceState,
   type Checkin,
   type Dashboard,
+  type KindT,
   type ProgressReadT,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
@@ -75,6 +76,7 @@ import {
   DEFAULT_PROMPT,
   INSPIRATION,
   INSPIRATION_FILE,
+  kindOf,
   localIso,
   PHOTOS,
   photosOf,
@@ -126,8 +128,36 @@ export function joinedNote(note: string, added: string): string {
   return note === '' ? more : `${note}\n${more}`
 }
 
-/** The words that mark a photo as a check-in (#766): "physique", "check in", "check-in", "checkin". */
-const CHECKIN_WORDS = /\b(?:physique|check[\s-]?in)\b/i
+/**
+ * The words that make a photo Physique's (#766, #682): "physique", "candid", "check in",
+ * "check-in", "checkin".
+ */
+const CHECKIN_WORDS = /\b(?:physique|candid|check[\s-]?in)\b/i
+const CANDID_WORD = /\bcandid\b/i
+const CHECK_IN_WORD = /\bcheck[\s-]?in\b/i
+
+/**
+ * The kind a caption names (#682): "candid" is candid and "check in" a check-in, on any day,
+ * "candid" first; null when it says only "physique", so the check-in day decides.
+ */
+export function captionKind(caption: string): KindT | null {
+  if (CANDID_WORD.test(caption)) return 'candid'
+  if (CHECK_IN_WORD.test(caption)) return 'checkin'
+  return null
+}
+
+/** The check-in day's want values (#682), by the JavaScript weekday (0 is Sunday). */
+const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const
+
+/**
+ * The kind an entry saved on `day` (the owner's) takes when nothing names one (#682): a check-in
+ * on the owner's check-in day and candid on any other; with no day set, a check-in, as before.
+ */
+export function kindOnDay(day: string, checkInDay: unknown): KindT {
+  if (typeof checkInDay !== 'string') return 'checkin'
+  const weekday = new Date(`${day}T12:00:00Z`).getUTCDay()
+  return WEEKDAYS[weekday] === checkInDay ? 'checkin' : 'candid'
+}
 
 /**
  * A photo's caption as a check-in's note, or null when the photo isn't one (#766). The owner says
@@ -429,6 +459,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     const ai = e.ai !== null && typeof e.ai === 'object' ? (e.ai as Entry) : null
     return {
       index,
+      kind: kindOf(e),
       date: String(e.date),
       weight: lbs === null ? null : unit === 'lb' ? lbs : round1(lbs / LB_PER_KG),
       note: typeof e.note === 'string' ? e.note : '',
@@ -579,15 +610,20 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     return await appearanceReply(ctx, latest.id)
   }
 
+  /** The kind an entry saved now takes when nothing names one: by the check-in day (#682). */
+  const todayKind = async (ctx: PluginContext): Promise<KindT> =>
+    kindOnDay(ctx.dayOf(ctx.now()), (await ctx.wants()).checkInDay)
+
   /**
-   * Saves a new check-in: from the widget (physique.addCheckin), or the first photo of a day's
-   * check-in from a door (#211, #677), which marks it `via`.
+   * Saves a new check-in or candid photo (#682): from the widget (physique.addCheckin), or the
+   * first photo of a day's entry from a door (#211, #677), which marks it `via`. With no kind
+   * given, the check-in day picks it. Only a check-in sends physique.checkedIn.
    */
   async function saveCheckin(
     ctx: PluginContext,
-    { weight, note, photos }: z.output<typeof addCheckin.input>,
+    { weight, note, photos, kind: asked }: z.output<typeof addCheckin.input>,
     via?: typeof VIA_MESSAGE,
-  ): Promise<{ index: number; photos: number }> {
+  ): Promise<{ index: number; photos: number; kind: KindT }> {
     const unit = ctx.owner().units.weight
     let lbs: number | null = null
     if (weight !== undefined) {
@@ -610,10 +646,12 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     for (const [i, p] of photos.entries()) {
       names.push(await storeUpload(ctx, PHOTOS, `${tag}-${String(i + 1)}`, p))
     }
+    const kind = asked ?? (await todayKind(ctx))
     const all = await list(ctx, checkins)
     const entry: Entry = {
       date: ctx.dayOf(now),
       saved_at: localIso(now, tz),
+      kind,
       weight: lbs,
       note: note.trim(),
       photos: names,
@@ -622,17 +660,19 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
       ...(via === undefined ? {} : { via }),
     }
     await ctx.db.insert(checkins).values({ ord: all.length, data: JSON.stringify(entry) })
-    ctx.log.info({ photos: names.length, weight: lbs !== null }, 'check-in saved')
+    ctx.log.info({ photos: names.length, weight: lbs !== null, kind }, 'check-in saved')
     await exportAll(ctx)
     changed(ctx)
-    ctx.emit(checkedIn, {
-      index: all.length,
-      day: ctx.dayOf(now),
-      photos: names.length,
-      withWeight: lbs !== null,
-      at: now.toISOString(),
-    })
-    return { index: all.length, photos: names.length }
+    if (kind === 'checkin') {
+      ctx.emit(checkedIn, {
+        index: all.length,
+        day: ctx.dayOf(now),
+        photos: names.length,
+        withWeight: lbs !== null,
+        at: now.toISOString(),
+      })
+    }
+    return { index: all.length, photos: names.length, kind }
   }
 
   /**
@@ -642,18 +682,21 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
    * leaves a stored photo (its blob and files row) that no check-in names, never a check-in naming
    * a photo that isn't stored. The update only lands on the row as it was read, so a judgement
    * saved meanwhile is never overwritten: the photo then starts a new check-in. A judged check-in
-   * is never changed, and a widget check-in is never joined.
+   * is never changed, and a widget check-in is never joined. A photo joins only an entry of its
+   * own kind (#682): a candid photo never joins a check-in, nor a check-in photo a candid one.
    */
   async function saveDoorPhoto(
     ctx: PluginContext,
     note: string,
     upload: { original: string },
+    kind: KindT,
   ): Promise<{ index: number; photo: number; joined: boolean; full: boolean }> {
     const now = ctx.now()
     const today = ctx.dayOf(now)
     const rows = await ctx.db.select().from(checkins).orderBy(asc(checkins.ord))
     const all = rows.map((r) => ({ ...r, entry: JSON.parse(r.data) as Entry }))
-    const fromToday = (e: Entry) => e.via === VIA_MESSAGE && String(e.date) === today
+    const fromToday = (e: Entry) =>
+      e.via === VIA_MESSAGE && String(e.date) === today && kindOf(e) === kind
     const unjudged = (e: Entry) => e.judged_at === undefined || e.judged_at === null
     const target = all.findLast(
       ({ entry: e }) => fromToday(e) && unjudged(e) && photosOf(e).length < MAX_JUDGE_PHOTOS,
@@ -682,7 +725,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     }
     const last = all.findLast(({ entry: e }) => fromToday(e))?.entry
     const full = last !== undefined && unjudged(last) && photosOf(last).length >= MAX_JUDGE_PHOTOS
-    const saved = await saveCheckin(ctx, { note, photos: [upload] }, VIA_MESSAGE)
+    const saved = await saveCheckin(ctx, { note, photos: [upload], kind }, VIA_MESSAGE)
     ctx.log.info({ photos: saved.photos, joined: false }, 'door photo saved')
     return { index: saved.index, photo: 1, joined: false, full }
   }
@@ -975,6 +1018,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
           total: all.length,
           checkins: sorted.slice(-n).map((e) => ({
             ...e,
+            kind: kindOf(e),
             date: String(e.date),
             photos: photosOf(e).length,
             ...(typeof e.weight === 'number' ? { weight: inUnit(e.weight) } : {}),
@@ -1009,6 +1053,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
           unit: ctx.owner().units.weight,
           appearance: appearanceView,
           checkins: checkinList.map((e, i) => toCheckin(ctx, byPath, e, i)),
+          todayKind: await todayKind(ctx),
           defaultFocus: focus ?? DEFAULT_FOCUS,
           inspiration: inspirationList.flatMap((e) => {
             const p = photoOf(byPath, `${INSPIRATION}/${String(e.file)}`)
@@ -1142,7 +1187,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
       defineCommand({
         command: 'physique',
         description:
-          'Your last check-in, "judge" to score today\'s, or "look" for the appearance check. Send a photo captioned "physique" or "check in" to save one',
+          'Your last check-in, "judge" to score today\'s, or "look" for the appearance check. Send a photo captioned "physique" or "check in" to save one, or "candid" for a candid photo',
         // As physique.judge's, so the AI call fits (#679).
         timeoutMs: 200_000,
         run: async (arg, ctx) => {
@@ -1150,9 +1195,10 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
           if (asked !== null) return await judgeByMessage(ctx, asked[1])
           const look = LOOK_ARG.exec(arg.trim())
           if (look !== null) return await lookByMessage(ctx, look[1] !== undefined)
-          const all = await list(ctx, checkins)
+          // Candid photos (#682) are not check-ins.
+          const all = (await list(ctx, checkins)).filter((e) => kindOf(e) === 'checkin')
           const last = [...all].sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1)
-          const how = `Send a photo with **${PHOTO_KEYWORD}** or **check in** in its caption to save a check-in, such as "weekly check in".`
+          const how = `Send a photo with **${PHOTO_KEYWORD}** or **check in** in its caption to save a check-in, such as "weekly check in", or **candid** for a candid photo.`
           if (last === undefined) return { text: `No check-ins yet. ${how}` }
           return {
             text: `Last check-in: **${String(last.date)}**, ${String(photosOf(last).length)} photo(s). ${how}`,
@@ -1184,25 +1230,33 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
                 original,
               )
             }
-            const saved = await saveDoorPhoto(ctx, note, { original })
+            // The kind (#682): "candid" or "check in" in the caption, else the check-in day.
+            const kind = captionKind(photo.caption) ?? (await todayKind(ctx))
+            const saved = await saveDoorPhoto(ctx, note, { original }, kind)
             const open = 'Open Physique in the hub to see it.'
             const judged = `(up to ${String(MAX_JUDGE_PHOTOS)} are judged)`
+            const savedAs =
+              kind === 'checkin' ? "Saved as this week's check-in." : 'Saved as a candid photo.'
+            const noun = kind === 'checkin' ? 'check-in' : 'candid entry'
             const buttons = [
-              [{ text: 'Judge this check-in', command: `/physique judge ${String(saved.index)}` }],
+              [{ text: `Judge this ${noun}`, command: `/physique judge ${String(saved.index)}` }],
             ]
             if (saved.joined) {
               return {
-                text: `Photo ${String(saved.photo)} in today's check-in ${judged}. ${open}`,
+                text: `${savedAs} Photo ${String(saved.photo)} in today's ${noun} ${judged}. ${open}`,
                 buttons,
               }
             }
             if (saved.full) {
               return {
-                text: `Photo 1 of a new check-in for today: the last one has ${String(MAX_JUDGE_PHOTOS)} photos, the most that are judged. ${open}`,
+                text: `${savedAs} Photo 1 of a new ${noun} for today: the last one has ${String(MAX_JUDGE_PHOTOS)} photos, the most that are judged. ${open}`,
                 buttons,
               }
             }
-            return { text: `Photo 1 of a new check-in for today ${judged}. ${open}`, buttons }
+            return {
+              text: `${savedAs} Photo 1 of a new ${noun} for today ${judged}. ${open}`,
+              buttons,
+            }
           },
         },
       }),

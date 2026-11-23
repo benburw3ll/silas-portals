@@ -125,6 +125,7 @@ import {
   type Shop,
 } from './shop.ts'
 import { clearStaleSent } from './sent.ts'
+import { settleOrders, type Settled } from './settle.ts'
 import { writeSkeletonFile, type WriteSkeleton } from './skeleton.ts'
 import { attentionOf, readAtOf } from './state.ts'
 import {
@@ -888,6 +889,22 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
     return walked
   }
 
+  /**
+   * After the walk, the held orders whose status isn't known are asked their own page (#1091),
+   * only when the list was read and nothing stopped the walk. They are history: the body hears
+   * of a change, and no order event is sent.
+   */
+  const settleHeld = async (
+    ctx: PluginContext,
+    walk: OrdersRead['walk'],
+    walked: { why: string | null },
+  ): Promise<Settled | null> => {
+    if (walk === null || walked.why !== null) return null
+    const done = await settleOrders(ctx, await loadShop(ctx))
+    if (done.settled > 0) await emitUpdated(ctx)
+    return done
+  }
+
   const refreshOnce = async (ctx: PluginContext) => {
     let shop = await loadShop(ctx)
     const before = await sourceOf(ctx, shop)
@@ -917,6 +934,9 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
         pages += walked.lists + walked.details
         if (walked.why === STOP_TEXT['sign-in']) note = walked.why
         if (walked.written > 0) shop = await loadShop(ctx)
+        const settled = await settleHeld(ctx, read.walk, walked)
+        pages += settled?.asked ?? 0
+        if (settled?.why === STOP_TEXT['sign-in']) note = settled.why
       }
     }
     if (note === null) {
@@ -1223,14 +1243,14 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
       defineJob({
         name: 'amazon.readOrders',
         description:
-          "Reads the owner's Amazon orders list once a day, in the morning, through their browser, after the browser drew it, and an order's details page for each new order (at most five a read); then older list pages back through the years the owner chose (at most 8 list and 30 details pages a day): nothing with the browser closed or drawn reading off for the store. Refresh reads the list at any other time.",
+          "Reads the owner's Amazon orders list once a day, in the morning, through their browser, after the browser drew it, and an order's details page for each new order (at most five a read); then older list pages back through the years the owner chose (at most 8 list and 30 details pages a day), and the own page of up to five held orders whose status it does not know: nothing with the browser closed or drawn reading off for the store. Refresh reads the list at any other time.",
         // Once a day (the owner's word, 2026-11-22): an hourly read was too often. Before the
         // price read, so the day's new products get today's price in the same morning.
         schedule: '40 7 * * *',
         catchUp: true,
         run: async (ctx) => {
           const read = await orderRead(ctx)
-          await walkBack(ctx, read.walk)
+          await settleHeld(ctx, read.walk, await walkBack(ctx, read.walk))
         },
       }),
       defineJob({

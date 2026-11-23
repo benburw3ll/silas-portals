@@ -1,9 +1,9 @@
 // PC activity's public contract: what its widget and core see. No server code here, so the widget
 // imports it too. Names are public: once released, renaming an action or event needs an alias.
-// No action is a tool until #112 (ADR-0036 decision 2), and every one but `activity.sample` is
-// the owner's alone (`may: never` in the master, not automatable): other portals, automations
-// and Silas reach none. Events carry ids and times only: never an executable name, a label or a
-// window title.
+// One action is a tool for Silas: `activity.summary`, today's minutes by group (#1083, the owner's
+// yes in ADR-0036's status). Every other one but `activity.sample` is the owner's alone (`may:
+// never` in the master, not automatable): other portals, automations and Silas reach none.
+// Events carry ids and times only: never an executable name, a label or a window title.
 import { defineAction, defineEvent, EventId } from '@silas/sdk'
 import { z } from 'zod'
 
@@ -63,6 +63,26 @@ export const today = defineAction({
     paused: z.boolean(),
   }),
   ...Owners,
+})
+
+/**
+ * Silas's one read of the sense (#1083, the owner's yes in ADR-0036's status): today's minutes
+ * by the owner's own groups, as labels and minutes. No app in front, no app ids, nothing outside
+ * the groups but the other minutes.
+ */
+export const summary = defineAction({
+  name: 'activity.summary',
+  label: "Today's PC time by group",
+  description:
+    "Today's minutes on the PC by the owner's own app groups, the minutes in no group, and the total. For Silas: no apps and nothing about what is in front now.",
+  input: z.object({}),
+  output: z.object({
+    day: z.iso.date(),
+    groups: z.array(z.object({ label: z.string(), minutes: z.int().min(0) })),
+    otherMinutes: z.int().min(0),
+    totalMinutes: z.int().min(0),
+  }),
+  automatable: false,
 })
 
 export const listApps = defineAction({

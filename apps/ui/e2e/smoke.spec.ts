@@ -9,6 +9,13 @@ import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures.ts'
 
 /**
+ * How long a test's own core may take to start. A quiet machine starts one in a few seconds; a CI
+ * runner sharing the PC with the other jobs once took over 30 s (#1060), so this is generous, and
+ * the tests that start one set their own timeouts to match.
+ */
+const CORE_START_MS = 90_000
+
+/**
  * A core of the test's own on its own home (the run's dev core stays up for the other tests), so
  * the test can restart it. The UI it serves is the one the dev server built.
  */
@@ -38,7 +45,9 @@ async function ownCore(
     },
     stdio: ['pipe', 'inherit', 'inherit'],
   })
-  for (let i = 0; ; i++) {
+  // A deadline, not a count of tries: on a busy machine each read and sleep takes longer.
+  const deadline = Date.now() + CORE_START_MS
+  for (;;) {
     const info = await readFile(join(home, 'core.json'), 'utf8').then(
       (s) => JSON.parse(s) as { pid?: number },
       () => null,
@@ -59,9 +68,9 @@ async function ownCore(
     }
     // A core that exited (a port taken in the gap, say) fails now; one that hangs is killed.
     if (core.exitCode !== null) throw new Error(`the test core exited (${String(core.exitCode)})`)
-    if (i > 300) {
+    if (Date.now() > deadline) {
       core.kill()
-      throw new Error('the test core did not start within 30 s')
+      throw new Error(`the test core did not start within ${String(CORE_START_MS / 1000)} s`)
     }
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
@@ -93,7 +102,8 @@ for (const [synthetic, name] of [
   test(`a glance slot picked in the hub shows on the scene page and survives a core restart (${String(synthetic)} stand-ins)`, async ({
     page,
   }) => {
-    test.setTimeout(120_000)
+    // Two core starts (CORE_START_MS each, at worst) and the pages between them.
+    test.setTimeout(2 * CORE_START_MS + 60_000)
     const home = join(tmpdir(), `silas-e2e-slots-${String(synthetic)}-${String(process.pid)}`)
     await rm(home, { recursive: true, force: true })
     const token = process.env.SILAS_E2E_TOKEN ?? ''
@@ -148,7 +158,8 @@ for (const [synthetic, name] of [
 
 // #464: a still in a slot is shown through an object URL, and the pages' policy must let it draw.
 test('a still in a glance slot draws its image under the served policy', async ({ page }) => {
-  test.setTimeout(90_000)
+  // One core start (CORE_START_MS at worst) and the page.
+  test.setTimeout(CORE_START_MS + 60_000)
   const home = join(tmpdir(), `silas-e2e-still-${String(process.pid)}`)
   await rm(home, { recursive: true, force: true })
   // The example portal's invented picture, stored as the portal would store it.

@@ -10,10 +10,16 @@ export const manifest = defineManifest({
   keywords: [],
   scene: { glyph: 'generic' },
   master: defineMaster({
+    knows: {
+      catalog: [
+        "Today's minutes by the owner's app groups, the other minutes and the total, read with activity.summary: no apps.",
+      ],
+    },
     // A sense (ADR-0036): its view, its app list, its switches and its delete are the owner's
     // alone, in the widget. No portal, automation, nudge or Silas reaches them; the shell's
-    // samples come through core's internal call.
+    // samples come through core's internal call. Silas's one read is the day's summary (#1083).
     may: {
+      'activity.summary': 'auto',
       'activity.today': 'never',
       'activity.apps': 'never',
       'activity.saveApp': 'never',

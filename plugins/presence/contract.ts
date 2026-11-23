@@ -1,6 +1,7 @@
 // Presence's public contract: what its widget and HTTP callers see. No server code here, so the
-// widget imports it too. A sense (ADR-0036): no action is a tool for Silas until #112 lands, and
-// no action, event or log holds a device's address, only ids, counts, switches and times.
+// widget imports it too. A sense (ADR-0036): one action is a tool for Silas, presence.status
+// (home or away, the owner's yes in #1083), and no action, event or log holds a device's address,
+// only ids, counts, switches and times.
 import { defineAction, defineEvent, EventId } from '@silas/sdk'
 import { z } from 'zod'
 
@@ -53,10 +54,9 @@ export const status = defineAction({
   name: 'presence.status',
   label: 'Show whether the owner is home',
   description:
-    'Whether the owner is home or away, since when, and whether the portal is paused. For the widget and other portals.',
+    'Whether the owner is home or away, since when, and whether the portal is paused. For Silas, the widget and other portals: no place, coordinate or device.',
   input: z.object({}),
   output: Status,
-  tool: false,
 })
 
 export const kept = defineAction({
