@@ -4,7 +4,7 @@
 // decision logged emits quit-that.logged for other portals (ADR-0026). Logs carry
 // habit ids and counts only, never names.
 import { ActionError, type PluginContext } from '@silas/sdk'
-import { and, asc, eq, gte, isNull, lte } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, isNull, lte } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
 import type { z } from 'zod'
 import {
@@ -12,6 +12,7 @@ import {
   MAX_BACKDATE_DAYS,
   MAX_HABITS,
   MAX_PRESETS,
+  MAX_UNDOABLE,
   UNDO_MINUTES,
   checkedIn,
   logged,
@@ -20,6 +21,7 @@ import {
   type Habit,
   type PlanSettings,
   type Status,
+  type Undoable,
 } from '../contract.ts'
 import { totalsByDay } from './amount.ts'
 import { addDays, dayRange, minuteOfDay } from './days.ts'
@@ -425,10 +427,33 @@ function streakFrom(row: HabitRow, list: readonly EntryRow[], today: string): nu
   return n
 }
 
+/**
+ * The habit's entries undoEntry() can still take back, newest first (#1166): Silas's chat keeps
+ * no tool results between messages, so "oops, that was a mistake" finds the entry's id here.
+ */
+export async function undoableOf(
+  ctx: PluginContext,
+  habitId: string,
+): Promise<z.output<typeof Undoable>[]> {
+  const since = new Date(ctx.now().getTime() - UNDO_MINUTES * 60_000).toISOString()
+  return await ctx.db
+    .select({ entryId: entries.id, kind: entries.kind, at: entries.at })
+    .from(entries)
+    .where(and(eq(entries.habitId, habitId), gte(entries.createdAt, since)))
+    .orderBy(desc(entries.createdAt), desc(entries.id))
+    .limit(MAX_UNDOABLE)
+}
+
 export async function statusOf(
   ctx: PluginContext,
   row: HabitRow,
-): Promise<z.output<typeof Status> & { easing: z.output<typeof Easing>; facts: Facts }> {
+): Promise<
+  z.output<typeof Status> & {
+    easing: z.output<typeof Easing>
+    facts: Facts
+    undoable: z.output<typeof Undoable>[]
+  }
+> {
   const now = ctx.now()
   const today = ctx.dayOf(now)
   const window = addDays(today, -STATUS_DAYS)
@@ -470,7 +495,9 @@ export async function statusOf(
   })
   // The check-in's "If you wait": the research, else this line, else the saved benefits.
   const inspiration = evidence === null ? pickLine(facts, row.recentLines) : null
-  return { ...status, evidence, easing, facts, inspiration }
+  // Only quit-that.habits' output keeps it; the other outputs' schemas leave it out.
+  const undoable = await undoableOf(ctx, row.id)
+  return { ...status, evidence, easing, facts, inspiration, undoable }
 }
 
 /**
