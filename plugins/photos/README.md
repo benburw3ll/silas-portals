@@ -5,6 +5,7 @@ Keeps every photo sent to the bot, in a gallery the owner views, copies from and
 ## How a photo gets here
 
 - **Every photo a door fetched** reaches `keepPhoto` before any portal's claim: a bare one, a check-in photo Physique takes, one asked about that Silas reads, every photo of an album, and a late one (kept at once; what else happens to it still waits for the owner's press). A finding's photo is never kept. The same bytes twice are one photo.
+- **A room's photo for To-do** is kept twice: here, and by To-do with its room (ADR-0057). Deleting one copy does not delete the other.
 - **A photo with no caption** is claimed by `/photos` as a fallback, after every other portal's claim, so it goes nowhere else: the reply is "Saved to Photos (3 today)." An album's later photos follow its first.
 - **No AI** anywhere in this portal.
 
