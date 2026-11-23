@@ -388,6 +388,54 @@ export function toolProblems(pluginName: string, tools: readonly ToolView[]): st
   return problems
 }
 
+/**
+ * One portal's tools (ADR-0057 decision 5): past WARN_PORTAL_TOOLS `pnpm check` warns, past
+ * MAX_PORTAL_TOOLS it refuses, unless the portal is on BIG_PORTALS.
+ */
+export const WARN_PORTAL_TOOLS = 20
+export const MAX_PORTAL_TOOLS = 40
+/**
+ * The portals allowed past MAX_PORTAL_TOOLS: ADR-0057's list, empty today. A portal past 40 is
+ * split, or its tools widened, before it goes on the ADR's list and then here.
+ */
+export const BIG_PORTALS: readonly string[] = []
+
+/**
+ * How many tools a plugin gives Silas, counted as the assistant counts them: its every-portal
+ * list as shipped (apps/core/src/assistant/budget.ts), so a tool that isn't offered isn't counted.
+ */
+export async function toolCount(def: LoadedPlugin): Promise<number> {
+  const { everyPortalLoad } = await import('../../apps/core/src/assistant/budget.ts')
+  const load = everyPortalLoad([def as never], { own: [] })
+  return load.portals[0]?.tools ?? 0
+}
+
+/** A portal with this many tools: a warning past WARN_PORTAL_TOOLS, a refusal past MAX_PORTAL_TOOLS. */
+export function toolCountProblems(
+  id: string,
+  count: number,
+  allowed: readonly string[] = BIG_PORTALS,
+): { warnings: string[]; problems: string[] } {
+  const n = String(count)
+  if (count > MAX_PORTAL_TOOLS && !allowed.includes(id)) {
+    return {
+      warnings: [],
+      problems: [
+        `it gives Silas ${n} tools, more than ${String(MAX_PORTAL_TOOLS)} (ADR-0057): split the portal or widen its tools (one tool with an "op" in place of several); only a portal on the ADR's list may pass ${String(MAX_PORTAL_TOOLS)}`,
+      ],
+    }
+  }
+  if (count > WARN_PORTAL_TOOLS) {
+    return {
+      warnings: [
+        `it gives Silas ${n} tools, more than ${String(WARN_PORTAL_TOOLS)} (ADR-0057): widen them (one tool with an "op" in place of several) before it passes ${String(MAX_PORTAL_TOOLS)}`,
+      ],
+      problems: [],
+    }
+  }
+  return { warnings: [], problems: [] }
+}
+
 /** The most an `experimental` note may say: one sentence, shown wherever plugins are listed. */
 export const MAX_EXPERIMENTAL_CHARS = 300
 
@@ -618,9 +666,16 @@ export function labelProblems(def: LoadedPlugin): string[] {
 
 /**
  * Problems with the plugin's definition: imports server/index.ts and manifest.ts, then runs
- * core's registry checks (names, prefixes, schemas) on it.
+ * core's registry checks (names, prefixes, schemas) on it. A warning (a portal with many tools)
+ * goes to `warn` and fails nothing.
  */
-export async function checkDefinition(dir: string, id: string): Promise<string[]> {
+export async function checkDefinition(
+  dir: string,
+  id: string,
+  warn: (warning: string) => void = (w) => {
+    console.warn(`plugins/${id}: warning: ${w}`)
+  },
+): Promise<string[]> {
   const problems: string[] = []
   let def: LoadedPlugin
   try {
@@ -676,6 +731,10 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
       : [],
   )
   problems.push(...toolProblems(String(def.manifest?.name), tools))
+  // How many tools it gives Silas, as the assistant counts them (ADR-0057).
+  const counted = toolCountProblems(id, await toolCount(def))
+  counted.warnings.forEach(warn)
+  problems.push(...counted.problems)
   return problems
 }
 

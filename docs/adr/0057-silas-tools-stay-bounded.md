@@ -9,7 +9,7 @@
 
 Every portal adds tools to Silas. A message that names its portals gets only their tools (`touchedPortals()`, at most `MAX_PORTALS = 4`), but every doubt sends all of them: the reasons `many`, `follow-up`, `few`, `think`, `low-budget`, `router-failed` and `router-wide`, and a plan turn from the desktop prompt (up to `MAX_PLAN_TOOLS = 120`).
 
-Measured on 2026-11-22 from the shipped plugins' contracts: 19 portals expose about 123 tools and 88,000 characters of names, descriptions and schemas, about 25,000 tokens. To-do has 35 tools, Amazon 18, People 15, Deals 12. Each new portal makes every such turn slower, dearer when the cache is cold, and worse at picking the right tool: the API's own guidance is that tool choice degrades past 30 to 50 tools in context.
+Measured on 2026-11-22 from the shipped plugins' contracts: 19 portals expose about 123 tools and 93,000 characters of names, descriptions and schemas, about 25,000 tokens. To-do has 35 tools, Amazon 18, People 15, Deals 12. Each new portal makes every such turn slower, dearer when the cache is cold, and worse at picking the right tool: the API's own guidance is that tool choice degrades past 30 to 50 tools in context.
 
 Nothing measured this. The size was found by hand, and no test or command would have said when it doubled.
 
@@ -36,7 +36,7 @@ What was checked against the Claude API's documentation (the tool search page, r
 4. **The fallback is a hard budget** (option D), used only where tool search can't be sent (a model or a gateway that refuses it): a portal outside the loaded ones sends its read tools only, and Silas says a change there needs the portal named. It is a switch in code, not a setting.
 5. **The gate keeps the catalogue bounded** (option C):
    - `toolLoad(groups)` in `apps/core/src/assistant/budget.ts` counts each portal's tools and characters from the exact definitions `claudeTools()` sends.
-   - `ALL_TOOLS_CHARS = 106,000`: the every-portal list's size on 2026-11-22 (about 88,000 characters) plus 20%. `apps/core/test/assistant-tool-budget.test.ts` fails when the shipped plugins' every-portal list passes it, and, once the turns above defer, when what such a turn loads in full passes it. Raising the figure is a decision: it changes here, with the measurement that justifies it.
+   - `ALL_TOOLS_CHARS = 122,000`: the every-portal list's size on 2026-11-22 (101,638 characters with core's own tools) plus 20%. `apps/core/test/assistant-tool-budget.test.ts` fails when the shipped plugins' every-portal list passes it, and, once the turns above defer, when what such a turn loads in full passes it. Raising the figure is a decision: it changes here, with the measurement that justifies it.
    - `pnpm check` warns when one portal has more than 20 tools and refuses more than 40, unless the portal is on this list: _(none)_. A portal past 40 is split, or its tools widened, before it is listed here.
    - `cli assistant tools` prints each portal's count and characters and the total, largest first.
 6. **Logs and the hub's Silas page** carry how many tools a turn loaded and how many it deferred or left out: counts and portal ids, never a message.

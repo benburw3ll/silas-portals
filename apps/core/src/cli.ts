@@ -1,6 +1,7 @@
 // The command line, configured from the same environment as core: `pnpm silas <command>` (or
 // `node src/cli.ts <command>`) in dev, `node dist/cli.mjs <command>` from a bundle.
 import { formatUsd } from './ai/budget.ts'
+import { everyPortalLoad, formatToolLoad } from './assistant/budget.ts'
 import { raisesCaps } from './ai/caps.ts'
 import { ConfigError, loadConfig } from './config.ts'
 import {
@@ -71,6 +72,7 @@ import {
   type TelegramReport,
 } from './ops/telegram.ts'
 import { browserLinkCommand, formatLinkStatus } from './ops/browser-link.ts'
+import { PLUGINS } from './plugins/plugins.gen.ts'
 
 const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bundle)
 
@@ -169,6 +171,9 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   ai import-ledger <file>...           Add v0.1's AI cost logs (data\\ai-usage.jsonl and
                                        data\\xai-usage.jsonl) to core's ledger, so the caps keep
                                        counting them. Running it again adds nothing.
+  assistant tools                      Each portal's tools for Silas (count and characters),
+                                       largest first, then the every-portal total against its
+                                       budget (ADR-0057). Reads the code only: no core, no AI.
   browser link | unlink | status       Link this home to the owner's own browser (Chrome and Edge,
                                        ADR-0051), so a portal can read the signed-in pages it
                                        declares; unlink removes the keys, files and token again.
@@ -570,6 +575,11 @@ async function run(args: readonly string[]): Promise<number> {
           `${String(r.already)}, core's own ${String(r.core)}, unreadable ${String(r.unreadable)}`,
       )
     }
+    return 0
+  }
+
+  if (command === 'assistant' && sub === 'tools' && rest.length === 0) {
+    console.log(formatToolLoad(everyPortalLoad(PLUGINS)).join('\n'))
     return 0
   }
 
