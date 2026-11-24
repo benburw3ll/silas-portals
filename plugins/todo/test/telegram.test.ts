@@ -60,7 +60,9 @@ describe('/todo', () => {
 
   it('shows the next pick with buttons that fit, then starts it', async () => {
     expect((await send('')).text).toContain('Nothing on the bench')
-    await send('add sort the mail 15m')
+    // A minute apart, so the oldest is the next pick: two adds at one moment fall back on their
+    // ids, whose order within a millisecond is random.
+    await sendAt(new Date(NOW.getTime() - 60_000), 'add sort the mail 15m')
     await send('add water the plants')
     const reply = await send('')
     expect(reply.text).toContain('**Next:**')
