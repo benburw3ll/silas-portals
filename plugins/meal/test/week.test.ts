@@ -258,7 +258,13 @@ describe('the History tab', () => {
       optional: false,
     }))
     const record = { date: '2026-03-03', perfect: false, dueCount: 80, doneCount: 60, items }
-    const r = recentOf({ today: '2026-03-04', records: [record], due: [], ticks: new Map() })
+    const r = recentOf({
+      today: '2026-03-04',
+      records: [record],
+      due: [],
+      ticks: new Map(),
+      failed: new Set(),
+    })
     expect(r.donePct).toBe(75)
   })
 })

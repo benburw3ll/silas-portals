@@ -5,9 +5,10 @@
 // "Trained today": the split's days and Rest as chips that log the day's training. Everything else
 // waits behind four folded lines at the bottom: This week (the week strip and History), Ask or
 // change the plan (the AI box), Edit the list (add a food, make, rename or
-// remove a folder, remove a food, with no AI) and More (End day, a coach's PDF, Clear this
-// week). On the portal's page on the hub screen (#470) the same pieces lie open side by side:
+// remove a folder, remove a food, with no AI) and More (End day, Fail day, a coach's PDF, Clear
+// this week). On the portal's page on the hub screen (#470) the same pieces lie open side by side:
 // the day's list and the edit section on the left, the week, the plan box and More on the right.
+// The Fail days tile (`cards`, at the end) is the slot card with the last 7 days' fail days.
 import { useAction, useConnection, useQuery } from '@silas/sdk/react'
 import {
   Chip,
@@ -16,6 +17,7 @@ import {
   Num,
   ProgressBar,
   StaleBadge,
+  useSlotCard,
   useWidgetPage,
   WidgetFrame,
   type CompactLine,
@@ -37,6 +39,9 @@ import {
   DAYS,
   editPlan,
   endDay,
+  FAIL_WINDOW_DAYS,
+  failDay,
+  failDaysRead,
   importPdf,
   move,
   recent,
@@ -50,6 +55,8 @@ import {
 } from '../contract.ts'
 import {
   countOn,
+  failDaysWords,
+  MEAL_FAILS_VIEW,
   sectionsFrom,
   sectionsOn,
   splitItem,
@@ -177,6 +184,11 @@ export default function Widget() {
       actions={
         <>
           {/* No streak, no chip: "0 days" says nothing (#1076), as in Gratitude (#836). */}
+          {data?.failed === true && (
+            <span title={`You counted ${WEEKDAY[data.cur]} as a fail day (More takes it back)`}>
+              <Chip tone="bad">Fail day</Chip>
+            </span>
+          )}
           {data !== undefined && data.streak > 0 && (
             <span title="Perfect days in a row (everything checked, optional foods skipped)">
               <Chip tone="good">
@@ -994,12 +1006,17 @@ function DayStrip({ data, day, onDay }: { data: Dashboard; day: Day; onDay: (d: 
   )
 }
 
-/** End day, a coach's PDF and Clear this week, behind "More". */
+/**
+ * End day, Fail day, a coach's PDF and Clear this week, behind "More". Fail counts the day in
+ * progress as a fail day (never perfect) and, pressed again, takes it back; the count under the
+ * buttons is the last FAIL_WINDOW_DAYS days, today included.
+ */
 function Menu({ data }: { data: Dashboard }) {
   const end = useAction(endDay, { invalidates: [dashboard, recent] })
+  const fail = useAction(failDay, { invalidates: [dashboard, recent, failDaysRead] })
   const clear = useAction(clearWeek, { invalidates: [dashboard, recent] })
   const [armed, setArmed] = useState(false)
-  const error = end.error ?? clear.error
+  const error = end.error ?? fail.error ?? clear.error
   return (
     <div style={{ ...card, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
       <button
@@ -1012,6 +1029,22 @@ function Menu({ data }: { data: Dashboard }) {
         style={pill()}
       >
         End {data.cur}
+      </button>
+      <button
+        type="button"
+        aria-pressed={data.failed}
+        title={
+          data.failed
+            ? `Take back the fail day on ${WEEKDAY[data.cur]}`
+            : `Count ${WEEKDAY[data.cur]} as a fail day: it won't be a perfect day`
+        }
+        disabled={fail.isPending}
+        onClick={() => {
+          fail.mutate({ failed: !data.failed })
+        }}
+        style={pill(undefined, BAD)}
+      >
+        {data.failed ? `Undo fail ${data.cur}` : `Fail ${data.cur}`}
       </button>
       <ImportPdf />
       <button
@@ -1032,6 +1065,9 @@ function Menu({ data }: { data: Dashboard }) {
       >
         {armed ? 'Tap again to clear' : 'Clear this week'}
       </button>
+      <p style={{ ...label, margin: '4px 2px 0', width: '100%' }}>
+        {failDaysWords(data.failDays)} in the last {FAIL_WINDOW_DAYS} days
+      </p>
       {error !== null && (
         <p role="alert" style={{ ...label, color: WARN, margin: '4px 2px 0', width: '100%' }}>
           {error.message}
@@ -1045,6 +1081,7 @@ const CELL: Record<Recent['days'][number]['state'], CSSProperties> = {
   perfect: { background: GOOD },
   partial: { background: WARN, opacity: 0.6 },
   missed: { background: BAD, opacity: 0.5 },
+  failed: { background: BAD },
   untracked: { border: '1px dashed var(--wb-text-faint)' },
   today: { border: `2px solid ${PRIMARY}` },
   future: { background: TRACK },
@@ -1054,6 +1091,7 @@ const STATE_WORDS: Record<Recent['days'][number]['state'], string> = {
   perfect: 'perfect',
   partial: 'partly done',
   missed: 'nothing ticked',
+  failed: 'fail day',
   untracked: 'not tracked',
   today: 'today',
   future: 'to come',
@@ -1099,6 +1137,7 @@ function History({ page = false }: { page?: boolean }) {
       <div style={{ display: 'flex', gap: 10, marginTop: 8, ...label }}>
         <Key style={CELL.perfect}>perfect</Key>
         <Key style={CELL.partial}>partial</Key>
+        <Key style={CELL.failed}>fail day</Key>
         <Key style={CELL.untracked}>not tracked</Key>
       </div>
 
@@ -1385,3 +1424,72 @@ function ImportPdf() {
     </>
   )
 }
+
+/**
+ * The Fail days tile (the `fails` card view, ADR-0032), drawn in a 288 by 80 slot under the
+ * portal's name: the fail days in the last FAIL_WINDOW_DAYS days, the day in progress included,
+ * as one big number and its words, and whether today is one. A press opens the body under the
+ * slot. The owner picks it in the hub; it fills no slot by default.
+ */
+export function FailTile() {
+  const q = useQuery(failDaysRead, { days: FAIL_WINDOW_DAYS }, { refreshOn: [updated] })
+  const offline = useConnection() === 'offline'
+  const { expand } = useSlotCard()
+  const r = q.data
+  const words =
+    offline || r === undefined
+      ? offline
+        ? COMPACT_STATE_TEXT.offline
+        : q.error !== null
+          ? COMPACT_STATE_TEXT.failing
+          : 'Connecting…'
+      : null
+  return (
+    <button
+      type="button"
+      title="Open Meals"
+      data-meal-fail-tile=""
+      onClick={() => {
+        expand()
+      }}
+      style={{
+        ...plain,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 10,
+        width: '100%',
+        minWidth: 0,
+        borderRadius: 6,
+      }}
+    >
+      {words !== null || r === undefined ? (
+        <span style={muted}>{words}</span>
+      ) : (
+        <>
+          <span
+            style={{
+              fontSize: 28,
+              lineHeight: '30px',
+              fontWeight: 600,
+              color: r.count > 0 ? BAD : 'var(--wb-text)',
+            }}
+          >
+            <Num>{r.count}</Num>
+          </span>
+          {/* The words take the row's room: `ellipsis` gives its lines no width of their own. */}
+          <span style={{ display: 'grid', flex: 1, minWidth: 0, fontSize: 12, lineHeight: '15px' }}>
+            <span style={{ ...ellipsis, color: 'var(--wb-text)' }}>
+              {r.count === 1 ? 'fail day' : 'fail days'} in {r.days} days
+            </span>
+            <span style={{ ...ellipsis, ...muted }}>
+              {r.failedToday ? 'Today is a fail day' : `${String(r.total)} in all`}
+            </span>
+          </span>
+        </>
+      )}
+    </button>
+  )
+}
+
+/** The cards this portal draws in a slot window, by glance view id (manifest.ts). */
+export const cards = { [MEAL_FAILS_VIEW]: FailTile }

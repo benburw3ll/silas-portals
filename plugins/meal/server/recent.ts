@@ -26,6 +26,8 @@ export function recentOf(input: {
   /** What's due on it, and its ticks, for its live count. */
   due: readonly Entry[]
   ticks: ReadonlyMap<string, Tick>
+  /** The fail days' dates: a past one shows as a fail day, logged or not. */
+  failed: ReadonlySet<string>
 }): Recent {
   const { today } = input
   const first = addDays(mondayOf(today), -7 * (WEEKS - 1))
@@ -45,6 +47,15 @@ export function recentOf(input: {
     }
     if (date > today) return { date, day, state: 'future' as const, done: null, due: null }
     const r = byDate.get(date)
+    if (input.failed.has(date)) {
+      return {
+        date,
+        day,
+        state: 'failed' as const,
+        done: r?.doneCount ?? null,
+        due: r?.dueCount ?? null,
+      }
+    }
     if (r === undefined) return { date, day, state: 'untracked' as const, done: null, due: null }
     const state = r.perfect ? 'perfect' : r.doneCount > 0 ? 'partial' : 'missed'
     return { date, day, state, done: r.doneCount, due: r.dueCount } as const

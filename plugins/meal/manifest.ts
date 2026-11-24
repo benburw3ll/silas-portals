@@ -8,8 +8,15 @@ export const manifest = defineManifest({
   description:
     "A coach's meal plan as a list of foods, the daily checklist, supplement and medication pins, and adherence.",
   apiVersion: SDK_API_VERSION,
-  // The orb's dish and the day's next check (#388): plugins/meal/glance.ts builds it.
-  scene: { glyph: 'dish', glance: [{ id: 'next', label: 'Next check', shape: 'due' }] },
+  // The orb's dish and the day's next check (#388): plugins/meal/glance.ts builds it. The Fail
+  // days tile is a card (ADR-0032) the owner picks for a slot; it fills none by default.
+  scene: {
+    glyph: 'dish',
+    glance: [
+      { id: 'next', label: 'Next check', shape: 'due' },
+      { id: 'fails', label: 'Fail days', shape: 'card' },
+    ],
+  },
   keywords: [
     'food',
     'eat',
@@ -32,6 +39,9 @@ export const manifest = defineManifest({
     'workout',
     'lifted',
     'rest day',
+    'fail day',
+    'cheat day',
+    'off plan',
   ],
   // The portal master (ADR-0025): a reminder time with no goal set and its nudge (#782), and the
   // training question's two times and its nudge, all shipped off; reads are auto and writes ask,

@@ -71,6 +71,8 @@ export const today = defineAction({
     pins: z.array(z.object({ id: z.string(), item: z.string(), done: z.boolean() })),
     /** What was trained that day: split day names, or Rest; empty until it is logged. */
     trained: z.array(z.string()),
+    /** The owner counted the day as a fail day (meal_fail_day). */
+    failed: z.boolean(),
   }),
 })
 
@@ -260,6 +262,60 @@ export const endDay = defineAction({
   mutates: true,
 })
 
+/** The fail days' window the widget, the tile and meal.fail_day count: today and the 6 before. */
+export const FAIL_WINDOW_DAYS = 7
+/** The longest window meal.fail_days looks back over. */
+export const FAIL_MAX_DAYS = 366
+
+export const failDay = defineAction({
+  name: 'meal.fail_day',
+  label: 'Count the day as a fail day',
+  description:
+    'Meal plan: count the meal day in progress as a fail day (the owner went off the plan), or take that back with failed false. A fail day is never a perfect day, so it ends the streak once the day ends. Returns the fail days in the last 7 days. Use for "count today as a fail day", "today was a fail day", "I blew my diet today", "not a fail day after all".',
+  input: z.object({
+    failed: z
+      .boolean()
+      .default(true)
+      .describe('true counts the day as a fail day; false takes the fail day back'),
+  }),
+  output: Result.extend({
+    /** The day in progress is a fail day now. */
+    failed: z.boolean(),
+    /** Fail days in the last FAIL_WINDOW_DAYS days, the day in progress included. */
+    failDays: z.number(),
+  }),
+  mutates: true,
+})
+
+export const failDaysRead = defineAction({
+  name: 'meal.fail_days',
+  description:
+    'Meal plan: the fail days the owner counted (days marked as off the plan), over the last so many days up to the meal day in progress: how many, their dates newest first, whether today is one, and how many there are in all. Defaults to the last 7 days. Use for "how many fail days this week", "when was my last fail day", "how many fail days this month".',
+  input: z.object({
+    days: z
+      .int()
+      .min(1)
+      .max(FAIL_MAX_DAYS)
+      .default(FAIL_WINDOW_DAYS)
+      .describe('How many days to look back over, today included'),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    /** The meal day in progress: the window's last day. */
+    today: z.iso.date(),
+    /** The day in progress is a fail day. */
+    failedToday: z.boolean(),
+    /** The window's length in days. */
+    days: z.number(),
+    /** Fail days in the window. */
+    count: z.number(),
+    /** Their dates, newest first. */
+    dates: z.array(z.iso.date()),
+    /** Every fail day ever counted. */
+    total: z.number(),
+  }),
+})
+
 export const ask = defineAction({
   name: 'meal.ask',
   description:
@@ -297,6 +353,10 @@ export const Dashboard = z.object({
   split: z.array(z.object({ name: z.string(), on: z.boolean() })),
   /** What was trained on the meal day in progress: split day names, or Rest; empty until logged. */
   trained: z.array(z.string()),
+  /** The meal day in progress is a fail day. */
+  failed: z.boolean(),
+  /** Fail days in the last FAIL_WINDOW_DAYS days, the day in progress included. */
+  failDays: z.number(),
   /** The list of foods in order, each with the folder it is in (ADR-0043). */
   foods: z.array(Row),
   /** Every folder in order, empty ones too. */
@@ -318,7 +378,15 @@ export const dashboard = defineAction({
   tool: false,
 })
 
-export const DAY_STATES = ['perfect', 'partial', 'missed', 'untracked', 'today', 'future'] as const
+export const DAY_STATES = [
+  'perfect',
+  'partial',
+  'missed',
+  'failed',
+  'untracked',
+  'today',
+  'future',
+] as const
 
 export const Recent = z.object({
   /** The meal day in progress. */
@@ -328,7 +396,10 @@ export const Recent = z.object({
     z.object({
       date: z.iso.date(),
       day: Day,
-      /** Ended perfect, partly or with nothing done; not logged; the day in progress; to come. */
+      /**
+       * Ended perfect, partly or with nothing done; counted as a fail day; not logged; the day in
+       * progress; to come.
+       */
       state: z.enum(DAY_STATES),
       /** Non-optional items done and due; null when the day wasn't logged. */
       done: z.number().nullable(),
@@ -451,6 +522,21 @@ export const trainingLogged = defineEvent({
     logged: z.boolean(),
     /** What is logged is Rest alone. */
     rest: z.boolean(),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})
+
+export const dayFailed = defineEvent({
+  topic: 'meal.dayFailed',
+  description:
+    'Sent when the owner counts the meal day in progress as a fail day, or takes that back.',
+  payload: z.object({
+    /** The meal day's date. */
+    date: z.iso.date(),
+    day: Day,
+    /** It is a fail day now. */
+    failed: z.boolean(),
     at: z.iso.datetime(),
   }),
   retain: false,
