@@ -1,6 +1,6 @@
 # 0058. Silas's tools stay bounded as portals keep coming
 
-- Status: Accepted (2026-11-22, in the pull request that builds it)
+- Status: Accepted (2026-11-22, in the pull request that builds it); decision 5's cap and ceiling superseded by [0060](0060-portals-have-no-tool-cap.md)
 - Date: 2026-11-22
 - Deciders: Benny (owner: asked for a check-up of Silas's brain "before we continue to grow cause im going to just keep growing this"); drafted by Claude from #1147
 - Builds on: [0011](0011-assistant-and-telegram-in-core.md) (the tool list is built once per message, so the cached prefix holds), [0049](0049-the-prompt-is-a-row-of-the-console.md) (plan turns from the desktop prompt)

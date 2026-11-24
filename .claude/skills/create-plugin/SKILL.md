@@ -44,7 +44,7 @@ This writes `plugins/<id>/`, runs `pnpm install` to link it (unless `--no-instal
 ## 3. Contract (`contract.ts`)
 The contract is what the widget, the assistant (as Claude tools) and HTTP callers see. It's plain zod, so the widget imports it too: never import `node:*` or `server/` here (`pnpm check` refuses it).
 - **Names:** `<id>.<camelCaseName>`, at most 64 characters. They are public: once merged, renaming one needs an alias.
-- **Few, wide tools.** `pnpm check` warns when a portal gives Silas more than 20 tools and refuses more than 40, and the whole catalogue has a ceiling (`pnpm silas assistant tools`, ADR-0058). Prefer one action with an `op` over five near-alike ones.
+- **As many tools as the portal needs.** There is no cap (ADR-0060). Describe each one well: Silas picks a tool by its description, and on a turn it is unsure about it finds the tool by search (ADR-0058).
 - **Describe the tools for Silas.** Every action is a tool unless it says `tool: false`, and Silas picks a tool by its description alone. Say what it returns or changes and when to use it, in the words the owner would use, and name the tool to call first when there is one (`hue_status` before `hue_paint`). `pnpm check` refuses a description under 8 words or the scaffold's old placeholder, and a top-level input field without `.describe()`.
 - **Inputs:** always a `z.object`. Give every field `.describe('…')`, because that text is what Claude reads. Limits such as `.min()`, `.max()` and `.default()` still apply on the server, and are written into the tool description.
 - **A photo for the chat:** a top-level `chatPhoto: ChatPhoto` in an action's output is sent to the Telegram chat when the assistant calls it, and Claude sees a note instead of the bytes.
