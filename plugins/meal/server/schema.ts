@@ -59,3 +59,15 @@ export const history = sqliteTable('meal_history', {
 export const perfect = sqliteTable('meal_perfect', {
   date: text('date').primaryKey(),
 })
+
+/**
+ * Fail days: the meal days the owner counted as off the plan (the widget's Fail button,
+ * meal.fail_day or /failday), one row a day by the meal day's date (YYYY-MM-DD). A fail day is
+ * never perfect. Taking it back deletes its row.
+ */
+export const failDays = sqliteTable('meal_fail_days', {
+  date: text('date').primaryKey(),
+  /** UTC. */
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})

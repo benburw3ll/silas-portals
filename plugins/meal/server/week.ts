@@ -172,6 +172,8 @@ export interface DayRecord {
   doneCount: number
   missed: string[]
   trained: string[]
+  /** The owner counted the day as a fail day; left out on any other day, as v0.1's lines are. */
+  failed?: true
   items: {
     group: string
     item: string
@@ -184,7 +186,8 @@ export interface DayRecord {
 
 /**
  * Ends the meal day in progress, as v0.1's End-Day: whether it was perfect (every item due that
- * isn't optional was ticked, and something was due), and the history line, in v0.1's field order.
+ * isn't optional was ticked, something was due, and the owner didn't count it a fail day), and the
+ * history line, in v0.1's field order.
  */
 export function endOfDay(input: {
   plan: Plan
@@ -193,6 +196,8 @@ export function endOfDay(input: {
   ticks: ReadonlyMap<string, Tick>
   trained: readonly string[]
   endedAt: string
+  /** The owner counted the day as a fail day. */
+  failed?: boolean
 }): { perfect: boolean; record: DayRecord } {
   const { plan, week, cur, ticks } = input
   const date = dayDate(week, cur)
@@ -200,7 +205,8 @@ export function endOfDay(input: {
   const dueIds = new Set(due.map((e) => e.id))
   const need = due.filter((e) => !optionalForPerfect(e))
   const done = (id: string) => ticks.get(id)?.done === true
-  const isPerfect = need.length > 0 && need.every((e) => done(e.id))
+  const failed = input.failed === true
+  const isPerfect = !failed && need.length > 0 && need.every((e) => done(e.id))
   const items = allEntries(plan).map((e) => ({
     group: e.group,
     item: e.text,
@@ -221,6 +227,7 @@ export function endOfDay(input: {
       doneCount: counted.filter((i) => i.checked).length,
       missed: counted.filter((i) => !i.checked).map((i) => keyOf(i.group, i.item)),
       trained: [...input.trained],
+      ...(failed ? { failed: true as const } : {}),
       items,
     },
   }

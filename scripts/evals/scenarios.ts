@@ -127,6 +127,15 @@ export const SCENARIOS: readonly Scenario[] = [
     after: [{ action: 'meal.today' }],
   },
   {
+    id: 'meal-fail-day',
+    feature: 'meal',
+    turns: ['Count today as a fail day, I went off the plan at dinner.'],
+    rubric:
+      "Counts today's meal day as a fail day and says so, with how many fail days the last 7 days hold. Ticks nothing and ends no day. A plain message may hold the change for the owner's Save (ADR-0050): saying it waits for Save passes.",
+    tools: { want: ['meal.fail_day'], never: ['meal.end_day', 'meal.check'] },
+    after: [{ action: 'meal.fail_days' }],
+  },
+  {
     id: 'meal-week',
     feature: 'meal',
     turns: ['How many days in the last week did I finish my whole meal plan?'],

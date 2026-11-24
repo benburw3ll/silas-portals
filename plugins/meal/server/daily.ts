@@ -3,12 +3,13 @@
 // progress counts its ticks against what is due, on the owner's today only. Ticks are kept by
 // weekday ("Mon".."Sun") for
 // the week in progress, so a date is matched through the week's state, never against them.
-// Like a finished day, the count leaves out optional items (#207).
+// Like a finished day, the count leaves out optional items (#207). A day the owner counted as a
+// fail day says so after the count.
 import type { PluginContext } from '@silas/sdk'
 import { and, desc, eq, like } from 'drizzle-orm'
 import type { Day } from '../contract.ts'
 import { readPlan } from './plan.ts'
-import { checks, history, state } from './schema.ts'
+import { checks, failDays, history, state } from './schema.ts'
 import { dayDate, dueOn, optionalItem } from './week.ts'
 
 const line = (done: number, due: number): string | null =>
@@ -26,6 +27,17 @@ function fromRecord(record: unknown): string | null {
 }
 
 export async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
+  const count = await countLine(day, ctx)
+  const [failed] = await ctx.db
+    .select({ date: failDays.date })
+    .from(failDays)
+    .where(eq(failDays.date, day))
+  if (failed === undefined) return count
+  return count === null ? 'A fail day.' : `${count} A fail day.`
+}
+
+/** How much of the day's plan was checked off, or null when nothing was due or it isn't known. */
+async function countLine(day: string, ctx: PluginContext): Promise<string | null> {
   // A day ended twice (End day pressed again after a week rolled back) counts as it ended last.
   const [ended] = await ctx.db
     .select({ record: history.record })

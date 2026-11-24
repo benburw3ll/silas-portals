@@ -123,8 +123,13 @@ export function splitItem(text: string): { name: string; amount: string | null }
     : { name: m[1], amount: m[2] ?? null }
 }
 
-/** Meal's one glance view. */
+/** "1 fail day", "3 fail days": the server's replies, the body and the Fail days tile say it so. */
+export const failDaysWords = (n: number): string => `${String(n)} fail ${n === 1 ? 'day' : 'days'}`
+
+/** Meal's due view. */
 export const MEAL_NEXT_VIEW = 'next'
+/** The Fail days tile: a card (ADR-0032), drawn by ui/index.tsx's `cards`. */
+export const MEAL_FAILS_VIEW = 'fails'
 
 /**
  * The day's next check: the first unticked non-optional entry in list order (the foods, then the

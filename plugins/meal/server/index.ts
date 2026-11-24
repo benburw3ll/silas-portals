@@ -12,7 +12,7 @@ import {
   READY,
   type PluginContext,
 } from '@silas/sdk'
-import { and, asc, eq } from 'drizzle-orm'
+import { and, asc, desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import {
   ask,
@@ -23,8 +23,12 @@ import {
   dashboard,
   DAYS,
   dayEnded,
+  dayFailed,
   editPlan,
   endDay,
+  FAIL_WINDOW_DAYS,
+  failDay,
+  failDaysRead,
   history as historyAction,
   importPdf,
   move,
@@ -40,7 +44,7 @@ import {
   type Dashboard,
   type Day,
 } from '../contract.ts'
-import { MEAL_NEXT_VIEW, nextFood } from '../glance.ts'
+import { failDaysWords, MEAL_NEXT_VIEW, nextFood } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { active, dailyLine } from './daily.ts'
 import { applyChanges, changesLine } from './change.ts'
@@ -66,7 +70,7 @@ import {
   type Plan,
 } from './plan.ts'
 import { met, nudgeText } from './remind.ts'
-import { checks, history, perfect, state } from './schema.ts'
+import { checks, failDays, history, perfect, state } from './schema.ts'
 import { recentOf } from './recent.ts'
 import { historyStats } from './stats.ts'
 import {
@@ -81,6 +85,7 @@ import {
   trainingQuestion,
 } from './training.ts'
 import {
+  addDays,
   DAY_TURNS_AT_HOUR,
   dayDate,
   dueOn,
@@ -101,6 +106,22 @@ export { DAY_TURNS_AT_HOUR }
 
 /** v0.1's adherence question looks at this many ended days. */
 const ASK_DAYS = 120
+
+/** Every fail day's date, newest first (a row a day: a small table). */
+const readFailDates = async (ctx: PluginContext): Promise<string[]> =>
+  (await ctx.db.select({ date: failDays.date }).from(failDays).orderBy(desc(failDays.date))).map(
+    (r) => r.date,
+  )
+
+/** The fail days among `dates` in the `days` days up to `today`, today included, in their order. */
+export const failDatesIn = (dates: readonly string[], today: string, days: number): string[] => {
+  const from = addDays(today, 1 - days)
+  return dates.filter((d) => d >= from && d <= today)
+}
+
+const isFailed = async (ctx: PluginContext, date: string): Promise<boolean> =>
+  (await ctx.db.select({ date: failDays.date }).from(failDays).where(eq(failDays.date, date)))
+    .length > 0
 
 /** Whether a food of the day's list is ticked, by its id. */
 const isDoneIn = (m: { foods: { id: string; done: boolean }[] }, id: string): boolean =>
@@ -152,7 +173,7 @@ const PDF_SYSTEM = `You turn a coach's plan (the PDF) into JSON for a daily chec
 - pins: medication, with its dose in the name. For "N times a week" spread the days evenly: Mon/Wed/Fri for 3, Mon/Thu for 2, every day for 7; give them as days, with everyDays and start null. For "every N days" use everyDays N and start: the plan's start date for it (YYYY-MM-DD), or today; days null. Skip medication marked as on hold.
 Skip workouts and exercise lists, macro lines and phone numbers. Days are Mon Tue Wed Thu Fri Sat Sun.`
 
-const ASK_SYSTEM = `You analyze adherence to a coach's meal plan. Data: the plan JSON (groups are the plan's folders; the group named "" holds the foods outside any folder); a day-by-day history log (JSON lines, one per ended day: each item with group, due, checked, optional and the local time it was checked, plus which split days were trained, whether the day was perfect, and when the day was ended); and the in-progress week state. Answer the question directly and concretely, citing dates, items and counts from the data. Look for misses, patterns (weekday, meal timing, pins skipped, late eating), and streaks. Never invent data; if history is thin, say so. You are not a doctor: for medication questions, stick to adherence facts and suggest asking the coach. Plain text, short paragraphs or brief bullet lists, under 250 words.`
+const ASK_SYSTEM = `You analyze adherence to a coach's meal plan. Data: the plan JSON (groups are the plan's folders; the group named "" holds the foods outside any folder); a day-by-day history log (JSON lines, one per ended day: each item with group, due, checked, optional and the local time it was checked, plus which split days were trained, whether the day was perfect, failed: true on a day the owner counted as a fail day (off the plan; never perfect), and when the day was ended); and the in-progress week state. Answer the question directly and concretely, citing dates, items and counts from the data. Look for misses, patterns (weekday, meal timing, pins skipped, late eating), and streaks. Never invent data; if history is thin, say so. You are not a doctor: for medication questions, stick to adherence facts and suggest asking the coach. Plain text, short paragraphs or brief bullet lists, under 250 words.`
 
 /**
  * Claude's edited plan with ids: known ids kept once each, everything else given a new one; a
@@ -257,7 +278,9 @@ export function mealPlugin() {
       const target = calendarDay(ctx)
       if (dayDate(s.week, s.cur) >= target) return
       const ticks = tickMap(await readTicks(ctx), s.cur)
-      const tracked = [...ticks.values()].some((t) => t.done)
+      // A fail day is logged with nothing ticked too, so History and Silas see it.
+      const failed = await isFailed(ctx, dayDate(s.week, s.cur))
+      const tracked = failed || [...ticks.values()].some((t) => t.done)
       const week = mondayOf(target)
       const cur = weekdayOf(target)
       const ended = tracked
@@ -268,6 +291,7 @@ export function mealPlugin() {
             ticks,
             trained: s.trained,
             endedAt: localSeconds(ctx.now(), ctx.owner().timeZone),
+            failed,
           })
         : null
       const rolled = week !== s.week
@@ -453,6 +477,8 @@ export function mealPlugin() {
     const ticks = await readTicks(ctx)
     const perfectDays = new Set(await readPerfect(ctx))
     const loggedDays = (await ctx.db.select({ id: history.id }).from(history)).length
+    const date = dayDate(s.week, s.cur)
+    const fails = failDatesIn(await readFailDates(ctx), date, FAIL_WINDOW_DAYS)
     const done = new Set(ticks.filter((t) => t.done).map((t) => `${t.day}|${t.item}`))
     const row = (id: string, text: string, folder: string | null, due: (d: Day) => boolean) => ({
       id,
@@ -464,10 +490,12 @@ export function mealPlugin() {
     return {
       week: s.week,
       cur: s.cur,
-      date: dayDate(s.week, s.cur),
+      date,
       streak: streak(perfectDays, s.week, s.cur),
       split: plan.split.map((name) => ({ name, on: s.split[name] === true })),
       trained: [...s.trained],
+      failed: fails[0] === date,
+      failDays: fails.length,
       foods: plan.foods.map((f) => row(f.id, f.text, f.folder ?? null, () => true)),
       folders: [...plan.folders],
       pins: plan.pins.map((p) => row(p.id, p.name, null, (d) => pinDue(p, s.week, d))),
@@ -498,7 +526,45 @@ export function mealPlugin() {
         })),
       pins: due.filter((e) => e.pin).map((e) => ({ id: e.id, item: e.text, done: isDone(e.id) })),
       trained: [...s.trained],
+      failed: await isFailed(ctx, dayDate(s.week, s.cur)),
     }
+  }
+
+  /**
+   * Counts the meal day in progress as a fail day, or takes it back, and says how many fail days
+   * the last FAIL_WINDOW_DAYS hold. Marking it again changes nothing and sends nothing.
+   */
+  async function markFail(
+    ctx: PluginContext,
+    failed: boolean,
+  ): Promise<{ result: string; failed: boolean; failDays: number }> {
+    const s = await readState(ctx)
+    const date = dayDate(s.week, s.cur)
+    const on = `${s.cur} ${date}`
+    const was = await isFailed(ctx, date)
+    if (was !== failed) {
+      const at = ctx.now().toISOString()
+      if (failed) {
+        await ctx.db
+          .insert(failDays)
+          .values({ date, createdAt: at, updatedAt: at })
+          .onConflictDoNothing()
+      } else {
+        await ctx.db.delete(failDays).where(eq(failDays.date, date))
+      }
+      ctx.emit(dayFailed, { date, day: s.cur, failed, at })
+      ctx.log.info({ failed }, 'fail day marked')
+      await changed(ctx)
+    }
+    const n = failDatesIn(await readFailDates(ctx), date, FAIL_WINDOW_DAYS).length
+    const tally = `${failDaysWords(n)} in the last ${String(FAIL_WINDOW_DAYS)} days.`
+    const said =
+      was === failed
+        ? `${on} ${failed ? 'is already' : "isn't"} a fail day; nothing changed.`
+        : failed
+          ? `Counted ${on} as a fail day.`
+          : `${on} is no longer a fail day.`
+    return { result: `${said} ${tally}`, failed, failDays: n }
   }
 
   /**
@@ -539,6 +605,7 @@ export function mealPlugin() {
       ticks: tickMap(await readTicks(ctx), s.cur),
       trained: s.trained,
       endedAt: localSeconds(ctx.now(), ctx.owner().timeZone),
+      failed: await isFailed(ctx, dayDate(s.week, s.cur)),
     })
     const next = nextDay(s.week, s.cur)
     // The day's record and the move to the next day land together, or not at all.
@@ -742,6 +809,39 @@ export function mealPlugin() {
         { describe: () => 'End the meal day and log it' },
       ),
 
+      implement(
+        failDay,
+        async ({ failed }, ctx) => ({ ok: true, ...(await markFail(ctx, failed)) }),
+        // The held mark in words, naming the day it lands on: the stored day, or the calendar's
+        // when the day would roll over first. Only reads (no catch-up).
+        {
+          describe: async ({ failed }, ctx) => {
+            const s = await loadState(ctx)
+            const stored = dayDate(s.week, s.cur)
+            const calendar = calendarDay(ctx)
+            const date = stored >= calendar ? stored : calendar
+            const on = `${weekdayOf(date)} ${date}`
+            return failed ? `Count ${on} as a fail day` : `Take the fail day off ${on}`
+          },
+        },
+      ),
+
+      implement(failDaysRead, async ({ days }, ctx) => {
+        const s = await readState(ctx)
+        const today = dayDate(s.week, s.cur)
+        const all = await readFailDates(ctx)
+        const dates = failDatesIn(all, today, days)
+        return {
+          ok: true,
+          today,
+          failedToday: dates[0] === today,
+          days,
+          count: dates.length,
+          dates,
+          total: all.length,
+        }
+      }),
+
       implement(ask, async ({ question }, ctx) => {
         const plan = await readPlan(ctx)
         const lines = (await readHistory(ctx)).slice(-ASK_DAYS).map((r) => JSON.stringify(r))
@@ -777,6 +877,7 @@ export function mealPlugin() {
           records: await readHistory(ctx),
           due: dueOn(await readPlan(ctx), s.week, s.cur),
           ticks: tickMap(await readTicks(ctx), s.cur),
+          failed: new Set(await readFailDates(ctx)),
         })
       }),
 
@@ -936,7 +1037,7 @@ export function mealPlugin() {
         return await dashboardOf(ctx)
       }),
     ],
-    events: [updated, checked, trainingLogged, dayEnded],
+    events: [updated, checked, trainingLogged, dayFailed, dayEnded],
     jobs: [
       defineJob({
         name: 'meal.turn_day',
@@ -1015,6 +1116,16 @@ export function mealPlugin() {
           const result = await endTheDay(ctx)
           await changed(ctx)
           return { text: `✅ ${result}` }
+        },
+      }),
+      defineCommand({
+        command: 'failday',
+        description: 'count the meal day as a fail day; /failday undo takes it back',
+        run: async (arg, ctx) => {
+          const word = arg.trim().toLowerCase()
+          if (word !== '' && word !== 'undo') return { text: 'Usage: /failday, or /failday undo' }
+          const { result } = await markFail(ctx, word === '')
+          return { text: `${word === '' ? '❌' : '↩️'} ${result}` }
         },
       }),
       ...['plan', 'mealedit'].map((command) =>

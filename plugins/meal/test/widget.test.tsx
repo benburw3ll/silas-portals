@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockActionError, MockCore } from '@silas/sdk/testing'
-import { COMPACT_STATE_TEXT, WidgetPageContext } from '@silas/ui'
+import { COMPACT_STATE_TEXT, SlotCardContext, WidgetPageContext } from '@silas/ui'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -16,6 +16,8 @@ import {
   DAYS,
   editPlan,
   endDay,
+  failDay,
+  failDaysRead,
   importPdf,
   move,
   recent,
@@ -24,7 +26,7 @@ import {
   train,
 } from '../contract.ts'
 import { nextFood } from '../glance.ts'
-import Widget, { compactLine } from '../ui/index.tsx'
+import Widget, { cards, compactLine, FailTile } from '../ui/index.tsx'
 
 type Data = z.input<typeof dashboard.output>
 
@@ -60,6 +62,8 @@ function data(): Data {
       { name: 'Pull', on: false },
     ],
     trained: ['Push'],
+    failed: false,
+    failDays: 0,
     foods: [
       food('a1', 'Zorbulon flakes (1 cup)', null, ['Mon']),
       food('a2', 'Quibble eggs (3)', null, ['Wed']),
@@ -158,6 +162,12 @@ function show(make: () => Data = data, page = false) {
     .handle(changePlan, () => ({ ok: true, result: 'Changed.' }))
     .handle(importPdf, () => make())
     .handle(endDay, () => ({ ok: true, result: 'Ended Wed.' }))
+    .handle(failDay, (input) => ({
+      ok: true,
+      result: 'Counted.',
+      failed: input.failed,
+      failDays: 1,
+    }))
     .handle(clearWeek, () => ({ ok: true, result: 'Cleared.' }))
     .handle(editPlan, () => ({ ok: true, result: 'Swapped flakes for toast.' }))
     .handle(ask, () => ({ ok: true, answer: 'You skip the rice.' }))
@@ -661,6 +671,58 @@ describe('the meal widget', () => {
     })
   })
 
+  it('counts the day as a fail day beside End day, says the 7 days’ count, and takes it back', async () => {
+    const mock = show()
+    await screen.findByRole('region', { name: 'Lunch box' })
+    fold('More')
+    expect(screen.getByText('0 fail days in the last 7 days')).toBeTruthy()
+    expect(screen.queryByText('Fail day')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Fail Wed' }))
+    await waitFor(() => {
+      expect(inputs(mock, 'meal.fail_day')).toEqual([{ failed: true }])
+    })
+    cleanup()
+
+    // A fail day: the header says so, and the button takes it back.
+    const failed = show(() => ({ ...data(), failed: true, failDays: 2 }))
+    expect(await screen.findByText('Fail day')).toBeTruthy()
+    fold('More')
+    expect(screen.getByText('2 fail days in the last 7 days')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo fail Wed' }))
+    await waitFor(() => {
+      expect(inputs(failed, 'meal.fail_day')).toEqual([{ failed: false }])
+    })
+  })
+
+  it('the Fail days tile shows the last 7 days’ count and opens the body on a press', async () => {
+    expect(cards.fails).toBe(FailTile)
+    const mock = new MockCore().handle(failDaysRead, (input) => ({
+      ok: true,
+      today: '2026-03-04',
+      failedToday: true,
+      days: input.days,
+      count: 2,
+      dates: ['2026-03-04', '2026-03-01'],
+      total: 5,
+    }))
+    client = mock.client({ plugin: 'meal' })
+    const expand = vi.fn()
+    render(
+      <CoreProvider client={client}>
+        <SlotCardContext.Provider value={{ expand }}>
+          <FailTile />
+        </SlotCardContext.Provider>
+      </CoreProvider>,
+    )
+    expect(await screen.findByText('fail days in 7 days')).toBeTruthy()
+    expect(screen.getByText('Today is a fail day')).toBeTruthy()
+    const tile = screen.getByRole('button', { name: /Open Meals|fail days/ })
+    expect(nums(tile)).toEqual(['2'])
+    expect(inputs(mock, 'meal.fail_days')).toEqual([{ days: 7 }])
+    fireEvent.click(tile)
+    expect(expand).toHaveBeenCalledOnce()
+  })
+
   it('sends a picked PDF to the import', async () => {
     const mock = show()
     await screen.findByRole('region', { name: 'Lunch box' })
@@ -757,7 +819,7 @@ describe('the meal widget on the portal’s page (#470)', () => {
         ['+ Add food', 'New folder', 'Rename Lunch box', 'Remove folder Spare folder'],
         ['New food', 'New folder name'],
       ],
-      ['More', ['End Wed', 'New plan PDF', 'Clear this week'], ['Plan PDF']],
+      ['More', ['End Wed', 'Fail Wed', 'New plan PDF', 'Clear this week'], ['Plan PDF']],
     ]
     const present = (buttons: (string | RegExp)[], fields: string[]) => {
       for (const name of buttons) expect(screen.getByRole('button', { name })).toBeTruthy()

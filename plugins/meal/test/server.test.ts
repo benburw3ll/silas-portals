@@ -642,6 +642,82 @@ describe('writing', () => {
     expect(r.lately.map((x) => x.date)).toEqual(['2026-03-04', '2026-03-02'])
   })
 
+  it('counts a fail day: never perfect, logged, counted over 7 days, taken back', async () => {
+    const s = await setup()
+    const f = s.make()
+    const run = async (name: string, input: object = {}) =>
+      await s.action(name).run(s.action(name).contract.input.parse(input), f.ctx)
+    // Everything due ticked: without the fail day, Wednesday would be perfect.
+    for (const item of ['oats', 'eggs', 'chicken']) await run('meal.check', { item })
+    const line = await s.action('meal.fail_day').describe?.({ failed: true }, f.ctx)
+    expect(line).toBe('Count Wed 2026-03-04 as a fail day')
+    expect(await run('meal.fail_day')).toEqual({
+      ok: true,
+      result: 'Counted Wed 2026-03-04 as a fail day. 1 fail day in the last 7 days.',
+      failed: true,
+      failDays: 1,
+    })
+    // Again: nothing changes and nothing more is sent.
+    expect(await run('meal.fail_day', { failed: true })).toMatchObject({
+      result:
+        'Wed 2026-03-04 is already a fail day; nothing changed. 1 fail day in the last 7 days.',
+    })
+    const at = NOW.toISOString()
+    expect(f.emitted.filter((e) => e.topic === 'meal.dayFailed')).toEqual([
+      { topic: 'meal.dayFailed', payload: { date: '2026-03-04', day: 'Wed', failed: true, at } },
+    ])
+    expect(await s.dash()).toMatchObject({ failed: true, failDays: 1 })
+    expect(todayContract.output.parse(await run('meal.today')).failed).toBe(true)
+    expect(await s.plugin.knows?.dailyLine('2026-03-04', f.ctx)).toBe(
+      '5 of 5 meal items checked off. A fail day.',
+    )
+
+    expect(await run('meal.end_day')).toMatchObject({
+      result: 'Ended Wed (2026-03-04). Perfect day: False. Streak: 0. Now on Thu.',
+    })
+    const [, ended] = await s.db.select().from(history)
+    expect(ended?.record).toMatchObject({ date: '2026-03-04', perfect: false, failed: true })
+
+    // Thursday, marked with nothing ticked: the morning's turn still logs it, as a fail day.
+    await run('meal.fail_day')
+    const sat = { now: new Date('2026-03-07T10:00:00.000Z') }
+    const logged = await s.db.select().from(history)
+    expect(logged.map((r) => r.date)).toEqual(['2026-03-02', '2026-03-04'])
+    const counted = await s.run('meal.fail_days', {}, sat)
+    expect(counted).toEqual({
+      ok: true,
+      today: '2026-03-07',
+      failedToday: false,
+      days: 7,
+      count: 2,
+      dates: ['2026-03-05', '2026-03-04'],
+      total: 2,
+    })
+    expect((await s.db.select().from(history)).map((r) => r.date)).toEqual([
+      '2026-03-02',
+      '2026-03-04',
+      '2026-03-05',
+    ])
+    const r = recentContract.output.parse(await s.run('meal.recent', {}, sat))
+    const state = (date: string) => r.days.find((x) => x.date === date)?.state
+    expect([state('2026-03-04'), state('2026-03-05'), state('2026-03-06')]).toEqual([
+      'failed',
+      'failed',
+      'untracked',
+    ])
+    // Taken back on the day in progress.
+    await s.run('meal.fail_day', {}, sat)
+    expect(await s.run('meal.fail_day', { failed: false }, sat)).toMatchObject({
+      result: 'Sat 2026-03-07 is no longer a fail day. 2 fail days in the last 7 days.',
+      failed: false,
+    })
+    expect(await s.dash(sat)).toMatchObject({ failed: false, failDays: 2 })
+    // Out of the window once a week has passed; the total keeps them.
+    expect(
+      await s.run('meal.fail_days', {}, { now: new Date('2026-03-12T10:00:00.000Z') }),
+    ).toMatchObject({ count: 0, dates: [], total: 2 })
+  })
+
   it('turns the day at 04:00, and a new week starts with no ticks', async () => {
     const s = await setup()
     // 03:00 on Monday still counts as Sunday; 05:00 is Monday of the next week.
@@ -920,12 +996,22 @@ describe('Telegram commands, as v0.1’s', () => {
     expect((await s.command('endday').run('', ctx)).text).toMatch(
       /^✅ Ended Wed \(2026-03-04\)\. Perfect day: False\./,
     )
+    expect((await s.command('failday').run('', ctx)).text).toBe(
+      '❌ Counted Thu 2026-03-05 as a fail day. 1 fail day in the last 7 days.',
+    )
+    expect((await s.command('failday').run('UNDO', ctx)).text).toBe(
+      '↩️ Thu 2026-03-05 is no longer a fail day. 0 fail days in the last 7 days.',
+    )
+    expect((await s.command('failday').run('maybe', ctx)).text).toBe(
+      'Usage: /failday, or /failday undo',
+    )
     expect((await s.command('plan').run(' ', ctx)).text).toBe('Usage: /plan <change>')
     expect(s.plugin.commands.map((c) => c.command)).toEqual([
       'meal',
       'meals',
       'check',
       'endday',
+      'failday',
       'plan',
       'mealedit',
     ])
