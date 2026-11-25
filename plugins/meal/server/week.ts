@@ -233,6 +233,64 @@ export function endOfDay(input: {
   }
 }
 
+/**
+ * An ended day's record with a fail day put on it or taken off, for a day marked after it ended.
+ * A fail day is never perfect; taken off, the day is perfect again when everything it needed was
+ * ticked (by its items as endOfDay counts them, else by its counts, as v0.1's lines have only
+ * those). `failed` sits before `items`, where endOfDay writes it.
+ */
+export function recordWithFail(record: unknown, failed: boolean): Record<string, unknown> {
+  const r = (typeof record === 'object' && record !== null ? record : {}) as Record<string, unknown>
+  const need = Array.isArray(r.items)
+    ? (r.items as { group?: unknown; item?: unknown; due?: unknown; checked?: unknown }[]).filter(
+        (i) => i.due === true && !/optional/i.test(`${String(i.group)}|${String(i.item)}`),
+      )
+    : null
+  const perfect =
+    !failed &&
+    (need === null
+      ? typeof r.dueCount === 'number' && r.dueCount > 0 && r.doneCount === r.dueCount
+      : need.length > 0 && need.every((i) => i.checked === true))
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(r)) {
+    if (key === 'failed') continue
+    if (key === 'items' && failed) out.failed = true
+    out[key] = key === 'perfect' ? perfect : value
+  }
+  out.perfect = perfect
+  if (failed) out.failed = true
+  return out
+}
+
+const WEEKDAY_NAMES: Record<Day, string> = {
+  Mon: 'monday',
+  Tue: 'tuesday',
+  Wed: 'wednesday',
+  Thu: 'thursday',
+  Fri: 'friday',
+  Sat: 'saturday',
+  Sun: 'sunday',
+}
+
+/**
+ * The day some words name, never one after `today` (the meal day in progress): "today",
+ * "yesterday" (the day before `calendar`, the calendar's meal day, which End day can leave a day
+ * behind `today`), a weekday ("mon", "Monday": the latest one up to `today`) or a date.
+ * Undefined when they name no such day.
+ */
+export function dayNamed(words: string, today: string, calendar: string): string | undefined {
+  const word = words.trim().toLowerCase()
+  if (word === 'today') return today
+  if (word === 'yesterday') return addDays(calendar, -1)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(word)) {
+    return Number.isNaN(Date.parse(`${word}T00:00:00Z`)) || word > today ? undefined : word
+  }
+  const day = DAYS.find((d) => word.length >= 3 && WEEKDAY_NAMES[d].startsWith(word))
+  if (day === undefined) return undefined
+  const back = (DAYS.indexOf(weekdayOf(today)) - DAYS.indexOf(day) + 7) % 7
+  return addDays(today, -back)
+}
+
 /** The day after, and whether the week rolled over (after Sunday, as v0.1). */
 export function nextDay(week: string, cur: Day): { week: string; cur: Day; rolled: boolean } {
   const i = DAYS.indexOf(cur)

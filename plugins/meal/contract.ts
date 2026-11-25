@@ -271,15 +271,25 @@ export const failDay = defineAction({
   name: 'meal.fail_day',
   label: 'Count the day as a fail day',
   description:
-    'Meal plan: count the meal day in progress as a fail day (the owner went off the plan), or take that back with failed false. A fail day is never a perfect day, so it ends the streak once the day ends. Returns the fail days in the last 7 days. Use for "count today as a fail day", "today was a fail day", "I blew my diet today", "not a fail day after all".',
+    'Meal plan: count a meal day as a fail day (the owner went off the plan), or take that back with failed false: the meal day in progress, or with date any day before it. A fail day is never a perfect day, so it ends the streak; a past day\'s record and the streak change at once. Returns the day marked and the fail days in the last 7 days. Use for "count today as a fail day", "today was a fail day", "I blew my diet today", "make last Monday a fail day", "yesterday was a fail day", "not a fail day after all".',
   input: z.object({
+    // Always said, never a default: Claude's strict tools write optional fields in the schema's
+    // order, and with two of them the real model left this one out six times running when it
+    // wrote the date first, so a fail day could be put on a past day and not taken off.
     failed: z
       .boolean()
-      .default(true)
       .describe('true counts the day as a fail day; false takes the fail day back'),
+    date: z.iso
+      .date()
+      .optional()
+      .describe(
+        'The day to mark, YYYY-MM-DD, when the owner names a day other than today ("last Monday", "yesterday", "the 20th"): work it out from the date of the message. Leave it out for today: that marks the meal day in progress, which runs until 04:00. Only when the owner already ended today (meal_today then names tomorrow as the day in progress) give today\'s date. Never a day after the meal day in progress.',
+      ),
   }),
   output: Result.extend({
-    /** The day in progress is a fail day now. */
+    /** The day marked. */
+    date: z.iso.date(),
+    /** That day is a fail day now. */
     failed: z.boolean(),
     /** Fail days in the last FAIL_WINDOW_DAYS days, the day in progress included. */
     failDays: z.number(),
@@ -530,7 +540,7 @@ export const trainingLogged = defineEvent({
 export const dayFailed = defineEvent({
   topic: 'meal.dayFailed',
   description:
-    'Sent when the owner counts the meal day in progress as a fail day, or takes that back.',
+    'Sent when the owner counts a meal day as a fail day (the day in progress or a past one), or takes that back.',
   payload: z.object({
     /** The meal day's date. */
     date: z.iso.date(),

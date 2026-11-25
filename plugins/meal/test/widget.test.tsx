@@ -165,6 +165,7 @@ function show(make: () => Data = data, page = false) {
     .handle(failDay, (input) => ({
       ok: true,
       result: 'Counted.',
+      date: '2026-03-04',
       failed: input.failed,
       failDays: 1,
     }))
