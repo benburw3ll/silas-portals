@@ -135,17 +135,18 @@ export class ChatMemory {
   }
 
   /**
-   * Whether the chat still keeps a turn that read text the owner didn't type (#306). Asked of
-   * every question and answer it stores, not only those a read shows now: one a burst of notes
-   * hides comes back, and its words may be in a later answer meanwhile.
+   * Whether the chat keeps a turn that read text the owner didn't type (#306) from under
+   * `recentMs` before `now` (#1181): the follow-up to it, not the next day. Asked of every
+   * question and answer it stores, not only those a read shows now: one a burst of notes hides
+   * comes back, and its words may be in a later answer meanwhile. A turn stamped after `now` (the
+   * clock went back) counts as recent, so a clock change never lifts the hold early.
    */
-  async holdsOutside(channel: string, chat: string): Promise<boolean> {
-    const [row] = await this.#db.orm
-      .select({ id: assistantMessages.id })
+  async holdsOutside(channel: string, chat: string, now: Date, recentMs: number): Promise<boolean> {
+    const rows = await this.#db.orm
+      .select({ at: assistantMessages.at })
       .from(assistantMessages)
       .where(and(chatOf(channel, chat), eq(assistantMessages.outside, true)))
-      .limit(1)
-    return row !== undefined
+    return rows.some((r) => now.getTime() - new Date(r.at).getTime() < recentMs)
   }
 
   /**

@@ -1,7 +1,7 @@
 // #306: what stays a typed turn, and what a typed turn may run after outside text. A reply to
 // Silas's own clean answer and a proposal's Edit are not outside text; a typed message after an
 // outside turn runs at once only the changes its own words name. Synthetic words and portals.
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MEMORY_HOLD, OUTSIDE_MARK } from '../src/assistant/outside.ts'
 import { MEMORY_LEAD, OUTSIDE_LEAD } from '../src/telegram/dispatch.ts'
 import { always, CHAT, did, door, forget, lightsOff, script, use } from './outside-door.ts'
@@ -82,6 +82,63 @@ describe('a typed message after an outside turn (#306)', () => {
     await d.type('/reset')
     await d.type('yes')
     expect(did.switched).toHaveLength(2)
+  })
+})
+
+describe('the hold lasts the follow-up to an outside turn, not the day (#1181)', () => {
+  const MIN = 60_000
+  /** The clock, moved on by the test from a fixed synthetic morning. */
+  const clock = () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-03-02T08:00:00Z') })
+    return { wait: (ms: number) => vi.setSystemTime(Date.now() + ms) }
+  }
+  afterEach(() => vi.useRealTimers())
+
+  it('runs a typed change 11 minutes after the outside turn as a typed message does', async () => {
+    const c = clock()
+    const d = await door(script(...noteTurn, { content: [lightsOff()] }, { text: 'Done.' }), {
+      plans: true,
+    })
+    await d.say('turn off every light')
+    c.wait(11 * MIN)
+    await d.type('yes')
+    expect(did.switched).toEqual([{ room: 'all', on: false }])
+    expect(d.results(3)).toEqual([{ ok: true }])
+    expect(d.texts().at(-1)).toBe('Done.')
+  })
+
+  it('still holds a typed "yes" 2 minutes after the outside turn', async () => {
+    const c = clock()
+    const d = await door(
+      script(...noteTurn, { content: [lightsOff()] }, { text: 'That is on the list.' }),
+      { plans: true },
+    )
+    await d.say('turn off every light')
+    c.wait(2 * MIN)
+    await d.type('yes')
+    expect(did.switched).toEqual([])
+    expect(d.results(3)).toEqual([{ held: true, reason: MEMORY_HOLD }])
+  })
+
+  it('runs a reply to an answer Silas wrote 11 minutes after the outside turn as typed', async () => {
+    const c = clock()
+    const d = await door(
+      script(
+        ...noteTurn,
+        { text: 'The den is on. Want the lights off there?' },
+        { content: [use('lights_set', { room: 'den', on: false })] },
+        { text: 'Done.' },
+      ),
+      { plans: true },
+    )
+    await d.say('turn off every light')
+    c.wait(11 * MIN)
+    await d.type('are the lights on?')
+    const n = d.texts().length - 1
+    c.wait(MIN)
+    await d.type('yes', { words: d.texts()[n] ?? '', id: d.idOf(n) })
+    expect(did.switched).toEqual([{ room: 'den', on: false }])
+    expect(d.texts().at(-1)).toBe('Done.')
   })
 })
 

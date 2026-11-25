@@ -72,7 +72,7 @@ Some changes are held: Claude gets "held" and why, and the change waits for the 
 - **A late message** (Telegram, over 5 minutes old): every change waits for a Run button.
 - **A turn Silas starts on his own:** its `ask` changes wait for Run. Nothing starts one yet.
 - **A turn that plans:** every change waits on the list.
-- **A turn that read text the owner didn't type** (a voice note, a quote or forward, a photo, an outside service's result; `assistant/outside.ts`): every change waits for Run, and the next typed messages run only what they name (ADR-0059).
+- **A turn that read text the owner didn't type** (a voice note, a quote or forward, a photo, an outside service's result; `assistant/outside.ts`): every change waits for Run, and the typed messages of the next ten minutes run only what they name (ADR-0059, ADR-0061).
 - **A plain Telegram message:** its first change runs, and each later one of the same kind on what the owner's words name ("tick A, B and C"); any other waits on a list.
 
 An answer that promises to check later (`promisesLater()`) goes back once to check now. A turn stopped by a cap or a time limit answers with what its tools already did.

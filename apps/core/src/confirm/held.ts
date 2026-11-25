@@ -111,7 +111,7 @@ export const HUB_HELD_TITLE = 'Held, not run yet'
 export const HUB_HELD_OUTSIDE =
   "This answer read words you didn't type, so nothing that changes something ran. Confirm runs exactly this."
 export const HUB_HELD_MEMORY =
-  "An earlier message in this chat carried words you didn't type, and this one doesn't name this change. Confirm runs exactly this."
+  "A message just before this one brought in words you didn't type, and this one doesn't name this change. Confirm runs exactly this."
 /** What the hub's answer ends with when a held change could not be kept for a button. */
 export const HUB_HELD_LOST =
   "What I'd change did not run, and I couldn't keep it for a button. Ask for it again."

@@ -774,9 +774,10 @@ export class Assistant {
             sent.photo = true
             await album(photos)
           }
-    // The chat still remembers a turn that read text the owner didn't type (#306): this turn runs
-    // at once only the changes its own words name, as ADR-0056 has it for a later change.
-    const afterOutside = await this.#memory.holdsOutside(channel, chat)
+    // The chat's memory has a turn that read text the owner didn't type (#306) from under
+    // RECENT_MS ago (ADR-0061): this turn runs at once only the changes its own words name, as
+    // ADR-0056 has it for a later change. Later than that, a typed message is a typed message.
+    const afterOutside = await this.#memory.holdsOutside(channel, chat, at, RECENT_MS)
     // What the last answer's tools did, and what Silas sent outside a turn (#208): before the
     // message that followed them, or this one's.
     const { history, before: noted } = withNotes(
