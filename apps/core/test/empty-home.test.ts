@@ -95,11 +95,19 @@ const api = async (method: string, path: string, body?: unknown): Promise<Respon
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
 
-/** Every file under `dir`, relative to it. */
+/**
+ * Windows PowerShell's own start-up probe: every powershell.exe writes two empty files with these
+ * names to TEMP to test the script policy and deletes them a moment later, or leaves them when it
+ * is ended first. They are PowerShell's, not core's, and a listing can catch them (CI did,
+ * 2026-11-25).
+ */
+const POWERSHELL_PROBE = /^__PSScriptPolicyTest_[\w.]+\.(?:ps1|psm1)$/
+
+/** Every file under `dir`, relative to it, PowerShell's start-up probe files aside. */
 async function filesUnder(dir: string): Promise<string[]> {
   const entries = await readdir(dir, { recursive: true, withFileTypes: true })
   return entries
-    .filter((e) => !e.isDirectory())
+    .filter((e) => !e.isDirectory() && !POWERSHELL_PROBE.test(e.name))
     .map((e) => relative(dir, join(e.parentPath, e.name)))
 }
 
