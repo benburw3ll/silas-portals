@@ -227,9 +227,11 @@ describe('an every-portal turn defers what it does not point at (ADR-0058)', () 
     )
     expect(sent?.tools?.at(-1)).toEqual(TOOL_SEARCH)
     expect(deferred.every((x) => x.cache_control == null)).toBe(true)
-    // Strict mode goes to the loaded tools only: core's own that take input have it, and no
-    // deferred tool does (the real API refuses strict deferred tools: the grammar is too large).
-    expect(loaded.find((x) => x.name === 'assistant_rules')?.strict).toBe(true)
+    // Strict mode goes to the loaded tools only: core's own that take input and can't fall into
+    // the order trap (tool-order.test.ts) have it, and no deferred tool does (the real API
+    // refuses strict deferred tools: the grammar is too large).
+    expect(loaded.find((x) => x.name === 'assistant_rules')?.strict).toBeUndefined()
+    expect(loaded.some((x) => x.strict === true)).toBe(true)
     expect(deferred.every((x) => x.strict !== true)).toBe(true)
 
     // The prompt names the deferred portals, never their tools, and says to search.
@@ -495,7 +497,8 @@ describe('a message that names its portals reaches the rest by search (#1184)', 
       ['alvo_history', true],
       ['alvo_glow', true],
       ['alvo_reset', undefined],
-      ['assistant_rules', true],
+      // Two optional fields: plain (tool-order.test.ts).
+      ['assistant_rules', undefined],
     ])
     // Every other gadget's tools go deferred, beside the search tool: none in full.
     const deferred = (sent?.tools ?? []).filter((x) => 'defer_loading' in x && x.defer_loading)

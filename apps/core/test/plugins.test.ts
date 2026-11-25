@@ -24,7 +24,7 @@ import { EventBus } from '../src/events/bus.ts'
 import { listPlugins } from '../src/ops/plugins.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
-import { strictSchema, toClaudeTool, toolName } from '../src/plugins/tools.ts'
+import { strictSchema, toClaudeTool, toolName, toStrictTool } from '../src/plugins/tools.ts'
 import {
   examplePlugin,
   fakeAi,
@@ -440,13 +440,16 @@ describe('ctx.ai during an action call (#138)', () => {
 })
 
 describe('toClaudeTool', () => {
-  const tools = new PluginRegistry([examplePlugin]).actions.map((a) => toClaudeTool(a.contract))
+  const actions = new PluginRegistry([examplePlugin]).actions
+  const tools = actions.map((a) => toClaudeTool(a.contract))
 
-  it('makes strict tools, moving limits strict mode lacks into the descriptions', () => {
+  it('makes tools in the strict subset, moving limits strict mode lacks into the descriptions', () => {
+    // One optional field: the strict form is the same schema (the order trap needs two,
+    // tool-order.test.ts).
+    expect(actions[0] && toStrictTool(actions[0].contract)).toEqual({ ...tools[0], strict: true })
     expect(tools[0]).toEqual({
       name: 'example_echo',
       description: 'Sends the given text back, repeated a number of times. For testing the API.',
-      strict: true,
       input_schema: {
         type: 'object',
         properties: {
