@@ -5,10 +5,11 @@ import { defineAction, defineManifest, definePlugin, implement } from '@silas/sd
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
-import { notAttachedLine } from '../src/assistant/assistant.ts'
+import { Assistant, notAttachedLine } from '../src/assistant/assistant.ts'
+import { ChatMemory } from '../src/assistant/memory.ts'
 import { namedPortals, touchedPortals, wordMatches } from '../src/assistant/select.ts'
 import { aiUsage } from '../src/db/schema/core.ts'
-import { testApp } from './helpers.ts'
+import { silentLogger, testApp } from './helpers.ts'
 import { gratitudePlugin } from '../../../plugins/gratitude/server/index.ts'
 import { mealPlugin } from '../../../plugins/meal/server/index.ts'
 import { quitThatPlugin } from '../../../plugins/quit-that/server/index.ts'
@@ -85,8 +86,11 @@ async function setup(respond: FakeResponder) {
   const app = await testApp({ plugins: PORTALS, respond })
   const turns = () => app.fakeAi.requests.filter((p) => !isRouter(p))
   const routerCalls = () => app.fakeAi.requests.filter(isRouter).length
+  /** The tools a turn loads: every other portal's are sent deferred beside the search (#1184). */
   const toolsOf = (p: Anthropic.MessageCreateParamsNonStreaming | undefined) =>
-    (p?.tools ?? []).map((t) => (t as Anthropic.Tool).name)
+    (p?.tools ?? [])
+      .filter((t) => 'input_schema' in t && t.defer_loading !== true)
+      .map((t) => (t as Anthropic.Tool).name)
   const ask = (chat: string, text: string) =>
     app.assistant.ask('telegram', chat, text, AbortSignal.timeout(10_000))
   return { app, turns, routerCalls, toolsOf, ask }
@@ -203,7 +207,8 @@ describe('lean context (#140)', () => {
       ['had a pop', 'habits'],
       ['what meals are left?', 'meals'],
     ].entries()) {
-      at(i * 3 * MINUTE)
+      // Past the follow-up window each time: inside it the last turn's portal joins (#1184).
+      at(i * 11 * MINUTE)
       const r = await ask('chat', text ?? '')
       expect(r).toMatchObject({ portals: [portal], model: 'claude-haiku-5-5', reason: 'plain' })
       expect(toolsOf(turns().at(-1))).toEqual([
@@ -274,7 +279,7 @@ describe('lean context (#140)', () => {
       const failed = await ask(`c${String(i)}`, 'how am I doing?')
       expect(failed).toMatchObject({ allPortals: true, portalReason: 'router-failed' })
       // Every portal's tool is still sent: deferred, beside the API's search tool (ADR-0058).
-      const sent = toolsOf(turns().at(-1))
+      const sent = (turns().at(-1)?.tools ?? []).map((t) => ('name' in t ? t.name : ''))
       expect(sent).toHaveLength(PORTALS.length + 6 + 1)
       expect(sent.at(-1)).toBe('tool_search_tool_bm25')
     }
@@ -361,9 +366,9 @@ describe('plain words and an alert’s portal (#1116)', () => {
       portals: ['lights', 'habits'],
       portalReason: 'recent',
     })
-    // A message that names a portal gets that one, not the alert's.
+    // A message that names a portal gets that one, with the chat's recent ones beside it (#1184).
     expect(await ask('chat', 'sleep well last night?')).toMatchObject({
-      portals: ['sleep'],
+      portals: ['lights', 'habits', 'sleep'],
       portalReason: 'named',
     })
     // An alert with no turn before it is followed up alone; past 10 minutes it is no guide.
@@ -398,12 +403,15 @@ describe('plain words and an alert’s portal (#1116)', () => {
       portalReason: 'named',
     })
     // A quote of no kept message adds nothing, and a quote too short to tell matches none.
+    // (In chats of their own: the turn just now would join its portals, #1184.)
     expect(
-      await ask2(app, 'chat', 'why are my meals bad', 'Something else entirely here'),
+      await ask2(app, 'other', 'why are my meals bad', 'Something else entirely here'),
     ).toMatchObject({
       portals: ['meals'],
     })
-    expect(await ask2(app, 'chat', 'meals?', 'Example check')).toMatchObject({ portals: ['meals'] })
+    expect(await ask2(app, 'third', 'meals?', 'Example check')).toMatchObject({
+      portals: ['meals'],
+    })
     // Past the note's two hours it is no guide.
     at(3 * 60 * MINUTE)
     expect(await ask2(app, 'chat', 'why are my meals bad', quoted)).toMatchObject({
@@ -430,18 +438,33 @@ describe('plain words and an alert’s portal (#1116)', () => {
   })
 
   it('says in core’s words when the answer names a portal the message didn’t carry', async () => {
-    const { ask } = await setup(
-      fake(
-        () => [],
-        [{ text: 'Habits’ tools are not available right now.' }, { text: 'Habits look fine too.' }],
-      ),
-    )
-    const r = await ask('chat', 'lamp off')
+    const said = [
+      { text: 'Habits’ tools are not available right now.' },
+      { text: 'Habits look fine too.' },
+      { text: 'Habits’ tools are not available right now.' },
+    ]
+    const { app, ask } = await setup(fake(() => [], said))
+    // With tool search on, every portal is on the message (#1184): nothing to add.
+    const searched = await ask('searched', 'lamp off')
+    expect(searched.text).toBe('Habits’ tools are not available right now.')
+    // Where tool search is off, a named turn carries its portals only, and core says so.
+    const fallback = new Assistant({
+      store: app.assistant.store,
+      memory: new ChatMemory(app.db),
+      host: app.host,
+      ai: app.ai,
+      log: silentLogger(),
+      profile: () => app.profile.get(),
+      toolSearch: false,
+    })
+    const ask3 = (chat: string, text: string) =>
+      fallback.ask('telegram', chat, text, AbortSignal.timeout(10_000))
+    // A coach's answer that mentions another portal, and says nothing it couldn't do, is left alone.
+    expect((await ask3('other', 'den off')).text).toBe('Habits look fine too.')
+    const r = await ask3('chat', 'lamp off')
     expect(r.portals).toEqual(['lights'])
     expect(r.text).toBe(
       `Habits’ tools are not available right now.\n\n${notAttachedLine(['Habits'])}`,
     )
-    // A coach's answer that mentions another portal, and says nothing it couldn't do, is left alone.
-    expect((await ask('other', 'den off')).text).toBe('Habits look fine too.')
   })
 })

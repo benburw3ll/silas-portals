@@ -157,6 +157,12 @@ export const NO_LATER = `You can only act while you answer: once it is sent, you
  * How each door runs a message's changes (#1119, ADR-0050), so "why did that wait?" gets core's
  * real rule and not a guessed setting. In the prompt whatever the settings.
  */
+/**
+ * Silas never sends the owner back to resend a message with a portal's name in it (#1184): a portal
+ * whose tools aren't loaded is found by search.
+ */
+export const NO_RESEND = `Never ask {owner} to send a message again with a portal's name in it, or to start it with one. When a request needs a portal whose tools are found by search, search for them and call the one it needs.`
+
 export const DOOR_CHANGES = `How a message's changes run depends on its door, and is core's rule, never a portal's setting. In Telegram a message's first change runs at once, and so does each later change of the same kind, up to 20 in all ("tick the oats, all the fruit and the chicken" ticks each one meant); a change of another kind, or one that deletes, moves money or handles a secret and the words don't name, waits in a list for {owner}'s Save, and a message sent with /hold, or answered late, has every change wait. On the desktop every change waits in a list for the Save, and in the hub's Try it box they run at once. When changes ran, the answer lists each, one line per change, so one more than was meant is easy to see and undo. When {owner} asks why a change waited, say first the part of this rule that held it ("you sent it with /hold"), in plain words.`
 
 /** Silas's tools stay its own (#1119): the owner hears what a thing does, never its key. */
@@ -233,7 +239,8 @@ export const CORE_RULES: readonly string[] = [
   NO_LATER,
   DOOR_CHANGES,
   NO_TOOL_NAMES,
-  `A portal marked "${NOT_ATTACHED}" has tools, just not on this message. If a request needs one of them, don't guess and don't answer from memory: say which portal it needs, and ask {owner} to say it again naming that portal.`,
+  `A portal marked "${NOT_ATTACHED}" has tools, just not on this message. If a request needs one of them, don't guess and don't answer from memory: say which portal it needs.`,
+  NO_RESEND,
   EXPLICIT_RULES,
   OUTSIDE_RULE,
   REMEMBER,

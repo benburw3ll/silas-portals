@@ -130,9 +130,10 @@ function missing(
     }
   }
 
-  // Only the touched portals' tools, and core's own.
+  // Only the touched portals' tools loaded, and core's own; the rest go deferred (#1184).
   const prefixes = [...TOUCHED.map((p) => `${p.id}_`), 'assistant_']
-  for (const tool of first?.tools ?? []) {
+  const loaded = (first?.tools ?? []).filter((t) => 'input_schema' in t && t.defer_loading !== true)
+  for (const tool of loaded) {
     const name = (tool as Anthropic.Tool).name
     if (!prefixes.some((p) => name.startsWith(p))) out.push(`tools: ${name}`)
   }

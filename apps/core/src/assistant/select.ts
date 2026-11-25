@@ -38,8 +38,10 @@ const MAX_TERM_CHARS = 80
 
 /**
  * Why a message got the portals it did.
- * - `named`: its words name them (or the message it replies to does); `recent`: it names none,
- *   and the chat's last turn, under RECENT_MS ago, named or used them.
+ * - `named`: its words name them (or the message it replies to does), with the chat's recent
+ *   ones beside them (#1184); `hint`: its words name none, but match a term of a portal that only
+ *   knows about things (a product's name), which comes with the recent ones; `recent`: it names
+ *   none, and the chat's last turn, under RECENT_MS ago, named or used them.
  * - `router` / `router-none`: the router picked some / none (core's own tools only).
  * - Every portal: `many` (more than MAX_PORTALS named), `follow-up` (it names none and follows a
  *   turn that left no portals, or too many), `few` (no more than MAX_PORTALS are on, so the
@@ -51,6 +53,7 @@ const MAX_TERM_CHARS = 80
  */
 export const SELECT_REASONS = [
   'named',
+  'hint',
   'recent',
   'router',
   'router-none',
@@ -122,6 +125,11 @@ export interface SelectInput {
   portals: readonly PortalInfo[]
   /** Terms from the owner's data, by portal id. */
   terms: ReadonlyMap<string, readonly string[]>
+  /**
+   * The portals whose terms are things they only know about, read from a service outside (a
+   * product's or a person's name, #1184): a match on one alone is a hint, not a name.
+   */
+  weak?: ReadonlySet<string>
   /**
    * What the chat's last turn left for a follow-up, when it was under RECENT_MS ago: the portals
    * it named or used, or none (`[]`). Null when there was no such turn.
@@ -254,17 +262,44 @@ export function isQuoteOf(kept: string, quoted: string): boolean {
   return false
 }
 
-/** The portals a message names, in the plugins' order. */
+/**
+ * The portals a message names, in the plugins' order. A portal in `weak` (#1184) is named only by
+ * its own words: the owner's terms of it are things it knows about, not the portal itself.
+ */
 export function namedPortals(
   text: string,
   portals: readonly PortalInfo[],
   terms: ReadonlyMap<string, readonly string[]>,
+  weak: ReadonlySet<string> = new Set(),
 ): string[] {
   const message = words(text)
   return portals
     .filter(
       (p) =>
         ownTermsOf(p).some((t) => hasTerm(message, t)) ||
+        (!weak.has(p.id) &&
+          ownerTermsOf(terms.get(p.id) ?? []).some((t) => hasExactTerm(message, t))),
+    )
+    .map((p) => p.id)
+}
+
+/**
+ * The `weak` portals a message points at by one of their terms alone (#1184), such as a product's
+ * name that is also a food: a hint that loads the portal, never the only reason to leave the
+ * others out. In the plugins' order.
+ */
+export function hintedPortals(
+  text: string,
+  portals: readonly PortalInfo[],
+  terms: ReadonlyMap<string, readonly string[]>,
+  weak: ReadonlySet<string>,
+): string[] {
+  const message = words(text)
+  return portals
+    .filter(
+      (p) =>
+        weak.has(p.id) &&
+        !ownTermsOf(p).some((t) => hasTerm(message, t)) &&
         ownerTermsOf(terms.get(p.id) ?? []).some((t) => hasExactTerm(message, t)),
     )
     .map((p) => p.id)
@@ -276,7 +311,9 @@ export function namedPortals(
  */
 export async function touchedPortals(input: SelectInput): Promise<Selection> {
   const { portals } = input
-  const typed = namedPortals(input.text, portals, input.terms)
+  const weak = input.weak ?? new Set<string>()
+  const typed = namedPortals(input.text, portals, input.terms, weak)
+  const hinted = hintedPortals(input.text, portals, input.terms, weak)
   // A reply that names nothing ("turn it off") takes the names of the message it quotes, unless
   // that names more than a few: then it's no guide, and the router gets both texts.
   const quoted =
@@ -289,14 +326,18 @@ export async function touchedPortals(input: SelectInput): Promise<Selection> {
   // only the Amazon its "buy" names.
   const from = portals.map((p) => p.id).filter((id) => input.quotedFrom?.includes(id) === true)
   const named = [...new Set([...from, ...fromWords])]
-  const pick = (ids: string[], reason: SelectReason, usd = 0): Selection => ({
+  // The chat's portals of the last ten minutes: its last turn's, and a portal's reply or alert.
+  const recent = portals.map((p) => p.id).filter((id) => input.recent?.includes(id) === true)
+  const inOrder = (ids: readonly string[]) =>
+    portals.map((p) => p.id).filter((id) => ids.includes(id))
+  const pick = (ids: string[], reason: SelectReason, usd = 0, best = ids): Selection => ({
     ids,
     all: false,
     reason,
-    named,
-    typed: typed.length,
+    named: [...new Set([...named, ...hinted])],
+    typed: typed.length + hinted.length,
     usd,
-    kept: keptOf(ids),
+    kept: keptOf(best),
   })
   /** Every portal, with the few the turn points at (`near`) kept loaded (ADR-0058). */
   const every = (reason: SelectReason, near: readonly string[] = [], usd = 0): Selection => ({
@@ -309,9 +350,19 @@ export async function touchedPortals(input: SelectInput): Promise<Selection> {
     kept: keptOf(near),
   })
   if (named.length > MAX_PORTALS) return every('many', named)
-  if (named.length > 0) return pick(named, 'named')
+  // The named portals, then a hint's, then the chat's recent ones, up to MAX_PORTALS (#1184): a
+  // tick sent right after a portal's reply keeps that portal, whatever else its words name.
+  if (named.length > 0) {
+    const best = keptOf(named, hinted, recent)
+    return pick(inOrder(best), 'named', 0, best)
+  }
+  // Only a hint ("oats" is also a product someone once ordered): that portal and the chat's
+  // recent ones, never that portal alone as if the message had named it.
+  if (hinted.length > 0) {
+    const best = keptOf(hinted, recent)
+    return pick(inOrder(best), 'hint', 0, best)
+  }
   if (input.recent !== null) {
-    const recent = portals.map((p) => p.id).filter((id) => input.recent?.includes(id) === true)
     // A follow-up to a turn that left nothing to go on ("yes" after every portal) gets them all.
     return recent.length === 0 || recent.length > MAX_PORTALS
       ? every('follow-up', recent)

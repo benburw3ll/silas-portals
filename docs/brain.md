@@ -28,11 +28,11 @@ All three end in `Assistant.ask()` in `assistant/assistant.ts`. It checks the da
 
 `touchedPortals()` in `assistant/select.ts` picks the portals a message is about, once, before the first round:
 
-1. **Named:** `namedPortals()` looks for each portal's name, id and keywords, through one typo ("ligfhts" is lights), and for terms from the owner's data, such as a room, matched exactly. A reply that names nothing takes the names in the message it quotes. A reply to a message chat memory still keeps (a portal's alert or reply under two hours old, or one of Silas's answers) also takes that message's portals first, whatever its own words name: `ChatMemory.quotedFrom()` finds it by the quote's first words (`isQuoteOf()`, no AI).
+1. **Named:** `namedPortals()` looks for each portal's name, id and keywords, through one typo ("ligfhts" is lights), and for terms from the owner's data, such as a room, matched exactly. A term of a portal that reads an outside service (a product's name) is only a hint (ADR-0063). The chat's portals of the last 10 minutes join what a message names. A reply takes the portals of the message it quotes (`ChatMemory.quotedFrom()`, no AI).
 2. **A follow-up:** naming none within 10 minutes of the last turn keeps that turn's portals.
 3. **The router:** only a message with neither gets one small call to the cheapest model (`aiRouter()`), under the AI caps.
 
-Every doubt sends all portals, such as more than four named, four or fewer on, `/think`, or a router that failed or picked more than half. A missing tool costs more than a few extra ones. Such a turn keeps core's tools and up to four portals' loaded and sends the rest deferred behind the API's tool search (`sentTools()` in `assistant/prompt.ts`, ADR-0058). A desktop prompt turn takes every portal with a tool that changes something (`planPortals()`), with no router call.
+Every doubt sends all portals (more than four named, `/think`, a router that failed). Every turn loads core's tools and up to four portals' and sends the rest deferred behind the API's tool search (`sentTools()` in `assistant/prompt.ts`, ADR-0058, ADR-0063), so no portal is out of reach. A desktop prompt turn takes every portal with a tool that changes something (`planPortals()`), with no router call.
 
 ## 3. Picking the model
 
@@ -67,13 +67,13 @@ A tool is a portal's action, run through `PluginHost.call()` in `plugins/host.ts
 
 A tool's `may` comes from the portal master (`mayOf()` in `masters/masters.ts`). `never` isn't offered. `ask` runs in a turn the owner started, and the master's text tells Silas to wait for an OK unless the message asked for it. `auto` runs. A change a portal ships as `auto` reads as `ask` until the owner makes it `auto`.
 
-Some changes are held: Claude gets "held" and why, and the change waits for the owner.
+Some changes are held: Claude gets "held" and why.
 
 - **A late message** (Telegram, over 5 minutes old): every change waits for a Run button.
 - **A turn Silas starts on his own:** its `ask` changes wait for Run. Nothing starts one yet.
 - **A turn that plans:** every change waits on the list.
-- **A turn that read text the owner didn't type** (a voice note, a quote or forward, a photo, an outside service's result; `assistant/outside.ts`): every change waits for Run, and the typed messages of the next ten minutes run only what they name (ADR-0059, ADR-0061).
-- **A plain Telegram message:** its first change runs, and each later one of the same kind on what the owner's words name ("tick A, B and C"); any other waits on a list.
+- **A turn that read text the owner didn't type** (a voice note, a quote, a photo, an outside service's result; `assistant/outside.ts`): every change waits for Run, and the next ten minutes' typed messages run only what they name (ADR-0059, ADR-0061).
+- **A plain Telegram message:** its first change runs, and up to 20 of the same kind (ADR-0062); a risky one only when named; any other waits on a list.
 
 An answer that promises to check later (`promisesLater()`) goes back once to check now. A turn stopped by a cap or a time limit answers with what its tools already did.
 
