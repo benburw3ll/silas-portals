@@ -35,6 +35,7 @@ import type { AiStreamListener } from '../ai/client.ts'
 import { TOOL_SEARCH_NAMES, type AiService } from '../ai/service.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
+import { toolInput } from '../plugins/tools.ts'
 import type { AssistantPrompt } from './assistant.ts'
 import {
   handOverChatPhoto,
@@ -487,16 +488,22 @@ export async function runTurn(
     }
   }
 
-  const runTool = async (call: Anthropic.ToolUseBlock): Promise<Anthropic.ToolResultBlockParam> => {
-    used.push(call.name)
+  const runTool = async (
+    block: Anthropic.ToolUseBlock,
+  ): Promise<Anthropic.ToolResultBlockParam> => {
+    used.push(block.name)
     const t0 = performance.now()
-    const tool = offered.get(call.name)
+    const tool = offered.get(block.name)
     /** What Claude gets: the output, a hold, or one of the tool error shapes (#206). */
     let result: unknown
     let failed: boolean
     let photo: HandedOver | null = null
     let kept = false
     const impl = tool === undefined ? undefined : deps.host.action(tool.action)
+    // A strict tool writes null for a field it leaves out (tools.ts `orderSafe`): dropped here,
+    // before anything reads the input, so the action, a hold and a list all see it left out.
+    const call =
+      impl === undefined ? block : { ...block, input: toolInput(impl.contract, block.input) }
     // A call that only reads (#989): a read action, or the list of a tool that also writes.
     const reads = impl !== undefined && onlyReads(impl.contract, call.input)
     // A turn that read outside text holds every write (#306), and so does an old message (#86),

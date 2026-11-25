@@ -53,8 +53,10 @@ export interface ToolLoad {
 
 /**
  * The characters one tool takes on the wire: its name, description and input schema as the
- * request's JSON carries them. `strict` is left out, so a tool weighs the same wherever it sits
- * in the list (strict mode goes to the first tools that fit, prompt.ts `claudeTools`).
+ * request's JSON carries them, without the `strict` flag. Strict mode goes to the first tools
+ * that fit (prompt.ts `claudeTools`), and a strict tool with two or more optional fields carries
+ * a slightly longer schema (tools.ts `orderSafe`), so such a tool weighs a little more where it
+ * is strict.
  */
 export const toolChars = (tool: Anthropic.Tool): number =>
   JSON.stringify({

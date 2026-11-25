@@ -366,18 +366,11 @@ describe('claudeTools', () => {
   })
 
   it('keeps strict tools within 24 optional and 16 union-typed parameters in all', () => {
-    // Each takes 5 optional fields, 2 of them nullable (unions): 4 fit the optional budget.
+    // Each has 5 objects with one optional field (a strict tool's most per object,
+    // tool-order.test.ts): 4 fit the optional budget.
+    const part = z.object({ v: z.string().optional() })
     const optional = (i: number) =>
-      lampAction(
-        `opt_${String(i)}`,
-        z.object({
-          a: z.string().optional(),
-          b: z.number().optional(),
-          c: z.boolean().optional(),
-          d: z.string().nullable().optional(),
-          e: z.number().nullable().optional(),
-        }),
-      )
+      lampAction(`opt_${String(i)}`, z.object({ a: part, b: part, c: part, d: part, e: part }))
     // Each has 2 required nullable fields: unions without optionals.
     const nullable = (i: number) =>
       lampAction(
@@ -386,7 +379,7 @@ describe('claudeTools', () => {
       )
     const actions = [
       ...Array.from({ length: 6 }, (_, i) => optional(i)),
-      ...Array.from({ length: 6 }, (_, i) => nullable(i)),
+      ...Array.from({ length: 10 }, (_, i) => nullable(i)),
     ]
     const groups = toolGroups({
       plugins: [lampPlugin(actions)],
@@ -404,13 +397,13 @@ describe('claudeTools', () => {
     )
     expect(total.optional).toBeLessThanOrEqual(MAX_STRICT_OPTIONAL)
     expect(total.unions).toBeLessThanOrEqual(MAX_STRICT_UNIONS)
-    expect(strictCost(toolsByName(tools, 'lamp_opt_0'))).toEqual({ optional: 5, unions: 2 })
-    // 4 optional tools (20 optional, 8 unions), then 4 nullable ones (8 more unions).
+    expect(strictCost(toolsByName(tools, 'lamp_opt_0'))).toEqual({ optional: 5, unions: 0 })
+    // 4 optional tools (20 optional), then 8 nullable ones (16 unions).
     expect(strict.map((t) => t.name)).toEqual([
       ...[0, 1, 2, 3].map((i) => `lamp_opt_${String(i)}`),
-      ...[0, 1, 2, 3].map((i) => `lamp_null_${String(i)}`),
+      ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `lamp_null_${String(i)}`),
     ])
-    expect(tools).toHaveLength(12)
+    expect(tools).toHaveLength(16)
   })
 })
 

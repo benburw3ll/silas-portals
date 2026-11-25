@@ -14,7 +14,7 @@ import {
 } from '@silas/sdk'
 import { ownerSection } from '../ai/service.ts'
 import { mayOf, type MasterValues } from '../masters/masters.ts'
-import { toClaudeTool, toolName } from '../plugins/tools.ts'
+import { toClaudeTool, toolName, toStrictTool } from '../plugins/tools.ts'
 import { ago, clockTime, dayKey } from '../time.ts'
 import { planLine, type Plan } from '../confirm/plan.ts'
 import { clean, RAN_HEAD, withSent } from './notes.ts'
@@ -579,8 +579,12 @@ export function strictCost(schema: unknown): { optional: number; unions: number 
 /**
  * The Claude tools for the switched-on actions, in prompt order. Strict mode only guarantees
  * schema-valid input, so it goes to the tools that take input, as many as fit the API's limits
- * on strict tools (MAX_STRICT_*); the rest are sent as plain tools. The plugin host re-checks
- * every input with zod either way. A `deferred` group's tools (ADR-0058) carry `defer_loading`
+ * on strict tools (MAX_STRICT_*); the rest are sent as plain tools. A strict tool carries its
+ * schema with the optional-field order trap closed (tools.ts `toStrictTool`: at most one optional
+ * field per object, the others required, some taking null), and the limits count that schema; a
+ * tool whose trap can't be closed is never strict. A plain tool keeps the contract's own fields:
+ * nothing forces an order on it. The plugin host re-checks every input with zod either way.
+ * A `deferred` group's tools (ADR-0058) carry `defer_loading`
  * and never get strict mode: on the real model the API refused a list with strict deferred tools
  * ("the compiled grammar is too large", 2026-11-22), and took the same list with strict mode on
  * its loaded tools only. With no group deferred this is the list as it always was.
@@ -592,35 +596,30 @@ export function claudeTools(
   const later = new Set(
     groups.filter((g) => g.deferred === true).flatMap((g) => g.tools.map((t) => t.tool)),
   )
-  const tools = offeredTools(groups).flatMap((t) => {
+  const contracts = offeredTools(groups).flatMap((t) => {
     const a = action(t.action)
-    return a === undefined ? [] : [toClaudeTool(a.contract)]
+    return a === undefined ? [] : [a.contract]
   })
   let strict = 0
   let optional = 0
   let unions = 0
-  const strictTools = new Set<string>()
-  for (const tool of tools.filter((t) => !later.has(t.name))) {
-    const takesInput = Object.keys(tool.input_schema.properties ?? {}).length > 0
-    const cost = strictCost(tool.input_schema)
+  return contracts.map((contract): Anthropic.Tool => {
+    const plain = toClaudeTool(contract)
+    if (later.has(plain.name)) return { ...plain, defer_loading: true }
+    const takesInput = Object.keys(plain.input_schema.properties ?? {}).length > 0
+    const safe = takesInput && strict < MAX_STRICT_TOOLS ? toStrictTool(contract) : null
+    if (safe === null) return plain
+    const cost = strictCost(safe.input_schema)
     if (
-      takesInput &&
-      strict < MAX_STRICT_TOOLS &&
-      optional + cost.optional <= MAX_STRICT_OPTIONAL &&
-      unions + cost.unions <= MAX_STRICT_UNIONS
+      optional + cost.optional > MAX_STRICT_OPTIONAL ||
+      unions + cost.unions > MAX_STRICT_UNIONS
     ) {
-      strict++
-      optional += cost.optional
-      unions += cost.unions
-      strictTools.add(tool.name)
+      return plain
     }
-  }
-  return tools.map((tool): Anthropic.Tool => {
-    const { name, description, input_schema } = tool
-    const sent = strictTools.has(name)
-      ? tool
-      : { name, ...(description === undefined ? {} : { description }), input_schema }
-    return later.has(name) ? { ...sent, defer_loading: true } : sent
+    strict++
+    optional += cost.optional
+    unions += cost.unions
+    return safe
   })
 }
 
