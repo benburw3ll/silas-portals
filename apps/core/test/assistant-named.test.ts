@@ -1,7 +1,8 @@
 // ADR-0056: whether the owner's own words name a call's input, so a plain Telegram message runs a
 // later change of the same action on what it names. Invented foods only.
 import { describe, expect, it } from 'vitest'
-import { callShape, namedBy } from '../src/assistant/named.ts'
+import { z } from 'zod'
+import { callShape, deletesByOp, namedBy, switchKeys } from '../src/assistant/named.ts'
 
 const by = (message: string, input: unknown) => namedBy(message, input)
 
@@ -55,5 +56,27 @@ describe('namedBy (ADR-0056)', () => {
     expect(by('a food', { item: 'Food A' })).toBe(false)
     expect(by('end the day', {})).toBe(false)
     expect(by('tick Food A', { item: 'Food A', note: 'after the gym' })).toBe(false)
+  })
+})
+
+describe('more of the same kind (#1183)', () => {
+  it('keeps a switch in the shape, so a switch the other way is another kind', () => {
+    const input = z.object({
+      target: z.string(),
+      power: z.enum(['on', 'off']),
+      changes: z.array(z.object({ op: z.literal('set'), mode: z.enum(['a', 'b']) })).optional(),
+    })
+    const switches = switchKeys(input) ?? new Set<string>()
+    expect([...switches].sort()).toEqual(['mode', 'op', 'power'])
+    const on = callShape('lamps.set', { target: 'Kitchen', power: 'on' }, switches)
+    expect(callShape('lamps.set', { target: 'Hall', power: 'on' }, switches)).toBe(on)
+    expect(callShape('lamps.set', { target: 'all', power: 'off' }, switches)).not.toBe(on)
+  })
+
+  it('counts a call as deleting when one of its ops starts with a deleting word', () => {
+    expect(deletesByOp({ changes: [{ op: 'remove_item', item: 'Rice' }] })).toBe(true)
+    expect(deletesByOp({ changes: [{ op: 'set_optional', item: 'Rice' }] })).toBe(false)
+    // Only an op's value counts: a food called "Remove me" deletes nothing.
+    expect(deletesByOp({ item: 'Remove me' })).toBe(false)
   })
 })

@@ -2,6 +2,8 @@
 // later change of an action that already ran when the message names what it changes ("tick Food
 // A, Food B and Food C"). Deterministic and with no AI, and it fails towards holding: a call
 // whose input holds anything the message doesn't say is held, as ADR-0050 holds it.
+import { ACTION_RISK_WORDS } from '@silas/sdk'
+import { z } from 'zod'
 import { inputValues } from '../confirm/plan.ts'
 import { hasExactTerm, words } from './select.ts'
 
@@ -54,25 +56,94 @@ function named(message: string, said: readonly string[], value: string): boolean
 /**
  * A call's shape (ADR-0056): its fields, ops and switches, with every text and number blanked. A
  * later call runs by name only when a call of the same shape ran first, so "make A and B optional"
- * never lets a remove of B, or a switch the other way, through.
+ * never lets a remove of B, or a switch the other way, through. A string whose field takes one of
+ * a few fixed values (`switches`: an enum such as `power: 'on' | 'off'`) is a switch and kept.
  */
-function shape(value: unknown, key = ''): unknown {
-  if (typeof value === 'string') return key === 'op' ? value : ''
+function shape(value: unknown, switches: ReadonlySet<string>, key = ''): unknown {
+  if (typeof value === 'string') return key === 'op' || switches.has(key) ? value : ''
   if (typeof value === 'number') return 0
-  if (Array.isArray(value)) return value.map((v) => shape(v))
+  if (Array.isArray(value)) return value.map((v) => shape(v, switches, key))
   if (typeof value === 'object' && value !== null) {
     return Object.fromEntries(
       Object.entries(value)
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([k, v]) => [k, shape(v, k)]),
+        .map(([k, v]) => [k, shape(v, switches, k)]),
     )
   }
   return value
 }
 
+/**
+ * The fields of an input schema whose strings are switches (#1183): an enum or a constant, at any
+ * depth. Null when the schema can't be read that way: then nothing runs as more of the same.
+ */
+export function switchKeys(schema: z.ZodType): ReadonlySet<string> | null {
+  if (SWITCHES.has(schema)) return SWITCHES.get(schema) ?? null
+  const keys = readSwitches(schema)
+  SWITCHES.set(schema, keys)
+  return keys
+}
+
+/** Each contract's switches, read once. */
+const SWITCHES = new WeakMap<z.ZodType, ReadonlySet<string> | null>()
+
+function readSwitches(schema: z.ZodType): ReadonlySet<string> | null {
+  let json: unknown
+  try {
+    json = z.toJSONSchema(schema, { io: 'input', reused: 'inline', unrepresentable: 'any' })
+  } catch {
+    return null
+  }
+  const keys = new Set<string>()
+  const fixed = (s: unknown): boolean => {
+    if (typeof s !== 'object' || s === null) return false
+    const o = s as Record<string, unknown>
+    if ('enum' in o || 'const' in o) return true
+    const alts = [o.anyOf, o.oneOf].find(Array.isArray) as unknown[] | undefined
+    return alts?.some(fixed) === true
+  }
+  const walk = (s: unknown): void => {
+    if (typeof s !== 'object' || s === null) return
+    if (Array.isArray(s)) {
+      s.forEach(walk)
+      return
+    }
+    const o = s as Record<string, unknown>
+    const props = o.properties
+    if (typeof props === 'object' && props !== null) {
+      for (const [k, v] of Object.entries(props)) {
+        if (fixed(v) || fixed((v as Record<string, unknown>).items)) keys.add(k)
+      }
+    }
+    for (const v of Object.values(o)) walk(v)
+  }
+  walk(json)
+  return keys
+}
+
 /** The action and the shape of its input, as one key: what "the same kind of change" means. */
-export const callShape = (action: string, input: unknown): string =>
-  `${action}\n${JSON.stringify(shape(input))}`
+export const callShape = (
+  action: string,
+  input: unknown,
+  switches: ReadonlySet<string> = new Set(),
+): string => `${action}\n${JSON.stringify(shape(input, switches))}`
+
+/**
+ * Whether a call deletes through one of its ops (#1183): an op whose name starts with a deleting
+ * word ("remove_item"), as `pnpm check` asks of an action's own name. Such a call is risky even
+ * when its action has no `risk`.
+ */
+export function deletesByOp(input: unknown, key = ''): boolean {
+  if (typeof input === 'string') {
+    const op = input.toLowerCase()
+    return key === 'op' && ACTION_RISK_WORDS.some((w) => op.startsWith(w))
+  }
+  if (Array.isArray(input)) return input.some((v) => deletesByOp(v, key))
+  if (typeof input === 'object' && input !== null) {
+    return Object.entries(input).some(([k, v]) => deletesByOp(v, k))
+  }
+  return false
+}
 
 /**
  * Whether the owner's words of this message, as typed, name every text and number of a call's

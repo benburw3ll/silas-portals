@@ -811,7 +811,14 @@ export class Assistant {
     // The chat's memory has a turn that read text the owner didn't type (#306) from under
     // RECENT_MS ago (ADR-0061): this turn runs at once only the changes its own words name, as
     // ADR-0056 has it for a later change. Later than that, a typed message is a typed message.
-    const afterOutside = await this.#memory.holdsOutside(channel, chat, at, RECENT_MS)
+    // Timed from the outside turn's start, so the window adds the longest a turn may run: the owner
+    // always has the full ten minutes after its answer.
+    const afterOutside = await this.#memory.holdsOutside(
+      channel,
+      chat,
+      at,
+      RECENT_MS + settings.limits.turnSeconds * 1000,
+    )
     // What the last answer's tools did, and what Silas sent outside a turn (#208): before the
     // message that followed them, or this one's.
     const { history, before: noted } = withNotes(
@@ -876,7 +883,7 @@ export class Assistant {
             : null,
       // A plain Telegram message runs its first change, and each later one of the same action on
       // what its words name; it holds the rest (ADR-0050, ADR-0056). The count and the actions
-      // that ran are shared with a retry, so the second try never runs an unnamed second change.
+      // that ran are shared with a retry, so the second try runs no more than the first could have.
       // After an outside turn in the chat's memory (#306) the first change must be named too, on
       // every door; a turn Silas started has no words of the owner's, so it names nothing.
       holdAfter: afterOutside

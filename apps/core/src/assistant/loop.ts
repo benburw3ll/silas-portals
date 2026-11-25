@@ -44,7 +44,7 @@ import {
 } from './chat-photo.ts'
 import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.ts'
 import type { Remembered } from './memory.ts'
-import { callShape, namedBy } from './named.ts'
+import { callShape, deletesByOp, namedBy, switchKeys } from './named.ts'
 import { OUTSIDE_HOLD, PHOTO_CLOSE, PHOTO_OPEN, wrapOutside } from './outside.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
 import { AUTOMATION_CHANGE_KIND, changesAutomation } from './automation-change.ts'
@@ -538,17 +538,25 @@ export async function runTurn(
     ) {
       const text = holdAfter.text ?? ''
       const runs = holdAfter.runs ?? 0
+      // Its switches (an enum's value) are part of its kind, so a switch the other way is another.
+      const switches = impl === undefined ? null : switchKeys(impl.contract.input)
+      const kind = callShape(tool.action, call.input, switches ?? new Set())
       if (holdAfter.left > 0 && (holdAfter.named !== true || namedBy(text, call.input))) {
         holdAfter.left--
         holdAfter.runs = runs + 1
         first = true
-        holdAfter.ran?.add(callShape(tool.action, call.input))
+        holdAfter.ran?.add(kind)
       } else if (
         runs < SAME_KIND_RUNS &&
-        holdAfter.ran?.has(callShape(tool.action, call.input)) === true &&
-        // A risky action (it deletes, moves money or holds a secret) and every change after a
-        // recent outside turn still run only what the words name, as ADR-0056 had it.
-        ((holdAfter.named !== true && impl !== undefined && impl.contract.risk === undefined) ||
+        holdAfter.ran?.has(kind) === true &&
+        // A risky action (it deletes, moves money or holds a secret, or an op of it deletes), one
+        // whose schema can't be read, and every change after a recent outside turn still run
+        // only what the words name, as ADR-0056 had it.
+        ((holdAfter.named !== true &&
+          impl !== undefined &&
+          switches !== null &&
+          impl.contract.risk === undefined &&
+          !deletesByOp(call.input)) ||
           namedBy(text, call.input))
       ) {
         // More of the change the owner asked for (ADR-0056, ADR-0062): it runs as the first did,

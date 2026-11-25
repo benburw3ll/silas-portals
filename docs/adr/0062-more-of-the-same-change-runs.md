@@ -11,9 +11,9 @@ ADR-0056 decision 1 ran a later change of a plain Telegram message when it was t
 
 ## Decision
 
-1. A later change of a plain Telegram message runs at once when it is the same action, with the same fields, op and switches, as a change that already ran in this turn. Its words need not be in the message.
+1. A later change of a plain Telegram message runs at once when it is the same action, with the same fields, op and switches, as a change that already ran in this turn. Its words need not be in the message. A switch is a boolean, or a string field the contract limits to fixed values (an enum, read from its JSON Schema): `power: "off"` after `power: "on"` is another kind. A contract whose schema can't be read runs nothing this way.
 2. At most 20 changes run that way in one turn, the first included (`SAME_KIND_RUNS`); the rest wait in the list.
-3. Still held unless the message names its input: a later change of an action with a `risk` (it deletes, moves money or handles a secret).
+3. Still held unless the message names its input: a later change of an action with a `risk` (it deletes, moves money or handles a secret), or one with an op that deletes (`remove_item`: an op starting with one of `ACTION_RISK_WORDS`).
 4. Still held, as before: a change of a different action or op, a switch the other way, every change of `/hold`, of a late message and of an outside turn (0059 decision 3), and `never`.
 5. After a recent outside turn (0061) every change, the first included, keeps the naming test.
 6. The answer lists each change that ran, one line per change.

@@ -92,6 +92,12 @@ describe('the hold lasts the follow-up to an outside turn, not the day (#1181)',
     vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-03-02T08:00:00Z') })
     return { wait: (ms: number) => vi.setSystemTime(Date.now() + ms) }
   }
+  /**
+   * The window is timed from the outside turn's start and adds the longest a turn may run: the
+   * shortest limit, so 11 minutes is past it (10 min 15 s).
+   */
+  const quick = (d: Awaited<ReturnType<typeof door>>) =>
+    d.t.assistant.store.update({ limits: { asksPerDay: 50, memoryTurns: 6, turnSeconds: 15 } })
   afterEach(() => vi.useRealTimers())
 
   it('runs a typed change 11 minutes after the outside turn as a typed message does', async () => {
@@ -99,6 +105,7 @@ describe('the hold lasts the follow-up to an outside turn, not the day (#1181)',
     const d = await door(script(...noteTurn, { content: [lightsOff()] }, { text: 'Done.' }), {
       plans: true,
     })
+    await quick(d)
     await d.say('turn off every light')
     c.wait(11 * MIN)
     await d.type('yes')
@@ -131,6 +138,7 @@ describe('the hold lasts the follow-up to an outside turn, not the day (#1181)',
       ),
       { plans: true },
     )
+    await quick(d)
     await d.say('turn off every light')
     c.wait(11 * MIN)
     await d.type('are the lights on?')

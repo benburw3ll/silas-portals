@@ -11,7 +11,7 @@ ADR-0059 decision 6 held a typed message's unnamed changes "while an outside tur
 
 ## Decision
 
-1. A typed message follows an outside turn when the chat's memory keeps one stamped under `RECENT_MS` (ten minutes, the follow-up window `select.ts` uses everywhere) before it. Only then does 0059 decision 6 apply: the first change must be named too.
+1. A typed message follows an outside turn when the chat's memory keeps one stamped under `RECENT_MS` (ten minutes, the follow-up window `select.ts` uses everywhere) before it, plus the longest a turn may run (`limits.turnSeconds`): the turn is stamped when it starts, so the owner always has ten minutes after its answer. Only then does 0059 decision 6 apply: the first change must be named too.
 2. Past ten minutes a typed message behaves as ADR-0056 says, though the outside turn is still in memory.
 3. Decision 7 follows: an answer Silas writes more than ten minutes after an outside turn is a clean answer, and a reply to it runs as a typed message does.
 4. An outside turn stamped after the message (the clock went back) counts as recent: a clock change never lifts the hold early.
