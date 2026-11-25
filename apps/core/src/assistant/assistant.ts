@@ -401,6 +401,24 @@ export class Assistant {
    * one tool loaded beside the search tool, so with none of core's own on and nothing kept, the
    * first portal stays loaded.
    */
+  /**
+   * Whether a turn that picked some portals sends the rest deferred (#1184): a plain selection
+   * that isn't every portal or a plan turn's, where tool search is on.
+   */
+  #reaches(picked: Selection | null): boolean {
+    return picked !== null && !picked.all && picked.reason !== 'plan' && this.#toolSearch
+  }
+
+  /**
+   * Every portal with tools but the picked ones (#1184), to send deferred. One stays loaded when
+   * nothing else would be: the search tool needs a loaded tool beside it.
+   */
+  #others(groups: readonly ToolGroup[], picked: readonly string[]): ReadonlySet<string> {
+    const carried = groups.filter((g) => offeredTools([g]).length > 0)
+    const rest = carried.filter((g) => g.key !== ASSISTANT_PLUGIN && !picked.includes(g.key))
+    return new Set((rest.length < carried.length ? rest : rest.slice(1)).map((g) => g.key))
+  }
+
   #beyond(
     groups: readonly ToolGroup[],
     attached: ReadonlySet<string> | null,
@@ -481,7 +499,10 @@ export class Assistant {
     /** A plan turn (ADR-0050): it alone carries the tool that changes the waiting list. */
     plan = false,
   ): AssistantPrompt {
-    const attached = picked === null || picked.all ? null : new Set(picked.ids)
+    // A turn that loads only some portals sends every other one deferred (#1184): nothing is ever
+    // out of reach. Where tool search is off it carries its picked portals only, as before.
+    const reach = this.#reaches(picked)
+    const attached = picked === null || picked.all || reach ? null : new Set(picked.ids)
     const focus = planFocus(picked)
     const ready = withStatuses(this.#groups(settings, plan), statuses)
     const carried = (g: ToolGroup): ToolGroup =>
@@ -492,9 +513,11 @@ export class Assistant {
         ? g
         : this.#writesOnly(g)
     const wide = picked === null || picked.all || picked.reason === 'plan'
-    const beyond = wide
-      ? this.#beyond(ready.map(carried), attached, picked?.kept ?? [])
-      : new Set<string>()
+    const beyond = reach
+      ? this.#others(ready.map(carried), picked?.ids ?? [])
+      : wide
+        ? this.#beyond(ready.map(carried), attached, picked?.kept ?? [])
+        : new Set<string>()
     const all = ready.map((g) =>
       !beyond.has(g.key)
         ? carried(g)
@@ -503,7 +526,11 @@ export class Assistant {
           : this.#readsOnly(g),
     )
     // In the picked order: the plugins' own, but for a plan turn that puts the named ones first.
-    const at = (key: string) => (picked === null || picked.all ? -1 : picked.ids.indexOf(key))
+    // A reaching turn's deferred portals come after its picked ones.
+    const at = (key: string) => {
+      const i = picked === null || picked.all ? -1 : picked.ids.indexOf(key)
+      return reach && i < 0 ? MAX_PORTALS : i
+    }
     const groups = all
       .filter((g) => isAttached(g.key, attached))
       .map((g, i) => ({ g, i, k: g.key === ASSISTANT_PLUGIN ? Infinity : at(g.key) }))
@@ -517,7 +544,7 @@ export class Assistant {
         settings,
         this.#profile(),
         attached,
-        this.#masterTexts(all, focus ?? attached, focus !== null),
+        this.#masterTexts(all, focus ?? (reach ? new Set(picked?.ids) : attached), focus !== null),
       ),
       tools,
       counts: toolCounts(groups, tools),
@@ -577,6 +604,13 @@ export class Assistant {
       quotedFrom,
       portals,
       terms: await this.#terms.get(),
+      // A portal that reads an outside service knows about things (a store's products, imported
+      // contacts): its terms hint at it, never name it alone (#1184).
+      weak: new Set(
+        this.#host.registry.plugins
+          .filter((p) => p.actions.some((a) => a.contract.outside === true))
+          .map((p) => p.manifest.id),
+      ),
       recent: await this.#memory.followUp(channel, chat, at, RECENT_MS),
       think: opts.think === true,
       // #141 (low-budget mode) isn't built yet: off.
@@ -774,9 +808,17 @@ export class Assistant {
             sent.photo = true
             await album(photos)
           }
-    // The chat still remembers a turn that read text the owner didn't type (#306): this turn runs
-    // at once only the changes its own words name, as ADR-0056 has it for a later change.
-    const afterOutside = await this.#memory.holdsOutside(channel, chat)
+    // The chat's memory has a turn that read text the owner didn't type (#306) from under
+    // RECENT_MS ago (ADR-0061): this turn runs at once only the changes its own words name, as
+    // ADR-0056 has it for a later change. Later than that, a typed message is a typed message.
+    // Timed from the outside turn's start, so the window adds the longest a turn may run: the owner
+    // always has the full ten minutes after its answer.
+    const afterOutside = await this.#memory.holdsOutside(
+      channel,
+      chat,
+      at,
+      RECENT_MS + settings.limits.turnSeconds * 1000,
+    )
     // What the last answer's tools did, and what Silas sent outside a turn (#208): before the
     // message that followed them, or this one's.
     const { history, before: noted } = withNotes(
@@ -841,19 +883,19 @@ export class Assistant {
             : null,
       // A plain Telegram message runs its first change, and each later one of the same action on
       // what its words name; it holds the rest (ADR-0050, ADR-0056). The count and the actions
-      // that ran are shared with a retry, so the second try never runs an unnamed second change.
+      // that ran are shared with a retry, so the second try runs no more than the first could have.
       // After an outside turn in the chat's memory (#306) the first change must be named too, on
       // every door; a turn Silas started has no words of the owner's, so it names nothing.
       holdAfter: afterOutside
         ? {
             left: 1,
             reason: MEMORY_HOLD,
-            words: opts.started === true ? [] : words(text),
+            text: opts.started === true ? '' : text,
             ran: new Set<string>(),
             named: true,
           }
         : second
-          ? { left: 1, reason: secondReason(), words: words(text), ran: new Set<string>() }
+          ? { left: 1, reason: secondReason(), text, ran: new Set<string>() }
           : null,
       // Silas's change to the waiting list is answered here, for this chat only.
       inTurn:
@@ -1020,7 +1062,9 @@ ${result.text}`,
     settings: AssistantSettings,
     statuses: ReadonlyMap<string, PortalStatus>,
   ): PortalInfo[] {
-    if (picked.all || (result.stop !== 'answered' && result.stop !== 'cut-short')) return []
+    // Every portal is on a reaching turn's message (#1184), deferred or loaded.
+    if (picked.all || this.#reaches(picked)) return []
+    if (result.stop !== 'answered' && result.stop !== 'cut-short') return []
     // Only an answer that says it couldn't: a coach's answer names other portals all the time.
     if (!CANT.test(result.text)) return []
     const said = words(result.text)

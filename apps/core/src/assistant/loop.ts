@@ -44,7 +44,7 @@ import {
 } from './chat-photo.ts'
 import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.ts'
 import type { Remembered } from './memory.ts'
-import { callShape, namedBy } from './named.ts'
+import { callShape, deletesByOp, namedBy, switchKeys } from './named.ts'
 import { OUTSIDE_HOLD, PHOTO_CLOSE, PHOTO_OPEN, wrapOutside } from './outside.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
 import { AUTOMATION_CHANGE_KIND, changesAutomation } from './automation-change.ts'
@@ -194,26 +194,29 @@ export interface TurnInput {
   hold?: string | null
   /**
    * A plain Telegram message (ADR-0050, ADR-0056): the first `left` changes run as ever, and so
-   * does a later change shaped as one that already ran when the owner's `words` name its input
+   * does a later change shaped as one that already ran when the owner's `text` names its input
    * (named.ts). Every other later one is held with `reason`, as a plan turn holds them. The object
    * is the caller's, `ran` with it, so a retry of the turn goes on where the first try stopped.
    */
   holdAfter?: {
     left: number
     reason: string
-    /** The owner's own words of this message (select.ts `words`); none: nothing runs by name. */
-    words?: readonly string[] | null
+    /** The owner's own words of this message, as typed; none: nothing runs by name. */
+    text?: string | null
     /**
      * The calls that ran this turn, by their shape (named.ts `callShape`): only a later call of
      * the same shape runs by name, never another op or a switch the other way.
      */
     ran?: Set<string>
     /**
-     * The chat's memory still holds a turn that read outside text (#306): the first change runs
-     * only when the owner's `words` name its input too, by the same rule as a later one
-     * (named.ts `namedBy`).
+     * The chat's memory holds a turn under ten minutes old that read outside text (#306,
+     * ADR-0061): every change, the first included, runs only when the owner's `text` names its
+     * input (named.ts `namedBy`). Without it a later change of the same shape runs unnamed
+     * (ADR-0062), unless its action has a `risk`: then the text must name it.
      */
     named?: boolean
+    /** How many changes ran by this rule so far, the first included: at most SAME_KIND_RUNS. */
+    runs?: number
   } | null
   /**
    * Tools the turn answers itself, by action name (ADR-0050: `assistant.planEdit`, which changes
@@ -232,6 +235,12 @@ export interface TurnInput {
    */
   onProgress?: ProgressListener | null
 }
+
+/**
+ * How many changes of one kind a plain Telegram message runs at once (ADR-0062): its first and
+ * more of the same shape. Past it the rest wait in the list.
+ */
+export const SAME_KIND_RUNS = 20
 
 /** What Claude gets in place of an `ask` call's result in a turn Silas started (ADR-0025). */
 export const STARTED_HOLD =
@@ -510,11 +519,12 @@ export async function runTurn(
     let readOutside = false
     // Answered by the turn itself, never by the plugin host (ADR-0050).
     const own = tool === undefined ? undefined : input.inTurn?.get(tool.action)
-    // The first change of a plain message runs, and so does a later one of the same action on
-    // what the owner's words name; any other later one is held (ADR-0050, ADR-0056). Decided
-    // before the first await, so parallel calls are counted in the order Claude asked. A call the
-    // action would refuse for its input counts as none: it never runs. While the chat's memory
-    // holds an outside turn (`named`, #306), the first change must be named by the words too.
+    // The first change of a plain message runs, and so do later ones of the same action in the
+    // same shape, up to SAME_KIND_RUNS in all; any other later one is held (ADR-0050, ADR-0056,
+    // ADR-0062). Decided before the first await, so parallel calls are counted in the order
+    // Claude asked. A call the action would refuse for its input counts as none: it never runs.
+    // While the chat's memory holds a recent outside turn (`named`, #306), every change must be
+    // named by the words, the first too.
     let first = false
     if (
       holdAfter !== null &&
@@ -526,18 +536,32 @@ export async function runTurn(
       !(input.started === true && ownerAskedOnly(tool.action, call.input)) &&
       (impl?.contract.input.safeParse(call.input).success ?? true)
     ) {
-      if (
-        holdAfter.left > 0 &&
-        (holdAfter.named !== true || namedBy(holdAfter.words ?? [], call.input))
-      ) {
+      const text = holdAfter.text ?? ''
+      const runs = holdAfter.runs ?? 0
+      // Its switches (an enum's value) are part of its kind, so a switch the other way is another.
+      const switches = impl === undefined ? null : switchKeys(impl.contract.input)
+      const kind = callShape(tool.action, call.input, switches ?? new Set())
+      if (holdAfter.left > 0 && (holdAfter.named !== true || namedBy(text, call.input))) {
         holdAfter.left--
+        holdAfter.runs = runs + 1
         first = true
-        holdAfter.ran?.add(callShape(tool.action, call.input))
+        holdAfter.ran?.add(kind)
       } else if (
-        holdAfter.ran?.has(callShape(tool.action, call.input)) === true &&
-        namedBy(holdAfter.words ?? [], call.input)
+        runs < SAME_KIND_RUNS &&
+        holdAfter.ran?.has(kind) === true &&
+        // A risky action (it deletes, moves money or holds a secret, or an op of it deletes), one
+        // whose schema can't be read, and every change after a recent outside turn still run
+        // only what the words name, as ADR-0056 had it.
+        ((holdAfter.named !== true &&
+          impl !== undefined &&
+          switches !== null &&
+          impl.contract.risk === undefined &&
+          !deletesByOp(call.input)) ||
+          namedBy(text, call.input))
       ) {
-        // Named by the owner (ADR-0056): it runs as the first did, and a list shows it as done.
+        // More of the change the owner asked for (ADR-0056, ADR-0062): it runs as the first did,
+        // and a list shows it as done.
+        holdAfter.runs = runs + 1
         first = true
       } else {
         why = holdAfter.reason
@@ -621,7 +645,7 @@ export async function runTurn(
           // holds some and the owner's words don't name this change.
           const marked =
             why === OUTSIDE_HOLD ||
-            (holdAfter?.named === true && !namedBy(holdAfter.words ?? [], call.input))
+            (holdAfter?.named === true && !namedBy(holdAfter.text ?? '', call.input))
           held.push({
             tool: call.name,
             action: tool.action,

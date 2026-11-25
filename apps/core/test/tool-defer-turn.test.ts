@@ -472,13 +472,13 @@ describe('an every-portal turn defers what it does not point at (ADR-0058)', () 
   })
 })
 
-describe('a message that names its portals is unchanged (ADR-0058)', () => {
-  it('sends the tool list it always sent: no search tool, nothing deferred', async () => {
+describe('a message that names its portals reaches the rest by search (#1184)', () => {
+  it('loads the named portal whole and sends every other one deferred, none in full', async () => {
     const t = await testApp({ plugins: GADGETS })
     const r = await t.assistant.ask('hub', 'hub', 'is alvo glowing?', signal())
     expect(r).toMatchObject({ portals: ['alvo'], allPortals: false, portalReason: 'named' })
     const [sent] = t.fakeAi.requests
-    // claudeTools() of the same groups, built here as they were before tools could be deferred.
+    // The named portal's tools as they always were, first, with core's own.
     const groups = toolGroups({
       plugins: t.host.registry.plugins,
       actions: t.host.actions(),
@@ -486,18 +486,26 @@ describe('a message that names its portals is unchanged (ADR-0058)', () => {
     })
       .filter((g) => g.key === 'alvo' || g.key === ASSISTANT_PLUGIN)
       .map((g) => ({ ...g, tools: g.tools.filter((x) => x.action !== 'assistant.planEdit') }))
-    expect(sent?.tools).toEqual(claudeTools(groups, (name) => t.host.action(name)))
-    expect(sent?.tools?.slice(0, 5).map((x) => [named(x), (x as Anthropic.Tool).strict])).toEqual([
+    const loaded = (sent?.tools ?? []).filter(
+      (x) => 'input_schema' in x && x.defer_loading !== true,
+    )
+    expect(loaded).toEqual(claudeTools(groups, (name) => t.host.action(name)))
+    expect(loaded.slice(0, 5).map((x) => [named(x), (x as Anthropic.Tool).strict])).toEqual([
       ['alvo_status', undefined],
       ['alvo_history', true],
       ['alvo_glow', true],
       ['alvo_reset', undefined],
       ['assistant_rules', true],
     ])
-    expect(JSON.stringify(sent?.tools)).not.toMatch(/defer_loading|tool_search/)
+    // Every other gadget's tools go deferred, beside the search tool: none in full.
+    const deferred = (sent?.tools ?? []).filter((x) => 'defer_loading' in x && x.defer_loading)
+    expect(new Set(deferred.map((x) => named(x).split('_')[0]))).toEqual(
+      new Set(IDS.filter((id) => id !== 'alvo')),
+    )
+    expect(sent?.tools?.at(-1)).toEqual(TOOL_SEARCH)
     const system = systemOf(sent)
-    expect(system).not.toMatch(/tool_search|found by search/)
-    expect(system).toContain(`- Brim: Brim, a made-up gadget (${NOT_ATTACHED})`)
+    expect(system).toContain(`- Brim: Brim, a made-up gadget (${FOUND_BY_SEARCH})`)
+    expect(system).not.toContain(`(${NOT_ATTACHED})`)
   })
 })
 

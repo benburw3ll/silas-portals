@@ -53,6 +53,9 @@ const zorb = definePlugin({
         input: z.object({ level: z.int().min(0).max(9) }),
         output: z.object({ ok: z.boolean() }),
         mutates: true,
+        // Risky (#1183): a later glow runs only when the message names its level, so the tests
+        // below keep a list of held glows to edit. A tick of the same kind runs unnamed.
+        risk: 'money',
       }),
       (input) => {
         set.push(input)
@@ -74,6 +77,22 @@ const zorb = definePlugin({
         return { ok: true, result: `Ticked ${input.item} for today.` }
       },
       { describe: ({ item }) => `Tick ${item}` },
+    ),
+    // A change that deletes (#1183): a later one runs only when the message names it.
+    implement(
+      defineAction({
+        name: 'zorb.remove',
+        label: 'Remove a thing',
+        description: 'Takes one of the zorbulon’s things off its list.',
+        input: z.object({ item: z.string().min(1) }),
+        output: z.object({ ok: z.boolean() }),
+        mutates: true,
+        risk: 'delete',
+      }),
+      (input) => {
+        set.push({ removed: input.item })
+        return { ok: true }
+      },
     ),
     // A change with neither a label nor a line: it is named by its description (#1117).
     implement(
@@ -258,9 +277,32 @@ describe('a message runs every change it names (ADR-0056, #1118)', () => {
     expect(await d.t.plans.open(PHONE)).toBeNull()
   })
 
-  it('holds a tick the message did not name, and lists it beside what ran', async () => {
+  it('runs "tick the oats, all the fruit and the chicken" as four ticks with no list (#1183)', async () => {
     const d = await door(
-      script({ content: [tick('Food A'), tick('Food B'), tick('Food C')] }, { text: 'Two ran.' }),
+      script(
+        {
+          content: [tick('Oats'), tick('Fruit 1'), tick('Fruit 2'), tick('Chicken breast')],
+        },
+        { text: 'Ticked:\n- Oats\n- Fruit 1\n- Fruit 2\n- Chicken breast' },
+      ),
+    )
+    await d.send(message('tick the oats, all the fruit and the chicken'))
+    expect(set).toEqual([
+      { item: 'Oats' },
+      { item: 'Fruit 1' },
+      { item: 'Fruit 2' },
+      { item: 'Chicken breast' },
+    ])
+    expect(d.texts()).toHaveLength(1)
+    expect(await d.t.plans.open(PHONE)).toBeNull()
+  })
+
+  it('holds a later change of a different action, and lists it beside what ran', async () => {
+    const d = await door(
+      script(
+        { content: [tick('Food A'), tick('Food B'), use('zorb.hum', { tune: 'Food B' })] },
+        { text: 'Two ran.' },
+      ),
     )
     await d.send(message('Tick Food A and Food B.'))
     expect(set).toEqual([{ item: 'Food A' }, { item: 'Food B' }])
@@ -268,15 +310,41 @@ describe('a message runs every change it names (ADR-0056, #1118)', () => {
     expect(plan.items.map((i) => [i.input, i.done])).toEqual([
       [{ item: 'Food A' }, true],
       [{ item: 'Food B' }, true],
-      [{ item: 'Food C' }, undefined],
+      [{ tune: 'Food B' }, undefined],
     ])
     // Silas is told why, in core's rule, so it can say it.
     const told = d.t.fakeAi.requests[1]?.messages.at(-1)
       ?.content as Anthropic.ToolResultBlockParam[]
     expect(JSON.parse(told[2]?.content as string)).toMatchObject({
       held: true,
-      reason: expect.stringContaining("doesn't name this one") as unknown,
+      reason: expect.stringContaining('this one is another kind') as unknown,
     })
+  })
+
+  it('holds a later change that deletes unless the message names it (#1183)', async () => {
+    const remove = (item: string) => use('zorb.remove', { item })
+    const d = await door(
+      script(
+        { content: [remove('Food A'), remove('Food B'), remove('Food C')] },
+        { text: 'Two are off.' },
+      ),
+    )
+    await d.send(message('Remove Food A and Food B.'))
+    expect(set).toEqual([{ removed: 'Food A' }, { removed: 'Food B' }])
+    expect((await d.plan()).items.map((i) => [i.input, i.done])).toEqual([
+      [{ item: 'Food A' }, true],
+      [{ item: 'Food B' }, true],
+      [{ item: 'Food C' }, undefined],
+    ])
+  })
+
+  it('runs at most 20 changes of one kind, and lists the 21st (#1183)', async () => {
+    const items = Array.from({ length: 21 }, (_, n) => `Food ${String(n + 1)}`)
+    const d = await door(script({ content: items.map(tick) }, { text: 'Twenty ran.' }))
+    await d.send(message('Tick every food on the list.'))
+    expect(set).toEqual(items.slice(0, 20).map((item) => ({ item })))
+    const waiting = (await d.plan()).items.filter((i) => i.done !== true)
+    expect(waiting.map((i) => i.input)).toEqual([{ item: 'Food 21' }])
   })
 
   it('still holds every change of a /hold message and of a late one, named or not', async () => {

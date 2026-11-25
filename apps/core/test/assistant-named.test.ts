@@ -1,12 +1,28 @@
 // ADR-0056: whether the owner's own words name a call's input, so a plain Telegram message runs a
 // later change of the same action on what it names. Invented foods only.
 import { describe, expect, it } from 'vitest'
-import { callShape, namedBy } from '../src/assistant/named.ts'
-import { words } from '../src/assistant/select.ts'
+import { z } from 'zod'
+import { callShape, deletesByOp, namedBy, switchKeys } from '../src/assistant/named.ts'
 
-const by = (message: string, input: unknown) => namedBy(words(message), input)
+const by = (message: string, input: unknown) => namedBy(message, input)
 
 describe('namedBy (ADR-0056)', () => {
+  it('names a number with its unit or a bracket touching it (#1182)', () => {
+    expect(by('82kg today for weight', { kg: 82 })).toBe(true)
+    expect(by('82.5kg this morning', { kg: 82.5 })).toBe(true)
+    expect(by('82 kg', { kg: 82 })).toBe(true)
+    expect(by('weighed in (82)', { kg: 82 })).toBe(true)
+    expect(by('weight 82, then the oats', { kg: 82 })).toBe(true)
+    expect(by('82.50 on the scale', { kg: 82.5 })).toBe(true)
+  })
+
+  it('never names a number inside a longer one (#1182)', () => {
+    expect(by('182kg', { kg: 82 })).toBe(false)
+    expect(by('8.2', { kg: 82 })).toBe(false)
+    expect(by('weighed 82.4', { kg: 82 })).toBe(false)
+    expect(by('1,000 steps', { steps: 1 })).toBe(false)
+  })
+
   it('names a text by its words in order, without its amount or its folder, and a number by its digits', () => {
     expect(by('tick Food A, Food B and Food C', { item: 'Food B' })).toBe(true)
     expect(by('ate the rice and the oats', { item: 'Rice (1 cup)' })).toBe(true)
@@ -40,5 +56,27 @@ describe('namedBy (ADR-0056)', () => {
     expect(by('a food', { item: 'Food A' })).toBe(false)
     expect(by('end the day', {})).toBe(false)
     expect(by('tick Food A', { item: 'Food A', note: 'after the gym' })).toBe(false)
+  })
+})
+
+describe('more of the same kind (#1183)', () => {
+  it('keeps a switch in the shape, so a switch the other way is another kind', () => {
+    const input = z.object({
+      target: z.string(),
+      power: z.enum(['on', 'off']),
+      changes: z.array(z.object({ op: z.literal('set'), mode: z.enum(['a', 'b']) })).optional(),
+    })
+    const switches = switchKeys(input) ?? new Set<string>()
+    expect([...switches].sort()).toEqual(['mode', 'op', 'power'])
+    const on = callShape('lamps.set', { target: 'Kitchen', power: 'on' }, switches)
+    expect(callShape('lamps.set', { target: 'Hall', power: 'on' }, switches)).toBe(on)
+    expect(callShape('lamps.set', { target: 'all', power: 'off' }, switches)).not.toBe(on)
+  })
+
+  it('counts a call as deleting when one of its ops starts with a deleting word', () => {
+    expect(deletesByOp({ changes: [{ op: 'remove_item', item: 'Rice' }] })).toBe(true)
+    expect(deletesByOp({ changes: [{ op: 'set_optional', item: 'Rice' }] })).toBe(false)
+    // Only an op's value counts: a food called "Remove me" deletes nothing.
+    expect(deletesByOp({ item: 'Remove me' })).toBe(false)
   })
 })

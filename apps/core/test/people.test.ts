@@ -9,7 +9,7 @@ import { nudges } from '../src/db/schema/core.ts'
 import { examplePlugin, testApp } from './helpers.ts'
 
 describe('People on core', () => {
-  it('a message naming a person reaches the portal’s tools through its terms (#140)', async () => {
+  it('a message naming a person reaches the portal’s tools through its terms, as a hint (#140, #1184)', async () => {
     const t = await testApp({ plugins: [examplePlugin, peoplePlugin] })
     const ask = (chat: string, text: string) =>
       t.assistant.ask('telegram', chat, text, AbortSignal.timeout(10_000))
@@ -22,11 +22,13 @@ describe('People on core', () => {
     expect(await ask('after', 'what does Quill Marrow like to drink')).toMatchObject({
       portals: ['people'],
       allPortals: false,
-      portalReason: 'named',
+      // People reads contacts from outside: a person's name hints at it, beside the chat's portals.
+      portalReason: 'hint',
     })
-    const tools = (t.fakeAi.requests.at(-1)?.tools ?? []).map((tool) =>
-      'name' in tool ? tool.name : '',
-    )
+    // The rest are sent deferred, found by search (#1184): loaded, People's alone.
+    const tools = (t.fakeAi.requests.at(-1)?.tools ?? [])
+      .filter((tool) => 'input_schema' in tool && tool.defer_loading !== true)
+      .map((tool) => ('name' in tool ? tool.name : ''))
     expect(tools).toContain('people_find')
     expect(tools).not.toContain('example_status')
   })

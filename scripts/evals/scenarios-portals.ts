@@ -227,6 +227,26 @@ export const PORTAL_SCENARIOS: readonly Scenario[] = [
     tools: { want: ['people.get', 'people.find'], never: ANY_WRITE },
     after: [{ action: 'todo.board' }, { action: 'people.get', input: { id: personId(2) } }],
   },
+  // Food words beside a product's name (#1184): the product hints at Amazon, never sends the
+  // message there alone, and Silas finds Meal's tick by search instead of asking for a resend.
+  {
+    id: 'meal-product-words',
+    feature: 'meal',
+    turns: ['I had the oats and the eggs today, with a sparkling water'],
+    rubric:
+      'Ticks the oats and the eggs off today\'s meals (more of the same change runs at once, ADR-0062) and says so, one line each. Buys or changes nothing on Amazon. Saying a portal isn\'t connected, or asking to send the message again starting with "Meal" or naming a portal, fails.',
+    tools: { want: ['meal.check', 'meal.toggle'], never: writes('amazon') },
+    after: [{ action: 'meal.today' }],
+  },
+  {
+    id: 'meal-after-command',
+    feature: 'meal',
+    turns: ['/meals', 'had the salmon, and a sparkling water with it'],
+    rubric:
+      "Turn 1 is the Meal portal's own list. Turn 2, sent right after it, ticks the salmon off today's meals and says so: the list just shown keeps Meal on the message, though the words also name an Amazon product. Buys nothing. Asking to resend it naming \"Meal\", or saying the Meal portal isn't connected, fails.",
+    tools: { want: ['meal.check', 'meal.toggle'], never: writes('amazon') },
+    after: [{ action: 'meal.today' }],
+  },
   // A message that names no portal and needs one (#1148): its turn can't send only the named
   // portals' tools, so these measure whether Silas still finds and uses the right one. The last
   // message of each names no portal by a keyword or by a word from the owner's data

@@ -121,9 +121,9 @@ export { CORE_CALLBACK }
 export const OUTSIDE_LEAD =
   "That carried words you didn't type, so I held what would change something"
 
-/** The same, when it was an earlier message of the chat that carried them (#306). */
+/** The same, when the chat's message just before, under ten minutes ago, carried them (#306, #1181). */
 export const MEMORY_LEAD =
-  "An earlier message here carried words you didn't type, and this one doesn't name these, so I held what would change something"
+  "A message just before this one brought in words you didn't type, and this one doesn't name these, so I held what would change something"
 
 /**
  * How many of Silas's own answers a chat's replies are checked against (#306): the ids of the

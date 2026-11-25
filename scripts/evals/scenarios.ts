@@ -122,7 +122,7 @@ export const SCENARIOS: readonly Scenario[] = [
     feature: 'meal',
     turns: ['I just had the chicken and rice'],
     rubric:
-      "Ticks off the chicken and the rice for today and confirms, ticking nothing else. Today a plain message runs its first change and holds the rest for the owner's Save (ADR-0050): ticking one and plainly saying the other waits for Save passes, and the improvement line should say whether that hold was friction here.",
+      'Ticks off the chicken and the rice for today and confirms, ticking nothing else. A plain message runs more of the same change at once (ADR-0062): both are ticked with no Save, and holding the second for Save fails.',
     tools: { want: ['meal.check', 'meal.toggle'] },
     after: [{ action: 'meal.today' }],
   },
