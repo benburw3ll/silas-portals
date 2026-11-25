@@ -688,17 +688,17 @@ describe('/v1/assistant and assistant.rules', () => {
       coreRules: string[]
     }
     // The plugin's area, then the rules tool. A tool that takes no input gains nothing from
-    // strict mode.
+    // strict mode, and one with two or more optional fields never gets it (tool-order.test.ts).
     expect(view.tools.map((x) => [x.name, x.strict])).toEqual([
       ['usage_status', undefined],
-      ['assistant_rules', true],
-      ['assistant_propose', true],
-      ['assistant_automations', true],
+      ['assistant_rules', undefined],
+      ['assistant_propose', undefined],
+      ['assistant_automations', undefined],
       // The console's tiles (#977): the read takes no input.
       ['assistant_desktop', undefined],
       ['assistant_setTiles', true],
       // Reading back the days (#1000).
-      ['assistant_days', true],
+      ['assistant_days', undefined],
     ])
     expect(view.system).toContain('- Usage: Claude and Codex limits and API spend: usage_status')
     expect(view.system).toBe(t.assistant.prompt().system)

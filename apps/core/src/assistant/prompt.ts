@@ -579,11 +579,12 @@ export function strictCost(schema: unknown): { optional: number; unions: number 
 /**
  * The Claude tools for the switched-on actions, in prompt order. Strict mode only guarantees
  * schema-valid input, so it goes to the tools that take input, as many as fit the API's limits
- * on strict tools (MAX_STRICT_*); the rest are sent as plain tools. A strict tool carries its
- * schema with the optional-field order trap closed (tools.ts `toStrictTool`: at most one optional
- * field per object, the others required, some taking null), and the limits count that schema; a
- * tool whose trap can't be closed is never strict. A plain tool keeps the contract's own fields:
- * nothing forces an order on it. The plugin host re-checks every input with zod either way.
+ * on strict tools (MAX_STRICT_*); the rest are sent as plain tools. A tool that could fall into
+ * the optional-field order trap is never strict (tools.ts `toStrictTool`): strict mode writes an
+ * object's optional fields in order, so only a tool with at most one per object gets it, its
+ * fields with a default made required where that leaves one. The limits count that schema. A
+ * plain tool keeps the contract's own fields: nothing forces an order on it. The plugin host
+ * re-checks every input with zod either way.
  * A `deferred` group's tools (ADR-0058) carry `defer_loading`
  * and never get strict mode: on the real model the API refused a list with strict deferred tools
  * ("the compiled grammar is too large", 2026-11-22), and took the same list with strict mode on
