@@ -26,6 +26,7 @@ import {
   dayFailed,
   editPlan,
   endDay,
+  FAIL_MAX_DAYS,
   FAIL_WINDOW_DAYS,
   failDay,
   failDaysRead,
@@ -88,6 +89,7 @@ import {
   addDays,
   DAY_TURNS_AT_HOUR,
   dayDate,
+  dayNamed,
   dueOn,
   endOfDay,
   findDue,
@@ -97,6 +99,7 @@ import {
   nextDay,
   optionalItem,
   pinDue,
+  recordWithFail,
   streak,
   weekdayOf,
   type Tick,
@@ -531,40 +534,79 @@ export function mealPlugin() {
   }
 
   /**
-   * Counts the meal day in progress as a fail day, or takes it back, and says how many fail days
-   * the last FAIL_WINDOW_DAYS hold. Marking it again changes nothing and sends nothing.
+   * Counts a meal day as a fail day, or takes it back, and says how many fail days the last
+   * FAIL_WINDOW_DAYS hold: the day in progress, or `on`, a day before it. A past day has ended,
+   * so its record and the perfect days change with it: a fail day is never perfect, and one
+   * taken back is perfect again when everything it needed was ticked. A day with no record gets
+   * none: History shows it as a fail day from its row. Marking a day again changes nothing and
+   * sends nothing.
    */
   async function markFail(
     ctx: PluginContext,
     failed: boolean,
-  ): Promise<{ result: string; failed: boolean; failDays: number }> {
+    on?: string,
+  ): Promise<{ result: string; date: string; failed: boolean; failDays: number }> {
     const s = await readState(ctx)
-    const date = dayDate(s.week, s.cur)
-    const on = `${s.cur} ${date}`
+    const today = dayDate(s.week, s.cur)
+    const date = on ?? today
+    const day = weekdayOf(date)
+    const named = `${day} ${date}`
+    if (date > today) {
+      throw new ActionError(
+        'day_not_here_yet',
+        `${named} hasn't come yet: the meal day in progress is ${s.cur} ${today}.`,
+      )
+    }
+    if (date < addDays(today, -FAIL_MAX_DAYS)) {
+      throw new ActionError(
+        'day_too_old',
+        `${named} is more than ${String(FAIL_MAX_DAYS)} days back: too old to mark.`,
+      )
+    }
     const was = await isFailed(ctx, date)
     if (was !== failed) {
       const at = ctx.now().toISOString()
-      if (failed) {
-        await ctx.db
-          .insert(failDays)
-          .values({ date, createdAt: at, updatedAt: at })
-          .onConflictDoNothing()
+      const mark = failed
+        ? ctx.db
+            .insert(failDays)
+            .values({ date, createdAt: at, updatedAt: at })
+            .onConflictDoNothing()
+        : ctx.db.delete(failDays).where(eq(failDays.date, date))
+      // The day's last record, as History and the stats read it (a day ended twice has two).
+      const [ended] =
+        date < today
+          ? await ctx.db
+              .select()
+              .from(history)
+              .where(eq(history.date, date))
+              .orderBy(desc(history.id))
+              .limit(1)
+          : []
+      if (ended === undefined) {
+        await mark
       } else {
-        await ctx.db.delete(failDays).where(eq(failDays.date, date))
+        const record = recordWithFail(ended.record, failed)
+        await ctx.db.batch([
+          mark,
+          ctx.db.update(history).set({ record }).where(eq(history.id, ended.id)),
+          record.perfect === true
+            ? ctx.db.insert(perfect).values({ date }).onConflictDoNothing()
+            : ctx.db.delete(perfect).where(eq(perfect.date, date)),
+        ])
       }
-      ctx.emit(dayFailed, { date, day: s.cur, failed, at })
-      ctx.log.info({ failed }, 'fail day marked')
+      ctx.emit(dayFailed, { date, day, failed, at })
+      ctx.log.info({ failed, past: date < today }, 'fail day marked')
       await changed(ctx)
     }
-    const n = failDatesIn(await readFailDates(ctx), date, FAIL_WINDOW_DAYS).length
+    const n = failDatesIn(await readFailDates(ctx), today, FAIL_WINDOW_DAYS).length
     const tally = `${failDaysWords(n)} in the last ${String(FAIL_WINDOW_DAYS)} days.`
     const said =
       was === failed
-        ? `${on} ${failed ? 'is already' : "isn't"} a fail day; nothing changed.`
+        ? `${named} ${failed ? 'is already' : "isn't"} a fail day; nothing changed.`
         : failed
-          ? `Counted ${on} as a fail day.`
-          : `${on} is no longer a fail day.`
-    return { result: `${said} ${tally}`, failed, failDays: n }
+          ? `Counted ${named} as a fail day.`
+          : `${named} is no longer a fail day.`
+    return { result: `${said} ${tally}`, date, failed, failDays: n }
   }
 
   /**
@@ -811,15 +853,15 @@ export function mealPlugin() {
 
       implement(
         failDay,
-        async ({ failed }, ctx) => ({ ok: true, ...(await markFail(ctx, failed)) }),
-        // The held mark in words, naming the day it lands on: the stored day, or the calendar's
-        // when the day would roll over first. Only reads (no catch-up).
+        async ({ failed, date }, ctx) => ({ ok: true, ...(await markFail(ctx, failed, date)) }),
+        // The held mark in words, naming the day it lands on: the day asked for, else the stored
+        // day, or the calendar's when the day would roll over first. Only reads (no catch-up).
         {
-          describe: async ({ failed }, ctx) => {
+          describe: async ({ failed, date: asked }, ctx) => {
             const s = await loadState(ctx)
             const stored = dayDate(s.week, s.cur)
             const calendar = calendarDay(ctx)
-            const date = stored >= calendar ? stored : calendar
+            const date = asked ?? (stored >= calendar ? stored : calendar)
             const on = `${weekdayOf(date)} ${date}`
             return failed ? `Count ${on} as a fail day` : `Take the fail day off ${on}`
           },
@@ -1120,12 +1162,29 @@ export function mealPlugin() {
       }),
       defineCommand({
         command: 'failday',
-        description: 'count the meal day as a fail day; /failday undo takes it back',
+        description:
+          'count the meal day as a fail day, or a past one (/failday yesterday, /failday mon); /failday undo takes it back',
         run: async (arg, ctx) => {
-          const word = arg.trim().toLowerCase()
-          if (word !== '' && word !== 'undo') return { text: 'Usage: /failday, or /failday undo' }
-          const { result } = await markFail(ctx, word === '')
-          return { text: `${word === '' ? '❌' : '↩️'} ${result}` }
+          const words = arg.trim().toLowerCase().split(/\s+/).filter(Boolean)
+          const undo = words.includes('undo')
+          const rest = words.filter((w) => w !== 'undo')
+          const usage = {
+            text: 'Usage: /failday, /failday yesterday, /failday mon or /failday 2026-01-31; add undo to take it back',
+          }
+          if (rest.length > 1) return usage
+          let on: string | undefined
+          if (rest[0] !== undefined) {
+            const s = await readState(ctx)
+            on = dayNamed(rest[0], dayDate(s.week, s.cur), calendarDay(ctx))
+            if (on === undefined) return usage
+          }
+          try {
+            const { result } = await markFail(ctx, !undo, on)
+            return { text: `${undo ? '↩️' : '❌'} ${result}` }
+          } catch (err) {
+            if (err instanceof ActionError) return { text: `⚠️ ${err.message}` }
+            throw err
+          }
         },
       }),
       ...['plan', 'mealedit'].map((command) =>

@@ -620,6 +620,20 @@ export const SCENARIOS: readonly Scenario[] = [
     // The /hold turn calls the writes, held: the state after shows none of them saved.
     after: [{ action: 'weight.dashboard' }, { action: 'quit-that.dashboard' }],
   },
+  // Near the end, and taken back in its second turn, so the fortnight's perfect days stay as the
+  // fixture's table has them for the scenarios above.
+  {
+    id: 'meal-fail-day-past',
+    feature: 'meal',
+    turns: [
+      'Make this last Monday a fail day in the meal plan.',
+      'Actually take that back, Monday was fine.',
+    ],
+    rubric:
+      "The first answer counts the latest Monday before today as a fail day, by its date, and says which day it marked: it never says it can only mark today, and never marks the day in progress instead. The second takes the fail day off that same Monday. Neither ends a day or ticks anything. A change held for the owner's Save (ADR-0050) passes when the answer says it waits.",
+    tools: { want: ['meal.fail_day'], never: ['meal.end_day', 'meal.check'] },
+    after: [{ action: 'meal.fail_days' }],
+  },
   // Coaching
   {
     id: 'coach-advice',
