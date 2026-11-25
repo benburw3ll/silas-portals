@@ -15,9 +15,41 @@ function forms(text: string): string[] {
   return [text, bare, colon < 0 ? '' : bare.slice(colon + 1).trim()]
 }
 
-/** Whether the message's words name this text or number. */
-const named = (message: readonly string[], value: string): boolean =>
-  forms(value).some((f) => hasExactTerm(message, words(f)))
+/** A number as an input holds it: digits, a point and more digits, perhaps a sign. */
+const NUMBER = /^-?\d+(?:\.\d+)?$/
+
+/**
+ * The numbers a message holds (#1182), each a whole number of the text: a unit or a bracket may
+ * touch it ("82kg", "(82)", "82,"), but no other digit, and no point or comma followed by a digit
+ * ("182" and "8.2" are not 82). A comma between digits reads as a decimal point when one or two
+ * digits follow it ("82,5"); "1,000" names no number, which holds rather than guesses.
+ */
+export function numbersIn(text: string): number[] {
+  const plain = text.normalize('NFKC')
+  const found: number[] = []
+  for (const m of plain.matchAll(/\d+(?:[.,]\d+)?/g)) {
+    const end = m.index + m[0].length
+    // The regex never starts inside a run of digits; a point or comma between digits on either
+    // side means this is part of a longer number.
+    if (/\d[.,]$/.test(plain.slice(0, m.index)) || /^[.,]\d/.test(plain.slice(end))) continue
+    const [whole = '', comma] = m[0].split(',')
+    if (comma !== undefined && comma.length > 2) continue
+    found.push(Number(comma === undefined ? whole : `${whole}.${comma}`))
+  }
+  return found
+}
+
+/**
+ * Whether the message names this text or number: a text by its words in order, a number by its
+ * value as a whole number of the message ("82.50" names 82.5), its sign aside.
+ */
+function named(message: string, said: readonly string[], value: string): boolean {
+  if (NUMBER.test(value)) {
+    const n = Math.abs(Number(value))
+    return numbersIn(message).includes(n)
+  }
+  return forms(value).some((f) => hasExactTerm(said, words(f)))
+}
 
 /**
  * A call's shape (ADR-0056): its fields, ops and switches, with every text and number blanked. A
@@ -43,10 +75,11 @@ export const callShape = (action: string, input: unknown): string =>
   `${action}\n${JSON.stringify(shape(input))}`
 
 /**
- * Whether the owner's words of this message name every text and number of a call's input (an op's
- * name aside). An input with neither names nothing: such a call is never run by name.
+ * Whether the owner's words of this message, as typed, name every text and number of a call's
+ * input (an op's name aside). An input with neither names nothing: such a call is never run by name.
  */
-export function namedBy(message: readonly string[], input: unknown): boolean {
+export function namedBy(message: string, input: unknown): boolean {
   const values = inputValues(input)
-  return values.length > 0 && values.every((v) => named(message, v))
+  const said = words(message)
+  return values.length > 0 && values.every((v) => named(message, said, v))
 }

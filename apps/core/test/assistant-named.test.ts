@@ -2,11 +2,26 @@
 // later change of the same action on what it names. Invented foods only.
 import { describe, expect, it } from 'vitest'
 import { callShape, namedBy } from '../src/assistant/named.ts'
-import { words } from '../src/assistant/select.ts'
 
-const by = (message: string, input: unknown) => namedBy(words(message), input)
+const by = (message: string, input: unknown) => namedBy(message, input)
 
 describe('namedBy (ADR-0056)', () => {
+  it('names a number with its unit or a bracket touching it (#1182)', () => {
+    expect(by('82kg today for weight', { kg: 82 })).toBe(true)
+    expect(by('82.5kg this morning', { kg: 82.5 })).toBe(true)
+    expect(by('82 kg', { kg: 82 })).toBe(true)
+    expect(by('weighed in (82)', { kg: 82 })).toBe(true)
+    expect(by('weight 82, then the oats', { kg: 82 })).toBe(true)
+    expect(by('82.50 on the scale', { kg: 82.5 })).toBe(true)
+  })
+
+  it('never names a number inside a longer one (#1182)', () => {
+    expect(by('182kg', { kg: 82 })).toBe(false)
+    expect(by('8.2', { kg: 82 })).toBe(false)
+    expect(by('weighed 82.4', { kg: 82 })).toBe(false)
+    expect(by('1,000 steps', { steps: 1 })).toBe(false)
+  })
+
   it('names a text by its words in order, without its amount or its folder, and a number by its digits', () => {
     expect(by('tick Food A, Food B and Food C', { item: 'Food B' })).toBe(true)
     expect(by('ate the rice and the oats', { item: 'Rice (1 cup)' })).toBe(true)

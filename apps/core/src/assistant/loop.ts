@@ -194,15 +194,15 @@ export interface TurnInput {
   hold?: string | null
   /**
    * A plain Telegram message (ADR-0050, ADR-0056): the first `left` changes run as ever, and so
-   * does a later change shaped as one that already ran when the owner's `words` name its input
+   * does a later change shaped as one that already ran when the owner's `text` names its input
    * (named.ts). Every other later one is held with `reason`, as a plan turn holds them. The object
    * is the caller's, `ran` with it, so a retry of the turn goes on where the first try stopped.
    */
   holdAfter?: {
     left: number
     reason: string
-    /** The owner's own words of this message (select.ts `words`); none: nothing runs by name. */
-    words?: readonly string[] | null
+    /** The owner's own words of this message, as typed; none: nothing runs by name. */
+    text?: string | null
     /**
      * The calls that ran this turn, by their shape (named.ts `callShape`): only a later call of
      * the same shape runs by name, never another op or a switch the other way.
@@ -210,7 +210,7 @@ export interface TurnInput {
     ran?: Set<string>
     /**
      * The chat's memory still holds a turn that read outside text (#306): the first change runs
-     * only when the owner's `words` name its input too, by the same rule as a later one
+     * only when the owner's `text` names its input too, by the same rule as a later one
      * (named.ts `namedBy`).
      */
     named?: boolean
@@ -528,14 +528,14 @@ export async function runTurn(
     ) {
       if (
         holdAfter.left > 0 &&
-        (holdAfter.named !== true || namedBy(holdAfter.words ?? [], call.input))
+        (holdAfter.named !== true || namedBy(holdAfter.text ?? '', call.input))
       ) {
         holdAfter.left--
         first = true
         holdAfter.ran?.add(callShape(tool.action, call.input))
       } else if (
         holdAfter.ran?.has(callShape(tool.action, call.input)) === true &&
-        namedBy(holdAfter.words ?? [], call.input)
+        namedBy(holdAfter.text ?? '', call.input)
       ) {
         // Named by the owner (ADR-0056): it runs as the first did, and a list shows it as done.
         first = true
@@ -621,7 +621,7 @@ export async function runTurn(
           // holds some and the owner's words don't name this change.
           const marked =
             why === OUTSIDE_HOLD ||
-            (holdAfter?.named === true && !namedBy(holdAfter.words ?? [], call.input))
+            (holdAfter?.named === true && !namedBy(holdAfter.text ?? '', call.input))
           held.push({
             tool: call.name,
             action: tool.action,

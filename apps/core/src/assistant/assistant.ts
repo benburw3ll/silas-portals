@@ -849,12 +849,12 @@ export class Assistant {
         ? {
             left: 1,
             reason: MEMORY_HOLD,
-            words: opts.started === true ? [] : words(text),
+            text: opts.started === true ? '' : text,
             ran: new Set<string>(),
             named: true,
           }
         : second
-          ? { left: 1, reason: secondReason(), words: words(text), ran: new Set<string>() }
+          ? { left: 1, reason: secondReason(), text, ran: new Set<string>() }
           : null,
       // Silas's change to the waiting list is answered here, for this chat only.
       inTurn:
