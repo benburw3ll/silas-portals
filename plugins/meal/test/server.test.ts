@@ -94,6 +94,43 @@ describe('the dashboard', () => {
   })
 })
 
+describe('the calendar (meal.recent)', () => {
+  it('gives the days their training and the Weight portal’s weigh-ins, read through core', async () => {
+    const asked: unknown[] = []
+    const s = await setup({
+      calls: {
+        'weight.history': (input) => {
+          asked.push(input)
+          return { unit: 'lb', count: 1, entries: [{ date: '2026-03-02', weight: 180.4 }] }
+        },
+      },
+    })
+    const r = recentContract.output.parse(await s.run('meal.recent', {}))
+    // The four weeks, Monday three weeks back to the day in progress.
+    expect(asked).toEqual([{ from: '2026-02-09', to: '2026-03-04' }])
+    expect(r.weightUnit).toBe('lb')
+    const on = (date: string) => r.days.find((d) => d.date === date)
+    expect(on('2026-03-02')).toMatchObject({ state: 'perfect', trained: ['Push'], weight: 180.4 })
+    expect(on('2026-03-04')).toMatchObject({ state: 'today', trained: ['Push'], weight: null })
+    expect(r.training).toEqual([{ split: 'Push', days: 2, last: '2026-03-04' }])
+  })
+
+  it('still answers with Weight off or failing: no weights and no unit', async () => {
+    const failing = {
+      'weight.history': () => {
+        throw new Error('Weight is off')
+      },
+    }
+    for (const opts of [{}, { calls: failing }]) {
+      const s = await setup(opts)
+      const r = recentContract.output.parse(await s.run('meal.recent', {}))
+      expect(r.weightUnit).toBeNull()
+      expect(r.days.every((d) => d.weight === null)).toBe(true)
+      expect(r.days.find((d) => d.date === '2026-03-02')?.state).toBe('perfect')
+    }
+  })
+})
+
 describe('reading (v0.1’s meal_today and meal_plan)', () => {
   it('lists the day’s foods with their folder, and the pins due apart', async () => {
     const s = await setup()

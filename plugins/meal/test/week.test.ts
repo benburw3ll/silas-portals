@@ -263,8 +263,81 @@ describe('the History tab', () => {
       records: [record],
       due: [],
       ticks: new Map(),
+      trained: [],
+      split: [],
       failed: new Set(),
+      weighIns: null,
     })
     expect(r.donePct).toBe(75)
+    expect(r.weightUnit).toBeNull()
+    expect(r.days.every((d) => d.weight === null)).toBe(true)
+  })
+
+  it('gives each day its training, its misses and its weigh-in, and sums the training', () => {
+    const day = (date: string, trained: string[], extra: object = {}) => ({
+      date,
+      perfect: false,
+      dueCount: 5,
+      doneCount: 3,
+      missed: ['Meal 1: Eggs (3)', 'Rice (1 cup)'],
+      trained,
+      ...extra,
+    })
+    const r = recentOf({
+      today: '2026-03-04',
+      records: [
+        day('2026-02-10', ['Push'], { perfect: true, doneCount: 5, missed: [] }),
+        day('2026-02-20', ['Old day']),
+        day('2026-02-27', ['Rest'], { doneCount: 0 }),
+        day('2026-03-02', ['Push'], { perfect: true, doneCount: 5, missed: [] }),
+        // Tuesday ended twice: its last record counts.
+        day('2026-03-03', ['Pull']),
+        day('2026-03-03', ['Legs']),
+      ],
+      due: [],
+      ticks: new Map(),
+      trained: ['Pull'],
+      // Rest in the middle of the split still comes last.
+      split: ['Push', 'Rest', 'Pull', 'Legs'],
+      failed: new Set(['2026-02-27']),
+      weighIns: {
+        unit: 'kg',
+        byDate: new Map([
+          ['2026-03-03', 81.2],
+          ['2026-03-04', 81],
+          ['2026-03-05', 80.8],
+        ]),
+      },
+    })
+    const on = (date: string) => r.days.find((d) => d.date === date)
+    expect(on('2026-03-03')).toMatchObject({
+      state: 'partial',
+      trained: ['Legs'],
+      missed: ['Meal 1: Eggs (3)', 'Rice (1 cup)'],
+      weight: 81.2,
+    })
+    expect(on('2026-03-02')).toMatchObject({ state: 'perfect', missed: [], weight: null })
+    expect(on('2026-03-04')).toMatchObject({
+      state: 'today',
+      trained: ['Pull'],
+      missed: [],
+      weight: 81,
+    })
+    expect(on('2026-02-27')).toMatchObject({ state: 'failed', trained: ['Rest'], done: 0 })
+    expect(on('2026-03-05')).toMatchObject({
+      state: 'future',
+      trained: [],
+      missed: [],
+      weight: null,
+    })
+    expect(on('2026-03-01')).toMatchObject({ state: 'untracked', trained: [], missed: [] })
+    expect(r.weightUnit).toBe('kg')
+    expect(r.training).toEqual([
+      { split: 'Push', days: 2, last: '2026-03-02' },
+      { split: 'Pull', days: 1, last: '2026-03-04' },
+      { split: 'Legs', days: 1, last: '2026-03-03' },
+      { split: 'Rest', days: 1, last: '2026-02-27' },
+      { split: 'Old day', days: 1, last: '2026-02-20' },
+    ])
   })
 })

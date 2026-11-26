@@ -119,18 +119,25 @@ function eight(): Data {
 }
 
 function history(): z.input<typeof recent.output> {
+  const none = { trained: [], missed: [], weight: null }
   const days = Array.from({ length: 28 }, (_, i) => {
     const date = new Date(Date.UTC(2026, 1, 9 + i)).toISOString().slice(0, 10)
     const day = DAYS[i % 7] ?? 'Mon'
-    if (date === '2026-03-02') return { date, day, state: 'perfect' as const, done: 4, due: 4 }
-    if (date === '2026-03-04') return { date, day, state: 'today' as const, done: 1, due: 4 }
+    if (date === '2026-03-02') {
+      return { date, day, state: 'perfect' as const, done: 4, due: 4, ...none }
+    }
+    if (date === '2026-03-04') {
+      return { date, day, state: 'today' as const, done: 1, due: 4, ...none }
+    }
     return date > '2026-03-04'
-      ? { date, day, state: 'future' as const, done: null, due: null }
-      : { date, day, state: 'untracked' as const, done: null, due: null }
+      ? { date, day, state: 'future' as const, done: null, due: null, ...none }
+      : { date, day, state: 'untracked' as const, done: null, due: null, ...none }
   })
   return {
     today: '2026-03-04',
     days,
+    weightUnit: null,
+    training: [],
     perfectDays: 1,
     bestStreak: 1,
     donePct: 100,

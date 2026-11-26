@@ -72,7 +72,7 @@ import {
 } from './plan.ts'
 import { met, nudgeText } from './remind.ts'
 import { checks, failDays, history, perfect, state } from './schema.ts'
-import { recentOf } from './recent.ts'
+import { recentFrom, recentOf, weighInsOf } from './recent.ts'
 import { historyStats } from './stats.ts'
 import {
   isRest,
@@ -912,14 +912,20 @@ export function mealPlugin() {
 
       implement(dashboard, async (_input, ctx) => await dashboardOf(ctx)),
 
+      // The calendar's four weeks, with the Weight portal's weigh-ins when it is on (`uses`).
       implement(recent, async (_input, ctx) => {
         const s = await readState(ctx)
+        const plan = await readPlan(ctx)
+        const date = dayDate(s.week, s.cur)
         return recentOf({
-          today: dayDate(s.week, s.cur),
+          today: date,
           records: await readHistory(ctx),
-          due: dueOn(await readPlan(ctx), s.week, s.cur),
+          due: dueOn(plan, s.week, s.cur),
           ticks: tickMap(await readTicks(ctx), s.cur),
+          trained: s.trained,
+          split: plan.split,
           failed: new Set(await readFailDates(ctx)),
+          weighIns: await weighInsOf(ctx, recentFrom(date), date),
         })
       }),
 
