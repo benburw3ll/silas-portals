@@ -7,6 +7,7 @@ export const manifest = defineManifest({
   version: '0.1.0',
   description: 'A fixture plugin that exercises the SDK. Loaded only in dev and tests.',
   apiVersion: SDK_API_VERSION,
+  sizes: { compact: { width: 340 }, wide: { width: 656, height: 760 }, tile: 1 },
   devOnly: true,
   // One glance view of each shape (#388), for the tests; their payloads are in server/glance.ts.
   // `tally` is a card (ADR-0032): no payload, the widget's own `cards.tally` draws it in a slot.

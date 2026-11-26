@@ -7,6 +7,7 @@ export const manifest = defineManifest({
   description:
     'A Matter bridge an Echo pairs with, named switches a voice can turn on and off, and sayings the hub makes it speak.',
   apiVersion: SDK_API_VERSION,
+  sizes: { compact: { width: 360 }, wide: { width: 656, height: 760 }, tile: 1 },
   keywords: ['switch', 'voice'],
   scene: { glyph: 'generic' },
   master: defineMaster({

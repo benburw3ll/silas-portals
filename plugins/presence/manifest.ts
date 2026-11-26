@@ -6,6 +6,7 @@ export const manifest = defineManifest({
   version: '0.1.0',
   description: 'Whether the owner is home, from a named device seen on the home network.',
   apiVersion: SDK_API_VERSION,
+  sizes: { compact: { width: 340 }, wide: { width: 656, height: 760 }, tile: 1 },
   keywords: ['home', 'away'],
   scene: { glyph: 'door' },
   master: defineMaster({

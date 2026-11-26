@@ -6,6 +6,8 @@ export const manifest = defineManifest({
   version: '0.1.0',
   description: "Watches the owner's GitHub: runners online and pull requests by repository.",
   apiVersion: SDK_API_VERSION,
+  // Its 640 px frame is wider than the pane holds; wide, its kept layout (760 px).
+  sizes: { compact: { width: 656 }, wide: { width: 820, height: 800 }, tile: 1 },
   // It talks to api.github.com: off until the owner switches it on (the hub's Portals page).
   offByDefault: true,
   keywords: ['pull request', 'pr', 'runner', 'ci', 'repo'],

@@ -7,6 +7,7 @@ export const manifest = defineManifest({
   description:
     "Recovery, strain and sleep from WHOOP's developer API (v2), with HRV, resting heart rate and a 7-day chart.",
   apiVersion: SDK_API_VERSION,
+  sizes: { compact: { width: 380 }, wide: { width: 656, height: 760 }, tile: 1 },
   // The console tile's rings (ADR-0048): sleep, recovery and strain from the stored snapshot.
   scene: {
     glyph: 'band',
