@@ -162,6 +162,28 @@ describe('the Board view', () => {
     expect((beta.firstElementChild as HTMLElement).style.background).toContain('--wb-tone-neutral')
   })
 
+  it('reads each card’s issues by its number, the findings card’s too', async () => {
+    const mock = boardCore()
+    show(mock)
+    await within(await screen.findByRole('region', { name: 'Picked milestone' })).findByRole(
+      'list',
+      { name: 'Open issues' },
+    )
+    fireEvent.click(row(900))
+    const list = await within(pane()).findByRole('list', { name: 'Open issues' })
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((li) => li.getAttribute('data-issue')),
+    ).toEqual(['1201', '1202'])
+    const reads = mock.calls.filter((c) => c.action === 'github.board').map((c) => c.input)
+    expect(reads).toContainEqual({ repo: ALPHA, card: 101, done: false })
+    expect(reads).toContainEqual({ repo: ALPHA, card: 900, done: false })
+    expect(reads.every((r) => typeof r === 'object' && r !== null && !('milestone' in r))).toBe(
+      true,
+    )
+  })
+
   it('goes to the issues with → and back with ←, and o opens the pick on GitHub', async () => {
     const opened = vi.spyOn(window, 'open').mockImplementation(() => null)
     show(boardCore())

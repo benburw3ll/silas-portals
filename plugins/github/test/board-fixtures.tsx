@@ -150,12 +150,18 @@ const issue = (number: number, over: Partial<BoardIssue> = {}): BoardIssue => ({
   ...over,
 })
 
-/** Milestone 12's issues: three open (one waiting on the owner), one of its 70 closed ones. */
+/** Milestone 12's issues (card 101): three open (one waiting on the owner), one of its 70 closed. */
 export const ISSUES_12: BoardIssue[] = [
   issue(1172, { title: 'Tiles redraw on a display change' }),
   issue(1166, { title: 'A rail value cut mid-word', openedAt: ago(5) }),
   issue(1140, { title: 'Second monitor at 150%', waitsOnOwner: true }),
   issue(1100, { title: 'An old fixed thing', open: false }),
+]
+
+/** The findings card's bugs (card 900): open, with no milestone. */
+export const FINDINGS: BoardIssue[] = [
+  issue(1201, { title: 'A tile flickers on wake' }),
+  issue(1202, { title: 'The badge says stale too soon' }),
 ]
 
 export const MILESTONES: BoardView['milestones'] = [
@@ -164,14 +170,14 @@ export const MILESTONES: BoardView['milestones'] = [
   { number: 20, code: 'O20', title: 'Wibble talk' },
 ]
 
-/** What `github.board` answers: a milestone's issues, or the board alone. */
+/** What `github.board` answers: a card's issues, by the card's number, or the board alone. */
 export function viewOf(
   b: Board,
-  milestone: number | undefined,
-  issues: Record<number, BoardIssue[]> = { 12: ISSUES_12 },
+  card: number | undefined,
+  issues: Record<number, BoardIssue[]> = { 101: ISSUES_12, 900: FINDINGS },
 ): BoardView {
-  const list = milestone === undefined ? [] : (issues[milestone] ?? [])
-  const cardOf = b.cards.find((c) => c.milestone === milestone)
+  const list = card === undefined ? [] : (issues[card] ?? [])
+  const cardOf = b.cards.find((c) => c.number === card)
   return {
     repo: b.repo,
     lanes: b.lanes,
@@ -179,7 +185,7 @@ export function viewOf(
     milestones: MILESTONES,
     issues: list,
     openIssues: list.filter((i) => i.open).length,
-    closedIssues: milestone === 12 ? 70 : list.filter((i) => !i.open).length,
+    closedIssues: card === 101 ? 70 : list.filter((i) => !i.open).length,
   }
 }
 
@@ -216,7 +222,9 @@ export function boardCore(over: Partial<Boards> = {}): MockCore {
     .handle(board, (input) => {
       const b = data.boards.find((x) => x.repo === input.repo)
       if (b === undefined) throw new Error('unknown repo')
-      return viewOf(b, input.milestone)
+      // The pane asks by card; never by milestone and card together.
+      if (input.milestone !== undefined && input.card !== undefined) throw new Error('both')
+      return viewOf(b, input.card)
     })
 }
 

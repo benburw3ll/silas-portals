@@ -345,9 +345,7 @@ function RepoBoard(props: {
   const repo = props.board.repo
   // A move shows at once: the order planned for it, until the read after it lands or it fails.
   const [cardsOver, setCardsOver] = useState<BoardCard[] | null>(null)
-  const [issuesOver, setIssuesOver] = useState<{ milestone: number; open: BoardIssue[] } | null>(
-    null,
-  )
+  const [issuesOver, setIssuesOver] = useState<{ card: number; open: BoardIssue[] } | null>(null)
   const [movingRow, setMovingRow] = useState<{ kind: 'card' | 'issue'; number: number } | null>(
     null,
   )
@@ -369,13 +367,16 @@ function RepoBoard(props: {
       : firstCard
   const card = board.cards.find((c) => c.number === cardNo)
   const milestone = card?.milestone ?? null
-  const issuesQ = useQuery(boardAction, milestone === null ? { repo } : { repo, milestone }, {
+  const findings = card !== undefined && isFindings(card)
+  // The pane reads a card's issues by the card's number: a milestone's, and the findings card's,
+  // which has no milestone. Never `milestone` and `card` together.
+  const issuesQ = useQuery(boardAction, cardNo === null ? { repo } : { repo, card: cardNo }, {
     refreshOn: [boardsUpdated],
-    enabled: milestone !== null,
+    enabled: cardNo !== null,
   })
-  const issues = milestone === null ? undefined : issuesQ.data
+  const issues = cardNo === null ? undefined : issuesQ.data
   const open =
-    issuesOver !== null && issuesOver.milestone === milestone
+    issuesOver !== null && issuesOver.card === cardNo
       ? issuesOver.open
       : (issues?.issues.filter((i) => i.open) ?? [])
   const closed = issues?.issues.filter((i) => !i.open) ?? []
@@ -417,9 +418,9 @@ function RepoBoard(props: {
   }
   /** Sends an issue's move; one at a time. */
   const runIssue = (plan: IssuePlan | null) => {
-    if (plan === null || moving || milestone === null) return
+    if (plan === null || moving || cardNo === null) return
     setFailure(null)
-    setIssuesOver({ milestone, open: plan.issues })
+    setIssuesOver({ card: cardNo, open: plan.issues })
     setMovingRow({ kind: 'issue', number: plan.input.issue })
     moveI.mutate(plan.input, {
       onSuccess: () => {
@@ -453,8 +454,9 @@ function RepoBoard(props: {
     issueNo === null
       ? null
       : {
-          up: stepIssue(repo, open, issueNo, -1),
-          down: stepIssue(repo, open, issueNo, 1),
+          // The findings card's bugs have no order of their own: they only move to a milestone.
+          up: findings ? null : stepIssue(repo, open, issueNo, -1),
+          down: findings ? null : stepIssue(repo, open, issueNo, 1),
           to: (issues?.milestones ?? [])
             .filter((m) => m.number !== milestone)
             .map((m) => ({ number: m.number, label: milestoneLabel(m) })),
@@ -480,7 +482,7 @@ function RepoBoard(props: {
   const laneDrop = (g: Group): CardPlan | null =>
     dragging?.kind === 'card' ? cardToLane(repo, board.cards, groups, dragging.number, g.key) : null
   const issueDrop = (target: BoardIssue, edge: Edge): IssuePlan | null => {
-    if (dragging?.kind !== 'issue') return null
+    if (dragging?.kind !== 'issue' || findings) return null
     const at = open.findIndex((i) => i.number === target.number)
     const after = edge === 'below' ? target.number : (open[at - 1]?.number ?? null)
     return placeIssue(repo, open, dragging.number, after)
@@ -662,8 +664,8 @@ function RepoBoard(props: {
               closed={closed}
               more={(issues?.openIssues ?? 0) - (issues?.issues.filter((i) => i.open).length ?? 0)}
               closedIssues={issues?.closedIssues ?? 0}
-              pending={milestone !== null && issuesQ.isPending}
-              error={milestone === null ? null : issuesQ.error}
+              pending={issuesQ.isPending}
+              error={issuesQ.error}
               picked={issueNo}
               active={zone === 'issues'}
               onPick={pickIssue}
@@ -1149,89 +1151,87 @@ function Pane(props: {
       {!findings && group?.lane?.done === true && (
         <p style={muted}>Done is read-only: a milestone gets there by closing.</p>
       )}
-      {!findings && (
-        <div style={{ borderTop: hairline, paddingTop: 6, display: 'grid', gap: 4 }}>
-          {open.length > 0 && (
-            <IssueTools
-              repo={repo}
-              issue={props.picked}
-              moves={props.issueMoves}
-              busy={props.busy}
-              onIssue={props.onIssue}
-              onIssueTo={props.onIssueTo}
-            />
-          )}
-          {props.error !== null ? (
-            <ErrorLine error={props.error} />
-          ) : props.pending ? (
-            <p style={muted}>Reading the issues…</p>
-          ) : open.length === 0 ? (
-            <p style={muted}>No open issues.</p>
-          ) : (
-            <ul style={list} aria-label="Open issues">
-              {open.map((i) => (
-                <IssueRow
-                  key={i.number}
-                  issue={i}
-                  repo={repo}
-                  picked={i.number === props.picked}
-                  active={props.active}
-                  dim={i.number === props.moving}
-                  dnd={props.dnd}
-                  onPick={() => {
-                    props.onPick(i.number)
-                  }}
-                  now={now}
-                  formats={formats}
-                />
-              ))}
-            </ul>
-          )}
-          {props.more > 0 && (
-            <p style={muted}>
-              <Num>{props.more}</Num> more open on GitHub
-            </p>
-          )}
-          {props.closedIssues > 0 && (
-            <div>
-              <Button
-                style={quiet}
-                aria-expanded={closedOpen}
-                onClick={() => {
-                  setClosedOpen(!closedOpen)
+      <div style={{ borderTop: hairline, paddingTop: 6, display: 'grid', gap: 4 }}>
+        {open.length > 0 && (
+          <IssueTools
+            repo={repo}
+            issue={props.picked}
+            moves={props.issueMoves}
+            busy={props.busy}
+            onIssue={props.onIssue}
+            onIssueTo={props.onIssueTo}
+          />
+        )}
+        {props.error !== null ? (
+          <ErrorLine error={props.error} />
+        ) : props.pending ? (
+          <p style={muted}>Reading the issues…</p>
+        ) : open.length === 0 ? (
+          <p style={muted}>No open issues.</p>
+        ) : (
+          <ul style={list} aria-label="Open issues">
+            {open.map((i) => (
+              <IssueRow
+                key={i.number}
+                issue={i}
+                repo={repo}
+                picked={i.number === props.picked}
+                active={props.active}
+                dim={i.number === props.moving}
+                dnd={props.dnd}
+                onPick={() => {
+                  props.onPick(i.number)
                 }}
-              >
-                <span aria-hidden>{closedOpen ? '▾' : '▸'}</span> Closed{' '}
-                <Num>{props.closedIssues}</Num>
-              </Button>
-              {closedOpen && (
-                <ul style={list} aria-label="Closed issues">
-                  {props.closed.map((i) => (
-                    <li key={i.number} data-closed-issue={i.number}>
-                      <a
-                        href={issueUrl(repo, i.number)}
-                        {...out}
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: '52px minmax(0, 1fr)',
-                          columnGap: 8,
-                          padding: '4px 0 4px 10px',
-                          fontSize: 12,
-                          color: 'var(--wb-text-muted)',
-                          textDecoration: 'none',
-                        }}
-                      >
-                        <span style={number}>#{i.number}</span>
-                        <span style={ellipsis}>{i.title}</span>
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+                now={now}
+                formats={formats}
+              />
+            ))}
+          </ul>
+        )}
+        {props.more > 0 && (
+          <p style={muted}>
+            <Num>{props.more}</Num> more open on GitHub
+          </p>
+        )}
+        {props.closedIssues > 0 && (
+          <div>
+            <Button
+              style={quiet}
+              aria-expanded={closedOpen}
+              onClick={() => {
+                setClosedOpen(!closedOpen)
+              }}
+            >
+              <span aria-hidden>{closedOpen ? '▾' : '▸'}</span> Closed{' '}
+              <Num>{props.closedIssues}</Num>
+            </Button>
+            {closedOpen && (
+              <ul style={list} aria-label="Closed issues">
+                {props.closed.map((i) => (
+                  <li key={i.number} data-closed-issue={i.number}>
+                    <a
+                      href={issueUrl(repo, i.number)}
+                      {...out}
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '52px minmax(0, 1fr)',
+                        columnGap: 8,
+                        padding: '4px 0 4px 10px',
+                        fontSize: 12,
+                        color: 'var(--wb-text-muted)',
+                        textDecoration: 'none',
+                      }}
+                    >
+                      <span style={number}>#{i.number}</span>
+                      <span style={ellipsis}>{i.title}</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   )
 }

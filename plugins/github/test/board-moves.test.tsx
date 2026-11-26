@@ -225,6 +225,23 @@ describe('moving an issue', () => {
     })
   })
 
+  it('moves a finding into a milestone, and gives the findings no order of their own', async () => {
+    const { mock } = waitingCore()
+    show(mock)
+    await ready()
+    fireEvent.click(row(900))
+    fireEvent.click(await within(pane()).findByRole('button', { name: /^#1202 / }))
+    for (const name of ['Move the issue up', 'Move the issue down']) {
+      expect(within(pane()).getByRole('button', { name })).toHaveProperty('disabled', true)
+    }
+    const to = within(pane()).getByRole('combobox', { name: 'Move to' })
+    expect(within(to).getAllByRole('option')).toHaveLength(4)
+    fireEvent.change(to, { target: { value: '12' } })
+    await waitFor(() => {
+      expect(callsOf(mock, moveIssue.name)).toEqual([{ repo: ALPHA, issue: 1202, milestone: 12 }])
+    })
+  })
+
   it('moves the picked issue to another open milestone with Move to', async () => {
     const { mock, answers } = waitingCore()
     show(mock)
