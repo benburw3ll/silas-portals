@@ -1,14 +1,16 @@
-// The GitHub body's Board view (#1246; docs/design/v1-screens.md section 9): a tab for every repo
-// with a board on the owner's GitHub Projects, and under it the console's own split. The rail
+// The GitHub body's Board view (#1246, #1247; docs/design/v1-screens.md section 9): a tab for every
+// repo with a board on the owner's GitHub Projects, and under it the console's own split. The rail
 // lists the milestones by lane, in the board's order, which is the build order; the pane shows the
 // picked milestone with its issues. ↑ ↓ (or j k) pick a row and the pane follows at once; → goes
 // to the pane's issues and ← back to the rail; Home and End jump to the ends; 1–9 switch repos; o
-// opens the picked milestone or issue on GitHub. The keys stay out of a field, and Escape is the
-// frame's. Colour carries state only: amber for what waits on the owner, red for a failed read and
-// a milestone past its due day, violet for the pick; nothing green and no gold on the board.
+// opens the picked milestone or issue on GitHub. Shift+↑ ↓ moves the picked row (moves.ts), as do
+// the pane's buttons: a move shows at once, goes back with one red line when it fails, and moves
+// are off while one is out. The keys stay out of a field, and Escape is the frame's. Colour
+// carries state only: amber for what waits on the owner, red for a failure and a milestone past
+// its due day, violet for the pick; nothing green and no gold on the board.
 import { NOT_SET_UP } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
-import { useQuery } from '@silas/sdk/react'
+import { useAction, useQuery } from '@silas/sdk/react'
 import {
   Button,
   Num,
@@ -22,9 +24,12 @@ import {
 import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   board as boardAction,
+  boards,
   boardsUpdated,
   cardUrl,
   issueUrl,
+  moveCard,
+  moveIssue,
   type Board,
   type BoardCard,
   type BoardIssue,
@@ -50,6 +55,15 @@ import {
   WARN,
   type Formats,
 } from './shared.tsx'
+import {
+  cardToLane,
+  issueToMilestone,
+  movable,
+  stepCard,
+  stepIssue,
+  type CardPlan,
+  type IssuePlan,
+} from './moves.ts'
 import { NEED_WORDS, TokenSetup } from './setup.tsx'
 
 /** Where the repo looked at last is kept (the rail key opens the board on it). */
@@ -225,6 +239,24 @@ function LookAgainLine({ words, look }: { words: string; look: BoardBodyProps['l
 /** Whether a lane starts folded, and whether the owner folded or opened it since. */
 const foldKey = (repo: string, group: string) => `${repo}\n${group}`
 
+/** What the pane offers to move the picked milestone: up, down, and a button per lane. */
+export interface CardMoves {
+  up: CardPlan | null
+  down: CardPlan | null
+  lanes: { key: string; name: string; current: boolean; plan: CardPlan | null }[]
+}
+
+/** What the pane offers to move the picked issue: up, down, and the open milestones. */
+export interface IssueMoves {
+  up: IssuePlan | null
+  down: IssuePlan | null
+  to: { number: number; label: string }[]
+}
+
+/** A milestone's name in a list: "O12 Gizmo console". */
+const milestoneLabel = (m: { code: string | null; title: string }) =>
+  m.code === null ? m.title : `${m.code} ${m.title}`
+
 function RepoBoard(props: {
   board: Board
   repos: readonly string[]
@@ -237,9 +269,23 @@ function RepoBoard(props: {
   formats: Formats
   look: BoardBodyProps['look']
 }) {
-  const { board, picked, folds, now, formats } = props
+  const { picked, folds, now, formats } = props
+  const repo = props.board.repo
+  // A move shows at once: the order planned for it, until the read after it lands or it fails.
+  const [cardsOver, setCardsOver] = useState<BoardCard[] | null>(null)
+  const [issuesOver, setIssuesOver] = useState<{ milestone: number; open: BoardIssue[] } | null>(
+    null,
+  )
+  const [movingRow, setMovingRow] = useState<{ kind: 'card' | 'issue'; number: number } | null>(
+    null,
+  )
+  const [failure, setFailure] = useState<string | null>(null)
+  const moveC = useAction(moveCard, { invalidates: [boards, boardAction] })
+  const moveI = useAction(moveIssue, { invalidates: [boards, boardAction] })
+  const moving = moveC.isPending || moveI.isPending
+  const board = cardsOver === null ? props.board : { ...props.board, cards: cardsOver }
   const groups = groupsOf(board)
-  const folded = (g: Group) => folds[foldKey(board.repo, g.key)] ?? g.lane?.folded ?? false
+  const folded = (g: Group) => folds[foldKey(repo, g.key)] ?? g.lane?.folded ?? false
   const visible = groups.filter((g) => !folded(g)).flatMap((g) => g.cards)
   // The pick, else the first milestone in sight, else the first card in sight.
   const firstCard = (visible.find((c) => !isFindings(c)) ?? visible[0])?.number ?? null
@@ -249,13 +295,16 @@ function RepoBoard(props: {
       : firstCard
   const card = board.cards.find((c) => c.number === cardNo)
   const milestone = card?.milestone ?? null
-  const issuesQ = useQuery(
-    boardAction,
-    milestone === null ? { repo: board.repo } : { repo: board.repo, milestone },
-    { refreshOn: [boardsUpdated], enabled: milestone !== null },
-  )
+  const issuesQ = useQuery(boardAction, milestone === null ? { repo } : { repo, milestone }, {
+    refreshOn: [boardsUpdated],
+    enabled: milestone !== null,
+  })
   const issues = milestone === null ? undefined : issuesQ.data
-  const open = issues?.issues.filter((i) => i.open) ?? []
+  const open =
+    issuesOver !== null && issuesOver.milestone === milestone
+      ? issuesOver.open
+      : (issues?.issues.filter((i) => i.open) ?? [])
+  const closed = issues?.issues.filter((i) => !i.open) ?? []
   const issueNo =
     picked.issue !== null && open.some((i) => i.number === picked.issue) ? picked.issue : null
   const zone = picked.zone === 'issues' && issueNo !== null ? 'issues' : 'rail'
@@ -269,6 +318,74 @@ function RepoBoard(props: {
     if (n !== null) reveal(`[data-issue="${String(n)}"]`)
   }
 
+  /** Sends a card's move; one at a time. A lane folded shut opens to show the card it took. */
+  const runCard = (plan: CardPlan | null) => {
+    if (plan === null || moving) return
+    setFailure(null)
+    // The pick shown by default is the first milestone in sight: pin it, so it stays put.
+    if (picked.card === null && cardNo !== null) props.onPicked({ ...picked, card: cardNo })
+    setCardsOver(plan.cards)
+    setMovingRow({ kind: 'card', number: plan.input.card })
+    const to = groups.find((g) => g.key === plan.to)
+    if (to !== undefined && folded(to)) props.onFolds({ ...folds, [foldKey(repo, to.key)]: false })
+    moveC.mutate(plan.input, {
+      onSuccess: () => {
+        setCardsOver(null)
+        setMovingRow(null)
+      },
+      onError: (err) => {
+        setCardsOver(null)
+        setMovingRow(null)
+        setFailure(err.message)
+      },
+    })
+    reveal(`[data-card="${String(plan.input.card)}"]`)
+  }
+  /** Sends an issue's move; one at a time. */
+  const runIssue = (plan: IssuePlan | null) => {
+    if (plan === null || moving || milestone === null) return
+    setFailure(null)
+    setIssuesOver({ milestone, open: plan.issues })
+    setMovingRow({ kind: 'issue', number: plan.input.issue })
+    moveI.mutate(plan.input, {
+      onSuccess: () => {
+        setIssuesOver(null)
+        setMovingRow(null)
+      },
+      onError: (err) => {
+        setIssuesOver(null)
+        setMovingRow(null)
+        setFailure(err.message)
+      },
+    })
+  }
+
+  const cardMoves: CardMoves | null =
+    card === undefined || !movable(groups, card)
+      ? null
+      : {
+          up: stepCard(repo, board.cards, groups, card.number, -1),
+          down: stepCard(repo, board.cards, groups, card.number, 1),
+          lanes: groups
+            .filter((g) => g.lane !== null && !g.lane.done)
+            .map((g) => ({
+              key: g.key,
+              name: g.name,
+              current: g.cards.some((c) => c.number === card.number),
+              plan: cardToLane(repo, board.cards, groups, card.number, g.key),
+            })),
+        }
+  const issueMoves: IssueMoves | null =
+    issueNo === null
+      ? null
+      : {
+          up: stepIssue(repo, open, issueNo, -1),
+          down: stepIssue(repo, open, issueNo, 1),
+          to: (issues?.milestones ?? [])
+            .filter((m) => m.number !== milestone)
+            .map((m) => ({ number: m.number, label: milestoneLabel(m) })),
+        }
+
   const onKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || typing(e.target)) return
     const key = e.key
@@ -280,7 +397,15 @@ function RepoBoard(props: {
       props.onRepo(to)
       return
     }
-    if (e.shiftKey) return
+    if (e.shiftKey) {
+      // Shift+↑ ↓ moves the picked row: the issue while the keys are on the issues.
+      if (key !== 'ArrowUp' && key !== 'ArrowDown') return
+      e.preventDefault()
+      const upward = key === 'ArrowUp'
+      if (zone === 'issues') runIssue((upward ? issueMoves?.up : issueMoves?.down) ?? null)
+      else runCard((upward ? cardMoves?.up : cardMoves?.down) ?? null)
+      return
+    }
     const down = key === 'ArrowDown' || key === 'j'
     const up = key === 'ArrowUp' || key === 'k'
     if (zone === 'issues' && issueNo !== null) {
@@ -302,7 +427,7 @@ function RepoBoard(props: {
         reveal(`[data-card="${String(cardNo)}"]`)
       } else if (key === 'o') {
         e.preventDefault()
-        openOnGitHub(issueUrl(board.repo, issueNo))
+        openOnGitHub(issueUrl(repo, issueNo))
       }
       return
     }
@@ -320,11 +445,11 @@ function RepoBoard(props: {
       pickCard(to.number)
     } else if (key === 'ArrowRight' && open.length > 0) {
       e.preventDefault()
-      const first = picked.issue !== null && open.some((i) => i.number === picked.issue)
-      pickIssue(first ? picked.issue : (open[0]?.number ?? null))
+      const kept = picked.issue !== null && open.some((i) => i.number === picked.issue)
+      pickIssue(kept ? picked.issue : (open[0]?.number ?? null))
     } else if (key === 'o' && card !== undefined) {
       e.preventDefault()
-      openOnGitHub(cardUrl(board.repo, card))
+      openOnGitHub(cardUrl(repo, card))
     }
   }
   useEffect(() => {
@@ -336,13 +461,19 @@ function RepoBoard(props: {
 
   return (
     <div style={{ display: 'grid', gap: 8, minWidth: 0 }}>
-      {board.error !== null && <LookAgainLine words={board.error} look={props.look} />}
+      {props.board.error !== null && <LookAgainLine words={props.board.error} look={props.look} />}
+      {failure !== null && (
+        <div data-move-failed="">
+          <StateLine tone="bad">{failure}</StateLine>
+        </div>
+      )}
       {board.cards.length === 0 ? (
         <p style={{ ...muted, fontSize: 13 }} data-empty="">
           This board has no milestone cards yet
         </p>
       ) : (
         <div
+          aria-busy={moving}
           style={{
             display: 'grid',
             gridTemplateColumns: 'minmax(0, 236px) minmax(0, 1fr)',
@@ -354,28 +485,41 @@ function RepoBoard(props: {
             groups={groups}
             folded={folded}
             onFold={(g) => {
-              props.onFolds({ ...folds, [foldKey(board.repo, g.key)]: !folded(g) })
+              props.onFolds({ ...folds, [foldKey(repo, g.key)]: !folded(g) })
             }}
             picked={cardNo}
             active={zone === 'rail'}
             onPick={pickCard}
+            moving={movingRow?.kind === 'card' ? movingRow.number : null}
             now={now}
           />
           {card === undefined ? (
             <div />
           ) : (
             <Pane
-              repo={board.repo}
+              repo={repo}
               card={card}
               group={groupOf(groups, card.number)}
-              issues={issues?.issues}
-              openIssues={issues?.openIssues ?? 0}
+              open={open}
+              closed={closed}
+              more={(issues?.openIssues ?? 0) - (issues?.issues.filter((i) => i.open).length ?? 0)}
               closedIssues={issues?.closedIssues ?? 0}
               pending={milestone !== null && issuesQ.isPending}
               error={milestone === null ? null : issuesQ.error}
               picked={issueNo}
               active={zone === 'issues'}
               onPick={pickIssue}
+              cardMoves={cardMoves}
+              issueMoves={issueMoves}
+              busy={moving}
+              moving={movingRow?.kind === 'issue' ? movingRow.number : null}
+              onCard={runCard}
+              onIssue={runIssue}
+              onIssueTo={(to) => {
+                if (issueNo !== null) {
+                  runIssue(issueToMilestone(repo, open, issueNo, to, milestone))
+                }
+              }}
               now={now}
               formats={formats}
             />
@@ -383,7 +527,7 @@ function RepoBoard(props: {
         </div>
       )}
       <p style={{ ...muted, fontSize: 11 }} data-keys="">
-        ↑↓ pick · → issues · 1–9 repo · o GitHub
+        ↑↓ pick · ⇧↑↓ move · → issues · 1–9 repo · o GitHub
       </p>
     </div>
   )
@@ -397,6 +541,8 @@ function Rail(props: {
   picked: number | null
   active: boolean
   onPick: (n: number) => void
+  /** The card whose move is out: dimmed until it lands. */
+  moving: number | null
   now: number
 }) {
   return (
@@ -422,7 +568,7 @@ function Rail(props: {
                 alignItems: 'baseline',
                 columnGap: 6,
                 width: '100%',
-                padding: '8px 8px 4px 10px',
+                padding: '9px 8px 5px 10px',
               }}
             >
               <span style={{ ...cap, ...ellipsis }}>{g.name}</span>
@@ -442,6 +588,7 @@ function Rail(props: {
                     late={pastDue(c, g, props.now)}
                     picked={c.number === props.picked}
                     active={props.active}
+                    dim={c.number === props.moving}
                     onPick={() => {
                       props.onPick(c.number)
                     }}
@@ -479,6 +626,7 @@ function RailRow(props: {
   late: boolean
   picked: boolean
   active: boolean
+  dim: boolean
   onPick: () => void
 }) {
   const { card, late } = props
@@ -488,6 +636,7 @@ function RailRow(props: {
       <button
         type="button"
         data-card={card.number}
+        data-moving={props.dim ? '' : undefined}
         aria-current={props.picked ? 'true' : undefined}
         aria-label={cardLabel(card, late)}
         title={findings ? 'Findings' : card.title}
@@ -499,8 +648,9 @@ function RailRow(props: {
           alignItems: 'baseline',
           columnGap: 6,
           width: '100%',
-          padding: '4px 8px 4px 10px',
+          padding: '6px 8px 6px 10px',
           borderRadius: 4,
+          ...(props.dim ? { opacity: 0.5 } : {}),
           ...pickedRow(props.picked, props.active),
         }}
       >
@@ -530,29 +680,194 @@ function RailRow(props: {
   )
 }
 
-/** The pane: the picked milestone's name, progress and place, then its issues. */
+/** A small quiet control in the pane's lines of buttons. */
+const tool: CSSProperties = { ...quiet, padding: '2px 8px' }
+
+/** The milestone's moves: ↑ ↓, then a button per lane, the one it is in pressed. */
+function CardTools(props: {
+  moves: CardMoves
+  busy: boolean
+  onCard: (plan: CardPlan | null) => void
+}) {
+  const { moves, busy } = props
+  return (
+    <div
+      role="group"
+      aria-label="Move the milestone"
+      style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}
+    >
+      <Button
+        style={tool}
+        aria-label="Move the milestone up"
+        title="Move up (Shift+↑)"
+        disabled={busy || moves.up === null}
+        onClick={() => {
+          props.onCard(moves.up)
+        }}
+      >
+        ↑
+      </Button>
+      <Button
+        style={tool}
+        aria-label="Move the milestone down"
+        title="Move down (Shift+↓)"
+        disabled={busy || moves.down === null}
+        onClick={() => {
+          props.onCard(moves.down)
+        }}
+      >
+        ↓
+      </Button>
+      <span aria-hidden style={{ width: 10 }} />
+      {moves.lanes.map((l) => (
+        <Button
+          key={l.key}
+          style={{
+            ...tool,
+            ...(l.current
+              ? { color: 'var(--wb-text)', borderColor: 'var(--wb-control-border)' }
+              : {}),
+          }}
+          aria-pressed={l.current}
+          title={l.current ? `In ${l.name}` : `Move to the end of ${l.name}`}
+          disabled={busy || l.plan === null}
+          onClick={() => {
+            props.onCard(l.plan)
+          }}
+        >
+          {l.name}
+        </Button>
+      ))}
+    </div>
+  )
+}
+
+/** The picked issue's moves: its number, ↑ ↓, "Move to" a milestone, and GitHub ↗. */
+function IssueTools(props: {
+  repo: string
+  issue: number | null
+  moves: IssueMoves | null
+  busy: boolean
+  onIssue: (plan: IssuePlan | null) => void
+  onIssueTo: (milestone: number) => void
+}) {
+  const { moves, busy, issue } = props
+  if (issue === null || moves === null) {
+    return (
+      <p
+        style={{ ...muted, minHeight: 26, display: 'flex', alignItems: 'center' }}
+        data-issue-tools=""
+      >
+        Pick an issue to move it: → or a click.
+      </p>
+    )
+  }
+  return (
+    <div
+      role="group"
+      aria-label="Move the issue"
+      data-issue-tools=""
+      style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, minHeight: 26 }}
+    >
+      <span style={{ ...number, fontSize: 12, color: 'var(--wb-text-muted)', marginRight: 6 }}>
+        #{issue}
+      </span>
+      <Button
+        style={tool}
+        aria-label="Move the issue up"
+        title="Move up (Shift+↑)"
+        disabled={busy || moves.up === null}
+        onClick={() => {
+          props.onIssue(moves.up)
+        }}
+      >
+        ↑
+      </Button>
+      <Button
+        style={tool}
+        aria-label="Move the issue down"
+        title="Move down (Shift+↓)"
+        disabled={busy || moves.down === null}
+        onClick={() => {
+          props.onIssue(moves.down)
+        }}
+      >
+        ↓
+      </Button>
+      {moves.to.length > 0 && (
+        <select
+          aria-label="Move to"
+          value=""
+          disabled={busy}
+          onChange={(e) => {
+            const to = Number(e.currentTarget.value)
+            if (Number.isInteger(to) && to > 0) props.onIssueTo(to)
+          }}
+          style={{
+            minWidth: 0,
+            maxWidth: 200,
+            fontSize: 12,
+            padding: '2px 6px',
+            marginLeft: 6,
+            borderRadius: 'var(--wb-control-radius)',
+            border: '1px solid var(--wb-control-border)',
+          }}
+        >
+          <option value="">Move to…</option>
+          {moves.to.map((m) => (
+            <option key={m.number} value={m.number}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+      )}
+      <a
+        href={issueUrl(props.repo, issue)}
+        {...out}
+        style={{
+          marginLeft: 'auto',
+          fontSize: 12,
+          color: 'var(--wb-text-secondary)',
+          textDecoration: 'none',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        GitHub ↗
+      </a>
+    </div>
+  )
+}
+
+/** The pane: the picked milestone's name, progress, place and moves, then its issues. */
 function Pane(props: {
   repo: string
   card: BoardCard
   group: Group | undefined
-  issues: readonly BoardIssue[] | undefined
-  openIssues: number
+  open: readonly BoardIssue[]
+  closed: readonly BoardIssue[]
+  /** Open issues past the ones listed (the read gives at most 50). */
+  more: number
   closedIssues: number
   pending: boolean
   error: CoreError | null
   picked: number | null
   active: boolean
   onPick: (n: number) => void
+  cardMoves: CardMoves | null
+  issueMoves: IssueMoves | null
+  busy: boolean
+  /** The issue whose move is out: dimmed until it lands. */
+  moving: number | null
+  onCard: (plan: CardPlan | null) => void
+  onIssue: (plan: IssuePlan | null) => void
+  onIssueTo: (milestone: number) => void
   now: number
   formats: Formats
 }) {
-  const { repo, card, group, now, formats } = props
+  const { repo, card, group, open, now, formats } = props
   const [closedOpen, setClosedOpen] = useState(false)
   const findings = isFindings(card)
   const late = pastDue(card, group, now)
-  const open = props.issues?.filter((i) => i.open) ?? []
-  const closed = props.issues?.filter((i) => !i.open) ?? []
-  const more = props.openIssues - open.length
   const caption: ReactNode[] = [group === undefined ? '' : placeOf(group, card)]
   if (late && card.dueOn !== null) {
     caption.push(
@@ -636,19 +951,23 @@ function Pane(props: {
           }
         />
       )}
+      {props.cardMoves !== null && (
+        <CardTools moves={props.cardMoves} busy={props.busy} onCard={props.onCard} />
+      )}
+      {!findings && group?.lane?.done === true && (
+        <p style={muted}>Done is read-only: a milestone gets there by closing.</p>
+      )}
       {!findings && (
         <div style={{ borderTop: hairline, paddingTop: 6, display: 'grid', gap: 4 }}>
-          {props.picked !== null && (
-            <p style={{ ...muted, display: 'flex', gap: 10 }} data-issue-tools="">
-              <span style={number}>#{props.picked}</span>
-              <a
-                href={issueUrl(repo, props.picked)}
-                {...out}
-                style={{ color: 'var(--wb-text-secondary)', textDecoration: 'none' }}
-              >
-                GitHub ↗
-              </a>
-            </p>
+          {open.length > 0 && (
+            <IssueTools
+              repo={repo}
+              issue={props.picked}
+              moves={props.issueMoves}
+              busy={props.busy}
+              onIssue={props.onIssue}
+              onIssueTo={props.onIssueTo}
+            />
           )}
           {props.error !== null ? (
             <ErrorLine error={props.error} />
@@ -665,6 +984,7 @@ function Pane(props: {
                   repo={repo}
                   picked={i.number === props.picked}
                   active={props.active}
+                  dim={i.number === props.moving}
                   onPick={() => {
                     props.onPick(i.number)
                   }}
@@ -674,9 +994,9 @@ function Pane(props: {
               ))}
             </ul>
           )}
-          {more > 0 && (
+          {props.more > 0 && (
             <p style={muted}>
-              <Num>{more}</Num> more open on GitHub
+              <Num>{props.more}</Num> more open on GitHub
             </p>
           )}
           {props.closedIssues > 0 && (
@@ -693,7 +1013,7 @@ function Pane(props: {
               </Button>
               {closedOpen && (
                 <ul style={list} aria-label="Closed issues">
-                  {closed.map((i) => (
+                  {props.closed.map((i) => (
                     <li key={i.number} data-closed-issue={i.number}>
                       <a
                         href={issueUrl(repo, i.number)}
@@ -729,13 +1049,14 @@ function IssueRow(props: {
   repo: string
   picked: boolean
   active: boolean
+  dim: boolean
   onPick: () => void
   now: number
   formats: Formats
 }) {
   const { issue } = props
   return (
-    <li data-issue={issue.number}>
+    <li data-issue={issue.number} data-moving={props.dim ? '' : undefined}>
       <button
         type="button"
         aria-current={props.picked ? 'true' : undefined}
@@ -751,8 +1072,9 @@ function IssueRow(props: {
           alignItems: 'baseline',
           columnGap: 8,
           width: '100%',
-          padding: '5px 4px 5px 10px',
+          padding: '6px 4px 6px 10px',
           borderRadius: 4,
+          ...(props.dim ? { opacity: 0.5 } : {}),
           ...pickedRow(props.picked, props.active),
         }}
       >
