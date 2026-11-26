@@ -393,11 +393,13 @@ pub mod scene {
         }
 
         /// The grown console's width and body height (ADR-0069, decision 2) for a pane `wide`
-        /// asks for: the whole columns of the band (grid::band) that hold the rail, that pane and
-        /// the border, the console's three at least and the band's at most; a body that holds
-        /// the pane's height, never taller than the most a body may take (the work area less both
-        /// pads, the prompt's row and gap and the strip) and never shorter than the open body.
-        /// `body_h` is (the open body's height, that most).
+        /// asks for: the whole columns of the band (grid::band) that hold the rail and that pane,
+        /// the console's three at least and the band's at most; a body as tall as that pane,
+        /// never taller than the most a body may take (the work area less both pads, the prompt's
+        /// row and gap and the strip) and never shorter than the open body. The panel's border
+        /// comes out of the pane, as in the open console (656 asked, 655 inside the border), so
+        /// the pane's own 656 by 632 grows nothing. `body_h` is (the open body's height, that
+        /// most).
         fn grown_size(
             work: &LRect,
             width: f64,
@@ -406,10 +408,10 @@ pub mod scene {
         ) -> (f64, f64) {
             let finite = |v: f64| if v.is_finite() { v } else { 0.0 };
             let band = grid::band(work, width);
-            let cols = grid::span_for(&band, RAIL_W + finite(wide.0) + BORDER)
-                .clamp(grid::CONSOLE_COLS, band.cols);
+            let cols =
+                grid::span_for(&band, RAIL_W + finite(wide.0)).clamp(grid::CONSOLE_COLS, band.cols);
             let (open_h, most) = body_h;
-            let h = (finite(wide.1) + BORDER).min(most).max(open_h);
+            let h = finite(wide.1).min(most).max(open_h);
             (grid::span_width(&band, cols).max(width), h)
         }
 
@@ -1745,20 +1747,26 @@ mod tests {
     fn the_grown_console_takes_whole_columns_up_and_right_from_the_same_foot() {
         let open = console_at(landscape(), 3, true).console;
         let g = grown_at(landscape(), 3, (1200.0, 800.0)).console;
-        // 224 + 1200 + 1 needs five columns of 288; the body holds the 800 pane and its border.
+        // 224 + 1200 needs five columns of 288; the body is the 800 asked, the border inside it.
         assert!(g.grown && g.open);
-        assert_eq!(xywh(&g.panel), [24.0, 471.0, 1472.0, 845.0]);
-        assert_eq!(xywh(&g.strip), [24.0, 471.0, 1472.0, 44.0]);
-        assert_eq!(xywh(&g.rail), [24.0, 515.0, 224.0, 801.0]);
-        assert_eq!(xywh(&g.pane), [248.0, 515.0, 1247.0, 800.0]);
-        assert_eq!(
-            (g.prompt, g.tiles.clone()),
-            (open.prompt, open.tiles.clone())
-        );
-        // The least wide pane, 656, is one column more than the console's three with the
-        // border.
+        assert_eq!(xywh(&g.panel), [24.0, 472.0, 1472.0, 844.0]);
+        assert_eq!(xywh(&g.strip), [24.0, 472.0, 1472.0, 44.0]);
+        assert_eq!(xywh(&g.rail), [24.0, 516.0, 224.0, 800.0]);
+        assert_eq!(xywh(&g.pane), [248.0, 516.0, 1247.0, 799.0]);
+        assert_eq!(g.prompt, open.prompt);
+        // The pane's own 656 by 632 is the open console, three columns: nothing grows. An ask of
+        // 656 wide and taller stays three columns and only grows taller.
         let least = grown_at(landscape(), 3, (656.0, 632.0)).console;
-        assert_eq!(xywh(&least.panel), [24.0, 639.0, 1176.0, 677.0]);
+        assert_eq!(
+            (least.panel, least.pane, least.rail),
+            (open.panel, open.pane, open.rail)
+        );
+        let taller = grown_at(landscape(), 3, (656.0, 900.0)).console;
+        assert_eq!(xywh(&taller.panel), [24.0, 372.0, 880.0, 944.0]);
+        assert_eq!(xywh(&taller.pane), [248.0, 416.0, 655.0, 899.0]);
+        // One pixel more than the pane takes a fourth column.
+        let wider = grown_at(landscape(), 3, (657.0, 632.0)).console;
+        assert_eq!(wider.panel.width, 1176.0);
         // Closed, there is nothing to grow.
         let shut = console::place_console(&console::ConsoleInput {
             work: landscape(),
@@ -1804,17 +1812,18 @@ mod tests {
                         assert!(c.pane.inside(&c.body) && c.rail.inside(&c.body), "{case}");
                         assert_eq!(c.pane.right(), c.body.right() - 1.0, "{case}");
                         assert_eq!(c.strip.y, c.panel.y);
-                        // What is asked for, where the work area has the room.
-                        let fits_w = crate::grid::span_width(&band, band.cols) >= 225.0 + wide.0;
+                        // What is asked for, its border inside, where the work area has the
+                        // room.
+                        let fits_w = crate::grid::span_width(&band, band.cols) >= 224.0 + wide.0;
                         if wide.0.is_finite() && fits_w {
-                            assert!(c.pane.width >= wide.0, "{case}");
+                            assert!(c.pane.width >= wide.0 - 1.0, "{case}");
                         }
                         let most = work.height - 48.0 - 44.0 - 8.0 - 44.0;
                         if !wide.1.is_finite() {
                             // Not a size: the open body's height.
                             assert_eq!(c.body.height, o.body.height, "{case}");
-                        } else if wide.1 + 1.0 <= most {
-                            assert!(c.pane.height >= wide.1, "{case}");
+                        } else if wide.1 <= most {
+                            assert!(c.pane.height >= wide.1 - 1.0, "{case}");
                         } else {
                             assert_eq!(c.body.height, most, "{case}");
                         }
