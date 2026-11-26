@@ -18,6 +18,17 @@ The switch is the repo variable `CI_RUNNER` (`.github/workflows/ci.yml`, its hea
 - **The Rust job waits:** `desktop shell (Rust)` starts only after lint, typecheck, `test` and the UI smoke have finished, so the Rust build never shares the PC with them. Beside the four lint shards it made `test` and the smoke time out (#1060). The fix is the job order in `ci.yml` and the smoke's own start wait, not the number of runners.
 - **Job names:** the `empty home` job runs on the runners only, so it is named `empty home (silas)` instead of `empty home (ubuntu-latest)` and `empty home (windows-latest)`.
 
+## A busy PC
+
+The runners share one PC with each other and with the owner's sessions, so a test can run several times slower in CI than alone. From 2026-11-22 to 11-26, 36 of 213 CI attempts failed on a timeout, in about 50 different tests that each take under a second alone, and three lint jobs lost their runner when it was starved for CPU. On CI only, the tests therefore get more time; locally the defaults stay, so a test that grows slow is still noticed where it is written:
+
+- **vitest** (`vitest.config.ts`): 30 s a test and 60 s a hook, against 5 s and 10 s.
+- **testing-library** (`scripts/vitest-ci.setup.ts`): 10 s for a `findBy` or `waitFor`, against 1 s.
+- **A core's start** (`waitForCoreFile` in `apps/core/test/helpers.ts`): three times the wait a test asks for.
+- **Playwright** (`apps/ui/playwright.config.ts`): 90 s a test, 15 s an `expect` and 300 s for the server to start, against 30 s, 5 s and 120 s.
+
+These stop the false failures; they don't make a busy PC fast. When CI is slow, fewer PRs and local `pnpm check` runs at once help; more runners don't (see the burst runners above).
+
 ## Two traps
 
 - **Never turn `Swatinem/rust-cache` back on for self-hosted runners, nor its `cache-bin`.** Its save step deletes every file that was in `~/.cargo/bin` when the job started; on runners that share the owner's home, that is the owner's rustup and cargo launchers (gone twice on 2026-11-08). `ci.yml` skips the action when `CI_RUNNER` is set and keeps `cache-bin: 'false'` for GitHub's runners.
