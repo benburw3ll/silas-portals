@@ -133,7 +133,10 @@ impl Core {
     pub fn layout(&self) -> Result<Layout, String> {
         let v = self.call("GET", "/v1/layout", None, 200)?;
         Ok(Layout {
-            scene: read_scene(&v["scene"]),
+            scene: SceneSettings {
+                portal_sizes: read_portal_sizes(&v["portalSizes"]),
+                ..read_scene(&v["scene"])
+            },
             bar_keys: v["hotkeys"]["bar"].as_str().map(String::from),
             finding_keys: v["hotkeys"]["finding"].as_str().map(String::from),
         })
@@ -236,6 +239,54 @@ pub struct SceneSettings {
     /// KEPT_MAX_W..KEPT_SIZE_MAX; the others keep KEPT_MAX_W by KEPT_MAX_H. Empty from an older
     /// core.
     pub sizes: BTreeMap<String, (f64, f64)>,
+    /// Each portal's sizes on the desktop (ADR-0069, decision 6), from GET /v1/layout's
+    /// `portalSizes` beside the scene part (read_portal_sizes). Empty from an older core.
+    #[allow(dead_code)] // The grown console and the grid read it (#1268, #1269).
+    pub portal_sizes: BTreeMap<String, PortalSize>,
+}
+
+/// A portal's sizes on the desktop (ADR-0069, decision 6), its manifest's `sizes` as core answers
+/// them, in logical px: the compact body's least width (the pane and a kept body), the pane the
+/// wide body asks for while the console is grown, and its tile's width in grid columns.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(dead_code)] // The grown console and the grid read it (#1268, #1269).
+pub struct PortalSize {
+    pub compact: f64,
+    pub wide: (f64, f64),
+    pub tile: u8,
+}
+
+/// The bounds a manifest's `sizes` are held to (packages/sdk/src/manifest.ts, SIZES_COMPACT and
+/// SIZES_WIDE): the shell reads nothing past them.
+const COMPACT_WIDTH: (f64, f64) = (280.0, 656.0);
+const WIDE_LEAST: (f64, f64) = (656.0, 632.0);
+const WIDE_MOST: (f64, f64) = (1600.0, 1000.0);
+
+/// GET /v1/layout's `portalSizes`: `{ "<portal>": { "compact": n, "wide": { "width": n,
+/// "height": n }, "tile": 1 | 2 } }`. Each number is finite or the entry is left out, and read
+/// within the manifest's bounds; the tile is 1 unless it is exactly 2. Anything but an object (an
+/// older core sends none) reads as no sizes.
+pub(crate) fn read_portal_sizes(v: &Value) -> BTreeMap<String, PortalSize> {
+    let Some(map) = v.as_object() else {
+        return BTreeMap::new();
+    };
+    let num = |v: &Value| v.as_f64().filter(|n| n.is_finite());
+    map.iter()
+        .filter_map(|(id, p)| {
+            let compact = num(&p["compact"])?.clamp(COMPACT_WIDTH.0, COMPACT_WIDTH.1);
+            let wide = (
+                num(&p["wide"]["width"])?.clamp(WIDE_LEAST.0, WIDE_MOST.0),
+                num(&p["wide"]["height"])?.clamp(WIDE_LEAST.1, WIDE_MOST.1),
+            );
+            let tile = if p["tile"] == 2 { 2 } else { 1 };
+            let size = PortalSize {
+                compact,
+                wide,
+                tile,
+            };
+            Some((id.clone(), size))
+        })
+        .collect()
 }
 
 impl Default for SceneSettings {
@@ -287,6 +338,8 @@ pub(crate) fn read_scene(v: &Value) -> SceneSettings {
     SceneSettings {
         places: read_places(&v["kept"]["places"], &kept),
         sizes,
+        // Beside the scene part, not in it: layout() reads them.
+        portal_sizes: BTreeMap::new(),
         gate_monitor: gate["monitor"]
             .as_str()
             .filter(|k| *k != "primary")
@@ -907,6 +960,41 @@ mod tests {
         // A core from before #949 sends neither: none placed, every body the pane's cap.
         let old = read_scene(&json!({ "kept": { "ids": ["example"] } }));
         assert!(old.places.is_empty() && old.sizes.is_empty());
+    }
+
+    #[test]
+    fn reads_each_portals_sizes_beside_the_scene_and_leaves_out_a_malformed_one() {
+        let answer = concat!(
+            "HTTP/1.1 200 OK\r\n\r\n",
+            r#"{"widgets":[],"scene":{"portalSizes":{"quibble":{"compact":400,"#,
+            r#""wide":{"width":800,"height":700},"tile":2}}},"portalSizes":{"#,
+            r#""example":{"compact":480,"wide":{"width":1280,"height":900},"tile":2},"#,
+            r#""zorbulon":{"compact":9000,"wide":{"width":10,"height":5000},"tile":3},"#,
+            r#""wobble":{"compact":480,"wide":{"width":1280},"tile":1},"#,
+            r#""flimflam":{"compact":"wide","wide":{"width":1280,"height":900}},"#,
+            r#""gizmo":{"compact":480,"wide":{"width":1280,"height":900},"tile":2.0}}}"#
+        );
+        round_trip(answer, |core| {
+            let s = core.layout().unwrap().scene;
+            let size = |compact, wide, tile| PortalSize {
+                compact,
+                wide,
+                tile,
+            };
+            // Beside the scene part, never in it. Out of bounds: read within the manifest's; a
+            // tile of anything but exactly 2 is 1; a missing or non-number side: left out.
+            assert_eq!(
+                s.portal_sizes.into_iter().collect::<Vec<_>>(),
+                [
+                    ("example".into(), size(480.0, (1280.0, 900.0), 2)),
+                    ("gizmo".into(), size(480.0, (1280.0, 900.0), 1)),
+                    ("zorbulon".into(), size(656.0, (656.0, 1000.0), 1)),
+                ]
+            );
+        });
+        // An older core sends none: no sizes, and nothing else changes.
+        assert!(read_portal_sizes(&Value::Null).is_empty());
+        assert!(read_portal_sizes(&json!([1, 2])).is_empty());
     }
 
     #[test]
