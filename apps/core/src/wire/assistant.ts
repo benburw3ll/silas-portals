@@ -15,6 +15,7 @@ import { desktopPlanHooks, desktopTools } from '../assistant/desktop.ts'
 import { ChatMemory } from '../assistant/memory.ts'
 import { ASSISTANT_PLUGIN, AUTOMATIONS_ACTION, RULES_ACTION } from '../assistant/prompt.ts'
 import { registerRuleChange, rulePlanHooks } from '../assistant/rule-change.ts'
+import { TurnMarks } from '../assistant/marks.ts'
 import { TurnHistory } from '../assistant/turns.ts'
 import type { AutomationEngine } from '../automations/engine.ts'
 import { CatalogService } from '../catalog/service.ts'
@@ -115,8 +116,13 @@ export function wireAssistant(
     // The change line names an action by its label (#812), as an automation's summary does.
     actionLabel: (name) => registry.action(name)?.contract.label,
   })
+  // Every turn, apart from chat memory (ADR-0065), and the marks on those that look wrong (#1201).
+  const turns = new TurnHistory(db)
+  const marks = new TurnMarks(db)
   const findings = new FindingsStore({
     db,
+    // A finding marks the turn it is likely about (#1201).
+    saved: (finding, chat) => marks.linkFinding(finding, chat),
     blobs: new BlobService({ dir: paths.blobs, log }).forCore(),
     log,
   })
@@ -212,8 +218,7 @@ export function wireAssistant(
     // The chats' open plans (ADR-0049, ADR-0050): held by a plan turn, changed by talking, run on
     // the owner's Save. One engine for the desktop prompt's chat and each Telegram chat. Made
     // before the assistant, which adds to them; its own calls back reach the assistant later.
-    // Every turn, apart from chat memory (ADR-0065); a plan's answer is kept on its turns (#1200).
-    const turns = new TurnHistory(db)
+    // A plan's answer is kept on the turns that joined it (#1200).
     const plans = new Plans({
       db,
       settled: (plan, answer) => turns.settlePlan(plan, answer, new Date()),
@@ -242,6 +247,7 @@ export function wireAssistant(
       daily,
       memory: new ChatMemory(db),
       turns,
+      marks,
       plans,
       bus,
       host,

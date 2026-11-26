@@ -935,7 +935,7 @@ export class TelegramDispatch {
     const finding = this.#findings === null || forwarded ? null : findingOf(sent.caption)
     if (finding !== null) {
       name.command = '/finding'
-      const reply = await this.#saveFinding(finding, late)
+      const reply = await this.#saveFinding(finding, late, chat)
       return reply.text === SAVED ? { text: `${SAVED} The photo wasn't kept.` } : reply
     }
     if (late !== null) {
@@ -1243,7 +1243,7 @@ export class TelegramDispatch {
     const finding = this.#findings === null ? null : findingOf(trimmed)
     if (finding !== null) {
       name.command = '/finding'
-      return await this.#saveFinding(finding, late)
+      return await this.#saveFinding(finding, late, chat)
     }
     if (!trimmed.startsWith('/')) {
       // A plugin may take the whole message (a keyword of its own), so it never costs AI.
@@ -1397,7 +1397,7 @@ export class TelegramDispatch {
    * Saves a finding from Telegram with no capture (#505), at once even when late (it changes
    * nothing but the list), timed when it was sent; the reply never repeats its words.
    */
-  async #saveFinding(words: string, late: Late | null): Promise<Reply> {
+  async #saveFinding(words: string, late: Late | null, chat: number): Promise<Reply> {
     if (this.#findings === null || words === '') return { text: FINDING_USAGE }
     if (findingText(words) === null) {
       return { text: `A finding is at most ${String(MAX_FINDING_CHARS)} characters.` }
@@ -1406,6 +1406,8 @@ export class TelegramDispatch {
     await this.#findings.add({
       text: words,
       source: 'telegram',
+      // Its chat, so it links to that chat's newest turn (#1201).
+      chat: String(chat),
       ...(at === undefined ? {} : { at }),
     })
     return { text: SAVED }

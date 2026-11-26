@@ -4,9 +4,14 @@
 // /reset forgets chat memory, not this. A tool's input is kept only as a gist (`inputGist`): its
 // keys, numbers, booleans and single words. The words stay in the database and its sealed
 // backups: a log line holds ids and counts only.
-import { and, desc, eq, gte, isNull, lt, sql, type SQL } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNull, lt, notInArray, sql, type SQL } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
-import { assistantTurns, type TurnHeldRow, type TurnRunRow } from '../db/schema/core.ts'
+import {
+  assistantMarks,
+  assistantTurns,
+  type TurnHeldRow,
+  type TurnRunRow,
+} from '../db/schema/core.ts'
 
 /** The most characters a gist may come to. */
 export const GIST_CHARS = 80
@@ -59,6 +64,8 @@ export interface TurnQuery {
   chat?: string
   channel?: string
   stop?: string
+  /** Only turns with a mark (#1201). */
+  marked?: boolean
   /** Only turns whose held calls got this answer (#1200). */
   held?: HeldAnswer
   /** At most this many, newest first; 50 unless said. */
@@ -91,6 +98,14 @@ export class TurnHistory {
     if (q.channel !== undefined) where.push(eq(assistantTurns.channel, q.channel))
     if (q.stop !== undefined) where.push(eq(assistantTurns.stop, q.stop))
     if (q.held !== undefined) where.push(eq(assistantTurns.heldAnswer, q.held))
+    if (q.marked === true) {
+      where.push(
+        inArray(
+          assistantTurns.id,
+          this.#db.orm.select({ turn: assistantMarks.turn }).from(assistantMarks),
+        ),
+      )
+    }
     return await this.#db.orm
       .select()
       .from(assistantTurns)
@@ -106,7 +121,28 @@ export class TurnHistory {
       .delete(assistantTurns)
       .where(where)
       .returning({ id: assistantTurns.id })
+    // Then their marks (#1201). Should this step fail, a mark left with no turn lists nowhere and
+    // goes with the next forget.
+    await this.#db.orm
+      .delete(assistantMarks)
+      .where(
+        notInArray(
+          assistantMarks.turn,
+          this.#db.orm.select({ id: assistantTurns.id }).from(assistantTurns),
+        ),
+      )
     return gone.length
+  }
+
+  /** The chat's newest turn, or null (#1201: what a correction marks). */
+  async latest(channel: string, chat: string): Promise<TurnRow | null> {
+    const [row] = await this.#db.orm
+      .select()
+      .from(assistantTurns)
+      .where(and(eq(assistantTurns.channel, channel), eq(assistantTurns.chat, chat)))
+      .orderBy(desc(assistantTurns.id))
+      .limit(1)
+    return row ?? null
   }
 
   /**

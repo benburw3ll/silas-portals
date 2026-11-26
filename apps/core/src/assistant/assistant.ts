@@ -71,6 +71,7 @@ import {
 } from './select.ts'
 import type { AssistantSettings } from './settings.ts'
 import type { AssistantStore } from './store.ts'
+import { CORRECTION_MS, correctionOf, turnMarks, type NewMark, type TurnMarks } from './marks.ts'
 import { inputGist, type NewTurn, type TurnHistory } from './turns.ts'
 
 /**
@@ -232,6 +233,8 @@ export interface AssistantDeps {
   memory: ChatMemory
   /** The record of every turn (ADR-0065); without it no turn is kept. */
   turns?: TurnHistory
+  /** Marks on turns that look wrong (#1201), with no AI; without it none are made. */
+  marks?: TurnMarks
   /** The chats' open plans (ADR-0050); without them a plan turn's held calls are only returned. */
   plans?: PlanBook
   host: PluginHost
@@ -299,6 +302,7 @@ export class Assistant {
   readonly planTurn = new TurnWatch()
   readonly #memory: ChatMemory
   readonly #turns: TurnHistory | undefined
+  readonly #marks: TurnMarks | undefined
   readonly #host: PluginHost
   readonly #ai: AiService
   readonly #log: Logger
@@ -316,6 +320,7 @@ export class Assistant {
     this.store = deps.store
     this.#memory = deps.memory
     this.#turns = deps.turns
+    this.#marks = deps.marks
     this.#host = deps.host
     this.#ai = deps.ai
     this.#log = deps.log.child({ component: 'assistant' })
@@ -752,6 +757,8 @@ export class Assistant {
       started: opts.started === true,
       late: opts.late !== undefined,
     }
+    // The owner's "no" or near repeat marks the chat's last turn (#1201), before the daily limit.
+    await this.#markCorrection(channel, chat, text, opts.late?.sentAt ?? at, at)
     const cap = settings.limits.asksPerDay
     if ((await this.#memory.asked(day)) >= cap) {
       const limited: AskResult = {
@@ -1139,7 +1146,64 @@ ${result.text}`,
       usd: result.usd,
       ms: Math.round(performance.now() - t0),
     })
+    if (turn !== null) {
+      // The tool that changes a plan's list is answered in the turn, never in `ran` (ADR-0050).
+      const own = new Set(
+        input.prompt.groups.flatMap((g) =>
+          g.tools.filter((t) => t.action === PLAN_EDIT_ACTION).map((t) => t.tool),
+        ),
+      )
+      await this.#mark(
+        turn,
+        turnMarks({
+          stop: result.stop,
+          answer: out.text,
+          ran: result.ran,
+          held: held.length,
+          confirms: result.confirms?.length ?? 0,
+          inTurn: result.tools.some((t) => own.has(t)),
+          notAttached: missing.map((p) => p.id),
+        }),
+      )
+    }
     return turn === null ? out : { ...out, turn }
+  }
+
+  /**
+   * Marks the chat's last turn when this message, sent under CORRECTION_MS after its answer,
+   * corrects it or nearly repeats it (#1201, marks.ts `correctionOf`). No AI; never throws.
+   */
+  async #markCorrection(
+    channel: Channel,
+    chat: string,
+    text: string,
+    sent: Date,
+    at: Date,
+  ): Promise<void> {
+    if (this.#turns === undefined || this.#marks === undefined) return
+    try {
+      const last = await this.#turns.latest(channel, chat)
+      if (last?.answer == null) return
+      const ago = sent.getTime() - new Date(last.at).getTime()
+      if (ago < 0 || ago >= CORRECTION_MS) return
+      const word = correctionOf(text, last.asked, last.answer)
+      if (word !== null) await this.#mark(last.id, [{ kind: 'correction', detail: word }], at)
+    } catch (err) {
+      const error = err instanceof Error ? err.name : typeof err
+      this.#log.warn({ channel, error }, 'could not check for a correction')
+    }
+  }
+
+  /** Writes a turn's marks (#1201). Never throws; the log has the turn's id and the kinds. */
+  async #mark(turn: number, marks: readonly NewMark[], at = this.#now()): Promise<void> {
+    if (this.#marks === undefined || marks.length === 0) return
+    try {
+      await this.#marks.add(turn, marks, at)
+      this.#log.info({ turn, kinds: marks.map((m) => m.kind) }, 'marked a turn')
+    } catch (err) {
+      const error = err instanceof Error ? err.name : typeof err
+      this.#log.warn({ turn, error }, 'could not mark a turn')
+    }
   }
 
   /**

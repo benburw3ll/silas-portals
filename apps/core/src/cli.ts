@@ -27,7 +27,17 @@ import {
 import { automationsCommand } from './ops/automations.ts'
 import { quietCommand } from './ops/coach.ts'
 import { exportFindings, formatFinding, listFindings } from './ops/findings.ts'
-import { forgetTurns, formatTurn, listTurns, parseForgetArgs, parseTurnsArgs } from './ops/turns.ts'
+import {
+  closeMark,
+  forgetTurns,
+  formatMark,
+  formatTurn,
+  listMarks,
+  listTurns,
+  parseForgetArgs,
+  parseMarksArgs,
+  parseTurnsArgs,
+} from './ops/turns.ts'
 import { formatMaster, listMasters, setMaster, showMaster } from './ops/masters.ts'
 import {
   formatNudge,
@@ -176,13 +186,19 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        largest first, then the every-portal total against its
                                        budget (ADR-0058). Reads the code only: no core, no AI.
   assistant turns [--since 7d|<day>] [--chat <id>] [--stop <stop>] [--held <answer>]
-                  [--limit 50] [--json]
+                  [--marked] [--limit 50] [--json]
                                        Every Silas turn kept (ADR-0065), newest first: a header
                                        line, the words, the answer and what ran. --held: run,
-                                       cancel, saved or plan-cancelled (#1200). Read-only.
+                                       cancel, saved or plan-cancelled (#1200); --marked: only
+                                       turns with a mark (#1201). Read-only.
   assistant turns forget --before <day> | --all
                                        Delete the turns of the days before <day>, or every one,
                                        and print how many. Chat memory stays.
+  assistant marks [--open] [--days N]  Turns core marked as looking wrong, with no AI (#1201):
+                                       each mark with its turn's door, time, words, answer and
+                                       what ran. Read-only.
+  assistant marks done <id> fixed|filed|fine [<ref>]
+                                       The owner closes a mark, with an issue or PR as <ref>.
   browser link | unlink | status       Link this home to the owner's own browser (Chrome and Edge,
                                        ADR-0051), so a portal can read the signed-in pages it
                                        declares; unlink removes the keys, files and token again.
@@ -584,6 +600,18 @@ async function run(args: readonly string[]): Promise<number> {
           `${String(r.already)}, core's own ${String(r.core)}, unreadable ${String(r.unreadable)}`,
       )
     }
+    return 0
+  }
+
+  if (command === 'assistant' && sub === 'marks' && rest[0] === 'done') {
+    console.log(`Closed mark #${String(await closeMark(config, rest.slice(1)))}.`)
+    return 0
+  }
+
+  if (command === 'assistant' && sub === 'marks') {
+    const { marks, timeZone } = await listMarks(config, parseMarksArgs(rest))
+    if (marks.length === 0) console.log('No marks.')
+    else console.log(marks.map((m) => formatMark(m, timeZone).join('\n')).join('\n\n'))
     return 0
   }
 

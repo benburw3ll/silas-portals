@@ -13,12 +13,16 @@ import {
 import type { Config } from '../config.ts'
 import { ProfileStore } from '../profile/store.ts'
 import { addDays, clockTime, dayKey, isDayKey } from '../time.ts'
+import { TurnMarks, type MarkDone, type MarkedTurn } from '../assistant/marks.ts'
+import { MARK_DONE } from '../db/schema/core.ts'
 import { CliError, withDatabase } from './database.ts'
 
 const silent = pino({ level: 'silent' })
+const DAY_MS = 86_400_000
 
 export const TURNS_USAGE =
-  'Usage: assistant turns [--since 7d|<YYYY-MM-DD>] [--chat <id>] [--stop <stop>] [--held <answer>] [--limit 50] [--json]\n' +
+  'Usage: assistant turns [--since 7d|<YYYY-MM-DD>] [--chat <id>] [--stop <stop>] [--held <answer>] [--marked]\n' +
+  '                       [--limit 50] [--json]\n' +
   '       assistant turns forget --before <YYYY-MM-DD> | --all'
 
 export interface TurnsArgs {
@@ -28,6 +32,8 @@ export interface TurnsArgs {
   stop?: string
   /** `run`, `cancel`, `saved` or `plan-cancelled` (#1200). */
   held?: HeldAnswer
+  /** Only turns with a mark (#1201). */
+  marked: boolean
   limit: number
   json: boolean
 }
@@ -50,8 +56,8 @@ function flags(rest: readonly string[], bare: readonly string[]): Map<string, st
 }
 
 export function parseTurnsArgs(rest: readonly string[]): TurnsArgs {
-  const f = flags(rest, ['--json'])
-  const known = ['--since', '--chat', '--stop', '--held', '--limit', '--json']
+  const f = flags(rest, ['--json', '--marked'])
+  const known = ['--since', '--chat', '--stop', '--held', '--marked', '--limit', '--json']
   if ([...f.keys()].some((k) => !known.includes(k))) throw new CliError(TURNS_USAGE)
   const since = f.get('--since')
   if (since !== undefined && !/^\d{1,4}d$/.test(since) && !isDayKey(since)) {
@@ -70,6 +76,7 @@ export function parseTurnsArgs(rest: readonly string[]): TurnsArgs {
     ...(since === undefined ? {} : { since }),
     ...(chat === undefined ? {} : { chat }),
     ...(stop === undefined ? {} : { stop }),
+    marked: f.has('--marked'),
     limit,
     json: f.has('--json'),
   }
@@ -102,6 +109,7 @@ export function listTurns(
       ...(args.chat === undefined ? {} : { chat: args.chat }),
       ...(args.stop === undefined ? {} : { stop: args.stop }),
       ...(args.held === undefined ? {} : { held: args.held }),
+      ...(args.marked ? { marked: true } : {}),
     }
     return { turns: await new TurnHistory(db).list(q), timeZone }
   })
@@ -150,4 +158,63 @@ export function formatTurn(t: TurnRow, timeZone: string): string[] {
     ...ran,
     ...held,
   ]
+}
+
+export const MARKS_USAGE =
+  'Usage: assistant marks [--open] [--days <n>]\n' +
+  '       assistant marks done <id> fixed|filed|fine [<ref>]'
+
+/** `assistant marks [--open] [--days N]` (#1201). */
+export function parseMarksArgs(rest: readonly string[]): { open: boolean; days?: number } {
+  const open = rest.includes('--open')
+  const others = rest.filter((a) => a !== '--open')
+  if (others.length === 0) return { open }
+  const n = Number(others[1])
+  if (others.length !== 2 || others[0] !== '--days' || !Number.isInteger(n) || n < 1) {
+    throw new CliError(MARKS_USAGE)
+  }
+  return { open, days: n }
+}
+
+/** The marks, newest first, each with its turn, and the owner's time zone. */
+export function listMarks(
+  config: Config,
+  args: { open: boolean; days?: number },
+  now = new Date(),
+): Promise<{ marks: MarkedTurn[]; timeZone: string }> {
+  return withDatabase(config, async (db) => {
+    const timeZone = (await ProfileStore.open(db, silent)).timeZone()
+    const since =
+      args.days === undefined ? {} : { since: new Date(now.getTime() - args.days * DAY_MS) }
+    return { marks: await new TurnMarks(db).list({ open: args.open, ...since }), timeZone }
+  })
+}
+
+/** `assistant marks done <id> fixed|filed|fine [<ref>]`: the owner's command. Answers the id. */
+export function closeMark(
+  config: Config,
+  rest: readonly string[],
+  now = new Date(),
+): Promise<number> {
+  const [id, done, ref, ...more] = rest
+  const n = Number(id)
+  if (!Number.isInteger(n) || n < 1 || !(MARK_DONE as readonly string[]).includes(done ?? '')) {
+    throw new CliError(MARKS_USAGE)
+  }
+  if (more.length > 0) throw new CliError(MARKS_USAGE)
+  return withDatabase(config, async (db) => {
+    if (!(await new TurnMarks(db).done(n, done as MarkDone, ref ?? null, now))) {
+      throw new CliError(`No open mark #${String(n)}.`)
+    }
+    return n
+  })
+}
+
+/** A mark as `cli assistant marks` prints it: its line, then its turn's words and what ran. */
+export function formatMark(m: MarkedTurn, timeZone: string): string[] {
+  const { mark, turn } = m
+  const closed = mark.ref === null ? (mark.done ?? '') : `${mark.done ?? ''} ${mark.ref}`
+  const state = mark.doneAt === null ? 'open' : closed
+  const [head = '', ...rest] = formatTurn(turn, timeZone)
+  return [`!${String(mark.id)}  ${mark.kind} ${mark.detail}  ${state}  on ${head}`, ...rest]
 }

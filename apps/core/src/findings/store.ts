@@ -33,7 +33,20 @@ export class FindingsStore {
   readonly #now: () => Date
   #turn: Promise<unknown> = Promise.resolve()
 
-  constructor(opts: { db: Db; blobs: PluginBlobs; log: Logger; now?: () => Date }) {
+  readonly #saved: ((finding: Finding, chat: string | null) => Promise<unknown>) | undefined
+
+  constructor(opts: {
+    db: Db
+    blobs: PluginBlobs
+    log: Logger
+    now?: () => Date
+    /**
+     * Told of each finding once it is saved, with the Telegram chat it came from (#1201: it marks
+     * the turn it is likely about). A failure is logged by its name; the finding stays saved.
+     */
+    saved?: (finding: Finding, chat: string | null) => Promise<unknown>
+  }) {
+    this.#saved = opts.saved
     this.#db = opts.db
     this.#blobs = opts.blobs
     this.#log = opts.log
@@ -58,6 +71,8 @@ export class FindingsStore {
     capture?: Uint8Array | null
     /** When it was said, if earlier than now (a Telegram message core got late). */
     at?: Date
+    /** The Telegram chat it came from (#1201); none for the hotkey's. */
+    chat?: string
   }): Promise<Finding> {
     return this.#inTurn(async () => {
       const text = findingText(input.text)
@@ -112,6 +127,11 @@ export class FindingsStore {
         },
         'finding saved',
       )
+      try {
+        await this.#saved?.(row, input.chat ?? null)
+      } catch (err) {
+        this.#log.warn({ finding: row.id, error: (err as Error).name }, 'could not link a finding')
+      }
       return row
     })
   }

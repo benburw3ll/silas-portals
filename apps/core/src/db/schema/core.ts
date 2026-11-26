@@ -209,6 +209,40 @@ export const assistantTurns = sqliteTable(
 )
 
 /**
+ * Turns that look wrong (#1201, assistant/marks.ts), marked by core with no AI: an answer that
+ * claims a change nothing made, the owner's correction or near repeat, a finding saved just after,
+ * a failed write the answer doesn't mention, a portal the message didn't carry. `detail` is a
+ * code-made word (a verb, `no`, `repeat`, a tool name, portal ids), never the owner's words. A
+ * mark changes nothing and sends nothing; `cli assistant marks done` closes one.
+ */
+export const MARK_KINDS = ['claim', 'correction', 'finding', 'failure', 'not-attached'] as const
+export const MARK_DONE = ['fixed', 'filed', 'fine'] as const
+
+export const assistantMarks = sqliteTable(
+  'assistant_marks',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** The `assistant_turns` row it marks. */
+    turn: integer('turn').notNull(),
+    kind: text('kind', { enum: MARK_KINDS }).notNull(),
+    /** At most 60 characters, made by code. */
+    detail: text('detail').notNull(),
+    /** The finding that marked it (`findings.id`); null for every other kind. */
+    finding: integer('finding'),
+    createdAt: text('created_at').notNull(),
+    doneAt: text('done_at'),
+    done: text('done', { enum: MARK_DONE }),
+    /** What closed it: an issue or a PR, as the owner gives it. */
+    ref: text('ref'),
+  },
+  (t) => [
+    uniqueIndex('assistant_marks_turn_kind_detail').on(t.turn, t.kind, t.detail),
+    index('assistant_marks_turn').on(t.turn),
+    index('assistant_marks_done').on(t.doneAt),
+  ],
+)
+
+/**
  * Where each alert stands (ADR-0015): one row per alert name and key, so a restart never sends
  * an alert twice. "open" waits for a button press or a resolve; "answered" was pressed, and may
  * hold the next message back (snoozed until a time, or muted until resolved); "resolved" is over,

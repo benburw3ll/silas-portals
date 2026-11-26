@@ -9,7 +9,15 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
 import { Assistant } from '../src/assistant/assistant.ts'
+import {
+  claimsChange,
+  correctionOf,
+  TurnMarks,
+  turnMarks,
+  type TurnFacts,
+} from '../src/assistant/marks.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
+import { FindingsStore } from '../src/findings/store.ts'
 import { heldHandler, heldPayload, registerHeld } from '../src/confirm/held.ts'
 import { Plans } from '../src/confirm/plan.ts'
 import { GIST_CHARS, inputGist, TurnHistory, type NewTurn } from '../src/assistant/turns.ts'
@@ -17,7 +25,16 @@ import { openDatabase, type Db } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { assistantMessages } from '../src/db/schema/core.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
-import { forgetTurns, listTurns, parseForgetArgs, parseTurnsArgs } from '../src/ops/turns.ts'
+import {
+  closeMark,
+  forgetTurns,
+  formatMark,
+  listMarks,
+  listTurns,
+  parseForgetArgs,
+  parseMarksArgs,
+  parseTurnsArgs,
+} from '../src/ops/turns.ts'
 import { resolvePaths } from '../src/paths.ts'
 import { silentLogger, testApp, testConfig } from './helpers.ts'
 
@@ -78,6 +95,7 @@ async function silas(respond: FakeResponder, opts: { turns?: (db: Db) => TurnHis
   const now = () => new Date(clock.ms)
   const t = await testApp({ plugins: [lights], respond })
   const turns = new TurnHistory(t.db)
+  const marks = new TurnMarks(t.db)
   const plans: Plans = new Plans({
     db: t.db,
     host: t.host,
@@ -92,6 +110,7 @@ async function silas(respond: FakeResponder, opts: { turns?: (db: Db) => TurnHis
     store: t.assistant.store,
     memory: new ChatMemory(t.db),
     turns: opts.turns?.(t.db) ?? turns,
+    marks,
     host: t.host,
     ai: t.ai,
     log: silentLogger(),
@@ -100,7 +119,7 @@ async function silas(respond: FakeResponder, opts: { turns?: (db: Db) => TurnHis
   })
   const ask = (channel: 'telegram' | 'hub' | 'desktop', chat: string, text: string, o = {}) =>
     assistant.ask(channel, chat, text, AbortSignal.timeout(10_000), o)
-  return { t, clock, assistant, turns, plans, now, ask }
+  return { t, clock, assistant, turns, marks, plans, now, ask }
 }
 
 describe('inputGist (#1199)', () => {
@@ -255,6 +274,131 @@ describe("a held change's answer on its turn (#1200)", () => {
   })
 })
 
+describe('marks on turns that look wrong (#1201)', () => {
+  const facts = (over: Partial<TurnFacts>): TurnFacts => ({
+    stop: 'answered',
+    answer: 'Added Zorbulon to the den.',
+    ran: [],
+    held: 0,
+    confirms: 0,
+    inTurn: false,
+    notAttached: [],
+    ...over,
+  })
+
+  it('marks an answer that claims a change with no write, and not ten look-alikes', () => {
+    expect(claimsChange('Added Zorbulon to the den.')).toBe('added')
+    expect(claimsChange("Sure. I've turned off the hall lights.")).toBe('turned-off')
+    expect(claimsChange('The den lamp is now on.')).toBe('now-on')
+    expect(claimsChange('Done!')).toBe('done')
+    expect(turnMarks(facts({}))).toEqual([{ kind: 'claim', detail: 'added' }])
+    const alike = [
+      'I can add Zorbulon to the den for you.',
+      'Want me to turn off the hall lights?',
+      "I didn't add anything to the den.",
+      'I have not changed the den.',
+      'I already added Zorbulon earlier.',
+      'Added it yesterday, as you asked.',
+      "If you like, I'll set the den to 40.",
+    ]
+    for (const answer of alike) expect(turnMarks(facts({ answer })), answer).toEqual([])
+    // A held change, a plan edit, and a write that ran.
+    expect(turnMarks(facts({ held: 1 }))).toEqual([])
+    expect(turnMarks(facts({ inTurn: true }))).toEqual([])
+    const ran = [{ tool: 'lights_set', writes: true, outcome: 'done' as const }]
+    expect(turnMarks(facts({ ran }))).toEqual([])
+  })
+
+  it('marks a failed write the answer does not mention, and not one it does', () => {
+    const ran = [{ tool: 'lights_set', writes: true, outcome: 'failed' as const }]
+    expect(turnMarks(facts({ answer: 'All set for tonight.', ran }))).toEqual([
+      { kind: 'failure', detail: 'lights_set' },
+    ])
+    expect(turnMarks(facts({ answer: 'That failed: the attic has none.', ran }))).toEqual([])
+    const again = [...ran, { tool: 'lights_set', writes: true, outcome: 'done' as const }]
+    expect(turnMarks(facts({ answer: 'All set for tonight.', ran: again }))).toEqual([])
+  })
+
+  it('reads a correction or a near repeat, and not "no thanks" or a bare no to a question', () => {
+    expect(correctionOf('No, the hall', 'lights off in the den', 'Done.')).toBe('no')
+    expect(correctionOf("That's not it", 'x', 'Done.')).toBe('thats-not')
+    expect(correctionOf('Lights off in the den!', 'lights off in the den', 'ok')).toBe('repeat')
+    expect(correctionOf('turn off the den lights please', 'turn off the den lights', 'ok')).toBe(
+      'repeat',
+    )
+    expect(correctionOf('no thanks', 'x', 'Done.')).toBeNull()
+    expect(correctionOf('no worries', 'x', 'Done.')).toBeNull()
+    expect(correctionOf('no', 'x', 'Shall I dim it?')).toBeNull()
+    expect(correctionOf('what about the hall', 'lights off in the den', 'ok')).toBeNull()
+  })
+
+  it('marks turns as they end and on a correction in two minutes, with no AI call of its own', async () => {
+    const s = await silas(
+      script(
+        { text: 'Added Zorbulon to the den lights.' },
+        { content: [use('lights_set', { room: 'attic', on: true })] },
+        { text: 'All set for tonight.' },
+        { text: 'The hall lights it is.' },
+        { text: 'Den lights are off.' },
+        { text: 'Den lights are still off.' },
+        { text: 'Lights fine.' },
+        { text: 'Lights fine.' },
+      ),
+    )
+    const claim = await s.ask('telegram', '4242', 'add zorbulon to the den lights')
+    s.clock.ms += 60_000
+    const failure = await s.ask('telegram', '4242', 'attic lights on')
+    s.clock.ms += 60_000
+    const no = await s.ask('telegram', '4242', 'no, the hall lights')
+    s.clock.ms += 5 * 60_000
+    const den = await s.ask('telegram', '4242', 'turn off the den lights')
+    s.clock.ms += 60_000
+    await s.ask('telegram', '4242', 'turn off the den lights please')
+    // Three minutes on, or in another chat: nothing is marked.
+    s.clock.ms += 3 * 60_000
+    await s.ask('telegram', '4242', 'no, lights in the den')
+    await s.ask('telegram', '777', 'no, lights in the den')
+    const marks = (await s.marks.list()).map((m) => [m.mark.turn, m.mark.kind, m.mark.detail])
+    expect(marks).toEqual([
+      [den.turn, 'correction', 'repeat'],
+      [failure.turn, 'correction', 'no'],
+      [failure.turn, 'failure', 'lights_set'],
+      [claim.turn, 'claim', 'added'],
+    ])
+    expect(no.turn).toBeDefined()
+    // Every request the fake got is a round of a kept turn: none came from a mark.
+    const rounds = (await s.turns.list()).reduce((n, r) => n + r.rounds, 0)
+    expect(s.t.fakeAi.requests).toHaveLength(rounds)
+    expect((await s.turns.list({ marked: true })).map((r) => r.id)).toEqual([
+      den.turn,
+      failure.turn,
+      claim.turn,
+    ])
+  })
+
+  it("links a Telegram finding to its chat's newest turn, and a late hotkey one to none", async () => {
+    const s = await silas(script({ text: 'Lights are on.' }, { text: 'Lights are on.' }))
+    const clock = s.clock
+    const store = new FindingsStore({
+      db: s.t.db,
+      blobs: {} as never,
+      log: silentLogger(),
+      now: () => new Date(clock.ms),
+      saved: (finding, chat) => s.marks.linkFinding(finding, chat),
+    })
+    const tg = await s.ask('telegram', '4242', 'lights?')
+    await s.ask('desktop', 'desk', 'lights?')
+    clock.ms += 60_000
+    const clunky = await store.add({ text: 'Clunky: Zorbulon', source: 'telegram', chat: '4242' })
+    clock.ms += 10 * 60_000
+    await store.add({ text: 'Example Portal looks off', source: 'hotkey' })
+    const marks = await s.marks.list()
+    expect(marks.map((m) => [m.mark.turn, m.mark.kind, m.mark.detail, m.mark.finding])).toEqual([
+      [tg.turn, 'finding', 'telegram', clunky.id],
+    ])
+  })
+})
+
 describe('cli assistant turns (#1199)', () => {
   let root = ''
   afterEach(async () => {
@@ -292,7 +436,8 @@ describe('cli assistant turns (#1199)', () => {
       await migrate(db.sqlite, [CORE_MIGRATIONS])
       const turns = new TurnHistory(db)
       await turns.keep(row({ day: '2030-01-01', asked: 'old one' }))
-      await turns.keep(row({ day: '2030-01-05', asked: 'new one' }))
+      const marked = await turns.keep(row({ day: '2030-01-05', asked: 'new one' }))
+      await new TurnMarks(db).add(marked, [{ kind: 'claim', detail: 'added' }], new Date())
       await turns.keep(row({ day: '2030-01-05', chat: '9', asked: 'other chat' }))
       await new ChatMemory(db).remember('telegram', '4242', 'Zorbulon?', 'Example.', 6, new Date())
     } finally {
@@ -320,6 +465,18 @@ describe('cli assistant turns (#1199)', () => {
     } finally {
       again.close()
     }
+    // #1201: the open marks with their turns, and the owner's done.
+    const open = await listMarks(config, parseMarksArgs(['--open', '--days', '7']))
+    expect(open.marks.flatMap((m) => formatMark(m, open.timeZone))).toEqual([
+      expect.stringMatching(/^!1 {2}claim added {2}open {2}on #2 /),
+      '  you: new one',
+      '  silas: Example answer.',
+    ])
+    expect(await closeMark(config, ['1', 'filed', '#9999'])).toBe(1)
+    expect((await listMarks(config, parseMarksArgs(['--open']))).marks).toEqual([])
+    await expect(closeMark(config, ['1', 'fine'])).rejects.toThrow('No open mark #1.')
+    expect(() => parseMarksArgs(['--days', 'many'])).toThrow(/Usage/)
     expect(await forgetTurns(config, parseForgetArgs(['--all']))).toBe(2)
+    expect((await listMarks(config, { open: false })).marks).toEqual([])
   })
 })
