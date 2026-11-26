@@ -47,12 +47,14 @@ export const manifest = defineManifest({
   listens: ['deals.huntDone', 'amazon.ordered'],
   // Its face in the desktop scene (#388): `card` is the widget's own card (ADR-0032), the four
   // numbers drawn by ui/index.tsx's `cards.card`, and comes first of the views it declares;
-  // `now` (what is on now or next, ../glance.ts) is the one `due` view, which the console's strip
-  // finds by its shape.
+  // `line` is its own line on the console's rail (#1042), so a list with open tasks never reads
+  // "No data yet"; `now` (what is on now or next) is the one `due` view, which the console's
+  // strip finds by its shape. Both are built in ../glance.ts.
   scene: {
     glyph: 'hourglass',
     glance: [
       { id: 'card', label: 'Overview', shape: 'card' },
+      { id: 'line', label: 'At a glance', shape: 'line' },
       { id: 'now', label: 'Now', shape: 'due' },
     ],
   },

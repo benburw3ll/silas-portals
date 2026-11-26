@@ -1,0 +1,84 @@
+// To-do's line on the console's rail (#1042): its own `line` view, from the glance hook core asks.
+// A running block, else today's next task, else the day's line, else how many tasks are open;
+// nothing with no task at all, which core shows as "No data yet". Invented titles only.
+import { COMPACT_STATE_TEXT, freeLine, LinePayload, sceneOf, type PluginContext } from '@silas/sdk'
+import { fakeContext } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
+import { describe, expect, it, vi } from 'vitest'
+import { add, start, stop } from '../contract.ts'
+import { manifest } from '../manifest.ts'
+import plugin from '../server/index.ts'
+
+// The AI modules aren't this test's: plain stand-ins, as server.test.ts has them.
+vi.mock('../server/insights.ts', () => ({
+  latestInsights: vi.fn(() => Promise.resolve(null)),
+  askForInsights: vi.fn(),
+  shrinkSteps: vi.fn(),
+}))
+vi.mock('../server/patterns.ts', () => ({
+  findPatterns: vi.fn(),
+  topFinding: vi.fn(() => Promise.resolve(null)),
+}))
+
+const T0 = Date.parse('2026-03-02T09:00:00.000Z')
+const TOMORROW = '2026-03-03'
+
+const action = (contract: unknown) => {
+  const found = plugin.actions.find((a) => a.contract === contract)
+  if (found === undefined) throw new Error('no such action')
+  return found
+}
+
+/** What the rail reads, as core builds it: the hook's line parsed to its shape, or the free line. */
+const railLine = async (ctx: PluginContext) => {
+  const raw = await plugin.glance?.('line', ctx)
+  return LinePayload.parse(raw ?? freeLine({ state: 'ready' }, null))
+}
+
+describe("To-do's rail line", () => {
+  it('is its own line view, in place of the free one', () => {
+    expect(sceneOf(manifest.scene, true).glance.map((v) => [v.id, v.shape])).toEqual([
+      ['card', 'card'],
+      ['line', 'line'],
+      ['now', 'due'],
+    ])
+  })
+
+  it('says "No data yet" with no task at all', async () => {
+    const { ctx } = fakeContext({ now: new Date(T0), db: testDb(plugin.migrations) })
+    expect(await plugin.glance?.('line', ctx)).toBeNull()
+    expect((await railLine(ctx)).state).toBe(COMPACT_STATE_TEXT.empty)
+  })
+
+  it('counts the open tasks, names the next one, then the running block, with nothing done', async () => {
+    const db = testDb(plugin.migrations)
+    const at = (min: number) => fakeContext({ now: new Date(T0 + min * 60_000), db }).ctx
+    const ctx = at(0)
+    // One for tomorrow and one in the Backlog: nothing on today's list, nothing done today.
+    await action(add).run({ title: 'example task one', day: TOMORROW }, ctx)
+    await action(add).run({ title: 'example task two', day: null }, ctx)
+    expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBeNull()
+    expect(await railLine(ctx)).toEqual({ value: '2 open', state: '', tone: 'neutral' })
+
+    await action(add).run({ title: 'example task three' }, ctx)
+    expect(await railLine(ctx)).toEqual({
+      value: 'example task three',
+      state: 'next',
+      tone: 'neutral',
+    })
+
+    await action(start).run({ minutes: 20 }, ctx)
+    expect(await railLine(at(5))).toEqual({
+      value: 'example task three',
+      state: 'running',
+      tone: 'info',
+    })
+
+    // Done, and nothing left on today's list: the day's own line.
+    await action(stop).run({ outcome: 'done' }, at(20))
+    const later = at(21)
+    const day = await plugin.knows?.dailyLine(later.dayOf(), later)
+    expect(day).toMatch(/^1 done · 1 timed block, 20 min/)
+    expect((await railLine(later)).value).toBe(day)
+  })
+})
