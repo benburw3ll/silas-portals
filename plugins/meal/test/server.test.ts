@@ -501,7 +501,7 @@ describe('the list of foods (ADR-0043)', () => {
       ],
     })
     expect((await s.command('meal').run('', s.make().ctx)).text.split('\n')).toEqual([
-      '**Meals — Wed** (2026-03-04) · 2/7 checked',
+      '**Meals — Wed** (2026-03-04) · 2/6 checked',
       '⬜ Oats (1 cup)',
       '**Meal 1**',
       '⬜ Eggs (3)',
@@ -513,6 +513,20 @@ describe('the list of foods (ADR-0043)', () => {
       '**Pins**',
       '✅ Vitamin D (1 cap)',
     ])
+  })
+
+  it('/meal’s header counts what the daily line counts, leaving the optional food out (#1190)', async () => {
+    const s = await setup()
+    const header = async () =>
+      (await s.command('meal').run('', s.make().ctx)).text.split('\n')[0] ?? ''
+    const daily = async () => await s.plugin.knows?.dailyLine('2026-03-04', s.make().ctx)
+    // Greens (optional) is due and unticked: listed, but in neither count.
+    expect(await header()).toBe('**Meals — Wed** (2026-03-04) · 2/5 checked')
+    expect(await daily()).toBe('2 of 5 meal items checked off.')
+    for (const item of ['oats', 'eggs', 'chicken']) await s.run('meal.check', { item })
+    // Every required food and the due pin ticked: the day reads complete, as the daily line does.
+    expect(await header()).toBe('**Meals — Wed** (2026-03-04) · 5/5 checked')
+    expect(await daily()).toBe('5 of 5 meal items checked off.')
   })
 
   it('a folder may be named Supplements; the pins stay apart under Pins', async () => {
@@ -531,7 +545,7 @@ describe('the list of foods (ADR-0043)', () => {
         'Added the folder Supplements; moved Oats (1 cup) to Supplements; moved Rice (1 cup) to Supplements.',
     })
     expect((await s.command('meal').run('', s.make().ctx)).text.split('\n')).toEqual([
-      '**Meals — Wed** (2026-03-04) · 2/6 checked',
+      '**Meals — Wed** (2026-03-04) · 2/5 checked',
       '**Meal 1**',
       '⬜ Eggs (3)',
       '**Meal 2**',
@@ -1033,7 +1047,7 @@ describe('Telegram commands, as v0.1’s', () => {
     const s = await setup()
     const ctx = s.make().ctx
     expect((await s.command('meal').run('', ctx)).text.split('\n').slice(0, 3)).toEqual([
-      '**Meals — Wed** (2026-03-04) · 2/6 checked',
+      '**Meals — Wed** (2026-03-04) · 2/5 checked',
       '**Meal 1**',
       '⬜ Oats (1 cup)',
     ])
