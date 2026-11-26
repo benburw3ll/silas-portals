@@ -1046,6 +1046,41 @@ fn marked(app: &AppHandle, label: &str, mark: &str) -> bool {
         .is_some_and(|u| u.query().is_some_and(|q| q.contains(mark)))
 }
 
+/// What a body's window did while the console moved round it (ADR-0070), looked at every couple
+/// of milliseconds for longer than a move takes.
+#[derive(Default)]
+struct Watched {
+    /// How many looks found it under the scene window, whose see-through panel then covers it:
+    /// the body flashes away.
+    under: u32,
+    looks: u32,
+    /// Each width and height it had, once each: its two ends and nothing between.
+    sizes: Vec<(i32, i32)>,
+}
+
+impl Watched {
+    fn ok(&self) -> bool {
+        self.looks > 0 && self.under == 0 && self.sizes.len() <= 2
+    }
+}
+
+fn watch_move(app: &AppHandle, h: Hwnd) -> Watched {
+    let scene = scene_hwnd(app);
+    let mut seen = Watched::default();
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_millis(1500) {
+        seen.looks += 1;
+        seen.under += u32::from(!probe::is_above(h, scene));
+        if let Some(r) = rect_of(h)
+            && !seen.sizes.contains(&(r.width, r.height))
+        {
+            seen.sizes.push((r.width, r.height));
+        }
+        sleep(Duration::from_millis(2));
+    }
+    seen
+}
+
 /// grow (#1268, ADR-0069, decision 2): a body in the pane grows the console through its own
 /// widget_page (the frame's expand control), and sinks it back. Grown, it is the same window (the
 /// same handle, its page not served again and a mark the stage set in its address still there),
@@ -1077,6 +1112,7 @@ fn grow_check(app: &AppHandle, portal: &str) -> Value {
     if let Some(w) = app.get_webview_window(&label) {
         let _ = w.eval("window.__TAURI_INTERNALS__.invoke('widget_page', { on: true })");
     }
+    let growing = watch_move(app, before);
     let grew = wait_place(app, &label, Grown);
     settle(app);
     let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
@@ -1104,6 +1140,7 @@ fn grow_check(app: &AppHandle, portal: &str) -> Value {
     if let Some(w) = app.get_webview_window(&label) {
         let _ = w.eval("window.__TAURI_INTERNALS__.invoke('widget_page', { on: false })");
     }
+    let sinking = watch_move(app, before);
     let shrank = wait_place(app, &label, Pane);
     settle(app);
     let h2 = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
@@ -1136,7 +1173,11 @@ fn grow_check(app: &AppHandle, portal: &str) -> Value {
         && scene::console(app).is_some_and(|c| !c.grown && !c.open);
     json!({
         "ok": opened && home == Some(Pane) && mark_set && grew && same_window && larger && at_grown
-            && no_region && back && hub_shrank && console_shrank,
+            && no_region && back && hub_shrank && console_shrank && growing.ok() && sinking.ok(),
+        "whileGrowing": { "underTheScene": growing.under, "looks": growing.looks,
+            "sizes": growing.sizes.len() },
+        "whileShrinking": { "underTheScene": sinking.under, "looks": sinking.looks,
+            "sizes": sinking.sizes.len() },
         "portal": portal,
         "openedIn": home.map(scene::FocusPlace::word),
         "markSet": mark_set,

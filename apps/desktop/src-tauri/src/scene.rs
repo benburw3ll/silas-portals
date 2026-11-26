@@ -36,6 +36,7 @@ use tauri::webview::PageLoadEvent;
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WindowEvent,
 };
+use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 
 use crate::bar;
 use crate::core_api::{Core, SceneSettings};
@@ -115,6 +116,10 @@ struct State {
     /// The open body measured wider than the pane, and the log said so (claim_wide_note): once
     /// per open.
     wide_noted: bool,
+    /// The open body that has yet to hear it grew (tell_waiting): it hears once its window has
+    /// the grown size, at the move's end, so its page never lays out wide in the pane's window
+    /// (ADR-0070).
+    to_tell: Option<String>,
     /// A move the focus view asked for (widget_page) and a thread is about to carry: the latest.
     page_ask: Option<bool>,
     /// When a move a page asked for (widget_page) was last carried: the next ask waits out the
@@ -194,35 +199,31 @@ struct Motion {
 }
 
 /// A move the shell is making: its windows' steps from where each was to where the plan puts it,
-/// on the gate monitor, started at `start` and over after `total_ms`; then the windows in `show`
+/// on the gate monitor, started at `start` and over after motion::TOTAL_MS; then the windows in `show`
 /// show, and the scene window's region becomes `region`.
 struct Move {
     seq: u64,
     start: Instant,
-    total_ms: u64,
     monitor: Monitor,
     steps: Vec<Step>,
     show: Vec<String>,
     region: Vec<Shape>,
 }
 
-/// One window's part of a move: logical px in the scene's space, and its place in the grid's
-/// order (motion::progress).
+/// One window's part of a move: logical px in the scene's space.
 #[derive(Clone, Debug, PartialEq)]
 struct Step {
     label: String,
     from: LRect,
     to: LRect,
-    order: usize,
 }
 
-/// A window the shell places on this apply: where it goes, its place in the grid's order, and
+/// A window the shell places on this apply: where it goes, and
 /// whether to show it (a kept body fitted and wanted; the others show themselves).
 struct Target {
     label: String,
     window: WebviewWindow,
     to: LRect,
-    order: usize,
     show: bool,
 }
 
@@ -279,6 +280,7 @@ impl State {
     fn retire_move(&mut self) {
         self.moving = None;
         self.flow_after_move = false;
+        self.to_tell = None;
     }
 
     /// Whether the log says now that the open body `label` in the pane is wider than it
@@ -777,14 +779,11 @@ fn rects(s: &State) -> Value {
 }
 
 /// The placement's motion (ADR-0069, decisions 5 and 8): `ms` the move's length (0: a jump),
-/// `stagger` how far apart blocks start in the grid's order and `most` how late the last one
-/// may, and `seq`, one more for each placement that moves something. The page starts one move
+/// and `seq`, one more for each placement that moves something. The page starts one move
 /// per `seq`, with the same spring (motion.rs), and the shell steps its own windows alongside.
 fn motion_rects(m: Motion) -> Value {
     json!({
         "ms": m.ms,
-        "stagger": motion::STAGGER_MS,
-        "most": motion::STAGGER_MOST_MS,
         "seq": m.seq,
     })
 }
@@ -958,8 +957,8 @@ fn apply_now(app: &AppHandle) {
     let _ = w.eval(format!(
         "dispatchEvent(new CustomEvent('{RECTS_EVENT}', {{ detail: {detail} }}))"
     ));
-    // The windows the shell moves, each with its place in the grid's order: the body in the
-    // pane first, then each card tile's window as its slot, then each kept body after the tiles.
+    // The windows the shell moves: the body in the pane, each card tile's window and each kept
+    // body.
     let mut targets = Vec::new();
     let f = focus.and_then(|p| app.get_webview_window(&format!("{WIDGET_PREFIX}{p}")));
     if let Some(f) = f.as_ref().filter(|_| place.in_console()) {
@@ -971,7 +970,6 @@ fn apply_now(app: &AppHandle) {
             label: f.label().to_string(),
             window: f.clone(),
             to: plan.interior,
-            order: 0,
             show: false,
         });
     } else if let Some(f) = f {
@@ -990,7 +988,6 @@ fn apply_now(app: &AppHandle) {
                 label,
                 window: w,
                 to: *tile,
-                order: i,
                 show: false,
             });
         }
@@ -1001,7 +998,7 @@ fn apply_now(app: &AppHandle) {
     // it).
     let show = on(app) && !windows::hidden(app);
     let mut placed_kept = Vec::new();
-    for (j, (k, r)) in items.iter().zip(&kept).enumerate() {
+    for (k, r) in items.iter().zip(&kept) {
         let Some(w) = app.get_webview_window(&kept_label(&k.plugin)) else {
             continue;
         };
@@ -1027,7 +1024,6 @@ fn apply_now(app: &AppHandle) {
             label: w.label().to_string(),
             window: w,
             to: *r,
-            order: plan.slots.len() + j,
             show: show && fitted,
         });
     }
@@ -1047,6 +1043,8 @@ fn apply_now(app: &AppHandle) {
         k.shown = placed_kept.contains(&k.plugin);
     }
     move_windows(app, &m, &w, motion, jump, targets, shapes);
+    // A body that grew with no move (a jump, under reduced motion) hears it now.
+    tell_waiting(app);
     // Kept windows open and close after the placement: a new one has no size yet, and is placed
     // once its page has fitted it (flow_kept).
     reconcile_kept(app);
@@ -1101,8 +1099,10 @@ fn fallback_form(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePl
 
 // --- The windows the shell owns, moved in step with the page (ADR-0069, decision 8).
 
-/// About one frame: how often the stepper moves its windows, at most.
+/// One frame of a 60 Hz screen: the stepper's wait when Windows cannot say when a frame is.
 const FRAME: Duration = Duration::from_millis(16);
+/// The least the stepper waits between frames, so a wait that ends at once never spins it.
+const MIN_FRAME: Duration = Duration::from_millis(4);
 /// A frame of the stepper and a placement's own window calls, one at a time, so a frame computed
 /// before a jump never lands after it. Never taken on the main thread.
 static STEP: Mutex<()> = Mutex::new(());
@@ -1150,7 +1150,7 @@ fn moving_region(a: &[Shape], b: &[Shape], pad: i32, w: i32, h: i32) -> Vec<Shap
 /// Answers the steps (all of them, for a move), the windows to place at once and the windows to
 /// show now, by index. Pure.
 fn plan_moves(
-    targets: &[(String, LRect, usize, bool)],
+    targets: &[(String, LRect, bool)],
     from: &[Option<LRect>],
     moves: bool,
     jump: bool,
@@ -1158,12 +1158,11 @@ fn plan_moves(
 ) -> (Vec<Step>, Vec<usize>, Vec<usize>, Vec<usize>) {
     let (mut steps, mut at_once, mut now, mut later) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for (i, ((label, to, order, show), f)) in targets.iter().zip(from).enumerate() {
+    for (i, ((label, to, show), f)) in targets.iter().zip(from).enumerate() {
         let step = |from: LRect| Step {
             label: label.clone(),
             from,
             to: *to,
-            order: *order,
         };
         if moves && !jump {
             match f {
@@ -1218,9 +1217,9 @@ fn move_windows(
 ) {
     let _step = step_lock();
     let handles: Vec<Hwnd> = targets.iter().map(|t| hwnd(&t.window)).collect();
-    let keys: Vec<(String, LRect, usize, bool)> = targets
+    let keys: Vec<(String, LRect, bool)> = targets
         .iter()
-        .map(|t| (t.label.clone(), t.to, t.order, t.show))
+        .map(|t| (t.label.clone(), t.to, t.show))
         .collect();
     let (at_once, now, region, start, carried) = {
         let mut s = state(app);
@@ -1242,11 +1241,9 @@ fn move_windows(
         let (region, start, carried) = if moves && !jump {
             let pad = (motion::OVERSHOOT_PX * m.scale).ceil() as i32;
             let region = moving_region(&s.region, &shapes, pad, m.work.width, m.work.height);
-            let last = steps.iter().map(|st| st.order).max().unwrap_or(0);
             s.moving = Some(Move {
                 seq: motion.seq,
                 start: Instant::now(),
-                total_ms: motion::total_ms(last + 1),
                 monitor: m.clone(),
                 steps,
                 show: carried.into_iter().chain(later).collect(),
@@ -1299,12 +1296,13 @@ fn move_windows(
     }
 }
 
-/// The stepper of the move `seq` (ADR-0069, decision 8): about every frame each of its windows
-/// goes to where the spring has it (motion::between, each in the grid's order with its stagger),
-/// until the move's time is up; then each is at its target exactly, and the move ends
-/// (end_move). A newer move or a jump retires it. A frame lands whole before the next is worked
-/// out: every window of it moved and sized in one call, on the main thread at once, waited for
-/// (land_frame). Not on the main thread.
+/// The stepper of the move `seq` (ADR-0069, decision 8): on each of the desktop's frames
+/// (next_frame) every window of it goes to where the spring has it, at the one size it keeps on
+/// its way (motion::riding; a rising one starts a frame late, motion::start_lag), until the
+/// move's time is up; then each is at its target exactly, and the move ends (end_move). A newer
+/// move or a jump retires it. A frame lands whole before the next is worked out: every window of
+/// it placed in one call, on the main thread at once, waited for (land_frame). Not on the main
+/// thread.
 fn step_windows(app: &AppHandle, seq: u64) {
     loop {
         let started = Instant::now();
@@ -1316,7 +1314,7 @@ fn step_windows(app: &AppHandle, seq: u64) {
                     return;
                 };
                 let t = u64::try_from(mv.start.elapsed().as_millis()).unwrap_or(u64::MAX);
-                let done = t >= mv.total_ms;
+                let done = t >= motion::TOTAL_MS;
                 let at: Vec<(String, LRect)> = mv
                     .steps
                     .iter()
@@ -1324,9 +1322,10 @@ fn step_windows(app: &AppHandle, seq: u64) {
                         let x = if done {
                             1.0
                         } else {
-                            motion::progress(t, st.order)
+                            let lag = motion::start_lag(&st.from, &st.to);
+                            motion::progress(t.saturating_sub(lag))
                         };
-                        (st.label.clone(), motion::between(&st.from, &st.to, x))
+                        (st.label.clone(), motion::riding(&st.from, &st.to, x))
                     })
                     .collect();
                 (at, mv.monitor.clone(), done)
@@ -1352,10 +1351,18 @@ fn step_windows(app: &AppHandle, seq: u64) {
             end_move(app, seq);
             return;
         }
-        // A frame that took longer than one leaves no wait: the next one starts from the time
-        // it is then.
-        thread::sleep(FRAME.saturating_sub(started.elapsed()));
+        next_frame(started);
     }
+}
+
+/// Waits for the desktop's next composed frame, so the stepper's windows move once for each
+/// frame the page draws, not on a clock of their own; a frame's time when Windows cannot say.
+/// A frame that took longer than one leaves no wait: the next starts from the time it is then.
+fn next_frame(started: Instant) {
+    // SAFETY: DwmFlush takes nothing and only waits for the next composition.
+    let flushed = unsafe { DwmFlush() } >= 0;
+    let least = if flushed { MIN_FRAME } else { FRAME };
+    thread::sleep(least.saturating_sub(started.elapsed()));
 }
 
 /// One frame of a move: each window moved and sized in one SetWindowPos, all of them in one run
@@ -1428,6 +1435,7 @@ fn end_move(app: &AppHandle, seq: u64) {
             warn!("scene: could not set its window region");
         }
     }
+    tell_waiting(app);
     for label in show {
         show_now(app, &label);
     }
@@ -2358,10 +2366,30 @@ pub fn to_place(app: &AppHandle, label: &str, grow: bool) {
     move_to(app, label, grow);
 }
 
+/// Tells a body that waits for it (to_tell) the place it is in now, once no move runs: its
+/// window has that place's size by then.
+fn tell_waiting(app: &AppHandle) {
+    let waiting = {
+        let mut s = state(app);
+        let label = if s.moving.is_none() {
+            s.to_tell.take()
+        } else {
+            None
+        };
+        label.map(|l| (l, s.place))
+    };
+    if let Some((label, place)) = waiting
+        && let Some(w) = app.get_webview_window(&label)
+    {
+        tell_place(&w, place);
+    }
+}
+
 /// to_place's steps, under ONE_AT_A_TIME: only between the pane and the grown console
-/// (`grown_move`), so a body under a slot or on the stage stays. The page hears its new place
-/// first, so it lays itself out wide or compact while the console grows or sinks around it; apply
-/// then places the console and the window.
+/// (`grown_move`), so a body under a slot or on the stage stays. A window is never resized on
+/// its way (ADR-0070), so its page hears its new place when the window has that size: sinking,
+/// first, as the window takes the pane's size when the move starts; growing, at the move's end
+/// (tell_waiting). apply places the console and the window.
 fn move_to(app: &AppHandle, label: &str, grow: bool) {
     // Closed meanwhile, or another body: nothing to move.
     let Some(to) = place_of(app, label).and_then(|from| grown_move(from, grow)) else {
@@ -2375,8 +2403,11 @@ fn move_to(app: &AppHandle, label: &str, grow: bool) {
         s.place = to;
         // The console is open while a body is in it; closing it closes the body first.
         s.console_open = true;
+        s.to_tell = (to == FocusPlace::Grown).then(|| label.to_string());
     }
-    tell_place(&w, to);
+    if to != FocusPlace::Grown {
+        tell_place(&w, to);
+    }
     apply(app);
     info!(
         "scene: the console {} around {label}",
@@ -2398,11 +2429,11 @@ fn shrink(app: &AppHandle, label: &str) {
 }
 
 /// Whether a page's ask to grow or shrink the console (widget_page) is taken: never while a move
-/// runs, nor within the longest move's time (every tile and kept body staggered) of the last move
+/// runs, nor within a move's time of the last move
 /// a page asked for, `since` ago. A page asking in a loop, with no click, then never keeps the
 /// desktop repacking and the scene's region loose (ADR-0069, decision 8).
 fn page_ask_taken(moving: bool, since: Option<Duration>) -> bool {
-    let gap = Duration::from_millis(motion::total_ms(MAX_TILES + MAX_KEPT));
+    let gap = Duration::from_millis(motion::TOTAL_MS);
     !moving && since.is_none_or(|d| d >= gap)
 }
 
@@ -4612,10 +4643,7 @@ mod tests {
             ..s
         })["motion"]
             .clone();
-        assert_eq!(
-            m,
-            json!({ "ms": 520, "stagger": 24, "most": 144, "seq": 7 })
-        );
+        assert_eq!(m, json!({ "ms": 520, "seq": 7 }));
         // The windows: a body that changes place steps; one already there shows now; one new to
         // the shell is placed at once and shown when the move ends.
         let r = |x: f64| LRect {
@@ -4625,10 +4653,10 @@ mod tests {
             height: 80.0,
         };
         let targets = [
-            ("w-zorbulon".to_string(), r(10.0), 0, false),
-            ("s-0".to_string(), r(20.0), 0, false),
-            ("w-quibble".to_string(), r(30.0), 3, true),
-            ("w-wobble".to_string(), r(40.0), 4, true),
+            ("w-zorbulon".to_string(), r(10.0), false),
+            ("s-0".to_string(), r(20.0), false),
+            ("w-quibble".to_string(), r(30.0), true),
+            ("w-wobble".to_string(), r(40.0), true),
         ];
         let from = [Some(r(0.0)), Some(r(20.0)), Some(r(30.0)), None];
         let (steps, at_once, now, later) = plan_moves(&targets, &from, true, false, None);
@@ -4637,8 +4665,7 @@ mod tests {
             [Step {
                 label: "w-zorbulon".into(),
                 from: r(0.0),
-                to: r(10.0),
-                order: 0
+                to: r(10.0)
             }]
         );
         assert_eq!((at_once, now, later), (vec![3], vec![2], vec![3]));
@@ -4652,7 +4679,6 @@ mod tests {
             label: "w-zorbulon".into(),
             from: r(0.0),
             to: r(5.0),
-            order: 0,
         }];
         let (steps, at_once, _, later) = plan_moves(&targets, &from, false, false, Some(&running));
         assert_eq!((steps[0].from, steps[0].to), (r(0.0), r(10.0)));
@@ -4727,13 +4753,11 @@ mod tests {
         s.moving = Some(Move {
             seq: 7,
             start: Instant::now(),
-            total_ms: motion::total_ms(1),
             monitor: monitor("main", true, 0),
             steps: vec![Step {
                 label: "w-example".into(),
                 from: r,
                 to: LRect { height: 799.0, ..r },
-                order: 0,
             }],
             show: vec!["w-example".into()],
             region: Vec::new(),
@@ -4791,10 +4815,10 @@ mod tests {
         // None while the desktop moves, whoever moved it.
         assert!(!page_ask_taken(true, None));
         assert!(!page_ask_taken(true, Some(ms(5_000))));
-        // None within the longest move (520 ms and the last block's 144) of the last page ask.
-        assert_eq!(motion::total_ms(MAX_TILES + MAX_KEPT), 664);
+        // None within a move's time (520 ms and a rising window's 16) of the last page ask.
+        assert_eq!(motion::TOTAL_MS, 536);
         assert!(!page_ask_taken(false, Some(ms(10))));
-        assert!(!page_ask_taken(false, Some(ms(663))));
-        assert!(page_ask_taken(false, Some(ms(664))));
+        assert!(!page_ask_taken(false, Some(ms(535))));
+        assert!(page_ask_taken(false, Some(ms(536))));
     }
 }

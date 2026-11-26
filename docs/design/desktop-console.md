@@ -1,6 +1,6 @@
 # The desktop console
 
-**As built** (#703, 2026-11-20): section 15 lists where the console differs from this plan. **Changed on 2026-11-26** ([ADR-0069](../adr/0069-the-desktop-grows-as-one.md)): a body lives in the console only, the console grows with it, and the tiles and kept bodies pack in one grid and move to their places (sections 5, 8, 9, 10, 14, 16 and 18).
+**As built** (#703, 2026-11-20): section 15 lists where the console differs from this plan. **Changed on 2026-11-26** ([ADR-0069](../adr/0069-the-desktop-grows-as-one.md)): a body lives in the console only, the console grows with it, and the tiles and kept bodies pack in one grid and move to their places (sections 5, 8, 9, 10, 14, 16 and 18). The same day, after the owner saw panes flash and stutter, no window is resized on its way and every block starts together ([ADR-0070](../adr/0070-a-window-is-never-resized-on-its-way.md), section 18), and the rail is one line a portal (section 7).
 
 What the desktop looks like (O22): one quiet instrument, the console, which since 2026-11-19 is the desktop's only look ([ADR-0039](../adr/0039-the-console-is-the-only-desktop.md)). The owner approved the direction on 2026-11-18 from a working mockup, [`console-concept.html`](console-concept.html) (open it in a browser: every number in it is synthetic), and added one thing: a body the owner always wants to see stays open on the desktop. This page turns that into decisions on the system the repo has. [`desktop-scene.md`](desktop-scene.md) is superseded and kept for history, and still describes the parts this page does not change (the glance views, the state words, the hub's screen); ADR-0038, ADR-0039, ADR-0040 and ADR-0049 (the prompt) record the decisions.
 
@@ -18,7 +18,7 @@ What the desktop looks like (O22): one quiet instrument, the console, which sinc
 | **Console**       | The scene's composition: the prompt, the strip, the tiles and, while open, the rail and the pane. Anchored bottom left of the gate monitor.                           |
 | **Strip**         | The line above the prompt that is always shown: the mark, the status chip, the ticker, the clock, the prompt's control, the hub's control and the open/close control. |
 | **Prompt**        | The row at the console's foot, always there (ADR-0049): the command bar's own window, where a line after `/` is a command and any other line goes to Silas.           |
-| **Rail**          | One row per portal with a widget: glyph, name, its line view's value, and its state when it is not ready. It is the belt and the collection in one, and it scrolls.   |
+| **Rail**          | One row per portal with a widget: glyph, name, and a short value or state word, or a dot. It is the belt and the collection in one, and it scrolls.                   |
 | **Pane**          | The rectangle beside the rail. Empty, it shows the summary; a portal's body opens in it as the one focus view.                                                        |
 | **Tile**          | A glance slot in the console's look: a block of the grid, 80 tall and one or two columns wide. Same slots, same views, same rules as `desktop-scene.md` section 5.    |
 | **Kept body**     | A portal's body the owner keeps open on the desktop, in a window of its own, a block of the grid, back after a restart.                                               |
@@ -98,13 +98,14 @@ Left to right: the mark (a violet diamond and the assistant's name in capitals),
 
 ## 7. The rail
 
-- One row per portal that is on and has a widget, 30 px tall: its glyph (the set of `desktop-scene.md` section 6, drawn at 16 px as a one-colour stroke), its name, and at the right its line view's `value` in the number face.
-- A portal that is not ready shows its state word in place of the value, in its tone ("Set up", "Offline", "Not responding", "No data yet", "Waiting for your OK"). A value is tinted only for `warn` and `bad`.
+- One row per portal that is on and has a widget, one line, every row 31 px tall: its glyph (the set of `desktop-scene.md` section 6, drawn at 16 px as a one-colour stroke, quieter than the name until its row is open or pointed at), its name, and at the right a **short value**: its line view's `value` when that is at most 17 characters without a sentence's full stop (a figure in the number face).
+- **A longer line is never drawn on the rail** (the owner, 2026-11-26: sentences wrapped under the names read as text pushed together). The row's tooltip says it whole, as the portal's tile and body do. A portal with nothing yet ("No data yet") is its name alone. With nothing short to say, a portal that is `warn` or `bad` keeps a small dot in that tone, named by its line.
+- A portal that is not ready shows its state word in place of the value, in its tone ("Set up", "Offline", "Not responding"). A value is tinted only for `warn` and `bad`.
 - **Order:** the portal order first (the saved order that was the belt's), then the rest by name. Where the page can read each portal's cluster it groups the rows under the cluster's name; otherwise it is one list.
 - The row of the body in the pane is selected (a lighter surface and a 2 px violet edge). A kept portal's row carries a small mark.
 - Click or Enter opens the console when it is closed and opens that portal's body in the pane. A kept portal's row does not open a second copy.
 - **A rail key** (#1249): a portal whose manifest declares one `railKey` (GitHub's Board) has that one quiet key at its row's right end, and a press keeps the key's view as the body's (`bodyViewKey`) and then opens the body as the row does, so a body already open or kept open turns to that view.
-- Under the rows, at the rail's foot: the summary's way back (a row named "Overview" that empties the pane).
+- Under the rows, at the rail's foot, past a hairline: the summary's way back (a row named "Overview", with a glyph as every row has, that empties the pane).
 - Keyboard: Up and Down move between rows once the scene has the keyboard; `/` and the command bar's keys are the bar's.
 
 ## 8. The pane and a body in it
@@ -225,7 +226,7 @@ Checked end to end for #703 on 2026-11-20: the acceptance table (section 12) on 
 
 - **The rail's order** is core's portal order whole: the saved order, then the rest by cluster and name. The scene token cannot read the clusters (`GET /v1/layout` is the admin's), so the rail is one list with no cluster headings (section 7).
 - **A portal's line view** is its first view of the line shape: the free `line`, or the portal's own when it declares one, which core lists in its place (#703).
-- **A long rail value** is shortened between words to 26 characters with the whole on hover, and a value too long to sit beside the name takes the row's second line (#749). A name and a figure are never cut; a sentence may end in "…".
+- **A long rail value** is left off its row, which stays one line; the row's tooltip says it whole (section 7, 2026-11-26; before that it took the row's second line, #749). A name is never cut.
 - **The strip on a narrow console** drops the clock's date before the ticker is cut, and the ticker's whole line is its tooltip (#878). The clock shows seconds. Offline, the ticker reads "Core is not answering. Trying again." (#835).
 - **The command bar's control** shows `>_`. Its tooltip says what the bar is for and its keys, and where to change them when another app holds them: `GET /v1/layout/scene` answers the bar's keys and the shell's report (2026-11-20). A click opens the bar, and a blur closes it only once Windows says another window has the foreground: WebView2 reports a blur while the bar's page loads, which used to close it at once.
 - **No stage** (ADR-0069, 2026-11-26): a body that outgrows the pane is fitted in place and scrolls sideways inside it. The notice that said where a body went, "Bring it back" and "Close it" are gone. A body's one-line text cut with an ellipsis doesn't count in its narrowest width.
@@ -313,10 +314,11 @@ The owner, 2026-11-26: expanding a portal should make the whole desktop grow wit
 | The curve       | A spring: `p(x) = 1 − e^(−ζΩx)·(cos(Ω_d·x) + (ζΩ/Ω_d)·sin(Ω_d·x))`, `x` the share of the time, ζ 0.68, Ω 7.8, Ω_d = Ω·√(1 − ζ²) |
 | Its shape       | Past its place at 0.4 of the time, furthest past at 0.55, settled at the end                                                    |
 | The overshoot   | 5.4% of the travel, never more than 6 px: no block crosses the 8 px gutter, and no surface shrinks below its least size         |
-| The stagger     | Each block starts 24 ms after the one before it, at most 144 ms late; the console and its body start at once                    |
+| The start       | Every block starts together (ADR-0070); a window of the shell whose top rises starts 16 ms later, behind the page               |
 | What is eased   | A block's left, top, width and height, each by its own travel                                                                   |
 
-- **Who moves what** (ADR-0069, decision 8). The scene page animates what it draws: the panel, the rail and the tiles. The shell steps the windows it owns along the same spring: the body in the pane, a card tile's window and each kept body. The shell's `wb:scene` event starts both, with the new rectangles and `motion: { ms, stagger, most, seq }`; `ms` 0 is a jump.
+- **Who moves what** (ADR-0069, decision 8, and ADR-0070). The scene page animates what it draws: the panel, the rail and the tiles, which pass under the panel. The shell steps the windows it owns along the same spring, once for each of the desktop's frames: the body in the pane, a card tile's window and each kept body. The shell's `wb:scene` event starts both, with the new rectangles and `motion: { ms, seq }`; `ms` 0 is a jump.
+- **No window is resized on its way** (ADR-0070). While it moves, a window has the smaller of its two sizes each way, its top-left where the spring has it, and it takes its end size when the move ends. A body that grows rides up in its compact layout and turns wide when the console has landed; one that sinks turns compact as it leaves. A move never changes the windows' order, so a body is never under the console's panel.
 - **The region** of the scene window is the box around the start and the end while anything moves, and the end's rectangles after.
 - **Reduced motion** (Windows' animation setting; `prefers-reduced-motion` in the page): nothing slides. The console and every block are at the same end places at once. The red chip's pulse stops as before (section 6).
 - **Nothing else moves.** A hover, a selection and a state change stay instant; the spring is only for a change of place or size.
@@ -327,7 +329,7 @@ The owner, 2026-11-26: expanding a portal should make the whole desktop grow wit
 | A body opens in the pane | The body in its compact layout, its row selected; nothing else moves                                                                                                        | The same                                                 |
 | Expand                   | The console grows up into the art and to the right with the body in it; the body changes to its wide layout; tiles and kept bodies fall into the room left, or are left out | The grown console and the blocks in their places at once |
 | Shrink                   | The console sinks back to the size it had; the body returns to its compact layout; the blocks fall back                                                                     | The same end places at once                              |
-| Close the console        | A grown console shrinks first; the panel sinks to the strip and the tiles fall onto it, landing one after another                                                           | The strip and the tiles in their places at once          |
+| Close the console        | A grown console shrinks first; the panel sinks to the strip and the tiles fall onto it                                                                                      | The strip and the tiles in their places at once          |
 | Keep a body open         | The body leaves the pane and takes its block in the grid; its tile goes; the other blocks move around it                                                                    | The same end places at once                              |
 | Let a body go            | Its block goes; the blocks above and beside it fall into the room; its tile returns if it had one                                                                           | The same end places at once                              |
 | A tile click             | The console opens with that portal's body in the pane, as its rail row does                                                                                                 | The same, at once                                        |

@@ -52,7 +52,7 @@ const GROWN: ConsoleRects = (() => {
   }
 })()
 
-const SPRING = { ms: 520, stagger: 24, most: 144 }
+const SPRING = { ms: 520 }
 const moved = (seq: number): Motion => ({ ...SPRING, seq })
 const jump = (seq: number): Motion => ({ ...SPRING, ms: 0, seq })
 
@@ -141,18 +141,21 @@ describe('the console grows and sinks as one surface (#1268)', () => {
     // One surface, starting at once: the panel, the strip, the rail and the pane on the spring,
     // each side by its own travel; the panel's top and height share theirs, so its foot holds.
     for (const el of [panel(), rail(), pane()]) {
-      expect(el?.style.transition).toMatch(/^left 520ms linear\(.*\) 0ms, top 520ms linear\(/)
+      expect(el?.style.transition).toMatch(/^left 520ms linear\([^)]*\), top 520ms linear\(/)
     }
     const sides = (panel()?.style.transition ?? '').split(/, (?=[a-z]+ \d)/)
     expect(sides[1]?.replace(/^top/, '')).toBe(sides[3]?.replace(/^height/, ''))
     expect(panel()?.style.minHeight).toBe(`${String(OPEN.strip.height)}px`)
-    // The tiles land beside it at their rects, whatever their width, one after another.
+    // The tiles land beside it at their rects, whatever their width, all leaving with it.
     GROWN.tiles.forEach((r, i) => {
       expect(at(tile(i + 1)), String(i)).toEqual(r)
-      expect(tile(i + 1)?.style.transition).toMatch(
-        new RegExp(`^left 520ms linear\\(.*\\) ${String(i * 24)}ms`),
-      )
+      expect(tile(i + 1)?.style.transition).toMatch(/^left 520ms linear\([^)]*\), top/)
     })
+    // Under the console while they move (ADR-0070): not inside the panel, which would paint
+    // them over its rows, and the panel sits above them in the stack.
+    expect(panel()?.contains(tile(1) ?? null)).toBe(false)
+    const sheet = await readFile(join(import.meta.dirname, 'Console.module.css'), 'utf8')
+    expect(/\n\.root \{[^}]*z-index: 1;/.test(sheet)).toBe(true)
 
     // Shrunk, it is the size it had before.
     to(rectsOf(OPEN, moved(3)))
@@ -182,7 +185,7 @@ describe('the console grows and sinks as one surface (#1268)', () => {
     const tiles = await readFile(join(import.meta.dirname, 'slots', 'Slots.module.css'), 'utf8')
     expect(/\n\.place \{\s+position: fixed;/.test(tiles)).toBe(true)
     expect(rail()?.style.visibility).toBe('hidden')
-    expect(rail()?.style.transition).toContain('visibility 520ms linear 0ms')
+    expect(rail()?.style.transition).toContain('visibility 520ms linear')
     expect(rail()?.getAttribute('aria-hidden')).toBe('true')
     expect(rail()?.hasAttribute('inert')).toBe(true)
     expect(screen.queryByRole('navigation')).toBeNull()

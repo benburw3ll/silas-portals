@@ -252,6 +252,15 @@ fn send(event: Event) {
     }
 }
 
+/// Whether a change of position could move a window in the stack: it names a new place (no
+/// SWP_NOZORDER) or may activate the window (no SWP_NOACTIVATE). A move or size that keeps its
+/// place and activates nothing is never sent to the bottom: that put an owned window under its
+/// owner, so on every frame of a move the console's body dropped behind the scene window's
+/// see-through panel and flashed away (the owner, 2026-11-26).
+fn may_restack(flags: u32) -> bool {
+    flags & SWP_NOZORDER == 0 || flags & SWP_NOACTIVATE == 0
+}
+
 unsafe extern "system" fn desktop_proc(
     hwnd: HWND,
     msg: u32,
@@ -281,9 +290,12 @@ unsafe extern "system" fn desktop_proc(
                 let s = &mut *(lparam as *mut STYLESTRUCT);
                 s.styleNew = (s.styleNew | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW;
             }
-            // Every move, resize, show or activation keeps the window at the bottom, unless it is
-            // the one lifted on top (lift).
-            WM_WINDOWPOSCHANGING if !lifted(hwnd as Hwnd) => {
+            // Every change that could raise the window (a new place in the stack, a show or move
+            // that may activate it) keeps it at the bottom, unless it is the one lifted on top
+            // (lift). A move or size that keeps its place is left alone (may_restack).
+            WM_WINDOWPOSCHANGING
+                if !lifted(hwnd as Hwnd) && may_restack((*(lparam as *const WINDOWPOS)).flags) =>
+            {
                 let p = &mut *(lparam as *mut WINDOWPOS);
                 p.hwndInsertAfter = HWND_BOTTOM;
                 p.flags &= !SWP_NOZORDER;
@@ -292,9 +304,14 @@ unsafe extern "system" fn desktop_proc(
             // window higher up. Afterwards, go back to the bottom, once the change has finished.
             // Without this, a widget raised while another app had the focus went above it in 3 of
             // 3 spike runs.
-            WM_WINDOWPOSCHANGED | WM_ACTIVATE
-                if !REBOTTOMING.load(Ordering::Relaxed) && !lifted(hwnd as Hwnd) =>
+            WM_WINDOWPOSCHANGED
+                if !REBOTTOMING.load(Ordering::Relaxed)
+                    && !lifted(hwnd as Hwnd)
+                    && may_restack((*(lparam as *const WINDOWPOS)).flags) =>
             {
+                PostMessageW(hwnd, WM_REBOTTOM, 0, 0);
+            }
+            WM_ACTIVATE if !REBOTTOMING.load(Ordering::Relaxed) && !lifted(hwnd as Hwnd) => {
                 PostMessageW(hwnd, WM_REBOTTOM, 0, 0);
             }
             // Posted before it was lifted: it stays on top.
@@ -387,6 +404,21 @@ pub fn hide_now(hwnd: Hwnd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_move_that_keeps_its_place_in_the_stack_is_left_where_it_is() {
+        // The stepper's frame, and a placement's own set_position or set_size.
+        assert!(!may_restack(SWP_NOZORDER | SWP_NOACTIVATE));
+        assert!(!may_restack(
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE
+        ));
+        // A raise names a place, and a change that may activate raises too: both go to the
+        // bottom.
+        assert!(may_restack(SWP_NOMOVE | SWP_NOSIZE));
+        assert!(may_restack(SWP_NOACTIVATE));
+        assert!(may_restack(SWP_NOZORDER));
+        assert!(may_restack(0));
+    }
 
     #[test]
     fn a_held_prompt_stays_over_the_scenes_windows_and_under_the_open_hub() {

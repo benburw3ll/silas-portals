@@ -239,7 +239,7 @@ describe('SlotRail moving (ADR-0069, #1269)', () => {
       : [s.left, s.top, s.width, s.height].map((v) => Number.parseFloat(v))
   }
   const views = (...ids: string[]) => ids.map((portal) => ({ portal, view: 'next' }))
-  const moving = { ms: 520, stagger: 24, most: 144, seq: 2 }
+  const moving = { ms: 520, seq: 2 }
   const row = (n: number, y: number, width: number): Rect[] =>
     Array.from({ length: n }, (_, i) => ({ x: 10 + i * (width + 8), y, width, height: 80 }))
 
@@ -252,20 +252,22 @@ describe('SlotRail moving (ADR-0069, #1269)', () => {
     expect(at(1)).toEqual([10, 500, 880, 80])
     expect(at(2)).toEqual([10, 412, 436, 80])
     expect(slot(1)?.style.transition).toBe('none')
-    // Eight tiles' delays: 24 ms apart, never more than 144.
+    // Eight tiles, all leaving together.
     const eight = views('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h')
     const next = row(8, 100, 288)
     rerender(
       <SlotRail rects={next} slots={{ count: 8, views: eight }} core={core} motion={moving} />,
     )
     expect(at(1)).toEqual([10, 100, 288, 80])
-    expect(slot(1)?.style.transition).toContain(`top 520ms ${easing(400)} 0ms`)
+    expect(slot(1)?.style.transition).toContain(`top 520ms ${easing(400)}`)
     // A tile that narrows lands on its width, and its left with it, never going under it.
-    expect(slot(1)?.style.transition).toContain(`width 520ms ${LANDING} 0ms`)
-    expect(slot(2)?.style.transition).toContain(`left 520ms ${LANDING} 24ms`)
-    expect(slot(2)?.style.transition).toContain(`top 520ms ${easing(312)} 24ms`)
-    expect(slot(3)?.style.transition).toMatch(/ 48ms/)
-    expect(slot(8)?.style.transition).toMatch(/ 144ms$/)
+    expect(slot(1)?.style.transition).toContain(`width 520ms ${LANDING}`)
+    expect(slot(2)?.style.transition).toContain(`left 520ms ${LANDING}`)
+    expect(slot(2)?.style.transition).toContain(`top 520ms ${easing(312)}`)
+    // No tile waits for another: a transition ends with its easing, never with a delay.
+    for (let n = 1; n <= 8; n++) {
+      expect(slot(n)?.style.transition).not.toMatch(/\) \d+ms/)
+    }
     // No fixed tile width anywhere in the tiles' sheet.
     const css = await readFile(join(import.meta.dirname, 'Slots.module.css'), 'utf8')
     expect(css).not.toMatch(/\b288px\b/)
@@ -288,11 +290,11 @@ describe('SlotRail moving (ADR-0069, #1269)', () => {
         motion={moving}
       />,
     )
-    // It starts 24 px above its place, clear, and falls into it as it fades in, 48 ms late.
+    // It starts 24 px above its place, clear, and falls into it as it fades in.
     expect(at(3)).toEqual([602, 300, 288, 80])
     expect(slot(3)?.style.opacity).toBe('1')
-    expect(slot(3)?.style.transition).toContain(`top 520ms ${easing(24)} 48ms`)
-    expect(slot(3)?.style.transition).toContain('opacity 520ms ease-out 48ms')
+    expect(slot(3)?.style.transition).toContain(`top 520ms ${easing(24)}`)
+    expect(slot(3)?.style.transition).toContain('opacity 520ms ease-out')
     // The tiles that stayed did not move.
     expect(slot(1)?.style.transition).not.toContain('opacity')
     // B leaves: C takes its place, and B fades out where it was, then goes.

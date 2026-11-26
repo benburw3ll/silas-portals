@@ -9,8 +9,8 @@
 // in the console, as its rail row does (#1072). Nothing in a slot calls a portal. A `card` view
 // (ADR-0032) is the portal's own page in a slot window above the rect: the scene page draws
 // nothing there in the app, and a plain "Opens in the app" outside it. When the console moves
-// (ADR-0069 decision 5) each tile moves to its new rect on the spring, a little after the one
-// before it; a tile that leaves fades out where it was, and one that arrives falls into place.
+// (ADR-0069 decision 5) every tile moves to its new rect on the spring as the console does; a
+// tile that leaves fades out where it was, and one that arrives falls into place.
 import type { CoreClient } from '@silas/sdk/client'
 import { Glance } from '@silas/ui'
 import { invoke, isTauri } from '@tauri-apps/api/core'
@@ -290,9 +290,7 @@ export function SlotRail({
             expanded={view !== null && open?.slot === i && open.portal === view.portal}
             onExpand={onExpand}
             tile={variant === 'console'}
-            motion={
-              moves ? { ms: motion.ms, delay: Math.min(i * motion.stagger, motion.most) } : null
-            }
+            motion={moves ? { ms: motion.ms } : null}
             arrive={drawnOnce}
             now={now}
             onOpen={

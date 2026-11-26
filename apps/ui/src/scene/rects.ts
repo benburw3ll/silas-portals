@@ -28,13 +28,11 @@ export const ConsoleAnswer = z.object({
 export type ConsoleRects = z.infer<typeof ConsoleAnswer>
 
 /**
- * How the change moves (ADR-0069 decisions 5 and 8): `ms` 0 jumps; a tile `i` starts
- * `min(i × stagger, most)` ms late; `seq` grows with every change.
+ * How the change moves (ADR-0069 decisions 5 and 8): `ms` 0 jumps; `seq` grows with every
+ * change.
  */
 export const MotionAnswer = z.object({
   ms: z.number(),
-  stagger: z.number(),
-  most: z.number(),
   seq: z.number(),
 })
 
