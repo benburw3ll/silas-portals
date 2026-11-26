@@ -233,14 +233,9 @@ function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: str
         </p>
         <ul className={styles.rules}>
           {rules.map((r, i) => (
+            // The rule's text gets the card's width; its switch, where it came from and Delete sit
+            // on the line under it, so a long rule isn't squeezed into a narrow strip (#1274).
             <li key={`${r.id}-${String(i)}`} className={styles.rule}>
-              <Toggle
-                checked={r.on}
-                label={`Rule ${String(i + 1)} on`}
-                onChange={(on) => {
-                  setRule(i, { on })
-                }}
-              />
               {/* A textarea that grows with its rule, so a long rule is read whole (#898). */}
               <textarea
                 aria-label={`Rule ${String(i + 1)}`}
@@ -256,15 +251,28 @@ function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: str
                   if (e.key === 'Enter') e.preventDefault()
                 }}
               />
-              <span className={styles.badge}>{SOURCE[r.from]}</span>
-              <Button
-                aria-label={`Delete rule ${String(i + 1)}`}
-                onClick={() => {
-                  setDraft({ ...draft, rules: rules.filter((_, j) => j !== i) })
-                }}
-              >
-                Delete
-              </Button>
+              <div className={styles.ruleFoot}>
+                <Toggle
+                  checked={r.on}
+                  label={`Rule ${String(i + 1)} on`}
+                  onChange={(on) => {
+                    setRule(i, { on })
+                  }}
+                />
+                <span className={styles.badge}>{SOURCE[r.from]}</span>
+                {/* Core never removes a built-in rule, only switches it off: its switch is how
+                    it goes, so it has no Delete. */}
+                {r.from !== 'default' && (
+                  <Button
+                    aria-label={`Delete rule ${String(i + 1)}`}
+                    onClick={() => {
+                      setDraft({ ...draft, rules: rules.filter((_, j) => j !== i) })
+                    }}
+                  >
+                    Delete
+                  </Button>
+                )}
+              </div>
             </li>
           ))}
         </ul>
