@@ -526,7 +526,7 @@ export type ImportDetail = z.infer<typeof ImportDetail>
  * details when the card had them and the owner left "Bring their details" on.
  */
 export const ImportPerson = z.object({
-  name,
+  name: name.min(1),
   nickname: nickname.nullable().optional(),
   birthday: BirthdayInput.nullable().optional(),
   details: z.array(ImportDetail).max(MAX_IMPORT_DETAILS).optional(),

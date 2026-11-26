@@ -860,6 +860,8 @@ describe('alerts nothing answers (#1191)', () => {
     const own = alerts.forOwner('ring')
     clock = new Date(T0.getTime() + 60_000)
     expect(await own.raise(person, 'event-2', { text: 'Person' })).toBe('sent')
+    // A sent person alert is closed, so the same key raises afresh instead of answering 'open'.
+    expect(await own.raise(person, 'event-2', { text: 'Person again' })).toBe('sent')
     expect(await own.raise(down, 'server', { text: 'Ring connection down' })).toBe('sent')
     clock = new Date(T0.getTime() + 2 * 60_000)
     expect(await own.raise(down, 'server', { text: 'Ring connection down' })).toBe('open')

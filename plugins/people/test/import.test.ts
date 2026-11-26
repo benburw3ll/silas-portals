@@ -6,7 +6,7 @@ import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
-import { add, get, importPeople, list, setDetail, type ImportPerson } from '../contract.ts'
+import { add, get, importPeople, list, setDetail, ImportPerson } from '../contract.ts'
 import plugin from '../server/index.ts'
 
 let db: PluginDb
@@ -29,6 +29,10 @@ beforeEach(() => {
 })
 
 describe('people.import', () => {
+  it('refuses a blank name, which add and update answer with a sentence (#1207)', () => {
+    expect(ImportPerson.safeParse({ name: '   ' }).success).toBe(false)
+  })
+
   it('adds new people once: the same rows again add no one and fill nothing', async () => {
     const rows: ImportPerson[] = [
       { name: 'Person A', birthday: { month: 4, day: 15, year: 1990 } },
