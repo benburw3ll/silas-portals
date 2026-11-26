@@ -187,6 +187,35 @@ describe('an automation in GET /v1/automations (#159)', () => {
     expect(summarize(at(1), targets)).toBe('1 minute after sunset: zorbulon dim all')
     expect(summarize(at(-15), targets)).toBe('15 minutes before sunset: zorbulon dim all')
   })
+
+  it('reads a param as a placeholder with its help cut, never as its label alone or its value (#1276)', () => {
+    const none = { event: () => undefined, action: () => undefined, alert: () => undefined }
+    const targets = { ...none, nudge: () => undefined }
+    const glow = {
+      call: 'zorbulon.glow',
+      input: { lamp: { param: 'lamp' }, level: { param: 'level' } },
+    }
+    const params: AutomationSpec['params'] = {
+      when: { type: 'time', label: 'Time', default: '23:30' },
+      offset: { type: 'number', label: 'Minutes from zorb (negative is before)', default: -15 },
+      lamp: { type: 'choice', label: 'Lamp', from: 'zorbulon.lamps' },
+      level: { type: 'number', label: 'Glow, 1 dim to 9 bright', default: 7 },
+    }
+    const spec = (trigger: AutomationSpec['trigger']): AutomationSpec => ({
+      trigger,
+      conditions: [],
+      actions: [glow],
+      params,
+      ...{ cooldownSeconds: 0, maxRunsPerHour: 60 },
+    })
+    const atTime = summarize(spec({ at: { param: 'when' } }), targets)
+    expect(atTime).toBe('At the set time: zorbulon glow (Lamp, Glow)')
+    const sun = summarize(spec({ sun: 'sunset', offsetMinutes: { param: 'offset' } }), targets)
+    expect(sun).toBe('Some minutes from sunset: zorbulon glow (Lamp, Glow)')
+    for (const line of [atTime, sun]) {
+      expect(line).not.toMatch(/23:30|-15|\b7\b|negative|bright/)
+    }
+  })
 })
 
 describe('availability (#159)', () => {
