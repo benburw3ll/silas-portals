@@ -608,7 +608,8 @@ export class PluginHost {
    * Validates the input, runs the action under its time limit and validates its result. `via`
    * says whom the call is for; a widget or HTTP call when not given. A call from a portal or an
    * automation (`caller`, #157) is first checked against its chain and the target's `may`, and
-   * a write or a refusal leaves an audit row. The doors' calls aren't audited.
+   * a write or a refusal leaves an audit row. The doors' calls aren't audited, but for core's
+   * actions a portal names (ADR-0037, ADR-0068): each write and each refusal of those.
    */
   async call(name: string, input: unknown, opts: CallOptions = {}): Promise<ActionOutcome> {
     const t0 = performance.now()
