@@ -249,6 +249,29 @@ impl State {
         false
     }
 
+    /// The window `label` is hidden by this placement (a kept body left out of the grid, or let
+    /// go): the running move no longer shows it when it ends, though an earlier one put it on
+    /// its list, and a kept body is marked not shown.
+    fn unshow(&mut self, label: &str) {
+        if let Some(mv) = self.moving.as_mut() {
+            mv.show.retain(|l| l != label);
+        }
+        for k in &mut self.kept {
+            if kept_label(&k.plugin) == label {
+                k.shown = false;
+            }
+        }
+    }
+
+    /// Whether show_now may show the window `label`: any but a kept body the last placement did
+    /// not place (its `shown` false), which stays hidden, as over the grown console.
+    fn showable(&self, label: &str) -> bool {
+        self.kept
+            .iter()
+            .find(|k| kept_label(&k.plugin) == label)
+            .is_none_or(|k| k.shown)
+    }
+
     /// No move runs any more, and none will place the scene again when it ends (retire_move).
     fn retire_move(&mut self) {
         self.moving = None;
@@ -980,6 +1003,7 @@ fn apply_now(app: &AppHandle) {
             continue;
         };
         let Some(r) = r else {
+            state(app).unshow(w.label());
             win::subclass::hide_now(hwnd(&w));
             continue;
         };
@@ -1010,6 +1034,7 @@ fn apply_now(app: &AppHandle) {
         if !wanted.contains(&k.plugin)
             && let Some(w) = app.get_webview_window(&kept_label(&k.plugin))
         {
+            state(app).unshow(w.label());
             win::subclass::hide_now(hwnd(&w));
         }
     }
@@ -1406,14 +1431,14 @@ fn end_move(app: &AppHandle, seq: u64) {
     }
 }
 
-/// Shows the window `label` now, unless the scene is hidden or off: the open focus view as its
-/// first fit would have (windows::show_placed, which may give it the keyboard), any other
-/// without taking the focus.
+/// Shows the window `label` now, unless the scene is hidden or off, or it is a kept body the last
+/// placement left out (State::showable): the open focus view as its first fit would have
+/// (windows::show_placed, which may give it the keyboard), any other without taking the focus.
 fn show_now(app: &AppHandle, label: &str) {
     let Some(w) = app.get_webview_window(label) else {
         return;
     };
-    if windows::hidden(app) || !on(app) {
+    if windows::hidden(app) || !on(app) || !state(app).showable(label) {
         return;
     }
     if focus_label(app).as_deref() == Some(label) {
@@ -4696,5 +4721,34 @@ mod tests {
         assert!(s.moving.is_none());
         assert!(!s.flow_after_move);
         assert!(s.moving.take_if(|mv| mv.seq == 7).is_none());
+    }
+
+    #[test]
+    fn a_kept_body_the_next_placement_leaves_out_is_not_shown_by_an_earlier_moves_end() {
+        let mut s = console_state(true, Some("example"), FocusPlace::Grown);
+        running_move(&mut s);
+        s.kept = vec![
+            OpenKept {
+                shown: true,
+                ..open_kept("todo")
+            },
+            OpenKept {
+                shown: true,
+                ..open_kept("hue")
+            },
+        ];
+        // The earlier move was to show the todo body when it ended.
+        s.moving.as_mut().unwrap().show.push("w-todo".into());
+        // The grown console leaves no room for it: this placement hides it.
+        s.unshow("w-todo");
+        let show = &s.moving.as_ref().unwrap().show;
+        assert_eq!(show, &vec!["w-example".to_string()]);
+        assert!(!s.showable("w-todo"));
+        // The other kept body, and a window that is no kept body, still show.
+        assert!(s.showable("w-hue"));
+        assert!(s.showable("w-example"));
+        // Placed again with room (apply marks it shown), it shows.
+        s.kept[0].shown = true;
+        assert!(s.showable("w-todo"));
     }
 }
