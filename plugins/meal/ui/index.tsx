@@ -219,16 +219,17 @@ const FOLDS: { id: Fold; text: string }[] = [
   { id: 'more', text: 'More' },
 ]
 
-// The page's section headings, and its grid: two columns (about 5 to 7) from 900 px, one under it
-// with the list first.
+// The grown console's section headings, and its two columns (5 to 7) side by side, the list on
+// the left. Inline styles, since core's content security policy refuses a <style> element: each
+// column is at least COLUMN wide, so a console grown less than two of them wraps to one, the list
+// first.
 const heading: CSSProperties = { ...label, fontSize: 12, fontWeight: 600, margin: '0 2px 8px' }
-const PAGE_CSS = `
-.meal-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
-.meal-page-col { min-width: 0; }
-@media (min-width: 900px) {
-  .meal-page { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
-}
-`
+const COLUMN = 320
+const columns: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'start' }
+const column = (share: number): CSSProperties => ({
+  flex: `${String(share)} 1 0`,
+  minWidth: COLUMN,
+})
 
 function Body({ data }: { data: Dashboard }) {
   const [day, setDay] = useState<Day>(data.cur)
@@ -369,13 +370,11 @@ function Body({ data }: { data: Dashboard }) {
   )
 
   if (page) {
-    // The hub screen's page (#470): the list on the left with the edit section under it, the
-    // rest open on the right; one column under 900 px, the list first. A media query needs a
-    // stylesheet, so the grid's two rules live in a small <style> scoped by the class.
+    // The grown console (ADR-0069): the list on the left with the edit section under it, the
+    // rest open on the right; one column when the console has no room for two, the list first.
     return (
-      <div className="meal-page" data-testid="meal-page">
-        <style>{PAGE_CSS}</style>
-        <div className="meal-page-col">
+      <div data-testid="meal-page" style={columns}>
+        <div style={column(5)}>
           <section aria-label="Checklist">
             <h3 style={heading}>Checklist · {WEEKDAY[day]}</h3>
             <DayStrip data={data} day={day} onDay={setDay} />
@@ -390,7 +389,7 @@ function Body({ data }: { data: Dashboard }) {
             <EditList data={data} change={change} moving={moving} busy={busy} />
           </section>
         </div>
-        <div className="meal-page-col">
+        <div style={column(7)}>
           {/* Named by their headings; the strip on the left is the "This week" group. */}
           <section>
             <h3 style={heading}>This week</h3>
