@@ -9,12 +9,16 @@ export const manifest = defineManifest({
   apiVersion: SDK_API_VERSION,
   // Wide: the studio, from a 640 px body.
   sizes: { compact: { width: 380 }, wide: { width: 680, height: 800 }, tile: 1 },
-  // The Lights card (ADR-0032): every room with its switch and an all-lights power button, drawn
-  // by ui/index.tsx's `cards.rooms` in a slot window. The owner picks it in the hub; the free
-  // line stays the default.
+  // Its own line first, the default (#1272): how many lights are on (server/glance.ts), so a home
+  // with every light off isn't "No data yet". Then the Lights card (ADR-0032): every room with
+  // its switch and an all-lights power button, drawn by ui/index.tsx's `cards.rooms` in a slot
+  // window, which the owner picks in the hub.
   scene: {
     glyph: 'lamp',
-    glance: [{ id: 'rooms', label: 'Room switches', shape: 'card' }],
+    glance: [
+      { id: 'line', label: 'At a glance', shape: 'line' },
+      { id: 'rooms', label: 'Room switches', shape: 'card' },
+    ],
   },
   keywords: [
     'light',

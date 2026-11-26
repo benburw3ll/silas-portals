@@ -5,9 +5,15 @@
 // without the network. Logs carry counts, statuses and durations, never the token.
 import { defineJob, definePlugin, implement, NotSetUpError, type PluginContext } from '@silas/sdk'
 import {
+  board,
+  boards,
+  boardsUpdated,
   checksFailed,
+  moveCard,
+  moveIssue,
   pullMerged,
   refresh,
+  refreshBoards,
   runnersChanged,
   setSettings,
   status,
@@ -16,9 +22,25 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { TOKEN_SECRET, type Fetch } from './api.ts'
+import { boardTerms, readBoard, readBoards, readBoardsNow } from './boards.ts'
 import { dailyLine, githubStatus, glance, SETUP_STEP } from './knows.ts'
 import { look } from './look.ts'
-import { emptyView, readSettings, readStored, saveSettings, type Stored } from './store.ts'
+import {
+  describeCardMove,
+  describeIssueMove,
+  pruneWrites,
+  runCardMove,
+  runIssueMove,
+} from './moves.ts'
+import {
+  boardAccess,
+  emptyView,
+  readBoardsState,
+  readSettings,
+  readStored,
+  saveSettings,
+  type Stored,
+} from './store.ts'
 
 /** Below this many calls left this hour, the poll looks only every PACED_MS. */
 const FEW_CALLS = 300
@@ -61,17 +83,30 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
   /** One look at a time: a refresh during the poll's look waits for that look. */
   let inflight: Promise<void> | null = null
 
-  const lookNow = (ctx: PluginContext): Promise<void> => {
-    inflight ??= look(ctx, http).finally(() => {
+  const lookNow = (ctx: PluginContext, opts: { recheckToken?: boolean } = {}): Promise<void> => {
+    inflight ??= look(ctx, http, opts).finally(() => {
       inflight = null
     })
     return inflight
   }
 
   /** A look that starts after any running one, so it sees what was just saved. */
-  const lookAfresh = async (ctx: PluginContext): Promise<void> => {
+  const lookAfresh = async (
+    ctx: PluginContext,
+    opts: { recheckToken?: boolean } = {},
+  ): Promise<void> => {
     if (inflight !== null) await inflight.catch(() => undefined)
-    await lookNow(ctx)
+    await lookNow(ctx, opts)
+  }
+
+  /**
+   * "Look again now": while the stored token can't read boards, it asks for the token afresh
+   * (no ETag), so a scope the owner just added shows at once.
+   */
+  const lookAgain = async (ctx: PluginContext): Promise<void> => {
+    const access = boardAccess((await readStored(ctx))?.view ?? emptyView())
+    if (access === 'ready') await lookNow(ctx)
+    else await lookAfresh(ctx, { recheckToken: true })
   }
 
   return definePlugin({
@@ -79,6 +114,7 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
     knows: { dailyLine },
     status: githubStatus,
     glance,
+    terms: boardTerms,
     actions: [
       implement(status, async (_input, ctx) => {
         await needToken(ctx)
@@ -87,18 +123,68 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
 
       implement(refresh, async (_input, ctx) => {
         await needToken(ctx)
-        await lookNow(ctx)
+        await lookAgain(ctx)
         return await view(ctx)
       }),
 
       implement(setSettings, async (input, ctx) => {
         await needToken(ctx)
-        await saveSettings(ctx, { repos: distinct(input.repos) })
+        const before = await readSettings(ctx)
+        // A board word left out stays as it is.
+        const next = {
+          repos: distinct(input.repos),
+          cardLabel: input.cardLabel ?? before.cardLabel,
+          laneField: input.laneField ?? before.laneField,
+          waitingStatus: input.waitingStatus ?? before.waitingStatus,
+        }
+        await saveSettings(ctx, next)
         await lookAfresh(ctx)
+        const words = (s: typeof next) => [s.cardLabel, s.laneField, s.waitingStatus].join('\n')
+        if (words(next) !== words(before)) await readBoardsNow(ctx, http)
         return await view(ctx)
       }),
+
+      // The board (O38). The reads answer from the portal's tables; only refreshBoards and the
+      // job ask GitHub. The moves are the portal's only writes to GitHub (ADR-0067).
+      implement(boards, async (input, ctx) => {
+        await needToken(ctx)
+        return await readBoards(ctx, input)
+      }),
+
+      implement(board, async (input, ctx) => {
+        await needToken(ctx)
+        return await readBoard(ctx, http, input)
+      }),
+
+      implement(refreshBoards, async (_input, ctx) => {
+        await needToken(ctx)
+        // "Check again" after a set-up step: a token that couldn't read boards is asked afresh.
+        if (boardAccess((await readStored(ctx))?.view ?? emptyView()) !== 'ready') {
+          await lookAgain(ctx)
+        }
+        await readBoardsNow(ctx, http)
+        return await readBoards(ctx, { done: true })
+      }),
+
+      implement(
+        moveCard,
+        async (input, ctx) => {
+          await needToken(ctx)
+          return await runCardMove(ctx, http, input)
+        },
+        { describe: describeCardMove },
+      ),
+
+      implement(
+        moveIssue,
+        async (input, ctx) => {
+          await needToken(ctx)
+          return await runIssueMove(ctx, http, input)
+        },
+        { describe: describeIssueMove },
+      ),
     ],
-    events: [updated, checksFailed, pullMerged, runnersChanged],
+    events: [updated, checksFailed, pullMerged, runnersChanged, boardsUpdated],
     jobs: [
       defineJob({
         name: 'github.poll',
@@ -115,6 +201,26 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
             return
           }
           await lookNow(ctx)
+          // The first board read comes once the token can read boards, not a quarter hour later.
+          const now = await readStored(ctx)
+          if (now !== null && boardAccess(now.view) === 'ready') {
+            const boards = await readBoardsState(ctx)
+            if (boards.at === null && boards.error === null) await readBoardsNow(ctx, http)
+          }
+        },
+      }),
+      defineJob({
+        name: 'github.boards',
+        description:
+          'Reads every repository’s board from the owner’s GitHub Projects: lanes, milestone cards and their order. Every 15 minutes; it leaves GitHub alone while few calls are left this hour.',
+        schedule: '*/15 * * * *',
+        catchUp: false,
+        quiet: true,
+        run: async (ctx) => {
+          if (!(await ctx.secrets.has(TOKEN_SECRET))) return
+          await pruneWrites(ctx)
+          if (paced(await readStored(ctx), ctx.now())) return
+          await readBoardsNow(ctx, http)
         },
       }),
     ],

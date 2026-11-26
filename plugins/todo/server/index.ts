@@ -18,6 +18,7 @@ import {
   defineJob,
   defineListener,
   definePlugin,
+  FREE_LINE_VIEW,
   implement,
   READY,
   type GlanceHook,
@@ -86,7 +87,7 @@ import {
   update,
   updated,
 } from '../contract.ts'
-import { nowGlance, NOW_VIEW } from '../glance.ts'
+import { lineGlance, nowGlance, NOW_VIEW } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { nextUpAlert, timeUpAlert } from './alerts.ts'
 import { automations } from './automations.ts'
@@ -176,8 +177,14 @@ import {
 const ACTION_SOURCE = 'widget'
 
 const glance: GlanceHook = async (viewId, ctx) => {
-  if (viewId !== NOW_VIEW) return null
-  return nowGlance(await loadBoard(ctx, { finding: false }), ctx.now())
+  if (viewId === NOW_VIEW) return nowGlance(await loadBoard(ctx, { finding: false }), ctx.now())
+  if (viewId !== FREE_LINE_VIEW) return null
+  // The line (#1042): what is on now or next, else the day's line, else the open count.
+  const [b, day] = await Promise.all([
+    loadBoard(ctx, { finding: false }),
+    dailyLine(ctx.dayOf(), ctx),
+  ])
+  return lineGlance(b, ctx.now(), day)
 }
 
 /**

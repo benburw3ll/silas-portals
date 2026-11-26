@@ -25,6 +25,7 @@ mod layout;
 mod legacy_home;
 mod log;
 mod motion;
+mod owner_hub;
 mod scene;
 mod selftest;
 mod shortcuts;

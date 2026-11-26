@@ -513,6 +513,46 @@ describe('the Ring plugin', () => {
     expect((await pollAt(123)).made).toBe(10)
   })
 
+  it('warns of nothing a minute while signed out, and logs the change to signed out once (#1273)', async () => {
+    const s = setup()
+    s.secrets.delete('token')
+    const lines: { level: string; fields: object; msg: string | undefined }[] = []
+    const at = (level: string) => (fields: object, msg?: string) => {
+      lines.push({ level, fields, msg })
+    }
+    const log = { debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error') }
+    // Five minutes of polls, a minute apart on the fake clock.
+    for (let minute = 0; minute < 5; minute++) {
+      const now = new Date(T0.getTime() + minute * 60_000)
+      await s.job('ring.poll').run(s.make({ now, log }).job)
+    }
+    expect(lines.filter((l) => l.level === 'warn' || l.level === 'error')).toEqual([])
+    expect(lines.filter((l) => l.msg === 'Ring connection changed')).toEqual([
+      { level: 'info', fields: { status: 'signed_out' }, msg: 'Ring connection changed' },
+    ])
+    expect(s.ring.made).toEqual([])
+  })
+
+  it('still warns each time a signed-in read fails (#1273)', async () => {
+    const s = setup()
+    s.ring.mode = 'unavailable'
+    const warned: string[] = []
+    const quiet = () => undefined
+    const log = {
+      debug: quiet,
+      info: quiet,
+      warn: (_fields: object, msg?: string) => {
+        warned.push(msg ?? '')
+      },
+      error: quiet,
+    }
+    for (let minute = 0; minute < 2; minute++) {
+      const now = new Date(T0.getTime() + minute * 60_000)
+      await s.job('ring.poll').run(s.make({ now, log }).job)
+    }
+    expect(warned.filter((m) => m === 'Ring read failed')).toHaveLength(2)
+  })
+
   it("switches off ring-client-api's push receiver", async () => {
     const hid = Buffer.from(JSON.stringify({ rt: TOKEN_1, hid: 'synthetic-hardware' }))
     const api = await createRingApi(

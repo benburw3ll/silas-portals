@@ -330,8 +330,11 @@ export default function Widget() {
       }
       actions={
         <>
-          {rows.length > 0 && (
-            <Chip tone={streak > 0 ? 'good' : 'neutral'}>{daysText(streak)}</Chip>
+          {/* No streak, no chip: "0 days" says nothing (#1278), as in Meals (#1076). */}
+          {streak > 0 && (
+            <span title="The longest streak: days in a row at or under the limit">
+              <Chip tone="good">{daysText(streak)}</Chip>
+            </span>
           )}
           <StaleBadge
             updatedAt={data === undefined ? null : new Date(data.updatedAt)}

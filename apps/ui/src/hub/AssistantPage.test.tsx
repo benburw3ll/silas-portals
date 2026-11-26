@@ -69,8 +69,8 @@ const viewFor = (s: AssistantSettings): AssistantView => ({
 })
 
 /** core's routes the page uses, in memory. */
-function fakeCore() {
-  let settings = structuredClone(SETTINGS)
+function fakeCore(initial: AssistantSettings = SETTINGS) {
+  let settings = structuredClone(initial)
   const patches: unknown[] = []
   const asks: unknown[] = []
   const presses: unknown[] = []
@@ -224,8 +224,8 @@ afterEach(() => {
   cleanup()
 })
 
-function show() {
-  const core = fakeCore()
+function show(initial?: AssistantSettings) {
+  const core = fakeCore(initial)
   render(
     <CoreProvider client={core.client}>
       <SilasPage />
@@ -326,6 +326,37 @@ describe('the Assistant tab', () => {
     expect(prompt().textContent).toContain('Your tone is direct.')
     expect(core.patches).toEqual([
       expect.objectContaining({ name: 'Ada', voice: 'Dry and brief.', coach: { tone: 'direct' } }),
+    ])
+  })
+
+  it('gives a rule’s text its own line, with its switch, badge and Delete under it (#1274)', async () => {
+    show()
+    const text = await screen.findByLabelText('Rule 1')
+    const row = text.closest('li')
+    expect(row?.children).toHaveLength(2)
+    expect(row?.firstElementChild).toBe(text)
+    const foot = text.nextElementSibling as HTMLElement
+    expect(within(foot).getByRole('switch', { name: 'Rule 1 on' })).toBeTruthy()
+    expect(within(foot).getByText('taught in a chat')).toBeTruthy()
+    expect(within(foot).getByRole('button', { name: 'Delete rule 1' })).toBeTruthy()
+  })
+
+  it('has no Delete for a built-in rule, whose switch turns it off (#1274)', async () => {
+    const builtIn = { id: 'd1', text: 'Be kind.', on: true, from: 'default' as const, added: '' }
+    const core = show({ ...SETTINGS, rules: [builtIn, ...SETTINGS.rules] })
+    await screen.findByLabelText('Rule 1')
+    expect(screen.getByText('built in')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Delete rule 1' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Delete rule 2' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('switch', { name: 'Rule 1 on' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(core.patches).toHaveLength(1)
+    })
+    const sent = core.patches[0] as AssistantSettings
+    expect(sent.rules.map((r) => [r.id, r.on])).toEqual([
+      ['d1', false],
+      ['r1', true],
     ])
   })
 

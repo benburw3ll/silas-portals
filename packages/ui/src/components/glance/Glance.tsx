@@ -205,29 +205,36 @@ export function GlanceLine({ payload, ...base }: GlanceLineProps) {
 /**
  * `still`: the image, its caption and its state word; a still that isn't current isn't drawn.
  * An image that can't be drawn (refused, broken) leaves the empty thumbnail, never its alt text.
+ * The picture sits in its own box under the title, as tall as what the tile has left, and its two
+ * lines beside it are each cut with an ellipsis, whole on hover: nothing covers the title or runs
+ * past the tile's edge (#1280).
  */
 export function GlanceStill({ payload, src, onOpenLive, ...base }: GlanceStillProps) {
   // The URL that failed, so a new still tries again.
   const [failed, setFailed] = useState<string | null>(null)
+  const empty = src === null || src === failed
   return (
     <Frame shape="still" base={base}>
       {base.state === 'ready' && payload !== null ? (
-        <div className={styles.row}>
-          {src === null || src === failed ? (
-            <span className={styles.thumb} aria-hidden />
-          ) : (
-            <img
-              className={styles.thumb}
-              src={src}
-              alt={payload.caption}
-              onError={() => {
-                setFailed(src)
-              }}
-            />
-          )}
-          <div className={styles.text}>
-            <p className={styles.headline}>{payload.caption}</p>
-            <p className={styles.detail}>{payload.state}</p>
+        <div className={styles.stillRow}>
+          <span className={styles.picture} data-still="picture" aria-hidden={empty || undefined}>
+            {!empty && (
+              <img
+                src={src}
+                alt={payload.caption}
+                onError={() => {
+                  setFailed(src)
+                }}
+              />
+            )}
+          </span>
+          <div
+            className={styles.stillText}
+            data-still="text"
+            title={payload.state === '' ? payload.caption : `${payload.caption} · ${payload.state}`}
+          >
+            <p className={styles.stillCaption}>{payload.caption}</p>
+            <p className={styles.stillState}>{payload.state}</p>
           </div>
         </div>
       ) : (

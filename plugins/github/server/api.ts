@@ -1,19 +1,25 @@
 // Talking to GitHub's REST API on its one fixed host, with the owner's token (the secret
 // `github.token`, ADR-0016). Every GET sends the ETag GitHub last gave for its URL: a 304 reuses
 // the stored body and costs nothing of the hourly limit. Each body is cut down to the fields the
-// portal reads before it is stored, so the cache stays small.
+// portal reads before it is stored, so the cache stays small. This file only reads: the four
+// writes are in writes.ts (ADR-0067).
 // Errors carry an HTTP status and plain words, never the token or a response body.
 import type { PluginContext } from '@silas/sdk'
 import { z } from 'zod'
-import type { Checks, Runners } from '../contract.ts'
+import type { Checks, Runners, TokenKind } from '../contract.ts'
 
 export const API = 'https://api.github.com'
 /** The token's short name: stored as "github.token". */
 export const TOKEN_SECRET = 'token'
 /** Each call's time limit. */
-const CALL_MS = 10_000
-/** Bumped when a stored body's shape changes, so old cache rows are never read as new ones. */
-const CACHE_VERSION = 'v1'
+export const CALL_MS = 10_000
+/**
+ * The cache keys' prefix for the pull-request look. Bumped when a stored body's shape changes,
+ * so old cache rows are never read as new ones.
+ */
+export const LOOK_CACHE = 'v1'
+/** The boards' prefix (board-api.ts): the board read prunes only these, the look only its own. */
+export const BOARD_CACHE = 'b1'
 const SUMMARY_CHARS = 240
 /** The cache's ETag for a kept "not for this token" answer; GitHub's ETags are quoted. */
 const MISSING = '-'
@@ -45,8 +51,9 @@ export interface CacheUse {
   fresh: Map<string, Cached>
 }
 
-const cut = (s: string, max: number): string => (s.length <= max ? s : s.slice(0, max - 1) + '…')
-const iso = (s: string): string => new Date(s).toISOString()
+export const cut = (s: string, max: number): string =>
+  s.length <= max ? s : s.slice(0, max - 1) + '…'
+export const iso = (s: string): string => new Date(s).toISOString()
 
 /**
  * A pull request's description cut to its first plain line: headings, HTML comments, code
@@ -175,11 +182,51 @@ const RawRunners = z
     busy: r.runners.filter((x) => x.status === 'online' && x.busy === true).length,
   }))
 
-const StoredUser = z.object({ login: z.string() })
-const RawUser = z.looseObject({ login: z.string() }).transform((u) => ({ login: u.login }))
+/** The token as GitHub showed it: its account, its kind and a classic token's scopes. */
+export interface TokenLook {
+  login: string
+  tokenKind: Exclude<TokenKind, 'unknown'>
+  scopes: string[]
+}
+
+/**
+ * A token's kind and scopes from a 200's headers (ADR-0067): GitHub lists a classic token's
+ * scopes in `X-OAuth-Scopes` (present even when empty) and sends no such header for a
+ * fine-grained token. Never read from a 304, which carries no such header at all.
+ */
+export function tokenOf(headers: Headers): Pick<TokenLook, 'tokenKind' | 'scopes'> {
+  const listed = headers.get('x-oauth-scopes')
+  if (listed === null) return { tokenKind: 'fine-grained', scopes: [] }
+  const scopes = listed
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s !== '' && s.length <= 60)
+  return { tokenKind: 'classic', scopes: scopes.slice(0, 40) }
+}
+
+// The kind and scopes are kept with the cached body, so a 304 reuses them.
+const StoredUser = z.object({
+  login: z.string(),
+  tokenKind: z.enum(['classic', 'fine-grained']),
+  scopes: z.array(z.string()),
+})
+const RawUser = (headers: Headers) =>
+  z
+    .looseObject({ login: z.string() })
+    .transform((u): TokenLook => ({ login: u.login, ...tokenOf(headers) }))
+
+/** The headers every call to GitHub sends: the token, GitHub's media type and API version. */
+export function apiHeaders(token: string): Record<string, string> {
+  return {
+    accept: 'application/vnd.github+json',
+    authorization: `Bearer ${token}`,
+    'x-github-api-version': '2022-11-28',
+    'user-agent': 'silas-portals',
+  }
+}
 
 /** Plain words for a status GitHub answered with. */
-function refusal(status: number, left: number | null): string {
+export function refusal(status: number, left: number | null): string {
   if (status === 401) return 'GitHub refused the token.'
   if (status === 429 || (status === 403 && left === 0)) return "GitHub's hourly limit is spent."
   if (status === 403) return "GitHub didn't let the token read this."
@@ -187,16 +234,20 @@ function refusal(status: number, left: number | null): string {
   return `GitHub answered ${String(status)}.`
 }
 
+/** How a GET reads GitHub's answer: one schema, or one built from the answer's headers. */
+export type RawOf<T> = z.ZodType<T> | ((headers: Headers) => z.ZodType<T>)
+
 /**
  * The client for one look: GETs with the token and the stored ETags. `cache` is what the
  * database held when the look began; what the look used and got is in `use`, for the caller to
- * store once the look is done.
+ * store once the look is done. Its cache keys start with `prefix`.
  */
 export function gitHubClient(
   ctx: PluginContext,
   http: Fetch,
   token: string,
   cache: ReadonlyMap<string, Cached>,
+  prefix = LOOK_CACHE,
 ) {
   const use: CacheUse = { used: new Set(), fresh: new Map() }
   const stats = { calls: 0, notModified: 0, callsLeft: null as number | null }
@@ -214,13 +265,7 @@ export function gitHubClient(
     stats.calls += 1
     try {
       return await http(`${API}${path}`, {
-        headers: {
-          accept: 'application/vnd.github+json',
-          authorization: `Bearer ${token}`,
-          'x-github-api-version': '2022-11-28',
-          'user-agent': 'silas-portals',
-          ...(etag === null ? {} : { 'if-none-match': etag }),
-        },
+        headers: { ...apiHeaders(token), ...(etag === null ? {} : { 'if-none-match': etag }) },
         signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(CALL_MS)]),
       })
     } catch (err) {
@@ -232,21 +277,23 @@ export function gitHubClient(
   /**
    * GET `path`, cut down by `raw` (GitHub's JSON) or read back by `stored` (the cache's JSON).
    * Null for a status in `missing` (GitHub's "not for this token" answers a caller can live with).
+   * `fresh` asks without the ETag, so GitHub answers in full.
    */
   async function get<T>(
     path: string,
-    raw: z.ZodType<T>,
+    raw: RawOf<T>,
     stored: z.ZodType<T>,
     missing: { statuses: readonly number[]; keepMs: number } = { statuses: [], keepMs: 0 },
+    fresh = false,
   ): Promise<T | null> {
-    const key = `${CACHE_VERSION} ${path}`
+    const key = `${prefix} ${path}`
     use.used.add(key)
     const found = cache.get(key) ?? null
     // A "not for this token" answer kept a while: GitHub sends it no ETag, so each ask would cost.
     if (found?.etag === MISSING && now.getTime() - Date.parse(found.at) < missing.keepMs) {
       return null
     }
-    const old = found?.etag === MISSING ? null : found
+    const old = found?.etag === MISSING || fresh ? null : found
     let res = await call(path, old?.etag ?? null)
     noteLimit(res)
     if (res.status === 304 && old !== null) {
@@ -271,7 +318,8 @@ export function gitHubClient(
       return null
     }
     if (!res.ok) throw new GitHubError(refusal(res.status, stats.callsLeft), res.status)
-    const parsed = raw.safeParse(await res.json())
+    const schema = typeof raw === 'function' ? raw(res.headers) : raw
+    const parsed = schema.safeParse(await res.json())
     if (!parsed.success) throw new GitHubError('GitHub sent data in an unexpected shape.')
     const etag = res.headers.get('etag')
     if (etag !== null && etag !== '' && etag !== MISSING) {
@@ -291,9 +339,15 @@ export function gitHubClient(
   return {
     use,
     stats,
-    /** The token's account. */
-    async account(): Promise<string> {
-      return must(await get('/user', RawUser, StoredUser)).login
+    /** A GET of a path this portal built, as `get` above: for the board's reads (board-api.ts). */
+    read: async <T>(path: string, raw: RawOf<T>, stored: z.ZodType<T>): Promise<T> =>
+      must(await get(path, raw, stored)),
+    /**
+     * The token's account, kind and scopes. `fresh` asks without the ETag: scopes edited on the
+     * same token may still answer 304.
+     */
+    async account(fresh = false): Promise<TokenLook> {
+      return must(await get('/user', RawUser, StoredUser, undefined, fresh))
     },
     /** The account's own repositories, most recently pushed first (at most 30). */
     async ownRepos(): Promise<StoredRepo[]> {

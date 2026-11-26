@@ -9,7 +9,9 @@ export const manifest = defineManifest({
   // Wide: the grid of photos takes as many 140 px columns as fit.
   sizes: { compact: { width: 400 }, wide: { width: 940, height: 800 }, tile: 1 },
   keywords: ['photo', 'picture', 'pic', 'gallery'],
-  scene: { glyph: 'frame' },
+  // Its own line (#1272): the day's line, else how many are kept and when the newest came, so
+  // the console's rail never calls a portal holding photos "No data yet" (server/glance.ts).
+  scene: { glyph: 'frame', glance: [{ id: 'line', label: 'At a glance', shape: 'line' }] },
   // The portal master (ADR-0025): it keeps what comes and wants nothing; deleting asks first.
   master: defineMaster({
     knows: {

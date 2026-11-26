@@ -5,7 +5,9 @@
 // goes is the shell's (`console` in its rects, #695): open, closed or grown round a body
 // (ADR-0069), every part moving to its new place on one spring (spring.ts). With no shell the
 // page places it by the same rule and keeps its own open state. It reads only what the scene
-// page reads, writes nothing, calls no portal and reads no art slot.
+// page reads, writes nothing to core, calls no portal and reads no art slot. A portal's rail key
+// (#1249) keeps the view its body opens on in the window's own storage, which every window shares.
+import { bodyViewKey } from '@silas/sdk'
 import { isFigure, KeepGlyph, LineText, Num, shortenWords } from '@silas/ui'
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import styles from './Console.module.css'
@@ -199,6 +201,17 @@ export function Console({
     if (!open) await setOpen(true)
     if (rects.focusOpen !== id) focus(id)
   }
+  // A row's key (#1249): the body's view first, then the row's own open. A body already open,
+  // or kept open, follows the stored view on its own (the storage event), so a kept one still
+  // opens nothing more. Without storage the body opens on the view it last showed.
+  const pressKey = (p: Portal, view: string) => {
+    try {
+      localStorage.setItem(bodyViewKey(p.id), view)
+    } catch {
+      // No storage in this window: the open below still happens.
+    }
+    if (!data.kept.includes(p.id)) void openRow(p.id)
+  }
   // Escape closes the body, then the console, then the hub.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
@@ -216,7 +229,12 @@ export function Console({
     // Up and Down move a row; Home and End jump to the rail's first and last row (#835).
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
     const rows = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-row]')]
-    const at = rows.findIndex((r) => r === document.activeElement)
+    const active = document.activeElement
+    // From a row's key (#1249), the move starts at its row.
+    const keyOf = active instanceof HTMLElement ? active.dataset.keyFor : undefined
+    const at = rows.findIndex(
+      (r) => r === active || (keyOf !== undefined && r.dataset.row === keyOf),
+    )
     const last = rows.length - 1
     const to =
       e.key === 'Home'
@@ -369,7 +387,7 @@ export function Console({
             {rail.map((p) => {
               // Kept open beside the console (#700): marked, and its click asks for nothing.
               const kept = data.kept.includes(p.id)
-              return (
+              const row = (
                 <button
                   key={p.id}
                   type="button"
@@ -396,6 +414,25 @@ export function Console({
                   )}
                   <RowValue portal={p} />
                 </button>
+              )
+              const { railKey } = p
+              if (railKey === undefined) return row
+              // Its one key (#1249), beside the row and not inside it: a press is its own, never
+              // also the row's click.
+              return (
+                <div key={p.id} className={styles.keyed}>
+                  {row}
+                  <button
+                    type="button"
+                    className={styles.key}
+                    data-key-for={p.id}
+                    onClick={() => {
+                      pressKey(p, railKey.view)
+                    }}
+                  >
+                    {railKey.label}
+                  </button>
+                </div>
               )
             })}
           </div>

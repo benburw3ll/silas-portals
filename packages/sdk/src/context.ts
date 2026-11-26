@@ -42,10 +42,24 @@ export interface PluginLogger {
   error(obj: object, msg?: string): void
 }
 
+/**
+ * Who started the call a context serves (ADR-0067 decision 7): `owner` for an action call over
+ * the owner's HTTP door at the top of its chain (a press in a body), `silas` for a tool call in a
+ * message to Silas (a write there has already passed `may` and Run), and `other` for everything
+ * else: a job, a listener, a hook, a Telegram command, an automation, a nudge and another
+ * portal's `ctx.call`.
+ */
+export type StartedBy = 'owner' | 'silas' | 'other'
+
 /** What core hands a plugin's actions and jobs. */
 export interface PluginContext {
   /** Already tagged with the plugin id. */
   readonly log: PluginLogger
+  /**
+   * Who started the call this context serves. A portal that writes to an outside account refuses
+   * anything but `owner` and `silas`, and records which it was (ADR-0067).
+   */
+  readonly startedBy: StartedBy
   /** Aborted when the call times out or core stops; pass it on to fetch() and the like. */
   readonly signal: AbortSignal
   /** The current time. Use it instead of new Date() so tests can fake the clock. */

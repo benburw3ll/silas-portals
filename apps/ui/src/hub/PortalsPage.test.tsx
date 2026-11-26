@@ -124,6 +124,12 @@ function fakeCore(portals: FakePortal[]) {
         json({ shape: 'line', state: 'ready', updatedAt: at, payload: { value: '3 lit' } }),
       )
     }
+    // A portal with nothing: core's free line, a bare "--" and its state word (#1272).
+    if (path === '/v1/portals/zorb-band/glance/line') {
+      const at = '2026-03-04T10:00:00.000Z'
+      const payload = { value: '--', state: 'No data yet', tone: 'neutral' }
+      return Promise.resolve(json({ shape: 'line', state: 'ready', updatedAt: at, payload }))
+    }
     if (path === '/v1/portals/status') {
       return Promise.resolve(
         json({
@@ -170,6 +176,21 @@ describe('the Portals page', () => {
     const core = show()
     expect(await screen.findByText('3 lit')).toBeTruthy()
     expect(core.calls.some((c) => c.path === '/v1/portals/zorb-lamp/glance/line')).toBe(false)
+  })
+
+  it('shows the line’s state word where its value is a bare "--", as the rail says it (#1272)', async () => {
+    const band: FakePortal = {
+      id: 'zorb-band',
+      name: 'Example Band',
+      widget: true,
+      on: true,
+      status: { state: 'ready' },
+    }
+    show([...FOUR, band])
+    const row = (await screen.findByText('No data yet')).closest('tr')
+    expect(row === null ? null : within(row).getByRole('link').textContent).toBe('Example Band')
+    expect(screen.queryByText('--')).toBeNull()
+    expect(await screen.findByText('3 lit')).toBeTruthy()
   })
 
   it('groups portals by cluster in the design’s order, leaving an empty shelf out', async () => {

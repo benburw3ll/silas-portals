@@ -33,6 +33,7 @@ What is true today:
 9. **No room.** If the hub can read the shell's last placement, a row left out says "No room on this screen" in amber. If it cannot, one static line stays under the table: "Items that do not fit the screen are left out, last first."
 10. **The page.** The Desktop page's list is titled "On the desktop": one table of every portal in the portal order, hairline rows and a foot line with counts ("3 at a glance · 2 full"). After 0039 nothing else is on the page.
 11. **On the desktop itself** nothing new: a body's header keeps "Keep open" and "Let go". A quick control on a tile is a later idea.
+    - 2026-11-26: the rail key is the first quick control: one key a manifest may declare on its portal's console row, which opens the body on that view, GitHub's Board first ([0067](0067-the-github-portal-moves-the-owners-boards.md), #1249).
 
 ### What is saved
 
