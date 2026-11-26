@@ -82,13 +82,19 @@ export async function tempHome(): Promise<{ home: string; cleanup: () => Promise
   return { home, cleanup: () => rm(home, { recursive: true, force: true }) }
 }
 
-/** Polls for core.json, which a started core writes; `detail` adds to the timeout error. */
+/** How much longer a core may take to start on CI's busy runners (docs/ci-runners.md). */
+const CI_SLOWER = process.env.CI === undefined ? 1 : 3
+
+/**
+ * Polls for core.json, which a started core writes; `detail` adds to the timeout error. On CI the
+ * wait is three times `timeoutMs`.
+ */
 export async function waitForCoreFile(
   path: string,
   timeoutMs: number,
   detail: () => string = () => '',
 ): Promise<CoreFile> {
-  const deadline = Date.now() + timeoutMs
+  const deadline = Date.now() + timeoutMs * CI_SLOWER
   for (;;) {
     const info = await readCoreFile(path)
     if (info) return info

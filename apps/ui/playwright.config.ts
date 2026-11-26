@@ -18,10 +18,15 @@ const CHANNEL = process.env.CI === undefined ? 'msedge' : process.env.SILAS_E2E_
 // (which load this file again) inherit the same one; never written down.
 process.env.SILAS_E2E_TOKEN ??= randomBytes(32).toString('base64url')
 
+/** On CI's busy runners a page can take several times as long (docs/ci-runners.md, "A busy PC"). */
+const CI = process.env.CI !== undefined
+
 export default defineConfig({
   testDir: 'e2e',
   workers: 1,
-  forbidOnly: process.env.CI !== undefined,
+  forbidOnly: CI,
+  // Three times Playwright's defaults (30 s a test, 5 s an expect) on CI.
+  ...(CI ? { timeout: 90_000, expect: { timeout: 15_000 } } : {}),
   reporter: process.env.CI === undefined ? 'list' : [['list'], ['github']],
   use: {
     baseURL: `http://127.0.0.1:${String(PORT)}`,
@@ -41,7 +46,8 @@ export default defineConfig({
       SILAS_SWITCH_SETTLE_MS: '600000',
     },
     reuseExistingServer: false,
-    // The UI build and core's boot together, on a CI runner that may be busy (scripts/dev.ts).
-    timeout: 120_000,
+    // The UI build and core's boot together, on a CI runner that may be busy (scripts/dev.ts): it
+    // ran past 120 s three times from 2026-11-22 to 11-26.
+    timeout: CI ? 300_000 : 120_000,
   },
 })
