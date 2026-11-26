@@ -29,8 +29,12 @@ const DAY = 24 * 3600 * 1000
 const daysAgo = (iso) => (iso ? (now - Date.parse(iso)) / DAY : null)
 
 log('reading the Project, the issues, the milestones and the PRs…')
-const project = fetchProject()
-const issues = fetchIssues()
+// A milestone card (label `milestone card`: the Project's Milestones board, one issue per open
+// milestone) is not work: it never counts as an issue closed, buildable or waiting on the owner.
+const isCard = (i) => (i.labels ?? []).includes('milestone card')
+const fullProject = fetchProject()
+const project = { ...fullProject, items: fullProject.items.filter((i) => !isCard(i)) }
+const issues = fetchIssues().filter((i) => !isCard(i))
 const milestones = fetchMilestones()
 const merged = fetchPulls('merged', 300)
 const open = fetchPulls('open')
