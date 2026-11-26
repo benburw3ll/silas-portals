@@ -66,5 +66,5 @@ export function consoleRects(
       height: TILE_H,
     }
   })
-  return { panel, strip, body, rail, pane, tiles, prompt, open }
+  return { panel, strip, body, rail, pane, tiles, prompt, open, grown: false }
 }

@@ -35,6 +35,7 @@ describe('consoleRects', () => {
     // Full rows keep three.
     expect(five.c.tiles.slice(0, 3).every((t) => t.width === 288)).toBe(true)
     expect(rows(1).c.tiles).toEqual([{ x: 24, y: 552, width: 880, height: 80 }])
+    expect(rows(1).c.grown).toBe(false)
   })
 
   it('shrinks the body to its least before the top row goes on a short window', () => {

@@ -1,8 +1,10 @@
 // The console (#697, docs/design/desktop-console.md sections 6 to 8, ADR-0038): in the `console`
 // gate style the scene page draws a strip that says in one word whether anything needs the owner,
 // a rail with a row per portal, the glance slots as tiles and, in the pane while no body is open,
-// the summary. Where each part goes is the shell's (`console` in its rects, #695); with no shell
-// the page places it by the same rule and keeps its own open state. It reads only what the scene
+// the summary; under a body's window, until the body has painted, a loading line. Where each part
+// goes is the shell's (`console` in its rects, #695): open, closed or grown round a body
+// (ADR-0069), every part moving to its new place on one spring (spring.ts). With no shell the
+// page places it by the same rule and keeps its own open state. It reads only what the scene
 // page reads, writes nothing, calls no portal and reads no art slot.
 import { isFigure, KeepGlyph, LineText, Num, shortenWords } from '@silas/ui'
 import { useEffect, useState, type KeyboardEvent } from 'react'
@@ -10,12 +12,13 @@ import styles from './Console.module.css'
 import { consoleRects } from './console.ts'
 import { STATE_WORDS, type BarKeys, type Portal, type SceneData } from './data.ts'
 import { useEntry } from './entry.ts'
-import { useFocusView } from './focus.ts'
+import { useBodyPainted, useFocusView } from './focus.ts'
 import { GlyphIcon } from './glyphs.tsx'
 import type { ConsoleRects } from './rects.ts'
 import { place, useReducedMotion, type Rects, type SceneShell } from './Scene.tsx'
-import { SlotRail, useOwnCore } from './slots/SlotRail.tsx'
+import { SlotRail, useOwnCore, type Rect } from './slots/SlotRail.tsx'
 import { useSlotViews, type SlotCore } from './slots/useSlotViews.ts'
+import { MOTION, useBlock, type Motion } from './spring.ts'
 import { beltSummary, clockTime, consoleStatus, dueOf, nextDue, span, wanting } from './status.ts'
 
 const HUB_PAGE = 'portals'
@@ -102,6 +105,24 @@ function useNow(clock: () => Date): Date {
   return now
 }
 
+/** The panel's hairline: its parts are placed inside it (layout.rs, `console::BORDER`). */
+const HAIRLINE = 1
+
+/**
+ * A part of the console (the strip, the rail, the pane) inside the panel, which clips it: placed
+ * from the panel's top-left as the open (or grown) console has it, under the strip. While the
+ * panel moves, its parts ride with its top, so the body slides up out of the strip as the
+ * console opens and back under it as it closes; closed, the panel's foot cuts them off.
+ */
+function inPanel(r: Rect, c: ConsoleRects): Rect {
+  return {
+    x: r.x - c.panel.x - HAIRLINE,
+    y: r.y - c.strip.y - HAIRLINE,
+    width: r.width,
+    height: r.height,
+  }
+}
+
 const Chevron = ({ up }: { up: boolean }) => (
   <svg viewBox="0 0 16 16" aria-hidden="true">
     <path d={up ? 'M4 9.5l4-4 4 4' : 'M4 6.5l4 4 4-4'} />
@@ -116,7 +137,9 @@ export function Console({
   clock,
 }: {
   /** The shell's rects; their `console` parts are null with no shell, or one it could not read. */
-  rects: Pick<Rects, 'focusOpen' | 'focusPlace' | 'hubOpen'> & { console: ConsoleRects | null }
+  rects: Pick<Rects, 'focusOpen' | 'focusPlace' | 'hubOpen' | 'motion'> & {
+    console: ConsoleRects | null
+  }
   data: SceneData
   shell: SceneShell
   core: SlotCore | undefined
@@ -125,13 +148,31 @@ export function Console({
   const core = useOwnCore(givenCore)
   const reduced = useReducedMotion()
   const now = useNow(clock)
-  const [local, setLocal] = useState(false)
-  const c = rects.console ?? consoleRects(innerWidth, innerHeight, data.slots.count, local)
+  // With no shell, the page's own open state, and how many times it changed (its moves' seq).
+  const [local, setLocal] = useState({ open: false, seq: 0 })
+  const c = rects.console ?? consoleRects(innerWidth, innerHeight, data.slots.count, local.open)
   const open = c.open
   const setOpen = async (to: boolean) => {
-    if (rects.console === null) setLocal(to)
+    if (rects.console === null) setLocal((l) => ({ open: to, seq: l.seq + 1 }))
     else await shell.console?.(to)
   }
+  // How this change moves (ADR-0069 decision 5): the shell's, or with no shell the page's own
+  // once the owner opens or closes it; none (a jump) under reduced motion and for a first layout.
+  const motion: Motion | null = reduced
+    ? null
+    : rects.console === null
+      ? local.seq === 0
+        ? null
+        : { ...MOTION, seq: local.seq }
+      : (rects.motion ?? null)
+  const surface = motion === null || motion.ms <= 0 ? null : { ms: motion.ms, delay: 0 }
+  // The console moves as one surface, at once: the panel, and inside it the strip at its top
+  // and the rail and the pane under it, which are hidden while it is closed, once it has closed.
+  const panel = useBlock<HTMLDivElement>(c.panel, surface)
+  const strip = useBlock<HTMLElement>(inPanel(c.strip, c), surface)
+  const railAt = useBlock<HTMLElement>(inPanel(c.rail, c), surface, { shut: !open })
+  const paneAt = useBlock<HTMLElement>(inPanel(c.pane, c), surface, { shut: !open })
+  const painted = useBodyPainted(rects.focusOpen)
   // The rail: every portal that is on, the belt's saved order first, then the rest by name. The
   // scene token cannot read the clusters (GET /v1/layout is the admin's), so it is one list.
   const belt = new Set(data.belt.map((p) => p.id))
@@ -226,18 +267,30 @@ export function Console({
   // While core is away every tone is neutral, so nothing is listed as wanting the owner.
   const wants = wanting(rail)
   const next = nextDue(dues, now)
+  // A body in the console (the pane, or the console grown round it): its window is clear over the
+  // pane, so until it has painted the pane says it is on its way, never blank (ADR-0069).
+  const inConsole = rects.focusPlace === 'pane' || rects.focusPlace === 'grown'
+  const opening =
+    rects.focusOpen !== null && inConsole && !painted
+      ? (data.portals.find((p) => p.id === rects.focusOpen)?.name ?? '')
+      : null
   return (
-    <div className={styles.root} data-wb-family="console" data-motion={reduced ? 'off' : 'on'}>
-      <div className={styles.panel} style={place(c.panel)} data-open={open} />
+    // The panel, never shorter than the strip though the spring takes it past its place; the
+    // tiles and the prompt's outline are fixed to the window, outside its clip.
+    <div
+      ref={panel}
+      className={styles.root}
+      style={{ minHeight: c.strip.height }}
+      data-wb-family="console"
+      data-motion={reduced ? 'off' : 'on'}
+      data-open={open}
+      data-grown={c.grown || undefined}
+    >
       {/* With no shell (a browser, the e2e) the prompt's window is not there: its place is drawn. */}
       {rects.console === null && c.prompt !== undefined && (
         <div className={styles.promptPlace} style={place(c.prompt)} aria-hidden="true" />
       )}
-      <section
-        className={styles.strip}
-        style={place({ ...c.panel, height: c.strip.height })}
-        aria-label="The console"
-      >
+      <section ref={strip} className={styles.strip} aria-label="The console">
         <span className={styles.mark}>
           <i className={styles.gem} />
           SILAS
@@ -299,11 +352,13 @@ export function Console({
           <Chevron up={!open} />
         </button>
       </section>
-      {open && (
+      {c.rail.height > 0 && (
         <nav
+          ref={railAt}
           className={styles.rail}
-          style={place(c.rail)}
           aria-label="Portals"
+          aria-hidden={!open || undefined}
+          inert={!open}
           onKeyDown={onRailKey}
         >
           {/* The rows scroll above the foot, which stays inside the panel at the rail's inset. */}
@@ -357,54 +412,77 @@ export function Console({
           </button>
         </nav>
       )}
-      {open && rects.focusOpen === null && (
-        <section className={styles.pane} style={place(c.pane)} aria-label="Overview">
+      {/* The pane: the Overview, or under a body's window its loading line until it paints. */}
+      <section
+        ref={paneAt}
+        className={styles.pane}
+        aria-label={
+          rects.focusOpen === null
+            ? 'Overview'
+            : opening === null
+              ? undefined
+              : `Opening ${opening}`
+        }
+        aria-hidden={!open || undefined}
+        inert={!open}
+      >
+        {rects.focusOpen === null && (
+          <>
+            <header className={styles.paneHead}>
+              <h2>Overview</h2>
+              <p className={styles.num}>
+                {rail.length} {rail.length === 1 ? 'portal' : 'portals'}
+              </p>
+            </header>
+            <div className={styles.hero} data-level={status.level}>
+              <span className={styles.cap}>States</span>
+              {/* Its counts in the number face, as every number in the console (section 3). */}
+              <h3>
+                {parts.length === 0 ? 'Nothing to show yet' : <LineText text={parts.join(' · ')} />}
+              </h3>
+            </div>
+            <h4 className={styles.cap}>Wants something</h4>
+            {wants.length === 0 && <p className={styles.quiet}>Nothing.</p>}
+            {wants.slice(0, WANTS_SHOWN).map((p) => (
+              <p key={p.id} className={styles.line}>
+                <b>{p.name}</b>
+                <span data-tone={p.state.tone}>
+                  <LineText text={p.state.word === '' ? (p.value ?? '') : p.state.word} />
+                </span>
+              </p>
+            ))}
+            {wants.length > WANTS_SHOWN && (
+              <p className={styles.quiet}>
+                and <Num>{String(wants.length - WANTS_SHOWN)}</Num> more
+              </p>
+            )}
+            <h4 className={styles.cap}>Next</h4>
+            {next === undefined ? (
+              <p className={styles.quiet}>Nothing due.</p>
+            ) : (
+              <p className={styles.line}>
+                <b>{next.title}</b>
+                <span className={styles.num}>{clockTime(next.at)}</span>
+                {next.state !== '' && <span>{next.state}</span>}
+              </p>
+            )}
+          </>
+        )}
+        {opening !== null && (
           <header className={styles.paneHead}>
-            <h2>Overview</h2>
-            <p className={styles.num}>
-              {rail.length} {rail.length === 1 ? 'portal' : 'portals'}
+            <p className={styles.opening} role="status">
+              {opening === '' ? 'Opening…' : `Opening ${opening}…`}
             </p>
           </header>
-          <div className={styles.hero} data-level={status.level}>
-            <span className={styles.cap}>States</span>
-            {/* Its counts in the number face, as every number in the console (section 3). */}
-            <h3>
-              {parts.length === 0 ? 'Nothing to show yet' : <LineText text={parts.join(' · ')} />}
-            </h3>
-          </div>
-          <h4 className={styles.cap}>Wants something</h4>
-          {wants.length === 0 && <p className={styles.quiet}>Nothing.</p>}
-          {wants.slice(0, WANTS_SHOWN).map((p) => (
-            <p key={p.id} className={styles.line}>
-              <b>{p.name}</b>
-              <span data-tone={p.state.tone}>
-                <LineText text={p.state.word === '' ? (p.value ?? '') : p.state.word} />
-              </span>
-            </p>
-          ))}
-          {wants.length > WANTS_SHOWN && (
-            <p className={styles.quiet}>
-              and <Num>{String(wants.length - WANTS_SHOWN)}</Num> more
-            </p>
-          )}
-          <h4 className={styles.cap}>Next</h4>
-          {next === undefined ? (
-            <p className={styles.quiet}>Nothing due.</p>
-          ) : (
-            <p className={styles.line}>
-              <b>{next.title}</b>
-              <span className={styles.num}>{clockTime(next.at)}</span>
-              {next.state !== '' && <span>{next.state}</span>}
-            </p>
-          )}
-        </section>
-      )}
+        )}
+      </section>
       <SlotRail
         core={core}
         rects={c.tiles}
         slots={data.slots}
         open={{ portal: rects.focusOpen, slot: null }}
         variant="console"
+        motion={motion}
       />
     </div>
   )
