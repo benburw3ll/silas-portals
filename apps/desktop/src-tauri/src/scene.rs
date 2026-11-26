@@ -292,6 +292,17 @@ pub fn wider_than_pane(width: f64, pane: f64) -> bool {
     width > (pane - 1e-6).ceil() + 0.5
 }
 
+/// Whether a body in the pane is wider than it (windows.rs, fit): its page measured it `width`
+/// wide in a window `viewport` wide, both in the page's own pixels from one layout, and it is
+/// wider than that window and than the pane window, `pane` logical pixels (`pane_window_width`).
+/// The page's two numbers never mix with a scale: a pane window Windows moved to a monitor at
+/// another scale (the gate monitor asleep: 983 px at 150% laid out at 100% measures 983, the
+/// owner's log of 2026-11-26) fills its window and is not wider. A body measured before its window
+/// reached the pane is wider only if it is wider than the pane too. None: the pane alone.
+pub fn wider_in_pane(width: f64, viewport: Option<f64>, pane: f64) -> bool {
+    wider_than_pane(width, pane) && viewport.is_none_or(|v| wider_than_pane(width, v))
+}
+
 /// The pane window's width in logical pixels as the shell makes it: the pane's rect in whole
 /// physical pixels (both edges rounded, `scene_physical`), back in logical ones. At 150% the 655
 /// pane is 983 px wide, 655.33 logical.
@@ -3102,6 +3113,42 @@ mod tests {
             .map(FocusPlace::word)
             .to_vec();
         assert_eq!(words, ["pane", "stage", "page"]);
+    }
+
+    #[test]
+    fn a_body_that_fills_the_pane_is_not_wider_at_100_125_or_150_percent() {
+        let pane = console_state(true, None, FocusPlace::Pane)
+            .console
+            .unwrap()
+            .pane;
+        for (scale, px) in [(1.0, 655), (1.25, 819), (1.5, 983)] {
+            let m = Monitor {
+                scale,
+                ..monitor("main", true, 0)
+            };
+            assert_eq!(geo::scene_physical(&m, &pane).width, px);
+            // The page's window is the pane's: it measures that width rounded up (shell.ts).
+            let room = pane_window_width(&m, &pane);
+            let fills = room.ceil();
+            assert!(!wider_in_pane(fills, Some(room), room), "{scale}");
+            assert!(!wider_in_pane(fills, None, room), "{scale}");
+            assert!(wider_in_pane(fills + 1.0, Some(room), room), "{scale}");
+        }
+        // The owner's log: the gate monitor at 150% went to sleep, and the pane window, moved to
+        // the 100% one, laid its page out 983 wide. Filling its window, it is not wider; a body
+        // wider than that window is.
+        let at_150 = pane_window_width(
+            &Monitor {
+                scale: 1.5,
+                ..monitor("main", true, 0)
+            },
+            &pane,
+        );
+        assert!(!wider_in_pane(983.0, Some(983.0), at_150));
+        assert!(wider_in_pane(1222.0, Some(983.0), at_150));
+        // Measured before its window reached the pane (320 wide): wider than the pane, or not.
+        assert!(!wider_in_pane(500.0, Some(320.0), at_150));
+        assert!(wider_in_pane(700.0, Some(320.0), at_150));
     }
 
     #[test]

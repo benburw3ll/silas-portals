@@ -612,16 +612,19 @@ fn widget_label(window: &WebviewWindow) -> Result<&str, String> {
     }
 }
 
-/// The page asks for its window to be its size (apps/ui/src/shell.ts).
+/// The page asks for its window to be its size (apps/ui/src/shell.ts), in its own CSS pixels, with
+/// the width of the window it measured in (`viewport`, from the same layout); a page that does not
+/// send it is read against the window as it is now.
 #[tauri::command]
 pub fn widget_fit(
     app: AppHandle,
     window: WebviewWindow,
     width: f64,
     height: f64,
+    viewport: Option<f64>,
 ) -> Result<(), String> {
     widget_label(&window)?;
-    fit(&app, &window, width, height)
+    fit(&app, &window, width, height, viewport)
 }
 
 /// The focus view's pop-out (#468, apps/ui/src/shell.ts): `on` moves the calling window from the
@@ -730,13 +733,29 @@ pub fn refit(app: &AppHandle, label: &str, width: f64, height: f64) -> Result<()
         .get_webview_window(label)
         .ok_or_else(|| format!("no window {label}"))?;
     let a = app.clone();
-    on_main(app, move || fit(&a, &window, width, height))
+    on_main(app, move || fit(&a, &window, width, height, None))
         .unwrap_or_else(|| Err("the main thread did not answer".into()))
+}
+
+/// The window's width in logical pixels as the shell reads it now: a page that sends no
+/// `viewport` is measured against it.
+fn window_width(window: &WebviewWindow) -> Option<f64> {
+    window
+        .inner_size()
+        .ok()
+        .zip(window.scale_factor().ok())
+        .map(|(s, scale)| f64::from(s.width) / scale)
 }
 
 /// Sizes a scene body's window to its page. Runs on the main thread. Each place has its rule
 /// below; the first fit places the window and shows it.
-fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Result<(), String> {
+fn fit(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    width: f64,
+    height: f64,
+    viewport: Option<f64>,
+) -> Result<(), String> {
     let label = window.label();
     if !width.is_finite() || !height.is_finite() {
         return Err("the size must be a number of pixels".into());
@@ -763,23 +782,18 @@ fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Resu
         return Ok(());
     }
     // A body in the console's pane (#695): the window is the pane, whatever the body measures; one
-    // wider than the pane moves to the stage (off this thread: it waits on it). Only when it is
-    // also wider than the window is now: a page that fills a window still wider than the pane's
-    // (on its way back from the hub screen) says nothing about the pane, and its fit after the
-    // window shrinks does.
+    // wider than the pane moves to the stage (off this thread: it waits on it). Wider in the
+    // page's own pixels (scene::wider_in_pane): than the window it measured in, as the page says,
+    // else as the window is now, and than the pane. A page that fills its window says nothing
+    // about the pane: one on its way back from the hub screen, or one Windows moved to a monitor
+    // at another scale.
     if let Some(room) = scene::pane_room(app, label) {
-        let window_w = window
-            .inner_size()
-            .ok()
-            .zip(window.scale_factor().ok())
-            .map(|(s, scale)| f64::from(s.width) / scale);
-        let past_window = window_w.is_none_or(|w| scene::wider_than_pane(size.width, w));
-        if past_window && scene::wider_than_pane(size.width, room) {
+        let viewport = viewport
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .or_else(|| window_width(window));
+        if scene::wider_in_pane(width, viewport, room) {
             if scene::claim_stage(app, label) {
-                info!(
-                    "{label} measured {} px, wider than the pane ({room} px)",
-                    size.width
-                );
+                info!("{label} measured {width} px, wider than the pane ({room} px)");
                 let (a, l) = (app.clone(), label.to_string());
                 thread::spawn(move || scene::to_stage(&a, &l));
             }
