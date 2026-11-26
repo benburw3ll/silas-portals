@@ -3,7 +3,7 @@
 // "Portal T" (C needs setup), and a portal order that lists all twenty under a belt limit of 6,
 // which the page must not read (ADR-0039). The console's tests (#697) shorten the order, rename a
 // portal, give each portal a line view of its own, and set the gate style core answers, the
-// slots, failing portals and `due` views.
+// slots, failing portals, `due` views and rail keys.
 import { CoreClient } from '@silas/sdk/client'
 import { MockCore } from '@silas/sdk/testing'
 
@@ -41,6 +41,8 @@ export interface SceneCoreOptions {
   /** A line view of the portal's own under another id, by portal (#703): core lists no free
    * `line` for it and answers that path 404, as for the example's `today`. */
   lineViews?: Record<string, string>
+  /** A rail key, by portal (#1249), as core lists a manifest's `railKey`. */
+  railKeys?: Record<string, { label: string; view: string }>
 }
 
 /** The client, the mock behind it, and every request it made as "METHOD /path". */
@@ -51,7 +53,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
 } {
   const { belt = IDS.length, names = {}, views = false, values = {}, off = [], dues = {} } = opts
   const { count = IDS.length, style, slots = 0, failing = [], setup = ['portal-c'] } = opts
-  const { lineViews = {} } = opts
+  const { lineViews = {}, railKeys = {} } = opts
   const mock = new MockCore()
   const calls: string[] = []
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -75,6 +77,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
                 ...(dues[id] === undefined ? [] : [{ id: 'next', shape: 'due' }]),
               ],
             },
+            ...(railKeys[id] === undefined ? {} : { railKey: railKeys[id] }),
           })),
           off,
         }),

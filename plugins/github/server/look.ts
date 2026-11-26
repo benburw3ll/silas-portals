@@ -4,7 +4,7 @@
 // github.updated and the named events for what changed since the last look.
 // Logs carry counts, statuses and durations only: never the token, a name or a title.
 import type { PluginContext } from '@silas/sdk'
-import { and, eq, notInArray } from 'drizzle-orm'
+import { and, eq, like, notInArray } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import {
   checksFailed,
@@ -20,6 +20,7 @@ import {
 import {
   GitHubError,
   gitHubClient,
+  LOOK_CACHE,
   TOKEN_SECRET,
   type Cached,
   type Fetch,
@@ -53,7 +54,7 @@ interface RepoLook {
 }
 
 /** Runs `run` on each item, at most `limit` at a time, keeping the order. */
-async function eachLimited<T, R>(
+export async function eachLimited<T, R>(
   items: readonly T[],
   limit: number,
   run: (item: T) => Promise<R>,
@@ -258,15 +259,28 @@ function cacheWrites(ctx: PluginContext, use: GitHubClient['use']): BatchItem<'s
         set: { etag: c.etag, body: c.body, updatedAt: at },
       }),
   )
-  if (use.used.size > 0)
-    writes.push(ctx.db.delete(etags).where(notInArray(etags.url, [...use.used])))
+  // The look prunes only its own rows: the boards keep theirs (BOARD_CACHE).
+  if (use.used.size > 0) {
+    writes.push(
+      ctx.db
+        .delete(etags)
+        .where(and(like(etags.url, `${LOOK_CACHE} %`), notInArray(etags.url, [...use.used]))),
+    )
+  }
   return writes
 }
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
 
-/** Looks at GitHub once, if a token is stored; stores and announces what it saw. */
-export async function look(ctx: PluginContext, http: Fetch): Promise<void> {
+/**
+ * Looks at GitHub once, if a token is stored; stores and announces what it saw. `recheckToken`
+ * asks for the token's account without the ETag, so scopes just added show at once.
+ */
+export async function look(
+  ctx: PluginContext,
+  http: Fetch,
+  opts: { recheckToken?: boolean } = {},
+): Promise<void> {
   const token = (await ctx.secrets.get(TOKEN_SECRET))?.trim() ?? ''
   if (token === '') return
   const started = performance.now()
@@ -275,15 +289,17 @@ export async function look(ctx: PluginContext, http: Fetch): Promise<void> {
   const settings = await readSettings(ctx)
   const prev = await readStored(ctx)
   const cache = new Map<string, Cached>(
-    (await ctx.db.select().from(etags)).map((r) => [
-      r.url,
-      { etag: r.etag, body: r.body, at: r.updatedAt },
-    ]),
+    (
+      await ctx.db
+        .select()
+        .from(etags)
+        .where(like(etags.url, `${LOOK_CACHE} %`))
+    ).map((r) => [r.url, { etag: r.etag, body: r.body, at: r.updatedAt }]),
   )
   const client = gitHubClient(ctx, http, token, cache)
   const ms = () => Math.round(performance.now() - started)
   try {
-    const account = await client.account()
+    const me = await client.account(opts.recheckToken === true)
     const repos = await watched(client, settings.repos, now)
     const looks = await eachLimited(repos, AT_ONCE, (r) => lookRepo(client, r, now))
 
@@ -296,7 +312,7 @@ export async function look(ctx: PluginContext, http: Fetch): Promise<void> {
     const shown = reposOf(looks, rows)
     const hidden = looks.filter((r) => r.hidden).length
     const view: View = {
-      account,
+      account: me.login,
       repos: shown,
       totals: totalsOf(shown),
       checkedAt: at,
@@ -305,6 +321,8 @@ export async function look(ctx: PluginContext, http: Fetch): Promise<void> {
           ? null
           : `GitHub doesn't show ${String(hidden)} watched ${plural(hidden, 'repository', 'repositories')} to the token.`,
       callsLeft: client.stats.callsLeft ?? prev?.view.callsLeft ?? null,
+      tokenKind: me.tokenKind,
+      scopes: me.scopes,
     }
     const stored: Stored = { view, lookedAt: at, failures: 0, refused: false }
     await ctx.db.batch([

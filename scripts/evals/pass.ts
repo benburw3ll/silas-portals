@@ -12,6 +12,7 @@ import { resolvePaths } from '../../apps/core/src/paths.ts'
 import { toolName } from '../../apps/core/src/plugins/tools.ts'
 import { TerminalChat } from '../../apps/core/src/telegram/terminal.ts'
 import { factsText } from './facts.ts'
+import { evalPlugins, seedGitHub } from './github.ts'
 import { judge, judgePrompt, refusalByRule, type JudgedTurn, type Verdict } from './judge.ts'
 import type { Scenario } from './scenarios.ts'
 
@@ -175,10 +176,13 @@ export async function runPass(opts: PassOptions): Promise<{ spent: number }> {
     print: (line) => {
       sink.lines.push(line)
     },
+    // GitHub's portal on a made-up GitHub: the board scenarios never reach the real one (#1250).
+    core: { plugins: evalPlugins() },
   })
   const core = chat.core
   const logFile = resolvePaths(opts.config.home).logFile
   try {
+    await seedGitHub(core)
     // The fixture's weigh-ins are lbs; the dev profile's default would show them as kg.
     await core.profile.update({ units: { weight: 'lb', length: 'in', temperature: 'f' } })
     await core.assistant.store.update({

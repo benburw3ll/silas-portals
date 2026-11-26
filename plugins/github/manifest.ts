@@ -4,18 +4,32 @@ export const manifest = defineManifest({
   id: 'github',
   name: 'GitHub',
   version: '0.1.0',
-  description: "Watches the owner's GitHub: runners online and pull requests by repository.",
+  description:
+    "Watches the owner's GitHub: pull requests and runners by repository, and every repository's board of milestones and issues.",
   apiVersion: SDK_API_VERSION,
   // It talks to api.github.com: off until the owner switches it on (the hub's Portals page).
   offByDefault: true,
-  keywords: ['pull request', 'pr', 'runner', 'ci', 'repo'],
+  keywords: [
+    'pull request',
+    'pr',
+    'runner',
+    'ci',
+    'repo',
+    'board',
+    'milestone',
+    'issue',
+    'priority',
+  ],
   // Its own line (#388): the open pull requests, what is failing and the runners online.
   scene: { glyph: 'generic', glance: [{ id: 'pulls', label: 'Pull requests', shape: 'line' }] },
   // Kept open on the desktop it may be larger than the console's pane (ADR-0046): a wide list,
   // 760 wide inside the frame's 60 of padding, and tall.
   kept: { width: 820, height: 880 },
-  // The portal master (ADR-0025): what it knows, and reads that run without asking. No wants,
-  // nudges or automations: it watches, and the owner decides what to do about it.
+  // One press from the console to the board (#1249): the row's key opens the body on Board.
+  railKey: { label: 'Board', view: 'board' },
+  // The portal master (ADR-0025): what it knows, and reads that run without asking. A move on a
+  // board asks (ADR-0067). No wants, nudges or automations: it watches and moves what the owner
+  // says, and the owner decides what to do about it.
   master: defineMaster({
     knows: {
       catalog: [
@@ -24,8 +38,17 @@ export const manifest = defineManifest({
         'Pull requests merged in the last 24 hours',
         "Each watched repository's self-hosted runners: online, busy and in all",
         'Which repositories it watches: the chosen ones, or the account’s recently pushed ones',
+        'Every repository’s board: its lanes, and its milestones in build order with issues closed and in all',
+        'A milestone’s issues in their order: number, title, open or closed, never an issue’s text',
+        'Which milestones and issues wait on the owner',
       ],
     },
-    may: { 'github.status': 'auto' },
+    may: {
+      'github.status': 'auto',
+      'github.boards': 'auto',
+      'github.board': 'auto',
+      'github.moveCard': 'ask',
+      'github.moveIssue': 'ask',
+    },
   }),
 })

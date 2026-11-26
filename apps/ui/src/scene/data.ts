@@ -1,5 +1,5 @@
 // What the scene page reads (#390, ADR-0030), under the window's read-only `scene` token, and
-// nothing else: GET /v1/plugins (each portal's name, widget and glyph), GET /v1/layout/scene (the
+// nothing else: GET /v1/plugins (each portal's name, widget, glyph and rail key), GET /v1/layout/scene (the
 // portal order, the slots and the kept bodies) and each portal's line view (its state): the free
 // one, GET /v1/portals/<id>/glance/line, or the portal's own line view in its place (#703). The
 // retained core.sceneChanged and core.glanceChanged say when to read again. No action is called
@@ -45,6 +45,8 @@ const Plugins = z.object({
           glance: z.array(z.object({ id: z.string(), shape: z.enum(GLANCE_SHAPES) })).optional(),
         })
         .optional(),
+      // Its one key on the rail (#1249), only where its manifest declares one.
+      railKey: z.object({ label: z.string(), view: z.string() }).optional(),
     }),
   ),
   // The portals switched off (#617), listed last; an older core sends none.
@@ -107,6 +109,8 @@ export interface Portal {
   value?: string | undefined
   /** The glance views it declares, in its order. */
   views: { id: string; shape: GlanceShape }[]
+  /** The one key its rail row carries (#1249): its word, and the body's view it opens. */
+  railKey?: { label: string; view: string } | undefined
 }
 
 const LOADING: PortalState = { word: '', tone: 'neutral', off: false }
@@ -202,6 +206,7 @@ export function useSceneData(): SceneData {
     state: stateOf(lines[i]?.data, online),
     value: valueOf(lines[i]?.data, online),
     views: p.scene?.glance ?? [],
+    railKey: p.railKey,
   }))
   // Off ones last, unlit: their line isn't read (an off portal has none).
   const known = new Set(portals.map((p) => p.id))
