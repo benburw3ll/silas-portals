@@ -9,7 +9,8 @@
 //   called again until a different token is stored (ring.signIn).
 // - ring-client-api retries a request that gets no answer forever, so every call here has its own
 //   time limit; after a timeout (or repeated failures) the client is disconnected, which stops
-//   the retries it left behind, and the next call makes a new one. It's only ever imported
+//   the retries it left behind, and the next call makes a new one, after a wait that grows while
+//   Ring keeps failing (restartWaitMs, #1207) instead of a new client a minute. It's only ever imported
 //   lazily: loading it costs memory and runs system probes.
 // - Its push receiver is switched off (it fails on Node 26, and v0.1 never used it): alerts come
 //   from the minute poll of the event history, as v0.1's did.
@@ -49,6 +50,14 @@ const END_MS = 10_000
 export const LIVE_MAX_MS = 15 * 60_000
 /** Failed reads in a row before the client is made afresh. */
 const RESTART_AFTER = 3
+/**
+ * How long a client dropped for failing waits before the next is made (#1207): none after the
+ * first restart, so one glitch costs one poll, then 2, 4, 8 and 16 minutes, and 30 at most,
+ * while Ring keeps failing. A good read, or a new sign-in, starts the count again.
+ */
+export const RESTART_WAIT_MAX_MS = 30 * 60_000
+export const restartWaitMs = (restarts: number): number =>
+  restarts <= 1 ? 0 : Math.min(RESTART_WAIT_MAX_MS, 60_000 * 2 ** (restarts - 1))
 
 const RING_ID = /^[0-9]{1,24}$/
 
@@ -221,6 +230,10 @@ export class CoreRing implements RingSource {
   /** The stored token Ring refused; nothing is sent to Ring while it's still the stored one. */
   #refused: string | null = null
   #failures = 0
+  /** Clients dropped for failing since the last good read; kept across #drop() (#1207). */
+  #restarts = 0
+  /** No new client before this (ctx.now() milliseconds), while Ring keeps failing. */
+  #retryAt: number | null = null
   #cameras = new Map<string, RingCameraLike>()
   #sessions = new Map<string, { session: RingWebRtcLike; startedAt: number }>()
   #rotation: Promise<void> = Promise.resolve()
@@ -285,6 +298,17 @@ export class CoreRing implements RingSource {
     this.#drop()
     this.#refused = null
     this.#failures = 0
+    this.#restarts = 0
+    this.#retryAt = null
+  }
+
+  /** Drops a failing client, and counts it towards the wait before the next one (#1207). */
+  #restart(ctx: PluginContext): void {
+    this.#drop()
+    this.#failures = 0
+    this.#restarts++
+    const wait = restartWaitMs(this.#restarts)
+    this.#retryAt = wait === 0 ? null : ctx.now().getTime() + wait
   }
 
   #drop(): void {
@@ -321,6 +345,11 @@ export class CoreRing implements RingSource {
       this.#drop()
     }
     if (this.#api !== null) return this.#api
+    const retryAt = this.#retryAt
+    if (this.#creating === null && retryAt !== null && ctx.now().getTime() < retryAt) {
+      const minutes = Math.max(1, Math.ceil((retryAt - ctx.now().getTime()) / 60_000))
+      throw new SourceError('down', `Ring keeps failing; trying again in ${String(minutes)} min.`)
+    }
     this.#creating ??= this.#create(ctx, token).finally(() => {
       this.#creating = null
     })
@@ -374,7 +403,11 @@ export class CoreRing implements RingSource {
     const known = this.#known
     try {
       const out = await within(run(api), ms, ctx.signal)
-      if (opts.read === true) this.#failures = 0
+      if (opts.read === true) {
+        this.#failures = 0
+        this.#restarts = 0
+        this.#retryAt = null
+      }
       return out
     } catch (err) {
       if (err instanceof SourceError || err instanceof CameraError) throw err
@@ -398,7 +431,10 @@ export class CoreRing implements RingSource {
         last !== null &&
         performance.now() - last.at < 60_000 &&
         (last.status >= 500 || last.status === 429)
-      if (this.#api === api) this.#drop()
+      if (this.#api === api) {
+        if (transient) this.#restart(ctx)
+        else this.#drop()
+      }
       if (transient) {
         ctx.log.warn({ http: last.status }, "Ring's sign-in service failed; trying again later")
         return new SourceError(
@@ -429,9 +465,11 @@ export class CoreRing implements RingSource {
       timeout ||
       (opts.read === true && (opts.restartOnFailure === true || this.#failures >= RESTART_AFTER))
     if (restart && this.#api === api) {
-      ctx.log.warn({ timeout, failures: this.#failures }, 'restarting the Ring client')
-      this.#drop()
-      this.#failures = 0
+      ctx.log.warn(
+        { timeout, failures: this.#failures, restarts: this.#restarts + 1 },
+        'restarting the Ring client',
+      )
+      this.#restart(ctx)
     }
     return opts.read === true ? new SourceError('down', reason) : new CameraError(reason)
   }

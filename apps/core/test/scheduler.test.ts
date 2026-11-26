@@ -56,6 +56,33 @@ async function tickAt(s: Scheduler, hhmm: string): Promise<void> {
 }
 
 describe('Scheduler', () => {
+  it('never lists a jobs row no plugin registers, and keeps it for a portal switched back on (#1207)', async () => {
+    const db = await freshDb()
+    const first = scheduler(db)
+    at('10:30')
+    await first.add(
+      hourly({
+        name: 'zorbulon.gone',
+        run: () => Promise.reject(new Error('a synthetic failure')),
+      }).job,
+    )
+    await tickAt(first, '11:00')
+    expect((await first.list()).map((j) => [j.name, j.lastStatus])).toEqual([
+      ['zorbulon.gone', 'error'],
+    ])
+    // The next start: the portal is off or removed, so only another job registers.
+    const next = scheduler(db)
+    await next.add(hourly().job)
+    expect((await next.list()).map((j) => j.name)).toEqual(['test.hourly'])
+    expect(next.runNow('zorbulon.gone')).toBe('unknown')
+    // Its row stays, so switching the portal back on catches up from where it was covered.
+    const back = scheduler(db)
+    const { job, runs } = hourly({ name: 'zorbulon.gone' })
+    await back.add(job)
+    await tickAt(back, '13:10')
+    expect(runs).toEqual(['12:00'])
+  })
+
   it('waits for the first scheduled time, then runs once per time', async () => {
     const s = scheduler(await freshDb())
     const { job, runs } = hourly()

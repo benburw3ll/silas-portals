@@ -118,6 +118,21 @@ describe('To-do on the server', () => {
     expect(await line(forget, { id: 'gone' })).toBeNull()
   })
 
+  it('refuses a title of only spaces or invisible characters, and keeps a joiner in an emoji (#1207)', async () => {
+    const { ctx } = at(0)
+    for (const title of ['   ', '\u200B', '\u200C\u200D', ' \u2060 ', '\uFEFF\u200B']) {
+      await expect(action(add).run({ title }, ctx)).rejects.toMatchObject({
+        code: 'blank_title',
+        message: 'A task needs a few words.',
+      })
+    }
+    // A family emoji is three faces held together by zero-width joiners: the title keeps them.
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'
+    const task = Task.parse(await action(add).run({ title: `call ${family}` }, ctx))
+    expect(task.title).toBe(`call ${family}`)
+    expect(Board.parse(await action(board).run({}, ctx)).tasks).toHaveLength(1)
+  })
+
   it('makes an area for a new name with the first free colour, and emits ids only', async () => {
     const { ctx, emitted } = at(0)
     const one = Task.parse(await action(add).run({ title: 'sort the mail', area: 'Home' }, ctx))

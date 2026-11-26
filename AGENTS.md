@@ -16,7 +16,7 @@ Use these words everywhere: issues, PRs, docs, prompts and UI. In code, "plugin"
 
 - **Silas:** the assistant, the one brain. Its name and voice are owner settings.
 - **Portal:** one area of the owner's life, such as the lights, the doorbell or meals. It is a plugin with its widgets, data, actions and portal master.
-- **Door:** a way to reach Silas: Telegram, web chat, MCP, the screens.
+- **Door:** a way to reach Silas: Telegram, web chat, the screens. MCP is not a door (ADR-0064); core's `mcp` call kind stays in code, unused.
 - **Hub / screen:** the always-on machine running core / any device showing the UI.
 - **Portal master:** a portal's charter, in six parts: knows, wants, watches, nudges, may, learns. It isn't a separate AI agent; Silas loads the charters a message or job touches (#142).
 - **Automation:** trigger → conditions → actions, run by core with no AI (#109); portals reach each other only through core (#155).

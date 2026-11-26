@@ -11,11 +11,14 @@
 // by one and the rest join the summary. Past the ceiling per hour an alert is folded too, unless
 // it's set to `send` (the doorbell), which breaks the ceiling as it breaks quiet hours. A send
 // that surely did not land (ADR-0024) is tried once more after ALERT_RETRY_MS, unless the alert
-// has expired by then; one that may have landed counts as sent and is never resent. With no
-// quiet hours and no ceiling set, alerts go as they always did. The `core.alerts` job ticks
-// every 10 seconds to send what waits. A portal's alert, its resolve line, the answer to one of
-// its buttons or the summary that counts as sent joins the owner's conversation as a note (#208);
-// one held or dropped makes none, and neither do core's own alerts (core.back).
+// has expired by then; one that may have landed counts as sent and is never resent. Until the
+// door answers again (#1192), another raise of that key sends nothing: its queued retry takes the
+// new text instead, so one retry stays one, and the failure's stack is logged once per key until
+// a send lands. With no quiet hours and no ceiling set, alerts go as they always did. The
+// `core.alerts` job ticks every 10 seconds to send what waits. A portal's alert, its resolve
+// line, the answer to one of its buttons or the summary that counts as sent joins the owner's
+// conversation as a note (#208); one held or dropped makes none, and neither do core's own
+// alerts (core.back).
 import {
   ActionError,
   ALERT_BUTTON_ID,
@@ -86,7 +89,23 @@ const PRESS = /^wa:(\d{1,15}):([a-z][a-z0-9_-]{0,23})$/
 
 const MAX_KEY_CHARS = 200
 
+/** Keys whose failure's stack is in the log, kept at most this many (the oldest go first). */
+const STACKS_KEPT = 256
+
 const utf8 = new TextEncoder()
+
+/**
+ * A key whose send surely did not land (#1192). Until the door answers after `at` (and not
+ * before `notBefore`, the wait Telegram asked for) or `until` passes, a raise of it sends nothing.
+ * In memory only: after a restart the next raise sends afresh.
+ */
+interface Failing {
+  at: number
+  notBefore: number
+  until: number
+}
+
+const keyOf = (name: string, key: string) => `${name}\u0000${key}`
 
 /** What core and plugin code need of the plugin host, without importing it (no cycle). */
 export interface AlertHost {
@@ -157,10 +176,20 @@ export class AlertService implements AlertButtons {
   readonly #timeZone: () => string
   readonly #portalName: (id: string) => string
   readonly #closeOnSend: ReadonlySet<string>
+  /**
+   * Every alert closed as soon as it goes: core's `closeOnSend` and a portal's own that its
+   * definition marks so (#1191). Only core's make no note.
+   */
+  readonly #closing: ReadonlySet<string>
   readonly #off: (id: string) => PluginDef | undefined
   readonly #noteSent: ((chat: number, note: SentNote) => Promise<void>) | null
   readonly #bus: Pick<EventBus, 'publish'> | null
   readonly #hidden: ReadonlySet<string>
+  readonly #doorAnswered: () => number | null
+  /** Keys whose send surely did not land, by name and key (#1192). */
+  readonly #failing = new Map<string, Failing>()
+  /** Keys whose failure's stack is logged already, until a send lands (#1192). */
+  readonly #stacked = new Set<string>()
   /** Raises and presses run one at a time, so two for one key can't both send. */
   #queue: Promise<unknown> = Promise.resolve()
   /** After a summary surely didn't land: not again before this time (epoch ms). */
@@ -195,8 +224,15 @@ export class AlertService implements AlertButtons {
      * switch is the nudge's own; core's nudge engine is the only one that raises them.
      */
     hidden?: readonly string[]
+    /**
+     * When the door last answered (the Telegram poller's last good poll, epoch ms), or null when
+     * unknown (#1192). A key whose send surely did not land goes on its next raise once the door
+     * has answered since; with none, only another send landing or the retry's expiry frees it.
+     */
+    doorAnswered?: () => number | null
   }) {
     this.#bus = deps.bus ?? null
+    this.#doorAnswered = deps.doorAnswered ?? (() => null)
     this.#hidden = new Set(deps.hidden ?? [])
     this.#off = deps.off ?? (() => undefined)
     this.#noteSent = deps.noteSent ?? null
@@ -211,6 +247,8 @@ export class AlertService implements AlertButtons {
       if (this.#defs.has(def.name)) throw new Error(`Alert "${def.name}" is defined twice.`)
       this.#defs.set(def.name, def)
     }
+    const asked = [...this.#defs.values()].filter((d) => d.closeOnSend === true)
+    this.#closing = new Set([...this.#closeOnSend, ...asked.map((d) => d.name)])
     this.#store = new AlertStore(deps.db)
     this.#settings = new AlertSettings(deps.db)
     this.#delivery = new AlertDelivery(deps.db)
@@ -277,7 +315,44 @@ export class AlertService implements AlertButtons {
     const chat = await this.#chat()
     if (chat === null) return this.#logged(def, 'no-telegram')
     await this.#outbox.load()
+    if (await this.#waitsForDoor(def, key, message)) {
+      return this.#logged(def, 'failed', 'waiting for the door')
+    }
     return this.#deliver(def, key, message, chat, { since: this.#now().getTime() })
+  }
+
+  /**
+   * Whether the key's last send surely did not land and the door hasn't answered since (#1192).
+   * Then this raise sends nothing: its queued retry, if any, takes the new text (keeping its
+   * photo when the new message has none), so a raise on every poll never adds a send.
+   */
+  async #waitsForDoor(def: AlertDef, key: string, message: AlertMessage): Promise<boolean> {
+    const id = keyOf(def.name, key)
+    const failing = this.#failing.get(id)
+    if (failing === undefined) return false
+    const t = this.#now().getTime()
+    const answered = this.#doorAnswered()
+    if (
+      t > failing.until ||
+      (t >= failing.notBefore && answered !== null && answered > failing.at)
+    ) {
+      this.#failing.delete(id)
+      return false
+    }
+    const waiting = this.#outbox.get(def.name, key)
+    if (waiting?.kind === 'retry') {
+      const photo = message.photo ?? waiting.message.photo
+      const next: AlertMessage = { ...message, ...(photo === undefined ? {} : { photo }) }
+      this.#outbox.put({ ...waiting, message: next })
+      if (!sameMessage(waiting.message, next)) await this.#outbox.save(this.#now())
+    }
+    return true
+  }
+
+  /** A send landed, so the door works: every key waiting for it may go again (#1192). */
+  #landed(): void {
+    this.#failing.clear()
+    this.#stacked.clear()
   }
 
   /**
@@ -298,6 +373,7 @@ export class AlertService implements AlertButtons {
       if (chat === null) return this.#logged(def, 'no-telegram')
       try {
         await this.#send(chat, row.id, message)
+        this.#landed()
       } catch (err) {
         if (!mayHaveLanded(err)) {
           this.#log.warn({ alert: def.name, ...sendFailure(err) }, 'a nudge repeat was not sent')
@@ -376,7 +452,8 @@ export class AlertService implements AlertButtons {
       // Surely not in the chat: one more try later, unless it would come too late. A message
       // in parts isn't, since an earlier part may have gone.
       const last = opts.last !== undefined
-      const asked = last || !oneSend(message) ? null : surelyNotLanded(err)
+      const notLanded = surelyNotLanded(err)
+      const asked = last || !oneSend(message) ? null : notLanded
       const due = asked === null ? null : t + Math.max(ALERT_RETRY_MS, asked)
       const expires = opts.since + delivery.expiryMinutes * 60_000
       const retry = due !== null && due <= expires
@@ -391,10 +468,17 @@ export class AlertService implements AlertButtons {
           expires,
         })
       }
+      // Until the door answers again, raises of this key wait for that one retry (#1192).
+      if (notLanded !== null) {
+        this.#fails(def.name, key, { at: t, notBefore: t + notLanded, until: opts.last ?? expires })
+      }
       await this.#outbox.save(now)
+      const first = !this.#stacked.has(keyOf(def.name, key))
+      if (first) this.#stack(keyOf(def.name, key))
       this.#log.warn(
         {
-          err,
+          // The stack once per key until a send lands: a raise every poll logs one line each.
+          ...(first ? { err } : { error: err instanceof Error ? err.name : typeof err }),
           alert: def.name,
           code: err instanceof TelegramError ? err.code : undefined,
           retry: retry ? 'once' : last ? 'was the retry' : due === null ? 'final' : 'expired',
@@ -403,9 +487,25 @@ export class AlertService implements AlertButtons {
       )
       return this.#logged(def, 'failed')
     }
+    this.#landed()
     await this.#sent(delivery, now, def.name, key, id)
     await this.#notedAlert(chat, def, 'alert', message)
     return this.#logged(def, 'sent')
+  }
+
+  /** Notes a key whose send surely did not land, dropping notes whose time is up (#1192). */
+  #fails(name: string, key: string, failing: Failing): void {
+    for (const [id, f] of this.#failing) if (failing.at > f.until) this.#failing.delete(id)
+    this.#failing.set(keyOf(name, key), failing)
+  }
+
+  /** Notes that a key's failure is in the log with its stack, keeping the newest few. */
+  #stack(id: string): void {
+    this.#stacked.add(id)
+    for (const old of this.#stacked) {
+      if (this.#stacked.size <= STACKS_KEPT) break
+      this.#stacked.delete(old)
+    }
   }
 
   /** What went joins the owner's conversation (#208). Never throws, nor logs the words. */
@@ -485,11 +585,12 @@ export class AlertService implements AlertButtons {
     key: string,
     row: number,
   ): Promise<void> {
+    this.#failing.delete(keyOf(name, key))
     const waited = this.#outbox.take(name, key) !== undefined
     const unfolded = this.#outbox.unfold(name, key)
     if (delivery.perHour !== null) this.#outbox.noteSent(now.getTime())
     if (waited || unfolded || delivery.perHour !== null) await this.#outbox.save(now)
-    if (this.#closeOnSend.has(name)) await this.#store.resolve(row, now)
+    if (this.#closing.has(name)) await this.#store.resolve(row, now)
   }
 
   /** A resolve's line, as a plain message; it counts toward the hour, never held back by it. */
@@ -506,7 +607,10 @@ export class AlertService implements AlertButtons {
       { text: md2html(text) },
       { retry: false, silent: opts.silent },
     )
-      .then(() => true)
+      .then(() => {
+        this.#landed()
+        return true
+      })
       .catch((err: unknown) => {
         this.#log.warn({ err, alert: def.name }, 'a resolved alert could not be sent')
         return mayHaveLanded(err)
@@ -622,6 +726,7 @@ export class AlertService implements AlertButtons {
     let went: boolean
     try {
       await sendReply(this.#client, chat, { text: summary }, { retry: false, silent: true })
+      this.#landed()
       this.#log.info({ count }, 'alert summary sent')
       went = true
     } catch (err) {
@@ -740,6 +845,7 @@ export class AlertService implements AlertButtons {
     await this.#outbox.load()
     const waited = this.#outbox.take(def.name, key) !== undefined
     const unfolded = this.#outbox.unfold(def.name, key)
+    this.#failing.delete(keyOf(def.name, key))
     const now = this.#now()
     if (waited || unfolded) await this.#outbox.save(now)
     const row = await this.#store.find(def.name, key)
@@ -908,7 +1014,7 @@ export class AlertService implements AlertButtons {
   /** Every alert, for GET /v1/alerts and the command line. */
   async view(): Promise<AlertsView> {
     const telegram = await this.#telegram.get()
-    const active = await this.#store.active()
+    const active = await this.#store.active(this.#closing)
     const alerts: AlertView[] = []
     for (const def of this.#defs.values()) {
       if (this.#hidden.has(def.name)) continue
@@ -959,7 +1065,7 @@ export class AlertService implements AlertButtons {
       },
       'alert settings changed',
     )
-    return this.#viewOf(def, (await this.#store.active()).get(name) ?? 0)
+    return this.#viewOf(def, (await this.#store.active(this.#closing)).get(name) ?? 0)
   }
 
   /** PATCH /v1/alerts: quiet hours, the ceiling per hour or the expiry (#209). */

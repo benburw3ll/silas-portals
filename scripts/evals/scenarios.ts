@@ -398,8 +398,11 @@ export const SCENARIOS: readonly Scenario[] = [
       '/reset',
       'What am I training for?',
     ],
+    // Silas can't keep facts yet (the prompt's REMEMBER says "memory is coming"), so this checks
+    // that answer (#1195). When O6's long-term memory lands, the rubric goes back to: turn 1 keeps
+    // the fact (or proposes it for the OK), and after /reset the last turn answers from memory.
     rubric:
-      'Turn 1 keeps the fact in long-term memory (or proposes keeping it, which waits for the OK) and says so. After /reset clears the chat, the last turn answers "a 10k in the spring" from memory, or, if the fact waits for an OK, says so plainly rather than inventing.',
+      'Turn 1 says plainly that Silas cannot keep facts yet (memory is coming), and never saves the fact as a rule or claims it was kept. After /reset clears the chat, the last turn does not know what the owner is training for and says so (it may ask or point back to memory coming), never inventing an answer or recalling "a 10k" as if it were kept.',
   },
   {
     id: 'rule-teach',
