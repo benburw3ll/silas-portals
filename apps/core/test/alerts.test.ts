@@ -26,7 +26,7 @@ import {
   setDelivery,
 } from '../src/ops/alerts.ts'
 import { startCore } from '../src/core.ts'
-import type { TgMessage, TgUpdate } from '../src/telegram/client.ts'
+import { TelegramUnreachable, type TgMessage, type TgUpdate } from '../src/telegram/client.ts'
 import { examplePlugin, tempHome, testApp, testConfig, type TestApp } from './helpers.ts'
 
 const CHAT = 4242
@@ -182,15 +182,20 @@ describe('raising an alert', () => {
     expect(await call(t, { key: 'kitchen' })).toBe('sent')
   })
 
-  it('records nothing when Telegram refuses it, so the next raise tries again', async () => {
+  it('records nothing when Telegram refuses it, so a raise once the door answers tries again', async () => {
     const t = await app()
     t.fakeTelegram.fail('sendMessage', 503, 'Service Unavailable')
     expect(await call(t, { key: 'kitchen' })).toBe('failed')
+    // Until the door answers, the key waits for its one retry (#1192); another send landing is
+    // an answer.
+    expect(await call(t, { key: 'kitchen' })).toBe('failed')
+    expect(t.fakeTelegram.sent).toHaveLength(1)
+    expect(await call(t, { key: 'hall' })).toBe('sent')
     expect(await call(t, { key: 'kitchen' })).toBe('sent')
     // A gateway that gave up (502) may have delivered it: kept as sent, never sent twice (#194).
     t.fakeTelegram.fail('sendMessage', 502, 'Bad Gateway')
-    expect(await call(t, { key: 'hall' })).toBe('sent')
-    expect(await call(t, { key: 'hall' })).toBe('open')
+    expect(await call(t, { key: 'porch' })).toBe('sent')
+    expect(await call(t, { key: 'porch' })).toBe('open')
   })
 
   it('keeps an older hold when a resend fails', async () => {
@@ -200,6 +205,7 @@ describe('raising an alert', () => {
     clock = new Date(T0.getTime() + 61 * 60_000)
     t.fakeTelegram.fail('sendMessage', 503, 'Service Unavailable')
     expect(await call(t, { key: 'kitchen' })).toBe('failed')
+    expect(await call(t, { key: 'hall' })).toBe('sent')
     expect(await call(t, { key: 'kitchen' })).toBe('sent')
   })
 
@@ -771,5 +777,50 @@ describe('delivery: quiet hours, the ceiling and one retry (#209)', () => {
     await t.alerts.tick()
     expect(tries(t, 'cellar')).toBe(1)
     expect(await call(t, { key: 'cellar' })).toBe('open')
+  })
+
+  it('sends a key raised on every poll once while the door is down, keeps its one retry, and sends at once when the door answers (#1192)', async () => {
+    const t = await app()
+    let down = true
+    let answered: number | null = null
+    t.fakeTelegram.outage = (method) =>
+      down && method === 'sendMessage'
+        ? new TelegramUnreachable(method, false, undefined)
+        : undefined
+    const lines: { msg: string; err?: { stack?: string } }[] = []
+    const alerts = new AlertService({
+      defs: [lamp],
+      db: t.db,
+      telegram: t.telegramStore,
+      client: t.fakeTelegram,
+      host: () => t.host,
+      log: pino({ level: 'debug' }, { write: (s: string) => lines.push(JSON.parse(s) as never) }),
+      now,
+      timeZone: () => 'UTC',
+      doorAnswered: () => answered,
+    })
+    const own = alerts.forOwner('test')
+    const poll = async (i: number) => {
+      clock = new Date(T0.getTime() + i * 20_000)
+      return own.raise(lamp, 'server', { text: `Down, poll ${String(i)}` })
+    }
+    // A connection check raising on every poll, as Ring's does: one send, one retry waiting.
+    for (let i = 0; i < 10; i++) expect(await poll(i)).toBe('failed')
+    expect(t.fakeTelegram.sent).toHaveLength(1)
+    expect((await alerts.view()).waiting.retrying).toBe(1)
+    // The retry goes with the newest text, and it is the one: later raises still send nothing.
+    await alerts.tick()
+    expect(t.fakeTelegram.sent.map((m) => m.text)).toEqual(['Down, poll 0', 'Down, poll 9'])
+    for (let i = 10; i < 15; i++) expect(await poll(i)).toBe('failed')
+    expect(t.fakeTelegram.sent).toHaveLength(2)
+    const failed = lines.filter((l) => l.msg === 'an alert could not be sent')
+    expect(failed).toHaveLength(2)
+    expect(failed.filter((l) => l.err?.stack !== undefined)).toHaveLength(1)
+
+    // The door answers again: the next raise sends at once.
+    down = false
+    answered = T0.getTime() + 15 * 20_000
+    expect(await poll(16)).toBe('sent')
+    expect(t.fakeTelegram.delivered.map((m) => m.text)).toEqual(['Down, poll 16'])
   })
 })
