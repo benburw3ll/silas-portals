@@ -280,6 +280,22 @@ export const Board = z.object({
   }),
   /** The one finding worth showing now, if any (the body shows one at a time). */
   finding: Finding.nullable(),
+  /**
+   * The console card's four numbers (the mini widget): the Backlog, what was done from it this
+   * week, today's done of planned, and how long the oldest Backlog task has waited.
+   */
+  counts: z.object({
+    /** Open tasks in the Backlog (no day). */
+    backlog: z.int().min(0),
+    /** Tasks done since the start of the owner's week that were in the Backlog when done. */
+    backlogDoneWeek: z.int().min(0),
+    /** Tasks done today. */
+    todayDone: z.int().min(0),
+    /** Today's list: done today, plus open on today or carried from an earlier day. */
+    todayPlanned: z.int().min(0),
+    /** Whole days since the oldest open Backlog task was added; null with an empty Backlog. */
+    oldestBacklogDays: z.int().min(0).nullable(),
+  }),
   settings: Settings,
 })
 export type Board = z.infer<typeof Board>
