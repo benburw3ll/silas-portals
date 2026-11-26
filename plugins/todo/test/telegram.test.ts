@@ -79,6 +79,17 @@ describe('/todo', () => {
     expect(started.text).toBe("On it with you: **sort the mail**, 15 min. I'll ping at 09:15.")
   })
 
+  it('pauses a break, offering Resume and End break, and the list says so', async () => {
+    await send('break 5')
+    const paused = await sendAt(new Date(NOW.getTime() + 2 * 60_000), 'pause')
+    expect(paused.text).toBe('⏸ **Break**, paused, 3 min left.')
+    expect(paused.buttons?.flat().map((b) => b.text)).toEqual(['Resume', 'End break'])
+    const list = await sendAt(new Date(NOW.getTime() + 30 * 60_000), '')
+    expect(list.text).toContain('⏸ **Break**, paused, 3 min left.')
+    expect(list.buttons?.flat().map((b) => b.text)).toEqual(['Resume', 'End break'])
+    expect(fits(list)).toBe(true)
+  })
+
   it("answers today's list: open, the carried ones as one group to settle, done today, and the Backlog", async () => {
     // A minute apart: "oldest first" below needs each add at its own time, since two at one
     // moment fall back on their ids, whose order within a millisecond is random.

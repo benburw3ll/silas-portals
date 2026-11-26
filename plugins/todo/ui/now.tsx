@@ -201,17 +201,15 @@ export function TimerStrip({ b, timeZone }: { b: Board; timeZone: string | undef
             Done
           </Button>
         )}
-        {!brk && (
-          <Button
-            disabled={busy}
-            onClick={() => {
-              if (s.pausedAt === null) pausing.mutate({})
-              else resuming.mutate({})
-            }}
-          >
-            {s.pausedAt === null ? 'Pause' : 'Resume'}
-          </Button>
-        )}
+        <Button
+          disabled={busy}
+          onClick={() => {
+            if (s.pausedAt === null) pausing.mutate({})
+            else resuming.mutate({})
+          }}
+        >
+          {s.pausedAt === null ? 'Pause' : 'Resume'}
+        </Button>
         {!s.untimed && (
           <Button
             style={quiet}
