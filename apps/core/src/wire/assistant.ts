@@ -162,7 +162,6 @@ export function wireAssistant(
     // Reads only (#671): the tools file a proposal and never reach the masters' writes.
     lightRules: {
       plugins: () => registry.plugins,
-      quietHours: lights.quietHours,
       lights: lights.lights,
       lock: lights.lock,
       nudges: () =>

@@ -1,7 +1,7 @@
 // Nudge tracking (#146): one `nudge_outcomes` row per owner day of each nudge its master lists in
 // `learns.outcomes`, written by the engine in the same transaction as its start, steps, snoozes,
 // lock answers and end, each in a savepoint (the engine's #track) whose failure never stops a run
-// or its release. A start held by quiet hours or the budget is one row a day, which the run takes
+// or its release. A start held by the budget is one row a day, which the run takes
 // over if it starts later. Names, days, hours, counts and seconds: never text, a key or a room.
 import type { PluginDef } from '@silas/sdk'
 import { and, eq, isNotNull, lt, sql } from 'drizzle-orm'

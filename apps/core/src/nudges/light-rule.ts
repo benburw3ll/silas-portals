@@ -9,7 +9,6 @@
 // #673): a lock action at Ask is first moved to Auto in the lights portal's master. Anything off,
 // and it throws a plain reason, writing nothing.
 import { ownerOf, type PluginDef } from '@silas/sdk'
-import type { QuietHours } from '../alerts/delivery.ts'
 import type { MasterStore } from '../masters/masters.ts'
 import { findLockNudge, timeProblem, type LockNudge } from './lock-rules.ts'
 import type { LockWhy } from './settings.ts'
@@ -38,8 +37,6 @@ export interface LightRuleDeps {
   /** The portals running now. */
   plugins: () => readonly PluginDef[]
   masters: Pick<MasterStore, 'update'>
-  /** The owner's quiet hours for nudges now. */
-  quietHours: () => Promise<QuietHours | null>
   /** The lights portal's lights now, each with what it can show, or null when it can't list them. */
   lights: () => Promise<readonly { id: string; kind: string }[] | null>
   lock: LockState
@@ -82,7 +79,6 @@ export async function allowLock(
 export async function checkLightRule<L extends { id: string; kind: string }>(
   deps: {
     plugins: LightRuleDeps['plugins']
-    quietHours: LightRuleDeps['quietHours']
     lights: () => Promise<readonly L[] | null>
     lock: LockState
   },
@@ -90,7 +86,7 @@ export async function checkLightRule<L extends { id: string; kind: string }>(
 ): Promise<{ found: LockNudge; light: L; lock: { action: string; why: LockWhy | null } }> {
   const found = findLockNudge(deps.plugins(), rule.nudge)
   if (typeof found === 'string') throw new LightRuleError('nudge', found)
-  const late = timeProblem(rule.time, found, await deps.quietHours())
+  const late = timeProblem(rule.time, found)
   if (late !== null) throw new LightRuleError('time', late)
   const lights = await deps.lights()
   if (lights === null)

@@ -3,7 +3,6 @@
 // room in one masters write, or fails plainly and writes nothing. Synthetic portals only.
 import type { May, PluginDef } from '@silas/sdk'
 import { describe, expect, it } from 'vitest'
-import type { QuietHours } from '../src/alerts/delivery.ts'
 import { openDatabase } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
@@ -27,7 +26,6 @@ async function setup() {
       { id: '11', kind: 'color' },
       { id: '12', kind: 'ambiance' },
     ] as { id: string; kind: string }[] | null,
-    quiet: { start: '22:00', end: '07:00' } as QuietHours | null,
     may: 'auto' as May,
   }
   const proposals = new ProposalService({
@@ -40,7 +38,6 @@ async function setup() {
     nudgeKind({
       plugins: () => world.plugins,
       masters,
-      quietHours: () => Promise.resolve(world.quiet),
       rooms: () => Promise.resolve(world.rooms),
       lights: () => Promise.resolve(world.lights),
       // A bulb's rule reads the lock as ready here; the Ask step is in nudge-owner-actions.
@@ -123,10 +120,6 @@ describe('a nudge proposal', () => {
       ['lights', () => (t.world.rooms = null), rule],
       ['portal', () => (t.world.plugins = []), rule],
       ['lock', () => undefined, { ...rule, nudge: PLAIN_NUDGE }],
-      ['quiet', () => undefined, { ...rule, time: '23:30' }],
-      ['quiet after midnight', () => undefined, { ...rule, time: '03:00' }],
-      ['quiet till its end', () => undefined, { ...rule, time: '06:59' }],
-      ['own quiet', () => undefined, { ...rule, time: '12:15' }],
     ]
     for (const [what, change, payload] of cases) {
       t.world.plugins = [goal]
@@ -147,11 +140,13 @@ describe('a nudge proposal', () => {
     t.db.close()
   })
 
-  it('takes a time at the end of either quiet hours', async () => {
+  it('takes a time at any hour, at night and inside the nudge’s own old quiet hours too', async () => {
     const t = await setup()
-    for (const time of ['07:00', '13:00']) {
+    for (const time of ['02:00', '23:30', '12:15']) {
       const row = await t.propose({ ...rule, time })
       expect((await t.proposals.approve(row.id, 'hub')).state, time).toBe('approved')
+      await t.masters.refresh()
+      expect(t.masters.values('zorbgoal').wants, time).toEqual({ doneBy: time })
     }
     t.db.close()
   })

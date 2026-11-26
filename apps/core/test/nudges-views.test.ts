@@ -1,9 +1,10 @@
 // The nudges' views (#145): GET /v1/nudges, PATCH /v1/nudges/settings and `cli nudges`. The
 // example's dev-only nudge and stand-in lights; synthetic rooms and times only.
 import { defineManifest, definePlugin, SDK_API_VERSION } from '@silas/sdk'
+import { and, eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { startCore } from '../src/core.ts'
-import { nudges } from '../src/db/schema/core.ts'
+import { nudges, settings } from '../src/db/schema/core.ts'
 import { stepActionFits } from '../src/nudges/settings.ts'
 import { formatNudge, listNudges, switchNudge } from '../src/ops/nudges.ts'
 import { examplePlugin, tempHome, testApp, testConfig } from './helpers.ts'
@@ -106,7 +107,7 @@ describe('/v1/nudges', () => {
         lockStep: true,
         voiceStep: false,
         saying: null,
-        // 08:30 has passed, but its window (to quiet hours) is open and it hasn't run: today.
+        // 08:30 has passed, but its window (to the day's end) is open and it hasn't run: today.
         next: { day: '2030-01-02', time: '08:30' },
         nextStart: '2030-01-02T08:30:00.000Z',
       },
@@ -130,12 +131,12 @@ describe('/v1/nudges', () => {
     await t.masters.update(examplePlugin, { nudges: { 'example.noteDue': { on: false } } })
     expect(await zoned()).toBeNull()
     expect(body.settings).toMatchObject({
-      quietHours: { start: '22:00', end: '07:00' },
       daily: 5,
       perPortal: 2,
       cueOn: false,
       lockAction: 'hue.lock',
     })
+    expect(body.settings).not.toHaveProperty('quietHours')
   })
 
   it('keeps today as the next start when only a started run (#525) ran today', async () => {
@@ -171,6 +172,8 @@ describe('/v1/nudges', () => {
       { cueAction: 'core.unknown' },
       { lockAction: 'example.fakeLock' }, // its unlock (hue.unlock) is in another portal
       { daily: -1 },
+      { quietHours: null }, // no quiet hours (ADR-0066)
+      { quietHours: { start: '22:00', end: '07:00' } },
     ]) {
       expect((await patch(body)).status).toBe(400)
     }
@@ -178,10 +181,36 @@ describe('/v1/nudges', () => {
       lockAction: 'example.fakeLock',
       unlockAction: 'example.fakeUnlock',
       cueAction: 'example.fakeCue',
-      quietHours: null,
     })
     expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ lockAction: 'example.fakeLock', quietHours: null })
+    expect(await res.json()).toMatchObject({ lockAction: 'example.fakeLock' })
+  })
+
+  it('reads a saved row that still holds quietHours with its other fields, and drops it on the next change', async () => {
+    const t = await testApp({ nudges: true, now: () => clock })
+    const old = { quietHours: { start: '22:00', end: '07:00' }, daily: 3, snoozeMinutes: 45 }
+    await t.db.orm
+      .insert(settings)
+      .values({ owner: 'nudges', key: 'settings', value: old, updatedAt: clock.toISOString() })
+    const read = async () =>
+      (
+        (await (await t.call('GET', '/v1/nudges', { token: t.admin })).json()) as {
+          settings: Record<string, unknown>
+        }
+      ).settings
+    expect(await read()).toMatchObject({ daily: 3, snoozeMinutes: 45, perPortal: 2 })
+    expect(await read()).not.toHaveProperty('quietHours')
+    const res = await t.call('PATCH', '/v1/nudges/settings', {
+      token: t.admin,
+      body: { perPortal: 1 },
+    })
+    expect(res.status).toBe(200)
+    const [row] = await t.db.orm
+      .select({ value: settings.value })
+      .from(settings)
+      .where(and(eq(settings.owner, 'nudges'), eq(settings.key, 'settings')))
+    expect(row?.value).toMatchObject({ daily: 3, snoozeMinutes: 45, perPortal: 1 })
+    expect(row?.value).not.toHaveProperty('quietHours')
   })
 })
 

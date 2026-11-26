@@ -151,7 +151,7 @@ describe('core’s daily line', () => {
       timeZone: () => 'UTC',
       now: () => END,
     })
-    // Day 10: the stretch was ignored, the tidy held back by quiet hours.
+    // Day 10: the stretch was ignored, the tidy held back (an old row: quiet hours, ADR-0066).
     const row = await daily.build('2030-01-11')
     expect(row.lines.nudges).toEqual({ line: '1 sent, 1 ignored, 1 held', class: 'health' })
     expect((await daily.build('2030-01-01')).lines.nudges?.line).toBe('2 sent, 2 acted')

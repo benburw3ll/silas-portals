@@ -3,11 +3,12 @@
 // alert names always have a dot, so it can't clash with one), read on every use, so `cli alerts
 // delivery` and PATCH /v1/alerts change a running core at once. Unset, alerts go as they always
 // did: no quiet hours and no ceiling. What each alert does in quiet hours is its own setting
-// (`quiet` in settings.ts). Nudges (#145) ask `quietNow` for the same quiet hours.
+// (`quiet` in settings.ts).
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
+import { inTimeRange } from '../time.ts'
 
 const ROW = { owner: 'alerts', key: 'delivery' } as const
 
@@ -108,43 +109,15 @@ export class AlertDelivery {
   }
 }
 
-const clocks = new Map<string, Intl.DateTimeFormat>()
-
-/** Minutes since midnight of `at` in `timeZone`. */
-function minuteOfDay(at: Date, timeZone: string): number {
-  let format = clocks.get(timeZone)
-  if (format === undefined) {
-    format = new Intl.DateTimeFormat('en-GB', {
-      timeZone,
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    })
-    clocks.set(timeZone, format)
-  }
-  const parts = format.formatToParts(at)
-  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0)
-  return part('hour') * 60 + part('minute')
-}
-
-const minutes = (hhmm: string): number => {
-  const [h = 0, m = 0] = hhmm.split(':').map(Number)
-  return h * 60 + m
-}
-
 /**
  * Whether `at` falls in the quiet hours, read in `timeZone` (the owner's). They start at `start`
  * and end at `end`, which may be on the next day ("22:00" to "07:00"). None: never quiet.
  */
 export function inQuietHours(quiet: QuietHours | null, at: Date, timeZone: string): boolean {
-  if (quiet === null) return false
-  const now = minuteOfDay(at, timeZone)
-  const start = minutes(quiet.start)
-  const end = minutes(quiet.end)
-  return start < end ? now >= start && now < end : now >= start || now < end
+  return quiet !== null && inTimeRange(quiet, at, timeZone)
 }
 
-/** Whether it's quiet hours now in this home: the one place nudges (#145) and alerts ask. */
+/** Whether it's quiet hours now for alerts in this home. */
 export async function quietNow(db: Db, timeZone: string, at = new Date()): Promise<boolean> {
   return inQuietHours((await new AlertDelivery(db).get()).quietHours, at, timeZone)
 }

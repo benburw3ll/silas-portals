@@ -1,13 +1,13 @@
 // The owner's nudge settings (#145, ADR-0033): one `settings` row (owner "nudges", key
-// "settings"), read leniently on every tick so a change reaches a running core at once. Quiet
-// hours, the daily budget and each portal's share, the snooze, the cue, the lock's actions, fade
-// and colour, and the voice step's say action (#495). The cue, every lock and every voice step
-// ship off; the actions they name must be declared writes whose input fits the step's shape
-// (`actionFits`), never core's own.
+// "settings"), read leniently on every tick so a change reaches a running core at once. The
+// daily budget and each portal's share, the snooze, the cue, the lock's actions, fade and
+// colour, and the voice step's say action (#495). There are no quiet hours (ADR-0066): a row
+// saved before that still holds them reads without them, and the next change drops them. The
+// cue, every lock and every voice step ship off; the actions they name must be declared writes
+// whose input fits the step's shape (`actionFits`), never core's own.
 import { ownerOf } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
-import type { QuietHours } from '../alerts/delivery.ts'
 import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
 import type { PluginHost } from '../plugins/host.ts'
@@ -16,8 +16,6 @@ import { RESERVED_IDS } from '../plugins/registry.ts'
 const ROW = { owner: 'nudges', key: 'settings' } as const
 
 export interface NudgeSettings {
-  /** The owner's quiet hours for nudges: nothing is sent and no lock runs in them. */
-  quietHours: QuietHours | null
   /** The most nudges started in a day, across every portal. */
   daily: number
   /** The most one portal's nudges may start in a day. */
@@ -45,7 +43,6 @@ export interface NudgeSettings {
 }
 
 export const NUDGE_DEFAULTS: NudgeSettings = {
-  quietHours: { start: '22:00', end: '07:00' },
   daily: 5,
   perPortal: 2,
   snoozeMinutes: 30,
@@ -60,16 +57,10 @@ export const NUDGE_DEFAULTS: NudgeSettings = {
   colour: '#ff0000',
 }
 
-const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
 const Action = z.string().regex(/^[a-z][a-z0-9-]*\.[a-zA-Z][a-zA-Z0-9_]*$/)
 const Room = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/)
 
 export const NudgeSettingsPatch = z.strictObject({
-  quietHours: z
-    .strictObject({ start: z.string().regex(HHMM), end: z.string().regex(HHMM) })
-    .refine((q) => q.start !== q.end, 'quiet hours start and end at different times')
-    .nullable()
-    .optional(),
   daily: z.int().min(0).max(50).optional(),
   perPortal: z.int().min(0).max(50).optional(),
   snoozeMinutes: z.int().min(5).max(240).optional(),

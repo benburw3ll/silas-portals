@@ -242,17 +242,18 @@ describe('outcomes', () => {
 })
 
 describe('held and untracked runs', () => {
-  it('records a start held by quiet hours once a day, then the run that starts later', async () => {
-    const t = await setup({ settings: { quietHours: { start: '08:00', end: '09:30' } } })
+  it('records a start held by the budget once a day, then the run that starts later', async () => {
+    const t = await setup({ settings: { daily: 0 } })
     await on(t, 'stretch')
     for (let m = 0; m < 10; m++) {
       at(`09:0${String(m)}`)
       await tick(t)
     }
     expect(await outcomes(t, 'zorbtrack.stretch')).toEqual([
-      expect.objectContaining({ held: 'quiet', run: null, outcome: null, steps: 0 }),
+      expect.objectContaining({ held: 'budget', run: null, outcome: null, steps: 0 }),
     ])
     at('09:30')
+    await t.nudgeSettings?.update({ daily: 5 }, stepActionFits(t.host), clock)
     await tick(t)
     const [run] = await t.db.orm.select().from(nudges).where(eq(nudges.name, 'zorbtrack.stretch'))
     expect(await outcomes(t, 'zorbtrack.stretch')).toEqual([

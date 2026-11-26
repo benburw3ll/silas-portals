@@ -1,6 +1,7 @@
 # 0015. Alerts in core
 
 - Status: Accepted
+- Superseded in part by: [0066](0066-no-quiet-hours.md) (alerts have no quiet hours and no quiet mode, and the ceiling per hour exempts no alert)
 - Date: 2026-11-04
 - Deciders: Benny, drafted by Claude
 

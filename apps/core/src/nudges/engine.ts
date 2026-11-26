@@ -1,10 +1,10 @@
 // The nudge engine (#145, ADR-0033): starts each switched-on nudge at its want's time unless the
-// want is met (then core.nudgeDodged), within the budget and outside quiet hours; climbs its
+// want is met (then core.nudgeDodged), within the budget, at any hour (ADR-0066); climbs its
 // ladder each minute (`core.nudges`); and ends it by its event (with `met` for its own day), a
-// button, its window, quiet hours (a nudge holding a lock) or a switch. No AI anywhere.
+// button, its window or a switch. A lock never outlives its owner day. No AI anywhere.
 //
 // A portal's code or an owner's automation starts a run too (#525, `startRun`), through the same
-// insert as a timed start (#begin). A timed start held by quiet hours or the budget is tried again
+// insert as a timed start (#begin). A timed start held by the budget is tried again
 // on the next tick; a run started by an event has no next tick, so it is inserted open and its
 // first step waits for the same checks, and one still waiting when its day ends ends unsent.
 //
@@ -31,7 +31,6 @@ import {
   type PluginDef,
 } from '@silas/sdk'
 import { and, eq, lt, or, sql } from 'drizzle-orm'
-import { inQuietHours, type QuietHours } from '../alerts/delivery.ts'
 import type { AlertService } from '../alerts/service.ts'
 import type { Db } from '../db/client.ts'
 import { nudges } from '../db/schema/core.ts'
@@ -41,15 +40,16 @@ import { NUDGE_DODGED, NUDGE_ENDED, NUDGE_STARTED } from '../events/core-events.
 import type { Logger } from '../log.ts'
 import { hook, nudgeOff, wantsOf, type MasterStore, type NudgeValues } from '../masters/masters.ts'
 import type { PluginHost } from '../plugins/host.ts'
-import { dayKey } from '../time.ts'
+import { dayKey, inTimeRange } from '../time.ts'
 import type { NudgeSettings, NudgeSettingsStore } from './settings.ts'
 import { backAfterFor, NudgeSteps, recordedLights } from './steps.ts'
 import { NudgeTracking, type Tx } from './tracking.ts'
 
 type Row = typeof nudges.$inferSelect
 type Outcome = 'acted' | 'dismissed' | 'expired'
-type EndedBy = 'event' | 'button' | 'window' | 'quiet' | 'off'
-type Hold = 'quiet' | 'budget'
+// `quiet` stays in the columns' lists for rows from before ADR-0066; nothing writes it now.
+type EndedBy = 'event' | 'button' | 'window' | 'off'
+type Hold = 'budget'
 
 /** Ended rows are kept this long, then pruned (tracking, #146, keeps its own). */
 export const NUDGE_KEEP_DAYS = 30
@@ -295,23 +295,13 @@ export class NudgeEngine {
     return this.#db.orm.select().from(nudges).where(where).orderBy(nudges.id)
   }
 
-  /** Quiet hours for this nudge now: the owner's, or its portal's own. */
-  #quiet(nudge: MasterNudge, s: NudgeSettings, now: Date): boolean {
-    const tz = this.#timeZone()
-    const own: QuietHours | null =
-      nudge.quietHours === undefined
-        ? null
-        : { start: nudge.quietHours.from, end: nudge.quietHours.to }
-    return inQuietHours(s.quietHours, now, tz) || inQuietHours(own, now, tz)
-  }
-
   /** Whether `now` is past the want's time today and still inside the window from it. */
   #inStartWindow(want: string, nudge: MasterNudge, now: Date): boolean {
     const window = windowOf(nudge)
     const start = minutesOf(want)
     const end = window === 'untilQuiet' ? 24 * 60 : Math.min(start + window, 24 * 60)
     if (start === 0 && end === 24 * 60) return true
-    return inQuietHours({ start: want, end: hhmm(end % (24 * 60)) }, now, this.#timeZone())
+    return inTimeRange({ start: want, end: hhmm(end % (24 * 60)) }, now, this.#timeZone())
   }
 
   /** The master's `met` for a want on a day: true, false, or null when it didn't answer. */
@@ -409,7 +399,7 @@ export class NudgeEngine {
 
   /**
    * The one insert path of a switched-on nudge (#525: a timed start and a started run can't
-   * drift): its want's `met` for the day (dodged when met), quiet hours, the budget, then the run
+   * drift): its want's `met` for the day (dodged when met), the budget, then the run
    * and its tracking in one write. A timed start (`time`) that can't go yet answers null and is
    * tried again on the next tick. A started run (its caller's chain) whose `met` doesn't answer
    * starts (its buttons end it), and one held back is inserted open and uncounted, its first step
@@ -455,13 +445,10 @@ export class NudgeEngine {
       return { started: false, reason: 'dodged' }
     }
     let held: Hold | null = null
-    if (this.#quiet(nudge, s, now)) held = 'quiet'
-    else {
-      const over = await this.#overBudget(d, values, s, day)
-      if (over !== null) {
-        this.#log.debug({ nudge: nudge.name, budget: over }, 'nudge held back by the budget')
-        held = 'budget'
-      }
+    const over = await this.#overBudget(d, values, s, day)
+    if (over !== null) {
+      this.#log.debug({ nudge: nudge.name, budget: over }, 'nudge held back by the budget')
+      held = 'budget'
     }
     if (held !== null && from === 'time') {
       this.#held(d, day, held)
@@ -594,15 +581,10 @@ export class NudgeEngine {
       await this.#end(row, 'dismissed', 'off', now)
       return
     }
-    const quiet = this.#quiet(d.nudge, s, now)
-    if (quiet && row.lockOpen) {
-      await this.#end(row, 'expired', 'quiet', now)
-      return
-    }
-    // `untilQuiet` runs to quiet hours, and never past the nudge's own day (no quiet hours set).
-    // A run a portal or an automation started (#525: its key isn't its day) and not yet counted
-    // waits through quiet hours; one whose first step fell due on its day and never went ends
-    // with that day. A timed run goes on as before.
+    // `untilQuiet` runs to the end of the nudge's own day (ADR-0066), and an open lock never
+    // outlives that day, whatever the window. A run a portal or an automation started (#525: its
+    // key isn't its day) and not yet counted waits for the budget; one whose first step fell due
+    // on its day and never went ends with that day. A timed run goes on as before.
     const tz = this.#timeZone()
     const dayOver = dayKey(now, tz) !== row.day
     const waiting = row.key !== row.day && !row.counted
@@ -612,8 +594,10 @@ export class NudgeEngine {
     const window = windowOf(d.nudge)
     const over =
       window === 'untilQuiet'
-        ? (quiet && !waiting) || dayOver
-        : now.getTime() >= Date.parse(row.startedAt) + window * 60_000 || heldAllDay
+        ? dayOver
+        : now.getTime() >= Date.parse(row.startedAt) + window * 60_000 ||
+          heldAllDay ||
+          (row.lockOpen && dayOver)
     if (over) {
       await this.#end(row, 'expired', 'window', now)
       return
@@ -637,12 +621,8 @@ export class NudgeEngine {
       }
       this.#lockAnswered(row, locked)
     }
-    // A started run whose first step is due and not yet gone waits for quiet hours and the
-    // budget, as a timed start does before its insert, the reason on its tracking row.
-    if (quiet) {
-      if (firstDue) this.#held(d, row.day, 'quiet', row.id)
-      return
-    }
+    // A started run whose first step is due and not yet gone waits for the budget, as a timed
+    // start does before its insert, the reason on its tracking row.
     if (row.snoozedUntil !== null && Date.parse(row.snoozedUntil) > now.getTime()) return
     if (firstDue && (await this.#overBudget(d, values, s, row.day, row.id)) !== null) {
       this.#held(d, row.day, 'budget', row.id)

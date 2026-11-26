@@ -4,7 +4,6 @@
 // engines as a later step for core.ts to call in its place. A new engine that follows events or
 // ticks on a job, or a new thing a nudge reads, is wired here.
 import { ownerOf, type AlertDef, type May } from '@silas/sdk'
-import type { QuietHours } from '../alerts/delivery.ts'
 import type { AlertService } from '../alerts/service.ts'
 import type { ListedLight } from '../assistant/actions.ts'
 import { AutomationEngine } from '../automations/engine.ts'
@@ -22,8 +21,6 @@ import type { Stores } from './storage.ts'
 
 /** What a light's lock rule reads, the same for the owner's actions, Silas's tools and the inbox. */
 export interface LightReads {
-  /** The owner's quiet hours for nudges now. */
-  quietHours: () => Promise<QuietHours | null>
   /** The lights portal's room and zone ids now, or null when it can't list them. */
   rooms: () => Promise<string[] | null>
   /** Its lights, each with what it can show, its name and its room, or null the same way. */
@@ -93,7 +90,6 @@ export function wireAutomations(
     return Array.isArray(choices) ? choices : null
   }
   const lights: LightReads = {
-    quietHours: async () => (await nudgeSettings.get()).quietHours,
     rooms: async () => {
       const choices = await lightsRead('rooms')
       return choices?.map((c) => c.id) ?? null
@@ -138,7 +134,6 @@ export function wireAutomations(
       clearLight: (light) => masters.clearLight(light),
       setBack: (light, minutes) => masters.setBack(light, minutes),
     },
-    quietHours: lights.quietHours,
     // The same read the approval makes.
     lights: lights.lights,
     lock,
