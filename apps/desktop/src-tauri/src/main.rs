@@ -23,6 +23,7 @@ mod finding;
 mod layout;
 mod legacy_home;
 mod log;
+mod motion;
 mod scene;
 mod selftest;
 mod shortcuts;
