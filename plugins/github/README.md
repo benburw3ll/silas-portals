@@ -82,6 +82,13 @@ A move, one at a time and never during a board read:
 
 The master lets Silas call `github.status`, `github.boards` and `github.board` without asking; the two moves ask (Run). It ships no wants, nudges or automations.
 
+### Silas and the boards
+
+- **What Silas reads:** every board (`github_boards`): lanes, milestones in build order with their code, name, issues closed and in all, and what waits on the owner; and one board or one milestone's issues (`github_board`): number, title, open or closed, at most 50. Titles only, never an issue's or a card's body, all marked as outside text (ADR-0059). The reads answer from the portal's tables; only a milestone's issues ask GitHub.
+- **What Silas moves:** a milestone card to another lane or place (`github_moveCard`), an issue to another open milestone or place under its card (`github_moveIssue`), naming only what a read gave it. Because the board it read is outside text, the move waits behind Run (or Confirm in the hub's chat) and nothing reaches GitHub until the owner presses it (ADR-0067 decision 4). The Run's list line is the portal's own, from the stored board: "Move O12 above O9 on alpha's board", "Move #123 to O14". The write then runs as Silas's, and `github_writes` records the door `silas`. A job, a listener, an automation, a nudge or another portal never moves anything: the moves are `automatable: false`, and the portal refuses any call but the owner's press or Silas's tool.
+- **Routing:** the boards' repository short names (the part after the slash, lower case) are the portal's terms, so a message naming a repository brings the portal's tools along (a hint, since the portal reads an outside service). From the tables: no network, no AI.
+- **Not done:** Silas never creates, closes or edits anything on GitHub, ships no nudge or automation about the boards, and nothing here talks first. The AI caps are unchanged: every turn goes through core's AI service as any other.
+
 ## Events
 
 - `github.updated` (retained): the whole snapshot after every look, worked or failed, for the body.

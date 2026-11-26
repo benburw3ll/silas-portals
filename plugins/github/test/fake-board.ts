@@ -369,7 +369,12 @@ function write(method: string, path: string, body: unknown, w: BoardWorld): unkn
   return 404
 }
 
+/** The board's fake GitHub alone: its fetch and the calls it got (core's tests, the evals). */
+export function boardFetch(w = boardWorld()) {
+  return fakeGitHub(w, { route, link, write })
+}
+
 /** The plugin on the board's fake GitHub, its token able to read boards. */
 export function boardHarness(w = boardWorld()) {
-  return harness(fakeGitHub(w, { route, link, write }), w)
+  return harness(boardFetch(w), w)
 }

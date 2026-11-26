@@ -40,9 +40,23 @@ describe('a card move', () => {
     const t = await ready()
     const a = t.action('github.moveCard')
     const input = a.contract.input.parse({ repo: ALPHA, card: 3, lane: 'everyday', after: 1 })
+    // The Run line, from the stored board: O1 is followed by the findings card in Everyday.
     expect(await a.describe?.(input, t.make().ctx)).toBe(
-      `Move O3 to Everyday, after O1 on ${ALPHA}'s board.`,
+      "Move O3 to Everyday, above Findings on alpha's board",
     )
+    const line = async (name: string, more: object) => {
+      const act = t.action(name)
+      return await act.describe?.(act.contract.input.parse({ repo: ALPHA, ...more }), t.make().ctx)
+    }
+    expect(await line('github.moveCard', { card: 2, after: null })).toBe(
+      "Move O2 to the top of Everyday on alpha's board",
+    )
+    expect(await line('github.moveIssue', { issue: 10, milestone: 2 })).toBe('Move #10 to O2')
+    expect(await line('github.moveIssue', { issue: 10, after: 12 })).toBe(
+      'Move #10 below #12 in O1',
+    )
+    expect(await line('github.moveCard', { card: 99, after: null })).toBeNull()
+    expect(await line('github.moveIssue', { issue: 13, milestone: 2 })).toBeNull()
 
     const mark = t.gh.calls.length
     expect(await move(t, 'github.moveCard', { card: 3, lane: 'everyday', after: 1 })).toBe(

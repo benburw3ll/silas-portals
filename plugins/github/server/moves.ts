@@ -463,6 +463,27 @@ export function runIssueMove(
 }
 
 // --- The Run prompt's lines ------------------------------------------------------------------
+// What a held move would do, in the board's words ("Move O12 above O9 on alpha's board"), from
+// the stored board only: one line, no markup, null when the input names something not read.
+
+/** The longest a Run line is: one line, well inside core's limit for a portal's line. */
+const RUN_LINE_CHARS = 160
+/** A name from GitHub or the owner in a line: no control characters, markup or line breaks. */
+const plain = (s: string): string =>
+  s
+    .replace(/[\p{Cc}<>`*]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+const runLine = (s: string): string => {
+  const one = plain(s)
+  return one.length <= RUN_LINE_CHARS ? one : `${one.slice(0, RUN_LINE_CHARS - 1)}…`
+}
+/** A card or milestone by its code ("O12"), else its name cut short. */
+const nameOf = (c: { code: string | null; title: string }): string => {
+  const title = plain(c.title).slice(0, 40)
+  return c.code ?? (title === '' ? 'a milestone' : title)
+}
+const shortName = (repo: string): string => repo.split('/')[1] ?? repo
 
 /** The Run prompt's line for a card move, from the stored board; null when it names nothing read. */
 export const describeCardMove: ActionDescribe<typeof moveCard.input> = async (input, ctx) => {
@@ -471,21 +492,33 @@ export const describeCardMove: ActionDescribe<typeof moveCard.input> = async (in
   const cards = await cardRows(ctx, row.repo)
   const card = cards.find((c) => c.number === input.card)
   if (card === undefined) return null
-  const parts: string[] = []
+  const lanes = lanesOf(row)
+  let target = card.lane
+  let toLane: string | null = null
   if (input.lane !== undefined) {
     const named = input.lane
-    const lane = lanesOf(row).find((l) => l.id === named || same(l.name.trim(), named.trim()))
+    const lane = lanes.find((l) => l.id === named || same(l.name.trim(), named.trim()))
     if (lane === undefined) return null
-    parts.push(`to ${lane.name}`)
+    target = lane.id
+    if (lane.id !== card.lane) toLane = lane.name
   }
-  if (input.after === null) parts.push('first in its lane')
-  else if (input.after !== undefined) {
-    const after = cards.find((c) => c.number === input.after)
-    if (after === undefined) return null
-    parts.push(`after ${cardLabel(after)}`)
+  const laneName = lanes.find((l) => l.id === target)?.name ?? 'its lane'
+  const inLane = cards.filter((c) => c.lane === target && c.number !== card.number)
+  const parts: string[] = []
+  if (input.after === null) {
+    parts.push(`to the top of ${laneName}`)
+  } else {
+    if (toLane !== null) parts.push(`to ${toLane}`)
+    if (input.after !== undefined) {
+      const at = inLane.findIndex((c) => c.number === input.after)
+      const after = inLane[at]
+      if (after === undefined) return null
+      const next = inLane[at + 1]
+      parts.push(next === undefined ? `below ${nameOf(after)}` : `above ${nameOf(next)}`)
+    }
   }
   if (parts.length === 0) return null
-  return `Move ${cardLabel(card)} ${parts.join(', ')} on ${row.repo}'s board.`
+  return runLine(`Move ${nameOf(card)} ${parts.join(', ')} on ${shortName(row.repo)}'s board`)
 }
 
 /** The Run prompt's line for an issue move, from the stored board; null when it names nothing read. */
@@ -498,11 +531,19 @@ export const describeIssueMove: ActionDescribe<typeof moveIssue.input> = async (
   const label = `#${String(issue.number)}`
   if (input.milestone !== undefined) {
     const to = milestonesOfRow(row).find((m) => m.number === input.milestone)
-    return to === undefined ? null : `Move ${label} to ${to.code ?? to.title} on ${row.repo}.`
+    return to === undefined ? null : runLine(`Move ${label} to ${nameOf(to)}`)
   }
   const card = (await cardRows(ctx, row.repo)).find((c) => c.number === issue.card)
   if (card === undefined || input.after === undefined) return null
-  const under = card.code ?? card.title
-  if (input.after === null) return `Move ${label} first in ${under} on ${row.repo}.`
-  return `Move ${label} after #${String(input.after)} in ${under} on ${row.repo}.`
+  const under = nameOf(card)
+  if (input.after === null) return runLine(`Move ${label} to the top of ${under}`)
+  const others = issues.filter((i) => i.card === issue.card && i.number !== issue.number)
+  const at = others.findIndex((i) => i.number === input.after)
+  if (at < 0) return null
+  const next = others[at + 1]
+  return runLine(
+    next === undefined
+      ? `Move ${label} below #${String(input.after)} in ${under}`
+      : `Move ${label} above #${String(next.number)} in ${under}`,
+  )
 }

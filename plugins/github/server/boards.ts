@@ -675,14 +675,15 @@ async function readAll(ctx: PluginContext, http: Fetch): Promise<void> {
   }
 }
 
-/** The boards' repository short names, as hints for routing a message (ADR-0063 decision 2). */
-export const boardTerms: PortalTerms = async (ctx) =>
-  (
-    await ctx.db
-      .select({ repo: boardsTable.repo })
-      .from(boardsTable)
-      .orderBy(asc(boardsTable.position))
-  ).flatMap((r) => {
-    const name = r.repo.split('/')[1]
-    return name === undefined || name === '' ? [] : [name]
-  })
+/**
+ * The boards' repository short names (the part after the slash, lower case, each once), as hints
+ * for routing a message (ADR-0063 decision 2). From the tables: no network, no AI.
+ */
+export const boardTerms: PortalTerms = async (ctx) => {
+  const rows = await ctx.db
+    .select({ repo: boardsTable.repo })
+    .from(boardsTable)
+    .orderBy(asc(boardsTable.position))
+  const names = rows.map((r) => (r.repo.split('/')[1] ?? '').toLowerCase())
+  return [...new Set(names.filter((n) => n !== ''))]
+}
