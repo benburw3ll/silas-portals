@@ -323,10 +323,6 @@ export const TelegramView = z.object({
 export const TelegramPair = z.object({ code: z.string(), expires: z.string() })
 export type TelegramPair = z.output<typeof TelegramPair>
 
-/** What an alert raised in quiet hours does: goes anyway, waits until they end, or is dropped. */
-export const QUIET_MODES = ['send', 'hold', 'drop'] as const
-export type QuietMode = (typeof QUIET_MODES)[number]
-
 /** One alert (GET /v1/alerts, ADR-0015): its switch, options and their JSON Schema. */
 export const AlertView = z.object({
   name: z.string(),
@@ -350,16 +346,13 @@ export const AlertView = z.object({
       .optional(),
   }),
   active: z.number(),
-  /** What it does when raised in quiet hours (#209). */
-  quiet: z.enum(QUIET_MODES),
   /** The owner took it off the Alerts page (#937): it never sends until restored. */
   removed: z.boolean().catch(false),
 })
 export type AlertView = z.output<typeof AlertView>
 
-/** Quiet hours, the most alerts an hour and a failed alert's retry window (#209). */
+/** The most alerts an hour and a failed alert's retry window (#209). */
 export const AlertDelivery = z.object({
-  quietHours: z.object({ start: z.string(), end: z.string() }).nullable(),
   perHour: z.number().nullable(),
   expiryMinutes: z.number(),
 })
@@ -423,7 +416,6 @@ export type NudgeView = z.output<typeof NudgeView>
 
 /** The nudge settings (#145, #490); PATCH /v1/nudges/settings answers them too. */
 export const NudgeSettings = z.object({
-  quietHours: z.object({ start: z.string(), end: z.string() }).nullable(),
   daily: z.number(),
   perPortal: z.number(),
   snoozeMinutes: z.number(),

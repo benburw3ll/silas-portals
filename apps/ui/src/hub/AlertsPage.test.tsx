@@ -21,7 +21,6 @@ const alert = (name: string, title: string, over: object = {}) => ({
   options: {} as Record<string, number | boolean>,
   schema: { properties: {} as Record<string, object> },
   active: 0,
-  quiet: 'hold',
   removed: false,
   ...over,
 })
@@ -42,7 +41,7 @@ function fakeCore(removed: string[] = []) {
     alert('core.automation', 'Automation', { options: {} }),
     alert('core.automationStopped', 'Automation switched off'),
   ].map((a) => ({ ...a, removed: removed.includes(a.name) }))
-  let delivery: Record<string, unknown> = { quietHours: null, perHour: null, expiryMinutes: 30 }
+  let delivery: Record<string, unknown> = { perHour: null, expiryMinutes: 30 }
   const alertPatches: { name: string; body: unknown }[] = []
   const deliveryPatches: unknown[] = []
   /** While set, a refusal waits until the test lets it go. */
@@ -134,42 +133,23 @@ describe('the Alerts page', () => {
     })
   })
 
-  it('sets quiet hours, the hourly limit, the retry and what an alert does in quiet hours (#257)', async () => {
+  it('sets the hourly limit and the retry, with no quiet switch or select (ADR-0066)', async () => {
     const core = show()
-    fireEvent.click(await screen.findByRole('switch', { name: 'Quiet hours' }))
-    await waitFor(() => {
-      expect(core.deliveryPatches).toEqual([{ quietHours: { start: '22:00', end: '07:00' } }])
-    })
-    const to = await screen.findByLabelText('To')
-    fireEvent.change(to, { target: { value: '06:30' } })
-    fireEvent.blur(to)
-    const limit = screen.getByLabelText('Most alerts an hour')
+    const limit = await screen.findByLabelText('Most alerts an hour')
     fireEvent.change(limit, { target: { value: '5' } })
     fireEvent.keyDown(limit, { key: 'Enter' })
     const retry = screen.getByLabelText(/^Retry a failed send for/)
     fireEvent.change(retry, { target: { value: '45' } })
     fireEvent.blur(retry)
     await waitFor(() => {
-      expect(core.deliveryPatches.slice(1)).toEqual([
-        { quietHours: { start: '22:00', end: '06:30' } },
-        { perHour: 5 },
-        { expiryMinutes: 45 },
-      ])
+      expect(core.deliveryPatches).toEqual([{ perHour: 5 }, { expiryMinutes: 45 }])
     })
-    // Your alerts' quiet hours are the owner's automation alert's.
-    const yours = within(screen.getByRole('region', { name: 'Your alerts' }))
-    fireEvent.change(yours.getByLabelText('In quiet hours'), { target: { value: 'send' } })
-    await waitFor(() => {
-      expect(core.alertPatches).toEqual([{ name: 'core.automation', body: { quiet: 'send' } }])
-    })
+    expect(screen.queryByRole('switch', { name: /quiet/i })).toBeNull()
+    expect(screen.queryByLabelText(/quiet/i)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Lights offline' }))
-    fireEvent.change(row('Lights offline').getByLabelText('In quiet hours'), {
-      target: { value: 'drop' },
-    })
-    expect(await row('Lights offline').findByText('Dropped in quiet hours')).toBeTruthy()
-    expect(core.alertPatches.slice(1)).toEqual([
-      { name: 'lights.offline', body: { quiet: 'drop' } },
-    ])
+    expect(row('Lights offline').queryByLabelText(/quiet/i)).toBeNull()
+    expect(screen.getByText(/^Past the hourly limit, the rest go in one summary\.$/)).toBeTruthy()
+    expect(core.alertPatches).toEqual([])
   })
 
   it('puts a refused option back to the saved value and says it was not saved', async () => {
@@ -212,7 +192,9 @@ describe('the Alerts page', () => {
     fireEvent.change(hours, { target: { value: '30' } })
     fireEvent.keyDown(hours, { key: 'Enter' })
     expect(await screen.findByText(/^Not saved: hours/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('switch', { name: 'Quiet hours' }))
+    const limit = screen.getByLabelText('Most alerts an hour')
+    fireEvent.change(limit, { target: { value: '4' } })
+    fireEvent.keyDown(limit, { key: 'Enter' })
     await waitFor(() => {
       expect(core.deliveryPatches).toHaveLength(1)
     })

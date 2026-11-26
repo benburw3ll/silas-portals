@@ -115,7 +115,6 @@ function fakeCore(failing: string | null = null, kept?: string[]) {
         nudge('zorb-jar.noon', 'Jar at noon nudge', 'zorb-jar'),
       ],
       settings: {
-        quietHours: { start: '22:00', end: '07:00' },
         daily: 5,
         perPortal: 2,
         snoozeMinutes: 30,

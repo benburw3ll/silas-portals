@@ -8,16 +8,7 @@ import { useCore } from '@silas/sdk/react'
 import { Chip, Toggle } from '@silas/ui'
 import { useEffect, useState } from 'react'
 import type { z } from 'zod'
-import {
-  AlertDelivery,
-  AlertsView,
-  AlertView,
-  coreKey,
-  Plugins,
-  QUIET_MODES,
-  useCoreGet,
-  type QuietMode,
-} from './api.ts'
+import { AlertDelivery, AlertsView, AlertView, coreKey, Plugins, useCoreGet } from './api.ts'
 import own from './AlertsPage.module.css'
 import rows from './AutomationsPage.module.css'
 import styles from './Hub.module.css'
@@ -26,34 +17,16 @@ import { YourAlerts } from './YourAlerts.tsx'
 
 const ALERTS = '/v1/alerts'
 
-/** The alert every owner-made alert sends through: its quiet mode heads "Your alerts". */
+/** The alert every owner-made alert sends through: its switch heads "Your alerts". */
 const OWNER_ALERT = 'core.automation'
 
 /** How long "Removed …" and its Undo stay, unless another change comes first. */
 const UNDO_MS = 8_000
 
-/** What an alert does in quiet hours, in the owner's words. */
-const QUIET_TEXT: Record<QuietMode, string> = {
-  send: 'Send it anyway',
-  hold: 'Wait until they end',
-  drop: 'Drop it',
-}
-
-/** A row's word when its quiet mode isn't the default, waiting. */
-const QUIET_WORD: Record<QuietMode, string | null> = {
-  send: 'Sends in quiet hours',
-  hold: null,
-  drop: 'Dropped in quiet hours',
-}
-
-/** The quiet hours a switch turns on, until the owner sets their own. */
-const NIGHT = { start: '22:00', end: '07:00' } as const
-
 type Alerts = z.output<typeof AlertsView>
 interface AlertPatch {
   on?: boolean
   options?: Record<string, number | boolean>
-  quiet?: QuietMode
   removed?: boolean
 }
 
@@ -180,15 +153,6 @@ export function AlertsPage() {
       <section aria-label="Your alerts" className={own.section}>
         <div className={own.sectionHead}>
           <h2 className={styles.section}>Your alerts</h2>
-          {ownerAlert !== undefined && (
-            <QuietSelect
-              value={ownerAlert.quiet}
-              disabled={pending}
-              onChange={(quiet) => {
-                change(ownerAlert, { quiet })
-              }}
-            />
-          )}
         </div>
         {ownerAlert?.on === false && (
           <p className={rows.warn}>
@@ -273,37 +237,9 @@ export function AlertsPage() {
   )
 }
 
-/** "In quiet hours": send anyway, wait until they end, or drop. */
-function QuietSelect(props: {
-  value: QuietMode
-  disabled: boolean
-  onChange: (quiet: QuietMode) => void
-}) {
-  return (
-    <label className={`${styles.field} ${own.quiet}`}>
-      In quiet hours
-      <select
-        value={props.value}
-        disabled={props.disabled}
-        onChange={(e) => {
-          const value = e.currentTarget.value
-          const quiet = QUIET_MODES.find((q) => q === value)
-          if (quiet !== undefined) props.onChange(quiet)
-        }}
-      >
-        {QUIET_MODES.map((q) => (
-          <option key={q} value={q}>
-            {QUIET_TEXT[q]}
-          </option>
-        ))}
-      </select>
-    </label>
-  )
-}
-
 /**
  * One portal's alert: its title (the way to open it), one line of what it says, what waits, its
- * quiet word, its switch and its ×. Open, its options and what it does in quiet hours.
+ * switch and its ×. Open, its options.
  */
 function AlertRow(props: {
   a: AlertView
@@ -315,7 +251,6 @@ function AlertRow(props: {
   onChange: (body: AlertPatch) => void
 }) {
   const { a, open } = props
-  const word = QUIET_WORD[a.quiet]
   return (
     <li className={open ? `${rows.row} ${rows.open}` : rows.row}>
       <div
@@ -337,7 +272,6 @@ function AlertRow(props: {
               {a.title}
             </button>
             {a.active > 0 && <Chip tone="warn">{a.active} waiting</Chip>}
-            {word !== null && <span className={rows.meta}>{word}</span>}
           </span>
           <span className={`${rows.summary} ${open ? '' : own.clamp}`}>{a.description}</span>
         </div>
@@ -403,13 +337,6 @@ function AlertRow(props: {
               />
             )
           })}
-          <QuietSelect
-            value={a.quiet}
-            disabled={props.disabled}
-            onChange={(quiet) => {
-              props.onChange({ quiet })
-            }}
-          />
         </div>
       )}
     </li>
@@ -417,9 +344,9 @@ function AlertRow(props: {
 }
 
 /**
- * Delivery, for every alert (#209): whether Telegram can send, quiet hours, the hourly limit and
- * how long a failed send is retried. Each change sends only what PATCH /v1/alerts takes:
- * `quietHours` ({ start, end } or null), `perHour` (a number or null) or `expiryMinutes`.
+ * Delivery, for every alert (#209): whether Telegram can send, the hourly limit and how long a
+ * failed send is retried. Each change sends only what PATCH /v1/alerts takes: `perHour` (a
+ * number or null) or `expiryMinutes`.
  */
 function DeliveryFields(props: {
   telegram: Alerts['telegram']
@@ -429,7 +356,7 @@ function DeliveryFields(props: {
   disabled: boolean
   onSave: (body: object) => void
 }) {
-  const { quietHours, perHour, expiryMinutes } = props.delivery
+  const { perHour, expiryMinutes } = props.delivery
   const { on, chatSet } = props.telegram
   return (
     <section aria-label="Delivery" className={own.strip}>
@@ -448,27 +375,6 @@ function DeliveryFields(props: {
         )}
       </div>
       <div className={own.fields}>
-        <label className={styles.line}>
-          <Toggle
-            checked={quietHours !== null}
-            label="Quiet hours"
-            disabled={props.disabled}
-            onChange={(on) => {
-              props.onSave({ quietHours: on ? NIGHT : null })
-            }}
-          />
-          Quiet hours
-        </label>
-        {quietHours !== null && (
-          <QuietHoursFields
-            key={`${quietHours.start}-${quietHours.end}:${props.tries('quietHours')}`}
-            value={quietHours}
-            disabled={props.disabled}
-            onSave={(q) => {
-              props.onSave({ quietHours: q })
-            }}
-          />
-        )}
         <PerHourField
           key={`${String(perHour)}:${props.tries('perHour')}`}
           value={perHour}
@@ -486,59 +392,8 @@ function DeliveryFields(props: {
           }}
         />
       </div>
-      <p className={styles.hint}>
-        In quiet hours each alert goes anyway, waits until they end or is dropped, as it is set.
-        Past the hourly limit, the rest go in one summary, apart from those set to send anyway.
-      </p>
+      <p className={styles.hint}>Past the hourly limit, the rest go in one summary.</p>
     </section>
-  )
-}
-
-const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
-
-/** Quiet hours' start and end, saved when either field loses focus with a new, whole time. */
-function QuietHoursFields(props: {
-  value: { start: string; end: string }
-  disabled: boolean
-  onSave: (value: { start: string; end: string }) => void
-}) {
-  const [start, setStart] = useState(props.value.start)
-  const [end, setEnd] = useState(props.value.end)
-  const commit = () => {
-    if (!HHMM.test(start) || !HHMM.test(end)) {
-      setStart(props.value.start)
-      setEnd(props.value.end)
-    } else if (start !== props.value.start || end !== props.value.end) {
-      props.onSave({ start, end })
-    }
-  }
-  return (
-    <>
-      <label className={`${styles.field} ${own.time}`}>
-        From
-        <input
-          type="time"
-          value={start}
-          disabled={props.disabled}
-          onChange={(e) => {
-            setStart(e.currentTarget.value)
-          }}
-          onBlur={commit}
-        />
-      </label>
-      <label className={`${styles.field} ${own.time}`}>
-        To
-        <input
-          type="time"
-          value={end}
-          disabled={props.disabled}
-          onChange={(e) => {
-            setEnd(e.currentTarget.value)
-          }}
-          onBlur={commit}
-        />
-      </label>
-    </>
   )
 }
 

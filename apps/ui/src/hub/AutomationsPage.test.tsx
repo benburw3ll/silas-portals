@@ -114,7 +114,7 @@ function fakeCore(
         ...{ voiceStep: false, saying: null, next: null, nextStart: null },
       })
       const settings = {
-        ...{ quietHours: null, daily: 5, perPortal: 2, snoozeMinutes: 30, cueOn: false },
+        ...{ daily: 5, perPortal: 2, snoozeMinutes: 30, cueOn: false },
         ...{ cueAction: 'zorbulon.cue', cueRoom: null, lockAction: 'zorbulon.lock' },
         ...{ unlockAction: 'zorbulon.unlock', unlockAllAction: 'zorbulon.unlockAll' },
         ...{ sayAction: 'zorbulon.say', fadeMinutes: 10, colour: '#ff0000' },

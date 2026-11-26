@@ -21,7 +21,7 @@ Use these words everywhere: issues, PRs, docs, prompts and UI. In code, "plugin"
 - **Portal master:** a portal's charter, in six parts: knows, wants, watches, nudges, may, learns. It isn't a separate AI agent; Silas loads the charters a message or job touches (#142).
 - **Automation:** trigger → conditions → actions, run by core with no AI (#109); portals reach each other only through core (#155).
 - **Silas's rules:** standing instructions in Silas's prompt ("from now on…").
-- **Nudge:** a cue a portal master starts, with a ladder (Telegram, then a light, then a repeat), quiet hours and a daily budget (#145).
+- **Nudge:** a cue a portal master starts, with a ladder (Telegram, then a light, then a repeat) and a daily budget (#145).
 - **Proposal:** a change Silas suggests (an automation, a rule, a goal, a memory). It waits in the inbox for the owner's one-button OK; Silas never changes its own behaviour silently (#148).
 - **Memory:** facts Silas keeps long term, per portal, which the owner can see and edit (#150). "Chat memory" is only the last few turns.
 - **Daily line / daily summary:** a portal's deterministic line for a day / one row a day with every portal's line (#108).

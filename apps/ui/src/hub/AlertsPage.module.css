@@ -26,10 +26,6 @@
   align-items: end;
 }
 
-.time input {
-  width: 112px;
-}
-
 .number input {
   width: 84px;
 }
@@ -58,10 +54,6 @@
 .sectionHead > h2 {
   flex: 1;
   margin-bottom: 9px;
-}
-
-.quiet select {
-  min-width: 180px;
 }
 
 /* One line of what an alert says, until it is opened. */
@@ -107,7 +99,7 @@
   cursor: default;
 }
 
-/* An open row's options and its quiet hours, in one wrapping line. */
+/* An open row's options, in one wrapping line. */
 .options {
   display: flex;
   flex-wrap: wrap;
