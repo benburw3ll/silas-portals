@@ -1,7 +1,8 @@
 // The call audit (ADR-0026, #157): one row per write and per refused call a portal or an
-// automation made to another portal's action, and one per call of core's actions a portal names
-// (ADR-0037), refusals and door calls included. Metadata only, never the input, the output or an
-// error's message, so nothing personal can land here. Rows go after 30 days (`core.auditTrim`).
+// automation made to another portal's action, and one per write and per refusal of core's actions
+// a portal names (ADR-0037, ADR-0068 condition 9), door calls included; a read of those that
+// succeeds leaves none. Metadata only, never the input, the output or an error's message, so
+// nothing personal can land here. Rows go after 30 days (`core.auditTrim`).
 import { and, asc, desc, eq, getTableColumns, gte, inArray, lt, notInArray } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { callAudit } from '../db/schema/core.ts'

@@ -5,6 +5,7 @@
 // hue_kept_lights: saved states a lock's restore gave up on, until put back or a week (#656).
 // hue_themes: the owner's own light themes; hue_effects: running animations (#938).
 // hue_all_off: the lights the all-lights switch turned off, to put back as they were.
+// hue_after_lock: what a rule left for a light a lock holds, given to it when the lock ends (#1257).
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 export const onSince = sqliteTable('hue_onsince', {
@@ -106,6 +107,35 @@ export const lockRooms = sqliteTable('hue_lock_rooms', {
   snapshot: text('snapshot', { mode: 'json' }).$type<Record<string, SnapLight>>().notNull(),
   /** UTC. */
   takenAt: text('taken_at').notNull(),
+})
+
+/**
+ * A state a rule gave a light while a lock held it (ADR-0068 decision 1): only what it asked for,
+ * so it lies over the light's state from before the lock. One colour mode at most.
+ */
+export interface KeptState {
+  on?: boolean
+  bri?: number
+  colormode?: 'xy' | 'ct' | 'hs'
+  xy?: number[]
+  ct?: number
+  hue?: number
+  sat?: number
+}
+
+/**
+ * An automation's change to a light an active lock holds (#1257, ADR-0068 decision 1): not sent
+ * but kept here, one row per light id with the latest state (a later change lies over an earlier
+ * one), and given to the light over its snapshot when the last lock holding it ends. The row goes
+ * with that lock's last rows (`finish` in lock.ts), applied or handed on to `hue_kept_lights`.
+ * Ids, a time and a light's state only.
+ */
+export const afterLock = sqliteTable('hue_after_lock', {
+  /** The bridge's light id. */
+  light: text('light').primaryKey(),
+  state: text('state', { mode: 'json' }).$type<KeptState>().notNull(),
+  /** UTC: when a rule last changed it. */
+  keptAt: text('kept_at').notNull(),
 })
 
 /**

@@ -31,6 +31,16 @@ export const manifest = defineManifest({
     'colour',
     'color',
   ],
+  // Core's owner actions on light rules (ADR-0068 decision 4), which only its body calls, on the
+  // owner's click: check, save, switch and delete a rule whose calls are its own actions, and
+  // list them. Their `may` lives in this master, shipped at auto; Never stops them.
+  uses: [
+    'automations.checkOwn',
+    'automations.saveOwn',
+    'automations.switchOwn',
+    'automations.removeOwn',
+    'automations.ownFor',
+  ],
   // The portal master (ADR-0025): no goals or nudges shipped, and its automations ship off;
   // reads are auto and writes ask, until the owner says otherwise.
   master: defineMaster({}),

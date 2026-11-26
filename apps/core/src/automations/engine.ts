@@ -25,11 +25,22 @@
 // - The run log (`automation_runs`): one row per run, written after it, metadata only. A failed
 //   write is logged and the run's result stands.
 // - The dry run: the same checks and readings as a run, with nothing called, sent or stored.
+//
+// Waits (ADR-0068 decision 5): a run that reaches a `wait` parks in `automation_waits`, at most
+// one per automation, with its cause and the steps done so far, never a payload, an input or a
+// param's value. The tick carries on each whose minutes came; the awaited event (followed like a
+// trigger's topic while a run waits for it) carries it on or stops it. A new run of the same
+// automation ends the parked one; switching it off, changing or removing it ends it too. A run
+// counts once against its hourly limit and cooldown, when it starts; each stretch of actions
+// counts against the global limit when it runs, and every resumed call is checked again. The
+// run-log row is written when the run ends, with the time it started.
 import {
   AutomationSpec,
+  clamp,
   COOLDOWN_SECONDS,
   defineAlert,
   MAX_RUNS_PER_HOUR,
+  MAX_WAIT_MINUTES,
   ownerOf,
   paramValue as paramSchema,
   type AutomationSpec as Spec,
@@ -72,11 +83,13 @@ import {
   type SkipReason,
   type Skips,
   type TriggerKind,
+  type WaitOutcome,
 } from './store.ts'
 import { sunTimesOn } from './sun.ts'
 import { availability, summarize, type Availability } from './summary.ts'
 import {
   conditionsHold,
+  matchHolds,
   nextTime,
   NO_EVENT_YET,
   readCondition,
@@ -98,11 +111,67 @@ export type AutomationNudges = Pick<NudgeEngine, 'startRun' | 'switchedOn'>
  */
 const NUDGE_FAILS: ReadonlySet<string> = new Set(['nudge_off', 'nudge_unknown', 'nudge_failed'])
 
-/** An action as the run log names it: the call's or the nudge's name, or "alert". */
+/** An action as the run log names it: the call's or the nudge's name, "wait" or "alert". */
 const actionName = (a: Spec['actions'][number]): string =>
-  'call' in a ? a.call : 'nudge' in a ? a.nudge.name : 'alert'
+  'call' in a ? a.call : 'nudge' in a ? a.nudge.name : 'wait' in a ? 'wait' : 'alert'
 const HOUR_MS = 3_600_000
 const MINUTE_MS = 60_000
+
+type WaitAction = Extract<Spec['actions'][number], { wait: unknown }>['wait']
+
+/** The wait at `step` of a spec, or undefined when that step isn't one. */
+const waitAt = (spec: Spec, step: number): WaitAction | undefined => {
+  const a = spec.actions[step]
+  return a !== undefined && 'wait' in a ? a.wait : undefined
+}
+
+/**
+ * The actions from `from` to the next wait or the end: what one stretch of a run counts against
+ * the global limit of actions a minute when it runs.
+ */
+function stretch(spec: Spec, from: number): number {
+  let n = 0
+  for (const a of spec.actions.slice(from)) {
+    if ('wait' in a) break
+    n++
+  }
+  return n
+}
+
+/** A run between its start and its run-log row. */
+interface RunState {
+  /** When it started: its run-log row's time. */
+  startedAt: Date
+  trigger: TriggerKind
+  topic: string | null
+  cause: Cause
+  /** The steps done so far, as the run log keeps them. */
+  done: AutomationRunAction[]
+}
+
+/** A run parked at a wait (ADR-0068), as the engine holds its `automation_waits` row. */
+interface Parked {
+  /** Its row's id. */
+  row: number
+  id: string
+  n: number
+  /** The automation row's `updatedAt` when it parked, and (in memory only) its spec and params. */
+  mark: string
+  shape: string
+  step: number
+  /** Epoch ms. */
+  parkedAt: number
+  resumeAt: number
+  /** The awaited topic, aliases resolved; null for a plain wait or once put off. */
+  topic: string | null
+  /** How its wait ends when its turn comes: `event` for one put off by the global limit. */
+  came: 'time' | 'event'
+  run: RunState
+}
+
+/** What a parked run is checked against: its row's spec and params, never stored. */
+const shapeOf = (row: Pick<AutomationRow, 'spec' | 'params'>): string =>
+  JSON.stringify([row.spec, row.params])
 
 /**
  * Tells the owner an automation was switched off for looping (#158), keyed by its id. The text
@@ -171,6 +240,8 @@ export interface DryRun {
     | { at: string; alert: string }
     /** A nudge to start (#525): whether a running portal declares it, and whether it is on. */
     | { at: string; nudge: string; known: boolean; on: boolean }
+    /** A wait (ADR-0068): its minutes, and the topic it waits for and what that event does. */
+    | { at: string; wait: { minutes: number; until?: string; onEvent?: 'continue' | 'stop' } }
   )[]
   verdict: { fires: boolean; reason?: string; warnings: string[] }
 }
@@ -299,6 +370,9 @@ export class AutomationEngine {
   #calls: number[] = []
   #globalWarnAt = -Infinity
   #globalSkipped = 0
+  /** The run parked at a wait, per automation id (ADR-0068): at most one each. */
+  readonly #parked = new Map<string, Parked>()
+  #putOffWarnAt = -Infinity
   readonly #latest = new Map<string, Latest>()
   readonly #triggerSubs = new Map<string, () => void>()
   #latestSub: { topics: string; stop: () => void } | null = null
@@ -343,7 +417,53 @@ export class AutomationEngine {
     })
     await this.#upsertDefaults(this.#now())
     this.#started = true
+    await this.#loadParked()
     await this.reload()
+  }
+
+  /**
+   * The runs parked before a restart (ADR-0068). The next reload keeps each whose automation is
+   * still on and unchanged and ends the rest; one whose time passed carries on at the first tick.
+   * An event that came while core was down is missed. A failed read leaves them in the table for
+   * the next start.
+   */
+  async #loadParked(): Promise<void> {
+    let waits
+    let rows
+    try {
+      ;[waits, rows] = await Promise.all([this.#store.waits(), this.#store.list()])
+    } catch (err) {
+      this.#log.warn({ error: (err as Error).name }, "couldn't read the parked automation runs")
+      return
+    }
+    const byN = new Map(rows.map((r) => [r.n, r]))
+    for (const w of waits) {
+      const row = byN.get(w.automation)
+      if (row === undefined || this.#parked.has(row.id)) {
+        // Its automation is gone (or a second row slipped in): nothing to carry on or log.
+        await this.#unpark(w.id, String(w.automation))
+        continue
+      }
+      this.#parked.set(row.id, {
+        row: w.id,
+        id: row.id,
+        n: row.n,
+        mark: w.automationAt,
+        shape: shapeOf(row),
+        step: w.step,
+        parkedAt: w.parkedAt,
+        resumeAt: w.resumeAt,
+        topic: w.topic,
+        came: 'time',
+        run: {
+          startedAt: w.startedAt,
+          trigger: w.trigger,
+          topic: w.triggerTopic,
+          cause: w.cause,
+          done: w.done,
+        },
+      })
+    }
   }
 
   /**
@@ -447,7 +567,8 @@ export class AutomationEngine {
   async reload(now = this.#now()): Promise<void> {
     if (!this.#started) return
     const live = new Map<string, Live>()
-    for (const row of await this.#store.list()) {
+    const rows = await this.#store.list()
+    for (const row of rows) {
       if (!row.on || row.gone) {
         this.#warned.delete(row.id)
         continue
@@ -478,7 +599,35 @@ export class AutomationEngine {
       this.#covered.set(id, Math.min(since, now.getTime()))
     }
     this.#seeded = true
+    this.#sweepParked(new Map(rows.map((r) => [r.id, r])), now)
     this.#follow()
+  }
+
+  /**
+   * Ends each parked run whose automation can't carry it on any more (ADR-0068): removed, off,
+   * gone, unable to run here, or changed since it parked (its row's time, or its spec and params),
+   * or whose step is no longer a wait. A removed automation's run gets no run-log row.
+   */
+  #sweepParked(rows: ReadonlyMap<string, AutomationRow>, now: Date): void {
+    for (const p of [...this.#parked.values()]) {
+      const row = rows.get(p.id)
+      const live = this.#live.get(p.id)
+      const wait = live === undefined ? undefined : waitAt(live.spec, p.step)
+      if (row !== undefined && live !== undefined && wait !== undefined && this.#same(p, row)) {
+        // The topic is the spec's, resolved again; one put off waits for nothing.
+        if (p.topic !== null) {
+          p.topic = wait.until === undefined ? null : this.#registry.resolveTopic(wait.until.event)
+        }
+        continue
+      }
+      this.#parked.delete(p.id)
+      this.#track(this.#finish(p, 'ended', now, row !== undefined), p.id)
+    }
+  }
+
+  /** Whether the automation is as it was when the run parked. */
+  #same(p: Parked, row: AutomationRow): boolean {
+    return row.updatedAt === p.mark && shapeOf(row) === p.shape
   }
 
   /**
@@ -534,6 +683,8 @@ export class AutomationEngine {
       }
     }
     for (const topic of triggers) reads.add(topic)
+    // A parked run's awaited topic is delivered like a trigger's while it waits (ADR-0068).
+    for (const p of this.#parked.values()) if (p.topic !== null) triggers.add(p.topic)
     for (const [topic, stop] of this.#triggerSubs) {
       if (triggers.has(topic)) continue
       stop()
@@ -570,14 +721,37 @@ export class AutomationEngine {
     this.#latestSub = { topics: key, stop: this.#bus.subscribe([...reads], keep) }
   }
 
-  /** An event one of the runnable automations triggers on. */
+  /**
+   * An event one of the runnable automations triggers on, or a parked run waits for. Triggers
+   * come first, so a new run ends its automation's parked one before that one could hear it.
+   */
   #onEvent(event: BusEvent): void {
+    const now = this.#now()
     for (const live of this.#live.values()) {
       const t = live.spec.trigger
       const hit =
         ('event' in t && this.#registry.resolveTopic(t.event) === event.topic) ||
         ('answer' in t && event.topic === ALERT_ANSWERED.topic && answers(t.answer, event.payload))
-      if (hit) this.#fire(live, this.#now(), event)
+      if (hit) this.#fire(live, now, event)
+    }
+    for (const p of [...this.#parked.values()]) {
+      if (p.topic !== event.topic) continue
+      const live = this.#live.get(p.id)
+      const wait = live === undefined ? undefined : waitAt(live.spec, p.step)
+      const until = wait?.until
+      if (live === undefined || wait === undefined || until === undefined) continue
+      // The event counts when its payload fits its contract and every match holds.
+      const contract = this.targets.event(until.event)
+      if (contract?.payload.safeParse(event.payload).success !== true) continue
+      const matches = until.payload ?? []
+      if (!matches.every((m) => matchHolds(m, event.payload, live.values))) continue
+      if (wait.onEvent === 'stop') {
+        this.#parked.delete(p.id)
+        this.#follow()
+        this.#track(this.#finish(p, 'stopped', now, true), p.id)
+      } else {
+        this.#resume(p, 'event', now)
+      }
     }
   }
 
@@ -589,6 +763,10 @@ export class AutomationEngine {
     if (!this.#started || this.#stop.signal.aborted) return
     await this.flushSkips(now)
     await this.reload(now)
+    // Parked runs whose minutes came (or that were put off) carry on before new runs start.
+    for (const p of [...this.#parked.values()]) {
+      if (p.resumeAt <= now.getTime()) this.#resume(p, p.came, now)
+    }
     const { timeZone, location } = this.#profile()
     for (const live of this.#live.values()) {
       const covered = this.#covered.get(live.row.id)
@@ -657,7 +835,8 @@ export class AutomationEngine {
       this.#skip(id, 'hourly', now)
       return
     }
-    const n = live.spec.actions.length
+    // Only the actions before the first wait run now; the rest count when they run (ADR-0068).
+    const n = stretch(live.spec, 0)
     if (limits.callsThisMinute + n > MAX_CALLS_PER_MINUTE) {
       this.#globalSkipped++
       if (now.getTime() - this.#globalWarnAt >= MINUTE_MS) {
@@ -676,12 +855,180 @@ export class AutomationEngine {
     this.#recentRuns(id, now).push(now.getTime())
     for (let i = 0; i < n; i++) this.#calls.push(now.getTime())
     this.#running.add(id)
+    // One parked run per automation: the new run ends the one parked (ADR-0068), before it starts.
+    const replaced = this.#parked.get(id)
+    if (replaced !== undefined) {
+      this.#parked.delete(id)
+      this.#follow()
+    }
     this.#track(
-      this.#run(live, now, cause, { trigger, topic: event?.topic ?? null }).finally(() => {
-        this.#running.delete(id)
-      }),
+      this.#run(live, now, cause, { trigger, topic: event?.topic ?? null }, replaced).finally(
+        () => {
+          this.#running.delete(id)
+        },
+      ),
       id,
     )
+  }
+
+  /**
+   * A parked run's turn (ADR-0068): its minutes came, or its event did with `continue`. It
+   * carries on with the next action when its automation is still as it parked, else it ends. A
+   * stretch that would pass the global limit of actions a minute is put off to the next tick, so
+   * a wait lifts no limit and "then off" still happens, late.
+   */
+  #resume(p: Parked, how: 'time' | 'event', now: Date): void {
+    const live = this.#live.get(p.id)
+    if (live === undefined || waitAt(live.spec, p.step) === undefined || !this.#same(p, live.row)) {
+      this.#parked.delete(p.id)
+      this.#follow()
+      this.#track(this.#finish(p, 'ended', now, true), p.id)
+      return
+    }
+    // A run of it is going (it can't be, while one is parked): the next tick tries again.
+    if (this.#running.has(p.id)) return
+    const n = stretch(live.spec, p.step + 1)
+    const calls = this.#calls.filter((ms) => ms > now.getTime() - MINUTE_MS).length
+    if (calls + n > MAX_CALLS_PER_MINUTE) {
+      p.came = how
+      p.resumeAt = now.getTime()
+      if (p.topic !== null) {
+        p.topic = null
+        this.#follow()
+      }
+      if (now.getTime() - this.#putOffWarnAt >= MINUTE_MS) {
+        this.#putOffWarnAt = now.getTime()
+        this.#log.warn(
+          { automation: p.id, max: MAX_CALLS_PER_MINUTE },
+          'automations over their limit of actions a minute; a parked run waits for the next tick',
+        )
+      }
+      this.#track(this.#putOff(p), p.id)
+      return
+    }
+    this.#parked.delete(p.id)
+    this.#follow()
+    within(this.#calls, now, MINUTE_MS)
+    for (let i = 0; i < n; i++) this.#calls.push(now.getTime())
+    this.#running.add(p.id)
+    this.#track(
+      this.#carryOn(live, p, how, now).finally(() => {
+        this.#running.delete(p.id)
+      }),
+      p.id,
+    )
+  }
+
+  /** Writes a put-off resume time; a failure is logged, and a restart resumes it at its own. */
+  async #putOff(p: Parked): Promise<void> {
+    try {
+      await this.#store.putOff(p.row, p.resumeAt)
+    } catch (err) {
+      this.#log.warn(
+        { automation: p.id, error: (err as Error).name },
+        "couldn't put off a parked automation run",
+      )
+    }
+  }
+
+  /** Drops a parked run's row; a failure is logged, and the next start ends or resumes it. */
+  async #unpark(row: number, id: string): Promise<void> {
+    try {
+      await this.#store.unpark(row)
+    } catch (err) {
+      this.#log.warn(
+        { automation: id, error: (err as Error).name },
+        "couldn't drop a parked automation run",
+      )
+    }
+  }
+
+  /** A parked run carries on: its wait ends as `how`, then the actions after it run. */
+  async #carryOn(live: Live, p: Parked, how: WaitOutcome, now: Date): Promise<void> {
+    await this.#unpark(p.row, p.id)
+    p.run.done.push({ name: 'wait', outcome: how, ms: Math.max(0, now.getTime() - p.parkedAt) })
+    await this.#steps(live, p.run, p.step + 1, now)
+  }
+
+  /**
+   * A parked run ends at its wait (`stopped` by its event, or `ended`): its row goes, and its
+   * run-log row is written with the time it started and outcome `done`, since nothing failed. An
+   * automation that was removed gets none.
+   */
+  async #finish(p: Parked, how: 'stopped' | 'ended', now: Date, log: boolean): Promise<void> {
+    await this.#unpark(p.row, p.id)
+    p.run.done.push({ name: 'wait', outcome: how, ms: Math.max(0, now.getTime() - p.parkedAt) })
+    this.#log.info(
+      { automation: p.id, step: p.step, wait: how, actions: p.run.done.length },
+      'automation run ended at its wait',
+    )
+    if (!log) return
+    await this.#logRun(p.id, p.n, {
+      at: p.run.startedAt.toISOString(),
+      trigger: p.run.trigger,
+      topic: p.run.topic,
+      causeId: p.run.cause.origin,
+      depth: p.run.cause.depth,
+      outcome: 'done',
+      actions: p.run.done,
+    })
+  }
+
+  /**
+   * Parks a run at the wait at `step`: one row with its cause and its steps so far, never a
+   * payload, an input or a param's value. Answers false when the row couldn't be written.
+   */
+  async #park(
+    live: Live,
+    run: RunState,
+    step: number,
+    wait: WaitAction,
+    now: Date,
+  ): Promise<boolean> {
+    const { id, n } = live.row
+    const minutes = clamp(Math.trunc(wait.minutes), 1, MAX_WAIT_MINUTES)
+    const topic = wait.until === undefined ? null : this.#registry.resolveTopic(wait.until.event)
+    const parked: Omit<Parked, 'row'> = {
+      id,
+      n,
+      mark: live.row.updatedAt,
+      shape: shapeOf(live.row),
+      step,
+      parkedAt: now.getTime(),
+      resumeAt: now.getTime() + minutes * MINUTE_MS,
+      topic,
+      came: 'time',
+      run,
+    }
+    let row: number
+    try {
+      row = await this.#store.park({
+        automation: n,
+        automationAt: parked.mark,
+        step,
+        parkedAt: parked.parkedAt,
+        resumeAt: parked.resumeAt,
+        topic,
+        startedAt: run.startedAt,
+        trigger: run.trigger,
+        triggerTopic: run.topic,
+        cause: run.cause,
+        done: run.done,
+      })
+    } catch (err) {
+      this.#log.warn(
+        { automation: id, step, error: (err as Error).name },
+        "couldn't park an automation run; the run stops",
+      )
+      return false
+    }
+    this.#parked.set(id, { ...parked, row })
+    this.#follow()
+    this.#log.info(
+      { automation: id, step, minutes, until: topic !== null },
+      'automation run parked',
+    )
+    return true
   }
 
   /** Keeps a run's promise for idle(), and keeps a bug from becoming an unhandled rejection. */
@@ -827,6 +1174,13 @@ export class AutomationEngine {
       this.#switching.delete(id)
     }
     this.#live.delete(id)
+    // Switched off: its parked run ends too (ADR-0068).
+    const parked = this.#parked.get(id)
+    if (parked !== undefined) {
+      this.#parked.delete(id)
+      this.#follow()
+      await this.#finish(parked, 'ended', now, true)
+    }
     if (!off) return
     this.#log.warn(
       { automation: id, stops, strikes: LOOP_STRIKES },
@@ -857,17 +1211,18 @@ export class AutomationEngine {
   }
 
   /**
-   * Runs the actions in order, stopping at the first that fails, then writes its run-log row.
-   * Never throws.
+   * Starts a run: ends the parked run it replaces first (ADR-0068), notes the run, then runs its
+   * actions from the first. Never throws.
    */
   async #run(
     live: Live,
     now: Date,
     cause: Cause,
     at: { trigger: TriggerKind; topic: string | null },
+    replaced?: Parked,
   ): Promise<void> {
     const { id } = live.row
-    const t0 = performance.now()
+    if (replaced !== undefined) await this.#finish(replaced, 'ended', now, true)
     try {
       await this.#store.fired(id, now)
     } catch (err) {
@@ -877,13 +1232,32 @@ export class AutomationEngine {
         "couldn't note an automation's run",
       )
     }
-    const done: AutomationRunAction[] = []
+    const run: RunState = { startedAt: now, trigger: at.trigger, topic: at.topic, cause, done: [] }
+    await this.#steps(live, run, 0, now)
+  }
+
+  /**
+   * Runs the actions from `from` in order, stopping at the first that fails, then writes the
+   * run-log row, with the time the run started. A wait parks the run instead, and the row waits
+   * for its end (ADR-0068). Every call is checked again here, with the params as they are now.
+   */
+  async #steps(live: Live, run: RunState, from: number, now: Date): Promise<void> {
+    const { id } = live.row
+    const { cause, done } = run
+    const t0 = performance.now()
     let outcome: RunOutcome = 'done'
     for (const [i, action] of live.spec.actions.entries()) {
+      if (i < from) continue
       const a0 = performance.now()
       const ms = () => Math.round(performance.now() - a0)
       if (this.#stop.signal.aborted) {
         done.push({ name: actionName(action), outcome: 'aborted', ms: 0 })
+        outcome = 'failed'
+        break
+      }
+      if ('wait' in action) {
+        if (await this.#park(live, run, i, action.wait, now)) return
+        done.push({ name: 'wait', outcome: 'park_failed', ms: 0 })
         outcome = 'failed'
         break
       }
@@ -947,7 +1321,7 @@ export class AutomationEngine {
     this.#log.info(
       {
         automation: id,
-        trigger: at.trigger,
+        trigger: run.trigger,
         outcome,
         actions: done.length,
         depth: cause.depth,
@@ -957,9 +1331,9 @@ export class AutomationEngine {
     )
     // After the run, so a failed write can't undo what it did.
     await this.#logRun(id, live.row.n, {
-      at: now.toISOString(),
-      trigger: at.trigger,
-      topic: at.topic,
+      at: run.startedAt.toISOString(),
+      trigger: run.trigger,
+      topic: run.topic,
       causeId: cause.origin,
       depth: cause.depth,
       outcome,
@@ -1112,6 +1486,17 @@ export class AutomationEngine {
     const actions: DryRun['actions'] = spec.actions.map((a, i) => {
       const where = `actions.${String(i)}`
       if ('alert' in a) return { at: where, alert: a.alert.text }
+      if ('wait' in a) {
+        const { minutes, until, onEvent } = a.wait
+        return {
+          at: where,
+          wait: {
+            minutes,
+            ...(until === undefined ? {} : { until: this.#registry.resolveTopic(until.event) }),
+            ...(onEvent === undefined ? {} : { onEvent }),
+          },
+        }
+      }
       if ('nudge' in a) {
         const { name } = a.nudge
         const known = this.targets.nudge(name) !== undefined
@@ -1141,7 +1526,7 @@ export class AutomationEngine {
     // each entry's `at` keeps its place in the spec.
     const falseAt = conditions.findIndex((c) => !c.holds)
     const why = conditions[falseAt]?.why
-    const n = spec.actions.length
+    const n = stretch(spec, 0)
     reason ??=
       problems[0] !== undefined
         ? `it can't run here: ${problems[0]}`

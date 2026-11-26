@@ -129,6 +129,13 @@ export interface PluginContext {
    * data in its tables, ctx.blobs and ctx.secrets.
    */
   readonly dataHome: string | null
+  /**
+   * The id of the automation whose run made this call (ADR-0068 decision 2), or null for every
+   * other call: a door, Silas, a job, a listener, a nudge and another portal's `ctx.call`, also
+   * inside an automation's chain. Core sets it; a portal reads it to tell a rule's change from
+   * the owner's own.
+   */
+  readonly automation: string | null
 }
 
 export type ActionContext = PluginContext

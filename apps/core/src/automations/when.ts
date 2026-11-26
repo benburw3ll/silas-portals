@@ -170,6 +170,16 @@ export function readCondition(c: AutomationCondition, s: Situation): Reading {
   return { holds: up === (c.sun === 'up'), value: up ? 'up' : 'down' }
 }
 
+/**
+ * Whether a wait's match (ADR-0068) holds on the awaited event's payload: read like a `latest`
+ * condition, with the params as they apply now.
+ */
+export const matchHolds = (
+  m: { path: string; op: string; value: unknown },
+  payload: unknown,
+  values: Record<string, unknown>,
+): boolean => compare(m.op, at(payload, m.path), resolve(m.value, values))
+
 /** Whether every condition holds now. */
 export const conditionsHold = (spec: AutomationSpec, s: Situation): boolean =>
   spec.conditions.every((c) => readCondition(c, s).holds)
