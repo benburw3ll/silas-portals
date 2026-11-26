@@ -169,6 +169,11 @@ export const Light = z.object({
   hue: z.number().nullable(),
   sat: z.number().nullable(),
   ctNow: z.number().nullable(),
+  /**
+   * What holds it now (ADR-0068): `game` while an active Red Light lock holds it, null when
+   * nothing does. A rule's change to a held light waits for the hold to end (#1257).
+   */
+  heldBy: z.enum(['game']).nullable().default(null),
 })
 export type Light = z.output<typeof Light>
 

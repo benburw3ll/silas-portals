@@ -23,6 +23,13 @@
 // shows it back, or changed since (then it is left as it is). A new lock takes a kept state as
 // its original and the row goes (the lock's snapshot owes it now). A row ends after a week, so a
 // lamp that never returns leaves nothing behind. Nothing else writes from it.
+// After the lock (#1257, ADR-0068 decision 1 and condition 7): `gate` is the one door every
+// light-changing action's writes go through. The owner's own change (`ctx.automation` null: the
+// body, Silas, a door) passes as it is, and the game sets it back as above. An automation's write
+// to a light an active lock holds is not sent: its state lies over any kept before in
+// `hue_after_lock`, and the call answers as done. The light shows the lock meanwhile, so the poll
+// sees no change and counts none. When the last lock holding it ends, the restore gives it its
+// snapshot with that state over it; the row goes with that lock's last rows.
 // Logs and events carry room ids, light counts and times only: never names, keys or snapshots.
 import { createHash } from 'node:crypto'
 import { ActionError, clamp, type PluginContext } from '@silas/sdk'
@@ -32,7 +39,16 @@ import { lockChanged } from '../contract.ts'
 import type { HueBridge, LightState } from './bridge.ts'
 import { kindOf, type Groups, type Lights } from './model.ts'
 import { xyFor } from './paint.ts'
-import { holds, keptLights, lockRooms, locks, type SnapLight } from './schema.ts'
+import {
+  afterLock,
+  holds,
+  keptLights,
+  lockRooms,
+  locks,
+  type KeptState,
+  type SnapLight,
+} from './schema.ts'
+import { lightPut, type Put } from './send.ts'
 
 /** A lock nobody ends ends by itself after this long: the net for a caller that never unlocks. */
 const LOCK_MAX_MS = 20 * 3_600_000
@@ -225,6 +241,105 @@ export function restoreBody(s: SnapLight): Record<string, unknown> {
   }
   body.transitiontime = RESTORE_TT
   return body
+}
+
+/** A number the bridge can take, or undefined. */
+const numberIn = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+
+/**
+ * The state a write gives a light (#1257): on or off, a brightness, and one colour (xy, then a
+ * white, then hue and saturation, as the bridge ranks them). Undefined for a write that gives no
+ * state (an effect, an alert, a transition alone): nothing is kept for it.
+ */
+function keptOf(body: Readonly<Record<string, unknown>>): KeptState | undefined {
+  const out: KeptState = {}
+  if (typeof body.on === 'boolean') out.on = body.on
+  const bri = numberIn(body.bri)
+  if (bri !== undefined) out.bri = clampRound(bri, 1, 254)
+  const [x, y, ...more] = Array.isArray(body.xy) ? (body.xy as unknown[]).map(numberIn) : []
+  const ct = numberIn(body.ct)
+  const hue = numberIn(body.hue)
+  const sat = numberIn(body.sat)
+  if (x !== undefined && y !== undefined && more.length === 0) {
+    out.colormode = 'xy'
+    out.xy = [clamp(x, 0, 1), clamp(y, 0, 1)]
+  } else if (ct !== undefined) {
+    out.colormode = 'ct'
+    out.ct = clampRound(ct, 153, 500)
+  } else if (hue !== undefined || sat !== undefined) {
+    out.colormode = 'hs'
+    if (hue !== undefined) out.hue = clampRound(hue, 0, 65535)
+    if (sat !== undefined) out.sat = clampRound(sat, 0, 254)
+  }
+  return Object.keys(out).length === 0 ? undefined : out
+}
+
+/**
+ * A later kept state over an earlier one: what the light would show had both been sent. A hue
+ * or a saturation alone keeps the other from an earlier hue and saturation.
+ */
+function overKept(was: KeptState, next: KeptState): KeptState {
+  const out: KeptState = {}
+  const on = next.on ?? was.on
+  if (on !== undefined) out.on = on
+  const bri = next.bri ?? was.bri
+  if (bri !== undefined) out.bri = bri
+  const c = next.colormode === undefined ? was : next
+  if (c.colormode === undefined) return out
+  out.colormode = c.colormode
+  if (c.colormode === 'xy' && c.xy !== undefined) out.xy = c.xy
+  else if (c.colormode === 'ct' && c.ct !== undefined) out.ct = c.ct
+  else if (c.colormode === 'hs') {
+    const same = was.colormode === 'hs'
+    const hue = c.hue ?? (same ? was.hue : undefined)
+    const sat = c.sat ?? (same ? was.sat : undefined)
+    if (hue !== undefined) out.hue = hue
+    if (sat !== undefined) out.sat = sat
+  }
+  return out
+}
+
+/** A light's state from before its lock with a rule's kept state over it: what it goes back to. */
+function withKept(snap: SnapLight, kept: KeptState | undefined): SnapLight {
+  if (kept === undefined) return snap
+  const out: SnapLight = { ...snap, on: kept.on ?? snap.on }
+  if (kept.bri !== undefined) out.bri = kept.bri
+  if (kept.colormode === 'xy' && kept.xy !== undefined) {
+    out.colormode = 'xy'
+    out.xy = kept.xy
+  } else if (kept.colormode === 'ct' && kept.ct !== undefined) {
+    out.colormode = 'ct'
+    out.ct = kept.ct
+  } else if (kept.colormode === 'hs') {
+    out.colormode = 'hs'
+    out.hue = kept.hue ?? snap.hue ?? 0
+    out.sat = kept.sat ?? snap.sat ?? 254
+  }
+  return out
+}
+
+/** A kept state as stored, or undefined when it doesn't read. */
+function keptRowOf(row: typeof afterLock.$inferSelect): KeptState | undefined {
+  const raw: unknown = row.state
+  if (!LIGHT_ID.test(row.light) || raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined
+  }
+  return keptOf(raw as Record<string, unknown>)
+}
+
+const LIGHT_PUT = /^\/lights\/(\d{1,4})\/state$/
+const GROUP_PUT = /^\/groups\/(\d{1,4})\/action$/
+/** A scene's light state sent to a free light, in the bridge's tenths of a second. */
+const SCENE_TT = 4
+
+/** What `gate` lets through. */
+export interface Gated {
+  /** The writes to send now. */
+  send: Put[]
+  /** The lights whose change waits for their lock. */
+  kept: ReadonlySet<string>
+  /** True when `send` is the writes as given: nothing waits and no room was split. */
+  whole: boolean
 }
 
 /** A light write; false when the bridge refused it or didn't answer. */
@@ -480,6 +595,8 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
    * The lock never wrote a white-only light that was off, so a restore doesn't either.
    * A light another active lock holds is left out (that lock puts it back from its own copy),
    * and so is one an earlier scope sent back in this same pass (`sentNow`): it goes back once.
+   * A light a rule changed while it was held (#1257) goes to its snapshot with that kept state
+   * over it (`kept`), and is sent even where the lock never wrote it.
    * Answers the lights sent back and those still waiting (sent now, failed, or unreachable).
    */
   async function restoreRoom(
@@ -490,6 +607,7 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
     lights: Lights,
     heldElsewhere: (id: string) => boolean,
     sentNow: Set<string>,
+    kept: ReadonlyMap<string, KeptState>,
   ): Promise<{ sent: number; waiting: number }> {
     const snapshot = snapshotOf(roomRow)
     const colour = rows.length > 0 ? oldest(rows).colour : '#ff0000'
@@ -501,13 +619,14 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
     for (const [id, snap] of Object.entries(snapshot)) {
       const light = lights[id]
       if (light === undefined || heldElsewhere(id) || sentNow.has(id)) continue
-      if (restored(light.state, snap)) continue
+      const goal = withKept(snap, kept.get(id))
+      if (restored(light.state, goal)) continue
       const t = targetOf(snap, light, colour)
-      if (t.kind === 'none') continue
+      if (t.kind === 'none' && !kept.has(id)) continue
       if (before !== undefined && !before.failed.has(id) && !shows(light.state, t)) continue
       waiting++
       const was = before?.failed.get(id) ?? snapOf(light.state)
-      if (light.state.reachable !== false && (await put(bridge, id, restoreBody(snap)))) {
+      if (light.state.reachable !== false && (await put(bridge, id, restoreBody(goal)))) {
         sent++
         sentNow.add(id)
         sentTo.set(id, was)
@@ -524,6 +643,8 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
    * go without it. A light kept already keeps its older saved state but takes this last reading
    * and a new end: its old reading may be another lock's colour since shown on it, which would
    * read as a change by hand and drop the row.
+   * A rule's kept state (#1257) goes in the same batch for each of the room's lights no other
+   * lock's snapshot holds: this was its last lock, so it was applied or handed on above.
    */
   async function finish(
     ctx: PluginContext,
@@ -539,9 +660,18 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
       keptAt: iso(now),
       until: iso(now + KEEP_MS),
     }))
+    const scopes = await ctx.db.select().from(lockRooms)
+    const others = scopes.filter((r) => r.room !== room).map(snapshotOf)
+    const own = scopes.find((r) => r.room === room)
+    const lastLock = Object.keys(own === undefined ? {} : snapshotOf(own)).filter(
+      (id) => !others.some((s) => has(s, id)),
+    )
     const [gone] = await ctx.db.batch([
       ctx.db.delete(lockRooms).where(eq(lockRooms.room, room)).returning({ room: lockRooms.room }),
       ctx.db.delete(locks).where(and(eq(locks.room, room), eq(locks.state, 'restoring'))),
+      ...(lastLock.length === 0
+        ? []
+        : [ctx.db.delete(afterLock).where(inArray(afterLock.light, lastLock))]),
       ...(kept.length === 0
         ? []
         : [
@@ -654,6 +784,19 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
     return sent > 0
   }
 
+  /**
+   * The rules' kept states (#1257), by light. One that doesn't read is left out, so its light
+   * goes back to its snapshot; the row goes with its lock as any does.
+   */
+  async function keptNow(ctx: PluginContext): Promise<Map<string, KeptState>> {
+    const out = new Map<string, KeptState>()
+    for (const row of await ctx.db.select().from(afterLock)) {
+      const st = keptRowOf(row)
+      if (st !== undefined) out.set(row.light, st)
+    }
+    return out
+  }
+
   /** Sends each restoring room its snapshot once, now; the poll does the rest. */
   async function restoreNow(ctx: PluginContext, rooms: readonly string[]): Promise<number> {
     try {
@@ -663,6 +806,7 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
       const rows = await ctx.db.select().from(locks)
       const roomRows = await ctx.db.select().from(lockRooms)
       const holding = holdingOf(roomRows, rows)
+      const kept = await keptNow(ctx)
       const sentNow = new Set<string>()
       let sent = 0
       for (const rr of roomRows) {
@@ -670,7 +814,7 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
         const mine = rows.filter((r) => r.room === rr.room)
         if (mine.some((r) => r.state !== 'restoring')) continue
         const others = (id: string) => holding.heldElsewhere(rr.room, id)
-        sent += (await restoreRoom(ctx, bridge, rr, mine, lights, others, sentNow)).sent
+        sent += (await restoreRoom(ctx, bridge, rr, mine, lights, others, sentNow, kept)).sent
       }
       return sent
     } catch (err) {
@@ -698,8 +842,114 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
       held.some((h) => h.room === id || lights.some((l) => has(h.snapshot, l)))
   }
 
+  /**
+   * Send or keep (#1257, ADR-0068 decision 1 and condition 7): the one door every light-changing
+   * action's writes go through, before any is sent. The owner's own call (`ctx.automation` null)
+   * passes as it is. For an automation's call, each write to a light an active lock holds is held
+   * back and its state lies over that light's kept one; a room's write that touches a held light
+   * goes to its free lights one by one; a scene's, from the scene's light states, or to none of
+   * the room when those don't read (a held light is never written). It runs as a lock step, so no
+   * lock starts or ends between the reading and the kept row. Answers what to send now.
+   */
+  function gate(ctx: PluginContext, bridge: HueBridge, puts: readonly Put[]): Promise<Gated> {
+    const all: Gated = { send: [...puts], kept: new Set(), whole: true }
+    if (ctx.automation === null) return Promise.resolve(all)
+    return serial(async (): Promise<Gated> => {
+      const held = holdingOf(
+        await ctx.db.select().from(lockRooms),
+        await ctx.db.select().from(locks),
+      ).held()
+      if (held.size === 0) return all
+      const send: Put[] = []
+      const keep = new Map<string, KeptState>()
+      // Whether any write met a held light: else the writes go as given.
+      let met = false
+      const hold = (id: string, body: Readonly<Record<string, unknown>>) => {
+        met = true
+        const st = keptOf(body)
+        const had = keep.get(id)
+        if (st !== undefined) keep.set(id, had === undefined ? st : overKept(had, st))
+      }
+      let groups: Groups | undefined
+      let lights: Lights | undefined
+      let scenesUnread = 0
+      for (const p of puts) {
+        const lightId = LIGHT_PUT.exec(p.path)?.[1]
+        if (lightId !== undefined) {
+          if (held.has(lightId)) hold(lightId, p.body)
+          else send.push(p)
+          continue
+        }
+        const group = GROUP_PUT.exec(p.path)?.[1]
+        if (group === undefined) {
+          send.push(p)
+          continue
+        }
+        const ids =
+          group === '0'
+            ? Object.keys((lights ??= await bridge.lights())).filter((id) => LIGHT_ID.test(id))
+            : ((groups ??= await bridge.groups())[group]?.lights ?? [])
+        if (!ids.some((id) => held.has(id))) {
+          send.push(p)
+          continue
+        }
+        met = true
+        const { scene, ...body } = p.body
+        if (scene === undefined) {
+          for (const id of ids) {
+            if (held.has(id)) hold(id, body)
+            else send.push(lightPut(id, body))
+          }
+          continue
+        }
+        const states =
+          typeof scene === 'string' ? (await bridge.scene(scene))?.lightstates : undefined
+        if (states === undefined) {
+          scenesUnread++
+          continue
+        }
+        for (const [id, st] of Object.entries(states)) {
+          if (!LIGHT_ID.test(id)) continue
+          const look: Record<string, unknown> = {}
+          for (const k of ['on', 'bri', 'xy', 'ct', 'hue', 'sat'] as const) {
+            if (st[k] !== undefined) look[k] = st[k]
+          }
+          if (held.has(id)) hold(id, look)
+          else if (Object.keys(look).length > 0) {
+            send.push(lightPut(id, { ...look, transitiontime: SCENE_TT }))
+          }
+        }
+      }
+      if (scenesUnread > 0) {
+        ctx.log.warn({ scenes: scenesUnread }, "a rule's scene was not shown: a lock holds a light")
+      }
+      if (keep.size > 0) {
+        const had = await ctx.db
+          .select()
+          .from(afterLock)
+          .where(inArray(afterLock.light, [...keep.keys()]))
+        const keptAt = ctx.now().toISOString()
+        const rows = [...keep].map(([light, st]) => {
+          const old = had.find((r) => r.light === light)
+          const was = old === undefined ? undefined : keptRowOf(old)
+          return { light, state: was === undefined ? st : overKept(was, st), keptAt }
+        })
+        await ctx.db
+          .insert(afterLock)
+          .values(rows)
+          .onConflictDoUpdate({
+            target: afterLock.light,
+            set: { state: sql`excluded."state"`, keptAt: sql`excluded."kept_at"` },
+          })
+        ctx.log.info({ kept: keep.size, sent: send.length }, "a rule's change waits for the lock")
+      }
+      return met ? { send, kept: new Set(keep.keys()), whole: false } : all
+    })
+  }
+
   return {
     lockedTest,
+    gate,
 
     /** The lights an active (not restoring) lock holds now: hue.lights' `locked`. */
     heldLights: async (ctx: PluginContext) =>
@@ -920,6 +1170,8 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
           writtenNow: new Set<string>(),
         }
         const sentNow = new Set<string>()
+        // The rules' kept states (#1257), read once a step and only when a room is put back.
+        let ruled: Map<string, KeptState> | undefined
         for (const rr of roomRows) {
           const mine = rows.filter((r) => r.room === rr.room)
           const active = mine.filter((r) => r.state !== 'restoring')
@@ -969,18 +1221,21 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
           // Past restore_until it gives up, but only after trying: a bridge, core or portal that
           // was down all that time gets its passes first.
           const others = (id: string) => holding.heldElsewhere(rr.room, id)
+          ruled ??= await keptNow(ctx)
+          const after = ruled
           if (now >= until && (restores.get(rr.room)?.passes ?? 0) >= MIN_PASSES) {
             // Each light the last pass was still trying (unreachable, refused, or sent and not
             // read back yet; reachable now or not) and not back keeps its saved state (#656); one
             // another lock holds is that lock's to put back. One that reads otherwise than when
             // the restore first tried it was changed since (by hand) and is left as it is set.
             // Its last reading (what the lock left on it, whichever lock's colour) is kept beside
-            // it, to tell a change later.
+            // it, to tell a change later. A rule's kept state (#1257) lies over the saved one.
             const trying = restores.get(rr.room)
-            const keep = Object.entries(snapshotOf(rr)).flatMap(([id, snap]) => {
+            const keep = Object.entries(snapshotOf(rr)).flatMap(([id, saved]) => {
               const l = lights[id]
               const was = trying?.failed.get(id) ?? trying?.sent.get(id)
               if (l === undefined || was === undefined || others(id)) return []
+              const snap = withKept(saved, after.get(id))
               if (restored(l.state, snap) || !restored(l.state, was)) return []
               return [{ id, snap, seen: snapOf(l.state) }]
             })
@@ -995,6 +1250,7 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
             lights,
             others,
             sentNow,
+            after,
           )
           if (sent > 0) changed = true
           if (waiting === 0) await finish(ctx, rr.room, false)

@@ -3,7 +3,9 @@
 //   anything the widget shows has changed. Scenes, with their swatches, are read every 10 minutes.
 // - The poll keeps the on-for times, and raises hue.onTooLong for a room that has been on
 //   longer than the owner's hours (ADR-0015).
-// - Room locks (#489) live in lock.ts: the poll keeps each locked room in its colour.
+// - Room locks (#489) live in lock.ts: the poll keeps each locked room in its colour. Every action
+//   that changes a light sends its writes through the locks' `gate` (#1257): an automation's
+//   change to a light a lock holds waits for the lock to end, and the call answers as done.
 // - Sensors (#511): the poll reads motion sensors and buttons after the lights, and sends
 //   hue.motion and hue.buttonPressed for what is new since the last poll.
 // - Themes and animations (#938) live in themes.ts and effects.ts: the job hue.effects steps the
@@ -60,7 +62,7 @@ import { manifest } from '../manifest.ts'
 import { automations } from './automations.ts'
 import { dailyLine } from './daily.ts'
 import { createEffects, TICK_SCHEDULE } from './effects.ts'
-import { createLocks, restoreBody, snapOf, SnapLightSchema } from './lock.ts'
+import { createLocks, restoreBody, snapOf, SnapLightSchema, type Gated } from './lock.ts'
 import { bridgeConfig, openBridge, type BridgeScene, type Fetch, type HueBridge } from './bridge.ts'
 import {
   dashboardOf,
@@ -78,6 +80,7 @@ import {
   sensorKind,
   sensorStep,
   statusOf,
+  withHeld,
   type SensorSeen,
   type Groups,
   type Lights,
@@ -85,7 +88,7 @@ import {
 } from './model.ts'
 import { miredsFor, xyFor } from './paint.ts'
 import { allOff, holds, onSince, type SnapLight } from './schema.ts'
-import { LIGHT_ID, lightPut, roomLightIds, sendPaced } from './send.ts'
+import { LIGHT_ID, lightPut, roomLightIds, sendPaced, type Put } from './send.ts'
 import { createThemes, themePuts } from './themes.ts'
 
 /** A sensor's bridge id, as the v1 API numbers them. */
@@ -439,6 +442,8 @@ export function huePlugin(opts: HueOptions = {}) {
       next.effects = await animations.running(ctx)
       lastFailure = err.code
     }
+    // Which lights the game holds now (#1257), true to the locks at this read.
+    next = withHeld(next, await roomLocks.heldLights(ctx))
     next.restorable = await restorableCount(ctx)
     last = next
     const json = JSON.stringify({ ...next, updatedAt: null })
@@ -481,10 +486,28 @@ export function huePlugin(opts: HueOptions = {}) {
   async function current(ctx: PluginContext): Promise<Dashboard> {
     const updatedAt = last?.updatedAt
     if (last !== null && last.error === null && updatedAt !== null && updatedAt !== undefined) {
-      if (ctx.now().getTime() - Date.parse(updatedAt) < FRESH_MS) return last
+      // Fresh lights, with the locks as they are now: a lock since the read holds its lights.
+      if (ctx.now().getTime() - Date.parse(updatedAt) < FRESH_MS) {
+        return withHeld(last, await roomLocks.heldLights(ctx))
+      }
     }
     return await refresh(ctx)
   }
+
+  /**
+   * Sends the writes the locks' gate let through when it held some back or split a room
+   * (#1257): paced, one refused doesn't stop the rest, and all refused is the bridge refusing.
+   */
+  async function sendFree(bridge: HueBridge, gated: Gated): Promise<void> {
+    const refused = await sendPaced(bridge, gated.send, sleep)
+    if (gated.send.length > 0 && refused === gated.send.length) {
+      throw new ActionError('bridge_refused', "The Hue bridge didn't take the change.", 422)
+    }
+  }
+
+  /** The light ids of these writes, for those that write one light. */
+  const lightsOf = (puts: readonly Put[]) =>
+    puts.flatMap((p) => /^\/lights\/(\d{1,4})\/state$/.exec(p.path)?.[1] ?? [])
 
   const roomName = async (ctx: PluginContext, id: string) =>
     (await ctx.db.select().from(onSince).where(eq(onSince.room, id)))[0]?.name ?? `Room ${id}`
@@ -583,12 +606,35 @@ export function huePlugin(opts: HueOptions = {}) {
             : { lights: [hit.id] },
         )
         const path = hit.kind === 'group' ? `/groups/${hit.id}/action` : `/lights/${hit.id}/state`
-        const error = await bridge.put(path, body)
-        if (error !== null) throw new ActionError('bridge_refused', error, 422)
-        await sleep(VERIFY_MS)
+        const gated = await roomLocks.gate(ctx, bridge, [{ path, body }])
         const requested = { ...body, ...(scene === undefined ? {} : { scene }) }
         let verifiedState: { any_on?: boolean; all_on?: boolean; on?: boolean; bri?: number }
         let isOn: boolean
+        if (!gated.whole) {
+          // A rule's change with some lights held by a lock (#1257): the free ones are read back.
+          await sendFree(bridge, gated)
+          const sent = lightsOf(gated.send)
+          if (sent.length > 0) await sleep(VERIFY_MS)
+          const after = sent.length > 0 ? await bridge.lights() : {}
+          const lit = sent.filter((id) => after[id]?.state.on === true)
+          isOn = lit.length > 0
+          verifiedState =
+            sent.length === 0 ? {} : { any_on: isOn, all_on: lit.length === sent.length }
+          const verified = sent.length === 0 || body.on === undefined || isOn === body.on
+          ctx.log.info({ kind: hit.kind, verified, kept: gated.kept.size }, 'lights set')
+          await refresh(ctx)
+          return {
+            ok: verified,
+            target: hit.name,
+            type: hit.kind,
+            requested,
+            verified_state: verifiedState,
+            ...(verified ? {} : { error: 'Bridge accepted the command but state did not change' }),
+          }
+        }
+        const error = await bridge.put(path, body)
+        if (error !== null) throw new ActionError('bridge_refused', error, 422)
+        await sleep(VERIFY_MS)
         if (hit.kind === 'group') {
           const g = await bridge.group(hit.id)
           isOn = g?.state?.any_on === true
@@ -676,7 +722,15 @@ export function huePlugin(opts: HueOptions = {}) {
         if (plans.length > 0) {
           await animations.release(ctx, bridge, { lights: plans.map((p) => p.id) })
         }
-        for (const p of plans) {
+        // A rule's change to a light a lock holds waits for the lock (#1257): done, not sent.
+        const gated = await roomLocks.gate(
+          ctx,
+          bridge,
+          plans.map((p) => lightPut(p.id, p.body)),
+        )
+        const going = new Set(lightsOf(gated.send))
+        const sending = plans.filter((p) => going.has(p.id))
+        for (const p of sending) {
           // A light the bridge refuses, or that it couldn't be reached for, doesn't stop the rest.
           try {
             const error = await bridge.put(`/lights/${p.id}/state`, p.body)
@@ -687,9 +741,10 @@ export function huePlugin(opts: HueOptions = {}) {
           }
         }
         // Read back, as hue.set does.
-        if (plans.length > 0) await sleep(VERIFY_MS)
-        const after = plans.length > 0 ? await bridge.lights() : {}
+        if (sending.length > 0) await sleep(VERIFY_MS)
+        const after = sending.length > 0 ? await bridge.lights() : {}
         const painted = plans.map((p) => {
+          if (!going.has(p.id)) return { light: p.name, on: p.body.on === true, verified: true }
           const st = after[p.id]?.state
           const on = st?.on === true
           const error = errors.get(p.id)
@@ -737,9 +792,9 @@ export function huePlugin(opts: HueOptions = {}) {
           system: moodSystem(moodLights(groups, lights)),
           messages: [{ role: 'user', content: description }],
         })
-        let changed = 0
         let skipped = 0
         await animations.release(ctx, bridge, { lights: reply.output.lights.map((x) => x.id) })
+        const puts: Put[] = []
         for (const x of reply.output.lights) {
           const light = lights[x.id]
           if (light === undefined || light.state.reachable === false) {
@@ -759,9 +814,12 @@ export function huePlugin(opts: HueOptions = {}) {
               state.ct = Math.max(153, Math.min(500, Math.round(x.ct)))
             }
           }
-          await bridge.put(`/lights/${x.id}/state`, state)
-          changed++
+          puts.push(lightPut(x.id, state))
         }
+        // A rule's change to a light a lock holds waits for the lock (#1257); it counts as done.
+        const gated = await roomLocks.gate(ctx, bridge, puts)
+        for (const p of gated.send) await bridge.put(p.path, p.body)
+        const changed = puts.length
         ctx.log.info({ changed, skipped, usd: reply.usd }, 'mood applied')
         await refresh(ctx)
         return {
@@ -794,8 +852,11 @@ export function huePlugin(opts: HueOptions = {}) {
         if (body.on === undefined && body.scene === undefined) body.on = true
         await animations.release(ctx, bridge, kind === 'room' ? { room: id } : { lights: [id] })
         const path = kind === 'room' ? `/groups/${id}/action` : `/lights/${id}/state`
-        const error = await bridge.put(path, body)
-        if (error !== null) throw new ActionError('bridge_refused', error, 422)
+        const gated = await roomLocks.gate(ctx, bridge, [{ path, body }])
+        if (gated.whole) {
+          const error = await bridge.put(path, body)
+          if (error !== null) throw new ActionError('bridge_refused', error, 422)
+        } else await sendFree(bridge, gated)
         return await refresh(ctx)
       }),
 
@@ -803,12 +864,24 @@ export function huePlugin(opts: HueOptions = {}) {
       // saved as they are, then every light goes off; with none on, an earlier save is kept, so
       // on still brings back what was on. On: the saved lights are put back as they were, paced,
       // and the save goes; with none saved, every light comes on.
+      // A rule's switch leaves the lights a lock holds to their lock (#1257): they aren't saved,
+      // and their change waits for the lock to end.
       implement(switchAll, async ({ on }, ctx) => {
         const bridge = await bridgeFor(ctx)
+        /** Every light on or off, the bridge's group 0, through the locks' gate. */
+        const all = async (gated: Gated, body: Record<string, unknown>) => {
+          if (gated.whole) {
+            const error = await bridge.put('/groups/0/action', body)
+            if (error !== null) throw new ActionError('bridge_refused', error, 422)
+          } else await sendFree(bridge, gated)
+        }
         if (!on) {
           const lights = await bridge.lights()
+          const off = { on: false }
+          const gated = await roomLocks.gate(ctx, bridge, [{ path: '/groups/0/action', body: off }])
           const saved: Record<string, SnapLight> = {}
           for (const [id, l] of Object.entries(lights)) {
+            if (gated.kept.has(id)) continue
             if (LIGHT_ID.test(id) && l.state.on && l.state.reachable !== false) {
               saved[id] = snapOf(l.state)
             }
@@ -823,27 +896,32 @@ export function huePlugin(opts: HueOptions = {}) {
             restorable = count
           }
           await animations.release(ctx, bridge, { room: '0' })
-          const error = await bridge.put('/groups/0/action', { on: false })
-          if (error !== null) throw new ActionError('bridge_refused', error, 422)
+          await all(gated, off)
           ctx.log.info({ saved: count }, 'all lights off')
           return await refresh(ctx)
         }
         const saved = await savedLights(ctx)
         const ids = Object.keys(saved)
         if (ids.length === 0) {
+          const body = { on: true }
+          const gated = await roomLocks.gate(ctx, bridge, [{ path: '/groups/0/action', body }])
           await animations.release(ctx, bridge, { room: '0' })
-          const error = await bridge.put('/groups/0/action', { on: true })
-          if (error !== null) throw new ActionError('bridge_refused', error, 422)
+          await all(gated, body)
           ctx.log.info({ saved: 0 }, 'all lights on')
           return await refresh(ctx)
         }
         const lights = await bridge.lights()
         const known = ids.filter((id) => lights[id] !== undefined)
         await animations.release(ctx, bridge, { lights: known })
-        const puts = known.flatMap((id) => {
-          const snap = saved[id]
-          return snap === undefined ? [] : [lightPut(id, restoreBody({ ...snap, on: true }))]
-        })
+        const gated = await roomLocks.gate(
+          ctx,
+          bridge,
+          known.flatMap((id) => {
+            const snap = saved[id]
+            return snap === undefined ? [] : [lightPut(id, restoreBody({ ...snap, on: true }))]
+          }),
+        )
+        const puts = gated.send
         const refused = await sendPaced(bridge, puts, sleep)
         // Every write refused: the save stays, so the switch can try again.
         if (puts.length > 0 && refused === puts.length) {
@@ -966,7 +1044,9 @@ export function huePlugin(opts: HueOptions = {}) {
         const [groups, lights] = await Promise.all([bridge.groups(), bridge.lights()])
         const ids = roomLightIds(room, groups, lights)
         if (ids === null) throw new ActionError('not_found', 'No such room or zone.', 404)
-        if ((await roomLocks.lockedTest(ctx))(room, ids)) {
+        // The owner is told; a rule's theme paints the free lights now and the held ones after
+        // their lock (#1257).
+        if (ctx.automation === null && (await roomLocks.lockedTest(ctx))(room, ids)) {
           throw new ActionError(
             'locked',
             'That room is under a lock: its lights stay as they are until the lock ends.',
@@ -974,9 +1054,12 @@ export function huePlugin(opts: HueOptions = {}) {
           )
         }
         await animations.release(ctx, bridge, { room, lights: ids })
-        const puts = themePuts(theme, ids, lights)
-        const refused = await sendPaced(bridge, puts, sleep)
-        ctx.log.info({ room, lights: puts.length, refused }, 'theme applied')
+        const gated = await roomLocks.gate(ctx, bridge, themePuts(theme, ids, lights))
+        const refused = await sendPaced(bridge, gated.send, sleep)
+        ctx.log.info(
+          { room, lights: gated.send.length, kept: gated.kept.size, refused },
+          'theme applied',
+        )
         return await refresh(ctx)
       }),
       implement(saveTheme, (input, ctx) => themes.save(input, ctx)),

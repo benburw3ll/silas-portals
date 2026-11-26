@@ -177,6 +177,18 @@ function lightOf(id: string, l: BridgeLight): Light {
     hue: l.state.hue ?? null,
     sat: l.state.sat ?? null,
     ctNow: l.state.ct ?? null,
+    heldBy: null,
+  }
+}
+
+/** The dashboard with each light's `heldBy` (#1257): `game` while an active lock holds it. */
+export function withHeld(d: Dashboard, held: ReadonlySet<string>): Dashboard {
+  return {
+    ...d,
+    rooms: d.rooms.map((r) => ({
+      ...r,
+      lights: r.lights.map((l): Light => ({ ...l, heldBy: held.has(l.id) ? 'game' : null })),
+    })),
   }
 }
 
