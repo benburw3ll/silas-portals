@@ -13,7 +13,8 @@
 // has expired by then; one that may have landed counts as sent and is never resent. Until the
 // door answers again (#1192), another raise of that key sends nothing: its queued retry takes the
 // new text instead, so one retry stays one, and the failure's stack is logged once per key until
-// a send lands. With no ceiling set, every alert goes as it comes. The `core.alerts` job ticks every 10 seconds to send what waits. A portal's alert, its resolve
+// a send lands. With no ceiling set, every alert goes as it comes. The `core.alerts` job
+// ticks every 10 seconds to send what waits. A portal's alert, its resolve
 // line, the answer to one of its buttons or the summary that counts as sent joins the owner's
 // conversation as a note (#208); one folded or dropped makes none, and neither do core's own
 // alerts (core.back).
