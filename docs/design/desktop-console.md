@@ -304,7 +304,7 @@ The owner, 2026-11-26: expanding a portal should make the whole desktop grow wit
 - **A placed body** (section 16) is never moved, and nothing is packed over or under it.
 - **When it runs:** whenever the console opens, closes, grows or shrinks, a tile or a body is added or let go, or the screen changes. Every block then moves to its new place. Tiles fall into the columns beside the grown console when there is no room left over it.
 
-**The motion.** Starting values, tuned by eye; they live in one small function on each side (the shell's `motion.rs`, the page's `motion.ts`) with the same pinned samples.
+**The motion.** Starting values, tuned by eye; they live in one small function on each side (the shell's `motion.rs`, the page's `spring.ts`) with the same pinned samples.
 
 | Value           | Starting value                                                                                                                  |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------- |
