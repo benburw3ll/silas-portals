@@ -12,8 +12,8 @@
 // region set, the focus view owned by the scene and above it; focusOne (two focus requests leave
 // one window in the console's pane, or on the stage when it is wider, with no region, clear of
 // the tiles, above the scene and below the owner's app; Enter's view takes the keyboard and gives
-// it back; a body measured wider than the pane goes to the stage, and the hub closes a body and a
-// body closes the hub); no two scene rects overlapping, each inside its work area; the gate
+// it back; a body measured wider than the pane stays in it, fitted in place, and the hub closes a
+// body and a body closes the hub); no two scene rects overlapping, each inside its work area; the gate
 // monitor unplugged and replugged by code), sceneKept (the same after a core crash),
 // rendererKilled and scenePageRefused (#395: the renderer ended, and core's answers refused as a
 // bad signature is; each ends in core's page again and the console opening the hub; no portal
@@ -922,7 +922,7 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
         "focusWindows": open,
         "place": place.map(scene::FocusPlace::word),
         "inPaneOrStageWithNoRegion": pane_ok,
-        "widestToStage": wide,
+        "wideStaysInPane": wide,
         "hubOrBody": shared,
         "insideItsRect": inside,
         "clearOfSlots": clear_of_slots,
@@ -935,34 +935,38 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
     })
 }
 
-/// widestToStage (#695): a body measured wider than the console's pane goes to the stage: in the
-/// stage's rect, with no region. A fit as wide as the live view and its frame (720 px,
-/// apps/ui/src/widget/focus.ts) stands in for the page's measure; a body that measured wider
-/// than the pane by itself is on the stage already.
+/// wideStaysInPane (#1267, ADR-0069): a body measured wider than the console's pane stays in it,
+/// fitted in place: after the fit settles it is still the open body in the pane, the same window
+/// at the pane's rect with no region, and the shell noted it once (scene::claim_wide_note). A fit
+/// as wide as the live view and its frame (720 px, apps/ui/src/widget/focus.ts) stands in for the
+/// page's measure, as a page that sends no viewport.
 fn wide_body(app: &AppHandle, portal: &str) -> Value {
     let label = format!("{WIDGET_PREFIX}{portal}");
     let opened = scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
-    let was_pane = scene::pane_room(app, &label).is_some();
-    let refit = !was_pane || windows::refit(app, &label, 720.0, 480.0).is_ok();
-    let t = Instant::now();
-    while scene::pane_room(app, &label).is_some() && t.elapsed() < Duration::from_secs(5) {
-        sleep(Duration::from_millis(50));
-    }
-    sleep(Duration::from_millis(500));
+    let in_pane = scene::pane_room(app, &label).is_some();
+    let before = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
+    let refit = in_pane && windows::refit(app, &label, 720.0, 480.0).is_ok();
+    sleep(Duration::from_millis(800));
     let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
-    let moved = scene::focus_plugin(app).as_deref() == Some(portal)
-        && scene::place_of(app, &label) == Some(scene::FocusPlace::Stage);
+    let stayed = scene::focus_plugin(app).as_deref() == Some(portal)
+        && scene::place_of(app, &label) == Some(scene::FocusPlace::Pane)
+        && focus_windows(app) == [label.clone()];
+    let same_window = h != 0 && h == before;
     let no_region = h != 0 && !region::has(h);
-    let at_stage = scene::placed(app)
+    let at_pane = scene::placed(app)
         .zip(rect_of(h))
-        .is_some_and(|((m, p), g)| within(g, scene_physical(&m, &p.focus)));
+        .is_some_and(|((m, p), g)| near(g, scene_physical(&m, &p.interior)));
+    // Claimed already by the refit: a second claim for the same open is refused.
+    let noted = refit && !scene::claim_wide_note(app, &label);
     let _ = scene::request_focus(app, None, false);
     json!({
-        "ok": opened && refit && moved && no_region && at_stage,
-        "openedInPane": opened && was_pane,
-        "movedToStage": moved,
-        "regionCleared": no_region,
-        "inFocusRect": at_stage,
+        "ok": opened && refit && stayed && same_window && no_region && at_pane && noted,
+        "openedInPane": opened && in_pane,
+        "stayedInPane": stayed,
+        "sameWindow": same_window,
+        "noRegion": no_region,
+        "atPaneRect": at_pane,
+        "fittedInPlaceNoted": noted,
     })
 }
 

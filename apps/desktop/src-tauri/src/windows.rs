@@ -781,23 +781,20 @@ fn fit(
         }
         return Ok(());
     }
-    // A body in the console's pane (#695): the window is the pane, whatever the body measures; one
-    // wider than the pane moves to the stage (off this thread: it waits on it). Wider in the
-    // page's own pixels (scene::wider_in_pane): than the window it measured in, as the page says,
-    // else as the window is now, and than the pane. A page that fills its window says nothing
-    // about the pane: one on its way back from the hub screen, or one Windows moved to a monitor
-    // at another scale.
+    // A body in the console's pane (#695): the window is the pane, whatever the body measures. One
+    // wider than the pane stays, fitted in place (ADR-0069, decision 6: its page scrolls it
+    // sideways), and the log says so once per open; nothing moves. Wider in the page's own pixels
+    // (scene::wider_in_pane): than the window it measured in, as the page says, else as the
+    // window is now, and than the pane. A page that fills its window says nothing about the pane:
+    // one on its way back from the hub screen, or one Windows moved to a monitor at another scale.
     if let Some(room) = scene::pane_room(app, label) {
         let viewport = viewport
             .filter(|v| v.is_finite() && *v > 0.0)
             .or_else(|| window_width(window));
-        if scene::wider_in_pane(width, viewport, room) {
-            if scene::claim_stage(app, label) {
-                info!("{label} measured {width} px, wider than the pane ({room} px)");
-                let (a, l) = (app.clone(), label.to_string());
-                thread::spawn(move || scene::to_stage(&a, &l));
-            }
-            return Ok(());
+        if let Some(line) = scene::fitted_in_place(label, width, viewport, room)
+            && scene::claim_wide_note(app, label)
+        {
+            warn!("{line}");
         }
         if !state(app).fitted.contains(label) {
             place(app, window);

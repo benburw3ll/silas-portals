@@ -112,8 +112,9 @@ struct State {
     place: FocusPlace,
     /// Where a body on the hub screen goes back to: the pane or the stage it was in.
     back: FocusPlace,
-    /// The body in the pane is on its way to the stage (claim_stage): one move, one thread.
-    staging: bool,
+    /// The open body measured wider than the pane, and the log said so (claim_wide_note): once
+    /// per open.
+    wide_noted: bool,
     /// A move the focus view asked for (widget_page) and a thread is about to carry: the latest.
     page_ask: Option<bool>,
     /// The scene's hub is open on the hub screen (ADR-0031).
@@ -186,6 +187,17 @@ impl State {
         }
         self.given_up.insert(label.to_string());
         false
+    }
+
+    /// Whether the log says now that the open body `label` in the pane is wider than it
+    /// (fitted_in_place): once per open, so a page fitting again and again says it once.
+    fn claim_wide_note(&mut self, label: &str) -> bool {
+        let mine = may_move(self.focus.as_deref(), label) && self.place == FocusPlace::Pane;
+        if !mine || self.wide_noted {
+            return false;
+        }
+        self.wide_noted = true;
+        true
     }
 }
 
@@ -284,9 +296,9 @@ fn opens_again(console: bool, page: bool, place: FocusPlace) -> bool {
     console && !page && place == FocusPlace::Stage
 }
 
-/// Whether a body measured `width` logical pixels wide is wider than a pane window `pane` wide
-/// (`pane_window_width`): it goes to the stage (windows.rs, fit). The page rounds its measure up
-/// to a whole pixel (apps/ui/src/shell.ts, fitWindowTo), so a body that fills a pane window of
+/// Whether a body measured `width` logical pixels wide is wider than a window `pane` wide (the
+/// pane window, `pane_window_width`, or the one the page measured in). The page rounds its measure
+/// up to a whole pixel (apps/ui/src/shell.ts, fitWindowTo), so a body that fills a pane window of
 /// 655.33 measures 656: compared with the pane's width rounded up, half a pixel to spare.
 pub fn wider_than_pane(width: f64, pane: f64) -> bool {
     width > (pane - 1e-6).ceil() + 0.5
@@ -301,6 +313,22 @@ pub fn wider_than_pane(width: f64, pane: f64) -> bool {
 /// reached the pane is wider only if it is wider than the pane too. None: the pane alone.
 pub fn wider_in_pane(width: f64, viewport: Option<f64>, pane: f64) -> bool {
     wider_than_pane(width, pane) && viewport.is_none_or(|v| wider_than_pane(width, v))
+}
+
+/// What a body in the pane measured wider than it gets (ADR-0069, decision 6): it stays where it
+/// is, fitted in place (its page scrolls it sideways inside the pane), and the log says so: the
+/// line, with the window's label and the sizes only. Nothing moves. None for a body that fits
+/// (`wider_in_pane`).
+pub fn fitted_in_place(
+    label: &str,
+    width: f64,
+    viewport: Option<f64>,
+    pane: f64,
+) -> Option<String> {
+    wider_in_pane(width, viewport, pane).then(|| {
+        let pane = (pane * 100.0).round() / 100.0;
+        format!("{label} measured {width} px, wider than the pane ({pane} px): fitted in place")
+    })
 }
 
 /// The pane window's width in logical pixels as the shell makes it: the pane's rect in whole
@@ -507,8 +535,8 @@ pub fn on_screen(app: &AppHandle, label: &str) -> bool {
 }
 
 /// The pane window's width in logical pixels (`pane_window_width`), when `label` is the open focus
-/// view's window and it is in the console's pane (#695). A body measured wider goes to the stage
-/// (windows.rs, fit), and the window keeps the pane's rect meanwhile.
+/// view's window and it is in the console's pane (#695). A body measured wider stays, fitted in
+/// place (windows.rs, fit): the window keeps the pane's rect.
 pub fn pane_room(app: &AppHandle, label: &str) -> Option<f64> {
     let s = state(app);
     if !may_move(s.focus.as_deref(), label) || s.place != FocusPlace::Pane {
@@ -519,19 +547,10 @@ pub fn pane_room(app: &AppHandle, label: &str) -> Option<f64> {
         .map(|(m, plan)| pane_window_width(m, &plan.interior))
 }
 
-/// Claims the move of `label`'s body from the pane to the stage: true once per body, so a page
-/// fitting again and again starts one to_stage, not a thread per fit.
-pub fn claim_stage(app: &AppHandle, label: &str) -> bool {
-    let mut s = state(app);
-    let mine = label
-        .strip_prefix(WIDGET_PREFIX)
-        .is_some_and(|p| s.focus.as_deref() == Some(p));
-    let movable = s.place == FocusPlace::Pane;
-    if !mine || !movable || s.staging {
-        return false;
-    }
-    s.staging = true;
-    true
+/// Claims the log's line for `label`'s body in the pane, measured wider than it (fitted_in_place):
+/// true once per open.
+pub fn claim_wide_note(app: &AppHandle, label: &str) -> bool {
+    state(app).claim_wide_note(label)
 }
 
 /// Where the focus view about to open goes (open_widget's address says so).
@@ -1251,7 +1270,7 @@ pub fn open_focus(
             s.focus_keys = keys;
             s.place = if page { FocusPlace::Screen } else { opens_in };
             s.back = opens_in;
-            s.staging = false;
+            s.wide_noted = false;
             // A body closes the collection (#466): one thing open at a time.
             s.collection = false;
             s.place
@@ -1599,8 +1618,8 @@ pub fn to_place(app: &AppHandle, label: &str, page: bool) {
 /// to_place's steps, under ONE_AT_A_TIME. The hub and a page never share the screen: the hub
 /// leaves first. The page hears its new place before the window moves, so it lays itself out
 /// for it; apply then places the window. Back to the pane the window moves first: laid out for
-/// the pane in the screen's window, the page would measure the screen's width, and the shell
-/// would move the body on to the stage (windows.rs, fit).
+/// the pane in the screen's window, the page would measure the screen's width wider than the
+/// pane (windows.rs, fit).
 fn move_to(app: &AppHandle, label: &str, page: bool) {
     // Closed meanwhile, or another body: nothing to move.
     let Some(from) = place_of(app, label) else {
@@ -1628,7 +1647,6 @@ fn move_to(app: &AppHandle, label: &str, page: bool) {
             s.back = from;
         }
         s.place = to;
-        s.staging = false;
         // Back to the console's pane (#695): the console opens for it, if it was closed meanwhile.
         if to == FocusPlace::Pane {
             s.console_open = true;
@@ -1666,42 +1684,6 @@ pub fn ask_place(app: &AppHandle, label: &str, page: bool) {
             move_to(&a, &l, page);
         }
     });
-}
-
-/// A body in the pane measured wider than it (windows.rs, fit): it moves to the stage and stays
-/// there until it closes. Not on the main thread.
-pub fn to_stage(app: &AppHandle, label: &str) {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    // Closed, or reopened since the claim (a new body has staging false): nothing to move.
-    if pane_room(app, label).is_none() || !std::mem::take(&mut state(app).staging) {
-        return;
-    }
-    let from = {
-        let mut s = state(app);
-        let from = s.place;
-        s.place = FocusPlace::Stage;
-        s.back = FocusPlace::Stage;
-        from
-    };
-    let (Some(w), Some((m, plan))) = (app.get_webview_window(label), placed(app)) else {
-        return;
-    };
-    if from == FocusPlace::Pane {
-        // Out of the console's pane (#695): see-through again round the stage's frame.
-        let _ = AsRef::<tauri::Webview>::as_ref(&w).set_background_color(Some(CLEAR));
-    }
-    let r = geo::scene_physical(&m, &plan.focus);
-    let size = w.outer_size().ok();
-    let fit = |have: Option<u32>, room: i32| have.map_or(room, |v| (v as i32).min(room));
-    let rect = Rect {
-        width: fit(size.map(|s| s.width), r.width),
-        height: fit(size.map(|s| s.height), r.height),
-        ..r
-    };
-    place_at(app, &w, rect);
-    tell_place(&w, FocusPlace::Stage);
-    info!("scene: {label} is wider than the pane; it moved to the stage");
-    apply(app);
 }
 
 /// leave, in turn with the requests: a click away or the hub's own close never races a body
@@ -3149,6 +3131,32 @@ mod tests {
         // Measured before its window reached the pane (320 wide): wider than the pane, or not.
         assert!(!wider_in_pane(500.0, Some(320.0), at_150));
         assert!(wider_in_pane(700.0, Some(320.0), at_150));
+    }
+
+    #[test]
+    fn a_body_wider_than_the_pane_stays_and_the_log_names_its_window_and_width_once() {
+        let mut s = console_state(true, Some("zorbulon"), FocusPlace::Pane);
+        let room = pane_window_width(
+            &Monitor {
+                scale: 1.5,
+                ..monitor("main", true, 0)
+            },
+            &s.console.as_ref().unwrap().pane,
+        );
+        // A synthetic body 1222 wide in its 655.33 pane: fitted in place, its label and sizes.
+        assert_eq!(
+            fitted_in_place("w-zorbulon", 1222.0, Some(room), room).as_deref(),
+            Some("w-zorbulon measured 1222 px, wider than the pane (655.33 px): fitted in place")
+        );
+        assert_eq!(fitted_in_place("w-zorbulon", 656.0, Some(room), room), None);
+        // Once per open, for the open body in the pane only; it stays in the pane.
+        assert!(!s.claim_wide_note("w-quibble"));
+        assert!(s.claim_wide_note("w-zorbulon"));
+        assert!(!s.claim_wide_note("w-zorbulon"));
+        assert_eq!(s.place, FocusPlace::Pane);
+        // On the hub screen the pane says nothing about it.
+        let mut paged = console_state(true, Some("zorbulon"), FocusPlace::Screen);
+        assert!(!paged.claim_wide_note("w-zorbulon"));
     }
 
     #[test]
