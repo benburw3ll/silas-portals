@@ -26,6 +26,8 @@ import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 export interface NudgeView {
   name: string
   title: string
+  /** Its portal's one line for the hub (the manifest's `description`): what it is for. */
+  description: string
   portal: string
   on: boolean
   share: number | null
@@ -40,6 +42,11 @@ export interface NudgeView {
   /** Whether its ladder has a voice step (#495), and the saying's id the owner chose, or null. */
   voiceStep: boolean
   saying: string | null
+  /**
+   * Whether it starts at a goal's time (its `startAt` want), the only nudge core starts by the
+   * clock (engine.ts); any other one its portal starts, on a cue or an event (#1275).
+   */
+  startsAtGoal: boolean
   /** When it next starts by its want's time, in the owner's day and time; null with no time set. */
   next: { day: string; time: string } | null
   /** The same, as an instant; null when it has no want time or is off. */
@@ -155,6 +162,7 @@ export async function nudgeViews(deps: NudgesDeps): Promise<NudgeView[]> {
     views.push({
       name: nudge.name,
       title: nudge.title,
+      description: nudge.description,
       portal,
       on: v.on,
       share: v.share,
@@ -162,6 +170,7 @@ export async function nudgeViews(deps: NudgesDeps): Promise<NudgeView[]> {
       lockStep: hasLockStep(nudge),
       voiceStep: hasVoiceStep(nudge),
       saying: v.saying,
+      startsAtGoal: nudge.startAt !== undefined,
       next,
       nextStart: next === null || !v.on ? null : zoned(next.day, next.time, tz).toISOString(),
     })

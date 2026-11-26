@@ -32,6 +32,7 @@ const master = (id: string, name: string) => ({
 const nudge = (name: string, title: string, portal: string) => ({
   name,
   title,
+  description: 'A synthetic nudge.',
   portal,
   on: false,
   share: null,
@@ -39,6 +40,7 @@ const nudge = (name: string, title: string, portal: string) => ({
   lockStep: false,
   voiceStep: false,
   saying: null,
+  startsAtGoal: true,
   next: null,
   nextStart: null,
 })

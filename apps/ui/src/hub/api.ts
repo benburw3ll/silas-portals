@@ -399,6 +399,8 @@ export const MastersView = z.object({ masters: z.array(MasterView) })
 export const NudgeView = z.object({
   name: z.string(),
   title: z.string(),
+  /** Its portal's one line for the hub: what it is for, and so what starts it. */
+  description: z.string(),
   portal: z.string(),
   on: z.boolean(),
   share: z.number().nullable(),
@@ -408,6 +410,8 @@ export const NudgeView = z.object({
   /** Whether its ladder has a voice step (#495), and the saying's id the owner chose, or null. */
   voiceStep: z.boolean(),
   saying: z.string().nullable(),
+  /** Whether it starts at a goal's time; any other one its portal starts itself (#1275). */
+  startsAtGoal: z.boolean(),
   /** Its next start by its want's time, in the owner's day and time; null with no time set. */
   next: z.object({ day: z.string(), time: z.string() }).nullable(),
   nextStart: z.string().nullable(),
