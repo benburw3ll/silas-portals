@@ -12,8 +12,9 @@
 // fills (ADR-0069 decision 6: the pane's width, and only more height). The rule only: no portal
 // has an expectation of its own. A portal that waits on its set-up (core's state, #206) shows its
 // steps, not its layout: it is measured and reported, not held. Portals that are off in the dev
-// home (a network bridge, an outside account) aren't opened. With SILAS_E2E_SHOTS set, each body
-// is captured in both places for a look.
+// home (a network bridge, an outside account) aren't opened: GitHub, off with no token, is held by
+// github.spec.ts on routed answers, and Amazon's lists, behind its set-up here, by amazon.spec.ts.
+// With SILAS_E2E_SHOTS set, each body is captured in both places for a look.
 import type { Page } from '@playwright/test'
 import { expect, seedRoom, test } from './fixtures.ts'
 
@@ -28,8 +29,6 @@ const MOST_EMPTY = 1 / 3
  * reason does: the lead removes each one as its fix lands.
  */
 const SKIP: Readonly<Record<string, string>> = {
-  // Its body is being rebuilt on another branch.
-  github: 'fixed in #1270 / after O38 merges',
   // Photos arrive only through a door (a Telegram photo), and no action makes one, so the dev
   // home has none and the body shows its empty line: held once the fixtures can seed a photo.
   photos: 'no photo can be seeded in the e2e home yet',

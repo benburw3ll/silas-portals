@@ -6,7 +6,8 @@
 // the repositories to watch folded at the foot. Board: board.tsx. Colour carries state: red only
 // for failing checks, runners all offline or a look that failed; amber only for what waits on the
 // owner; ready is quiet. In the panel family on its own; the page shows it in the console family
-// in the pane and kept open, where it fills the window's width and scrolls inside it.
+// in the pane and kept open, where it fills the window's width and scrolls inside it. In the grown
+// console (ADR-0069) Pulls sets the repositories side by side and Board widens its rail, as kept.
 import { bodyViewKey, NOT_SET_UP } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useLatest, useQuery } from '@silas/sdk/react'
@@ -18,6 +19,7 @@ import {
   tabId,
   Tabs,
   useRememberedTab,
+  useWidgetPage,
   WidgetFrame,
   WidgetKeepContext,
 } from '@silas/ui'
@@ -65,12 +67,15 @@ export const VIEWS = ['pulls', 'board'] as const
 export type View = (typeof VIEWS)[number]
 
 /**
- * The body's width: within the focus stage, the slot and the page's column everywhere (the
- * doorbell's live view is as wide), and wider when kept open on the desktop, where the manifest's
- * `kept` size leaves room for it and the frame round it (ADR-0046).
+ * The body's width on its own: the least it lays out at (the manifest's `sizes.compact` less the
+ * pane's 20 px a side), and wider when kept open on the desktop, where the manifest's `kept` size
+ * leaves room for it and the frame round it (ADR-0046). In the console's pane and grown, the body
+ * fills its window whatever this says.
  */
-const WIDTH = 640
+const WIDTH = 560
 const KEPT_WIDTH = 760
+/** Grown, a repository's pull requests take a column at least this wide: two side by side. */
+const WIDE_COLUMN = 420
 /** Core looks every minute: older than this, the badge says the list is stale. */
 const STALE_AFTER_MS = 10 * 60_000
 /** Core reads the boards every quarter hour: older than three reads, they are stale. */
@@ -123,6 +128,7 @@ export default function Widget() {
   const formats = useFormats()
   const now = useNow()
   const kept = useContext(WidgetKeepContext)?.kept === true
+  const { page } = useWidgetPage()
   const data = newer(newer(q.data, live?.payload), answered)
   const boardsData = boardsQ.data
   const parts: ReactNode[] = []
@@ -162,6 +168,7 @@ export default function Widget() {
       family="panel"
       title={manifest.name}
       width={kept ? KEPT_WIDTH : WIDTH}
+      page={page ? 'wide' : undefined}
       subtitle={loading ? 'Loading…' : parts.length === 0 ? undefined : <Dots parts={parts} />}
       actions={
         <>
@@ -222,7 +229,7 @@ export default function Widget() {
               problem !== null && <ErrorLine error={problem} />
             )}
             {data !== undefined && (
-              <Body data={data} now={now} formats={formats} onSaved={setAnswered} />
+              <Body data={data} wide={page} now={now} formats={formats} onSaved={setAnswered} />
             )}
           </div>
         )}
@@ -233,11 +240,14 @@ export default function Widget() {
 
 function Body({
   data,
+  wide,
   now,
   formats,
   onSaved,
 }: {
   data: Snapshot
+  /** In the grown console: the repositories side by side, as many as fit at WIDE_COLUMN. */
+  wide: boolean
   now: number
   formats: Formats
   onSaved: (s: Snapshot) => void
@@ -245,6 +255,15 @@ function Body({
   const withPulls = data.repos.filter((r) => r.open.length + r.merged.length > 0)
   const without = data.repos.filter((r) => r.open.length + r.merged.length === 0)
   const anyOpen = data.repos.some((r) => r.open.length > 0)
+  const repos = withPulls.map((repo) => (
+    <RepoPart
+      key={repo.name}
+      repo={repo}
+      label={labelOf(repo, data.account)}
+      now={now}
+      formats={formats}
+    />
+  ))
   return (
     <>
       {data.error !== null && <StateLine tone="bad">{data.error}</StateLine>}
@@ -257,17 +276,26 @@ function Body({
           No open pull requests.
         </p>
       )}
-      {withPulls.map((repo) => (
-        <RepoPart
-          key={repo.name}
-          repo={repo}
-          label={labelOf(repo, data.account)}
-          now={now}
-          formats={formats}
-        />
-      ))}
+      {wide && repos.length > 1 ? (
+        // A grid that wraps: two columns in the grown console, one where it has less room, and
+        // never a column wider than the grid.
+        <div
+          data-gh-repos=""
+          style={{
+            display: 'grid',
+            gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${String(WIDE_COLUMN)}px), 1fr))`,
+            alignItems: 'start',
+            gap: '16px 28px',
+            minWidth: 0,
+          }}
+        >
+          {repos}
+        </div>
+      ) : (
+        repos
+      )}
       {without.length > 0 && (
-        <p style={muted} data-no-pulls="">
+        <p style={{ ...muted, overflowWrap: 'anywhere' }} data-no-pulls="">
           No pull requests: {without.map((r) => labelOf(r, data.account)).join(', ')}
         </p>
       )}
@@ -485,6 +513,7 @@ function PullRow({ pull, now, formats }: { pull: Pull; now: number; formats: For
       <a
         href={pull.url}
         {...out}
+        title={pull.title}
         style={{
           minWidth: 0,
           fontSize: 13,

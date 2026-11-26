@@ -7,8 +7,11 @@ export const manifest = defineManifest({
   description:
     "Watches the owner's GitHub: pull requests and runners by repository, and every repository's board of milestones and issues.",
   apiVersion: SDK_API_VERSION,
-  // Its 640 px frame is wider than the pane holds; wide, its kept layout (760 px).
-  sizes: { compact: { width: 656 }, wide: { width: 820, height: 800 }, tile: 1 },
+  // Compact: Board's rail and the picked milestone's issues side by side, the issues still two
+  // lines of words (apps/ui/e2e/github.spec.ts measures both views). Wide: the repositories' pull
+  // requests in two columns, and Board's rail as wide as kept beside one line an issue; tall, for
+  // a board's every lane.
+  sizes: { compact: { width: 600 }, wide: { width: 1024, height: 1000 }, tile: 1 },
   // It talks to api.github.com: off until the owner switches it on (the hub's Portals page).
   offByDefault: true,
   keywords: [
