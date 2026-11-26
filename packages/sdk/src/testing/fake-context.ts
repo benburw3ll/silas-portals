@@ -457,7 +457,8 @@ function fakeAlerts(
         : open.has(id(alert.name, key))
           ? 'open'
           : 'sent'
-      if (status === 'sent') open.add(id(alert.name, key))
+      // One closed on send (#1191) never stays open.
+      if (status === 'sent' && alert.closeOnSend !== true) open.add(id(alert.name, key))
       raised.push({ alert: alert.name, key, message, status })
       return Promise.resolve(status)
     },

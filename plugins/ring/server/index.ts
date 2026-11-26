@@ -685,22 +685,26 @@ export function ringPlugin(opts: RingOptions = {}) {
   }
 
   // ---- alerts (ADR-0015; v0.1's switches ring_ding, ring_person, ring_motion, ring_server_down
-  // are all on by default) ----
+  // are all on by default). An event's alert has no buttons and nothing resolves it, so core
+  // closes it once it goes (#1191); the connection's stays open until Ring is reachable again ----
 
   const doorbell = defineAlert({
     name: 'ring.doorbell',
     title: 'Doorbell rings',
     description: 'Sends each doorbell ring with a fresh snapshot.',
+    closeOnSend: true,
   })
   const person = defineAlert({
     name: 'ring.person',
     title: 'Person at a camera',
     description: 'Sends motion where Ring saw a person, with a fresh snapshot.',
+    closeOnSend: true,
   })
   const motion = defineAlert({
     name: 'ring.motion',
     title: 'Other motion',
     description: 'Sends other motion (a car, an animal, anything), with a fresh snapshot.',
+    closeOnSend: true,
   })
   const connectionDown = defineAlert({
     name: 'ring.connectionDown',

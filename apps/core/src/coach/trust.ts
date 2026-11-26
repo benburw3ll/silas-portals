@@ -3,7 +3,8 @@
 // ran, a Cancel `cancel` for each it held. When one action's last five answers are all `ok` with no
 // `cancel` in 30 days, core files one `may` proposal (ask → auto) for it, at most once per action
 // per 30 days, whatever the answer. Only the owner's Approve applies it (ADR-0025), and both the
-// offer and the applier refuse an action on the never-list. No AI anywhere (ADR-0023).
+// offer and the applier refuse an action on the never-list. No AI anywhere (ADR-0023). The offer
+// says that automations and nudges may then run it too (#1198).
 //
 // The table and the logs hold action names, answers, counts and ids: never an input, a label or a
 // chat (ADR-0020).
@@ -14,7 +15,7 @@ import { mayAnswers } from '../db/schema/core.ts'
 import type { Logger } from '../log.ts'
 import { hasMay, type MasterValues } from '../masters/masters.ts'
 import { RESERVED_IDS } from '../plugins/registry.ts'
-import type { ProposeInput } from '../proposals/service.ts'
+import { MAX_TITLE_LEN, type ProposeInput } from '../proposals/service.ts'
 
 /** Answers in a row that earn an offer. */
 export const TRUST_STREAK = 5
@@ -33,6 +34,23 @@ export type Answer = 'ok' | 'cancel' | 'offered'
 export function earnsTrust(answers: readonly Answer[]): boolean {
   if (answers.includes('cancel') || answers.includes('offered')) return false
   return answers.filter((a) => a === 'ok').length >= TRUST_STREAK
+}
+
+/**
+ * The offer's title and why (#1198). `auto` lets automations and nudges run the action unattended
+ * too, not only Silas skip asking, so both say so; the why also says what stays: a late, quoted
+ * or forwarded message still gets Run buttons. A title too long for that keeps the short form.
+ */
+export function trustText(portal: string, label: string): { title: string; why: string } {
+  const short = `Let ${portal} do ${label} without asking`
+  const long = `${short}, also in automations and nudges`
+  return {
+    title: (long.length <= MAX_TITLE_LEN ? long : short).slice(0, MAX_TITLE_LEN),
+    why:
+      `You approved it the last ${String(TRUST_STREAK)} times and declined none in ` +
+      `${String(TRUST_DAYS)} days. Automations and nudges may then do it too. Run buttons for ` +
+      'late or forwarded messages stay.',
+  }
 }
 
 /** What the never-list reads, as things are now. */
@@ -151,8 +169,7 @@ export class MayTrust {
         kind: 'may',
         portal: id,
         from: MAY_FROM,
-        title: `Let ${name} do ${label} without asking`.slice(0, 120),
-        why: `You approved it the last ${String(TRUST_STREAK)} times and declined none in ${String(TRUST_DAYS)} days`,
+        ...trustText(name, label),
         payload: { action, from: 'ask', to: 'auto' },
       })
     } catch (err) {

@@ -36,7 +36,7 @@ class FakeRing {
    * "refused": Ring turns the refresh token down, as ring-client-api reports it. "hang": Ring
    * can't be reached, and ring-client-api retries forever, so the camera list never comes.
    */
-  mode: 'ok' | 'refused' | 'hang' = 'ok'
+  mode: 'ok' | 'refused' | 'hang' | 'unavailable' = 'ok'
   calls = 0
   snapshots = 0
   made: string[] = []
@@ -86,6 +86,10 @@ class FakeApi implements RingApiLike {
 
   getCameras(): Promise<RingCameraLike[]> {
     if (this.#ring.mode === 'hang') return new Promise<never>(() => undefined)
+    if (this.#ring.mode === 'unavailable') {
+      this.#ring.calls++
+      return Promise.reject(Object.assign(new Error('Unavailable'), { response: { status: 503 } }))
+    }
     this.#ring.call(this.#log)
     const ring = this.#ring
     const log = this.#log
@@ -470,6 +474,43 @@ describe('the Ring plugin', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('waits longer before each new client while Ring keeps failing, and starts over on a good read (#1207)', async () => {
+    const s = setup()
+    s.ring.mode = 'unavailable'
+    /** A poll at `minutes` past T0: the clients made so far and the state's message. */
+    const pollAt = async (minutes: number) => {
+      await s.job('ring.poll').run(s.make({ now: new Date(T0.getTime() + minutes * 60_000) }).job)
+      const [row] = await s.db.select().from(t.state)
+      return { made: s.ring.made.length, message: row?.message ?? null }
+    }
+    // The first failure drops the client; one glitch costs one poll, so the next makes another.
+    expect((await pollAt(0)).made).toBe(1)
+    expect((await pollAt(1)).made).toBe(2)
+    // Its failure was the second restart in a row: no client for 2 minutes.
+    expect(await pollAt(2)).toEqual({
+      made: 2,
+      message: 'Ring keeps failing; trying again in 1 min.',
+    })
+    expect((await pollAt(3)).made).toBe(3)
+    // Then 4 minutes, 8, 16 and 30 at most: never a client a minute.
+    expect((await pollAt(6)).made).toBe(3)
+    expect((await pollAt(7)).made).toBe(4)
+    expect((await pollAt(14)).made).toBe(4)
+    expect((await pollAt(15)).made).toBe(5)
+    expect((await pollAt(31)).made).toBe(6)
+    expect((await pollAt(60)).made).toBe(6)
+    expect((await pollAt(61)).made).toBe(7)
+    expect((await pollAt(90)).made).toBe(7)
+    expect((await pollAt(91)).made).toBe(8)
+    // Ring answers again: a good read starts the count over, so the next failure waits for none.
+    s.ring.mode = 'ok'
+    expect((await pollAt(121)).made).toBe(9)
+    expect((await s.db.select().from(t.state))[0]?.connection).toBe('ok')
+    s.ring.mode = 'unavailable'
+    expect((await pollAt(122)).made).toBe(9)
+    expect((await pollAt(123)).made).toBe(10)
   })
 
   it("switches off ring-client-api's push receiver", async () => {

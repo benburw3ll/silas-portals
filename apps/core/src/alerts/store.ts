@@ -1,7 +1,7 @@
 // The `alerts` table (ADR-0015): where each alert name and key stands, so a restart neither
 // repeats an alert nor forgets a snooze. One row per name and key, reused by every message for
 // that key, so a button on an older message still finds it.
-import { and, count, eq, inArray, lt } from 'drizzle-orm'
+import { and, count, eq, inArray, lt, notInArray } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { alerts } from '../db/schema/core.ts'
 
@@ -89,12 +89,20 @@ export class AlertStore {
     await this.#db.orm.delete(alerts).where(lt(alerts.updatedAt, before))
   }
 
-  /** How many keys of each alert are open or held back, by name. */
-  async active(): Promise<Map<string, number>> {
+  /**
+   * How many keys of each alert are open or held back, by name. Alerts closed on send (`except`)
+   * count none, so rows an older version left open stop counting as waiting (#1191).
+   */
+  async active(except: ReadonlySet<string> = new Set()): Promise<Map<string, number>> {
     const rows = await this.#db.orm
       .select({ name: alerts.name, n: count() })
       .from(alerts)
-      .where(inArray(alerts.state, ['open', 'answered']))
+      .where(
+        and(
+          inArray(alerts.state, ['open', 'answered']),
+          except.size === 0 ? undefined : notInArray(alerts.name, [...except]),
+        ),
+      )
       .groupBy(alerts.name)
     return new Map(rows.map((r) => [r.name, r.n]))
   }
