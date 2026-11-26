@@ -19,7 +19,7 @@ The Silas Portals web UI. Core serves its build (`apps/core/src/http/ui.ts`) and
 - **`scene.html`:** the desktop console (ADR-0039, `docs/design/desktop-console.md`): the strip, the tiles, the rail and the pane, placed by the shell; in a browser it places itself.
 - **`bar.html`:** the prompt (#974, ADR-0049; #504's command bar): the row at the console's foot. A line after `/` runs a portal's command; any other line goes to Silas on Enter, and Shift+Enter is a new line. A free line opens the chat (#1001, ADR-0050): a thread above the row, read from core when the window opens (`GET /v1/commands/chat`), with the chat's one open plan pinned at its foot as core answers it after each turn. It stays open until its close control or Escape, comes back from the row's Chat control, and "New chat" forgets it in core. A command's reply shows in its place and never joins it. Nothing is kept in the browser's storage. It asks its window for room through its title: `Prompt` is the row, `Prompt (<row>+<above>)` the row's height and how much the page shows above it (a list, a reply, the chat), `Prompt (close)` gives the keyboard back. Where the upper part goes is the shell's to say: never over the console's strip, nor its rail while the console is open (#1004). The shell answers with two CSS variables, `--prompt-hole` (the room to leave between the two plates) and `--prompt-left` (where the upper one starts).
 - **`finding.html`:** the finding box (#505): one line that saves a finding with the shell's capture of its windows.
-- **`widget.html#/<plugin>`:** every widget page (a body in the console's pane, on the stage, on the hub screen, in a slot or kept open). It loads only that plugin's `plugins/<id>/ui/index.tsx`, from the generated `src/widgets.gen.ts` (`pnpm gen:plugins`).
+- **`widget.html#/<plugin>`:** every widget page (a body in the console's pane, in the grown console, kept open, under its glance slot before the console is placed, or a card in a slot). It loads only that plugin's `plugins/<id>/ui/index.tsx`, from the generated `src/widgets.gen.ts` (`pnpm gen:plugins`).
 
 ## Boot
 
@@ -33,7 +33,7 @@ A window needs core's address and its own token:
 
 `src/shell.ts` is all the UI knows of the desktop shell (`apps/desktop`); outside the app, it does nothing.
 
-- **Window size:** a body's window takes the body's size, and the scene decides where it goes (a body in the pane fills the pane's width and scrolls inside it). `widget.html` lets the body be as wide as it wants (`#root { width: max-content }`), and `fitWindowTo()` reports the root's size to the shell (`widget_fit`) whenever it changes, so a body never wraps to its window.
+- **Window size:** the shell sizes and places a body's window (ADR-0069). In the console's pane and the grown console the body fills its window's width, wraps to it and scrolls inside it: its compact layout in the pane, its wide one grown (`useWidgetPage()`, at its manifest's `sizes.wide`). `fitWindowTo()` reports the body's narrowest width and its height to the shell (`widget_fit`) whenever they change; a body wider than its window scrolls sideways there and is logged, never moved out of the console. A plain body, with no place in its hash, is as wide as it wants (`#root { width: max-content }`), and its window takes its size.
 - **Shown again:** when the shell shows the scene's windows again, it dispatches `wb:shown` on the window, and `Booted` refetches every query.
 - **No moving:** a body has no pin and no drag (ADR-0039); the console places every window.
 
@@ -54,4 +54,4 @@ Open them on 127.0.0.1, not localhost: only that origin is allowed.
 ## Tests
 
 - **Unit:** `pnpm test` runs `src/**/*.test.ts` with the rest of the repo.
-- **Smoke:** `pnpm --filter @silas/app e2e` runs Playwright (`e2e/`) against the built UI as core serves it (`scripts/dev.ts` with `SILAS_DEV_UI=served`, core on port 5199, a fresh `.e2e-home`). `e2e/fixtures.ts` injects `window.__WB__` as the shell does, and fails a test on any content security policy violation. Locally it uses the installed Edge; CI installs Chromium (the "UI smoke" job).
+- **Smoke:** `pnpm --filter @silas/app e2e` runs Playwright (`e2e/`) against the built UI as core serves it (`scripts/dev.ts` with `SILAS_DEV_UI=served`, core on port 5199, a fresh `.e2e-home`). `e2e/fixtures.ts` injects `window.__WB__` as the shell does, and fails a test on any content security policy violation. `e2e/wide.spec.ts` is the room check (#1271): every portal that is on, grown at its `sizes.wide` on invented data (`seedRoom`) and in the pane at 655, in one table. Locally it uses the installed Edge; CI installs Chromium (the "UI smoke" job).
