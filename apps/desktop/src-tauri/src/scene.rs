@@ -551,6 +551,7 @@ fn place_for(settings: &SceneSettings, monitors: &[Monitor], console_open: bool)
         work: geo::scene_work(&m),
         slots: settings.slots,
         open: console_open,
+        grown: None,
     });
     Some((m, c.plan, c.console))
 }
