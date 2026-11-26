@@ -253,7 +253,7 @@ describe('github on the server', () => {
     expect(await t.plugin.knows?.dailyLine('2026-03-01', ctx)).toBeNull()
     expect(await t.plugin.glance?.('pulls', ctx)).toEqual({
       value: '3',
-      state: '1 failing, 1 of 3 runners down',
+      state: '3 open · 1 failing, 1 of 3 runners down',
       tone: 'bad',
     })
 
@@ -388,7 +388,15 @@ describe('the rail line', () => {
     expect(pullsLine(totals)).toEqual({ value: '2', state: 'pull requests open', tone: 'good' })
     expect(pullsLine({ ...totals, runnersOnline: 4 })).toEqual({
       value: '2',
-      state: '2 of 6 runners down',
+      state: '2 open · 2 of 6 runners down',
+      tone: 'bad',
+    })
+  })
+
+  it('keeps the word for its count when something is failing (#1280)', () => {
+    expect(pullsLine({ ...totals, open: 4, failing: 2, runnersOnline: 5 })).toEqual({
+      value: '4',
+      state: '4 open · 2 failing, 1 of 6 runners down',
       tone: 'bad',
     })
   })

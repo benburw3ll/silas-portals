@@ -74,7 +74,9 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
 
 /**
  * The `pulls` line: the open count, then what is failing, and the runners only while some are
- * down ("1 failing, 2 of 6 runners down"), which reads red.
+ * down ("1 failing, 2 of 6 runners down"), which reads red. The state keeps the count's word
+ * ahead of them ("2 open · 1 failing"), since a tile shows the bare count beside the state (#1280);
+ * the rail row shows the count alone.
  */
 export function pullsLine(totals: View['totals']): LineGlance {
   const parts: string[] = []
@@ -89,7 +91,10 @@ export function pullsLine(totals: View['totals']): LineGlance {
         : 'neutral'
   return {
     value: String(totals.open),
-    state: parts.length > 0 ? parts.join(', ') : `${pullsWord(totals.open)} open`,
+    state:
+      parts.length > 0
+        ? `${String(totals.open)} open · ${parts.join(', ')}`
+        : `${pullsWord(totals.open)} open`,
     tone,
   }
 }
