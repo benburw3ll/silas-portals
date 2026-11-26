@@ -88,6 +88,13 @@ function weekCore() {
     next: ['t1'],
     today: { blocks: [], done: 0, focusMinutes: 0, closed: false, full: false },
     finding: null,
+    counts: {
+      backlog: 1,
+      backlogDoneWeek: 0,
+      todayDone: 0,
+      todayPlanned: 1,
+      oldestBacklogDays: 0,
+    },
     settings: {
       blockMinutes: 15,
       breakMinutes: 5,

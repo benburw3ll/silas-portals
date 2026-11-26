@@ -14,7 +14,7 @@ import type { Board, Finding } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { AddLine } from './add.tsx'
 import { AreasPanel } from './areas.tsx'
-import { TimerCard } from './card.tsx'
+import { OverviewCard } from './card.tsx'
 import { BacklogColumn, DayColumn } from './day.tsx'
 import { useBoard, useShopping, useWidth } from './hooks.ts'
 import { Fold } from './list.tsx'
@@ -214,4 +214,4 @@ export default function Widget() {
 }
 
 /** The cards this portal draws in a slot window, by glance view id (manifest.ts). */
-export const cards = { card: TimerCard }
+export const cards = { card: OverviewCard }

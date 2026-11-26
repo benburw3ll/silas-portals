@@ -3,7 +3,7 @@
 // the Backlog side by side, each row with its length, and the arrows that step one day at a time;
 // a Backlog task's one-press start; a row's moves; a task ticked today staying ticked; the carried
 // group's Keep all and Backlog all; the timer strip; the folds; the add line's quick line; the
-// narrow body, the page's three columns and the console card. Synthetic data only.
+// narrow body and the page's three columns. The console card is card.test.tsx. Synthetic data only.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
@@ -32,7 +32,7 @@ import {
   type Session,
   type Task,
 } from '../contract.ts'
-import Widget, { cards } from '../ui/index.tsx'
+import Widget from '../ui/index.tsx'
 
 const DAY = '2026-03-02'
 const TOMORROW = '2026-03-03'
@@ -101,6 +101,13 @@ function boardOf(over: Partial<z.input<typeof Board>> = {}): z.input<typeof Boar
     next: ['t1', 't2'],
     today: { blocks: [], done: 1, focusMinutes: 0, closed: false, full: false },
     finding: null,
+    counts: {
+      backlog: 1,
+      backlogDoneWeek: 0,
+      todayDone: 1,
+      todayPlanned: 4,
+      oldestBacklogDays: 1,
+    },
     settings: {
       blockMinutes: 15,
       breakMinutes: 5,
@@ -631,26 +638,5 @@ describe('the add line', () => {
     await waitFor(() => {
       expect(callsOf(core, 'todo.add')[2]).toEqual({ title: 'Third example', day: TOMORROW })
     })
-  })
-})
-
-describe("To-do's console card", () => {
-  it('shows the countdown and marks the block done with its tick', async () => {
-    const core = new MockCore()
-      .handle(board, () => boardOf({ running: RUNNING, next: ['t2'] }))
-      .handle(stop, () => ({ ended: { ...RUNNING, outcome: 'done' as const }, next: null }))
-    show(core, createElement(cards.card))
-    expect((await screen.findByRole('timer')).textContent).toBe('15:00')
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
-    await waitFor(() => {
-      expect(callsOf(core, 'todo.stop')).toEqual([{ outcome: 'done' }])
-    })
-  })
-
-  it('shows the next pick and its length when nothing runs', async () => {
-    const core = new MockCore().handle(board, () => boardOf())
-    const { container } = show(core, createElement(cards.card))
-    await screen.findByText('Example task')
-    expect(container.querySelector('[data-todo-card]')?.textContent).toContain('Next · 15 min')
   })
 })
