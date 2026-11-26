@@ -10,7 +10,12 @@ import {
   browserActHostsProblems,
   browserDrawnHostsProblems,
 } from '../../packages/sdk/src/browser.ts'
-import { browserHostsProblems } from '../../packages/sdk/src/manifest.ts'
+import {
+  browserHostsProblems,
+  SIZES_COMPACT,
+  SIZES_WIDE,
+  sizesProblems,
+} from '../../packages/sdk/src/manifest.ts'
 import { sceneProblems } from '../../packages/sdk/src/glance.ts'
 import { ACTION_RISKS, namesDeletion } from '../../packages/sdk/src/action.ts'
 import { PHOTO_KEEPERS } from '../../packages/sdk/src/plugin.ts'
@@ -321,6 +326,7 @@ export interface LoadedPlugin {
     browserHosts?: unknown
     browserDrawnHosts?: unknown
     browserActHosts?: unknown
+    sizes?: unknown
   }
   knows?: { dailyLine?: unknown } | null
   status?: unknown
@@ -558,6 +564,22 @@ export function scenePresenceProblems(def: LoadedPlugin): string[] {
 }
 
 /**
+ * Every portal with a body (`ui/index.tsx`) declares its sizes on the desktop (ADR-0069, decision
+ * 6): the shell lays the pane, the grown console and the tiles out from them. Declared sizes are
+ * in bounds, as defineManifest() holds them.
+ */
+export function sizesPresenceProblems(def: LoadedPlugin, hasBody: boolean): string[] {
+  const sizes = def.manifest?.sizes
+  if (sizes !== undefined) return sizesProblems(sizes as Parameters<typeof sizesProblems>[0])
+  if (!hasBody) return []
+  const n = String
+  const [least, most] = [SIZES_WIDE.least, SIZES_WIDE.most]
+  return [
+    `it has a body (ui/index.tsx), but the manifest has no "sizes" (ADR-0069): add sizes: { compact: { width }, wide: { width, height }, tile }, with compact the least width the body lays out at in the console's pane (${n(SIZES_COMPACT.least)} to ${n(SIZES_COMPACT.most)}), wide the pane it asks for while the console is grown (${n(least.width)} to ${n(most.width)} wide, ${n(least.height)} to ${n(most.height)} tall) and tile its glance tile's grid columns (1 or 2)`,
+  ]
+}
+
+/**
  * A `service` runs for as long as core does, and is how a portal listens on the network
  * (ADR-0034): only a portal on SERVICE_PORTALS may have one, so a new listener needs its own ADR.
  */
@@ -650,6 +672,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(...statusPresenceProblems(def))
   problems.push(...namedEventPresenceProblems(def))
   problems.push(...scenePresenceProblems(def))
+  problems.push(...sizesPresenceProblems(def, await exists(join(dir, 'ui', 'index.tsx'))))
   problems.push(...serviceProblems(def))
   problems.push(...keepPhotoProblems(def))
   problems.push(...riskProblems(def))
