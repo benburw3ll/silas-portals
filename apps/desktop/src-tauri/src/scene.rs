@@ -117,6 +117,9 @@ struct State {
     wide_noted: bool,
     /// A move the focus view asked for (widget_page) and a thread is about to carry: the latest.
     page_ask: Option<bool>,
+    /// When a move a page asked for (widget_page) was last carried: the next ask waits out the
+    /// longest move after it (page_ask_taken).
+    page_moved: Option<Instant>,
     /// The scene's hub is open on the hub screen (ADR-0031).
     hub: bool,
     /// The scene's hub was entered from the keyboard while the scene had it, so it takes the
@@ -2392,12 +2395,30 @@ fn shrink(app: &AppHandle, label: &str) {
     }
 }
 
+/// Whether a page's ask to grow or shrink the console (widget_page) is taken: never while a move
+/// runs, nor within the longest move's time (every tile and kept body staggered) of the last move
+/// a page asked for, `since` ago. A page asking in a loop, with no click, then never keeps the
+/// desktop repacking and the scene's region loose (ADR-0069, decision 8).
+fn page_ask_taken(moving: bool, since: Option<Duration>) -> bool {
+    let gap = Duration::from_millis(motion::total_ms(MAX_TILES + MAX_KEPT));
+    !moving && since.is_none_or(|d| d >= gap)
+}
+
 /// widget_page's request (the body's expand control, ADR-0069): `page` true grows the console,
 /// false shrinks it. The latest wins, and one thread at a time carries it, so a page asking
-/// again and again queues no more than one move. Not on the main thread's time: the move runs on
-/// its own thread.
+/// again and again queues no more than one move; an ask while the desktop moves, or right after
+/// a move a page asked for, is dropped (page_ask_taken) and logged by its window's label. Not on
+/// the main thread's time: the move runs on its own thread.
 pub fn ask_place(app: &AppHandle, label: &str, page: bool) {
-    let first = state(app).page_ask.replace(page).is_none();
+    let first = {
+        let mut s = state(app);
+        page_ask_taken(s.moving.is_some(), s.page_moved.map(|t| t.elapsed()))
+            .then(|| s.page_ask.replace(page).is_none())
+    };
+    let Some(first) = first else {
+        info!("scene: {label} asked to grow or shrink while the desktop moved; dropped");
+        return;
+    };
     if !first {
         return;
     }
@@ -2405,7 +2426,14 @@ pub fn ask_place(app: &AppHandle, label: &str, page: bool) {
     thread::spawn(move || {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         // Taken first: the state's lock must not be held across the move.
-        let asked = state(&a).page_ask.take();
+        let asked = {
+            let mut s = state(&a);
+            let asked = s.page_ask.take();
+            if asked.is_some() {
+                s.page_moved = Some(Instant::now());
+            }
+            asked
+        };
         if let Some(page) = asked {
             move_to(&a, &l, page);
         }
@@ -4750,5 +4778,21 @@ mod tests {
         // Placed again with room (apply marks it shown), it shows.
         s.kept[0].shown = true;
         assert!(s.showable("w-todo"));
+    }
+
+    #[test]
+    fn a_page_asking_to_grow_again_and_again_waits_out_the_longest_move() {
+        let ms = Duration::from_millis;
+        // The first ask, and one long after the last, are taken.
+        assert!(page_ask_taken(false, None));
+        assert!(page_ask_taken(false, Some(ms(5_000))));
+        // None while the desktop moves, whoever moved it.
+        assert!(!page_ask_taken(true, None));
+        assert!(!page_ask_taken(true, Some(ms(5_000))));
+        // None within the longest move (520 ms and the last block's 144) of the last page ask.
+        assert_eq!(motion::total_ms(MAX_TILES + MAX_KEPT), 664);
+        assert!(!page_ask_taken(false, Some(ms(10))));
+        assert!(!page_ask_taken(false, Some(ms(663))));
+        assert!(page_ask_taken(false, Some(ms(664))));
     }
 }
