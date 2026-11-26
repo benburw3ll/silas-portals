@@ -284,7 +284,7 @@ export type BoardIssue = z.infer<typeof BoardIssue>
 export const BoardView = z.object({
   repo: RepoName,
   lanes: z.array(BoardLane).max(20),
-  /** Without a milestone picked: every card in build order. With one: that card alone. */
+  /** Without a milestone or a card picked: every card in build order. With one: that card alone. */
   cards: z.array(BoardCard).max(MAX_CARDS),
   /** The repository's open milestones. */
   milestones: z.array(MilestoneRef).max(100),
@@ -334,7 +334,7 @@ export const board = defineAction({
   name: 'github.board',
   label: 'Show one board',
   description:
-    "One repository's board as last read: its lanes, its milestones in build order, and its open milestones. With a milestone, that milestone's issues instead: number, title, open or closed, and whether each waits on the owner, at most 50, open ones first. Call it for what is next on one repository, or for the issues of one milestone; read the milestone an issue is in before moving that issue. Titles only, never an issue's text.",
+    "One repository's board as last read: its lanes, its milestones in build order, and its open milestones. With a milestone or a card, that one's issues instead: number, title, open or closed, and whether each waits on the owner, at most 50, open ones first. Call it for what is next on one repository, or for the issues of one milestone; read the milestone an issue is in before moving that issue. Titles only, never an issue's text.",
   outside: true,
   input: z.object({
     repo: RepoName.describe(
@@ -346,6 +346,13 @@ export const board = defineAction({
       .optional()
       .describe(
         "A milestone's number on GitHub (a card's `milestone`), to list that milestone's issues. Leave it out for the board itself.",
+      ),
+    card: z
+      .int()
+      .min(1)
+      .optional()
+      .describe(
+        "A card's `number`, to list that card's issues: the way to the findings card, which has no milestone. Give `milestone` or `card`, not both.",
       ),
     done: withDone,
   }),
