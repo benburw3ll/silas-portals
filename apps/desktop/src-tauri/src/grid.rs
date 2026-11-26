@@ -2,7 +2,6 @@
 // columns a third of the console's width, and the one pure rule that packs kept bodies and tiles
 // into it. Logical px in the scene's space (y grows downward, as LRect). layout.rs's
 // `place_blocks` hands it the console and the bodies; scene.rs places the windows it answers.
-#![allow(dead_code)] // Until scene.rs calls place_blocks: the wiring commit removes this.
 
 use crate::layout::scene::{LRect, SCENE_PAD};
 

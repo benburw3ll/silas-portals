@@ -248,7 +248,6 @@ pub struct SceneSettings {
 /// them, in logical px: the compact body's least width (the pane and a kept body), the pane the
 /// wide body asks for while the console is grown, and its tile's width in grid columns.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code)] // The grid reads the compact width and the tile (#1269).
 pub struct PortalSize {
     pub compact: f64,
     pub wide: (f64, f64),

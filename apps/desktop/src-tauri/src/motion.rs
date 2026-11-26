@@ -1,10 +1,23 @@
 // The one spring every move on the desktop rides (ADR-0069, decision 5). The shell steps its own
 // windows along it on a timer (scene.rs) while the scene page (apps/ui) draws the panel, the rail
 // and the tiles with the same function and the same pinned samples in its tests. Plain functions
-// of time and distance, so they are tested here.
-#![allow(dead_code)] // Until scene.rs's stepper calls them: the wiring commit removes this.
+// of time and distance, so they are tested here; and Windows' own animation setting, which turns
+// every move into a jump.
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+};
 
 use crate::layout::scene::LRect;
+
+/// Whether Windows asks for reduced motion: its "Animation effects" setting off (the client area
+/// animation). When Windows cannot say, motion stays on.
+pub fn reduced_by_windows() -> bool {
+    let mut on: i32 = 1;
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL through the pointer, a local here.
+    let ok =
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+    ok != 0 && on == 0
+}
 
 /// How long every move takes.
 pub const MOVE_MS: u64 = 520;

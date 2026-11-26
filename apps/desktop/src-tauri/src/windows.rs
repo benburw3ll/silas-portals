@@ -831,7 +831,14 @@ fn place(app: &AppHandle, w: &WebviewWindow) {
         if let Ok(size) = w.outer_size().map(|s| s.to_logical::<f64>(scale)) {
             scene::kept_fitted(app, w.label(), (size.width, size.height));
         }
-        scene::flow_kept(app);
+        // Off this thread: the placement waits on the main thread.
+        let a = app.clone();
+        thread::spawn(move || scene::flow_kept(&a));
+        return;
+    }
+    // While the desktop moves (ADR-0069, decision 8), the scene placed it already and shows it
+    // when the move ends (scene::show_after_move, then show_placed).
+    if scene::show_after_move(app, w.label()) {
         return;
     }
     // Under a slot, by the window's own width from the slot's left edge (#585).
@@ -846,6 +853,13 @@ fn place(app: &AppHandle, w: &WebviewWindow) {
     if let Err(e) = w.set_position(PhysicalPosition::new(rect.x, rect.y)) {
         warn!("{}: could not move it to its place: {e}", w.label());
     }
+    show_placed(app, w);
+}
+
+/// Shows a focus view placed at its rect, unless the desktop is hidden: without taking the
+/// focus, unless Enter asked for it while the scene had the keyboard (#392). Its first fit, or
+/// the end of the move it opened during (scene.rs, end_move).
+pub fn show_placed(app: &AppHandle, w: &WebviewWindow) {
     if !state(app).hidden {
         let h = hwnd(w);
         win::subclass::show_no_activate(h);

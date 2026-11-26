@@ -430,6 +430,13 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         || json!({ "ok": none, "skipped": "no portal" }),
         |p| grow_check(app, p),
     );
+    let (grid, reduced_motion) = grower.as_deref().map_or_else(
+        || {
+            let skipped = json!({ "ok": none, "skipped": "no portal" });
+            (skipped.clone(), skipped)
+        },
+        |p| grid_check(app, p, &free),
+    );
     let slot_open = portal.as_deref().map_or_else(
         || json!({ "ok": none, "skipped": "no portal" }),
         |p| slot_open_check(app, p),
@@ -502,6 +509,8 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         && focus["ok"] == true
         && focus_one["ok"] == true
         && grow["ok"] == true
+        && grid["ok"] == true
+        && reduced_motion["ok"] == true
         && slot_open["ok"] == true
         && slot_card["ok"] == true
         && console["ok"] == true
@@ -588,6 +597,8 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         "focusView": focus,
         "focusOne": focus_one,
         "grow": grow,
+        "grid": grid,
+        "reducedMotion": reduced_motion,
         "slotOpen": slot_open,
         "slotCard": slot_card,
         "console": console,
@@ -1004,9 +1015,17 @@ fn hub_or_body(app: &AppHandle, portal: &str) -> Value {
     })
 }
 
-/// Waits for what the last change moved to settle, then a moment more.
-fn settle(_app: &AppHandle) {
-    sleep(Duration::from_millis(600));
+/// Waits for what the last change moved to settle (ADR-0069, decision 8): no move for a moment
+/// (a kept body that fitted itself during one places the scene again after it), up to three
+/// seconds, then a moment more for the windows to land.
+fn settle(app: &AppHandle) {
+    let t = Instant::now();
+    let mut still = 0;
+    while still < 5 && t.elapsed() < Duration::from_secs(3) {
+        sleep(Duration::from_millis(30));
+        still = if scene::moving(app) { 0 } else { still + 1 };
+    }
+    sleep(Duration::from_millis(200));
 }
 
 /// Waits until the open focus view is in `place`, up to five seconds.
@@ -1130,6 +1149,218 @@ fn grow_check(app: &AppHandle, portal: &str) -> Value {
         "enteringTheHubShrinksFirst": hub_shrank,
         "closingTheConsoleShrinksFirst": console_shrank,
     })
+}
+
+/// What the grid stage measures in one state, after the move settled: the console's parts, the
+/// kept bodies' rects as placed, and each window it owns that the stage watches (physical px).
+#[derive(Clone, Debug, PartialEq)]
+struct GridShot {
+    console: Option<geo::console::ConsoleParts>,
+    kept: Vec<(String, Option<geo::LRect>)>,
+    windows: Vec<(String, Option<Rect>)>,
+}
+
+fn grid_shot(app: &AppHandle, labels: &[String]) -> GridShot {
+    GridShot {
+        console: scene::console(app),
+        kept: scene::kept_rule(app),
+        windows: labels
+            .iter()
+            .map(|l| {
+                let r = app
+                    .get_webview_window(l)
+                    .map(|w| hwnd(&w))
+                    .and_then(rect_of);
+                (l.clone(), r)
+            })
+            .collect(),
+    }
+}
+
+/// One state of the grid stage on its own: the tiles and the kept rects are what the grid's rule
+/// says for the console as it is now (scene::grid_rule), each flowing kept window is its block,
+/// and the placed one (`placed`, by label) is where it was saved.
+fn grid_state_ok(app: &AppHandle, shot: &GridShot, placed: &str) -> (bool, Value) {
+    let Some(((m, _), console)) = scene::placed(app).zip(shot.console.as_ref()) else {
+        return (false, json!({ "error": "the scene is not placed" }));
+    };
+    let ruled = scene::grid_rule(app).is_some_and(|(tiles, kept)| {
+        tiles == console.tiles && kept == shot.kept.iter().map(|(_, r)| *r).collect::<Vec<_>>()
+    });
+    let mut off = Vec::new();
+    for (p, r) in &shot.kept {
+        let label = format!("{WIDGET_PREFIX}{p}");
+        let window = shot
+            .windows
+            .iter()
+            .find(|(l, _)| *l == label)
+            .and_then(|(_, g)| *g);
+        let at = r
+            .zip(window)
+            .is_some_and(|(r, g)| near(g, scene_physical(&m, &r)));
+        if !at {
+            off.push(label);
+        }
+    }
+    let placed_there = shot
+        .kept
+        .iter()
+        .find(|(p, _)| format!("{WIDGET_PREFIX}{p}") == placed)
+        .is_some_and(|(_, r)| r.is_some());
+    let ok = ruled && off.is_empty() && placed_there;
+    (
+        ok,
+        json!({
+            "ok": ok,
+            "tilesAndBodiesByTheRule": ruled,
+            "keptWindowsOffTheirBlocks": off,
+            "placedBodyShown": placed_there,
+            "tiles": console.tiles.len(),
+            "open": console.open,
+            "grown": console.grown,
+            "motion": scene::last_motion(app),
+        }),
+    )
+}
+
+/// grid (#1269, ADR-0069 decision 4) and reducedMotion (decision 5): with three portals at a
+/// glance (set through core, as the hub does, on the throwaway home), two kept open and one of
+/// them placed by the owner (its place saved through core), the console is closed, opened, grown
+/// around a body and shrunk, and closed again, each after the move settled. In every state the
+/// tiles and the kept bodies are where the grid's rule puts them for the console as it is, each
+/// flowing kept window on its block, and the placed body's window never moves. Then the same
+/// steps under reduced motion (the shell's switch for Windows' setting): every placement is a
+/// jump (`motion.ms` 0, no move running), and every state ends at the same rects. Everything set
+/// goes back after.
+fn grid_check(app: &AppHandle, body: &str, free: &[String]) -> (Value, Value) {
+    let skipped = || json!({ "ok": true, "skipped": "fewer than three free portals" });
+    let others: Vec<&String> = free.iter().filter(|p| *p != body).collect();
+    let (Some(a), Some(b)) = (others.first(), others.get(1)) else {
+        return (skipped(), skipped());
+    };
+    let Some(core) = windows::core(app) else {
+        return (json!({ "ok": false, "error": "core is down" }), skipped());
+    };
+    let _ = scene::request_focus(app, None, false);
+    let _ = scene::set_console(app, false);
+    // Three tiles at least: the portals off now go to a glance, and back off after.
+    let Some(before) = core.layout().ok().map(|l| l.scene) else {
+        return (json!({ "ok": false, "error": "no layout" }), skipped());
+    };
+    let off_now = |w: &&String| {
+        !before.kept.contains(w)
+            && !before.slot_portals.iter().flatten().any(|p| p == *w)
+            && **w != body
+            && *w != *a
+            && *w != *b
+    };
+    let glanced: Vec<&String> = free
+        .iter()
+        .filter(off_now)
+        .take(3usize.saturating_sub(before.slots))
+        .filter(|w| core.save_desktop(w, "glance").is_ok())
+        .collect();
+    // Two kept open; the second placed by the owner, high on the right, out of the console's way.
+    let kept_ok = core.save_kept(a, true).is_ok() && core.save_kept(b, true).is_ok();
+    scene::read_settings(app);
+    scene::apply(app);
+    let open = wait_kept(app, a, true) && wait_kept(app, b, true);
+    let placed_label = format!("{WIDGET_PREFIX}{b}");
+    let place = scene::placed(app).map(|(m, _)| {
+        let work = geo::scene_work(&m);
+        ((work.right() - 700.0).floor(), 40.0)
+    });
+    let place_ok = place.is_some_and(|p| core.save_place(b, Some(p)).is_ok());
+    scene::read_settings(app);
+    scene::apply(app);
+    settle(app);
+    let labels = vec![format!("{WIDGET_PREFIX}{a}"), placed_label.clone()];
+    let body_label = format!("{WIDGET_PREFIX}{body}");
+    // The four changes, from closed: open, grow (a body in the pane), shrink, close.
+    let run = |reduced: bool| {
+        scene::set_reduced_motion(app, reduced.then_some(true));
+        // A placement that moves nothing, so the first state is measured against this switch.
+        scene::apply(app);
+        settle(app);
+        let mut shots = Vec::new();
+        let mut states = Vec::new();
+        let mut jumps = true;
+        let step = |shots: &mut Vec<GridShot>, states: &mut Vec<Value>, jumps: &mut bool| {
+            if reduced {
+                *jumps &= !scene::moving(app) && scene::last_motion(app)["ms"] == 0;
+            }
+            settle(app);
+            let shot = grid_shot(app, &labels);
+            let (_, v) = grid_state_ok(app, &shot, &placed_label);
+            states.push(v);
+            shots.push(shot);
+        };
+        let _ = scene::set_console(app, false);
+        step(&mut shots, &mut states, &mut jumps);
+        let _ = scene::set_console(app, true);
+        step(&mut shots, &mut states, &mut jumps);
+        let _ =
+            scene::request_focus(app, Some(body), false).is_ok() && wait_fitted(app, &body_label);
+        scene::to_place(app, &body_label, true);
+        step(&mut shots, &mut states, &mut jumps);
+        scene::to_place(app, &body_label, false);
+        step(&mut shots, &mut states, &mut jumps);
+        let _ = scene::set_console(app, false);
+        step(&mut shots, &mut states, &mut jumps);
+        scene::set_reduced_motion(app, None);
+        (shots, states, jumps)
+    };
+    let (shots, states, _) = run(false);
+    let all_ok = states.iter().all(|v| v["ok"] == true);
+    // The placed body's window never moved, through all four.
+    let placed_still = shots
+        .iter()
+        .map(|s| s.windows[1].1)
+        .collect::<Vec<_>>()
+        .windows(2)
+        .all(|w| w[0].is_some() && w[0] == w[1]);
+    // Grown, the console did grow, and closing again is where it started.
+    let grew = shots[2].console.as_ref().is_some_and(|c| c.grown);
+    let back = shots[0] == shots[4];
+    let grid = json!({
+        "ok": kept_ok && open && place_ok && all_ok && placed_still && grew && back,
+        "glanced": glanced.len(),
+        "keptAndPlaced": kept_ok && open && place_ok,
+        "states": states,
+        "placedBodyNeverMoved": placed_still,
+        "grew": grew,
+        "closedAgainAsAtFirst": back,
+    });
+    let (reduced, reduced_states, jumps) = run(true);
+    let same = reduced.len() == shots.len()
+        && reduced.iter().zip(&shots).all(|(r, s)| {
+            r.console == s.console
+                && r.kept == s.kept
+                && r.windows
+                    .iter()
+                    .zip(&s.windows)
+                    .all(|((_, x), (_, y))| x.zip(*y).is_some_and(|(x, y)| near(x, y)))
+        });
+    let reduced_ok = reduced_states.iter().all(|v| v["ok"] == true);
+    let reduced_motion = json!({
+        "ok": jumps && same && reduced_ok,
+        "everyPlacementAJump": jumps,
+        "sameEndRects": same,
+        "byTheRule": reduced_ok,
+    });
+    // Everything set goes back: the place, the kept bodies, the glances.
+    let _ = scene::request_focus(app, None, false);
+    let _ = core.save_place(b, None);
+    let _ = core.save_kept(b, false);
+    let _ = core.save_kept(a, false);
+    for w in &glanced {
+        let _ = core.save_desktop(w, "off");
+    }
+    scene::read_settings(app);
+    scene::apply(app);
+    let _ = wait_kept(app, a, false) && wait_kept(app, b, false);
+    settle(app);
+    (grid, reduced_motion)
 }
 
 /// slotOpen (#472, #695): with the first tile showing `portal` (a stand-in, nothing saved), its
@@ -1655,11 +1886,19 @@ fn wait_kept(app: &AppHandle, portal: &str, open: bool) -> bool {
     done(app)
 }
 
-/// Bodies kept open (#700) beside the console: a portal kept through core's route opens one window,
-/// owned by the scene, with `place=kept` in its address, at most its cap, inside the work area
-/// and clear of the console's panel and tiles, with no region; its row asks for nothing (no focus
-/// view, no second window); the scene opened again brings it back kept, with a fresh window; let
-/// go, it closes. The throwaway home's list is left empty.
+/// Whether `r` is the block the grid gives a kept body whose page fitted `own` (ADR-0069,
+/// decision 4): as tall as whole rows of 88 hold its height, at most what they hold for its cap.
+fn kept_block(r: &geo::LRect, own: (f64, f64), cap: (f64, f64)) -> bool {
+    let rows = |h: f64| ((h + 8.0) / 88.0 - 1e-9).ceil().max(1.0) * 88.0 - 8.0;
+    (r.height - rows(own.1.min(cap.1))).abs() < 1e-6 && r.width > 0.0
+}
+
+/// Bodies kept open (#700) in the grid (ADR-0069): a portal kept through core's route opens one
+/// window, owned by the scene, with `place=kept` in its address, its block in the grid (whole
+/// columns, whole rows holding its height up to its cap) inside the work area and clear of the
+/// console, with no region; its row asks for nothing (no focus view, no second window); the scene
+/// opened again brings it back kept, with a fresh window, on its block; let go, it closes. The
+/// throwaway home's list is left empty.
 fn kept_check(app: &AppHandle, portal: &str) -> Value {
     let label = format!("{WIDGET_PREFIX}{portal}");
     let _ = scene::request_focus(app, None, false);
@@ -1672,23 +1911,27 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
     };
     let opened = save(true) && wait_kept(app, portal, true);
     let in_order = kept_placed(app);
-    // A body asking for more than the pane gets 656 by 632 at most, or its portal's own kept
-    // size (#949).
+    // A body asking for more than the pane is capped at 656 by 632, or its portal's own kept
+    // size (#949), and its block holds that cap.
     let cap = scene::kept_cap_of(app, portal);
     let _ = windows::refit(app, &label, 2000.0, 2000.0);
-    sleep(Duration::from_millis(500));
+    sleep(Duration::from_millis(300));
+    settle(app);
     let w = app.get_webview_window(&label);
     let h = w.as_ref().map_or(0, hwnd);
     let address = w
         .as_ref()
         .and_then(|w| w.url().ok())
         .is_some_and(|u| u.as_str().ends_with("place=kept"));
-    let placed = scene::placed(app);
-    let (inside, clear, capped) = match (rect_of(h), placed.as_ref()) {
-        (Some(g), Some((m, plan))) => {
-            let work = m.work;
-            // The console's zone: its open panel with its tiles, open or closed.
-            let console = [scene_physical(m, &plan.zone)];
+    let rule = |portal: &str| {
+        scene::kept_rule(app)
+            .into_iter()
+            .find(|(p, _)| p == portal)
+            .and_then(|(_, r)| r)
+    };
+    let (inside, clear, capped) = match (rect_of(h), scene::placed(app), rule(portal)) {
+        (Some(g), Some((m, plan)), Some(r)) => {
+            let zone = scene_physical(&m, &plan.zone);
             let overlaps = |a: &Rect, b: &Rect| {
                 a.x < b.x + b.width
                     && b.x < a.x + a.width
@@ -1696,10 +1939,9 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
                     && b.y < a.y + a.height
             };
             (
-                within(g, work),
-                !console.iter().any(|r| overlaps(&g, r)),
-                f64::from(g.width) <= cap.0 * m.scale + 1.0
-                    && f64::from(g.height) <= cap.1 * m.scale + 1.0,
+                within(g, m.work),
+                !overlaps(&g, &zone),
+                near(g, scene_physical(&m, &r)) && kept_block(&r, (2000.0, 2000.0), cap),
             )
         }
         _ => (false, false, false),
@@ -1722,60 +1964,47 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
             .get_webview_window(&label)
             .and_then(|x| x.url().ok())
             .is_some_and(|u| u.as_str().ends_with("place=kept"));
-    // Beside the console at its own size (#742): the window is the size its page fitted after
-    // the reopen (the shell's record of it, at most its cap), where the shell's rule puts it
-    // among every body kept open now, in their order (scene::kept_rule: place_kept, or a place
-    // the owner saved, #949; a home may keep one before it, #703); right of the console wherever
-    // that fits (reported, not required: a narrow work area, a body kept before it or a saved
-    // place puts it elsewhere).
-    let rules = scene::kept_rule(app);
-    let (beside, right_of_console) = match (
+    settle(app);
+    // On its block after the reopen (#742): the block the grid gives the size its page fitted
+    // (the shell's record of it), where the rule puts it among every body kept open now (a home
+    // may keep one before it, #703); on the floor right beside the console wherever that is free
+    // (reported, not required).
+    let (on_block, beside) = match (
         app.get_webview_window(&label)
             .map(|x| hwnd(&x))
             .and_then(rect_of),
         scene::placed(app),
         scene::kept_size_of(app, portal),
+        rule(portal),
     ) {
-        (Some(g), Some((m, plan)), Some(own)) => {
-            let rule = rules
-                .iter()
-                .find(|(p, _)| p == portal)
-                .and_then(|(_, r)| *r)
-                .map(|r| scene_physical(&m, &r));
-            let zone = scene_physical(&m, &plan.zone);
-            let window = (f64::from(g.width) / m.scale, f64::from(g.height) / m.scale);
-            (
-                own.0 > 0.0
-                    && own.1 > 0.0
-                    && own.0 <= cap.0
-                    && own.1 <= cap.1
-                    && (window.0 - own.0).abs() <= 1.0
-                    && (window.1 - own.1).abs() <= 1.0
-                    && rule.is_some_and(|r| near(g, r)),
-                (g.x - (zone.x + zone.width + (16.0 * m.scale).round() as i32)).abs() <= 1
-                    && ((g.y + g.height) - (zone.y + zone.height)).abs() <= 1,
-            )
-        }
+        (Some(g), Some((m, plan)), Some(own), Some(r)) => (
+            own.0 > 0.0
+                && own.1 > 0.0
+                && kept_block(&r, own, cap)
+                && near(g, scene_physical(&m, &r)),
+            (r.x - (plan.zone.right() + 8.0)).abs() < 1e-6
+                && (r.bottom() - plan.zone.bottom()).abs() < 1e-6,
+        ),
         _ => (false, false),
     };
 
     // Let go: it closes.
     let let_go = save(false) && wait_kept(app, portal, false);
-    sleep(Duration::from_millis(300));
+    settle(app);
     json!({
         "ok": opened && in_order["ok"] == true && address && inside && clear && capped && no_region
-            && row_quiet && back && beside && let_go,
+            && row_quiet && back && on_block && let_go,
         "opened": opened,
         "keptPlaced": in_order,
         "addressSaysKept": address,
         "insideWorkArea": inside,
         "clearOfTheConsole": clear,
-        "atMost656By632": capped,
+        "blockHoldsItsCap": capped,
         "noRegion": no_region,
         "rowAsksForNothing": row_quiet,
         "backAfterReopen": back,
-        "backBesideTheConsoleAtItsOwnSize": beside,
-        "backRightOfTheConsole": right_of_console,
+        "backOnItsBlock": on_block,
+        "backBesideTheConsole": beside,
         "letGoCloses": let_go,
     })
 }
@@ -1953,7 +2182,8 @@ fn scene_rects_check(app: &AppHandle) -> Value {
     let mut rects = vec![("console".to_string(), scene_physical(&m, &console.panel))];
     // The prompt's row (#974): under the panel, over nothing.
     rects.push(("prompt".into(), scene_physical(&m, &console.prompt)));
-    rects.push(("focus".into(), scene_physical(&m, &plan.focus)));
+    // The tiles are the grid's, anywhere in the band (ADR-0069): the stage is no body's place
+    // and is not checked against them.
     for (i, r) in plan.slots.iter().enumerate() {
         rects.push((format!("slot {i}"), scene_physical(&m, r)));
     }
