@@ -399,7 +399,7 @@ export const MastersView = z.object({ masters: z.array(MasterView) })
 export const NudgeView = z.object({
   name: z.string(),
   title: z.string(),
-  /** Its portal's one line for the hub: what it is for, and so what starts it. */
+  /** The nudge's own line for the hub (its MasterNudge `description`): what it is for. */
   description: z.string(),
   portal: z.string(),
   on: z.boolean(),

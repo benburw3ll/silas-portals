@@ -26,7 +26,7 @@ import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 export interface NudgeView {
   name: string
   title: string
-  /** Its portal's one line for the hub (the manifest's `description`): what it is for. */
+  /** The nudge's own line for the hub (its MasterNudge `description`): what it is for. */
   description: string
   portal: string
   on: boolean

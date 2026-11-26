@@ -85,7 +85,7 @@ export const manifest = defineManifest({
         name: 'todo.timeUpCue',
         title: "Time's up, with a light",
         description:
-          "A breath of light when a timer the owner started runs out, beside the time's-up message.",
+          "A breath of light when a timer you started runs out, beside the time's-up message.",
         text: "Time's up.",
         ladder: [{ kind: 'cue', afterMinutes: 0, strength: 'short' }],
         resolveOn: { topic: 'todo.timerEnded', key: 'sessionId' },
