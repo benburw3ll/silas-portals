@@ -7,14 +7,14 @@ export const manifest = defineManifest({
   description:
     'Ring doorbell: the latest snapshot, recent events and their clips, live view over WebRTC, and doorbell, person and motion alerts.',
   apiVersion: SDK_API_VERSION,
-  // The orb's door and the latest still (#388): plugins/ring/glance.ts builds it. Then its own
-  // line (#1272, server/line.ts): the day's events, else when the last one was, so a quiet day
-  // isn't "No camera events." on the rail. The still stays first, for the tiles that show it.
+  // Its own line first (#1272, server/line.ts), where the free line stood, so a new tile still
+  // opens on it: the day's events, else when the last one was, so a quiet day isn't "No camera
+  // events." on the rail. Then the latest still (#388), built by plugins/ring/glance.ts.
   scene: {
     glyph: 'door',
     glance: [
-      { id: 'still', label: 'Latest still', shape: 'still' },
       { id: 'line', label: 'At a glance', shape: 'line' },
+      { id: 'still', label: 'Latest still', shape: 'still' },
     ],
   },
   keywords: ['doorbell', 'door', 'camera', 'snapshot', 'motion', 'live view', 'visitor', 'package'],

@@ -33,10 +33,10 @@ const event = (id: string, kind: string, at: string, detection: string | null = 
 })
 
 describe("Ring's rail line", () => {
-  it('is its own line view, after the still', () => {
+  it('is its own line view, first, where the free line stood', () => {
     expect(sceneOf(manifest.scene, true).glance.map((v) => [v.id, v.shape])).toEqual([
-      ['still', 'still'],
       ['line', 'line'],
+      ['still', 'still'],
     ])
   })
 

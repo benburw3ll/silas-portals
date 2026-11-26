@@ -49,7 +49,7 @@ export const SCENES: Readonly<
   'presence': {"glyph":"door","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'quit-that': {"glyph":"chain","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'red-light': {"glyph":"bulb","glance":[{"id":"line","label":"Red lights","shape":"line"},{"id":"next","label":"Red since","shape":"due"}]},
-  'ring': {"glyph":"door","glance":[{"id":"still","label":"Latest still","shape":"still"},{"id":"line","label":"At a glance","shape":"line"}]},
+  'ring': {"glyph":"door","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"still","label":"Latest still","shape":"still"}]},
   'todo': {"glyph":"hourglass","glance":[{"id":"card","label":"Overview","shape":"card"},{"id":"line","label":"At a glance","shape":"line"},{"id":"now","label":"Now","shape":"due"}]},
   'weight': {"glyph":"scale","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"trend","label":"30-day trend","shape":"graph"}]},
   'whoop': {"glyph":"band","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"rings","label":"Sleep, recovery and strain","shape":"rings"}]},
