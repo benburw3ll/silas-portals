@@ -19,9 +19,11 @@ import {
   tabId,
   Tabs,
   useRememberedTab,
+  WidgetKeepContext,
   type TabItem,
 } from '@silas/ui'
 import {
+  useContext,
   useEffect,
   useId,
   useState,
@@ -325,6 +327,19 @@ export interface IssueMoves {
   to: { number: number; label: string }[]
 }
 
+/**
+ * A milestone's code in the text face, so its O never reads as a zero; tabular figures keep the
+ * rail's column even. Issue numbers and counts stay in the number face.
+ */
+const codeFace: CSSProperties = {
+  fontFamily: 'var(--wb-font-ui)',
+  fontVariantNumeric: 'tabular-nums',
+}
+
+/** A card's code, or its number: what a failed move names. */
+const cardName = (cards: readonly BoardCard[], n: number) =>
+  cards.find((c) => c.number === n)?.code ?? `#${String(n)}`
+
 /** A milestone's name in a list: "O12 Gizmo console". */
 const milestoneLabel = (m: { code: string | null; title: string }) =>
   m.code === null ? m.title : `${m.code} ${m.title}`
@@ -343,6 +358,8 @@ function RepoBoard(props: {
 }) {
   const { picked, folds, now, formats } = props
   const repo = props.board.repo
+  // Kept open as the Full body (760 wide), the rail is wider than in the pane.
+  const kept = useContext(WidgetKeepContext)?.kept === true
   // A move shows at once: the order planned for it, until the read after it lands or it fails.
   const [cardsOver, setCardsOver] = useState<BoardCard[] | null>(null)
   const [issuesOver, setIssuesOver] = useState<{ card: number; open: BoardIssue[] } | null>(null)
@@ -411,7 +428,7 @@ function RepoBoard(props: {
       onError: (err) => {
         setCardsOver(null)
         setMovingRow(null)
-        setFailure(err.message)
+        setFailure(`${cardName(props.board.cards, plan.input.card)} didn't move: ${err.message}`)
       },
     })
     reveal(`[data-card="${String(plan.input.card)}"]`)
@@ -430,7 +447,7 @@ function RepoBoard(props: {
       onError: (err) => {
         setIssuesOver(null)
         setMovingRow(null)
-        setFailure(err.message)
+        setFailure(`#${String(plan.input.issue)} didn't move: ${err.message}`)
       },
     })
   }
@@ -635,7 +652,8 @@ function RepoBoard(props: {
           aria-busy={moving}
           style={{
             display: 'grid',
-            gridTemplateColumns: 'minmax(0, 236px) minmax(0, 1fr)',
+            // Kept open as the Full body, the rail takes more of the width: names are cut later.
+            gridTemplateColumns: `minmax(0, ${kept ? '300px' : '236px'}) minmax(0, 1fr)`,
             minWidth: 0,
             borderTop: hairline,
           }}
@@ -854,7 +872,7 @@ function RailRow(props: {
             <span
               data-late={late ? '' : undefined}
               style={{
-                ...number,
+                ...codeFace,
                 fontSize: 12,
                 color: late ? BAD : 'var(--wb-text-muted)',
               }}
@@ -917,15 +935,22 @@ function CardTools(props: {
           key={l.key}
           style={{
             ...tool,
+            // Its own lane reads as the current one, as a picked row does; the rest are quiet.
             ...(l.current
-              ? { color: 'var(--wb-text)', borderColor: 'var(--wb-control-border)' }
+              ? {
+                  color: 'var(--wb-text)',
+                  background: 'var(--wb-control-bg)',
+                  boxShadow: `inset 2px 0 0 ${PICK}`,
+                  cursor: 'default',
+                }
               : {}),
           }}
           aria-pressed={l.current}
+          aria-disabled={l.current ? true : undefined}
           title={l.current ? `In ${l.name}` : `Move to the end of ${l.name}`}
-          disabled={busy || l.plan === null}
+          disabled={!l.current && (busy || l.plan === null)}
           onClick={() => {
-            props.onCard(l.plan)
+            if (!l.current) props.onCard(l.plan)
           }}
         >
           {l.name}
@@ -997,6 +1022,7 @@ function IssueTools(props: {
             if (Number.isInteger(to) && to > 0) props.onIssueTo(to)
           }}
           style={{
+            ...codeFace,
             minWidth: 0,
             maxWidth: 200,
             fontSize: 12,
@@ -1093,7 +1119,9 @@ function Pane(props: {
             'Findings'
           ) : (
             <>
-              {card.code !== null && <span style={{ ...number, marginRight: 8 }}>{card.code}</span>}
+              {card.code !== null && (
+                <span style={{ ...codeFace, marginRight: 8 }}>{card.code}</span>
+              )}
               {card.title}
               {card.waitsOnOwner && (
                 <span style={{ color: WARN, marginLeft: 6 }} title="Waits on you">

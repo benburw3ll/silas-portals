@@ -10,7 +10,7 @@ import { NOT_SET_UP } from '@silas/sdk'
 import { CoreError } from '@silas/sdk/client'
 import { useAction } from '@silas/sdk/react'
 import { Button } from '@silas/ui'
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   BOARD_SCOPE,
   boards,
@@ -51,7 +51,10 @@ const code: CSSProperties = {
   minWidth: 0,
   fontSize: 11,
   lineHeight: 1.45,
-  wordBreak: 'break-all',
+  // Wraps at the spaces, never inside a word; sideways only past the block's width.
+  whiteSpace: 'normal',
+  overflowWrap: 'break-word',
+  overflowX: 'auto',
   padding: '6px 8px',
   border: '1px solid var(--wb-control-border)',
   borderRadius: 'var(--wb-control-radius)',
@@ -207,7 +210,13 @@ export function TokenSetup({
             after it.
           </span>
           <code style={code} aria-label="The line that stores the token">
-            {STORE_LINE}
+            {/* Each word kept whole, so the line breaks only at its spaces, never after a dash. */}
+            {STORE_LINE.split(' ').map((word, i) => (
+              <Fragment key={i}>
+                {i > 0 && ' '}
+                <span style={{ whiteSpace: 'nowrap' }}>{word}</span>
+              </Fragment>
+            ))}
           </code>
         </Step>
         <Step

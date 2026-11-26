@@ -164,6 +164,13 @@ describe('moving a milestone', () => {
     const tools = within(pane()).getByRole('group', { name: 'Move the milestone' })
     const everyday = within(tools).getByRole('button', { name: 'Everyday' })
     expect(everyday.getAttribute('aria-pressed')).toBe('true')
+    // It reads as the current lane, bright with the selection's edge, not switched off; a press
+    // moves nothing.
+    expect(everyday).toHaveProperty('disabled', false)
+    expect(everyday.style.color).toBe('var(--wb-text)')
+    expect(everyday.style.boxShadow).toContain('--wb-tone-info')
+    fireEvent.click(everyday)
+    expect(callsOf(mock, moveCard.name)).toHaveLength(2)
     const advanced = within(tools).getByRole('button', { name: 'Advanced' })
     await waitFor(() => {
       expect(advanced).toHaveProperty('disabled', false)
@@ -181,17 +188,30 @@ describe('moving a milestone', () => {
   })
 
   it('puts the row back and shows what GitHub answered in one red line when a move fails', async () => {
-    const mock = boardCore().handle(moveCard, () => {
-      throw new MockActionError('github_refused', 'GitHub answered 422: the card was moved.', 422)
-    })
+    const mock = boardCore()
+      .handle(moveCard, () => {
+        throw new MockActionError('github_refused', 'GitHub answered 422: the card was moved.', 422)
+      })
+      .handle(moveIssue, () => {
+        throw new MockActionError('github_refused', 'GitHub answered 422: the issue moved.', 422)
+      })
     show(mock)
     await ready()
     shift('ArrowDown')
+    // The line starts with what did not move: the milestone's code.
     const line = await screen.findByRole('alert')
-    expect(line.textContent).toBe('GitHub answered 422: the card was moved.')
+    expect(line.textContent).toBe("O12 didn't move: GitHub answered 422: the card was moved.")
     expect(line.style.color).toBe('var(--wb-tone-bad)')
     expect(lane('Everyday')).toEqual([900, 101, 102, 103])
     expect(screen.getAllByRole('alert')).toHaveLength(1)
+    // An issue by its number.
+    key('ArrowRight')
+    shift('ArrowDown')
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toBe(
+        "#1172 didn't move: GitHub answered 422: the issue moved.",
+      )
+    })
   })
 })
 
