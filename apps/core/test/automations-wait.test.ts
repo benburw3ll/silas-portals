@@ -436,10 +436,10 @@ describe('summarize (ADR-0068)', () => {
       'When a synthetic bell rings: zorbulon glow, then after 10 min, zorbulon glow',
     )
     expect(line({ wait: { minutes: 60, until, onEvent: 'continue' } })).toBe(
-      'When a synthetic bell rings: zorbulon glow, then when the synthetic timer ends and level is at least Least, or after 60 min, zorbulon glow',
+      'When a synthetic bell rings: zorbulon glow, then when the synthetic timer ends and level is at least the set least, or after 60 min, zorbulon glow',
     )
     expect(line({ wait: { minutes: 60, until, onEvent: 'stop' } })).toBe(
-      'When a synthetic bell rings: zorbulon glow, then after 60 min (or stop when the synthetic timer ends and level is at least Least), zorbulon glow',
+      'When a synthetic bell rings: zorbulon glow, then after 60 min (or stop when the synthetic timer ends and level is at least the set least), zorbulon glow',
     )
   })
 })
