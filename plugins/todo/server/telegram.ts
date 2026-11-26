@@ -46,6 +46,7 @@ import {
   skipTask,
   type AreaRow,
   type RoomRow,
+  type SessionRow,
   type TaskRow,
 } from './store.ts'
 import { addSuggestion, type SuggestionAdded } from './suggestions.ts'
@@ -160,6 +161,20 @@ const PAUSED_BUTTONS: CommandButton[][] = [
     { text: 'Stop here', command: '/todo stop' },
   ],
 ]
+const PAUSED_BREAK_BUTTONS: CommandButton[][] = [
+  [
+    { text: 'Resume', command: '/todo resume' },
+    { text: 'End break', command: '/todo stop' },
+  ],
+]
+/** A paused block's buttons: a break has no task to mark done. */
+const pausedButtons = (row: { kind: string }) =>
+  row.kind === 'break' ? PAUSED_BREAK_BUTTONS : PAUSED_BUTTONS
+/** A paused block in one line: "⏸ **Break**, paused, 3 min left." or the task with its colour. */
+const pausedLine = (state: RotationState, row: SessionRow): string =>
+  row.kind === 'break'
+    ? `⏸ **Break**, ${pausedWords(row)}.`
+    : `⏸ **Now:** ${dot(colorOf(state.areas, row.areaId))} ${row.title}, ${pausedWords(row)}`
 const BREAK_BUTTONS: CommandButton[][] = [
   [
     { text: 'Start next', command: '/todo start' },
@@ -195,8 +210,8 @@ async function nowReply(ctx: PluginContext, lead = ''): Promise<CommandReply> {
   // The task the first line is about, so it is not listed twice.
   let headId: string | null = null
   if (r != null && r.pausedAt !== null) {
-    lines.push(`⏸ **Now:** ${dot(colorOf(state.areas, r.areaId))} ${r.title}, ${pausedWords(r)}`)
-    buttons = PAUSED_BUTTONS
+    lines.push(pausedLine(state, r))
+    buttons = pausedButtons(r)
     headId = r.taskId
   } else if (r?.kind === 'break') {
     lines.push(`☕ **Break** until ${clock(r.endsAt, tz)}.`)
@@ -562,12 +577,12 @@ async function run(arg: string, ctx: PluginContext): Promise<CommandReply> {
           }
         : {
             text: `More time on **${row.title}**, ${pausedWords(row)}.`,
-            buttons: PAUSED_BUTTONS,
+            buttons: pausedButtons(row),
           }
     }
     case 'pause': {
       const row = await pauseBlock(ctx)
-      return { text: `⏸ **${row.title}**, ${pausedWords(row)}.`, buttons: PAUSED_BUTTONS }
+      return { text: `⏸ **${row.title}**, ${pausedWords(row)}.`, buttons: pausedButtons(row) }
     }
     case 'resume': {
       const row = await resumeBlock(ctx)

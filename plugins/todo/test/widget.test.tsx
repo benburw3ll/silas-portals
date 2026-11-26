@@ -527,6 +527,21 @@ describe('the timer strip', () => {
     })
   })
 
+  it('pauses a break too, with no Done', async () => {
+    const brk = { ...RUNNING, kind: 'break' as const, taskId: null, areaId: null, title: 'Break' }
+    const core = coreWith({ running: brk, next: ['t2'] }).handle(pause, () => ({
+      ...brk,
+      pausedAt: iso(NOW),
+    }))
+    show(core, createElement(Widget))
+    fireEvent.click(await screen.findByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.pause')).toEqual([{}])
+    })
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'End break' })).toBeTruthy()
+  })
+
   it("turns amber, never red, once time's up", async () => {
     const core = coreWith({
       running: { ...RUNNING, startedAt: iso(NOW - 20 * 60_000), endsAt: iso(NOW - 3 * 60_000) },
