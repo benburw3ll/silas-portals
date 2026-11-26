@@ -117,8 +117,8 @@ struct State {
     /// per open.
     wide_noted: bool,
     /// The open body that has yet to hear it grew (tell_waiting): it hears once its window has
-    /// the grown size, at the move's end, so its page never lays out wide in the pane's window
-    /// (ADR-0070).
+    /// the grown size, as the console first reaches its place (ADR-0071), so its page never lays
+    /// out wide in the pane's window (ADR-0070).
     to_tell: Option<String>,
     /// A move the focus view asked for (widget_page) and a thread is about to carry: the latest.
     page_ask: Option<bool>,
@@ -274,6 +274,22 @@ impl State {
             .iter()
             .find(|k| kept_label(&k.plugin) == label)
             .is_none_or(|k| k.shown)
+    }
+
+    /// Whether the window `label` has its end size now: no move runs, the move running now does
+    /// not step it (it was placed at once), or its last step gave it its target's size (a growing
+    /// window takes it when the move first reaches its place, motion::riding).
+    fn sized(&self, label: &str) -> bool {
+        let Some(step) = self
+            .moving
+            .as_ref()
+            .and_then(|mv| mv.steps.iter().find(|st| st.label == label))
+        else {
+            return true;
+        };
+        self.at
+            .get(label)
+            .is_some_and(|(_, r)| (r.width, r.height) == (step.to.width, step.to.height))
     }
 
     /// No move runs any more, and none will place the scene again when it ends (retire_move).
@@ -1297,12 +1313,13 @@ fn move_windows(
 }
 
 /// The stepper of the move `seq` (ADR-0069, decision 8): on each of the desktop's frames
-/// (next_frame) every window of it goes to where the spring has it, at the one size it keeps on
-/// its way (motion::riding; a rising one starts a frame late, motion::start_lag), until the
-/// move's time is up; then each is at its target exactly, and the move ends (end_move). A newer
-/// move or a jump retires it. A frame lands whole before the next is worked out: every window of
-/// it placed in one call, on the main thread at once, waited for (land_frame). Not on the main
-/// thread.
+/// (next_frame) every window of it goes to where the spring has it, at one of its two sizes
+/// (motion::riding: a growing one takes its end size as the move first reaches its place; a
+/// rising one starts a frame late, motion::start_lag), until the move's time is up; then each is
+/// at its target exactly, and the move ends (end_move). A body waiting to hear it grew hears it
+/// once the frame that gave it the grown size has landed (tell_waiting). A newer move or a jump
+/// retires it. A frame lands whole before the next is worked out: every window of it placed in
+/// one call, on the main thread at once, waited for (land_frame). Not on the main thread.
 fn step_windows(app: &AppHandle, seq: u64) {
     loop {
         let started = Instant::now();
@@ -1351,6 +1368,7 @@ fn step_windows(app: &AppHandle, seq: u64) {
             end_move(app, seq);
             return;
         }
+        tell_waiting(app);
         next_frame(started);
     }
 }
@@ -2366,16 +2384,14 @@ pub fn to_place(app: &AppHandle, label: &str, grow: bool) {
     move_to(app, label, grow);
 }
 
-/// Tells a body that waits for it (to_tell) the place it is in now, once no move runs: its
-/// window has that place's size by then.
+/// Tells a body that waits for it (to_tell) the place it is in now, once its window has that
+/// place's size (State::sized): with no move, at once; growing, on the stepper's frame that gives
+/// it the grown size, as the console first reaches its place (ADR-0071), not at the move's end.
 fn tell_waiting(app: &AppHandle) {
     let waiting = {
         let mut s = state(app);
-        let label = if s.moving.is_none() {
-            s.to_tell.take()
-        } else {
-            None
-        };
+        let sized = s.to_tell.as_deref().is_some_and(|l| s.sized(l));
+        let label = if sized { s.to_tell.take() } else { None };
         label.map(|l| (l, s.place))
     };
     if let Some((label, place)) = waiting
@@ -2388,8 +2404,9 @@ fn tell_waiting(app: &AppHandle) {
 /// to_place's steps, under ONE_AT_A_TIME: only between the pane and the grown console
 /// (`grown_move`), so a body under a slot or on the stage stays. A window is never resized on
 /// its way (ADR-0070), so its page hears its new place when the window has that size: sinking,
-/// first, as the window takes the pane's size when the move starts; growing, at the move's end
-/// (tell_waiting). apply places the console and the window.
+/// first, as the window takes the pane's size when the move starts; growing, on the frame that
+/// gives it the grown size, as the console first reaches its place (tell_waiting, ADR-0071).
+/// apply places the console and the window.
 fn move_to(app: &AppHandle, label: &str, grow: bool) {
     // Closed meanwhile, or another body: nothing to move.
     let Some(to) = place_of(app, label).and_then(|from| grown_move(from, grow)) else {
@@ -4804,6 +4821,32 @@ mod tests {
         // Placed again with room (apply marks it shown), it shows.
         s.kept[0].shown = true;
         assert!(s.showable("w-todo"));
+    }
+
+    #[test]
+    fn a_growing_body_hears_it_grew_on_the_frame_that_gives_it_the_grown_size() {
+        let mut s = console_state(true, Some("example"), FocusPlace::Grown);
+        running_move(&mut s);
+        let step = s.moving.as_ref().unwrap().steps[0].clone();
+        // At its start size, or still at it just before the console first reaches its place,
+        // it waits.
+        s.at.insert("w-example".into(), (0, step.from));
+        assert!(!s.sized("w-example"));
+        let x = motion::arrival();
+        let before = motion::riding(&step.from, &step.to, x - 0.01);
+        s.at.insert("w-example".into(), (0, before));
+        assert!(!s.sized("w-example"));
+        // The frame at the console's arrival, about 0.4 of the time, gives it the grown size:
+        // it hears then, not at the move's end.
+        s.at.insert(
+            "w-example".into(),
+            (0, motion::riding(&step.from, &step.to, x)),
+        );
+        assert!(x < 0.5 && s.sized("w-example"));
+        // A window the move does not step, and any once no move runs, has its size.
+        assert!(s.sized("w-other"));
+        s.retire_move();
+        assert!(s.sized("w-example"));
     }
 
     #[test]
