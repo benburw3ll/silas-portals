@@ -17,6 +17,7 @@ import { count, desc, eq, inArray } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
 import { image, kept, list, remove, updated, type Item } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { photosGlance } from './glance.ts'
 import { items } from './schema.ts'
 
 /** A UUIDv7 (ADR-0020 rule 4): the time first, so ids sort by when they were made. */
@@ -146,6 +147,7 @@ const whenOf = (at: string, timeZone: string) =>
 export default definePlugin({
   manifest,
   knows: { dailyLine },
+  glance: photosGlance(dailyLine),
   status: () => READY,
   keepPhoto: async (photo, ctx) => {
     await keep(photo, ctx)
