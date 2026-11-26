@@ -3,11 +3,12 @@
 // A food's circle ticks it; a folder's circle ticks every food in it, one cell at a time; a food
 // dragged onto a folder moves into it, and onto "Not in a folder" out of it. Under the day's bar,
 // "Trained today": the split's days and Rest as chips that log the day's training. Everything else
-// waits behind four folded lines at the bottom: This week (the week strip and History), Ask or
-// change the plan (the AI box), Edit the list (add a food, make, rename or
-// remove a folder, remove a food, with no AI) and More (End day, Fail day, a coach's PDF, Clear
-// this week). On the portal's page on the hub screen (#470) the same pieces lie open side by side:
-// the day's list and the edit section on the left, the week, the plan box and More on the right.
+// waits behind four folded lines at the bottom: This week (the week strip and the calendar,
+// ./calendar.tsx), Ask or change the plan (the AI box), Edit the list (add a food, make, rename
+// or remove a folder, remove a food, with no AI) and More (End day, Fail day, a coach's PDF,
+// Clear this week). On the portal's page on the hub screen (#470) the same pieces lie open side
+// by side: the day's list on the left with the edit section folded under it (it lists the plan a
+// second time), the week, the plan box and More on the right.
 // The Fail days tile (`cards`, at the end) is the slot card with the last 7 days' fail days.
 import { useAction, useConnection, useQuery } from '@silas/sdk/react'
 import {
@@ -66,6 +67,7 @@ import {
   muted,
   plain,
   PRIMARY,
+  Quiet,
   TRACK,
   WARN,
   WEEKDAY,
@@ -338,6 +340,8 @@ function Body({ data }: { data: Dashboard }) {
   if (page) {
     // The grown console (ADR-0069): the list on the left with the edit section under it, the
     // rest open on the right; one column when the console has no room for two, the list first.
+    // The edit section lists the whole plan again, so it waits behind its heading here too.
+    const editing = fold === 'edit'
     return (
       <div data-testid="meal-page" style={columns}>
         <div style={column(5)}>
@@ -351,8 +355,19 @@ function Body({ data }: { data: Dashboard }) {
             {rows}
           </section>
           <section style={{ marginTop: 20 }}>
-            <h3 style={heading}>Edit the list</h3>
-            <EditList data={data} change={change} moving={moving} busy={busy} />
+            <h3 style={{ ...heading, margin: '0 0 8px' }}>
+              <button
+                type="button"
+                aria-expanded={editing}
+                onClick={() => {
+                  setFold(editing ? null : 'edit')
+                }}
+                style={{ ...plain, padding: '0 2px', borderRadius: 6 }}
+              >
+                Edit the list <span aria-hidden="true">{editing ? '▴' : '▾'}</span>
+              </button>
+            </h3>
+            {editing && <EditList data={data} change={change} moving={moving} busy={busy} />}
           </section>
         </div>
         <div style={column(7)}>
@@ -672,9 +687,10 @@ function EditList(props: {
       }}
     >
       <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{r.text}</span>
-      <button
-        type="button"
-        aria-label={`Remove ${r.text}`}
+      <Quiet
+        label={`Remove ${r.text}`}
+        armed={armed === `food:${r.id}`}
+        size={armed === `food:${r.id}` ? 11 : 14}
         disabled={busy}
         onBlur={disarm}
         onClick={() => {
@@ -683,10 +699,9 @@ function EditList(props: {
             run({ op: 'remove_item', id: r.id })
           })
         }}
-        style={{ ...plain, fontSize: 11, color: BAD, flex: 'none' }}
       >
         {armed === `food:${r.id}` ? 'Tap again to remove' : '×'}
-      </button>
+      </Quiet>
     </div>
   )
   return (
@@ -796,20 +811,19 @@ function EditList(props: {
                   ) : (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span style={{ ...ellipsis, fontWeight: 600 }}>{s.name}</span>
-                      <button
-                        type="button"
-                        aria-label={`Rename ${s.name}`}
+                      <Quiet
+                        label={`Rename ${s.name}`}
+                        hot={PRIMARY}
                         disabled={busy}
                         onClick={() => {
                           setRenaming({ name: s.name, text: s.name })
                         }}
-                        style={{ ...plain, fontSize: 11, color: PRIMARY, flex: 'none' }}
                       >
                         Rename
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Remove folder ${s.name}`}
+                      </Quiet>
+                      <Quiet
+                        label={`Remove folder ${s.name}`}
+                        armed={armed === `folder:${s.name}`}
                         disabled={busy}
                         onBlur={disarm}
                         onClick={() => {
@@ -817,10 +831,9 @@ function EditList(props: {
                             run({ op: 'remove_folder', folder: s.name })
                           })
                         }}
-                        style={{ ...plain, fontSize: 11, color: BAD, flex: 'none' }}
                       >
                         {armed === `folder:${s.name}` ? 'Tap again to remove' : 'Remove folder'}
-                      </button>
+                      </Quiet>
                     </div>
                   )}
                   {s.items.length === 0 ? (

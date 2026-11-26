@@ -451,10 +451,19 @@ describe('the meal widget', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await landed(3)
-    // Removes take two taps: the first arms the control and says so.
+    // Removes take two taps: the first arms the control and says so. The controls are quiet
+    // until pointed at, and a remove takes the bad tone only once armed.
     const removeFolder = () => screen.getByRole('button', { name: 'Remove folder Spare folder' })
+    const rename = screen.getByRole('button', { name: 'Rename Spare folder' })
+    expect(rename.style.color).toBe('var(--wb-text-muted)')
+    fireEvent.mouseEnter(rename)
+    expect(rename.style.color).toBe('var(--wb-control-primary)')
+    expect(removeFolder().style.color).toBe('var(--wb-text-muted)')
+    fireEvent.mouseEnter(removeFolder())
+    expect(removeFolder().style.color).toBe('var(--wb-text)')
     fireEvent.click(removeFolder())
     expect(removeFolder().textContent).toBe('Tap again to remove')
+    expect(removeFolder().style.color).toBe('var(--wb-tone-bad)')
     expect(calls()).toHaveLength(3)
     fireEvent.click(removeFolder())
     await landed(4)
@@ -902,7 +911,15 @@ describe('the meal widget on the portal’s page (#470)', () => {
     expect(screen.getByRole('heading', { name: 'Edit the list' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Ask or change the plan' })).toBeTruthy()
     expect(screen.getByLabelText('Change the plan or ask')).toBeTruthy()
+    // The edit section lists the plan a second time, so it waits behind its heading's button.
+    expect(screen.queryByLabelText('New food')).toBeNull()
+    expect(screen.getAllByText('Item A')).toHaveLength(1)
+    const edit = screen.getByRole('button', { name: 'Edit the list' })
+    expect(edit.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(edit)
+    expect(edit.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByLabelText('New food')).toBeTruthy()
+    expect(screen.getByText('Item A (1 cup)')).toBeTruthy()
     expect(screen.getByText('Item B')).toBeTruthy()
     expect(screen.getByText('2 tbsp')).toBeTruthy()
     expect(document.querySelector('[data-wb-page="wide"]')).not.toBeNull()
@@ -911,9 +928,8 @@ describe('the meal widget on the portal’s page (#470)', () => {
     expect(grid.style.display).toBe('flex')
     expect([...grid.children].map((c) => (c as HTMLElement).style.flexGrow)).toEqual(['5', '7'])
     expect(grid.querySelector('style')).toBeNull()
-    // No fold lines on the page: each section is open under its heading.
+    // No other fold lines on the page: each section is open under its heading.
     expect(screen.queryByRole('button', { name: /^This week/ })).toBeNull()
-    expect(screen.queryByRole('button', { expanded: false, name: /^Edit the list/ })).toBeNull()
     expect(screen.queryByRole('button', { expanded: false, name: /^More/ })).toBeNull()
   })
 
@@ -980,9 +996,10 @@ describe('the meal widget on the portal’s page (#470)', () => {
     }
     cleanup()
 
-    // The page: all of them at once, with nothing to open first.
+    // The page: all of them at once, with only the edit section to open first.
     show(data, true)
     await screen.findByRole('region', { name: 'The day' })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the list' }))
     for (const [, buttons, fields] of ring) present(buttons, fields)
     // The ones that appear on use: Ask and Change once there is text, Back to today off today.
     fireEvent.change(screen.getByLabelText('Change the plan or ask'), { target: { value: 'x' } })
