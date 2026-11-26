@@ -19,7 +19,7 @@ import { openOnAmazon } from './basket.tsx'
 import { dateText, dayOf, money, statusChip, todayIn } from './format.ts'
 import { OrderDetails } from './order.tsx'
 import { Picture, Pictures } from './picture.tsx'
-import { grow, input, list, muted, numbers, useKept } from './shared.tsx'
+import { anywhere, grow, input, list, muted, numbers, useKept } from './shared.tsx'
 
 /** Orders per page. */
 export const PAGE = 20
@@ -183,7 +183,11 @@ function OrdersPage({
   }
   if (data === undefined) return <li style={muted}>Loading…</li>
   if (data.orders.length === 0 && before === undefined) {
-    return <li style={muted}>{query === '' ? 'No orders here.' : `No order holds “${query}”.`}</li>
+    return (
+      <li style={{ ...muted, ...anywhere }}>
+        {query === '' ? 'No orders here.' : `No order holds “${query}”.`}
+      </li>
+    )
   }
   return (
     <>

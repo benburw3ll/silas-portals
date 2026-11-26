@@ -30,10 +30,6 @@ const MOST_EMPTY = 1 / 3
 const SKIP: Readonly<Record<string, string>> = {
   // Its body is being rebuilt on another branch.
   github: 'fixed in #1270 / after O38 merges',
-  // Its body is being rebuilt on another branch.
-  amazon: 'fixed in #1270 / after O38 merges',
-  // Its wide layout is another builder's in this run.
-  deals: 'fixed in #1270 / after O38 merges',
   // Photos arrive only through a door (a Telegram photo), and no action makes one, so the dev
   // home has none and the body shows its empty line: held once the fixtures can seed a photo.
   photos: 'no photo can be seeded in the e2e home yet',

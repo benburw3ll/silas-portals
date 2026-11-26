@@ -18,7 +18,7 @@ import {
 import { ProductLink } from './basket.tsx'
 import { counted, money } from './format.ts'
 import { Picture } from './picture.tsx'
-import { grow, input, list, muted, name, row, useKept } from './shared.tsx'
+import { anywhere, grow, input, list, muted, name, row, useKept } from './shared.tsx'
 
 /** "oat drink, phone stand" as one thing each, at most 20. */
 export const thingsOf = (text: string): string[] =>
@@ -117,11 +117,13 @@ function WishRow({
   return (
     <li>
       <div style={{ ...row, justifyContent: 'space-between' }}>
-        <strong style={name}>{title}</strong>
+        <strong style={{ ...name, flex: '1 1 auto' }} title={title}>
+          {title}
+        </strong>
         {wish.state !== 'pick' && dropButton}
       </div>
       {wish.state === 'looking' && (
-        <p style={{ ...muted, margin: '2px 0 0' }}>
+        <p style={{ ...muted, ...anywhere, margin: '2px 0 0' }}>
           Looking…{wish.waiting === null ? '' : ` ${wish.waiting}`}
         </p>
       )}

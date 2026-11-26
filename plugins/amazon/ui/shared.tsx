@@ -32,11 +32,27 @@ export const row: CSSProperties = {
   minWidth: 0,
 }
 
-/** A product name on one line, cut with an ellipsis; the full name is its title. */
+/**
+ * Words that can be long, such as what the owner typed in a search: they wrap at spaces, and a
+ * word longer than the line (a model code, a pasted link) breaks anywhere, so no line sets the
+ * body's narrowest width, which the console's pane hears (#1270). Never on a box that holds a
+ * button: its label would break too.
+ */
+export const anywhere: CSSProperties = { minWidth: 0, overflowWrap: 'anywhere' }
+
+/** The prefixed box a line clamp needs: still the one Chromium clamps lines in. */
+const clampBox = { display: '-webkit-box', WebkitBoxOrient: 'vertical' } as const
+
+/**
+ * A product name, which can run to 200 characters: it wraps, and is cut after two lines between
+ * words with the full name as its title, shown on hover. One line that never wrapped made the
+ * body over 1000 px wide in the console's 655 px pane (#1270).
+ */
 export const name: CSSProperties = {
+  ...anywhere,
+  ...clampBox,
+  WebkitLineClamp: 2,
   overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
 }
 
 export const grow: CSSProperties = { flex: 1, minWidth: 0 }

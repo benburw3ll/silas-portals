@@ -9,7 +9,7 @@ import { ProductLink } from './basket.tsx'
 import { counted, money } from './format.ts'
 import { Picture } from './picture.tsx'
 import { PricesList } from './prices.tsx'
-import { grow, input, list, muted, name, row } from './shared.tsx'
+import { anywhere, grow, input, list, muted, name, row } from './shared.tsx'
 
 export function UsualCard({ top }: { top: Usual[] }) {
   const add = useAction(basketAdd, { invalidates: [overview, basket] })
@@ -48,7 +48,7 @@ export function UsualCard({ top }: { top: Usual[] }) {
           ) : found.data === undefined ? (
             <p style={muted}>Searching…</p>
           ) : found.data.products.length === 0 ? (
-            <p style={muted}>Nothing you have bought matches “{searched}”.</p>
+            <p style={{ ...muted, ...anywhere }}>Nothing you have bought matches “{searched}”.</p>
           ) : (
             <Products
               label={`Matches for ${searched}`}
@@ -65,7 +65,11 @@ export function UsualCard({ top }: { top: Usual[] }) {
         <Products label="Bought most" products={top} busy={add.isPending} onAdd={onAdd} />
       )}
       <PricesList />
-      {unmatched.length > 0 && <p role="alert">Not in your orders: {unmatched.join(', ')}</p>}
+      {unmatched.length > 0 && (
+        <p role="alert" style={anywhere}>
+          Not in your orders: {unmatched.join(', ')}
+        </p>
+      )}
       {add.error !== null && (
         <p style={muted} role="status">
           Couldn't add it: {add.error.message}
