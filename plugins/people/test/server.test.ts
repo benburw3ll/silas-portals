@@ -53,6 +53,17 @@ describe('People on the server', () => {
     expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBeNull()
   })
 
+  it('answers a blank or all-spaces name with a sentence, as core runs it (#1207)', async () => {
+    const { ctx } = at()
+    const refused = { code: 'blank_name', message: 'A person needs a name.' }
+    for (const name of ['', '   ']) {
+      await expect(run(add, { name }, ctx)).rejects.toMatchObject(refused)
+    }
+    const a = await run(add, { name: 'Person A' }, ctx)
+    await expect(run(update, { id: a.id, name: '  ' }, ctx)).rejects.toMatchObject(refused)
+    expect((await run(get, { id: a.id }, ctx)).name).toBe('Person A')
+  })
+
   it('adds a person with a new circle, a birthday without a year and a first note; events carry no words', async () => {
     const { ctx, emitted } = at()
     const a = await run(

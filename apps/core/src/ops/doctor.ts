@@ -4,7 +4,7 @@
 // own status hook, which reads only what the portal stored.
 import { describeStatus, type PluginDef, type PortalStatus } from '@silas/sdk'
 import { existsSync } from 'node:fs'
-import { access, constants, stat } from 'node:fs/promises'
+import { access, constants, readdir, stat } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
 import { count } from 'drizzle-orm'
@@ -26,7 +26,7 @@ import {
 import { dbStats, judgeDbStats, type DbStatsOptions } from './db-stats.ts'
 import { isRealHome, type Config } from '../config.ts'
 import { probeCore, type CoreProbe } from '../core-file.ts'
-import { plainCopies } from '../db/backup.ts'
+import { parseBackupName, plainCopies, planPrune, RETENTION } from '../db/backup.ts'
 import { hasTable, openDatabase, type Db } from '../db/client.ts'
 import { EventBus } from '../events/bus.ts'
 import { secrets as secretsTable, tokens as tokenRows } from '../db/schema/core.ts'
@@ -579,7 +579,7 @@ async function checkBackups(db: Db, homeBackups: string, add: Add, now: Date): P
       add('Backups', 'warn', `${text}; ${off}`)
     } else add('Backups', 'ok', text)
   }
-  await checkPlainCopies(homeBackups, add)
+  await checkPlainCopies(homeBackups, add, now)
   if (blobProblems.length > 0) {
     const list = blobProblems
       .map(
@@ -602,35 +602,64 @@ async function checkBackups(db: Db, homeBackups: string, add: Add, now: Date): P
   }
 }
 
-/** The doctor warns past these many plain copies, or this many bytes of them (#1151). */
-export const PLAIN_COPY_LIMITS = { count: 20, bytes: 500e6 } as const
+/**
+ * The doctor warns past these many plain copies the pruning keeps, or this many bytes of them
+ * (#1151). The count is the pruning's own: every kind's newest RETENTION copies, so a folder the
+ * pruning keeps as it means to never warns (#1207); only manual copies, which it never removes,
+ * can go past it.
+ */
+export const PLAIN_COPY_LIMITS: { readonly count: number; readonly bytes: number } = {
+  count: Object.values(RETENTION).reduce((a, b) => a + b, 0),
+  bytes: 500e6,
+}
 
 /**
  * The plain (unencrypted) database copies left in the data home's backups folder (#1151): how
- * many and how large. Warns past 20 or 500 MB, and names the manual ones when they are most of
- * it, since nothing removes those. Reads the folder only.
+ * many and how large. It warns when some are past the pruning's rules (past their kind's newest
+ * copies, or a daily, weekly or premigrate copy over 30 days old: `planPrune`, as if a snapshot
+ * were verified now), since those wait for the next prune; when those it keeps pass
+ * PLAIN_COPY_LIMITS; and names the manual ones when they are most of it, since nothing removes
+ * those. Reads the folder only.
  */
-async function checkPlainCopies(homeBackups: string, add: Add): Promise<void> {
+async function checkPlainCopies(homeBackups: string, add: Add, now: Date): Promise<void> {
   const plain = await plainCopies(homeBackups)
   if (plain.count === 0) {
     add('Plain copies', 'ok', "none in the data home's backups folder")
     return
   }
+  const names = await readdir(homeBackups).catch(() => [] as string[])
+  const due = planPrune(names, { snapshotAt: now, now }).filter(
+    (n) => parseBackupName(n) !== null,
+  ).length
+  const kept = plain.count - due
+  const over = kept > PLAIN_COPY_LIMITS.count || plain.bytes > PLAIN_COPY_LIMITS.bytes
   const text = `${String(plain.count)} in the data home's backups folder, ${(plain.bytes / 1e6).toFixed(1)} MB`
-  if (plain.count <= PLAIN_COPY_LIMITS.count && plain.bytes <= PLAIN_COPY_LIMITS.bytes) {
+  if (due === 0 && !over) {
     add('Plain copies', 'ok', text)
     return
   }
   const manualMost = plain.manual * 2 > plain.count || plain.manualBytes * 2 > plain.bytes
+  const parts: string[] = []
+  if (due > 0) {
+    parts.push(
+      `${String(due)} ${due === 1 ? 'is' : 'are'} past what the pruning keeps (each kind's ` +
+        'newest copies, and 30 days for daily, weekly and premigrate ones): the next prune ' +
+        'removes them once a newer snapshot is verified',
+    )
+  }
+  if (over) {
+    parts.push(
+      `past ${String(PLAIN_COPY_LIMITS.count)} copies or ${String(PLAIN_COPY_LIMITS.bytes / 1e6)} MB`,
+    )
+  }
   add(
     'Plain copies',
     'warn',
-    `${text}: past ${String(PLAIN_COPY_LIMITS.count)} copies or ` +
-      `${String(PLAIN_COPY_LIMITS.bytes / 1e6)} MB. ` +
+    `${text}: ${parts.join('; ')}. ` +
       (manualMost
         ? `${String(plain.manual)} are manual copies, which nothing removes: delete the ones ` +
           `you no longer need from ${homeBackups}`
-        : 'Older ones go once a newer snapshot is verified; see docs/backups.md (Plain copies)'),
+        : 'See docs/backups.md (Plain copies)'),
   )
 }
 
