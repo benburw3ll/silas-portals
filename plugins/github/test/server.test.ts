@@ -256,6 +256,17 @@ describe('github on the server', () => {
       state: '1 failing, 1 of 3 runners down',
       tone: 'bad',
     })
+
+    // Every runner back online: the daily line leaves runners out (#1249).
+    t.s.runners[ALPHA] = [
+      { status: 'online', busy: true },
+      { status: 'online', busy: false },
+      { status: 'online', busy: false },
+    ]
+    await t.call('github.refresh')
+    expect(await t.plugin.knows?.dailyLine('2026-03-10', t.make().ctx)).toBe(
+      'Merged 1 and opened 2 pull requests.',
+    )
   })
 
   it('reuses the stored answers when GitHub says nothing changed (304)', async () => {
