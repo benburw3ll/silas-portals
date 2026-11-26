@@ -1,17 +1,26 @@
 // The `automations` table (#109): one row per automation, its spec, the owner's param values and
 // switch, and its skip counters (#158). Every write is one statement, so a failed one leaves the
 // row as it was. The run log (`automation_runs`, #158) holds metadata only: ids, kinds, outcome
-// codes and durations, never a payload, an input, an output, alert text or a param's value.
+// codes and durations, never a payload, an input, an output, alert text or a param's value. A run
+// parked at a wait (`automation_waits`, ADR-0068) keeps the same kind of metadata, and its cause.
 import {
   AutomationSpec,
   clamp,
   COOLDOWN_SECONDS,
+  MAX_AUTOMATION_ITEMS,
   MAX_RUNS_PER_HOUR,
+  MAX_WAIT_MINUTES,
   type AutomationSpec as Spec,
 } from '@silas/sdk'
 import { and, asc, desc, eq, gte, lt, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
-import { automationRuns, automations, type AutomationRunAction } from '../db/schema/core.ts'
+import {
+  automationRuns,
+  automations,
+  automationWaits,
+  type AutomationRunAction,
+} from '../db/schema/core.ts'
+import { MAX_DEPTH, type Cause, type CauseKind } from '../events/cause.ts'
 
 export type AutomationSource = 'default' | 'owner' | 'proposal'
 
@@ -66,6 +75,94 @@ export interface RunRow {
 /** How long runs are kept, and the most kept per automation. */
 export const RUN_DAYS = 30
 export const MAX_RUNS_KEPT = 500
+
+/**
+ * How a wait step ended, as the run log names it (ADR-0068): its minutes came, its event came
+ * and the run carried on, its event stopped the run, or the run was ended (a new run replaced
+ * it, or the automation was switched off, changed or removed).
+ */
+export type WaitOutcome = 'time' | 'event' | 'stopped' | 'ended'
+
+/** A run parked at a wait (`automation_waits`): ids, kinds, outcomes and times only. */
+export interface WaitRow {
+  id: number
+  /** The automation's short number. */
+  automation: number
+  /** The automation row's `updatedAt` when the run parked. */
+  automationAt: string
+  step: number
+  /** Epoch ms. */
+  parkedAt: number
+  resumeAt: number
+  topic: string | null
+  startedAt: Date
+  trigger: TriggerKind
+  triggerTopic: string | null
+  cause: Cause
+  done: AutomationRunAction[]
+}
+
+const TRIGGER_KINDS: readonly TriggerKind[] = ['event', 'schedule', 'at', 'sun', 'answer']
+const CAUSE_KINDS: readonly CauseKind[] = [
+  'http',
+  'command',
+  'assistant',
+  'mcp',
+  'automation',
+  'job',
+]
+const MINUTE_MS = 60_000
+
+const oneOf = <T extends string>(v: unknown, list: readonly T[], or: T): T =>
+  list.includes(v as T) ? (v as T) : or
+
+/**
+ * A stored wait as the engine reads it, checked again: its minutes back within 1 to
+ * MAX_WAIT_MINUTES of when it parked, its depth within MAX_DEPTH, and only well-formed steps, so
+ * a row edited by hand can lift no limit. A time it can't read is now: it carries on at once.
+ */
+function waitFromRaw(r: typeof automationWaits.$inferSelect): WaitRow {
+  const at = (s: string) => {
+    const ms = Date.parse(s)
+    return Number.isNaN(ms) ? 0 : ms
+  }
+  const parkedAt = at(r.parkedAt)
+  const resumeAt = clamp(
+    at(r.resumeAt),
+    parkedAt + MINUTE_MS,
+    parkedAt + MAX_WAIT_MINUTES * MINUTE_MS,
+  )
+  const chain: unknown = r.chain
+  const done: unknown = r.done
+  return {
+    id: r.id,
+    automation: r.automation,
+    automationAt: r.automationAt,
+    step: Math.max(0, Math.trunc(r.step)),
+    parkedAt,
+    resumeAt,
+    topic: r.topic,
+    startedAt: new Date(at(r.startedAt) || parkedAt),
+    trigger: oneOf(r.trigger, TRIGGER_KINDS, 'event'),
+    triggerTopic: r.triggerTopic,
+    cause: {
+      origin: r.causeId,
+      kind: oneOf(r.causeKind, CAUSE_KINDS, 'job'),
+      depth: clamp(Math.trunc(r.depth), 0, MAX_DEPTH),
+      chain: Array.isArray(chain) ? chain.filter((s): s is string => typeof s === 'string') : [],
+    },
+    done: (Array.isArray(done) ? (done as unknown[]) : [])
+      .filter(
+        (d): d is AutomationRunAction =>
+          isRecord(d) &&
+          typeof d.name === 'string' &&
+          typeof d.outcome === 'string' &&
+          typeof d.ms === 'number',
+      )
+      .slice(0, MAX_AUTOMATION_ITEMS)
+      .map((d) => ({ name: d.name, outcome: d.outcome, ms: d.ms })),
+  }
+}
 
 type Raw = typeof automations.$inferSelect
 
@@ -269,6 +366,54 @@ export class AutomationStore {
     return rows
       .filter((r) => (kind === 'loop') === (r.outcome === 'loop'))
       .map((r) => Date.parse(r.at))
+  }
+
+  /**
+   * Parks a run at a wait (ADR-0068): one row, at most one per automation, so a row of a run that
+   * has ended and is still being dropped goes first. Answers its id.
+   */
+  async park(w: Omit<WaitRow, 'id'>): Promise<number> {
+    await this.#db.orm.delete(automationWaits).where(eq(automationWaits.automation, w.automation))
+    const [row] = await this.#db.orm
+      .insert(automationWaits)
+      .values({
+        automation: w.automation,
+        automationAt: w.automationAt,
+        step: w.step,
+        parkedAt: new Date(w.parkedAt).toISOString(),
+        resumeAt: new Date(w.resumeAt).toISOString(),
+        topic: w.topic,
+        startedAt: w.startedAt.toISOString(),
+        trigger: w.trigger,
+        triggerTopic: w.triggerTopic,
+        causeId: w.cause.origin,
+        causeKind: w.cause.kind,
+        depth: w.cause.depth,
+        chain: [...w.cause.chain],
+        done: w.done,
+      })
+      .returning({ id: automationWaits.id })
+    if (row === undefined) throw new Error('no row')
+    return row.id
+  }
+
+  /** Every parked run, checked again (waitFromRaw). */
+  async waits(): Promise<WaitRow[]> {
+    const rows = await this.#db.orm.select().from(automationWaits).orderBy(asc(automationWaits.id))
+    return rows.map(waitFromRaw)
+  }
+
+  /** A parked run carries on or ends: its row goes. */
+  async unpark(id: number): Promise<void> {
+    await this.#db.orm.delete(automationWaits).where(eq(automationWaits.id, id))
+  }
+
+  /** A parked run put off to the next tick: it waits for no event any more. */
+  async putOff(id: number, resumeAt: number): Promise<void> {
+    await this.#db.orm
+      .update(automationWaits)
+      .set({ resumeAt: new Date(resumeAt).toISOString(), topic: null })
+      .where(eq(automationWaits.id, id))
   }
 
   /** Drops runs older than RUN_DAYS, then all but each automation's newest MAX_RUNS_KEPT. */

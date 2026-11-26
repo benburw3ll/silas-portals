@@ -43,6 +43,8 @@ export interface FakeContextOptions {
   wants?: Record<string, unknown>
   /** ctx.dataHome; null by default. */
   dataHome?: string | null
+  /** ctx.automation (ADR-0068): the automation whose run makes the call; null by default. */
+  automation?: string | null
   /** What ctx.ai.ask answers; a short fixed reply by default. */
   reply?: (request: AiRequest) => Partial<AiReply>
   /** What ctx.ai.askJson answers, before the schema checks it; askJson rejects when unset. */
@@ -619,6 +621,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
       on: (nudge) => Promise.resolve(opts.nudgesOn?.includes(nudge) ?? false),
     },
     dataHome: opts.dataHome ?? null,
+    automation: opts.automation ?? null,
   }
   return {
     ctx,

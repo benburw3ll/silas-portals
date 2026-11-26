@@ -36,6 +36,7 @@ import { actionSchemas } from './tools.ts'
  * (ADR-0016), so "anthropic" and "groq" are reserved too: core's Claude and Groq keys live under
  * them. "ai" holds core's AI settings (the caps). "masters" holds the owner's values for the
  * portal masters (ADR-0025). "nudges" holds core's owner actions on lock nudges (ADR-0037).
+ * "automations" holds core's owner actions on light rules from a portal's body (ADR-0068).
  */
 export const RESERVED_IDS: ReadonlySet<string> = new Set([
   'core',
@@ -47,13 +48,14 @@ export const RESERVED_IDS: ReadonlySet<string> = new Set([
   'ai',
   'masters',
   'nudges',
+  'automations',
 ])
 
 /**
- * Core's own actions a portal may name in `uses` (ADR-0037 decision 2): an exact action name →
- * the ids of the portals that may name it. Fixed in code, never a setting; only an exact
- * (name, portal) pair matches, never a prefix, a wildcard or an alias. Growing it takes an ADR,
- * and a test pins it.
+ * Core's own actions a portal may name in `uses` (ADR-0037 decision 2, ADR-0068 decision 4): an
+ * exact action name → the ids of the portals that may name it. Fixed in code, never a setting;
+ * only an exact (name, portal) pair matches, never a prefix, a wildcard or an alias. Growing it
+ * takes an ADR, and a test pins it.
  */
 export const PORTAL_CORE_ACTIONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['nudges.setTime', new Set(['red-light'])],
@@ -62,15 +64,25 @@ export const PORTAL_CORE_ACTIONS: ReadonlyMap<string, ReadonlySet<string>> = new
   ['nudges.setLight', new Set(['red-light'])],
   ['nudges.allowLock', new Set(['red-light'])],
   ['nudges.setBack', new Set(['red-light'])],
+  ['automations.checkOwn', new Set(['hue'])],
+  ['automations.saveOwn', new Set(['hue'])],
+  ['automations.switchOwn', new Set(['hue'])],
+  ['automations.removeOwn', new Set(['hue'])],
+  ['automations.ownFor', new Set(['hue'])],
 ])
 
 /** Whether `portal` may name core's action `name`: an exact pair on PORTAL_CORE_ACTIONS. */
 export const mayNameCoreAction = (name: string, portal: string): boolean =>
   PORTAL_CORE_ACTIONS.get(name)?.has(portal) === true
 
-/** Whether `portal` is on PORTAL_CORE_ACTIONS at all: only such a portal proposes a `nudge`. */
+/**
+ * Whether `portal` may name one of the lock-rule actions (`nudges.*`) on PORTAL_CORE_ACTIONS: only
+ * such a portal proposes a `nudge`. A portal paired only with `automations.*` (ADR-0068) does not.
+ */
 export const onCoreAllowList = (portal: string): boolean =>
-  [...PORTAL_CORE_ACTIONS.values()].some((portals) => portals.has(portal))
+  [...PORTAL_CORE_ACTIONS].some(
+    ([name, portals]) => ownerOf(name) === 'nudges' && portals.has(portal),
+  )
 
 /** Telegram commands core answers itself (telegram/dispatch.ts), so no plugin may take them. */
 export const CORE_COMMANDS: ReadonlySet<string> = new Set([

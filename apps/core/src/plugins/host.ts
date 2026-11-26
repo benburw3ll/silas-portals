@@ -159,6 +159,27 @@ const ownersDoor = (name: string, caller: Caller | undefined): boolean =>
   caller.kind === 'http' &&
   (caller.id === ADMIN || mayNameCoreAction(name, caller.id))
 
+/** The caller of the call each served context belongs to: core's own record, never an input. */
+const SERVED = new WeakMap<PluginContext, Caller>()
+
+/**
+ * The context an action runs with, for a call `caller` made (ADR-0068 decisions 2 and 4): an
+ * automation's own call says which automation (`ctx.automation`), every other call null; and
+ * core keeps the caller beside the context, for its own actions to read with callerOf().
+ */
+export function servedBy(ctx: PluginContext, caller: Caller | undefined): PluginContext {
+  const served = caller?.kind === 'automation' ? { ...ctx, automation: caller.id } : ctx
+  if (caller !== undefined) SERVED.set(served, caller)
+  return served
+}
+
+/**
+ * Who made the call this context serves, for core's own actions: the door's caller holds the
+ * portal id the route took from the token's exact scope (ownersDoorCaller()). Undefined for a
+ * context no call was made for (a job's, a listener's) and for a call with no caller.
+ */
+export const callerOf = (ctx: PluginContext): Caller | undefined => SERVED.get(ctx)
+
 /**
  * Callers core runs on its own, with no owner behind the call (ADR-0033): a write runs only at
  * `may: auto`, and their chains get no AI. Core's own call to an internal action is one too: a
@@ -611,6 +632,8 @@ export class PluginHost {
       nudges:
         this.#nudges === null ? unavailable('nudges') : portalNudges(this.#nudges, pluginId, chain),
       dataHome: this.#home,
+      // Only an automation's own call says which automation (servedBy(), ADR-0068 decision 2).
+      automation: null,
     }
   }
 
@@ -618,13 +641,15 @@ export class PluginHost {
    * Validates the input, runs the action under its time limit and validates its result. `via`
    * says whom the call is for; a widget or HTTP call when not given. A call from a portal or an
    * automation (`caller`, #157) is first checked against its chain and the target's `may`, and
-   * a write or a refusal leaves an audit row. The doors' calls aren't audited.
+   * a write or a refusal leaves an audit row. The doors' calls aren't audited, but for core's
+   * actions a portal names (ADR-0037, ADR-0068): each write and each refusal of those.
    */
   async call(name: string, input: unknown, opts: CallOptions = {}): Promise<ActionOutcome> {
     const t0 = performance.now()
     const { caller } = opts
     const portal = caller !== undefined && PORTAL_CALLERS.has(caller.kind)
-    // Core's actions a portal names (ADR-0037) are audited for every caller, refusals included.
+    // Core's actions a portal names (ADR-0037, ADR-0068) are audited for every caller: each
+    // write and each refusal, never a read that succeeds.
     const ownersOnly = PORTAL_CORE_ACTIONS.has(this.registry.resolveAction(name))
     // The chain the call runs in, as the guard, the target and the audit row all see it. Core's
     // own call has no owner behind it, whatever chain brought it: a job's, so nothing the action
@@ -637,8 +662,8 @@ export class PluginHost {
     const outcome = await this.#call(name, input, cause === undefined ? opts : { ...opts, cause })
     if (portal || ownersOnly) {
       const writes = this.action(name)?.contract.mutates ?? false
-      if (ownersOnly || writes || !outcome.ok) {
-        // Metadata only, never the input (ADR-0026 and ADR-0037 condition 9).
+      if (writes || !outcome.ok) {
+        // Metadata only, never the input (ADR-0026, ADR-0037 condition 9, ADR-0068 condition 9).
         await this.#record({
           at: this.#now().toISOString(),
           callerKind: caller?.kind ?? 'none',
@@ -921,7 +946,7 @@ export class PluginHost {
       }
       // A caller that is already gone starts nothing (#157): its target never runs late.
       signal.throwIfAborted()
-      const result = await abortable(action.run(input, ctx), signal)
+      const result = await abortable(action.run(input, servedBy(ctx, opts.caller)), signal)
       const output = contract.output.safeParse(result)
       if (!output.success) {
         // Paths and codes only in the log: the values could be personal. The caller also gets
