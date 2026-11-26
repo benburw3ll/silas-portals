@@ -200,6 +200,13 @@ export function useBoardTest(): void {
   })
 }
 
+/** Takes the body down and closes its client, for a second `show` in one test. */
+export function unshow(): void {
+  cleanup()
+  client?.close()
+  client = undefined
+}
+
 /** A MockCore with the snapshot, the boards and each board's view. */
 export function boardCore(over: Partial<Boards> = {}): MockCore {
   const data = { ...BOARDS, ...over }

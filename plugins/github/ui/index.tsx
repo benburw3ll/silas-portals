@@ -7,7 +7,7 @@
 // for failing checks, runners all offline or a look that failed; amber only for what waits on the
 // owner; ready is quiet. In the panel family on its own; the page shows it in the console family
 // in the pane and kept open, where it fills the window's width and scrolls inside it.
-import { bodyViewKey } from '@silas/sdk'
+import { bodyViewKey, NOT_SET_UP } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useLatest, useQuery } from '@silas/sdk/react'
 import {
@@ -40,6 +40,7 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { BoardBody } from './board.tsx'
+import { TokenSetup } from './setup.tsx'
 import {
   age,
   BAD,
@@ -214,7 +215,12 @@ export default function Widget() {
           />
         ) : (
           <div data-gh-body="" style={{ display: 'grid', gap: 16, minWidth: 0 }}>
-            {problem !== null && <ErrorLine error={problem} />}
+            {problem?.code === NOT_SET_UP ? (
+              // No token stored: core's step, then the steps that store one (#1244).
+              <TokenSetup need="token" words={problem.message} />
+            ) : (
+              problem !== null && <ErrorLine error={problem} />
+            )}
             {data !== undefined && (
               <Body data={data} now={now} formats={formats} onSaved={setAnswered} />
             )}

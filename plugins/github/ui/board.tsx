@@ -6,6 +6,7 @@
 // opens the picked milestone or issue on GitHub. The keys stay out of a field, and Escape is the
 // frame's. Colour carries state only: amber for what waits on the owner, red for a failed read and
 // a milestone past its due day, violet for the pick; nothing green and no gold on the board.
+import { NOT_SET_UP } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useQuery } from '@silas/sdk/react'
 import {
@@ -49,6 +50,7 @@ import {
   WARN,
   type Formats,
 } from './shared.tsx'
+import { NEED_WORDS, TokenSetup } from './setup.tsx'
 
 /** Where the repo looked at last is kept (the rail key opens the board on it). */
 export const REPO_KEY = 'silas.github.repo'
@@ -153,17 +155,14 @@ export function BoardBody({ data, error, account, now, formats, look }: BoardBod
   const shown = data?.boards.find((b) => b.repo === repo)
 
   if (data === undefined) {
+    // No token stored: the steps that store one (#1244).
+    if (error?.code === NOT_SET_UP) return <TokenSetup need="token" words={error.message} />
     if (error !== null) return <ErrorLine error={error} />
     return <p style={muted}>Reading the boards…</p>
   }
   if (data.access === 'unknown') return <p style={muted}>Reading the boards…</p>
-  if (data.access === 'needs-classic') {
-    return <StateLine tone="warn">Boards need a classic token</StateLine>
-  }
-  if (data.access === 'needs-project') {
-    return (
-      <StateLine tone="warn">The token can't read boards: it needs the project scope</StateLine>
-    )
+  if (data.access === 'needs-classic' || data.access === 'needs-project') {
+    return <TokenSetup need={data.access} words={NEED_WORDS[data.access]} />
   }
   // One red line: the owner's Look again's failure, else the last read's.
   const failed = look.error?.message ?? data.error
