@@ -23,7 +23,10 @@
 // held, no hub then, the page back after and the scene's hub following with core's page), and
 // fallBack last (ADR-0039, decision 5: the renderer failing twice falls back, and the plain hub
 // opens with `desktop=renderer` in its address and no widget window). slotOpen (#472): a tile
-// opens only its own portal's body, in the pane (slot_open_check). slotCard (ADR-0032): the
+// opens only its own portal's body, in the pane (slot_open_check). grow (#1268, ADR-0069): a body
+// grows the console around it and sinks it back, the same window never reloaded, the console and
+// the window back at the rects they had, and a grown console shrinks first (grow_check). slotCard
+// (ADR-0032): the
 // example portal's card in a slot window of its own (slot_card_check). console (#695): the
 // console's region, a body in its pane, open and close, and the prompt not focused by the strip's
 // control without a click (console_check). kept (#700): a body kept open beside the console, and
@@ -417,9 +420,15 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     s["focus"] = focus.clone();
     s["rects"] = scene_rects_check(app);
     snaps.push(s);
-    let portal_page = portal.as_deref().map_or_else(
+    // The synthetic portal when the home runs it and it is free, else the first free one.
+    let grower = free
+        .iter()
+        .find(|p| *p == "example")
+        .or(portal.as_ref())
+        .cloned();
+    let grow = grower.as_deref().map_or_else(
         || json!({ "ok": none, "skipped": "no portal" }),
-        |p| portal_page_check(app, p),
+        |p| grow_check(app, p),
     );
     let slot_open = portal.as_deref().map_or_else(
         || json!({ "ok": none, "skipped": "no portal" }),
@@ -492,7 +501,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         && served_from_core
         && focus["ok"] == true
         && focus_one["ok"] == true
-        && portal_page["ok"] == true
+        && grow["ok"] == true
         && slot_open["ok"] == true
         && slot_card["ok"] == true
         && console["ok"] == true
@@ -578,7 +587,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         "servedFromCore": served_from_core,
         "focusView": focus,
         "focusOne": focus_one,
-        "portalPage": portal_page,
+        "grow": grow,
         "slotOpen": slot_open,
         "slotCard": slot_card,
         "console": console,
@@ -995,6 +1004,11 @@ fn hub_or_body(app: &AppHandle, portal: &str) -> Value {
     })
 }
 
+/// Waits for what the last change moved to settle, then a moment more.
+fn settle(_app: &AppHandle) {
+    sleep(Duration::from_millis(600));
+}
+
 /// Waits until the open focus view is in `place`, up to five seconds.
 fn wait_place(app: &AppHandle, label: &str, place: scene::FocusPlace) -> bool {
     let t = Instant::now();
@@ -1005,73 +1019,116 @@ fn wait_place(app: &AppHandle, label: &str, place: scene::FocusPlace) -> bool {
     scene::place_of(app, label) == Some(place)
 }
 
-/// portalPage (#468): a body in the pane pops out onto the hub screen through its own
-/// widget_page (the frame's control), and back (to_place): on the screen the same window, its
-/// page not loaded again (so the body keeps its state), is at the screen's rect with no region,
-/// the only focus window; back, it is in the pane with no region. Then the hub and a page never
-/// share the screen: entering closes the page, and a page opened straight on the screen leaves the
-/// hub. Ends with nothing open.
-fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
-    use scene::FocusPlace::{Pane, Screen};
+/// The page's address carries a mark the stage set, from the same window: the page was never
+/// loaded again (a load would start from the shell's address, with no mark).
+fn marked(app: &AppHandle, label: &str, mark: &str) -> bool {
+    app.get_webview_window(label)
+        .and_then(|w| w.url().ok())
+        .is_some_and(|u| u.query().is_some_and(|q| q.contains(mark)))
+}
+
+/// grow (#1268, ADR-0069, decision 2): a body in the pane grows the console through its own
+/// widget_page (the frame's expand control), and sinks it back. Grown, it is the same window (the
+/// same handle, its page not served again and a mark the stage set in its address still there),
+/// at the grown pane's rect with no region, the console grown and larger; shrunk, the console's
+/// rects and the window's are exactly what they were. A grown console shrinks first: entering
+/// the hub closes the body and leaves the console ungrown, and so does closing the console. Each
+/// measure waits for the move to settle. Ends with nothing open and the console closed.
+fn grow_check(app: &AppHandle, portal: &str) -> Value {
+    use scene::FocusPlace::{Grown, Pane};
     let label = format!("{WIDGET_PREFIX}{portal}");
     let _ = scene::request_focus(app, None, false);
     let opened = scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
+    settle(app);
     let home = scene::place_of(app, &label);
     let before = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
-    // Out through the page's own command, as the frame's control calls it (its capability and
-    // widget_page's guard included); a page load meanwhile would be served again.
+    let (console_was, rect_was) = (scene::console(app), rect_of(before));
+    // A mark in the page's own address, set without a load; a page loaded again loses it.
+    let mark = format!("wbgrow{}", scene::instance(app));
     ui::forget(&label);
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.eval(format!(
+            "history.replaceState(history.state, '', '?{mark}' + location.hash)"
+        ));
+    }
+    sleep(Duration::from_millis(300));
+    let mark_set = marked(app, &label, &mark);
+    // Grown through the page's own command, as the frame's control calls it (its capability and
+    // widget_page's guard included).
     if let Some(w) = app.get_webview_window(&label) {
         let _ = w.eval("window.__TAURI_INTERNALS__.invoke('widget_page', { on: true })");
     }
-    let on_screen = wait_place(app, &label, Screen);
+    let grew = wait_place(app, &label, Grown);
+    settle(app);
     let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
-    let same_window = h != 0 && h == before && ui::served(&label).is_none();
-    let one = focus_windows(app).len() == 1;
-    let at_screen = scene::placed(app)
+    let same_window =
+        h != 0 && h == before && ui::served(&label).is_none() && marked(app, &label, &mark);
+    let grown = scene::console(app);
+    let larger = grown
+        .as_ref()
+        .zip(console_was.as_ref())
+        .is_some_and(|(g, o)| {
+            g.grown
+                && g.panel.width >= o.panel.width
+                && g.panel.height >= o.panel.height
+                && (g.panel.width > o.panel.width || g.panel.height > o.panel.height)
+                && g.prompt == o.prompt
+        });
+    let at_grown = scene::placed(app)
         .zip(rect_of(h))
-        .is_some_and(|((m, p), g)| near(g, scene_physical(&m, &p.screen)));
+        .zip(grown.as_ref())
+        .is_some_and(|(((m, p), g), c)| {
+            p.interior == c.pane && near(g, scene_physical(&m, &c.pane))
+        });
     let no_region = h != 0 && !region::has(h);
-    scene::to_place(app, &label, false);
-    let returned = home == Some(Pane) && wait_place(app, &label, Pane);
+    // Back through the same command: the console and the window exactly as they were.
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.eval("window.__TAURI_INTERNALS__.invoke('widget_page', { on: false })");
+    }
+    let shrank = wait_place(app, &label, Pane);
+    settle(app);
     let h2 = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
-    let back_ok = h2 == before
-        && !region::has(h2)
-        && scene::placed(app)
-            .zip(rect_of(h2))
-            .is_some_and(|((m, p), g)| within(g, scene_physical(&m, &p.interior)));
-    // One thing on the screen (ADR-0031, decision 5).
+    let back = shrank
+        && h2 == before
+        && scene::console(app) == console_was
+        && rect_of(h2).zip(rect_was).is_some_and(|(g, w)| near(g, w))
+        && ui::served(&label).is_none()
+        && marked(app, &label, &mark);
+    // Shrinking first: entering the hub, and closing the console, each leave it ungrown with the
+    // body closed.
     scene::to_place(app, &label, true);
-    let _ = wait_place(app, &label, Screen);
+    settle(app);
     let entered = scene::enter(app, Some("widgets"), false).is_ok();
-    sleep(Duration::from_millis(500));
-    let hub_closed_page = entered
+    settle(app);
+    let hub_shrank = entered
         && scene::hub_open(app)
         && scene::focus_plugin(app).is_none()
-        && focus_windows(app).is_empty();
-    let straight = scene::open_focus(app, Some(portal), false, true, None).is_ok()
-        && wait_fitted(app, &label)
-        && scene::place_of(app, &label) == Some(Screen);
-    let page_left_hub = straight && !scene::hub_open(app) && app.get_webview_window(HUB).is_none();
-    let straight_at_screen = scene::placed(app)
-        .zip(rect_of(
-            app.get_webview_window(&label).map_or(0, |w| hwnd(&w)),
-        ))
-        .is_some_and(|((m, p), g)| near(g, scene_physical(&m, &p.screen)));
-    let _ = scene::request_focus(app, None, false);
+        && scene::console(app).is_some_and(|c| !c.grown);
+    scene::leave(app);
+    let reopened =
+        scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
+    scene::to_place(app, &label, true);
+    settle(app);
+    let closed = reopened && scene::set_console(app, false).is_ok();
+    settle(app);
+    let console_shrank = closed
+        && scene::focus_plugin(app).is_none()
+        && focus_windows(app).is_empty()
+        && scene::console(app).is_some_and(|c| !c.grown && !c.open);
     json!({
-        "ok": opened && on_screen && same_window && one && at_screen && no_region
-            && returned && back_ok && hub_closed_page && page_left_hub && straight_at_screen,
+        "ok": opened && home == Some(Pane) && mark_set && grew && same_window && larger && at_grown
+            && no_region && back && hub_shrank && console_shrank,
+        "portal": portal,
         "openedIn": home.map(scene::FocusPlace::word),
-        "onScreen": on_screen,
-        "sameWindow": same_window,
-        "oneFocusWindow": one,
-        "atScreenRect": at_screen,
+        "markSet": mark_set,
+        "grew": grew,
+        "sameWindowNotReloaded": same_window,
+        "consoleLarger": larger,
+        "atGrownPaneRect": at_grown,
         "noRegion": no_region,
-        "backInPlace": returned && back_ok,
-        "hubClosesThePage": hub_closed_page,
-        "pageLeavesTheHub": page_left_hub,
-        "openedStraightOnScreen": straight_at_screen,
+        "shrankToTheRectsItHad": back,
+        "enteringTheHubShrinksFirst": hub_shrank,
+        "closingTheConsoleShrinksFirst": console_shrank,
     })
 }
 

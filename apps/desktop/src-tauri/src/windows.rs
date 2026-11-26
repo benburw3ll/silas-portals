@@ -493,10 +493,10 @@ pub(crate) fn revoked_words(answers: &[(String, bool)]) -> String {
 }
 
 /// The end of a widget page's address: none for a plain widget, else its focus view laid out for
-/// where it opens (the console's pane too, #695).
+/// where it opens (the console's pane too, #695, and the grown console, ADR-0069).
 fn focus_address(place: Option<scene::FocusPlace>) -> &'static str {
     match place {
-        Some(scene::FocusPlace::Screen) => "?view=focus&place=page",
+        Some(scene::FocusPlace::Grown) => "?view=focus&place=grown",
         Some(scene::FocusPlace::Slot(_)) => "?view=focus&place=slot",
         Some(scene::FocusPlace::Pane) => "?view=focus&place=pane",
         Some(scene::FocusPlace::Stage) => "?view=focus",
@@ -627,9 +627,9 @@ pub fn widget_fit(
     fit(&app, &window, width, height, viewport)
 }
 
-/// The focus view's pop-out (#468, apps/ui/src/shell.ts): `on` moves the calling window from the
-/// pane onto the hub screen as the portal's page, off moves it back. Only the open
-/// focus view's own window may, and it moves only itself.
+/// The focus view's expand control (apps/ui/src/shell.ts, ADR-0069, decision 2): `on` grows the
+/// console around the calling window in the pane, off sinks it back. Only the open focus view's
+/// own window may, and it moves only itself and the console.
 #[tauri::command]
 pub fn widget_page(app: AppHandle, window: WebviewWindow, on: bool) -> Result<(), String> {
     let label = widget_label(&window)?;
@@ -773,20 +773,13 @@ fn fit(
         thread::spawn(move || scene::flow_kept(&a));
         return Ok(());
     }
-    // A portal's page on the hub screen (#468): the window is the screen's rect, whatever the
-    // body measures; never moved or resized from here.
-    if scene::on_screen(app, label) {
-        if !state(app).fitted.contains(label) {
-            place(app, window);
-        }
-        return Ok(());
-    }
-    // A body in the console's pane (#695): the window is the pane, whatever the body measures. One
-    // wider than the pane stays, fitted in place (ADR-0069, decision 6: its page scrolls it
-    // sideways), and the log says so once per open; nothing moves. Wider in the page's own pixels
-    // (scene::wider_in_pane): than the window it measured in, as the page says, else as the
-    // window is now, and than the pane. A page that fills its window says nothing about the pane:
-    // one on its way back from the hub screen, or one Windows moved to a monitor at another scale.
+    // A body in the console's pane (#695), grown or not (ADR-0069): the window is the pane,
+    // whatever the body measures. One wider than the pane stays, fitted in place (decision 6: its
+    // page scrolls it sideways), and the log says so once per open; nothing moves. Wider in the
+    // page's own pixels (scene::wider_in_pane): than the window it measured in, as the page says,
+    // else as the window is now, and than the pane. A page that fills its window says nothing
+    // about the pane: one the console is growing or sinking around, or one Windows moved to a
+    // monitor at another scale.
     if let Some(room) = scene::pane_room(app, label) {
         let viewport = viewport
             .filter(|v| v.is_finite() && *v > 0.0)
@@ -1323,14 +1316,14 @@ mod tests {
 
     #[test]
     fn a_focus_view_is_addressed_to_its_place_and_never_to_a_ring() {
-        use scene::FocusPlace::{Pane, Screen, Slot, Stage};
-        let all = [Pane, Stage, Screen, Slot(0)].map(|p| focus_address(Some(p)));
+        use scene::FocusPlace::{Grown, Pane, Slot, Stage};
+        let all = [Pane, Stage, Grown, Slot(0)].map(|p| focus_address(Some(p)));
         assert_eq!(
             all,
             [
                 "?view=focus&place=pane",
                 "?view=focus",
-                "?view=focus&place=page",
+                "?view=focus&place=grown",
                 "?view=focus&place=slot",
             ]
         );

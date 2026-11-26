@@ -241,7 +241,6 @@ pub struct SceneSettings {
     pub sizes: BTreeMap<String, (f64, f64)>,
     /// Each portal's sizes on the desktop (ADR-0069, decision 6), from GET /v1/layout's
     /// `portalSizes` beside the scene part (read_portal_sizes). Empty from an older core.
-    #[allow(dead_code)] // The grown console and the grid read it (#1268, #1269).
     pub portal_sizes: BTreeMap<String, PortalSize>,
 }
 
@@ -249,7 +248,7 @@ pub struct SceneSettings {
 /// them, in logical px: the compact body's least width (the pane and a kept body), the pane the
 /// wide body asks for while the console is grown, and its tile's width in grid columns.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code)] // The grown console and the grid read it (#1268, #1269).
+#[allow(dead_code)] // The grid reads the compact width and the tile (#1269).
 pub struct PortalSize {
     pub compact: f64,
     pub wide: (f64, f64),

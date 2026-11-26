@@ -5,10 +5,10 @@
 //   a token with the single scope `scene`. Only its window region takes clicks (win/region.rs):
 //   on these windows a transparent pixel never passes a click through to the desktop;
 // - one focus window at most: a widget window (windows.rs, open_widget) under `plugin:<id>`, owned
-//   by the scene window so Win32 keeps it above the scene, placed in the console's pane (#695)
-//   or on the hub screen as the portal's page (#468), moved between them without a reload. A body
-//   wider than the pane stays in it, fitted in place (ADR-0069); the stage is a body's place only
-//   before the console is placed;
+//   by the scene window so Win32 keeps it above the scene, placed in the console's pane (#695),
+//   which grows around it while it is expanded (ADR-0069, decision 2): the same window, moved and
+//   resized, never reloaded. A body wider than the pane stays in it, fitted in place; the stage
+//   is a body's place only before the console is placed;
 // - the scene's hub: the hub's page and an `admin` token in a window owned by the scene window,
 //   on the hub screen (a rectangle beside the console, ADR-0031), closed when the owner leaves;
 // - a slot window (label `s-<slot>`, ADR-0032) for each glance slot whose chosen view is a
@@ -108,12 +108,9 @@ struct State {
     /// takes the keyboard (the one window that may, #392).
     focus_keys: bool,
     /// Where the open focus view is: in the console's pane (#695), whatever it measures
-    /// (ADR-0069), or on the hub screen, popped out as the portal's page (#468); on the stage or
-    /// under a slot only when it opened before the console was placed.
+    /// (ADR-0069), or in the grown console (decision 2), expanded; on the stage or under a slot
+    /// only when it opened before the console was placed. Forgotten when the body closes.
     place: FocusPlace,
-    /// Where a body on the hub screen goes back to: the pane it came from (or the stage or slot,
-    /// before the console was placed).
-    back: FocusPlace,
     /// The open body measured wider than the pane, and the log said so (claim_wide_note): once
     /// per open.
     wide_noted: bool,
@@ -194,7 +191,7 @@ impl State {
     /// Whether the log says now that the open body `label` in the pane is wider than it
     /// (fitted_in_place): once per open, so a page fitting again and again says it once.
     fn claim_wide_note(&mut self, label: &str) -> bool {
-        let mine = may_move(self.focus.as_deref(), label) && self.place == FocusPlace::Pane;
+        let mine = may_move(self.focus.as_deref(), label) && self.place.in_console();
         if !mine || self.wide_noted {
             return false;
         }
@@ -220,39 +217,49 @@ pub(crate) fn may_reopen(
 }
 
 /// Where the one focus window is (#468): in the console's pane (#695), a plain opaque rectangle at
-/// `plan.interior`, the pane, whatever the body measures (ADR-0069); or on the hub screen at
-/// `plan.screen`, no region, as the portal's page. Before the console is placed (no monitor yet)
-/// a body opens on the stage, a plain rectangle at `plan.focus`, or under slot `i` (#472), a plain
-/// opaque rectangle at most `plan.slot_bodies[i]`, from its top-left; the stage is also the place
-/// of no body (the default). No body moves to the stage for its width. A window here never has a
-/// region.
+/// `plan.interior`, the pane, whatever the body measures (ADR-0069); or in the grown console
+/// (decision 2), the same window at `plan.interior`, the grown pane, while the body is expanded.
+/// Before the console is placed (no monitor yet) a body opens on the stage, a plain rectangle at
+/// `plan.focus`, or under slot `i` (#472), a plain opaque rectangle at most
+/// `plan.slot_bodies[i]`, from its top-left; the stage is also the place of no body (the
+/// default). No body moves to the stage for its width, and none to the hub screen, which is the
+/// hub's. A window here never has a region.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FocusPlace {
     #[default]
     Stage,
-    Screen,
+    Grown,
     Slot(usize),
     Pane,
 }
+
+/// The pane's own size, logical px: what a portal with no declared sizes asks for grown, so its
+/// console grows nothing (layout.rs, grown_size).
+const PANE_SIZE: (f64, f64) = (656.0, 632.0);
 
 impl FocusPlace {
     /// The page's word for it (focus.ts): `wb:focus-place`'s detail and the rects' `focusPlace`.
     pub fn word(self) -> &'static str {
         match self {
             FocusPlace::Stage => "stage",
-            FocusPlace::Screen => "page",
+            FocusPlace::Grown => "grown",
             FocusPlace::Slot(_) => "slot",
             FocusPlace::Pane => "pane",
         }
     }
 
-    /// The plan's rect for a body here, in the scene's logical pixels. A slot the plan no longer
-    /// has (the rail changed meanwhile) falls back to the stage's.
+    /// In the console: the pane, or the grown console's pane.
+    pub fn in_console(self) -> bool {
+        matches!(self, FocusPlace::Pane | FocusPlace::Grown)
+    }
+
+    /// The plan's rect for a body here, in the scene's logical pixels: grown, the grown pane, as
+    /// placed while it is grown. A slot the plan no longer has (the rail changed meanwhile) falls
+    /// back to the stage's.
     fn rect(self, plan: &ScenePlan) -> LRect {
         match self {
-            FocusPlace::Pane => plan.interior,
+            FocusPlace::Pane | FocusPlace::Grown => plan.interior,
             FocusPlace::Stage => plan.focus,
-            FocusPlace::Screen => plan.screen,
             FocusPlace::Slot(i) => plan.slot_bodies.get(i).copied().unwrap_or(plan.focus),
         }
     }
@@ -270,12 +277,23 @@ impl FocusPlace {
     }
 }
 
-/// Where a body leaving the hub screen goes: back to the console's pane it came from (#695), or
-/// under the slot it came from (#472), else the stage.
-fn back_from_screen(back: FocusPlace) -> FocusPlace {
-    match back {
-        FocusPlace::Slot(_) | FocusPlace::Pane => back,
-        _ => FocusPlace::Stage,
+/// What a body's expand control asks for (ADR-0069, decision 2): the pane its wide layout wants,
+/// as its manifest declares it (core's `portalSizes`), else the pane's own size, so a portal with
+/// no sizes grows nothing.
+fn wide_of(settings: &SceneSettings, plugin: &str) -> (f64, f64) {
+    settings
+        .portal_sizes
+        .get(plugin)
+        .map_or(PANE_SIZE, |s| s.wide)
+}
+
+/// Where widget_page's ask moves a body (to_place): `grow` from the pane to the grown console,
+/// else back to the pane; None when it is not in the console or is there already.
+fn grown_move(from: FocusPlace, grow: bool) -> Option<FocusPlace> {
+    match (from, grow) {
+        (FocusPlace::Pane, true) => Some(FocusPlace::Grown),
+        (FocusPlace::Grown, false) => Some(FocusPlace::Pane),
+        _ => None,
     }
 }
 
@@ -363,10 +381,6 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 /// Placing the scene's windows (apply), one at a time: some callers (scene_rects, a display
 /// change) do not take ONE_AT_A_TIME. Never taken on the main thread.
 static APPLY: Mutex<()> = Mutex::new(());
-/// The focus view's webview colour on the stage: see-through. On the hub screen it is
-/// CONSOLE_SURFACE until its page paints (#468): a rectangle with no region takes every click on
-/// it, so it is never an invisible window, as the hub's is not.
-const CLEAR: tauri::window::Color = tauri::window::Color(0, 0, 0, 0);
 /// Opening, reopening, falling back and core going: one at a time, so two never race for the
 /// `scene` label. Taken by the public entry points only, never twice on one thread.
 static LIFE: Mutex<()> = Mutex::new(());
@@ -414,7 +428,6 @@ pub fn forget_windows(app: &AppHandle) {
     s.focus = None;
     s.focus_keys = false;
     s.place = FocusPlace::default();
-    s.back = FocusPlace::default();
     s.hub = false;
     s.collection = false;
     s.console_open = false;
@@ -485,8 +498,8 @@ fn card_windows(app: &AppHandle) -> Vec<WebviewWindow> {
         .collect()
 }
 
-/// Where the open focus view is, in physical pixels, when `label` is its window: the pane, the
-/// stage or the hub screen.
+/// Where the open focus view is, in physical pixels, when `label` is its window: the pane (grown
+/// or not), the stage or under a slot.
 pub fn focus_rect(app: &AppHandle, label: &str) -> Option<Rect> {
     focus_place(app, label).map(|(r, _)| r)
 }
@@ -523,18 +536,12 @@ pub fn place_of(app: &AppHandle, label: &str) -> Option<FocusPlace> {
     may_move(s.focus.as_deref(), label).then_some(s.place)
 }
 
-/// Whether `label` is the open focus view and on the hub screen: its window is the screen's
-/// size, whatever the body measures (windows.rs, fit).
-pub fn on_screen(app: &AppHandle, label: &str) -> bool {
-    place_of(app, label) == Some(FocusPlace::Screen)
-}
-
 /// The pane window's width in logical pixels (`pane_window_width`), when `label` is the open focus
-/// view's window and it is in the console's pane (#695). A body measured wider stays, fitted in
-/// place (windows.rs, fit): the window keeps the pane's rect.
+/// view's window and it is in the console's pane (#695), grown or not (the grown pane's, then). A
+/// body measured wider stays, fitted in place (windows.rs, fit): the window keeps the pane's rect.
 pub fn pane_room(app: &AppHandle, label: &str) -> Option<f64> {
     let s = state(app);
-    if !may_move(s.focus.as_deref(), label) || s.place != FocusPlace::Pane {
+    if !may_move(s.focus.as_deref(), label) || !s.place.in_console() {
         return None;
     }
     s.placed
@@ -569,14 +576,20 @@ fn gate_monitor(settings: &SceneSettings, monitors: &[Monitor]) -> Option<Monito
 type Placed = (Monitor, ScenePlan, ConsoleParts);
 
 /// The scene for these settings on these monitors: the console (#695, the only desktop,
-/// ADR-0039), open or closed as `console_open` says, on the gate monitor, else the primary.
-fn place_for(settings: &SceneSettings, monitors: &[Monitor], console_open: bool) -> Option<Placed> {
+/// ADR-0039), open or closed as `console_open` says, grown to the pane `grown` asks for while a
+/// body is expanded (ADR-0069, decision 2), on the gate monitor, else the primary.
+fn place_for(
+    settings: &SceneSettings,
+    monitors: &[Monitor],
+    console_open: bool,
+    grown: Option<(f64, f64)>,
+) -> Option<Placed> {
     let m = gate_monitor(settings, monitors)?;
     let c = console_geo::place_console(&ConsoleInput {
         work: geo::scene_work(&m),
         slots: settings.slots,
         open: console_open,
-        grown: None,
+        grown,
     });
     Some((m, c.plan, c.console))
 }
@@ -601,8 +614,9 @@ fn rects(s: &State) -> Value {
 }
 
 /// The console's own rects (#695): `panel` and `tiles` where they are now; `strip`, `body`,
-/// `rail` and `pane` always the open state's, so the page lays out before it opens; `prompt` the
-/// prompt's row (#974), its own window, the same open or closed; `open` which.
+/// `rail` and `pane` the open state's, so the page lays out before it opens, and the grown
+/// console's while it is grown (ADR-0069, decision 2); `prompt` the prompt's row (#974), its own
+/// window, the same open, closed or grown; `open` and `grown` which.
 fn console_rects(c: &ConsoleParts) -> Value {
     json!({
         "panel": rect(&c.panel),
@@ -613,6 +627,7 @@ fn console_rects(c: &ConsoleParts) -> Value {
         "tiles": c.tiles.iter().map(rect).collect::<Vec<_>>(),
         "prompt": rect(&c.prompt),
         "open": c.open,
+        "grown": c.grown,
     })
 }
 
@@ -636,9 +651,9 @@ fn plan_rects(s: &State, p: &ScenePlan) -> Value {
             (Some(_), FocusPlace::Slot(i)) => Some(i),
             _ => None,
         },
-        // The open body was opened from a slot, under it or popped out from there: the page's
-        // hover mode never closes it (#472).
-        "focusFromSlot": s.focus.is_some() && matches!(s.back, FocusPlace::Slot(_)),
+        // The open body is under the slot it was opened from: the page's hover mode never closes
+        // it (#472).
+        "focusFromSlot": s.focus.is_some() && matches!(s.place, FocusPlace::Slot(_)),
         "hubOpen": s.hub,
         "collection": rect(&p.collection),
         "collectionOpen": s.collection,
@@ -647,11 +662,10 @@ fn plan_rects(s: &State, p: &ScenePlan) -> Value {
 }
 
 /// Places the scene's windows from the settings and the monitors there are now: the scene window
-/// over the work area with its region, the focus view in the pane or on the hub screen (on the
-/// stage or under a slot before the console was placed), the scene's hub on the hub screen, and
-/// tells the page. Not on the main thread. One at a time, from the state as it is then: an apply
-/// that read the state before a move (#468) never lands after the move's own apply with the old
-/// place.
+/// over the work area with its region, the focus view in the pane, grown or not (on the stage or
+/// under a slot before the console was placed), the scene's hub on the hub screen, and tells the
+/// page. Not on the main thread. One at a time, from the state as it is then: an apply that read
+/// the state before a move (#468) never lands after the move's own apply with the old place.
 pub fn apply(app: &AppHandle) {
     let _one = APPLY.lock().unwrap_or_else(|e| e.into_inner());
     apply_now(app);
@@ -666,7 +680,11 @@ fn apply_now(app: &AppHandle) {
         }
         (settings, s.hub, s.focus.clone(), s.place, s.console_open)
     };
-    let Some((m, plan, console)) = place_for(&settings, &monitors(app), console_open) else {
+    let grown = focus
+        .as_deref()
+        .filter(|_| place == FocusPlace::Grown)
+        .map(|p| wide_of(&settings, p));
+    let Some((m, plan, console)) = place_for(&settings, &monitors(app), console_open, grown) else {
         warn!("no monitor to place the scene on");
         return;
     };
@@ -687,9 +705,9 @@ fn apply_now(app: &AppHandle) {
         m.work.width.max(1) as u32,
         m.work.height.max(1) as u32,
     ));
-    // The console (#695): rectangles only, the strip alone while closed; it has no collection, and
-    // no stage (ADR-0069): a body is in the pane, or on the hub screen with its own panel (#468).
-    let shapes = console_geo::console_region(&m, &console, None);
+    // The console (#695): rectangles only, the strip alone while closed, the grown panel while
+    // grown; it has no collection, and no stage (ADR-0069): a body is in its pane.
+    let shapes = console_geo::console_region(&m, &console);
     let h = hwnd(&w);
     if on_main(app, move || region::set(h, &shapes)) != Some(true) {
         warn!("scene: could not set its window region");
@@ -699,13 +717,10 @@ fn apply_now(app: &AppHandle) {
         "dispatchEvent(new CustomEvent('{RECTS_EVENT}', {{ detail: {detail} }}))"
     ));
     let f = focus.and_then(|p| app.get_webview_window(&format!("{WIDGET_PREFIX}{p}")));
-    if let Some(f) = f.as_ref().filter(|_| place == FocusPlace::Screen) {
-        // The portal's page (#468): the screen's rect, rectangular, no region, opaque.
-        let _ = AsRef::<tauri::Webview>::as_ref(f).set_background_color(Some(CONSOLE_SURFACE));
-        place_at(app, f, geo::scene_physical(&m, &plan.screen));
-    } else if let Some(f) = f.as_ref().filter(|_| place == FocusPlace::Pane) {
-        // In the console's pane (#695): the pane's rect whole, rectangular, no region, opaque,
-        // never a see-through window before its page paints.
+    if let Some(f) = f.as_ref().filter(|_| place.in_console()) {
+        // In the console's pane (#695), grown or not (the same window, ADR-0069): the pane's rect
+        // whole, rectangular, no region, opaque, never a see-through window before its page
+        // paints.
         let _ = AsRef::<tauri::Webview>::as_ref(f).set_background_color(Some(CONSOLE_SURFACE));
         place_at(app, f, geo::scene_physical(&m, &plan.interior));
     } else if let Some(f) = f {
@@ -1148,13 +1163,17 @@ fn focus_label(app: &AppHandle) -> Option<String> {
         .map(|p| format!("{WIDGET_PREFIX}{p}"))
 }
 
-/// Closes the focus view. Its window stays the focus view (fit capped) until it is gone, so a
-/// fit landing during the close places nothing; a window still there after the wait is an
-/// error, so no second one opens beside it, and its token is revoked all the same (#855).
+/// Closes the focus view. A grown console shrinks first (ADR-0069, decision 2), so closing the
+/// body, opening another, entering the hub and closing the console all start from the console's
+/// own size, and `grown` is forgotten with the body. Its window stays the focus view (fit capped)
+/// until it is gone, so a fit landing during the close places nothing; a window still there
+/// after the wait is an error, so no second one opens beside it, and its token is revoked all the
+/// same (#855).
 fn close_focus(app: &AppHandle) -> Result<(), String> {
     let Some(label) = focus_label(app) else {
         return Ok(());
     };
+    shrink(app, &label);
     let revoked = windows::close_revoking(app, std::slice::from_ref(&label), || {
         windows::close_and_wait(app, app.get_webview_window(&label).into_iter().collect());
     });
@@ -1197,9 +1216,9 @@ pub fn request_focus(app: &AppHandle, plugin: Option<&str>, keyboard: bool) -> R
     open_focus(app, plugin, keyboard, false, None)
 }
 
-/// request_focus, opening straight on the hub screen as the portal's page when `page` (#468);
-/// the portal already open moves there instead. With `slot` (and not `page`), refused unless the
-/// slot (a tile) shows that portal (#472); it opens in the pane like any other (`home`).
+/// request_focus, opening straight in the grown console when `page` (ADR-0069, decision 2); the
+/// portal already open grows there instead. With `slot` (and not `page`), refused unless the slot
+/// (a tile) shows that portal (#472); it opens in the pane like any other (`home`).
 pub fn open_focus(
     app: &AppHandle,
     plugin: Option<&str>,
@@ -1263,15 +1282,17 @@ pub fn open_focus(
             let opens_in = home(console, slot);
             s.focus = Some(plugin.clone());
             s.focus_keys = keys;
-            s.place = if page { FocusPlace::Screen } else { opens_in };
-            s.back = opens_in;
+            s.place = match opens_in {
+                FocusPlace::Pane if page => FocusPlace::Grown,
+                _ => opens_in,
+            };
             s.wide_noted = false;
             // A body closes the collection (#466): one thing open at a time.
             s.collection = false;
             s.place
         };
         // A body in the pane opens the console first (#695).
-        let opens_console = place == FocusPlace::Pane && !state(app).console_open;
+        let opens_console = place.in_console() && !state(app).console_open;
         if opens_console {
             state(app).console_open = true;
         }
@@ -1297,7 +1318,7 @@ pub fn open_focus(
         }
         let place = match place {
             FocusPlace::Stage => "on the stage",
-            FocusPlace::Screen => "on the hub screen",
+            FocusPlace::Grown => "in the grown console",
             FocusPlace::Slot(_) => "under its slot",
             FocusPlace::Pane => "in the console's pane",
         };
@@ -1592,7 +1613,7 @@ fn place_at(app: &AppHandle, w: &WebviewWindow, r: Rect) {
 }
 
 /// Dispatched on a focus page when the shell moves its body (focus.ts), with the new place's
-/// word as its detail: `pane`, `stage`, `page` or `slot`.
+/// word as its detail: `pane` or `grown` (`stage` or `slot` before the console is placed).
 const PLACE_EVENT: &str = "wb:focus-place";
 
 fn tell_place(w: &WebviewWindow, place: FocusPlace) {
@@ -1602,69 +1623,57 @@ fn tell_place(w: &WebviewWindow, place: FocusPlace) {
     ));
 }
 
-/// The focus view's own move (widget_page, #468): onto the hub screen as the portal's page, or
-/// back to the pane (the stage or the slot, for a body opened before the console was placed). The
-/// window is moved, never reloaded, so the body keeps its state. Not on the main thread.
-pub fn to_place(app: &AppHandle, label: &str, page: bool) {
+/// The focus view's own expand and shrink (widget_page, ADR-0069, decision 2): `grow` grows the
+/// console around the body in the pane, else sinks it back to the size it had. The window is
+/// moved and resized, never reloaded, so the body keeps its state. Not on the main thread.
+pub fn to_place(app: &AppHandle, label: &str, grow: bool) {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    move_to(app, label, page);
+    move_to(app, label, grow);
 }
 
-/// to_place's steps, under ONE_AT_A_TIME. The hub and a page never share the screen: the hub
-/// leaves first. The page hears its new place before the window moves, so it lays itself out
-/// for it; apply then places the window. Back to the pane the window moves first: laid out for
-/// the pane in the screen's window, the page would measure the screen's width wider than the
-/// pane (windows.rs, fit).
-fn move_to(app: &AppHandle, label: &str, page: bool) {
+/// to_place's steps, under ONE_AT_A_TIME: only between the pane and the grown console
+/// (`grown_move`), so a body under a slot or on the stage stays. The page hears its new place
+/// first, so it lays itself out wide or compact while the console grows or sinks around it; apply
+/// then places the console and the window.
+fn move_to(app: &AppHandle, label: &str, grow: bool) {
     // Closed meanwhile, or another body: nothing to move.
-    let Some(from) = place_of(app, label) else {
+    let Some(to) = place_of(app, label).and_then(|from| grown_move(from, grow)) else {
         return;
     };
-    let to = if page {
-        FocusPlace::Screen
-    } else if from == FocusPlace::Screen {
-        back_from_screen(state(app).back)
-    } else {
-        return;
-    };
-    if from == to {
-        return;
-    }
     let Some(w) = app.get_webview_window(label) else {
         return;
     };
-    if to == FocusPlace::Screen {
-        leave(app);
-    }
     {
         let mut s = state(app);
-        if to == FocusPlace::Screen {
-            s.back = from;
-        }
         s.place = to;
-        // Back to the console's pane (#695): the console opens for it, if it was closed meanwhile.
-        if to == FocusPlace::Pane {
-            s.console_open = true;
+        // The console is open while a body is in it; closing it closes the body first.
+        s.console_open = true;
+    }
+    tell_place(&w, to);
+    apply(app);
+    info!(
+        "scene: the console {} around {label}",
+        if to == FocusPlace::Grown {
+            "grew"
+        } else {
+            "shrank"
         }
-    }
-    if from == FocusPlace::Screen && !matches!(to, FocusPlace::Slot(_) | FocusPlace::Pane) {
-        // Out of the screen's rectangle: see-through again round the stage's frame (under a
-        // slot and in the console's pane it stays opaque, #472, #695).
-        let _ = AsRef::<tauri::Webview>::as_ref(&w).set_background_color(Some(CLEAR));
-    }
-    if to == FocusPlace::Pane {
-        apply(app);
-        tell_place(&w, to);
-    } else {
-        tell_place(&w, to);
-        apply(app);
-    }
-    info!("scene: {label} moved to the {}", to.word());
+    );
 }
 
-/// widget_page's request (#468): the latest `page` wins, and one thread at a time carries it, so
-/// a page asking again and again queues no more than one move. Not on the main thread's time:
-/// the move runs on its own thread.
+/// A grown console sinks back to its own size around the open body `label` (ADR-0069, decision
+/// 2: shrinking first), before that body closes or the console does. Nothing when it is not
+/// grown. Under ONE_AT_A_TIME.
+fn shrink(app: &AppHandle, label: &str) {
+    if place_of(app, label) == Some(FocusPlace::Grown) {
+        move_to(app, label, false);
+    }
+}
+
+/// widget_page's request (the body's expand control, ADR-0069): `page` true grows the console,
+/// false shrinks it. The latest wins, and one thread at a time carries it, so a page asking
+/// again and again queues no more than one move. Not on the main thread's time: the move runs on
+/// its own thread.
 pub fn ask_place(app: &AppHandle, label: &str, page: bool) {
     let first = state(app).page_ask.replace(page).is_none();
     if !first {
@@ -2124,7 +2133,7 @@ fn keep_allowed(s: &State, plugin: &str) -> Result<bool, String> {
     if !s.on || s.fell_back.is_some() {
         return Err("the scene is not open".into());
     }
-    let in_pane = s.focus.as_deref() == Some(plugin) && s.place == FocusPlace::Pane;
+    let in_pane = s.focus.as_deref() == Some(plugin) && s.place.in_console();
     if !in_pane && !s.kept.iter().any(|k| k.plugin == plugin) {
         return Err("only the body in the pane or a kept body can do that".into());
     }
@@ -2773,8 +2782,8 @@ pub fn scene_ready(app: AppHandle, window: WebviewWindow) -> Result<(), String> 
 }
 
 /// Opens the focus view for a portal, or closes it (`plugin: null`); `keyboard` when Enter on a
-/// row asked (request_focus says when that counts); `page` opens it straight on the hub screen as
-/// the portal's page (#468); `slot` from that tile, only for the portal the tile shows (#472).
+/// row asked (request_focus says when that counts); `page` opens it straight in the grown console
+/// (ADR-0069); `slot` from that tile, only for the portal the tile shows (#472).
 #[tauri::command]
 pub async fn scene_focus(
     app: AppHandle,
@@ -2961,7 +2970,7 @@ mod tests {
             ..SceneSettings::default()
         };
         let both = [monitor("main", true, 0), monitor("zorbulon", false, 2560)];
-        let (m, plan, console) = place_for(&settings, &both, false).unwrap();
+        let (m, plan, console) = place_for(&settings, &both, false, None).unwrap();
         assert_eq!(m.key, "zorbulon");
         // The console, closed: the strip alone, 880 wide, 24 px in from the left, 8 px over the
         // prompt's row, which is 24 px in from the bottom (#974).
@@ -2970,9 +2979,9 @@ mod tests {
         let r = console.prompt;
         assert_eq!([r.x, r.y, r.width, r.height], [24.0, 1324.0, 880.0, 44.0]);
         assert!(!console.open && plan.orbs.is_empty() && plan.labels.is_empty());
-        let (m, _, _) = place_for(&settings, &both[..1], false).unwrap();
+        let (m, _, _) = place_for(&settings, &both[..1], false, None).unwrap();
         assert_eq!(m.key, "main");
-        assert!(place_for(&settings, &[], false).is_none());
+        assert!(place_for(&settings, &[], false, None).is_none());
     }
 
     fn console_state(open: bool, focus: Option<&str>, place: FocusPlace) -> State {
@@ -2980,7 +2989,9 @@ mod tests {
             slots: 3,
             ..SceneSettings::default()
         };
-        let (m, plan, console) = place_for(&settings, &[monitor("main", true, 0)], open).unwrap();
+        let grown = (place == FocusPlace::Grown).then_some((1200.0, 800.0));
+        let (m, plan, console) =
+            place_for(&settings, &[monitor("main", true, 0)], open, grown).unwrap();
         State {
             placed: Some((m, plan)),
             console: Some(console),
@@ -3073,16 +3084,58 @@ mod tests {
             assert!(wider_than_pane(fills + 1.0, room), "{scale}");
         }
         assert_eq!(FocusPlace::Stage.rect(plan), plan.focus);
-        // Back from the page to where it was: the pane, or the stage before the console was
-        // placed; never anywhere else.
-        assert_eq!(back_from_screen(FocusPlace::Pane), FocusPlace::Pane);
-        assert_eq!(back_from_screen(FocusPlace::Stage), FocusPlace::Stage);
-        assert_eq!(back_from_screen(FocusPlace::Screen), FocusPlace::Stage);
         // The words a page can hear for a body's place.
-        let words = [FocusPlace::Pane, FocusPlace::Stage, FocusPlace::Screen]
+        let words = [FocusPlace::Pane, FocusPlace::Stage, FocusPlace::Grown]
             .map(FocusPlace::word)
             .to_vec();
-        assert_eq!(words, ["pane", "stage", "page"]);
+        assert_eq!(words, ["pane", "stage", "grown"]);
+    }
+
+    #[test]
+    fn the_expand_control_grows_the_console_around_the_body_and_shrinking_sinks_it_back() {
+        use FocusPlace::{Grown, Pane, Slot, Stage};
+        // Only between the pane and the grown console; a body elsewhere stays where it is.
+        assert_eq!(grown_move(Pane, true), Some(Grown));
+        assert_eq!(grown_move(Grown, false), Some(Pane));
+        for (from, grow) in [(Pane, false), (Grown, true), (Stage, true), (Slot(0), true)] {
+            assert_eq!(grown_move(from, grow), None, "{from:?} {grow}");
+        }
+        // The pane its wide layout asks for, from core's sizes; with none, the pane's own size,
+        // which grows nothing.
+        let mut settings = SceneSettings::default();
+        assert_eq!(wide_of(&settings, "zorbulon"), (656.0, 632.0));
+        settings.portal_sizes.insert(
+            "zorbulon".into(),
+            crate::core_api::PortalSize {
+                compact: 400.0,
+                wide: (1200.0, 800.0),
+                tile: 2,
+            },
+        );
+        assert_eq!(wide_of(&settings, "zorbulon"), (1200.0, 800.0));
+        // Grown, the body's rect is the grown pane, the rects say so, and the same body shrunk
+        // is back at the open console's pane; the prompt's row never moves.
+        let grown = console_state(true, Some("zorbulon"), Grown);
+        let open = console_state(true, Some("zorbulon"), Pane);
+        let (g, o) = (
+            grown.console.clone().unwrap(),
+            open.console.clone().unwrap(),
+        );
+        let plan = &grown.placed.as_ref().unwrap().1;
+        assert_eq!(Grown.rect(plan), g.pane);
+        assert!(g.grown && !o.grown);
+        assert!(g.pane.width > o.pane.width && g.pane.height > o.pane.height);
+        assert_eq!((g.panel.x, g.panel.bottom()), (o.panel.x, o.panel.bottom()));
+        assert_eq!(g.prompt, o.prompt);
+        assert_eq!(Pane.rect(&open.placed.as_ref().unwrap().1), o.pane);
+        let v = rects(&grown);
+        assert_eq!(v["focusPlace"], "grown");
+        assert_eq!(v["console"]["grown"], true);
+        assert_eq!(v["console"]["pane"], rect(&g.pane));
+        assert_eq!(v["interior"], v["console"]["pane"]);
+        assert_eq!(rects(&open)["console"]["grown"], false);
+        // The hub screen stays the open console's: growing never moves it.
+        assert_eq!(plan.screen, open.placed.as_ref().unwrap().1.screen);
     }
 
     #[test]
@@ -3142,21 +3195,15 @@ mod tests {
         assert!(s.claim_wide_note("w-zorbulon"));
         assert!(!s.claim_wide_note("w-zorbulon"));
         assert_eq!(s.place, FocusPlace::Pane);
-        // On the hub screen the pane says nothing about it.
-        let mut paged = console_state(true, Some("zorbulon"), FocusPlace::Screen);
-        assert!(!paged.claim_wide_note("w-zorbulon"));
-    }
-
-    #[test]
-    fn a_body_on_the_hub_screen_is_at_the_screens_rect() {
-        let s = console_state(true, Some("example"), FocusPlace::Screen);
-        let plan = s.placed.as_ref().map(|(_, p)| p.clone()).unwrap();
-        assert_eq!(FocusPlace::Screen.rect(&plan), plan.screen);
-        assert_eq!(rects(&s)["focusPlace"], "page");
+        // Grown it is still the console's: its line too. On the stage the pane says nothing.
+        let mut grown = console_state(true, Some("zorbulon"), FocusPlace::Grown);
+        assert!(grown.claim_wide_note("w-zorbulon"));
+        let mut staged = console_state(true, Some("zorbulon"), FocusPlace::Stage);
+        assert!(!staged.claim_wide_note("w-zorbulon"));
         // Nothing open: no place.
         let none = State {
             focus: None,
-            ..console_state(true, None, FocusPlace::Screen)
+            ..console_state(true, None, FocusPlace::Grown)
         };
         assert_eq!(rects(&none)["focusPlace"], Value::Null);
     }
@@ -3185,11 +3232,10 @@ mod tests {
             plan.focus
         );
         assert_eq!(FocusPlace::Stage.rect_for(&plan, &work, 400.0), plan.focus);
-        assert_eq!(back_from_screen(FocusPlace::Slot(2)), FocusPlace::Slot(2));
         let v = rects(&s);
         assert_eq!(v["focusPlace"], "slot");
         assert_eq!(v["focusSlot"], 1);
-        assert_eq!(v["focusFromSlot"], false);
+        assert_eq!(v["focusFromSlot"], true);
         let elsewhere = console_state(true, Some("example"), FocusPlace::Stage);
         assert_eq!(rects(&elsewhere)["focusSlot"], Value::Null);
     }
@@ -3204,10 +3250,10 @@ mod tests {
         assert_eq!(
             keys,
             [
-                "body", "open", "pane", "panel", "prompt", "rail", "strip", "tiles"
+                "body", "grown", "open", "pane", "panel", "prompt", "rail", "strip", "tiles"
             ]
         );
-        assert_eq!(c["open"], false);
+        assert_eq!((&c["open"], &c["grown"]), (&json!(false), &json!(false)));
         assert_eq!(c["panel"]["height"], 44.0);
         assert_eq!(c["tiles"].as_array().map(Vec::len), Some(3));
         // The prompt's row (#974), in the same pixels as the panel: under it, the console's width.
@@ -3232,7 +3278,7 @@ mod tests {
     }
 
     #[test]
-    fn a_body_in_the_pane_has_the_panes_rect_and_goes_back_there_from_the_page() {
+    fn a_body_in_the_pane_has_the_panes_rect() {
         let s = console_state(true, Some("example"), FocusPlace::Pane);
         let plan = s.placed.as_ref().map(|(_, p)| p.clone()).unwrap();
         let pane = s.console.as_ref().unwrap().pane;
@@ -3241,7 +3287,6 @@ mod tests {
         assert_eq!(FocusPlace::Pane.rect_for(&plan, &work, 300.0), pane);
         let v = rects(&s);
         assert_eq!(v["focusPlace"], "pane");
-        assert_eq!(back_from_screen(FocusPlace::Pane), FocusPlace::Pane);
     }
     #[test]
     fn the_strip_gives_the_prompt_the_focus_only_while_the_scene_has_the_foreground() {

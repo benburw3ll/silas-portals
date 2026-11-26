@@ -323,7 +323,6 @@ pub mod scene {
             pub tiles: Vec<LRect>,
             pub prompt: LRect,
             pub open: bool,
-            #[allow(dead_code)] // Until scene.rs sends it: the wiring commit removes this.
             pub grown: bool,
         }
 
@@ -548,7 +547,7 @@ pub mod scene {
         /// - closed, `above` sits over the tiles, PROMPT_GAP above the strip, the console's
         ///   width, as tall as the work area allows under SCENE_PAD from its top;
         /// - open, it sits in the pane beside the rail, from the pane's foot upward, at most the
-        ///   pane's height.
+        ///   pane's height; grown (ADR-0069), in the grown pane as far as the row's right edge.
         ///
         /// The row keeps the prompt's bottom edge and width, PROMPT_H to PROMPT_ROW_MAX tall; a
         /// row grown past the strip pushes `above` up, never into itself. Anything that is not
@@ -572,7 +571,10 @@ pub mod scene {
                 above.clamp(0.0, PROMPT_ABOVE_MAX)
             };
             let (x, width, top, foot) = if c.open {
-                (c.pane.x, c.pane.width, c.pane.y, c.pane.bottom())
+                // Never past the row's right edge: the window is the row's width, and a grown
+                // pane (ADR-0069) is wider.
+                let width = c.pane.width.min(row.right() - c.pane.x).max(0.0);
+                (c.pane.x, width, c.pane.y, c.pane.bottom())
             } else {
                 (row.x, row.width, ceiling, c.panel.y - PROMPT_GAP)
             };
@@ -619,14 +621,9 @@ pub mod scene {
         }
 
         /// The console's window region: rectangles only, each tile and the panel (the strip
-        /// alone while closed), and the stage while a body is open on it. A body window has
-        /// none, and the prompt is its own window, never in it. In physical px from the window's
-        /// top-left.
-        pub fn console_region(
-            m: &Monitor,
-            parts: &ConsoleParts,
-            stage: Option<&LRect>,
-        ) -> Vec<Shape> {
+        /// alone while closed, the grown panel while grown). A body window has none, and the
+        /// prompt is its own window, never in it. In physical px from the window's top-left.
+        pub fn console_region(m: &Monitor, parts: &ConsoleParts) -> Vec<Shape> {
             let local = |r: &LRect| {
                 let p = scene_physical(m, r);
                 Shape::Rect(Rect {
@@ -637,7 +634,6 @@ pub mod scene {
             };
             let mut shapes: Vec<Shape> = parts.tiles.iter().map(local).collect();
             shapes.push(local(&parts.panel));
-            shapes.extend(stage.map(local));
             shapes.retain(|Shape::Rect(r)| r.width > 0 && r.height > 0);
             shapes
         }
@@ -1343,6 +1339,37 @@ mod tests {
     }
 
     #[test]
+    fn with_the_console_grown_the_prompt_stays_in_its_row_and_opens_in_the_grown_pane() {
+        // ADR-0069: the grown pane is wider and taller than the row; what the prompt opens sits
+        // in it, from its foot upward, never past the row's right edge or over the rail.
+        let m = monitor("a", true, 0, (2560, 1440), 1.0, Bar::Bottom);
+        let work = scene_work(&m);
+        let open = console_at(work, 3, true).console;
+        let c = grown_at(work, 3, (1200.0, 800.0)).console;
+        assert_eq!(c.prompt, open.prompt);
+        for want in [60.0, 480.0, 5000.0] {
+            let g = console::prompt_grown(&work, &c, 44.0, want);
+            let above = g.above.expect("room in the grown pane");
+            assert!(
+                above.inside(&c.pane) && above.inside(&g.window),
+                "{want}: {above:?}"
+            );
+            assert!(!above.intersects(&c.rail) && !above.intersects(&c.strip));
+            assert_eq!(above.bottom(), c.pane.bottom());
+            assert_eq!((above.x, above.right()), (c.pane.x, c.prompt.right()));
+            assert_eq!(above.height, want.min(c.pane.height));
+            assert_eq!(xywh(&g.row), xywh(&c.prompt));
+            assert_eq!(g.left(), c.rail.width);
+            // Its region stays inside its window.
+            let w = scene_physical(&m, &g.window);
+            for Shape::Rect(r) in console::prompt_region(&m, &g).unwrap() {
+                assert!(r.x >= 0 && r.y >= 0 && r.x + r.width <= w.width, "{r:?}");
+                assert!(r.y + r.height <= w.height, "{r:?}");
+            }
+        }
+    }
+
+    #[test]
     fn every_console_rect_fits_at_each_scale_with_the_taskbar_on_any_side_and_none_overlaps() {
         for (w, h, _) in [LANDSCAPE_PX, PORTRAIT_PX, SHORT_PX] {
             for scale in [1.0, 1.25, 1.5] {
@@ -1514,7 +1541,7 @@ mod tests {
                 };
                 for slots in [3, 6] {
                     let shut = console_at(scene_work(&m), slots, false);
-                    let shapes = console::console_region(&m, &shut.console, None);
+                    let shapes = console::console_region(&m, &shut.console);
                     assert!(shapes.iter().all(|s| matches!(s, Shape::Rect(_))));
                     assert_eq!(shapes.len(), slots + 1);
                     // The panel while closed is the strip alone: 44 tall, on the open one's bottom.
@@ -1522,15 +1549,20 @@ mod tests {
                     assert_eq!(panel.height, shut.console.strip.height);
                     assert_eq!(panel.bottom(), shut.console.body.bottom());
                     assert_eq!(shapes[slots], Shape::Rect(local(&panel)));
+                    // Open, and grown (ADR-0069): the panel as it is, no stage.
                     let open = console_at(scene_work(&m), slots, true);
-                    let shapes = console::console_region(&m, &open.console, Some(&open.plan.focus));
-                    assert!(shapes.iter().all(|s| matches!(s, Shape::Rect(_))));
-                    assert_eq!(shapes.len(), slots + 2);
-                    assert_eq!(shapes[slots], Shape::Rect(local(&open.console.panel)));
-                    assert_eq!(shapes[slots + 1], Shape::Rect(local(&open.plan.focus)));
-                    for r in shapes.iter().map(|Shape::Rect(r)| r) {
-                        assert!(r.x >= 0 && r.y >= 0);
-                        assert!(r.x + r.width <= m.work.width && r.y + r.height <= m.work.height);
+                    let grown = grown_at(scene_work(&m), slots, (1200.0, 800.0));
+                    for c in [&open.console, &grown.console] {
+                        let shapes = console::console_region(&m, c);
+                        assert!(shapes.iter().all(|s| matches!(s, Shape::Rect(_))));
+                        assert_eq!(shapes.len(), c.tiles.len() + 1);
+                        assert_eq!(shapes[c.tiles.len()], Shape::Rect(local(&c.panel)));
+                        for r in shapes.iter().map(|Shape::Rect(r)| r) {
+                            assert!(r.x >= 0 && r.y >= 0);
+                            assert!(
+                                r.x + r.width <= m.work.width && r.y + r.height <= m.work.height
+                            );
+                        }
                     }
                 }
             }
