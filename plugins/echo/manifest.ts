@@ -9,7 +9,7 @@ export const manifest = defineManifest({
   apiVersion: SDK_API_VERSION,
   sizes: { compact: { width: 360 }, wide: { width: 656, height: 760 }, tile: 1 },
   keywords: ['switch', 'voice'],
-  scene: { glyph: 'generic' },
+  scene: { glyph: 'speaker' },
   master: defineMaster({
     // Every write waits for the owner's OK; the codes and the pairing are the owner's, in the widget.
     may: {

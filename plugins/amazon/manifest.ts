@@ -26,7 +26,7 @@ export const manifest = defineManifest({
   ],
   // Its own line (#1037): the day's line, else what is arriving, the cart or the last order, so
   // the console's rail never calls a portal holding orders "No data yet" (server/glance.ts).
-  scene: { glyph: 'jar', glance: [{ id: 'line', label: 'At a glance', shape: 'line' }] },
+  scene: { glyph: 'parcel', glance: [{ id: 'line', label: 'At a glance', shape: 'line' }] },
   // Amazon's own stores (ADR-0051): the owner's browser fetches the store's pages once the owner
   // linked it and allowed that store in the Silas extension. Nothing is read before that.
   browserHosts: STORE_HOSTS,

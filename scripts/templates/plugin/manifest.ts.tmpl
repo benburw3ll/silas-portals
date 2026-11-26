@@ -14,8 +14,8 @@ export const manifest = defineManifest({
   // Words besides the name that mean this portal, such as 'lamp' or 'scene': a message with one
   // of them gets this portal's tools. Words from the owner's data come from definePlugin's terms.
   keywords: [],
-  // Its face in the desktop scene (#388): the orb's glyph (lamp, door, dish, scale, band, frame,
-  // chain, jar, hourglass or generic) and its glance views, each { id, label, shape } with shape
+  // Its face in the desktop scene (#388): the orb's glyph (one of GLYPHS in @silas/sdk, such as
+  // lamp, door, dish or tag, or generic) and its glance views, each { id, label, shape } with shape
   // line, still, graph or due and a payload from definePlugin's `glance` hook. With a widget it
   // already has the free `line` view, from its state and daily line.
   scene: { glyph: 'generic' },

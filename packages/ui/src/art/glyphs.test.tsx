@@ -49,6 +49,13 @@ describe('OrbGlyph', () => {
     }
   })
 
+  it('draws every name as a drawing of its own, at both sizes', () => {
+    for (const size of [48, 16]) {
+      const drawings = GLYPHS.map((name) => draw(name, size).innerHTML)
+      expect(new Set(drawings).size).toBe(GLYPHS.length)
+    }
+  })
+
   it('draws generic for a name it does not know', () => {
     expect(draw('zorbulon').dataset.glyph).toBe('generic')
   })

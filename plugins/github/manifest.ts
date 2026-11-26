@@ -26,7 +26,7 @@ export const manifest = defineManifest({
     'priority',
   ],
   // Its own line (#388): the open pull requests, what is failing and the runners online.
-  scene: { glyph: 'generic', glance: [{ id: 'pulls', label: 'Pull requests', shape: 'line' }] },
+  scene: { glyph: 'branch', glance: [{ id: 'pulls', label: 'Pull requests', shape: 'line' }] },
   // Kept open on the desktop it may be larger than the console's pane (ADR-0046): a wide list,
   // 760 wide inside the frame's 60 of padding, and tall.
   kept: { width: 820, height: 880 },

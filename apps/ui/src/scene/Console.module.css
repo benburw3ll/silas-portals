@@ -215,8 +215,10 @@ button.ticker {
   background: transparent;
 }
 
+/* The strip's and the Overview's line icons. A portal's glyph is drawn as authored (art/glyphs.tsx):
+   an outline on its filled parts would close the gaps that tell two glyphs apart at 16 px. */
 .icon svg,
-.row svg {
+.row svg:not([data-glyph]) {
   width: 16px;
   height: 16px;
   fill: none;
