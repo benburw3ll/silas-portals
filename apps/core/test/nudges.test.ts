@@ -40,6 +40,9 @@ const stretch: MasterNudge = {
   description: 'A stretch by its time.',
   text: 'Time to **stretch**.',
   startAt: { want: 'stretchBy' },
+  // Deprecated and ignored (ADR-0066): it still runs inside them, as the 23:30 test shows.
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- the old field still loads (ADR-0066)
+  quietHours: { from: '23:00', to: '06:00' },
 }
 const tidy: MasterNudge = {
   name: 'zorbulon.tidy',

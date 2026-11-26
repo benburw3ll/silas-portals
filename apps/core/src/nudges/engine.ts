@@ -299,7 +299,7 @@ export class NudgeEngine {
   #inStartWindow(want: string, nudge: MasterNudge, now: Date): boolean {
     const window = windowOf(nudge)
     const start = minutesOf(want)
-    const end = window === 'untilQuiet' ? 24 * 60 : Math.min(start + window, 24 * 60)
+    const end = window === 'untilDayEnd' ? 24 * 60 : Math.min(start + window, 24 * 60)
     if (start === 0 && end === 24 * 60) return true
     return inTimeRange({ start: want, end: hhmm(end % (24 * 60)) }, now, this.#timeZone())
   }
@@ -581,7 +581,7 @@ export class NudgeEngine {
       await this.#end(row, 'dismissed', 'off', now)
       return
     }
-    // `untilQuiet` runs to the end of the nudge's own day (ADR-0066), and an open lock never
+    // `untilDayEnd` runs to the end of the nudge's own day (ADR-0066), and an open lock never
     // outlives that day, whatever the window. A run a portal or an automation started (#525: its
     // key isn't its day) and not yet counted waits for the budget; one whose first step fell due
     // on its day and never went ends with that day. A timed run goes on as before.
@@ -593,7 +593,7 @@ export class NudgeEngine {
       dayOver && firstDue && row.dueAt !== null && dayKey(new Date(row.dueAt), tz) === row.day
     const window = windowOf(d.nudge)
     const over =
-      window === 'untilQuiet'
+      window === 'untilDayEnd'
         ? dayOver
         : now.getTime() >= Date.parse(row.startedAt) + window * 60_000 ||
           heldAllDay ||

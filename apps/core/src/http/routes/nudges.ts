@@ -148,7 +148,7 @@ export async function nudgeViews(deps: NudgesDeps): Promise<NudgeView[]> {
       const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5))
       const window = windowOf(nudge)
       const start = minutes(want)
-      const end = window === 'untilQuiet' ? 24 * 60 : Math.min(start + window, 24 * 60)
+      const end = window === 'untilDayEnd' ? 24 * 60 : Math.min(start + window, 24 * 60)
       const open = minutes(clockOf(now, tz)) < end
       next = { day: seen === undefined && open ? today : addDays(today, 1), time: want }
     }

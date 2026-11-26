@@ -1,7 +1,8 @@
 // Nudges (#145, ADR-0033): a timed cue a portal master declares and core runs, with no AI. A
 // nudge starts at one of the portal's wants' times (or from the portal's code), climbs a short
 // ladder of typed steps, and ends when its event resolves it, a button is pressed, its window
-// closes or quiet hours start. Every nudge ships off; the owner switches each one on, and a
+// closes or a switch turns it off; a lock nudge ends with its owner day at the latest. Nudges go
+// at any hour (ADR-0066). Every nudge ships off; the owner switches each one on, and a
 // light step also needs its action at `may: auto`. This file is data and checks only.
 import { isNamedEvent } from './event.ts'
 import { MAX_NAME_LENGTH, QUALIFIED_NAME } from './names.ts'
@@ -39,15 +40,19 @@ export interface MasterNudge {
    */
   resolveOn?: { topic: string; want?: string; key?: string }
   /**
-   * How long after the start acting still counts, in minutes, or until quiet hours start. The
-   * default is DEFAULT_WINDOW_MINUTES, and `untilQuiet` for a ladder with a lock step.
+   * How long after the start acting still counts, in minutes, or `untilDayEnd`: to the end of
+   * the run's owner day. The default is DEFAULT_WINDOW_MINUTES, and `untilDayEnd` for a ladder
+   * with a lock step. `untilQuiet` is a deprecated alias of `untilDayEnd` (ADR-0066).
    */
-  window?: 'untilQuiet' | number
+  window?: 'untilDayEnd' | 'untilQuiet' | number
   /** At most MAX_LADDER_STEPS steps and one lock; DEFAULT_LADDER when not given. */
   ladder?: readonly NudgeStep[]
   /** The most of the daily budget this nudge may use, from 0 to 1; the owner's value wins. */
   share?: number
-  /** The portal's own quiet hours ("HH:MM"), kept on top of the owner's global ones. */
+  /**
+   * @deprecated There are no quiet hours (ADR-0066): accepted so an older portal still loads,
+   * and ignored.
+   */
   quietHours?: { from: string; to: string }
 }
 
@@ -68,14 +73,14 @@ export function resolvesKey(runKey: string, value: unknown): boolean {
 }
 
 /**
- * What a start answers (#525). `held`: quiet hours or the budget hold its first step back, as
- * they hold a timed start; a run still held when its day ends ends with nothing sent. `off`: the
+ * What a start answers (#525). `held`: the budget holds its first step back, as it holds a
+ * timed start; a run still held when its day ends ends with nothing sent. `off`: the
  * owner has the nudge off, so nothing starts. `running`: a run with this key is open. `ended`: a
  * run with this key already ended today. `dodged`: its want is already met, so the run was
  * recorded dodged and nothing is sent. `unknown`: no running portal declares the nudge.
  */
 export type NudgeStartAnswer =
-  | { started: true; held?: 'quiet' | 'budget' }
+  | { started: true; held?: 'budget' }
   | { started: false; reason: 'off' | 'running' | 'ended' | 'dodged' | 'unknown' }
 
 /** A portal's nudges, as core hands them to its code (`ctx.nudges`). */
@@ -84,7 +89,7 @@ export interface PluginNudges {
    * Starts one of this portal's own nudges now (`<id>.<name>`), with a key of 1 to
    * MAX_NUDGE_KEY_CHARS characters that tells its runs apart (one run per nudge, key and owner
    * day; a bare day, "YYYY-MM-DD", is a timed run's key and is refused). It runs as a timed start
-   * does: the owner's switch, the master's values, its want's `met`, quiet hours and the budget.
+   * does: the owner's switch, the master's values, its want's `met` and the budget.
    * Throws for another portal's nudge or a key out of range (a bug). Log the key's length, never
    * the key.
    */
@@ -127,11 +132,12 @@ export const ladderOf = (n: Pick<MasterNudge, 'ladder'>): readonly NudgeStep[] =
 export const hasLockStep = (n: Pick<MasterNudge, 'ladder'>): boolean =>
   ladderOf(n).some((s) => s.kind === 'lock')
 
-/** A nudge's window as core runs it. */
-export const windowOf = (n: Pick<MasterNudge, 'ladder' | 'window'>): 'untilQuiet' | number =>
-  n.window ?? (hasLockStep(n) ? 'untilQuiet' : DEFAULT_WINDOW_MINUTES)
+/** A nudge's window as core runs it: `untilDayEnd` for the deprecated `untilQuiet` too. */
+export const windowOf = (n: Pick<MasterNudge, 'ladder' | 'window'>): 'untilDayEnd' | number =>
+  n.window === 'untilQuiet' || n.window === 'untilDayEnd'
+    ? 'untilDayEnd'
+    : (n.window ?? (hasLockStep(n) ? 'untilDayEnd' : DEFAULT_WINDOW_MINUTES))
 
-const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
 const minutes = (v: unknown, max: number): boolean =>
   typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max
 const line = (s: unknown, max: number): boolean =>
@@ -202,11 +208,12 @@ export function nudgeProblems(
   }
   if (
     n.window !== undefined &&
+    n.window !== 'untilDayEnd' &&
     n.window !== 'untilQuiet' &&
     !minutes(n.window, MAX_WINDOW_MINUTES)
   ) {
     say(
-      `the window is "untilQuiet" or a whole number of minutes up to ${String(MAX_WINDOW_MINUTES)}`,
+      `the window is "untilDayEnd" or a whole number of minutes up to ${String(MAX_WINDOW_MINUTES)}`,
     )
   }
   if (n.window === 0) say('the window is at least a minute')
@@ -228,10 +235,6 @@ export function nudgeProblems(
   }
   if (n.share !== undefined && !(typeof n.share === 'number' && n.share >= 0 && n.share <= 1)) {
     say('the share is from 0 to 1')
-  }
-  const q = n.quietHours
-  if (q !== undefined && !(TIME.test(q.from) && TIME.test(q.to) && q.from !== q.to)) {
-    say('quietHours are two different times of day, "HH:MM"')
   }
   return problems
 }

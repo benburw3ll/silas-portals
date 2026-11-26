@@ -24,7 +24,10 @@ const manifest = (id: string, extra: object = {}) =>
 export const LOCK_NUDGE = 'zorbgoal.doneBy'
 export const PLAIN_NUDGE = 'zorbgoal.plain'
 
-/** "Example Goal": a time want its lock nudge starts at, with quiet hours of its own at noon. */
+/**
+ * "Example Goal": a time want its lock nudge starts at, with old quiet hours of its own at noon,
+ * accepted and ignored (ADR-0066).
+ */
 export const goal: PluginDef = definePlugin({
   manifest: manifest('zorbgoal', {
     master: defineMaster({
@@ -44,7 +47,7 @@ export const goal: PluginDef = definePlugin({
           text: 'Example Goal time.',
           startAt: { want: 'doneBy' },
           ladder: [{ kind: 'lock', afterMinutes: 0 }],
-          window: 'untilQuiet',
+          window: 'untilDayEnd',
           quietHours: { from: '12:00', to: '13:00' },
         },
         {
@@ -81,7 +84,7 @@ export const otherGoal: PluginDef = definePlugin({
           text: 'Example Other time.',
           startAt: { want: 'by' },
           ladder: [{ kind: 'lock', afterMinutes: 0 }],
-          window: 'untilQuiet',
+          window: 'untilDayEnd',
         },
       ],
     }),
