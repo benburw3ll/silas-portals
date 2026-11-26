@@ -10,13 +10,15 @@
 // (ADR-0032) is the portal's own page in a slot window above the rect: the scene page draws
 // nothing there in the app, and a plain "Opens in the app" outside it. When the console moves
 // (ADR-0069 decision 5) every tile moves to its new rect on the spring as the console does; a
-// tile that leaves fades out where it was, and one that arrives falls into place.
+// tile that leaves fades out where it was, and one that arrives falls into place. When what a
+// tile shows changes, its border lights once (cue.ts).
 import type { CoreClient } from '@silas/sdk/client'
 import { Glance } from '@silas/ui'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { clientFor, readBoot } from '../../boot.ts'
 import { fadeOut, useBlock, type BlockMotion, type Motion } from '../spring.ts'
+import { unlight, useCue } from './cue.ts'
 import styles from './Slots.module.css'
 import { useSlotViews, type SlotCore, type SlotData, type SlotView } from './useSlotViews.ts'
 
@@ -54,6 +56,8 @@ export interface SlotRailProps {
   onOpen?: ((portal: string) => void) | undefined
   /** The portals kept open beside the console (#700): their tile opens nothing. */
   kept?: readonly string[] | undefined
+  /** Reduced motion: a tile's cue holds its colour and fades, with nothing travelling (cue.ts). */
+  reduced?: boolean | undefined
 }
 
 /** The window's own core, booted once: a client and the still's bytes under the same token. One
@@ -121,6 +125,7 @@ function Slot({
   arrive,
   now,
   onOpen,
+  reduced,
 }: {
   rect: Rect
   index: number
@@ -134,6 +139,7 @@ function Slot({
   /** The rail's motion now: a tile that leaves fades for a share of it (none for a jump). */
   now: RefObject<Motion | null>
   onOpen: ((portal: string) => void) | null
+  reduced: boolean
 }) {
   // One element for every state, so a tile that loads or changes keeps its place and its move.
   const place = useBlock<HTMLDivElement>(rect, motion, { arrive })
@@ -142,9 +148,18 @@ function Slot({
     // The rail's motion once the change that took this tile away is drawn, not as it was here.
     const fade = () => (now.current?.ms ?? 0) * FADE_SHARE
     return () => {
-      if (node !== null) fadeOut(node, fade)
+      if (node === null) return
+      // A cue on its way stops with the tile: its copy fades out unlit.
+      unlight(node)
+      fadeOut(node, fade)
     }
   }, [place, now])
+  useCue(
+    place,
+    data,
+    `${String(rect.x)} ${String(rect.y)} ${String(rect.width)} ${String(rect.height)}`,
+    reduced,
+  )
   const variant = tile ? 'console' : undefined
   const shown = view !== null && data?.kind === 'view' ? { view, data } : null
   return (
@@ -253,6 +268,7 @@ export function SlotRail({
   motion = null,
   onOpen,
   kept = [],
+  reduced = false,
 }: SlotRailProps) {
   const own = useOwnCore(core)
   const n = Math.min(slots.count, rects.length)
@@ -296,6 +312,7 @@ export function SlotRail({
             onOpen={
               onOpen === undefined || portal === null || kept.includes(portal) ? null : onOpen
             }
+            reduced={reduced}
           />
         )
       })}

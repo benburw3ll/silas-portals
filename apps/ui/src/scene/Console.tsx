@@ -561,6 +561,7 @@ export function Console({
         motion={motion}
         onOpen={(id) => void openRow(id)}
         kept={data.kept}
+        reduced={reduced}
       />
     </div>
   )
