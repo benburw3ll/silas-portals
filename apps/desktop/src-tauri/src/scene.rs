@@ -1064,7 +1064,7 @@ fn fallback_form(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePl
 
 // --- The windows the shell owns, moved in step with the page (ADR-0069, decision 8).
 
-/// About one frame: how often the stepper moves its windows.
+/// About one frame: how often the stepper moves its windows, at most.
 const FRAME: Duration = Duration::from_millis(16);
 /// A frame of the stepper and a placement's own window calls, one at a time, so a frame computed
 /// before a jump never lands after it. Never taken on the main thread.
@@ -1265,9 +1265,12 @@ fn move_windows(
 /// The stepper of the move `seq` (ADR-0069, decision 8): about every frame each of its windows
 /// goes to where the spring has it (motion::between, each in the grid's order with its stagger),
 /// until the move's time is up; then each is at its target exactly, and the move ends
-/// (end_move). A newer move or a jump retires it. Not on the main thread.
+/// (end_move). A newer move or a jump retires it. A frame lands whole before the next is worked
+/// out: every window of it moved and sized in one call, on the main thread at once, waited for
+/// (land_frame). Not on the main thread.
 fn step_windows(app: &AppHandle, seq: u64) {
     loop {
+        let started = Instant::now();
         let done = {
             let _step = step_lock();
             let frame = {
@@ -1292,16 +1295,14 @@ fn step_windows(app: &AppHandle, seq: u64) {
                 (at, mv.monitor.clone(), done)
             };
             let (at, m, done) = frame;
-            for (label, r) in &at {
-                if let Some(w) = app.get_webview_window(label) {
-                    let p = geo::scene_physical(&m, r);
-                    let _ = w.set_position(PhysicalPosition::new(p.x, p.y));
-                    let _ = w.set_size(PhysicalSize::new(
-                        p.width.max(1) as u32,
-                        p.height.max(1) as u32,
-                    ));
-                }
-            }
+            let bounds: Vec<(Hwnd, Rect)> = at
+                .iter()
+                .filter_map(|(label, r)| {
+                    let w = app.get_webview_window(label)?;
+                    Some((hwnd(&w), geo::scene_physical(&m, r)))
+                })
+                .collect();
+            land_frame(app, bounds);
             let mut s = state(app);
             for (label, r) in &at {
                 if let Some(e) = s.at.get_mut(label) {
@@ -1314,7 +1315,51 @@ fn step_windows(app: &AppHandle, seq: u64) {
             end_move(app, seq);
             return;
         }
-        thread::sleep(FRAME);
+        // A frame that took longer than one leaves no wait: the next one starts from the time
+        // it is then.
+        thread::sleep(FRAME.saturating_sub(started.elapsed()));
+    }
+}
+
+/// One frame of a move: each window moved and sized in one SetWindowPos, all of them in one run
+/// on the main thread, which this waits for. Tauri's setters sent from the stepper's thread are
+/// queued for the main thread and not waited for, so while the body's window was resized every
+/// frame they fell behind and the windows trailed the page by 150 to 300 ms (the joint run of
+/// 2026-11-26); a position before its size also let the window's foot jump each frame.
+fn land_frame(app: &AppHandle, bounds: Vec<(Hwnd, Rect)>) {
+    if bounds.is_empty() {
+        return;
+    }
+    if on_main(app, move || {
+        for (h, r) in bounds {
+            set_bounds(h, r);
+        }
+    })
+    .is_none()
+    {
+        warn!("scene: the main thread did not take a step of the move");
+    }
+}
+
+/// Moves and sizes the window `h` to `r` (physical px) in one call: not activated, its place in
+/// the z-order kept. Main thread only.
+fn set_bounds(h: Hwnd, r: Rect) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
+    };
+    // SAFETY: SetWindowPos with a window handle and plain numbers; a window that has gone fails
+    // the call, which changes nothing.
+    unsafe {
+        SetWindowPos(
+            h as HWND,
+            std::ptr::null_mut(),
+            r.x,
+            r.y,
+            r.width.max(1),
+            r.height.max(1),
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
     }
 }
 
