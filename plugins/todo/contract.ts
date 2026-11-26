@@ -169,6 +169,7 @@ export const Session = z.object({
   areaId: z.string().nullable(),
   /** The task's title when the block started ("Break" for a break). */
   title: z.string(),
+  /** When it began, moved on by the length of every pause since resumed. */
   startedAt: z.iso.datetime(),
   plannedMinutes: z.int().min(1),
   /** When the timer runs out: the start plus the planned minutes plus any extensions. */
@@ -182,6 +183,8 @@ export const Session = z.object({
    * While it runs, endsAt is only the cap a forgotten one ends at.
    */
   untimed: z.boolean(),
+  /** When it was paused: the clock stands there until it is resumed. Null while it counts. */
+  pausedAt: z.iso.datetime().nullable(),
 })
 export type Session = z.infer<typeof Session>
 
@@ -1033,6 +1036,26 @@ export const extend = defineAction({
   input: z.object({
     minutes: z.int().min(1).max(120).default(5).describe('How many minutes to add.'),
   }),
+  output: Session,
+  mutates: true,
+})
+
+export const pause = defineAction({
+  name: 'todo.pause',
+  label: 'Pause the timer',
+  description:
+    'Pauses the running timer ("pause", "hold the timer"): the time left is held, no time\'s-up is sent and the pause is not counted, until todo_resume. Returns the block.',
+  input: z.object({}),
+  output: Session,
+  mutates: true,
+})
+
+export const resume = defineAction({
+  name: 'todo.resume',
+  label: 'Resume the timer',
+  description:
+    'Resumes a paused timer ("resume", "unpause", "back to it") with the time it had left. Never todo_start for that: it would begin a new block. Returns the block.',
+  input: z.object({}),
   output: Session,
   mutates: true,
 })

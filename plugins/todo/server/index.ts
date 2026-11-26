@@ -46,8 +46,10 @@ import {
   next,
   notes,
   patterns,
+  pause,
   plan,
   remember,
+  resume,
   remove,
   placeRoomPhoto,
   removeArea,
@@ -162,6 +164,8 @@ import {
   endSession,
   extendBlock,
   finishTask,
+  pauseBlock,
+  resumeBlock,
   startBlock,
   stopBlock,
   takeBreak as breakNow,
@@ -364,6 +368,8 @@ export default definePlugin({
         next: pick === undefined ? null : toTask(pick, await taskView(ctx)),
       }
     }),
+    implement(pause, async (_input, ctx) => toSession(await pauseBlock(ctx))),
+    implement(resume, async (_input, ctx) => toSession(await resumeBlock(ctx))),
     implement(extend, async ({ minutes }, ctx) => toSession(await extendBlock(ctx, minutes))),
     implement(closeDay, async (_input, ctx) => await closeTheDay(ctx)),
     implement(muteFinding, async ({ kind }, ctx) => {

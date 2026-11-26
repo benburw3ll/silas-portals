@@ -15,11 +15,13 @@ import {
   forget,
   MAX_AREAS,
   next,
+  pause,
   remember,
   remove,
   removeArea,
   renameRoom,
   reopen,
+  resume,
   Session,
   setArea,
   setRooms,
@@ -481,6 +483,51 @@ describe('To-do on the server', () => {
 
     const back = Task.parse(await action(reopen).run({ id: tax.id }, later.ctx))
     expect(back).toMatchObject({ status: 'open', droppedAt: null })
+  })
+
+  it("holds a paused timer: no time's-up, and the pause is never counted", async () => {
+    const first = at(0)
+    await action(add).run({ title: 'sort the mail', area: 'Home', minutes: 15 }, first.ctx)
+    const block = Session.parse(await action(start).run({}, first.ctx))
+    const held = Session.parse(await action(pause).run({}, at(5).ctx))
+    expect(held).toMatchObject({ id: block.id, pausedAt: at(5).ctx.now().toISOString() })
+    // A second press changes nothing.
+    expect(await action(pause).run({}, at(6).ctx)).toEqual(held)
+
+    // Well past its end: nothing is sent, and the minutes stand where they were.
+    const later = at(40)
+    await tick?.run(later.job)
+    expect(later.raised).toEqual([])
+    expect(Board.parse(await action(board).run({}, later.ctx)).today.focusMinutes).toBe(5)
+
+    // Ten minutes were left: they still are.
+    const back = Session.parse(await action(resume).run({}, later.ctx))
+    expect(back).toMatchObject({ pausedAt: null, endsAt: at(50).ctx.now().toISOString() })
+    const due = at(50.5)
+    await tick?.run(due.job)
+    expect(due.raised.map((r) => r.alert)).toEqual(['todo.timeUp'])
+    expect(due.raised[0]?.message.text).toContain('(15 min)')
+
+    // Paused again and left for the day: Done keeps only the minutes worked.
+    await action(pause).run({}, at(51).ctx)
+    const end = at(90)
+    await action(stop).run({ outcome: 'done' }, end.ctx)
+    const b = Board.parse(await action(board).run({}, end.ctx))
+    expect(b.today.blocks.map((x) => [x.outcome, x.minutes])).toEqual([['done', 16]])
+
+    // One left paused as long as the longest block ends by itself, with what it had worked.
+    await action(start).run({ title: 'weeding', minutes: 15 }, at(100).ctx)
+    await action(pause).run({}, at(103).ctx)
+    const forgotten = at(103 + 240)
+    await tick?.run(forgotten.job)
+    const after = Board.parse(await action(board).run({}, forgotten.ctx))
+    expect(after.running).toBeNull()
+    expect(after.today.blocks.map((x) => [x.outcome, x.minutes])).toEqual([
+      ['done', 16],
+      ['stopped', 3],
+    ])
+    expect(forgotten.raised).toEqual([])
+    await expect(action(pause).run({}, forgotten.ctx)).rejects.toMatchObject({ code: 'no_timer' })
   })
 
   it('does not keep a timer stopped in its first minute as a block', async () => {

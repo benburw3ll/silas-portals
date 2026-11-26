@@ -50,8 +50,17 @@ import {
 } from './store.ts'
 import { addSuggestion, type SuggestionAdded } from './suggestions.ts'
 import { clock, duration } from './time.ts'
-import { closeDay, extendBlock, finishTask, startBlock, stopBlock, takeBreak } from './timers.ts'
-import { dot, nextWords, plannedWords, startedText } from './words.ts'
+import {
+  closeDay,
+  extendBlock,
+  finishTask,
+  pauseBlock,
+  resumeBlock,
+  startBlock,
+  stopBlock,
+  takeBreak,
+} from './timers.ts'
+import { dot, nextWords, pausedWords, plannedWords, startedText } from './words.ts'
 
 /** A photo's question, after its caption's first word. */
 const CAPTION = /^(?:todo|to do|to-do|tasks)(?![\p{L}\p{N}_-])[\s:,.!?-]*(.*)$/isu
@@ -144,6 +153,13 @@ const RUNNING_BUTTONS: CommandButton[][] = [
     { text: 'Stop here', command: '/todo stop' },
   ],
 ]
+const PAUSED_BUTTONS: CommandButton[][] = [
+  [
+    { text: 'Resume', command: '/todo resume' },
+    { text: 'Done', command: '/todo stop done' },
+    { text: 'Stop here', command: '/todo stop' },
+  ],
+]
 const BREAK_BUTTONS: CommandButton[][] = [
   [
     { text: 'Start next', command: '/todo start' },
@@ -178,7 +194,11 @@ async function nowReply(ctx: PluginContext, lead = ''): Promise<CommandReply> {
   let buttons: CommandButton[][] = []
   // The task the first line is about, so it is not listed twice.
   let headId: string | null = null
-  if (r?.kind === 'break') {
+  if (r != null && r.pausedAt !== null) {
+    lines.push(`⏸ **Now:** ${dot(colorOf(state.areas, r.areaId))} ${r.title}, ${pausedWords(r)}`)
+    buttons = PAUSED_BUTTONS
+    headId = r.taskId
+  } else if (r?.kind === 'break') {
     lines.push(`☕ **Break** until ${clock(r.endsAt, tz)}.`)
     buttons = BREAK_BUTTONS
   } else if (r !== undefined) {
@@ -535,9 +555,26 @@ async function run(arg: string, ctx: PluginContext): Promise<CommandReply> {
       return await stopped(ctx, first?.toLowerCase() === 'done' ? 'done' : 'stopped')
     case 'more': {
       const row = await extendBlock(ctx, minutesArg(first) ?? 5)
+      return row.pausedAt === null
+        ? {
+            text: `More time on **${row.title}**. I'll ping at ${clock(row.endsAt, tz)}.`,
+            buttons: RUNNING_BUTTONS,
+          }
+        : {
+            text: `More time on **${row.title}**, ${pausedWords(row)}.`,
+            buttons: PAUSED_BUTTONS,
+          }
+    }
+    case 'pause': {
+      const row = await pauseBlock(ctx)
+      return { text: `⏸ **${row.title}**, ${pausedWords(row)}.`, buttons: PAUSED_BUTTONS }
+    }
+    case 'resume': {
+      const row = await resumeBlock(ctx)
+      const until = row.untimed !== 0 ? '' : `, until ${clock(row.endsAt, tz)}`
       return {
-        text: `More time on **${row.title}**. I'll ping at ${clock(row.endsAt, tz)}.`,
-        buttons: RUNNING_BUTTONS,
+        text: `▶ Back on **${row.title}**${until}.`,
+        buttons: row.kind === 'break' ? BREAK_BUTTONS : RUNNING_BUTTONS,
       }
     }
     case 'break': {

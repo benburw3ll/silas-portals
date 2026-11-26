@@ -119,6 +119,7 @@ function weekCore() {
     plannedMinutes: 25,
     endsAt: iso(NOW + 25 * 60_000),
     endedAt: null,
+    pausedAt: null,
     outcome: null,
     timeUpAt: null,
     untimed: false,

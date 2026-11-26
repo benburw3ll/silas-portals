@@ -35,7 +35,7 @@ import {
   stopBlock,
   takeBreak,
 } from './timers.ts'
-import { dot, nextWords, startedText } from './words.ts'
+import { dot, nextWords, pausedWords, startedText } from './words.ts'
 
 /** What "+5 min" adds. */
 export const MORE_MINUTES = 5
@@ -163,9 +163,12 @@ async function onTimeUp({ key, button }: AlertPress, ctx: PluginContext): Promis
     case 'more': {
       // Resolved, so the next time-up for this block sends again.
       const s = await extendBlock(ctx, MORE_MINUTES, DEFER)
-      const at = clock(s.endsAt, ctx.owner().timeZone)
+      const then =
+        s.pausedAt === null
+          ? `I'll ping at ${clock(s.endsAt, ctx.owner().timeZone)}.`
+          : 'It is still paused.'
       return {
-        text: `+${String(MORE_MINUTES)} min on **${row.title}**. I'll ping at ${at}.`,
+        text: `+${String(MORE_MINUTES)} min on **${row.title}**. ${then}`,
         resolve: true,
       }
     }
@@ -183,9 +186,11 @@ async function onNextUp({ button }: AlertPress, ctx: PluginContext): Promise<Ale
   if (running !== undefined) {
     const tz = ctx.owner().timeZone
     const when =
-      running.untimed !== 0
-        ? `since ${clock(running.startedAt, tz)}`
-        : `until ${clock(running.endsAt, tz)}`
+      running.pausedAt !== null
+        ? pausedWords(running)
+        : running.untimed !== 0
+          ? `since ${clock(running.startedAt, tz)}`
+          : `until ${clock(running.endsAt, tz)}`
     return { text: `Already on **${running.title}**, ${when}.`, resolve: true }
   }
   switch (button) {

@@ -1,0 +1,1 @@
+ALTER TABLE `todo_sessions` ADD `paused_at` text;
