@@ -7,8 +7,15 @@ import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
 import { Assistant, notAttachedLine } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
-import { namedPortals, touchedPortals, wordMatches } from '../src/assistant/select.ts'
+import {
+  aiRouter,
+  namedPortals,
+  ROUTER_MAX_TOKENS,
+  touchedPortals,
+  wordMatches,
+} from '../src/assistant/select.ts'
 import { aiUsage } from '../src/db/schema/core.ts'
+import { PLUGINS } from '../src/plugins/plugins.gen.ts'
 import { silentLogger, testApp } from './helpers.ts'
 import { gratitudePlugin } from '../../../plugins/gratitude/server/index.ts'
 import { mealPlugin } from '../../../plugins/meal/server/index.ts'
@@ -262,7 +269,7 @@ describe('lean context (#140)', () => {
       'assistant_days',
     ])
     const router = app.fakeAi.requests.find(isRouter)
-    expect(router).toMatchObject({ model: 'claude-haiku-5-5', max_tokens: 100 })
+    expect(router).toMatchObject({ model: 'claude-haiku-5-5', max_tokens: ROUTER_MAX_TOKENS })
     const rows = await app.db.orm.select().from(aiUsage)
     expect(rows.filter((row) => row.feature === 'route')).toEqual([
       expect.objectContaining({ source: 'core:assistant' }),
@@ -294,6 +301,44 @@ describe('lean context (#140)', () => {
         router: () => Promise.resolve({ ids: ['lights', 'habits', 'meals'], usd: 0 }),
       }),
     ).toMatchObject({ all: true, reason: 'router-wide', kept: ['lights', 'habits', 'meals'] })
+  })
+
+  it('has room for every portal’s id, counts a repeated id once, and takes an answer cut short as a wide one (#1193)', async () => {
+    // A token is never shorter than a character, so an answer this long always fits.
+    const everyId = JSON.stringify({ portals: PLUGINS.map((p) => p.manifest.id) })
+    expect(everyId.length).toBeLessThanOrEqual(ROUTER_MAX_TOKENS)
+
+    let routed: FakeReply = { text: JSON.stringify({ portals: PORTALS.map((p) => p.manifest.id) }) }
+    const { app, turns, toolsOf, ask } = await setup((params) =>
+      isRouter(params) ? routed : { text: 'Done.' },
+    )
+    // An answer listing every portal parses: a wide one, not a failure.
+    expect(await ask('a', 'how am I doing?')).toMatchObject({
+      allPortals: true,
+      portalReason: 'router-wide',
+    })
+
+    routed = { text: JSON.stringify({ portals: ['meals', 'sleep', 'meals', 'meals'] }) }
+    const router = aiRouter({
+      ai: app.ai,
+      log: silentLogger(),
+      text: 'what should I have tonight?',
+      signal: AbortSignal.timeout(10_000),
+    })
+    const infos = PORTALS.map((p) => ({ ...p.manifest, about: '', keywords: [] }))
+    expect((await router(infos)).ids).toEqual(['meals', 'sleep'])
+
+    // Cut short at max_tokens: every portal, and those the replied-to message names (too many to
+    // go on alone) stay loaded in full, as far as MAX_PORTALS.
+    routed = { text: '{"portals":["lights","hab', stop: 'max_tokens' }
+    const cut = await ask2(app, 'b', 'and these?', 'The lamp, pop, meals, sleep and notes.')
+    expect(cut).toMatchObject({ allPortals: true, portalReason: 'router-wide' })
+    expect(toolsOf(turns().at(-1)).filter((name) => name.endsWith('_status'))).toEqual([
+      'lights_status',
+      'habits_status',
+      'meals_status',
+      'sleep_status',
+    ])
   })
 })
 

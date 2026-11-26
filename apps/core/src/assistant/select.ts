@@ -28,7 +28,11 @@ export const RECENT_MS = 10 * 60_000
 export const FUZZY_MIN = 5
 /** The router: the cheapest model, a short answer, and its own feature in the ledger. */
 export const ROUTER_MODEL: AiModel = DEFAULT_MODEL
-export const ROUTER_MAX_TOKENS = 100
+/**
+ * Room for an answer that lists every portal's id once (#1193): about 5 tokens an id, so 100 cut
+ * a wide answer short. Still a fraction of a cent a call on Haiku.
+ */
+export const ROUTER_MAX_TOKENS = 300
 export const ROUTE_FEATURE = 'route'
 /** How long a plugin's terms hook may take before the last terms it gave are used. */
 export const TERMS_TIMEOUT_MS = 1_000
@@ -46,8 +50,8 @@ const MAX_TERM_CHARS = 80
  * - Every portal: `many` (more than MAX_PORTALS named), `follow-up` (it names none and follows a
  *   turn that left no portals, or too many), `few` (no more than MAX_PORTALS are on, so the
  *   router isn't worth a call), `think` (/think with nothing named), `low-budget` (#141: no
- *   router call), `router-failed` (an error, a cap, a stop or an answer that doesn't fit) and
- *   `router-wide` (it picked more than half).
+ *   router call), `router-failed` (an error, a cap, a refusal or an answer that isn't the
+ *   schema's) and `router-wide` (it picked more than half, or its answer ran out of room, #1193).
  * - `plan`: a turn from the desktop prompt (ADR-0049): every portal with a tool that changes
  *   something, with no router call; the read tools only of those it names, if any (#995).
  */
@@ -105,6 +109,8 @@ export const keptOf = (...lists: readonly (readonly string[])[]): string[] =>
 export interface Routed {
   ids: string[] | null
   usd: number
+  /** Its answer ran out of room (`ai_incomplete`): it was listing many, so a wide one (#1193). */
+  cut?: true
 }
 
 /** Picks portals for a message the words didn't place. */
@@ -372,6 +378,11 @@ export async function touchedPortals(input: SelectInput): Promise<Selection> {
   if (input.lowBudget === true) return every('low-budget')
   if (portals.length <= MAX_PORTALS) return every('few')
   const routed = await input.router(portals)
+  // An answer cut short was listing many: every portal, as for a wide one, with those the message
+  // (or the one it replies to) names kept loaded, as for too many named (#1193).
+  if (routed.ids === null && routed.cut === true) {
+    return every('router-wide', [...named, ...quoted], routed.usd)
+  }
   if (routed.ids === null) return every('router-failed', [], routed.usd)
   const ids = portals.map((p) => p.id).filter((id) => routed.ids?.includes(id) === true)
   if (ids.length > portals.length / 2) return every('router-wide', ids, routed.usd)
@@ -398,8 +409,9 @@ Answer with the ids of the portals whose data or actions the message needs, usua
 
 /**
  * The router: one Haiku call with structured output, charged to core:assistant as "route", under
- * the caps like any call. Any failure (an error, a cap, a refusal, a stop, an answer that isn't
- * the schema's) is null, which sends every portal.
+ * the caps like any call. An id the answer repeats counts once. Any failure (an error, a cap, a
+ * refusal, a stop, an answer that isn't the schema's) is null, which sends every portal; one
+ * that ran out of room says so, since it was listing many (#1193).
  */
 export function aiRouter(deps: {
   ai: AiService
@@ -423,12 +435,12 @@ export function aiRouter(deps: {
         deps.signal,
         ROUTE_FEATURE,
       )
-      return { ids: reply.output.portals, usd: reply.usd }
+      return { ids: [...new Set(reply.output.portals)], usd: reply.usd }
     } catch (err) {
       // A code, never the message or Claude's reply.
       const code = err instanceof ActionError ? err.code : 'failed'
       deps.log.warn({ code }, 'portal router failed, sending every portal')
-      return { ids: null, usd: 0 }
+      return code === 'ai_incomplete' ? { ids: null, usd: 0, cut: true } : { ids: null, usd: 0 }
     }
   }
 }
