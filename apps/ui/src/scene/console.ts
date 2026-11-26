@@ -1,7 +1,10 @@
 // The console's place with no shell (dev in a browser, the e2e): the shell's rule (layout.rs,
 // `console::place_console`, #695) on a work area the size of the window, so the page draws the
 // console where the shell would. The shell's own rects win whenever it sends them; with none, the
-// page keeps its own open state and passes it here.
+// page keeps its own open state and passes it here. The shell packs tiles of mixed widths
+// (ADR-0069 decision 4); here they stay rows of three, and a ragged last row is widened to the
+// console's width, so no row is ragged here either. It never grows: with no shell a body opens
+// in a window of its own.
 import type { ConsoleRects } from './rects.ts'
 
 const PAD = 24
@@ -49,12 +52,19 @@ export function consoleRects(
     height: Math.max(0, bodyH - BORDER),
   }
   const panel = open ? openPanel : { ...openPanel, y: bottom - STRIP_H, height: STRIP_H }
-  const tileW = (w - 2 * TILE_GAP) / PER_ROW
-  const tiles = Array.from({ length: shown }, (_, i) => ({
-    x: PAD + (i % PER_ROW) * (tileW + TILE_GAP),
-    y: panel.y - (Math.floor(i / PER_ROW) + 1) * (TILE_H + TILE_GAP),
-    width: tileW,
-    height: TILE_H,
-  }))
+  // The last row, the top one, shares the console's width among its tiles: none stands alone
+  // in a ragged row.
+  const lastRow = Math.ceil(shown / PER_ROW) - 1
+  const tiles = Array.from({ length: shown }, (_, i) => {
+    const row = Math.floor(i / PER_ROW)
+    const inRow = row === lastRow ? shown - row * PER_ROW : PER_ROW
+    const tileW = (w - (inRow - 1) * TILE_GAP) / inRow
+    return {
+      x: PAD + (i % PER_ROW) * (tileW + TILE_GAP),
+      y: panel.y - (row + 1) * (TILE_H + TILE_GAP),
+      width: tileW,
+      height: TILE_H,
+    }
+  })
   return { panel, strip, body, rail, pane, tiles, prompt, open }
 }

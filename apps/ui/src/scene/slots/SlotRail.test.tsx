@@ -2,8 +2,11 @@
 import { CoreClient } from '@silas/sdk/client'
 import { MockCore } from '@silas/sdk/testing'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { easing } from '../spring.ts'
 import { SlotRail, type Rect } from './SlotRail.tsx'
 import { GLANCE_CHANGED } from './useSlotViews.ts'
 
@@ -225,5 +228,105 @@ describe('SlotRail', () => {
     await screen.findByText('Opens in the app')
     expect(slot(1)?.dataset.card).toBe('tally')
     expect(slot(1)?.querySelector('button')).toBeNull()
+  })
+})
+
+describe('SlotRail moving (ADR-0069, #1269)', () => {
+  const at = (n: number) => {
+    const s = slot(n)?.style
+    return s === undefined
+      ? null
+      : [s.left, s.top, s.width, s.height].map((v) => Number.parseFloat(v))
+  }
+  const views = (...ids: string[]) => ids.map((portal) => ({ portal, view: 'next' }))
+  const moving = { ms: 520, stagger: 24, most: 144, seq: 2 }
+  const row = (n: number, y: number, width: number): Rect[] =>
+    Array.from({ length: n }, (_, i) => ({ x: 10 + i * (width + 8), y, width, height: 80 }))
+
+  it('draws each tile at its rect, whatever its width, and moves it there on the spring', async () => {
+    const { core } = fakeCore()
+    const first = [{ x: 10, y: 500, width: 880, height: 80 }, ...row(2, 412, 436)]
+    const { rerender } = render(
+      <SlotRail rects={first} slots={{ count: 3, views: views('a', 'b', 'c') }} core={core} />,
+    )
+    expect(at(1)).toEqual([10, 500, 880, 80])
+    expect(at(2)).toEqual([10, 412, 436, 80])
+    expect(slot(1)?.style.transition).toBe('none')
+    // Eight tiles' delays: 24 ms apart, never more than 144.
+    const eight = views('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h')
+    const next = row(8, 100, 288)
+    rerender(
+      <SlotRail rects={next} slots={{ count: 8, views: eight }} core={core} motion={moving} />,
+    )
+    expect(at(1)).toEqual([10, 100, 288, 80])
+    expect(slot(1)?.style.transition).toContain(`top 520ms ${easing(400)} 0ms`)
+    expect(slot(1)?.style.transition).toContain(`width 520ms ${easing(592)} 0ms`)
+    expect(slot(2)?.style.transition).toContain(`left 520ms ${easing(296)} 24ms`)
+    expect(slot(3)?.style.transition).toMatch(/ 48ms/)
+    expect(slot(8)?.style.transition).toMatch(/ 144ms$/)
+    // No fixed tile width anywhere in the tiles' sheet.
+    const css = await readFile(join(import.meta.dirname, 'Slots.module.css'), 'utf8')
+    expect(css).not.toMatch(/\b288px\b/)
+  })
+
+  it('fades a new tile in as it falls the last 24 px, and a gone one out where it was', async () => {
+    const { core } = fakeCore()
+    const { rerender } = render(
+      <SlotRail
+        rects={row(2, 300, 288)}
+        slots={{ count: 2, views: views('a', 'b') }}
+        core={core}
+      />,
+    )
+    rerender(
+      <SlotRail
+        rects={row(3, 300, 288)}
+        slots={{ count: 3, views: views('a', 'b', 'c') }}
+        core={core}
+        motion={moving}
+      />,
+    )
+    // It starts 24 px above its place, clear, and falls into it as it fades in, 48 ms late.
+    expect(at(3)).toEqual([602, 300, 288, 80])
+    expect(slot(3)?.style.opacity).toBe('1')
+    expect(slot(3)?.style.transition).toContain(`top 520ms ${easing(24)} 48ms`)
+    expect(slot(3)?.style.transition).toContain('opacity 520ms ease-out 48ms')
+    // The tiles that stayed did not move.
+    expect(slot(1)?.style.transition).not.toContain('opacity')
+    // B leaves: C takes its place, and B fades out where it was, then goes.
+    rerender(
+      <SlotRail
+        rects={row(2, 300, 288)}
+        slots={{ count: 2, views: views('a', 'c') }}
+        core={core}
+        motion={{ ...moving, seq: 3 }}
+      />,
+    )
+    expect(at(2)).toEqual([306, 300, 288, 80])
+    await Promise.resolve()
+    const gone = document.querySelector<HTMLElement>('[data-leaving]')
+    expect(gone?.getAttribute('aria-hidden')).toBe('true')
+    expect(gone?.style.opacity).toBe('0')
+    expect(gone?.style.top).toBe('300px')
+    expect(gone?.style.transition).toBe('opacity 260ms ease-out')
+    await waitFor(() => {
+      expect(document.querySelector('[data-leaving]')).toBeNull()
+    })
+    // With no motion (a jump, reduced motion) a tile just goes, and one arrives in place.
+    rerender(
+      <SlotRail rects={row(1, 300, 288)} slots={{ count: 1, views: views('a') }} core={core} />,
+    )
+    await Promise.resolve()
+    expect(document.querySelector('[data-leaving]')).toBeNull()
+    rerender(
+      <SlotRail
+        rects={row(2, 300, 288)}
+        slots={{ count: 2, views: views('a', 'd') }}
+        core={core}
+      />,
+    )
+    expect(at(2)).toEqual([306, 300, 288, 80])
+    expect(slot(2)?.style.transition).toBe('none')
+    expect(slot(2)?.style.opacity).toBe('')
   })
 })

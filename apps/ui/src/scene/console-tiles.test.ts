@@ -24,6 +24,19 @@ describe('consoleRects', () => {
     expect(rows(13).c.tiles).toEqual(twelve.c.tiles)
   })
 
+  it('widens a ragged top row to the console’s width, so no tile stands alone (ADR-0069)', () => {
+    const four = rows(4)
+    expect(four.c.tiles.slice(3)).toEqual([{ x: 24, y: 464, width: 880, height: 80 }])
+    const five = rows(5)
+    expect(five.c.tiles.slice(3).map((t) => [t.x, t.width])).toEqual([
+      [24, 436],
+      [468, 436],
+    ])
+    // Full rows keep three.
+    expect(five.c.tiles.slice(0, 3).every((t) => t.width === 288)).toBe(true)
+    expect(rows(1).c.tiles).toEqual([{ x: 24, y: 552, width: 880, height: 80 }])
+  })
+
   it('shrinks the body to its least before the top row goes on a short window', () => {
     const at = (height: number) => {
       const { c } = rows(12, height)
