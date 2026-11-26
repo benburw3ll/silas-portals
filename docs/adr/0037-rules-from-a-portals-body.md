@@ -2,6 +2,7 @@
 
 - Status: Accepted 2026-11-22 (its rules have been in daily use since 2026-11-18, and the owner left this call to the session; proposed 2026-11-16, for the owner to accept; changed 2026-11-17 before it was accepted: a rule targets one bulb, decisions 3 and 6 to 8; changed again 2026-11-18 at the owner's request after first use: a rule drafted in the body is set there, decision 1; and a rule asked of Silas is proposed by Silas's own tool, decision 1 and condition 17; a rule's lock is allowed with the rule, decision 6; a bulb's come-back time, decision 9)
 - Superseded in part by: [0066](0066-no-quiet-hours.md) (decision 5 takes a time at any hour, and decision 12's lock ends with its owner day, not at quiet hours)
+- Amended by: [0068](0068-light-rules-and-signals.md) (decision 2: `PORTAL_CORE_ACTIONS` gains five `automations.*` pairs for the lights portal, so a second portal's body reaches core by the owner's click; condition 9: each write and each refusal of such an action is audited, a read that succeeds is not)
 - Date: 2026-11-16
 - Deciders: Benny (owner: asked to make a lock rule by typing it in Red Light's body and to change or delete rules from a list there; on 2026-11-17, after using it, asked for every bulb listed, one picked, and one rule per bulb); drafted by Claude from #581, #641 and the runs' designs
 - Amends: [0025](0025-portal-masters.md) (who changes a nudge's values) and [0033](0033-nudges-and-the-light-lock.md) (decision 3, where the owner sets a lock and what it may target; decision 6, what the lights portal snapshots and puts back)
