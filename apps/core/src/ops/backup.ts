@@ -3,7 +3,8 @@
 // master key comes from where core keeps it, and none of these prints or logs it.
 import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
+import { isInside } from './inside.ts'
 import { pino } from 'pino'
 import { DatabaseSync } from 'node:sqlite'
 import { BackupFormatError, exists, keyIdOf, readHeader, WrongKeyError } from '../backup/format.ts'
@@ -290,11 +291,6 @@ export function formatVerify(r: VerifyReport): string[] {
   return lines
 }
 
-const inside = (parent: string, child: string): boolean => {
-  const rel = relative(resolve(parent), resolve(child))
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
-}
-
 /**
  * `cli backup folder [<folder> | none]`: shows the backup folder, or sets it. Only the owner runs
  * this; nothing else in core changes it (ADR-0013). The folder must exist, be writable and lie
@@ -309,7 +305,7 @@ export function backupFolder(config: Config, arg: string | undefined): Promise<s
     }
     if (!isAbsolute(arg)) throw new CliError(`Give the folder's full path, like D:\\Backups.`)
     const folder = resolve(arg)
-    if (inside(config.home, folder) || inside(folder, config.home)) {
+    if (isInside(folder, config.home) || isInside(config.home, folder)) {
       throw new CliError(
         'Pick a folder outside the data home, and not one that holds it: a backup there is lost with the home.',
       )

@@ -46,7 +46,8 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
+import { isInside } from './inside.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { backupDatabase, pruneBackups, verifiedSnapshotAt } from '../db/backup.ts'
@@ -299,12 +300,6 @@ const minutes = (ms: number): string => {
   return n === 1 ? '1 minute' : `${String(n)} minutes`
 }
 
-/** Whether `inner` is `outer` or a folder in it. */
-function within(inner: string, outer: string): boolean {
-  const rel = relative(resolve(outer), resolve(inner))
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
-}
-
 function checkStage(stage: string, what = 'a complete staged build'): BuildInfo {
   const missing = STAGE_FILES.filter((f) => !existsSync(join(stage, f)))
   if (missing.length > 0) {
@@ -316,15 +311,16 @@ function checkStage(stage: string, what = 'a complete staged build'): BuildInfo 
   return readBuild(join(stage, 'core'))
 }
 
-function refuseOwnFolder(stage: string, install: string, cwd: string): void {
-  if (within(stage, install) || within(install, stage)) {
+/** Refuses a stage that is, holds or sits in the install folder, and a terminal standing in it. */
+export function refuseOwnFolder(stage: string, install: string, cwd: string): void {
+  if (isInside(stage, install) || isInside(install, stage)) {
     throw new CliError(
       `This command runs from ${stage}, which is the install folder ${install} or overlaps it, ` +
         'so its own Node would count as the app still running. Nothing was changed. ' +
         "Run install.cmd from a staged build's own folder.",
     )
   }
-  if (within(cwd, install)) {
+  if (isInside(cwd, install)) {
     throw new CliError(
       `This terminal's current folder is inside the install folder ${install}, which Windows ` +
         "then won't let be renamed. Nothing was changed. Change to another folder (cd ~) " +
@@ -700,7 +696,7 @@ async function swapCore(
   await clear(f.fresh, dir, sys)
   await clear(f.coreNew, dir, sys)
   try {
-    await cp(dir, f.fresh, { recursive: true, filter: (src) => !within(src, core) })
+    await cp(dir, f.fresh, { recursive: true, filter: (src) => !isInside(src, core) })
     await cp(join(stage, 'core'), f.coreNew, { recursive: true })
     if (!sameBuild(readBuild(f.coreNew), staged)) {
       throw new CliError(`${stage} changed while it was copied. Nothing was changed: run it again.`)
