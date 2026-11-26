@@ -128,6 +128,27 @@ const ownersDoor = (name: string, caller: Caller | undefined): boolean =>
   caller.kind === 'http' &&
   (caller.id === ADMIN || mayNameCoreAction(name, caller.id))
 
+/** The caller of the call each served context belongs to: core's own record, never an input. */
+const SERVED = new WeakMap<PluginContext, Caller>()
+
+/**
+ * The context an action runs with, for a call `caller` made (ADR-0068 decisions 2 and 4): an
+ * automation's own call says which automation (`ctx.automation`), every other call null; and
+ * core keeps the caller beside the context, for its own actions to read with callerOf().
+ */
+export function servedBy(ctx: PluginContext, caller: Caller | undefined): PluginContext {
+  const served = caller?.kind === 'automation' ? { ...ctx, automation: caller.id } : ctx
+  if (caller !== undefined) SERVED.set(served, caller)
+  return served
+}
+
+/**
+ * Who made the call this context serves, for core's own actions: the door's caller holds the
+ * portal id the route took from the token's exact scope (ownersDoorCaller()). Undefined for a
+ * context no call was made for (a job's, a listener's) and for a call with no caller.
+ */
+export const callerOf = (ctx: PluginContext): Caller | undefined => SERVED.get(ctx)
+
 /**
  * Callers core runs on its own, with no owner behind the call (ADR-0033): a write runs only at
  * `may: auto`, and their chains get no AI. Core's own call to an internal action is one too: a
@@ -578,6 +599,8 @@ export class PluginHost {
       nudges:
         this.#nudges === null ? unavailable('nudges') : portalNudges(this.#nudges, pluginId, chain),
       dataHome: this.#home,
+      // Only an automation's own call says which automation (servedBy(), ADR-0068 decision 2).
+      automation: null,
     }
   }
 
@@ -885,7 +908,7 @@ export class PluginHost {
       const ctx = this.context(owner, signal, { action: name, via }, opts.cause)
       // A caller that is already gone starts nothing (#157): its target never runs late.
       signal.throwIfAborted()
-      const result = await abortable(action.run(input, ctx), signal)
+      const result = await abortable(action.run(input, servedBy(ctx, opts.caller)), signal)
       const output = contract.output.safeParse(result)
       if (!output.success) {
         // Paths and codes only in the log: the values could be personal. The caller also gets
