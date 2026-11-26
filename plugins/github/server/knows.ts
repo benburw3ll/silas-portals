@@ -39,9 +39,16 @@ export async function githubStatus(ctx: PluginContext): Promise<PortalStatus> {
 
 const pullsWord = (n: number) => (n === 1 ? 'pull request' : 'pull requests')
 
+/** "2 of 6 runners down" while some runners are offline; null while every one is online. */
+function runnersDown(totals: View['totals']): string | null {
+  const down = totals.runnersTotal - totals.runnersOnline
+  return down > 0 ? `${String(down)} of ${String(totals.runnersTotal)} runners down` : null
+}
+
 /**
- * "Merged 3 and opened 5 pull requests; runners 6 of 6 online.", from the pull requests seen on
- * the owner's `day`, and today the runners of the last look. Null when there is nothing.
+ * "Merged 3 and opened 5 pull requests; 2 of 6 runners down.", from the pull requests seen on
+ * the owner's `day`, and today the runners of the last look while some are down. Null when there
+ * is nothing.
  */
 export async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
   const [m] = await ctx.db.select({ n: count() }).from(pulls).where(eq(pulls.mergedDay, day))
@@ -59,30 +66,27 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
   let runners: string | null = null
   if (day === ctx.dayOf()) {
     const last = (await readStored(ctx))?.view
-    if (last !== undefined && last.checkedAt !== null && last.totals.runnersTotal > 0) {
-      const { runnersOnline, runnersTotal } = last.totals
-      runners = `${String(runnersOnline)} of ${String(runnersTotal)} online`
-    }
+    if (last !== undefined && last.checkedAt !== null) runners = runnersDown(last.totals)
   }
-  if (prs === null) return runners === null ? null : `Runners ${runners}.`
-  return runners === null ? `${prs}.` : `${prs}; runners ${runners}.`
+  if (prs === null) return runners === null ? null : `${runners}.`
+  return runners === null ? `${prs}.` : `${prs}; ${runners}.`
 }
 
-/** The `pulls` line: the open count, then what is failing and the runners online. */
+/**
+ * The `pulls` line: the open count, then what is failing, and the runners only while some are
+ * down ("1 failing, 2 of 6 runners down"), which reads red.
+ */
 export function pullsLine(totals: View['totals']): LineGlance {
   const parts: string[] = []
   if (totals.failing > 0) parts.push(`${String(totals.failing)} failing`)
-  if (totals.runnersTotal > 0) {
-    parts.push(`${String(totals.runnersOnline)} of ${String(totals.runnersTotal)} runners online`)
-  }
+  const down = runnersDown(totals)
+  if (down !== null) parts.push(down)
   const tone =
-    totals.failing > 0
+    totals.failing > 0 || down !== null
       ? 'bad'
-      : totals.runnersOnline < totals.runnersTotal
-        ? 'warn'
-        : totals.open > 0 || totals.runnersTotal > 0
-          ? 'good'
-          : 'neutral'
+      : totals.open > 0 || totals.runnersTotal > 0
+        ? 'good'
+        : 'neutral'
   return {
     value: String(totals.open),
     state: parts.length > 0 ? parts.join(', ') : `${pullsWord(totals.open)} open`,

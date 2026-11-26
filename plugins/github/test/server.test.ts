@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { Snapshot } from '../contract.ts'
 import { API, summaryOf, type Fetch } from '../server/api.ts'
 import { githubPlugin } from '../server/index.ts'
-import { REFUSED_CAUSE, SETUP_STEP } from '../server/knows.ts'
+import { pullsLine, REFUSED_CAUSE, SETUP_STEP } from '../server/knows.ts'
 
 const NOW = new Date('2026-03-10T15:00:00.000Z')
 const later = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000)
@@ -248,12 +248,12 @@ describe('github on the server', () => {
     const ctx = t.make().ctx
     expect(await t.plugin.status?.(ctx)).toEqual({ state: 'ready' })
     expect(await t.plugin.knows?.dailyLine('2026-03-10', ctx)).toBe(
-      'Merged 1 and opened 2 pull requests; runners 2 of 3 online.',
+      'Merged 1 and opened 2 pull requests; 1 of 3 runners down.',
     )
     expect(await t.plugin.knows?.dailyLine('2026-03-01', ctx)).toBeNull()
     expect(await t.plugin.glance?.('pulls', ctx)).toEqual({
       value: '3',
-      state: '1 failing, 2 of 3 runners online',
+      state: '1 failing, 1 of 3 runners down',
       tone: 'bad',
     })
   })
@@ -361,6 +361,25 @@ describe('github on the server', () => {
     expect(snap.settings.repos).toEqual([BETA])
     expect(snap.repos.map((r) => r.name)).toEqual([BETA])
     expect(t.gh.calls.some((c) => c.path.startsWith('/user/repos'))).toBe(false)
+  })
+})
+
+describe('the rail line', () => {
+  const totals = {
+    open: 2,
+    failing: 0,
+    merged: 0,
+    runnersOnline: 6,
+    runnersTotal: 6,
+    runnersBusy: 1,
+  }
+  it('names the runners only while some are down, and then reads red', () => {
+    expect(pullsLine(totals)).toEqual({ value: '2', state: 'pull requests open', tone: 'good' })
+    expect(pullsLine({ ...totals, runnersOnline: 4 })).toEqual({
+      value: '2',
+      state: '2 of 6 runners down',
+      tone: 'bad',
+    })
   })
 })
 
