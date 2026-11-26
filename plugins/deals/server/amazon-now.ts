@@ -166,7 +166,7 @@ export const amazonDrop: AlertDef = defineAlert({
   name: 'deals.amazonDrop',
   title: 'Cheaper on Amazon today',
   description:
-    "Sent at most once a day when Amazon's price of things the owner buys there dropped, with every drop of the day and Add to the cart. Off until the owner turns it on.",
+    "Sent at most once a day when Amazon's price of things you buy there dropped, with every drop of the day and Add to the cart. Off until you turn it on.",
   defaultOn: false,
   onButton: press,
 })
