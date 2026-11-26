@@ -28,11 +28,11 @@ describe('the example widget on its page', () => {
     expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy()
   })
 
-  it('keeps its column and offers the pop-out off the page', () => {
+  it('keeps its column and offers Expand off the page', () => {
     const { container } = show({ page: false, popOut: () => undefined })
     expect(container.querySelector('[data-wb-page]')).toBeNull()
     expect(screen.getByTestId('example-cards').style.gridTemplateColumns).toBe('')
-    expect(screen.getByRole('button', { name: 'Open the full page' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Expand' })).toBeTruthy()
   })
 })
 

@@ -14,7 +14,7 @@ test('a kept body is a console plate with "Let go" pressed and no close', async 
   const go = page.getByRole('button', { name: 'Let go' })
   await expect(go).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('button', { name: /^Close / })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Open the full page' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^(Expand|Shrink)$/ })).toHaveCount(0)
   await expect(kept.locator('[data-wb-family]').first()).toHaveAttribute(
     'data-wb-family',
     'console',

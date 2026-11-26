@@ -406,43 +406,6 @@ button.ticker {
   margin: 20px 0 8px;
 }
 
-/* A body on the stage (the owner's finding, 2026-11-20): the pane says where it went, in the
-   Overview's hero card, with the way back and the way out. */
-.away {
-  margin: 8px 0 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--wb-text-secondary);
-}
-
-.awayActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 14px;
-}
-
-.ghost {
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: var(--wb-control-radius);
-  background: transparent;
-  color: var(--wb-text-secondary);
-  font: 600 12px var(--wb-font-ui);
-  cursor: pointer;
-}
-
-.ghost:hover {
-  background: var(--wb-control-hover-bg);
-  color: var(--wb-text);
-}
-
-.awayActions button:focus-visible {
-  outline: 2px solid var(--wb-tone-info);
-  outline-offset: -2px;
-}
-
 .line {
   display: flex;
   gap: 10px;

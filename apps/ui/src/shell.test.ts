@@ -41,8 +41,13 @@ describe('fitWindowTo', () => {
     expect(invoke).not.toHaveBeenCalled()
   })
 
-  it('asks the shell to fit the window, in whole pixels, once per size', () => {
+  it('asks the shell to fit the window, in whole pixels, once per size, with its viewport as it is', () => {
     vi.mocked(isTauri).mockReturnValue(true)
+    // A pane 983 device px wide at 150%: the page reports the viewport's CSS width, unrounded.
+    let viewport = 655.33
+    vi.spyOn(document.documentElement, 'getBoundingClientRect').mockImplementation(
+      () => ({ width: viewport, height: 588 }) as DOMRect,
+    )
     let size = [0, 0]
     const el = document.createElement('div')
     el.getBoundingClientRect = () => ({ width: size[0], height: size[1] }) as DOMRect
@@ -54,10 +59,32 @@ describe('fitWindowTo', () => {
     resize()
     resize()
     expect(invoke).toHaveBeenCalledTimes(1)
-    expect(invoke).toHaveBeenCalledWith('widget_fit', { width: 301, height: 200 })
+    expect(invoke).toHaveBeenCalledWith('widget_fit', { width: 301, height: 200, viewport: 655.33 })
     size = [320, 200]
     resize()
-    expect(invoke).toHaveBeenLastCalledWith('widget_fit', { width: 320, height: 200 })
+    expect(invoke).toHaveBeenLastCalledWith('widget_fit', {
+      width: 320,
+      height: 200,
+      viewport: 655.33,
+    })
+    // A body wider than its pane reports its own width, and the narrower viewport it is in.
+    size = [1222, 200]
+    viewport = 655.33
+    resize()
+    expect(invoke).toHaveBeenLastCalledWith('widget_fit', {
+      width: 1222,
+      height: 200,
+      viewport: 655.33,
+    })
+    // The same body in a viewport that changed is told again.
+    viewport = 1200
+    resize()
+    expect(invoke).toHaveBeenCalledTimes(4)
+    expect(invoke).toHaveBeenLastCalledWith('widget_fit', {
+      width: 1222,
+      height: 200,
+      viewport: 1200,
+    })
   })
 })
 

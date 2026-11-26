@@ -1,8 +1,8 @@
 // The widget page loads widget.html#/<plugin>; this picks the plugin's UI from the generated
 // list and loads only that one. The scene's focus view loads widget.html#/<plugin>?view=focus:
-// the body expanded with a close control (#392), in the console's pane with `&place=pane`
-// (#699), on the hub screen with `&place=page` (#468), under a slot with `&place=slot` (#472),
-// kept open with `&place=kept` (#700), and on the stage otherwise; it fits its window itself
+// the body expanded with a close control (#392), in the console's pane with `&place=pane` (#699)
+// or with no place, in the grown console with `&place=grown` (ADR-0069), under a slot with
+// `&place=slot` (#472) and kept open with `&place=kept` (#700); it fits its window itself
 // (focus.ts). A body with no `view=focus` draws plainly, with no window chrome (ADR-0039): no
 // pin, no drag and no compact line, and its window takes the body's size. A card slot's window
 // loads widget.html#/<plugin>?view=slot&card=<view> (ADR-0032): the plugin's card in the slot's
@@ -59,7 +59,7 @@ if (load === undefined) {
     <StrictMode>
       <Booted plugin={plugin}>
         {focus ? (
-          <FocusChrome plugin={plugin} root={root} place={place ?? 'stage'}>
+          <FocusChrome plugin={plugin} root={root} place={place ?? 'pane'}>
             {body}
           </FocusChrome>
         ) : (

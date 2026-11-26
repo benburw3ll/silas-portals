@@ -16,7 +16,7 @@ for (const plugin of ['example', 'weight', 'todo']) {
     const pane = page.locator('[data-place="pane"]')
     await expect(pane).toBeVisible()
     await expect(page.getByRole('button', { name: /^Close / })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Open the full page' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Expand' })).toBeVisible()
     const look = await pane.evaluate((el) => {
       const box = el.firstElementChild
       const frame = el.querySelector('[data-wb-family]')
@@ -44,8 +44,8 @@ for (const plugin of ['example', 'weight', 'todo']) {
     expect(look?.sideways).toBeLessThanOrEqual(0)
     expect(look?.scrolls).toBe('auto')
     expect(look?.room).toBe(40)
-    // A long subtitle ends in an ellipsis: the body measures no wider than the pane, so the shell
-    // keeps it there (the shell moves a body measured wider to the outside stage).
+    // A long subtitle ends in an ellipsis: the body measures no wider than the pane, so it never
+    // scrolls sideways for a title (ADR-0069: a wider body scrolls inside the pane).
     const long = await pane.evaluate((el) => {
       const box = el.firstElementChild
       const subtitle = el.querySelector('header h1 + p')
@@ -60,10 +60,10 @@ for (const plugin of ['example', 'weight', 'todo']) {
 }
 
 // Weight's chart (#750): drawn at its box's width, so its line spans its first and last days in
-// the pane and in a kept window (the body's own width) alike.
-for (const [place, where, size, wide] of [
-  ['pane', 'the pane', PANE, true],
-  ['kept', 'a kept window', { width: 656, height: 632 }, false],
+// the pane and in a kept window alike, each filling its window's width (ADR-0069).
+for (const [place, where, size] of [
+  ['pane', 'the pane', PANE],
+  ['kept', 'a kept window', { width: 656, height: 632 }],
 ] as const) {
   test(`Weight's chart spans its days in ${where}`, async ({ page }) => {
     await page.setViewportSize(size)
@@ -79,8 +79,7 @@ for (const [place, where, size, wide] of [
     })
     expect(Math.abs(edges?.left ?? Infinity)).toBeLessThanOrEqual(1)
     expect(Math.abs(edges?.right ?? Infinity)).toBeLessThanOrEqual(1)
-    if (wide) expect(edges?.width).toBeGreaterThan(500)
-    else expect(edges?.width).toBe(300)
+    expect(edges?.width).toBeGreaterThan(500)
   })
 }
 
@@ -103,7 +102,7 @@ test("Weight's chart follows the pane narrowing, and never holds the body wider"
   expect(fit).toBeLessThanOrEqual(0)
 })
 
-test("a body moves out of the console's pane to its page and back, keeping its state", async ({
+test("a body expands and shrinks in the console's pane, keeping its state (ADR-0069)", async ({
   page,
 }) => {
   await page.setViewportSize(PANE)
@@ -113,10 +112,12 @@ test("a body moves out of the console's pane to its page and back, keeping its s
   await page.getByLabel('Text to echo').fill('zorbulon')
   await page.getByRole('button', { name: 'Echo' }).click()
   await expect(page.locator('p[aria-live]')).toContainText('zorbulon')
-  // Outside the app the page moves itself, as the shell moves the window.
-  await page.getByRole('button', { name: 'Open the full page' }).click()
-  await expect(page.locator('[data-place="page"]')).toBeVisible()
-  await page.getByRole('button', { name: 'Back to the console' }).click()
+  // Outside the app the page moves itself, as the shell grows the console round the window.
+  await page.getByRole('button', { name: 'Expand' }).click()
+  await expect(page.locator('[data-place="grown"]')).toBeVisible()
+  const shrink = page.getByRole('button', { name: 'Shrink' })
+  await expect(shrink).toHaveAttribute('aria-pressed', 'true')
+  await shrink.click()
   await expect(pane).toBeVisible()
   await expect(page.locator('p[aria-live]')).toContainText('zorbulon')
 })

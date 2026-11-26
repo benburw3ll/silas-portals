@@ -63,7 +63,7 @@ describe('a body kept open (#700)', () => {
     const go = screen.getByRole('button', { name: 'Let go' })
     expect(go.getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryByRole('button', { name: /^Close / })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Open the full page' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^(Expand|Shrink)$/ })).toBeNull()
     const posted = vi.spyOn(BroadcastChannel.prototype, 'postMessage')
     act(() => {
       fireEvent.keyDown(window, { key: 'Escape' })
@@ -74,8 +74,8 @@ describe('a body kept open (#700)', () => {
     expect(keepOpen).toHaveBeenCalledWith(false)
   })
 
-  it('offers nothing on the stage, the page or under a slot', () => {
-    for (const place of ['stage', 'page', 'slot'] as const) {
+  it('offers nothing in the grown console or under a slot', () => {
+    for (const place of ['grown', 'slot'] as const) {
       body(place)
       expect(screen.queryByRole('button', { name: /Keep open|Let go/ })).toBeNull()
       cleanup()
@@ -87,7 +87,7 @@ describe('a kept body’s lock (ADR-0046)', () => {
   const lockOf = () => screen.queryByRole('button', { name: /Unlock to move|Lock in place/ })
 
   it('is on a kept body only', () => {
-    for (const place of ['stage', 'page', 'slot', 'pane'] as const) {
+    for (const place of ['grown', 'slot', 'pane'] as const) {
       body(place)
       expect(lockOf(), place).toBeNull()
       cleanup()

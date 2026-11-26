@@ -106,8 +106,10 @@
   cursor: grabbing;
 }
 
-/* The lock open: a brighter edge and glyph from the console's tokens, not a fill. */
-.lock[aria-pressed='true'] {
+/* The lock open, and Expand pressed while the console is grown (ADR-0069): a brighter edge and
+   glyph from the console's tokens, not a fill. */
+.lock[aria-pressed='true'],
+.move[aria-pressed='true'] {
   border-color: var(--wb-text-muted);
   color: var(--wb-text);
 }
