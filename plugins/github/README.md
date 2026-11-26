@@ -6,19 +6,20 @@ Watches the owner's GitHub: the self-hosted runners online and the open pull req
 
 The portal's one token, what it may write to GitHub with it and who may press are decided in [ADR-0067](../../docs/adr/0067-the-github-portal-moves-the-owners-boards.md).
 
-1. Make a token that can only read:
-   - **A fine-grained personal access token** (GitHub, Settings, Developer settings), for the repositories to watch, with these repository permissions set to **Read-only**: Pull requests, Checks, Actions, Administration (the runners) and Metadata. Without Administration the runners read as unknown, and the rest still works.
-   - **Or the GitHub CLI's own token**, if `gh` is signed in on this PC: `gh auth token | cli secrets set github.token`.
+1. Make **one classic personal access token** (GitHub, Settings, Developer settings, Tokens (classic)) with two scopes: `project`, to read and move the cards on the owner's Projects, and `repo`, to read and move private repositories' issues and milestones and to read pull requests, checks and runners. The body's "Make a classic token" opens GitHub's new-token page with both ticked. A classic token is needed because a fine-grained token can't reach a Project owned by a user account (ADR-0067).
+   - **The GitHub CLI's own token** works too, if `gh` is signed in on this PC (`gh auth token | cli secrets set github.token`), but it carries far more scopes than the portal needs.
+   - A fine-grained token, or a classic one without `project`, still reads pull requests and runners; only the boards wait for the scope.
 2. Store it: `cli secrets set github.token`, with the token on stdin. It prints the name only.
 3. Switch the portal on. The first look comes within a minute, or at once with the body's "Look again now".
 
-Until a token is stored the portal's state is `needs-setup` with the step "Store a GitHub token: cli secrets set github.token", and every action answers `not_set_up` with that step. When GitHub refuses the token (401) the state is `failing` until a new one works; three failed looks in a row (GitHub down, no network) also read as `failing`.
+Until a token is stored the portal's state is `needs-setup` with the step "Store a GitHub token: cli secrets set github.token", and every action answers `not_set_up` with that step. When GitHub refuses the token (401) the state is `failing` until a new one works; three failed looks in a row (GitHub down, no network) also read as `failing`. A token that can't read boards leaves the state `ready`: the pull requests still read.
 
 ## What it looks at
 
 Each look asks, in this order:
 
-- `GET /user`: the token's account.
+- `GET /user`: the token's account, and from the same answer the token's kind and scopes. A 200 with an `X-OAuth-Scopes` header (even an empty one) is a classic token, whose scopes the header lists; a 200 without it is a fine-grained token. A 304 carries no such header, so the kind and scopes are kept with the cached answer and reused. The snapshot shows them as `tokenKind` (`classic`, `fine-grained`, or `unknown` before the first look) and `scopes`, and the portal never asks for more. While the token can't read boards, "Look again now" asks for `/user` without its ETag, so a scope just added to the same token shows at once.
+  - From these, whether the token can read the boards (`access`): `ready` for a classic token with `project`; `needs-project` for a classic token without it, which the body says as "The token can't read boards: it needs the project scope"; `needs-classic` for a fine-grained token, "Boards need a classic token"; `unknown` before the first look.
 - The watched repositories: the ones chosen with `github.setSettings`, or, with none chosen, the account's own repositories pushed to in the last 14 days, at most 12 (`GET /user/repos?affiliation=owner&sort=pushed&per_page=30`, archived ones left out).
 - Per repository, four at a time:
   - its open pull requests (`/pulls?state=open&per_page=50`) and each one's check runs on its head commit (`/commits/{sha}/check-runs?per_page=100`), summed up: any failed, timed out, cancelled, start-up failure or action required is `failing`; else any not completed is `running`; else any is `passing`; none is `none`;

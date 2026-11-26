@@ -265,8 +265,15 @@ function cacheWrites(ctx: PluginContext, use: GitHubClient['use']): BatchItem<'s
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
 
-/** Looks at GitHub once, if a token is stored; stores and announces what it saw. */
-export async function look(ctx: PluginContext, http: Fetch): Promise<void> {
+/**
+ * Looks at GitHub once, if a token is stored; stores and announces what it saw. `recheckToken`
+ * asks for the token's account without the ETag, so scopes just added show at once.
+ */
+export async function look(
+  ctx: PluginContext,
+  http: Fetch,
+  opts: { recheckToken?: boolean } = {},
+): Promise<void> {
   const token = (await ctx.secrets.get(TOKEN_SECRET))?.trim() ?? ''
   if (token === '') return
   const started = performance.now()
@@ -283,7 +290,7 @@ export async function look(ctx: PluginContext, http: Fetch): Promise<void> {
   const client = gitHubClient(ctx, http, token, cache)
   const ms = () => Math.round(performance.now() - started)
   try {
-    const account = await client.account()
+    const me = await client.account(opts.recheckToken === true)
     const repos = await watched(client, settings.repos, now)
     const looks = await eachLimited(repos, AT_ONCE, (r) => lookRepo(client, r, now))
 
@@ -296,7 +303,7 @@ export async function look(ctx: PluginContext, http: Fetch): Promise<void> {
     const shown = reposOf(looks, rows)
     const hidden = looks.filter((r) => r.hidden).length
     const view: View = {
-      account,
+      account: me.login,
       repos: shown,
       totals: totalsOf(shown),
       checkedAt: at,
@@ -305,8 +312,8 @@ export async function look(ctx: PluginContext, http: Fetch): Promise<void> {
           ? null
           : `GitHub doesn't show ${String(hidden)} watched ${plural(hidden, 'repository', 'repositories')} to the token.`,
       callsLeft: client.stats.callsLeft ?? prev?.view.callsLeft ?? null,
-      tokenKind: prev?.view.tokenKind ?? 'unknown',
-      scopes: prev?.view.scopes ?? [],
+      tokenKind: me.tokenKind,
+      scopes: me.scopes,
     }
     const stored: Stored = { view, lookedAt: at, failures: 0, refused: false }
     await ctx.db.batch([

@@ -2,12 +2,24 @@
 import type { PluginContext } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
 import type { z } from 'zod'
-import { Settings, Snapshot } from '../contract.ts'
+import { BOARD_SCOPE, Settings, Snapshot, type BoardAccess } from '../contract.ts'
 import { ONE_ROW, settings as settingsTable, snapshot as snapshotTable } from './schema.ts'
 
 /** The snapshot as stored: everything but the settings, which have their own row. */
 export const View = Snapshot.omit({ settings: true })
 export type View = z.infer<typeof View>
+
+/**
+ * Whether the stored token can read boards (ADR-0067), from the last look's answer to
+ * `GET /user`: a classic token with the project scope can; a classic one without it needs the
+ * scope; a fine-grained one can't reach a user's Project at all. Pull requests read in all of
+ * them, so the portal's state stays ready.
+ */
+export function boardAccess(view: Pick<View, 'tokenKind' | 'scopes'>): BoardAccess {
+  if (view.tokenKind === 'unknown') return 'unknown'
+  if (view.tokenKind === 'fine-grained') return 'needs-classic'
+  return view.scopes.includes(BOARD_SCOPE) ? 'ready' : 'needs-project'
+}
 
 /** The last look and how the looks have gone. */
 export interface Stored {

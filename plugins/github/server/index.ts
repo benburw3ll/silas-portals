@@ -26,7 +26,14 @@ import { boardTerms, readBoard, readBoards, readBoardsNow } from './boards.ts'
 import { dailyLine, githubStatus, glance, SETUP_STEP } from './knows.ts'
 import { look } from './look.ts'
 import { describeCardMove, describeIssueMove, runCardMove, runIssueMove } from './moves.ts'
-import { emptyView, readSettings, readStored, saveSettings, type Stored } from './store.ts'
+import {
+  boardAccess,
+  emptyView,
+  readSettings,
+  readStored,
+  saveSettings,
+  type Stored,
+} from './store.ts'
 
 /** Below this many calls left this hour, the poll looks only every PACED_MS. */
 const FEW_CALLS = 300
@@ -69,17 +76,30 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
   /** One look at a time: a refresh during the poll's look waits for that look. */
   let inflight: Promise<void> | null = null
 
-  const lookNow = (ctx: PluginContext): Promise<void> => {
-    inflight ??= look(ctx, http).finally(() => {
+  const lookNow = (ctx: PluginContext, opts: { recheckToken?: boolean } = {}): Promise<void> => {
+    inflight ??= look(ctx, http, opts).finally(() => {
       inflight = null
     })
     return inflight
   }
 
   /** A look that starts after any running one, so it sees what was just saved. */
-  const lookAfresh = async (ctx: PluginContext): Promise<void> => {
+  const lookAfresh = async (
+    ctx: PluginContext,
+    opts: { recheckToken?: boolean } = {},
+  ): Promise<void> => {
     if (inflight !== null) await inflight.catch(() => undefined)
-    await lookNow(ctx)
+    await lookNow(ctx, opts)
+  }
+
+  /**
+   * "Look again now": while the stored token can't read boards, it asks for the token afresh
+   * (no ETag), so a scope the owner just added shows at once.
+   */
+  const lookAgain = async (ctx: PluginContext): Promise<void> => {
+    const access = boardAccess((await readStored(ctx))?.view ?? emptyView())
+    if (access === 'ready') await lookNow(ctx)
+    else await lookAfresh(ctx, { recheckToken: true })
   }
 
   return definePlugin({
@@ -96,7 +116,7 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
 
       implement(refresh, async (_input, ctx) => {
         await needToken(ctx)
-        await lookNow(ctx)
+        await lookAgain(ctx)
         return await view(ctx)
       }),
 
@@ -122,6 +142,10 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
 
       implement(refreshBoards, async (_input, ctx) => {
         await needToken(ctx)
+        // "Check again" after a set-up step: a token that couldn't read boards is asked afresh.
+        if (boardAccess((await readStored(ctx))?.view ?? emptyView()) !== 'ready') {
+          await lookAgain(ctx)
+        }
         await readBoardsNow(ctx, http)
         return await readBoards(ctx, { done: true })
       }),
