@@ -476,6 +476,7 @@ export function Console({
           </header>
         )}
       </section>
+      {/* A tile opens its portal in the console as its row does (#1072); a kept one has none. */}
       <SlotRail
         core={core}
         rects={c.tiles}
@@ -483,6 +484,8 @@ export function Console({
         open={{ portal: rects.focusOpen, slot: null }}
         variant="console"
         motion={motion}
+        onOpen={(id) => void openRow(id)}
+        kept={data.kept}
       />
     </div>
   )

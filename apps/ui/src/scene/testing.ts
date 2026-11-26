@@ -3,7 +3,7 @@
 // "Portal T" (C needs setup), and a portal order that lists all twenty under a belt limit of 6,
 // which the page must not read (ADR-0039). The console's tests (#697) shorten the order, rename a
 // portal, give each portal a line view of its own, and set the gate style core answers, the
-// slots, failing portals and `due` views.
+// slots and the views they show, failing portals and `due` views.
 import { CoreClient } from '@silas/sdk/client'
 import { MockCore } from '@silas/sdk/testing'
 
@@ -38,6 +38,8 @@ export interface SceneCoreOptions {
   kept?: string[]
   /** The command bar's keys and the shell's report of them, as core's scene answer sends them. */
   bar?: { keys: string; state: 'ok' | 'taken' | null }
+  /** The views the glance slots show, in order (#1072); all empty when left out. */
+  slotViews?: ({ portal: string; view: string } | null)[]
   /** A line view of the portal's own under another id, by portal (#703): core lists no free
    * `line` for it and answers that path 404, as for the example's `today`. */
   lineViews?: Record<string, string>
@@ -86,7 +88,10 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
           scene: {
             ...(style === undefined ? {} : { gate: { style } }),
             belt: { limit: OLD_LIMIT, order: IDS.slice(0, Math.min(belt, count)) },
-            slots: { count: slots, views: Array.from({ length: slots }, () => null) },
+            slots: {
+              count: slots,
+              views: Array.from({ length: slots }, (_, i) => opts.slotViews?.[i] ?? null),
+            },
             ...(opts.kept === undefined ? {} : { kept: { ids: opts.kept } }),
           },
           ...(opts.bar === undefined ? {} : { bar: opts.bar }),

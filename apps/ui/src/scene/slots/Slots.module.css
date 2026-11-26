@@ -113,3 +113,24 @@
   > p:first-child {
   font-size: 13px;
 }
+
+/* The whole tile is one button (#1072): over the glance, its hover and its focus drawn inside the
+   tile's rectangle, nothing past it. */
+.open {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--wb-window-radius);
+  background: transparent;
+  cursor: pointer;
+}
+
+.open:hover {
+  background: var(--wb-control-hover-bg);
+}
+
+.open:focus-visible {
+  outline: 2px solid var(--wb-tone-info);
+  outline-offset: -2px;
+}

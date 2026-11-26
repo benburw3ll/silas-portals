@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The console grows round a body and sinks back as one surface (ADR-0069, #1268), its tiles
-// anywhere and any width (#1269): at the rects the shell sends, against the stand-in core of testing.ts. Synthetic portals only.
+// anywhere and any width (#1269), and a tile opens its portal (#1072): at the rects the shell
+// sends, against the stand-in core of testing.ts. Synthetic portals only.
 import { CoreProvider, createQueryClient } from '@silas/sdk/react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFile } from 'node:fs/promises'
@@ -243,5 +244,48 @@ describe('the console grows and sinks as one surface (#1268)', () => {
     } finally {
       page.close()
     }
+  })
+})
+
+describe('a tile opens its portal in the console (#1072)', () => {
+  const views = {
+    views: true,
+    slotViews: [{ portal: 'portal-b', view: 'line' }, { portal: 'portal-d', view: 'line' }, null],
+    kept: ['portal-d'],
+  }
+
+  it('opens the console and that portal’s body on a click, as its row does', async () => {
+    const { shell } = show(rectsOf(CLOSED, jump(1)), views)
+    const open = await screen.findByRole('button', { name: 'Open Portal B' })
+    // The whole tile: the button fills the tile's rectangle, inside it.
+    expect(tile(1)?.contains(open)).toBe(true)
+    // A kept portal's tile and an empty one open nothing.
+    await waitFor(() => {
+      expect(tile(2)?.textContent).toContain('Portal D')
+    })
+    expect(screen.queryByRole('button', { name: 'Open Portal D' })).toBeNull()
+    expect(tile(3)?.querySelector('button')).toBeNull()
+    fireEvent.click(open)
+    await waitFor(() => {
+      expect(shell.focus).toHaveBeenCalledWith('portal-b')
+    })
+    expect(shell.console).toHaveBeenCalledWith(true)
+    const [asked] = shell.console.mock.invocationCallOrder
+    expect(asked).toBeLessThan(shell.focus.mock.invocationCallOrder[0] ?? 0)
+  })
+
+  it('opens it on Enter too, giving the body the keyboard', async () => {
+    const { shell } = show(rectsOf(OPEN, jump(1)), views)
+    const open = await screen.findByRole('button', { name: 'Open Portal B' })
+    open.focus()
+    act(() => {
+      fireEvent.keyDown(open, { key: 'Enter' })
+    })
+    fireEvent.click(open)
+    await waitFor(() => {
+      expect(shell.focus).toHaveBeenCalledWith('portal-b', true)
+    })
+    // Open already: the console is not asked again.
+    expect(shell.console).not.toHaveBeenCalled()
   })
 })

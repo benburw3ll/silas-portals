@@ -5,7 +5,8 @@
 // at its rect, whatever width that is (ADR-0069: a tile is one or two grid columns, or a whole
 // shelf). An urgent event's "Open live view" asks the shell for the portal's focus view; a slot
 // showing a view has one more control, bottom right, that opens the portal's body under the slot
-// and closes it again (#472). Nothing in a slot calls a portal. A `card` view
+// and closes it again (#472). In the console the whole tile is one button that opens its portal
+// in the console, as its rail row does (#1072). Nothing in a slot calls a portal. A `card` view
 // (ADR-0032) is the portal's own page in a slot window above the rect: the scene page draws
 // nothing there in the app, and a plain "Opens in the app" outside it. When the console moves
 // (ADR-0069 decision 5) each tile moves to its new rect on the spring, a little after the one
@@ -49,6 +50,10 @@ export interface SlotRailProps {
   variant?: 'console' | undefined
   /** How the tiles move to new rects (ADR-0069); null or left out, they jump. */
   motion?: Motion | null | undefined
+  /** A console tile's click or Enter: its portal's body in the console, as its row (#1072). */
+  onOpen?: ((portal: string) => void) | undefined
+  /** The portals kept open beside the console (#700): their tile opens nothing. */
+  kept?: readonly string[] | undefined
 }
 
 /** The window's own core, booted once: a client and the still's bytes under the same token. One
@@ -115,6 +120,7 @@ function Slot({
   motion,
   arrive,
   now,
+  onOpen,
 }: {
   rect: Rect
   index: number
@@ -127,6 +133,7 @@ function Slot({
   arrive: RefObject<boolean>
   /** The rail's motion now: a tile that leaves fades for a share of it (none for a jump). */
   now: RefObject<Motion | null>
+  onOpen: ((portal: string) => void) | null
 }) {
   // One element for every state, so a tile that loads or changes keeps its place and its move.
   const place = useBlock<HTMLDivElement>(rect, motion, { arrive })
@@ -205,6 +212,19 @@ function Slot({
               <path d="M3.5 6 8 10.5 12.5 6" fill="none" stroke="currentColor" strokeWidth="1.8" />
             </svg>
           </button>
+          {/* In the console the whole tile is one button (#1072): its hover and its focus are
+              drawn inside the tile's rectangle. */}
+          {tile && onOpen !== null && (
+            <button
+              type="button"
+              className={styles.open}
+              aria-label={`Open ${shown.data.name}`}
+              title={`Open ${shown.data.name}`}
+              onClick={() => {
+                onOpen(shown.view.portal)
+              }}
+            />
+          )}
         </>
       )}
     </div>
@@ -231,6 +251,8 @@ export function SlotRail({
   onExpand = expandUnder,
   variant,
   motion = null,
+  onOpen,
+  kept = [],
 }: SlotRailProps) {
   const own = useOwnCore(core)
   const n = Math.min(slots.count, rects.length)
@@ -257,6 +279,7 @@ export function SlotRail({
       {views.map((view, i) => {
         const rect = rects[i]
         if (rect === undefined) return null
+        const portal = view?.portal ?? null
         return (
           <Slot
             key={keys[i]}
@@ -272,6 +295,9 @@ export function SlotRail({
             }
             arrive={drawnOnce}
             now={now}
+            onOpen={
+              onOpen === undefined || portal === null || kept.includes(portal) ? null : onOpen
+            }
           />
         )
       })}
