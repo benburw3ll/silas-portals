@@ -1,6 +1,7 @@
-// Timed blocks: start, break, stop, more time, done for today, and the todo.tick job that says
-// when time is up. Everything lives in todo_sessions, so a timer survives a restart: no state in
-// memory. One block runs at most: starting another ends the running one as switched.
+// Timed blocks: start, break, pause, resume, stop, more time, done for today, and the todo.tick
+// job that says when time is up. Everything lives in todo_sessions, so a timer survives a
+// restart: no state in memory. One block runs at most: starting another ends the running one as
+// switched.
 //
 // Alerts: inside an alert's onButton, core holds its alert queue for the press, so a raise or a
 // resolve awaited there would wait on itself. Calls made for a button press pass `defer`, and
@@ -73,6 +74,20 @@ export async function alertCalls(
   else await run()
 }
 
+/**
+ * A paused block's start and end as they are once the pause is over at `now`: both move on by its
+ * length, so from the start to the end stays the time actually worked. Nothing for a block that
+ * is counting.
+ */
+function afterPause(row: SessionRow, now: Date) {
+  if (row.pausedAt === null) return {}
+  const ms = Math.max(0, now.getTime() - Date.parse(row.pausedAt))
+  const later = (iso: string) => new Date(Date.parse(iso) + ms).toISOString()
+  return { pausedAt: null, startedAt: later(row.startedAt), endsAt: later(row.endsAt) }
+}
+
+const noTimer = () => new ActionError('no_timer', 'No timer is running.', 409)
+
 const resolveTimeUp = (ctx: PluginContext, id: string) => async () => {
   await ctx.alerts.resolve(timeUpAlert, id)
   await ctx.alerts.resolve(timeUpAlert, overKey(id))
@@ -85,18 +100,25 @@ export async function endSession(
   outcome: SessionOutcome,
   opts: Defer = {},
 ): Promise<SessionRow | null> {
-  const at = ctx.now().toISOString()
+  const now = ctx.now()
+  const at = now.toISOString()
+  // Ended while paused: the pause is not time worked.
+  const held = afterPause(row, now)
   const [ended] = await ctx.db
     .update(sessions)
     .set({
       endedAt: at,
       outcome,
       updatedAt: at,
+      ...held,
       // An untimed block had no plan: what it took stands in for it, so patterns that weigh
       // plan against time read it as on plan.
       ...(row.untimed === 0
         ? {}
-        : { plannedMinutes: Math.max(1, minutesBetween(row.startedAt, at)), endsAt: at }),
+        : {
+            plannedMinutes: Math.max(1, minutesBetween(held.startedAt ?? row.startedAt, at)),
+            endsAt: at,
+          }),
     })
     .where(and(eq(sessions.id, row.id), isNull(sessions.endedAt)))
     .returning()
@@ -155,6 +177,7 @@ async function begin(ctx: PluginContext, b: NewBlock, opts: Defer): Promise<Sess
       timeUpAt: null,
       overAt: null,
       untimed: b.untimed === true ? 1 : 0,
+      pausedAt: null,
       createdAt: at,
       updatedAt: at,
     })
@@ -284,12 +307,14 @@ export async function extendBlock(
   opts: Defer = {},
 ): Promise<SessionRow> {
   const running = await runningRow(ctx)
-  if (running === undefined) throw new ActionError('no_timer', 'No timer is running.', 409)
+  if (running === undefined) throw noTimer()
   if (running.untimed !== 0) {
     throw new ActionError('untimed', 'That timer has no set length: it runs until stopped.', 409)
   }
   const now = ctx.now()
-  const from = Math.max(Date.parse(running.endsAt), now.getTime())
+  // A paused clock stands where it was paused.
+  const clockAt = running.pausedAt === null ? now.getTime() : Date.parse(running.pausedAt)
+  const from = Math.max(Date.parse(running.endsAt), clockAt)
   const [row] = await ctx.db
     .update(sessions)
     .set({
@@ -304,6 +329,47 @@ export async function extendBlock(
   ctx.log.info({ session: row.id, minutes }, 'block extended')
   // The time-up is over, so the next one sends afresh.
   await alertCalls(ctx, opts, resolveTimeUp(ctx, row.id))
+  changed(ctx)
+  return row
+}
+
+/** Pauses the running block; one already paused is answered as it is. */
+export async function pauseBlock(ctx: PluginContext): Promise<SessionRow> {
+  const running = await runningRow(ctx)
+  if (running === undefined) throw noTimer()
+  if (running.pausedAt !== null) return running
+  const at = ctx.now().toISOString()
+  const [row] = await ctx.db
+    .update(sessions)
+    .set({ pausedAt: at, updatedAt: at })
+    .where(and(eq(sessions.id, running.id), isNull(sessions.endedAt)))
+    .returning()
+  if (row === undefined) throw new ActionError('no_timer', 'That timer just ended.', 409)
+  ctx.log.info({ session: row.id }, 'block paused')
+  changed(ctx)
+  return row
+}
+
+/** Carries a paused block on with the time it had left; one that is counting is left alone. */
+export async function resumeBlock(ctx: PluginContext): Promise<SessionRow> {
+  const running = await runningRow(ctx)
+  if (running === undefined) throw noTimer()
+  if (running.pausedAt === null) return running
+  const now = ctx.now()
+  const [row] = await ctx.db
+    .update(sessions)
+    .set({ ...afterPause(running, now), updatedAt: now.toISOString() })
+    // Two presses at once move it on only once.
+    .where(
+      and(
+        eq(sessions.id, running.id),
+        eq(sessions.pausedAt, running.pausedAt),
+        isNull(sessions.endedAt),
+      ),
+    )
+    .returning()
+  if (row === undefined) return (await runningRow(ctx)) ?? running
+  ctx.log.info({ session: row.id }, 'block resumed')
   changed(ctx)
   return row
 }
@@ -333,6 +399,13 @@ export async function tick(ctx: PluginContext): Promise<void> {
   if (row === undefined) return
   const now = ctx.now()
   const t = now.getTime()
+  // A paused block has no time's-up; one left paused as long as the longest block just ends.
+  if (row.pausedAt !== null) {
+    if (t - Date.parse(row.pausedAt) >= MAX_BLOCK_MINUTES * 60_000) {
+      await endSession(ctx, row, 'stopped')
+    }
+    return
+  }
   const ends = Date.parse(row.endsAt)
   if (t < ends) return
   // An untimed block has no time's-up: at its cap, a forgotten one just ends.

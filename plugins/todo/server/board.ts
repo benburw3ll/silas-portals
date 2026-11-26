@@ -159,9 +159,9 @@ export function blockOf(
   return blockMinutesFor(task.minutes, area?.minutes, settings.blockMinutes)
 }
 
-/** A block's minutes so far: to its end, or to now while it runs. */
+/** A block's minutes so far: to its end, or while it runs to where it was paused, else to now. */
 export const blockMinutes = (s: SessionRow, now: Date): number =>
-  minutesBetween(s.startedAt, s.endedAt ?? now)
+  minutesBetween(s.startedAt, s.endedAt ?? s.pausedAt ?? now)
 
 export async function loadBoard(
   ctx: PluginContext,

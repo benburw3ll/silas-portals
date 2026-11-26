@@ -125,6 +125,7 @@ export function toSession(row: SessionRow): Session {
     outcome: row.outcome as Session['outcome'],
     timeUpAt: row.timeUpAt,
     untimed: row.untimed !== 0,
+    pausedAt: row.pausedAt,
   }
 }
 

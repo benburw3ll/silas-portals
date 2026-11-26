@@ -100,6 +100,11 @@ export const sessions = sqliteTable(
      * what it actually took.
      */
     untimed: integer('untimed').notNull().default(0),
+    /**
+     * When the owner paused it; null while it counts. Resuming moves the start and the end on by
+     * the pause, so from one to the other is always the time actually worked.
+     */
+    pausedAt: text('paused_at'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },

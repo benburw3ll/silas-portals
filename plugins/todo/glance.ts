@@ -12,6 +12,7 @@ export const NOW_STATES = {
   running: 'running',
   timeUp: "time's up",
   break: 'break',
+  paused: 'paused',
   next: 'next',
   closed: 'done for today',
 } as const
@@ -27,6 +28,11 @@ export function nowGlance(
 ): DueGlance {
   const r = board.running
   if (r !== null) {
+    // A paused block counts down to nothing until it is resumed.
+    if (r.pausedAt !== null) {
+      const title = r.kind === 'break' ? 'Break' : r.title
+      return { title, at: null, state: NOW_STATES.paused }
+    }
     const up = r.timeUpAt !== null || Date.parse(r.endsAt) <= now.getTime()
     if (r.kind === 'break') {
       return { title: 'Break', at: r.endsAt, state: up ? NOW_STATES.timeUp : NOW_STATES.break }

@@ -177,9 +177,11 @@ export default function Widget() {
   const ticked = today.length - open
   const subtitle =
     s !== null
-      ? s.untimed
-        ? `Timer since ${timeOfDay(s.startedAt, owner?.timeZone)}`
-        : `${s.kind === 'break' ? 'Break' : 'Timer'} until ${timeOfDay(s.endsAt, owner?.timeZone)}`
+      ? s.pausedAt !== null
+        ? `${s.kind === 'break' ? 'Break' : 'Timer'} paused`
+        : s.untimed
+          ? `Timer since ${timeOfDay(s.startedAt, owner?.timeZone)}`
+          : `${s.kind === 'break' ? 'Break' : 'Timer'} until ${timeOfDay(s.endsAt, owner?.timeZone)}`
       : b === undefined
         ? 'Loading…'
         : open === 0 && ticked === 0

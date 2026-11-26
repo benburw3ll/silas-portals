@@ -1,11 +1,20 @@
 // The timer strip, under the add line: while a timer runs, one compact line with the task, the
-// countdown and its end, and the moves (Done, +5 min, Stop here). Time's up turns it amber, never
-// red. Once a block ends here it offers the pause (Break 5 min, Done for today); a closed or full
+// countdown and its end, and the moves (Done, Pause or Resume, +5 min, Stop here). Paused, the
+// clock stands still in grey. Time's up turns it amber, never red. Once a block ends here it offers the pause (Break 5 min, Done for today); a closed or full
 // day is one quiet line. Nothing runs and nothing to say: no strip. Also today's trail, one dot
 // per block, for the Numbers fold.
 import { Button, Num } from '@silas/ui'
 import { useState, type CSSProperties, type ReactNode } from 'react'
-import { closeDay, extend, stop, takeBreak, type Board, type Session } from '../contract.ts'
+import {
+  closeDay,
+  extend,
+  pause,
+  resume,
+  stop,
+  takeBreak,
+  type Board,
+  type Session,
+} from '../contract.ts'
 import { useChange, useChime, useClock } from './hooks.ts'
 import { areaColor, areaName } from './palette.ts'
 import {
@@ -46,9 +55,19 @@ function Dur({ minutes }: { minutes: number }) {
   )
 }
 
+/** The words and their moves on one line, the moves on their own where there is no room. */
+const wordsAndMoves: CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  columnGap: 10,
+  rowGap: 6,
+  minWidth: 0,
+}
+
 const shell = (over: boolean): CSSProperties => ({
   display: 'grid',
-  gridTemplateColumns: '3px minmax(0, 1fr) auto',
+  gridTemplateColumns: '3px minmax(0, 1fr)',
   columnGap: 10,
   rowGap: 6,
   alignItems: 'center',
@@ -61,35 +80,56 @@ const shell = (over: boolean): CSSProperties => ({
   minWidth: 0,
 })
 
-/** The countdown (or the count up of an untimed block) and the time it ends or began. */
+/** Where a block's clock stands: now, or where it was paused. */
+const clockAt = (s: Session, now: number) => (s.pausedAt === null ? now : Date.parse(s.pausedAt))
+
+/**
+ * The countdown (or the count up of an untimed block) and the time it ends or began; paused, the
+ * clock stands still and says so.
+ */
 function Clock({ s, now, timeZone }: { s: Session; now: number; timeZone: string | undefined }) {
   const face: CSSProperties = { ...number, fontSize: 18, lineHeight: '22px' }
+  const paused = s.pausedAt !== null
+  const at = clockAt(s, now)
+  const still = paused ? { color: 'var(--wb-text-muted)' } : undefined
   if (s.untimed) {
-    const elapsed = Math.max(0, Math.floor((now - Date.parse(s.startedAt)) / 1000))
+    const elapsed = Math.max(0, Math.floor((at - Date.parse(s.startedAt)) / 1000))
     return (
       <span style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
-        <span role="timer" data-countup="" style={face}>
+        <span role="timer" data-countup="" style={{ ...face, ...still }}>
           {clockFace(elapsed)}
         </span>
         <span style={muted} data-until="">
-          since <Num>{timeOfDay(s.startedAt, timeZone)}</Num>
+          {paused ? (
+            'paused'
+          ) : (
+            <>
+              since <Num>{timeOfDay(s.startedAt, timeZone)}</Num>
+            </>
+          )}
         </span>
       </span>
     )
   }
-  const t = blockTime(s, now)
+  const t = blockTime(s, at)
   const over = t.left === 0
   return (
     <span style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
       <span
         role="timer"
         data-countdown=""
-        style={{ ...face, color: over ? 'var(--wb-tone-warn)' : 'var(--wb-text)' }}
+        style={{ ...face, color: over ? 'var(--wb-tone-warn)' : 'var(--wb-text)', ...still }}
       >
         {over ? `+${clockFace(t.over)}` : clockFace(t.left)}
       </span>
       <span style={muted} data-until="">
-        {over ? "time's up at" : 'until'} <Num>{timeOfDay(s.endsAt, timeZone)}</Num>
+        {paused ? (
+          'paused'
+        ) : (
+          <>
+            {over ? "time's up at" : 'until'} <Num>{timeOfDay(s.endsAt, timeZone)}</Num>
+          </>
+        )}
       </span>
     </span>
   )
@@ -102,13 +142,15 @@ function Clock({ s, now, timeZone }: { s: Session; now: number; timeZone: string
 export function TimerStrip({ b, timeZone }: { b: Board; timeZone: string | undefined }) {
   const now = useClock()
   const s = b.running
-  // An untimed block never runs out, so it never chimes.
-  useChime(s?.untimed === true ? null : s, now, b.settings.chime)
+  // An untimed block never runs out, and a paused one isn't running: neither chimes.
+  useChime(s === null || s.untimed || s.pausedAt !== null ? null : s, now, b.settings.chime)
   const stopping = useChange(stop)
   const extending = useChange(extend)
+  const pausing = useChange(pause)
+  const resuming = useChange(resume)
   const resting = useChange(takeBreak)
   const closing = useChange(closeDay)
-  const calls = [stopping, extending, resting, closing]
+  const calls = [stopping, extending, pausing, resuming, resting, closing]
   const busy = calls.some((c) => c.isPending)
   const failed = calls.find((c) => c.error !== null)?.error ?? null
   // What the last press here did ("Done."), with the pause it offers, until another block starts.
@@ -132,7 +174,7 @@ export function TimerStrip({ b, timeZone }: { b: Board; timeZone: string | undef
   let main: ReactNode
   let moves: ReactNode = null
   if (s !== null) {
-    over = !s.untimed && now >= Date.parse(s.endsAt)
+    over = !s.untimed && clockAt(s, now) >= Date.parse(s.endsAt)
     const brk = s.kind === 'break'
     color = brk ? 'var(--wb-text-muted)' : areaColor(b.areas, s.areaId)
     main = (
@@ -157,6 +199,17 @@ export function TimerStrip({ b, timeZone }: { b: Board; timeZone: string | undef
             }}
           >
             Done
+          </Button>
+        )}
+        {!brk && (
+          <Button
+            disabled={busy}
+            onClick={() => {
+              if (s.pausedAt === null) pausing.mutate({})
+              else resuming.mutate({})
+            }}
+          >
+            {s.pausedAt === null ? 'Pause' : 'Resume'}
           </Button>
         )}
         {!s.untimed && (
@@ -252,12 +305,16 @@ export function TimerStrip({ b, timeZone }: { b: Board; timeZone: string | undef
   return (
     <section
       aria-label="Timer"
-      data-timer={s === null ? 'idle' : over ? 'over' : s.kind}
+      data-timer={s === null ? 'idle' : s.pausedAt !== null ? 'paused' : over ? 'over' : s.kind}
       style={shell(over)}
     >
       <span aria-hidden style={{ ...bar(color), minHeight: 22 }} />
-      <div style={{ display: 'grid', gap: 2, minWidth: 0 }}>{main}</div>
-      <div style={{ ...buttons, gap: 4, justifyContent: 'flex-end' }}>{moves}</div>
+      <div style={wordsAndMoves}>
+        <div style={{ display: 'grid', gap: 2, minWidth: 0, flex: '1 1 220px' }}>{main}</div>
+        <div style={{ ...buttons, gap: 4, justifyContent: 'flex-end', marginLeft: 'auto' }}>
+          {moves}
+        </div>
+      </div>
       {failed !== null && (
         <p role="alert" style={{ ...alertLine, gridColumn: '2 / -1' }}>
           {failed.message}

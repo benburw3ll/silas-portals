@@ -1,7 +1,7 @@
 // To-do's words for Telegram and its alerts: short, plain and kind, in core's light Markdown.
 // An area's colour shows as a coloured square; times are the owner's clock.
 import type { SessionRow } from './store.ts'
-import { clock } from './time.ts'
+import { clock, minutesBetween } from './time.ts'
 
 /** Each area colour as the nearest coloured square; any other colour gets the plain one. */
 const COLOR_DOTS: Record<string, string> = {
@@ -31,6 +31,15 @@ export function startedText(row: SessionRow, timeZone: string): string {
   return row.kind === 'break'
     ? `☕ Break, ${n} min. I'll ping at ${at}.`
     : `On it with you: **${row.title}**, ${n} min. I'll ping at ${at}.`
+}
+
+/** A paused block in words: "paused, 13 min left", or what one with no set length has run. */
+export function pausedWords(row: SessionRow): string {
+  const at = row.pausedAt
+  if (at === null) return 'paused'
+  if (row.untimed !== 0) return `paused, ${String(minutesBetween(row.startedAt, at))} min in`
+  const left = Math.ceil((Date.parse(row.endsAt) - Date.parse(at)) / 60_000)
+  return left > 0 ? `paused, ${String(left)} min left` : 'paused, past its time'
 }
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']

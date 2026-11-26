@@ -18,9 +18,11 @@ import {
   days,
   done,
   history,
+  pause,
   plan,
   remove,
   reopen,
+  resume,
   settle,
   shrink,
   skip,
@@ -88,6 +90,7 @@ const RUNNING: Session = {
   outcome: null,
   timeUpAt: null,
   untimed: false,
+  pausedAt: null,
 }
 
 function boardOf(over: Partial<z.input<typeof Board>> = {}): z.input<typeof Board> {
@@ -490,6 +493,37 @@ describe('the timer strip', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
     await waitFor(() => {
       expect(callsOf(core, 'todo.stop')).toEqual([{ outcome: 'stopped' }, { outcome: 'done' }])
+    })
+  })
+
+  it('pauses a running timer with one press', async () => {
+    const core = coreWith({ running: RUNNING, next: ['t2'] }).handle(pause, () => ({
+      ...RUNNING,
+      pausedAt: iso(NOW),
+    }))
+    show(core, createElement(Widget))
+    fireEvent.click(await screen.findByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.pause')).toEqual([{}])
+    })
+  })
+
+  it('stands a paused clock still, and Resume carries it on', async () => {
+    // Paused five minutes ago with ten left, and its end has since gone by.
+    const paused = {
+      ...RUNNING,
+      startedAt: iso(NOW - 25 * 60_000),
+      endsAt: iso(NOW - 10 * 60_000),
+      pausedAt: iso(NOW - 20 * 60_000),
+    }
+    const core = coreWith({ running: paused, next: ['t2'] }).handle(resume, () => RUNNING)
+    const { container } = show(core, createElement(Widget))
+    expect((await screen.findByRole('timer')).textContent).toBe('10:00')
+    expect(container.querySelector('[data-until]')?.textContent).toBe('paused')
+    expect(container.querySelector('[data-timer="paused"]')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.resume')).toEqual([{}])
     })
   })
 
