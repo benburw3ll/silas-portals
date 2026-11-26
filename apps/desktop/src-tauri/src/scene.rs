@@ -1033,7 +1033,9 @@ fn apply_now(app: &AppHandle) {
     }
     // Every kept window not wanted now (let go, or the scene off) hides.
     let wanted: Vec<String> = items.iter().map(|k| k.plugin.clone()).collect();
-    for k in state(app).kept.clone() {
+    // Read first: a guard in a for loop's head lives through the loop, and unshow locks again.
+    let open_kept = state(app).kept.clone();
+    for k in open_kept {
         if !wanted.contains(&k.plugin)
             && let Some(w) = app.get_webview_window(&kept_label(&k.plugin))
         {
