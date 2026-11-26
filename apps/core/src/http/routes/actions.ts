@@ -1,7 +1,7 @@
 import { ownerOf, type ActionImpl } from '@silas/sdk'
 import { Hono, type Context } from 'hono'
 import { ADMIN, hasScope, pluginScope } from '../../auth/scopes.ts'
-import { ownersDoorCaller, type PluginHost } from '../../plugins/host.ts'
+import { ownersDoorCaller, pressCaller, type PluginHost } from '../../plugins/host.ts'
 import {
   mayNameCoreAction,
   PORTAL_CORE_ACTIONS,
@@ -135,9 +135,12 @@ export function actionRoutes(host: PluginHost): Hono<{ Variables: AuthVariables 
     } catch {
       return c.json({ error: 'invalid_json' }, 400)
     }
+    // Under the token's own scope the call is the owner's press (ADR-0067); another portal's
+    // widget reaching this action through `uses` is an `http` caller and nothing more.
+    const who = c.get('auth').name
     const outcome = await host.call(name, input, {
       signal: c.req.raw.signal,
-      caller: { kind: 'http', id: c.get('auth').name },
+      caller: used ? { kind: 'http', id: who } : pressCaller(who),
     })
     if (outcome.ok) return c.json({ output: outcome.output })
     const { status, error, message, issues } = outcome

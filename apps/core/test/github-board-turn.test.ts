@@ -141,4 +141,28 @@ describe('Silas and the boards (#1250)', () => {
       ['silas', 'card-place', 2, 'done'],
     ])
   })
+
+  it('moves at once for a press in the portal’s own body, recorded as the body’s', async () => {
+    const d = await door(script({ text: 'unused' }))
+    const widget = (await d.t.tokens.create('widget:github', ['plugin:github'])).token
+    const res = await d.t.call('POST', '/v1/actions/github.moveCard', {
+      token: widget,
+      body: { repo: ALPHA, card: 2, after: 1 },
+    })
+    expect(res.status).toBe(200)
+    expect(written()).toHaveLength(1)
+    const rows = await d.t.db.plugins.select().from(writes)
+    expect(rows.map((r) => [r.door, r.kind, r.number, r.outcome])).toEqual([
+      ['body', 'card-place', 2, 'done'],
+    ])
+  })
+
+  it('refuses a move the host is asked for with no caller, before any request', async () => {
+    const d = await door(script({ text: 'unused' }))
+    const out = await d.t.host.call('github.moveCard', { repo: ALPHA, card: 2, after: 1 })
+    expect(out).toMatchObject({ ok: false, error: 'not_allowed' })
+    expect(written()).toEqual([])
+    const rows = await d.t.db.plugins.select().from(writes)
+    expect(rows.map((r) => [r.door, r.outcome])).toEqual([['other', 'refused']])
+  })
 })

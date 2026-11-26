@@ -1,11 +1,13 @@
 // The moves on a board (ADR-0067, #1247) against a fake GitHub: the exact writes, what is
 // refused before any request, and the record of each. Synthetic data only.
 import type { StartedBy } from '@silas/sdk'
+import { fakeContext } from '@silas/sdk/testing'
 import { describe, expect, it } from 'vitest'
 import { Boards, Moved } from '../contract.ts'
 import { writes } from '../server/schema.ts'
-import { boardHarness, boardWorld } from './fake-board.ts'
-import { ALPHA, NOW } from './fake-github.ts'
+import type { Fetch } from '../server/api.ts'
+import { boardFetch, boardHarness, boardWorld } from './fake-board.ts'
+import { ALPHA, harness, NOW } from './fake-github.ts'
 
 type Harness = ReturnType<typeof boardHarness>
 
@@ -227,6 +229,43 @@ describe('a failed write', () => {
       ['body', 'card-lane', 3, 'done', null],
       ['body', 'card-place', 3, 'failed', 403],
     ])
+  })
+
+  it('records the write that landed and the one under way when the call is cut off', async () => {
+    const w = boardWorld()
+    const base = boardFetch(w)
+    const cut = new AbortController()
+    // The lane's PATCH lands; the place call is cut off, as by the action's time limit.
+    const http: Fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (!url.endsWith('/graphql')) return base.http(input, init)
+      cut.abort()
+      return Promise.reject(new Error('cut off'))
+    }
+    const t = harness({ http, calls: base.calls }, w)
+    await t.job('github.poll')
+    const a = t.action('github.moveCard')
+    const input = a.contract.input.parse({ repo: ALPHA, card: 3, lane: 'Everyday', after: 1 })
+    const { ctx } = fakeContext({
+      now: NOW,
+      db: t.db,
+      secrets: t.secrets,
+      startedBy: 'owner',
+      signal: cut.signal,
+    })
+    await expect(a.run(input, ctx)).rejects.toThrow('cut off')
+    expect(await t.db.select().from(writes)).toMatchObject([
+      { door: 'body', kind: 'card-lane', number: 3, outcome: 'done', status: null },
+      { door: 'body', kind: 'card-place', number: 3, outcome: 'failed', status: 0 },
+    ])
+  })
+
+  it('drops old records from the board’s job too, with no new move', async () => {
+    const t = await ready()
+    await move(t, 'github.moveIssue', { issue: 12, after: null })
+    expect(await records(t)).toHaveLength(1)
+    await t.job('github.boards', new Date(NOW.getTime() + 31 * 24 * 60 * 60_000))
+    expect(await records(t)).toEqual([])
   })
 
   it('keeps the record 30 days', async () => {

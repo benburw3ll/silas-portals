@@ -25,7 +25,13 @@ import { TOKEN_SECRET, type Fetch } from './api.ts'
 import { boardTerms, readBoard, readBoards, readBoardsNow } from './boards.ts'
 import { dailyLine, githubStatus, glance, SETUP_STEP } from './knows.ts'
 import { look } from './look.ts'
-import { describeCardMove, describeIssueMove, runCardMove, runIssueMove } from './moves.ts'
+import {
+  describeCardMove,
+  describeIssueMove,
+  pruneWrites,
+  runCardMove,
+  runIssueMove,
+} from './moves.ts'
 import {
   boardAccess,
   emptyView,
@@ -212,6 +218,7 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
         quiet: true,
         run: async (ctx) => {
           if (!(await ctx.secrets.has(TOKEN_SECRET))) return
+          await pruneWrites(ctx)
           if (paced(await readStored(ctx), ctx.now())) return
           await readBoardsNow(ctx, http)
         },

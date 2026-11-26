@@ -35,7 +35,7 @@ What was measured against GitHub on 2026-11-26, read-only:
    - A move is not a Proposal: it is the owner's ask, not Silas changing itself.
 5. **Audit.** Every move, done, refused or failed, writes a row to `github_writes`: the time, the door (`body`, `silas`, or `other` for a call it refused), the kind of write, the repo, the number and the outcome. Class `general`, kept 30 days. GitHub's own history records each change under the token's account. Core's `call_audit` is not widened.
 6. **The first real write is the owner's,** made in the body. No session, test or eval writes to a real board through the portal: tests and evals use a fake fetch.
-7. **Core tells a portal who started the call.** `ctx.startedBy` is `owner` for an action call over the owner's HTTP door at the top of its chain (a press in a body), `silas` for a tool call in a message to Silas, and `other` for everything else. It is read-only, and holds no id. This is the small part of ADR-0054's act grant that a portal writing over an API needs.
+7. **Core tells a portal who started the call.** `ctx.startedBy` is `owner` for an action call over the owner's HTTP door at the top of its chain, under the token's own scope (a press in the portal's own body, or the admin token; never another portal's widget through `uses`), `silas` for a tool call in a message to Silas, and `other` for everything else. It is read-only, and holds no id. This is the small part of ADR-0054's act grant that a portal writing over an API needs.
 8. **What Claude sees:** milestone and issue titles, as it sees pull request titles, marked as outside text, class `general`. Never a body: a card's body is read for its milestone marker and dropped.
 
 ## Consequences

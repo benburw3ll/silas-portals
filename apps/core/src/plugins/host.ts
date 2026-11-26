@@ -101,16 +101,32 @@ export interface CallOptions {
   cause?: Cause
 }
 
+/** The callers pressCaller() made: no other `http` caller, whatever its id, is the owner's press. */
+const PRESS_CALLERS = new WeakSet<Caller>()
+
+/**
+ * The caller the /v1/actions door passes for a call under the token's own scope: the admin
+ * token's, or a portal's own widget calling its own action (a press in its body). A widget that
+ * reaches another portal's action through `uses` is not one. Only a caller made here reads as
+ * `owner` (ADR-0067 decision 7), so no other path that names an `http` caller can.
+ */
+export function pressCaller(id: string): Caller {
+  const caller: Caller = Object.freeze({ kind: 'http', id })
+  PRESS_CALLERS.add(caller)
+  return caller
+}
+
 /**
  * Who started an action call, as its portal's context says it (ADR-0067 decision 7): the owner,
- * for a call the HTTP door made that began its own chain (a press in a body); Silas, for a tool
- * call the assistant made that began its own chain (the turn's loop, or a held call the owner
- * ran); anything else is `other`: no caller, another portal's ctx.call, an automation, a nudge,
- * a Telegram command, core's own call, and any call handed a chain that began elsewhere.
+ * for a call the HTTP door made under the token's own scope (pressCaller) that began its own
+ * chain (a press in a body); Silas, for a tool call the assistant made that began its own chain
+ * (the turn's loop, or a held call the owner ran); anything else is `other`: no caller, another
+ * portal's ctx.call or its widget through `uses`, an automation, a nudge, a Telegram command,
+ * core's own call, and any call handed a chain that began elsewhere.
  */
 export function startedByOf(opts: Pick<CallOptions, 'caller' | 'cause' | 'via'>): StartedBy {
   if (opts.caller === undefined || opts.cause !== undefined) return 'other'
-  if (opts.caller.kind === 'http' && (opts.via ?? 'http') === 'http') return 'owner'
+  if (PRESS_CALLERS.has(opts.caller) && (opts.via ?? 'http') === 'http') return 'owner'
   if (opts.caller.kind === 'assistant' && opts.via === 'assistant') return 'silas'
   return 'other'
 }

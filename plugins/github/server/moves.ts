@@ -48,6 +48,12 @@ type Outcome = { outcome: 'done' | 'refused'; status: null } | { outcome: 'faile
 const doorOf = (by: StartedBy) => (by === 'owner' ? 'body' : by === 'silas' ? 'silas' : 'other')
 const cardLabel = (c: Pick<CardRow, 'code' | 'number'>) => c.code ?? `#${String(c.number)}`
 
+/** Drops the records past 30 days; the board's job runs it, so they go without a new move. */
+export async function pruneWrites(ctx: PluginContext): Promise<void> {
+  const cutoff = new Date(ctx.now().getTime() - KEEP_MS).toISOString()
+  await ctx.db.delete(writesTable).where(lt(writesTable.at, cutoff))
+}
+
 /** The statements that record writes or a refusal, after pruning what is past 30 days. */
 function recordWrites(
   ctx: PluginContext,
@@ -127,9 +133,10 @@ async function makeWrites(
       done.push({ kind: w.kind, number: at.number, outcome: 'done', status: null })
     }
   } catch (err) {
-    if (ctx.signal.aborted) throw err
     const failed = plan[done.length]
     const status = err instanceof GitHubError ? err.status : 0
+    // Recorded before anything else, for a call that was cut off too: a write that landed, and
+    // the one that was under way, must leave their rows (ADR-0067 decision 5).
     await ctx.db.batch([
       storeCallsLeft(ctx, left),
       ...recordWrites(ctx, at.repo, [
@@ -139,6 +146,7 @@ async function makeWrites(
           : [{ kind: failed.kind, number: at.number, outcome: 'failed' as const, status }]),
       ]),
     ])
+    if (ctx.signal.aborted) throw err
     ctx.log.warn(
       { kind: failed?.kind ?? null, http: status, done: done.length },
       'GitHub move failed',
