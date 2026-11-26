@@ -963,8 +963,9 @@ pub fn toggle_widgets(app: &AppHandle) {
 
 /// The owner's "open the hub" (the tray, and a second launch, #1279): while the scene is on and
 /// core is up, the scene's hub on the hub screen, on the console's monitor, as the console's "Open
-/// the hub" opens it (ADR-0031); one open already stays as it is. Otherwise, or when the hub
-/// screen can't open, the plain hub window (open_hub_focused).
+/// the hub" opens it (ADR-0031), brought forward with the focus (lift_hub_screen); one open
+/// already stays on its page and comes forward. Otherwise, or when the hub screen can't open, the
+/// plain hub window (open_hub_focused).
 pub fn open_hub(app: &AppHandle) {
     use crate::owner_hub::{self, OwnerHub};
     let app = app.clone();
@@ -977,16 +978,65 @@ pub fn open_hub(app: &AppHandle) {
             if hidden(&app) {
                 toggle_widgets(&app);
             }
-            if scene::hub_open(&app) {
+            if !scene::hub_open(&app)
+                && let Err(e) = scene::enter(&app, Some(owner_hub::PAGE), false)
+            {
+                warn!("hub: the hub screen did not open ({e}); the plain hub opens");
+            } else {
+                lift_hub_screen(&app);
                 return;
-            }
-            match scene::enter(&app, Some(owner_hub::PAGE), false) {
-                Ok(()) => return,
-                Err(e) => warn!("hub: the hub screen did not open ({e}); the plain hub opens"),
             }
         }
         open_hub_focused(&app, true);
     });
+}
+
+/// How long lift_hub_screen waits for the hub screen to show: scene.rs shows it once its page
+/// has loaded, or after HUB_SHOW_AFTER.
+const HUB_SHOWN_WITHIN: Duration = Duration::from_secs(3);
+
+/// The hub screen opened from outside the console (open_hub, #1279) is pinned at the bottom and
+/// shown without the focus, so a maximised app would hide it. Once it shows, it is lifted on top
+/// of every window and takes the focus, as the plain hub does. Clicking away still leaves
+/// (scene.rs, its Focused(false)), as do its close control and Escape. When the focus is refused,
+/// it still shows on top, and a click into it gives it the focus. Leaving destroys the window,
+/// which clears the lift (subclass.rs, WM_NCDESTROY), so nothing stays on top after it. Not on the
+/// main thread.
+fn lift_hub_screen(app: &AppHandle) {
+    let Some(h) = app.get_webview_window(HUB).map(|w| hwnd(&w)) else {
+        return;
+    };
+    let deadline = Instant::now() + HUB_SHOWN_WITHIN;
+    while !win::probe::is_visible(h) {
+        if !scene::hub_open(app) {
+            return;
+        }
+        if Instant::now() >= deadline {
+            warn!("hub: the hub screen did not show within 3 s; it stays where it is");
+            return;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let a = app.clone();
+    // On the main thread, where windows are destroyed too: the hub checked here as still the
+    // scene's, and shown, can't go before it is lifted.
+    let done = on_main(app, move || {
+        let same = a.get_webview_window(HUB).is_some_and(|w| hwnd(&w) == h);
+        if !same || !scene::hub_open(&a) || !win::probe::is_visible(h) {
+            return None;
+        }
+        Some((
+            win::subclass::lift(h, true),
+            win::focus::force_foreground(h),
+        ))
+    });
+    match done.flatten() {
+        Some((true, true)) => info!("hub: the hub screen came forward with the focus"),
+        Some((lifted, focused)) => {
+            warn!("hub: the hub screen came forward in part (on top {lifted}, focus {focused})");
+        }
+        None => {}
+    }
 }
 
 /// The plain hub window, or brings it forward: open_hub's while the scene is off or core is
