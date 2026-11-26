@@ -55,12 +55,27 @@ export const fieldWords = (path: string): string => path.split('.').map(words).j
 export const actionName = (name: string, label: string | undefined): string =>
   label === undefined ? nameWords(name) : lower(label)
 
-/** A `{ param }` is named by its label; anything else is the spec's own constant. */
+const isParam = (v: unknown): v is { param: unknown } =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && 'param' in v
+
+/**
+ * A param's label with its help cut (#1276): a trailing "(…)" and whatever follows a comma, so
+ * "Minutes from sunset (negative is before)" is "Minutes from sunset" and "Brightness, 1 dim to
+ * 254 full" is "Brightness". With no label, its name as words.
+ */
+function paramName(name: string, spec: AutomationSpec): string {
+  const label = spec.params[name]?.label
+  if (label === undefined) return words(name)
+  const cut = (label.replace(/\s*\([^()]*\)\s*$/, '').split(', ')[0] ?? '').trim()
+  return cut === '' ? label : cut
+}
+
+/**
+ * A `{ param }` mid-sentence reads as a placeholder, "the set time", never as the label alone
+ * (which read as a literal value) and never as its value; anything else is the spec's constant.
+ */
 function shown(v: unknown, spec: AutomationSpec): string {
-  if (typeof v === 'object' && v !== null && !Array.isArray(v) && 'param' in v) {
-    const name = String(v.param)
-    return spec.params[name]?.label ?? name
-  }
+  if (isParam(v)) return `the set ${lower(paramName(String(v.param), spec))}`
   if (Array.isArray(v)) return v.map((x) => shown(x, spec)).join(', ')
   return typeof v === 'string' ? v : JSON.stringify(v)
 }
@@ -103,7 +118,7 @@ function trigger(spec: AutomationSpec, targets: Targets): string {
       const n = Math.abs(o)
       return `${String(n)} minute${n === 1 ? '' : 's'} ${o < 0 ? 'before' : 'after'} ${t.sun}`
     }
-    return `At ${t.sun}, moved by ${shown(o, spec)}`
+    return `Some minutes from ${t.sun}`
   }
   const alert = targets.alert(t.answer.alert)?.title ?? t.answer.alert
   return `When "${alert}" is answered${t.answer.button === undefined ? '' : ` with "${t.answer.button}"`}`
@@ -120,13 +135,13 @@ function condition(c: AutomationCondition, spec: AutomationSpec): string {
   return `the sun is ${c.sun}`
 }
 
-/** The params a call's input names, by label, in order and once each. */
+/** The params a call's input names, by label with its help cut, in order and once each. */
 function paramLabels(input: unknown, spec: AutomationSpec): string[] {
   const out: string[] = []
   const walk = (v: unknown) => {
     if (typeof v !== 'object' || v === null) return
-    if (!Array.isArray(v) && 'param' in v) {
-      const label = shown(v, spec)
+    if (isParam(v)) {
+      const label = paramName(String(v.param), spec)
       if (!out.includes(label)) out.push(label)
       return
     }

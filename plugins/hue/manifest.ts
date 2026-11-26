@@ -7,12 +7,16 @@ export const manifest = defineManifest({
   description:
     'Smart lights: rooms, lamps, brightness, scenes, colours and AI moods, with how long each room has been on.',
   apiVersion: SDK_API_VERSION,
-  // The Lights card (ADR-0032): every room with its switch and an all-lights power button, drawn
-  // by ui/index.tsx's `cards.rooms` in a slot window. The owner picks it in the hub; the free
-  // line stays the default.
+  // Its own line first, the default (#1272): how many lights are on (server/glance.ts), so a home
+  // with every light off isn't "No data yet". Then the Lights card (ADR-0032): every room with
+  // its switch and an all-lights power button, drawn by ui/index.tsx's `cards.rooms` in a slot
+  // window, which the owner picks in the hub.
   scene: {
     glyph: 'lamp',
-    glance: [{ id: 'rooms', label: 'Room switches', shape: 'card' }],
+    glance: [
+      { id: 'line', label: 'At a glance', shape: 'line' },
+      { id: 'rooms', label: 'Room switches', shape: 'card' },
+    ],
   },
   keywords: [
     'light',

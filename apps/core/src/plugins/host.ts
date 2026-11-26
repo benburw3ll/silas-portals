@@ -24,6 +24,7 @@ import {
   type PluginDb,
   type PortalStatus,
   type ServiceHandle,
+  type StartedBy,
 } from '@silas/sdk'
 import type { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
@@ -98,6 +99,36 @@ export interface CallOptions {
   caller?: Caller
   /** The chain the call runs in (ADR-0026); a fresh one of the call's kind when not given. */
   cause?: Cause
+}
+
+/** The callers pressCaller() made: no other `http` caller, whatever its id, is the owner's press. */
+const PRESS_CALLERS = new WeakSet<Caller>()
+
+/**
+ * The caller the /v1/actions door passes for a call under the token's own scope: the admin
+ * token's, or a portal's own widget calling its own action (a press in its body). A widget that
+ * reaches another portal's action through `uses` is not one. Only a caller made here reads as
+ * `owner` (ADR-0067 decision 7), so no other path that names an `http` caller can.
+ */
+export function pressCaller(id: string): Caller {
+  const caller: Caller = Object.freeze({ kind: 'http', id })
+  PRESS_CALLERS.add(caller)
+  return caller
+}
+
+/**
+ * Who started an action call, as its portal's context says it (ADR-0067 decision 7): the owner,
+ * for a call the HTTP door made under the token's own scope (pressCaller) that began its own
+ * chain (a press in a body); Silas, for a tool call the assistant made that began its own chain
+ * (the turn's loop, or a held call the owner ran); anything else is `other`: no caller, another
+ * portal's ctx.call or its widget through `uses`, an automation, a nudge, a Telegram command,
+ * core's own call, and any call handed a chain that began elsewhere.
+ */
+export function startedByOf(opts: Pick<CallOptions, 'caller' | 'cause' | 'via'>): StartedBy {
+  if (opts.caller === undefined || opts.cause !== undefined) return 'other'
+  if (PRESS_CALLERS.has(opts.caller) && (opts.via ?? 'http') === 'http') return 'owner'
+  if (opts.caller.kind === 'assistant' && opts.via === 'assistant') return 'silas'
+  return 'other'
 }
 
 /** Callers checked against the chain and `may`, and audited (ADR-0026). */
@@ -537,6 +568,8 @@ export class PluginHost {
     }
     return {
       log,
+      // A context serves the owner's press or Silas's tool only where #execute says so.
+      startedBy: 'other',
       signal,
       now: this.#now,
       owner: () => {
@@ -907,7 +940,10 @@ export class PluginHost {
       // automation's or a nudge's call is refused AI by its `via` too.
       const unattended = opts.caller !== undefined && UNATTENDED_CALLERS.has(opts.caller.kind)
       const via = unattended ? 'automation' : (opts.via ?? 'http')
-      const ctx = this.context(owner, signal, { action: name, via }, opts.cause)
+      const ctx: PluginContext = {
+        ...this.context(owner, signal, { action: name, via }, opts.cause),
+        startedBy: startedByOf(opts),
+      }
       // A caller that is already gone starts nothing (#157): its target never runs late.
       signal.throwIfAborted()
       const result = await abortable(action.run(input, servedBy(ctx, opts.caller)), signal)

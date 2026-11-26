@@ -37,6 +37,7 @@ import { cheaper, found } from './alerts.ts'
 import { amazonDrop, notePriceMoved } from './amazon-now.ts'
 import { syncAmazon } from './amazon.ts'
 import { budgetOf, fits, huntCeilingUsd } from './budget.ts'
+import { dealsGlance } from './glance.ts'
 import { runHunt } from './hunt.ts'
 import { commands } from './intake.ts'
 import { huntJobs, type HuntDeps } from './jobs.ts'
@@ -134,6 +135,7 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    glance: dealsGlance(dailyLine),
     // Nothing to connect: hunting uses core's AI service, under the home's caps.
     status: () => READY,
     terms: async (ctx) => {

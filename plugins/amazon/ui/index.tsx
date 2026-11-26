@@ -11,10 +11,15 @@ import {
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
   formatAge,
+  panelId,
   StaleBadge,
+  tabId,
+  Tabs,
+  useRememberedTab,
   useWidgetPage,
   WidgetFrame,
   type CompactLine,
+  type TabItem,
 } from '@silas/ui'
 import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import { overview, updated, wishes } from '../contract.ts'
@@ -37,16 +42,7 @@ import {
 import type { Overview } from './shared.tsx'
 import { ShoppingSection } from './shopping.tsx'
 import { StateLine } from './state.tsx'
-import {
-  keepTab,
-  panelId,
-  readTab,
-  TAB_WORDS,
-  tabId,
-  TabList,
-  type Tab,
-  type TabItem,
-} from './tabs.tsx'
+import { TAB_KEY, TAB_WORDS, TABS, type Tab } from './tabs.tsx'
 import { UsualCard } from './usual.tsx'
 
 /** The widget's content width: the column's, as most widgets. */
@@ -90,7 +86,7 @@ export function compactLine(
 }
 
 /** The tabs' words with their counts: what is in the cart and on the way, and a pick waiting. */
-export function tabItems(data: Overview, pickWaits: boolean, page: boolean): TabItem[] {
+export function tabItems(data: Overview, pickWaits: boolean, page: boolean): TabItem<Tab>[] {
   const cart = data.basket.units
   const shop = { word: TAB_WORDS.shop, count: cart, mark: pickWaits }
   const orders = { word: TAB_WORDS.orders, count: data.arriving }
@@ -101,7 +97,7 @@ export function tabItems(data: Overview, pickWaits: boolean, page: boolean): Tab
   ]
   const ordersNotes = data.arriving > 0 ? [`${String(data.arriving)} on the way`] : []
   const named = (word: string, notes: string[]) => [word, ...notes].join(', ')
-  const rest: TabItem[] = [
+  const rest: TabItem<Tab>[] = [
     { id: 'buy', parts: [{ word: TAB_WORDS.buy }], label: TAB_WORDS.buy },
     { id: 'connection', parts: [{ word: TAB_WORDS.connection }], label: TAB_WORDS.connection },
   ]
@@ -140,16 +136,12 @@ const PAGE_COLUMN = 720
 
 function Tabbed({ data, page, reload }: { data: Overview; page: boolean; reload: () => void }) {
   const ids = useId()
-  const [tab, setTab] = useState<Tab>(() => readTab() ?? 'shop')
+  const [tab, choose] = useRememberedTab(TAB_KEY, TABS, 'shop')
   // The same query Shopping for you reads: one request, and the tab knows a pick waits.
   const asked = useQuery(wishes, { via: 'widget' }, { refreshOn: [updated] })
   const pickWaits = asked.data?.wishes.some((w) => w.state === 'pick') === true
   // On the page Orders sits beside Shop, under Shop's tab.
   const shown: Tab = page && tab === 'orders' ? 'shop' : tab
-  const choose = (next: Tab) => {
-    setTab(next)
-    keepTab(next)
-  }
   const shop = (
     <>
       <ShoppingSection />
@@ -165,7 +157,14 @@ function Tabbed({ data, page, reload }: { data: Overview; page: boolean; reload:
   )
   return (
     <>
-      <TabList items={tabItems(data, pickWaits, page)} tab={shown} ids={ids} onTab={choose} />
+      <Tabs
+        items={tabItems(data, pickWaits, page)}
+        tab={shown}
+        onTab={choose}
+        label="Amazon"
+        ids={ids}
+        markTestId="amazon-tab-mark"
+      />
       {page ? (
         <Panel tab="shop" shown={shown} ids={ids} wide>
           <div

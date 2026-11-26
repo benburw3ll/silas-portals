@@ -1,6 +1,6 @@
 // The nudges' views (#145): GET /v1/nudges, PATCH /v1/nudges/settings and `cli nudges`. The
 // example's dev-only nudge and stand-in lights; synthetic rooms and times only.
-import { defineManifest, definePlugin, SDK_API_VERSION } from '@silas/sdk'
+import { defineManifest, defineMaster, definePlugin, SDK_API_VERSION } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { startCore } from '../src/core.ts'
@@ -23,7 +23,55 @@ const scorer = definePlugin({
   }),
 })
 
+/** A portal whose one nudge has no goal time: its own code starts it (#1275). */
+const cuer = definePlugin({
+  manifest: defineManifest({
+    id: 'zorbcue',
+    name: 'Zorbcue',
+    version: '0.1.0',
+    description: 'A test portal that starts its own nudge.',
+    apiVersion: SDK_API_VERSION,
+    master: defineMaster({
+      nudges: [
+        {
+          name: 'zorbcue.ring',
+          title: 'Ring',
+          description: 'A cue when a synthetic timer runs out.',
+          text: 'Time is up.',
+        },
+      ],
+    }),
+  }),
+})
+
 describe('/v1/nudges', () => {
+  it('says whether each nudge starts at a goal’s time, with its description (#1275)', async () => {
+    const t = await testApp({ plugins: [examplePlugin, cuer], nudges: true, now: () => clock })
+    const res = await t.call('GET', '/v1/nudges', { token: t.admin })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      nudges: { name: string; startsAtGoal: boolean; description: string; next: unknown }[]
+    }
+    const seen = body.nudges.map(({ name, startsAtGoal, description, next }) => ({
+      ...{ name, startsAtGoal, description, next },
+    }))
+    expect(seen).toEqual([
+      // A goal's time starts it, though none is set yet.
+      {
+        name: 'example.noteDue',
+        startsAtGoal: true,
+        description: 'Holds a room until a note is written.',
+        next: null,
+      },
+      {
+        name: 'zorbcue.ring',
+        startsAtGoal: false,
+        description: 'A cue when a synthetic timer runs out.',
+        next: null,
+      },
+    ])
+  })
+
   it('gives a listening portal the glance only, and refuses any other portal', async () => {
     const t = await testApp({ plugins: [examplePlugin, scorer], nudges: true, now: () => clock })
     await t.masters.update(examplePlugin, {
@@ -100,6 +148,7 @@ describe('/v1/nudges', () => {
       {
         name: 'example.noteDue',
         title: 'A note is due',
+        description: 'Holds a room until a note is written.',
         portal: 'example',
         on: true,
         share: null,
@@ -107,6 +156,7 @@ describe('/v1/nudges', () => {
         lockStep: true,
         voiceStep: false,
         saying: null,
+        startsAtGoal: true,
         // 08:30 has passed, but its window (to the day's end) is open and it hasn't run: today.
         next: { day: '2030-01-02', time: '08:30' },
         nextStart: '2030-01-02T08:30:00.000Z',

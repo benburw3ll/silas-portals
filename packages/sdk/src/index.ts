@@ -170,7 +170,14 @@ export {
   type IncomingPhoto,
   type PhotoClaim,
 } from './command.ts'
-export type { ActionContext, JobContext, PluginContext, PluginDb, PluginLogger } from './context.ts'
+export type {
+  ActionContext,
+  JobContext,
+  PluginContext,
+  PluginDb,
+  PluginLogger,
+  StartedBy,
+} from './context.ts'
 export {
   checkPayload,
   defineEvent,
@@ -244,6 +251,8 @@ export {
   KEPT_DEFAULT,
   KEPT_LARGEST,
   keptProblems,
+  bodyViewKey,
+  railKeyProblems,
   listensProblems,
   SDK_API_VERSION,
   usesProblems,

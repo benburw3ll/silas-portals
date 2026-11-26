@@ -253,6 +253,7 @@ describe("the owner's saying and the say action", () => {
     const view: NudgeView = {
       name: 'zorbulon.water',
       title: 'Water',
+      description: 'A synthetic nudge.',
       portal: 'zorbulon',
       on: true,
       share: null,
@@ -260,6 +261,7 @@ describe("the owner's saying and the say action", () => {
       lockStep: false,
       voiceStep: true,
       saying: SAYING,
+      startsAtGoal: false,
       next: null,
       nextStart: null,
     }

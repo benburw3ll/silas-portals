@@ -61,7 +61,7 @@ export const timeUpAlert: AlertDef = defineAlert({
   name: 'todo.timeUp',
   title: "Time's up",
   description:
-    'Sent when a timer the owner started runs out, and once more ten minutes past it, with Done, +5 min and Stop here.',
+    'Sent when a timer you started runs out, and once more ten minutes past it, with Done, +5 min and Stop here.',
   defaultOn: true,
   onButton: (press, ctx) => onTimeUp(press, ctx),
 })

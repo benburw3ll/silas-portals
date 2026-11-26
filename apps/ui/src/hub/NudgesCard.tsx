@@ -55,8 +55,11 @@ const whole = (min: number, max: number) => (t: string) => {
 }
 const colour = (t: string) => (/^#[0-9a-f]{6}$/i.test(t) ? t.toLowerCase() : undefined)
 
-/** What the nudge rows and the settings read and save, shared by the card and a portal's page. */
-function useNudges() {
+/**
+ * What the nudge rows and the settings read and save, shared by the card and a portal's page.
+ * `shows` picks the nudges the caller shows as rows: the card shows none.
+ */
+function useNudges(shows: (n: NudgeView) => boolean) {
   const client = useCore()
   const queryClient = useQueryClient()
   const view = useCoreGet(NUDGES, NudgesView)
@@ -64,21 +67,24 @@ function useNudges() {
   const switches = useCoreGet('/v1/plugins/switches', PortalSwitches)
   const stats = useCoreGet(LAST_14, NudgeStatsView)
   const settings = view.data?.settings
+  const shown = (view.data?.nudges ?? []).filter(shows)
   const lightsId = settings === undefined ? undefined : ownerOf(settings.lockAction)
   const portal = (id: string) => switches.data?.plugins.find((p) => p.id === id)
   const lights = lightsId === undefined ? undefined : portal(lightsId)
   const lightsOn = lights?.running === true
+  // Read only while a shown nudge has a lock step, the one step that needs a room: the Silas
+  // page's card shows no row, and a home with no bridge stored answers 503 (#1275).
   const rooms = useQuery<z.output<typeof ChoicesOutput>, CoreError>({
     queryKey: coreKey(`/v1/actions/${ROOMS}#choices`),
     queryFn: ({ signal }) =>
       client.request('POST', `/v1/actions/${ROOMS}`, ChoicesOutput, { body: {}, signal }),
-    enabled: lightsOn,
+    enabled: lightsOn && shown.some((n) => n.lockStep),
   })
   // The voice step (#495): the say action's portal lists its sayings as `<portal>.sayings`
-  // (`echo.sayings`), read only while that portal runs and a nudge has a voice step.
+  // (`echo.sayings`), read only while that portal runs and a shown nudge has a voice step.
   const sayId = settings === undefined ? undefined : ownerOf(settings.sayAction)
   const sayPortal = sayId === undefined ? undefined : portal(sayId)
-  const anyVoice = view.data?.nudges.some((n) => n.voiceStep) === true
+  const anyVoice = shown.some((n) => n.voiceStep)
   const sayings = useQuery<z.output<typeof ChoicesOutput>, CoreError>({
     queryKey: coreKey(`/v1/actions/${sayId ?? ''}.sayings#choices`),
     queryFn: ({ signal }) =>
@@ -121,6 +127,7 @@ function useNudges() {
     switches,
     stats,
     settings,
+    shown,
     lightsId,
     lights,
     lightsOn,
@@ -152,10 +159,10 @@ export function NudgeRows({ portal: only }: { portal?: string }) {
     saveNudge,
     portal,
     switches,
-  } = useNudges()
+    shown: nudges,
+  } = useNudges((n) => only === undefined || n.portal === only)
   // Each refused field starts over from the saved value, and only that one (refusals.ts).
   const { tries, refused } = useRefusals()
-  const nudges = (view.data?.nudges ?? []).filter((n) => only === undefined || n.portal === only)
   return (
     <>
       {view.error !== null && <p className={styles.error}>{view.error.message}</p>}
@@ -232,14 +239,17 @@ function PageLink({ id, name }: { id: string; name: string }) {
 }
 
 export function NudgesCard() {
-  const { masters, settings, refresh, saveSettings, may, portal, lightsId, lights } = useNudges()
+  // The card shows no nudge's row, so it reads no rooms or sayings for one.
+  const { masters, settings, refresh, saveSettings, may, portal, lightsId, lights } = useNudges(
+    () => false,
+  )
   const named = (action: string) => actionWords(action, labelOf(masters.data, action))
   return (
     <Card title="Nudges, for every portal">
       <p className={styles.muted}>
-        A nudge starts at its portal’s goal time. A lock holds a room’s lights until the goal is
-        met. Every nudge and every lock starts off: each one’s switch, lock and room are on its
-        portal’s page.
+        A nudge starts at a goal’s time, or when something happens in its portal. A lock holds a
+        room’s lights until the goal is met. Every nudge and every lock starts off: each one’s
+        switch, lock and room are on its portal’s page.
       </p>
       {settings !== undefined && masters.data !== undefined && (
         <p className={may === 'auto' ? styles.muted : styles.setup}>
@@ -331,6 +341,20 @@ function last14Line(s: Last14): string {
 const heldOf = (s: Last14): number => Object.values(s?.held ?? {}).reduce((a, b) => a + b, 0)
 
 /**
+ * What starts a nudge (#1275). Only a nudge that starts at a goal's time points to Goals and
+ * times (`elsewhere`: on its portal's page, not this one); any other its portal starts itself, on
+ * a cue or an event, and says so in its own line, or shows nothing without one.
+ */
+function startLine(n: NudgeView, elsewhere: boolean): string | null {
+  if (!n.startsAtGoal) return n.description.trim() === '' ? null : n.description
+  if (n.next === null) {
+    return `No time set: set it under Goals and times${elsewhere ? ' on its page' : ''}.`
+  }
+  const next = n.on ? `, next on ${n.next.day}` : ''
+  return `Starts at ${n.next.time}${next}; the time is set under Goals and times.`
+}
+
+/**
  * One nudge: its switch, share and time, and with a lock step its lock and room; under it, its
  * last 14 days (#146) once the stats came (null before, or when they can't be read).
  */
@@ -351,6 +375,7 @@ function NudgeRow(props: {
   const lockOff = props.disabled || !props.lightsOn
   const room = n.lock.room
   const saying = n.saying
+  const start = startLine(n, props.portalName !== null)
   return (
     <div className={styles.group} role="group" aria-label={n.title}>
       <div className={styles.groupHead}>
@@ -382,11 +407,7 @@ function NudgeRow(props: {
         />
       </div>
       {props.last14 !== null && <p className={styles.muted}>{last14Line(props.last14)}</p>}
-      <p className={styles.muted}>
-        {n.next === null
-          ? `No time set: set it under Goals and times${props.portalName === null ? '' : ' on its page'}.`
-          : `Starts at ${n.next.time}${n.on ? `, next on ${n.next.day}` : ''}; the time is set under Goals and times.`}
-      </p>
+      {start !== null && <p className={styles.muted}>{start}</p>}
       {n.lockStep && (
         <div className={styles.row}>
           <label className={styles.line}>

@@ -130,7 +130,7 @@ async function press({ key, button }: AlertPress, ctx: PluginContext): Promise<A
 export const found: AlertDef = defineAlert({
   name: 'deals.found',
   title: 'Hunt results',
-  description: 'Sent when a hunt the owner asked for ends, with the best offers it found.',
+  description: 'Sent when a hunt you asked for ends, with the best offers it found.',
   onButton: press,
 })
 
@@ -152,8 +152,7 @@ const CheaperOptions = z.object({
 export const cheaper: AlertDef<typeof CheaperOptions> = defineAlert({
   name: 'deals.cheaper',
   title: 'Found it cheaper',
-  description:
-    'Sent when the daily hunt for a watched item finds it for less than the owner pays now.',
+  description: 'Sent when the daily hunt for a watched item finds it for less than you pay now.',
   options: CheaperOptions,
   onButton: press,
 })

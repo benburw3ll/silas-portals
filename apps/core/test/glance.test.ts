@@ -14,7 +14,7 @@ import { listenedTopics, topicScope } from '../src/http/routes/events.ts'
 import { hasScope } from '../src/auth/scopes.ts'
 import { examplePlugin, tempHome, testApp, type TestApp } from './helpers.ts'
 
-/** A portal with a widget, a daily line and a state the test sets, but no glance hook. */
+/** A portal with a widget, a daily line, a state the test sets and a rail key, but no glance hook. */
 let zorbulonState: PortalStatus = { state: 'ready' }
 let zorbulonLine: string | null = 'Zorbulon glowed twice.'
 const zorbulon = definePlugin({
@@ -27,6 +27,7 @@ const zorbulon = definePlugin({
     devOnly: true,
     noNamedEvents: 'Nothing happens here.',
     scene: { glyph: 'jar' },
+    railKey: { label: 'Polish', view: 'polish' },
   }),
   knows: { dailyLine: () => zorbulonLine },
   status: () => zorbulonState,
@@ -216,13 +217,20 @@ describe('who may read a glance', () => {
     })
     expect(call.status).toBe(403)
     const { plugins } = (await (await get('/v1/plugins', scene)).json()) as {
-      plugins: { id: string; scene: { glyph: string } }[]
+      plugins: { id: string; scene: { glyph: string }; railKey?: unknown }[]
     }
     expect(plugins.map((p) => [p.id, p.scene.glyph])).toEqual([
       ['example', 'generic'],
       ['zorbulon', 'jar'],
       ['broken-orb', 'generic'],
     ])
+    // The rail key (#1249): on the entry of the portal that declares one, absent from the rest.
+    expect(plugins.map((p) => [p.id, p.railKey])).toEqual([
+      ['example', undefined],
+      ['zorbulon', { label: 'Polish', view: 'polish' }],
+      ['broken-orb', undefined],
+    ])
+    expect(plugins.filter((p) => 'railKey' in p)).toHaveLength(1)
   })
 
   it('lets the scene hear core.glanceChanged, never a portal\'s "<id>.updated"', () => {

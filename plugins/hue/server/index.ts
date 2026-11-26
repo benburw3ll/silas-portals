@@ -62,6 +62,7 @@ import { manifest } from '../manifest.ts'
 import { automations } from './automations.ts'
 import { dailyLine } from './daily.ts'
 import { createEffects, TICK_SCHEDULE } from './effects.ts'
+import { hueGlance } from './glance.ts'
 import { createLocks, restoreBody, snapOf, SnapLightSchema, type Gated } from './lock.ts'
 import { bridgeConfig, openBridge, type BridgeScene, type Fetch, type HueBridge } from './bridge.ts'
 import {
@@ -546,6 +547,8 @@ export function huePlugin(opts: HueOptions = {}) {
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    // The rail's line (#1272): how many lights are on, from the poll's last read (glance.ts).
+    glance: hueGlance(dailyLine, () => last),
     // Needs setup without a usable bridge secret; failing while the last read failed (#206).
     // The poll reads the bridge every 10 seconds, so its last answer is fresh enough.
     // The cause is Hue's own sentence, never the bridge's words (#206): they reach Silas's turn.

@@ -289,20 +289,35 @@
 /* The Assistant tab (v0.1's Bot tab). */
 .rules {
   display: grid;
-  gap: 6px;
+  gap: 12px;
   margin: 8px 0;
   padding: 0;
   list-style: none;
 }
 
+/* A rule's text takes the card's width, and its switch, badge and Delete the line under it: on
+   one row the four left the text a strip a few words wide (#1274). */
 .rule {
+  display: grid;
+  gap: 6px;
+}
+
+.ruleFoot {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-/* A rule wraps over as many lines as it needs (#898). */
+/* Delete, when the rule has one, sits at the line's end. */
+.ruleFoot .badge {
+  margin-right: auto;
+}
+
+/* A rule wraps over as many lines as it needs (#898); its width is set, so it fills the card
+   instead of shrinking to its words. */
 .rule textarea {
+  box-sizing: border-box;
+  width: 100%;
   field-sizing: content;
   resize: none;
 }

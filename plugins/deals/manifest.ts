@@ -22,7 +22,10 @@ export const manifest = defineManifest({
     'receipt',
     'save money',
   ],
-  scene: { glyph: 'scale' },
+  // Its own line (#1272): the day's line, else the hunts on their way or waiting, the last hunt or
+  // the items watched, so the console's rail never calls a portal holding hunts "No data yet"
+  // (server/glance.ts).
+  scene: { glyph: 'scale', glance: [{ id: 'line', label: 'At a glance', shape: 'line' }] },
   // What the owner buys on Amazon, read through core (ADR-0026): the orders, after each import,
   // and the last Amazon price of a list's thing; Amazon's price now when it moved, and the day's
   // drops put in the Amazon cart on the owner's press. The To-do portal's shopping list: a line ticked

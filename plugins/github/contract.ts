@@ -62,16 +62,60 @@ export const Repo = z.object({
 })
 export type Repo = z.infer<typeof Repo>
 
-/** The portal's settings: which repositories it watches. */
+/** The words a board is found by: the owner's own conventions on GitHub, with their defaults. */
+const cardLabel = z
+  .string()
+  .min(1)
+  .max(50)
+  .describe('The label that marks an issue as a milestone card on a board.')
+const laneField = z
+  .string()
+  .min(1)
+  .max(50)
+  .describe(
+    "The Project field whose options are a board's lanes. A Project without it uses Status.",
+  )
+const waitingStatus = z
+  .string()
+  .max(50)
+  .describe(
+    'An issue whose Status on the Project starts with this word waits on the owner. Empty marks none.',
+  )
+const watched = z
+  .array(RepoName)
+  .max(20)
+  .describe(
+    'Repositories to watch. Empty: every repository of the account the token belongs to that was pushed to in the last 14 days, at most 12.',
+  )
+
+/** The portal's settings: which repositories it watches, and the words a board is found by. */
 export const Settings = z.object({
-  repos: z
-    .array(RepoName)
-    .max(20)
-    .describe(
-      'Repositories to watch. Empty: every repository of the account the token belongs to that was pushed to in the last 14 days, at most 12.',
-    ),
+  repos: watched,
+  cardLabel: cardLabel.default('milestone card'),
+  laneField: laneField.default('Lane'),
+  waitingStatus: waitingStatus.default('Needs'),
 })
 export type Settings = z.infer<typeof Settings>
+
+/** A change to the settings: the repositories, and any of the board's words; one left out stays. */
+export const SettingsChange = z.object({
+  repos: watched,
+  cardLabel: cardLabel.optional(),
+  laneField: laneField.optional(),
+  waitingStatus: waitingStatus.optional(),
+})
+export type SettingsChange = z.infer<typeof SettingsChange>
+
+/** The stored token's kind. Only a classic token reaches a board (ADR-0067). */
+export const TokenKind = z.enum(['classic', 'fine-grained', 'unknown'])
+export type TokenKind = z.infer<typeof TokenKind>
+
+/** The scope a classic token needs to read and move a board's cards, and the one for issues. */
+export const BOARD_SCOPE = 'project'
+export const ISSUE_SCOPE = 'repo'
+/** GitHub's new-token page with both scopes ticked and the note filled in: set-up's first step. */
+export const NEW_TOKEN_URL =
+  'https://github.com/settings/tokens/new?scopes=project,repo&description=Silas%20Portals'
 
 /** What the body, the tile and Silas read: the last look at GitHub. */
 export const Snapshot = z.object({
@@ -93,6 +137,13 @@ export const Snapshot = z.object({
   error: z.string().max(200).nullable(),
   /** API calls left this hour, from GitHub's last answer; null before the first. */
   callsLeft: z.int().min(0).nullable(),
+  /**
+   * The stored token's kind, from GitHub's last answer to `GET /user` (ADR-0067): classic when
+   * it sent `X-OAuth-Scopes`, fine-grained when it sent none, unknown before the first look.
+   */
+  tokenKind: TokenKind.default('unknown'),
+  /** A classic token's scopes as GitHub lists them, such as "repo" and "project"; else empty. */
+  scopes: z.array(z.string().max(60)).max(40).default([]),
   settings: Settings,
 })
 export type Snapshot = z.infer<typeof Snapshot>
@@ -123,12 +174,266 @@ export const setSettings = defineAction({
   name: 'github.setSettings',
   label: 'Choose the repositories',
   description:
-    'Sets which repositories the GitHub portal watches; an empty list watches the recently pushed ones. The widget calls it.',
+    'Sets which repositories the GitHub portal watches; an empty list watches the recently pushed ones. It can also set the words a board is found by; one left out stays as it is. The widget calls it.',
   outside: true,
-  input: Settings,
+  input: SettingsChange,
   output: Snapshot,
   mutates: true,
   tool: false,
+})
+
+// ---------------------------------------------------------------------------------------------
+// The board (O38, ADR-0067): every repository that has a board on one of the owner's GitHub
+// Projects. A board's lanes are the options of the Project's lane field; its cards are the
+// issues labelled as milestone cards, in the Project's own order, which is the build order.
+// Titles are GitHub's text, cut to their limit; a body is never here.
+
+/** The most cards a board gives, issues a milestone gives, and boards in all. */
+export const MAX_BOARDS = 30
+export const MAX_CARDS = 200
+export const MAX_ISSUES = 50
+export const TITLE_CHARS = 200
+
+/** One lane of a board: an option of the Project's lane field, in the field's order. */
+export const BoardLane = z.object({
+  /** The option's id on the Project. */
+  id: z.string().min(1).max(100),
+  /** Its name as the board shows it. */
+  name: z.string().max(100),
+  /** The Done lane: read-only, since a milestone gets there by closing. */
+  done: z.boolean(),
+  /** Whether the rail starts it folded (Later and Done). */
+  folded: z.boolean(),
+})
+export type BoardLane = z.infer<typeof BoardLane>
+
+/** One milestone card on a board. */
+export const BoardCard = z.object({
+  /** The card's own issue number in its repository: what a move names it by. */
+  number: z.int().min(1),
+  /** The milestone's short code, such as "O12"; null for a card without one. */
+  code: z.string().max(12).nullable(),
+  /** The milestone's name without its code. */
+  title: z.string().max(TITLE_CHARS),
+  /** The GitHub milestone it stands for; null for the findings card (open bugs with none). */
+  milestone: z.int().min(1).nullable(),
+  /** Its lane's id; null when the card has no lane yet. */
+  lane: z.string().max(100).nullable(),
+  /** Its issues: how many are closed, and how many there are. */
+  closed: z.int().min(0),
+  total: z.int().min(0),
+  /** Whether any of its issues waits on the owner. */
+  waitsOnOwner: z.boolean(),
+  /** When the milestone is due; null without a due date. */
+  dueOn: z.iso.datetime().nullable(),
+})
+export type BoardCard = z.infer<typeof BoardCard>
+
+/** One repository's board. */
+export const Board = z.object({
+  repo: RepoName,
+  /** The lanes in the field's order. */
+  lanes: z.array(BoardLane).max(20),
+  /** The cards in the Project's order (the build order), every lane together. */
+  cards: z.array(BoardCard).max(MAX_CARDS),
+  /** Whether anything on this board waits on the owner. */
+  waitsOnOwner: z.boolean(),
+  /** Why the last read of this board failed, in plain words, or null. */
+  error: z.string().max(200).nullable(),
+})
+export type Board = z.infer<typeof Board>
+
+/**
+ * Whether the stored token can read boards (ADR-0067): `needs-classic` for a fine-grained token,
+ * `needs-project` for a classic one without the project scope, `unknown` before the first look.
+ */
+export const BoardAccess = z.enum(['ready', 'needs-classic', 'needs-project', 'unknown'])
+export type BoardAccess = z.infer<typeof BoardAccess>
+
+/** Every board, as last read. */
+export const Boards = z.object({
+  /** One per repository with a board, in the order the Projects give them. */
+  boards: z.array(Board).max(MAX_BOARDS),
+  access: BoardAccess,
+  /** When the boards were last read; null before the first read. */
+  checkedAt: z.iso.datetime().nullable(),
+  /** Why the last read failed as a whole, in plain words, or null. */
+  error: z.string().max(200).nullable(),
+})
+export type Boards = z.infer<typeof Boards>
+
+/** One of a repository's open milestones: where "Move to" can send an issue. */
+export const MilestoneRef = z.object({
+  number: z.int().min(1),
+  code: z.string().max(12).nullable(),
+  title: z.string().max(TITLE_CHARS),
+})
+export type MilestoneRef = z.infer<typeof MilestoneRef>
+
+/** One issue under a milestone card. */
+export const BoardIssue = z.object({
+  number: z.int().min(1),
+  title: z.string().max(TITLE_CHARS),
+  open: z.boolean(),
+  openedAt: z.iso.datetime(),
+  waitsOnOwner: z.boolean(),
+})
+export type BoardIssue = z.infer<typeof BoardIssue>
+
+/** One repository's board, and with a milestone picked, that milestone's issues. */
+export const BoardView = z.object({
+  repo: RepoName,
+  lanes: z.array(BoardLane).max(20),
+  /** Without a milestone or a card picked: every card in build order. With one: that card alone. */
+  cards: z.array(BoardCard).max(MAX_CARDS),
+  /** The repository's open milestones. */
+  milestones: z.array(MilestoneRef).max(100),
+  /**
+   * With a milestone picked: its issues in the card's order, the open ones first, at most
+   * MAX_ISSUES. Else empty.
+   */
+  issues: z.array(BoardIssue).max(MAX_ISSUES),
+  /** How many issues the picked milestone has open and closed in all; 0 with none picked. */
+  openIssues: z.int().min(0),
+  closedIssues: z.int().min(0),
+})
+export type BoardView = z.infer<typeof BoardView>
+
+/** What a move answers: what moved and where it sits now, in one plain line. */
+export const Moved = z.object({ line: z.string().max(300) })
+export type Moved = z.infer<typeof Moved>
+
+/** The milestone page a card opens on GitHub; the card's own issue for the findings card. */
+export const cardUrl = (repo: string, card: Pick<BoardCard, 'number' | 'milestone'>): string =>
+  card.milestone === null
+    ? `https://github.com/${repo}/issues/${String(card.number)}`
+    : `https://github.com/${repo}/milestone/${String(card.milestone)}`
+
+/** The page an issue opens on GitHub. */
+export const issueUrl = (repo: string, number: number): string =>
+  `https://github.com/${repo}/issues/${String(number)}`
+
+const withDone = z
+  .boolean()
+  .default(false)
+  .describe(
+    'Whether to include the finished milestones in the Done lane. Leave it out unless the owner asks about finished ones.',
+  )
+
+export const boards = defineAction({
+  name: 'github.boards',
+  label: 'Show the boards',
+  description:
+    "Every repository's board as last read from the owner's GitHub Projects: its lanes in order, and in each lane the milestones in build order with their code, name, issues closed and in all, and whether anything waits on the owner. Call it when the owner asks what is next, what is being built, how a milestone is going, or about priorities across repositories. Reads the stored boards: no call to GitHub.",
+  outside: true,
+  input: z.object({ done: withDone }),
+  output: Boards,
+})
+
+export const board = defineAction({
+  name: 'github.board',
+  label: 'Show one board',
+  description:
+    "One repository's board as last read: its lanes, its milestones in build order, and its open milestones. With a milestone or a card, that one's issues instead: number, title, open or closed, and whether each waits on the owner, at most 50, open ones first. Call it for what is next on one repository, or for the issues of one milestone; read the milestone an issue is in before moving that issue. Titles only, never an issue's text.",
+  outside: true,
+  input: z.object({
+    repo: RepoName.describe(
+      'The repository whose board to show, as "<account>/<name>", from github_boards.',
+    ),
+    milestone: z
+      .int()
+      .min(1)
+      .optional()
+      .describe(
+        "A milestone's number on GitHub (a card's `milestone`), to list that milestone's issues. Leave it out for the board itself.",
+      ),
+    card: z
+      .int()
+      .min(1)
+      .optional()
+      .describe(
+        "A card's `number`, to list that card's issues: the way to the findings card, which has no milestone. Give `milestone` or `card`, not both.",
+      ),
+    done: withDone,
+  }),
+  output: BoardView,
+})
+
+export const refreshBoards = defineAction({
+  name: 'github.refreshBoards',
+  label: 'Read the boards again',
+  description:
+    'Reads every board from GitHub again now instead of waiting for the next quarter hour, and returns them. The widget calls it; Silas reads github_boards instead.',
+  outside: true,
+  input: z.object({}),
+  output: Boards,
+  mutates: true,
+  tool: false,
+})
+
+export const moveCard = defineAction({
+  name: 'github.moveCard',
+  label: 'Move a milestone on the board',
+  description:
+    "Moves one milestone card on a repository's board, on GitHub: to another lane, to another place in the build order, or both. Call it when the owner asks to move a milestone up or down, above or below another, or to another lane. Read the board first: every number comes from github_boards or github_board. It never creates, closes or renames anything, and the Done lane takes no moves.",
+  outside: true,
+  // Never from an automation (ADR-0067 decision 4): the owner's press, or Silas behind Run.
+  automatable: false,
+  mutates: true,
+  input: z.object({
+    repo: RepoName.describe('The repository whose board the card is on, as "<account>/<name>".'),
+    card: z
+      .int()
+      .min(1)
+      .describe("The card to move: its `number` from the board, not the milestone's."),
+    lane: z
+      .string()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe(
+        "The lane to move it to, by the lane's name on the board. Leave it out to keep its lane.",
+      ),
+    after: z
+      .int()
+      .min(1)
+      .nullable()
+      .optional()
+      .describe(
+        "The card it should sit right after, by that card's `number`; it must be in the lane the card ends up in. Null puts it first in that lane. To put it above a card, name the card before that one, or null when that one is first. Leave it out to change only the lane.",
+      ),
+  }),
+  output: Moved,
+})
+
+export const moveIssue = defineAction({
+  name: 'github.moveIssue',
+  label: 'Move an issue on the board',
+  description:
+    "Moves one issue on a repository's board, on GitHub: to another open milestone, or to another place among its milestone's issues. Give `milestone` or `after`, not both. Call it when the owner asks to move an issue to another milestone, or up or down within its milestone. Read the issue's milestone with github_board first: the issue must be one that read listed. It never creates, closes or edits an issue.",
+  outside: true,
+  automatable: false,
+  mutates: true,
+  input: z.object({
+    repo: RepoName.describe('The repository the issue is in, as "<account>/<name>".'),
+    issue: z.int().min(1).describe("The issue's number."),
+    milestone: z
+      .int()
+      .min(1)
+      .optional()
+      .describe(
+        "The open milestone to move it to, by the milestone's number on GitHub (a card's `milestone`). Leave it out to keep its milestone.",
+      ),
+    after: z
+      .int()
+      .min(1)
+      .nullable()
+      .optional()
+      .describe(
+        'The issue it should sit right after under its own milestone, by number; null puts it first. Leave it out when moving it to another milestone.',
+      ),
+  }),
+  output: Moved,
 })
 
 /** For the portal's own widget: the whole snapshot after every look. */
@@ -153,6 +458,14 @@ export const pullMerged = defineEvent({
   topic: 'github.pullMerged',
   description: 'Sent once for each pull request seen merged, with its number and the day’s count.',
   payload: z.object({ number: z.int().min(1), today: z.int().min(1), at: z.iso.datetime() }),
+  retain: false,
+})
+
+export const boardsUpdated = defineEvent({
+  topic: 'github.boardsUpdated',
+  description:
+    'Sent after the boards were read or a move was made, with how many boards there are. The body reads the boards again on it.',
+  payload: z.object({ boards: z.int().min(0), at: z.iso.datetime() }),
   retain: false,
 })
 

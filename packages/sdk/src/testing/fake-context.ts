@@ -26,7 +26,7 @@ import {
   type PlaceResult,
   type PluginBrowser,
 } from '../browser.ts'
-import type { JobContext, PluginContext, PluginDb, PluginLogger } from '../context.ts'
+import type { JobContext, PluginContext, PluginDb, PluginLogger, StartedBy } from '../context.ts'
 import { checkPayload, PayloadError } from '../event.ts'
 import { exportPathSegments, type PluginExports } from '../exports.ts'
 import type { ListenerEvent } from '../listener.ts'
@@ -57,6 +57,11 @@ export interface FakeContextOptions {
    */
   estimate?: (estimate: AiEstimate) => number
   signal?: AbortSignal
+  /**
+   * What ctx.startedBy says (ADR-0067): `other` by default, as in a job, so a test of a write
+   * that needs the owner's press or Silas's tool says which it is.
+   */
+  startedBy?: StartedBy
   /** Where ctx.log goes; nowhere by default. A test can collect lines to check what's logged. */
   log?: PluginLogger
   /** The plugin's database (testDb() from "@silas/sdk/testing/db"). None by default. */
@@ -559,6 +564,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   }
   const ctx: PluginContext = {
     log: opts.log ?? { debug: noop, info: noop, warn: noop, error: noop },
+    startedBy: opts.startedBy ?? 'other',
     signal: opts.signal ?? new AbortController().signal,
     now: () => now,
     owner: () => owner,
