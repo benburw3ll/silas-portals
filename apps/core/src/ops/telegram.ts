@@ -32,28 +32,46 @@ export interface TelegramReport {
   offset: number
 }
 
-async function report(config: Config, store: TelegramStore, secrets: SecretStore) {
+/** `secrets` is null on a home with no master key yet: nothing can be stored there (#960). */
+async function report(config: Config, store: TelegramStore, secrets: SecretStore | null) {
   const s = await store.get()
   return {
     mode: s.mode,
     key: config.telegramKey,
-    tokenStored: await secrets.has(TELEGRAM_KEY_SECRETS[config.telegramKey]),
+    tokenStored: secrets !== null && (await secrets.has(TELEGRAM_KEY_SECRETS[config.telegramKey])),
     chatSet: s.chatId !== null,
     offset: s.offset,
   }
 }
 
+const keysOf = (config: Config) =>
+  config.keyProvider === 'file'
+    ? fileProvider(resolvePaths(config.home).devMasterKey)
+    : keyringProvider(config.home)
+
+/** For a command that changes something: makes the home's master key when there is none. */
 function withStores<T>(
   config: Config,
   use: (store: TelegramStore, secrets: SecretStore, db: Db) => Promise<T>,
 ): Promise<T> {
   return withDatabase(config, async (db) => {
-    const paths = resolvePaths(config.home)
-    const keys =
-      config.keyProvider === 'file'
-        ? fileProvider(paths.devMasterKey)
-        : keyringProvider(config.home)
-    const secrets = await SecretStore.open(db, await keys.loadOrCreateKey(), new Scrubber())
+    const key = await keysOf(config).loadOrCreateKey()
+    const secrets = await SecretStore.open(db, key, new Scrubber())
+    return await use(new TelegramStore(db), secrets, db)
+  })
+}
+
+/**
+ * For a read (#960): never writes a master key. A home with none has no secret to read, so
+ * `secrets` is null there, and a mistyped SILAS_HOME leaves nothing behind in the keyring.
+ */
+function withStoresForRead<T>(
+  config: Config,
+  use: (store: TelegramStore, secrets: SecretStore | null, db: Db) => Promise<T>,
+): Promise<T> {
+  return withDatabase(config, async (db) => {
+    const key = await keysOf(config).loadKey()
+    const secrets = key === null ? null : await SecretStore.open(db, key, new Scrubber())
     return await use(new TelegramStore(db), secrets, db)
   })
 }
@@ -70,14 +88,14 @@ export function telegramStatus(
   config: Config,
   opts: { client?: TelegramClient } = {},
 ): Promise<TelegramStatusReport> {
-  return withStores(config, async (store, secrets) => {
+  return withStoresForRead(config, async (store, secrets) => {
     const r = await report(config, store, secrets)
     const probe = await probeCore(resolvePaths(config.home).coreFile)
     const live = probe?.health == null ? null : liveOf(probe.health)
     if (live !== null) return { ...r, live: { from: 'core', ...describeLive(live) } }
     const client =
       opts.client ??
-      (config.telegramClient === 'fake' || !r.tokenStored
+      (config.telegramClient === 'fake' || secrets === null || !r.tokenStored
         ? null
         : createTelegramClient(config, secrets, new Scrubber()))
     if (r.mode !== 'on' || client === null) return { ...r, live: null }

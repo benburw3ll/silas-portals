@@ -8,7 +8,8 @@
 import type { PluginDef } from '@silas/sdk'
 import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
+import { isInside } from './inside.ts'
 import { DEFAULT_HOME_DIR, loadConfig, type Config } from '../config.ts'
 import { startCore } from '../core.ts'
 import { openDatabase } from '../db/client.ts'
@@ -63,8 +64,7 @@ export function canonical(path: string): string {
 
 /** Whether `path` is `root` or inside it, ignoring case (Windows paths). */
 export function within(path: string, root: string): boolean {
-  const rel = relative(canonical(root).toLowerCase(), canonical(path).toLowerCase())
-  return rel === '' || (rel.split(/[\\/]/)[0] !== '..' && !isAbsolute(rel))
+  return isInside(canonical(path).toLowerCase(), canonical(root).toLowerCase())
 }
 
 /** Refuses a home that is, or is inside, the real data home: a dev core never runs there. */

@@ -6,7 +6,8 @@ import { describeStatus, type PluginDef, type PortalStatus } from '@silas/sdk'
 import { existsSync } from 'node:fs'
 import { access, constants, readdir, stat } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
-import { isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
+import { join, resolve, sep, win32 } from 'node:path'
+import { isInside } from './inside.ts'
 import { count } from 'drizzle-orm'
 import { pino } from 'pino'
 import { Budget, formatUsd, nearCap } from '../ai/budget.ts'
@@ -259,9 +260,7 @@ export function syncedFolderOf(
   const full = resolve(home)
   for (const root of [env.OneDrive, env.OneDriveConsumer, env.OneDriveCommercial]) {
     if (root === undefined || root === '') continue
-    const rel = relative(resolve(root), full)
-    // Inside unless it climbs out: a folder named "..x" in the synced one is still inside it.
-    if (rel === '' || (rel.split(/[\\/]/)[0] !== '..' && !isAbsolute(rel))) return root
+    if (isInside(full, root)) return root
   }
   const parts = full.split(/[\\/]+/)
   const at = parts.findIndex((p) => {
