@@ -20,6 +20,7 @@ mod config;
 mod core_api;
 mod core_proc;
 mod finding;
+mod grid;
 mod layout;
 mod legacy_home;
 mod log;
