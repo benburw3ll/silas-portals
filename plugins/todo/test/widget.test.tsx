@@ -341,7 +341,11 @@ describe('the To-do widget at the pane width', () => {
       expect(callsOf(core, 'todo.plan')[1]).toEqual({ id: 't2', day: '2026-03-10' })
     })
     row = await more()
-    fireEvent.click(row.getByRole('button', { name: 'Backlog' }))
+    // The Backlog move has a fill of its own; the day moves beside it stay bare.
+    const toBacklog = row.getByRole('button', { name: 'Backlog' })
+    expect(toBacklog.style.background).toBe('var(--wb-control-bg)')
+    expect(row.getByRole('button', { name: 'Tomorrow' }).style.background).toBe('transparent')
+    fireEvent.click(toBacklog)
     await waitFor(() => {
       expect(callsOf(core, 'todo.plan')[2]).toEqual({ id: 't2', day: null })
     })

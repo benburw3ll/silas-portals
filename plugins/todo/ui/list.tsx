@@ -26,6 +26,7 @@ import { areaColor } from './palette.ts'
 import { useFocusRing } from './panel-shared.tsx'
 import {
   alertLine,
+  backlogMove,
   bar,
   buttons,
   cap,
@@ -455,7 +456,7 @@ function Moves(props: {
         />
         {t.day !== null && (
           <Button
-            style={quiet}
+            style={backlogMove}
             disabled={busy}
             onClick={() => {
               moveTo(null)
