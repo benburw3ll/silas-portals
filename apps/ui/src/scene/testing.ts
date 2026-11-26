@@ -22,6 +22,8 @@ export interface SceneCoreOptions {
   views?: boolean
   /** A line view's value in place of "<id> reading", by id (#749). */
   values?: Record<string, string>
+  /** A ready line's tone in place of neutral, by id. */
+  tones?: Record<string, 'good' | 'warn' | 'bad'>
   /** Portals switched off (#617), listed under `off`. */
   off?: { id: string; name: string; glyph: string }[]
   /** How many of the twenty portals core runs (all), the gate style core answers (none; any is
@@ -55,7 +57,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
 } {
   const { belt = IDS.length, names = {}, views = false, values = {}, off = [], dues = {} } = opts
   const { count = IDS.length, style, slots = 0, failing = [], setup = ['portal-c'] } = opts
-  const { lineViews = {}, railKeys = {} } = opts
+  const { lineViews = {}, railKeys = {}, tones = {} } = opts
   const mock = new MockCore()
   const calls: string[] = []
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -118,7 +120,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
           payload: {
             value: views ? (values[line] ?? `${line} reading`) : '--',
             state: '',
-            tone: 'neutral',
+            tone: tones[line] ?? 'neutral',
           },
         }),
       )

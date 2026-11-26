@@ -126,6 +126,22 @@ fn exe_of(hwnd: HWND) -> String {
     path.rsplit('\\').next().unwrap_or(&path).to_string()
 }
 
+/// Whether `upper` sits above `lower` in the z-order: `lower` is met going down from `upper`.
+/// The walk gives up after more windows than a desktop has, should the order change under it.
+pub fn is_above(upper: Hwnd, lower: Hwnd) -> bool {
+    let mut cur = unsafe { GetWindow(h(upper), GW_HWNDNEXT) };
+    for _ in 0..10_000 {
+        if cur.is_null() {
+            break;
+        }
+        if cur as Hwnd == lower {
+            return true;
+        }
+        cur = unsafe { GetWindow(cur, GW_HWNDNEXT) };
+    }
+    false
+}
+
 /// The visible, on-screen windows below this one in the z-order, as "exe:class" (never titles,
 /// which can hold anything). Windows in `skip` (the other widgets) are left out.
 pub fn visible_below(hwnd: Hwnd, skip: &[Hwnd]) -> Vec<String> {

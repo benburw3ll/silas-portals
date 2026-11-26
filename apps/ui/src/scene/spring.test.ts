@@ -62,13 +62,13 @@ describe('the spring (ADR-0069)', () => {
     expect(easing(20)).not.toBe(long)
   })
 
-  it('gives each side its own easing and the block its delay', () => {
+  it('gives each side its own easing', () => {
     const from = { x: 24, y: 400, width: 880, height: 676 }
     const to = { x: 24, y: 100, width: 1176, height: 976 }
-    const css = transitions(from, to, { ms: 520, delay: 48 })
+    const css = transitions(from, to, { ms: 520 })
     const parts = css.split(/, (?=[a-z]+ \d)/)
     expect(parts.map((p) => p.split(' ')[0])).toEqual(['left', 'top', 'width', 'height'])
-    for (const p of parts) expect(p).toMatch(/^[a-z]+ 520ms linear\(.*\) 48ms$/)
+    for (const p of parts) expect(p).toMatch(/^[a-z]+ 520ms linear\(.*\)$/)
     expect(parts[1]).toContain(easing(300))
     expect(parts[2]).toContain(easing(296))
     expect(parts[0]).toContain(easing(0))
@@ -93,9 +93,9 @@ describe('the spring (ADR-0069)', () => {
     expect(points).toHaveLength(41)
     expect(Math.max(...points)).toBe(1)
     // Shrinking, the size and the place beside it land; growing back, both may go past.
-    const sinks = transitions(grown, pane, { ms: 520, delay: 0 }).split(/, (?=[a-z]+ \d)/)
+    const sinks = transitions(grown, pane, { ms: 520 }).split(/, (?=[a-z]+ \d)/)
     expect(sinks.map((p) => p.includes(LANDING))).toEqual([true, true, true, true])
-    const rises = transitions(pane, grown, { ms: 520, delay: 0 }).split(/, (?=[a-z]+ \d)/)
+    const rises = transitions(pane, grown, { ms: 520 }).split(/, (?=[a-z]+ \d)/)
     expect(rises[1]).toContain(easing(-168))
     expect(rises[3]).toContain(easing(168))
   })
@@ -111,14 +111,14 @@ describe('the spring (ADR-0069)', () => {
       '288px',
       '80px',
     ])
-    moveBlock(el, { x: 24, y: 100, width: 584, height: 80 }, { ms: 520, delay: 24 })
-    expect(el.style.transition).toContain(`top 520ms ${easing(300)} 24ms`)
-    expect(el.style.transition).toContain(`width 520ms ${easing(296)} 24ms`)
+    moveBlock(el, { x: 24, y: 100, width: 584, height: 80 }, { ms: 520 })
+    expect(el.style.transition).toContain(`top 520ms ${easing(300)}`)
+    expect(el.style.transition).toContain(`width 520ms ${easing(296)}`)
     expect(el.style.top).toBe('100px')
     // Shut, it is hidden once the move is over; shown, at once.
-    moveBlock(el, { x: 24, y: 100, width: 584, height: 0 }, { ms: 520, delay: 0 }, true)
+    moveBlock(el, { x: 24, y: 100, width: 584, height: 0 }, { ms: 520 }, true)
     expect(el.style.visibility).toBe('hidden')
-    expect(el.style.transition).toContain('visibility 520ms linear 0ms')
+    expect(el.style.transition).toContain('visibility 520ms linear')
     moveBlock(el, { x: 24, y: 100, width: 584, height: 80 }, null, false)
     expect(el.style.visibility).toBe('visible')
     expect(el.style.transition).toBe('none')

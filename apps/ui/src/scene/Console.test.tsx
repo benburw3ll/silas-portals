@@ -149,38 +149,60 @@ describe('the console (#697)', () => {
     expect(nameOf(nth(list, 20))).toBe('Overview')
   })
 
-  it('shows a value whole or cut between words with the whole on hover, numbers in the number face, and never cuts a name (#749)', async () => {
+  it('keeps every row to one line: a short value at its end, a longer one only on the row’s tooltip, numbers in the number face, and never cuts a name (#749)', async () => {
     const sentence = 'Polished 2 of 5 Zorbulons since breakfast, as last seen.'
-    const word = 'Zorbulonificationalisticexpialidocious'
-    const values = { 'portal-a': sentence, 'portal-b': '182.4 lb', 'portal-d': word }
+    const short = '2 Zorbulons up.'
+    const values = {
+      'portal-a': sentence,
+      'portal-b': '182.4 lb',
+      'portal-d': short,
+      'portal-e': sentence,
+      'portal-f': 'No data yet',
+    }
     const names = { 'portal-a': 'Zorbulon Workshop' }
-    renderConsole({ views: true, values, names, kept: ['portal-a'] })
+    const tones = { 'portal-e': 'bad' } as const
+    renderConsole({ views: true, values, names, tones, kept: ['portal-a'] })
     await waitFor(() => {
       expect(rows()).toHaveLength(21)
     })
     const valueOf = (row: HTMLElement) => row.querySelector('[data-text]')
-    const [a, b, d] = [nth(rows(), 0), nth(rows(), 1), nth(rows(), 3)]
-    // One word over the budget stays whole (never cut inside), with the whole as its title.
-    expect(valueOf(d)?.textContent).toBe(word)
-    expect(valueOf(d)?.getAttribute('title')).toBe(word)
-    // A sentence: the UI face, cut between words to one row's width, the whole as its title,
-    // and only the numbers inside it in the number face.
-    expect(valueOf(a)?.getAttribute('data-text')).toBe('sentence')
-    expect(valueOf(a)?.textContent).toBe('Polished 2 of 5 Zorbulons…')
-    expect(valueOf(a)?.getAttribute('title')).toBe(sentence)
-    expect([...(valueOf(a)?.querySelectorAll('span') ?? [])].map((s) => s.textContent)).toEqual([
+    const row = (name: string) => rows().find((r) => nameOf(r) === name) ?? nth(rows(), 20)
+    await waitFor(() => {
+      expect(valueOf(row('Portal B'))).not.toBeNull()
+      expect(valueOf(row('Portal D'))).not.toBeNull()
+    })
+    const [a, b, d, e, f] = [
+      row('Zorbulon Workshop'),
+      row('Portal B'),
+      row('Portal D'),
+      row('Portal E'),
+      row('Portal F'),
+    ]
+    // A sentence is never drawn on its row: the whole of it is the row's tooltip.
+    expect(a.textContent).toBe('Zorbulon Workshop')
+    expect(a.title).toBe(sentence)
+    // A few words: shown without the full stop, in the UI face, its number in the number face.
+    expect(valueOf(d)?.getAttribute('data-text')).toBe('sentence')
+    expect(valueOf(d)?.textContent).toBe('2 Zorbulons up')
+    expect([...(valueOf(d)?.querySelectorAll('span') ?? [])].map((s) => s.textContent)).toEqual([
       '2',
-      '5',
     ])
-    // A figure: whole, in the number face, no title.
+    expect(d.title).toBe(short)
+    // A figure: whole, in the number face.
     expect(valueOf(b)?.getAttribute('data-text')).toBe('figure')
     expect(valueOf(b)?.textContent).toBe('182.4 lb')
-    expect(valueOf(b)?.hasAttribute('title')).toBe(false)
+    // A sentence from a portal that wants the owner leaves a dot in its tone, named by it.
+    const flag = within(e).getByRole('img', { name: sentence })
+    expect(flag.getAttribute('data-tone')).toBe('bad')
+    expect(flag.textContent).toBe('')
+    // A portal with nothing yet is its name alone.
+    expect(f.textContent).toBe('Portal F')
+    expect(within(f).queryByRole('img')).toBeNull()
     // The name is whole, with the kept mark after it.
     expect(nameOf(a)).toBe('Zorbulon Workshop')
     expect(a.querySelector('span + [role="img"]')).not.toBeNull()
-    // The sheet (jsdom lays nothing out): the name is never cut, the value sits at the right or
-    // takes the row's next line, and no rule sets a fixed width on the row's parts.
+    // The sheet (jsdom lays nothing out): every row is one line of one height, the name is
+    // never cut, and the value takes the room left at the right.
     const css = await readFile(join(import.meta.dirname, 'Console.module.css'), 'utf8')
     const rule = (selector: string) =>
       css
@@ -188,9 +210,8 @@ describe('the console (#697)', () => {
         .find((block) => block.includes(`\n${selector} {`))
         ?.split('{')[1] ?? ''
     expect(rule('.name')).not.toMatch(/text-overflow|overflow|max-width|width/)
-    expect(rule('.row')).toMatch(/flex-wrap: wrap/)
-    expect(rule('.row')).toMatch(/min-height: var\(--row-h\)/)
-    expect(rule('.row')).not.toMatch(/\n\s+height:/)
+    expect(rule('.row')).not.toMatch(/flex-wrap/)
+    expect(rule('.row')).toMatch(/\n\s+height: var\(--row-h\)/)
     expect(rule('.value')).toMatch(/text-align: right/)
     expect(rule('.value')).not.toMatch(/max-width/)
   })

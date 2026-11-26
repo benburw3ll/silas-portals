@@ -8,7 +8,7 @@
 // page reads, writes nothing to core, calls no portal and reads no art slot. A portal's rail key
 // (#1249) keeps the view its body opens on in the window's own storage, which every window shares.
 import { bodyViewKey } from '@silas/sdk'
-import { isFigure, KeepGlyph, LineText, Num, shortenWords } from '@silas/ui'
+import { isFigure, KeepGlyph, LineText, Num } from '@silas/ui'
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import styles from './Console.module.css'
 import { consoleRects } from './console.ts'
@@ -56,30 +56,50 @@ const rowValue = (p: Portal) =>
   p.value ?? (p.state.word === STATE_WORDS.needsSetup ? 'Set up' : p.state.word)
 
 /**
- * The most characters a rail value shows (#749): one row's width in the number face at 11.5 px.
- * A longer value is cut between words with the whole as its title, and a value that doesn't fit
- * beside the name takes the row's next line; the name is never cut.
+ * The longest value a rail row shows: what sits beside a portal's name on the row's one line at
+ * the rail's width. A longer line is a sentence, and a rail of sentences, wrapped under the
+ * names, read as text pushed together (the owner, 2026-11-26): it stays off the row, whose
+ * tooltip says it whole, as the portal's tile and body do.
  */
-const RAIL_VALUE_CHARS = 26
+const RAIL_VALUE_CHARS = 17
 
-/** A row's value: a figure in the number face (`Num`); a sentence in the UI face, its numbers in `Num`. */
-function RowValue({ portal }: { portal: Portal }) {
+/**
+ * What of a row's value the row shows: a count, a figure or a few words, without a sentence's
+ * full stop. Null for a longer line, and for a portal with nothing yet, whose row is its name.
+ */
+function railValue(value: string): string | null {
+  const short = value.replace(/\.$/, '')
+  if (short === '' || short === STATE_WORDS.empty) return null
+  return short.length > RAIL_VALUE_CHARS ? null : short
+}
+
+/**
+ * A row's right end: its short value, a figure in the number face (`Num`), words in the UI face
+ * with their numbers in `Num`. With nothing short to say, a row that wants the owner keeps a dot
+ * in its tone, named by the whole line.
+ */
+function RowEnd({ portal }: { portal: Portal }) {
   const value = rowValue(portal)
-  const figure = isFigure(value)
-  const shown = figure ? value : shortenWords(value, RAIL_VALUE_CHARS)
-  // The whole on hover whenever the row may not show it all: cut, or one word over the budget.
-  const whole = value.length > RAIL_VALUE_CHARS
+  const shown = railValue(value)
+  const { tone } = portal.state
+  if (shown === null) {
+    if (tone !== 'warn' && tone !== 'bad') return null
+    return <span className={styles.flag} data-tone={tone} role="img" aria-label={value} />
+  }
+  const figure = isFigure(shown)
   return (
-    <span
-      className={styles.value}
-      data-tone={portal.state.tone}
-      data-text={figure ? 'figure' : 'sentence'}
-      title={whole ? value : undefined}
-    >
-      {figure ? <Num>{value}</Num> : <LineText text={shown} />}
+    <span className={styles.value} data-tone={tone} data-text={figure ? 'figure' : 'sentence'}>
+      {figure ? <Num>{shown}</Num> : <LineText text={shown} />}
     </span>
   )
 }
+
+/** The Overview row's glyph, four panes, so its name starts where every portal's does. */
+const OverviewGlyph = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true">
+    <path d="M2.5 2.5h4v4h-4zM9.5 2.5h4v4h-4zM2.5 9.5h4v4h-4zM9.5 9.5h4v4h-4z" />
+  </svg>
+)
 
 /**
  * The time now, again each second while the page is visible. The clock and the `T` time are
@@ -167,7 +187,7 @@ export function Console({
         ? null
         : { ...MOTION, seq: local.seq }
       : (rects.motion ?? null)
-  const surface = motion === null || motion.ms <= 0 ? null : { ms: motion.ms, delay: 0 }
+  const surface = motion === null || motion.ms <= 0 ? null : { ms: motion.ms }
   // The console moves as one surface, at once: the panel, and inside it the strip at its top
   // and the rail and the pane under it, which are hidden while it is closed, once it has closed.
   const panel = useBlock<HTMLDivElement>(c.panel, surface)
@@ -293,227 +313,237 @@ export function Console({
       ? (data.portals.find((p) => p.id === rects.focusOpen)?.name ?? '')
       : null
   return (
-    // The panel, never shorter than the strip though the spring takes it past its place; the
-    // tiles and the prompt's outline are fixed to the window, outside its clip.
-    <div
-      ref={panel}
-      className={styles.root}
-      style={{ minHeight: c.strip.height }}
-      data-wb-family="console"
-      data-motion={reduced ? 'off' : 'on'}
-      data-open={open}
-      data-grown={c.grown || undefined}
-    >
-      {/* With no shell (a browser, the e2e) the prompt's window is not there: its place is drawn. */}
-      {rects.console === null && c.prompt !== undefined && (
-        <div className={styles.promptPlace} style={place(c.prompt)} aria-hidden="true" />
-      )}
-      <section ref={strip} className={styles.strip} aria-label="The console">
-        <span className={styles.mark}>
-          <i className={styles.gem} />
-          SILAS
-        </span>
-        <i className={styles.sep} />
-        <span className={styles.chip} data-level={status.level} role="status">
-          <i className={styles.dot} data-pulse={status.level === 'red' && !reduced} />
-          {/* One flex item, so the chip's gap stays between the dot and the words. */}
-          <span>
-            <LineText text={status.chip} />
+    <div className={styles.console} data-wb-family="console">
+      {/* The panel, never shorter than the strip though the spring takes it past its place; the
+          prompt's outline is fixed to the window, outside its clip. */}
+      <div
+        ref={panel}
+        className={styles.root}
+        style={{ minHeight: c.strip.height }}
+        data-motion={reduced ? 'off' : 'on'}
+        data-open={open}
+        data-grown={c.grown || undefined}
+      >
+        {/* With no shell (a browser, the e2e) the prompt's window is not there: its place is drawn. */}
+        {rects.console === null && c.prompt !== undefined && (
+          <div className={styles.promptPlace} style={place(c.prompt)} aria-hidden="true" />
+        )}
+        <section ref={strip} className={styles.strip} aria-label="The console">
+          <span className={styles.mark}>
+            <i className={styles.gem} />
+            SILAS
           </span>
-        </span>
-        {status.portal === null ? (
-          <span className={styles.ticker} title={tickerTitle}>
-            {status.level === 'offline' ? OFFLINE_LINE : ticker}
+          <i className={styles.sep} />
+          <span className={styles.chip} data-level={status.level} role="status">
+            <i className={styles.dot} data-pulse={status.level === 'red' && !reduced} />
+            {/* One flex item, so the chip's gap stays between the dot and the words. */}
+            <span>
+              <LineText text={status.chip} />
+            </span>
           </span>
-        ) : (
+          {status.portal === null ? (
+            <span className={styles.ticker} title={tickerTitle}>
+              {status.level === 'offline' ? OFFLINE_LINE : ticker}
+            </span>
+          ) : (
+            <button
+              type="button"
+              className={styles.ticker}
+              title={tickerTitle}
+              onClick={() => {
+                if (status.portal !== null) void openRow(status.portal.id)
+              }}
+            >
+              {ticker}
+            </button>
+          )}
+          <span className={styles.clock}>
+            <span className={styles.date}>{`${dateText(now)} `}</span>
+            {timeText(now)}
+          </span>
           <button
             type="button"
-            className={styles.ticker}
-            title={tickerTitle}
-            onClick={() => {
-              if (status.portal !== null) void openRow(status.portal.id)
-            }}
+            className={styles.kbd}
+            aria-label="Type in the prompt"
+            title={barHint(data.bar)}
+            onClick={() => void shell.bar?.()}
           >
-            {ticker}
+            &gt;_
           </button>
-        )}
-        <span className={styles.clock}>
-          <span className={styles.date}>{`${dateText(now)} `}</span>
-          {timeText(now)}
-        </span>
-        <button
-          type="button"
-          className={styles.kbd}
-          aria-label="Type in the prompt"
-          title={barHint(data.bar)}
-          onClick={() => void shell.bar?.()}
-        >
-          &gt;_
-        </button>
-        <button
-          ref={controlRef}
-          type="button"
-          className={styles.btn}
-          onClick={onHub}
-          onKeyDown={onHubKey}
-        >
-          Open the hub
-        </button>
-        <button
-          type="button"
-          className={styles.icon}
-          aria-label={open ? 'Close the console' : 'Open the console'}
-          title={open ? 'Close the console' : 'Open the console'}
-          aria-expanded={open}
-          onClick={() => void setOpen(!open)}
-        >
-          <Chevron up={!open} />
-        </button>
-      </section>
-      {c.rail.height > 0 && (
-        <nav
-          ref={railAt}
-          className={styles.rail}
-          aria-label="Portals"
-          aria-hidden={!open || undefined}
-          inert={!open}
-          onKeyDown={onRailKey}
-        >
-          {/* The rows scroll above the foot, which stays inside the panel at the rail's inset. */}
-          <div className={styles.rows} data-rows="">
-            {rail.length === 0 && (
-              <p className={styles.empty}>No portals yet. Switch one on in the hub.</p>
-            )}
-            {rail.map((p) => {
-              // Kept open beside the console (#700): marked, and its click asks for nothing.
-              const kept = data.kept.includes(p.id)
-              const row = (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={styles.row}
-                  data-row={p.id}
-                  data-kept={kept || undefined}
-                  aria-disabled={kept || undefined}
-                  aria-current={rects.focusOpen === p.id || undefined}
-                  onClick={() => {
-                    if (!kept) void openRow(p.id)
-                  }}
-                >
-                  <GlyphIcon name={p.glyph} size={16} />
-                  <span className={styles.name}>{p.name}</span>
-                  {kept && (
-                    <span
-                      className={styles.kept}
-                      role="img"
-                      aria-label="Kept open"
-                      title="Kept open"
-                    >
-                      <KeepGlyph size={11} />
-                    </span>
-                  )}
-                  <RowValue portal={p} />
-                </button>
-              )
-              const { railKey } = p
-              if (railKey === undefined) return row
-              // Its one key (#1249), beside the row and not inside it: a press is its own, never
-              // also the row's click.
-              return (
-                <div key={p.id} className={styles.keyed}>
-                  {row}
+          <button
+            ref={controlRef}
+            type="button"
+            className={styles.btn}
+            onClick={onHub}
+            onKeyDown={onHubKey}
+          >
+            Open the hub
+          </button>
+          <button
+            type="button"
+            className={styles.icon}
+            aria-label={open ? 'Close the console' : 'Open the console'}
+            title={open ? 'Close the console' : 'Open the console'}
+            aria-expanded={open}
+            onClick={() => void setOpen(!open)}
+          >
+            <Chevron up={!open} />
+          </button>
+        </section>
+        {c.rail.height > 0 && (
+          <nav
+            ref={railAt}
+            className={styles.rail}
+            aria-label="Portals"
+            aria-hidden={!open || undefined}
+            inert={!open}
+            onKeyDown={onRailKey}
+          >
+            {/* The rows scroll above the foot, which stays inside the panel at the rail's inset. */}
+            <div className={styles.rows} data-rows="">
+              {rail.length === 0 && (
+                <p className={styles.empty}>No portals yet. Switch one on in the hub.</p>
+              )}
+              {rail.map((p) => {
+                // Kept open beside the console (#700): marked, and its click asks for nothing.
+                const kept = data.kept.includes(p.id)
+                const row = (
                   <button
+                    key={p.id}
                     type="button"
-                    className={styles.key}
-                    data-key-for={p.id}
+                    className={styles.row}
+                    data-row={p.id}
+                    data-kept={kept || undefined}
+                    aria-disabled={kept || undefined}
+                    aria-current={rects.focusOpen === p.id || undefined}
+                    title={rowValue(p) || undefined}
                     onClick={() => {
-                      pressKey(p, railKey.view)
+                      if (!kept) void openRow(p.id)
                     }}
                   >
-                    {railKey.label}
+                    <GlyphIcon name={p.glyph} size={16} />
+                    <span className={styles.name}>{p.name}</span>
+                    {kept && (
+                      <span
+                        className={styles.kept}
+                        role="img"
+                        aria-label="Kept open"
+                        title="Kept open"
+                      >
+                        <KeepGlyph size={11} />
+                      </span>
+                    )}
+                    <RowEnd portal={p} />
                   </button>
-                </div>
-              )
-            })}
-          </div>
-          <button
-            type="button"
-            className={styles.row}
-            data-row=""
-            aria-current={rects.focusOpen === null || undefined}
-            onClick={() => {
-              shell.focus(null)
-            }}
-          >
-            <span className={styles.name}>Overview</span>
-          </button>
-        </nav>
-      )}
-      {/* The pane: the Overview, or under a body's window its loading line until it paints. */}
-      <section
-        ref={paneAt}
-        className={styles.pane}
-        aria-label={
-          rects.focusOpen === null
-            ? 'Overview'
-            : opening === null
-              ? undefined
-              : `Opening ${opening}`
-        }
-        aria-hidden={!open || undefined}
-        inert={!open}
-      >
-        {rects.focusOpen === null && (
-          <>
+                )
+                const { railKey } = p
+                if (railKey === undefined) return row
+                // Its one key (#1249), beside the row and not inside it: a press is its own, never
+                // also the row's click.
+                return (
+                  <div key={p.id} className={styles.keyed}>
+                    {row}
+                    <button
+                      type="button"
+                      className={styles.key}
+                      data-key-for={p.id}
+                      onClick={() => {
+                        pressKey(p, railKey.view)
+                      }}
+                    >
+                      {railKey.label}
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+            <i className={styles.rule} aria-hidden="true" />
+            <button
+              type="button"
+              className={styles.row}
+              data-row=""
+              aria-current={rects.focusOpen === null || undefined}
+              onClick={() => {
+                shell.focus(null)
+              }}
+            >
+              <OverviewGlyph />
+              <span className={styles.name}>Overview</span>
+            </button>
+          </nav>
+        )}
+        {/* The pane: the Overview, or under a body's window its loading line until it paints. */}
+        <section
+          ref={paneAt}
+          className={styles.pane}
+          aria-label={
+            rects.focusOpen === null
+              ? 'Overview'
+              : opening === null
+                ? undefined
+                : `Opening ${opening}`
+          }
+          aria-hidden={!open || undefined}
+          inert={!open}
+        >
+          {rects.focusOpen === null && (
+            <>
+              <header className={styles.paneHead}>
+                <h2>Overview</h2>
+                <p className={styles.num}>
+                  {rail.length} {rail.length === 1 ? 'portal' : 'portals'}
+                </p>
+              </header>
+              <div className={styles.hero} data-level={status.level}>
+                <span className={styles.cap}>States</span>
+                {/* Its counts in the number face, as every number in the console (section 3). */}
+                <h3>
+                  {parts.length === 0 ? (
+                    'Nothing to show yet'
+                  ) : (
+                    <LineText text={parts.join(' · ')} />
+                  )}
+                </h3>
+              </div>
+              <h4 className={styles.cap}>Wants something</h4>
+              {wants.length === 0 && <p className={styles.quiet}>Nothing.</p>}
+              {wants.slice(0, WANTS_SHOWN).map((p) => (
+                <p key={p.id} className={styles.line}>
+                  <b>{p.name}</b>
+                  <span data-tone={p.state.tone}>
+                    <LineText text={p.state.word === '' ? (p.value ?? '') : p.state.word} />
+                  </span>
+                </p>
+              ))}
+              {wants.length > WANTS_SHOWN && (
+                <p className={styles.quiet}>
+                  and <Num>{String(wants.length - WANTS_SHOWN)}</Num> more
+                </p>
+              )}
+              <h4 className={styles.cap}>Next</h4>
+              {next === undefined ? (
+                <p className={styles.quiet}>Nothing due.</p>
+              ) : (
+                <p className={styles.line}>
+                  <b>{next.title}</b>
+                  <span className={styles.num}>{clockTime(next.at)}</span>
+                  {next.state !== '' && <span>{next.state}</span>}
+                </p>
+              )}
+            </>
+          )}
+          {opening !== null && (
             <header className={styles.paneHead}>
-              <h2>Overview</h2>
-              <p className={styles.num}>
-                {rail.length} {rail.length === 1 ? 'portal' : 'portals'}
+              <p className={styles.opening} role="status">
+                {opening === '' ? 'Opening…' : `Opening ${opening}…`}
               </p>
             </header>
-            <div className={styles.hero} data-level={status.level}>
-              <span className={styles.cap}>States</span>
-              {/* Its counts in the number face, as every number in the console (section 3). */}
-              <h3>
-                {parts.length === 0 ? 'Nothing to show yet' : <LineText text={parts.join(' · ')} />}
-              </h3>
-            </div>
-            <h4 className={styles.cap}>Wants something</h4>
-            {wants.length === 0 && <p className={styles.quiet}>Nothing.</p>}
-            {wants.slice(0, WANTS_SHOWN).map((p) => (
-              <p key={p.id} className={styles.line}>
-                <b>{p.name}</b>
-                <span data-tone={p.state.tone}>
-                  <LineText text={p.state.word === '' ? (p.value ?? '') : p.state.word} />
-                </span>
-              </p>
-            ))}
-            {wants.length > WANTS_SHOWN && (
-              <p className={styles.quiet}>
-                and <Num>{String(wants.length - WANTS_SHOWN)}</Num> more
-              </p>
-            )}
-            <h4 className={styles.cap}>Next</h4>
-            {next === undefined ? (
-              <p className={styles.quiet}>Nothing due.</p>
-            ) : (
-              <p className={styles.line}>
-                <b>{next.title}</b>
-                <span className={styles.num}>{clockTime(next.at)}</span>
-                {next.state !== '' && <span>{next.state}</span>}
-              </p>
-            )}
-          </>
-        )}
-        {opening !== null && (
-          <header className={styles.paneHead}>
-            <p className={styles.opening} role="status">
-              {opening === '' ? 'Opening…' : `Opening ${opening}…`}
-            </p>
-          </header>
-        )}
-      </section>
-      {/* A tile opens its portal in the console as its row does (#1072); a kept one has none. */}
+          )}
+        </section>
+      </div>
+      {/* The tiles, outside the panel and under it in the stack (ADR-0070): while the console
+          moves, a tile on its way passes behind it, never over its rows. A tile opens its portal
+          in the console as its row does (#1072); a kept one has none. */}
       <SlotRail
         core={core}
         rects={c.tiles}

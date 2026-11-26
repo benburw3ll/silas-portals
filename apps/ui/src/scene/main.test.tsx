@@ -59,10 +59,10 @@ it('draws the newest change, ignores an older one, and keeps the move a change s
   }
   const moved = (seq: number, ms = 520) => ({
     ...RECTS,
-    motion: { ms, stagger: 24, most: 144, seq },
+    motion: { ms, seq },
   })
   send(moved(5))
-  expect(shown().motion).toEqual({ ms: 520, stagger: 24, most: 144, seq: 5 })
+  expect(shown().motion).toEqual({ ms: 520, seq: 5 })
   // An older change, late: ignored.
   send({ ...moved(4), focusOpen: 'portal-b' })
   expect(shown().focusOpen).toBeNull()

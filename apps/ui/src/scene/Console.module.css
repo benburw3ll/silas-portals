@@ -3,13 +3,15 @@
    outline reaches past them. Only what the family has no name for is set here. */
 
 /* The panel: the page places it and the parts inside it, which it clips, and moves them on the
-   spring (spring.ts, ADR-0069); under reduced motion they are at their places at once. The tiles
-   and the prompt's outline are fixed to the window, so its clip never reaches them. */
+   spring (spring.ts, ADR-0069); under reduced motion they are at their places at once. It sits
+   over the tiles, which are outside it (ADR-0070). The prompt's outline is fixed to the window,
+   so its clip never reaches it. */
 .root {
   --strip-gap: 12px;
-  --row-h: 30px;
+  --row-h: 31px;
   --edge: inset 2px 0 0 var(--wb-tone-info);
 
+  z-index: 1;
   overflow: hidden;
   border: 1px solid var(--wb-window-border);
   border-radius: var(--wb-window-radius);
@@ -22,6 +24,14 @@
 .pane {
   position: absolute;
   box-sizing: border-box;
+  color: var(--wb-text);
+  font: 13px/1.45 var(--wb-font-ui);
+}
+
+/* Round the panel and the tiles, which are outside it: it draws no box (both place themselves)
+   and gives them the console's family, words and colour. */
+.console {
+  display: contents;
   color: var(--wb-text);
   font: 13px/1.45 var(--wb-font-ui);
 }
@@ -251,21 +261,29 @@ button.ticker {
   display: flex;
   flex: 1;
   flex-direction: column;
+  gap: 1px;
   min-height: 0;
   overflow: hidden auto;
 }
 
-/* A row (#749): its value sits at the right when it fits beside the name, else on the row's next
-   line, so the row grows and the name is never cut. */
+/* A hairline over the foot sets the Overview apart from the portals. */
+.rule {
+  flex: none;
+  height: 1px;
+  margin: 0 2px;
+  background: var(--wb-window-border);
+}
+
+/* A row (#749): one line, every row the same height: its glyph, the whole name and, at the right,
+   a short value or a dot. A longer line is never drawn under the name (RAIL_VALUE_CHARS). */
 .row {
   display: flex;
   flex: none;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0 10px;
+  gap: 10px;
   width: 100%;
-  min-height: var(--row-h);
-  padding: 0 8px;
+  height: var(--row-h);
+  padding: 0 8px 0 10px;
   border: 0;
   border-radius: var(--wb-control-radius);
   background: none;
@@ -275,18 +293,33 @@ button.ticker {
   cursor: pointer;
 }
 
+/* A glyph is quieter than its name until its row is the one pointed at or open. */
+.row > svg {
+  flex: none;
+  color: var(--wb-text-muted);
+}
+
+.row:hover > svg,
+.row[aria-current='true'] > svg {
+  color: var(--wb-text);
+}
+
+.row[data-kept]:not([aria-current='true']):hover > svg {
+  color: var(--wb-text-muted);
+}
+
 .row[aria-current='true'] {
   background: var(--wb-control-hover-bg);
   box-shadow: var(--edge);
   color: var(--wb-text);
 }
 
-/* A row with its portal's one key (#1249): the key sits at the row's right end, on its first line,
-   and is shorter than the row, so the row is as tall as without it. */
+/* A row with its portal's one key (#1249): the key sits at the row's right end, shorter than the
+   row, so the row is as tall as without it. */
 .keyed {
   display: flex;
   flex: none;
-  align-items: flex-start;
+  align-items: center;
   gap: 4px;
 }
 
@@ -298,13 +331,13 @@ button.ticker {
 
 .key {
   flex: none;
-  height: 22px;
-  margin: 4px 0 0;
-  padding: 0 8px;
+  height: 21px;
+  margin-right: 2px;
+  padding: 0 7px;
   border: 1px solid var(--wb-window-border);
   border-radius: 5px;
-  background: var(--wb-control-bg);
-  color: var(--wb-text-secondary);
+  background: transparent;
+  color: var(--wb-text-muted);
   font: 500 11px var(--wb-font-ui);
   white-space: nowrap;
   cursor: pointer;
@@ -338,7 +371,7 @@ button.ticker {
   cursor: default;
 }
 
-/* The value, already cut between words to one row's width (RAIL_VALUE_CHARS); a figure adds .num. */
+/* The row's short value, in the room the name leaves; a figure adds .num. */
 .value {
   flex: 1 1 auto;
   min-width: 0;
@@ -348,6 +381,16 @@ button.ticker {
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* In a value's place, when a portal wants the owner and has no few words for why. */
+.flag {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .root [data-tone='warn'] {
@@ -471,8 +514,7 @@ button.ticker {
 
 /* Nothing moves under reduced motion: no pulse, and no part or tile slides (the page sets none). */
 @media (prefers-reduced-motion: reduce) {
-  .root,
-  .root * {
+  .console * {
     animation: none !important;
     transition: none !important;
   }

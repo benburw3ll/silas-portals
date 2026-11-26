@@ -1,8 +1,8 @@
 // The desktop's motion (ADR-0069 decision 5, decision 8): every move the scene page draws (the
-// console's panel, rail and pane, the tiles) runs on one spring for `ms` (520), each block a few
-// milliseconds after the one before it, at most 144 late. The shell runs the same spring on its
-// own clock for the windows it moves (the body in the pane, the kept bodies, a card's window), so
-// both sides pin the same samples in their tests. Under reduced motion, or a jump (`ms` 0),
+// console's panel, rail and pane, the tiles) runs on one spring for `ms` (520), every block
+// starting together (ADR-0070). The shell runs the same spring, frame by frame, for the windows
+// it moves (the body in the pane, the kept bodies, a card's window), so both sides pin the same
+// samples in their tests. Under reduced motion, or a jump (`ms` 0),
 // nothing transitions and every block is at the same end place at once. (Not `motion.ts`: the
 // old looks' check, assets.test.ts, refuses an import of that name.)
 import { useLayoutEffect, useRef, type RefObject } from 'react'
@@ -21,22 +21,15 @@ export const MOST_PAST = 6
 export interface Motion {
   /** How long every move takes, in ms; 0 jumps. */
   ms: number
-  /** How much later each tile starts than the one before it, in ms. */
-  stagger: number
-  /** The latest a tile starts, in ms. */
-  most: number
   /** Grows with every change: an older one than the last applied is ignored. */
   seq: number
 }
 
-/** The shell's values (ADR-0069): 520 ms, 24 ms apart, at most 144 ms late. */
-export const MOTION: Omit<Motion, 'seq'> = { ms: 520, stagger: 24, most: 144 }
+/** The shell's value (ADR-0069): every move takes 520 ms. */
+export const MOTION: Omit<Motion, 'seq'> = { ms: 520 }
 
-/** One block's move: how long, and how late it starts. */
-export interface BlockMotion {
-  ms: number
-  delay: number
-}
+/** One block's move: how long it takes. */
+export type BlockMotion = Pick<Motion, 'ms'>
 
 export interface Box {
   x: number
@@ -108,7 +101,7 @@ const PROPS = { x: 'left', y: 'top', width: 'width', height: 'height' } as const
 const grows = (a: number, b: number) => !Number.isFinite(a) || b >= a
 
 /**
- * A block's transitions from `from` to `to`: each side with its own easing and the block's delay.
+ * A block's transitions from `from` to `to`: each side with its own easing.
  * A width or height that shrinks lands without going past its place (`LANDING`), and so does
  * the left or top beside it: a surface never shrinks below its own least size (ADR-0069,
  * decision 5), and the edge that stays (the console's foot as it sinks) stays, as the shell's
@@ -124,7 +117,7 @@ export function transitions(from: Box, to: Box, motion: BlockMotion): string {
   return SIDES.map((side) => {
     const travel = Number.isFinite(from[side]) ? to[side] - from[side] : 0
     const curve = past[side] ? easing(travel) : LANDING
-    return `${PROPS[side]} ${String(motion.ms)}ms ${curve} ${String(motion.delay)}ms`
+    return `${PROPS[side]} ${String(motion.ms)}ms ${curve}`
   }).join(', ')
 }
 
@@ -159,7 +152,7 @@ export function moveBlock(
     const all = [transitions(drawn(el), to, motion)]
     // Visible all through a move (a discrete step that is visible between its ends).
     if (shut !== undefined) {
-      all.push(`visibility ${String(motion.ms)}ms linear ${String(motion.delay)}ms`)
+      all.push(`visibility ${String(motion.ms)}ms linear`)
     }
     s.transition = all.join(', ')
   }
@@ -215,7 +208,7 @@ export function useBlock<T extends HTMLElement>(
     node.style.opacity = '0'
     node.getBoundingClientRect()
     moveBlock(node, to, motion, shut)
-    node.style.transition += `, opacity ${String(motion.ms)}ms ease-out ${String(motion.delay)}ms`
+    node.style.transition += `, opacity ${String(motion.ms)}ms ease-out`
     node.style.opacity = '1'
   })
   return el

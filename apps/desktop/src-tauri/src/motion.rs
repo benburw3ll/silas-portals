@@ -21,9 +21,13 @@ pub fn reduced_by_windows() -> bool {
 
 /// How long every move takes.
 pub const MOVE_MS: u64 = 520;
-/// Blocks start this far apart in the grid's order, and none starts later than STAGGER_MOST_MS.
-pub const STAGGER_MS: u64 = 24;
-pub const STAGGER_MOST_MS: u64 = 144;
+/// How much later a window whose top rises starts (ADR-0070): the page begins its own move a
+/// frame after the shell says it, and a window ahead of it covers the console's strip.
+pub const RISE_LAG_MS: u64 = 16;
+/// How long the shell's part of a move takes: MOVE_MS and a rising window's late start. Every
+/// block starts together (ADR-0070): started apart, the console's edge ran over the tiles that
+/// had not left yet.
+pub const TOTAL_MS: u64 = MOVE_MS + RISE_LAG_MS;
 /// The most a block goes past its place, in logical px: under the grid's 8 px gutter, so it
 /// never crosses into its neighbour.
 pub const OVERSHOOT_PX: f64 = 6.0;
@@ -103,28 +107,31 @@ pub fn between(from: &LRect, to: &LRect, x: f64) -> LRect {
     }
 }
 
-/// How late the block `order`th in the grid's order starts.
-pub fn delay_ms(order: usize) -> u64 {
-    u64::try_from(order)
-        .unwrap_or(u64::MAX)
-        .saturating_mul(STAGGER_MS)
-        .min(STAGGER_MOST_MS)
-}
-
-/// The share of its move the block `order`th in the grid's order has made `elapsed_ms` after the
-/// move began: 0 until its delay has passed, then the share of MOVE_MS, 1 once it is done.
-pub fn progress(elapsed_ms: u64, order: usize) -> f64 {
-    let delay = delay_ms(order);
-    if elapsed_ms <= delay {
-        return 0.0;
+/// Where a window the shell moves is at `x` of its move (ADR-0070): its top-left where the
+/// spring has it (`between`), at the smaller of its two sizes each way, until the end, when it
+/// takes `to`. So a window is never resized on its way: a web view resized every frame lays its
+/// page out again each time and its picture trails its frame, which made every move choppy. What
+/// it does not cover of a growing or sinking pane is the console's surface, the body's own
+/// colour, so the pane reads as one.
+pub fn riding(from: &LRect, to: &LRect, x: f64) -> LRect {
+    if x >= 1.0 {
+        return *to;
     }
-    ((elapsed_ms - delay) as f64 / MOVE_MS as f64).min(1.0)
+    LRect {
+        width: from.width.min(to.width),
+        height: from.height.min(to.height),
+        ..between(from, to, x)
+    }
 }
 
-/// How long a move of `blocks` blocks takes: the last one's delay and MOVE_MS (MOVE_MS for the
-/// console alone).
-pub fn total_ms(blocks: usize) -> u64 {
-    delay_ms(blocks.saturating_sub(1)) + MOVE_MS
+/// How much later than the move's start the window going from `from` to `to` starts.
+pub fn start_lag(from: &LRect, to: &LRect) -> u64 {
+    if to.y < from.y { RISE_LAG_MS } else { 0 }
+}
+
+/// The share of its move a window has made `elapsed_ms` after it started.
+pub fn progress(elapsed_ms: u64) -> f64 {
+    (elapsed_ms as f64 / MOVE_MS as f64).min(1.0)
 }
 
 #[cfg(test)]
@@ -254,20 +261,50 @@ mod tests {
     }
 
     #[test]
-    fn blocks_start_24_ms_apart_at_most_144_ms_late_and_the_move_ends_with_the_last() {
-        assert_eq!(
-            [0, 1, 2, 6, 7, 1000, usize::MAX].map(delay_ms),
-            [0, 24, 48, 144, 144, 144, 144]
-        );
-        assert_eq!(progress(0, 0), 0.0);
-        assert_eq!(progress(260, 0), 0.5);
-        assert_eq!(progress(520, 0), 1.0);
-        assert_eq!(progress(10_000, 0), 1.0);
-        // The second block waits its 24 ms, then takes the same 520.
-        assert_eq!(progress(24, 1), 0.0);
-        assert_eq!(progress(24 + 260, 1), 0.5);
-        assert_eq!(progress(144 + 519, 20), 519.0 / 520.0);
-        assert_eq!(progress(144 + 520, 20), 1.0);
-        assert_eq!([0, 1, 3, 7, 12].map(total_ms), [520, 520, 568, 664, 664]);
+    fn a_move_ends_after_its_520_ms_and_only_a_rising_window_starts_late() {
+        assert_eq!(progress(0), 0.0);
+        assert_eq!(progress(260), 0.5);
+        assert_eq!(progress(519), 519.0 / 520.0);
+        assert_eq!(progress(520), 1.0);
+        assert_eq!(progress(10_000), 1.0);
+        assert_eq!(TOTAL_MS, 536);
+        // Only a window whose top rises starts late: the console growing, not sinking.
+        let low = LRect {
+            x: 248.0,
+            y: 684.0,
+            width: 655.0,
+            height: 631.0,
+        };
+        let high = LRect { y: 516.0, ..low };
+        assert_eq!(start_lag(&low, &high), RISE_LAG_MS);
+        assert_eq!(start_lag(&high, &low), 0);
+        assert_eq!(start_lag(&low, &low), 0);
+    }
+
+    #[test]
+    fn a_moving_window_keeps_its_smaller_size_inside_the_pane_until_it_lands() {
+        let pane = LRect {
+            x: 248.0,
+            y: 684.0,
+            width: 655.0,
+            height: 631.0,
+        };
+        let grown = LRect {
+            x: 248.0,
+            y: 516.0,
+            width: 951.0,
+            height: 799.0,
+        };
+        for (from, to) in [(pane, grown), (grown, pane)] {
+            for x in samples().filter(|&x| x < 1.0) {
+                let (window, around) = (riding(&from, &to, x), between(&from, &to, x));
+                // One size all the way, the smaller one, at the pane's own top-left, and so
+                // never past the pane the page draws round it.
+                assert_eq!((window.width, window.height), (655.0, 631.0), "{x}");
+                assert_eq!((window.x, window.y), (around.x, around.y), "{x}");
+                assert!(window.width <= around.width && window.height <= around.height);
+            }
+            assert_eq!(riding(&from, &to, 1.0), to);
+        }
     }
 }
