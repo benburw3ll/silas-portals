@@ -727,7 +727,13 @@ export class AssistantActions implements ActionSource {
       // answer, through core's questions (the rule changes' service); one that can't be asked
       // says in the answer that it did not run.
       const rc = deps.ruleChanges
-      const asked = await askHeldInHub(rc?.confirms, held, result.outside === true, rc?.log)
+      const asked = await askHeldInHub(
+        rc?.confirms,
+        held,
+        result.outside === true,
+        rc?.log,
+        result.turn,
+      )
       return 'line' in asked
         ? { ...result, text: `${result.text}\n\n${asked.line}` }
         : { ...result, confirms: [...(result.confirms ?? []), asked.confirm] }

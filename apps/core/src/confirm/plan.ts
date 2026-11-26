@@ -277,6 +277,11 @@ export interface PlanDeps {
   describe?: (action: string, input: unknown) => Promise<string | null>
   /** Core's own held calls, which a Save applies itself (#293, #1054). */
   own?: PlanOwn
+  /**
+   * Told what became of a plan, by its row id (#1200): the turns that joined it keep the answer.
+   * A failure is logged by its name and never stops a Save.
+   */
+  settled?: (plan: number, answer: 'saved' | 'cancel' | 'plan-cancelled') => Promise<void>
 }
 
 /** Several parts' own calls as one: the first part that knows a call answers for it. */
@@ -351,6 +356,16 @@ export class Plans {
     this.#deps = deps
     this.#log = deps.log.child({ component: 'plan' })
     this.#now = deps.now ?? (() => new Date())
+  }
+
+  /** Tells `settled` what became of a plan (#1200); never throws. */
+  async #settle(id: number, answer: 'saved' | 'cancel' | 'plan-cancelled'): Promise<void> {
+    try {
+      await this.#deps.settled?.(id, answer)
+    } catch (err) {
+      // Its name only: a database error can quote the row it was writing.
+      this.#log.warn({ id, error: (err as Error).name }, "could not keep a plan's answer")
+    }
   }
 
   /** A row's payload, when it is a plan's; a row from another build's shape is no plan. */
@@ -614,11 +629,13 @@ export class Plans {
     payload: unknown,
     chat: PlanChat,
     signal: AbortSignal,
+    /** The question's row id, so the turns that joined it keep the Save (#1200). */
+    id?: number,
   ): Promise<{ items: PlanItem[]; results: PlanResult[] } | null> {
     const parsed = Payload.safeParse(payload)
     if (!parsed.success || !sameChat(parsed.data, chat)) return null
     const kept = new Set(parsed.data.calls.filter((c) => c.done !== true).map((c) => c.n))
-    const results = await this.#execute(null, parsed.data, kept, signal)
+    const results = await this.#execute(id ?? null, parsed.data, kept, signal)
     return { items: (await this.#plan(0, '', parsed.data)).items, results }
   }
 
@@ -718,6 +735,7 @@ export class Plans {
     // The owner's Save is their yes to each action that ran, once per action (#515).
     await this.#deps.trust?.answered(ran, 'ok')
     await this.#deps.noted?.({ channel: payload.channel, chat: payload.chat }, 'saved', lines)
+    if (id !== null) await this.#settle(id, 'saved')
     return results
   }
 
@@ -756,6 +774,7 @@ export class Plans {
     await this.#claim(id, 'cancelled')
     this.#log.info({ id }, 'a plan was cancelled')
     await this.#ended(found.payload)
+    await this.#settle(id, 'cancel')
   }
 
   /**
@@ -763,11 +782,17 @@ export class Plans {
    * it came here. Answers whether an item had already run before the list was made, so the door
    * never says nothing ran. A payload that is no plan of `chat` is told to no one.
    */
-  async cancelled(payload: unknown, chat: PlanChat): Promise<{ ranBefore: boolean } | null> {
+  async cancelled(
+    payload: unknown,
+    chat: PlanChat,
+    /** The question's row id (#1200), as for `pressed`. */
+    id?: number,
+  ): Promise<{ ranBefore: boolean } | null> {
     const parsed = Payload.safeParse(payload)
     // Another chat's plan tells neither trust nor that chat's memory anything.
     if (!parsed.success || !sameChat(parsed.data, chat)) return null
     await this.#ended(parsed.data)
+    if (id !== undefined) await this.#settle(id, 'cancel')
     return { ranBefore: parsed.data.calls.some((c) => c.done === true) }
   }
 
@@ -782,6 +807,7 @@ export class Plans {
     if ((await this.#store.claim(found.row.id, 'cancelled', this.#now())) === undefined)
       return false
     this.#log.info({ id: found.row.id }, 'a plan ended with its chat')
+    await this.#settle(found.row.id, 'plan-cancelled')
     await this.#deps.trust?.answered(
       found.payload.calls.filter((c) => c.done !== true && counts(c)).map((c) => c.action),
       'cancel',

@@ -4,7 +4,7 @@
 // /reset forgets chat memory, not this. A tool's input is kept only as a gist (`inputGist`): its
 // keys, numbers, booleans and single words. The words stay in the database and its sealed
 // backups: a log line holds ids and counts only.
-import { and, desc, eq, gte, lt, sql, type SQL } from 'drizzle-orm'
+import { and, desc, eq, gte, isNull, lt, sql, type SQL } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { assistantTurns, type TurnHeldRow, type TurnRunRow } from '../db/schema/core.ts'
 
@@ -59,6 +59,8 @@ export interface TurnQuery {
   chat?: string
   channel?: string
   stop?: string
+  /** Only turns whose held calls got this answer (#1200). */
+  held?: HeldAnswer
   /** At most this many, newest first; 50 unless said. */
   limit?: number
 }
@@ -88,6 +90,7 @@ export class TurnHistory {
     if (q.chat !== undefined) where.push(eq(assistantTurns.chat, q.chat))
     if (q.channel !== undefined) where.push(eq(assistantTurns.channel, q.channel))
     if (q.stop !== undefined) where.push(eq(assistantTurns.stop, q.stop))
+    if (q.held !== undefined) where.push(eq(assistantTurns.heldAnswer, q.held))
     return await this.#db.orm
       .select()
       .from(assistantTurns)
@@ -105,4 +108,41 @@ export class TurnHistory {
       .returning({ id: assistantTurns.id })
     return gone.length
   }
+
+  /**
+   * The owner's Run or Cancel on what a turn held (#1200): a word and a time on its row, the
+   * first answer only. Nothing about the input.
+   */
+  async answered(turn: number, answer: 'run' | 'cancel', at: Date): Promise<void> {
+    await this.#db.orm
+      .update(assistantTurns)
+      .set({ heldAnswer: answer, heldAnswerAt: at.toISOString() })
+      .where(and(eq(assistantTurns.id, turn), isNull(assistantTurns.heldAnswer)))
+  }
+
+  /** What became of a plan (#1200), on every turn whose held calls joined it and has no answer. */
+  async settlePlan(plan: number, answer: PlanAnswer, at: Date): Promise<void> {
+    await this.#db.orm
+      .update(assistantTurns)
+      .set({ heldAnswer: answer, heldAnswerAt: at.toISOString() })
+      .where(and(eq(assistantTurns.plan, plan), isNull(assistantTurns.heldAnswer)))
+  }
+
+  /**
+   * A plan that a turn changed is stored as a new row (ADR-0050): the turns that joined the old
+   * one, still unanswered, now belong to the new one, so a Save of it settles them too.
+   */
+  async movePlan(from: number, to: number): Promise<void> {
+    await this.#db.orm
+      .update(assistantTurns)
+      .set({ plan: to })
+      .where(and(eq(assistantTurns.plan, from), isNull(assistantTurns.heldAnswer)))
+  }
 }
+
+/** What became of a plan a turn's held calls joined: Save, Cancel, or ended with its chat. */
+export type PlanAnswer = 'saved' | 'cancel' | 'plan-cancelled'
+
+/** The answers a turn's held calls can get (#1200). */
+export const HELD_ANSWERS = ['run', 'cancel', 'saved', 'plan-cancelled'] as const
+export type HeldAnswer = (typeof HELD_ANSWERS)[number]

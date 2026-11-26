@@ -3,7 +3,13 @@
 // the owner's words and the answers to the terminal that asked, and nowhere else: no log, no file.
 // `forget` is the one way a turn leaves the record.
 import { pino } from 'pino'
-import { TurnHistory, type TurnQuery, type TurnRow } from '../assistant/turns.ts'
+import {
+  HELD_ANSWERS,
+  TurnHistory,
+  type HeldAnswer,
+  type TurnQuery,
+  type TurnRow,
+} from '../assistant/turns.ts'
 import type { Config } from '../config.ts'
 import { ProfileStore } from '../profile/store.ts'
 import { addDays, clockTime, dayKey, isDayKey } from '../time.ts'
@@ -12,7 +18,7 @@ import { CliError, withDatabase } from './database.ts'
 const silent = pino({ level: 'silent' })
 
 export const TURNS_USAGE =
-  'Usage: assistant turns [--since 7d|<YYYY-MM-DD>] [--chat <id>] [--stop <stop>] [--limit 50] [--json]\n' +
+  'Usage: assistant turns [--since 7d|<YYYY-MM-DD>] [--chat <id>] [--stop <stop>] [--held <answer>] [--limit 50] [--json]\n' +
   '       assistant turns forget --before <YYYY-MM-DD> | --all'
 
 export interface TurnsArgs {
@@ -20,6 +26,8 @@ export interface TurnsArgs {
   since?: string
   chat?: string
   stop?: string
+  /** `run`, `cancel`, `saved` or `plan-cancelled` (#1200). */
+  held?: HeldAnswer
   limit: number
   json: boolean
 }
@@ -43,7 +51,7 @@ function flags(rest: readonly string[], bare: readonly string[]): Map<string, st
 
 export function parseTurnsArgs(rest: readonly string[]): TurnsArgs {
   const f = flags(rest, ['--json'])
-  const known = ['--since', '--chat', '--stop', '--limit', '--json']
+  const known = ['--since', '--chat', '--stop', '--held', '--limit', '--json']
   if ([...f.keys()].some((k) => !known.includes(k))) throw new CliError(TURNS_USAGE)
   const since = f.get('--since')
   if (since !== undefined && !/^\d{1,4}d$/.test(since) && !isDayKey(since)) {
@@ -53,7 +61,12 @@ export function parseTurnsArgs(rest: readonly string[]): TurnsArgs {
   if (!Number.isInteger(limit) || limit < 1 || limit > 10_000) throw new CliError(TURNS_USAGE)
   const chat = f.get('--chat')
   const stop = f.get('--stop')
+  const held = f.get('--held')
+  if (held !== undefined && !(HELD_ANSWERS as readonly string[]).includes(held)) {
+    throw new CliError(TURNS_USAGE)
+  }
   return {
+    ...(held === undefined ? {} : { held: held as HeldAnswer }),
     ...(since === undefined ? {} : { since }),
     ...(chat === undefined ? {} : { chat }),
     ...(stop === undefined ? {} : { stop }),
@@ -88,6 +101,7 @@ export function listTurns(
       ...(args.since === undefined ? {} : { since: sinceDay(args.since, dayKey(now, timeZone)) }),
       ...(args.chat === undefined ? {} : { chat: args.chat }),
       ...(args.stop === undefined ? {} : { stop: args.stop }),
+      ...(args.held === undefined ? {} : { held: args.held }),
     }
     return { turns: await new TurnHistory(db).list(q), timeZone }
   })
@@ -120,7 +134,7 @@ export function formatTurn(t: TurnRow, timeZone: string): string[] {
     `${String(t.rounds)} rounds`,
     `$${t.usd.toFixed(4)}`,
     `${String(t.ms)}ms`,
-    ...(t.held === null ? [] : [`${String(t.held.length)} held`]),
+    ...(t.held === null ? [] : [`${String(t.held.length)} held: ${t.heldAnswer ?? 'waiting'}`]),
     ...marks,
   ]
   const ran = (t.ran ?? []).map((r) =>

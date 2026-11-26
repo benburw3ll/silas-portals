@@ -10,6 +10,8 @@ import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
 import { Assistant } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
+import { heldHandler, heldPayload, registerHeld } from '../src/confirm/held.ts'
+import { Plans } from '../src/confirm/plan.ts'
 import { GIST_CHARS, inputGist, TurnHistory, type NewTurn } from '../src/assistant/turns.ts'
 import { openDatabase, type Db } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
@@ -19,7 +21,7 @@ import { forgetTurns, listTurns, parseForgetArgs, parseTurnsArgs } from '../src/
 import { resolvePaths } from '../src/paths.ts'
 import { silentLogger, testApp, testConfig } from './helpers.ts'
 
-export const lights = definePlugin({
+const lights = definePlugin({
   manifest: defineManifest({
     id: 'lights',
     name: 'Lights',
@@ -55,14 +57,14 @@ export const lights = definePlugin({
 })
 
 let ids = 0
-export const use = (name: string, input: unknown = {}): Anthropic.ToolUseBlock => ({
+const use = (name: string, input: unknown = {}): Anthropic.ToolUseBlock => ({
   type: 'tool_use',
   id: `toolu_${String(++ids)}`,
   name,
   input,
   caller: { type: 'direct' },
 })
-export const script =
+const script =
   (...replies: (FakeReply | Error)[]): FakeResponder =>
   () => {
     const next = replies.shift() ?? { text: 'Done.' }
@@ -71,15 +73,22 @@ export const script =
   }
 
 /** Silas on a fake clock, with the record, or a record of the test's own. */
-export async function silas(
-  respond: FakeResponder,
-  opts: { turns?: (db: Db) => TurnHistory } = {},
-) {
+async function silas(respond: FakeResponder, opts: { turns?: (db: Db) => TurnHistory } = {}) {
   const clock = { ms: Date.UTC(2030, 0, 1, 9, 0) }
   const now = () => new Date(clock.ms)
   const t = await testApp({ plugins: [lights], respond })
   const turns = new TurnHistory(t.db)
-  const assistant = new Assistant({
+  const plans: Plans = new Plans({
+    db: t.db,
+    host: t.host,
+    may: (action) => assistant.may(action),
+    portalName: (id) => id,
+    log: silentLogger(),
+    now,
+    settled: (plan, answer) => turns.settlePlan(plan, answer, now()),
+  })
+  const assistant: Assistant = new Assistant({
+    plans,
     store: t.assistant.store,
     memory: new ChatMemory(t.db),
     turns: opts.turns?.(t.db) ?? turns,
@@ -91,7 +100,7 @@ export async function silas(
   })
   const ask = (channel: 'telegram' | 'hub' | 'desktop', chat: string, text: string, o = {}) =>
     assistant.ask(channel, chat, text, AbortSignal.timeout(10_000), o)
-  return { t, clock, assistant, turns, ask }
+  return { t, clock, assistant, turns, plans, now, ask }
 }
 
 describe('inputGist (#1199)', () => {
@@ -176,6 +185,73 @@ describe('the turns record (#1199)', () => {
     const r = await s.ask('hub', 'hub', 'lights?')
     expect(r.text).toBe('Lights are on.')
     expect(r.turn).toBeUndefined()
+  })
+})
+
+describe("a held change's answer on its turn (#1200)", () => {
+  const off = (room: string) => ({ content: [use('lights_set', { room, on: false })] })
+  const lateBy = (s: Awaited<ReturnType<typeof silas>>) => ({
+    late: { sentAt: new Date(s.clock.ms - 3_600_000) },
+  })
+
+  it("keeps Run on its turn, another turn's Cancel, and runs an older payload with no turn", async () => {
+    const s = await silas(script(off('den'), { text: 'Held.' }, off('hall'), { text: 'Held.' }))
+    const a = await s.ask('telegram', '4242', 'lights off in the den', lateBy(s))
+    const b = await s.ask('telegram', '4242', 'lights off in the hall', lateBy(s))
+    const log = silentLogger()
+    const run = heldHandler({ host: s.t.host, may: () => Promise.resolve('auto'), log, turns: s })
+    const ctx = { chat: 4242, signal: AbortSignal.timeout(5000) }
+    expect(await run(heldPayload(a.held ?? [], a.turn), 'run', ctx)).toContain('✅')
+    // The kinds' Cancel, as core's questions call it.
+    const cancels = new Map<string, (p: unknown) => Promise<unknown>>()
+    registerHeld(
+      {
+        on: (kind, _h, _b, opts) => {
+          const cancelled = opts?.cancelled
+          if (cancelled !== undefined) cancels.set(kind, (p) => cancelled(p, 4242, 1))
+        },
+      },
+      { host: s.t.host, may: () => Promise.resolve('auto'), log, turns: s },
+    )
+    await cancels.get('held')?.(heldPayload(b.held ?? [], b.turn))
+    const answers = async () =>
+      new Map((await s.turns.list()).map((r) => [r.id, r.heldAnswer] as const))
+    expect(await answers()).toEqual(
+      new Map([
+        [b.turn, 'cancel'],
+        [a.turn, 'run'],
+      ]),
+    )
+    // A question asked before turns were kept: it runs as ever, and no row changes.
+    expect(await run(heldPayload(b.held ?? []), 'run', ctx)).toContain('✅')
+    expect((await s.turns.list()).find((r) => r.id === b.turn)?.heldAnswer).toBe('cancel')
+    expect((await s.turns.list({ held: 'cancel' })).map((r) => r.id)).toEqual([b.turn])
+    expect(parseTurnsArgs(['--held', 'cancel'])).toMatchObject({ held: 'cancel' })
+    expect(() => parseTurnsArgs(['--held', 'maybe'])).toThrow(/Usage/)
+  })
+
+  it("saves both turns joined in one plan, and /reset's end marks plan-cancelled", async () => {
+    const s = await silas(
+      script(off('den'), { text: 'On the list.' }, off('hall'), { text: 'Added.' }),
+    )
+    const chat = { channel: 'desktop', chat: 'desk' }
+    const a = await s.ask('desktop', 'desk', 'lights off in the den', { plan: true })
+    const b = await s.ask('desktop', 'desk', 'and the hall lights', { plan: true })
+    const plan = b.plan
+    expect(plan?.items).toHaveLength(2)
+    expect(plan?.id).not.toBe(a.plan?.id)
+    await s.plans.run(plan?.id ?? 0, [1, 2], AbortSignal.timeout(5000), chat)
+    const saved = await s.turns.list()
+    expect(saved.map((r) => [r.id, r.heldAnswer])).toEqual([
+      [b.turn, 'saved'],
+      [a.turn, 'saved'],
+    ])
+
+    const s2 = await silas(script(off('den'), { text: 'On the list.' }))
+    const c = await s2.ask('desktop', 'desk', 'lights off in the den', { plan: true })
+    expect(await s2.plans.end(chat)).toBe(true)
+    const [ended] = await s2.turns.list()
+    expect(ended).toMatchObject({ id: c.turn, heldAnswer: 'plan-cancelled' })
   })
 })
 

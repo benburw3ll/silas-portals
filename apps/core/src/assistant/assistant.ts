@@ -1008,6 +1008,7 @@ export class Assistant {
       )
       plan = added.plan
       full = added.skipped
+      await this.#carryPlan(waiting, plan)
     }
     // A turn that stopped before any tool ran isn't counted or remembered. One that stopped
     // later is, with what ran, so asking again doesn't repeat a write that went through. A
@@ -1139,6 +1140,27 @@ ${result.text}`,
       ms: Math.round(performance.now() - t0),
     })
     return turn === null ? out : { ...out, turn }
+  }
+
+  /**
+   * Keeps the turns that joined the chat's plan with it after this turn changed it (#1200): a
+   * change stores the list as a new row, so they move to it; a plan this turn emptied ended with
+   * no Save. A plan made afresh (the old one went while the turn ran) carries nothing over. Never
+   * throws: a failure logs the error's name.
+   */
+  async #carryPlan(waiting: Plan | null, plan: Plan | null): Promise<void> {
+    if (this.#turns === undefined || waiting === null || plan?.id === waiting.id) return
+    const same = (a: Plan['items'][number], b: Plan['items'][number]) =>
+      a.n === b.n && a.action === b.action && JSON.stringify(a.input) === JSON.stringify(b.input)
+    try {
+      if (plan === null) await this.#turns.settlePlan(waiting.id, 'plan-cancelled', this.#now())
+      else if (waiting.items.some((w) => plan.items.some((i) => same(w, i)))) {
+        await this.#turns.movePlan(waiting.id, plan.id)
+      }
+    } catch (err) {
+      const error = err instanceof Error ? err.name : typeof err
+      this.#log.warn({ plan: waiting.id, error }, "could not carry a plan's turns")
+    }
   }
 
   /**

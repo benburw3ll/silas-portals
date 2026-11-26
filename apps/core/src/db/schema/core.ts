@@ -192,6 +192,12 @@ export const assistantTurns = sqliteTable(
     held: text('held', { mode: 'json' }).$type<TurnHeldRow[]>(),
     /** The plan its held calls joined (ADR-0050), by its row id; null when none. */
     plan: integer('plan'),
+    /**
+     * The owner's answer to what it held (#1200): `run` or `cancel` on its question, `saved` or
+     * `cancel` on its plan, `plan-cancelled` when the plan ended with its chat; null while none.
+     */
+    heldAnswer: text('held_answer', { enum: ['run', 'cancel', 'saved', 'plan-cancelled'] }),
+    heldAnswerAt: text('held_answer_at'),
     searches: integer('searches'),
     usd: real('usd').notNull(),
     ms: integer('ms').notNull(),

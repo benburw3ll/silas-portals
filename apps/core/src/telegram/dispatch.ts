@@ -496,8 +496,8 @@ export class TelegramDispatch {
     if (plans !== null) {
       this.#confirms?.on(
         PLAN_KIND,
-        async (payload, _button, { chat, signal }) => {
-          const ran = await plans.pressed(payload, planChat(chat), signal)
+        async (payload, _button, { chat, signal, id }) => {
+          const ran = await plans.pressed(payload, planChat(chat), signal, id)
           return ran === null
             ? 'That button no longer works.'
             : planSavedText(ran.items, ran.results)
@@ -505,8 +505,8 @@ export class TelegramDispatch {
         PLAN_BUTTONS,
         {
           // A first change that ran before the list is never "nothing ran".
-          cancelled: async (payload, chat) =>
-            (await plans.cancelled(payload, planChat(chat)))?.ranBefore === true
+          cancelled: async (payload, chat, id) =>
+            (await plans.cancelled(payload, planChat(chat), id))?.ranBefore === true
               ? PLAN_CANCELLED_AFTER
               : undefined,
           // Only the chat the plan belongs to may press it: checked before the row is claimed.
@@ -1515,7 +1515,7 @@ export class TelegramDispatch {
         // message doesn't name the change (#306). Else an old message's (#86).
         const marked = held.some((h) => h.outside === true)
         const why = result.outside === true ? 'outside' : marked ? 'memory' : null
-        after.push(await this.#heldQuestion(held, late, why))
+        after.push(await this.#heldQuestion(held, late, why, result.turn))
       }
       // A rule's edit or removal waits for Confirm (#290): its preview, with the buttons.
       for (const c of result.confirms ?? []) after.push(confirmReply(c))
@@ -1609,6 +1609,8 @@ export class TelegramDispatch {
     held: readonly HeldCall[],
     late: Late | null,
     why: 'outside' | 'memory' | null = null,
+    /** The turn that held them (#1200), kept with the question. */
+    turn?: number,
   ): Promise<Reply> {
     const what = 'what would change something'
     const outside = why !== null
@@ -1636,7 +1638,7 @@ export class TelegramDispatch {
         const buttons = confirms.buttons(kind, id, [CANCEL])
         return { text: [...lines, HELD_TOO_LONG].join('\n'), buttons }
       }
-      const buttons = await confirms.ask(kind, heldPayload(held))
+      const buttons = await confirms.ask(kind, heldPayload(held, turn))
       return { text: [...lines, 'Run it now?'].join('\n'), buttons }
     } catch (err) {
       this.#log.error({ err, held: held.length }, 'could not keep held calls for a Run button')

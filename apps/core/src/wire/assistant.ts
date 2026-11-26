@@ -44,6 +44,8 @@ export interface Silas {
   trust: MayTrust
   /** The chats' open plans (ADR-0049, ADR-0050). */
   plans: Plans
+  /** The record of every turn (ADR-0065). */
+  turns: TurnHistory
   assistant: Assistant
 }
 
@@ -210,8 +212,11 @@ export function wireAssistant(
     // The chats' open plans (ADR-0049, ADR-0050): held by a plan turn, changed by talking, run on
     // the owner's Save. One engine for the desktop prompt's chat and each Telegram chat. Made
     // before the assistant, which adds to them; its own calls back reach the assistant later.
+    // Every turn, apart from chat memory (ADR-0065); a plan's answer is kept on its turns (#1200).
+    const turns = new TurnHistory(db)
     const plans = new Plans({
       db,
+      settled: (plan, answer) => turns.settlePlan(plan, answer, new Date()),
       host,
       may: (action) => deps.assistant().may(action),
       portalName: (id) =>
@@ -236,8 +241,7 @@ export function wireAssistant(
       masters,
       daily,
       memory: new ChatMemory(db),
-      // Every turn, apart from chat memory (ADR-0065).
-      turns: new TurnHistory(db),
+      turns,
       plans,
       bus,
       host,
@@ -245,7 +249,7 @@ export function wireAssistant(
       log,
       profile: () => profile.get(),
     })
-    return { trust, plans, assistant }
+    return { trust, plans, assistant, turns }
   }
   return { confirms, proposals, findings, actions, finish }
 }
