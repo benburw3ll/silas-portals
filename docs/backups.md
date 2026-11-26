@@ -4,7 +4,7 @@ Core backs up the whole data home, encrypted, to a folder the owner picks (ADR-0
 
 ## What a backup holds
 
-- **The database,** copied with SQLite's backup API (core keeps writing while it runs; a copy that starts inside one of core's writes tries again a moment later, up to five times in under a second) and checked with `integrity_check`. It holds every portal's data, the settings, the owner profile, the AI ledger, chat memory and the secrets (which stay encrypted with the master key, ADR-0004).
+- **The database,** copied with SQLite's backup API (core keeps writing while it runs; a copy that starts inside one of core's writes tries again a moment later, up to five times in under a second) and checked with `integrity_check`. It holds every portal's data, the settings, the owner profile, the AI ledger, chat memory, the record of every Silas turn (ADR-0065: the words and answers, about 1 KB a turn, kept until `cli assistant turns forget`) and the secrets (which stay encrypted with the master key, ADR-0004).
 - **The portals' files** (`blobs\`, ADR-0016): photos and clips.
 - **Not:** logs, `core.json`, `claude-limits.json`, the dev key file, and the rows that name places on this machine (the backup folder and the export folders). Those rows are removed from the copy before it is sealed, so no snapshot carries them. Job errors in the copy are blanked too, since one may quote a path.
 

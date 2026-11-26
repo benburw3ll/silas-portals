@@ -71,6 +71,7 @@ import {
 } from './select.ts'
 import type { AssistantSettings } from './settings.ts'
 import type { AssistantStore } from './store.ts'
+import { inputGist, type NewTurn, type TurnHistory } from './turns.ts'
 
 /**
  * How a prompt's tools go (ADR-0058), as counts and portal ids: for the turn's log line and the
@@ -155,6 +156,8 @@ export interface AskResult extends TurnResult {
    * it as Silas's own clean answer.
    */
   afterOutside?: true
+  /** The turn's row in the turns' record (ADR-0065); absent when none was kept. */
+  turn?: number
 }
 
 /**
@@ -227,6 +230,8 @@ export interface AssistantDeps {
    */
   daily?: DailySummary
   memory: ChatMemory
+  /** The record of every turn (ADR-0065); without it no turn is kept. */
+  turns?: TurnHistory
   /** The chats' open plans (ADR-0050); without them a plan turn's held calls are only returned. */
   plans?: PlanBook
   host: PluginHost
@@ -293,6 +298,7 @@ export class Assistant {
   /** The desktop prompt's running turn (#1070): its tools' portals' names, and nothing else. */
   readonly planTurn = new TurnWatch()
   readonly #memory: ChatMemory
+  readonly #turns: TurnHistory | undefined
   readonly #host: PluginHost
   readonly #ai: AiService
   readonly #log: Logger
@@ -309,6 +315,7 @@ export class Assistant {
     this.#plans = deps.plans
     this.store = deps.store
     this.#memory = deps.memory
+    this.#turns = deps.turns
     this.#host = deps.host
     this.#ai = deps.ai
     this.#log = deps.log.child({ component: 'assistant' })
@@ -734,9 +741,20 @@ export class Assistant {
     const profile = this.#profile()
     const at = this.#now()
     const day = dayKey(at, profile.timeZone)
+    const t0 = performance.now()
+    /** What every row of this turn's record starts with (ADR-0065). */
+    const kept = {
+      channel,
+      chat,
+      startedAt: at.toISOString(),
+      day,
+      asked: text,
+      started: opts.started === true,
+      late: opts.late !== undefined,
+    }
     const cap = settings.limits.asksPerDay
     if ((await this.#memory.asked(day)) >= cap) {
-      return {
+      const limited: AskResult = {
         text: `Daily limit of ${String(cap)} questions reached. Resets at midnight.`,
         tools: [],
         rounds: 0,
@@ -749,8 +767,20 @@ export class Assistant {
         allPortals: false,
         portalReason: null,
       }
+      const turn = await this.#keepTurn({
+        ...kept,
+        answer: limited.text,
+        stop: limited.stop,
+        outside: opts.outside === true,
+        afterOutside: false,
+        portals: [],
+        models: [],
+        rounds: 0,
+        usd: 0,
+        ms: Math.round(performance.now() - t0),
+      })
+      return turn === null ? limited : { ...limited, turn }
     }
-    const t0 = performance.now()
     const turns = settings.limits.memoryTurns
     // Each portal's state, once per message (#206): from memory when it is fresh.
     const statuses = await this.portals.all()
@@ -903,11 +933,37 @@ export class Assistant {
           ? new Map([[PLAN_EDIT_ACTION, (i: unknown) => book.edit(planChat, i as PlanEdit)]])
           : null,
     }
-    let result = await runTurn(deps, { ...input, model: route.model })
+    /** The models each try ran on, in order (ADR-0065). */
+    const models: AiModel[] = [route.model]
+    const facts = {
+      ...kept,
+      afterOutside,
+      portals: picked.all ? null : [...picked.ids],
+      picked: picked.reason,
+      route: route.reason,
+    }
+    let result: TurnResult
+    try {
+      result = await runTurn(deps, { ...input, model: route.model })
+    } catch (err) {
+      // An AI error before any tool ran (loop.ts): kept with no answer, then thrown as ever.
+      await this.#keepTurn({
+        ...facts,
+        answer: null,
+        stop: 'error',
+        outside: opts.outside === true || opts.image !== undefined,
+        models,
+        rounds: 0,
+        usd: picked.usd,
+        ms: Math.round(performance.now() - t0),
+      })
+      throw err
+    }
     // Kept though a retry's answer replaces this one: the first try's reads are part of the turn.
     const firstOutside = result.outside === true
     let answered: Route = route
     if (!signal.aborted && !sent.photo && shouldRetry(route, result, settings)) {
+      models.push(settings.model.escalation)
       // Once more on the escalation model, from the same history without the chat model's
       // blocks. It is a second call reserved against the caps like any other; if it can't run
       // or stops before doing anything, the first answer stands.
@@ -1023,7 +1079,7 @@ export class Assistant {
       result = { ...result, text: `${result.text}\n\n${leftOutLine(left)}` }
     }
     if (full > 0) result = { ...result, text: `${result.text}\n\n${fullLine(full)}` }
-    return {
+    const out: AskResult = {
       ...result,
       ...(left.length === 0 ? {} : { leftOut: left }),
       ...(afterOutside || firstOutside ? { afterOutside: true as const } : {}),
@@ -1048,6 +1104,56 @@ ${result.text}`,
       portals: picked.ids,
       allPortals: picked.all,
       portalReason: picked.reason,
+    }
+    // After core's own lines, so the record keeps what the owner was sent (ADR-0065).
+    const held = result.held ?? []
+    const turn = await this.#keepTurn({
+      ...facts,
+      answer: out.text,
+      stop: result.stop,
+      outside: firstOutside || result.outside === true,
+      deferred: counts.how === null ? null : counts.deferredPortals,
+      notAttached: missing.length === 0 ? null : missing.map((p) => p.id),
+      models,
+      rounds: result.rounds,
+      ran:
+        result.ran.length === 0
+          ? null
+          : result.ran.map((r) => ({
+              tool: r.tool,
+              writes: r.writes,
+              outcome: r.outcome,
+              gist: r.gist ?? '',
+            })),
+      held:
+        held.length === 0
+          ? null
+          : held.map((h) => ({
+              tool: h.tool,
+              gist: inputGist(h.input),
+              ...(h.outside === true ? { outside: true as const } : {}),
+            })),
+      plan: held.length > 0 && plan !== undefined && plan !== null ? plan.id : null,
+      searches: result.searches ?? null,
+      usd: result.usd,
+      ms: Math.round(performance.now() - t0),
+    })
+    return turn === null ? out : { ...out, turn }
+  }
+
+  /**
+   * Keeps a turn in the record (ADR-0065), and answers its id; null without the record or when
+   * the write failed. A failure logs the error's name only and never changes the answer.
+   */
+  async #keepTurn(turn: Omit<NewTurn, 'at'>): Promise<number | null> {
+    if (this.#turns === undefined) return null
+    try {
+      return await this.#turns.keep({ ...turn, at: this.#now().toISOString() })
+    } catch (err) {
+      // The error's name only: a database error can quote the row it was writing.
+      const error = err instanceof Error ? err.name : typeof err
+      this.#log.warn({ channel: turn.channel, error }, 'could not keep a turn')
+      return null
     }
   }
 

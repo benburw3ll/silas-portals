@@ -27,6 +27,7 @@ import {
 import { automationsCommand } from './ops/automations.ts'
 import { quietCommand } from './ops/coach.ts'
 import { exportFindings, formatFinding, listFindings } from './ops/findings.ts'
+import { forgetTurns, formatTurn, listTurns, parseForgetArgs, parseTurnsArgs } from './ops/turns.ts'
 import { formatMaster, listMasters, setMaster, showMaster } from './ops/masters.ts'
 import {
   formatNudge,
@@ -174,6 +175,12 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   assistant tools                      Each portal's tools for Silas (count and characters),
                                        largest first, then the every-portal total against its
                                        budget (ADR-0058). Reads the code only: no core, no AI.
+  assistant turns [--since 7d|<day>] [--chat <id>] [--stop <stop>] [--limit 50] [--json]
+                                       Every Silas turn kept (ADR-0065), newest first: a header
+                                       line, the words, the answer and what ran. Read-only.
+  assistant turns forget --before <day> | --all
+                                       Delete the turns of the days before <day>, or every one,
+                                       and print how many. Chat memory stays.
   browser link | unlink | status       Link this home to the owner's own browser (Chrome and Edge,
                                        ADR-0051), so a portal can read the signed-in pages it
                                        declares; unlink removes the keys, files and token again.
@@ -575,6 +582,21 @@ async function run(args: readonly string[]): Promise<number> {
           `${String(r.already)}, core's own ${String(r.core)}, unreadable ${String(r.unreadable)}`,
       )
     }
+    return 0
+  }
+
+  if (command === 'assistant' && sub === 'turns' && rest[0] === 'forget') {
+    const n = await forgetTurns(config, parseForgetArgs(rest.slice(1)))
+    console.log(`Forgot ${String(n)} ${n === 1 ? 'turn' : 'turns'}.`)
+    return 0
+  }
+
+  if (command === 'assistant' && sub === 'turns') {
+    const args = parseTurnsArgs(rest)
+    const { turns, timeZone } = await listTurns(config, args)
+    if (args.json) console.log(JSON.stringify(turns, null, 2))
+    else if (turns.length === 0) console.log('No turns kept yet.')
+    else console.log(turns.map((t) => formatTurn(t, timeZone).join('\n')).join('\n\n'))
     return 0
   }
 

@@ -1,0 +1,249 @@
+// The turns' record (ADR-0065, #1199): every turn kept apart from chat memory, with the fake AI
+// client, a fake clock and a synthetic lights portal only.
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import type Anthropic from '@anthropic-ai/sdk'
+import { defineAction, defineManifest, definePlugin, implement } from '@silas/sdk'
+import { afterEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
+import { Assistant } from '../src/assistant/assistant.ts'
+import { ChatMemory } from '../src/assistant/memory.ts'
+import { GIST_CHARS, inputGist, TurnHistory, type NewTurn } from '../src/assistant/turns.ts'
+import { openDatabase, type Db } from '../src/db/client.ts'
+import { migrate } from '../src/db/migrate.ts'
+import { assistantMessages } from '../src/db/schema/core.ts'
+import { CORE_MIGRATIONS } from '../src/db/sources.ts'
+import { forgetTurns, listTurns, parseForgetArgs, parseTurnsArgs } from '../src/ops/turns.ts'
+import { resolvePaths } from '../src/paths.ts'
+import { silentLogger, testApp, testConfig } from './helpers.ts'
+
+export const lights = definePlugin({
+  manifest: defineManifest({
+    id: 'lights',
+    name: 'Lights',
+    version: '0.1.0',
+    description: 'Room lights.',
+    apiVersion: 1,
+  }),
+  actions: [
+    implement(
+      defineAction({
+        name: 'lights.status',
+        description: 'Which rooms are on.',
+        input: z.object({ room: z.string().optional() }),
+        output: z.object({ on: z.array(z.string()) }),
+      }),
+      () => ({ on: ['den'] }),
+    ),
+    implement(
+      defineAction({
+        name: 'lights.set',
+        label: 'Switch a room',
+        description: 'Turns a room on or off.',
+        input: z.object({ room: z.string(), on: z.boolean() }),
+        output: z.object({ ok: z.boolean() }),
+        mutates: true,
+      }),
+      (input) => {
+        if (input.room === 'attic') throw new Error('the attic has no lights')
+        return { ok: true }
+      },
+    ),
+  ],
+})
+
+let ids = 0
+export const use = (name: string, input: unknown = {}): Anthropic.ToolUseBlock => ({
+  type: 'tool_use',
+  id: `toolu_${String(++ids)}`,
+  name,
+  input,
+  caller: { type: 'direct' },
+})
+export const script =
+  (...replies: (FakeReply | Error)[]): FakeResponder =>
+  () => {
+    const next = replies.shift() ?? { text: 'Done.' }
+    if (next instanceof Error) throw next
+    return next
+  }
+
+/** Silas on a fake clock, with the record, or a record of the test's own. */
+export async function silas(
+  respond: FakeResponder,
+  opts: { turns?: (db: Db) => TurnHistory } = {},
+) {
+  const clock = { ms: Date.UTC(2030, 0, 1, 9, 0) }
+  const now = () => new Date(clock.ms)
+  const t = await testApp({ plugins: [lights], respond })
+  const turns = new TurnHistory(t.db)
+  const assistant = new Assistant({
+    store: t.assistant.store,
+    memory: new ChatMemory(t.db),
+    turns: opts.turns?.(t.db) ?? turns,
+    host: t.host,
+    ai: t.ai,
+    log: silentLogger(),
+    profile: () => t.profile.get(),
+    now,
+  })
+  const ask = (channel: 'telegram' | 'hub' | 'desktop', chat: string, text: string, o = {}) =>
+    assistant.ask(channel, chat, text, AbortSignal.timeout(10_000), o)
+  return { t, clock, assistant, turns, ask }
+}
+
+describe('inputGist (#1199)', () => {
+  it('keeps keys, numbers, booleans and single words, writes … for text, and stays short', () => {
+    expect(inputGist({ room: 'den', on: true, level: 40, at: '07:30' })).toBe(
+      'room=den on=true level=40 at=07:30',
+    )
+    expect(inputGist({ note: 'Zorbulon ate the moon', items: [1, 2, 3], deep: { a: 1 } })).toBe(
+      'note=… items=[3] deep=…',
+    )
+    expect(inputGist({ word: 'x'.repeat(25), mail: 'a@example.com' })).toBe('word=… mail=…')
+    const long = inputGist(Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`key${i}`, i])))
+    expect(long.length).toBeLessThanOrEqual(GIST_CHARS)
+    expect(long.endsWith(' …')).toBe(true)
+  })
+})
+
+describe('the turns record (#1199)', () => {
+  it('keeps every turn on two channels, with what was said, sent and run, past memoryTurns', async () => {
+    const s = await silas(
+      script(
+        { content: [use('lights_status', { room: 'den' })] },
+        { text: 'The den lights are on.' },
+        // A late message holds its write (#86), and its answer starts with core's line.
+        { content: [use('lights_set', { room: 'den', on: false })] },
+        { text: 'That is waiting for your Run.' },
+        { text: 'Lights are fine.' },
+      ),
+    )
+    await s.t.assistant.store.update({ limits: { memoryTurns: 1 } })
+    const first = await s.ask('hub', 'hub', 'are the lights on in the den')
+    s.clock.ms += 60_000
+    const late = await s.ask('telegram', '4242', 'turn the lights off', {
+      late: { sentAt: new Date(s.clock.ms - 3 * 3_600_000) },
+    })
+    s.clock.ms += 60_000
+    await s.ask('telegram', '4242', 'lights still fine?')
+    const rows = await s.turns.list()
+    expect(rows.map((r) => [r.channel, r.chat, r.asked])).toEqual([
+      ['telegram', '4242', 'lights still fine?'],
+      ['telegram', '4242', 'turn the lights off'],
+      ['hub', 'hub', 'are the lights on in the den'],
+    ])
+    const [, held, read] = rows
+    expect(first.turn).toBe(read?.id)
+    expect(late.turn).toBe(held?.id)
+    expect(read).toMatchObject({
+      answer: 'The den lights are on.',
+      stop: 'answered',
+      portals: ['lights'],
+      ran: [{ tool: 'lights_status', writes: false, outcome: 'done', gist: 'room=den' }],
+      held: null,
+      rounds: 2,
+      day: '2030-01-01',
+    })
+    expect(read?.models).toHaveLength(1)
+    expect(read?.usd).toBeGreaterThan(0)
+    // The answer as sent: core's late line first.
+    expect(held?.answer).toBe(late.text)
+    expect(held?.answer).not.toBe('That is waiting for your Run.')
+    expect(held).toMatchObject({
+      late: true,
+      ran: null,
+      held: [{ tool: 'lights_set', gist: 'room=den on=false' }],
+    })
+    // Chat memory kept one turn of the chat; the record kept all of them.
+    expect(await s.t.db.orm.select().from(assistantMessages)).toHaveLength(4)
+  })
+
+  it('keeps a turn that threw before a tool ran with stop error, and rethrows', async () => {
+    const s = await silas(script(new Error('zorbulon is down')))
+    await expect(s.ask('hub', 'hub', 'lights?')).rejects.toThrow('zorbulon is down')
+    const [row] = await s.turns.list()
+    expect(row).toMatchObject({ asked: 'lights?', answer: null, stop: 'error', ran: null })
+  })
+
+  it('leaves the answer unchanged when the record cannot be written', async () => {
+    const broken = {
+      keep: () => Promise.reject(new Error('disk full')),
+    } as unknown as TurnHistory
+    const s = await silas(script({ text: 'Lights are on.' }), { turns: () => broken })
+    const r = await s.ask('hub', 'hub', 'lights?')
+    expect(r.text).toBe('Lights are on.')
+    expect(r.turn).toBeUndefined()
+  })
+})
+
+describe('cli assistant turns (#1199)', () => {
+  let root = ''
+  afterEach(async () => {
+    if (root !== '') await rm(root, { recursive: true, force: true })
+    root = ''
+  })
+
+  const row = (over: Partial<NewTurn>): NewTurn => ({
+    channel: 'telegram',
+    chat: '4242',
+    startedAt: '2030-01-01T09:00:00.000Z',
+    at: '2030-01-01T09:00:01.000Z',
+    day: '2030-01-01',
+    asked: 'Zorbulon?',
+    answer: 'Example answer.',
+    stop: 'answered',
+    started: false,
+    late: false,
+    outside: false,
+    afterOutside: false,
+    models: ['claude-sonnet-5-5'],
+    rounds: 1,
+    usd: 0.01,
+    ms: 900,
+    ...over,
+  })
+
+  it('lists by --since, --chat and --json, and forget --before keeps newer turns and memory', async () => {
+    root = await mkdtemp(join(tmpdir(), 'silas-turns-'))
+    const config = testConfig(join(root, 'home'))
+    const paths = resolvePaths(config.home)
+    await mkdir(dirname(paths.db), { recursive: true })
+    const db = openDatabase(paths.db)
+    try {
+      await migrate(db.sqlite, [CORE_MIGRATIONS])
+      const turns = new TurnHistory(db)
+      await turns.keep(row({ day: '2030-01-01', asked: 'old one' }))
+      await turns.keep(row({ day: '2030-01-05', asked: 'new one' }))
+      await turns.keep(row({ day: '2030-01-05', chat: '9', asked: 'other chat' }))
+      await new ChatMemory(db).remember('telegram', '4242', 'Zorbulon?', 'Example.', 6, new Date())
+    } finally {
+      db.close()
+    }
+    const args = parseTurnsArgs(['--since', '2030-01-02', '--chat', '4242', '--json'])
+    expect(args).toMatchObject({ since: '2030-01-02', chat: '4242', json: true, limit: 50 })
+    const { turns } = await listTurns(config, args)
+    expect(turns.map((t) => t.asked)).toEqual(['new one'])
+    const week = await listTurns(
+      config,
+      parseTurnsArgs(['--since', '7d']),
+      new Date('2030-01-10T12:00:00Z'),
+    )
+    expect(week.turns.map((t) => t.asked)).toEqual(['other chat', 'new one'])
+    expect(() => parseTurnsArgs(['--since', 'soon'])).toThrow(/Usage/)
+    expect(() => parseForgetArgs([])).toThrow(/Usage/)
+
+    expect(await forgetTurns(config, parseForgetArgs(['--before', '2030-01-05']))).toBe(1)
+    const left = await listTurns(config, parseTurnsArgs([]))
+    expect(left.turns.map((t) => t.asked)).toEqual(['other chat', 'new one'])
+    const again = openDatabase(paths.db)
+    try {
+      expect(await again.orm.select().from(assistantMessages)).toHaveLength(2)
+    } finally {
+      again.close()
+    }
+    expect(await forgetTurns(config, parseForgetArgs(['--all']))).toBe(2)
+  })
+})

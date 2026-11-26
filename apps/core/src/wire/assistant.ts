@@ -15,6 +15,7 @@ import { desktopPlanHooks, desktopTools } from '../assistant/desktop.ts'
 import { ChatMemory } from '../assistant/memory.ts'
 import { ASSISTANT_PLUGIN, AUTOMATIONS_ACTION, RULES_ACTION } from '../assistant/prompt.ts'
 import { registerRuleChange, rulePlanHooks } from '../assistant/rule-change.ts'
+import { TurnHistory } from '../assistant/turns.ts'
 import type { AutomationEngine } from '../automations/engine.ts'
 import { CatalogService } from '../catalog/service.ts'
 import { MayTrust, type TrustChecks } from '../coach/trust.ts'
@@ -235,6 +236,8 @@ export function wireAssistant(
       masters,
       daily,
       memory: new ChatMemory(db),
+      // Every turn, apart from chat memory (ADR-0065).
+      turns: new TurnHistory(db),
       plans,
       bus,
       host,

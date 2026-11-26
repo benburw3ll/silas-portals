@@ -58,6 +58,7 @@ import {
 } from './prompt.ts'
 import type { AssistantSettings } from './settings.ts'
 import { resultText, toolError, type ToolError } from './tool-result.ts'
+import { inputGist } from './turns.ts'
 
 export { MAX_RESULT_CHARS } from './tool-result.ts'
 
@@ -99,6 +100,8 @@ export interface ToolRun {
    * write may have gone through.
    */
   outcome: 'done' | 'failed' | 'unsure'
+  /** The input's gist for the turns' record (ADR-0065, turns.ts `inputGist`); never the prompt's. */
+  gist?: string
 }
 
 /**
@@ -662,6 +665,7 @@ export async function runTurn(
         label: tool.label,
         writes: !reads,
         outcome: 'unsure',
+        gist: inputGist(call.input),
       }
       ran.push(run)
       // Not the turn's signal: cancelling the turn must not stop a write halfway. The action
