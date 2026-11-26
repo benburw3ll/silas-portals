@@ -1,5 +1,5 @@
 // The nudge engine (#145, ADR-0033) on a fake clock: the default ladder, the lock ladder and
-// every way it ends, the owed unlock, a restart, the buttons, quiet hours, the budget, a dodge and
+// every way it ends, the owed unlock, a restart, the buttons, any hour, the budget, a dodge and
 // the events. The lights are the example's stand-ins (plugins/example/server/lights.ts), never a
 // real portal. Synthetic portals, rooms and times only.
 import {
@@ -40,6 +40,9 @@ const stretch: MasterNudge = {
   description: 'A stretch by its time.',
   text: 'Time to **stretch**.',
   startAt: { want: 'stretchBy' },
+  // Deprecated and ignored (ADR-0066): it still runs inside them, as the 23:30 test shows.
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- the old field still loads (ADR-0066)
+  quietHours: { from: '23:00', to: '06:00' },
 }
 const tidy: MasterNudge = {
   name: 'zorbulon.tidy',
@@ -49,6 +52,19 @@ const tidy: MasterNudge = {
   startAt: { want: 'tidyBy' },
   window: 60,
   ladder: [{ kind: 'lock', afterMinutes: 0 }],
+}
+/** A lock that comes 40 minutes in, inside a 60-minute window. */
+const wind: MasterNudge = {
+  name: 'zorbulon.wind',
+  title: 'Wind down',
+  description: 'A message, then a lock.',
+  text: 'Time to wind down.',
+  startAt: { want: 'tidyBy' },
+  window: 60,
+  ladder: [
+    { kind: 'message', afterMinutes: 0 },
+    { kind: 'lock', afterMinutes: 40 },
+  ],
 }
 const zorbulon = definePlugin({
   manifest: defineManifest({
@@ -62,7 +78,7 @@ const zorbulon = definePlugin({
         stretchBy: TIME.describe('Stretch by this time'),
         tidyBy: TIME.describe('Tidy by this time'),
       }),
-      nudges: [stretch, tidy],
+      nudges: [stretch, tidy, wind],
     }),
   }),
   knows: { dailyLine: () => null, met: () => metNow },
@@ -209,7 +225,6 @@ describe('the lock ladder', () => {
     at('21:00')
     const t = await setup({
       values: { wants: { noteBy: '21:00' } },
-      settings: { quietHours: null },
     })
     const seen = events(t)
     await tick(t)
@@ -282,14 +297,17 @@ describe('the lock ladder', () => {
     }
   })
 
-  it('unlocks at the first tick in quiet hours, and a window ends a lock nudge too', async () => {
+  it('holds a lock past 22:00 and ends it with its day, and a window ends a lock nudge too', async () => {
     const { t } = await started()
-    at('21:59')
-    await tick(t)
+    for (const hhmm of ['22:00', '23:30', '23:59']) {
+      at(hhmm)
+      await tick(t)
+      expect(await row(t, 'example.noteDue')).toMatchObject({ state: 'open', lockOpen: true })
+    }
     expect(lights('unlock')).toEqual([])
-    at('22:00')
+    at('00:00', '2030-01-03')
     await tick(t)
-    await ended(t, 'expired', 'quiet')
+    await ended(t, 'expired', 'window')
 
     fakeLights.reset()
     at('09:00')
@@ -427,43 +445,69 @@ describe('starting', () => {
     ])
   })
 
-  it('quiet hours delay a step until they end', async () => {
-    const t = await setup({
-      settings: { cueOn: true, cueRoom: 'room-2', quietHours: { start: '09:10', end: '09:30' } },
-    })
+  it('a nudge due at 23:30 starts then and takes its first step, and climbs at night', async () => {
+    at('23:30')
+    const t = await setup({ settings: { cueOn: true, cueRoom: 'room-2' } })
     await t.masters.update(zorbulon, {
-      wants: { stretchBy: '09:00' },
+      wants: { stretchBy: '23:30' },
       nudges: { 'zorbulon.stretch': { on: true } },
     })
     await tick(t)
-    at('09:20')
-    await tick(t)
-    expect(lights('cue')).toEqual([])
-    at('09:30')
+    expect(await row(t, 'zorbulon.stretch')).toMatchObject({ state: 'open', step: 1 })
+    expect(sent(t).filter((m) => m.text.includes('stretch'))).toHaveLength(1)
+    at('23:50')
     await tick(t)
     expect(lights('cue')).toEqual([{ room: 'room-2', strength: 'short' }])
   })
 
-  it('a window of untilQuiet ends at the start of quiet hours', async () => {
+  it('a lock ladder’s default window runs to the end of its day, and no lock outlives its day', async () => {
     at('10:00')
     const t = await setup({ values: { nudges: { 'example.noteDue': { on: true } } } })
     await tick(t)
-    at('22:00')
+    at('23:59')
+    await tick(t)
+    expect(await row(t, 'example.noteDue')).toMatchObject({ state: 'open' })
+    at('00:00', '2030-01-03')
     await tick(t)
     expect(await row(t, 'example.noteDue')).toMatchObject({ outcome: 'expired', endedBy: 'window' })
     expect(lights('unlock')).toEqual([])
-    // With no quiet hours, a lock's window still ends with the nudge's day.
+    // A lock whose 60-minute window runs past midnight still ends with its owner day.
     fakeLights.reset()
-    at('10:00')
-    const open = await setup({ settings: { quietHours: null } })
-    await tick(open)
+    at('23:30')
+    const late = await setup({ values: { nudges: {} } })
+    await late.masters.update(zorbulon, {
+      wants: { tidyBy: '23:30' },
+      nudges: { 'zorbulon.tidy': { on: true, lock: { on: true, room: 'room-3' } } },
+    })
+    await tick(late)
+    expect(lights('lock')).toHaveLength(1)
     at('23:59')
-    await tick(open)
-    expect(await row(open, 'example.noteDue')).toMatchObject({ state: 'open' })
+    await tick(late)
+    expect(await row(late, 'zorbulon.tidy')).toMatchObject({ state: 'open', lockOpen: true })
     at('00:00', '2030-01-03')
-    await tick(open)
-    expect(await row(open, 'example.noteDue')).toMatchObject({ endedBy: 'window' })
-    expect(lights('unlock')).toEqual([{ key: `example.noteDue:${DAY}` }])
+    await tick(late)
+    expect(await row(late, 'zorbulon.tidy')).toMatchObject({
+      outcome: 'expired',
+      endedBy: 'window',
+    })
+    expect(lights('unlock')).toEqual([{ key: `zorbulon.tidy:${DAY}` }])
+  })
+
+  it('never locks after its owner day ends, even with a lock step due after midnight', async () => {
+    at('23:30')
+    const t = await setup({ values: { nudges: {} } })
+    await t.masters.update(zorbulon, {
+      wants: { tidyBy: '23:30' },
+      nudges: { 'zorbulon.wind': { on: true, lock: { on: true, room: 'room-3' } } },
+    })
+    await tick(t)
+    expect(sent(t).filter((m) => m.text.includes('wind down'))).toHaveLength(1)
+    at('00:00', '2030-01-03')
+    await tick(t)
+    expect(await row(t, 'zorbulon.wind')).toMatchObject({ outcome: 'expired', endedBy: 'window' })
+    at('00:10', '2030-01-03')
+    await tick(t)
+    expect(lights('lock')).toEqual([])
   })
 
   it('the global and the per-portal budgets hold a nudge back', async () => {

@@ -68,7 +68,7 @@ All three calls are Sonnet 5.5, charged to `core:meal` under the shared caps and
 The portal master (ADR-0025) has two wants, both shipped as "no goal", and one nudge, shipped off (#782):
 
 - **`remindAt`** (a time of day, `HH:MM`): "Say what is still unticked at". **`remindOptional`** (a switch): "Include optional foods in the reminder".
-- **`meal.unticked`** ("Still unticked"): at the time set, a Telegram message with what is still unticked on the day's plan, and nothing on a complete or ended day. It is sent again 90 minutes later while something is still unticked, and the run ends after 120 minutes; it is held through quiet hours and counts against the nudge budget like every nudge (ADR-0033). A tick that completes the day ends it (`meal.checked`), and so does Done; Done ticks nothing.
+- **`meal.unticked`** ("Still unticked"): at the time set, a Telegram message with what is still unticked on the day's plan, and nothing on a complete or ended day. It is sent again 90 minutes later while something is still unticked, and the run ends after 120 minutes; it goes at any hour (ADR-0066) and counts against the nudge budget like every nudge (ADR-0033). A tick that completes the day ends it (`meal.checked`), and so does Done; Done ticks nothing.
 
 Switch it on with a time of your own, say 20:00: `cli masters set meal want.remindAt=20:00 nudge.meal.unticked=on`, or on the hub's portal page (Goals and times, Nudges). No time ships in code.
 

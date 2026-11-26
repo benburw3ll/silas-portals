@@ -3,7 +3,7 @@
 // the manifest, never an import). The room has no default, so nothing personal ships here.
 //
 // There's no "time's up" breath of light: the master's nudge `todo.timeUpCue` does that with
-// core's cue step (the owner's cue room, quiet hours and the daily budget), and an automation on
+// core's cue step (the owner's cue room and the daily budget), and an automation on
 // the same event would make the room breathe twice.
 import { defineAutomation } from '@silas/sdk'
 

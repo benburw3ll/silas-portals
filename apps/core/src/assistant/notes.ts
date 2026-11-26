@@ -1,7 +1,7 @@
 // What Silas already sent outside a turn (#208): an alert, an alert's end, the answer that replaces
 // an alert after a button press, a portal command's reply or the summary of alerts held back. Each joins the owner's conversation as a short note, made
 // with no AI call, where the message is sent: after a send that landed or may have landed, never
-// one that surely failed, and not while an alert waits for the end of quiet hours. Notes live in
+// one that surely failed, and not while an alert waits in the outbox. Notes live in
 // chat memory beside the turns, never in their place (memory.ts): a read shares the limit
 // between them, never leaving out the owner's last turn, and a note drops out after NOTE_TTL_MS.
 // Silas reads them in a marked block before the message that followed them, as what it sent,

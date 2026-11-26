@@ -2,7 +2,6 @@
 // Each writes once: a rule is one settings write, an automation one insert, so nothing is
 // half-applied. Neither calls AI.
 import { ownerOf, type May, type PluginDef } from '@silas/sdk'
-import type { QuietHours } from '../alerts/delivery.ts'
 import type { AssistantStore } from '../assistant/store.ts'
 import { AutomationError } from '../automations/checks.ts'
 import type { AutomationEngine } from '../automations/engine.ts'
@@ -28,8 +27,6 @@ export function nudgeKind(deps: {
   /** The portals running now. */
   plugins: () => readonly PluginDef[]
   masters: Pick<MasterStore, 'update'>
-  /** The owner's quiet hours for nudges now. */
-  quietHours: () => Promise<QuietHours | null>
   /** The lights portal's room and zone ids now, or null when it can't list them. */
   rooms: () => Promise<readonly string[] | null>
   /** The lights portal's lights now, each with what it can show, or null when it can't list them. */
@@ -68,7 +65,7 @@ export function nudgeKind(deps: {
       }
       const found = findLockNudge(deps.plugins(), p.nudge)
       if (typeof found === 'string') throw new Error(found)
-      const late = timeProblem(p.time, found, await deps.quietHours())
+      const late = timeProblem(p.time, found)
       if (late !== null) throw new Error(late)
       // `want` is set: timeProblem refuses a nudge without one.
       const wants = { [found.want ?? '']: p.time }

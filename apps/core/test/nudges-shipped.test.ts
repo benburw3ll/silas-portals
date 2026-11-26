@@ -122,13 +122,10 @@ describe('the weigh-in nudge', () => {
 
 describe('the meal reminder', () => {
   const FOODS = ['oats (80 g)', 'eggs (3)', 'rice (200 g)', 'chicken (150 g)']
-  const setup = async (opts: { quiet?: { start: string; end: string } } = {}) => {
+  const setup = async () => {
     const meal = mealPlugin()
     const t = await testApp({ plugins: [examplePlugin, meal], nudges: true, now: () => clock })
     await t.telegramStore.update({ mode: 'on', chatId: 7 })
-    if (opts.quiet !== undefined) {
-      await t.nudgeSettings?.update({ quietHours: opts.quiet }, stepActionFits(t.host), clock)
-    }
     await t.masters.update(meal, {
       wants: { remindAt: '20:00' },
       nudges: { 'meal.unticked': { on: true } },
@@ -212,15 +209,10 @@ describe('the meal reminder', () => {
     expect(sent()).toHaveLength(1)
   })
 
-  it('holds the message through quiet hours', async () => {
-    const { t, check, sent } = await setup({ quiet: { start: '20:00', end: '20:30' } })
+  it('sends the message at its time, with no hour holding it', async () => {
+    const { t, check, sent } = await setup()
     await check('oats')
     at('20:00')
-    await t.nudges?.tick()
-    at('20:15')
-    await t.nudges?.tick()
-    expect(sent()).toEqual([])
-    at('20:30')
     await t.nudges?.tick()
     expect(sent()).toHaveLength(1)
     expect(sent()[0]?.text).toContain('4 of 5 left')

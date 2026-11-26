@@ -72,7 +72,7 @@ The two timer alerts start on: the owner started the timer, so its end is news t
 - `todo.nextUp`: after Done or Stop here on a time-up, the next pick with Start, a break and Done for today. The key is the ended block's id.
 - `todo.listReview` (off until `cli alerts on todo.listReview` or the hub's Alerts page): once a week, "**Your list this week**" and one or two findings, sent without a sound, with no buttons. The key is the day it was sent.
 
-In quiet hours an alert does what its `quiet` setting says, and the default holds it until they end. To have the time-up anyway: `cli alerts set todo.timeUp quiet=send`.
+Like every alert, each goes at any hour (ADR-0066); past the hourly limit, it goes in the one summary.
 
 ## Portal master
 

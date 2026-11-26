@@ -139,7 +139,6 @@ export function coreActions(): readonly ActionImpl[] {
     nudgeStats: { lastDays: notRun },
     lightRules: {
       plugins: notRun,
-      quietHours: notRun,
       lights: notRun,
       lock: notRun,
       nudges: notRun,

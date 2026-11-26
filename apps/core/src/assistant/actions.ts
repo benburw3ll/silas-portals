@@ -16,7 +16,6 @@ import {
   type PluginDef,
 } from '@silas/sdk'
 import { z } from 'zod'
-import type { QuietHours } from '../alerts/delivery.ts'
 import type { NudgeView } from '../http/routes/nudges.ts'
 import { LightId } from '../masters/masters.ts'
 import { checkLightRule, LightRuleError, type LockState } from '../nudges/light-rule.ts'
@@ -544,8 +543,6 @@ function parseJson(text: string): unknown {
 export interface LightRuleReads {
   /** The portals running now. */
   plugins: () => readonly PluginDef[]
-  /** The owner's quiet hours for nudges now. */
-  quietHours: () => Promise<QuietHours | null>
   /** The lights portal's lights now, or null when it can't list them. */
   lights: () => Promise<readonly ListedLight[] | null>
   /** The lock action and why it can't run now (#673): a read, never the write. */

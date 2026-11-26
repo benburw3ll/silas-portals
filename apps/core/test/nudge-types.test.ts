@@ -72,14 +72,14 @@ const master = (nudges: NonNullable<PortalMaster['nudges']>) =>
 const own = { actions: [], commands: ['go'], events: ['zorbulon.logged'] }
 
 describe('masterProblems on nudges', () => {
-  it('passes a lock nudge beside a check-in, whose window runs to quiet hours by default', () => {
+  it('passes a lock nudge beside a check-in, whose window runs to the end of its day by default', () => {
     const checkIn = {
       name: 'zorbulon.evening',
       title: 'Evening',
       checkIn: { label: 'Go', command: 'go' },
     }
     expect(masterProblems('zorbulon', master([lockNudge, checkIn]), own)).toEqual([])
-    expect(windowOf(lockNudge)).toBe('untilQuiet')
+    expect(windowOf(lockNudge)).toBe('untilDayEnd')
     expect(windowOf({})).toBe(120)
     expect(DEFAULT_LADDER.map((s) => s.kind)).toEqual(['message', 'cue', 'message', 'cue'])
   })
@@ -110,7 +110,25 @@ describe('masterProblems on nudges', () => {
       }),
     ).toMatch(/a nudge with startAt has none/)
     expect(problems({ window: 0 })).toMatch(/at least a minute/)
-    expect(problems({ quietHours: { from: '22:00', to: 'late' } })).toMatch(/quietHours/)
+    expect(problems({ window: 'later' as never })).toMatch(/untilDayEnd/)
+  })
+
+  it('takes the deprecated untilQuiet as untilDayEnd, and accepts and ignores a nudge’s quietHours (ADR-0066)', () => {
+    const problems = (n: Partial<MasterNudge>) =>
+      masterProblems('zorbulon', master([{ ...lockNudge, ...n }]), own)
+    for (const window of ['untilQuiet', 'untilDayEnd'] as const) {
+      expect(problems({ window }), window).toEqual([])
+      expect(windowOf({ ...lockNudge, window }), window).toBe('untilDayEnd')
+      expect(windowOf({ window }), window).toBe('untilDayEnd')
+    }
+    expect(windowOf({ ...lockNudge, window: 30 })).toBe(30)
+    for (const quietHours of [
+      { from: '22:00', to: '07:00' },
+      { from: '22:00', to: 'late' },
+    ]) {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- the old field still loads (ADR-0066)
+      expect(problems({ quietHours })).toEqual([])
+    }
   })
 })
 

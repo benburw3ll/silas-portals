@@ -74,7 +74,7 @@ describe('the gratitude master', () => {
         { kind: 'message', afterMinutes: 45 },
       ],
     })
-    expect(nudge === undefined ? null : windowOf(nudge)).toBe('untilQuiet')
+    expect(nudge === undefined ? null : windowOf(nudge)).toBe('untilDayEnd')
     expect(nudge?.text).toMatch(/gratitude entry/)
   })
 })

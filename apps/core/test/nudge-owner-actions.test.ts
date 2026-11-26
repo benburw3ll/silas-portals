@@ -39,6 +39,7 @@ import {
   OTHER_NUDGE,
   otherGoal,
   PLAIN_NUDGE,
+  CODE_NUDGE,
   scorePortal,
 } from './lock-fixture.ts'
 
@@ -100,7 +101,6 @@ async function setup(
       new NudgeOwnerActions({
         plugins: () => registry.plugins,
         masters,
-        quietHours: () => Promise.resolve({ start: '22:00', end: '07:00' }),
         lights,
         // The lock's state as the test sets it; the write itself is the real one.
         lock: () => Promise.resolve({ action: 'zorblamp.lock', why: lock.why }),
@@ -186,6 +186,20 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
     t.db.close()
   })
 
+  it('takes a time at any hour: 02:00, and one inside the nudge’s own old quiet hours', async () => {
+    const t = await setup()
+    await t.masters.update(goal, {
+      nudges: { [LOCK_NUDGE]: { on: true, lock: { on: true, room: '7' } } },
+    })
+    for (const time of ['02:00', '23:15', '12:30']) {
+      const set = await t.host.call('nudges.setTime', { nudge: LOCK_NUDGE, time }, { caller: door })
+      expect(set, time).toEqual({ ok: true, output: { nudge: LOCK_NUDGE, time } })
+      await t.masters.refresh()
+      expect(t.masters.values('zorbgoal').wants, time).toEqual({ doneBy: time })
+    }
+    t.db.close()
+  })
+
   it('changes only the want, or only the switch, for the door, and audits it without the input', () =>
     at('2026-01-05T10:30:15.000Z', async () => {
       const t = await setup()
@@ -255,7 +269,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
     t.db.close()
   })
 
-  it('refuses a nudge without a lock step, and a null, malformed or quiet time', async () => {
+  it('refuses a nudge without a lock step, and a null or malformed time', async () => {
     const t = await setup()
     const tries: [string, object, string][] = [
       ['nudges.switchOff', { nudge: PLAIN_NUDGE }, 'not_a_lock_nudge'],
@@ -263,8 +277,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
       ['nudges.setTime', { nudge: 'zorbgoal.gone', time: '10:00' }, 'not_a_lock_nudge'],
       ['nudges.setTime', { nudge: LOCK_NUDGE, time: null }, 'invalid_input'],
       ['nudges.setTime', { nudge: LOCK_NUDGE, time: '9:00' }, 'invalid_input'],
-      ['nudges.setTime', { nudge: LOCK_NUDGE, time: '23:15' }, 'bad_time'],
-      ['nudges.setTime', { nudge: LOCK_NUDGE, time: '12:30' }, 'bad_time'],
+      ['nudges.setTime', { nudge: CODE_NUDGE, time: '10:00' }, 'bad_time'],
     ]
     for (const [name, input, error] of tries) {
       const outcome = await t.host.call(name, input, { caller: door })
@@ -393,7 +406,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
     t.db.close()
   })
 
-  it('refuses setLight for an unknown nudge, a quiet time, a gone, white or ruled light', async () => {
+  it('refuses setLight for an unknown nudge, a gone, white or ruled light', async () => {
     const t = await setup()
     // Light 12 already has a rule in another master; the store refuses a second one.
     await t.masters.update(otherGoal, {
@@ -403,7 +416,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
     const tries: [object, string][] = [
       [{ nudge: 'zorbgoal.gone', time: '10:00', light: '11' }, 'not_a_lock_nudge'],
       [{ nudge: PLAIN_NUDGE, time: '10:00', light: '11' }, 'not_a_lock_nudge'],
-      [{ nudge: LOCK_NUDGE, time: '23:15', light: '11' }, 'bad_time'],
+      [{ nudge: CODE_NUDGE, time: '10:00', light: '11' }, 'bad_time'],
       [{ nudge: LOCK_NUDGE, time: '10:00', light: '99' }, 'bad_light'],
       [{ nudge: LOCK_NUDGE, time: '10:00', light: '13' }, 'bad_light'],
       [{ nudge: LOCK_NUDGE, time: '10:00', light: '12' }, 'refused'],

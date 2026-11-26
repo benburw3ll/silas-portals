@@ -3,6 +3,7 @@
 // Everything runs against the fake AI client and the fake Telegram.
 import { describe, expect, it, vi } from 'vitest'
 import { ChatMemory } from '../src/assistant/memory.ts'
+import { settings } from '../src/db/schema/core.ts'
 import { NOTE_TTL_MS } from '../src/assistant/notes.ts'
 import { RECENT_MS } from '../src/assistant/select.ts'
 import type { TgMessage } from '../src/telegram/client.ts'
@@ -100,23 +101,24 @@ describe('what Silas sent joins the conversation (#208)', () => {
     expect(await notes(new Date(Date.now() + NOTE_TTL_MS + 60_000))).toEqual([])
   })
 
-  it('notes an alert held for quiet hours only once it goes, and the summary of the rest', async () => {
-    let clock = new Date('2026-03-01T23:00:00.000Z')
+  it('sends and notes an alert raised at 02:00 at once, whatever an old delivery row says', async () => {
+    const clock = new Date('2026-03-02T02:00:00.000Z')
     const t = await testApp({ respond: () => ({ text: 'Done.' }), now: () => clock })
     await t.telegramStore.update({ mode: 'on', chatId: CHAT })
-    await t.alerts.updateDelivery({ quietHours: { start: '22:00', end: '07:00' } })
+    // A row a build before ADR-0066 saved, with quiet hours around 02:00.
+    const old = { quietHours: { start: '22:00', end: '07:00' }, perHour: null, expiryMinutes: 30 }
+    await t.db.orm
+      .insert(settings)
+      .values({ owner: 'alerts', key: 'delivery', value: old, updatedAt: clock.toISOString() })
     const notes = async () =>
       (await new ChatMemory(t.db).recent('telegram', String(CHAT), 6)).map((r) => r.text)
-    // The newest key waits; the older one is folded into the summary.
-    expect(await nudge(t, 'early')).toBe('snoozed')
-    expect(await nudge(t, 'late')).toBe('snoozed')
-    expect(await notes()).toEqual([])
-    clock = new Date('2026-03-02T07:00:05.000Z')
-    await t.alerts.tick()
+    expect(await nudge(t, 'night')).toBe('sent')
+    expect(t.fakeTelegram.delivered).toHaveLength(1)
     expect(await notes()).toEqual([
-      expect.stringMatching(/^alert “Example reminder” from Example: .*"late"/),
-      expect.stringMatching(/^summary of alerts held back: 🔕 1 more alert came in/),
+      expect.stringMatching(/^alert “Example reminder” from Example: .*"night"/),
     ])
+    expect(await t.alerts.view()).toMatchObject({ delivery: { perHour: null, expiryMinutes: 30 } })
+    expect((await t.alerts.view()).delivery).not.toHaveProperty('quietHours')
   })
 
   it('a burst of alerts hides turns only while its notes last, and never the last turn', async () => {

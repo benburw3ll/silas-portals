@@ -355,7 +355,7 @@ export function appearanceCheck(deps: AppearanceDeps) {
     else await move(ctx, last, 'drawn', { dueAt: iso(again) })
   }
 
-  /** Sends a due ask. Held for quiet hours, it is taken back at once: it never goes later. */
+  /** Sends a due ask. Held back (snoozed), it is taken back at once: it never goes later. */
   async function raise(ctx: PluginContext, row: AppearanceRow, minutes: number): Promise<void> {
     const status = await ctx.alerts.raise(ask, askKey(row), {
       text: `${ASK_TEXT} You have ${String(minutes)} minutes.`,

@@ -26,7 +26,6 @@ const nudge = (name: string, title: string, portal: string): NudgeView => ({
 })
 
 const SETTINGS: NudgeSettings = {
-  quietHours: { start: '22:00', end: '07:00' },
   daily: 5,
   perPortal: 2,
   snoozeMinutes: 30,
@@ -279,8 +278,11 @@ describe('the Nudges card', () => {
     expect(page.className.split(/\s+/)).toContain(hubStyles.link)
   })
 
-  it('saves the global settings through PATCH /v1/nudges/settings', async () => {
+  it('saves the budget, share, snooze and the rest through PATCH /v1/nudges/settings, with no nudge-free hours', async () => {
     const core = show()
+    expect(await screen.findByLabelText('Most nudges a day')).toBeTruthy()
+    expect(screen.queryByRole('switch', { name: 'Nudge-free hours' })).toBeNull()
+    expect(screen.queryByLabelText('From')).toBeNull()
     // Each field waits while a save runs, so each change goes once the last one is in.
     const edit = async (label: string, value: string) => {
       const input = await screen.findByLabelText(label)
@@ -291,13 +293,14 @@ describe('the Nudges card', () => {
       fireEvent.blur(input)
     }
     await edit('Most nudges a day', '3')
-    await edit('To', '06:30')
+    await edit('Most a day per portal', '1')
+    await edit('Snooze minutes', '45')
     await edit('Fade minutes', '0')
     await edit('Lock colour', '#00ff00')
     // The same value again sends nothing.
-    await edit('Snooze minutes', '30')
+    await edit('Snooze minutes', '45')
     await waitFor(() => {
-      expect(core.writes('/v1/nudges/settings')).toHaveLength(4)
+      expect(core.writes('/v1/nudges/settings')).toHaveLength(5)
     })
     fireEvent.change(screen.getByLabelText('Lock action'), { target: { value: 'zorb.lock' } })
     fireEvent.change(screen.getByLabelText('Unlock action'), { target: { value: 'zorb.unlock' } })
@@ -305,7 +308,8 @@ describe('the Nudges card', () => {
     await waitFor(() => {
       expect(core.writes('/v1/nudges/settings').map((w) => w.body)).toEqual([
         { daily: 3 },
-        { quietHours: { start: '22:00', end: '06:30' } },
+        { perPortal: 1 },
+        { snoozeMinutes: 45 },
         { fadeMinutes: 0 },
         { colour: '#00ff00' },
         { lockAction: 'zorb.lock', unlockAction: 'zorb.unlock' },

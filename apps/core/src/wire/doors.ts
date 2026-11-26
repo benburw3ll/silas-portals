@@ -93,7 +93,6 @@ export function wireDoors(
     host: deps.host,
     log,
     off: (id) => registry.offPlugin(id),
-    timeZone,
     // Nothing answers them, so the next raise sends afresh.
     closeOnSend: [BACK_ALERT.name, AUTOMATION_ALERT.name, AUTOMATION_STOPPED.name],
     portalName: (id) => registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id,

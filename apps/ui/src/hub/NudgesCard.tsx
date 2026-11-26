@@ -43,8 +43,6 @@ const labelOf = (
   masters?.masters.flatMap((m) => m.may).find((a) => a.action === action)?.label
 /** The room choice: the lights portal's rooms and zones, by bridge id; only the id is saved. */
 const ROOMS = 'hue.rooms'
-/** The quiet hours a switch turns on, until the owner sets their own. */
-const NIGHT = { start: '22:00', end: '07:00' } as const
 const MAY_TEXT = { auto: 'Auto', ask: 'Ask', never: 'Never' } as const
 type Choice = z.output<typeof ChoicesOutput>['output']['choices'][number]
 /** Saves a settings change; answers whether core took it. */
@@ -55,7 +53,6 @@ const whole = (min: number, max: number) => (t: string) => {
   const n = Number(t)
   return t !== '' && Number.isInteger(n) && n >= min && n <= max ? n : undefined
 }
-const time = (t: string) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : undefined)
 const colour = (t: string) => (/^#[0-9a-f]{6}$/i.test(t) ? t.toLowerCase() : undefined)
 
 /** What the nudge rows and the settings read and save, shared by the card and a portal's page. */
@@ -485,7 +482,6 @@ function SettingsFields(props: { settings: NudgeSettings; disabled: boolean; onS
       if (!ok) refused(...Object.keys(body))
     })
   }
-  const q = s.quietHours
   const [names, setNames] = useState<Partial<Record<(typeof ACTIONS)[number][0], string>>>({})
   const changed = Object.fromEntries(
     ACTIONS.flatMap(([f]) => {
@@ -495,32 +491,7 @@ function SettingsFields(props: { settings: NudgeSettings; disabled: boolean; onS
   )
   return (
     <div className={styles.group} role="group" aria-label="Nudge settings">
-      <label className={styles.line}>
-        <Toggle
-          checked={q !== null}
-          label="Nudge-free hours"
-          disabled={disabled}
-          onChange={(on) => {
-            onSave({ quietHours: on ? NIGHT : null })
-          }}
-        />
-        Quiet hours: no nudge starts and every lock ends
-      </label>
       <div className={styles.row}>
-        {q !== null &&
-          (['start', 'end'] as const).map((end) => (
-            <Field
-              key={`${end}${q[end]}:${tries('quietHours')}`}
-              label={end === 'start' ? 'From' : 'To'}
-              type="time"
-              value={q[end]}
-              parse={time}
-              disabled={disabled}
-              onSave={(t) => {
-                onSave({ quietHours: { ...q, [end]: t } })
-              }}
-            />
-          ))}
         {NUMBERS.map(([field, label, min, max]) => (
           <Field
             key={`${field}${String(s[field])}:${tries(field)}`}

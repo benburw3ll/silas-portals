@@ -36,7 +36,7 @@ export const manifest = defineManifest({
           { kind: 'lock', afterMinutes: 0 },
           { kind: 'message', afterMinutes: 45 },
         ],
-        window: 'untilQuiet',
+        window: 'untilDayEnd',
       },
     ],
     // Its outcomes count (#146): acted, snoozed, dismissed, ignored or dodged, by day and hour.

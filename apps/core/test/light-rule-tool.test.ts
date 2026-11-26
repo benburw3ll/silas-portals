@@ -15,7 +15,7 @@ import type { LockWhy } from '../src/nudges/settings.ts'
 import { nudgeKind, ruleKind } from '../src/proposals/appliers.ts'
 import { ProposalService } from '../src/proposals/service.ts'
 import { ProposalStore } from '../src/proposals/store.ts'
-import { goal, LOCK_NUDGE, OTHER_NUDGE, otherGoal } from './lock-fixture.ts'
+import { CODE_NUDGE, goal, LOCK_NUDGE, OTHER_NUDGE, otherGoal } from './lock-fixture.ts'
 import { silentLogger } from './helpers.ts'
 
 const NOW = new Date('2030-01-02T08:00:00.000Z')
@@ -35,7 +35,6 @@ async function setup() {
     lockWhy: null as LockWhy | null,
   }
   const lock = () => Promise.resolve({ action: 'zorblights.lock', why: world.lockWhy })
-  const quietHours = () => Promise.resolve({ start: '22:00', end: '07:00' })
   const lights = () => Promise.resolve(world.lights)
   const proposals = new ProposalService({
     store: new ProposalStore(db),
@@ -49,7 +48,6 @@ async function setup() {
     nudgeKind({
       plugins: () => world.plugins,
       masters,
-      quietHours,
       rooms: () => Promise.resolve([]),
       lights,
       lock,
@@ -64,7 +62,6 @@ async function setup() {
     proposals,
     lightRules: {
       plugins: () => world.plugins,
-      quietHours,
       lights,
       lock,
       nudges: () =>
@@ -102,6 +99,14 @@ describe("Silas's light-rule tools", () => {
         nudge: LOCK_NUDGE,
         portal: 'Example Goal',
         goal: 'Example Goal',
+        time: null,
+        on: false,
+        lights: [],
+      },
+      {
+        nudge: CODE_NUDGE,
+        portal: 'Example Goal',
+        goal: 'Example From Code',
         time: null,
         on: false,
         lights: [],
@@ -158,12 +163,12 @@ describe("Silas's light-rule tools", () => {
     t.db.close()
   })
 
-  it('refuses an unknown nudge, a quiet-hours time, a missing, white or ruled light, filing nothing', async () => {
+  it('refuses an unknown nudge, a missing, white or ruled light, filing nothing', async () => {
     const t = await setup()
     const ok = { nudge: LOCK_NUDGE, time: '10:00', light: '11' }
     const cases: [object, string, number][] = [
       [{ ...ok, nudge: 'zorbgoal.nope' }, 'not_a_lock_nudge', 409],
-      [{ ...ok, time: '23:30' }, 'bad_time', 422],
+      [{ ...ok, nudge: CODE_NUDGE }, 'bad_time', 422],
       [{ ...ok, light: '99' }, 'bad_light', 409],
       [{ ...ok, light: '12' }, 'bad_light', 409],
       [{ ...ok, light: '13' }, 'refused', 409],

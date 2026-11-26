@@ -18,6 +18,45 @@ export function dayKey(at: Date, timeZone: string): string {
   return format.format(at)
 }
 
+const clocks = new Map<string, Intl.DateTimeFormat>()
+
+/** Minutes since midnight of `at` in `timeZone`. */
+function minuteOfDay(at: Date, timeZone: string): number {
+  let format = clocks.get(timeZone)
+  if (format === undefined) {
+    format = new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+    clocks.set(timeZone, format)
+  }
+  const parts = format.formatToParts(at)
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0)
+  return part('hour') * 60 + part('minute')
+}
+
+const minutesOf = (hhmm: string): number => {
+  const [h = 0, m = 0] = hhmm.split(':').map(Number)
+  return h * 60 + m
+}
+
+/**
+ * Whether `at`, read in `timeZone`, falls in the range of times of day from `start` ("HH:MM")
+ * up to `end`, which may be on the next day ("22:00" to "07:00").
+ */
+export function inTimeRange(
+  range: { start: string; end: string },
+  at: Date,
+  timeZone: string,
+): boolean {
+  const now = minuteOfDay(at, timeZone)
+  const start = minutesOf(range.start)
+  const end = minutesOf(range.end)
+  return start < end ? now >= start && now < end : now >= start || now < end
+}
+
 /** The machine's time zone, until the owner profile (M1.7) holds one. */
 export const systemTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone
 

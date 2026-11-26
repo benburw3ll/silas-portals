@@ -20,7 +20,6 @@ import {
   type PluginDef,
 } from '@silas/sdk'
 import { z } from 'zod'
-import type { QuietHours } from '../alerts/delivery.ts'
 import type { Logger } from '../log.ts'
 import { BackMinutes, LightId, MasterSettingError, type MasterStore } from '../masters/masters.ts'
 import type { ActionSource } from '../plugins/host.ts'
@@ -46,7 +45,7 @@ const setTime = defineAction({
   name: SET_TIME,
   label: "Change a lock rule's time",
   description:
-    "Moves the goal time a lock nudge starts at (its portal's time-of-day want) to another HH:MM, outside quiet hours.",
+    "Moves the goal time a lock nudge starts at (its portal's time-of-day want) to another HH:MM.",
   input: z.strictObject({ nudge: NudgeName, time: z.string().regex(HHMM) }),
   output: z.object({ nudge: z.string(), time: z.string() }),
   mutates: true,
@@ -121,8 +120,6 @@ export class NudgeOwnerActions implements ActionSource {
     /** The portals running now. */
     plugins: () => readonly PluginDef[]
     masters: Pick<MasterStore, 'update' | 'clearLight' | 'setBack'>
-    /** The owner's quiet hours for nudges now. */
-    quietHours: () => Promise<QuietHours | null>
     /** The lights portal's lights now, each with what it can show, or null when it can't list them. */
     lights: () => Promise<readonly { id: string; kind: string }[] | null>
     /** The settings' lock action and why it can't run now (null when it can). */
@@ -138,7 +135,7 @@ export class NudgeOwnerActions implements ActionSource {
     this.actions = [
       implement(setTime, async ({ nudge, time }) => {
         const found = lockNudge(nudge)
-        const problem = timeProblem(time, found, await deps.quietHours())
+        const problem = timeProblem(time, found)
         if (problem !== null) throw new ActionError('bad_time', problem, 422)
         // timeProblem refuses a nudge with no want, so `want` is set here.
         await deps.masters.update(found.plugin, { wants: { [found.want ?? '']: time } })

@@ -1,9 +1,9 @@
-// What waits to be sent (#209): alerts held through quiet hours, a failed send's one retry, the
-// alerts folded into the next summary, and when recent alerts went (for the ceiling). Kept in
-// memory and written to one `settings` row (owner "alerts", key "outbox") on every change, so a
-// restart neither loses a held alert nor resets the hour. The row stays small: at most one held
-// alert and one held resolve line per alert name (older ones are folded or dropped), folded keys
-// as ids, and no photos. A held photo alert that lives through a restart goes as its text alone.
+// What waits to be sent (#209): a failed send's one retry, the alerts folded into the next
+// summary, and when recent alerts went (for the ceiling). Kept in memory and written to one
+// `settings` row (owner "alerts", key "outbox") on every change, so a restart neither loses a
+// retry nor resets the hour. The row stays small: folded keys as ids, and no photos. An alert a
+// build before ADR-0066 held for quiet hours (`kind: 'held'`) is still read, and the first tick
+// sends it; nothing holds one now. A held photo alert goes as its text alone.
 import type { AlertMessage } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
@@ -14,7 +14,7 @@ const ROW = { owner: 'alerts', key: 'outbox' } as const
 
 export const HOUR_MS = 60 * 60_000
 
-/** An alert waiting: until quiet hours end, or for its one retry. Times are epoch ms. */
+/** An alert waiting for its one retry, or held by a build before ADR-0066. Times are epoch ms. */
 export type Waiting =
   | {
       kind: 'held'
@@ -32,7 +32,7 @@ export type Waiting =
       name: string
       key: string
       message: AlertMessage
-      /** When it was raised, or released after quiet hours: its expiry counts from here. */
+      /** When it was raised, or released from the outbox: its expiry counts from here. */
       at: number
       due: number
       expires: number
@@ -151,14 +151,6 @@ export class Outbox {
     return [...this.#waiting.values()].sort((a, b) => a.at - b.at)
   }
 
-  /** The alert's held alert (or held resolve line), whatever its key. */
-  heldOf(name: string, note: boolean): Waiting | undefined {
-    for (const w of this.#waiting.values()) {
-      if (w.kind === 'held' && w.name === name && (w.note === true) === note) return w
-    }
-    return undefined
-  }
-
   /** Puts a key in waiting; it leaves the summary, since it goes on its own. */
   put(w: Waiting): void {
     this.#waiting.set(id(w.name, w.key), w)
@@ -170,10 +162,6 @@ export class Outbox {
     const w = this.#waiting.get(id(name, key))
     this.#waiting.delete(id(name, key))
     return w
-  }
-
-  isFolded(name: string, key: string): boolean {
-    return this.#folded.get(name)?.has(key) === true
   }
 
   /** Moves the key into the next summary (out of waiting); answers whether anything changed. */

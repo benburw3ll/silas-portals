@@ -362,8 +362,10 @@ test('the Alerts page reads core’s delivery settings and lists the alerts by p
   const nav = page.getByRole('navigation', { name: 'Hub pages' })
   await expect(nav.getByRole('link', { name: 'Alerts' })).toHaveAttribute('aria-current', 'page')
   // The delivery strip read core's settings (#209), so its fields are there.
-  await expect(page.getByRole('switch', { name: 'Quiet hours' })).toBeVisible()
   await expect(page.getByLabel('Most alerts an hour')).toBeVisible()
+  await expect(page.getByLabel(/^Retry a failed send for/)).toBeVisible()
+  // Nothing holds an alert for the hour (ADR-0066): no quiet switch.
+  await expect(page.getByRole('switch', { name: /quiet/i })).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'From portals' })).toBeVisible()
   // The Silas page has no Alerts card any more (#937).
   await nav.getByRole('link', { name: 'Silas' }).click()

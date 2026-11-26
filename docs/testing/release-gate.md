@@ -9,7 +9,7 @@ The session that stages a build from `main` runs this list before it installs (A
 **The experiences that must work** (on a dev home with the fake clients before the build is staged; on the real machine in the owner's daily use once installed):
 
 - [ ] Silas answers a plain question on Telegram in a few seconds on the small model, and says when it is back after a restart (N1).
-- [ ] A photo and a voice note reach Silas or a portal's claim; answers appear as they are written; nothing buzzes in quiet hours (N4; voice needs the owner's transcription key).
+- [ ] A photo and a voice note reach Silas or a portal's claim; answers appear as they are written (N4; voice needs the owner's transcription key).
 - [ ] `/rules` lists the standing rules, and the owner can add, change, switch and delete one by asking Silas, with a preview and a confirmation for a change or a delete (N5).
 - [ ] `/automations` lists every automation with its switch and last run; the owner can switch one by asking Silas, and switching on one that can't run answers with the reason (#159, N5).
 - [ ] The doorbell-after-dark automation runs with no AI call once the room, the location and `may.hue.lightFor=auto` are set, and its run log shows why it ran or skipped (O4).

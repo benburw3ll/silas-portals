@@ -107,7 +107,7 @@ The pick is **the workshop wall**: the door's shelf turned upright as a rail of 
 - **The waiting count** (`WaitingCount`, the inbox's pending proposals) moves from the Assistant tab to the Automations link, as a gold stud with the number (and "waiting" for a screen reader); none waiting, no stud.
 - **The wall** is the rest of the window: no 760 px cap. A page is at most 1,320 px wide with 28 px sides (20 px under 1,100 px, 16 px under 900 px). Pages of cards lay them in columns from 1,100 px (CSS columns of 320 px or more); one column under 900 px.
 - **Type:** 14 px body, 13 px smallest, 24 px page titles, 13 px engraved capitals for shelf and panel titles. Controls 32 to 36 px high; the gold button 44 px.
-- **As built (#937):** **Alerts** is the rail's second page, after Portals (`#/alerts`, a bell glyph), so the rail has eight pages. It holds what the Silas page's Alerts card held: the delivery strip (Telegram's state, quiet hours, the hourly limit and the retry window), the owner's own alerts, and each portal's alerts as compact rows that open to their options, with an × that removes one (Undo, and Restore from the "Removed" fold). The Silas page lost its Alerts card (`AlertsPage.tsx`).
+- **As built (#937):** **Alerts** is the rail's second page, after Portals (`#/alerts`, a bell glyph), so the rail has eight pages. It holds what the Silas page's Alerts card held: the delivery strip (Telegram's state, the hourly limit and the retry window), the owner's own alerts, and each portal's alerts as compact rows that open to their options, with an × that removes one (Undo, and Restore from the "Removed" fold). The Silas page lost its Alerts card (`AlertsPage.tsx`).
 
 ### The Portals page
 

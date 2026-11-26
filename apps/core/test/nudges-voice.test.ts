@@ -1,6 +1,6 @@
 // The voice step (#495) on a fake clock: a nudge's ladder calls the say action the nudge settings
 // name with the saying the owner chose, as the `nudge` caller, only at `may: auto`; it is skipped,
-// and the ladder goes on, with no saying, below auto, in quiet hours and on `{ said: false }`.
+// and the ladder goes on, with no saying, below auto and on `{ said: false }`.
 // Also the owner's values, the settings check (against the Echo's real `echo.say`) and the CLI
 // line. A stand-in say portal and synthetic ids only.
 import {
@@ -127,7 +127,6 @@ async function setup(
   await t.nudgeSettings?.update(
     {
       ...(opts.sayAction === null ? {} : { sayAction: 'zorbvoice.say' }),
-      quietHours: null,
       ...opts.settings,
     },
     stepActionFits(host),
@@ -203,13 +202,12 @@ describe('the voice step', () => {
     }
   })
 
-  it('waits through quiet hours like every step', async () => {
-    const t = await setup({ settings: { quietHours: { start: '09:05', end: '09:15' } } })
+  it('says at night like every step, with no hour holding it', async () => {
+    at('23:30')
+    const t = await setup()
+    await t.masters.update(zorbulon, { wants: { waterBy: '23:30' } })
     await tick(t)
-    at('09:10')
-    await tick(t)
-    expect(said).toEqual([])
-    at('09:16')
+    at('23:40')
     await tick(t)
     expect(said).toEqual([{ sayingId: SAYING }])
   })

@@ -1,6 +1,6 @@
 // A nudge started by a portal's code or an owner's automation (#525, ADR-0033) on a fake clock: it
 // climbs its ladder as a timed run does, one run per key, only the portal's own nudges, only
-// switched on, and quiet hours and the budget hold it back. Synthetic portals, keys and times only.
+// switched on, at any hour, and the budget holds it back. Synthetic portals, keys and times only.
 import {
   defineEvent,
   EventId,
@@ -133,21 +133,15 @@ describe('ctx.nudges.start', () => {
     expect(sent(t)).toEqual([])
   })
 
-  it('quiet hours and the budget hold a started run back; one held all day ends unsent', async () => {
-    const quiet = await setup({ quietHours: { start: '09:00', end: '10:00' } })
-    at('09:30')
-    expect(await ctxOf(quiet).nudges.start('zorbulon.water', 'zorb-1')).toEqual({
-      started: true,
-      held: 'quiet',
-    })
-    await tick(quiet)
-    expect(sent(quiet)).toEqual([])
-    at('10:00')
-    await tick(quiet)
-    expect(sent(quiet)).toHaveLength(1)
+  it('a run started at night goes at once; the budget holds one back; one held all day ends unsent', async () => {
+    const night = await setup()
+    at('02:00')
+    expect(await ctxOf(night).nudges.start('zorbulon.water', 'zorb-1')).toEqual({ started: true })
+    await tick(night)
+    expect(sent(night)).toHaveLength(1)
 
     at('09:00')
-    const budget = await setup({ daily: 1, quietHours: null })
+    const budget = await setup({ daily: 1 })
     const { nudges: own } = ctxOf(budget)
     expect(await own.start('zorbulon.water', 'zorb-1')).toEqual({ started: true })
     await tick(budget)
