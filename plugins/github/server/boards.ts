@@ -187,7 +187,8 @@ export async function readBoards(
 
 /**
  * One repository's board from the tables. With a milestone, its card alone and its issues, which
- * are read from GitHub (one page) and kept as the issues a move may name.
+ * are read from GitHub (one page) and kept as the issues a move may name; with a card's number,
+ * the same for that card, which is the way to the findings card's issues.
  */
 export async function readBoard(
   ctx: PluginContext,
@@ -209,7 +210,10 @@ export async function readBoard(
     title,
   }))
   const view = { repo: row.repo, lanes: lanesOf(row).slice(0, 20), milestones }
-  if (input.milestone === undefined) {
+  if (input.milestone !== undefined && input.card !== undefined) {
+    throw new ActionError('milestone_and_card', 'Give a milestone or a card, not both.', 422)
+  }
+  if (input.milestone === undefined && input.card === undefined) {
     return {
       ...view,
       cards: shown(row, cards, input.done),
@@ -218,13 +222,18 @@ export async function readBoard(
       closedIssues: 0,
     }
   }
-  const card = cards.find((c) => c.milestone === input.milestone)
+  // By its milestone, or by its own number: the findings card has no milestone.
+  const card = cards.find((c) =>
+    input.card === undefined ? c.milestone === input.milestone : c.number === input.card,
+  )
   if (card === undefined) {
-    throw new ActionError(
-      'unknown_milestone',
-      'That milestone has no card on this board as last read.',
-      404,
-    )
+    throw input.card === undefined
+      ? new ActionError(
+          'unknown_milestone',
+          'That milestone has no card on this board as last read.',
+          404,
+        )
+      : new ActionError('unknown_card', 'That card is not on this board as last read.', 404)
   }
   const issues = await oneAtATime(http, () => readCardIssues(ctx, http, row.repo, card.number))
   const waiting = new Set(waitingOfRow(row))

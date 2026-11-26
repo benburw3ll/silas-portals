@@ -1,7 +1,7 @@
 // The boards (O38, #1245) against a fake GitHub: two made-up Projects and three repositories.
 // Synthetic data only.
 import { describe, expect, it } from 'vitest'
-import { Boards, BoardView, Snapshot } from '../contract.ts'
+import { Boards, BoardView, Moved, Snapshot } from '../contract.ts'
 import { etags } from '../server/schema.ts'
 import { BETA, boardHarness, boardWorld, GAMMA } from './fake-board.ts'
 import { ALPHA, later, NOW } from './fake-github.ts'
@@ -148,6 +148,39 @@ describe('the boards', () => {
     await expect(view(t, { repo: ALPHA, milestone: 9 })).rejects.toMatchObject({
       code: 'unknown_milestone',
     })
+  })
+
+  it("gives the findings card's issues by the card's number, as issues a move may name", async () => {
+    const w = boardWorld()
+    w.issues.push({
+      repo: ALPHA,
+      number: 14,
+      id: 1014,
+      title: 'A made-up finding',
+      open: true,
+      milestone: null,
+      labels: [],
+      body: null,
+      subs: [],
+    })
+    w.issues.find((i) => i.repo === ALPHA && i.number === 5)?.subs.push(14)
+    const t = boardHarness(w)
+    await t.job('github.poll')
+
+    const findings = await view(t, { repo: ALPHA, card: 5 })
+    expect(findings.cards.map((c) => [c.number, c.milestone])).toEqual([[5, null]])
+    expect(findings.issues.map((i) => [i.number, i.title])).toEqual([[14, 'A made-up finding']])
+    await expect(view(t, { repo: ALPHA, card: 5, milestone: 1 })).rejects.toMatchObject({
+      code: 'milestone_and_card',
+    })
+    await expect(view(t, { repo: ALPHA, card: 99 })).rejects.toMatchObject({
+      code: 'unknown_card',
+    })
+    // Read, it is one a move may name.
+    const moved = Moved.parse(
+      await t.call('github.moveIssue', { repo: ALPHA, issue: 14, milestone: 2 }),
+    )
+    expect(moved.line).toBe('#14 now sits in O2.')
   })
 
   it('keeps a board word that a settings change leaves out', async () => {
