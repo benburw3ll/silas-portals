@@ -6,7 +6,7 @@ import { CoreProvider } from '@silas/sdk/react'
 import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setSettings, status, type Pull, type Repo, type Snapshot } from '../contract.ts'
+import { setSettings, Snapshot, status, type Pull, type Repo } from '../contract.ts'
 import Widget from '../ui/index.tsx'
 
 const NOW = new Date('2026-11-20T16:09:00.000Z')
@@ -23,7 +23,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-const EMPTY: Snapshot = {
+const EMPTY: Snapshot = Snapshot.parse({
   account: 'example-account',
   repos: [],
   totals: { open: 0, failing: 0, merged: 0, runnersOnline: 0, runnersTotal: 0, runnersBusy: 0 },
@@ -31,7 +31,7 @@ const EMPTY: Snapshot = {
   error: null,
   callsLeft: 4210,
   settings: { repos: [] },
-}
+})
 
 const pull = (repo: string, number: number, over: Partial<Pull> = {}): Pull => ({
   number,

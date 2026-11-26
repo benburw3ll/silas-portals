@@ -24,13 +24,15 @@ export const emptyView = (): View => ({
   checkedAt: null,
   error: null,
   callsLeft: null,
+  tokenKind: 'unknown',
+  scopes: [],
 })
 
 export async function readSettings(ctx: PluginContext): Promise<Settings> {
   const [row] = await ctx.db.select().from(settingsTable).where(eq(settingsTable.id, ONE_ROW))
-  if (row === undefined) return { repos: [] }
+  if (row === undefined) return Settings.parse({ repos: [] })
   const parsed = Settings.safeParse({ repos: JSON.parse(row.repos) as unknown })
-  return parsed.success ? parsed.data : { repos: [] }
+  return parsed.success ? parsed.data : Settings.parse({ repos: [] })
 }
 
 export async function saveSettings(ctx: PluginContext, next: Settings): Promise<void> {

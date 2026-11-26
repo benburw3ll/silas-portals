@@ -305,6 +305,8 @@ export async function look(ctx: PluginContext, http: Fetch): Promise<void> {
           ? null
           : `GitHub doesn't show ${String(hidden)} watched ${plural(hidden, 'repository', 'repositories')} to the token.`,
       callsLeft: client.stats.callsLeft ?? prev?.view.callsLeft ?? null,
+      tokenKind: prev?.view.tokenKind ?? 'unknown',
+      scopes: prev?.view.scopes ?? [],
     }
     const stored: Stored = { view, lookedAt: at, failures: 0, refused: false }
     await ctx.db.batch([

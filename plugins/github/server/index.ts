@@ -5,9 +5,15 @@
 // without the network. Logs carry counts, statuses and durations, never the token.
 import { defineJob, definePlugin, implement, NotSetUpError, type PluginContext } from '@silas/sdk'
 import {
+  board,
+  boards,
+  boardsUpdated,
   checksFailed,
+  moveCard,
+  moveIssue,
   pullMerged,
   refresh,
+  refreshBoards,
   runnersChanged,
   setSettings,
   status,
@@ -16,8 +22,10 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { TOKEN_SECRET, type Fetch } from './api.ts'
+import { boardTerms, readBoard, readBoards, readBoardsNow } from './boards.ts'
 import { dailyLine, githubStatus, glance, SETUP_STEP } from './knows.ts'
 import { look } from './look.ts'
+import { describeCardMove, describeIssueMove, runCardMove, runIssueMove } from './moves.ts'
 import { emptyView, readSettings, readStored, saveSettings, type Stored } from './store.ts'
 
 /** Below this many calls left this hour, the poll looks only every PACED_MS. */
@@ -79,6 +87,7 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
     knows: { dailyLine },
     status: githubStatus,
     glance,
+    terms: boardTerms,
     actions: [
       implement(status, async (_input, ctx) => {
         await needToken(ctx)
@@ -93,12 +102,49 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
 
       implement(setSettings, async (input, ctx) => {
         await needToken(ctx)
-        await saveSettings(ctx, { repos: distinct(input.repos) })
+        // The board's words are kept as they are until their columns exist (#1245).
+        await saveSettings(ctx, { ...(await readSettings(ctx)), repos: distinct(input.repos) })
         await lookAfresh(ctx)
         return await view(ctx)
       }),
+
+      // The board (O38). The reads answer from the portal's tables; only refreshBoards and the
+      // job ask GitHub. The moves are the portal's only writes to GitHub (ADR-0067).
+      implement(boards, async (input, ctx) => {
+        await needToken(ctx)
+        return await readBoards(ctx, input)
+      }),
+
+      implement(board, async (input, ctx) => {
+        await needToken(ctx)
+        return await readBoard(ctx, http, input)
+      }),
+
+      implement(refreshBoards, async (_input, ctx) => {
+        await needToken(ctx)
+        await readBoardsNow(ctx, http)
+        return await readBoards(ctx, { done: true })
+      }),
+
+      implement(
+        moveCard,
+        async (input, ctx) => {
+          await needToken(ctx)
+          return await runCardMove(ctx, http, input)
+        },
+        { describe: describeCardMove },
+      ),
+
+      implement(
+        moveIssue,
+        async (input, ctx) => {
+          await needToken(ctx)
+          return await runIssueMove(ctx, http, input)
+        },
+        { describe: describeIssueMove },
+      ),
     ],
-    events: [updated, checksFailed, pullMerged, runnersChanged],
+    events: [updated, checksFailed, pullMerged, runnersChanged, boardsUpdated],
     jobs: [
       defineJob({
         name: 'github.poll',
@@ -115,6 +161,19 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
             return
           }
           await lookNow(ctx)
+        },
+      }),
+      defineJob({
+        name: 'github.boards',
+        description:
+          'Reads every repository’s board from the owner’s GitHub Projects: lanes, milestone cards and their order. Every 15 minutes; it leaves GitHub alone while few calls are left this hour.',
+        schedule: '*/15 * * * *',
+        catchUp: false,
+        quiet: true,
+        run: async (ctx) => {
+          if (!(await ctx.secrets.has(TOKEN_SECRET))) return
+          if (paced(await readStored(ctx), ctx.now())) return
+          await readBoardsNow(ctx, http)
         },
       }),
     ],
