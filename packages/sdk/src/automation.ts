@@ -30,6 +30,10 @@ export const MAX_AUTOMATION_INPUT_CHARS = 4_000
 export const MAX_AUTOMATION_ALERT_CHARS = 500
 /** The most an `offsetMinutes` may move a sun trigger, either way. */
 export const MAX_SUN_OFFSET_MINUTES = 180
+/** The longest one `wait` action parks a run (ADR-0068 decision 5): twelve hours. */
+export const MAX_WAIT_MINUTES = 720
+/** The most payload matches a wait's `until` may hold. */
+const MAX_WAIT_MATCHES = 5
 
 /**
  * An automation's own rate limits (#158): the least time between two runs, and the most runs in
@@ -151,6 +155,40 @@ export const AutomationAction = z.union([
    * automation that fires twice a day starts one run.
    */
   z.strictObject({ nudge: z.strictObject({ name: Name, key: NudgeKey.optional() }) }),
+  /**
+   * Parks the run (ADR-0068 decision 5): it carries on `minutes` later. With `until`, the event
+   * coming first (its payload fitting its contract and every match holding) carries the run on or
+   * stops it, as `onEvent` says. `until` and `onEvent` come together; a wait is never the last
+   * action. The matches are read like a `latest` condition, from the spec when the event comes.
+   */
+  z.strictObject({
+    wait: z
+      .strictObject({
+        minutes: z.int().min(1).max(MAX_WAIT_MINUTES),
+        until: z
+          .strictObject({
+            event: Name,
+            payload: z
+              .array(
+                z
+                  .strictObject({ path: Path, op: z.enum(CONDITION_OPS), value: Value })
+                  .superRefine(compares),
+              )
+              .min(1)
+              .max(MAX_WAIT_MATCHES)
+              .optional(),
+          })
+          .optional(),
+        onEvent: z.enum(['continue', 'stop']).optional(),
+      })
+      .superRefine((w, ctx) => {
+        if (w.until !== undefined && w.onEvent === undefined) {
+          ctx.addIssue({ code: 'custom', path: ['onEvent'], message: 'needed with "until"' })
+        } else if (w.until === undefined && w.onEvent !== undefined) {
+          ctx.addIssue({ code: 'custom', path: ['until'], message: 'needed with "onEvent"' })
+        }
+      }),
+  }),
 ])
 export type AutomationAction = z.output<typeof AutomationAction>
 
@@ -255,6 +293,15 @@ export const AutomationSpec = z
       .default(MAX_RUNS_PER_HOUR.default),
   })
   .superRefine((spec, ctx) => {
+    // A wait parks the run for what comes after it, so there must be something after it.
+    const last = spec.actions.length - 1
+    if (last >= 0 && 'wait' in (spec.actions[last] ?? {})) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['actions', last, 'wait'],
+        message: "a wait can't be the last action",
+      })
+    }
     // Each `{ param }` names one of its params, of a type that fits where it stands.
     const fits: Record<string, string> = { at: 'time', between: 'time', offsetMinutes: 'number' }
     for (const { param, at } of refsIn(
@@ -331,6 +378,9 @@ export function specNames(spec: AutomationSpec): {
   })
   spec.actions.forEach((a, i) => {
     if ('call' in a) actions.push({ name: a.call, at: `actions.${String(i)}.call` })
+    if ('wait' in a && a.wait.until !== undefined) {
+      topics.push({ name: a.wait.until.event, at: `actions.${String(i)}.wait.until.event` })
+    }
   })
   for (const [name, p] of Object.entries(spec.params)) {
     if (p.type === 'choice') actions.push({ name: p.from, at: `params.${name}.from` })
@@ -486,6 +536,18 @@ export const AUTOMATION_KINDS = {
         ),
       },
       example: { nudge: { name: 'example.due' } },
+    },
+    {
+      kind: 'wait',
+      description:
+        'Parks the run, then carries on after the minutes; with until, the event coming first carries it on or stops it. Never the last action.',
+      fields: {
+        wait: field(
+          '{ minutes: integer, until?: { event: name, payload?: { path, op, value }[] }, onEvent?: "continue" | "stop" }',
+          'Minutes 1 to 720; until (up to 5 payload matches, read like latest) and onEvent come together.',
+        ),
+      },
+      example: { wait: { minutes: 10 } },
     },
   ],
   params: [

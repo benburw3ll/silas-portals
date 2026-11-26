@@ -9,7 +9,9 @@ import {
   AutomationTrigger,
   CONDITION_OPS,
   defineAutomation,
+  MAX_WAIT_MINUTES,
   paramRefs,
+  specNames,
   type AutomationKind,
 } from './index.ts'
 
@@ -78,6 +80,49 @@ describe('automation specs (#109)', () => {
     expect(out.error?.issues.map((i) => i.path.join('.'))).toEqual([
       'cooldownSeconds',
       'maxRunsPerHour',
+    ])
+  })
+
+  it('takes a wait between two actions, names its topic, and refuses one last, one too long or until without onEvent (ADR-0068)', () => {
+    const glow = { call: 'glowlamp.setOn', input: { on: false } }
+    const spec = AutomationSpec.parse({
+      trigger: { event: 'zorbulon.ding' },
+      actions: [
+        { wait: { minutes: MAX_WAIT_MINUTES } },
+        {
+          wait: {
+            minutes: 5,
+            until: {
+              event: 'zorbulon.timerEnded',
+              payload: [{ path: 'level', op: 'gt', value: { param: 'least' } }],
+            },
+            onEvent: 'stop',
+          },
+        },
+        glow,
+      ],
+      params: { least: { type: 'number', label: 'Least' } },
+    })
+    expect(specNames(spec).topics).toEqual([
+      { name: 'zorbulon.ding', at: 'trigger.event' },
+      { name: 'zorbulon.timerEnded', at: 'actions.1.wait.until.event' },
+    ])
+    const issues = (actions: unknown[]) =>
+      AutomationSpec.safeParse({ trigger: { at: '07:00' }, actions }).error?.issues.map((i) => [
+        i.path.join('.'),
+        i.message,
+      ])
+    expect(issues([glow, { wait: { minutes: 10 } }])).toEqual([
+      ['actions.1.wait', "a wait can't be the last action"],
+    ])
+    expect(issues([{ wait: { minutes: MAX_WAIT_MINUTES + 1 } }, glow])?.[0]?.[0]).toBe(
+      'actions.0.wait.minutes',
+    )
+    expect(issues([{ wait: { minutes: 3, until: { event: 'zorbulon.ding' } } }, glow])).toEqual([
+      ['actions.0.wait.onEvent', 'needed with "until"'],
+    ])
+    expect(issues([{ wait: { minutes: 3, onEvent: 'stop' } }, glow])).toEqual([
+      ['actions.0.wait.until', 'needed with "onEvent"'],
     ])
   })
 

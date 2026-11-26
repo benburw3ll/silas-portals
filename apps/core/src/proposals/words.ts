@@ -75,6 +75,16 @@ function conditionWords(c: Spec['conditions'][number], values: Values): string {
 function actionWords(a: Spec['actions'][number], values: Values, label: ActionLabel): string {
   if ('alert' in a) return `an alert ${JSON.stringify(a.alert.text)}`
   if ('nudge' in a) return `start the nudge "${nameWords(a.nudge.name)}"`
+  if ('wait' in a) {
+    const { minutes, until, onEvent } = a.wait
+    if (until === undefined) return `wait ${String(minutes)} min`
+    const matches = (until.payload ?? []).map(
+      (m) => `${fieldWords(m.path)} ${OPS[m.op] ?? m.op} ${valueText(m.value, values)}`,
+    )
+    const where = matches.length === 0 ? '' : ` with ${matches.join(' and ')}`
+    const then = onEvent === 'stop' ? 'stop' : 'carry on'
+    return `wait up to ${String(minutes)} min for "${nameWords(until.event)}"${where}, then ${then} if it comes`
+  }
   const name = actionName(a.call, label(a.call))
   const input = Object.entries(a.input)
     .map(([k, v]) => `${fieldWords(k)} ${valueText(v, values)}`)

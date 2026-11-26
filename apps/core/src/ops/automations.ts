@@ -140,8 +140,13 @@ export function formatDryRun(d: DryRun): string[] {
         ? `  action ${String(i + 1)}: alert`
         : 'nudge' in a
           ? `  action ${String(i + 1)}: nudge ${a.nudge}, ${!a.known ? 'not declared here' : a.on ? 'on' : 'off'}`
-          : `  action ${String(i + 1)}: ${a.call} ${show(a.input)}; ${a.fits ? 'fits' : `doesn't fit (${a.issues.join('; ')})`}, ` +
-            `${a.loaded ? 'loaded' : 'not loaded'}, ${a.automatable ? 'may be automated' : 'may not be automated'}`,
+          : 'wait' in a
+            ? `  action ${String(i + 1)}: wait ${String(a.wait.minutes)} min` +
+              (a.wait.until === undefined
+                ? ''
+                : `, or until ${a.wait.until} (then ${a.wait.onEvent === 'stop' ? 'stop' : 'carry on'})`)
+            : `  action ${String(i + 1)}: ${a.call} ${show(a.input)}; ${a.fits ? 'fits' : `doesn't fit (${a.issues.join('; ')})`}, ` +
+              `${a.loaded ? 'loaded' : 'not loaded'}, ${a.automatable ? 'may be automated' : 'may not be automated'}`,
     ),
   ]
 }

@@ -443,6 +443,42 @@ export const automationRuns = sqliteTable(
 )
 
 /**
+ * Runs parked at a `wait` action (ADR-0068 decision 5), at most one per automation. Ids, kinds,
+ * outcomes and times only: never a payload, an input or a param's value, since a wait's matches
+ * are read from the spec when its event comes. Kept across a restart: one whose time passed while
+ * core was down carries on at the first tick. A row goes when its run carries on or ends. Class
+ * `general`.
+ */
+export const automationWaits = sqliteTable(
+  'automation_waits',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** The automation's short number (`automations.id`). */
+    automation: integer('automation').notNull(),
+    /** The automation row's `updated_at` when the run parked: a change to the row since ends it. */
+    automationAt: text('automation_at').notNull(),
+    /** The index of the wait action the run is parked at. */
+    step: integer('step').notNull(),
+    parkedAt: text('parked_at').notNull(),
+    resumeAt: text('resume_at').notNull(),
+    /** The awaited event's topic, aliases resolved; null for a plain wait. */
+    topic: text('topic'),
+    /** When the run started, and its trigger's kind and topic, for its run-log row. */
+    startedAt: text('started_at').notNull(),
+    trigger: text('trigger').notNull(),
+    triggerTopic: text('trigger_topic'),
+    /** The run's cause (origin id, kind, depth, chain), so the loop guard holds across a wait. */
+    causeId: text('cause_id').notNull(),
+    causeKind: text('cause_kind').notNull(),
+    depth: integer('depth').notNull(),
+    chain: text('chain', { mode: 'json' }).$type<string[]>().notNull(),
+    /** The steps done before the wait, as the run log keeps them. */
+    done: text('done', { mode: 'json' }).$type<AutomationRunAction[]>().notNull(),
+  },
+  (t) => [uniqueIndex('automation_waits_automation').on(t.automation)],
+)
+
+/**
  * What Silas or a portal suggests (#148): an automation or a rule that waits for the owner's
  * Approve, in Telegram or the hub. Nothing applies without it. `payload` is the kind's checked
  * payload as canonical JSON (sorted keys), so a duplicate is the same text. `reason` is why an

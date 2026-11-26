@@ -225,6 +225,24 @@ export function specProblems(
     if ('nudge' in a && targets.nudge(a.nudge.name) === undefined) {
       problems.push(`actions.${String(i)}.nudge.name: no nudge "${a.nudge.name}" runs here`)
     }
+    // A wait's event, and each match's path in its payload, as a `latest` condition's (ADR-0068).
+    if ('wait' in a && a.wait.until !== undefined) {
+      const { until } = a.wait
+      const at = `actions.${String(i)}.wait.until`
+      const event = targets.event(until.event)
+      if (event === undefined) {
+        problems.push(`${at}.event: no event "${until.event}" runs here`)
+        return
+      }
+      const schema = payloadSchema(event)
+      for (const [j, m] of (until.payload ?? []).entries()) {
+        if (hasPath(schema, m.path)) continue
+        problems.push(
+          `${at}.payload.${String(j)}.path: "${m.path}" isn't in "${until.event}"'s payload`,
+        )
+      }
+      return
+    }
     if (!('call' in a)) return
     const at = `actions.${String(i)}`
     const action = targets.action(a.call)

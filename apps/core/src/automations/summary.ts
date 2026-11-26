@@ -143,18 +143,48 @@ function paramLabels(input: unknown, spec: AutomationSpec): string[] {
  */
 export function summarize(spec: AutomationSpec, targets: Targets): string {
   const conditions = spec.conditions.map((c) => condition(c, spec))
-  const actions = spec.actions.map((a) => {
-    if ('nudge' in a) {
-      const title = targets.nudge(a.nudge.name)?.title
-      return `start the nudge ${title === undefined ? a.nudge.name : `"${title}"`}`
-    }
-    if (!('call' in a)) return 'send an alert'
-    const name = actionName(a.call, targets.action(a.call)?.contract.label)
-    const params = paramLabels(a.input, spec)
-    return `${name}${params.length === 0 ? '' : ` (${params.join(', ')})`}`
-  })
+  // Each action joins with ", then", but the one after a wait, whose words already say when.
+  let actions = ''
+  let afterWait = false
+  for (const [i, a] of spec.actions.entries()) {
+    const text = 'wait' in a ? waitWords(a.wait, spec, targets) : actionWords(a, spec, targets)
+    actions += i === 0 ? text : afterWait ? `, ${text}` : `, then ${text}`
+    afterWait = 'wait' in a
+  }
   const when = conditions.length === 0 ? '' : `, if ${conditions.join(' and ')}`
-  return `${trigger(spec, targets)}${when}: ${actions.join(', then ')}`
+  return `${trigger(spec, targets)}${when}: ${actions}`
+}
+
+type Action = AutomationSpec['actions'][number]
+
+function actionWords(a: Exclude<Action, { wait: unknown }>, spec: AutomationSpec, t: Targets) {
+  if ('nudge' in a) {
+    const title = t.nudge(a.nudge.name)?.title
+    return `start the nudge ${title === undefined ? a.nudge.name : `"${title}"`}`
+  }
+  if (!('call' in a)) return 'send an alert'
+  const name = actionName(a.call, t.action(a.call)?.contract.label)
+  const params = paramLabels(a.input, spec)
+  return `${name}${params.length === 0 ? '' : ` (${params.join(', ')})`}`
+}
+
+/**
+ * A wait in words (ADR-0068), after ", then": "after 10 min", "when the timer ends, or after 60
+ * min", or, when the event stops the run, "after 60 min (or stop when the timer ends)". A match
+ * reads as a condition does, its value a param's label or the spec's own constant.
+ */
+function waitWords(
+  w: Extract<Action, { wait: unknown }>['wait'],
+  spec: AutomationSpec,
+  targets: Targets,
+): string {
+  const after = `after ${String(w.minutes)} min`
+  if (w.until === undefined) return after
+  const matches = (w.until.payload ?? []).map(
+    (m) => ` and ${fieldWords(m.path)} ${OPS[m.op]} ${shown(m.value, spec)}`,
+  )
+  const event = `${lower(whenEvent(w.until.event, targets))}${matches.join('')}`
+  return w.onEvent === 'stop' ? `${after} (or stop ${event})` : `${event}, or ${after}`
 }
 
 /** Whether a spec needs the owner's location: a sun trigger or a sun condition. */
