@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { checkFiles } from './check-plugins.ts'
+import { checkFiles, sizesPresenceProblems } from './check-plugins.ts'
 import { fill, keepParts, scaffoldPlugin } from './scaffold.ts'
 
 let dir: string
@@ -43,6 +44,24 @@ describe('scaffoldPlugin', () => {
     expect(manifest).toContain("name: 'Sleep Log'")
     // The scene field (#388), with the generic glyph and no views.
     expect(manifest).toContain("scene: { glyph: 'generic' },")
+  })
+
+  it('writes a manifest with its sizes, which the check passes unchanged (ADR-0069)', async () => {
+    await scaffoldPlugin(dir, { id: 'sleep-log' })
+    const text = await readFile(join(dir, 'sleep-log', 'manifest.ts'), 'utf8')
+    // The SDK by its path, as a temp folder has no node_modules; the rest is as written.
+    const sdk = new URL('../../packages/sdk/src/index.ts', import.meta.url).href
+    const file = join(dir, 'sleep-log', 'manifest.loaded.ts')
+    await writeFile(file, text.replace("from '@silas/sdk'", `from '${sdk}'`))
+    const { manifest } = (await import(pathToFileURL(file).href)) as {
+      manifest: { sizes?: unknown }
+    }
+    expect(manifest.sizes).toEqual({
+      compact: { width: 340 },
+      wide: { width: 656, height: 760 },
+      tile: 1,
+    })
+    expect(sizesPresenceProblems({ manifest }, true)).toEqual([])
   })
 
   it('adds a command, an alert, a table with its migration, and dev-only, when asked', async () => {
