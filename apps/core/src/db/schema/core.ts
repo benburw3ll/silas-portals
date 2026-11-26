@@ -134,6 +134,114 @@ export const assistantMessages = sqliteTable(
   (t) => [index('assistant_messages_chat').on(t.channel, t.chat, t.id)],
 )
 
+/** One tool call of a kept turn (ADR-0065): its name, whether it writes, its outcome and gist. */
+export interface TurnRunRow {
+  tool: string
+  writes: boolean
+  outcome: 'done' | 'failed' | 'unsure'
+  gist: string
+}
+
+/** One call a kept turn held for the owner's OK (ADR-0065). */
+export interface TurnHeldRow {
+  tool: string
+  gist: string
+  outside?: true
+}
+
+/**
+ * The record of every Silas turn (ADR-0065), apart from chat memory: what the owner said, the
+ * answer as sent, and what ran. Never pruned, never sent to Claude, and deleted only by
+ * `cli assistant turns forget`; /reset forgets chat memory, not this. Tool inputs are kept only
+ * as gists (`inputGist`). The words never go into a log.
+ */
+export const assistantTurns = sqliteTable(
+  'assistant_turns',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** "telegram", "hub" or "desktop". */
+    channel: text('channel').notNull(),
+    chat: text('chat').notNull(),
+    startedAt: text('started_at').notNull(),
+    at: text('at').notNull(),
+    /** The owner's day the turn started on (YYYY-MM-DD). */
+    day: text('day').notNull(),
+    asked: text('asked').notNull(),
+    /** The answer as the door got it, core's own lines included; null when there was none. */
+    answer: text('answer'),
+    /** The turn's stop (loop.ts `TurnStop`). */
+    stop: text('stop').notNull(),
+    started: integer('started', { mode: 'boolean' }).notNull(),
+    late: integer('late', { mode: 'boolean' }).notNull(),
+    outside: integer('outside', { mode: 'boolean' }).notNull(),
+    afterOutside: integer('after_outside', { mode: 'boolean' }).notNull(),
+    /** The portal ids the message carried; null: every portal. */
+    portals: text('portals', { mode: 'json' }).$type<string[]>(),
+    /** The portals sent deferred (ADR-0058); null when none. */
+    deferred: text('deferred', { mode: 'json' }).$type<string[]>(),
+    /** The portals the answer named but the message didn't carry (#1116); null when none. */
+    notAttached: text('not_attached', { mode: 'json' }).$type<string[]>(),
+    /** Why those portals (select.ts `SelectReason`); null when no AI ran. */
+    picked: text('picked'),
+    /** Why that model (route.ts `RouteReason`); null when no AI ran. */
+    route: text('route'),
+    /** The models each try ran on, in order. */
+    models: text('models', { mode: 'json' }).$type<string[]>().notNull(),
+    rounds: integer('rounds').notNull(),
+    ran: text('ran', { mode: 'json' }).$type<TurnRunRow[]>(),
+    held: text('held', { mode: 'json' }).$type<TurnHeldRow[]>(),
+    /** The plan its held calls joined (ADR-0050), by its row id; null when none. */
+    plan: integer('plan'),
+    /**
+     * The owner's answer to what it held (#1200): `run` or `cancel` on its question, `saved` or
+     * `cancel` on its plan, `plan-cancelled` when the plan ended with its chat; null while none.
+     */
+    heldAnswer: text('held_answer', { enum: ['run', 'cancel', 'saved', 'plan-cancelled'] }),
+    heldAnswerAt: text('held_answer_at'),
+    searches: integer('searches'),
+    usd: real('usd').notNull(),
+    ms: integer('ms').notNull(),
+  },
+  (t) => [
+    index('assistant_turns_chat').on(t.channel, t.chat, t.id),
+    index('assistant_turns_day').on(t.day),
+  ],
+)
+
+/**
+ * Turns that look wrong (#1201, assistant/marks.ts), marked by core with no AI: an answer that
+ * claims a change nothing made, the owner's correction or near repeat, a finding saved just after,
+ * a failed write the answer doesn't mention, a portal the message didn't carry. `detail` is a
+ * code-made word (a verb, `no`, `repeat`, a tool name, portal ids), never the owner's words. A
+ * mark changes nothing and sends nothing; `cli assistant marks done` closes one.
+ */
+export const MARK_KINDS = ['claim', 'correction', 'finding', 'failure', 'not-attached'] as const
+export const MARK_DONE = ['fixed', 'filed', 'fine'] as const
+
+export const assistantMarks = sqliteTable(
+  'assistant_marks',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** The `assistant_turns` row it marks. */
+    turn: integer('turn').notNull(),
+    kind: text('kind', { enum: MARK_KINDS }).notNull(),
+    /** At most 60 characters, made by code. */
+    detail: text('detail').notNull(),
+    /** The finding that marked it (`findings.id`); null for every other kind. */
+    finding: integer('finding'),
+    createdAt: text('created_at').notNull(),
+    doneAt: text('done_at'),
+    done: text('done', { enum: MARK_DONE }),
+    /** What closed it: an issue or a PR, as the owner gives it. */
+    ref: text('ref'),
+  },
+  (t) => [
+    uniqueIndex('assistant_marks_turn_kind_detail').on(t.turn, t.kind, t.detail),
+    index('assistant_marks_turn').on(t.turn),
+    index('assistant_marks_done').on(t.doneAt),
+  ],
+)
+
 /**
  * Where each alert stands (ADR-0015): one row per alert name and key, so a restart never sends
  * an alert twice. "open" waits for a button press or a resolve; "answered" was pressed, and may

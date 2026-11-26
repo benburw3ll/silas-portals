@@ -110,7 +110,7 @@ export function wireDoors(
     alerts,
     telegram: (made) => {
       const { host, brain } = made
-      const { assistant, trust, plans } = made.silas
+      const { assistant, trust, plans, turns } = made.silas
       // Once, for the bot and the command bar (#504), so a home with no bot still has the bar.
       const commands = new PluginCommands(host, log)
       const telegram = createTelegram({
@@ -133,6 +133,7 @@ export function wireDoors(
         bus,
         trust,
         plans,
+        turns,
       })
       door = telegram
       const announce: TelegramWiring['announce'] = ({ build, previous, now }) => {

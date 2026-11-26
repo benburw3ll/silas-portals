@@ -71,6 +71,8 @@ import {
 } from './select.ts'
 import type { AssistantSettings } from './settings.ts'
 import type { AssistantStore } from './store.ts'
+import { CORRECTION_MS, correctionOf, turnMarks, type NewMark, type TurnMarks } from './marks.ts'
+import { inputGist, type NewTurn, type TurnHistory } from './turns.ts'
 
 /**
  * How a prompt's tools go (ADR-0058), as counts and portal ids: for the turn's log line and the
@@ -155,6 +157,8 @@ export interface AskResult extends TurnResult {
    * it as Silas's own clean answer.
    */
   afterOutside?: true
+  /** The turn's row in the turns' record (ADR-0065); absent when none was kept. */
+  turn?: number
 }
 
 /**
@@ -227,6 +231,10 @@ export interface AssistantDeps {
    */
   daily?: DailySummary
   memory: ChatMemory
+  /** The record of every turn (ADR-0065); without it no turn is kept. */
+  turns?: TurnHistory
+  /** Marks on turns that look wrong (#1201), with no AI; without it none are made. */
+  marks?: TurnMarks
   /** The chats' open plans (ADR-0050); without them a plan turn's held calls are only returned. */
   plans?: PlanBook
   host: PluginHost
@@ -293,6 +301,8 @@ export class Assistant {
   /** The desktop prompt's running turn (#1070): its tools' portals' names, and nothing else. */
   readonly planTurn = new TurnWatch()
   readonly #memory: ChatMemory
+  readonly #turns: TurnHistory | undefined
+  readonly #marks: TurnMarks | undefined
   readonly #host: PluginHost
   readonly #ai: AiService
   readonly #log: Logger
@@ -309,6 +319,8 @@ export class Assistant {
     this.#plans = deps.plans
     this.store = deps.store
     this.#memory = deps.memory
+    this.#turns = deps.turns
+    this.#marks = deps.marks
     this.#host = deps.host
     this.#ai = deps.ai
     this.#log = deps.log.child({ component: 'assistant' })
@@ -734,9 +746,25 @@ export class Assistant {
     const profile = this.#profile()
     const at = this.#now()
     const day = dayKey(at, profile.timeZone)
+    const t0 = performance.now()
+    /** What every row of this turn's record starts with (ADR-0065). */
+    const kept = {
+      channel,
+      chat,
+      startedAt: at.toISOString(),
+      day,
+      asked: text,
+      started: opts.started === true,
+      late: opts.late !== undefined,
+    }
+    // The owner's "no" or near repeat marks the chat's last turn (#1201), before the daily limit.
+    // A turn Silas started carries core's words, not the owner's: it corrects nothing.
+    if (opts.started !== true) {
+      await this.#markCorrection(channel, chat, text, opts.late?.sentAt ?? at, at)
+    }
     const cap = settings.limits.asksPerDay
     if ((await this.#memory.asked(day)) >= cap) {
-      return {
+      const limited: AskResult = {
         text: `Daily limit of ${String(cap)} questions reached. Resets at midnight.`,
         tools: [],
         rounds: 0,
@@ -749,8 +777,20 @@ export class Assistant {
         allPortals: false,
         portalReason: null,
       }
+      const turn = await this.#keepTurn({
+        ...kept,
+        answer: limited.text,
+        stop: limited.stop,
+        outside: opts.outside === true,
+        afterOutside: false,
+        portals: [],
+        models: [],
+        rounds: 0,
+        usd: 0,
+        ms: Math.round(performance.now() - t0),
+      })
+      return turn === null ? limited : { ...limited, turn }
     }
-    const t0 = performance.now()
     const turns = settings.limits.memoryTurns
     // Each portal's state, once per message (#206): from memory when it is fresh.
     const statuses = await this.portals.all()
@@ -903,11 +943,37 @@ export class Assistant {
           ? new Map([[PLAN_EDIT_ACTION, (i: unknown) => book.edit(planChat, i as PlanEdit)]])
           : null,
     }
-    let result = await runTurn(deps, { ...input, model: route.model })
+    /** The models each try ran on, in order (ADR-0065). */
+    const models: AiModel[] = [route.model]
+    const facts = {
+      ...kept,
+      afterOutside,
+      portals: picked.all ? null : [...picked.ids],
+      picked: picked.reason,
+      route: route.reason,
+    }
+    let result: TurnResult
+    try {
+      result = await runTurn(deps, { ...input, model: route.model })
+    } catch (err) {
+      // An AI error before any tool ran (loop.ts): kept with no answer, then thrown as ever.
+      await this.#keepTurn({
+        ...facts,
+        answer: null,
+        stop: 'error',
+        outside: opts.outside === true || opts.image !== undefined,
+        models,
+        rounds: 0,
+        usd: picked.usd,
+        ms: Math.round(performance.now() - t0),
+      })
+      throw err
+    }
     // Kept though a retry's answer replaces this one: the first try's reads are part of the turn.
     const firstOutside = result.outside === true
     let answered: Route = route
     if (!signal.aborted && !sent.photo && shouldRetry(route, result, settings)) {
+      models.push(settings.model.escalation)
       // Once more on the escalation model, from the same history without the chat model's
       // blocks. It is a second call reserved against the caps like any other; if it can't run
       // or stops before doing anything, the first answer stands.
@@ -952,6 +1018,7 @@ export class Assistant {
       )
       plan = added.plan
       full = added.skipped
+      await this.#carryPlan(waiting, plan)
     }
     // A turn that stopped before any tool ran isn't counted or remembered. One that stopped
     // later is, with what ran, so asking again doesn't repeat a write that went through. A
@@ -1023,7 +1090,7 @@ export class Assistant {
       result = { ...result, text: `${result.text}\n\n${leftOutLine(left)}` }
     }
     if (full > 0) result = { ...result, text: `${result.text}\n\n${fullLine(full)}` }
-    return {
+    const out: AskResult = {
       ...result,
       ...(left.length === 0 ? {} : { leftOut: left }),
       ...(afterOutside || firstOutside ? { afterOutside: true as const } : {}),
@@ -1048,6 +1115,134 @@ ${result.text}`,
       portals: picked.ids,
       allPortals: picked.all,
       portalReason: picked.reason,
+    }
+    // After core's own lines, so the record keeps what the owner was sent (ADR-0065).
+    const held = result.held ?? []
+    const turn = await this.#keepTurn({
+      ...facts,
+      answer: out.text,
+      stop: result.stop,
+      outside: firstOutside || result.outside === true,
+      deferred: counts.how === null ? null : counts.deferredPortals,
+      notAttached: missing.length === 0 ? null : missing.map((p) => p.id),
+      models,
+      rounds: result.rounds,
+      ran:
+        result.ran.length === 0
+          ? null
+          : result.ran.map((r) => ({
+              tool: r.tool,
+              writes: r.writes,
+              outcome: r.outcome,
+              gist: r.gist ?? '',
+            })),
+      held:
+        held.length === 0
+          ? null
+          : held.map((h) => ({
+              tool: h.tool,
+              gist: inputGist(h.input),
+              ...(h.outside === true ? { outside: true as const } : {}),
+            })),
+      plan: held.length > 0 && plan !== undefined && plan !== null ? plan.id : null,
+      searches: result.searches ?? null,
+      usd: result.usd,
+      ms: Math.round(performance.now() - t0),
+    })
+    if (turn !== null) {
+      // The tool that changes a plan's list is answered in the turn, never in `ran` (ADR-0050).
+      const own = new Set(
+        input.prompt.groups.flatMap((g) =>
+          g.tools.filter((t) => t.action === PLAN_EDIT_ACTION).map((t) => t.tool),
+        ),
+      )
+      await this.#mark(
+        turn,
+        turnMarks({
+          stop: result.stop,
+          answer: out.text,
+          ran: result.ran,
+          held: held.length,
+          confirms: result.confirms?.length ?? 0,
+          inTurn: result.tools.some((t) => own.has(t)),
+          notAttached: missing.map((p) => p.id),
+        }),
+      )
+    }
+    return turn === null ? out : { ...out, turn }
+  }
+
+  /**
+   * Marks the chat's last turn when this message, sent under CORRECTION_MS after its answer,
+   * corrects it or nearly repeats it (#1201, marks.ts `correctionOf`). No AI; never throws.
+   */
+  async #markCorrection(
+    channel: Channel,
+    chat: string,
+    text: string,
+    sent: Date,
+    at: Date,
+  ): Promise<void> {
+    if (this.#turns === undefined || this.#marks === undefined) return
+    try {
+      const last = await this.#turns.latest(channel, chat)
+      if (last?.answer == null) return
+      const ago = sent.getTime() - new Date(last.at).getTime()
+      if (ago < 0 || ago >= CORRECTION_MS) return
+      const word = correctionOf(text, last.asked, last.answer)
+      if (word !== null) await this.#mark(last.id, [{ kind: 'correction', detail: word }], at)
+    } catch (err) {
+      const error = err instanceof Error ? err.name : typeof err
+      this.#log.warn({ channel, error }, 'could not check for a correction')
+    }
+  }
+
+  /** Writes a turn's marks (#1201). Never throws; the log has the turn's id and the kinds. */
+  async #mark(turn: number, marks: readonly NewMark[], at = this.#now()): Promise<void> {
+    if (this.#marks === undefined || marks.length === 0) return
+    try {
+      await this.#marks.add(turn, marks, at)
+      this.#log.info({ turn, kinds: marks.map((m) => m.kind) }, 'marked a turn')
+    } catch (err) {
+      const error = err instanceof Error ? err.name : typeof err
+      this.#log.warn({ turn, error }, 'could not mark a turn')
+    }
+  }
+
+  /**
+   * Keeps the turns that joined the chat's plan with it after this turn changed it (#1200): a
+   * change stores the list as a new row, so they move to it; a plan this turn emptied ended with
+   * no Save. A plan made afresh (the old one went while the turn ran) carries nothing over. Never
+   * throws: a failure logs the error's name.
+   */
+  async #carryPlan(waiting: Plan | null, plan: Plan | null): Promise<void> {
+    if (this.#turns === undefined || waiting === null || plan?.id === waiting.id) return
+    const same = (a: Plan['items'][number], b: Plan['items'][number]) =>
+      a.n === b.n && a.action === b.action && JSON.stringify(a.input) === JSON.stringify(b.input)
+    try {
+      const carried = plan !== null && waiting.items.some((w) => plan.items.some((i) => same(w, i)))
+      // A saved or cancelled plan's turns already have their answer: settling touches none.
+      if (carried) await this.#turns.movePlan(waiting.id, plan.id)
+      else await this.#turns.settlePlan(waiting.id, 'plan-cancelled', this.#now())
+    } catch (err) {
+      const error = err instanceof Error ? err.name : typeof err
+      this.#log.warn({ plan: waiting.id, error }, "could not carry a plan's turns")
+    }
+  }
+
+  /**
+   * Keeps a turn in the record (ADR-0065), and answers its id; null without the record or when
+   * the write failed. A failure logs the error's name only and never changes the answer.
+   */
+  async #keepTurn(turn: Omit<NewTurn, 'at'>): Promise<number | null> {
+    if (this.#turns === undefined) return null
+    try {
+      return await this.#turns.keep({ ...turn, at: this.#now().toISOString() })
+    } catch (err) {
+      // The error's name only: a database error can quote the row it was writing.
+      const error = err instanceof Error ? err.name : typeof err
+      this.#log.warn({ channel: turn.channel, error }, 'could not keep a turn')
+      return null
     }
   }
 

@@ -46,7 +46,8 @@ export const RUN_OR_CANCEL: readonly ConfirmButton[] = [
 export type ConfirmHandler = (
   payload: unknown,
   button: string,
-  ctx: { chat: number; signal: AbortSignal },
+  /** `id`: the question's row (#1200: a plan's Save keeps its answer on the turns that joined it). */
+  ctx: { chat: number; signal: AbortSignal; id?: number },
 ) => Promise<string>
 
 interface Kind {
@@ -62,7 +63,7 @@ interface Kind {
    */
   mine: ((payload: unknown, chat: number) => boolean) | null
   /** Told of a Cancel press on a row it claimed (#515); never on an expired question. */
-  cancelled: ((payload: unknown, chat: number) => Promise<unknown>) | null
+  cancelled: ((payload: unknown, chat: number, id: number) => Promise<unknown>) | null
 }
 
 /** A question as the hub lists it (#290): a title and its change in one line. */
@@ -135,7 +136,7 @@ export class ConfirmService {
        * Called after a Cancel press claimed a question of this kind (#515). A text it answers
        * replaces the question in place of CANCELLED_LINE (a plan whose first change already ran).
        */
-      cancelled?: (payload: unknown, chat: number) => Promise<unknown>
+      cancelled?: (payload: unknown, chat: number, id: number) => Promise<unknown>
       /**
        * Whether a question is this chat's to press; one that isn't is answered "That button no
        * longer works." before anything is claimed, Cancel too. Without it, any chat core answers.
@@ -254,11 +255,15 @@ export class ConfirmService {
     if (button === CANCEL) {
       this.#log.info(fields, 'question cancelled')
       const owner = (await this.#owner()) ?? 0
-      return (await this.#cancelled(kind, row.payload, owner)) ?? CANCELLED_LINE
+      return (await this.#cancelled(kind, row.payload, owner, row.id)) ?? CANCELLED_LINE
     }
     const chat = (await this.#owner()) ?? 0
     try {
-      const text = await kind.handler(JSON.parse(row.payload) as unknown, button, { chat, signal })
+      const text = await kind.handler(JSON.parse(row.payload) as unknown, button, {
+        chat,
+        signal,
+        id: row.id,
+      })
       this.#log.info({ ...fields, ok: true }, 'question answered')
       // The hub shows words, not Telegram's HTML.
       return plain(text)
@@ -318,7 +323,7 @@ export class ConfirmService {
       this.#log.info(fields, 'question cancelled')
       const said =
         button === CANCEL && kind !== undefined
-          ? await this.#cancelled(kind, row.payload, chat)
+          ? await this.#cancelled(kind, row.payload, chat, row.id)
           : null
       await this.#edit(chat, message, said ?? CANCELLED_LINE)
       return
@@ -326,7 +331,11 @@ export class ConfirmService {
     let text: string
     let ok = false
     try {
-      text = await kind.handler(JSON.parse(row.payload) as unknown, button, { chat, signal })
+      text = await kind.handler(JSON.parse(row.payload) as unknown, button, {
+        chat,
+        signal,
+        id: row.id,
+      })
       ok = true
     } catch (err) {
       this.#log.error({ ...fields, err }, 'a question button failed')
@@ -337,10 +346,10 @@ export class ConfirmService {
   }
 
   /** A kind's cancel callback, on a row this press claimed. A failure is logged, never thrown. */
-  async #cancelled(kind: Kind, payload: string, chat: number): Promise<string | null> {
+  async #cancelled(kind: Kind, payload: string, chat: number, id: number): Promise<string | null> {
     if (kind.cancelled === null) return null
     try {
-      const said = await kind.cancelled(JSON.parse(payload) as unknown, chat)
+      const said = await kind.cancelled(JSON.parse(payload) as unknown, chat, id)
       return typeof said === 'string' ? said : null
     } catch (err) {
       this.#log.error({ err }, "a question's cancel callback failed")

@@ -5,6 +5,7 @@ import type { Config } from '../config.ts'
 import type { DailySummary } from '../daily/summary.ts'
 import type { FindingsStore } from '../findings/store.ts'
 import type { MayTrust } from '../coach/trust.ts'
+import type { TurnHistory } from '../assistant/turns.ts'
 import { registerHeld } from '../confirm/held.ts'
 import type { Plans } from '../confirm/plan.ts'
 import { ConfirmService } from '../confirm/service.ts'
@@ -72,6 +73,8 @@ export function createTelegram(deps: {
   trust?: Pick<MayTrust, 'answered'>
   /** The chats' open plans (ADR-0050, #1002): a Telegram chat's list, its Save and its Cancel. */
   plans?: Pick<Plans, 'pressed' | 'cancelled' | 'sent' | 'belongs' | 'open' | 'end'>
+  /** The turns' record (ADR-0065): a held question's Run and Cancel are kept on its turn (#1200). */
+  turns?: Pick<TurnHistory, 'answered'>
 }): TelegramService {
   const { config } = deps
   const client = deps.client ?? createTelegramClient(config, deps.secrets, deps.scrubber)
@@ -84,6 +87,9 @@ export function createTelegram(deps: {
     may: (action) => deps.assistant.may(action),
     log: deps.log,
     ...(deps.trust === undefined ? {} : { trust: deps.trust }),
+    ...(deps.turns === undefined
+      ? {}
+      : { turns: { turns: deps.turns, now: deps.now ?? (() => new Date()) } }),
   })
   const store = deps.store ?? new TelegramStore(deps.db)
   const proposals =
