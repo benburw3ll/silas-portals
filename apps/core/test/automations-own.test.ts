@@ -19,7 +19,11 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import type { AlertService } from '../src/alerts/service.ts'
 import { AutomationEngine } from '../src/automations/engine.ts'
-import { AutomationOwnActions } from '../src/automations/own-actions.ts'
+import {
+  AutomationOwnActions,
+  lightRuleLocks,
+  READS_ELSEWHERE,
+} from '../src/automations/own-actions.ts'
 import { startCore } from '../src/core.ts'
 import { openDatabase } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
@@ -125,7 +129,11 @@ const glow = { call: 'hue.glow', input: { light: '7' } }
 const start = { call: 'zorbtimer.start', input: {} }
 const onRang = (...actions: object[]) => ({ trigger: { event: 'zorbtimer.rang' }, actions })
 
-async function setup(maxRules?: number) {
+/** The nudge settings' lock actions as the test sets them: the shipped ones by default. */
+type LockSettings = Parameters<typeof lightRuleLocks>[0]
+
+async function setup(opts: { maxRules?: number; locks?: LockSettings } = {}) {
+  const { maxRules } = opts
   const db = openDatabase(':memory:')
   await migrate(db.sqlite, [CORE_MIGRATIONS])
   const masters = await MasterStore.open(db)
@@ -144,12 +152,8 @@ async function setup(maxRules?: number) {
     engine: () => automations,
     registry,
     mayFor: (name) => host.mayFor(name),
-    locks: () =>
-      Promise.resolve([
-        NUDGE_DEFAULTS.lockAction,
-        NUDGE_DEFAULTS.unlockAction,
-        NUDGE_DEFAULTS.unlockAllAction,
-      ]),
+    // As core wires it: the settings' lock actions and the shipped ones.
+    locks: () => Promise.resolve(lightRuleLocks(opts.locks ?? NUDGE_DEFAULTS)),
     profile: () => testProfile(),
     log,
     ...(maxRules === undefined ? {} : { maxRules }),
@@ -214,8 +218,9 @@ describe('the Lights body’s light rules (ADR-0068 decision 4)', () => {
       on: false,
       reason: expect.stringMatching(/asks first/) as unknown,
       next: null,
-      fires: false,
-      verdict: 'it would not run now: no such event yet',
+      // It hears another portal's event: nothing is said about now, not even "no event yet".
+      fires: null,
+      verdict: READS_ELSEWHERE,
       warnings: [],
     })
     const saved = await t.call('saveOwn', { title: '  Timer glow  ', spec })
@@ -409,26 +414,74 @@ describe('the Lights body’s light rules (ADR-0068 decision 4)', () => {
     t.close()
   })
 
-  it('checkOwn’s answer holds no payload value, reading or age when a latest payload exists (condition 6)', async () => {
+  it('checkOwn is no oracle on another portal’s latest payload: a high and a low value answer alike, with no value, reading or age (condition 6)', async () => {
     const t = await setup()
     t.bus.publish('zorbtimer.rang', { minutes: 4321 }, { retain: true })
-    const spec = {
-      ...onRang(glow),
-      conditions: [{ latest: 'zorbtimer.rang', path: 'minutes', op: 'gt', value: 5000 }],
-    }
-    // The engine's dry run reads the payload; the body's check never tells it.
-    expect(JSON.stringify(await t.engine.dryRun({ spec }))).toContain('4321')
-    const check = await t.call('checkOwn', { spec })
-    expect(check).toMatchObject({
-      ok: true,
-      output: { problems: [], fires: false, verdict: 'it would not run now: condition 1 is false' },
+    const at = { trigger: { at: '21:30' }, actions: [glow] }
+    const reading = (value: number) => ({
+      ...at,
+      conditions: [{ latest: 'zorbtimer.rang', path: 'minutes', op: 'gt', value }],
     })
-    expect(JSON.stringify(check)).not.toMatch(/4321|ageSeconds|"value"|"payload"/)
+    // The engine's dry run reads the payload: a high and a low value answer differently there.
+    const dry = await t.engine.dryRun({ spec: reading(5000) })
+    expect(JSON.stringify(dry)).toContain('4321')
+    expect(dry.verdict.fires).toBe(false)
+    expect((await t.engine.dryRun({ spec: reading(1) })).verdict.fires).toBe(true)
+    // The body's check answers both alike, and so for another portal's trigger or an answer.
+    const closed = { fires: null, verdict: READS_ELSEWHERE }
+    const checks: unknown[] = []
+    for (const spec of [
+      reading(5000),
+      reading(1),
+      { ...onRang(glow), conditions: [{ payload: 'minutes', op: 'gt', value: 1 }] },
+      { trigger: { answer: { alert: 'core.automation' } }, actions: [glow] },
+    ]) {
+      const check = await t.call('checkOwn', { spec })
+      expect(check, JSON.stringify(spec)).toMatchObject({ ok: true, output: closed })
+      checks.push(check)
+    }
+    expect(JSON.stringify(checks)).not.toMatch(/4321|ageSeconds|"value"|"payload"/)
+    // A rule that reads nothing of another portal's still gets its real verdict.
+    expect(await t.call('checkOwn', { spec: at })).toMatchObject({
+      ok: true,
+      output: {
+        problems: [],
+        fires: true,
+        verdict: 'it would run at its next time',
+        next: expect.stringMatching(/T21:30:00/) as unknown,
+      },
+    })
+    t.close()
+  })
+
+  it('keeps the shipped lock and unlock-all actions out of a light rule when the settings point the lock elsewhere (condition 3)', async () => {
+    const t = await setup({
+      locks: {
+        lockAction: 'zorbtimer.start',
+        unlockAction: 'zorbtimer.start',
+        unlockAllAction: 'zorbtimer.start',
+      },
+    })
+    for (const action of [
+      { call: 'hue.lock', input: { key: 'k1' } },
+      { call: 'hue.unlockAll', input: {} },
+    ]) {
+      const spec = { trigger: { at: '21:30' }, actions: [action] }
+      expect(await t.call('saveOwn', { title: 'Unlock nightly', spec }), action.call).toMatchObject(
+        {
+          ok: false,
+          status: 422,
+          error: 'invalid_automation',
+          message: expect.stringMatching(/is the lock's own/) as unknown,
+        },
+      )
+    }
+    expect((await t.engine.list()).map((v) => v.id)).toEqual(['hue.nightOff'])
     t.close()
   })
 
   it('refuses a new rule once the home holds the most light rules, and a title past 100 characters (condition 11)', async () => {
-    const t = await setup(2)
+    const t = await setup({ maxRules: 2 })
     for (const title of ['One', 'Two']) {
       outputOf(await t.call('saveOwn', { title, spec: onRang(glow) }))
     }

@@ -16,7 +16,9 @@
 // portal is core's record of the door (`callerOf(ctx)`), never an input.
 //
 // A rule is on only when it can run and every call's `may` is `auto` (condition 5); nothing here
-// writes a `may`. The check answers no payload value, `latest` reading or age (condition 6).
+// writes a `may`. The check answers no payload value, `latest` reading or age, and nothing
+// about now for a rule that reads another portal's event or an alert's answer, so it is no
+// oracle on another portal's data (condition 6).
 // Logs hold automation ids, counts and outcomes: never a title, a spec or an alert's text.
 import {
   ActionError,
@@ -35,6 +37,7 @@ import { z } from 'zod'
 import { ADMIN } from '../auth/scopes.ts'
 import type { Logger } from '../log.ts'
 import { callerOf, type ActionSource } from '../plugins/host.ts'
+import { NUDGE_DEFAULTS, type NudgeSettings } from '../nudges/settings.ts'
 import { mayNameCoreAction, PORTAL_CORE_ACTIONS, type PluginRegistry } from '../plugins/registry.ts'
 import {
   AutomationError,
@@ -63,6 +66,26 @@ export const OWN_FOR = 'automations.ownFor'
 export const MAX_LIGHT_RULES = 200
 /** A rule's title, shown as text (condition 11). */
 export const MAX_LIGHT_TITLE_CHARS = 100
+
+/**
+ * The check's verdict for a rule that reads another portal's event, a `latest` of one or an
+ * alert's answer: whether it would run now would tell that portal's data (condition 6).
+ */
+export const READS_ELSEWHERE =
+  "It reads another portal's event, so whether it would run now isn't shown here."
+
+/**
+ * The actions a light rule never calls (condition 3): the lock, unlock and unlock-all actions the
+ * nudge settings name now, and the shipped ones, so pointing the settings elsewhere never lets a
+ * rule reach the game's own.
+ */
+export const lightRuleLocks = (
+  settings: Pick<NudgeSettings, 'lockAction' | 'unlockAction' | 'unlockAllAction'>,
+): string[] => [
+  ...new Set(
+    [settings, NUDGE_DEFAULTS].flatMap((s) => [s.lockAction, s.unlockAction, s.unlockAllAction]),
+  ),
+]
 
 type Spec = AutomationSpec
 
@@ -107,7 +130,7 @@ const checkOwn = defineAction({
     on: z.boolean(),
     reason: z.string().nullable(),
     next: z.string().nullable(),
-    fires: z.boolean(),
+    fires: z.boolean().nullable(),
     verdict: z.string().nullable(),
     warnings: z.array(z.string()),
   }),
@@ -192,7 +215,8 @@ interface Checked {
   on: boolean
   reason: string | null
   next: string | null
-  fires: boolean
+  /** Null when the rule reads another portal's event: nothing is said about now. */
+  fires: boolean | null
   verdict: string | null
   warnings: string[]
 }
@@ -221,7 +245,7 @@ function engineRefusal(err: unknown): ActionError | null {
 export interface OwnActionDeps {
   /** The automations engine, made after the host: read at call time. */
   engine: () => OwnEngine | undefined
-  registry: Pick<PluginRegistry, 'resolveAction' | 'plugins'>
+  registry: Pick<PluginRegistry, 'resolveAction' | 'resolveTopic' | 'plugins'>
   /** An action's `may` as an automation's call meets it. */
   mayFor: (action: string) => Promise<May>
   /** The nudge settings' lock, unlock and unlock-all actions now: never in a light rule. */
@@ -530,6 +554,7 @@ export class AutomationOwnActions implements ActionSource {
     // The bound's and the engine's, once each: a refused call reads the same in both.
     const problems = [...new Set([...this.#bound(spec, portals, locks), ...dry.problems])]
     const first = problems[0]
+    // The problems and the reason come from the spec, the contracts and the switches: no payload.
     const reason =
       first !== undefined
         ? problemReason(first)
@@ -542,12 +567,26 @@ export class AutomationOwnActions implements ActionSource {
       summary: summarize(spec, engine.targets),
       on: first === undefined && reason === null && (target?.on ?? true),
       reason,
-      // The trigger's next time, the verdict and the warnings: no payload, reading or age.
+      // The trigger's next time, the verdict and the warnings: no payload, reading or age, and
+      // no verdict at all on another portal's event.
       next: dry.trigger.next ?? null,
-      fires: dry.verdict.fires,
-      verdict: verdictLine(dry),
+      ...(this.#readsElsewhere(spec, portals)
+        ? { fires: null, verdict: READS_ELSEWHERE }
+        : { fires: dry.verdict.fires, verdict: verdictLine(dry) }),
       warnings: [...dry.verdict.warnings],
     }
+  }
+
+  /**
+   * Whether a spec reads an event outside `portals` (core's too), aliases resolved: its trigger's
+   * or a `latest` condition's, or an alert's answer. Its dry run's verdict would tell that data.
+   */
+  #readsElsewhere(spec: Spec, portals: ReadonlySet<string>): boolean {
+    const { registry } = this.#deps
+    const outside = (topic: string) => !portals.has(ownerOf(registry.resolveTopic(topic)))
+    const t = spec.trigger
+    if ('answer' in t || ('event' in t && outside(t.event))) return true
+    return spec.conditions.some((c) => 'latest' in c && outside(c.latest))
   }
 
   /** The check, refused with every problem named when there is one. */

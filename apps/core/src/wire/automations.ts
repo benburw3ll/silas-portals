@@ -7,7 +7,7 @@ import { ownerOf, type AlertDef, type May } from '@silas/sdk'
 import type { AlertService } from '../alerts/service.ts'
 import type { ListedLight } from '../assistant/actions.ts'
 import { AutomationEngine } from '../automations/engine.ts'
-import { AutomationOwnActions } from '../automations/own-actions.ts'
+import { AutomationOwnActions, lightRuleLocks } from '../automations/own-actions.ts'
 import { QuietCheck, QuietSwitch } from '../coach/quiet.ts'
 import type { CoreBase } from '../core.ts'
 import type { Delivery } from '../events/delivery.ts'
@@ -148,11 +148,8 @@ export function wireAutomations(
     engine: () => engine,
     registry,
     mayFor: (name) => deps.host().mayFor(name),
-    // The game's own actions, never in a light rule (ADR-0068 condition 3).
-    locks: async () => {
-      const s = await nudgeSettings.get()
-      return [s.lockAction, s.unlockAction, s.unlockAllAction]
-    },
+    // The game's own actions, as set now and as shipped: never in a light rule (condition 3).
+    locks: async () => lightRuleLocks(await nudgeSettings.get()),
     profile: () => profile.get(),
     log,
   })
