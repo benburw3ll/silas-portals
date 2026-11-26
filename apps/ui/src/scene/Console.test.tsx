@@ -2,6 +2,7 @@
 // The console (#697): the scene page's only look (ADR-0039), at the rects the shell sends
 // (consoleRects, the shell's rule, on a 1600 by 1000 window), against the stand-in core of
 // testing.ts and a fake clock at noon on an invented day.
+import { bodyViewKey } from '@silas/sdk'
 import { CoreProvider, createQueryClient } from '@silas/sdk/react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFile } from 'node:fs/promises'
@@ -252,6 +253,32 @@ describe('the console (#697)', () => {
       expect(open.shell.focus).toHaveBeenCalledWith('portal-c')
     })
     expect(open.shell.focus).not.toHaveBeenCalledWith('portal-b')
+  })
+
+  it('draws a rail key on the row of the portal that declares one; a press keeps its view, then opens the body (#1249)', async () => {
+    const open = renderConsole({ railKeys: { 'portal-b': { label: 'Board', view: 'board' } } })
+    const rail = await screen.findByRole('navigation', { name: 'Portals' })
+    const key = await within(rail).findByRole('button', { name: 'Board' })
+    // Beside portal B's row, not inside it, and reachable by Tab; no other row has a key.
+    const row = rail.querySelector<HTMLElement>('button[data-row="portal-b"]')
+    expect(key.parentElement?.contains(row)).toBe(true)
+    expect(row?.contains(key)).toBe(false)
+    expect(key.tabIndex).toBe(0)
+    expect(rail.querySelectorAll('[data-key-for]')).toHaveLength(1)
+    const set = vi.spyOn(Storage.prototype, 'setItem')
+    fireEvent.click(key)
+    expect(localStorage.getItem(bodyViewKey('portal-b'))).toBe('board')
+    // Asked once, so the row's own click did not run too, and after the view was kept.
+    expect(open.shell.focus).toHaveBeenCalledExactlyOnceWith('portal-b')
+    expect(nth(set.mock.invocationCallOrder, 0)).toBeLessThan(
+      nth(open.shell.focus.mock.invocationCallOrder, 0),
+    )
+    set.mockRestore()
+    localStorage.clear()
+    // From the key, Up moves to the row above its own.
+    key.focus()
+    fireEvent.keyDown(rail, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(rail.querySelector('button[data-row="portal-a"]'))
   })
 
   it('says OFFLINE on the chip and every row, and the hub’s control still works', async () => {
