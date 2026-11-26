@@ -4,8 +4,8 @@
 // picked milestone with its issues. ↑ ↓ (or j k) pick a row and the pane follows at once; → goes
 // to the pane's issues and ← back to the rail; Home and End jump to the ends; 1–9 switch repos; o
 // opens the picked milestone or issue on GitHub. Shift+↑ ↓ moves the picked row (moves.ts), as do
-// the pane's buttons: a move shows at once, goes back with one red line when it fails, and moves
-// are off while one is out. The keys stay out of a field, and Escape is the frame's. Colour
+// the pane's buttons and a native drag (#1248): a move shows at once, goes back with one red line
+// when it fails, and moves (drags too) are off while one is out. The keys stay out of a field, and Escape is the frame's. Colour
 // carries state only: amber for what waits on the owner, red for a failure and a milestone past
 // its due day, violet for the pick; nothing green and no gold on the board.
 import { NOT_SET_UP } from '@silas/sdk'
@@ -21,7 +21,15 @@ import {
   useRememberedTab,
   type TabItem,
 } from '@silas/ui'
-import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type HTMLAttributes,
+  type ReactNode,
+} from 'react'
 import {
   board as boardAction,
   boards,
@@ -59,6 +67,8 @@ import {
   cardToLane,
   issueToMilestone,
   movable,
+  placeCard,
+  placeIssue,
   stepCard,
   stepIssue,
   type CardPlan,
@@ -147,6 +157,68 @@ const pickedRow = (picked: boolean, active: boolean): CSSProperties =>
         boxShadow: active ? `inset 2px 0 0 ${PICK}` : 'none',
       }
     : {}
+
+/** Which half of a row a drag is over: it lands above or below that row. */
+type Edge = 'above' | 'below'
+
+/** Where a drop would land: a spot (`card:12`, `lane:L1`, `issue:7`) and its edge. */
+interface Marker {
+  spot: string
+  edge: Edge | 'into'
+}
+
+/** The drag's state and handlers, from the board to its rows. */
+interface Dnd {
+  /** Whether a row may be dragged now: not while a move is out. */
+  can: boolean
+  marker: Marker | null
+  start: (kind: 'card' | 'issue', n: number) => void
+  end: () => void
+  overCard: (e: DragEvent<HTMLElement>, card: BoardCard) => void
+  dropCard: (e: DragEvent<HTMLElement>, card: BoardCard) => void
+  overLane: (e: DragEvent<HTMLElement>, group: Group) => void
+  dropLane: (e: DragEvent<HTMLElement>, group: Group) => void
+  overIssue: (e: DragEvent<HTMLElement>, issue: BoardIssue) => void
+  dropIssue: (e: DragEvent<HTMLElement>, issue: BoardIssue) => void
+  leave: (spot: string) => void
+}
+
+/** The half of the row the pointer is over. */
+function edgeOf(e: DragEvent<HTMLElement>): Edge {
+  const r = e.currentTarget.getBoundingClientRect()
+  return e.clientY < r.top + r.height / 2 ? 'above' : 'below'
+}
+
+/** The drop marker on a spot: the selection's violet as a line above or below, or round it. */
+function markerStyle(marker: Marker | null, spot: string): CSSProperties {
+  if (marker?.spot !== spot) return {}
+  if (marker.edge === 'into')
+    return { outline: `1px solid ${PICK}`, outlineOffset: -1, borderRadius: 4 }
+  return { boxShadow: `inset 0 ${marker.edge === 'above' ? '2px' : '-2px'} 0 ${PICK}` }
+}
+
+/** What a row needs to be dragged and to take a drop. */
+function dragProps(
+  dnd: Dnd,
+  kind: 'card' | 'issue',
+  n: number,
+  draggable: boolean,
+): HTMLAttributes<HTMLElement> & { draggable: boolean } {
+  const can = draggable && dnd.can
+  return {
+    draggable: can,
+    ...(can
+      ? {
+          onDragStart: (e: DragEvent<HTMLElement>) => {
+            e.dataTransfer.setData('text/plain', `${kind}:${String(n)}`)
+            e.dataTransfer.effectAllowed = 'move'
+            dnd.start(kind, n)
+          },
+          onDragEnd: dnd.end,
+        }
+      : {}),
+  }
+}
 
 export interface BoardBodyProps {
   data: Boards | undefined
@@ -280,6 +352,8 @@ function RepoBoard(props: {
     null,
   )
   const [failure, setFailure] = useState<string | null>(null)
+  const [dragging, setDragging] = useState<{ kind: 'card' | 'issue'; number: number } | null>(null)
+  const [marker, setMarker] = useState<Marker | null>(null)
   const moveC = useAction(moveCard, { invalidates: [boards, boardAction] })
   const moveI = useAction(moveIssue, { invalidates: [boards, boardAction] })
   const moving = moveC.isPending || moveI.isPending
@@ -386,6 +460,89 @@ function RepoBoard(props: {
             .map((m) => ({ number: m.number, label: milestoneLabel(m) })),
         }
 
+  // Drag (#1248): a milestone within its lane or onto another lane's heading, an issue within the
+  // list or onto a milestone in the rail. Each target plans the move it would make; a spot with no
+  // move takes no drop, so a drop elsewhere, or Escape, does nothing.
+  const cardDrop = (target: BoardCard, edge: Edge): CardPlan | null => {
+    if (dragging?.kind !== 'card') return null
+    const g = groupOf(groups, target.number)
+    if (g === undefined || groupOf(groups, dragging.number)?.key !== g.key) return null
+    const at = g.cards.findIndex((c) => c.number === target.number)
+    const after = edge === 'below' ? target.number : (g.cards[at - 1]?.number ?? null)
+    return placeCard(repo, board.cards, groups, dragging.number, g.key, after)
+  }
+  const issueOnto = (target: BoardCard): IssuePlan | null => {
+    const to = target.milestone
+    if (dragging?.kind !== 'issue' || to === null || to === milestone) return null
+    if (!(issues?.milestones ?? []).some((m) => m.number === to)) return null
+    return issueToMilestone(repo, open, dragging.number, to, milestone)
+  }
+  const laneDrop = (g: Group): CardPlan | null =>
+    dragging?.kind === 'card' ? cardToLane(repo, board.cards, groups, dragging.number, g.key) : null
+  const issueDrop = (target: BoardIssue, edge: Edge): IssuePlan | null => {
+    if (dragging?.kind !== 'issue') return null
+    const at = open.findIndex((i) => i.number === target.number)
+    const after = edge === 'below' ? target.number : (open[at - 1]?.number ?? null)
+    return placeIssue(repo, open, dragging.number, after)
+  }
+  /** Over a spot: it takes the drop when it plans a move, and shows where it lands. */
+  const over = (e: DragEvent<HTMLElement>, spot: string, edge: Edge | 'into', plan: unknown) => {
+    if (plan === null) {
+      if (marker?.spot === spot) setMarker(null)
+      return
+    }
+    e.preventDefault()
+    if (marker?.spot !== spot || marker.edge !== edge) setMarker({ spot, edge })
+  }
+  const dropped = (e: DragEvent<HTMLElement>) => {
+    e.preventDefault()
+    setDragging(null)
+    setMarker(null)
+  }
+  const dnd: Dnd = {
+    can: !moving,
+    marker,
+    start: (kind, n) => {
+      setDragging({ kind, number: n })
+    },
+    end: () => {
+      setDragging(null)
+      setMarker(null)
+    },
+    overCard: (e, c) => {
+      const edge = edgeOf(e)
+      const plan = dragging?.kind === 'issue' ? issueOnto(c) : cardDrop(c, edge)
+      over(e, `card:${String(c.number)}`, dragging?.kind === 'issue' ? 'into' : edge, plan)
+    },
+    dropCard: (e, c) => {
+      const issuePlan = issueOnto(c)
+      const cardPlan = cardDrop(c, edgeOf(e))
+      dropped(e)
+      if (issuePlan !== null) runIssue(issuePlan)
+      else runCard(cardPlan)
+    },
+    overLane: (e, g) => {
+      over(e, `lane:${g.key}`, 'into', laneDrop(g))
+    },
+    dropLane: (e, g) => {
+      const plan = laneDrop(g)
+      dropped(e)
+      runCard(plan)
+    },
+    overIssue: (e, i) => {
+      const edge = edgeOf(e)
+      over(e, `issue:${String(i.number)}`, edge, issueDrop(i, edge))
+    },
+    dropIssue: (e, i) => {
+      const plan = issueDrop(i, edgeOf(e))
+      dropped(e)
+      runIssue(plan)
+    },
+    leave: (spot) => {
+      if (marker?.spot === spot) setMarker(null)
+    },
+  }
+
   const onKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || typing(e.target)) return
     const key = e.key
@@ -491,6 +648,7 @@ function RepoBoard(props: {
             active={zone === 'rail'}
             onPick={pickCard}
             moving={movingRow?.kind === 'card' ? movingRow.number : null}
+            dnd={dnd}
             now={now}
           />
           {card === undefined ? (
@@ -513,6 +671,7 @@ function RepoBoard(props: {
               issueMoves={issueMoves}
               busy={moving}
               moving={movingRow?.kind === 'issue' ? movingRow.number : null}
+              dnd={dnd}
               onCard={runCard}
               onIssue={runIssue}
               onIssueTo={(to) => {
@@ -527,7 +686,7 @@ function RepoBoard(props: {
         </div>
       )}
       <p style={{ ...muted, fontSize: 11 }} data-keys="">
-        ↑↓ pick · ⇧↑↓ move · → issues · 1–9 repo · o GitHub
+        ↑↓ pick · ⇧↑↓ move · drag · → issues · 1–9 repo · o GitHub
       </p>
     </div>
   )
@@ -543,8 +702,10 @@ function Rail(props: {
   onPick: (n: number) => void
   /** The card whose move is out: dimmed until it lands. */
   moving: number | null
+  dnd: Dnd
   now: number
 }) {
+  const { dnd } = props
   return (
     <nav
       aria-label="Milestones"
@@ -553,6 +714,7 @@ function Rail(props: {
       {props.groups.map((g) => {
         const shut = props.folded(g)
         const count = g.cards.filter((c) => !isFindings(c)).length
+        const spot = `lane:${g.key}`
         return (
           <section key={g.key} aria-label={g.name} data-lane={g.key} style={{ minWidth: 0 }}>
             <button
@@ -561,6 +723,16 @@ function Rail(props: {
               onClick={() => {
                 props.onFold(g)
               }}
+              onDragOver={(e) => {
+                dnd.overLane(e, g)
+              }}
+              onDragLeave={() => {
+                dnd.leave(spot)
+              }}
+              onDrop={(e) => {
+                dnd.dropLane(e, g)
+              }}
+              data-drop={dnd.marker?.spot === spot ? dnd.marker.edge : undefined}
               style={{
                 ...plain,
                 display: 'grid',
@@ -569,6 +741,7 @@ function Rail(props: {
                 columnGap: 6,
                 width: '100%',
                 padding: '9px 8px 5px 10px',
+                ...markerStyle(dnd.marker, spot),
               }}
             >
               <span style={{ ...cap, ...ellipsis }}>{g.name}</span>
@@ -589,6 +762,8 @@ function Rail(props: {
                     picked={c.number === props.picked}
                     active={props.active}
                     dim={c.number === props.moving}
+                    draggable={movable(props.groups, c)}
+                    dnd={dnd}
                     onPick={() => {
                       props.onPick(c.number)
                     }}
@@ -627,12 +802,28 @@ function RailRow(props: {
   picked: boolean
   active: boolean
   dim: boolean
+  draggable: boolean
+  dnd: Dnd
   onPick: () => void
 }) {
-  const { card, late } = props
+  const { card, late, dnd } = props
   const findings = isFindings(card)
+  const spot = `card:${String(card.number)}`
   return (
-    <li>
+    <li
+      {...dragProps(dnd, 'card', card.number, props.draggable)}
+      onDragOver={(e) => {
+        dnd.overCard(e, card)
+      }}
+      onDragLeave={() => {
+        dnd.leave(spot)
+      }}
+      onDrop={(e) => {
+        dnd.dropCard(e, card)
+      }}
+      data-drop={dnd.marker?.spot === spot ? dnd.marker.edge : undefined}
+      style={markerStyle(dnd.marker, spot)}
+    >
       <button
         type="button"
         data-card={card.number}
@@ -861,6 +1052,7 @@ function Pane(props: {
   onCard: (plan: CardPlan | null) => void
   onIssue: (plan: IssuePlan | null) => void
   onIssueTo: (milestone: number) => void
+  dnd: Dnd
   now: number
   formats: Formats
 }) {
@@ -985,6 +1177,7 @@ function Pane(props: {
                   picked={i.number === props.picked}
                   active={props.active}
                   dim={i.number === props.moving}
+                  dnd={props.dnd}
                   onPick={() => {
                     props.onPick(i.number)
                   }}
@@ -1050,13 +1243,30 @@ function IssueRow(props: {
   picked: boolean
   active: boolean
   dim: boolean
+  dnd: Dnd
   onPick: () => void
   now: number
   formats: Formats
 }) {
-  const { issue } = props
+  const { issue, dnd } = props
+  const spot = `issue:${String(issue.number)}`
   return (
-    <li data-issue={issue.number} data-moving={props.dim ? '' : undefined}>
+    <li
+      data-issue={issue.number}
+      data-moving={props.dim ? '' : undefined}
+      {...dragProps(dnd, 'issue', issue.number, true)}
+      onDragOver={(e) => {
+        dnd.overIssue(e, issue)
+      }}
+      onDragLeave={() => {
+        dnd.leave(spot)
+      }}
+      onDrop={(e) => {
+        dnd.dropIssue(e, issue)
+      }}
+      data-drop={dnd.marker?.spot === spot ? dnd.marker.edge : undefined}
+      style={markerStyle(dnd.marker, spot)}
+    >
       <button
         type="button"
         aria-current={props.picked ? 'true' : undefined}
