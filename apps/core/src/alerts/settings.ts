@@ -1,21 +1,20 @@
-// Each alert's switch, options (ADR-0015), what it does in quiet hours (#209) and whether the
-// owner took it off the hub's Alerts page (#937), as `settings` rows (owner "alerts", key = the
-// alert's name). Read from the database on every use, so `cli alerts` and the hub change a
-// running core at once. Stored values are read leniently: an option that no longer fits the
-// alert's schema falls back to its default. Changes are strict.
+// Each alert's switch, options (ADR-0015) and whether the owner took it off the hub's Alerts page
+// (#937), as `settings` rows (owner "alerts", key = the alert's name). Read from the database on
+// every use, so `cli alerts` and the hub change a running core at once. Stored values are read
+// leniently: an option that no longer fits the alert's schema falls back to its default, and a
+// row's `quiet` mode from before ADR-0066 is ignored and dropped on the next change. Changes
+// are strict.
 import { ownerOf, type AlertDef } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
-import { DEFAULT_QUIET_MODE, QUIET_MODES, type QuietMode } from './delivery.ts'
 
 const OWNER = 'alerts'
 
 const Saved = z.object({
   on: z.boolean().optional().catch(undefined),
   options: z.record(z.string(), z.unknown()).optional().catch(undefined),
-  quiet: z.enum(QUIET_MODES).optional().catch(undefined),
   removed: z.boolean().optional().catch(undefined),
 })
 
@@ -23,8 +22,6 @@ export interface AlertSetting {
   on: boolean
   /** Every option, defaults filled in. */
   options: Record<string, unknown>
-  /** What it does when raised in quiet hours: by default it's held until they end. */
-  quiet: QuietMode
   /**
    * Taken off the hub's Alerts page (#937): it never sends, and its switch stays as it was, so a
    * restore brings it back unchanged. Core's own alerts can't be removed.
@@ -36,7 +33,6 @@ export interface AlertPatch {
   on?: boolean
   /** Only the options to change. */
   options?: Record<string, unknown>
-  quiet?: QuietMode
   removed?: boolean
 }
 
@@ -76,7 +72,6 @@ export class AlertSettings {
     return {
       on: value.on ?? def.defaultOn,
       options: lenient(def, value.options),
-      quiet: value.quiet ?? DEFAULT_QUIET_MODE,
       removed: value.removed ?? false,
     }
   }
@@ -97,9 +92,6 @@ export class AlertSettings {
       }
       options = def.options.parse({ ...current.options, ...changes.data })
     }
-    if (patch.quiet !== undefined && !QUIET_MODES.includes(patch.quiet)) {
-      throw new AlertSettingError(`"quiet" is one of ${QUIET_MODES.join(', ')}.`)
-    }
     if (patch.removed === true && ownerOf(def.name) === 'core') {
       throw new AlertSettingError(
         `"${def.name}" is core's own: it can be switched off, not removed.`,
@@ -108,7 +100,6 @@ export class AlertSettings {
     const value = {
       on: patch.on ?? current.on,
       options,
-      quiet: patch.quiet ?? current.quiet,
       removed: patch.removed ?? current.removed,
     }
     const updatedAt = at.toISOString()

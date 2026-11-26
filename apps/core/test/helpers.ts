@@ -352,7 +352,6 @@ export async function testApp(
     telegram: telegramStore,
     client: fakeTelegram,
     host: () => host,
-    timeZone,
     log,
     ...(opts.now === undefined ? {} : { now: opts.now }),
     noteSent: (chat, note) => assistant.noteSent('telegram', String(chat), note),

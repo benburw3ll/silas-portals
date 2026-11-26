@@ -14,12 +14,15 @@ import {
   type PluginDef,
 } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
+import { eq } from 'drizzle-orm'
 import { pino } from 'pino'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { ringPlugin } from '../../../plugins/ring/server/index.ts'
 import { AlertService } from '../src/alerts/service.ts'
 import {
+  formatAlert,
+  formatDelivery,
   listAlerts,
   parseAlertSettings,
   parseOption,
@@ -27,6 +30,7 @@ import {
   setDelivery,
 } from '../src/ops/alerts.ts'
 import { startCore } from '../src/core.ts'
+import { settings } from '../src/db/schema/core.ts'
 import { TelegramUnreachable, type TgMessage, type TgUpdate } from '../src/telegram/client.ts'
 import { examplePlugin, tempHome, testApp, testConfig, type TestApp } from './helpers.ts'
 
@@ -574,15 +578,18 @@ describe('the example plugin and the command line', () => {
     )
     expect(parseOption('loud=false')).toEqual(['loud', false])
     expect(() => parseOption('nonsense')).toThrow()
-    expect(parseAlertSettings(['quiet=drop', 'snoozeMinutes=5'])).toEqual({
-      options: { snoozeMinutes: 5 },
-      quiet: 'drop',
-    })
-    expect(await setDelivery(config, ['quiet=22:00-07:00', 'perHour=6'])).toEqual({
-      quietHours: { start: '22:00', end: '07:00' },
-      perHour: 6,
-      expiryMinutes: 30,
-    })
+    expect(parseAlertSettings(['snoozeMinutes=5'])).toEqual({ options: { snoozeMinutes: 5 } })
+    // No quiet hours (ADR-0066): quiet= is an unknown option for both commands.
+    expect(() => parseAlertSettings(['quiet=send'])).toThrow()
+    await expect(
+      setAlert(config, 'example.reminder', parseAlertSettings(['quiet=1']), [examplePlugin]),
+    ).rejects.toThrow(/no such option/)
+    expect(() => setDelivery(config, ['quiet=none'])).toThrow(/perHour= or expiry=/)
+    expect(() => setDelivery(config, ['quiet=22:00-07:00', 'perHour=6'])).toThrow()
+    expect(await setDelivery(config, ['perHour=6'])).toEqual({ perHour: 6, expiryMinutes: 30 })
+    const shown = await listAlerts(config, [examplePlugin])
+    expect(shown.alerts.flatMap(formatAlert).join('\n')).not.toMatch(/quiet/)
+    expect(formatDelivery(shown.delivery).join('\n')).not.toMatch(/quiet/)
     await expect(setDelivery(config, ['perHour=0'])).rejects.toThrow(/perHour/)
     expect((await listAlerts(config, [examplePlugin])).delivery.perHour).toBe(6)
   })
@@ -603,7 +610,7 @@ describe('the example plugin and the command line', () => {
   })
 })
 
-describe('delivery: quiet hours, the ceiling and one retry (#209)', () => {
+describe('delivery at any hour: the ceiling and one retry (#209, ADR-0066)', () => {
   const at = (iso: string) => {
     clock = new Date(iso)
   }
@@ -620,99 +627,98 @@ describe('delivery: quiet hours, the ceiling and one retry (#209)', () => {
       host: () => t.host,
       log: pino({ level: 'silent' }),
       now,
-      timeZone: () => 'UTC',
     })
+  /** A row as a build before ADR-0066 saved it. */
+  const saveOld = (t: TestApp, key: string, value: unknown) =>
+    t.db.orm.insert(settings).values({ owner: 'alerts', key, value, updatedAt: T0.toISOString() })
   const bell = defineAlert({ name: 'test.bell', title: 'Doorbell', description: 'A ring.' })
 
-  it('holds or drops an alert raised in quiet hours, as its kind says, and sends a held one when they end, after a restart too', async () => {
+  it('refuses quiet hours and a quiet mode, and reads old rows with them without a hold', async () => {
     const t = await app()
-    const res = await t.call('PATCH', '/v1/alerts', {
-      token: t.admin,
-      body: { quietHours: { start: '22:00', end: '07:00' } },
+    for (const [path, body] of [
+      ['/v1/alerts', { quietHours: { start: '22:00', end: '07:00' } }],
+      ['/v1/alerts', { quietHours: null }],
+      ['/v1/alerts/test.lamp', { quiet: 'send' }],
+      ['/v1/alerts/test.lamp', { quiet: 'drop', on: true }],
+    ] as const) {
+      const res = await t.call('PATCH', path, { token: t.admin, body })
+      expect(res.status, JSON.stringify(body)).toBe(400)
+    }
+    // Rows a build before ADR-0066 saved: quiet hours around now, and the lamp set to drop.
+    await saveOld(t, 'delivery', {
+      quietHours: { start: '22:00', end: '07:00' },
+      perHour: null,
+      expiryMinutes: 20,
     })
-    expect(res.status).toBe(200)
-    at('2026-03-01T21:00:00.000Z')
-    expect(await call(t, { key: 'porch' })).toBe('sent')
-    at('2026-03-01T23:00:00.000Z')
-    // Held by default; the latest message for the key waits, once.
-    expect(await call(t, { key: 'kitchen' })).toBe('snoozed')
-    expect(await call(t, { key: 'kitchen', text: 'Kitchen, **later**.' })).toBe('snoozed')
-    // The end of an alert the owner saw waits too.
-    expect(await call(t, { key: 'porch', resolve: true, text: 'Porch **fine**.' })).toBe('resolved')
-    const drop = await t.call('PATCH', '/v1/alerts/test.lamp', {
-      token: t.admin,
-      body: { quiet: 'drop' },
+    await saveOld(t, 'test.lamp', {
+      on: true,
+      options: { hours: 5, loud: false },
+      quiet: 'drop',
+      removed: false,
     })
-    expect(drop.status).toBe(200)
-    expect(await call(t, { key: 'hall' })).toBe('off')
-    at('2026-03-02T06:59:00.000Z')
-    await t.alerts.tick()
+    at('2026-03-02T02:00:00.000Z')
+    const view = await t.alerts.view()
+    expect(view.delivery).toEqual({ perHour: null, expiryMinutes: 20 })
+    const row = view.alerts.find((a) => a.name === 'test.lamp')
+    expect(row).toMatchObject({ on: true, options: { hours: 5, loud: false }, removed: false })
+    expect(row).not.toHaveProperty('quiet')
+    expect(await call(t, { key: 'kitchen' })).toBe('sent')
     expect(t.fakeTelegram.delivered).toHaveLength(1)
-
-    // Core restarts in the night: what waits was saved, buttons included.
-    const again = service(t, [lamp])
-    at('2026-03-02T07:00:05.000Z')
-    await again.tick()
-    await again.tick()
-    expect(t.fakeTelegram.delivered.slice(1)).toEqual([
-      expect.objectContaining({
-        text: 'Kitchen, <b>later</b>.',
-        reply_markup: expect.objectContaining({
-          inline_keyboard: expect.arrayContaining([
-            [
-              { text: 'Turn off', callback_data: 'wa:2:off' },
-              { text: 'Snooze', callback_data: 'wa:2:snooze' },
-            ],
-          ]) as unknown,
-        }) as unknown,
-      }),
-      expect.objectContaining({ text: 'Porch <b>fine</b>.', disable_notification: true }),
-    ])
-    expect(await again.forOwner('test').raise(lamp, 'kitchen', { text: 'x' })).toBe('open')
+    // The next change drops what's gone.
+    await t.alerts.update('test.lamp', { options: { hours: 6 } })
+    await t.alerts.updateDelivery({ expiryMinutes: 25 })
+    const saved = await t.db.orm.select().from(settings).where(eq(settings.owner, 'alerts'))
+    const value = (key: string) => saved.find((s) => s.key === key)?.value
+    expect(value('test.lamp')).not.toHaveProperty('quiet')
+    expect(value('delivery')).toEqual({ perHour: null, expiryMinutes: 25 })
   })
 
-  it('keeps only the newest held alert of each kind overnight, and sends a few when quiet hours end, the rest in one silent summary', async () => {
+  it('sends what an older build held for quiet hours on the first tick: the newest few, the rest in one summary', async () => {
     const t = await app()
     const kinds = ['a', 'b', 'c', 'd'].map((k) =>
       defineAlert({ name: `test.${k}`, title: `Kind ${k}`, description: 'A test alert.' }),
     )
+    const held = (name: string, key: string, text: string, at: number, note?: true) => ({
+      kind: 'held',
+      name,
+      key,
+      text,
+      at,
+      ...(note === undefined ? {} : { note }),
+    })
+    const t0 = T0.getTime()
+    await saveOld(t, 'outbox', {
+      waiting: [
+        held('test.lamp', 'kitchen', 'Kitchen, later.', t0 - 4_000),
+        ...kinds.map((k, i) => held(k.name, 'one', `${k.title} happened`, t0 - 3_000 + i)),
+        held('test.lamp', 'porch', 'Porch fine.', t0 - 1_000, true),
+      ],
+      folded: { 'test.lamp': ['event-1', 'event-2'] },
+      sent: [],
+    })
     const alerts = service(t, [lamp, ...kinds])
-    await alerts.updateDelivery({ quietHours: { start: '22:00', end: '07:00' } })
-    const own = alerts.forOwner('test')
-    const photo = { mediaType: 'image/jpeg' as const, data: new Uint8Array([1, 2, 3]) }
-    // A busy camera: a new key for every event, each with a photo. One waits, the rest fold.
-    for (let i = 0; i < 20; i++) {
-      at(`2026-03-01T23:${String(i).padStart(2, '0')}:00.000Z`)
-      expect(await own.raise(lamp, `event-${String(i)}`, { text: 'Motion', photo })).toBe('snoozed')
-    }
-    expect((await alerts.view()).waiting).toEqual({ held: 1, retrying: 0, folded: 19 })
-    for (const [i, kind] of kinds.entries()) {
-      at(`2026-03-02T01:0${String(i)}:00.000Z`)
-      await own.raise(kind, 'one', { text: `${kind.title} happened` })
-    }
-    // A key already folded stays folded.
-    expect(await own.raise(lamp, 'event-3', { text: 'Motion again' })).toBe('snoozed')
-    expect((await alerts.view()).waiting).toEqual({ held: 5, retrying: 0, folded: 19 })
-
-    at('2026-03-02T07:00:05.000Z')
+    expect((await alerts.view()).waiting).toEqual({ held: 6, retrying: 0, folded: 2 })
+    // Not 07:00: nothing waits for an hour now.
+    at('2026-03-02T02:00:00.000Z')
     await alerts.tick()
     await alerts.tick()
     expect(texts(t)).toEqual([
       'Kind b happened',
       'Kind c happened',
       'Kind d happened',
-      '🔕 <b>21 more alerts</b> came in while the chat was kept quiet:\n• test: Lamp left on ×20, Kind a ×1',
+      'Porch fine.',
+      '🔕 <b>4 more alerts</b> came in while the chat was kept quiet:\n• test: Lamp left on ×3, Kind a ×1',
     ])
-    expect(t.fakeTelegram.delivered[3]?.disable_notification).toBe(true)
-    expect(t.fakeTelegram.calls.filter((c) => c.method === 'sendPhoto')).toEqual([])
+    expect((await alerts.view()).waiting).toEqual({ held: 0, retrying: 0, folded: 0 })
   })
 
-  it('reaches the chat as a few messages and one silent summary when ten come in a minute, and the doorbell still rings', async () => {
+  it('reaches the chat as a few messages and one silent summary when ten come in a minute, the doorbell folded too', async () => {
     const t = await app()
     const alerts = service(t, [lamp, bell])
     const own = alerts.forOwner('test')
     await alerts.updateDelivery({ perHour: 3 })
-    await alerts.update('test.bell', { quiet: 'send' })
+    // Set to send by a build before ADR-0066: no alert breaks the ceiling now.
+    await saveOld(t, 'test.bell', { on: true, options: {}, quiet: 'send', removed: false })
     const statuses: string[] = []
     for (let i = 0; i < 10; i++) {
       clock = new Date(T0.getTime() + i * 5_000)
@@ -722,23 +728,23 @@ describe('delivery: quiet hours, the ceiling and one retry (#209)', () => {
       ...Array<string>(3).fill('sent'),
       ...Array<string>(7).fill('cooldown'),
     ])
-    // An alert that may break quiet hours breaks the ceiling too.
-    expect(await own.raise(bell, 'front', { text: 'Ding' })).toBe('sent')
+    // The doorbell is folded like every alert.
+    expect(await own.raise(bell, 'front', { text: 'Ding' })).toBe('cooldown')
     // A folded alert that ends leaves the summary.
     expect(await own.resolve(lamp, 'room-9')).toBe(true)
     await alerts.tick()
-    expect(t.fakeTelegram.delivered).toHaveLength(4)
-    // The doorbell counted toward the hour: the summary waits until it has room, then goes once.
-    clock = new Date(T0.getTime() + 60 * 60_000 + 1_000)
+    expect(t.fakeTelegram.delivered).toHaveLength(3)
+    // The summary waits until the hour has room, then goes once.
+    clock = new Date(T0.getTime() + 30 * 60_000)
     await alerts.tick()
-    expect(t.fakeTelegram.delivered).toHaveLength(4)
+    expect(t.fakeTelegram.delivered).toHaveLength(3)
     clock = new Date(T0.getTime() + 61 * 60_000)
     await alerts.tick()
     await alerts.tick()
-    expect(t.fakeTelegram.delivered).toHaveLength(5)
-    expect(t.fakeTelegram.delivered[4]).toMatchObject({
+    expect(t.fakeTelegram.delivered).toHaveLength(4)
+    expect(t.fakeTelegram.delivered[3]).toMatchObject({
       disable_notification: true,
-      text: '🔕 <b>6 more alerts</b> came in while the chat was kept quiet:\n• test: Lamp left on ×6',
+      text: '🔕 <b>7 more alerts</b> came in while the chat was kept quiet:\n• test: Lamp left on ×6, Doorbell ×1',
     })
   })
 
@@ -797,7 +803,6 @@ describe('delivery: quiet hours, the ceiling and one retry (#209)', () => {
       host: () => t.host,
       log: pino({ level: 'debug' }, { write: (s: string) => lines.push(JSON.parse(s) as never) }),
       now,
-      timeZone: () => 'UTC',
       doorAnswered: () => answered,
     })
     const own = alerts.forOwner('test')

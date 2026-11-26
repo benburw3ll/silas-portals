@@ -286,7 +286,7 @@ describe('the appearance check (#686)', () => {
     expect(h.raised).toEqual([])
   })
 
-  it('takes a quiet-hours hold back at once and keeps the moment drawn', async () => {
+  it('takes a held-back ask back at once and keeps the moment drawn', async () => {
     const h = harness({ status: 'snoozed' })
     await h.tick(at(MONDAY, '08:00'))
     await h.tick(at(day(3), '16:00'))

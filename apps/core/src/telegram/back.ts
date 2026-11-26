@@ -177,7 +177,7 @@ export async function sayBack(deps: BackDeps): Promise<AlertStatus | 'silent' | 
     }
     // Silent: news, not a call to act, and it often lands at night after an install (#194).
     // Nothing answers it, so core closes it as soon as it goes (`closeOnSend`), even when it
-    // waited for quiet hours or its retry (#209), and the next start can raise it again.
+    // waited for its retry (#209), and the next start can raise it again.
     const status = await deps.alerts.raise(BACK_ALERT, 'start', { text, silent: true })
     log.info({ status, build: deps.build.id }, 'said core is back')
     return status

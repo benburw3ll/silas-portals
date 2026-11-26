@@ -1,6 +1,5 @@
 // To-do's alerts (ADR-0015). Both start on: the owner started the timer, so its end is news they
-// asked for. In quiet hours an alert does what its `quiet` setting says (held by default); the
-// owner who wants the time-up anyway sets `cli alerts set todo.timeUp quiet=send`.
+// asked for. Like every alert, each goes at any hour (ADR-0066).
 // - todo.timeUp: a block's time is up (key: the block's id), or ten minutes past it (key:
 //   "<id>/over"); Done, +5 min, Stop here. A break's says so, with Start next and Done for today.
 // - todo.nextUp: after Done or Stop here on a time-up (key: the ended block's id); Start, a break,

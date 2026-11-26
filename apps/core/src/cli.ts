@@ -125,12 +125,11 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   alerts remove|restore <name>         Take a portal's alert off the hub's Alerts page, so it
                                        never sends, or bring it back as it was.
   alerts set <name> <option>=<value>...
-                                       Change an alert's options, such as hours=3, and what it
-                                       does in quiet hours: quiet=send|hold|drop (hold).
+                                       Change an alert's options, such as hours=3.
   alerts delivery [<setting>=<value>...]
-                                       Show or change, for every alert: quiet=22:00-07:00 or
-                                       none, perHour=<n> or none (the rest go in one summary),
-                                       expiry=<minutes> for a failed alert's one retry (30).
+                                       Show or change, for every alert: perHour=<n> or none
+                                       (the rest go in one summary), expiry=<minutes> for a
+                                       failed alert's one retry (30).
   automations list | on <id> | off <id> | set <id> <param>=<value>...
                                        Each automation; switch one, or set its params (#109).
   automations dry-run <id> [<payload json>]
