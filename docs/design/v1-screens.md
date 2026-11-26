@@ -246,3 +246,55 @@ Pop-out, close, the score control; per goal Change time, then each bulb's Delete
 ### In the console
 
 #701 orders the body for the console's pane (`docs/design/desktop-console.md`, the Red Light pane of `docs/design/console-concept.html`), the same body from a 340 px widget to the 656 px pane: the alarm first (what is red, since when, the time since counting every second, and "Ends when … is done"; with nothing red, the next deadline counting down), its rule as three chips, the rules as a table (one row a bulb's rule, with every control above), every colour bulb by room as a lamp (red, a violet edge with a rule, plain and pickable when free), the last 14 days, and the score folded under one line when narrow. Nothing in it ends a lock.
+
+## 9. The GitHub portal's board (O38)
+
+The owner's picks of 2026-11-26. The GitHub body gets a second view, **Board**, beside the pull requests. It has a tab for every repo that has a board on one of the owner's GitHub Projects. Each tab is laid out as a rail and a pane, the console's own split. The names below are examples; code and tests use made-up repos.
+
+```
+ GITHUB          Pulls  [Board]        Updated 16:09 · 4,812 left    ↻  ▣  ×
+ 1 Example App •   2 Example Tools   3 Example Site
+ ━━━━━━━━━━━━━
+ EVERYDAY                  7 │ O22  The desktop as a console
+   Findings                4 │ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▱▱  70/75 · 5 open
+▌  O22 The desktop as… 70/75 │ Everyday 1 of 7                 GitHub ↗
+   O27 A prompt on th… 18/19 │ ↑ ↓    Everyday  Advanced  Later
+   O19 Red Light: a r… 20/21 │ ──────────────────────────────────────────
+   O2  A safe base  •  16/18 │ #1172  Tiles redraw on a display change
+ ADVANCED                  8 │ #1166  A rail value cut mid-word
+   O29 A conversatio…  7/11  │ #1140  Second monitor at 150%  •
+   O31 An Amazon por… 25/25  │ ▸ Closed 70
+ LATER                   5 ▸ │
+ DONE                      ▸ │
+ ↑↓ pick · ⇧↑↓ move · drag · 1–9 repo · o GitHub
+```
+
+### The rail: milestones by lane
+
+- **Lanes and rows:** the lanes come from the Project's Lane field options, in their order. Each lane is a heading with its count. Under it, one row per milestone card in the Project's order, which is the build order. A row shows the code, the name cut to fit, and closed over all. Later and Done start folded. Done is read-only, because a milestone gets there by closing.
+- **Picking:** ↑ ↓ (or j k) pick a row, and the pane shows that milestone at once, with no extra click. 1–9 switch repos. `o` opens the picked milestone or issue on GitHub.
+- **Moving:** Shift+↑ ↓ moves the picked row. At the top or bottom of a lane it moves into the next lane. The pane's ↑ ↓ buttons and lane buttons do the same with the mouse, and a row can be dragged within a lane or onto another lane's heading. Each move saves at once. A failure puts the row back and shows one red line.
+
+### The pane: the picked milestone
+
+- **Header:** the milestone's name, a bare progress bar (neutral; never `levelTone`, so a new milestone at 2/40 does not read as failing), its place ("Everyday 1 of 7"), and GitHub ↗.
+- **Issues:** the open issues in the card's order, each with its number, title and age. Closed issues are folded under "Closed n".
+- **Moving issues:** an issue moves within the milestone with Shift+↑ ↓ or drag, and to another milestone with "Move to O__" (a picker of the repo's open milestones) or by dragging it onto a row in the rail. A moved issue lands under its new milestone's card within a minute, through the repo's own milestone-cards workflow.
+
+### Colour, set-up and the rail row
+
+- **Colour carries state only:**
+  - amber for an issue or milestone waiting on the owner (the `•` mark);
+  - red for a read or a move that failed, and for a milestone past its due date;
+  - nothing green;
+  - no gold on the board, since every move saves at once and there is no single main action.
+- **Set-up:** shown in the body as steps with one button each, the way every portal does it:
+  - "Make a classic token" opens GitHub's new-token page with the `project` and `repo` scopes ticked;
+  - "Store it" (`cli secrets set github.token`);
+  - "Check again" (gold).
+  - A token that can't read a board says which scope is missing, in amber.
+- **The rail row:** the GitHub row in the console's rail shows a **Board** key and the pull-request line. The Board key opens the body on Board, at the repo looked at last. The runners count leaves the row, and comes back only as red words while some runners are offline ("2 of 6 runners down").
+
+### Where it lands
+
+The O38 issues build this section: the reads, the body, the moves, drag, the rail row's key, and Silas behind Run.
