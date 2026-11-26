@@ -249,6 +249,12 @@ impl State {
         false
     }
 
+    /// No move runs any more, and none will place the scene again when it ends (retire_move).
+    fn retire_move(&mut self) {
+        self.moving = None;
+        self.flow_after_move = false;
+    }
+
     /// Whether the log says now that the open body `label` in the pane is wider than it
     /// (fitted_in_place): once per open, so a page fitting again and again says it once.
     fn claim_wide_note(&mut self, label: &str) -> bool {
@@ -912,6 +918,7 @@ fn apply_now(app: &AppHandle) {
         return;
     };
     if windows::core(app).is_none() {
+        retire_move(app);
         fallback_form(app, &w, &m, &plan);
         state(app).region.clear();
         return;
@@ -1363,8 +1370,18 @@ fn set_bounds(h: Hwnd, r: Rect) {
     }
 }
 
+/// Ends the move running now, if any, with nothing more done (core gone, the scene falling back):
+/// its stepper stops at its next frame, and its end sets no region, shows no window and places
+/// nothing again, so the old console's region never lands on the fallback page. After the frame
+/// in hand, under the step lock.
+fn retire_move(app: &AppHandle) {
+    let _step = step_lock();
+    State::retire_move(&mut state(app));
+}
+
 /// The move `seq` is over: the scene window's region is the exact shapes, the windows it was to
-/// show show, and a kept body that fitted itself meanwhile has the scene placed again.
+/// show show, and a kept body that fitted itself meanwhile has the scene placed again. Nothing
+/// when that move was retired or another took its place.
 fn end_move(app: &AppHandle, seq: u64) {
     let (region, show, again) = {
         let _step = step_lock();
@@ -1746,6 +1763,7 @@ fn fall_back_now(app: &AppHandle, why: FallBack, detail: &str) {
         "the desktop couldn't start ({}: {detail}); the hub opens with the reason",
         why.code()
     );
+    retire_move(app);
     close_all(app);
     {
         let mut s = state(app);
@@ -1816,6 +1834,7 @@ pub fn core_gone(app: &AppHandle) {
     if !on(app) {
         return;
     }
+    retire_move(app);
     if let Err(e) = close_focus(app) {
         warn!("scene: {e}");
     }
@@ -4639,5 +4658,43 @@ mod tests {
         ] {
             assert!(page.contains(&hex), "{file} paints {hex}");
         }
+    }
+
+    /// A move as the stepper runs it: one window stepping, one to show at its end, and a kept
+    /// body that fitted itself meanwhile.
+    fn running_move(s: &mut State) {
+        let r = LRect {
+            x: 24.0,
+            y: 684.0,
+            width: 655.0,
+            height: 631.0,
+        };
+        s.moving = Some(Move {
+            seq: 7,
+            start: Instant::now(),
+            total_ms: motion::total_ms(1),
+            monitor: monitor("main", true, 0),
+            steps: vec![Step {
+                label: "w-example".into(),
+                from: r,
+                to: LRect { height: 799.0, ..r },
+                order: 0,
+            }],
+            show: vec!["w-example".into()],
+            region: Vec::new(),
+        });
+        s.flow_after_move = true;
+    }
+
+    #[test]
+    fn core_going_or_a_fall_back_retires_the_move_so_its_end_does_nothing() {
+        let mut s = console_state(true, Some("example"), FocusPlace::Grown);
+        running_move(&mut s);
+        s.retire_move();
+        // The stepper finds no move of its seq and stops; end_move takes none, so it sets no
+        // region, shows nothing and places nothing again.
+        assert!(s.moving.is_none());
+        assert!(!s.flow_after_move);
+        assert!(s.moving.take_if(|mv| mv.seq == 7).is_none());
     }
 }
