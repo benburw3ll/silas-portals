@@ -94,6 +94,13 @@ function boardOf(over: Partial<z.input<typeof Board>> = {}): z.input<typeof Boar
     next: ['t1'],
     today: { blocks: [], done: 1, focusMinutes: 0, closed: false, full: false },
     finding: null,
+    counts: {
+      backlog: 0,
+      backlogDoneWeek: 0,
+      todayDone: 1,
+      todayPlanned: 1,
+      oldestBacklogDays: null,
+    },
     settings: {
       blockMinutes: 15,
       breakMinutes: 5,

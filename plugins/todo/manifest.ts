@@ -45,14 +45,15 @@ export const manifest = defineManifest({
     'amazon.order',
   ],
   listens: ['deals.huntDone', 'amazon.ordered'],
-  // Its face in the desktop scene (#388): the console's strip reads the first `due` view, so
-  // `now` (what is on now or next, ../glance.ts) comes first; `card` is the widget's own timer
-  // card (ADR-0032), drawn by ui/index.tsx's `cards.card`.
+  // Its face in the desktop scene (#388): `card` is the widget's own card (ADR-0032), the four
+  // numbers drawn by ui/index.tsx's `cards.card`, and comes first of the views it declares;
+  // `now` (what is on now or next, ../glance.ts) is the one `due` view, which the console's strip
+  // finds by its shape.
   scene: {
     glyph: 'hourglass',
     glance: [
+      { id: 'card', label: 'Overview', shape: 'card' },
       { id: 'now', label: 'Now', shape: 'due' },
-      { id: 'card', label: 'Timer', shape: 'card' },
     ],
   },
   // The portal master (ADR-0025): no goals; two nudges, both shipped off: the light cue at a

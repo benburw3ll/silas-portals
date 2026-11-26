@@ -47,6 +47,16 @@ export const quiet: CSSProperties = {
   fontSize: 12,
   color: 'var(--wb-text-secondary)',
 }
+/**
+ * The Backlog move: a quiet control on the console's own control fill and hairline, so it stands
+ * apart from the day moves beside it. A neutral fill, never a state colour: putting a task off is
+ * no alarm.
+ */
+export const backlogMove: CSSProperties = {
+  ...quiet,
+  background: 'var(--wb-control-bg)',
+  borderColor: 'var(--wb-control-border)',
+}
 /** A 28 px icon button (it carries an aria-label). */
 export const iconButton: CSSProperties = {
   width: 28,
