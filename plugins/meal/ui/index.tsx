@@ -917,7 +917,12 @@ function Week(props: { data: Dashboard; day: Day; onDay: (d: Day) => void; page?
   return (
     <div style={{ marginTop: 8 }}>
       {props.page !== true && <DayStrip data={props.data} day={props.day} onDay={props.onDay} />}
-      <History page={props.page === true} week={props.data.week} onDay={props.onDay} />
+      <History
+        page={props.page === true}
+        week={props.data.week}
+        day={props.day}
+        onDay={props.onDay}
+      />
     </div>
   )
 }

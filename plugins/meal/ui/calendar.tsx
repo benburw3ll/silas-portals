@@ -288,7 +288,14 @@ const STATE_COLOUR: Partial<Record<State, string>> = { perfect: GOOD, failed: BA
 const MISSED_SHOWN = 6
 
 /** The pressed day: its figure large with what was trained, and its food, misses and weigh-in. */
-function DayPanel(props: { d: RecentDay; unit: Unit; week: string; onDay: (d: Day) => void }) {
+function DayPanel(props: {
+  d: RecentDay
+  unit: Unit
+  week: string
+  /** The day the checklist shows now: it needs no button to show it. */
+  listDay: Day
+  onDay: (d: Day) => void
+}) {
   const { d, unit } = props
   const { dom, month } = partsOf(d.date)
   const look = d.state === 'future' ? NONE : (lookOf(d) ?? NONE)
@@ -301,7 +308,8 @@ function DayPanel(props: { d: RecentDay; unit: Unit; week: string; onDay: (d: Da
   const share = shareOf(d)
   const logged = share !== null
   const pct = share === null || d.due === 0 ? null : Math.round(share * 100)
-  const thisWeek = d.state !== 'future' && dateIn(props.week, d.day) === d.date
+  const thisWeek =
+    d.state !== 'future' && d.day !== props.listDay && dateIn(props.week, d.day) === d.date
   const missed = d.missed.map((x) => splitItem(x.replace(/^[^:]*:\s*/, '')).name)
   const line: CSSProperties = { margin: 0, fontSize: 12 }
   return (
@@ -509,10 +517,16 @@ function Tile({ name, value }: { name: string; value: string }) {
 }
 
 /**
- * The last four weeks from meal.recent. `week` is the week in progress's Monday and `onDay`
- * shows a day of it on the checklist; on the page the days are taller and the figures larger.
+ * The last four weeks from meal.recent. `week` is the week in progress's Monday, `day` the day
+ * the checklist shows and `onDay` shows another day of the week there; on the page the days are
+ * taller and the figures larger.
  */
-export function History(props: { page?: boolean; week: string; onDay: (d: Day) => void }) {
+export function History(props: {
+  page?: boolean
+  week: string
+  day: Day
+  onDay: (d: Day) => void
+}) {
   const page = props.page === true
   const query = useQuery(recent, {}, { refreshOn: [updated] })
   const [picked, setPicked] = useState<string | null>(null)
@@ -571,7 +585,13 @@ export function History(props: { page?: boolean; week: string; onDay: (d: Day) =
         ))}
       </div>
       {shown !== undefined && (
-        <DayPanel d={shown} unit={r.weightUnit} week={props.week} onDay={props.onDay} />
+        <DayPanel
+          d={shown}
+          unit={r.weightUnit}
+          week={props.week}
+          listDay={props.day}
+          onDay={props.onDay}
+        />
       )}
       <TrainingRows training={r.training} />
       {!logged ? (

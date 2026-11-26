@@ -803,6 +803,8 @@ describe('the calendar under This week', () => {
     expect(panel().getByText('Today · 1 of 4')).toBeTruthy()
     expect(panel().getByText(reads('Weight 179.9 lb'))).toBeTruthy()
     expect(dayButton('Wed 4 Mar').getAttribute('aria-pressed')).toBe('true')
+    // The checklist shows today already.
+    expect(panel().queryByRole('button', { name: "Show this day's list" })).toBeNull()
 
     fireEvent.click(dayButton('Tue 3 Mar'))
     expect(dayButton('Tue 3 Mar').getAttribute('aria-label')).toBe(
@@ -825,6 +827,7 @@ describe('the calendar under This week', () => {
     // A day of this week shows its list on the checklist above.
     fireEvent.click(panel().getByRole('button', { name: "Show this day's list" }))
     expect(screen.getByRole('meter', { name: '1 of 6 foods on Mon' })).toBeTruthy()
+    expect(panel().queryByRole('button', { name: "Show this day's list" })).toBeNull()
 
     fireEvent.click(dayButton('Sat 28 Feb'))
     expect(panel().getByText('Fail day')).toBeTruthy()
