@@ -12,7 +12,7 @@ import {
 } from '@silas/sdk'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { MayTrust, neverReason, type TrustChecks } from '../src/coach/trust.ts'
+import { MayTrust, neverReason, trustText, type TrustChecks } from '../src/coach/trust.ts'
 import { HELD_KIND, heldPayload, registerHeld } from '../src/confirm/held.ts'
 import { ConfirmService } from '../src/confirm/service.ts'
 import { mayAnswers, proposals as proposalsTable } from '../src/db/schema/core.ts'
@@ -105,7 +105,17 @@ describe('after repeated approvals (#515)', () => {
     ).toEqual([
       ['core', 'zorbulon', 'pending', { action: 'zorbulon.glow', from: 'ask', to: 'auto' }],
     ])
-    expect(mays()[0]?.title).toBe('Let Example Portal do Do glow without asking')
+    // It says what `auto` changes past Silas's own asking, and what stays (#1198).
+    expect(mays()[0]).toMatchObject({
+      title: 'Let Example Portal do Do glow without asking, also in automations and nudges',
+      why:
+        'You approved it the last 5 times and declined none in 30 days. Automations and nudges ' +
+        'may then do it too. Run buttons for late or forwarded messages stay.',
+    })
+    // A title too long for that keeps the short form, within 120 characters.
+    const long = trustText('Zorbulon Example Portal', 'z'.repeat(60))
+    expect(long.title).toBe(`Let Zorbulon Example Portal do ${'z'.repeat(60)} without asking`)
+    expect(long.title.length).toBeLessThanOrEqual(120)
 
     // dim: four Runs, a Cancel, then five more within 30 days: none.
     for (let i = 0; i < 4; i++) await answer(['zorbulon.dim'], 'run')

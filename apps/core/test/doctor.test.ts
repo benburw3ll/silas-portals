@@ -369,34 +369,66 @@ describe('doctor: database size (#1150)', () => {
 })
 
 describe('doctor: plain copies (#1151)', () => {
-  it('warns when 21 plain copies remain, and names manual when they are most of them', async () => {
+  it('agrees with the pruning: quiet on what it keeps, warns on what it already marks to go (#1207)', async () => {
     const config = await preparedHome()
     const { backups } = resolvePaths(home)
-    const at = (n: number) => new Date(Date.UTC(2026, 0, n, 3))
+    const NOW = new Date(Date.UTC(2030, 5, 15, 12))
+    const check = async () => {
+      const checks = await doctor(config, {
+        plugins: [examplePlugin],
+        nodeVersion: '26.13.0',
+        platform: 'linux',
+        now: () => NOW,
+      })
+      return { level: levels(checks)['Plain copies'], text: detail(checks, 'Plain copies') ?? '' }
+    }
+    /** `n` days before NOW, with an hour so two kinds never share a name. */
+    const ago = (n: number, hour = 0) => new Date(NOW.getTime() - n * 86_400_000 - hour * 3_600_000)
     /** The backups folder holding only these plain copies (synthetic bytes). */
     const only = async (names: string[]) => {
       await rm(backups, { recursive: true, force: true })
       await mkdir(backups)
       await Promise.all(names.map((n) => writeFile(join(backups, n), 'synthetic')))
     }
-    const daily = (n: number) =>
-      Array.from({ length: n }, (_, i) => backupFileName('daily', at(i + 1)))
-    const manual = (n: number) =>
-      Array.from({ length: n }, (_, i) => backupFileName('manual', at(i + 1)))
+    const copies = (kind: Parameters<typeof backupFileName>[0], n: number, from = 1, hour = 0) =>
+      Array.from({ length: n }, (_, i) => backupFileName(kind, ago(from + i, hour)))
 
-    await only(daily(20))
-    expect(levels(await run(config))['Plain copies']).toBe('ok')
+    // Each kind's newest copies, all inside 30 days: 21 copies, every one of which the pruning
+    // keeps. The old fixed limit of 20 warned here.
+    await only([
+      ...copies('daily', 7),
+      ...copies('weekly', 4, 1, 1),
+      ...copies('premigrate', 5, 1, 2),
+      ...copies('install', 5, 1, 3),
+    ])
+    let r = await check()
+    expect(r.level).toBe('ok')
+    expect(r.text).toMatch(/^21 in /)
 
-    await only(daily(21))
-    let checks = await run(config)
-    expect(levels(checks)['Plain copies']).toBe('warn')
-    expect(detail(checks, 'Plain copies')).toMatch(/^21 in the data home's backups folder, /)
-    expect(detail(checks, 'Plain copies')).not.toMatch(/manual/)
+    // One daily copy over 30 days old, alone: the aging already marks it to go.
+    await only(copies('daily', 1, 31))
+    r = await check()
+    expect(r.level).toBe('warn')
+    expect(r.text).toMatch(
+      /^1 in the data home's backups folder, .*: 1 is past what the pruning keeps/,
+    )
+    expect(r.text).not.toMatch(/manual/)
 
-    await only([...daily(6), ...manual(15)])
-    checks = await run(config)
-    expect(levels(checks)['Plain copies']).toBe('warn')
-    expect(detail(checks, 'Plain copies')).toMatch(/15 are manual copies, which nothing removes/)
+    // An install copy is never aged: one 90 days old among the newest 5 stays quiet.
+    await only(copies('install', 1, 90))
+    expect((await check()).level).toBe('ok')
+
+    // Eight recent daily copies: the oldest is past the newest 7.
+    await only(copies('daily', 8))
+    expect((await check()).text).toMatch(/: 1 is past what the pruning keeps/)
+
+    // Manual copies, which nothing removes, past the count the pruning keeps: named.
+    await only([...copies('daily', 6), ...copies('manual', 16, 1, 1)])
+    r = await check()
+    expect(r.level).toBe('warn')
+    expect(r.text).toMatch(
+      /: past 21 copies or 500 MB\. 16 are manual copies, which nothing removes/,
+    )
   })
 })
 

@@ -4,6 +4,8 @@
 //   shuts down cleanly (core's "stdin lifeline"); the job is the backstop.
 // - If core exits, it's restarted after a backoff that grows while it keeps failing, and the
 //   windows are reopened against the new core (its tokens and port are new).
+// - A ready core's /v1/health is asked every HEALTH_POLL; one that misses HEALTH_MISSES in a row
+//   (hung, so it never exits by itself) is restarted the way the tray's "Restart core" does (#1196).
 // - A restart on purpose (the tray's "Restart core", `--restart-core`) stops core the same clean
 //   way and starts it again at once, with the backoff reset.
 // - Core is never started while <home>\core.hold is fresh: a core-only install (#198) writes it,
@@ -51,6 +53,13 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const HOLD_LIMIT: Duration = Duration::from_secs(120);
 /// How often a hold, or a waiting restart, is looked at.
 const TICK: Duration = Duration::from_millis(100);
+/// How often a ready core's /v1/health is asked (#1196). With HEALTH_MISSES and each check's own
+/// 10 s limit (core_api.rs), core must give no answer for over a minute before it is restarted:
+/// a long backup snapshot or a VACUUM that keeps it busy for a while is waited out, and the
+/// migrations run before core is ready, so they are never polled at all.
+const HEALTH_POLL: Duration = Duration::from_secs(30);
+/// Health checks in a row with no answer before a hung core is restarted.
+const HEALTH_MISSES: u32 = 3;
 
 #[derive(Default)]
 pub struct CoreProc {
@@ -135,6 +144,7 @@ fn supervise(app: &AppHandle) {
                         );
                         tray::set_status(app, "Core: running");
                         activity::core_ready(core.clone());
+                        watch_health(app, core.clone(), pid);
                         windows::core_ready(app, core);
                     }
                     Err(e) => {
@@ -254,6 +264,66 @@ fn wait_ready(config: &Config, child: &mut Child, token: &str) -> Result<Core, S
     Err(format!("no answer within {} s", READY_TIMEOUT.as_secs()))
 }
 
+/// Counts a ready core's health checks that went unanswered in a row (#1196).
+#[derive(Default)]
+struct HealthWatch {
+    misses: u32,
+}
+
+impl HealthWatch {
+    /// Takes one check's answer: true once HEALTH_MISSES in a row went unanswered. An answer
+    /// starts the count again.
+    fn observe(&mut self, answered: bool) -> bool {
+        if answered {
+            self.misses = 0;
+            return false;
+        }
+        self.misses += 1;
+        self.misses >= HEALTH_MISSES
+    }
+}
+
+/// Asks the ready core `pid` for /v1/health every HEALTH_POLL while it is the running core, on a
+/// thread of its own (#1196). A hung core keeps its port and never exits, so the supervisor's
+/// restart after an exit never comes: after HEALTH_MISSES in a row it is restarted the way the
+/// tray's "Restart core" does (its lifeline, then the job ends it), and the supervisor starts
+/// the next one. The thread ends with this core, on a quit, or on a restart asked meanwhile.
+fn watch_health(app: &AppHandle, core: Core, pid: u32) {
+    let app = app.clone();
+    let spawned = thread::Builder::new()
+        .name("core-health".into())
+        .spawn(move || {
+            let proc = app.state::<CoreProc>();
+            let current = || {
+                proc.pid() == pid
+                    && !proc.stopping.load(Ordering::SeqCst)
+                    && !proc.restarting.load(Ordering::SeqCst)
+            };
+            let mut watch = HealthWatch::default();
+            loop {
+                let until = Instant::now() + HEALTH_POLL;
+                while Instant::now() < until && current() {
+                    thread::sleep(TICK.min(until.saturating_duration_since(Instant::now())));
+                }
+                if !current() {
+                    return;
+                }
+                if watch.observe(core.healthy()) {
+                    warn!(
+                        "core {pid} did not answer /v1/health {HEALTH_MISSES} times in a row, {} s \
+                         apart: restarting it",
+                        HEALTH_POLL.as_secs()
+                    );
+                    restart(&app);
+                    return;
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        warn!("core {pid}'s health is not watched: {e}");
+    }
+}
+
 /// Core writes to stderr only when it can't start or crashes; those lines go to the shell log.
 fn forward_stderr(stderr: ChildStderr) {
     let _ = thread::Builder::new()
@@ -343,5 +413,34 @@ mod tests {
         drop(f);
         assert!(!held(&file), "a run that was cut off can't keep core down");
         let _ = std::fs::remove_file(&file);
+    }
+
+    /// The checks a fake core answers, in turn; the index of the one that asks for a restart.
+    fn restart_at(answers: impl IntoIterator<Item = bool>) -> Option<usize> {
+        let mut watch = HealthWatch::default();
+        answers
+            .into_iter()
+            .position(|answered| watch.observe(answered))
+    }
+
+    #[test]
+    fn a_core_that_stops_answering_after_start_is_restarted_after_the_miss_count() {
+        // Ready, answering twice, then hung: the third miss in a row restarts it.
+        let misses = HEALTH_MISSES as usize;
+        let answers = [true, true]
+            .into_iter()
+            .chain(std::iter::repeat_n(false, 10));
+        assert_eq!(restart_at(answers), Some(2 + misses - 1));
+        // An answer between misses starts the count again.
+        let flaky = [false, false, true, false, false, true, false, false, false];
+        assert_eq!(restart_at(flaky), Some(8));
+    }
+
+    #[test]
+    fn a_core_that_keeps_answering_is_never_restarted() {
+        assert_eq!(restart_at(std::iter::repeat_n(true, 10_000)), None);
+        // Fewer misses in a row than the count, again and again, never restart it either.
+        let busy = std::iter::repeat_n([false, false, true], 1_000).flatten();
+        assert_eq!(restart_at(busy), None);
     }
 }

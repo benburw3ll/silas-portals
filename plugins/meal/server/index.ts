@@ -1104,14 +1104,16 @@ export function mealPlugin() {
           command,
           description: command === 'meal' ? "today's meal checklist" : 'the same as /meal',
           // The list in its sections: a folder's name as a heading, a loose food with none, the
-          // pins due last under "Pins".
+          // pins due last under "Pins". The header counts what the daily line counts (#1190):
+          // the foods that aren't optional (mealDay marks them with `optionalItem`) and the due
+          // pins. Optional foods are still listed, with their ticks.
           run: async (_arg, ctx) => {
             const m = await mealDay(ctx)
-            const all = [...m.foods, ...m.pins]
-            const done = all.filter((i) => i.done).length
+            const counted = [...m.foods.filter((f) => !f.optional), ...m.pins]
+            const done = counted.filter((i) => i.done).length
             const line = (i: { item: string; done: boolean }) => `${i.done ? '✅' : '⬜'} ${i.item}`
             const out = [
-              `**Meals — ${m.day}** (${m.date}) · ${String(done)}/${String(all.length)} checked`,
+              `**Meals — ${m.day}** (${m.date}) · ${String(done)}/${String(counted.length)} checked`,
             ]
             const sections = sectionsOf({
               ...EMPTY_PLAN,

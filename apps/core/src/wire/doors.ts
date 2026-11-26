@@ -82,6 +82,8 @@ export function wireDoors(
   const { secrets, timeZone, assistantStore } = deps.stores
   const telegramClient = opts.telegramClient ?? createTelegramClient(config, secrets, scrubber)
   const telegramStore = new TelegramStore(db)
+  // The bot, once made below: its poller's last good poll says the door answers again (#1192).
+  let door: TelegramService | null = null
   const alerts = new AlertService({
     defs: [...registry.alerts, ...deps.nudgeDefs, ...CORE_ALERTS],
     hidden: deps.nudgeDefs.map((d) => d.name),
@@ -98,6 +100,10 @@ export function wireDoors(
     // What went joins the owner's conversation (#208); alerts go only to the owner's chat.
     noteSent: (chat, note) => deps.assistant().noteSent('telegram', String(chat), note),
     bus,
+    doorAnswered: () => {
+      const at = door?.status().lastPollAt ?? null
+      return at === null ? null : Date.parse(at)
+    },
   })
   return {
     telegramClient,
@@ -130,6 +136,7 @@ export function wireDoors(
         plans,
         turns,
       })
+      door = telegram
       const announce: TelegramWiring['announce'] = ({ build, previous, now }) => {
         // Tests shorten how long both wait for the poller to settle.
         const settle =

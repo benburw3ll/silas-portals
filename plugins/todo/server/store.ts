@@ -408,9 +408,21 @@ export function planDay(day: string | null, today: string): string | null {
   return day
 }
 
+/**
+ * Characters that show nothing and that `\s` doesn't match (#1207): zero-width space, non-joiner
+ * and joiner, and the word joiner; U+FEFF is matched by `\s` already, and is here for clarity.
+ */
+const INVISIBLE = /[\u200B-\u200D\u2060\uFEFF]/g
+
+/**
+ * A title with its spaces collapsed. One of only spaces or invisible characters is refused; the
+ * invisible ones in a title with words stay, as a joiner inside an emoji is one of them.
+ */
 function cleanTitle(title: string): string {
   const t = title.replace(/\s+/g, ' ').trim()
-  if (t === '') throw new ActionError('blank_title', 'A task needs a few words.')
+  if (t.replace(INVISIBLE, '').trim() === '') {
+    throw new ActionError('blank_title', 'A task needs a few words.')
+  }
   return t
 }
 

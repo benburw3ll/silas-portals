@@ -1,6 +1,6 @@
 # Silas Portals architecture (v2)
 
-Silas Portals is one personal hub, running on an always-on Windows PC, with many portals. A portal is one area of the owner's life, such as the lights, the doorbell or meals: a plugin with its widgets, data and actions. The ways in are doors: the desktop console, the hub window and Telegram today, and later a phone, a web chat and MCP. [ADR-0018](adr/0018-the-product-is-silas-portals.md) named the product. Its "a portal is any way in" was narrowed on 2026-11-05 to the meaning above, and [ADR-0022](adr/0022-silas-one-assistant-many-doors.md) records that. The words are defined under "Terms" in `AGENTS.md`. Silas, the assistant, can read and act on everything the portals know: lights, doorbell, health data, meals, journal, weight. This document describes the platform, which replaced v0.1 (PowerShell widgets and a Node hub) widget by widget and has been the only system since M8 (2026-11-05). Why each choice was made is in [adr/](adr/README.md). How each piece moved over is in [migration/status.md](migration/status.md), and the v0.1 design is kept in [legacy/ARCHITECTURE-v0.1.md](legacy/ARCHITECTURE-v0.1.md); both are history.
+Silas Portals is one personal hub, running on an always-on Windows PC, with many portals. A portal is one area of the owner's life, such as the lights, the doorbell or meals: a plugin with its widgets, data and actions. The ways in are doors: the desktop console, the hub window and Telegram today, and later a phone and a web chat. MCP is not one ([ADR-0064](adr/0064-mcp-is-not-a-door.md)). [ADR-0018](adr/0018-the-product-is-silas-portals.md) named the product. Its "a portal is any way in" was narrowed on 2026-11-05 to the meaning above, and [ADR-0022](adr/0022-silas-one-assistant-many-doors.md) records that. The words are defined under "Terms" in `AGENTS.md`. Silas, the assistant, can read and act on everything the portals know: lights, doorbell, health data, meals, journal, weight. This document describes the platform, which replaced v0.1 (PowerShell widgets and a Node hub) widget by widget and has been the only system since M8 (2026-11-05). Why each choice was made is in [adr/](adr/README.md). How each piece moved over is in [migration/status.md](migration/status.md), and the v0.1 design is kept in [legacy/ARCHITECTURE-v0.1.md](legacy/ARCHITECTURE-v0.1.md); both are history.
 
 ## Big picture
 
@@ -127,7 +127,7 @@ flowchart LR
 - Every call goes through the `Ledger`. Caps are reserved before the call and settled after it.
 - The ledger is SQLite only (the `ai_usage` table). v0.1's `ai-usage.jsonl` comes in once, through a one-time import command.
 
-**Silas, the doors and the portals** (ADR-0011, ADR-0022)
+**Silas, the doors and the portals** (ADR-0011, ADR-0022, ADR-0064)
 
 Silas is one part of core with many doors, and the portals stand around it. There is one assistant, one memory and one prompt, whichever door a message comes through. How one message moves through Silas, step by step, is [brain.md](brain.md).
 
@@ -137,7 +137,6 @@ flowchart LR
     TG["Telegram"]
     Try["Hub window"]
     Chat["Web chat (#101)"]
-    MCP["MCP (#102)"]
   end
   subgraph Core["Core"]
     Silas["Silas: one brain, one memory"]
@@ -151,13 +150,12 @@ flowchart LR
   end
   TG & Try & Chat --> Silas
   Silas -- "tools" --> Bus
-  MCP -- "tools" --> Bus
   Bus <--> P1 & P2 & P3 & P4
 ```
 
 - **Chat doors are adapters.** A door carries a conversation: text, photos and button presses in; text, buttons and photos out. Telegram and the hub window's "Try it" box exist today. Web chat comes with O7, and the shared door interface is built with it (#101).
-- **MCP is a door of another kind** (#102, O3): the owner's Claude app does the thinking and calls the portals' tools directly, under the same tool switches and data classes.
-- **Telegram stays the everyday door,** the hub's own web chat becomes the private door, and MCP the door for long chats. ADR-0022 holds the comparison and says which door may carry which class of data by default.
+- **MCP is not a door** ([ADR-0064](adr/0064-mcp-is-not-a-door.md)): #102 closed with O3 as not needed, and none is planned. Core keeps its `mcp` call kind, which nothing uses, among the chains that never reach AI (`NO_AI_CHAINS` in `apps/core/src/plugins/host.ts`).
+- **Telegram stays the everyday door,** and the hub's own web chat becomes the private door. ADR-0022 holds the comparison and says which door may carry which class of data by default.
 - **Portals reach each other through core,** not through Silas ([ADR-0026](adr/0026-portals-talk-through-core.md), see "Plugins"). Silas speaks for a portal through its portal master (#142).
 - **A portal master is a charter, not an agent** ([ADR-0025](adr/0025-portal-masters.md)): data in the plugin's manifest in six parts (knows, wants, watches, nudges, may, learns) and two deterministic hooks, `dailyLine` and `met`. The plugin ships defaults that start off; the owner sets the values. Silas loads only the masters of the portals a message touches, in the cached system prompt, with each portal's day in the user turn. Core enforces `may` (auto, ask or never) whenever an action runs, and anything Silas learns waits for the owner's OK.
 
@@ -192,7 +190,7 @@ A plugin is the product unit: the widget(s), data, integrations and assistant to
 - **Declared:** the manifest's `listens` names other portals' event topics, and `uses` their action names, exactly. `pnpm check` fails on a name no plugin has, or an import of another plugin.
 - **Listening:** `definePlugin({ listeners })` runs code when a listed event arrives. `emit` only queues: each listener gets its events in order, one at a time, under its own time limit, at most once and in memory.
 - **Calling:** `ctx.call(name, input)` refuses a name not in `uses`, and runs the target through `PluginHost.call()` with its own context and checks and the owner's switch. From a job or a listener it reaches only read actions. Otherwise a write runs when the target's `may` is `auto`, or `ask` in a chain the owner started with a click or a command, and is refused with `needs_ok` if not. Writes and refusals leave an audit row.
-- **Safe:** every delivery and call carries a cause and goes one level deeper, so chains stop at depth 5 (`loop`). Listeners, and chains that began with the assistant, MCP or an automation, never reach AI (`no_ai`). Automations (#109) and Silas use the same paths.
+- **Safe:** every delivery and call carries a cause and goes one level deeper, so chains stop at depth 5 (`loop`). Listeners, and chains that began with the assistant or an automation (and the unused `mcp` kind), never reach AI (`no_ai`). Automations (#109) and Silas use the same paths.
 
 **Automations** (#109, `apps/core/src/automations/`) are a trigger, conditions and actions (`AutomationSpec` in the SDK), run by core with no AI. Owner-made ones (`core.<slug>`) come from `/v1/automations`; a portal's defaults (`definePlugin({ automations })`) start off, keep the owner's switch and params when their spec changes, and stay, off and marked gone, when dropped. Event triggers arrive through the same delivery as listeners, one subscriber per topic; schedules, set times and sunrise or sunset come from the `core.automations` job every minute, and a time missed by more than two minutes is skipped. Calls go through `PluginHost.call()` with caller `automation`, so they are checked, audited and refused AI, and a write still needs the action's `may`. A missing or stale value, an unset param or no location means no run. Safety (#158): an event whose chain already passed through the automation, or a run 5 deep, stops with a `loop` row, and three in an hour switch it off (on its row) and raise `core.automationStopped`; each spec has a cooldown and a most-runs-an-hour, clamped at load, and all automations together run at most 30 actions a minute, with skips kept as counters on the row; the `automation_runs` log keeps ids, kinds, outcome codes and durations only, 30 days and 500 per automation; and a dry run explains what would fire now without calling anything.
 

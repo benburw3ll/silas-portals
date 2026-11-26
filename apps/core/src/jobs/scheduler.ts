@@ -174,6 +174,11 @@ export class Scheduler {
     await Promise.all([...this.#entries.values()].flatMap((e) => e.running ?? []))
   }
 
+  /**
+   * The registered jobs only. A `jobs` row no plugin registers now (a portal switched off or
+   * removed) is never listed, so it never reads as a stopped or failing job (#1207); it is kept,
+   * so a portal switched back on catches up from the time it had covered.
+   */
   async list(): Promise<JobState[]> {
     const rows = new Map((await this.#db.orm.select().from(jobs)).map((r) => [r.name, r]))
     return [...this.#entries.values()].map((entry) => {

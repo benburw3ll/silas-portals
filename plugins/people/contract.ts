@@ -213,8 +213,9 @@ export const BirthdayTexts = z.object({
 })
 export type BirthdayTexts = z.infer<typeof BirthdayTexts>
 
-// Inputs shared by add and update.
-const name = z.string().trim().min(1).max(MAX_NAME_CHARS)
+// Inputs shared by add and update. A blank name isn't refused here: it reaches the store, which
+// answers "A person needs a name." at every door, as To-do does a blank title (#1207).
+const name = z.string().trim().max(MAX_NAME_CHARS)
 const nickname = z.string().trim().min(1).max(MAX_NICKNAME_CHARS)
 const circleName = z.string().trim().min(1).max(MAX_CIRCLE_NAME_CHARS)
 const howMet = z.string().trim().min(1).max(MAX_HOW_MET_CHARS)
@@ -525,7 +526,7 @@ export type ImportDetail = z.infer<typeof ImportDetail>
  * details when the card had them and the owner left "Bring their details" on.
  */
 export const ImportPerson = z.object({
-  name,
+  name: name.min(1),
   nickname: nickname.nullable().optional(),
   birthday: BirthdayInput.nullable().optional(),
   details: z.array(ImportDetail).max(MAX_IMPORT_DETAILS).optional(),

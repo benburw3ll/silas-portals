@@ -9,8 +9,11 @@
 import { ActionError, defineCommand, type PluginContext } from '@silas/sdk'
 import { dashboardOf, saveWeighIn, unitOf } from './save.ts'
 
-/** A number as the owner types it: digits, then a decimal point or comma and more digits. */
-const NUMBER = /^\d{1,4}(?:[.,]\d{1,2})?$/
+/**
+ * A number as the owner types it: a sign, digits, then a decimal point or comma and more digits.
+ * Any length and either sign, so saveWeighIn's range line answers one out of range (#1194).
+ */
+const NUMBER = /^[-+]?\d+(?:[.,]\d{1,2})?$/
 /** "weight 80.0", the whole message. */
 const CLAIM = /^\s*weight\s+(\d{1,4}(?:[.,]\d{1,2})?)\s*$/i
 
