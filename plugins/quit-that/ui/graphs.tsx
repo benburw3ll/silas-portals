@@ -388,6 +388,8 @@ export function Compare({ days, w = W }: { days: 30 | 90; w?: number }) {
   if ('message' in state) return <p role="alert">{state.message}</p>
   const list = state.list.map((data) => ({ data, name: names.get(data.habitId) ?? data.habitId }))
   const dates = list[0]?.data.days.map((d) => d.day) ?? []
+  // Both ends, as the habit's own chart has them, so the span can be read (#1278).
+  const [first, last] = [dates[0], dates.at(-1)]
   const top = Math.ceil(Math.max(1, ...list.flatMap((h) => h.data.days.map((d) => d.avg7 ?? 0))))
   const slot = (w - LEFT) / Math.max(1, dates.length)
   const y = (v: number) => PLOT_H - (v / top) * PLOT_H
@@ -407,9 +409,14 @@ export function Compare({ days, w = W }: { days: 30 | 90; w?: number }) {
             {...stroke(seriesColour(i), seriesDash(i))}
           />
         ))}
-        {dates[0] !== undefined && (
+        {first !== undefined && (
           <Label x={LEFT} y={H - 2}>
-            {shortDate(dates[0])}
+            {shortDate(first)}
+          </Label>
+        )}
+        {last !== undefined && (
+          <Label x={w} y={H - 2} textAnchor="end">
+            {shortDate(last)}
           </Label>
         )}
       </Frame>
