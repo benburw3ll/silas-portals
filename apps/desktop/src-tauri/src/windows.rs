@@ -506,7 +506,7 @@ fn focus_address(place: Option<scene::FocusPlace>) -> &'static str {
 
 /// A widget window for a plugin: with an `owner`, the scene's focus window (ADR-0030, decision
 /// 2), owned by the scene window so Win32 keeps it above the scene, and placed in the console's
-/// pane or on the stage (scene.rs, #695).
+/// pane, whatever it measures (scene.rs, #695, ADR-0069).
 pub(crate) fn open_widget(
     app: &AppHandle,
     core: &Core,
@@ -628,7 +628,7 @@ pub fn widget_fit(
 }
 
 /// The focus view's pop-out (#468, apps/ui/src/shell.ts): `on` moves the calling window from the
-/// pane (or the stage) onto the hub screen as the portal's page, off moves it back. Only the open
+/// pane onto the hub screen as the portal's page, off moves it back. Only the open
 /// focus view's own window may, and it moves only itself.
 #[tauri::command]
 pub fn widget_page(app: AppHandle, window: WebviewWindow, on: bool) -> Result<(), String> {

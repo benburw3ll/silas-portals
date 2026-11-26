@@ -5,9 +5,10 @@
 //   a token with the single scope `scene`. Only its window region takes clicks (win/region.rs):
 //   on these windows a transparent pixel never passes a click through to the desktop;
 // - one focus window at most: a widget window (windows.rs, open_widget) under `plugin:<id>`, owned
-//   by the scene window so Win32 keeps it above the scene, placed in the console's pane (#695),
-//   on the stage for a body wider than the pane, or on the hub screen as the portal's page
-//   (#468), moved between them without a reload;
+//   by the scene window so Win32 keeps it above the scene, placed in the console's pane (#695)
+//   or on the hub screen as the portal's page (#468), moved between them without a reload. A body
+//   wider than the pane stays in it, fitted in place (ADR-0069); the stage is a body's place only
+//   before the console is placed;
 // - the scene's hub: the hub's page and an `admin` token in a window owned by the scene window,
 //   on the hub screen (a rectangle beside the console, ADR-0031), closed when the owner leaves;
 // - a slot window (label `s-<slot>`, ADR-0032) for each glance slot whose chosen view is a
@@ -106,11 +107,12 @@ struct State {
     /// The open focus view was asked for from the keyboard while the scene had it, so its window
     /// takes the keyboard (the one window that may, #392).
     focus_keys: bool,
-    /// Where the open focus view is: in the console's pane (#695), on the stage (a body measured
-    /// wider than the pane moves there once, and stays until it closes), or on the hub screen,
-    /// popped out as the portal's page (#468).
+    /// Where the open focus view is: in the console's pane (#695), whatever it measures
+    /// (ADR-0069), or on the hub screen, popped out as the portal's page (#468); on the stage or
+    /// under a slot only when it opened before the console was placed.
     place: FocusPlace,
-    /// Where a body on the hub screen goes back to: the pane or the stage it was in.
+    /// Where a body on the hub screen goes back to: the pane it came from (or the stage or slot,
+    /// before the console was placed).
     back: FocusPlace,
     /// The open body measured wider than the pane, and the log said so (claim_wide_note): once
     /// per open.
@@ -218,10 +220,12 @@ pub(crate) fn may_reopen(
 }
 
 /// Where the one focus window is (#468): in the console's pane (#695), a plain opaque rectangle at
-/// `plan.interior`, the pane; on the stage, a plain rectangle at `plan.focus` for a body wider
-/// than the pane; on the hub screen at `plan.screen`, no region, as the portal's page; or under
-/// slot `i` (#472), a plain opaque rectangle at most `plan.slot_bodies[i]`, from its top-left. A
-/// window here never has a region.
+/// `plan.interior`, the pane, whatever the body measures (ADR-0069); or on the hub screen at
+/// `plan.screen`, no region, as the portal's page. Before the console is placed (no monitor yet)
+/// a body opens on the stage, a plain rectangle at `plan.focus`, or under slot `i` (#472), a plain
+/// opaque rectangle at most `plan.slot_bodies[i]`, from its top-left; the stage is also the place
+/// of no body (the default). No body moves to the stage for its width. A window here never has a
+/// region.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FocusPlace {
     #[default]
@@ -277,23 +281,14 @@ fn back_from_screen(back: FocusPlace) -> FocusPlace {
 
 /// Where a body opens (#695): in the console's pane, from the rail, the prompt or a tile alike,
 /// since there is no room under a tile. Before the console is placed (no monitor yet), the
-/// stage, or under the slot it was opened from. Never anywhere else: a body measured wider than
-/// the pane moves on to the stage (`wider_than_pane`).
+/// stage, or under the slot it was opened from. It stays there whatever it measures (ADR-0069,
+/// decision 1): a body wider than the pane is fitted in place (`fitted_in_place`).
 fn home(console: bool, slot: Option<usize>) -> FocusPlace {
     if console {
         FocusPlace::Pane
     } else {
         slot.map_or(FocusPlace::Stage, FocusPlace::Slot)
     }
-}
-
-/// Whether asking for the open body again opens it again rather than doing nothing: a body the
-/// console's pane sent to the stage (wider than the pane), asked for by the pane's "Bring it
-/// back". It closes and opens fresh in the pane, so a fold that made it too wide starts shut (the
-/// owner's finding, 2026-11-20: the stage left the pane blank). Not when the page is asked for,
-/// which moves the open body.
-fn opens_again(console: bool, page: bool, place: FocusPlace) -> bool {
-    console && !page && place == FocusPlace::Stage
 }
 
 /// Whether a body measured `width` logical pixels wide is wider than a window `pane` wide (the
@@ -652,10 +647,11 @@ fn plan_rects(s: &State, p: &ScenePlan) -> Value {
 }
 
 /// Places the scene's windows from the settings and the monitors there are now: the scene window
-/// over the work area with its region, the focus view in the pane, on the stage or on the hub
-/// screen, the scene's hub on the hub screen, and tells the page. Not on the main thread. One at
-/// a time, from the state as it is then: an apply that read the state before a
-/// move (#468) never lands after the move's own apply with the old place.
+/// over the work area with its region, the focus view in the pane or on the hub screen (on the
+/// stage or under a slot before the console was placed), the scene's hub on the hub screen, and
+/// tells the page. Not on the main thread. One at a time, from the state as it is then: an apply
+/// that read the state before a move (#468) never lands after the move's own apply with the old
+/// place.
 pub fn apply(app: &AppHandle) {
     let _one = APPLY.lock().unwrap_or_else(|e| e.into_inner());
     apply_now(app);
@@ -691,11 +687,9 @@ fn apply_now(app: &AppHandle) {
         m.work.width.max(1) as u32,
         m.work.height.max(1) as u32,
     ));
-    // Only a body on the stage needs the stage in the region; a body on the hub screen draws its
-    // own panel (#468). The console (#695): rectangles only, the strip alone while closed; it has
-    // no collection.
-    let staged = focus.is_some() && place == FocusPlace::Stage;
-    let shapes = console_geo::console_region(&m, &console, staged.then_some(&plan.focus));
+    // The console (#695): rectangles only, the strip alone while closed; it has no collection, and
+    // no stage (ADR-0069): a body is in the pane, or on the hub screen with its own panel (#468).
+    let shapes = console_geo::console_region(&m, &console, None);
     let h = hwnd(&w);
     if on_main(app, move || region::set(h, &shapes)) != Some(true) {
         warn!("scene: could not set its window region");
@@ -1240,9 +1234,10 @@ pub fn open_focus(
         (s.focus.clone(), s.place, s.console.is_some())
     };
     // In the console every body opens in the pane, a slot's too (#695): there is no room under a
-    // tile, so the portal open there is not elsewhere.
+    // tile, so the portal open there is not elsewhere. The open body asked for again stays as it
+    // is: nothing sends a body out of the pane, so nothing brings one back (ADR-0069).
     let elsewhere = !console && slot.is_some_and(|i| place != FocusPlace::Slot(i));
-    if open.as_deref() == plugin && !elsewhere && !opens_again(console, page, place) {
+    if open.as_deref() == plugin && !elsewhere {
         if page && let Some(label) = focus_label(app) {
             move_to(app, &label, true);
         }
@@ -1347,17 +1342,17 @@ pub fn set_collection(app: &AppHandle, open: bool) -> Result<(), String> {
 }
 
 /// Opens or closes the console's body (#695): the console is placed again, its region set and
-/// the page sent its rectangles, as on a display change. Closing closes the body in the pane
-/// first; one that does not close keeps the console open. Not on the main thread.
+/// the page sent its rectangles, as on a display change. Closing closes the open body first,
+/// wherever it is (a body lives in the console, ADR-0069); one that does not close keeps the
+/// console open. Not on the main thread.
 pub fn set_console(app: &AppHandle, open: bool) -> Result<(), String> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     if !on(app) {
         return Err("the scene is not open".into());
     }
-    let (console, now, in_pane) = {
+    let (console, now, body) = {
         let s = state(app);
-        let in_pane = s.focus.is_some() && s.place == FocusPlace::Pane;
-        (s.console.is_some(), s.console_open, in_pane)
+        (s.console.is_some(), s.console_open, s.focus.is_some())
     };
     if !console {
         return Err("the console is not placed".into());
@@ -1365,7 +1360,7 @@ pub fn set_console(app: &AppHandle, open: bool) -> Result<(), String> {
     if now == open {
         return Ok(());
     }
-    if !open && in_pane {
+    if !open && body {
         close_focus(app)?;
     }
     state(app).console_open = open;
@@ -1608,8 +1603,8 @@ fn tell_place(w: &WebviewWindow, place: FocusPlace) {
 }
 
 /// The focus view's own move (widget_page, #468): onto the hub screen as the portal's page, or
-/// back to the pane (the stage, for a body that was there). The window is moved, never reloaded,
-/// so the body keeps its state. Not on the main thread.
+/// back to the pane (the stage or the slot, for a body opened before the console was placed). The
+/// window is moved, never reloaded, so the body keeps its state. Not on the main thread.
 pub fn to_place(app: &AppHandle, label: &str, page: bool) {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     move_to(app, label, page);
@@ -3042,28 +3037,20 @@ mod tests {
     }
 
     #[test]
-    fn a_body_on_the_stage_asked_for_again_opens_again_in_the_pane_and_no_other_does() {
-        // The pane's "Bring it back": the body the pane sent to the stage opens again.
-        assert!(opens_again(true, false, FocusPlace::Stage));
-        // In the pane already, on the page, or asked for as the page: nothing more.
-        assert!(!opens_again(true, false, FocusPlace::Pane));
-        assert!(!opens_again(true, false, FocusPlace::Screen));
-        assert!(!opens_again(true, true, FocusPlace::Stage));
-        // Before the console is placed the stage is a body's home, not a place it was sent.
-        assert!(!opens_again(false, false, FocusPlace::Stage));
-    }
-
-    #[test]
-    fn a_body_from_the_rail_a_tile_or_the_command_bar_opens_in_the_pane_or_on_the_stage() {
+    fn a_body_from_the_rail_a_tile_or_the_command_bar_opens_in_the_pane_whatever_its_width() {
         let s = console_state(true, None, FocusPlace::Stage);
         let pane = s.console.as_ref().unwrap().pane;
         let plan = &s.placed.as_ref().unwrap().1;
-        // The rail and the prompt ask with no slot, a tile with its own: each in the pane.
+        // The rail and the prompt ask with no slot, a tile with its own: each in the pane. Only
+        // before the console is placed does a body open on the stage, or under its slot.
         for slot in [None, Some(0), Some(2)] {
             assert_eq!(home(true, slot), FocusPlace::Pane, "{slot:?}");
         }
+        assert_eq!(home(false, None), FocusPlace::Stage);
+        assert_eq!(home(false, Some(1)), FocusPlace::Slot(1));
         assert_eq!(FocusPlace::Pane.rect(plan), pane);
-        // A body as wide as the pane (655) stays in it; a wider one moves on to the stage.
+        // A body as wide as the pane (655) fits it; a wider one is wider, and stays, fitted in
+        // place (fitted_in_place).
         assert_eq!(pane.width, 655.0);
         let room = pane_window_width(&s.placed.as_ref().unwrap().0, &pane);
         assert_eq!(room, 655.0);
@@ -3072,8 +3059,8 @@ mod tests {
         assert!(wider_than_pane(656.0, room));
         assert!(wider_than_pane(720.0, room));
         // The pane window is whole physical pixels: at 125% and 150% 655.2 and 655.33 logical, so
-        // a page that fills it rounds its measure up to 656, which stays, and 657 goes; at 175%
-        // 654.86, so it measures 655, which stays, and 656 goes.
+        // a page that fills it rounds its measure up to 656, which fits, and 657 does not; at
+        // 175% 654.86, so it measures 655, which fits, and 656 does not.
         for (scale, px, fills) in [(1.25, 819, 656.0), (1.5, 983, 656.0), (1.75, 1146, 655.0)] {
             let m = Monitor {
                 scale,
@@ -3086,7 +3073,8 @@ mod tests {
             assert!(wider_than_pane(fills + 1.0, room), "{scale}");
         }
         assert_eq!(FocusPlace::Stage.rect(plan), plan.focus);
-        // Back from the page to where it was: the pane, or the stage; never anywhere else.
+        // Back from the page to where it was: the pane, or the stage before the console was
+        // placed; never anywhere else.
         assert_eq!(back_from_screen(FocusPlace::Pane), FocusPlace::Pane);
         assert_eq!(back_from_screen(FocusPlace::Stage), FocusPlace::Stage);
         assert_eq!(back_from_screen(FocusPlace::Screen), FocusPlace::Stage);

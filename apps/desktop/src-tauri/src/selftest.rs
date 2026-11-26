@@ -10,11 +10,11 @@
 // The stages, on the console whatever the home saved: sceneOk (every scene window a tool window
 // at the bottom, also after a caller sets WS_EX_APPWINDOW, the owner's app keeps the focus, the
 // region set, the focus view owned by the scene and above it; focusOne (two focus requests leave
-// one window in the console's pane, or on the stage when it is wider, with no region, clear of
-// the tiles, above the scene and below the owner's app; Enter's view takes the keyboard and gives
-// it back; a body measured wider than the pane stays in it, fitted in place, and the hub closes a
-// body and a body closes the hub); no two scene rects overlapping, each inside its work area; the gate
-// monitor unplugged and replugged by code), sceneKept (the same after a core crash),
+// one window in the console's pane, with no region, clear of the tiles, above the scene and below
+// the owner's app; Enter's view takes the keyboard and gives it back; a body measured wider than
+// the pane stays in it, fitted in place, and the hub closes a body and a body closes the hub); no
+// two scene rects overlapping, each inside its work area; the gate monitor unplugged and replugged
+// by code), sceneKept (the same after a core crash),
 // rendererKilled and scenePageRefused (#395: the renderer ended, and core's answers refused as a
 // bad signature is; each ends in core's page again and the console opening the hub; no portal
 // skips the focus stages), hubScreen (ADR-0031: the scene's hub at the hub screen's rect with no
@@ -841,10 +841,11 @@ fn wait_fitted(app: &AppHandle, label: &str) -> bool {
 }
 
 /// focusOne (#392): two focus requests in a row (two portals when there are two) leave one focus
-/// window, in the console's pane (or on the stage when it is wider), with no region, above the
-/// scene window, below the owner's app (the test app) and clear of every tile. Then a view Enter
-/// asks for while the scene has the keyboard takes it, and gives it back to the scene when it
-/// closes; the owner's app gets it back after. Leaves the second view open, as a click opens it.
+/// window, in the console's pane, with no region, above the scene window, below the owner's app
+/// (the test app) and clear of every tile. Then a view Enter asks for while the scene has the
+/// keyboard takes it, and gives it back to the scene when it closes; the owner's app gets it back
+/// after. A wide body stays in the pane (wide_body). Leaves the second view open, as a click
+/// opens it.
 fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value {
     let Some(first) = widgets.first() else {
         return json!({ "ok": false, "error": "no portal" });
@@ -881,14 +882,9 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
     });
     let above_scene = h != 0 && below(h).contains(&scene_h);
     let below_app = h != 0 && user_app != 0 && below(user_app).contains(&h);
-    // #695: in the pane, or on the stage for a body wider than the pane; a rectangle either way.
+    // #695, ADR-0069: in the pane, whatever it measures; a rectangle.
     let place = scene::place_of(app, &label);
-    let pane_ok = h != 0
-        && !region::has(h)
-        && matches!(
-            place,
-            Some(scene::FocusPlace::Pane | scene::FocusPlace::Stage)
-        );
+    let pane_ok = h != 0 && !region::has(h) && place == Some(scene::FocusPlace::Pane);
 
     // From the keyboard: the scene has it, Enter on a row opens a view that takes it, and the
     // view's close gives it back to the scene.
@@ -921,7 +917,7 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
         "fitted": fitted,
         "focusWindows": open,
         "place": place.map(scene::FocusPlace::word),
-        "inPaneOrStageWithNoRegion": pane_ok,
+        "inPaneWithNoRegion": pane_ok,
         "wideStaysInPane": wide,
         "hubOrBody": shared,
         "insideItsRect": inside,
@@ -1012,11 +1008,11 @@ fn wait_place(app: &AppHandle, label: &str, place: scene::FocusPlace) -> bool {
 /// portalPage (#468): a body in the pane pops out onto the hub screen through its own
 /// widget_page (the frame's control), and back (to_place): on the screen the same window, its
 /// page not loaded again (so the body keeps its state), is at the screen's rect with no region,
-/// the only focus window; back, it is in the pane (or on the stage, where a wide body was), with
-/// no region. Then the hub and a page never share the screen: entering closes the page, and a
-/// page opened straight on the screen leaves the hub. Ends with nothing open.
+/// the only focus window; back, it is in the pane with no region. Then the hub and a page never
+/// share the screen: entering closes the page, and a page opened straight on the screen leaves the
+/// hub. Ends with nothing open.
 fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
-    use scene::FocusPlace::{Pane, Screen, Stage};
+    use scene::FocusPlace::{Pane, Screen};
     let label = format!("{WIDGET_PREFIX}{portal}");
     let _ = scene::request_focus(app, None, false);
     let opened = scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
@@ -1037,16 +1033,13 @@ fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
         .is_some_and(|((m, p), g)| near(g, scene_physical(&m, &p.screen)));
     let no_region = h != 0 && !region::has(h);
     scene::to_place(app, &label, false);
-    let back = home.unwrap_or(Stage);
-    let returned = wait_place(app, &label, back);
+    let returned = home == Some(Pane) && wait_place(app, &label, Pane);
     let h2 = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
     let back_ok = h2 == before
+        && !region::has(h2)
         && scene::placed(app)
             .zip(rect_of(h2))
-            .is_some_and(|((m, p), g)| {
-                let rect = if back == Pane { p.interior } else { p.focus };
-                !region::has(h2) && within(g, scene_physical(&m, &rect))
-            });
+            .is_some_and(|((m, p), g)| within(g, scene_physical(&m, &p.interior)));
     // One thing on the screen (ADR-0031, decision 5).
     scene::to_place(app, &label, true);
     let _ = wait_place(app, &label, Screen);
@@ -1083,7 +1076,7 @@ fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
 }
 
 /// slotOpen (#472, #695): with the first tile showing `portal` (a stand-in, nothing saved), its
-/// body opens from the tile in the console's pane (or on the stage when it is wider): the only
+/// body opens from the tile in the console's pane, whatever it measures: the only
 /// focus window, within its place's rect, rectangular with no region, over no tile; a tile that
 /// does not show the portal refuses; closing leaves no focus window. Ends with nothing open and
 /// the tiles as the settings say.
@@ -1102,10 +1095,7 @@ fn slot_open_check(app: &AppHandle, portal: &str) -> Value {
         && scene::focus_plugin(app).is_none();
     let opened = scene::open_focus(app, Some(portal), false, false, Some(0)).is_ok()
         && wait_fitted(app, &label);
-    let in_pane = matches!(
-        scene::place_of(app, &label),
-        Some(scene::FocusPlace::Pane | scene::FocusPlace::Stage)
-    );
+    let in_pane = scene::place_of(app, &label) == Some(scene::FocusPlace::Pane);
     let one = focus_windows(app).len() == 1;
     let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
     let at_rect = scene::focus_rect(app, &label)
@@ -1131,7 +1121,7 @@ fn slot_open_check(app: &AppHandle, portal: &str) -> Value {
         "ok": refused && opened && in_pane && one && at_rect && clear && no_region && closed,
         "othersRefused": refused,
         "opened": opened,
-        "inPaneOrStage": in_pane,
+        "inPane": in_pane,
         "oneFocusWindow": one,
         "withinItsPlace": at_rect,
         "overNoTile": clear,
@@ -1760,7 +1750,7 @@ fn wait_card(app: &AppHandle, open: bool) -> bool {
 /// slotCard (ADR-0032): with the example portal's `tally` card chosen for the first slot through
 /// core's layout API, one slot window opens at the slot's physical rect, above the scene and below
 /// the owner's app, without taking the focus, its page served by core; slot_expand's path opens the
-/// portal's body in the console's pane (or on the stage when it is wider); a hide and show keeps
+/// portal's body in the console's pane, whatever it measures; a hide and show keeps
 /// the window; clearing the slot closes it and its token is revoked. Ends with every slot empty and
 /// nothing open.
 fn slot_card_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value {
@@ -1812,10 +1802,8 @@ fn slot_card_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
     // slot_expand's path, from the slot window's label: the slot's own portal's body, in the pane.
     let expanded = scene::expand_from(app, &label).is_ok()
         && wait_fitted(app, &format!("{WIDGET_PREFIX}{PORTAL}"))
-        && matches!(
-            scene::place_of(app, &format!("{WIDGET_PREFIX}{PORTAL}")),
-            Some(scene::FocusPlace::Pane | scene::FocusPlace::Stage)
-        );
+        && scene::place_of(app, &format!("{WIDGET_PREFIX}{PORTAL}"))
+            == Some(scene::FocusPlace::Pane);
     let _ = scene::request_focus(app, None, false);
     // Clearing the slot closes the window, and its token goes with it.
     let cleared = choose_slots(app, &views(false)) && wait_card(app, false);
