@@ -12,7 +12,7 @@ The widget (`ui/index.tsx`) shows the first camera, as v0.1's did (#357, `docs/d
 
 When Ring is down its note, and when Ring refuses the stored sign-in (or none is stored) the sign-in card, takes the snapshot's place. Its one-line words (`compact`, #295; nothing draws them since ADR-0039, when the rail's `line` glance took that place) are the battery and the latest event, or "Quiet".
 
-In the desktop scene (#388) its orb is the `door` glyph and its glance view `still` is the latest still: the first camera's snapshot blob, the caption the widget shows and the latest event, built by `latestStill` in `glance.ts`, which the widget's caption uses too. Never live view or a clip.
+In the desktop scene (#388) its orb is the `door` glyph and its glance view `still` is the latest still: the first camera's snapshot blob, the caption the widget shows and the latest event, built by `latestStill` in `glance.ts`, which the widget's caption uses too. Never live view or a clip. After it comes its own `line` view, the rail's line (#1272, `server/line.ts`): the day's count ("2 camera events.") when the day had events, else when the last one was ("Last motion yesterday", "Last doorbell ring 4 days ago"), and "No data yet" only with no event held.
 
 ## Actions
 

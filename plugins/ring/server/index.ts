@@ -15,6 +15,7 @@ import {
   defineJob,
   definePlugin,
   failing,
+  FREE_LINE_VIEW,
   implement,
   needsSetup,
   NotSetUpError,
@@ -43,6 +44,7 @@ import { manifest } from '../manifest.ts'
 import { automations } from './automations.ts'
 import { dailyLine } from './daily.ts'
 import { isPerson, label, localFull, localShort, short, toBase64 } from './format.ts'
+import { ringLine } from './line.ts'
 import {
   CoreRing,
   createRingApi,
@@ -761,11 +763,14 @@ export function ringPlugin(opts: RingOptions = {}) {
   return definePlugin({
     manifest,
     knows: { dailyLine },
-    // The latest still (#388), from what is stored only, as the widget captions it.
-    glance: async (viewId, ctx) =>
-      viewId === RING_STILL_VIEW
-        ? latestStill(await view(ctx), ctx.now(), ctx.owner().timeZone)
-        : null,
+    // The latest still (#388), as the widget captions it, and the rail's line (#1272, line.ts):
+    // from what is stored only.
+    glance: async (viewId, ctx) => {
+      if (viewId === RING_STILL_VIEW) {
+        return latestStill(await view(ctx), ctx.now(), ctx.owner().timeZone)
+      }
+      return viewId === FREE_LINE_VIEW ? await ringLine(ctx) : null
+    },
     // From the stored connection and token, never Ring itself (#206): the poll reads Ring every
     // minute. A home with no token needs the sign-in, whatever the last poll saw.
     status: async (ctx) => {
