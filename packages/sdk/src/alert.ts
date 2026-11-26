@@ -93,6 +93,11 @@ export interface AlertDef<O extends z.ZodObject = z.ZodObject> {
   /** The shortest gap between two messages for one key, even after a resolve. */
   readonly cooldownMs: number
   readonly buttonTimeoutMs: number
+  /**
+   * Nothing answers it (no buttons, never resolved, such as one alert per doorbell event): core
+   * closes it as soon as it goes, so it never counts as waiting (#1191). Off by default.
+   */
+  readonly closeOnSend?: boolean
   /** Answers a press of one of the alert's buttons, with the plugin's own context. */
   onButton(press: AlertPress, ctx: PluginContext): Promise<AlertAnswer>
 }
@@ -125,6 +130,7 @@ export function defineAlert<O extends z.ZodObject = z.ZodObject>(def: {
   defaultOn?: boolean
   cooldownMs?: number
   buttonTimeoutMs?: number
+  closeOnSend?: boolean
   onButton?: (press: AlertPress, ctx: PluginContext) => AlertAnswer | Promise<AlertAnswer>
 }): AlertDef<O> {
   assertQualifiedName('Alert', def.name)
@@ -149,6 +155,7 @@ export function defineAlert<O extends z.ZodObject = z.ZodObject>(def: {
     defaultOn: def.defaultOn ?? true,
     cooldownMs: def.cooldownMs ?? 0,
     buttonTimeoutMs: def.buttonTimeoutMs ?? DEFAULT_ALERT_BUTTON_TIMEOUT_MS,
+    ...(def.closeOnSend === true ? { closeOnSend: true } : {}),
     onButton: async (press, ctx) => {
       if (onButton === undefined) {
         throw new Error(`Alert "${def.name}" has buttons but no onButton.`)

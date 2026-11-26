@@ -176,6 +176,11 @@ export class AlertService implements AlertButtons {
   readonly #timeZone: () => string
   readonly #portalName: (id: string) => string
   readonly #closeOnSend: ReadonlySet<string>
+  /**
+   * Every alert closed as soon as it goes: core's `closeOnSend` and a portal's own that its
+   * definition marks so (#1191). Only core's make no note.
+   */
+  readonly #closing: ReadonlySet<string>
   readonly #off: (id: string) => PluginDef | undefined
   readonly #noteSent: ((chat: number, note: SentNote) => Promise<void>) | null
   readonly #bus: Pick<EventBus, 'publish'> | null
@@ -242,6 +247,8 @@ export class AlertService implements AlertButtons {
       if (this.#defs.has(def.name)) throw new Error(`Alert "${def.name}" is defined twice.`)
       this.#defs.set(def.name, def)
     }
+    const asked = [...this.#defs.values()].filter((d) => d.closeOnSend === true)
+    this.#closing = new Set([...this.#closeOnSend, ...asked.map((d) => d.name)])
     this.#store = new AlertStore(deps.db)
     this.#settings = new AlertSettings(deps.db)
     this.#delivery = new AlertDelivery(deps.db)
@@ -583,7 +590,7 @@ export class AlertService implements AlertButtons {
     const unfolded = this.#outbox.unfold(name, key)
     if (delivery.perHour !== null) this.#outbox.noteSent(now.getTime())
     if (waited || unfolded || delivery.perHour !== null) await this.#outbox.save(now)
-    if (this.#closeOnSend.has(name)) await this.#store.resolve(row, now)
+    if (this.#closing.has(name)) await this.#store.resolve(row, now)
   }
 
   /** A resolve's line, as a plain message; it counts toward the hour, never held back by it. */
@@ -1007,7 +1014,7 @@ export class AlertService implements AlertButtons {
   /** Every alert, for GET /v1/alerts and the command line. */
   async view(): Promise<AlertsView> {
     const telegram = await this.#telegram.get()
-    const active = await this.#store.active()
+    const active = await this.#store.active(this.#closing)
     const alerts: AlertView[] = []
     for (const def of this.#defs.values()) {
       if (this.#hidden.has(def.name)) continue
@@ -1058,7 +1065,7 @@ export class AlertService implements AlertButtons {
       },
       'alert settings changed',
     )
-    return this.#viewOf(def, (await this.#store.active()).get(name) ?? 0)
+    return this.#viewOf(def, (await this.#store.active(this.#closing)).get(name) ?? 0)
   }
 
   /** PATCH /v1/alerts: quiet hours, the ceiling per hour or the expiry (#209). */

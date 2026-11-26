@@ -17,6 +17,7 @@ import { fakeContext } from '@silas/sdk/testing'
 import { pino } from 'pino'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { ringPlugin } from '../../../plugins/ring/server/index.ts'
 import { AlertService } from '../src/alerts/service.ts'
 import {
   listAlerts,
@@ -822,5 +823,54 @@ describe('delivery: quiet hours, the ceiling and one retry (#209)', () => {
     answered = T0.getTime() + 15 * 20_000
     expect(await poll(16)).toBe('sent')
     expect(t.fakeTelegram.delivered.map((m) => m.text)).toEqual(['Down, poll 16'])
+  })
+})
+
+describe('alerts nothing answers (#1191)', () => {
+  const ring = ringPlugin()
+  const def = (name: string) => {
+    const found = ring.alerts.find((a) => a.name === name)
+    if (found === undefined) throw new Error(`no alert ${name}`)
+    return found
+  }
+  const service = (t: TestApp, defs: readonly AlertDef[]) =>
+    new AlertService({
+      defs,
+      db: t.db,
+      telegram: t.telegramStore,
+      client: t.fakeTelegram,
+      host: () => t.host,
+      log: pino({ level: 'silent' }),
+      now,
+    })
+  const active = async (alerts: AlertService) =>
+    Object.fromEntries((await alerts.view()).alerts.map((a) => [a.name, a.active]))
+
+  it('closes a Ring person alert once it goes, stops counting rows left open, and keeps the connection’s open', async () => {
+    const t = await app()
+    const person = def('ring.person')
+    const down = def('ring.connectionDown')
+    // An older version, before the flag: a doorbell alert it sent stayed open.
+    const before = defineAlert({ name: 'ring.doorbell', title: 'Doorbell', description: 'A ring.' })
+    expect(
+      await service(t, [before]).forOwner('ring').raise(before, 'event-1', { text: 'Ding' }),
+    ).toBe('sent')
+
+    const alerts = service(t, ring.alerts)
+    const own = alerts.forOwner('ring')
+    clock = new Date(T0.getTime() + 60_000)
+    expect(await own.raise(person, 'event-2', { text: 'Person' })).toBe('sent')
+    expect(await own.raise(down, 'server', { text: 'Ring connection down' })).toBe('sent')
+    clock = new Date(T0.getTime() + 2 * 60_000)
+    expect(await own.raise(down, 'server', { text: 'Ring connection down' })).toBe('open')
+    expect(await active(alerts)).toEqual({
+      'ring.doorbell': 0,
+      'ring.person': 0,
+      'ring.motion': 0,
+      'ring.connectionDown': 1,
+    })
+    // The connection's alert waits until Ring is reachable again.
+    expect(await own.resolve(down, 'server', { text: 'Ring is reachable again.' })).toBe(true)
+    expect((await active(alerts))['ring.connectionDown']).toBe(0)
   })
 })
