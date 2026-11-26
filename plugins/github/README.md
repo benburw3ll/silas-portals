@@ -1,6 +1,6 @@
 # github
 
-Watches the owner's GitHub: the self-hosted runners online and the open pull requests of the watched repositories, grouped by repository, with links. It reads GitHub's REST API on its one fixed host, `https://api.github.com`, with a token the owner stores. It is off by default (`offByDefault`): switch it on on the hub's Portals page or with `cli plugins enable github`.
+Watches the owner's GitHub: the self-hosted runners online and the open pull requests of the watched repositories, grouped by repository, with links, and every repository's board of milestones and issues on the owner's GitHub Projects. It reads GitHub's REST API on its one fixed host, `https://api.github.com`, with a token the owner stores. It is off by default (`offByDefault`): switch it on on the hub's Portals page or with `cli plugins enable github`.
 
 ## Setup
 
@@ -30,15 +30,34 @@ A pull request's `summary` is the first plain line of its description: headings,
 
 Every call sends `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28` and the ETag GitHub last gave for that URL (`If-None-Match`). A 304 reuses the stored answer and costs nothing of the hourly limit; `X-RateLimit-Remaining` becomes the snapshot's `callsLeft`. Each call has 10 seconds. A repository GitHub doesn't show to the token (403 or 404 on its pull requests) stays in the list, empty, and the snapshot's `error` says how many there are.
 
+### The boards
+
+Every repository that has a board on one of the owner's GitHub Projects (O38, ADR-0067), read once the token can read boards, then every 15 minutes, with the same headers and ETags as the look. The look's cache keys start `v1 `, the boards' `b1 `, and each prunes only its own. A read asks, in this order:
+
+- `GET /users/{account}/projectsV2?per_page=100`: the token's account's open Projects, at most 10.
+- Per Project:
+  - its fields (`/fields?per_page=100`). The lane field is the single-select named by the `laneField` setting ("Lane"); a Project without it uses `Status`. Its options, in order, are the lanes: the one named "Done" is the Done lane, read-only, and "Later" and "Done" start folded (any case).
+  - one unfiltered page of 100 items (`/items?per_page=100`): the repositories its issues come from. Each is a board, one without cards too.
+  - its milestone cards (`/items?per_page=100&q=label:"<cardLabel>"&fields=<lane field>`), at most two pages (200 cards) in the Project's own order, which is the build order. A card is an issue with the `cardLabel` label ("milestone card") whose body starts `<!-- milestone-card: <milestone number> -->`, or `<!-- milestone-card: findings -->` for the findings card. The body is read for that marker and dropped. Its title gives the code ("O12" in "O12 · …") and the name; its sub-issue summary gives closed and in all. From a `Link` header only the `after` cursor is taken, onto the portal's own path.
+  - for each `Status` option whose name starts with the `waitingStatus` setting ("Needs", any case; empty marks none), one page of its open items (`q=is:open status:"<option>"`): the issues that wait on the owner. A card waits when one of them is in its milestone, or is the card; a board waits when any of its cards or any of its issues does.
+- Per board, its open milestones (`/repos/{repo}/milestones?state=open&per_page=100`): where "Move to" can send an issue, and each card's due date.
+
+A repository on two Projects is one board, on the first Project with its cards. A Project that fails keeps its boards as last read, each with the reason in `error`; a board whose milestones fail keeps its last ones with the reason. A read that fails as a whole keeps every board and says why in `Boards.error`. The read leaves the look's snapshot alone but for `callsLeft`. Logs carry counts, statuses and durations only. Boards stay out of the snapshot and `github.updated`.
+
+A milestone's issues are read only when `github.board` names it: the card's sub-issues (`/repos/{repo}/issues/{card}/sub_issues?per_page=100`, with its ETag), kept as the issues a move may name, and answered open first in the card's order, then the closed ones, at most 50, titles cut to 200.
+
 ## Actions
 
-| Action               | Tool | What                                                                                                                                         |
-| -------------------- | ---- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `github.status`      | yes  | The last look as stored, with the settings, without the network: each repository's open and merged pull requests and runners, and totals.    |
-| `github.refresh`     | no   | Looks at GitHub now and answers the new snapshot. The body's "Look again now".                                                               |
-| `github.setSettings` | no   | `{ repos }`: up to 20 repositories as `<account>/<name>` (each once, whatever the case); empty watches the recently pushed ones. Then looks. |
+| Action                 | Tool | What                                                                                                                                                                                                                                                            |
+| ---------------------- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `github.status`        | yes  | The last look as stored, with the settings, without the network: each repository's open and merged pull requests and runners, and totals.                                                                                                                       |
+| `github.refresh`       | no   | Looks at GitHub now and answers the new snapshot. The body's "Look again now".                                                                                                                                                                                  |
+| `github.setSettings`   | no   | `{ repos, cardLabel?, laneField?, waitingStatus? }`: up to 20 repositories as `<account>/<name>` (each once, whatever the case); empty watches the recently pushed ones. A board word left out stays. Then looks, and reads the boards again if a word changed. |
+| `github.boards`        | yes  | `{ done? }`: every board as last read, from the tables: lanes, cards in build order, whether anything waits on the owner, and `access`. The Done lane's cards only with `done`.                                                                                 |
+| `github.board`         | yes  | `{ repo, milestone?, done? }`: one board, with its open milestones. With `milestone`, that card alone and its issues, read from GitHub. An unknown repository or milestone answers `unknown_repo` or `unknown_milestone` (404).                                 |
+| `github.refreshBoards` | no   | Reads every board again now and answers them. While the token can't read boards it first asks GitHub for the token afresh. The body's "Check again".                                                                                                            |
 
-The master lets Silas call `github.status` without asking. It ships no wants, nudges or automations.
+The master lets Silas call `github.status`, `github.boards` and `github.board` without asking. It ships no wants, nudges or automations.
 
 ## Events
 
@@ -47,11 +66,13 @@ The master lets Silas call `github.status` without asking. It ships no wants, nu
   - `github.checksFailed`: `{ number, failing, at }`, once when an open pull request's checks turn to failing: its number, how many open pull requests are failing now, and when the look saw it.
   - `github.pullMerged`: `{ number, today, at }`, once for each pull request seen merged: its number, the merges counted on the owner's day it merged, and when it merged.
   - `github.runnersChanged`: `{ online, total, at }`, when the number of runners online across the watched repositories changes.
+  - `github.boardsUpdated`: `{ boards, at }`, after every board read (worked or failed) and every move: how many boards there are. The body reads the boards again on it.
   - The first look, and the first look at a newly watched repository, record what is there without these events, so switching the portal on doesn't announce the past.
 
 ## Jobs
 
-- `github.poll`, every minute, no catch-up: one look, or none while fewer than 300 calls are left this hour and the last look was under five minutes ago. Nothing without a token. One look runs at a time: a refresh during a poll waits for it.
+- `github.poll`, every minute, no catch-up: one look, or none while fewer than 300 calls are left this hour and the last look was under five minutes ago. Nothing without a token. One look runs at a time: a refresh during a poll waits for it. Once the token can read boards and they have never been read, it reads them too.
+- `github.boards`, every 15 minutes, no catch-up: one board read, paced as the poll is. Nothing without a token, or while the token can't read boards. One board read or move runs at a time; a second read asked for while one runs joins it.
 
 ## In the scene and Silas's day
 
@@ -63,7 +84,10 @@ The master lets Silas call `github.status` without asking. It ships no wants, nu
 
 All of class `general`; the token lives only in the secret `github.token`.
 
-- `github_settings`: one row, the chosen repositories as a JSON list.
-- `github_snapshot`: one row, the last snapshot as JSON, when the last look ran, the failed looks in a row and whether GitHub refused the token.
-- `github_etags`: per URL the last look asked for, GitHub's ETag and the part of its answer the portal reads, as JSON; a runners list the token may not read is kept as a miss for an hour. Rows the last look didn't ask for go after it.
+- `github_settings`: one row, the chosen repositories as a JSON list, and the board's words (null: the default).
+- `github_snapshot`: one row, the last snapshot as JSON, when the last look ran, the failed looks in a row and whether GitHub refused the token; and when the boards were last read and why that read failed.
+- `github_etags`: per URL the last look or board read asked for, GitHub's ETag and the part of its answer the portal reads, as JSON; a runners list the token may not read is kept as a miss for an hour. Rows the last look didn't ask for go after it, and so do the board read's (each card's issues stay while the card does).
+- `github_boards`: one row per board, by repository: its place, its Project's number and node id, the lane field's id, the lanes, the open milestones and the issues that wait on the owner (JSON), and why its last read failed. A board no longer on any Project goes at the next read.
+- `github_board_cards`: each card, by repository and issue number: its place across the Project, the Project item's id and node id, code, name, milestone, lane option, issues closed and in all, whether it waits and its due date. Replaced at each read.
+- `github_board_issues`: each issue read under a card with `github.board`, by repository and number: the card, GitHub's REST id, its place under the card, title, open or closed, when it opened and its milestone. A card's go when the card does.
 - `github_pulls`: each pull request seen, by repository and number: its checks as last seen, when it opened and merged and the owner's days for both. A row not seen open whose last change is over 30 days old goes.

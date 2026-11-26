@@ -18,6 +18,8 @@ export const CALL_MS = 10_000
  * so old cache rows are never read as new ones.
  */
 export const LOOK_CACHE = 'v1'
+/** The boards' prefix (board-api.ts): the board read prunes only these, the look only its own. */
+export const BOARD_CACHE = 'b1'
 const SUMMARY_CHARS = 240
 /** The cache's ETag for a kept "not for this token" answer; GitHub's ETags are quoted. */
 const MISSING = '-'
@@ -49,8 +51,9 @@ export interface CacheUse {
   fresh: Map<string, Cached>
 }
 
-const cut = (s: string, max: number): string => (s.length <= max ? s : s.slice(0, max - 1) + '…')
-const iso = (s: string): string => new Date(s).toISOString()
+export const cut = (s: string, max: number): string =>
+  s.length <= max ? s : s.slice(0, max - 1) + '…'
+export const iso = (s: string): string => new Date(s).toISOString()
 
 /**
  * A pull request's description cut to its first plain line: headings, HTML comments, code
@@ -232,7 +235,7 @@ export function refusal(status: number, left: number | null): string {
 }
 
 /** How a GET reads GitHub's answer: one schema, or one built from the answer's headers. */
-type RawOf<T> = z.ZodType<T> | ((headers: Headers) => z.ZodType<T>)
+export type RawOf<T> = z.ZodType<T> | ((headers: Headers) => z.ZodType<T>)
 
 /**
  * The client for one look: GETs with the token and the stored ETags. `cache` is what the
@@ -336,6 +339,9 @@ export function gitHubClient(
   return {
     use,
     stats,
+    /** A GET of a path this portal built, as `get` above: for the board's reads (board-api.ts). */
+    read: async <T>(path: string, raw: RawOf<T>, stored: z.ZodType<T>): Promise<T> =>
+      must(await get(path, raw, stored)),
     /**
      * The token's account, kind and scopes. `fresh` asks without the ETag: scopes edited on the
      * same token may still answer 304.

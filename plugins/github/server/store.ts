@@ -1,6 +1,7 @@
-// What the portal keeps between looks: its settings and the last look (server/schema.ts).
+// What the portal keeps between looks: its settings, the last look and when the boards were last
+// read (server/schema.ts). The boards themselves are in boards.ts.
 import type { PluginContext } from '@silas/sdk'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import { BOARD_SCOPE, Settings, Snapshot, type BoardAccess } from '../contract.ts'
 import { ONE_ROW, settings as settingsTable, snapshot as snapshotTable } from './schema.ts'
@@ -40,20 +41,76 @@ export const emptyView = (): View => ({
   scopes: [],
 })
 
+/** The settings; a board word never set (null) is the contract's default. */
 export async function readSettings(ctx: PluginContext): Promise<Settings> {
   const [row] = await ctx.db.select().from(settingsTable).where(eq(settingsTable.id, ONE_ROW))
   if (row === undefined) return Settings.parse({ repos: [] })
-  const parsed = Settings.safeParse({ repos: JSON.parse(row.repos) as unknown })
+  const parsed = Settings.safeParse({
+    repos: JSON.parse(row.repos) as unknown,
+    cardLabel: row.cardLabel ?? undefined,
+    laneField: row.laneField ?? undefined,
+    waitingStatus: row.waitingStatus ?? undefined,
+  })
   return parsed.success ? parsed.data : Settings.parse({ repos: [] })
 }
 
 export async function saveSettings(ctx: PluginContext, next: Settings): Promise<void> {
   const now = ctx.now().toISOString()
-  const repos = JSON.stringify(next.repos)
+  const row = {
+    repos: JSON.stringify(next.repos),
+    cardLabel: next.cardLabel,
+    laneField: next.laneField,
+    waitingStatus: next.waitingStatus,
+    updatedAt: now,
+  }
   await ctx.db
     .insert(settingsTable)
-    .values({ id: ONE_ROW, repos, createdAt: now, updatedAt: now })
-    .onConflictDoUpdate({ target: settingsTable.id, set: { repos, updatedAt: now } })
+    .values({ id: ONE_ROW, createdAt: now, ...row })
+    .onConflictDoUpdate({ target: settingsTable.id, set: row })
+}
+
+/** When the boards were last read, and why that read failed as a whole (or null). */
+export async function readBoardsState(
+  ctx: PluginContext,
+): Promise<{ at: string | null; error: string | null }> {
+  const [row] = await ctx.db
+    .select({ at: snapshotTable.boardsAt, error: snapshotTable.boardsError })
+    .from(snapshotTable)
+    .where(eq(snapshotTable.id, ONE_ROW))
+  return { at: row?.at ?? null, error: row?.error ?? null }
+}
+
+/** GitHub's calls left this hour, set inside the stored snapshot and nothing else of it. */
+const callsLeftSet = (callsLeft: number | null) =>
+  callsLeft === null
+    ? {}
+    : { json: sql`json_set(${snapshotTable.json}, '$.callsLeft', ${callsLeft})` }
+
+/**
+ * The statement that records a board read on the look's row, for a batch: when it last worked,
+ * why it failed (or null), and the calls left this hour, without touching what the look wrote.
+ */
+export function storeBoardsRead(
+  ctx: PluginContext,
+  read: { at: string | null; error: string | null; callsLeft: number | null },
+) {
+  return ctx.db
+    .update(snapshotTable)
+    .set({
+      boardsAt: read.at,
+      boardsError: read.error,
+      ...callsLeftSet(read.callsLeft),
+      updatedAt: ctx.now().toISOString(),
+    })
+    .where(eq(snapshotTable.id, ONE_ROW))
+}
+
+/** The statement that keeps the calls left after one of the board's single reads or writes. */
+export function storeCallsLeft(ctx: PluginContext, callsLeft: number | null) {
+  return ctx.db
+    .update(snapshotTable)
+    .set({ ...callsLeftSet(callsLeft), updatedAt: ctx.now().toISOString() })
+    .where(eq(snapshotTable.id, ONE_ROW))
 }
 
 export async function readStored(ctx: PluginContext): Promise<Stored | null> {

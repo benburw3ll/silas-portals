@@ -4,7 +4,7 @@
 // github.updated and the named events for what changed since the last look.
 // Logs carry counts, statuses and durations only: never the token, a name or a title.
 import type { PluginContext } from '@silas/sdk'
-import { and, eq, notInArray } from 'drizzle-orm'
+import { and, eq, like, notInArray } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import {
   checksFailed,
@@ -20,6 +20,7 @@ import {
 import {
   GitHubError,
   gitHubClient,
+  LOOK_CACHE,
   TOKEN_SECRET,
   type Cached,
   type Fetch,
@@ -53,7 +54,7 @@ interface RepoLook {
 }
 
 /** Runs `run` on each item, at most `limit` at a time, keeping the order. */
-async function eachLimited<T, R>(
+export async function eachLimited<T, R>(
   items: readonly T[],
   limit: number,
   run: (item: T) => Promise<R>,
@@ -258,8 +259,14 @@ function cacheWrites(ctx: PluginContext, use: GitHubClient['use']): BatchItem<'s
         set: { etag: c.etag, body: c.body, updatedAt: at },
       }),
   )
-  if (use.used.size > 0)
-    writes.push(ctx.db.delete(etags).where(notInArray(etags.url, [...use.used])))
+  // The look prunes only its own rows: the boards keep theirs (BOARD_CACHE).
+  if (use.used.size > 0) {
+    writes.push(
+      ctx.db
+        .delete(etags)
+        .where(and(like(etags.url, `${LOOK_CACHE} %`), notInArray(etags.url, [...use.used]))),
+    )
+  }
   return writes
 }
 
@@ -282,10 +289,12 @@ export async function look(
   const settings = await readSettings(ctx)
   const prev = await readStored(ctx)
   const cache = new Map<string, Cached>(
-    (await ctx.db.select().from(etags)).map((r) => [
-      r.url,
-      { etag: r.etag, body: r.body, at: r.updatedAt },
-    ]),
+    (
+      await ctx.db
+        .select()
+        .from(etags)
+        .where(like(etags.url, `${LOOK_CACHE} %`))
+    ).map((r) => [r.url, { etag: r.etag, body: r.body, at: r.updatedAt }]),
   )
   const client = gitHubClient(ctx, http, token, cache)
   const ms = () => Math.round(performance.now() - started)

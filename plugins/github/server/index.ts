@@ -29,6 +29,7 @@ import { describeCardMove, describeIssueMove, runCardMove, runIssueMove } from '
 import {
   boardAccess,
   emptyView,
+  readBoardsState,
   readSettings,
   readStored,
   saveSettings,
@@ -122,9 +123,18 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
 
       implement(setSettings, async (input, ctx) => {
         await needToken(ctx)
-        // The board's words are kept as they are until their columns exist (#1245).
-        await saveSettings(ctx, { ...(await readSettings(ctx)), repos: distinct(input.repos) })
+        const before = await readSettings(ctx)
+        // A board word left out stays as it is.
+        const next = {
+          repos: distinct(input.repos),
+          cardLabel: input.cardLabel ?? before.cardLabel,
+          laneField: input.laneField ?? before.laneField,
+          waitingStatus: input.waitingStatus ?? before.waitingStatus,
+        }
+        await saveSettings(ctx, next)
         await lookAfresh(ctx)
+        const words = (s: typeof next) => [s.cardLabel, s.laneField, s.waitingStatus].join('\n')
+        if (words(next) !== words(before)) await readBoardsNow(ctx, http)
         return await view(ctx)
       }),
 
@@ -185,6 +195,12 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
             return
           }
           await lookNow(ctx)
+          // The first board read comes once the token can read boards, not a quarter hour later.
+          const now = await readStored(ctx)
+          if (now !== null && boardAccess(now.view) === 'ready') {
+            const boards = await readBoardsState(ctx)
+            if (boards.at === null && boards.error === null) await readBoardsNow(ctx, http)
+          }
         },
       }),
       defineJob({

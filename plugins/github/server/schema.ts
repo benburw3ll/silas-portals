@@ -4,11 +4,20 @@
 // commit the new folder under migrations/. Never edit a migration that has been merged.
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
-/** The portal's one settings row (id 1): which repositories it watches. */
+/**
+ * The portal's one settings row (id 1): which repositories it watches, and the words a board is
+ * found by (null: the contract's default).
+ */
 export const settings = sqliteTable('github_settings', {
   id: integer('id').primaryKey(),
   /** A JSON list of "<account>/<name>"; empty watches the recently pushed ones. */
   repos: text('repos').notNull(),
+  /** The label that marks a milestone card. */
+  cardLabel: text('card_label'),
+  /** The Project field whose options are the lanes. */
+  laneField: text('lane_field'),
+  /** The start of a Status option that waits on the owner; "" marks none. */
+  waitingStatus: text('waiting_status'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })
@@ -42,6 +51,10 @@ export const snapshot = sqliteTable('github_snapshot', {
   failures: integer('failures').notNull().default(0),
   /** Whether GitHub refused the token (401) on the last look. */
   refused: integer('refused', { mode: 'boolean' }).notNull().default(false),
+  /** When the boards were last read; null before the first read. Only the board read sets it. */
+  boardsAt: text('boards_at'),
+  /** Why the last read of the boards failed as a whole, or null. */
+  boardsError: text('boards_error'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })
@@ -72,5 +85,92 @@ export const pulls = sqliteTable(
     primaryKey({ columns: [t.repo, t.number] }),
     index('github_pulls_opened_day').on(t.openedDay),
     index('github_pulls_merged_day').on(t.mergedDay),
+  ],
+)
+
+// The boards (O38, ADR-0067), as the last board read found them on the owner's Projects. Every
+// id a move sends to GitHub comes from these rows. Titles are GitHub's, cut to 200; a body is
+// never kept (a card's is read for its marker and dropped).
+
+/** One row per repository with a board, in the Projects' order. */
+export const boards = sqliteTable('github_boards', {
+  /** "<account>/<name>". */
+  repo: text('repo').primaryKey(),
+  /** Its place among the boards. */
+  position: integer('position').notNull(),
+  /** The Project its cards are on: its number, and its node id (a card's place is set by it). */
+  project: integer('project').notNull(),
+  projectNode: text('project_node').notNull(),
+  /** The lane field's id on the Project; null when the Project has neither it nor Status. */
+  laneField: integer('lane_field'),
+  /** The contract's BoardLane list, in the field's order, as JSON. */
+  lanes: text('lanes').notNull(),
+  /** The repository's open milestones as JSON: number, code, title and due date. */
+  milestones: text('milestones').notNull(),
+  /** The numbers of its open issues whose Status waits on the owner, as JSON. */
+  waiting: text('waiting').notNull(),
+  waitsOnOwner: integer('waits_on_owner', { mode: 'boolean' }).notNull().default(false),
+  /** Why the last read of this board failed, in plain words, or null. */
+  error: text('error'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+/**
+ * Each milestone card on a board, in the Project's order: `position` counts across the whole
+ * Project, so a card's place can be set relative to any other.
+ */
+export const boardCards = sqliteTable(
+  'github_board_cards',
+  {
+    repo: text('repo').notNull(),
+    /** The card's own issue number. */
+    number: integer('number').notNull(),
+    position: integer('position').notNull(),
+    /** The Project item's id and node id: what a move names. */
+    item: integer('item').notNull(),
+    itemNode: text('item_node').notNull(),
+    code: text('code'),
+    title: text('title').notNull(),
+    /** The milestone it stands for; null for the findings card. */
+    milestone: integer('milestone'),
+    /** The lane option's id; null without one. */
+    lane: text('lane'),
+    closed: integer('closed').notNull(),
+    total: integer('total').notNull(),
+    waitsOnOwner: integer('waits_on_owner', { mode: 'boolean' }).notNull().default(false),
+    dueOn: text('due_on'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.repo, t.number] }),
+    index('github_board_cards_order').on(t.repo, t.position),
+  ],
+)
+
+/**
+ * The issues under a card, as last read by `github.board` with that card's milestone: the issues
+ * a move may name, with GitHub's REST ids (a place under a card is set by them) and their order.
+ */
+export const boardIssues = sqliteTable(
+  'github_board_issues',
+  {
+    repo: text('repo').notNull(),
+    number: integer('number').notNull(),
+    /** The card it sits under, by the card's issue number. */
+    card: integer('card').notNull(),
+    issueId: integer('issue_id').notNull(),
+    position: integer('position').notNull(),
+    title: text('title').notNull(),
+    open: integer('open', { mode: 'boolean' }).notNull(),
+    openedAt: text('opened_at').notNull(),
+    milestone: integer('milestone'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.repo, t.number] }),
+    index('github_board_issues_order').on(t.repo, t.card, t.position),
   ],
 )
