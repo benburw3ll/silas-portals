@@ -158,6 +158,10 @@ describe('the console (#697)', () => {
       'portal-d': short,
       'portal-e': sentence,
       'portal-f': 'No data yet',
+      'portal-g': '1 zorbulon',
+      'portal-h': '4 of 11 lit',
+      'portal-i': '72%',
+      'portal-j': '−0.6',
     }
     const names = { 'portal-a': 'Zorbulon Workshop' }
     const tones = { 'portal-e': 'bad' } as const
@@ -170,10 +174,10 @@ describe('the console (#697)', () => {
     await waitFor(() => {
       expect(valueOf(row('Portal B'))).not.toBeNull()
       expect(valueOf(row('Portal D'))).not.toBeNull()
+      expect(valueOf(row('Portal J'))).not.toBeNull()
     })
-    const [a, b, d, e, f] = [
+    const [a, d, e, f] = [
       row('Zorbulon Workshop'),
-      row('Portal B'),
       row('Portal D'),
       row('Portal E'),
       row('Portal F'),
@@ -181,16 +185,30 @@ describe('the console (#697)', () => {
     // A sentence is never drawn on its row: the whole of it is the row's tooltip.
     expect(a.textContent).toBe('Zorbulon Workshop')
     expect(a.title).toBe(sentence)
-    // A few words: shown without the full stop, in the UI face, its number in the number face.
-    expect(valueOf(d)?.getAttribute('data-text')).toBe('sentence')
-    expect(valueOf(d)?.textContent).toBe('2 Zorbulons up')
-    expect([...(valueOf(d)?.querySelectorAll('span') ?? [])].map((s) => s.textContent)).toEqual([
-      '2',
-    ])
+    // One rule for every row (2026-11-26): words in the UI face, each number in the number face,
+    // a short line without its full stop, a count with its noun and a unit word alike.
+    const numbers = (r: HTMLElement) =>
+      [...(valueOf(r)?.querySelectorAll('span') ?? [])].map((s) => s.textContent)
     expect(d.title).toBe(short)
-    // A figure: whole, in the number face.
-    expect(valueOf(b)?.getAttribute('data-text')).toBe('figure')
-    expect(valueOf(b)?.textContent).toBe('182.4 lb')
+    expect(valueOf(d)?.textContent).toBe('2 Zorbulons up')
+    for (const [name, text, nums] of [
+      ['Portal D', '2 Zorbulons up', ['2']],
+      ['Portal B', '182.4 lb', ['182.4']],
+      ['Portal G', '1 zorbulon', ['1']],
+      ['Portal H', '4 of 11 lit', ['4', '11']],
+    ] as const) {
+      expect(valueOf(row(name))?.getAttribute('data-text'), name).toBe('words')
+      expect(valueOf(row(name))?.textContent, name).toBe(text)
+      expect(numbers(row(name)), name).toEqual(nums)
+    }
+    // Only a bare figure, a number with at most a sign and a unit sign, is whole in the number face.
+    for (const [name, text] of [
+      ['Portal I', '72%'],
+      ['Portal J', '−0.6'],
+    ] as const) {
+      expect(valueOf(row(name))?.getAttribute('data-text'), name).toBe('figure')
+      expect(numbers(row(name)), name).toEqual([text])
+    }
     // A sentence from a portal that wants the owner leaves a dot in its tone, named by it.
     const flag = within(e).getByRole('img', { name: sentence })
     expect(flag.getAttribute('data-tone')).toBe('bad')

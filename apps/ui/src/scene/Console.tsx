@@ -8,7 +8,7 @@
 // page reads, writes nothing to core, calls no portal and reads no art slot. A portal's rail key
 // (#1249) keeps the view its body opens on in the window's own storage, which every window shares.
 import { bodyViewKey } from '@silas/sdk'
-import { isFigure, KeepGlyph, LineText, Num } from '@silas/ui'
+import { KeepGlyph, LineText, Num } from '@silas/ui'
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import styles from './Console.module.css'
 import { consoleRects } from './console.ts'
@@ -74,9 +74,17 @@ function railValue(value: string): string | null {
 }
 
 /**
- * A row's right end: its short value, a figure in the number face (`Num`), words in the UI face
- * with their numbers in `Num`. With nothing short to say, a row that wants the owner keeps a dot
- * in its tone, named by the whole line.
+ * A bare figure: a number with at most a sign and a unit sign ("3", "72%", "−0.6", "--"), no
+ * words. A value with any word in it ("6 photos", "182.4 lb") is words.
+ */
+const BARE_FIGURE = /^[-+−]?(?:--|\d+(?:[.,:]\d+)*)\s?[%°]?$/
+
+/**
+ * A row's right end: its short value, by one rule for every row (the owner, 2026-11-26: "1
+ * person" set wholly in the number face beside "4 of 11 lights on" in words read as two rules).
+ * Words are in the UI face with their numbers in the number face (`LineText`); only a bare
+ * figure is wholly in `Num`. With nothing short to say, a row that wants the owner keeps a dot in
+ * its tone, named by the whole line.
  */
 function RowEnd({ portal }: { portal: Portal }) {
   const value = rowValue(portal)
@@ -86,9 +94,9 @@ function RowEnd({ portal }: { portal: Portal }) {
     if (tone !== 'warn' && tone !== 'bad') return null
     return <span className={styles.flag} data-tone={tone} role="img" aria-label={value} />
   }
-  const figure = isFigure(shown)
+  const figure = BARE_FIGURE.test(shown)
   return (
-    <span className={styles.value} data-tone={tone} data-text={figure ? 'figure' : 'sentence'}>
+    <span className={styles.value} data-tone={tone} data-text={figure ? 'figure' : 'words'}>
       {figure ? <Num>{shown}</Num> : <LineText text={shown} />}
     </span>
   )

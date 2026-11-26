@@ -373,7 +373,8 @@ button.ticker {
   cursor: default;
 }
 
-/* The row's short value, in the room the name leaves; a figure adds .num. */
+/* The row's short value, in the room the name leaves: words in the UI face, each number in the
+   number face (Num), a bare figure wholly in it. */
 .value {
   flex: 1 1 auto;
   min-width: 0;
