@@ -19,6 +19,7 @@ import {
   tabId,
   Tabs,
   useRememberedTab,
+  useWidgetPage,
   WidgetKeepContext,
   type TabItem,
 } from '@silas/ui'
@@ -127,6 +128,26 @@ export const pastDue = (card: BoardCard, group: Group | undefined, now: number):
 /** A repo's name on its tab: the short name when it is the token's account's. */
 const repoLabel = (repo: string, account: string | null) =>
   account !== null && repo.startsWith(`${account}/`) ? repo.slice(account.length + 1) : repo
+
+/**
+ * A repo's tab: its name, cut at TAB_MOST with the whole name on hover. A tab keeps its words on
+ * one line, and a name can run to 100 characters: uncut, it would be wider than the pane.
+ */
+const TAB_MOST = 240
+const tabWord = (repo: string, account: string | null) => (
+  <span
+    title={repo}
+    style={{
+      display: 'inline-block',
+      maxWidth: TAB_MOST,
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      verticalAlign: 'bottom',
+    }}
+  >
+    {repoLabel(repo, account)}
+  </span>
+)
 
 /** What is picked on one repo's board, and where the keys are: the rail or the pane's issues. */
 interface Picked {
@@ -256,7 +277,7 @@ export function BoardBody({ data, error, account, now, formats, look }: BoardBod
   const failed = look.error?.message ?? data.error
   const tabs: TabItem[] = data.boards.map((b, i) => ({
     id: b.repo,
-    parts: [{ word: repoLabel(b.repo, account), mark: b.waitsOnOwner }],
+    parts: [{ word: tabWord(b.repo, account), mark: b.waitsOnOwner }],
     label: b.waitsOnOwner ? `${b.repo}, waits on you` : b.repo,
     ...(i < 9 ? { hint: String(i + 1) } : {}),
   }))
@@ -358,8 +379,11 @@ function RepoBoard(props: {
 }) {
   const { picked, folds, now, formats } = props
   const repo = props.board.repo
-  // Kept open as the Full body (760 wide), the rail is wider than in the pane.
+  // Kept open as the Full body (760 wide), and in the grown console, the rail is wider than in
+  // the pane.
   const kept = useContext(WidgetKeepContext)?.kept === true
+  const { page } = useWidgetPage()
+  const roomy = kept || page
   // A move shows at once: the order planned for it, until the read after it lands or it fails.
   const [cardsOver, setCardsOver] = useState<BoardCard[] | null>(null)
   const [issuesOver, setIssuesOver] = useState<{ card: number; open: BoardIssue[] } | null>(null)
@@ -652,8 +676,9 @@ function RepoBoard(props: {
           aria-busy={moving}
           style={{
             display: 'grid',
-            // Kept open as the Full body, the rail takes more of the width: names are cut later.
-            gridTemplateColumns: `minmax(0, ${kept ? '300px' : '236px'}) minmax(0, 1fr)`,
+            // Kept open as the Full body, and grown, the rail takes more of the width: names are
+            // cut later.
+            gridTemplateColumns: `minmax(0, ${roomy ? '300px' : '236px'}) minmax(0, 1fr)`,
             minWidth: 0,
             borderTop: hairline,
           }}
@@ -764,7 +789,9 @@ function Rail(props: {
                 ...markerStyle(dnd.marker, spot),
               }}
             >
-              <span style={{ ...cap, ...ellipsis }}>{g.name}</span>
+              <span style={{ ...cap, ...ellipsis }} title={g.name}>
+                {g.name}
+              </span>
               <span style={{ ...number, fontSize: 11, color: 'var(--wb-text-muted)' }}>
                 {count}
               </span>
@@ -1251,7 +1278,9 @@ function Pane(props: {
                       }}
                     >
                       <span style={number}>#{i.number}</span>
-                      <span style={ellipsis}>{i.title}</span>
+                      <span style={ellipsis} title={i.title}>
+                        {i.title}
+                      </span>
                     </a>
                   </li>
                 ))}
@@ -1320,6 +1349,7 @@ function IssueRow(props: {
           #{issue.number}
         </span>
         <span
+          title={issue.title}
           style={{
             minWidth: 0,
             fontSize: 13,

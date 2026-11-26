@@ -318,23 +318,21 @@ describe('the console (#697)', () => {
     )
   })
 
-  it('says in the pane where a body went once it outgrew it, with the way back and the way out', async () => {
-    const onStage = { ...rectsFor(true), focusOpen: 'portal-b', focusPlace: 'stage' }
-    const { shell } = renderConsole({ rects: onStage })
-    const pane = await screen.findByRole('region', { name: 'Portal B' })
-    expect(pane.textContent).toContain('Open beside the console')
-    expect(screen.queryByRole('region', { name: 'Overview' })).toBeNull()
-    fireEvent.click(within(pane).getByRole('button', { name: 'Bring it back' }))
-    expect(shell.focus).toHaveBeenLastCalledWith('portal-b')
-    fireEvent.click(within(pane).getByRole('button', { name: 'Close it' }))
-    expect(shell.focus).toHaveBeenLastCalledWith(null)
-    cleanup()
-    // A body in the pane covers it: the page draws nothing there.
-    renderConsole({ rects: { ...onStage, focusPlace: 'pane' } })
-    await waitFor(() => {
-      expect(rows()).toHaveLength(21)
-    })
-    expect(screen.queryByRole('region', { name: 'Portal B' })).toBeNull()
+  it('keeps a body that outgrew the pane in the pane: no notice and no way back (#1267)', async () => {
+    // A synthetic body wider than the pane, in it (and from a shell that still says "stage").
+    for (const focusPlace of ['pane', 'stage']) {
+      const { shell } = renderConsole({
+        rects: { ...rectsFor(true), focusOpen: 'portal-b', focusPlace },
+      })
+      await waitFor(() => {
+        expect(rows()).toHaveLength(21)
+      })
+      expect(document.body.textContent).not.toMatch(/grew wider|own window|Open beside/)
+      expect(screen.queryByRole('button', { name: /Bring it back|Close it/ })).toBeNull()
+      expect(screen.queryByRole('region', { name: 'Overview' })).toBeNull()
+      expect(shell.focus).not.toHaveBeenCalled()
+      cleanup()
+    }
   })
 
   it('names the prompt control with its keys, and where to change keys another app holds', async () => {

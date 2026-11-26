@@ -6,8 +6,9 @@
 //   on these windows a transparent pixel never passes a click through to the desktop;
 // - one focus window at most: a widget window (windows.rs, open_widget) under `plugin:<id>`, owned
 //   by the scene window so Win32 keeps it above the scene, placed in the console's pane (#695),
-//   on the stage for a body wider than the pane, or on the hub screen as the portal's page
-//   (#468), moved between them without a reload;
+//   which grows around it while it is expanded (ADR-0069, decision 2): the same window, moved and
+//   resized, never reloaded. A body wider than the pane stays in it, fitted in place; the stage
+//   is a body's place only before the console is placed;
 // - the scene's hub: the hub's page and an `admin` token in a window owned by the scene window,
 //   on the hub screen (a rectangle beside the console, ADR-0031), closed when the owner leaves;
 // - a slot window (label `s-<slot>`, ADR-0032) for each glance slot whose chosen view is a
@@ -39,11 +40,12 @@ use tauri::{
 use crate::bar;
 use crate::core_api::{Core, SceneSettings};
 use crate::layout::scene::console::{
-    self as console_geo, ConsoleInput, ConsoleParts, KeptSize, MAX_KEPT,
+    self as console_geo, ConsoleInput, ConsoleParts, KeptBody, KeptSize, MAX_KEPT, MAX_TILES,
 };
-use crate::layout::scene::{self as geo, LRect, ScenePlan};
+use crate::layout::scene::{self as geo, LRect, ScenePlan, Shape};
 use crate::layout::{self, Monitor, Rect};
 use crate::log::{error, info, warn};
+use crate::motion;
 use crate::win::{self, Hwnd, region};
 use crate::windows::{self, HUB, WIDGET_PREFIX, hwnd, on_main};
 
@@ -106,16 +108,18 @@ struct State {
     /// The open focus view was asked for from the keyboard while the scene had it, so its window
     /// takes the keyboard (the one window that may, #392).
     focus_keys: bool,
-    /// Where the open focus view is: in the console's pane (#695), on the stage (a body measured
-    /// wider than the pane moves there once, and stays until it closes), or on the hub screen,
-    /// popped out as the portal's page (#468).
+    /// Where the open focus view is: in the console's pane (#695), whatever it measures
+    /// (ADR-0069), or in the grown console (decision 2), expanded; on the stage or under a slot
+    /// only when it opened before the console was placed. Forgotten when the body closes.
     place: FocusPlace,
-    /// Where a body on the hub screen goes back to: the pane or the stage it was in.
-    back: FocusPlace,
-    /// The body in the pane is on its way to the stage (claim_stage): one move, one thread.
-    staging: bool,
+    /// The open body measured wider than the pane, and the log said so (claim_wide_note): once
+    /// per open.
+    wide_noted: bool,
     /// A move the focus view asked for (widget_page) and a thread is about to carry: the latest.
     page_ask: Option<bool>,
+    /// When a move a page asked for (widget_page) was last carried: the next ask waits out the
+    /// longest move after it (page_ask_taken).
+    page_moved: Option<Instant>,
     /// The scene's hub is open on the hub screen (ADR-0031).
     hub: bool,
     /// The scene's hub was entered from the keyboard while the scene had it, so it takes the
@@ -160,6 +164,66 @@ struct State {
     /// The bodies the owner moved since their place was last saved: the only ones a lock or the
     /// debounced save saves (save_moved).
     unsaved: HashSet<String>,
+    /// Where each kept body sits, by portal, as the last placement put it (the grid's rule,
+    /// place_blocks): None for one with no size yet or no room.
+    kept_rects: Vec<(String, Option<LRect>)>,
+    /// The scene window (`instance`) whose first layout is placed: a new one jumps into place.
+    laid_out: u64,
+    /// The last placement's motion, as the page hears it (ADR-0069, decision 8).
+    motion: Motion,
+    /// The self-test's stand-in for Windows' animation setting; None: Windows' own.
+    reduced: Option<bool>,
+    /// The windows the shell is moving now, step by step (step_windows).
+    moving: Option<Move>,
+    /// Where the shell last put each window it moves (the body in the pane, a card tile's
+    /// window, a kept body), by label, with that window's handle: a move starts from there.
+    at: HashMap<String, (Hwnd, LRect)>,
+    /// The scene window's region as set last, in physical px from its top-left.
+    region: Vec<Shape>,
+    /// A kept body fitted itself during a move: the scene is placed again once it is over.
+    flow_after_move: bool,
+}
+
+/// What a placement tells the page about its move (ADR-0069, decision 8): how long it takes
+/// (`ms`, 0 for a jump) and which placement it is (`seq`, one more for each that moves
+/// something).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Motion {
+    ms: u64,
+    seq: u64,
+}
+
+/// A move the shell is making: its windows' steps from where each was to where the plan puts it,
+/// on the gate monitor, started at `start` and over after `total_ms`; then the windows in `show`
+/// show, and the scene window's region becomes `region`.
+struct Move {
+    seq: u64,
+    start: Instant,
+    total_ms: u64,
+    monitor: Monitor,
+    steps: Vec<Step>,
+    show: Vec<String>,
+    region: Vec<Shape>,
+}
+
+/// One window's part of a move: logical px in the scene's space, and its place in the grid's
+/// order (motion::progress).
+#[derive(Clone, Debug, PartialEq)]
+struct Step {
+    label: String,
+    from: LRect,
+    to: LRect,
+    order: usize,
+}
+
+/// A window the shell places on this apply: where it goes, its place in the grid's order, and
+/// whether to show it (a kept body fitted and wanted; the others show themselves).
+struct Target {
+    label: String,
+    window: WebviewWindow,
+    to: LRect,
+    order: usize,
+    show: bool,
 }
 
 /// A slot window the shell opened: the portal and the card view it runs, and its token's id.
@@ -187,6 +251,46 @@ impl State {
         self.given_up.insert(label.to_string());
         false
     }
+
+    /// The window `label` is hidden by this placement (a kept body left out of the grid, or let
+    /// go): the running move no longer shows it when it ends, though an earlier one put it on
+    /// its list, and a kept body is marked not shown.
+    fn unshow(&mut self, label: &str) {
+        if let Some(mv) = self.moving.as_mut() {
+            mv.show.retain(|l| l != label);
+        }
+        for k in &mut self.kept {
+            if kept_label(&k.plugin) == label {
+                k.shown = false;
+            }
+        }
+    }
+
+    /// Whether show_now may show the window `label`: any but a kept body the last placement did
+    /// not place (its `shown` false), which stays hidden, as over the grown console.
+    fn showable(&self, label: &str) -> bool {
+        self.kept
+            .iter()
+            .find(|k| kept_label(&k.plugin) == label)
+            .is_none_or(|k| k.shown)
+    }
+
+    /// No move runs any more, and none will place the scene again when it ends (retire_move).
+    fn retire_move(&mut self) {
+        self.moving = None;
+        self.flow_after_move = false;
+    }
+
+    /// Whether the log says now that the open body `label` in the pane is wider than it
+    /// (fitted_in_place): once per open, so a page fitting again and again says it once.
+    fn claim_wide_note(&mut self, label: &str) -> bool {
+        let mine = may_move(self.focus.as_deref(), label) && self.place.in_console();
+        if !mine || self.wide_noted {
+            return false;
+        }
+        self.wide_noted = true;
+        true
+    }
 }
 
 /// Whether a window that crashed at `now` may reopen (#757): at most `limit` reopens within
@@ -206,37 +310,49 @@ pub(crate) fn may_reopen(
 }
 
 /// Where the one focus window is (#468): in the console's pane (#695), a plain opaque rectangle at
-/// `plan.interior`, the pane; on the stage, a plain rectangle at `plan.focus` for a body wider
-/// than the pane; on the hub screen at `plan.screen`, no region, as the portal's page; or under
-/// slot `i` (#472), a plain opaque rectangle at most `plan.slot_bodies[i]`, from its top-left. A
-/// window here never has a region.
+/// `plan.interior`, the pane, whatever the body measures (ADR-0069); or in the grown console
+/// (decision 2), the same window at `plan.interior`, the grown pane, while the body is expanded.
+/// Before the console is placed (no monitor yet) a body opens on the stage, a plain rectangle at
+/// `plan.focus`, or under slot `i` (#472), a plain opaque rectangle at most
+/// `plan.slot_bodies[i]`, from its top-left; the stage is also the place of no body (the
+/// default). No body moves to the stage for its width, and none to the hub screen, which is the
+/// hub's. A window here never has a region.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FocusPlace {
     #[default]
     Stage,
-    Screen,
+    Grown,
     Slot(usize),
     Pane,
 }
+
+/// The pane's own size, logical px: what a portal with no declared sizes asks for grown, so its
+/// console grows nothing (layout.rs, grown_size).
+const PANE_SIZE: (f64, f64) = (656.0, 632.0);
 
 impl FocusPlace {
     /// The page's word for it (focus.ts): `wb:focus-place`'s detail and the rects' `focusPlace`.
     pub fn word(self) -> &'static str {
         match self {
             FocusPlace::Stage => "stage",
-            FocusPlace::Screen => "page",
+            FocusPlace::Grown => "grown",
             FocusPlace::Slot(_) => "slot",
             FocusPlace::Pane => "pane",
         }
     }
 
-    /// The plan's rect for a body here, in the scene's logical pixels. A slot the plan no longer
-    /// has (the rail changed meanwhile) falls back to the stage's.
+    /// In the console: the pane, or the grown console's pane.
+    pub fn in_console(self) -> bool {
+        matches!(self, FocusPlace::Pane | FocusPlace::Grown)
+    }
+
+    /// The plan's rect for a body here, in the scene's logical pixels: grown, the grown pane, as
+    /// placed while it is grown. A slot the plan no longer has (the rail changed meanwhile) falls
+    /// back to the stage's.
     fn rect(self, plan: &ScenePlan) -> LRect {
         match self {
-            FocusPlace::Pane => plan.interior,
+            FocusPlace::Pane | FocusPlace::Grown => plan.interior,
             FocusPlace::Stage => plan.focus,
-            FocusPlace::Screen => plan.screen,
             FocusPlace::Slot(i) => plan.slot_bodies.get(i).copied().unwrap_or(plan.focus),
         }
     }
@@ -254,19 +370,30 @@ impl FocusPlace {
     }
 }
 
-/// Where a body leaving the hub screen goes: back to the console's pane it came from (#695), or
-/// under the slot it came from (#472), else the stage.
-fn back_from_screen(back: FocusPlace) -> FocusPlace {
-    match back {
-        FocusPlace::Slot(_) | FocusPlace::Pane => back,
-        _ => FocusPlace::Stage,
+/// What a body's expand control asks for (ADR-0069, decision 2): the pane its wide layout wants,
+/// as its manifest declares it (core's `portalSizes`), else the pane's own size, so a portal with
+/// no sizes grows nothing.
+fn wide_of(settings: &SceneSettings, plugin: &str) -> (f64, f64) {
+    settings
+        .portal_sizes
+        .get(plugin)
+        .map_or(PANE_SIZE, |s| s.wide)
+}
+
+/// Where widget_page's ask moves a body (to_place): `grow` from the pane to the grown console,
+/// else back to the pane; None when it is not in the console or is there already.
+fn grown_move(from: FocusPlace, grow: bool) -> Option<FocusPlace> {
+    match (from, grow) {
+        (FocusPlace::Pane, true) => Some(FocusPlace::Grown),
+        (FocusPlace::Grown, false) => Some(FocusPlace::Pane),
+        _ => None,
     }
 }
 
 /// Where a body opens (#695): in the console's pane, from the rail, the prompt or a tile alike,
 /// since there is no room under a tile. Before the console is placed (no monitor yet), the
-/// stage, or under the slot it was opened from. Never anywhere else: a body measured wider than
-/// the pane moves on to the stage (`wider_than_pane`).
+/// stage, or under the slot it was opened from. It stays there whatever it measures (ADR-0069,
+/// decision 1): a body wider than the pane is fitted in place (`fitted_in_place`).
 fn home(console: bool, slot: Option<usize>) -> FocusPlace {
     if console {
         FocusPlace::Pane
@@ -275,21 +402,39 @@ fn home(console: bool, slot: Option<usize>) -> FocusPlace {
     }
 }
 
-/// Whether asking for the open body again opens it again rather than doing nothing: a body the
-/// console's pane sent to the stage (wider than the pane), asked for by the pane's "Bring it
-/// back". It closes and opens fresh in the pane, so a fold that made it too wide starts shut (the
-/// owner's finding, 2026-11-20: the stage left the pane blank). Not when the page is asked for,
-/// which moves the open body.
-fn opens_again(console: bool, page: bool, place: FocusPlace) -> bool {
-    console && !page && place == FocusPlace::Stage
-}
-
-/// Whether a body measured `width` logical pixels wide is wider than a pane window `pane` wide
-/// (`pane_window_width`): it goes to the stage (windows.rs, fit). The page rounds its measure up
-/// to a whole pixel (apps/ui/src/shell.ts, fitWindowTo), so a body that fills a pane window of
+/// Whether a body measured `width` logical pixels wide is wider than a window `pane` wide (the
+/// pane window, `pane_window_width`, or the one the page measured in). The page rounds its measure
+/// up to a whole pixel (apps/ui/src/shell.ts, fitWindowTo), so a body that fills a pane window of
 /// 655.33 measures 656: compared with the pane's width rounded up, half a pixel to spare.
 pub fn wider_than_pane(width: f64, pane: f64) -> bool {
     width > (pane - 1e-6).ceil() + 0.5
+}
+
+/// Whether a body in the pane is wider than it (windows.rs, fit): its page measured it `width`
+/// wide in a window `viewport` wide, both in the page's own pixels from one layout, and it is
+/// wider than that window and than the pane window, `pane` logical pixels (`pane_window_width`).
+/// The page's two numbers never mix with a scale: a pane window Windows moved to a monitor at
+/// another scale (the gate monitor asleep: 983 px at 150% laid out at 100% measures 983, the
+/// owner's log of 2026-11-26) fills its window and is not wider. A body measured before its window
+/// reached the pane is wider only if it is wider than the pane too. None: the pane alone.
+pub fn wider_in_pane(width: f64, viewport: Option<f64>, pane: f64) -> bool {
+    wider_than_pane(width, pane) && viewport.is_none_or(|v| wider_than_pane(width, v))
+}
+
+/// What a body in the pane measured wider than it gets (ADR-0069, decision 6): it stays where it
+/// is, fitted in place (its page scrolls it sideways inside the pane), and the log says so: the
+/// line, with the window's label and the sizes only. Nothing moves. None for a body that fits
+/// (`wider_in_pane`).
+pub fn fitted_in_place(
+    label: &str,
+    width: f64,
+    viewport: Option<f64>,
+    pane: f64,
+) -> Option<String> {
+    wider_in_pane(width, viewport, pane).then(|| {
+        let pane = (pane * 100.0).round() / 100.0;
+        format!("{label} measured {width} px, wider than the pane ({pane} px): fitted in place")
+    })
 }
 
 /// The pane window's width in logical pixels as the shell makes it: the pane's rect in whole
@@ -329,10 +474,6 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 /// Placing the scene's windows (apply), one at a time: some callers (scene_rects, a display
 /// change) do not take ONE_AT_A_TIME. Never taken on the main thread.
 static APPLY: Mutex<()> = Mutex::new(());
-/// The focus view's webview colour on the stage: see-through. On the hub screen it is
-/// CONSOLE_SURFACE until its page paints (#468): a rectangle with no region takes every click on
-/// it, so it is never an invisible window, as the hub's is not.
-const CLEAR: tauri::window::Color = tauri::window::Color(0, 0, 0, 0);
 /// Opening, reopening, falling back and core going: one at a time, so two never race for the
 /// `scene` label. Taken by the public entry points only, never twice on one thread.
 static LIFE: Mutex<()> = Mutex::new(());
@@ -380,10 +521,14 @@ pub fn forget_windows(app: &AppHandle) {
     s.focus = None;
     s.focus_keys = false;
     s.place = FocusPlace::default();
-    s.back = FocusPlace::default();
     s.hub = false;
     s.collection = false;
     s.console_open = false;
+    // No move goes on over windows that are gone, and none is waited for.
+    s.moving = None;
+    s.flow_after_move = false;
+    s.at.clear();
+    s.region.clear();
     drop(s);
     // After any reconcile in flight, which would write its list back over this one; the kept
     // bodies stay listed until their windows are gone (reconcile_kept drops them), so a fit
@@ -451,8 +596,8 @@ fn card_windows(app: &AppHandle) -> Vec<WebviewWindow> {
         .collect()
 }
 
-/// Where the open focus view is, in physical pixels, when `label` is its window: the pane, the
-/// stage or the hub screen.
+/// Where the open focus view is, in physical pixels, when `label` is its window: the pane (grown
+/// or not), the stage or under a slot.
 pub fn focus_rect(app: &AppHandle, label: &str) -> Option<Rect> {
     focus_place(app, label).map(|(r, _)| r)
 }
@@ -489,18 +634,12 @@ pub fn place_of(app: &AppHandle, label: &str) -> Option<FocusPlace> {
     may_move(s.focus.as_deref(), label).then_some(s.place)
 }
 
-/// Whether `label` is the open focus view and on the hub screen: its window is the screen's
-/// size, whatever the body measures (windows.rs, fit).
-pub fn on_screen(app: &AppHandle, label: &str) -> bool {
-    place_of(app, label) == Some(FocusPlace::Screen)
-}
-
 /// The pane window's width in logical pixels (`pane_window_width`), when `label` is the open focus
-/// view's window and it is in the console's pane (#695). A body measured wider goes to the stage
-/// (windows.rs, fit), and the window keeps the pane's rect meanwhile.
+/// view's window and it is in the console's pane (#695), grown or not (the grown pane's, then). A
+/// body measured wider stays, fitted in place (windows.rs, fit): the window keeps the pane's rect.
 pub fn pane_room(app: &AppHandle, label: &str) -> Option<f64> {
     let s = state(app);
-    if !may_move(s.focus.as_deref(), label) || s.place != FocusPlace::Pane {
+    if !may_move(s.focus.as_deref(), label) || !s.place.in_console() {
         return None;
     }
     s.placed
@@ -508,19 +647,10 @@ pub fn pane_room(app: &AppHandle, label: &str) -> Option<f64> {
         .map(|(m, plan)| pane_window_width(m, &plan.interior))
 }
 
-/// Claims the move of `label`'s body from the pane to the stage: true once per body, so a page
-/// fitting again and again starts one to_stage, not a thread per fit.
-pub fn claim_stage(app: &AppHandle, label: &str) -> bool {
-    let mut s = state(app);
-    let mine = label
-        .strip_prefix(WIDGET_PREFIX)
-        .is_some_and(|p| s.focus.as_deref() == Some(p));
-    let movable = s.place == FocusPlace::Pane;
-    if !mine || !movable || s.staging {
-        return false;
-    }
-    s.staging = true;
-    true
+/// Claims the log's line for `label`'s body in the pane, measured wider than it (fitted_in_place):
+/// true once per open.
+pub fn claim_wide_note(app: &AppHandle, label: &str) -> bool {
+    state(app).claim_wide_note(label)
 }
 
 /// Where the focus view about to open goes (open_widget's address says so).
@@ -540,19 +670,90 @@ fn gate_monitor(settings: &SceneSettings, monitors: &[Monitor]) -> Option<Monito
     Some(monitors[layout::monitor_or_primary(settings.gate_monitor.as_deref(), monitors)?].clone())
 }
 
-/// What one placement holds: the monitor, the plan and the console's parts.
-type Placed = (Monitor, ScenePlan, ConsoleParts);
+/// What one placement holds: the monitor, the plan, the console's parts and each kept body's
+/// rect in the bodies' order.
+type Placed = (Monitor, ScenePlan, ConsoleParts, Vec<Option<LRect>>);
 
 /// The scene for these settings on these monitors: the console (#695, the only desktop,
-/// ADR-0039), open or closed as `console_open` says, on the gate monitor, else the primary.
-fn place_for(settings: &SceneSettings, monitors: &[Monitor], console_open: bool) -> Option<Placed> {
+/// ADR-0039), open or closed as `console_open` says, grown to the pane `grown` asks for while a
+/// body is expanded (ADR-0069, decision 2), with the tiles (`tiles`, each slot's span) and the
+/// kept bodies (`bodies`) in the one grid around it (decision 4), on the gate monitor, else the
+/// primary.
+fn place_for(
+    settings: &SceneSettings,
+    monitors: &[Monitor],
+    console_open: bool,
+    grown: Option<(f64, f64)>,
+    tiles: &[usize],
+    bodies: &[KeptBody],
+) -> Option<Placed> {
     let m = gate_monitor(settings, monitors)?;
     let c = console_geo::place_console(&ConsoleInput {
         work: geo::scene_work(&m),
-        slots: settings.slots,
+        tiles,
+        bodies,
         open: console_open,
+        grown,
     });
-    Some((m, c.plan, c.console))
+    Some((m, c.plan, c.console, c.kept))
+}
+
+/// Each slot's tile span in the grid (ADR-0069, decision 4): its portal's declared `sizes.tile`,
+/// 1 for an empty slot or a portal core answered no sizes for; the settings' slots, MAX_TILES at
+/// most.
+fn tile_spans(settings: &SceneSettings, portals: &[Option<String>]) -> Vec<usize> {
+    (0..settings.slots.min(MAX_TILES))
+        .map(|i| {
+            portals
+                .get(i)
+                .and_then(Option::as_deref)
+                .and_then(|p| settings.portal_sizes.get(p))
+                .map_or(1, |s| usize::from(s.tile))
+        })
+        .collect()
+}
+
+/// Each of `items` as the grid takes it (place_blocks, ADR-0069 decision 4): one the owner
+/// placed (ADR-0046), at its saved place at its page's own size; one unlocked to move, where it
+/// is now (`free_at`) at that size, so nothing packs over it and the flow never moves it; every
+/// other one flowing, as wide as its portal declares (its compact width, or its own larger kept
+/// size: the whole columns that hold it, two at least) and as tall as its page fitted (whole rows
+/// in the grid). One its page has not fitted yet has no size and takes no room.
+fn kept_bodies(
+    settings: &SceneSettings,
+    items: &[OpenKept],
+    unlocked: &HashSet<String>,
+    free_at: &HashMap<String, (f64, f64)>,
+) -> Vec<KeptBody> {
+    items
+        .iter()
+        .map(|k| {
+            let max = settings.sizes.get(&k.plugin).copied();
+            let fitted = k.size.unwrap_or((0.0, 0.0));
+            let free = unlocked.contains(&k.plugin);
+            let place = if free {
+                free_at.get(&k.plugin).copied()
+            } else {
+                settings.places.get(&k.plugin).copied()
+            };
+            let size = if place.is_some() {
+                fitted
+            } else {
+                let declared = settings
+                    .portal_sizes
+                    .get(&k.plugin)
+                    .map_or(0.0, |s| s.compact)
+                    .max(max.map_or(0.0, |m| m.0));
+                let width = if fitted.1 > 0.0 {
+                    declared.max(1.0)
+                } else {
+                    0.0
+                };
+                (width, fitted.1)
+            };
+            (KeptSize { size, max }, place, free || place.is_some())
+        })
+        .collect()
 }
 
 fn rect(r: &LRect) -> Value {
@@ -560,8 +761,8 @@ fn rect(r: &LRect) -> Value {
 }
 
 /// What scene_rects answers and RECTS_EVENT carries: logical pixels from the scene window's
-/// top-left (its monitor's work area), the page's own CSS pixels, with `style: "console"` and the
-/// console's own parts.
+/// top-left (its monitor's work area), the page's own CSS pixels, with `style: "console"`, the
+/// console's own parts and the placement's motion (`motion_rects`).
 fn rects(s: &State) -> Value {
     let Some((_, p)) = &s.placed else {
         return Value::Null;
@@ -570,13 +771,28 @@ fn rects(s: &State) -> Value {
     if let (Some(c), Some(o)) = (&s.console, v.as_object_mut()) {
         o.insert("style".into(), json!("console"));
         o.insert("console".into(), console_rects(c));
+        o.insert("motion".into(), motion_rects(s.motion));
     }
     v
 }
 
+/// The placement's motion (ADR-0069, decisions 5 and 8): `ms` the move's length (0: a jump),
+/// `stagger` how far apart blocks start in the grid's order and `most` how late the last one
+/// may, and `seq`, one more for each placement that moves something. The page starts one move
+/// per `seq`, with the same spring (motion.rs), and the shell steps its own windows alongside.
+fn motion_rects(m: Motion) -> Value {
+    json!({
+        "ms": m.ms,
+        "stagger": motion::STAGGER_MS,
+        "most": motion::STAGGER_MOST_MS,
+        "seq": m.seq,
+    })
+}
+
 /// The console's own rects (#695): `panel` and `tiles` where they are now; `strip`, `body`,
-/// `rail` and `pane` always the open state's, so the page lays out before it opens; `prompt` the
-/// prompt's row (#974), its own window, the same open or closed; `open` which.
+/// `rail` and `pane` the open state's, so the page lays out before it opens, and the grown
+/// console's while it is grown (ADR-0069, decision 2); `prompt` the prompt's row (#974), its own
+/// window, the same open, closed or grown; `open` and `grown` which.
 fn console_rects(c: &ConsoleParts) -> Value {
     json!({
         "panel": rect(&c.panel),
@@ -587,6 +803,7 @@ fn console_rects(c: &ConsoleParts) -> Value {
         "tiles": c.tiles.iter().map(rect).collect::<Vec<_>>(),
         "prompt": rect(&c.prompt),
         "open": c.open,
+        "grown": c.grown,
     })
 }
 
@@ -610,9 +827,9 @@ fn plan_rects(s: &State, p: &ScenePlan) -> Value {
             (Some(_), FocusPlace::Slot(i)) => Some(i),
             _ => None,
         },
-        // The open body was opened from a slot, under it or popped out from there: the page's
-        // hover mode never closes it (#472).
-        "focusFromSlot": s.focus.is_some() && matches!(s.back, FocusPlace::Slot(_)),
+        // The open body is under the slot it was opened from: the page's hover mode never closes
+        // it (#472).
+        "focusFromSlot": s.focus.is_some() && matches!(s.place, FocusPlace::Slot(_)),
         "hubOpen": s.hub,
         "collection": rect(&p.collection),
         "collectionOpen": s.collection,
@@ -620,39 +837,116 @@ fn plan_rects(s: &State, p: &ScenePlan) -> Value {
     })
 }
 
+/// The motion of a placement (ADR-0069, decisions 5 and 8): `seq` one more when what the page
+/// draws moved, or on a scene window's first layout; `ms` MOVE_MS when it moved, else 0 (a
+/// jump): on the first layout, on another monitor, and under reduced motion. Answers it and
+/// whether every window jumps into place.
+fn next_motion(was: Motion, moved: bool, first: bool, reduced: bool) -> (Motion, bool) {
+    let jump = first || reduced;
+    let seq = if moved || first { was.seq + 1 } else { was.seq };
+    let ms = if moved && !jump { motion::MOVE_MS } else { 0 };
+    (Motion { ms, seq }, jump)
+}
+
 /// Places the scene's windows from the settings and the monitors there are now: the scene window
-/// over the work area with its region, the focus view in the pane, on the stage or on the hub
-/// screen, the scene's hub on the hub screen, and tells the page. Not on the main thread. One at
-/// a time, from the state as it is then: an apply that read the state before a
-/// move (#468) never lands after the move's own apply with the old place.
+/// over the work area with its region, the console (grown around an expanded body), its tiles
+/// and the kept bodies in the one grid (ADR-0069), the focus view in the pane (on the stage or
+/// under a slot before the console was placed), the card tiles' windows on their tiles, the
+/// scene's hub on the hub screen, and tells the page with the placement's motion. The windows
+/// the shell owns move along the spring when what the page draws moved (move_windows). Not on
+/// the main thread. One at a time, from the state as it is then: an apply that read the state
+/// before a move (#468) never lands after the move's own apply with the old place.
 pub fn apply(app: &AppHandle) {
     let _one = APPLY.lock().unwrap_or_else(|e| e.into_inner());
     apply_now(app);
 }
 
 fn apply_now(app: &AppHandle) {
-    let (settings, hub, focus, place, console_open) = {
+    let (settings, hub, focus, place, console_open, spans, items, unlocked) = {
         let s = state(app);
         let mut settings = s.settings.clone();
         if let Some(gate) = &s.gate {
             settings.gate_monitor = gate.clone();
         }
-        (settings, s.hub, s.focus.clone(), s.place, s.console_open)
+        let portals = s
+            .slot_portals
+            .clone()
+            .unwrap_or_else(|| settings.slot_portals.clone());
+        let spans = tile_spans(&settings, &portals);
+        // Only the bodies the list still wants take room: one let go is gone from the grid
+        // before its window closes (reconcile_kept, below).
+        let want = wanted_kept(&s);
+        let items: Vec<OpenKept> = s
+            .kept
+            .iter()
+            .filter(|k| want.contains(&k.plugin))
+            .cloned()
+            .collect();
+        (
+            settings,
+            s.hub,
+            s.focus.clone(),
+            s.place,
+            s.console_open,
+            spans,
+            items,
+            s.unlocked.clone(),
+        )
     };
-    let Some((m, plan, console)) = place_for(&settings, &monitors(app), console_open) else {
+    let grown = focus
+        .as_deref()
+        .filter(|_| place == FocusPlace::Grown)
+        .map(|p| wide_of(&settings, p));
+    let monitors = monitors(app);
+    // Where each unlocked body is now, from its window on the gate monitor.
+    let free_at: HashMap<String, (f64, f64)> = gate_monitor(&settings, &monitors)
+        .map(|m| {
+            items
+                .iter()
+                .filter(|k| unlocked.contains(&k.plugin))
+                .filter_map(|k| {
+                    let w = app.get_webview_window(&kept_label(&k.plugin))?;
+                    let (p, z) = (w.outer_position().ok()?, w.outer_size().ok()?);
+                    let at = console_geo::window_place(&m, (p.x, p.y), (z.width, z.height));
+                    Some((k.plugin.clone(), at))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let bodies = kept_bodies(&settings, &items, &unlocked, &free_at);
+    let Some((m, plan, console, kept)) =
+        place_for(&settings, &monitors, console_open, grown, &spans, &bodies)
+    else {
         warn!("no monitor to place the scene on");
         return;
     };
-    {
+    let shapes = console_geo::console_region(&m, &console);
+    let (motion, jump) = {
         let mut s = state(app);
+        let first = s.laid_out != s.instance
+            || s.placed.as_ref().is_none_or(|(was, _)| *was != m)
+            || s.console.is_none();
+        let moved = s.console.as_ref() != Some(&console);
+        let reduced = s.reduced.unwrap_or_else(motion::reduced_by_windows);
+        let (motion, jump) = next_motion(s.motion, moved, first, reduced);
+        s.motion = motion;
+        s.laid_out = s.instance;
         s.placed = Some((m.clone(), plan.clone()));
         s.console = Some(console.clone());
-    }
+        s.kept_rects = items
+            .iter()
+            .map(|k| k.plugin.clone())
+            .zip(kept.iter().copied())
+            .collect();
+        (motion, jump)
+    };
     let Some(w) = app.get_webview_window(SCENE) else {
         return;
     };
     if windows::core(app).is_none() {
+        retire_move(app);
         fallback_form(app, &w, &m, &plan);
+        state(app).region.clear();
         return;
     }
     let _ = w.set_position(PhysicalPosition::new(m.work.x, m.work.y));
@@ -660,72 +954,136 @@ fn apply_now(app: &AppHandle) {
         m.work.width.max(1) as u32,
         m.work.height.max(1) as u32,
     ));
-    // Only a body on the stage needs the stage in the region; a body on the hub screen draws its
-    // own panel (#468). The console (#695): rectangles only, the strip alone while closed; it has
-    // no collection.
-    let staged = focus.is_some() && place == FocusPlace::Stage;
-    let shapes = console_geo::console_region(&m, &console, staged.then_some(&plan.focus));
-    let h = hwnd(&w);
-    if on_main(app, move || region::set(h, &shapes)) != Some(true) {
-        warn!("scene: could not set its window region");
-    }
     let detail = rects(&state(app));
     let _ = w.eval(format!(
         "dispatchEvent(new CustomEvent('{RECTS_EVENT}', {{ detail: {detail} }}))"
     ));
+    // The windows the shell moves, each with its place in the grid's order: the body in the
+    // pane first, then each card tile's window as its slot, then each kept body after the tiles.
+    let mut targets = Vec::new();
     let f = focus.and_then(|p| app.get_webview_window(&format!("{WIDGET_PREFIX}{p}")));
-    if let Some(f) = f.as_ref().filter(|_| place == FocusPlace::Screen) {
-        // The portal's page (#468): the screen's rect, rectangular, no region, opaque.
+    if let Some(f) = f.as_ref().filter(|_| place.in_console()) {
+        // In the console's pane (#695), grown or not (the same window, ADR-0069): the pane's rect
+        // whole, rectangular, no region, opaque, never a see-through window before its page
+        // paints.
         let _ = AsRef::<tauri::Webview>::as_ref(f).set_background_color(Some(CONSOLE_SURFACE));
-        place_at(app, f, geo::scene_physical(&m, &plan.screen));
-    } else if let Some(f) = f.as_ref().filter(|_| place == FocusPlace::Pane) {
-        // In the console's pane (#695): the pane's rect whole, rectangular, no region, opaque,
-        // never a see-through window before its page paints.
-        let _ = AsRef::<tauri::Webview>::as_ref(f).set_background_color(Some(CONSOLE_SURFACE));
-        place_at(app, f, geo::scene_physical(&m, &plan.interior));
+        targets.push(Target {
+            label: f.label().to_string(),
+            window: f.clone(),
+            to: plan.interior,
+            order: 0,
+            show: false,
+        });
     } else if let Some(f) = f {
-        if matches!(place, FocusPlace::Slot(_)) {
-            // Under a slot (#472): a rectangle with no region over the desktop takes every click
-            // on it, so it is opaque, never a see-through window before its page paints.
-            let _ = AsRef::<tauri::Webview>::as_ref(&f).set_background_color(Some(CONSOLE_SURFACE));
-        }
-        // In the stage, or under a slot (#472): moved first, then capped in the new monitor's
-        // pixels: a move across a scale change resizes the window by itself. Under a slot, the
-        // capped width places it from the slot's left edge (#585): the first move already uses
-        // the width it has, so on the same monitor the second one moves nothing.
-        let r = geo::scene_physical(&m, &place.rect(&plan));
-        let work = geo::scene_work(&m);
-        let width = f.outer_size().map_or(0, |s| (s.width as i32).min(r.width));
-        let first = geo::scene_physical(
-            &m,
-            &place.rect_for(&plan, &work, f64::from(width) / m.scale),
-        );
-        let _ = f.set_position(PhysicalPosition::new(first.x, first.y));
-        if let Ok(size) = f.outer_size() {
-            let (w, h) = (
-                (size.width as i32).min(r.width),
-                (size.height as i32).min(r.height),
-            );
-            let _ = f.set_size(PhysicalSize::new(w.max(1) as u32, h.max(1) as u32));
-            if matches!(place, FocusPlace::Slot(_)) {
-                let at = place.rect_for(&plan, &work, f64::from(w) / m.scale);
-                let at = geo::scene_physical(&m, &at);
-                if (at.x, at.y) != (first.x, first.y) {
-                    let _ = f.set_position(PhysicalPosition::new(at.x, at.y));
-                }
-            }
-        }
+        place_outside_console(&f, place, &m, &plan);
     }
     if let Some(w) = app.get_webview_window(HUB).filter(|_| hub) {
         place_hub(app, &w, &m, &plan);
     }
+    // The card tiles' windows open and close here, and sit on their tiles.
     reconcile_cards(app, &m, &plan);
+    let cards = state(app).cards.clone();
+    for (i, (card, tile)) in cards.iter().zip(&plan.slots).enumerate() {
+        let label = card_label(i);
+        if let (Some(_), Some(w)) = (card, app.get_webview_window(&label)) {
+            targets.push(Target {
+                label,
+                window: w,
+                to: *tile,
+                order: i,
+                show: false,
+            });
+        }
+    }
+    // The kept bodies: a flowing one is its block (whole columns its page fills, as tall as the
+    // grid's rows hold its fitted height), a placed one at its place and its own size; one left
+    // out hides at once; an unlocked one is only sized, never moved (the owner may be dragging
+    // it).
+    let show = on(app) && !windows::hidden(app);
+    let mut placed_kept = Vec::new();
+    for (j, (k, r)) in items.iter().zip(&kept).enumerate() {
+        let Some(w) = app.get_webview_window(&kept_label(&k.plugin)) else {
+            continue;
+        };
+        let Some(r) = r else {
+            state(app).unshow(w.label());
+            win::subclass::hide_now(hwnd(&w));
+            continue;
+        };
+        placed_kept.push(k.plugin.clone());
+        let fitted = windows::is_fitted(app, w.label());
+        if unlocked.contains(&k.plugin) {
+            let p = geo::scene_physical(&m, r);
+            let _ = w.set_size(PhysicalSize::new(
+                p.width.max(1) as u32,
+                p.height.max(1) as u32,
+            ));
+            if show && fitted {
+                win::subclass::show_no_activate(hwnd(&w));
+            }
+            continue;
+        }
+        targets.push(Target {
+            label: w.label().to_string(),
+            window: w,
+            to: *r,
+            order: plan.slots.len() + j,
+            show: show && fitted,
+        });
+    }
+    // Every kept window not wanted now (let go, or the scene off) hides.
+    let wanted: Vec<String> = items.iter().map(|k| k.plugin.clone()).collect();
+    // Read first: a guard in a for loop's head lives through the loop, and unshow locks again.
+    let open_kept = state(app).kept.clone();
+    for k in open_kept {
+        if !wanted.contains(&k.plugin)
+            && let Some(w) = app.get_webview_window(&kept_label(&k.plugin))
+        {
+            state(app).unshow(w.label());
+            win::subclass::hide_now(hwnd(&w));
+        }
+    }
+    for k in &mut state(app).kept {
+        k.shown = placed_kept.contains(&k.plugin);
+    }
+    move_windows(app, &m, &w, motion, jump, targets, shapes);
+    // Kept windows open and close after the placement: a new one has no size yet, and is placed
+    // once its page has fitted it (flow_kept).
     reconcile_kept(app);
-    flow_kept(app);
     // The prompt (#974): opened with the scene's windows, at the console's foot on its monitor.
     // Read first: the state's lock is never held across the window calls.
     let wanted = prompt_wanted(&state(app));
     bar::reconcile(app, wanted);
+}
+
+/// A body on the stage or under a slot, before the console is placed: moved first, then capped
+/// in the new monitor's pixels (a move across a scale change resizes the window by itself).
+/// Under a slot, the capped width places it from the slot's left edge (#585): the first move
+/// already uses the width it has, so on the same monitor the second one moves nothing.
+fn place_outside_console(f: &WebviewWindow, place: FocusPlace, m: &Monitor, plan: &ScenePlan) {
+    if matches!(place, FocusPlace::Slot(_)) {
+        // Under a slot (#472): a rectangle with no region over the desktop takes every click on
+        // it, so it is opaque, never a see-through window before its page paints.
+        let _ = AsRef::<tauri::Webview>::as_ref(f).set_background_color(Some(CONSOLE_SURFACE));
+    }
+    let r = geo::scene_physical(m, &place.rect(plan));
+    let work = geo::scene_work(m);
+    let width = f.outer_size().map_or(0, |s| (s.width as i32).min(r.width));
+    let first = geo::scene_physical(m, &place.rect_for(plan, &work, f64::from(width) / m.scale));
+    let _ = f.set_position(PhysicalPosition::new(first.x, first.y));
+    if let Ok(size) = f.outer_size() {
+        let (w, h) = (
+            (size.width as i32).min(r.width),
+            (size.height as i32).min(r.height),
+        );
+        let _ = f.set_size(PhysicalSize::new(w.max(1) as u32, h.max(1) as u32));
+        if matches!(place, FocusPlace::Slot(_)) {
+            let at = geo::scene_physical(m, &place.rect_for(plan, &work, f64::from(w) / m.scale));
+            if (at.x, at.y) != (first.x, first.y) {
+                let _ = f.set_position(PhysicalPosition::new(at.x, at.y));
+            }
+        }
+    }
 }
 
 /// While core is down the scene window is the fallback page in the console panel's rect
@@ -739,6 +1097,413 @@ fn fallback_form(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePl
     ));
     let h = hwnd(w);
     let _ = on_main(app, move || region::clear(h));
+}
+
+// --- The windows the shell owns, moved in step with the page (ADR-0069, decision 8).
+
+/// About one frame: how often the stepper moves its windows, at most.
+const FRAME: Duration = Duration::from_millis(16);
+/// A frame of the stepper and a placement's own window calls, one at a time, so a frame computed
+/// before a jump never lands after it. Never taken on the main thread.
+static STEP: Mutex<()> = Mutex::new(());
+
+fn step_lock() -> MutexGuard<'static, ()> {
+    STEP.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The box round every shape of `a` and `b`, `pad` px larger each way and inside a window `w` by
+/// `h` px: the scene window's region while a move runs, so the page's panel and tiles are never
+/// cut off on their way (ADR-0069, decision 8). Nothing when there are no shapes.
+fn moving_region(a: &[Shape], b: &[Shape], pad: i32, w: i32, h: i32) -> Vec<Shape> {
+    let rects: Vec<Rect> = a
+        .iter()
+        .chain(b)
+        .map(|Shape::Rect(r)| *r)
+        .filter(|r| r.width > 0 && r.height > 0)
+        .collect();
+    let (Some(x0), Some(y0), Some(x1), Some(y1)) = (
+        rects.iter().map(|r| r.x).min(),
+        rects.iter().map(|r| r.y).min(),
+        rects.iter().map(|r| r.x + r.width).max(),
+        rects.iter().map(|r| r.y + r.height).max(),
+    ) else {
+        return Vec::new();
+    };
+    let (x0, y0) = ((x0 - pad).clamp(0, w), (y0 - pad).clamp(0, h));
+    let (x1, y1) = ((x1 + pad).clamp(x0, w), (y1 + pad).clamp(y0, h));
+    vec![Shape::Rect(Rect {
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
+    })]
+}
+
+/// What move_windows does with this apply's windows, from where the shell last put each
+/// (`from`, None for a window new to it) and the move running now (`running`, with its steps):
+/// - a new move (`moves`): each window that changes place steps there along the spring; a new
+///   one is placed at once and shown when the move ends;
+/// - a jump (`jump`), or no move running: every one at once;
+/// - else (a move runs, and this apply moves nothing the page draws): one already stepping goes
+///   on to its new target, the others are placed at once and shown when the move ends.
+///
+/// Answers the steps (all of them, for a move), the windows to place at once and the windows to
+/// show now, by index. Pure.
+fn plan_moves(
+    targets: &[(String, LRect, usize, bool)],
+    from: &[Option<LRect>],
+    moves: bool,
+    jump: bool,
+    running: Option<&[Step]>,
+) -> (Vec<Step>, Vec<usize>, Vec<usize>, Vec<usize>) {
+    let (mut steps, mut at_once, mut now, mut later) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (i, ((label, to, order, show), f)) in targets.iter().zip(from).enumerate() {
+        let step = |from: LRect| Step {
+            label: label.clone(),
+            from,
+            to: *to,
+            order: *order,
+        };
+        if moves && !jump {
+            match f {
+                Some(f) if f != to => {
+                    steps.push(step(*f));
+                    if *show {
+                        later.push(i);
+                    }
+                }
+                Some(_) if *show => now.push(i),
+                Some(_) => {}
+                None => {
+                    at_once.push(i);
+                    if *show {
+                        later.push(i);
+                    }
+                }
+            }
+        } else if let Some(running) = running.filter(|_| !jump) {
+            match running.iter().find(|s| s.label == *label) {
+                Some(s) => steps.push(Step {
+                    to: *to,
+                    ..s.clone()
+                }),
+                None => at_once.push(i),
+            }
+            if *show {
+                later.push(i);
+            }
+        } else {
+            at_once.push(i);
+            if *show {
+                now.push(i);
+            }
+        }
+    }
+    (steps, at_once, now, later)
+}
+
+/// Places this apply's windows (`targets`) and sets the scene window's region (plan_moves says
+/// which way): a new move starts a stepper thread for it, and the region is the box round the
+/// old and the new shapes until the move ends (the exact `shapes` then); a jump retires any move
+/// and sets `shapes` at once. Windows a retired move was to show show now, or with the new move.
+fn move_windows(
+    app: &AppHandle,
+    m: &Monitor,
+    scene: &WebviewWindow,
+    motion: Motion,
+    jump: bool,
+    targets: Vec<Target>,
+    shapes: Vec<Shape>,
+) {
+    let _step = step_lock();
+    let handles: Vec<Hwnd> = targets.iter().map(|t| hwnd(&t.window)).collect();
+    let keys: Vec<(String, LRect, usize, bool)> = targets
+        .iter()
+        .map(|t| (t.label.clone(), t.to, t.order, t.show))
+        .collect();
+    let (at_once, now, region, start, carried) = {
+        let mut s = state(app);
+        let from: Vec<Option<LRect>> = keys
+            .iter()
+            .zip(&handles)
+            .map(|((label, ..), h)| s.at.get(label).filter(|(was, _)| was == h).map(|(_, r)| *r))
+            .collect();
+        let moves = motion.ms > 0;
+        let running = s.moving.as_ref().map(|mv| mv.steps.clone());
+        let (steps, at_once, now, later) =
+            plan_moves(&keys, &from, moves, jump, running.as_deref());
+        let carried = s
+            .moving
+            .as_ref()
+            .map(|mv| mv.show.clone())
+            .unwrap_or_default();
+        let later: Vec<String> = later.iter().map(|&i| keys[i].0.clone()).collect();
+        let (region, start, carried) = if moves && !jump {
+            let pad = (motion::OVERSHOOT_PX * m.scale).ceil() as i32;
+            let region = moving_region(&s.region, &shapes, pad, m.work.width, m.work.height);
+            let last = steps.iter().map(|st| st.order).max().unwrap_or(0);
+            s.moving = Some(Move {
+                seq: motion.seq,
+                start: Instant::now(),
+                total_ms: motion::total_ms(last + 1),
+                monitor: m.clone(),
+                steps,
+                show: carried.into_iter().chain(later).collect(),
+                region: shapes,
+            });
+            (Some(region), true, Vec::new())
+        } else if let Some(mv) = s.moving.as_mut().filter(|_| !jump) {
+            // A move runs on: its end takes this apply's region and windows.
+            mv.steps = steps;
+            mv.region = shapes;
+            mv.show.extend(later);
+            (None, false, Vec::new())
+        } else {
+            // A jump, or nothing moving: a retired move's windows show now, and this apply has
+            // the latest sizes, so nothing waits for its end.
+            s.moving = None;
+            s.flow_after_move = false;
+            (Some(shapes), false, carried)
+        };
+        for &i in &at_once {
+            s.at.insert(keys[i].0.clone(), (handles[i], keys[i].1));
+        }
+        if let Some(r) = &region {
+            s.region = r.clone();
+        }
+        (at_once, now, region, start, carried)
+    };
+    if let Some(shapes) = region {
+        let h = hwnd(scene);
+        if on_main(app, move || region::set(h, &shapes)) != Some(true) {
+            warn!("scene: could not set its window region");
+        }
+    }
+    for &i in &at_once {
+        place_at(
+            app,
+            &targets[i].window,
+            geo::scene_physical(m, &targets[i].to),
+        );
+    }
+    for &i in &now {
+        win::subclass::show_no_activate(hwnd(&targets[i].window));
+    }
+    for label in carried {
+        show_now(app, &label);
+    }
+    if start {
+        let (a, seq) = (app.clone(), motion.seq);
+        thread::spawn(move || step_windows(&a, seq));
+    }
+}
+
+/// The stepper of the move `seq` (ADR-0069, decision 8): about every frame each of its windows
+/// goes to where the spring has it (motion::between, each in the grid's order with its stagger),
+/// until the move's time is up; then each is at its target exactly, and the move ends
+/// (end_move). A newer move or a jump retires it. A frame lands whole before the next is worked
+/// out: every window of it moved and sized in one call, on the main thread at once, waited for
+/// (land_frame). Not on the main thread.
+fn step_windows(app: &AppHandle, seq: u64) {
+    loop {
+        let started = Instant::now();
+        let done = {
+            let _step = step_lock();
+            let frame = {
+                let s = state(app);
+                let Some(mv) = s.moving.as_ref().filter(|mv| mv.seq == seq) else {
+                    return;
+                };
+                let t = u64::try_from(mv.start.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let done = t >= mv.total_ms;
+                let at: Vec<(String, LRect)> = mv
+                    .steps
+                    .iter()
+                    .map(|st| {
+                        let x = if done {
+                            1.0
+                        } else {
+                            motion::progress(t, st.order)
+                        };
+                        (st.label.clone(), motion::between(&st.from, &st.to, x))
+                    })
+                    .collect();
+                (at, mv.monitor.clone(), done)
+            };
+            let (at, m, done) = frame;
+            let bounds: Vec<(Hwnd, Rect)> = at
+                .iter()
+                .filter_map(|(label, r)| {
+                    let w = app.get_webview_window(label)?;
+                    Some((hwnd(&w), geo::scene_physical(&m, r)))
+                })
+                .collect();
+            land_frame(app, bounds);
+            let mut s = state(app);
+            for (label, r) in &at {
+                if let Some(e) = s.at.get_mut(label) {
+                    e.1 = *r;
+                }
+            }
+            done
+        };
+        if done {
+            end_move(app, seq);
+            return;
+        }
+        // A frame that took longer than one leaves no wait: the next one starts from the time
+        // it is then.
+        thread::sleep(FRAME.saturating_sub(started.elapsed()));
+    }
+}
+
+/// One frame of a move: each window moved and sized in one SetWindowPos, all of them in one run
+/// on the main thread, which this waits for. Tauri's setters sent from the stepper's thread are
+/// queued for the main thread and not waited for, so while the body's window was resized every
+/// frame they fell behind and the windows trailed the page by 150 to 300 ms (the joint run of
+/// 2026-11-26); a position before its size also let the window's foot jump each frame.
+fn land_frame(app: &AppHandle, bounds: Vec<(Hwnd, Rect)>) {
+    if bounds.is_empty() {
+        return;
+    }
+    if on_main(app, move || {
+        for (h, r) in bounds {
+            set_bounds(h, r);
+        }
+    })
+    .is_none()
+    {
+        warn!("scene: the main thread did not take a step of the move");
+    }
+}
+
+/// Moves and sizes the window `h` to `r` (physical px) in one call: not activated, its place in
+/// the z-order kept. Main thread only.
+fn set_bounds(h: Hwnd, r: Rect) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
+    };
+    // SAFETY: SetWindowPos with a window handle and plain numbers; a window that has gone fails
+    // the call, which changes nothing.
+    unsafe {
+        SetWindowPos(
+            h as HWND,
+            std::ptr::null_mut(),
+            r.x,
+            r.y,
+            r.width.max(1),
+            r.height.max(1),
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
+    }
+}
+
+/// Ends the move running now, if any, with nothing more done (core gone, the scene falling back):
+/// its stepper stops at its next frame, and its end sets no region, shows no window and places
+/// nothing again, so the old console's region never lands on the fallback page. After the frame
+/// in hand, under the step lock.
+fn retire_move(app: &AppHandle) {
+    let _step = step_lock();
+    State::retire_move(&mut state(app));
+}
+
+/// The move `seq` is over: the scene window's region is the exact shapes, the windows it was to
+/// show show, and a kept body that fitted itself meanwhile has the scene placed again. Nothing
+/// when that move was retired or another took its place.
+fn end_move(app: &AppHandle, seq: u64) {
+    let (region, show, again) = {
+        let _step = step_lock();
+        let mut s = state(app);
+        let Some(mv) = s.moving.take_if(|mv| mv.seq == seq) else {
+            return;
+        };
+        s.region = mv.region.clone();
+        (mv.region, mv.show, std::mem::take(&mut s.flow_after_move))
+    };
+    if let Some(w) = app.get_webview_window(SCENE) {
+        let h = hwnd(&w);
+        if on_main(app, move || region::set(h, &region)) != Some(true) {
+            warn!("scene: could not set its window region");
+        }
+    }
+    for label in show {
+        show_now(app, &label);
+    }
+    if again {
+        apply(app);
+    }
+}
+
+/// Shows the window `label` now, unless the scene is hidden or off, or it is a kept body the last
+/// placement left out (State::showable): the open focus view as its first fit would have
+/// (windows::show_placed, which may give it the keyboard), any other without taking the focus.
+fn show_now(app: &AppHandle, label: &str) {
+    let Some(w) = app.get_webview_window(label) else {
+        return;
+    };
+    if windows::hidden(app) || !on(app) || !state(app).showable(label) {
+        return;
+    }
+    if focus_label(app).as_deref() == Some(label) {
+        windows::show_placed(app, &w);
+    } else {
+        win::subclass::show_no_activate(hwnd(&w));
+    }
+}
+
+/// While a move runs, the window `label` shows when it ends, not now (a body that fitted itself,
+/// a card that loaded): answers whether it waits. Never while no move runs.
+pub fn show_after_move(app: &AppHandle, label: &str) -> bool {
+    let mut s = state(app);
+    let Some(mv) = s.moving.as_mut() else {
+        return false;
+    };
+    if !mv.show.iter().any(|l| l == label) {
+        mv.show.push(label.to_string());
+    }
+    true
+}
+
+/// Whether the shell is moving its windows now (the self-test waits for a move to settle).
+pub fn moving(app: &AppHandle) -> bool {
+    state(app).moving.is_some()
+}
+
+/// The self-test's stand-in for Windows' animation setting (None: Windows' own): with it on,
+/// every placement jumps.
+pub fn set_reduced_motion(app: &AppHandle, reduced: Option<bool>) {
+    state(app).reduced = reduced;
+}
+
+/// The last placement's motion, as the page hears it (the self-test).
+pub fn last_motion(app: &AppHandle) -> Value {
+    motion_rects(state(app).motion)
+}
+
+/// The grid's rule run again on the state as it is now (the self-test): the tiles shown and each
+/// kept body's rect place_blocks gives for the console placed last, from the same settings and
+/// sizes, with no body unlocked. None before the scene is placed.
+pub fn grid_rule(app: &AppHandle) -> Option<(Vec<LRect>, Vec<Option<LRect>>)> {
+    let s = state(app);
+    let (m, _) = s.placed.as_ref()?;
+    let console = s.console.as_ref()?;
+    let portals = s
+        .slot_portals
+        .clone()
+        .unwrap_or_else(|| s.settings.slot_portals.clone());
+    let spans = tile_spans(&s.settings, &portals);
+    let want = wanted_kept(&s);
+    let items: Vec<OpenKept> = s
+        .kept
+        .iter()
+        .filter(|k| want.contains(&k.plugin))
+        .cloned()
+        .collect();
+    let bodies = kept_bodies(&s.settings, &items, &s.unlocked, &HashMap::new());
+    let work = geo::scene_work(m);
+    Some(console_geo::place_blocks(&work, console, &spans, &bodies))
 }
 
 /// Opens the scene window against this core (core_ready). Runs on the core thread.
@@ -1028,6 +1793,7 @@ fn fall_back_now(app: &AppHandle, why: FallBack, detail: &str) {
         "the desktop couldn't start ({}: {detail}); the hub opens with the reason",
         why.code()
     );
+    retire_move(app);
     close_all(app);
     {
         let mut s = state(app);
@@ -1098,6 +1864,7 @@ pub fn core_gone(app: &AppHandle) {
     if !on(app) {
         return;
     }
+    retire_move(app);
     if let Err(e) = close_focus(app) {
         warn!("scene: {e}");
     }
@@ -1123,13 +1890,17 @@ fn focus_label(app: &AppHandle) -> Option<String> {
         .map(|p| format!("{WIDGET_PREFIX}{p}"))
 }
 
-/// Closes the focus view. Its window stays the focus view (fit capped) until it is gone, so a
-/// fit landing during the close places nothing; a window still there after the wait is an
-/// error, so no second one opens beside it, and its token is revoked all the same (#855).
+/// Closes the focus view. A grown console shrinks first (ADR-0069, decision 2), so closing the
+/// body, opening another, entering the hub and closing the console all start from the console's
+/// own size, and `grown` is forgotten with the body. Its window stays the focus view (fit capped)
+/// until it is gone, so a fit landing during the close places nothing; a window still there
+/// after the wait is an error, so no second one opens beside it, and its token is revoked all the
+/// same (#855).
 fn close_focus(app: &AppHandle) -> Result<(), String> {
     let Some(label) = focus_label(app) else {
         return Ok(());
     };
+    shrink(app, &label);
     let revoked = windows::close_revoking(app, std::slice::from_ref(&label), || {
         windows::close_and_wait(app, app.get_webview_window(&label).into_iter().collect());
     });
@@ -1172,9 +1943,9 @@ pub fn request_focus(app: &AppHandle, plugin: Option<&str>, keyboard: bool) -> R
     open_focus(app, plugin, keyboard, false, None)
 }
 
-/// request_focus, opening straight on the hub screen as the portal's page when `page` (#468);
-/// the portal already open moves there instead. With `slot` (and not `page`), refused unless the
-/// slot (a tile) shows that portal (#472); it opens in the pane like any other (`home`).
+/// request_focus, opening straight in the grown console when `page` (ADR-0069, decision 2); the
+/// portal already open grows there instead. With `slot` (and not `page`), refused unless the slot
+/// (a tile) shows that portal (#472); it opens in the pane like any other (`home`).
 pub fn open_focus(
     app: &AppHandle,
     plugin: Option<&str>,
@@ -1209,9 +1980,10 @@ pub fn open_focus(
         (s.focus.clone(), s.place, s.console.is_some())
     };
     // In the console every body opens in the pane, a slot's too (#695): there is no room under a
-    // tile, so the portal open there is not elsewhere.
+    // tile, so the portal open there is not elsewhere. The open body asked for again stays as it
+    // is: nothing sends a body out of the pane, so nothing brings one back (ADR-0069).
     let elsewhere = !console && slot.is_some_and(|i| place != FocusPlace::Slot(i));
-    if open.as_deref() == plugin && !elsewhere && !opens_again(console, page, place) {
+    if open.as_deref() == plugin && !elsewhere {
         if page && let Some(label) = focus_label(app) {
             move_to(app, &label, true);
         }
@@ -1237,15 +2009,17 @@ pub fn open_focus(
             let opens_in = home(console, slot);
             s.focus = Some(plugin.clone());
             s.focus_keys = keys;
-            s.place = if page { FocusPlace::Screen } else { opens_in };
-            s.back = opens_in;
-            s.staging = false;
+            s.place = match opens_in {
+                FocusPlace::Pane if page => FocusPlace::Grown,
+                _ => opens_in,
+            };
+            s.wide_noted = false;
             // A body closes the collection (#466): one thing open at a time.
             s.collection = false;
             s.place
         };
         // A body in the pane opens the console first (#695).
-        let opens_console = place == FocusPlace::Pane && !state(app).console_open;
+        let opens_console = place.in_console() && !state(app).console_open;
         if opens_console {
             state(app).console_open = true;
         }
@@ -1271,7 +2045,7 @@ pub fn open_focus(
         }
         let place = match place {
             FocusPlace::Stage => "on the stage",
-            FocusPlace::Screen => "on the hub screen",
+            FocusPlace::Grown => "in the grown console",
             FocusPlace::Slot(_) => "under its slot",
             FocusPlace::Pane => "in the console's pane",
         };
@@ -1316,17 +2090,17 @@ pub fn set_collection(app: &AppHandle, open: bool) -> Result<(), String> {
 }
 
 /// Opens or closes the console's body (#695): the console is placed again, its region set and
-/// the page sent its rectangles, as on a display change. Closing closes the body in the pane
-/// first; one that does not close keeps the console open. Not on the main thread.
+/// the page sent its rectangles, as on a display change. Closing closes the open body first,
+/// wherever it is (a body lives in the console, ADR-0069); one that does not close keeps the
+/// console open. Not on the main thread.
 pub fn set_console(app: &AppHandle, open: bool) -> Result<(), String> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     if !on(app) {
         return Err("the scene is not open".into());
     }
-    let (console, now, in_pane) = {
+    let (console, now, body) = {
         let s = state(app);
-        let in_pane = s.focus.is_some() && s.place == FocusPlace::Pane;
-        (s.console.is_some(), s.console_open, in_pane)
+        (s.console.is_some(), s.console_open, s.focus.is_some())
     };
     if !console {
         return Err("the console is not placed".into());
@@ -1334,7 +2108,7 @@ pub fn set_console(app: &AppHandle, open: bool) -> Result<(), String> {
     if now == open {
         return Ok(());
     }
-    if !open && in_pane {
+    if !open && body {
         close_focus(app)?;
     }
     state(app).console_open = open;
@@ -1566,7 +2340,7 @@ fn place_at(app: &AppHandle, w: &WebviewWindow, r: Rect) {
 }
 
 /// Dispatched on a focus page when the shell moves its body (focus.ts), with the new place's
-/// word as its detail: `pane`, `stage`, `page` or `slot`.
+/// word as its detail: `pane` or `grown` (`stage` or `slot` before the console is placed).
 const PLACE_EVENT: &str = "wb:focus-place";
 
 fn tell_place(w: &WebviewWindow, place: FocusPlace) {
@@ -1576,72 +2350,77 @@ fn tell_place(w: &WebviewWindow, place: FocusPlace) {
     ));
 }
 
-/// The focus view's own move (widget_page, #468): onto the hub screen as the portal's page, or
-/// back to the pane (the stage, for a body that was there). The window is moved, never reloaded,
-/// so the body keeps its state. Not on the main thread.
-pub fn to_place(app: &AppHandle, label: &str, page: bool) {
+/// The focus view's own expand and shrink (widget_page, ADR-0069, decision 2): `grow` grows the
+/// console around the body in the pane, else sinks it back to the size it had. The window is
+/// moved and resized, never reloaded, so the body keeps its state. Not on the main thread.
+pub fn to_place(app: &AppHandle, label: &str, grow: bool) {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    move_to(app, label, page);
+    move_to(app, label, grow);
 }
 
-/// to_place's steps, under ONE_AT_A_TIME. The hub and a page never share the screen: the hub
-/// leaves first. The page hears its new place before the window moves, so it lays itself out
-/// for it; apply then places the window. Back to the pane the window moves first: laid out for
-/// the pane in the screen's window, the page would measure the screen's width, and the shell
-/// would move the body on to the stage (windows.rs, fit).
-fn move_to(app: &AppHandle, label: &str, page: bool) {
+/// to_place's steps, under ONE_AT_A_TIME: only between the pane and the grown console
+/// (`grown_move`), so a body under a slot or on the stage stays. The page hears its new place
+/// first, so it lays itself out wide or compact while the console grows or sinks around it; apply
+/// then places the console and the window.
+fn move_to(app: &AppHandle, label: &str, grow: bool) {
     // Closed meanwhile, or another body: nothing to move.
-    let Some(from) = place_of(app, label) else {
+    let Some(to) = place_of(app, label).and_then(|from| grown_move(from, grow)) else {
         return;
     };
-    let to = if page {
-        FocusPlace::Screen
-    } else if from == FocusPlace::Screen {
-        back_from_screen(state(app).back)
-    } else {
-        return;
-    };
-    if from == to {
-        return;
-    }
     let Some(w) = app.get_webview_window(label) else {
         return;
     };
-    if to == FocusPlace::Screen {
-        leave(app);
-    }
     {
         let mut s = state(app);
-        if to == FocusPlace::Screen {
-            s.back = from;
-        }
         s.place = to;
-        s.staging = false;
-        // Back to the console's pane (#695): the console opens for it, if it was closed meanwhile.
-        if to == FocusPlace::Pane {
-            s.console_open = true;
+        // The console is open while a body is in it; closing it closes the body first.
+        s.console_open = true;
+    }
+    tell_place(&w, to);
+    apply(app);
+    info!(
+        "scene: the console {} around {label}",
+        if to == FocusPlace::Grown {
+            "grew"
+        } else {
+            "shrank"
         }
-    }
-    if from == FocusPlace::Screen && !matches!(to, FocusPlace::Slot(_) | FocusPlace::Pane) {
-        // Out of the screen's rectangle: see-through again round the stage's frame (under a
-        // slot and in the console's pane it stays opaque, #472, #695).
-        let _ = AsRef::<tauri::Webview>::as_ref(&w).set_background_color(Some(CLEAR));
-    }
-    if to == FocusPlace::Pane {
-        apply(app);
-        tell_place(&w, to);
-    } else {
-        tell_place(&w, to);
-        apply(app);
-    }
-    info!("scene: {label} moved to the {}", to.word());
+    );
 }
 
-/// widget_page's request (#468): the latest `page` wins, and one thread at a time carries it, so
-/// a page asking again and again queues no more than one move. Not on the main thread's time:
-/// the move runs on its own thread.
+/// A grown console sinks back to its own size around the open body `label` (ADR-0069, decision
+/// 2: shrinking first), before that body closes or the console does. Nothing when it is not
+/// grown. Under ONE_AT_A_TIME.
+fn shrink(app: &AppHandle, label: &str) {
+    if place_of(app, label) == Some(FocusPlace::Grown) {
+        move_to(app, label, false);
+    }
+}
+
+/// Whether a page's ask to grow or shrink the console (widget_page) is taken: never while a move
+/// runs, nor within the longest move's time (every tile and kept body staggered) of the last move
+/// a page asked for, `since` ago. A page asking in a loop, with no click, then never keeps the
+/// desktop repacking and the scene's region loose (ADR-0069, decision 8).
+fn page_ask_taken(moving: bool, since: Option<Duration>) -> bool {
+    let gap = Duration::from_millis(motion::total_ms(MAX_TILES + MAX_KEPT));
+    !moving && since.is_none_or(|d| d >= gap)
+}
+
+/// widget_page's request (the body's expand control, ADR-0069): `page` true grows the console,
+/// false shrinks it. The latest wins, and one thread at a time carries it, so a page asking
+/// again and again queues no more than one move; an ask while the desktop moves, or right after
+/// a move a page asked for, is dropped (page_ask_taken) and logged by its window's label. Not on
+/// the main thread's time: the move runs on its own thread.
 pub fn ask_place(app: &AppHandle, label: &str, page: bool) {
-    let first = state(app).page_ask.replace(page).is_none();
+    let first = {
+        let mut s = state(app);
+        page_ask_taken(s.moving.is_some(), s.page_moved.map(|t| t.elapsed()))
+            .then(|| s.page_ask.replace(page).is_none())
+    };
+    let Some(first) = first else {
+        info!("scene: {label} asked to grow or shrink while the desktop moved; dropped");
+        return;
+    };
     if !first {
         return;
     }
@@ -1649,47 +2428,18 @@ pub fn ask_place(app: &AppHandle, label: &str, page: bool) {
     thread::spawn(move || {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         // Taken first: the state's lock must not be held across the move.
-        let asked = state(&a).page_ask.take();
+        let asked = {
+            let mut s = state(&a);
+            let asked = s.page_ask.take();
+            if asked.is_some() {
+                s.page_moved = Some(Instant::now());
+            }
+            asked
+        };
         if let Some(page) = asked {
             move_to(&a, &l, page);
         }
     });
-}
-
-/// A body in the pane measured wider than it (windows.rs, fit): it moves to the stage and stays
-/// there until it closes. Not on the main thread.
-pub fn to_stage(app: &AppHandle, label: &str) {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    // Closed, or reopened since the claim (a new body has staging false): nothing to move.
-    if pane_room(app, label).is_none() || !std::mem::take(&mut state(app).staging) {
-        return;
-    }
-    let from = {
-        let mut s = state(app);
-        let from = s.place;
-        s.place = FocusPlace::Stage;
-        s.back = FocusPlace::Stage;
-        from
-    };
-    let (Some(w), Some((m, plan))) = (app.get_webview_window(label), placed(app)) else {
-        return;
-    };
-    if from == FocusPlace::Pane {
-        // Out of the console's pane (#695): see-through again round the stage's frame.
-        let _ = AsRef::<tauri::Webview>::as_ref(&w).set_background_color(Some(CLEAR));
-    }
-    let r = geo::scene_physical(&m, &plan.focus);
-    let size = w.outer_size().ok();
-    let fit = |have: Option<u32>, room: i32| have.map_or(room, |v| (v as i32).min(room));
-    let rect = Rect {
-        width: fit(size.map(|s| s.width), r.width),
-        height: fit(size.map(|s| s.height), r.height),
-        ..r
-    };
-    place_at(app, &w, rect);
-    tell_place(&w, FocusPlace::Stage);
-    info!("scene: {label} is wider than the pane; it moved to the stage");
-    apply(app);
 }
 
 /// leave, in turn with the requests: a click away or the hub's own close never races a body
@@ -1771,8 +2521,9 @@ fn wanted_cards(s: &State, slots: usize) -> Vec<Option<(String, String)>> {
 }
 
 /// Brings the slot windows in step with the settings and the plan (apply, not on the main thread):
-/// a stale one closes (its token with it), a missing one opens, a kept one moves to its slot's
-/// rect. A window that did not close stays tracked and no second one opens beside it (#479).
+/// a stale one closes (its token with it), a missing one opens at its tile; apply moves the kept
+/// ones to theirs (move_windows). A window that did not close stays tracked and no second one
+/// opens beside it (#479).
 fn reconcile_cards(app: &AppHandle, m: &Monitor, plan: &ScenePlan) {
     let _cards = cards_lock();
     let want = wanted_cards(&state(app), plan.slots.len());
@@ -1786,10 +2537,7 @@ fn reconcile_cards(app: &AppHandle, m: &Monitor, plan: &ScenePlan) {
         let w = app.get_webview_window(&label);
         let gone = had.is_some() && w.is_none();
         if !gone && had.as_ref().map(OpenCard::key) == wanted {
-            // Kept: moved to its slot's rect, which a display change may have moved.
-            if let (Some(w), Some(r)) = (w, plan.slots.get(i)) {
-                place_at(app, &w, geo::scene_physical(m, r));
-            }
+            // Kept: apply moves it to its tile (move_windows).
             *slot = had;
             continue;
         }
@@ -1804,6 +2552,10 @@ fn reconcile_cards(app: &AppHandle, m: &Monitor, plan: &ScenePlan) {
         if let (Some((plugin, view)), Some(r)) = (&wanted, plan.slots.get(i)) {
             match open_card(app, i, plugin, view, geo::scene_physical(m, r)) {
                 Ok(token) => {
+                    // Placed at its tile: a move starts from there.
+                    if let Some(w) = app.get_webview_window(&label) {
+                        state(app).at.insert(label.clone(), (hwnd(&w), *r));
+                    }
                     *slot = Some(OpenCard {
                         plugin: plugin.clone(),
                         view: view.clone(),
@@ -1897,9 +2649,10 @@ fn stuck(app: &AppHandle, label: &str, card: Option<&OpenCard>) {
     );
 }
 
-/// Shows a slot window without activating it, unless the scene is hidden (the hotkey) or off.
+/// Shows a slot window without activating it, unless the scene is hidden (the hotkey) or off;
+/// while a move runs, when it ends (ADR-0069, decision 8).
 fn show_card(app: &AppHandle, w: &WebviewWindow) {
-    if windows::hidden(app) || !on(app) {
+    if windows::hidden(app) || !on(app) || show_after_move(app, w.label()) {
         return;
     }
     win::subclass::show_no_activate(hwnd(w));
@@ -1979,8 +2732,6 @@ struct OpenKept {
 
 /// Opening and closing the kept windows, one at a time (as CARDS for the slot windows).
 static KEPT: Mutex<()> = Mutex::new(());
-/// Placing the kept bodies (flow_kept), one at a time. Never taken on the main thread.
-static FLOW: Mutex<()> = Mutex::new(());
 
 fn kept_lock() -> MutexGuard<'static, ()> {
     KEPT.lock().unwrap_or_else(|e| e.into_inner())
@@ -2055,15 +2806,10 @@ pub fn kept_cap_of(app: &AppHandle, plugin: &str) -> (f64, f64) {
     console_geo::kept_cap(&kept_work(&s), s.settings.sizes.get(plugin).copied())
 }
 
-/// Where flow_kept puts each kept body open now, by portal, from the same state (the self-test):
-/// a placed one at its place, the others flowed.
+/// Where the last placement put each kept body, by portal, in the grid (the self-test): a placed
+/// or unlocked one at its place, the others their blocks; None for one with no size or no room.
 pub fn kept_rule(app: &AppHandle) -> Vec<(String, Option<LRect>)> {
-    let s = state(app);
-    let Some((m, plan)) = &s.placed else {
-        return Vec::new();
-    };
-    let at = console_geo::arrange_kept(&geo::scene_work(m), &plan.zone, &kept_bodies(&s, &s.kept));
-    s.kept.iter().map(|k| k.plugin.clone()).zip(at).collect()
+    state(app).kept_rects.clone()
 }
 
 /// The kept windows there are now; with `shown`, only the ones placed and showing (the hotkey
@@ -2113,21 +2859,6 @@ fn kept_size(s: &State, plugin: &str, size: (f64, f64)) -> (f64, f64) {
     console_geo::kept_size(&kept_work(s), body)
 }
 
-/// Each of `items` as arrange_kept takes it: its size ((0, 0) before its first fit), its
-/// portal's own cap, and its saved place.
-fn kept_bodies(s: &State, items: &[OpenKept]) -> Vec<(KeptSize, Option<(f64, f64)>)> {
-    items
-        .iter()
-        .map(|k| {
-            let body = KeptSize {
-                size: k.size.unwrap_or((0.0, 0.0)),
-                max: s.settings.sizes.get(&k.plugin).copied(),
-            };
-            (body, s.settings.places.get(&k.plugin).copied())
-        })
-        .collect()
-}
-
 /// Whether the body in window `plugin` may keep itself open or let itself go (widget_keep): the
 /// scene on, and the caller the body in the pane or a kept body; never a plain widget window.
 /// Answers whether the caller is the body in the pane.
@@ -2135,7 +2866,7 @@ fn keep_allowed(s: &State, plugin: &str) -> Result<bool, String> {
     if !s.on || s.fell_back.is_some() {
         return Err("the scene is not open".into());
     }
-    let in_pane = s.focus.as_deref() == Some(plugin) && s.place == FocusPlace::Pane;
+    let in_pane = s.focus.as_deref() == Some(plugin) && s.place.in_console();
     if !in_pane && !s.kept.iter().any(|k| k.plugin == plugin) {
         return Err("only the body in the pane or a kept body can do that".into());
     }
@@ -2503,69 +3234,19 @@ fn reconcile_kept(app: &AppHandle) {
     s.kept = in_answer_order(kept, &want);
 }
 
-/// Places every kept body where the shell's rule puts it (console_geo::arrange_kept) on the gate
-/// monitor, at its own size: one the owner placed at its place (#949), the others flowed by
-/// place_kept; and shows it unless the scene is hidden. One with no room, or not wanted, is
-/// hidden. An unlocked body is only sized, never moved.
-/// Again on every apply (a display change, a new gate monitor, the list, a place saved) and
-/// whenever a kept body's size changes. Any thread.
+/// A kept body fitted itself (windows.rs, fit), or was locked or put back: the scene is placed
+/// again, since its block moves the tiles and the other bodies (place_blocks). While a move runs,
+/// once it is over, so a fit never fights the stepper (ADR-0069, decision 8). Any thread but the
+/// main one.
 pub fn flow_kept(app: &AppHandle) {
-    // One flow at a time, each from the latest sizes, so an older one never hides a body a newer
-    // one showed. Never on the main thread: the window calls below wait on it.
-    let _flow = FLOW.lock().unwrap_or_else(|e| e.into_inner());
-    let (placed, items, want, free) = {
-        let s = state(app);
-        (
-            s.placed.clone(),
-            s.kept.clone(),
-            wanted_kept(&s),
-            s.unlocked.clone(),
-        )
-    };
-    let Some((m, plan)) = placed else {
-        return;
-    };
-    let items: Vec<OpenKept> = items
-        .into_iter()
-        .filter(|k| {
-            let keep = want.contains(&k.plugin);
-            if !keep && let Some(w) = app.get_webview_window(&kept_label(&k.plugin)) {
-                win::subclass::hide_now(hwnd(&w));
-            }
-            keep
-        })
-        .collect();
-    let bodies = kept_bodies(&state(app), &items);
-    let at = console_geo::arrange_kept(&geo::scene_work(&m), &plan.zone, &bodies);
-    let show = on(app) && !windows::hidden(app);
-    let mut shown = Vec::new();
-    for (k, r) in items.iter().zip(at) {
-        let Some(w) = app.get_webview_window(&kept_label(&k.plugin)) else {
-            continue;
-        };
-        match r {
-            Some(r) => {
-                // Moved first, then sized in the gate monitor's pixels; an unlocked body stays
-                // where the owner has it.
-                let p = geo::scene_physical(&m, &r);
-                if !free.contains(&k.plugin) {
-                    let _ = w.set_position(PhysicalPosition::new(p.x, p.y));
-                }
-                let _ = w.set_size(PhysicalSize::new(
-                    p.width.max(1) as u32,
-                    p.height.max(1) as u32,
-                ));
-                shown.push(k.plugin.clone());
-                if show && windows::is_fitted(app, w.label()) {
-                    win::subclass::show_no_activate(hwnd(&w));
-                }
-            }
-            None => win::subclass::hide_now(hwnd(&w)),
+    {
+        let mut s = state(app);
+        if s.moving.is_some() {
+            s.flow_after_move = true;
+            return;
         }
     }
-    for k in &mut state(app).kept {
-        k.shown = shown.contains(&k.plugin);
-    }
+    apply(app);
 }
 
 /// A kept window that did not close when asked: it stays tracked, so no second one opens with
@@ -2784,8 +3465,8 @@ pub fn scene_ready(app: AppHandle, window: WebviewWindow) -> Result<(), String> 
 }
 
 /// Opens the focus view for a portal, or closes it (`plugin: null`); `keyboard` when Enter on a
-/// row asked (request_focus says when that counts); `page` opens it straight on the hub screen as
-/// the portal's page (#468); `slot` from that tile, only for the portal the tile shows (#472).
+/// row asked (request_focus says when that counts); `page` opens it straight in the grown console
+/// (ADR-0069); `slot` from that tile, only for the portal the tile shows (#472).
 #[tauri::command]
 pub async fn scene_focus(
     app: AppHandle,
@@ -2972,7 +3653,7 @@ mod tests {
             ..SceneSettings::default()
         };
         let both = [monitor("main", true, 0), monitor("zorbulon", false, 2560)];
-        let (m, plan, console) = place_for(&settings, &both, false).unwrap();
+        let (m, plan, console, _) = place_for(&settings, &both, false, None, &[1; 3], &[]).unwrap();
         assert_eq!(m.key, "zorbulon");
         // The console, closed: the strip alone, 880 wide, 24 px in from the left, 8 px over the
         // prompt's row, which is 24 px in from the bottom (#974).
@@ -2981,9 +3662,9 @@ mod tests {
         let r = console.prompt;
         assert_eq!([r.x, r.y, r.width, r.height], [24.0, 1324.0, 880.0, 44.0]);
         assert!(!console.open && plan.orbs.is_empty() && plan.labels.is_empty());
-        let (m, _, _) = place_for(&settings, &both[..1], false).unwrap();
+        let (m, ..) = place_for(&settings, &both[..1], false, None, &[], &[]).unwrap();
         assert_eq!(m.key, "main");
-        assert!(place_for(&settings, &[], false).is_none());
+        assert!(place_for(&settings, &[], false, None, &[], &[]).is_none());
     }
 
     fn console_state(open: bool, focus: Option<&str>, place: FocusPlace) -> State {
@@ -2991,7 +3672,16 @@ mod tests {
             slots: 3,
             ..SceneSettings::default()
         };
-        let (m, plan, console) = place_for(&settings, &[monitor("main", true, 0)], open).unwrap();
+        let grown = (place == FocusPlace::Grown).then_some((1200.0, 800.0));
+        let (m, plan, console, _) = place_for(
+            &settings,
+            &[monitor("main", true, 0)],
+            open,
+            grown,
+            &[1; 3],
+            &[],
+        )
+        .unwrap();
         State {
             placed: Some((m, plan)),
             console: Some(console),
@@ -3025,6 +3715,7 @@ mod tests {
                 "hubOpen",
                 "interior",
                 "labels",
+                "motion",
                 "orbs",
                 "screen",
                 "slots",
@@ -3048,28 +3739,20 @@ mod tests {
     }
 
     #[test]
-    fn a_body_on_the_stage_asked_for_again_opens_again_in_the_pane_and_no_other_does() {
-        // The pane's "Bring it back": the body the pane sent to the stage opens again.
-        assert!(opens_again(true, false, FocusPlace::Stage));
-        // In the pane already, on the page, or asked for as the page: nothing more.
-        assert!(!opens_again(true, false, FocusPlace::Pane));
-        assert!(!opens_again(true, false, FocusPlace::Screen));
-        assert!(!opens_again(true, true, FocusPlace::Stage));
-        // Before the console is placed the stage is a body's home, not a place it was sent.
-        assert!(!opens_again(false, false, FocusPlace::Stage));
-    }
-
-    #[test]
-    fn a_body_from_the_rail_a_tile_or_the_command_bar_opens_in_the_pane_or_on_the_stage() {
+    fn a_body_from_the_rail_a_tile_or_the_command_bar_opens_in_the_pane_whatever_its_width() {
         let s = console_state(true, None, FocusPlace::Stage);
         let pane = s.console.as_ref().unwrap().pane;
         let plan = &s.placed.as_ref().unwrap().1;
-        // The rail and the prompt ask with no slot, a tile with its own: each in the pane.
+        // The rail and the prompt ask with no slot, a tile with its own: each in the pane. Only
+        // before the console is placed does a body open on the stage, or under its slot.
         for slot in [None, Some(0), Some(2)] {
             assert_eq!(home(true, slot), FocusPlace::Pane, "{slot:?}");
         }
+        assert_eq!(home(false, None), FocusPlace::Stage);
+        assert_eq!(home(false, Some(1)), FocusPlace::Slot(1));
         assert_eq!(FocusPlace::Pane.rect(plan), pane);
-        // A body as wide as the pane (655) stays in it; a wider one moves on to the stage.
+        // A body as wide as the pane (655) fits it; a wider one is wider, and stays, fitted in
+        // place (fitted_in_place).
         assert_eq!(pane.width, 655.0);
         let room = pane_window_width(&s.placed.as_ref().unwrap().0, &pane);
         assert_eq!(room, 655.0);
@@ -3078,8 +3761,8 @@ mod tests {
         assert!(wider_than_pane(656.0, room));
         assert!(wider_than_pane(720.0, room));
         // The pane window is whole physical pixels: at 125% and 150% 655.2 and 655.33 logical, so
-        // a page that fills it rounds its measure up to 656, which stays, and 657 goes; at 175%
-        // 654.86, so it measures 655, which stays, and 656 goes.
+        // a page that fills it rounds its measure up to 656, which fits, and 657 does not; at
+        // 175% 654.86, so it measures 655, which fits, and 656 does not.
         for (scale, px, fills) in [(1.25, 819, 656.0), (1.5, 983, 656.0), (1.75, 1146, 655.0)] {
             let m = Monitor {
                 scale,
@@ -3092,27 +3775,126 @@ mod tests {
             assert!(wider_than_pane(fills + 1.0, room), "{scale}");
         }
         assert_eq!(FocusPlace::Stage.rect(plan), plan.focus);
-        // Back from the page to where it was: the pane, or the stage; never anywhere else.
-        assert_eq!(back_from_screen(FocusPlace::Pane), FocusPlace::Pane);
-        assert_eq!(back_from_screen(FocusPlace::Stage), FocusPlace::Stage);
-        assert_eq!(back_from_screen(FocusPlace::Screen), FocusPlace::Stage);
         // The words a page can hear for a body's place.
-        let words = [FocusPlace::Pane, FocusPlace::Stage, FocusPlace::Screen]
+        let words = [FocusPlace::Pane, FocusPlace::Stage, FocusPlace::Grown]
             .map(FocusPlace::word)
             .to_vec();
-        assert_eq!(words, ["pane", "stage", "page"]);
+        assert_eq!(words, ["pane", "stage", "grown"]);
     }
 
     #[test]
-    fn a_body_on_the_hub_screen_is_at_the_screens_rect() {
-        let s = console_state(true, Some("example"), FocusPlace::Screen);
-        let plan = s.placed.as_ref().map(|(_, p)| p.clone()).unwrap();
-        assert_eq!(FocusPlace::Screen.rect(&plan), plan.screen);
-        assert_eq!(rects(&s)["focusPlace"], "page");
+    fn the_expand_control_grows_the_console_around_the_body_and_shrinking_sinks_it_back() {
+        use FocusPlace::{Grown, Pane, Slot, Stage};
+        // Only between the pane and the grown console; a body elsewhere stays where it is.
+        assert_eq!(grown_move(Pane, true), Some(Grown));
+        assert_eq!(grown_move(Grown, false), Some(Pane));
+        for (from, grow) in [(Pane, false), (Grown, true), (Stage, true), (Slot(0), true)] {
+            assert_eq!(grown_move(from, grow), None, "{from:?} {grow}");
+        }
+        // The pane its wide layout asks for, from core's sizes; with none, the pane's own size,
+        // which grows nothing.
+        let mut settings = SceneSettings::default();
+        assert_eq!(wide_of(&settings, "zorbulon"), (656.0, 632.0));
+        settings.portal_sizes.insert(
+            "zorbulon".into(),
+            crate::core_api::PortalSize {
+                compact: 400.0,
+                wide: (1200.0, 800.0),
+                tile: 2,
+            },
+        );
+        assert_eq!(wide_of(&settings, "zorbulon"), (1200.0, 800.0));
+        // Grown, the body's rect is the grown pane, the rects say so, and the same body shrunk
+        // is back at the open console's pane; the prompt's row never moves.
+        let grown = console_state(true, Some("zorbulon"), Grown);
+        let open = console_state(true, Some("zorbulon"), Pane);
+        let (g, o) = (
+            grown.console.clone().unwrap(),
+            open.console.clone().unwrap(),
+        );
+        let plan = &grown.placed.as_ref().unwrap().1;
+        assert_eq!(Grown.rect(plan), g.pane);
+        assert!(g.grown && !o.grown);
+        assert!(g.pane.width > o.pane.width && g.pane.height > o.pane.height);
+        assert_eq!((g.panel.x, g.panel.bottom()), (o.panel.x, o.panel.bottom()));
+        assert_eq!(g.prompt, o.prompt);
+        assert_eq!(Pane.rect(&open.placed.as_ref().unwrap().1), o.pane);
+        let v = rects(&grown);
+        assert_eq!(v["focusPlace"], "grown");
+        assert_eq!(v["console"]["grown"], true);
+        assert_eq!(v["console"]["pane"], rect(&g.pane));
+        assert_eq!(v["interior"], v["console"]["pane"]);
+        assert_eq!(rects(&open)["console"]["grown"], false);
+        // The hub screen stays the open console's: growing never moves it.
+        assert_eq!(plan.screen, open.placed.as_ref().unwrap().1.screen);
+    }
+
+    #[test]
+    fn a_body_that_fills_the_pane_is_not_wider_at_100_125_or_150_percent() {
+        let pane = console_state(true, None, FocusPlace::Pane)
+            .console
+            .unwrap()
+            .pane;
+        for (scale, px) in [(1.0, 655), (1.25, 819), (1.5, 983)] {
+            let m = Monitor {
+                scale,
+                ..monitor("main", true, 0)
+            };
+            assert_eq!(geo::scene_physical(&m, &pane).width, px);
+            // The page's window is the pane's: it measures that width rounded up (shell.ts).
+            let room = pane_window_width(&m, &pane);
+            let fills = room.ceil();
+            assert!(!wider_in_pane(fills, Some(room), room), "{scale}");
+            assert!(!wider_in_pane(fills, None, room), "{scale}");
+            assert!(wider_in_pane(fills + 1.0, Some(room), room), "{scale}");
+        }
+        // The owner's log: the gate monitor at 150% went to sleep, and the pane window, moved to
+        // the 100% one, laid its page out 983 wide. Filling its window, it is not wider; a body
+        // wider than that window is.
+        let at_150 = pane_window_width(
+            &Monitor {
+                scale: 1.5,
+                ..monitor("main", true, 0)
+            },
+            &pane,
+        );
+        assert!(!wider_in_pane(983.0, Some(983.0), at_150));
+        assert!(wider_in_pane(1222.0, Some(983.0), at_150));
+        // Measured before its window reached the pane (320 wide): wider than the pane, or not.
+        assert!(!wider_in_pane(500.0, Some(320.0), at_150));
+        assert!(wider_in_pane(700.0, Some(320.0), at_150));
+    }
+
+    #[test]
+    fn a_body_wider_than_the_pane_stays_and_the_log_names_its_window_and_width_once() {
+        let mut s = console_state(true, Some("zorbulon"), FocusPlace::Pane);
+        let room = pane_window_width(
+            &Monitor {
+                scale: 1.5,
+                ..monitor("main", true, 0)
+            },
+            &s.console.as_ref().unwrap().pane,
+        );
+        // A synthetic body 1222 wide in its 655.33 pane: fitted in place, its label and sizes.
+        assert_eq!(
+            fitted_in_place("w-zorbulon", 1222.0, Some(room), room).as_deref(),
+            Some("w-zorbulon measured 1222 px, wider than the pane (655.33 px): fitted in place")
+        );
+        assert_eq!(fitted_in_place("w-zorbulon", 656.0, Some(room), room), None);
+        // Once per open, for the open body in the pane only; it stays in the pane.
+        assert!(!s.claim_wide_note("w-quibble"));
+        assert!(s.claim_wide_note("w-zorbulon"));
+        assert!(!s.claim_wide_note("w-zorbulon"));
+        assert_eq!(s.place, FocusPlace::Pane);
+        // Grown it is still the console's: its line too. On the stage the pane says nothing.
+        let mut grown = console_state(true, Some("zorbulon"), FocusPlace::Grown);
+        assert!(grown.claim_wide_note("w-zorbulon"));
+        let mut staged = console_state(true, Some("zorbulon"), FocusPlace::Stage);
+        assert!(!staged.claim_wide_note("w-zorbulon"));
         // Nothing open: no place.
         let none = State {
             focus: None,
-            ..console_state(true, None, FocusPlace::Screen)
+            ..console_state(true, None, FocusPlace::Grown)
         };
         assert_eq!(rects(&none)["focusPlace"], Value::Null);
     }
@@ -3141,11 +3923,10 @@ mod tests {
             plan.focus
         );
         assert_eq!(FocusPlace::Stage.rect_for(&plan, &work, 400.0), plan.focus);
-        assert_eq!(back_from_screen(FocusPlace::Slot(2)), FocusPlace::Slot(2));
         let v = rects(&s);
         assert_eq!(v["focusPlace"], "slot");
         assert_eq!(v["focusSlot"], 1);
-        assert_eq!(v["focusFromSlot"], false);
+        assert_eq!(v["focusFromSlot"], true);
         let elsewhere = console_state(true, Some("example"), FocusPlace::Stage);
         assert_eq!(rects(&elsewhere)["focusSlot"], Value::Null);
     }
@@ -3160,10 +3941,10 @@ mod tests {
         assert_eq!(
             keys,
             [
-                "body", "open", "pane", "panel", "prompt", "rail", "strip", "tiles"
+                "body", "grown", "open", "pane", "panel", "prompt", "rail", "strip", "tiles"
             ]
         );
-        assert_eq!(c["open"], false);
+        assert_eq!((&c["open"], &c["grown"]), (&json!(false), &json!(false)));
         assert_eq!(c["panel"]["height"], 44.0);
         assert_eq!(c["tiles"].as_array().map(Vec::len), Some(3));
         // The prompt's row (#974), in the same pixels as the panel: under it, the console's width.
@@ -3188,7 +3969,7 @@ mod tests {
     }
 
     #[test]
-    fn a_body_in_the_pane_has_the_panes_rect_and_goes_back_there_from_the_page() {
+    fn a_body_in_the_pane_has_the_panes_rect() {
         let s = console_state(true, Some("example"), FocusPlace::Pane);
         let plan = s.placed.as_ref().map(|(_, p)| p.clone()).unwrap();
         let pane = s.console.as_ref().unwrap().pane;
@@ -3197,7 +3978,6 @@ mod tests {
         assert_eq!(FocusPlace::Pane.rect_for(&plan, &work, 300.0), pane);
         let v = rects(&s);
         assert_eq!(v["focusPlace"], "pane");
-        assert_eq!(back_from_screen(FocusPlace::Pane), FocusPlace::Pane);
     }
     #[test]
     fn the_strip_gives_the_prompt_the_focus_only_while_the_scene_has_the_foreground() {
@@ -3392,22 +4172,92 @@ mod tests {
         let order: Vec<&str> = items.iter().map(|k| k.plugin.as_str()).collect();
         assert_eq!(order, ids);
         items.retain(|k| want.contains(&k.plugin));
+        let at = kept_by_grid(&s, &items);
         let (m, plan) = s.placed.as_ref().unwrap();
-        let work = geo::scene_work(m);
-        let wanted: Vec<KeptSize> = items.iter().map(|k| k.size.unwrap().into()).collect();
-        let at = console_geo::place_kept(&work, &plan.zone, &wanted);
-        let shown: Vec<LRect> = at.iter().map(|r| r.expect("placed")).collect();
-        assert_eq!(shown.len(), 6);
-        // The first beside the console, bottom-aligned with it; each at its own size.
-        assert_eq!(shown[0].x, plan.zone.right() + 16.0);
-        assert_eq!(shown[0].bottom(), plan.zone.bottom());
+        let (work, console) = (geo::scene_work(m), s.console.as_ref().unwrap());
+        assert_eq!(at.len(), 6);
+        // The first on the floor in the columns beside the console, two columns wide, as tall
+        // as whole rows of 88 hold its 360.
+        assert_eq!(
+            at[0].map(|r| [r.x, r.y, r.width, r.height]),
+            Some([912.0, 936.0, 584.0, 432.0])
+        );
+        let shown: Vec<LRect> = at.iter().flatten().copied().collect();
         for (i, r) in shown.iter().enumerate() {
-            assert_eq!((r.width, r.height), sizes[i], "{}", ids[i]);
-            assert!(r.inside(&work) && !r.intersects(&plan.zone), "{r:?}");
+            assert!(r.inside(&work), "{r:?}");
+            for t in [console.panel, console.prompt, plan.zone] {
+                assert!(!r.intersects(&t), "{r:?} over {t:?}");
+            }
             for o in &shown[i + 1..] {
                 assert!(!r.intersects(o), "{r:?} and {o:?}");
             }
         }
+    }
+
+    /// Where the grid puts `items` beside the console `s` has (apply's placement, from the same
+    /// settings, with no tile).
+    fn kept_by_grid(s: &State, items: &[OpenKept]) -> Vec<Option<LRect>> {
+        let bodies = kept_bodies(&s.settings, items, &s.unlocked, &HashMap::new());
+        let monitors = [monitor("main", true, 0)];
+        let placed = place_for(&s.settings, &monitors, s.console_open, None, &[], &bodies);
+        placed.unwrap().3
+    }
+
+    #[test]
+    fn a_kept_body_is_as_wide_as_its_portal_declares_and_as_tall_as_its_page_fitted() {
+        let mut settings = SceneSettings::default();
+        let sized = |compact, tile| crate::core_api::PortalSize {
+            compact,
+            wide: (656.0, 632.0),
+            tile,
+        };
+        settings
+            .portal_sizes
+            .insert("zorbulon".into(), sized(640.0, 2));
+        settings
+            .portal_sizes
+            .insert("quibble".into(), sized(320.0, 1));
+        settings.sizes.insert("wobble".into(), (1280.0, 1000.0));
+        settings.places.insert("gizmo".into(), (100.0, 50.0));
+        let item = |p: &str, size: Option<(f64, f64)>| OpenKept {
+            size,
+            ..open_kept(p)
+        };
+        let items = [
+            item("zorbulon", Some((300.0, 250.0))),
+            item("quibble", Some((900.0, 250.0))),
+            item("wobble", Some((300.0, 250.0))),
+            item("gizmo", Some((300.0, 250.0))),
+            item("flimflam", None),
+            item("sprocket", Some((300.0, 250.0))),
+        ];
+        let unlocked: HashSet<String> = ["sprocket".to_string()].into();
+        let free_at: HashMap<String, (f64, f64)> = [("sprocket".to_string(), (60.0, 70.0))].into();
+        let b = kept_bodies(&settings, &items, &unlocked, &free_at);
+        let parts = |i: usize| (b[i].0.size, b[i].1, b[i].2);
+        // Flowing: its declared compact width (whatever its page measured), else its own kept
+        // width, as tall as its page fitted.
+        assert_eq!(parts(0), ((640.0, 250.0), None, false));
+        assert_eq!(parts(1), ((320.0, 250.0), None, false));
+        assert_eq!(parts(2), ((1280.0, 250.0), None, false));
+        assert_eq!(b[2].0.max, Some((1280.0, 1000.0)));
+        // Placed: its page's own size at its place; unlocked: where it is, never flowed.
+        assert_eq!(parts(3), ((300.0, 250.0), Some((100.0, 50.0)), true));
+        assert_eq!(parts(5), ((300.0, 250.0), Some((60.0, 70.0)), true));
+        // Not fitted yet: no size, so no room.
+        assert_eq!(parts(4).0, (0.0, 0.0));
+        // Each slot's tile is its portal's span; an empty slot or an unknown portal is one wide.
+        let mut settings = settings.clone();
+        settings.slots = 4;
+        let portals = [
+            Some("zorbulon".to_string()),
+            None,
+            Some("quibble".into()),
+            Some("unknown".into()),
+        ];
+        assert_eq!(tile_spans(&settings, &portals), [2, 1, 1, 1]);
+        settings.slots = 20;
+        assert_eq!(tile_spans(&settings, &portals).len(), MAX_TILES);
     }
 
     #[test]
@@ -3586,10 +4436,12 @@ mod tests {
             (1280.0, 1000.0)
         );
         assert_eq!(kept_size(&s, "example", (2000.0, 2000.0)), (656.0, 632.0));
-        // Placed, it is never larger either, whatever the page asked; flowed or at a place.
-        let (m, plan) = s.placed.as_ref().unwrap();
-        let work = geo::scene_work(m);
-        for (plugin, cap) in [("example", (656.0, 632.0)), ("zorbulon", (1280.0, 1000.0))] {
+        // Placed, it is never larger either, whatever the page asked; flowing, its block is the
+        // whole columns and rows that hold that cap (a 632 cap: eight rows of 88, less a gutter).
+        for (plugin, cap, block) in [
+            ("example", (656.0, 632.0), (584.0, 696.0)),
+            ("zorbulon", (1280.0, 1000.0), (1472.0, 1048.0)),
+        ] {
             let item = OpenKept {
                 size: Some((2000.0, 2000.0)),
                 ..open_kept(plugin)
@@ -3597,14 +4449,19 @@ mod tests {
             for place in [None, Some((40.0, 40.0))] {
                 let mut s = State {
                     settings: s.settings.clone(),
+                    console_open: true,
                     ..State::default()
                 };
                 if let Some(at) = place {
                     s.settings.places.insert(plugin.into(), at);
                 }
-                let body = kept_bodies(&s, std::slice::from_ref(&item));
-                let r = console_geo::arrange_kept(&work, &plan.zone, &body)[0].expect("shown");
-                assert_eq!((r.width, r.height), cap, "{plugin} at {place:?}");
+                let r = kept_by_grid(&s, std::slice::from_ref(&item))[0];
+                let want = if place.is_some() { cap } else { block };
+                assert_eq!(
+                    r.map(|r| (r.width, r.height)),
+                    Some(want),
+                    "{plugin} at {place:?}"
+                );
             }
         }
     }
@@ -3715,15 +4572,109 @@ mod tests {
             }
         );
         assert!(windows::KEPT_ADDRESS.ends_with("place=kept"));
-        // Its page fits itself at 480 by 360: that is its size, and it sits right of the
-        // console, bottom-aligned with it, 16 px off.
-        let size = kept_size(&s, "zorbulon", (480.0, 360.0));
-        let (m, plan) = s.placed.as_ref().unwrap();
-        let at = console_geo::place_kept(&geo::scene_work(m), &plan.zone, &[size.into()]);
-        let r = at[0].expect("placed");
-        assert_eq!((r.width, r.height), (480.0, 360.0));
-        assert_eq!(r.x, plan.zone.right() + 16.0);
-        assert_eq!(r.bottom(), plan.zone.bottom());
+        // Its page fits itself at 480 by 360: its block is two columns and the five rows of 88
+        // that hold 360, on the floor in the columns beside the console, a gutter off.
+        let item = OpenKept {
+            size: Some((480.0, 360.0)),
+            ..open_kept("zorbulon")
+        };
+        let r = kept_by_grid(&s, &[item])[0].expect("placed");
+        let console = s.console.as_ref().unwrap();
+        assert_eq!((r.width, r.height), (584.0, 432.0));
+        assert_eq!(r.x, console.panel.right() + 8.0);
+        assert_eq!(r.bottom(), console.prompt.bottom());
+    }
+
+    #[test]
+    fn a_move_steps_what_changed_and_jumps_on_a_first_layout_or_under_reduced_motion() {
+        // The page's motion: a move when what it draws moved, a jump on the first layout or
+        // under reduced motion, and one more seq whenever something moved.
+        let was = Motion { ms: 0, seq: 4 };
+        assert_eq!(
+            next_motion(was, true, false, false),
+            (Motion { ms: 520, seq: 5 }, false)
+        );
+        assert_eq!(
+            next_motion(was, false, false, false),
+            (Motion { ms: 0, seq: 4 }, false)
+        );
+        assert_eq!(
+            next_motion(was, true, true, false),
+            (Motion { ms: 0, seq: 5 }, true)
+        );
+        assert_eq!(
+            next_motion(was, true, false, true),
+            (Motion { ms: 0, seq: 5 }, true)
+        );
+        let s = console_state(true, None, FocusPlace::Stage);
+        let m = rects(&State {
+            motion: Motion { ms: 520, seq: 7 },
+            ..s
+        })["motion"]
+            .clone();
+        assert_eq!(
+            m,
+            json!({ "ms": 520, "stagger": 24, "most": 144, "seq": 7 })
+        );
+        // The windows: a body that changes place steps; one already there shows now; one new to
+        // the shell is placed at once and shown when the move ends.
+        let r = |x: f64| LRect {
+            x,
+            y: 0.0,
+            width: 100.0,
+            height: 80.0,
+        };
+        let targets = [
+            ("w-zorbulon".to_string(), r(10.0), 0, false),
+            ("s-0".to_string(), r(20.0), 0, false),
+            ("w-quibble".to_string(), r(30.0), 3, true),
+            ("w-wobble".to_string(), r(40.0), 4, true),
+        ];
+        let from = [Some(r(0.0)), Some(r(20.0)), Some(r(30.0)), None];
+        let (steps, at_once, now, later) = plan_moves(&targets, &from, true, false, None);
+        assert_eq!(
+            steps,
+            [Step {
+                label: "w-zorbulon".into(),
+                from: r(0.0),
+                to: r(10.0),
+                order: 0
+            }]
+        );
+        assert_eq!((at_once, now, later), (vec![3], vec![2], vec![3]));
+        // A jump: everything at once, the ones to show now.
+        let (steps, at_once, now, _) = plan_moves(&targets, &from, true, true, None);
+        assert!(steps.is_empty());
+        assert_eq!((at_once, now), (vec![0, 1, 2, 3], vec![2, 3]));
+        // A move runs and this apply moves nothing the page draws: the stepping body goes on to
+        // its new place from where it started; the rest at once, shown when the move ends.
+        let running = [Step {
+            label: "w-zorbulon".into(),
+            from: r(0.0),
+            to: r(5.0),
+            order: 0,
+        }];
+        let (steps, at_once, _, later) = plan_moves(&targets, &from, false, false, Some(&running));
+        assert_eq!((steps[0].from, steps[0].to), (r(0.0), r(10.0)));
+        assert_eq!((at_once, later), (vec![1, 2, 3], vec![2, 3]));
+        // While a move runs, the region is the box round the old and the new shapes, 6 px more.
+        let shape = |x, y, width, height| {
+            Shape::Rect(Rect {
+                x,
+                y,
+                width,
+                height,
+            })
+        };
+        let boxed = moving_region(
+            &[shape(24, 1272, 880, 44)],
+            &[shape(24, 640, 880, 676), shape(912, 900, 584, 432)],
+            6,
+            2560,
+            1392,
+        );
+        assert_eq!(boxed, [shape(18, 634, 1484, 704)]);
+        assert!(moving_region(&[], &[], 6, 2560, 1392).is_empty());
     }
 
     #[test]
@@ -3762,5 +4713,88 @@ mod tests {
         ] {
             assert!(page.contains(&hex), "{file} paints {hex}");
         }
+    }
+
+    /// A move as the stepper runs it: one window stepping, one to show at its end, and a kept
+    /// body that fitted itself meanwhile.
+    fn running_move(s: &mut State) {
+        let r = LRect {
+            x: 24.0,
+            y: 684.0,
+            width: 655.0,
+            height: 631.0,
+        };
+        s.moving = Some(Move {
+            seq: 7,
+            start: Instant::now(),
+            total_ms: motion::total_ms(1),
+            monitor: monitor("main", true, 0),
+            steps: vec![Step {
+                label: "w-example".into(),
+                from: r,
+                to: LRect { height: 799.0, ..r },
+                order: 0,
+            }],
+            show: vec!["w-example".into()],
+            region: Vec::new(),
+        });
+        s.flow_after_move = true;
+    }
+
+    #[test]
+    fn core_going_or_a_fall_back_retires_the_move_so_its_end_does_nothing() {
+        let mut s = console_state(true, Some("example"), FocusPlace::Grown);
+        running_move(&mut s);
+        s.retire_move();
+        // The stepper finds no move of its seq and stops; end_move takes none, so it sets no
+        // region, shows nothing and places nothing again.
+        assert!(s.moving.is_none());
+        assert!(!s.flow_after_move);
+        assert!(s.moving.take_if(|mv| mv.seq == 7).is_none());
+    }
+
+    #[test]
+    fn a_kept_body_the_next_placement_leaves_out_is_not_shown_by_an_earlier_moves_end() {
+        let mut s = console_state(true, Some("example"), FocusPlace::Grown);
+        running_move(&mut s);
+        s.kept = vec![
+            OpenKept {
+                shown: true,
+                ..open_kept("todo")
+            },
+            OpenKept {
+                shown: true,
+                ..open_kept("hue")
+            },
+        ];
+        // The earlier move was to show the todo body when it ended.
+        s.moving.as_mut().unwrap().show.push("w-todo".into());
+        // The grown console leaves no room for it: this placement hides it.
+        s.unshow("w-todo");
+        let show = &s.moving.as_ref().unwrap().show;
+        assert_eq!(show, &vec!["w-example".to_string()]);
+        assert!(!s.showable("w-todo"));
+        // The other kept body, and a window that is no kept body, still show.
+        assert!(s.showable("w-hue"));
+        assert!(s.showable("w-example"));
+        // Placed again with room (apply marks it shown), it shows.
+        s.kept[0].shown = true;
+        assert!(s.showable("w-todo"));
+    }
+
+    #[test]
+    fn a_page_asking_to_grow_again_and_again_waits_out_the_longest_move() {
+        let ms = Duration::from_millis;
+        // The first ask, and one long after the last, are taken.
+        assert!(page_ask_taken(false, None));
+        assert!(page_ask_taken(false, Some(ms(5_000))));
+        // None while the desktop moves, whoever moved it.
+        assert!(!page_ask_taken(true, None));
+        assert!(!page_ask_taken(true, Some(ms(5_000))));
+        // None within the longest move (520 ms and the last block's 144) of the last page ask.
+        assert_eq!(motion::total_ms(MAX_TILES + MAX_KEPT), 664);
+        assert!(!page_ask_taken(false, Some(ms(10))));
+        assert!(!page_ask_taken(false, Some(ms(663))));
+        assert!(page_ask_taken(false, Some(ms(664))));
     }
 }

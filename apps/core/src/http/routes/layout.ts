@@ -1,4 +1,4 @@
-import type { GlanceView } from '@silas/sdk'
+import type { GlanceView, PortalSizes } from '@silas/sdk'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { ADMIN, SCENE } from '../../auth/scopes.ts'
@@ -38,6 +38,16 @@ export interface KeptSize {
 }
 
 /**
+ * A portal's sizes on the desktop as GET /v1/layout answers them in `portalSizes` (ADR-0069,
+ * decision 6): its manifest's `sizes`, with the compact body's least width as one number.
+ */
+export interface PortalSizesAnswer {
+  compact: number
+  wide: { width: number; height: number }
+  tile: 1 | 2
+}
+
+/**
  * /v1/layout (admin only: the shell and the hub): each portal's cluster, the desktop scene, the
  * hotkeys and what the shell reports about the monitors. The scene window's one read (ADR-0030)
  * is GET /scene, under its own `scene` scope. Widget windows' routes (places, locks, sizes,
@@ -50,6 +60,7 @@ export function layoutRoutes(
     portals,
     views,
     keptSize,
+    portalSizes,
   }: {
     bus: EventBus
     portals: () => readonly string[]
@@ -57,6 +68,8 @@ export function layoutRoutes(
     views?: (portal: string) => readonly GlanceView[] | undefined
     /** A portal's manifest `kept`, when it declares one (ADR-0046). */
     keptSize?: (portal: string) => KeptSize | undefined
+    /** A portal's manifest `sizes`, when it declares them (ADR-0069). */
+    portalSizes?: (portal: string) => PortalSizes | undefined
   },
 ): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
@@ -105,6 +118,9 @@ export function layoutRoutes(
       compact: DEFAULT_COMPACT,
       // #387: the desktop scene, as GET /scene answers it, with which slots hold a card (ADR-0032).
       scene: await sceneWithCards(),
+      // ADR-0069: the sizes each portal on with a body declares, by id, so the shell sizes the
+      // pane, the grown console and the tiles without reading a manifest.
+      portalSizes: portalSizesOf(portals()),
       // #504: the command bar's keys, and whether the shell could register each hotkey.
       hotkeys: await store.hotkeys(),
       hotkeyStatus: await store.hotkeyStatus(),
@@ -163,6 +179,21 @@ export function layoutRoutes(
       if (size !== undefined) sizes[id] = { width: size.width, height: size.height }
     }
     return { ids, places: await store.keptPlaces(ids), sizes }
+  }
+
+  function portalSizesOf(ids: readonly string[]): Record<string, PortalSizesAnswer> {
+    const answer: Record<string, PortalSizesAnswer> = {}
+    for (const id of ids) {
+      const sizes = portalSizes?.(id)
+      if (sizes === undefined) continue
+      const { compact, wide, tile } = sizes
+      answer[id] = {
+        compact: compact.width,
+        wide: { width: wide.width, height: wide.height },
+        tile,
+      }
+    }
+    return answer
   }
 
   r.put('/monitors', async (c) => {

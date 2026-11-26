@@ -762,9 +762,11 @@ describe('the meal widget on the portal’s page (#470)', () => {
     expect(screen.getByText('Item B')).toBeTruthy()
     expect(screen.getByText('2 tbsp')).toBeTruthy()
     expect(document.querySelector('[data-wb-page="wide"]')).not.toBeNull()
+    // Two columns, 5 to 7, in inline styles: the page's policy refuses a <style> element.
     const grid = screen.getByTestId('meal-page')
-    expect(grid.className).toBe('meal-page')
-    expect(grid.textContent).toContain('minmax(0, 5fr) minmax(0, 7fr)')
+    expect(grid.style.display).toBe('flex')
+    expect([...grid.children].map((c) => (c as HTMLElement).style.flexGrow)).toEqual(['5', '7'])
+    expect(grid.querySelector('style')).toBeNull()
     // No fold lines on the page: each section is open under its heading.
     expect(screen.queryByRole('button', { name: /^This week/ })).toBeNull()
     expect(screen.queryByRole('button', { expanded: false, name: /^Edit the list/ })).toBeNull()

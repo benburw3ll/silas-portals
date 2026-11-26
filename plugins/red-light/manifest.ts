@@ -6,6 +6,7 @@ export const manifest = defineManifest({
   version: '0.1.0',
   description: 'Keeps the score of red lights dodged and fixed, and holds the lock rules.',
   apiVersion: SDK_API_VERSION,
+  sizes: { compact: { width: 380 }, wide: { width: 656, height: 760 }, tile: 1 },
   keywords: ['red light', 'red lights', 'dodged'],
   // Core's lock nudge events and the lights portal's lock event (#491): it listens to them.
   listens: ['core.nudgeStarted', 'core.nudgeEnded', 'core.nudgeDodged', 'hue.lockChanged'],

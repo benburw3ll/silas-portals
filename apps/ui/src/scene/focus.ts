@@ -3,8 +3,35 @@
 // close control close it too. When Enter asked, the shell lets the body take the keyboard. The
 // shell owns the window (scene.rs): one slot, its rect, and whether a keyboard-opened view may
 // take the focus. Nothing here writes.
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FOCUS_CHANNEL } from '../widget/focus.ts'
+
+/**
+ * Whether the open body (`open`, the shell's `focusOpen`) has painted in its window (ADR-0069):
+ * its page says so on the focus channel once its heading is drawn, and again whenever the scene
+ * asks. The body's window is clear over the console's surface, so until then the pane under it
+ * shows a loading line; after, it shows nothing. A body opened again starts unpainted.
+ */
+export function useBodyPainted(open: string | null): boolean {
+  const [at, setAt] = useState<{ open: string | null; painted: boolean }>({
+    open,
+    painted: false,
+  })
+  if (at.open !== open) setAt({ open, painted: false })
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined' || open === null) return
+    const channel = new BroadcastChannel(FOCUS_CHANNEL)
+    channel.onmessage = (e: MessageEvent) => {
+      if ((e.data as { shown?: unknown } | null)?.shown !== open) return
+      setAt((now) => (now.open === open ? { open, painted: true } : now))
+    }
+    channel.postMessage({ asked: open })
+    return () => {
+      channel.close()
+    }
+  }, [open])
+  return open !== null && at.open === open && at.painted
+}
 
 /** The shell's focus command (main.tsx); a no-op or a plain window outside the app. */
 export interface FocusShell {

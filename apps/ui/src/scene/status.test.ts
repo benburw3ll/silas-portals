@@ -70,12 +70,29 @@ describe('the Overview’s summary (#823)', () => {
       portal('d', 'neutral', 'No data yet'),
       portal('e', 'bad', 'Not responding'),
     ]
-    expect(beltSummary(portals).parts).toEqual([
-      '2 ready',
-      '1 to set up',
-      '1 no data yet',
-      '1 not responding',
-    ])
+    // "No data yet" is a portal's line, not one of the states the summary counts (#1072).
+    expect(beltSummary(portals).parts).toEqual(['3 ready', '1 to set up', '1 failing'])
     expect(wanting(portals).map((p) => p.id)).toEqual(['e', 'c'])
+  })
+
+  it('counts a portal’s own word as ready, never as a state, and still lists what wants you (#1072)', () => {
+    const portals = [portal('a', 'good', 'notes today'), portal('b', 'bad', 'Not responding')]
+    const summary = beltSummary(portals)
+    expect(summary.parts).toEqual(['1 ready', '1 failing'])
+    expect(summary.parts.join(' ')).not.toContain('notes today')
+    expect(wanting(portals).map((p) => p.id)).toEqual(['b'])
+    // A warning in a portal's own words counts as ready and is never hidden from the list.
+    const low = [...portals, portal('c', 'warn', 'Low battery')]
+    expect(beltSummary(low).parts).toEqual(['2 ready', '1 failing'])
+    expect(wanting(low).map((p) => p.id)).toEqual(['b', 'c'])
+    // Off and offline stay states of their own.
+    const off: Portal = {
+      ...portal('d', 'neutral', 'Off'),
+      state: { word: 'Off', tone: 'neutral', off: true },
+    }
+    expect(beltSummary([portal('e', 'neutral', 'Offline'), off]).parts).toEqual([
+      '1 offline',
+      '1 off',
+    ])
   })
 })

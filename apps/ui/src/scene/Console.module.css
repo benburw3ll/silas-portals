@@ -1,14 +1,22 @@
 /* The console (#697): the mockup's sizes (docs/design/console-concept.html) in the console family's
    colours. Everything sits inside the shell's rects, the window's region: no shadow, menu or
    outline reaches past them. Only what the family has no name for is set here. */
+
+/* The panel: the page places it and the parts inside it, which it clips, and moves them on the
+   spring (spring.ts, ADR-0069); under reduced motion they are at their places at once. The tiles
+   and the prompt's outline are fixed to the window, so its clip never reaches them. */
 .root {
-  display: contents;
   --strip-gap: 12px;
   --row-h: 30px;
   --edge: inset 2px 0 0 var(--wb-tone-info);
+
+  overflow: hidden;
+  border: 1px solid var(--wb-window-border);
+  border-radius: var(--wb-window-radius);
+  background: var(--wb-window-bg);
 }
 
-.panel,
+.root,
 .strip,
 .rail,
 .pane {
@@ -18,15 +26,9 @@
   font: 13px/1.45 var(--wb-font-ui);
 }
 
-.panel {
-  border: 1px solid var(--wb-window-border);
-  border-radius: var(--wb-window-radius);
-  background: var(--wb-window-bg);
-}
-
 /* Where the prompt's window sits, drawn only with no shell (#974): an empty outline. */
 .promptPlace {
-  position: absolute;
+  position: fixed;
   box-sizing: border-box;
   /* Grey at half strength: seen on a browser's white page and on a dark one. */
   border: 1px dashed rgb(128 128 128 / 0.5);
@@ -445,41 +447,11 @@ button.ticker {
   margin: 20px 0 8px;
 }
 
-/* A body on the stage (the owner's finding, 2026-11-20): the pane says where it went, in the
-   Overview's hero card, with the way back and the way out. */
-.away {
-  margin: 8px 0 0;
+/* Under a body's window until it has painted (ADR-0069): the pane is never blank. */
+.opening {
+  margin: 0;
   font-size: 13px;
-  line-height: 1.5;
-  color: var(--wb-text-secondary);
-}
-
-.awayActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 14px;
-}
-
-.ghost {
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: var(--wb-control-radius);
-  background: transparent;
-  color: var(--wb-text-secondary);
-  font: 600 12px var(--wb-font-ui);
-  cursor: pointer;
-}
-
-.ghost:hover {
-  background: var(--wb-control-hover-bg);
-  color: var(--wb-text);
-}
-
-.awayActions button:focus-visible {
-  outline: 2px solid var(--wb-tone-info);
-  outline-offset: -2px;
+  color: var(--wb-text-muted);
 }
 
 .line {
@@ -497,20 +469,11 @@ button.ticker {
   color: var(--wb-text);
 }
 
-/* The console's opening: at most 200 ms, and none under reduced motion. */
-[data-motion='on'] .rail,
-[data-motion='on'] .pane {
-  animation: arrive 160ms ease-out;
-}
-
-@keyframes arrive {
-  from {
-    opacity: 0;
-  }
-}
-
+/* Nothing moves under reduced motion: no pulse, and no part or tile slides (the page sets none). */
 @media (prefers-reduced-motion: reduce) {
+  .root,
   .root * {
     animation: none !important;
+    transition: none !important;
   }
 }

@@ -204,6 +204,8 @@ describe('/v1/layout', () => {
         kept: { ids: [], places: {}, sizes: {} },
         cards: [],
       },
+      // ADR-0069: the example's declared sizes, the compact width flat.
+      portalSizes: { example: { compact: 340, wide: { width: 656, height: 760 }, tile: 1 } },
       hotkeys: { bar: 'Super+Shift+Space', finding: 'Super+Shift+F' },
       hotkeyStatus: { bar: null, toggle: null, finding: null, updatedAt: null },
     })

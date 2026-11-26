@@ -6,6 +6,11 @@ export const manifest = defineManifest({
   version: '0.1.0',
   description: '__SQDESCRIPTION__',
   apiVersion: SDK_API_VERSION,
+  // Its sizes on the desktop (ADR-0069), in logical pixels: compact, the least width its body lays
+  // out at in the console's pane (the frame's width plus 40, at most 656); wide, the pane it asks
+  // for while the console is grown (656 to 1600 wide, 632 to 1000 tall: the pane's width for a
+  // body with one layout, wider for one with a wide layout); tile, its tile's columns, 1 or 2.
+  sizes: { compact: { width: 340 }, wide: { width: 656, height: 760 }, tile: 1 },
   // Words besides the name that mean this portal, such as 'lamp' or 'scene': a message with one
   // of them gets this portal's tools. Words from the owner's data come from definePlugin's terms.
   keywords: [],

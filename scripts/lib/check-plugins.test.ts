@@ -22,6 +22,7 @@ import {
   riskProblems,
   scenePresenceProblems,
   serviceProblems,
+  sizesPresenceProblems,
   snapshotChainProblems,
   syncDbCalls,
   toolProblems,
@@ -413,6 +414,45 @@ describe('scenePresenceProblems', () => {
     expect(scenePresenceProblems(def({ glyph: 'door' }, hook))).toEqual([
       expect.stringMatching(/has a `glance` hook, but .* declares no view/),
     ])
+  })
+})
+
+describe('sizesPresenceProblems (ADR-0069)', () => {
+  const sizes = { compact: { width: 360 }, wide: { width: 656, height: 760 }, tile: 1 }
+  const def = (more: object = {}) => ({ manifest: { id: 'zorbulon', ...more } })
+  const missing: unknown = expect.stringMatching(
+    /^it has a body \(ui\/index\.tsx\), but the manifest has no "sizes" \(ADR-0069\): add sizes: \{ compact: \{ width \}, wide: \{ width, height \}, tile \}/,
+  )
+  const body = (sized: boolean) =>
+    Promise.all([
+      write('ui/index.tsx', 'export default function W() { return null }\n'),
+      write(
+        'server/index.ts',
+        `export default { manifest: { id: 'zorbulon'${sized ? `, sizes: ${JSON.stringify(sizes)}` : ''} }, status: () => ({ state: 'ready' }) }`,
+      ),
+    ])
+
+  it('passes a body with its sizes, and a portal with no body', () => {
+    expect(sizesPresenceProblems(def({ sizes }), true)).toEqual([])
+    expect(sizesPresenceProblems(def(), false)).toEqual([])
+  })
+
+  it('refuses a body with no sizes, naming the field and its parts, and sizes out of bounds', () => {
+    expect(sizesPresenceProblems(def(), true)).toEqual([missing])
+    expect(sizesPresenceProblems(def({ sizes: { ...sizes, tile: 3 } }), true)).toEqual([
+      'sizes.tile must be 1 or 2',
+    ])
+  })
+
+  it('fails a fixture portal with a widget and no sizes', async () => {
+    await body(false)
+    expect(await checkDefinition(dir, 'zorbulon')).toContainEqual(missing)
+  })
+
+  it('passes the same fixture once it declares its sizes', async () => {
+    await body(true)
+    const problems = await checkDefinition(dir, 'zorbulon')
+    expect(problems.filter((p) => p.includes('sizes'))).toEqual([])
   })
 })
 

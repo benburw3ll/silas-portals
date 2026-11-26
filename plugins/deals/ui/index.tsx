@@ -1,7 +1,8 @@
 // Deals's widget: ask for something cheaper, watch the hunts come back, and keep an eye on what
 // the owner buys. Colour means state: a saving reads green, waiting or unsure amber, failed red;
 // the rest stays plain. A hunt runs in core's job, so Find only queues it: the hunt list fills in
-// as deals.updated arrives. On the portal's page (#468) the cards sit side by side.
+// as deals.updated arrives. In the grown console (#468, ADR-0069) the cards sit side by side; in
+// the pane, one under another, and no long name makes the body wider than the pane (#1270).
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
@@ -81,8 +82,17 @@ const STALE_MS = 15 * 60_000
 /** The receipt action takes up to 14 MB of base64: about 10 MB of file. */
 const RECEIPT_MAX_BYTES = 10_000_000
 
-const muted: CSSProperties = { color: 'var(--wb-text-muted)', fontSize: 11 }
-const plain: CSSProperties = { margin: '4px 0', color: 'var(--wb-text-secondary)', fontSize: 12 }
+// The body's words wrap at spaces, and a word longer than the line (a pasted link, a coupon code)
+// breaks anywhere, so no line sets the body's narrowest width, which the console's pane hears
+// (#1270). Buttons and chips keep their words whole.
+const anywhere: CSSProperties = { minWidth: 0, overflowWrap: 'anywhere' }
+const muted: CSSProperties = { ...anywhere, color: 'var(--wb-text-muted)', fontSize: 11 }
+const plain: CSSProperties = {
+  ...anywhere,
+  margin: '4px 0',
+  color: 'var(--wb-text-secondary)',
+  fontSize: 12,
+}
 const list: CSSProperties = { listStyle: 'none', margin: 0, padding: 0 }
 const between: CSSProperties = {
   display: 'flex',
@@ -92,13 +102,20 @@ const between: CSSProperties = {
   minWidth: 0,
 }
 const chips: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 4, margin: '4px 0' }
-const truncate: CSSProperties = {
-  minWidth: 0,
+/** The prefixed box a line clamp needs: still the one Chromium clamps lines in. */
+const clampBox = { display: '-webkit-box', WebkitBoxOrient: 'vertical' } as const
+/** A name that can be long (a product title, a store, a link): at most `lines` lines, then cut;
+ * the whole text is its `title`, shown on hover. */
+const cutAfter = (lines: number): CSSProperties => ({
+  ...anywhere,
+  ...clampBox,
+  WebkitLineClamp: lines,
   overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-}
+})
+/** A field fills its row and adds nothing to the body's narrowest width. */
 const field: CSSProperties = {
+  boxSizing: 'border-box',
+  width: '100%',
   minWidth: 0,
   padding: '5px 8px',
   background: 'var(--wb-control-bg)',
@@ -226,11 +243,11 @@ export default function DealsWidget() {
             gap: 8,
           }}
         >
-          <div>
+          <div style={{ minWidth: 0 }}>
             {findCard}
             {itemsCard}
           </div>
-          <div>{huntsCard}</div>
+          <div style={{ minWidth: 0 }}>{huntsCard}</div>
         </div>
       ) : (
         <div data-testid="deals-cards">
@@ -317,7 +334,7 @@ function FindForm() {
           }}
         />
       </div>
-      <div style={{ ...between, alignItems: 'center' }}>
+      <div style={{ ...between, alignItems: 'center', flexWrap: 'wrap', rowGap: 6 }}>
         <Switch label="Search hard" checked={deep} onChange={setDeep} />
         <Switch label="Generics OK" checked={generics} onChange={setGenerics} />
         <Button type="submit" variant="primary" disabled={q.length < 2 || run.isPending}>
@@ -407,7 +424,16 @@ function HuntRow({ hunt, first }: { hunt: Hunt; first: boolean }) {
   return (
     <li style={first ? { padding: '2px 0 8px' } : divider}>
       <div style={between}>
-        <span style={{ ...truncate, fontSize: 13, fontWeight: 600, color: 'var(--wb-text)' }}>
+        <span
+          title={hunt.query}
+          style={{
+            ...cutAfter(2),
+            flex: '1 1 auto',
+            fontSize: 13,
+            fontWeight: 600,
+            color: 'var(--wb-text)',
+          }}
+        >
           {hunt.query}
         </span>
         <Chip tone={chipTone}>{STATUS_WORD[hunt.status]}</Chip>
@@ -534,12 +560,17 @@ function OfferCard({ offer, children }: { offer: Offer; children?: ReactNode }) 
       }}
     >
       <div style={between}>
-        <span style={{ ...truncate, fontWeight: 600, color: 'var(--wb-text)' }}>{offer.store}</span>
-        <span style={{ fontSize: 15, color: 'var(--wb-text)' }}>
+        <span
+          title={offer.store}
+          style={{ ...cutAfter(1), flex: '1 1 auto', fontWeight: 600, color: 'var(--wb-text)' }}
+        >
+          {offer.store}
+        </span>
+        <span style={{ flex: 'none', fontSize: 15, color: 'var(--wb-text)' }}>
           <Num>{money(offer.landed)}</Num>
         </span>
       </div>
-      <div style={{ ...muted, ...truncate }} title={offer.title}>
+      <div style={{ ...muted, ...cutAfter(2) }} title={offer.title}>
         {offer.title}
       </div>
       <div style={chips}>
@@ -567,10 +598,11 @@ function Coupon({ code }: { code: string }) {
   const [copied, setCopied] = useState(false)
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '4px 0' }}>
-      <span style={muted}>Coupon</span>
+      <span style={{ ...muted, flex: 'none' }}>Coupon</span>
+      {/* The whole code, wrapped when it is longer than the line: it is typed at a checkout. */}
       <code
         style={{
-          ...truncate,
+          ...anywhere,
           padding: '1px 6px',
           border: '1px dashed var(--wb-tone-good)',
           borderRadius: 'var(--wb-control-radius)',
@@ -711,7 +743,16 @@ function ItemRow(props: {
   return (
     <li style={props.first ? { padding: '2px 0 6px' } : { ...divider, padding: '6px 0' }}>
       <div style={{ ...between, alignItems: 'center' }}>
-        <span style={{ ...truncate, fontSize: 12, fontWeight: 600, color: 'var(--wb-text)' }}>
+        <span
+          title={item.size === null ? item.name : `${item.name} · ${item.size}`}
+          style={{
+            ...cutAfter(2),
+            flex: '1 1 auto',
+            fontSize: 12,
+            fontWeight: 600,
+            color: 'var(--wb-text)',
+          }}
+        >
           {item.name}
           {item.size !== null && <span style={{ ...muted, fontWeight: 400 }}> · {item.size}</span>}
         </span>
@@ -725,11 +766,15 @@ function ItemRow(props: {
       {facts.length > 0 && <div style={muted}>{facts.join(' · ')}</div>}
       <AmazonNow item={item} busy={props.busy} onFind={props.onFind} />
       {saves(best) && (
-        <div style={chips}>
+        // The chip never wraps, so the store, which can be long, sits beside it and is cut.
+        <div style={{ ...chips, alignItems: 'center' }}>
           <Chip tone="good">
-            {money(best.landed)} at {best.store}
+            {money(best.landed)}
             {best.savingsPct === null ? '' : ` · ${pct(best.savingsPct)} less`}
           </Chip>
+          <span title={best.store} style={{ ...muted, ...cutAfter(1), flex: '1 1 0' }}>
+            at {best.store}
+          </span>
         </div>
       )}
     </li>

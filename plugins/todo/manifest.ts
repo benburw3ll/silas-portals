@@ -7,6 +7,8 @@ export const manifest = defineManifest({
   description:
     'An ADHD-friendly to-do list in categories, planned by the day with a Backlog: add tasks to a day, tell Silas what you are starting and when you are done and it times and logs it, see what you finished, work a photo of a room into a list with Silas, and patterns from what you did.',
   apiVersion: SDK_API_VERSION,
+  // Wide: the week grid.
+  sizes: { compact: { width: 400 }, wide: { width: 1247, height: 800 }, tile: 1 },
   // Words besides the name that mean this portal; the owner's area names come from `terms`.
   // Never a word another portal owns (Presence has "home").
   // "going to start ..." and "done" are how the owner opens and closes an untimed block by chat.

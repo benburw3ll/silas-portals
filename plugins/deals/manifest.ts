@@ -7,6 +7,8 @@ export const manifest = defineManifest({
   description:
     'Finds what you buy for less elsewhere: coupons, other stores and generic versions that hold up.',
   apiVersion: SDK_API_VERSION,
+  // Wide: the cards side by side, 1 to 1.3, the narrow one the 320 px body.
+  sizes: { compact: { width: 360 }, wide: { width: 784, height: 800 }, tile: 1 },
   // Words besides the name that mean this portal: a message with one of them gets its tools. The
   // owner's own item names come from definePlugin's terms.
   keywords: [

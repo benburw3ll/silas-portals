@@ -8,6 +8,8 @@ export const manifest = defineManifest({
   description:
     "A coach's meal plan as a list of foods, the daily checklist, supplement and medication pins, and adherence.",
   apiVersion: SDK_API_VERSION,
+  // Wide: the list beside the week, two columns from a 900 px window.
+  sizes: { compact: { width: 380 }, wide: { width: 920, height: 800 }, tile: 1 },
   // The orb's dish and the day's next check (#388): plugins/meal/glance.ts builds it. The Fail
   // days tile is a card (ADR-0032) the owner picks for a slot; it fills none by default.
   scene: {

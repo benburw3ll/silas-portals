@@ -255,8 +255,12 @@ export {
   railKeyProblems,
   listensProblems,
   SDK_API_VERSION,
+  SIZES_COMPACT,
+  SIZES_WIDE,
+  sizesProblems,
   usesProblems,
   type PluginManifest,
+  type PortalSizes,
 } from './manifest.ts'
 export {
   defaultMay,

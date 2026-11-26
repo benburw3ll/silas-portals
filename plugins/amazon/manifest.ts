@@ -8,6 +8,8 @@ export const manifest = defineManifest({
   version: '0.1.0',
   description: 'Your Amazon orders, and a cart built from what you usually buy.',
   apiVersion: SDK_API_VERSION,
+  // Wide: Shop beside Orders, two columns of the 340 px body.
+  sizes: { compact: { width: 380 }, wide: { width: 732, height: 800 }, tile: 1 },
   // Words besides the name that mean this portal: a message with one of them gets its tools. The
   // owner's own product words ("broccoli", "oat milk") come from definePlugin's terms.
   keywords: [

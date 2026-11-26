@@ -16,6 +16,8 @@ export const manifest = defineManifest({
   version: '0.1.0',
   description: 'Progress photo check-ins with an AI review and scores, plus an inspiration board.',
   apiVersion: SDK_API_VERSION,
+  // Wide: the check-in beside Progress, from a 640 px body.
+  sizes: { compact: { width: 380 }, wide: { width: 680, height: 800 }, tile: 1 },
   // Its own line view (#942): the trend in numbers on the console's tile and the Portals page,
   // falling back to the daily line's words before there is a trend.
   scene: { glyph: 'frame', glance: [{ id: 'line', label: 'Body trend', shape: 'line' }] },

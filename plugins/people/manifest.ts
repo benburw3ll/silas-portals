@@ -7,6 +7,8 @@ export const manifest = defineManifest({
   version: '0.1.0',
   description: 'The people the owner knows: their details, birthdays and notes.',
   apiVersion: SDK_API_VERSION,
+  // Wide: the card beside the list, two columns of the 360 px body.
+  sizes: { compact: { width: 400 }, wide: { width: 788, height: 800 }, tile: 1 },
   // Generic words that mean this portal (#140). The owner's people and circles are its terms.
   keywords: [
     'people',

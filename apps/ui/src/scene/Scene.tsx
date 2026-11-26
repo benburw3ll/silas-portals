@@ -7,6 +7,7 @@ import { useSceneData } from './data.ts'
 import type { FocusShell } from './focus.ts'
 import type { ConsoleRects } from './rects.ts'
 import type { Rect } from './slots/SlotRail.tsx'
+import type { Motion } from './spring.ts'
 import type { SlotCore } from './slots/useSlotViews.ts'
 
 /** What the shell says (scene_rects and the wb:scene event), in logical px of the window. */
@@ -14,10 +15,12 @@ export interface Rects {
   /** The console's own rects (#695, #697); none from a shell that sent none, or unreadable ones. */
   console?: ConsoleRects | undefined
   focusOpen: string | null
-  /** Where the open body is (the shell's `focusPlace`): "stage" once it outgrew the pane. */
+  /** Where the open body is (the shell's `focusPlace`): "pane", "grown" or "slot". */
   focusPlace?: string | null | undefined
   /** The hub is open on the hub screen (ADR-0031), its own window beside the console. */
   hubOpen: boolean
+  /** How the change moves (ADR-0069); none is a jump. */
+  motion?: Motion | undefined
 }
 
 /** The shell's scene commands; no-ops outside the app. */
@@ -78,6 +81,7 @@ export function Scene({ rects, shell, core, clock }: SceneProps) {
         focusPlace: rects?.focusPlace ?? null,
         hubOpen: rects?.hubOpen ?? false,
         console: rects?.console ?? null,
+        motion: rects?.motion,
       }}
       data={data}
       shell={shell}

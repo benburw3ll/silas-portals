@@ -7,6 +7,7 @@ export const manifest = defineManifest({
   description:
     "What the PC is used for: time in the owner's own app groups, lock and idle, as events.",
   apiVersion: SDK_API_VERSION,
+  sizes: { compact: { width: 360 }, wide: { width: 656, height: 760 }, tile: 1 },
   keywords: [],
   scene: { glyph: 'generic' },
   master: defineMaster({

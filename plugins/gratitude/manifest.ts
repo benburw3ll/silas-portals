@@ -8,6 +8,7 @@ export const manifest = defineManifest({
   description:
     'A daily gratitude journal: three entries a day with AI-written prompts, and an AI reflection on the journey so far.',
   apiVersion: SDK_API_VERSION,
+  sizes: { compact: { width: 380 }, wide: { width: 656, height: 760 }, tile: 1 },
   scene: { glyph: 'jar' },
   keywords: ['grateful', 'thankful', 'journal'],
   // The portal master (ADR-0025): an entry time with no goal set, and its lock nudge (#490,

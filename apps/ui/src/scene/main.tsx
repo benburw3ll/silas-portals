@@ -66,7 +66,8 @@ const shell: SceneShell = {
 /**
  * The shell's rects, read again when it sends new ones or the scene's settings change; null while
  * the first answer is on its way. Outside the app, 'none' (the page places itself) until a
- * `wb:scene` event brings rects, as a test in a browser may send.
+ * `wb:scene` event brings rects, as a test in a browser may send. A change older than the last
+ * one drawn (its `motion.seq`) is ignored; the same change again keeps the move it started.
  */
 function useRects(): Rects | null | 'none' {
   const client = useCore()
@@ -75,10 +76,17 @@ function useRects(): Rects | null | 'none' {
     let retry: ReturnType<typeof setTimeout> | undefined
     let stopped = false
     let logged = false
+    let last: Rects['motion'] = undefined
     const take = (v: unknown): boolean => {
       const parsed = RectsAnswer.safeParse(v)
       if (!parsed.success) return false
       clearTimeout(retry)
+      const { motion } = parsed.data
+      if (motion !== undefined && last !== undefined) {
+        if (motion.seq < last.seq) return true
+        if (motion.seq === last.seq) parsed.data.motion = last
+      }
+      if (motion !== undefined) last = parsed.data.motion
       setRects(parsed.data)
       return true
     }

@@ -40,8 +40,8 @@ export interface WidgetFrameProps {
   /** Shows a close control in the header (the scene's focus view, #392). */
   onClose?: () => void
   /**
-   * On the portal's page (#468): `wide` gives the body the page's full width; left out, the body
-   * sits in a centred column at most 720 px wide. Read `useWidgetPage().page` to lay it out.
+   * In the grown console (ADR-0069), where `useWidgetPage().page` is true: `wide` marks a body that
+   * lays itself out for the room. Read `useWidgetPage().page` to lay it out.
    */
   page?: 'wide' | undefined
   className?: string
@@ -55,16 +55,16 @@ export interface WidgetFrameProps {
 export const WidgetCloseContext = createContext<(() => void) | null>(null)
 
 /**
- * Where the scene's focus view is (#468): `page` while the body is popped out onto the hub
- * screen as the portal's page. The focus view supplies the two moves, and the frame draws a
- * control for the one that applies: `popOut` ("Open the full page") off the page, `popIn` (its
- * `back` words, else "Back") on the page. A plain body supplies neither.
+ * Where the scene's focus view is (#468, ADR-0069): `page` while the console is grown round the
+ * body, which lays out wide. The focus view supplies the two moves, and the frame draws one
+ * control, pressed while `page`: `popOut` ("Expand") off it, `popIn` (its `back` words, such as
+ * "Shrink", else "Back") on it. A plain body supplies neither.
  */
 export interface WidgetPage {
   page: boolean
   popOut?: () => void
   popIn?: () => void
-  /** The way back's words on the page, such as "Back to the console" (#699); else "Back". */
+  /** The way back's words on the page, such as "Shrink" (ADR-0069); else "Back". */
   back?: string
 }
 
@@ -187,14 +187,12 @@ export function WidgetFrame({
   const close = onClose ?? given
   const onPage = useWidgetPage()
   const keep = useContext(WidgetKeepContext)
-  // The focus view's move (#468): out to the portal's page, or back in, when it supplies one.
+  // The focus view's move (ADR-0069): Expand, or pressed, its way back, when it supplies one.
   const moveTo = onPage.page ? onPage.popIn : onPage.popOut
   const move =
     moveTo === undefined
       ? undefined
-      : onPage.page
-        ? { label: onPage.back ?? 'Back', glyph: '↙', onClick: moveTo }
-        : { label: 'Open the full page', glyph: '⤢', onClick: moveTo }
+      : { label: onPage.page ? (onPage.back ?? 'Back') : 'Expand', onClick: moveTo }
   // A kept body's lock (ADR-0046): unlocked, the header is its window's handle.
   const lock = keep?.lock
   const movable = lock !== undefined && !lock.locked
@@ -248,12 +246,13 @@ export function WidgetFrame({
             {move !== undefined && (
               <button
                 type="button"
-                className={styles.close}
+                className={cx(styles.close, styles.move)}
+                aria-pressed={onPage.page}
                 aria-label={move.label}
                 title={move.label}
                 onClick={move.onClick}
               >
-                <span aria-hidden>{move.glyph}</span>
+                <span aria-hidden>⤢</span>
               </button>
             )}
             {close !== null && (

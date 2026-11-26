@@ -58,9 +58,7 @@ describe('a body with no view=focus (#727)', () => {
     expect(document.querySelector('[data-wb-drag-handle], [data-testid="arranging"]')).toBeNull()
     expect(screen.queryByRole('button', { name: /Pinned|Unlocked|Lock|Unlock/ })).toBeNull()
     // No focus view's controls either: it is not one.
-    expect(
-      screen.queryByRole('button', { name: /^Close |Open the full page|Keep open/ }),
-    ).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Close |^Expand$|Keep open/ })).toBeNull()
     vi.unstubAllGlobals()
   }, 15_000)
 })

@@ -1,11 +1,17 @@
-/* A slot at its rect (#391): the same footprint empty, off or showing its view. */
-.place,
-.slot {
-  position: absolute;
+/* A slot at its rect (#391): the same footprint empty, off or showing its view. The page sets the
+   place's left, top, width and height in the window, and moves it on the spring (spring.ts,
+   ADR-0069); fixed to the window, so the console's panel, which clips its own parts, never cuts
+   a tile. */
+.place {
+  position: fixed;
   box-sizing: border-box;
 }
 
+/* Empty or off: the place's whole rectangle. */
 .slot {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -70,20 +76,24 @@
 
 /* A console tile (#697): no art frame, the family's surface and a solid hairline, the portal's
    name as a label in capitals, nothing past the tile's rect; a ready view shows no chip, and
-   neither does an empty one, whose headline already says "No data yet" (#829). */
-.slot[data-variant='console'] {
+   neither does an empty one, whose headline already says "No data yet" (#829). The tile is as
+   wide as its rect, one or two grid columns or a whole shelf (ADR-0069): the glance fills the
+   place, which moves, and its lines cut with an ellipsis. */
+.place[data-variant='console'] > .slot {
   border-style: solid;
   border-radius: var(--wb-window-radius);
 }
 
-.place[data-variant='console'] > section {
+.place[data-variant='console'] > section:not(.slot) {
+  width: 100% !important;
+  height: 100% !important;
   gap: 4px;
   padding: 10px 14px;
   border-radius: var(--wb-window-radius);
   box-shadow: none;
 }
 
-.place[data-variant='console'] > section > header > span:first-child {
+.place[data-variant='console'] > section:not(.slot) > header > span:first-child {
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.09em;
@@ -97,6 +107,30 @@
 }
 
 /* A state in place of the view (setup, failing, offline) fits the 80 px tile. */
-.place[data-variant='console'] > section:not([data-glance-state='ready']) > div > p:first-child {
+.place[data-variant='console']
+  > section:not(.slot, [data-glance-state='ready'])
+  > div
+  > p:first-child {
   font-size: 13px;
+}
+
+/* The whole tile is one button (#1072): over the glance, its hover and its focus drawn inside the
+   tile's rectangle, nothing past it. */
+.open {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--wb-window-radius);
+  background: transparent;
+  cursor: pointer;
+}
+
+.open:hover {
+  background: var(--wb-control-hover-bg);
+}
+
+.open:focus-visible {
+  outline: 2px solid var(--wb-tone-info);
+  outline-offset: -2px;
 }

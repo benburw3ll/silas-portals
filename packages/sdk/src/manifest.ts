@@ -107,6 +107,11 @@ export interface PluginManifest {
    */
   kept?: { width: number; height: number }
   /**
+   * How big its body and its tile are on the desktop (ADR-0069). Every portal with a body
+   * declares it: `pnpm check` refuses one without.
+   */
+  sizes?: PortalSizes
+  /**
    * One key on the portal's row in the console's rail (#1249), the first quick control there
    * (ADR-0040 point 11): `label` is the key's word, one to twelve characters, and `view` the
    * view of its body the key opens, an id as a glance view's. A press keeps `view` as the body's
@@ -114,6 +119,59 @@ export interface PluginManifest {
    * views reads and keeps its view under that key. One key per portal; left out, the row has none.
    */
   railKey?: { label: string; view: string }
+}
+
+/** A portal's sizes on the desktop, in logical pixels (ADR-0069, decision 6). */
+export interface PortalSizes {
+  /**
+   * The compact body, in the console's pane and kept open: the least width it lays out at with
+   * nothing cut off or scrolling sideways. From SIZES_COMPACT.least to the pane's width.
+   */
+  compact: { width: number }
+  /**
+   * The wide body, while the console is grown: the pane it asks for. The shell gives the whole
+   * grid columns that hold it, inside the screen. A body with nothing more to show asks for the
+   * pane's width and only more height. Between SIZES_WIDE.least and SIZES_WIDE.most.
+   */
+  wide: { width: number; height: number }
+  /** Its glance tile's width, in grid columns. */
+  tile: 1 | 2
+}
+
+/** The bounds of `sizes.compact.width`: a narrow body, up to the console's pane. */
+export const SIZES_COMPACT = { least: 280, most: 656 } as const
+/** The bounds of `sizes.wide`: the pane itself, up to the largest grown console. */
+export const SIZES_WIDE = {
+  least: { width: 656, height: 632 },
+  most: { width: 1600, height: 1000 },
+} as const
+
+/** Problems with a manifest's `sizes`: whole pixels inside the bounds, and a tile of 1 or 2. */
+export function sizesProblems(sizes: PluginManifest['sizes']): string[] {
+  if (sizes === undefined) return []
+  // Read loosely: a manifest that skipped the types still gets the message, not a TypeError.
+  const given = sizes as {
+    compact?: { width?: unknown }
+    wide?: { width?: unknown; height?: unknown }
+    tile?: unknown
+  }
+  const problems: string[] = []
+  const whole = (v: unknown, least: number, most: number): boolean =>
+    typeof v === 'number' && Number.isInteger(v) && v >= least && v <= most
+  if (!whole(given.compact?.width, SIZES_COMPACT.least, SIZES_COMPACT.most)) {
+    problems.push(
+      `sizes.compact.width must be a whole number from ${String(SIZES_COMPACT.least)} to ${String(SIZES_COMPACT.most)}`,
+    )
+  }
+  for (const side of ['width', 'height'] as const) {
+    if (!whole(given.wide?.[side], SIZES_WIDE.least[side], SIZES_WIDE.most[side])) {
+      problems.push(
+        `sizes.wide.${side} must be a whole number from ${String(SIZES_WIDE.least[side])} to ${String(SIZES_WIDE.most[side])}`,
+      )
+    }
+  }
+  if (given.tile !== 1 && given.tile !== 2) problems.push('sizes.tile must be 1 or 2')
+  return problems
 }
 
 /**
@@ -227,6 +285,7 @@ export function defineManifest(manifest: PluginManifest): PluginManifest {
     ...usesProblems(manifest.id, manifest.uses ?? []),
     ...sceneProblems(manifest.scene),
     ...keptProblems(manifest.kept),
+    ...sizesProblems(manifest.sizes),
     ...railKeyProblems(manifest.railKey),
     ...browserHostsProblems(manifest.browserHosts ?? []),
     ...browserDrawnHostsProblems(manifest.browserDrawnHosts ?? [], manifest.browserHosts ?? []),

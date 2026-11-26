@@ -2,7 +2,7 @@
 // the door's board and the console's pane both show (section 8). Pure: from what the scene page
 // already reads (each portal's state and line, its `due` views), with the time passed in.
 import { COMPACT_STATE_TEXT } from '@silas/sdk'
-import type { Portal } from './data.ts'
+import type { Portal, PortalState } from './data.ts'
 import type { SlotData } from './slots/useSlotViews.ts'
 
 /** A `due` view's ready answer: what, its state word, and when (null without a clock time). */
@@ -26,17 +26,27 @@ export function dueOf(d: SlotData | null): Due | null {
 }
 
 /**
- * A state word as the summary counts it (#823): no word is "ready", and the setup word is "to set
- * up", since a count of "set up in the hub" reads as portals that are set up.
+ * The shared state words the summary counts, each under its name there (#823, #1072): the setup
+ * word is "to set up", since a count of "set up in the hub" reads as portals that are set up.
  */
-const countedAs = (word: string) =>
-  word === '' ? 'ready' : word === COMPACT_STATE_TEXT.needsSetup ? 'to set up' : word.toLowerCase()
+const STATES: Readonly<Record<string, string>> = {
+  [COMPACT_STATE_TEXT.needsSetup]: 'to set up',
+  [COMPACT_STATE_TEXT.offline]: 'offline',
+  [COMPACT_STATE_TEXT.failing]: 'failing',
+}
+
+/**
+ * A portal's state as the summary counts it: ready, to set up, offline, failing or off. A
+ * portal's own line word ("notes today") is not a state, so it counts as ready, as no word does;
+ * it still shows on its row and tile, and `wanting` still lists it by its tone.
+ */
+const countedAs = (state: PortalState) => (state.off ? 'off' : (STATES[state.word] ?? 'ready'))
 
 /** The portals in plain words: how many, and how many in each state, each state once. */
 export function beltSummary(belt: Portal[]): { head: string; parts: string[] } {
   const count = new Map<string, number>()
   for (const p of belt) {
-    const label = countedAs(p.state.word)
+    const label = countedAs(p.state)
     count.set(label, (count.get(label) ?? 0) + 1)
   }
   const parts = [...count].map(([label, n]) => `${String(n)} ${label}`)

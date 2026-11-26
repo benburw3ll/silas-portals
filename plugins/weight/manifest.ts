@@ -8,6 +8,7 @@ export const manifest = defineManifest({
   description:
     'Daily scale weigh-ins: current weight and its changes, the daily trend with a 7-day average, weekly averages and a logging streak.',
   apiVersion: SDK_API_VERSION,
+  sizes: { compact: { width: 380 }, wide: { width: 656, height: 760 }, tile: 1 },
   // The orb's scale and the 30-day trend (#388): plugins/weight/glance.ts builds it.
   scene: { glyph: 'scale', glance: [{ id: 'trend', label: '30-day trend', shape: 'graph' }] },
   keywords: ['weigh', 'weigh in', 'scale', 'kg', 'lb', 'lbs', 'pounds', 'kilos'],

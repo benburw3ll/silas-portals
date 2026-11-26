@@ -1,73 +1,4 @@
-/* The focus view's place (#436, focus.ts): on the stage the wrappers lay nothing out; the
-   other places lay the body out for their window below. */
-.place[data-place='stage'],
-.place[data-place='stage'] > .box,
-.place[data-place='stage'] .measure {
-  display: contents;
-}
-
-/* On the hub screen, as the portal's page (#468): the window is the screen's rectangle, and the
-   page is the hub's plate filling it (../screen.module.css, plate, with its thin bar on the
-   box), the header on top and the body scrolling under it. A body that lays nothing out for the
-   page sits in a centred column at most 720 px wide (PAGE_COLUMN in focus.ts); a frame with
-   `page="wide"` takes the page's full width. */
-.place[data-place='page'] {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.place[data-place='page'] > .box {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden auto;
-  overscroll-behavior: contain;
-}
-
-.place[data-place='page'] .measure {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 0 24px 24px;
-}
-
-.place[data-place='page'] .measure:has([data-wb-page='wide']) {
-  max-width: none;
-}
-
-/* The plate is the window: the frame inside it draws no second one. */
-.place[data-place='page'] [data-wb-family] {
-  display: block;
-  padding: 0;
-}
-
-.place[data-place='page'] [data-wb-family] > section {
-  padding: 0;
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
-}
-
-/* A body without a width of its own fills the column; one with a width keeps it, centred. */
-.place[data-place='page'] [data-wb-family] > section > div {
-  margin: 0 auto;
-}
-
-.place[data-place='page'] [data-wb-page='wide'] > section > div {
-  width: auto !important;
-}
-
-.place[data-place='page'] section > div > header {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  margin: 0 0 10px;
-  padding: 16px 0 10px;
-  background: var(--screen-surface);
-}
+/* The focus view's place (#436, focus.ts): each lays the body out for its window below. */
 
 /* Under a glance slot (#472): the window is an opaque plate (../screen.module.css) the body's own
    size, which the shell caps at the slot body's rect (at most 560 px tall), the header on top and
@@ -120,13 +51,13 @@
   background: var(--screen-surface);
 }
 
-/* In the console's pane (#699, docs/design/desktop-console.md section 8): the window is the pane's
-   rectangle over the scene page's panel, which paints the console's surface, so the wrapper paints
-   nothing (a second surface would show as a darker rectangle with a seam at the rail) and the
-   frame draws no plate of its own. The body fills the pane's width with the pane's padding and
-   scrolls inside it under one thin bar in the console's colours; the header scrolls with it, as in
-   the concept. No disc and no fade. */
-.place[data-place='pane'] {
+/* In the console's pane (#699, docs/design/desktop-console.md section 8), and in the console grown
+   round the body (ADR-0069): the window is the pane's rectangle over the scene page's panel,
+   which paints the console's surface, so the wrapper paints nothing (a second surface would show
+   as a darker rectangle with a seam at the rail) and the frame draws no plate of its own. The
+   body fills the pane's width with the pane's padding and scrolls inside it under one thin bar in
+   the console's colours; the header scrolls with it, as in the concept. No disc and no fade. */
+.place:is([data-place='pane'], [data-place='grown']) {
   position: fixed;
   inset: 0;
   display: flex;
@@ -134,15 +65,17 @@
   overflow: hidden;
 }
 
-.place[data-place='pane'] > .box {
+/* A body wider than the pane is fitted where it is (ADR-0069 decision 6): it scrolls sideways
+   inside the pane, never wider than its window, and never leaves the console. */
+.place:is([data-place='pane'], [data-place='grown']) > .box {
   height: 100vh;
-  overflow: hidden auto;
+  overflow: auto;
   overscroll-behavior: contain;
 }
 
-/* The pane's width, or a body's narrowest when it cannot be narrower: the shell hears this width
-   and moves a body wider than the pane to the outside stage (scene.rs, wider_than_pane). */
-.place[data-place='pane'] .measure {
+/* The pane's width, or the body's narrowest when it cannot be narrower: the shell hears this
+   width in logical px (shell.ts, fitWindowTo) and logs a body wider than its pane. */
+.place:is([data-place='pane'], [data-place='grown']) .measure {
   box-sizing: border-box;
   width: 100%;
   min-width: min-content;
@@ -150,7 +83,7 @@
 }
 
 /* The frame's window variables (packages/ui WidgetFrame.module.css) cleared: no plate. */
-.place[data-place='pane'] [data-wb-family] {
+.place:is([data-place='pane'], [data-place='grown']) [data-wb-family] {
   --wb-window-bg: transparent;
   --wb-window-border: transparent;
   --wb-window-shadow: none;
@@ -161,21 +94,30 @@
   padding: 0;
 }
 
-/* The body fills the pane whatever width its plugin gave the frame. */
-.place[data-place='pane'] [data-wb-family] > section > div {
+/* The body fills the pane, and the grown pane, whatever width its plugin gave the frame; kept, it
+   fills its window's whole columns (ADR-0069 decision 4). */
+.place:is([data-place='pane'], [data-place='grown'], [data-place='kept'])
+  [data-wb-family]
+  > section
+  > div {
   width: auto !important;
 }
 
 /* The concept's header line: the title, the muted subtitle beside it, the controls at the right. */
-.place[data-place='pane'] [data-wb-family] > section > div > header {
+.place:is([data-place='pane'], [data-place='grown']) [data-wb-family] > section > div > header {
   align-items: center;
   min-height: 54px;
   margin: 0 0 4px;
 }
 
 /* The titles take the line's room and no more: their size never counts in the body's narrowest
-   (the measure's min-content), so a long subtitle never makes the shell move the body. */
-.place[data-place='pane'] [data-wb-family] > section > div > header > div:first-child {
+   (the measure's min-content), so a long subtitle never makes the body scroll sideways. */
+.place:is([data-place='pane'], [data-place='grown'])
+  [data-wb-family]
+  > section
+  > div
+  > header
+  > div:first-child {
   display: flex;
   align-items: baseline;
   gap: 10px;
@@ -183,12 +125,18 @@
   contain: inline-size;
 }
 
-.place[data-place='pane'] [data-wb-family] > section > div > header h1 {
+.place:is([data-place='pane'], [data-place='grown']) [data-wb-family] > section > div > header h1 {
   flex: none;
   white-space: nowrap;
 }
 
-.place[data-place='pane'] [data-wb-family] > section > div > header h1 + p {
+.place:is([data-place='pane'], [data-place='grown'])
+  [data-wb-family]
+  > section
+  > div
+  > header
+  h1
+  + p {
   flex: 1 1 0;
   min-width: 0;
   margin: 0;
@@ -198,9 +146,10 @@
   text-overflow: ellipsis;
 }
 
-/* Kept open beside the console (#700, desktop-console.md section 9): a window of its own at the
-   body's own size, which the shell caps at 656 by 632; the console family's frame is the plate,
-   square to the window's edges, and a taller body scrolls inside it under the same thin bar. */
+/* Kept open beside the console (#700, desktop-console.md section 9): a window of its own, whole
+   grid columns wide (ADR-0069), which the body fills at its own height; the console family's
+   frame is the plate, square to the window's edges, and a taller or wider body scrolls inside it
+   under the same thin bar. */
 .place[data-place='kept'] {
   position: fixed;
   inset: 0;
@@ -218,8 +167,8 @@
 
 .place[data-place='kept'] .measure {
   box-sizing: border-box;
-  width: max-content;
-  max-width: 656px;
+  width: 100%;
+  min-width: min-content;
 }
 
 .place[data-place='kept'] [data-wb-family] {
@@ -229,31 +178,28 @@
   padding: 0;
 }
 
-/* The pane's thin bar (below), for a kept body taller than 632. */
-.place[data-place='kept'] > .box::-webkit-scrollbar {
+/* One thin bar each way, no arrows, in the console's colours (console-concept.html, .pane). */
+.place:is([data-place='pane'], [data-place='grown'], [data-place='kept'])
+  > .box::-webkit-scrollbar {
   width: 6px;
+  height: 6px;
 }
 
-.place[data-place='kept'] > .box::-webkit-scrollbar-thumb {
-  border-radius: 3px;
-  background: rgb(255 255 255 / 0.16);
-}
-
-/* One thin bar, no arrows, in the console's colours (console-concept.html, .pane). */
-.place[data-place='pane'] > .box::-webkit-scrollbar {
-  width: 6px;
-}
-
-.place[data-place='pane'] > .box::-webkit-scrollbar-track {
+.place:is([data-place='pane'], [data-place='grown'], [data-place='kept'])
+  > .box::-webkit-scrollbar-track,
+.place:is([data-place='pane'], [data-place='grown'], [data-place='kept'])
+  > .box::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-.place[data-place='pane'] > .box::-webkit-scrollbar-thumb {
+.place:is([data-place='pane'], [data-place='grown'], [data-place='kept'])
+  > .box::-webkit-scrollbar-thumb {
   border-radius: 3px;
   background: rgb(255 255 255 / 0.16);
 }
 
-.place[data-place='pane'] > .box::-webkit-scrollbar-thumb:hover {
+.place:is([data-place='pane'], [data-place='grown'], [data-place='kept'])
+  > .box::-webkit-scrollbar-thumb:hover {
   background: rgb(255 255 255 / 0.26);
 }
 

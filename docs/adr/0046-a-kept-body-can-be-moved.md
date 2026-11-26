@@ -1,6 +1,6 @@
 # 0046. A kept body can be moved, and a portal may ask for a larger one
 
-- Status: Accepted for building (2026-11-20: the owner asked for it)
+- Status: Accepted for building (2026-11-20: the owner asked for it; on 2026-11-26 [0069](0069-the-desktop-grows-as-one.md) supersedes decision 3: the grid packs around a placed body, and no body opens on the stage)
 - Date: 2026-11-20
 - Deciders: Benny (owner: asked on 2026-11-20 for a GitHub pane that stays on the desktop, is bigger than the others, is switched on in the hub and has a lock to move it); drafted by Claude from that request and the code as built
 - Amends: [0038](0038-the-console-and-pinned-bodies.md) and `docs/design/desktop-console.md` section 9 (a kept body "cannot be dragged or locked, and its size and place are never saved"); and [0039](0039-the-console-is-the-only-desktop.md) decision 2 for kept bodies only (dragging and a lock come back for them; `windows` mode stays removed)

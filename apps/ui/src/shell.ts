@@ -1,22 +1,24 @@
-// The desktop shell's side of a window (apps/desktop). A body's window is sized to its body: the
-// page measures itself and asks the shell to fit the window to it (`widget_fit`), so a body never
-// scrolls sideways. Only a kept body's window is ever unlocked and dragged (ADR-0046; ADR-0039
-// took that from every other window), and its saved place is the shell's to send to core. Outside
-// the app (dev in a browser, tests) there is no shell, and these do nothing.
+// The desktop shell's side of a window (apps/desktop). The page measures its body and tells the
+// shell (`widget_fit`): under a slot the window takes the body's size; in the console the window is
+// the pane, and a body wider than it scrolls sideways inside it (ADR-0069). Only a kept body's
+// window is ever unlocked and dragged (ADR-0046; ADR-0039 took that from every other window), and
+// its saved place is the shell's to send to core. Outside the app (dev in a browser, tests) there
+// is no shell, and these do nothing.
 import { invoke, isTauri } from '@tauri-apps/api/core'
 
 /** Dispatched on window by the shell when it shows hidden windows again, so they refetch. */
 export const SHOWN_EVENT = 'wb:shown'
 
 /**
- * Asks the shell to move this focus view onto the hub screen as the portal's page (`on`), or back
- * where it came from (#468); the shell answers with the new place (widget/focus.ts, PLACE_EVENT).
- * Whether a shell took the request: outside the app there is none, and the page moves itself.
+ * The body's Expand control (ADR-0069 decision 2): asks the shell to grow the console round this
+ * focus view (`on`), or to shrink it back. The window stays the same, never reloaded, so the body
+ * keeps its state; the shell answers with the new place (widget/focus.ts, PLACE_EVENT). Whether a
+ * shell took the request: outside the app there is none, and the page moves itself.
  */
 export function moveToPage(on: boolean): boolean {
   if (!isTauri()) return false
   invoke('widget_page', { on }).catch((err: unknown) => {
-    console.error('The shell could not move this view', err)
+    console.error('The shell could not grow or shrink the console', err)
   })
   return true
 }
@@ -61,7 +63,14 @@ export function unplaceKept(): void {
   })
 }
 
-/** Keeps the widget window the size of `el`, in CSS pixels. Returns a function that stops. */
+/**
+ * Tells the shell the size of `el` in CSS pixels, the logical pixels the shell places windows in
+ * (never the device's: the shell scales them), rounded up, whenever it changes, with the width of
+ * the viewport it was measured in, as it is (a pane at 150% is 655.33 px wide). The shell sizes
+ * the window to it or, in the console, logs a body wider than both that viewport and its pane;
+ * there the measure is the content's own narrowest width, even while it scrolls sideways.
+ * Returns a function that stops.
+ */
 export function fitWindowTo(el: HTMLElement): () => void {
   if (!isTauri()) {
     return () => {
@@ -72,11 +81,12 @@ export function fitWindowTo(el: HTMLElement): () => void {
   const fit = () => {
     const rect = el.getBoundingClientRect()
     const size = { width: Math.ceil(rect.width), height: Math.ceil(rect.height) }
-    const key = `${String(size.width)}x${String(size.height)}`
+    const viewport = document.documentElement.getBoundingClientRect().width
+    const key = `${String(size.width)}x${String(size.height)} in ${String(viewport)}`
     // Nothing rendered yet, or nothing changed.
     if (size.width === 0 || size.height === 0 || key === last) return
     last = key
-    invoke('widget_fit', size).catch((err: unknown) => {
+    invoke('widget_fit', { ...size, viewport }).catch((err: unknown) => {
       console.error('The shell could not fit this window', err)
     })
   }
