@@ -1,17 +1,33 @@
-// GitHub's body (#948; docs/design/desktop-console.md sections 3 and 4): the self-hosted runners
-// online, then the open pull requests by repository with their links, each with its number, age,
-// checks and one line of what it does, the day's merged ones folded under them, and the
-// repositories to watch folded at the foot. Colour carries state: red only for failing checks,
-// runners all offline or a look that failed; amber only for a step the owner takes; ready is
-// quiet. In the panel family on its own; the page shows it in the console family in the pane and
-// kept open, where it fills the window's width and scrolls inside it.
-import { NOT_SET_UP } from '@silas/sdk'
+// GitHub's body (#948, #1246; docs/design/desktop-console.md sections 3 and 4, v1-screens.md
+// section 9): two views, Pulls and Board, the one shown last kept under the portal's body-view
+// key, which the console's rail key also writes from its own window. Pulls: the self-hosted
+// runners online, then the open pull requests by repository with their links, each with its
+// number, age, checks and one line of what it does, the day's merged ones folded under them, and
+// the repositories to watch folded at the foot. Board: board.tsx. Colour carries state: red only
+// for failing checks, runners all offline or a look that failed; amber only for what waits on the
+// owner; ready is quiet. In the panel family on its own; the page shows it in the console family
+// in the pane and kept open, where it fills the window's width and scrolls inside it.
+import { bodyViewKey } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
-import { useAction, useConnection, useLatest, useOwner, useQuery } from '@silas/sdk/react'
-import { Button, Num, StaleBadge, WidgetFrame, WidgetKeepContext } from '@silas/ui'
-import { useContext, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useAction, useConnection, useLatest, useQuery } from '@silas/sdk/react'
 import {
+  Button,
+  Num,
+  panelId,
+  StaleBadge,
+  tabId,
+  Tabs,
+  useRememberedTab,
+  WidgetFrame,
+  WidgetKeepContext,
+} from '@silas/ui'
+import { useContext, useId, useState, type ReactNode } from 'react'
+import {
+  board,
+  boards,
+  boardsUpdated,
   refresh,
+  refreshBoards,
   RepoName,
   setSettings,
   status,
@@ -23,6 +39,29 @@ import {
   type Snapshot,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { BoardBody } from './board.tsx'
+import {
+  age,
+  BAD,
+  cap,
+  Dots,
+  ellipsis,
+  ErrorLine,
+  hairline,
+  list,
+  muted,
+  number,
+  out,
+  quiet,
+  StateLine,
+  useFormats,
+  useNow,
+  type Formats,
+} from './shared.tsx'
+
+/** The body's two views, kept under `bodyViewKey('github')`. */
+export const VIEWS = ['pulls', 'board'] as const
+export type View = (typeof VIEWS)[number]
 
 /**
  * The body's width: within the focus stage, the slot and the page's column everywhere (the
@@ -33,57 +72,15 @@ const WIDTH = 640
 const KEPT_WIDTH = 760
 /** Core looks every minute: older than this, the badge says the list is stale. */
 const STALE_AFTER_MS = 10 * 60_000
+/** Core reads the boards every quarter hour: older than three reads, they are stale. */
+const BOARDS_STALE_AFTER_MS = 45 * 60_000
 /** The most repositories the settings take (the contract's limit). */
 const MAX_REPOS = 20
-
-const number: CSSProperties = {
-  fontFamily: 'var(--wb-font-number)',
-  fontVariantNumeric: 'tabular-nums',
-}
-const cap: CSSProperties = {
-  margin: 0,
-  fontSize: 10.5,
-  fontWeight: 600,
-  letterSpacing: '0.09em',
-  textTransform: 'uppercase',
-  color: 'var(--wb-text-muted)',
-}
-const muted: CSSProperties = { margin: 0, fontSize: 12, color: 'var(--wb-text-muted)' }
-const hairline = '1px solid var(--wb-card-border)'
-const list: CSSProperties = { listStyle: 'none', margin: 0, padding: 0, minWidth: 0 }
-/** A control that sits in a line of text: no fill and no edge until it is pointed at. */
-const quiet: CSSProperties = {
-  background: 'transparent',
-  borderColor: 'transparent',
-  padding: '2px 6px',
-  fontSize: 12,
-  color: 'var(--wb-text-secondary)',
-}
-const BAD = 'var(--wb-tone-bad)'
-const WARN = 'var(--wb-tone-warn)'
-/** One line, cut with an ellipsis. */
-const ellipsis: CSSProperties = {
-  minWidth: 0,
-  overflow: 'hidden',
-  whiteSpace: 'nowrap',
-  textOverflow: 'ellipsis',
-}
-/** A link opens in the browser: the shell sends https links there. */
-const out = { target: '_blank', rel: 'noreferrer noopener' } as const
 
 const CHECKS: Record<Exclude<Checks, 'none'>, { glyph: string; label: string; color: string }> = {
   failing: { glyph: '✕', label: 'Checks failing', color: BAD },
   running: { glyph: '•', label: 'Checks running', color: 'var(--wb-text-muted)' },
   passing: { glyph: '✓', label: 'Checks passing', color: 'var(--wb-text-muted)' },
-}
-
-/** "now", "12m", "2h", "3d": the time since `at`, never below zero. */
-function age(at: string, now: number): string {
-  const min = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000))
-  if (min < 1) return 'now'
-  if (min < 60) return `${String(min)}m`
-  const h = Math.floor(min / 60)
-  return h < 24 ? `${String(h)}h` : `${String(Math.floor(h / 24))}d`
 }
 
 /** The later of two looks by `checkedAt`; on a tie the one offered last, so newer words win. */
@@ -94,83 +91,42 @@ function newer(a: Snapshot | undefined, b: Snapshot | null | undefined): Snapsho
   return t(b) >= t(a) ? b : a
 }
 
-/** The clock for the ages: once a minute. */
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setNow(Date.now())
-    }, 60_000)
-    return () => {
-      clearInterval(timer)
-    }
-  }, [])
-  return now
-}
-
-/** The owner's clock and calendar, for "Updated 16:09" and an age's full time. */
-function useFormats() {
-  const timeZone = useOwner()?.timeZone
-  return {
-    clock: new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone }),
-    full: new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone }),
-  }
-}
-type Formats = ReturnType<typeof useFormats>
-
 /** A repository's name as the body shows it: the short name when it is the token's account's. */
 const labelOf = (repo: Repo, account: string | null) =>
   account !== null && repo.name.startsWith(`${account}/`)
     ? repo.name.slice(account.length + 1)
     : repo.name
 
-/** Parts of a line with a middle dot between them: "4 open · 3 merged today". */
-function Dots({ parts }: { parts: readonly ReactNode[] }) {
-  return parts.map((part, i) => (
-    <span key={i}>
-      {i > 0 && ' · '}
-      {part}
-    </span>
-  ))
-}
-
-/** One plain line for a state: amber for a step the owner takes, red for a failure. */
-function StateLine({ tone, children }: { tone: 'warn' | 'bad'; children: ReactNode }) {
-  return (
-    <p
-      role="alert"
-      data-state={tone}
-      style={{ margin: 0, fontSize: 13, color: tone === 'bad' ? BAD : WARN }}
-    >
-      {children}
-    </p>
+/** "Updated 16:09": when a read last landed, in the owner's clock. */
+const updatedAt = (at: string | null, formats: Formats): ReactNode =>
+  at === null ? null : (
+    <>
+      Updated <Num>{formats.clock.format(Date.parse(at))}</Num>
+    </>
   )
-}
-
-/** A failure in its line: amber when the step is the owner's (not set up), else red. */
-function ErrorLine({ error }: { error: CoreError }) {
-  return <StateLine tone={error.code === NOT_SET_UP ? 'warn' : 'bad'}>{error.message}</StateLine>
-}
 
 export default function Widget() {
+  const ids = useId()
+  const [view, setView] = useRememberedTab(bodyViewKey(manifest.id), VIEWS, 'pulls')
+  const onBoard = view === 'board'
   const q = useQuery(status, {})
   const live = useLatest(updated)
   // What the owner's own refresh or save answered: the newest look until another arrives.
   const [answered, setAnswered] = useState<Snapshot | null>(null)
   const look = useAction(refresh, { invalidates: [status] })
+  // The boards are read from core's tables, not GitHub: on the Pulls view too, for the Board
+  // tab's amber mark.
+  const boardsQ = useQuery(boards, { done: true }, { refreshOn: [boardsUpdated] })
+  const lookBoards = useAction(refreshBoards, { invalidates: [boards, board] })
   const offline = useConnection() === 'offline'
   const formats = useFormats()
   const now = useNow()
   const kept = useContext(WidgetKeepContext)?.kept === true
   const data = newer(newer(q.data, live?.payload), answered)
+  const boardsData = boardsQ.data
   const parts: ReactNode[] = []
-  if (data?.checkedAt != null) {
-    parts.push(
-      <>
-        Updated <Num>{formats.clock.format(Date.parse(data.checkedAt))}</Num>
-      </>,
-    )
-  }
+  const at = onBoard ? (boardsData?.checkedAt ?? null) : (data?.checkedAt ?? null)
+  if (at !== null) parts.push(updatedAt(at, formats))
   if (data?.callsLeft != null) {
     parts.push(
       <>
@@ -178,7 +134,9 @@ export default function Widget() {
       </>,
     )
   }
-  const loading = data === undefined && q.isPending
+  const loading = onBoard
+    ? boardsData === undefined && boardsQ.isPending
+    : data === undefined && q.isPending
   // One failure line: the owner's refresh's until a later look lands, else the first read's while
   // there is nothing to show.
   const refused =
@@ -187,6 +145,17 @@ export default function Widget() {
       ? look.error
       : null
   const problem = refused ?? (data === undefined && !offline ? q.error : null)
+  // The same for the boards: the owner's Look again's failure until a later read lands.
+  const boardsRefused =
+    lookBoards.error !== null &&
+    (boardsData?.checkedAt == null || Date.parse(boardsData.checkedAt) < lookBoards.submittedAt)
+      ? lookBoards.error
+      : null
+  const lookAgain = () => {
+    if (onBoard) lookBoards.mutate({})
+    else look.mutate({}, { onSuccess: setAnswered })
+  }
+  const waits = boardsData?.boards.some((b) => b.waitsOnOwner) === true
   return (
     <WidgetFrame
       family="panel"
@@ -195,29 +164,61 @@ export default function Widget() {
       subtitle={loading ? 'Loading…' : parts.length === 0 ? undefined : <Dots parts={parts} />}
       actions={
         <>
+          <Tabs
+            items={[
+              { id: 'pulls', parts: [{ word: 'Pulls' }], label: 'Pulls' },
+              {
+                id: 'board',
+                parts: [{ word: 'Board', mark: waits }],
+                label: waits ? 'Board, waits on you' : 'Board',
+              },
+            ]}
+            tab={view}
+            onTab={setView}
+            label="View"
+            ids={ids}
+            edge={false}
+          />
           <Button
             style={quiet}
-            aria-label="Look again now"
-            title="Look again now"
-            disabled={look.isPending}
-            onClick={() => {
-              look.mutate({}, { onSuccess: setAnswered })
-            }}
+            aria-label={onBoard ? 'Read the boards again' : 'Look again now'}
+            title={onBoard ? 'Read the boards again' : 'Look again now'}
+            disabled={onBoard ? lookBoards.isPending : look.isPending}
+            onClick={lookAgain}
           >
             <span aria-hidden>↻</span>
           </Button>
           <StaleBadge
-            updatedAt={data?.checkedAt == null ? null : new Date(data.checkedAt)}
-            staleAfterMs={STALE_AFTER_MS}
+            updatedAt={at === null ? null : new Date(at)}
+            staleAfterMs={onBoard ? BOARDS_STALE_AFTER_MS : STALE_AFTER_MS}
             offline={offline}
           />
         </>
       }
     >
-      <div data-gh-body="" style={{ display: 'grid', gap: 16, minWidth: 0 }}>
-        {problem !== null && <ErrorLine error={problem} />}
-        {data !== undefined && (
-          <Body data={data} now={now} formats={formats} onSaved={setAnswered} />
+      <div role="tabpanel" id={panelId(ids, view)} aria-labelledby={tabId(ids, view)}>
+        {onBoard ? (
+          <BoardBody
+            data={boardsData}
+            error={offline ? null : boardsQ.error}
+            account={data?.account ?? null}
+            now={now}
+            formats={formats}
+            look={{
+              again: () => {
+                lookBoards.mutate({})
+              },
+              pending: lookBoards.isPending,
+              error: boardsRefused,
+            }}
+          />
+        ) : (
+          <div data-gh-body="" style={{ display: 'grid', gap: 16, minWidth: 0 }}>
+            {problem !== null && <ErrorLine error={problem} />}
+            {data !== undefined && (
+              <Body data={data} now={now} formats={formats} onSaved={setAnswered} />
+            )}
+          </div>
         )}
       </div>
     </WidgetFrame>
