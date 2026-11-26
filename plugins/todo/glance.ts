@@ -1,7 +1,7 @@
 // To-do's glance (#388): the `now` view, what is on now or next, built by the same function the
-// server's glance hook and the widget use, so the scene and the widget can't drift. Widget-safe:
-// no Node, no React.
-import type { DueGlance } from '@silas/sdk'
+// server's glance hook and the widget use, so the scene and the widget can't drift; and its own
+// `line` view (#1042), what the console's rail says for it. Widget-safe: no Node, no React.
+import type { DueGlance, LineGlance } from '@silas/sdk'
 import type { Board } from './contract.ts'
 
 /** The glance view the console's strip reads first: what is on now or next. */
@@ -44,4 +44,31 @@ export function nowGlance(
   if (board.today.closed) return { title: 'Done for today', at: null, state: NOW_STATES.closed }
   const first = board.tasks.find((t) => t.id === board.next[0])
   return { title: first?.title ?? 'Nothing left today', at: null, state: NOW_STATES.next }
+}
+
+/**
+ * The `line` view (#1042). Core's free line is the day's daily line, else "No data yet", so a list
+ * with open tasks read as empty on any day before the first task was done. This says what the
+ * `now` view says while a block runs or today's list has a next task; else the day's line (`day`,
+ * the daily summary's, which stays the day's only); else how many tasks are open, on any day or
+ * in the Backlog. Null with no task at all, which core shows as "No data yet". A title it names
+ * is one the `now` view already shows.
+ */
+export function lineGlance(
+  board: Pick<Board, 'running' | 'next' | 'tasks' | 'today'>,
+  now: Date,
+  day: string | null,
+): LineGlance | null {
+  if (board.running !== null) {
+    const on = nowGlance(board, now)
+    return { value: on.title, state: on.state, tone: 'info' }
+  }
+  const closed = board.today.closed
+  const first = closed ? undefined : board.tasks.find((t) => t.id === board.next[0])
+  if (first !== undefined) return { value: first.title, state: NOW_STATES.next, tone: 'neutral' }
+  const state = closed ? NOW_STATES.closed : ''
+  if (day !== null) return { value: day, state, tone: 'neutral' }
+  const open = board.tasks.filter((t) => t.status === 'open').length
+  if (open > 0) return { value: `${String(open)} open`, state, tone: 'neutral' }
+  return closed ? { value: 'Done for today', state, tone: 'neutral' } : null
 }

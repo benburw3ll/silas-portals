@@ -50,6 +50,7 @@ export const trainingChoices = (split: readonly string[]): string[] =>
 
 export const today = defineAction({
   name: 'meal.today',
+  label: "Show today's checklist",
   description:
     'A coach\'s meal plan: the checklist for the meal day in progress, every food on the day\'s list (in a folder or not, a folder of supplements too) and every pin due (an item on a schedule of its own, such as a medication), each done or not done, and what was trained that day. Use for "what have I eaten", "what\'s left today", "did I take my meds", "did I log the gym".',
   input: z.object({}),
@@ -78,6 +79,7 @@ export const today = defineAction({
 
 export const plan = defineAction({
   name: 'meal.plan',
+  label: 'Show the meal plan',
   description:
     'Meal plan: the whole plan. The list of foods with their amounts, each in a folder (a meal the owner made) or not; the folders in order; the training split; and the pins (items on a schedule of their own, such as medication, listed under "Pins") with their schedule.',
   input: z.object({}),
@@ -113,6 +115,7 @@ export const check = defineAction({
 
 export const editPlan = defineAction({
   name: 'meal.edit_plan',
+  label: 'Rewrite the plan from words',
   description:
     'Meal plan: Claude rewrites the plan from a plain-language edit ("swap chicken for turkey in meal 3"), for the widget\'s edit box and /plan. Silas changes the plan with meal_change_plan.',
   input: z.object({ change: z.string().min(1).max(1000).describe('The change to make') }),
@@ -204,6 +207,7 @@ export const changePlan = defineAction({
 
 export const history = defineAction({
   name: 'meal.history',
+  label: 'Show how the plan went',
   description:
     "Meal plan: adherence stats over ended days, for questions about streaks, misses, consistency and trends. Perfect days and the streak, each item's done-of-due count, the items missed most, a weekday pattern and the training days. Defaults to the last 30 ended days; at most 120. For today's checklist use meal_today.",
   input: z.object({
@@ -299,6 +303,7 @@ export const failDay = defineAction({
 
 export const failDaysRead = defineAction({
   name: 'meal.fail_days',
+  label: 'Show the fail days',
   description:
     'Meal plan: the fail days the owner counted (days marked as off the plan), over the last so many days up to the meal day in progress: how many, their dates newest first, whether today is one, and how many there are in all. Defaults to the last 7 days. Use for "how many fail days this week", "when was my last fail day", "how many fail days this month".',
   input: z.object({
@@ -328,6 +333,7 @@ export const failDaysRead = defineAction({
 
 export const ask = defineAction({
   name: 'meal.ask',
+  label: 'Answer a question about the plan',
   description:
     "Meal plan: Claude answers a question about adherence over past days, for the widget's Ask panel. Silas uses meal_history.",
   input: z.object({ question: z.string().min(1).max(1000).describe('The question, in full') }),
@@ -382,6 +388,7 @@ export type Dashboard = z.output<typeof Dashboard>
 
 export const dashboard = defineAction({
   name: 'meal.dashboard',
+  label: 'Show the meal widget',
   description: 'Everything the meal widget shows: the week grid, the split, the streak.',
   input: z.object({}),
   output: Dashboard,
@@ -437,6 +444,7 @@ export type Recent = z.output<typeof Recent>
 
 export const recent = defineAction({
   name: 'meal.recent',
+  label: 'Show the last four weeks',
   description: "The meal widget's History tab: the last four weeks, day by day, and a few stats.",
   input: z.object({}),
   output: Recent,
@@ -456,6 +464,7 @@ export const clearWeek = defineAction({
 
 export const toggle = defineAction({
   name: 'meal.toggle',
+  label: 'Tick or untick an item',
   description: 'Ticks or unticks one item on one day of the week in progress, from the widget.',
   input: z.object({ day: Day, id: z.string().min(1).max(200), done: z.boolean() }),
   output: Dashboard,
@@ -465,6 +474,7 @@ export const toggle = defineAction({
 
 export const split = defineAction({
   name: 'meal.split',
+  label: 'Switch a training split',
   description: 'Switches one training split chip, or clears them all, from the widget.',
   input: z.object({
     name: z.string().min(1).max(200).optional(),
@@ -477,6 +487,7 @@ export const split = defineAction({
 
 export const move = defineAction({
   name: 'meal.move',
+  label: 'Move a food to a folder',
   description:
     'Moves a food into a folder (its name) or out of its folder (null), from the widget; its ticks stay with it.',
   input: z.object({ id: z.string().min(1).max(200), to: z.string().min(1).max(200).nullable() }),
@@ -487,6 +498,7 @@ export const move = defineAction({
 
 export const importPdf = defineAction({
   name: 'meal.import_pdf',
+  label: 'Read a plan from a PDF',
   description: "Reads a new plan from a coach's PDF with AI, from the widget.",
   input: z.object({
     /** The PDF, base64 without a data: prefix; at most 10 MB. */

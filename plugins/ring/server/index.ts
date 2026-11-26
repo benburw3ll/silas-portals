@@ -15,6 +15,7 @@ import {
   defineJob,
   definePlugin,
   failing,
+  FREE_LINE_VIEW,
   implement,
   needsSetup,
   NotSetUpError,
@@ -43,6 +44,7 @@ import { manifest } from '../manifest.ts'
 import { automations } from './automations.ts'
 import { dailyLine } from './daily.ts'
 import { isPerson, label, localFull, localShort, short, toBase64 } from './format.ts'
+import { ringLine } from './line.ts'
 import {
   CoreRing,
   createRingApi,
@@ -354,15 +356,27 @@ export function ringPlugin(opts: RingOptions = {}) {
     await ctx.alerts.raise(connectionDown, 'server', { text })
   }
 
+  /**
+   * A read that failed. Waiting on a sign-in is the portal's state, not an outage (#1273): with no
+   * token the poll warns of nothing, and the change to signed out is logged once, by
+   * setConnection; a refused sign-in warns as it comes, not every minute after. Ring failing a
+   * signed-in read warns each time.
+   */
   async function readFailed(ctx: PluginContext, err: SourceError): Promise<void> {
+    const cur = (await readState(ctx)).connection
+    if (err.status !== 'down') {
+      failedReads = 0
+      if (err.status === 'reauth_needed' && cur.status !== err.status)
+        ctx.log.warn({ status: err.status, reason: err.message }, 'Ring read failed')
+      await setConnection(ctx, err.status, err.message)
+      return
+    }
     failedReads++
     ctx.log.warn(
       { status: err.status, reason: err.message, inARow: failedReads },
       'Ring read failed',
     )
-    const cur = (await readState(ctx)).connection
-    if (err.status === 'down' && cur.status === 'ok' && cur.since !== null && failedReads < 2)
-      return
+    if (cur.status === 'ok' && cur.since !== null && failedReads < 2) return
     await setConnection(ctx, err.status, err.message)
   }
 
@@ -761,11 +775,14 @@ export function ringPlugin(opts: RingOptions = {}) {
   return definePlugin({
     manifest,
     knows: { dailyLine },
-    // The latest still (#388), from what is stored only, as the widget captions it.
-    glance: async (viewId, ctx) =>
-      viewId === RING_STILL_VIEW
-        ? latestStill(await view(ctx), ctx.now(), ctx.owner().timeZone)
-        : null,
+    // The latest still (#388), as the widget captions it, and the rail's line (#1272, line.ts):
+    // from what is stored only.
+    glance: async (viewId, ctx) => {
+      if (viewId === RING_STILL_VIEW) {
+        return latestStill(await view(ctx), ctx.now(), ctx.owner().timeZone)
+      }
+      return viewId === FREE_LINE_VIEW ? await ringLine(ctx) : null
+    },
     // From the stored connection and token, never Ring itself (#206): the poll reads Ring every
     // minute. A home with no token needs the sign-in, whatever the last poll saw.
     status: async (ctx) => {

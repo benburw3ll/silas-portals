@@ -16,7 +16,7 @@ It is a new plugin, not a port of a v0.1 widget. It uses the Glass family.
 
 ## The widget
 
-- **The header:** "Quit That", the habits' names joined with " · ", and a chip with the longest streak ("28 days").
+- **The header:** "Quit That", the habits' names joined with " · ", and a chip with the longest streak ("28 days"), whose tooltip says what it counts; at 0 there is no chip (#1278).
 - **A row per habit:** a glyph, the name and its limit ("≤ 2 a day", "Measuring, day 3 of 7"), the last 14 days as small bars on one scale (good at or under the day's limit, bad over it, today in info, empty before the first entry and the plan), today's count and its change ("1 under", "2 over", "at the limit", a tick at a goal of 0; nothing while measuring). The bars come from `quit-that.history`.
 - **A click on a row** opens today's card under it, one at a time: the verdict, the progress bar, the plan, the last use, **I want one** (the check-in), **Graphs** and ⚙ (the settings).
 - **The last row,** "Add a habit", opens the new habit form.

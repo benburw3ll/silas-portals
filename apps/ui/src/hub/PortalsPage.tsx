@@ -66,8 +66,18 @@ export function SwitchLines(props: { restarting: boolean; error: CoreError | nul
   )
 }
 
-/** A line view's value (`line`'s payload), as the table shows it. */
-const LineValue = z.object({ value: z.string() })
+/** A line view's value and state word (`line`'s payload), as the table shows it. */
+const LineValue = z.object({ value: z.string(), state: z.string().optional() })
+
+/**
+ * What the table shows of a line: its value, or its state word where the value is the bare "--"
+ * ("No data yet"), as the console's rail says it (#1272).
+ */
+const lineShown = (line: { value: string; state?: string | undefined }): string => {
+  const bare = line.value.trim() === '' || line.value.trim() === '--'
+  const word = line.state?.trim() ?? ''
+  return bare && word !== '' ? word : line.value
+}
 
 /**
  * A value that reads as a number, a time or an id, with at most one unit word ("82.4 kg", "07:30",
@@ -102,8 +112,9 @@ const LineViews = z.object({
 /**
  * Each portal's line view's value, read as the console reads it: its own line view, or the free
  * `line` when it has none (#703), for the ones on and running with a widget, read again each
- * minute; none while the portal is not ready, whose word says why. The views are read first, so a
- * portal with its own line view is never asked for the free one (a 404).
+ * minute; its state word where the value is "--" (#1272); none while the portal is not ready,
+ * whose word says why. The views are read first, so a portal with its own line view is never
+ * asked for the free one (a 404).
  */
 function useLineValues(portals: Switch[]): Map<string, string> {
   const client = useCore()
@@ -133,7 +144,7 @@ function useLineValues(portals: Switch[]): Map<string, string> {
   ids.forEach((id, i) => {
     const answer = answers[i]?.data
     const line = LineValue.safeParse(answer?.payload)
-    if (answer?.state === 'ready' && line.success) values.set(id, line.data.value)
+    if (answer?.state === 'ready' && line.success) values.set(id, lineShown(line.data))
   })
   return values
 }

@@ -14,6 +14,7 @@ import { NudgeRows, NudgesCard } from './NudgesCard.tsx'
 const nudge = (name: string, title: string, portal: string): NudgeView => ({
   name,
   title,
+  description: 'A synthetic nudge.',
   portal,
   on: false,
   share: null,
@@ -21,6 +22,7 @@ const nudge = (name: string, title: string, portal: string): NudgeView => ({
   lockStep: true,
   voiceStep: false,
   saying: null,
+  startsAtGoal: true,
   next: null,
   nextStart: null,
 })
@@ -42,9 +44,14 @@ const SETTINGS: NudgeSettings = {
 
 /**
  * The routes the card uses, in memory; `lights` says whether the lights portal runs; `voice` adds
- * a nudge with a voice step (#495), with the say portal's switch and `echo.say`'s may.
+ * a nudge with a voice step (#495), with the say portal's switch and `echo.say`'s may; `more`
+ * adds nudges of its own.
  */
-function fakeCore(lights = true, voice?: { on: boolean; may: 'ask' | 'auto' }) {
+function fakeCore(
+  lights = true,
+  voice?: { on: boolean; may: 'ask' | 'auto' },
+  more: NudgeView[] = [],
+) {
   const nudges = [
     nudge('weight.weighIn', 'Weigh-in', 'weight'),
     {
@@ -54,6 +61,7 @@ function fakeCore(lights = true, voice?: { on: boolean; may: 'ask' | 'auto' }) {
     ...(voice === undefined
       ? []
       : [{ ...nudge('zorbulon.water', 'Water', 'zorbulon'), lockStep: false, voiceStep: true }]),
+    ...more,
   ]
   let settings = { ...SETTINGS }
   const calls: { method: string; path: string; body: unknown }[] = []
@@ -364,6 +372,62 @@ describe('the Nudges card', () => {
     expect(core.writes('/v1/actions/hue.unlockAll')).toEqual([
       { path: '/v1/actions/hue.unlockAll', body: {} },
     ])
+  })
+
+  it('points to Goals and times only for a nudge a goal’s time starts; another says what starts it (#1275)', async () => {
+    const own = (name: string, title: string, description: string): NudgeView => ({
+      ...nudge(name, title, 'zorbulon'),
+      ...{ description, lockStep: false, startsAtGoal: false },
+    })
+    const core = fakeCore(true, undefined, [
+      own('zorbulon.cue', 'Cue', 'A cue when a synthetic timer runs out.'),
+      own('zorbulon.quiet', 'Quiet', ''),
+    ])
+    render(
+      <CoreProvider client={core.client}>
+        <NudgeRows />
+      </CoreProvider>,
+    )
+    const goal = await screen.findByRole('group', { name: 'Weigh-in' })
+    expect(
+      within(goal).getByText('No time set: set it under Goals and times on its page.'),
+    ).toBeTruthy()
+    const cue = screen.getByRole('group', { name: 'Cue' })
+    expect(within(cue).getByText('A cue when a synthetic timer runs out.')).toBeTruthy()
+    expect(within(cue).queryByText(/Goals and times/)).toBeNull()
+    const quiet = screen.getByRole('group', { name: 'Quiet' })
+    expect(within(quiet).queryByText(/Goals and times|No time set/)).toBeNull()
+  })
+
+  it('reads the rooms only while a shown nudge has a lock step (#1275)', async () => {
+    const core = fakeCore(true, undefined, [
+      { ...nudge('zorbulon.cue', 'Cue', 'zorbulon'), lockStep: false, startsAtGoal: false },
+    ])
+    const roomsRead = () => core.calls.some((c) => c.path === '/v1/actions/hue.rooms')
+    // The card shows no row, and this portal's one nudge has no lock step: the lights portal
+    // runs, but no room is read.
+    render(
+      <CoreProvider client={core.client}>
+        <NudgesCard />
+        <NudgeRows portal="zorbulon" />
+      </CoreProvider>,
+    )
+    const release = await screen.findByRole('button', { name: 'Release every lock' })
+    await waitFor(() => {
+      expect(release.hasAttribute('disabled')).toBe(false)
+    })
+    expect(await screen.findByText('Last 14 days: nothing tracked')).toBeTruthy()
+    expect(roomsRead()).toBe(false)
+    cleanup()
+    // A portal's page whose nudge has a lock step reads them.
+    render(
+      <CoreProvider client={core.client}>
+        <NudgeRows portal="weight" />
+      </CoreProvider>,
+    )
+    await waitFor(() => {
+      expect(roomsRead()).toBe(true)
+    })
   })
 
   it('disables the locks, their rooms and the release while the lights portal is off', async () => {

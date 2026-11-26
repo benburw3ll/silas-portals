@@ -112,6 +112,7 @@ function fakeCore(
       const nudge = (name: string, title: string, on: boolean) => ({
         ...{ name, title, portal: 'zorbulon', on, share: null, lock, lockStep: false },
         ...{ voiceStep: false, saying: null, next: null, nextStart: null },
+        ...{ description: 'A synthetic nudge.', startsAtGoal: true },
       })
       const settings = {
         ...{ daily: 5, perPortal: 2, snoozeMinutes: 30, cueOn: false },

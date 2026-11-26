@@ -7,7 +7,9 @@ export const manifest = defineManifest({
   description: 'Keeps every photo sent to the bot, in a gallery you view, copy from and clean up.',
   apiVersion: SDK_API_VERSION,
   keywords: ['photo', 'picture', 'pic', 'gallery'],
-  scene: { glyph: 'frame' },
+  // Its own line (#1272): the day's line, else how many are kept and when the newest came, so
+  // the console's rail never calls a portal holding photos "No data yet" (server/glance.ts).
+  scene: { glyph: 'frame', glance: [{ id: 'line', label: 'At a glance', shape: 'line' }] },
   // The portal master (ADR-0025): it keeps what comes and wants nothing; deleting asks first.
   master: defineMaster({
     knows: {
