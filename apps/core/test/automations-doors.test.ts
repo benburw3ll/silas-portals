@@ -196,10 +196,15 @@ describe('an automation in GET /v1/automations (#159)', () => {
       input: { lamp: { param: 'lamp' }, level: { param: 'level' } },
     }
     const params: AutomationSpec['params'] = {
-      when: { type: 'time', label: 'Time', default: '23:30' },
-      offset: { type: 'number', label: 'Minutes from zorb (negative is before)', default: -15 },
-      lamp: { type: 'choice', label: 'Lamp', from: 'zorbulon.lamps' },
-      level: { type: 'number', label: 'Glow, 1 dim to 9 bright', default: 7 },
+      when: { type: 'time', label: 'Time', required: false, default: '23:30' },
+      offset: {
+        type: 'number',
+        label: 'Minutes from zorb (negative is before)',
+        required: false,
+        default: -15,
+      },
+      lamp: { type: 'choice', label: 'Lamp', from: 'zorbulon.lamps', required: true },
+      level: { type: 'number', label: 'Glow, 1 dim to 9 bright', required: false, default: 7 },
     }
     const spec = (trigger: AutomationSpec['trigger']): AutomationSpec => ({
       trigger,
