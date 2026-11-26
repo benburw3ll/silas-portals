@@ -3,6 +3,7 @@
 // today's trail. The glance hook reads it too, so it stays a few small queries.
 import type { PluginContext } from '@silas/sdk'
 import { MAX_DAYS_READ, type Board, type Days, type RoomList, type Settings } from '../contract.ts'
+import { boardCounts } from './counts.ts'
 import { topFinding } from './patterns.ts'
 import { roomList } from './rooms.ts'
 import { ANYWHERE, blockMinutesFor, isCarried, onToday, pickNext } from './rotation.ts'
@@ -209,6 +210,12 @@ export async function loadBoard(
       full: state.settings.dayCap !== null && work.length >= state.settings.dayCap,
     },
     finding,
+    counts: await boardCounts(ctx, {
+      today: state.today,
+      backlog: g.backlog,
+      todayList: todayList(g).length,
+      doneToday: g.done.length,
+    }),
     settings: state.settings,
   }
 }
