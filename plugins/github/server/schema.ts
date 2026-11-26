@@ -174,3 +174,34 @@ export const boardIssues = sqliteTable(
     index('github_board_issues_order').on(t.repo, t.card, t.position),
   ],
 )
+
+/** Who pressed: the owner in the body, Silas's tool, or anything else (always refused). */
+export const DOORS = ['body', 'silas', 'other'] as const
+/** The four writes (ADR-0067 decision 2). */
+export const WRITE_KINDS = ['card-lane', 'card-place', 'issue-milestone', 'issue-place'] as const
+export const OUTCOMES = ['done', 'refused', 'failed'] as const
+
+/**
+ * Every move's writes to GitHub and every refusal (ADR-0067 decision 5), kept 30 days: pruned on
+ * each move. Numbers and words from fixed lists only: never a title.
+ */
+export const writes = sqliteTable(
+  'github_writes',
+  {
+    /** A UUIDv7. */
+    id: text('id').primaryKey(),
+    at: text('at').notNull(),
+    day: text('day').notNull(),
+    door: text('door', { enum: DOORS }).notNull(),
+    kind: text('kind', { enum: WRITE_KINDS }).notNull(),
+    repo: text('repo').notNull(),
+    /** The card's or the issue's number. */
+    number: integer('number').notNull(),
+    outcome: text('outcome', { enum: OUTCOMES }).notNull(),
+    /** GitHub's HTTP status for a failed write; null otherwise. */
+    status: integer('status'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [index('github_writes_at').on(t.at)],
+)

@@ -47,10 +47,9 @@ export interface Call {
   status: number
   headers: Headers
   body: unknown
+  /** How the call treats a redirect ("follow" unless it says). */
+  redirect: string
 }
-
-/** A GET's answer from the world: a body, or a status. */
-export type Route = (path: string, w: World) => unknown
 
 function baseRoute(path: string, w: World): unknown {
   if (path === '/user') return { login: LOGIN, id: 1 }
@@ -85,7 +84,14 @@ export function fakeGitHub<W extends World>(
     const headers = new Headers(init?.headers)
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : null
     const answer = (res: Response) => {
-      calls.push({ method, path, status: res.status, headers, body })
+      calls.push({
+        method,
+        path,
+        status: res.status,
+        headers,
+        body,
+        redirect: init?.redirect ?? 'follow',
+      })
       return res
     }
     const limit = () => ({ 'x-ratelimit-remaining': String(w.left) })

@@ -46,6 +46,27 @@ A repository on two Projects is one board, on the first Project with its cards. 
 
 A milestone's issues are read only when `github.board` names it: the card's sub-issues (`/repos/{repo}/issues/{card}/sub_issues?per_page=100`, with its ETag), kept as the issues a move may name, and answered open first in the card's order, then the closed ones, at most 50, titles cut to 200.
 
+### The moves
+
+The portal's only writes to GitHub (ADR-0067), and nothing else: it never creates, closes or deletes anything, and never edits a title, a body, a label, a comment or an assignee. `server/writes.ts` is the one file that makes them, by kind; no caller hands it a path, a method or a query. It builds each request from ids it checks first (digits for numbers and REST ids, `^[A-Za-z0-9_=-]{1,200}$` for node and option ids, the contract's `RepoName` for a repository), never follows a redirect, and sends the same headers and time limit as a read. `test/write-surface.test.ts` fails when any other file of the server names a write method.
+
+| Write                | Call                                                                                                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| a card's lane        | `PATCH /users/{account}/projectsV2/{n}/items/{item}` with `{ fields: [{ id: <lane field>, value: <option> }] }`                                                          |
+| a card's place       | `POST /graphql`, one constant `updateProjectV2ItemPosition` document with the Project's and the item's node ids and `afterId`; an answer with `errors` is a failed write |
+| an issue's milestone | `PATCH /repos/{repo}/issues/{n}` with `{ milestone }` alone                                                                                                              |
+| an issue's place     | `PATCH /repos/{repo}/issues/{card}/sub_issues/priority` with `{ sub_issue_id, after_id }`, or `before_id` of the current first to put it first                           |
+
+A move, one at a time and never during a board read:
+
+1. Refuses any call that isn't the owner's press in the body or Silas's tool (`ctx.startedBy`), `not_allowed` (409).
+2. Refuses a token without the scope, in plain words: `project` for a card, `repo` for an issue (`needs_scope`, 409).
+3. Checks everything it names against the tables and refuses before any request: an unknown repository, card, issue (one `github.board` listed), milestone (an open one read for that repository) or lane (by name, any case, or id); a card in Done or a move to Done; `after` that is the thing itself or isn't in the lane the card ends up in (or under the issue's own card); `milestone` and `after` together; nothing to change.
+4. Writes: a card's lane only when it changes, then one place call when `after` is given. A place is in the whole Project's order, which a lane only groups: after a card is right after that card's item; first in a lane is right after the card before the lane's first card, or first of all. An issue: one milestone call, or one priority call.
+5. Records each write and each refusal in `github_writes`, and prunes the rows past 30 days.
+6. Reads that Project's cards again (with their ETags; an issue's card's issues too) and sends `github.boardsUpdated`.
+7. Answers one line from the stored names: "O12 now sits after O9 in Advanced.", "#1172 now sits in O27.". A failed write answers `github_failed` with what GitHub answered in plain words ("The move didn't go through: GitHub didn't let the token make this change."); a write before it that went through stays, recorded, and the board is read again.
+
 ## Actions
 
 | Action                 | Tool | What                                                                                                                                                                                                                                                            |
@@ -56,8 +77,10 @@ A milestone's issues are read only when `github.board` names it: the card's sub-
 | `github.boards`        | yes  | `{ done? }`: every board as last read, from the tables: lanes, cards in build order, whether anything waits on the owner, and `access`. The Done lane's cards only with `done`.                                                                                 |
 | `github.board`         | yes  | `{ repo, milestone?, done? }`: one board, with its open milestones. With `milestone`, that card alone and its issues, read from GitHub. An unknown repository or milestone answers `unknown_repo` or `unknown_milestone` (404).                                 |
 | `github.refreshBoards` | no   | Reads every board again now and answers them. While the token can't read boards it first asks GitHub for the token afresh. The body's "Check again".                                                                                                            |
+| `github.moveCard`      | yes  | `{ repo, card, lane?, after? }`: moves a milestone card to another lane, another place, or both (The moves). Not automatable. Its Run line names the card, the lane and the card it goes after, from the stored board.                                          |
+| `github.moveIssue`     | yes  | `{ repo, issue, milestone? \| after? }`: moves an issue to another open milestone, or to another place under its card. Not automatable.                                                                                                                         |
 
-The master lets Silas call `github.status`, `github.boards` and `github.board` without asking. It ships no wants, nudges or automations.
+The master lets Silas call `github.status`, `github.boards` and `github.board` without asking; the two moves ask (Run). It ships no wants, nudges or automations.
 
 ## Events
 
@@ -90,4 +113,5 @@ All of class `general`; the token lives only in the secret `github.token`.
 - `github_boards`: one row per board, by repository: its place, its Project's number and node id, the lane field's id, the lanes, the open milestones and the issues that wait on the owner (JSON), and why its last read failed. A board no longer on any Project goes at the next read.
 - `github_board_cards`: each card, by repository and issue number: its place across the Project, the Project item's id and node id, code, name, milestone, lane option, issues closed and in all, whether it waits and its due date. Replaced at each read.
 - `github_board_issues`: each issue read under a card with `github.board`, by repository and number: the card, GitHub's REST id, its place under the card, title, open or closed, when it opened and its milestone. A card's go when the card does.
+- `github_writes`: each move's writes and refusals (ADR-0067 decision 5), by UUIDv7: the time and the owner's day, the door (`body`, `silas` or `other`), the kind (`card-lane`, `card-place`, `issue-milestone`, `issue-place`), the repository, the card's or issue's number, the outcome (`done`, `refused`, `failed`) and GitHub's status for a failure. No title. Rows go after 30 days, pruned at each move.
 - `github_pulls`: each pull request seen, by repository and number: its checks as last seen, when it opened and merged and the owner's days for both. A row not seen open whose last change is over 30 days old goes.

@@ -76,8 +76,8 @@ export type BoardRow = typeof boardsTable.$inferSelect
 export type CardRow = typeof boardCards.$inferSelect
 export type IssueRow = typeof boardIssues.$inferSelect
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
-const plainError = (err: unknown): string =>
+export const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+export const plainError = (err: unknown): string =>
   cut(err instanceof GitHubError ? err.message : "Couldn't read GitHub's answer.", ERROR_CHARS)
 
 // --- One at a time -------------------------------------------------------------------------
@@ -128,6 +128,15 @@ export async function cardRows(ctx: PluginContext, repo: string): Promise<CardRo
     .from(boardCards)
     .where(eq(boardCards.repo, repo))
     .orderBy(asc(boardCards.position))
+}
+
+/** The issues read under a board's cards, each card's in its order. */
+export async function issueRows(ctx: PluginContext, repo: string): Promise<IssueRow[]> {
+  return await ctx.db
+    .select()
+    .from(boardIssues)
+    .where(eq(boardIssues.repo, repo))
+    .orderBy(asc(boardIssues.card), asc(boardIssues.position))
 }
 
 function toCard(c: CardRow): BoardCard {
@@ -339,6 +348,25 @@ function lanesOfField(field: StoredField | null): BoardLane[] {
   })
 }
 
+/** A Project's milestone cards in its order, at most CARD_PAGES pages. */
+async function cardsOf(
+  client: GitHubClient,
+  account: string,
+  project: number,
+  label: string,
+  lane: StoredField | null,
+): Promise<StoredCardItem[]> {
+  const cards: StoredCardItem[] = []
+  let after: string | null = null
+  for (let page = 0; page < CARD_PAGES; page++) {
+    const got = await cardPageOf(client, account, project, label, lane, after)
+    cards.push(...got.cards)
+    if (got.next === null) break
+    after = got.next
+  }
+  return cards
+}
+
 /** A Project's lanes, cards, repositories and the items that wait on the owner. */
 async function readProject(
   client: GitHubClient,
@@ -352,14 +380,7 @@ async function readProject(
   const status = single('Status')
   const lane = single(settings.laneField) ?? status
   const itemRepos = await itemReposOf(client, account, project.number)
-  const cards: StoredCardItem[] = []
-  let after: string | null = null
-  for (let page = 0; page < CARD_PAGES; page++) {
-    const got = await cardPageOf(client, account, project.number, settings.cardLabel, lane, after)
-    cards.push(...got.cards)
-    if (got.next === null) break
-    after = got.next
-  }
+  const cards = await cardsOf(client, account, project.number, settings.cardLabel, lane)
   const start = settings.waitingStatus.trim().toLowerCase()
   const options =
     start === '' || status === null
@@ -409,6 +430,38 @@ export function cardRowsOf(
       createdAt: at,
       updatedAt: at,
     }))
+}
+
+/**
+ * After a move: reads the cards of `row`'s Project again (ETags) and keeps them for each of its
+ * boards, which keep what waits on the owner as last read. The caller holds the board's turn.
+ */
+export async function rereadCards(ctx: PluginContext, http: Fetch, row: BoardRow): Promise<void> {
+  const token = await tokenOf(ctx)
+  const account = (await readStored(ctx))?.view.account ?? null
+  if (token === '' || account === null) return
+  const settings = await readSettings(ctx)
+  const client = gitHubClient(ctx, http, token, await boardCache(ctx), BOARD_CACHE)
+  const lanes = lanesOf(row)
+  const lane: StoredField | null =
+    row.laneField === null
+      ? null
+      : { id: row.laneField, name: '', type: 'single_select', options: lanes }
+  const cards = await cardsOf(client, account, row.project, settings.cardLabel, lane)
+  const boards = (await ctx.db.select().from(boardsTable)).filter((b) => b.project === row.project)
+  const writes: BatchItem<'sqlite'>[] = [storeCallsLeft(ctx, client.stats.callsLeft)]
+  for (const b of boards) {
+    const before = new Map((await cardRows(ctx, b.repo)).map((c) => [c.number, c.waitsOnOwner]))
+    const rows = cardRowsOf(ctx, b.repo, cards, [], milestonesOfRow(b)).map((c) => ({
+      ...c,
+      waitsOnOwner: before.get(c.number) ?? false,
+    }))
+    writes.push(
+      ctx.db.delete(boardCards).where(eq(boardCards.repo, b.repo)),
+      ...(rows.length === 0 ? [] : [ctx.db.insert(boardCards).values(rows)]),
+    )
+  }
+  await ctx.db.batch([...writes, ...freshWrites(ctx, client)] as Batch)
 }
 
 /** Reads every board from GitHub into the tables and sends github.boardsUpdated. */
