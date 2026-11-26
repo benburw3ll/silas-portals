@@ -63,7 +63,7 @@ The scene is the only mode (ADR-0039): core reads every home as the scene in the
 4. **A body:** a click on a portal opens the console and the portal's body in the pane, right of the rail, filling it; a tile's control does the same. The hub screen and the stage do not move. Another portal closes the open body first, and no two are ever open.
 5. **Wide bodies and the page:** a body too wide for the pane opens on the stage. "Open the full page" moves the body to the hub screen, and back returns it to the pane.
 6. **Closing:** the open/close control closes the body with the console, and no body window is left behind.
-7. **The hub screen (ADR-0031):** the hub opens on the hub screen beside the console (above it on the portrait monitor), the plain hub's pages on an opaque plate, with no taskbar button. Every page works there, and a Settings field saves. Escape, the close control or a click elsewhere leaves. The tray's "Open hub" and a second launch open the plain hub.
+7. **The hub screen (ADR-0031):** the hub opens on the hub screen beside the console (above it on the portrait monitor), the plain hub's pages on an opaque plate, with no taskbar button. Every page works there, and a Settings field saves. Escape, the close control or a click elsewhere leaves. The tray's "Open hub" and a second launch open this same hub screen on the console's monitor, never a plain hub window beside it (#1279).
 8. **The prompt** (#974): a row the console's width at its foot, under the strip.
    - It is there whenever the console is, out of Alt+Tab and the taskbar, and stays when another app takes the focus.
    - Its keys and the strip's prompt control give it the focus; its keys again give the focus back to the app you were in.

@@ -961,18 +961,43 @@ pub fn toggle_widgets(app: &AppHandle) {
     info!("widgets {}", if hidden { "hidden" } else { "shown" });
 }
 
-/// Opens the hub, or brings it forward (the tray, and a second launch). While core is down it
-/// opens on the fallback page, and is opened again with its token when core is back (core_ready).
+/// The owner's "open the hub" (the tray, and a second launch, #1279): while the scene is on and
+/// core is up, the scene's hub on the hub screen, on the console's monitor, as the console's "Open
+/// the hub" opens it (ADR-0031); one open already stays as it is. Otherwise, or when the hub
+/// screen can't open, the plain hub window (open_hub_focused).
 pub fn open_hub(app: &AppHandle) {
-    open_hub_focused(app, true);
+    use crate::owner_hub::{self, OwnerHub};
+    let app = app.clone();
+    // Not on the main thread: Tauri can deadlock building a window from there (WebView2).
+    thread::spawn(move || {
+        let core_up = state(&app).core.is_some();
+        let plain_open = app.get_webview_window(HUB).is_some() && !scene::hub_open(&app);
+        if owner_hub::choose(scene::on(&app), core_up, plain_open) == OwnerHub::Screen {
+            // Hidden by the hotkey, the hub screen would open hidden too: the desktop shows first.
+            if hidden(&app) {
+                toggle_widgets(&app);
+            }
+            if scene::hub_open(&app) {
+                return;
+            }
+            match scene::enter(&app, Some(owner_hub::PAGE), false) {
+                Ok(()) => return,
+                Err(e) => warn!("hub: the hub screen did not open ({e}); the plain hub opens"),
+            }
+        }
+        open_hub_focused(&app, true);
+    });
 }
 
-/// open_hub, without taking the focus when `focus` is false (the self-test).
+/// The plain hub window, or brings it forward: open_hub's while the scene is off or core is
+/// down, and the self-test's (without taking the focus when `focus` is false). While core is down
+/// it opens on the fallback page, and is opened again with its token when core is back
+/// (core_ready).
 pub fn open_hub_focused(app: &AppHandle, focus: bool) {
     let app = app.clone();
     // Not on the main thread: Tauri can deadlock building a window from there (WebView2).
     thread::spawn(move || {
-        // The tray's hub is the plain window: a scene one closes first (ADR-0030).
+        // One hub at a time: a scene one closes first (ADR-0030).
         if scene::hub_open(&app) {
             scene::leave(&app);
             // One that would not close lost its token (#855): never brought forward as the hub.
