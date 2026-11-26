@@ -11,13 +11,17 @@ import {
   SDK_API_VERSION,
   type PluginDef,
 } from '@silas/sdk'
+import { join } from 'node:path'
 import { pino } from 'pino'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { AutomationEngine } from '../src/automations/engine.ts'
 import { summarize } from '../src/automations/summary.ts'
+import { startCore, type RunningCore } from '../src/core.ts'
+import { openDatabase } from '../src/db/client.ts'
+import { DB_FILE } from '../src/paths.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
-import { testApp, type TestApp } from './helpers.ts'
+import { randomToken, tempHome, testApp, testConfig, type TestApp } from './helpers.ts'
 
 const rang = defineEvent({
   topic: 'zorbulon.rang',
@@ -131,6 +135,9 @@ const steps = async (engine: AutomationEngine, id: string) =>
     outcome: r.outcome,
     steps: r.actions.map((a) => `${a.name} ${a.outcome}`),
   }))
+
+/** Polls a condition, with room for a loaded PC. */
+const WAIT_FOR = { timeout: 10_000, interval: 20 }
 
 const lamp = (name: string) => ({ call: 'zorbulon.glow', input: { lamp: name } })
 
@@ -316,6 +323,67 @@ describe('a parked run (ADR-0068)', () => {
     expect(called.map((c) => c.lamp)).toEqual(['on', 'on', 'off', 'on'])
     engine.stop()
   })
+
+  it('is kept in the database file of a temp home when core stops, and carries on at the first tick after core starts again', async () => {
+    called.length = 0
+    const home = await tempHome()
+    const admin = randomToken()
+    const config = testConfig(home.home, { bootstrapToken: admin })
+    const start = () => startCore(config, { stdout: false, plugins: [zorbulon] })
+    const waits = (core: RunningCore) =>
+      core.db.sqlite.prepare('SELECT count(*) AS n FROM automation_waits').get()
+    let core: RunningCore | undefined
+    try {
+      core = await start()
+      const res = await fetch(`http://127.0.0.1:${String(core.port)}/v1/automations`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${admin}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          slug: 'stairFor',
+          title: 'Stair for a while',
+          on: true,
+          spec: {
+            trigger: { event: 'zorbulon.rang' },
+            actions: [lamp('on'), { wait: { minutes: 10 } }, lamp('off')],
+          },
+        }),
+      })
+      expect(res.status).toBe(201)
+      core.bus.publish('zorbulon.rang', { bell: 'front' }, { retain: false })
+      const parkedIn = core
+      await vi.waitFor(() => {
+        expect(waits(parkedIn)).toEqual({ n: 1 })
+      }, WAIT_FOR)
+      expect(called.map((c) => c.lamp)).toEqual(['on'])
+      await core.stop('test restart')
+      core = undefined
+
+      // Its ten minutes pass while core is down: parked eleven minutes ago, due one minute ago.
+      const file = openDatabase(join(home.home, DB_FILE))
+      try {
+        const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+        file.sqlite
+          .prepare('UPDATE automation_waits SET parked_at = ?, resume_at = ?')
+          .run(ago(11), ago(1))
+      } finally {
+        file.close()
+      }
+
+      core = await start()
+      expect(called.map((c) => c.lamp)).toEqual(['on'])
+      expect(['started', 'running']).toContain(core.scheduler.runNow('core.automations'))
+      await core.scheduler.idle()
+      const resumedIn = core
+      // The run carries on after the job's tick, in the engine's own time.
+      await vi.waitFor(() => {
+        expect(called.map((c) => c.lamp)).toEqual(['on', 'off'])
+        expect(waits(resumedIn)).toEqual({ n: 0 })
+      }, WAIT_FOR)
+    } finally {
+      await core?.stop('test done')
+      await home.cleanup()
+    }
+  }, 30_000)
 
   it('keeps its cause, so an event a resumed call sends meets the loop guard', async () => {
     const t = await app()
