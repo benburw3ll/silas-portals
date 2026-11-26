@@ -39,6 +39,7 @@ import {
   OTHER_NUDGE,
   otherGoal,
   PLAIN_NUDGE,
+  CODE_NUDGE,
   scorePortal,
 } from './lock-fixture.ts'
 
@@ -276,6 +277,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
       ['nudges.setTime', { nudge: 'zorbgoal.gone', time: '10:00' }, 'not_a_lock_nudge'],
       ['nudges.setTime', { nudge: LOCK_NUDGE, time: null }, 'invalid_input'],
       ['nudges.setTime', { nudge: LOCK_NUDGE, time: '9:00' }, 'invalid_input'],
+      ['nudges.setTime', { nudge: CODE_NUDGE, time: '10:00' }, 'bad_time'],
     ]
     for (const [name, input, error] of tries) {
       const outcome = await t.host.call(name, input, { caller: door })
@@ -414,6 +416,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
     const tries: [object, string][] = [
       [{ nudge: 'zorbgoal.gone', time: '10:00', light: '11' }, 'not_a_lock_nudge'],
       [{ nudge: PLAIN_NUDGE, time: '10:00', light: '11' }, 'not_a_lock_nudge'],
+      [{ nudge: CODE_NUDGE, time: '10:00', light: '11' }, 'bad_time'],
       [{ nudge: LOCK_NUDGE, time: '10:00', light: '99' }, 'bad_light'],
       [{ nudge: LOCK_NUDGE, time: '10:00', light: '13' }, 'bad_light'],
       [{ nudge: LOCK_NUDGE, time: '10:00', light: '12' }, 'refused'],

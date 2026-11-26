@@ -701,7 +701,6 @@ describe('delivery at any hour: the ceiling and one retry (#209, ADR-0066)', () 
     // Not 07:00: nothing waits for an hour now.
     at('2026-03-02T02:00:00.000Z')
     await alerts.tick()
-    await alerts.tick()
     expect(texts(t)).toEqual([
       'Kind b happened',
       'Kind c happened',

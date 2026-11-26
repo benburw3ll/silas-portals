@@ -15,7 +15,7 @@ import type { LockWhy } from '../src/nudges/settings.ts'
 import { nudgeKind, ruleKind } from '../src/proposals/appliers.ts'
 import { ProposalService } from '../src/proposals/service.ts'
 import { ProposalStore } from '../src/proposals/store.ts'
-import { goal, LOCK_NUDGE, OTHER_NUDGE, otherGoal } from './lock-fixture.ts'
+import { CODE_NUDGE, goal, LOCK_NUDGE, OTHER_NUDGE, otherGoal } from './lock-fixture.ts'
 import { silentLogger } from './helpers.ts'
 
 const NOW = new Date('2030-01-02T08:00:00.000Z')
@@ -104,6 +104,14 @@ describe("Silas's light-rule tools", () => {
         lights: [],
       },
       {
+        nudge: CODE_NUDGE,
+        portal: 'Example Goal',
+        goal: 'Example From Code',
+        time: null,
+        on: false,
+        lights: [],
+      },
+      {
         nudge: OTHER_NUDGE,
         portal: 'zorbother',
         goal: 'Example Other',
@@ -160,6 +168,7 @@ describe("Silas's light-rule tools", () => {
     const ok = { nudge: LOCK_NUDGE, time: '10:00', light: '11' }
     const cases: [object, string, number][] = [
       [{ ...ok, nudge: 'zorbgoal.nope' }, 'not_a_lock_nudge', 409],
+      [{ ...ok, nudge: CODE_NUDGE }, 'bad_time', 422],
       [{ ...ok, light: '99' }, 'bad_light', 409],
       [{ ...ok, light: '12' }, 'bad_light', 409],
       [{ ...ok, light: '13' }, 'refused', 409],

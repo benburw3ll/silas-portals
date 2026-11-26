@@ -23,6 +23,8 @@ const manifest = (id: string, extra: object = {}) =>
 
 export const LOCK_NUDGE = 'zorbgoal.doneBy'
 export const PLAIN_NUDGE = 'zorbgoal.plain'
+/** A lock nudge only its portal's code starts: it has no time to change. */
+export const CODE_NUDGE = 'zorbgoal.fromCode'
 
 /**
  * "Example Goal": a time want its lock nudge starts at, with old quiet hours of its own at noon,
@@ -49,6 +51,13 @@ export const goal: PluginDef = definePlugin({
           ladder: [{ kind: 'lock', afterMinutes: 0 }],
           window: 'untilDayEnd',
           quietHours: { from: '12:00', to: '13:00' },
+        },
+        {
+          name: CODE_NUDGE,
+          title: 'Example From Code',
+          description: 'test',
+          text: 'Example From Code time.',
+          ladder: [{ kind: 'lock', afterMinutes: 0 }],
         },
         {
           name: PLAIN_NUDGE,

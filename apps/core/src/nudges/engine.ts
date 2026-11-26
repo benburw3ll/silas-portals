@@ -597,7 +597,7 @@ export class NudgeEngine {
         ? dayOver
         : now.getTime() >= Date.parse(row.startedAt) + window * 60_000 ||
           heldAllDay ||
-          (row.lockOpen && dayOver)
+          (row.locks && dayOver)
     if (over) {
       await this.#end(row, 'expired', 'window', now)
       return

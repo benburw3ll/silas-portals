@@ -164,10 +164,6 @@ export class Outbox {
     return w
   }
 
-  isFolded(name: string, key: string): boolean {
-    return this.#folded.get(name)?.has(key) === true
-  }
-
   /** Moves the key into the next summary (out of waiting); answers whether anything changed. */
   fold(name: string, key: string): boolean {
     const waited = this.take(name, key) !== undefined

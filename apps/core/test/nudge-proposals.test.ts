@@ -12,7 +12,14 @@ import { ProposalService, type ProposeInput } from '../src/proposals/service.ts'
 import { ProposalStore } from '../src/proposals/store.ts'
 import { changeLine } from '../src/proposals/words.ts'
 import { stateWord } from '../src/telegram/proposals.ts'
-import { goal, LOCK_NUDGE, OTHER_NUDGE, otherGoal, PLAIN_NUDGE } from './lock-fixture.ts'
+import {
+  CODE_NUDGE,
+  goal,
+  LOCK_NUDGE,
+  OTHER_NUDGE,
+  otherGoal,
+  PLAIN_NUDGE,
+} from './lock-fixture.ts'
 import { silentLogger } from './helpers.ts'
 
 async function setup() {
@@ -120,6 +127,7 @@ describe('a nudge proposal', () => {
       ['lights', () => (t.world.rooms = null), rule],
       ['portal', () => (t.world.plugins = []), rule],
       ['lock', () => undefined, { ...rule, nudge: PLAIN_NUDGE }],
+      ['no time to change', () => undefined, { ...rule, nudge: CODE_NUDGE }],
     ]
     for (const [what, change, payload] of cases) {
       t.world.plugins = [goal]

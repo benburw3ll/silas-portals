@@ -53,6 +53,19 @@ const tidy: MasterNudge = {
   window: 60,
   ladder: [{ kind: 'lock', afterMinutes: 0 }],
 }
+/** A lock that comes 40 minutes in, inside a 60-minute window. */
+const wind: MasterNudge = {
+  name: 'zorbulon.wind',
+  title: 'Wind down',
+  description: 'A message, then a lock.',
+  text: 'Time to wind down.',
+  startAt: { want: 'tidyBy' },
+  window: 60,
+  ladder: [
+    { kind: 'message', afterMinutes: 0 },
+    { kind: 'lock', afterMinutes: 40 },
+  ],
+}
 const zorbulon = definePlugin({
   manifest: defineManifest({
     id: 'zorbulon',
@@ -65,7 +78,7 @@ const zorbulon = definePlugin({
         stretchBy: TIME.describe('Stretch by this time'),
         tidyBy: TIME.describe('Tidy by this time'),
       }),
-      nudges: [stretch, tidy],
+      nudges: [stretch, tidy, wind],
     }),
   }),
   knows: { dailyLine: () => null, met: () => metNow },
@@ -447,7 +460,7 @@ describe('starting', () => {
     expect(lights('cue')).toEqual([{ room: 'room-2', strength: 'short' }])
   })
 
-  it('a window of untilQuiet runs to the end of the day, and no lock outlives its day', async () => {
+  it('a lock ladder’s default window runs to the end of its day, and no lock outlives its day', async () => {
     at('10:00')
     const t = await setup({ values: { nudges: { 'example.noteDue': { on: true } } } })
     await tick(t)
@@ -478,6 +491,23 @@ describe('starting', () => {
       endedBy: 'window',
     })
     expect(lights('unlock')).toEqual([{ key: `zorbulon.tidy:${DAY}` }])
+  })
+
+  it('never locks after its owner day ends, even with a lock step due after midnight', async () => {
+    at('23:30')
+    const t = await setup({ values: { nudges: {} } })
+    await t.masters.update(zorbulon, {
+      wants: { tidyBy: '23:30' },
+      nudges: { 'zorbulon.wind': { on: true, lock: { on: true, room: 'room-3' } } },
+    })
+    await tick(t)
+    expect(sent(t).filter((m) => m.text.includes('wind down'))).toHaveLength(1)
+    at('00:00', '2030-01-03')
+    await tick(t)
+    expect(await row(t, 'zorbulon.wind')).toMatchObject({ outcome: 'expired', endedBy: 'window' })
+    at('00:10', '2030-01-03')
+    await tick(t)
+    expect(lights('lock')).toEqual([])
   })
 
   it('the global and the per-portal budgets hold a nudge back', async () => {
