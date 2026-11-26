@@ -214,9 +214,14 @@ describe("a held change's answer on its turn (#1200)", () => {
   })
 
   it("keeps Run on its turn, another turn's Cancel, and runs an older payload with no turn", async () => {
-    const s = await silas(script(off('den'), { text: 'Held.' }, off('hall'), { text: 'Held.' }))
+    const s = await silas(
+      script(off('den'), { text: 'Held.' }, off('hall'), { text: 'Held.' }, off('porch'), {
+        text: 'Held.',
+      }),
+    )
     const a = await s.ask('telegram', '4242', 'lights off in the den', lateBy(s))
     const b = await s.ask('telegram', '4242', 'lights off in the hall', lateBy(s))
+    const c = await s.ask('telegram', '4242', 'lights off on the porch', lateBy(s))
     const log = silentLogger()
     const run = heldHandler({ host: s.t.host, may: () => Promise.resolve('auto'), log, turns: s })
     const ctx = { chat: 4242, signal: AbortSignal.timeout(5000) }
@@ -237,13 +242,14 @@ describe("a held change's answer on its turn (#1200)", () => {
       new Map((await s.turns.list()).map((r) => [r.id, r.heldAnswer] as const))
     expect(await answers()).toEqual(
       new Map([
+        [c.turn, null],
         [b.turn, 'cancel'],
         [a.turn, 'run'],
       ]),
     )
     // A question asked before turns were kept: it runs as ever, and no row changes.
-    expect(await run(heldPayload(b.held ?? []), 'run', ctx)).toContain('✅')
-    expect((await s.turns.list()).find((r) => r.id === b.turn)?.heldAnswer).toBe('cancel')
+    expect(await run(heldPayload(c.held ?? []), 'run', ctx)).toContain('✅')
+    expect((await s.turns.list()).find((r) => r.id === c.turn)?.heldAnswer).toBeNull()
     expect((await s.turns.list({ held: 'cancel' })).map((r) => r.id)).toEqual([b.turn])
     expect(parseTurnsArgs(['--held', 'cancel'])).toMatchObject({ held: 'cancel' })
     expect(() => parseTurnsArgs(['--held', 'maybe'])).toThrow(/Usage/)
@@ -266,10 +272,21 @@ describe("a held change's answer on its turn (#1200)", () => {
       [a.turn, 'saved'],
     ])
 
-    const s2 = await silas(script(off('den'), { text: 'On the list.' }))
+    const s2 = await silas(
+      script(off('den'), { text: 'On the list.' }, off('den'), { text: 'On the list.' }),
+    )
     const c = await s2.ask('desktop', 'desk', 'lights off in the den', { plan: true })
+    // Telegram's Save and Cancel reach the plan by the question's row id (core's buttons).
+    const tg = { channel: 'telegram', chat: '4242' }
+    const d = await s2.ask('telegram', '4242', 'lights off in the den', { plan: true })
+    const signal = AbortSignal.timeout(5000)
+    const row = s2.t.db.sqlite
+      .prepare('SELECT payload FROM confirms WHERE id = ?')
+      .get(d.plan?.id ?? 0) as { payload: string }
+    await s2.plans.pressed(JSON.parse(row.payload) as unknown, tg, signal, d.plan?.id)
+    expect((await s2.turns.list({ chat: '4242' }))[0]?.heldAnswer).toBe('saved')
     expect(await s2.plans.end(chat)).toBe(true)
-    const [ended] = await s2.turns.list()
+    const ended = (await s2.turns.list({ channel: 'desktop' }))[0]
     expect(ended).toMatchObject({ id: c.turn, heldAnswer: 'plan-cancelled' })
   })
 })
@@ -291,6 +308,17 @@ describe('marks on turns that look wrong (#1201)', () => {
     expect(claimsChange("Sure. I've turned off the hall lights.")).toBe('turned-off')
     expect(claimsChange('The den lamp is now on.')).toBe('now-on')
     expect(claimsChange('Done!')).toBe('done')
+    expect(claimsChange('Okay, added milk to the list.')).toBe('added')
+    expect(claimsChange('Got it, logged two eggs.')).toBe('logged')
+    // Counts and labels that read like reports.
+    for (const read of [
+      'Set 1: 8 reps at 60 kg.',
+      'Logged today: oats and Zorbulon.',
+      'Done for today: 3 of 4 habits.',
+      'Saved $40 on groceries this week.',
+    ]) {
+      expect(claimsChange(read), read).toBeNull()
+    }
     expect(turnMarks(facts({}))).toEqual([{ kind: 'claim', detail: 'added' }])
     const alike = [
       'I can add Zorbulon to the den for you.',
@@ -328,6 +356,10 @@ describe('marks on turns that look wrong (#1201)', () => {
     )
     expect(correctionOf('no thanks', 'x', 'Done.')).toBeNull()
     expect(correctionOf('no worries', 'x', 'Done.')).toBeNull()
+    expect(correctionOf('no', 'x', 'Shall I dim it?\n\nNot on this message: the tools of A.')).toBe(
+      null,
+    )
+    expect(correctionOf('yes', 'yes', 'Shall I?')).toBeNull()
     expect(correctionOf('no', 'x', 'Shall I dim it?')).toBeNull()
     expect(correctionOf('what about the hall', 'lights off in the den', 'ok')).toBeNull()
   })
@@ -377,7 +409,9 @@ describe('marks on turns that look wrong (#1201)', () => {
   })
 
   it("links a Telegram finding to its chat's newest turn, and a late hotkey one to none", async () => {
-    const s = await silas(script({ text: 'Lights are on.' }, { text: 'Lights are on.' }))
+    const s = await silas(
+      script({ text: 'Lights are on.' }, { text: 'Lights are on.' }, { text: 'Lights are on.' }),
+    )
     const clock = s.clock
     const store = new FindingsStore({
       db: s.t.db,
@@ -388,6 +422,8 @@ describe('marks on turns that look wrong (#1201)', () => {
     })
     const tg = await s.ask('telegram', '4242', 'lights?')
     await s.ask('desktop', 'desk', 'lights?')
+    // A newer turn in another Telegram chat: the finding still links to its own chat's.
+    await s.ask('telegram', '777', 'lights?')
     clock.ms += 60_000
     const clunky = await store.add({ text: 'Clunky: Zorbulon', source: 'telegram', chat: '4242' })
     clock.ms += 10 * 60_000

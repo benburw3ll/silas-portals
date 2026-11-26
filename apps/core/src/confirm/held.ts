@@ -201,6 +201,8 @@ export function heldHandler(deps: {
   const log = deps.log.child({ component: 'confirm' })
   return async (payload, _button, { signal }) => {
     const { calls } = Payload.parse(payload)
+    // The press is the owner's answer, whatever the calls come to: kept first (#1200).
+    await answerTurn(deps.turns, payload, 'run', log)
     const lines: string[] = []
     const ran: string[] = []
     let failed = 0
@@ -235,7 +237,6 @@ export function heldHandler(deps: {
     // The owner's Run is their yes to each action that ran, once per action however many did; a
     // call that failed counts nothing.
     await deps.answered?.(ran)
-    await answerTurn(deps.turns, payload, 'run', log)
     return ['▶ Ran what was held:', ...lines].join('\n')
   }
 }
@@ -262,8 +263,8 @@ export function registerHeld(
   const log = deps.log.child({ component: 'confirm' })
   // Every kind's Cancel is kept on its turn; only the plain held kind's counts toward trust.
   const cancelled = async (payload: unknown, counts: boolean): Promise<void> => {
-    if (counts) await trust?.answered(heldActions(payload), 'cancel')
     await answerTurn(turns, payload, 'cancel', log)
+    if (counts) await trust?.answered(heldActions(payload), 'cancel')
   }
   const onCancel = (counts: boolean) =>
     turns === undefined && (trust === undefined || !counts)

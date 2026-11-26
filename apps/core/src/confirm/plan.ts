@@ -647,6 +647,8 @@ export class Plans {
     signal: AbortSignal,
   ): Promise<PlanResult[]> {
     const t0 = performance.now()
+    // The press is the owner's answer, whatever the items come to: kept first (#1200).
+    if (id !== null) await this.#settle(id, 'saved')
     const results: PlanResult[] = []
     const ran: string[] = []
     const lines: string[] = []
@@ -735,7 +737,6 @@ export class Plans {
     // The owner's Save is their yes to each action that ran, once per action (#515).
     await this.#deps.trust?.answered(ran, 'ok')
     await this.#deps.noted?.({ channel: payload.channel, chat: payload.chat }, 'saved', lines)
-    if (id !== null) await this.#settle(id, 'saved')
     return results
   }
 
@@ -773,8 +774,8 @@ export class Plans {
     if (found === undefined) throw new PlanError('unknown_plan')
     await this.#claim(id, 'cancelled')
     this.#log.info({ id }, 'a plan was cancelled')
-    await this.#ended(found.payload)
     await this.#settle(id, 'cancel')
+    await this.#ended(found.payload)
   }
 
   /**
@@ -791,8 +792,8 @@ export class Plans {
     const parsed = Payload.safeParse(payload)
     // Another chat's plan tells neither trust nor that chat's memory anything.
     if (!parsed.success || !sameChat(parsed.data, chat)) return null
-    await this.#ended(parsed.data)
     if (id !== undefined) await this.#settle(id, 'cancel')
+    await this.#ended(parsed.data)
     return { ranBefore: parsed.data.calls.some((c) => c.done === true) }
   }
 

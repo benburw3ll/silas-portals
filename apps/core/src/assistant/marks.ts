@@ -10,8 +10,12 @@
 // owner's words. Logs hold turn ids, kinds and counts.
 import { and, desc, eq, gte, inArray, isNull, type SQL } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
-import type { MARK_DONE, MARK_KINDS } from '../db/schema/core.ts';
-import { assistantMarks, assistantTurns } from '../db/schema/core.ts'
+import {
+  assistantMarks,
+  assistantTurns,
+  type MARK_DONE,
+  type MARK_KINDS,
+} from '../db/schema/core.ts'
 import type { TurnStop } from './loop.ts'
 import { RECENT_MS } from './select.ts'
 import type { TurnRow } from './turns.ts'
@@ -43,8 +47,17 @@ const VERBS =
   'added|logged|saved|set|turned (?:on|off)|switched (?:on|off)|changed|updated|moved|removed|' +
   'deleted|cancell?ed|created|scheduled|ticked(?: off)?|marked|booked|started|stopped|renamed|' +
   'cleared|paused|resumed|enabled|disabled|dimmed|locked|unlocked|sent|archived|replaced'
-/** "Added …", "I've turned off …", "I have set …", "Lights turned off". */
-const REPORTS = new RegExp(String.raw`^(?:(?:i['’]ve|i have|i)\s+(?:just\s+)?)?(${VERBS})\b`, 'i')
+/** An opener before a report: "Okay, added …", "Got it, logged …", "Sure, turned off …". */
+const OPENER = String.raw`(?:(?:ok(?:ay)?|sure|got it|alright|all right|great|yes|yep|right)\b[\s,!.:—–-]*)?`
+/** A count or a label, not a report: "Set 1: 8 reps", "Logged today: …", "Saved $40 on …". */
+const NOT_LABEL = String.raw`(?!\s*(?:\d|:|[$£€]|for today\b|today\b|at \d))`
+/** "Added …", "I've turned off …", "I have set …", "Okay, logged …". */
+const REPORTS = new RegExp(
+  String.raw`^${OPENER}(?:(?:i['’]ve|i have|i)\s+(?:just\s+)?)?(${VERBS})\b${NOT_LABEL}`,
+  'i',
+)
+/** An answer that starts "Done", but not "Done for today: 3 of 4". */
+const DONE = new RegExp(String.raw`^${OPENER}done\b${NOT_LABEL}`, 'i')
 /** "… is now on", "… are now set". */
 const NOW_IS = /\b(?:is|are)\s+now\s+(on|off|set|saved|logged|scheduled|active|paused|locked)\b/i
 /** A negation, an offer, a condition, a question word or an earlier time: not a report. */
@@ -68,7 +81,7 @@ export function claimsChange(answer: string): string | null {
   const all = sentences(answer)
   for (const [i, s] of all.entries()) {
     if (s.includes('?') || NOT_A_REPORT.test(s)) continue
-    if (i === 0 && /^done\b/i.test(s)) return 'done'
+    if (i === 0 && DONE.test(s)) return 'done'
     const m = REPORTS.exec(s)
     if (m?.[1] !== undefined) return m[1].toLowerCase().replace(/\s+/g, '-')
     const now = NOW_IS.exec(s)
@@ -79,7 +92,7 @@ export function claimsChange(answer: string): string | null {
 
 /** An answer that says something went wrong. */
 const FAILURE_WORDS =
-  /\b(?:fail(?:ed|s|ure)?|error|wrong|unable|cannot|could not|did not|was not|not (?:saved|done|changed|logged|work(?:ed|ing)?)|problem|sorry|issue)\b|n['’]t\b/i
+  /\b(?:fail(?:ed|s|ure)?|error|wrong|unable|cannot|could not|did not|was not|not (?:saved|done|changed|logged|work(?:ed|ing)?)|problem|sorry|issue)\b|\b(?:did|was|were|could|is|are|has|have)n['’]t\b/i
 
 /** What a turn's check reads: its stop, its answer as sent, what ran, held and asked. */
 export interface TurnFacts {
@@ -153,12 +166,13 @@ export function correctionOf(text: string, asked: string, answer: string | null)
   for (const [start, word] of CORRECTIONS) {
     if (!start.test(plain)) continue
     if (word === '') return null
-    if (plain === 'no' && answer?.trim().endsWith('?') === true) return null
+    // A bare no to a question, wherever core's own lines put the question in the answer.
+    if ((plain === 'no' || plain === 'nope') && /\?\W*$/m.test(answer ?? '')) return null
     return word
   }
   const before = tokens(asked)
   if (said.length === 0 || before.length === 0) return null
-  if (plain === before.join(' ')) return 'repeat'
+  if (said.length >= 3 && plain === before.join(' ')) return 'repeat'
   const a = new Set(said)
   const b = new Set(before)
   const shared = [...a].filter((w) => b.has(w)).length

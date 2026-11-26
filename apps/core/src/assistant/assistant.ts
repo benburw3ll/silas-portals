@@ -758,7 +758,10 @@ export class Assistant {
       late: opts.late !== undefined,
     }
     // The owner's "no" or near repeat marks the chat's last turn (#1201), before the daily limit.
-    await this.#markCorrection(channel, chat, text, opts.late?.sentAt ?? at, at)
+    // A turn Silas started carries core's words, not the owner's: it corrects nothing.
+    if (opts.started !== true) {
+      await this.#markCorrection(channel, chat, text, opts.late?.sentAt ?? at, at)
+    }
     const cap = settings.limits.asksPerDay
     if ((await this.#memory.asked(day)) >= cap) {
       const limited: AskResult = {
@@ -1217,10 +1220,10 @@ ${result.text}`,
     const same = (a: Plan['items'][number], b: Plan['items'][number]) =>
       a.n === b.n && a.action === b.action && JSON.stringify(a.input) === JSON.stringify(b.input)
     try {
-      if (plan === null) await this.#turns.settlePlan(waiting.id, 'plan-cancelled', this.#now())
-      else if (waiting.items.some((w) => plan.items.some((i) => same(w, i)))) {
-        await this.#turns.movePlan(waiting.id, plan.id)
-      }
+      const carried = plan !== null && waiting.items.some((w) => plan.items.some((i) => same(w, i)))
+      // A saved or cancelled plan's turns already have their answer: settling touches none.
+      if (carried) await this.#turns.movePlan(waiting.id, plan.id)
+      else await this.#turns.settlePlan(waiting.id, 'plan-cancelled', this.#now())
     } catch (err) {
       const error = err instanceof Error ? err.name : typeof err
       this.#log.warn({ plan: waiting.id, error }, "could not carry a plan's turns")

@@ -1636,7 +1636,7 @@ export class TelegramDispatch {
         // Too long for one message: no Run, and the question keeps no call a press could run.
         // Names and counts only: the inputs are the owner's.
         this.#log.info({ held: held.length, kind }, 'held calls too long to show: no Run')
-        const { id } = await confirms.question(kind, heldPayload([]))
+        const { id } = await confirms.question(kind, heldPayload([], turn))
         const buttons = confirms.buttons(kind, id, [CANCEL])
         return { text: [...lines, HELD_TOO_LONG].join('\n'), buttons }
       }
