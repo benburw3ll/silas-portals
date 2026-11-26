@@ -62,10 +62,11 @@ describe('/weight', () => {
   it('saves nothing out of range or for a word, with the range line and the usage line', async () => {
     const t = setup()
     expect(await t.run('5')).toBe('Weight must be between 50 and 700 lbs')
+    // Any number out of range, however long and whichever sign, gets the range line (#1194).
+    for (const typed of ['99999', '-5', '0', '-123.4']) {
+      expect(await t.run(typed)).toBe('Weight must be between 50 and 700 lbs')
+    }
     expect(await t.run('abc')).toBe("Send /weight and today's weigh-in in lb, like /weight 80.0.")
-    expect(await t.run('-123.4')).toBe(
-      "Send /weight and today's weigh-in in lb, like /weight 80.0.",
-    )
     expect(t.f.emitted).toEqual([])
     expect((await t.dash()).series).toEqual([])
   })
