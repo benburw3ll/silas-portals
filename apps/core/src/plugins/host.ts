@@ -614,7 +614,8 @@ export class PluginHost {
     const t0 = performance.now()
     const { caller } = opts
     const portal = caller !== undefined && PORTAL_CALLERS.has(caller.kind)
-    // Core's actions a portal names (ADR-0037) are audited for every caller, refusals included.
+    // Core's actions a portal names (ADR-0037, ADR-0068) are audited for every caller: each
+    // write and each refusal, never a read that succeeds.
     const ownersOnly = PORTAL_CORE_ACTIONS.has(this.registry.resolveAction(name))
     // The chain the call runs in, as the guard, the target and the audit row all see it. Core's
     // own call has no owner behind it, whatever chain brought it: a job's, so nothing the action
@@ -627,8 +628,8 @@ export class PluginHost {
     const outcome = await this.#call(name, input, cause === undefined ? opts : { ...opts, cause })
     if (portal || ownersOnly) {
       const writes = this.action(name)?.contract.mutates ?? false
-      if (ownersOnly || writes || !outcome.ok) {
-        // Metadata only, never the input (ADR-0026 and ADR-0037 condition 9).
+      if (writes || !outcome.ok) {
+        // Metadata only, never the input (ADR-0026, ADR-0037 condition 9, ADR-0068 condition 9).
         await this.#record({
           at: this.#now().toISOString(),
           callerKind: caller?.kind ?? 'none',

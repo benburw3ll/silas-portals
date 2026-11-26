@@ -455,7 +455,7 @@ describe('the allow-list', () => {
       }),
     })
 
-  it('is these six pairs, and grows only with an ADR', () => {
+  it('is these eleven pairs, and grows only with an ADR (ADR-0037, ADR-0068)', () => {
     expect([...PORTAL_CORE_ACTIONS].map(([n, p]) => [n, [...p]])).toEqual([
       ['nudges.setTime', ['red-light']],
       ['nudges.switchOff', ['red-light']],
@@ -463,6 +463,11 @@ describe('the allow-list', () => {
       ['nudges.setLight', ['red-light']],
       ['nudges.allowLock', ['red-light']],
       ['nudges.setBack', ['red-light']],
+      ['automations.checkOwn', ['hue']],
+      ['automations.saveOwn', ['hue']],
+      ['automations.switchOwn', ['hue']],
+      ['automations.removeOwn', ['hue']],
+      ['automations.ownFor', ['hue']],
     ])
   })
 

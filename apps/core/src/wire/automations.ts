@@ -7,6 +7,7 @@ import { ownerOf, type AlertDef, type May } from '@silas/sdk'
 import type { AlertService } from '../alerts/service.ts'
 import type { ListedLight } from '../assistant/actions.ts'
 import { AutomationEngine } from '../automations/engine.ts'
+import { AutomationOwnActions } from '../automations/own-actions.ts'
 import { QuietCheck, QuietSwitch } from '../coach/quiet.ts'
 import type { CoreBase } from '../core.ts'
 import type { Delivery } from '../events/delivery.ts'
@@ -47,6 +48,8 @@ export interface AutomationsWiring {
   nudgeDefs: AlertDef[]
   /** The owner's lock-rule actions from a portal's window (ADR-0037 decision 2). */
   ownerActions: NudgeOwnerActions
+  /** The owner's light rules from the Lights body (ADR-0068 decision 4). */
+  ownActions: AutomationOwnActions
   /** The automations engine, then the nudge engine, then the quiet check. */
   engines: (deps: {
     host: PluginHost
@@ -139,11 +142,26 @@ export function wireAutomations(
     lock,
     log,
   })
+  // The engine is made by `engines` below, after the host: read at call time.
+  let engine: AutomationEngine | undefined
+  const ownActions = new AutomationOwnActions({
+    engine: () => engine,
+    registry,
+    mayFor: (name) => deps.host().mayFor(name),
+    // The game's own actions, never in a light rule (ADR-0068 condition 3).
+    locks: async () => {
+      const s = await nudgeSettings.get()
+      return [s.lockAction, s.unlockAction, s.unlockAllAction]
+    },
+    profile: () => profile.get(),
+    log,
+  })
   return {
     nudgeSettings,
     lights,
     nudgeDefs,
     ownerActions,
+    ownActions,
     engines: ({ host, alerts, proposals }) => {
       // Automations (#109): defaults upserted and events followed once delivery starts.
       const automations = new AutomationEngine({
@@ -157,6 +175,7 @@ export function wireAutomations(
         profile: () => profile.get(),
         log,
       })
+      engine = automations
       // Nudges (#145): every lock and every nudge ships off; the job moves the switched-on ones.
       const nudges = new NudgeEngine({
         db,
