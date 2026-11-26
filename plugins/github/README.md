@@ -4,6 +4,8 @@ Watches the owner's GitHub: the self-hosted runners online and the open pull req
 
 ## Setup
 
+The portal's one token, what it may write to GitHub with it and who may press are decided in [ADR-0067](../../docs/adr/0067-the-github-portal-moves-the-owners-boards.md).
+
 1. Make a token that can only read:
    - **A fine-grained personal access token** (GitHub, Settings, Developer settings), for the repositories to watch, with these repository permissions set to **Read-only**: Pull requests, Checks, Actions, Administration (the runners) and Metadata. Without Administration the runners read as unknown, and the rest still works.
    - **Or the GitHub CLI's own token**, if `gh` is signed in on this PC: `gh auth token | cli secrets set github.token`.
