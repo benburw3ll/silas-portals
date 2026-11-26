@@ -9,6 +9,7 @@
 import type { May } from '@silas/sdk'
 import { z } from 'zod'
 import type { HeldCall } from '../assistant/loop.ts'
+import type { TurnHistory } from '../assistant/turns.ts'
 import type { TurnConfirm } from '../assistant/rule-change.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
@@ -63,13 +64,44 @@ export const visible = (s: string): string =>
 
 const Payload = z.object({
   calls: z.array(z.object({ action: z.string(), label: z.string(), input: z.unknown() })),
+  /** The turn that held them (#1200, ADR-0065); none on a question asked before it was kept. */
+  turn: z.int().optional(),
 })
 type Payload = z.output<typeof Payload>
 
 /** What the question stores: the actions, their labels and Claude's input, nothing else. */
-export const heldPayload = (calls: readonly HeldCall[]): Payload => ({
+export const heldPayload = (calls: readonly HeldCall[], turn?: number): Payload => ({
   calls: calls.map(({ action, label, input }) => ({ action, label, input })),
+  ...(turn === undefined ? {} : { turn }),
 })
+
+/** Who keeps the owner's answer on the turn that held the calls (#1200). */
+export interface HeldTurns {
+  turns: Pick<TurnHistory, 'answered'>
+  now: () => Date
+}
+
+/**
+ * Puts the owner's Run or Cancel on the turn that held the calls (#1200): a word and a time. A
+ * payload with no turn changes no row. A failure logs the error's name and never stops a Run.
+ */
+export async function answerTurn(
+  kept: HeldTurns | undefined,
+  payload: unknown,
+  answer: 'run' | 'cancel',
+  log: Logger,
+): Promise<void> {
+  const parsed = Payload.safeParse(payload)
+  const turn = parsed.success ? parsed.data.turn : undefined
+  if (kept === undefined || turn === undefined) return
+  try {
+    await kept.turns.answered(turn, answer, kept.now())
+  } catch (err) {
+    // Its name only: a database error can quote the row it was writing.
+    const error = err instanceof Error ? err.name : typeof err
+    log.warn({ turn, error }, 'could not keep the answer to held calls')
+  }
+}
 
 /** A call's input as the question shows it: JSON, with nothing invisible in it. */
 const shownInput = (input: unknown): string => visible(JSON.stringify(input ?? {}))
@@ -126,8 +158,10 @@ export async function askHeldInHub(
   held: readonly HeldCall[],
   outside: boolean,
   log: Logger | undefined,
+  /** The turn that held them (#1200). */
+  turn?: number,
 ): Promise<{ confirm: TurnConfirm } | { line: string }> {
-  const payload = heldPayload(held)
+  const payload = heldPayload(held, turn)
   const change = hubChange(payload.calls)
   if (change.length > HELD_WHOLE_CHARS) return { line: HELD_TOO_LONG }
   try {
@@ -161,10 +195,14 @@ export function heldHandler(deps: {
   log: Logger
   /** Counts the owner's Run per distinct action that ran well (#515); none without it. */
   answered?: (actions: readonly string[]) => Promise<void>
+  /** Keeps the Run on the turn that held the calls (#1200); none without it. */
+  turns?: HeldTurns
 }): ConfirmHandler {
   const log = deps.log.child({ component: 'confirm' })
   return async (payload, _button, { signal }) => {
     const { calls } = Payload.parse(payload)
+    // The press is the owner's answer, whatever the calls come to: kept first (#1200).
+    await answerTurn(deps.turns, payload, 'run', log)
     const lines: string[] = []
     const ran: string[] = []
     let failed = 0
@@ -216,36 +254,50 @@ export function registerHeld(
     may: (action: string) => Promise<May>
     log: Logger
     trust?: Pick<MayTrust, 'answered'>
+    /** Keeps each kind's Run and Cancel on the turn that held the calls (#1200). */
+    turns?: HeldTurns
   },
 ): void {
-  const { trust } = deps
+  const { trust, turns } = deps
+  const kept = turns === undefined ? {} : { turns }
+  const log = deps.log.child({ component: 'confirm' })
+  // Every kind's Cancel is kept on its turn; only the plain held kind's counts toward trust.
+  const cancelled = async (payload: unknown, counts: boolean): Promise<void> => {
+    await answerTurn(turns, payload, 'cancel', log)
+    if (counts) await trust?.answered(heldActions(payload), 'cancel')
+  }
+  const onCancel = (counts: boolean) =>
+    turns === undefined && (trust === undefined || !counts)
+      ? {}
+      : { cancelled: (payload: unknown) => cancelled(payload, counts) }
   confirms.on(
     HELD_KIND,
     heldHandler({
       host: deps.host,
       may: deps.may,
       log: deps.log,
+      ...kept,
       ...(trust === undefined ? {} : { answered: (actions) => trust.answered(actions, 'ok') }),
     }),
     RUN_OR_CANCEL,
-    trust === undefined
-      ? {}
-      : { cancelled: (payload) => trust.answered(heldActions(payload), 'cancel') },
+    onCancel(true),
   )
   confirms.on(
     OUTSIDE_KIND,
-    heldHandler({ host: deps.host, may: deps.may, log: deps.log }),
+    heldHandler({ host: deps.host, may: deps.may, log: deps.log, ...kept }),
     RUN_OR_CANCEL,
+    onCancel(false),
   )
   confirms.on(
     HUB_HELD_KIND,
-    heldHandler({ host: deps.host, may: deps.may, log: deps.log }),
+    heldHandler({ host: deps.host, may: deps.may, log: deps.log, ...kept }),
     CONFIRM_OR_CANCEL,
     {
       hub: (payload) => ({
         title: HUB_HELD_TITLE,
         change: hubChange(Payload.parse(payload).calls),
       }),
+      ...onCancel(false),
     },
   )
 }
