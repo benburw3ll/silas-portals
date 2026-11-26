@@ -53,6 +53,15 @@ export { Slider, type SliderProps } from './components/Slider.tsx'
 export { Sparkline, sparkPoints, type SparklineProps } from './components/Sparkline.tsx'
 export { formatAge, StaleBadge, type StaleBadgeProps } from './components/StaleBadge.tsx'
 export { Stat, type StatProps } from './components/Stat.tsx'
+export {
+  panelId,
+  tabId,
+  Tabs,
+  useRememberedTab,
+  type TabItem,
+  type TabPart,
+  type TabsProps,
+} from './components/Tabs.tsx'
 export { Toggle, type ToggleProps } from './components/Toggle.tsx'
 export {
   COMPACT_STATE_TEXT,
