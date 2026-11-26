@@ -115,6 +115,8 @@ An animation keeps a room's lights moving until it is stopped: `hue.startEffect 
 | `hue.startEffect` | no   | Starts an animation in a room (see "Animations"), keeping its lights' states first.                                                 |
 | `hue.stopEffect`  | no   | Stops a room's animation and, unless told not to, puts its lights back.                                                             |
 
+Its manifest `uses` core's `automations.checkOwn`, `automations.saveOwn`, `automations.switchOwn`, `automations.removeOwn` and `automations.ownFor` (ADR-0068 decision 4): the owner's light rules, saved as core automations. They are for the body alone, the three writes only on the owner's click; they ship at Auto in this portal's master, and Never stops them. Nothing in the body calls them yet.
+
 Silas's tools never call AI (#138): Silas picks the colours itself and sets them with `hue.paint`, and `hue.mood` serves the widget's mood box only. `hue.paint` turns `#rrggbb` into CIE xy (sRGB gamma, then Philips' wide-gamut D65 matrix, the inverse of the widget's) and moves a colour the light can't show to the nearest point of its gamut: the corners the bridge reports, else its gamut type (A, B or C), else Gamut C. Kelvin becomes mireds (1,000,000 / K) within the light's white range. It refuses a colour for a light that shows only whites or brightness, checks every light before changing any, skips unreachable ones and reads the result back.
 
 ## Events, jobs, command and alert
