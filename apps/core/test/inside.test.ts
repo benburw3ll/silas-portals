@@ -45,10 +45,14 @@ describe('the commands that ask it', () => {
   it('an install refuses a stage that is a two-dot folder in the install folder', () => {
     const install = join(home, 'install')
     const cwd = join(home, 'elsewhere')
-    expect(() => refuseOwnFolder(join(install, '..stage'), install, cwd)).toThrow(/overlaps it/)
-    expect(() => refuseOwnFolder(join(install, '..', 'stage'), install, cwd)).not.toThrow()
-    expect(() => refuseOwnFolder(join(home, 'stage'), install, join(install, '..x'))).toThrow(
-      /current folder is inside the install folder/,
-    )
+    expect(() => {
+      refuseOwnFolder(join(install, '..stage'), install, cwd)
+    }).toThrow(/overlaps it/)
+    expect(() => {
+      refuseOwnFolder(join(install, '..', 'stage'), install, cwd)
+    }).not.toThrow()
+    expect(() => {
+      refuseOwnFolder(join(home, 'stage'), install, join(install, '..x'))
+    }).toThrow(/current folder is inside the install folder/)
   })
 })

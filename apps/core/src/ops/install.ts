@@ -46,7 +46,7 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { isInside } from './inside.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
