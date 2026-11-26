@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { easing } from '../spring.ts'
+import { easing, LANDING } from '../spring.ts'
 import { SlotRail, type Rect } from './SlotRail.tsx'
 import { GLANCE_CHANGED } from './useSlotViews.ts'
 
@@ -260,8 +260,10 @@ describe('SlotRail moving (ADR-0069, #1269)', () => {
     )
     expect(at(1)).toEqual([10, 100, 288, 80])
     expect(slot(1)?.style.transition).toContain(`top 520ms ${easing(400)} 0ms`)
-    expect(slot(1)?.style.transition).toContain(`width 520ms ${easing(592)} 0ms`)
-    expect(slot(2)?.style.transition).toContain(`left 520ms ${easing(296)} 24ms`)
+    // A tile that narrows lands on its width, and its left with it, never going under it.
+    expect(slot(1)?.style.transition).toContain(`width 520ms ${LANDING} 0ms`)
+    expect(slot(2)?.style.transition).toContain(`left 520ms ${LANDING} 24ms`)
+    expect(slot(2)?.style.transition).toContain(`top 520ms ${easing(312)} 24ms`)
     expect(slot(3)?.style.transition).toMatch(/ 48ms/)
     expect(slot(8)?.style.transition).toMatch(/ 144ms$/)
     // No fixed tile width anywhere in the tiles' sheet.

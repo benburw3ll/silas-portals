@@ -74,6 +74,16 @@ const SAMPLES = 40
 const BUCKET = 16
 const easings = new Map<number, string>()
 
+/** The spring with no overshoot: as it is up to its place, then there (the shell's `landed`). */
+export function landed(x: number): number {
+  return Math.min(spring(x), 1)
+}
+
+/** `landed` as a CSS `linear(…)` easing: a size that shrinks rides it. */
+export const LANDING = `linear(${Array.from({ length: SAMPLES + 1 }, (_, i) =>
+  String(Math.round(landed(i / SAMPLES) * 10_000) / 10_000),
+).join(', ')})`
+
 /**
  * `eased` for a move `travel` px long as a CSS `linear(…)` easing, cached by travel: every travel
  * short enough for the whole overshoot shares one.
@@ -94,11 +104,27 @@ export function easing(travel: number): string {
 const SIDES = ['x', 'y', 'width', 'height'] as const
 const PROPS = { x: 'left', y: 'top', width: 'width', height: 'height' } as const
 
-/** A block's transitions from `from` to `to`: each side with its own easing and the block's delay. */
+/** Whether a size grows (or stays, or was never drawn): it may go past its place. */
+const grows = (a: number, b: number) => !Number.isFinite(a) || b >= a
+
+/**
+ * A block's transitions from `from` to `to`: each side with its own easing and the block's delay.
+ * A width or height that shrinks lands without going past its place (`LANDING`), and so does
+ * the left or top beside it: a surface never shrinks below its own least size (ADR-0069,
+ * decision 5), and the edge that stays (the console's foot as it sinks) stays, as the shell's
+ * `between` moves its windows.
+ */
 export function transitions(from: Box, to: Box, motion: BlockMotion): string {
+  const past = {
+    x: grows(from.width, to.width),
+    width: grows(from.width, to.width),
+    y: grows(from.height, to.height),
+    height: grows(from.height, to.height),
+  }
   return SIDES.map((side) => {
     const travel = Number.isFinite(from[side]) ? to[side] - from[side] : 0
-    return `${PROPS[side]} ${String(motion.ms)}ms ${easing(travel)} ${String(motion.delay)}ms`
+    const curve = past[side] ? easing(travel) : LANDING
+    return `${PROPS[side]} ${String(motion.ms)}ms ${curve} ${String(motion.delay)}ms`
   }).join(', ')
 }
 

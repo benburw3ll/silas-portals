@@ -2,7 +2,16 @@
 // The desktop's spring (ADR-0069 decision 5): the same pinned samples as the shell's copy, the
 // overshoot held to 6 px whatever the travel, and the CSS that carries it to each block.
 import { describe, expect, it } from 'vitest'
-import { eased, easing, moveBlock, MOST_PAST, spring, transitions } from './spring.ts'
+import {
+  eased,
+  easing,
+  landed,
+  LANDING,
+  moveBlock,
+  MOST_PAST,
+  spring,
+  transitions,
+} from './spring.ts'
 
 const round = (n: number) => Math.round(n * 10_000) / 10_000
 
@@ -63,6 +72,32 @@ describe('the spring (ADR-0069)', () => {
     expect(parts[1]).toContain(easing(300))
     expect(parts[2]).toContain(easing(296))
     expect(parts[0]).toContain(easing(0))
+  })
+
+  it('lands a shrink without going under its end, its foot where it was, as the shell does', () => {
+    // The grown pane sinking back to the pane, as on Shrink (the shell pins the same sample).
+    const grown = { x: 248, y: 516, width: 951, height: 799 }
+    const pane = { x: 248, y: 684, width: 655, height: 631 }
+    for (let i = 0; i <= 10_000; i++) {
+      const p = landed(i / 10_000)
+      const width = grown.width + (pane.width - grown.width) * p
+      const y = grown.y + (pane.y - grown.y) * p
+      const height = grown.height + (pane.height - grown.height) * p
+      expect(width).toBeGreaterThanOrEqual(655)
+      expect(height).toBeGreaterThanOrEqual(631)
+      expect(y + height).toBeCloseTo(1315, 9)
+    }
+    expect(landed(0.55)).toBe(1)
+    expect(landed(0.25)).toBe(spring(0.25))
+    const points = LANDING.slice('linear('.length, -1).split(', ').map(Number)
+    expect(points).toHaveLength(41)
+    expect(Math.max(...points)).toBe(1)
+    // Shrinking, the size and the place beside it land; growing back, both may go past.
+    const sinks = transitions(grown, pane, { ms: 520, delay: 0 }).split(/, (?=[a-z]+ \d)/)
+    expect(sinks.map((p) => p.includes(LANDING))).toEqual([true, true, true, true])
+    const rises = transitions(pane, grown, { ms: 520, delay: 0 }).split(/, (?=[a-z]+ \d)/)
+    expect(rises[1]).toContain(easing(-168))
+    expect(rises[3]).toContain(easing(168))
   })
 
   it('moves an element from where it is drawn, or puts it there at once', () => {

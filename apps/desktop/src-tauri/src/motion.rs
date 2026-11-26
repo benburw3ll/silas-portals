@@ -66,24 +66,40 @@ pub fn eased(x: f64, travel: f64) -> f64 {
     1.0 + (p - 1.0) * k
 }
 
+/// The spring with no overshoot: as it is up to its place, then there. A size that shrinks rides
+/// it, so it never goes under the smaller of its start and its end.
+pub fn landed(x: f64) -> f64 {
+    spring(x).min(1.0)
+}
+
 /// Where a rect moving from `from` to `to` is at `x`: its x, y, width and height each eased by
-/// its own travel, as the page animates those four numbers. `from` at or before the start, `to`
-/// at or after the end; the width and height are never negative.
+/// its own travel, as the page animates those four numbers. A width or height that shrinks lands
+/// on its place without going past it (`landed`), and so does the x or y beside it, so a surface
+/// never shrinks below its own least size (ADR-0069, decision 5) and the edge that stays (the
+/// console's foot as it sinks) stays. `from` at or before the start, `to` at or after the end;
+/// a size is never under the smaller of its start and its end, nor negative.
 pub fn between(from: &LRect, to: &LRect, x: f64) -> LRect {
-    let at = |a: f64, b: f64| {
+    let at = |a: f64, b: f64, past: bool| {
         if x.is_nan() || x <= 0.0 {
             a
         } else if x >= 1.0 {
             b
-        } else {
+        } else if past {
             a + (b - a) * eased(x, b - a)
+        } else {
+            a + (b - a) * landed(x)
         }
     };
+    let (wider, taller) = (to.width >= from.width, to.height >= from.height);
     LRect {
-        x: at(from.x, to.x),
-        y: at(from.y, to.y),
-        width: at(from.width, to.width).max(0.0),
-        height: at(from.height, to.height).max(0.0),
+        x: at(from.x, to.x, wider),
+        y: at(from.y, to.y, taller),
+        width: at(from.width, to.width, wider)
+            .max(from.width.min(to.width))
+            .max(0.0),
+        height: at(from.height, to.height, taller)
+            .max(from.height.min(to.height))
+            .max(0.0),
     }
 }
 
@@ -186,16 +202,55 @@ mod tests {
         assert_eq!(between(&from, &to, 1.0), to);
         assert_eq!(between(&from, &to, 1.5), to);
         let peak = between(&from, &to, 0.55);
-        // x travels 632 px: 6 px past at most; y travels 40 up: 5.43% of it past.
-        assert!(peak.x > to.x && peak.x <= to.x + 6.0 + 1e-9, "{peak:?}");
+        // y travels 40 up at the same height: 5.43% of it past.
         let up = to.y - peak.y;
         assert!(up > 0.0 && up <= 40.0 * PEAK + 1e-9, "{peak:?}");
-        // The width shrinks to nothing and would go past it: it stops at 0.
+        // The width shrinks to nothing: it lands at 0 and never past, and the x beside it too.
         assert_eq!(peak.width, 0.0);
+        assert_eq!(peak.x, to.x);
         assert_eq!(peak.height, 80.0);
+        // At the same width, x travels 632 px: 6 px past at most.
+        let same = LRect { width: 288.0, ..to };
+        let peak = between(&from, &same, 0.55);
+        assert!(peak.x > to.x && peak.x <= to.x + 6.0 + 1e-9, "{peak:?}");
         // A quarter of the way through the time it is already most of the way.
         let early = between(&from, &to, 0.25);
         assert!(early.x > from.x + 0.7 * 632.0 && early.x < to.x);
+    }
+
+    #[test]
+    fn a_shrink_never_goes_under_its_end_and_its_foot_stays_while_a_grow_overshoots() {
+        // The grown pane sinking back to the pane, as on Shrink (the page pins the same sample).
+        let grown = LRect {
+            x: 248.0,
+            y: 516.0,
+            width: 951.0,
+            height: 799.0,
+        };
+        let pane = LRect {
+            x: 248.0,
+            y: 684.0,
+            width: 655.0,
+            height: 631.0,
+        };
+        for x in samples() {
+            let r = between(&grown, &pane, x);
+            assert!(r.width >= 655.0 && r.height >= 631.0, "{x}: {r:?}");
+            assert!((r.y + r.height - 1315.0).abs() < 1e-9, "{x}: {r:?}");
+        }
+        // Growing, it still goes past its place, by 6 px at most, its foot where it was.
+        let most = samples()
+            .map(|x| between(&pane, &grown, x))
+            .fold(0.0, |m: f64, r| {
+                assert!((r.y + r.height - 1315.0).abs() < 1e-9, "{r:?}");
+                m.max(r.height)
+            });
+        assert!(
+            most > 799.0 + 5.0 && most <= 799.0 + OVERSHOOT_PX + 1e-9,
+            "{most}"
+        );
+        assert_eq!(landed(0.55), 1.0);
+        assert_eq!(landed(0.25), spring(0.25));
     }
 
     #[test]
