@@ -1,6 +1,6 @@
 # 0031. The hub screen: the hub opens on its own surface beside the gate
 
-- Status: Accepted (2026-11-14, from the owner's testing-week finding; supersedes decision 3 of [0030](0030-the-desktop-scene.md) and narrows its decisions 6 and 8; in the `board` layout mode, and in `scene` mode when the owner sets `scene.entry` to `window`, decision 2 is replaced by the large hub window of [0035](0035-the-desktop-board.md), Proposed 2026-11-16, since Rejected)
+- Status: Accepted (2026-11-14, from the owner's testing-week finding; supersedes decision 3 of [0030](0030-the-desktop-scene.md) and narrows its decisions 6 and 8; in the `board` layout mode, and in `scene` mode when the owner sets `scene.entry` to `window`, decision 2 is replaced by the large hub window of [0035](0035-the-desktop-board.md), Proposed 2026-11-16, since Rejected; on 2026-11-26 [0069](0069-the-desktop-grows-as-one.md) ends the hub screen's use as a portal's page, and it stays the hub's own surface)
 - Date: 2026-11-14
 - Deciders: Benny (owner: the hub gets its own large surface, and a portal's page pops out onto it); the placement and the window model drafted by Claude from the code as built
 

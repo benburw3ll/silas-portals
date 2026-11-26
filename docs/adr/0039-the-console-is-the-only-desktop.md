@@ -1,6 +1,6 @@
 # 0039. The console is the only desktop
 
-- Status: Accepted (2026-11-19: the owner's decision)
+- Status: Accepted (2026-11-19: the owner's decision; on 2026-11-26 [0069](0069-the-desktop-grows-as-one.md) changes decision 4's focus places to `pane`, `grown` and `kept`)
 - Date: 2026-11-19
 - Deciders: Benny (owner: asked on 2026-11-19, after installing the console build, for the old looks and the widget windows to be removed); drafted by Claude from that request and the code as built
 - Supersedes: [0010](0010-shell-spike-results.md) as the owner-facing mode (one window per widget), and the `windows` default and the `door` and `classic` styles of [0030](0030-the-desktop-scene.md)

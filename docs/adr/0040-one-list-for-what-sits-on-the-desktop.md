@@ -1,6 +1,6 @@
 # 0040. One list for what sits on the desktop
 
-- Status: Accepted for building (2026-11-19)
+- Status: Accepted for building (2026-11-19; on 2026-11-26 [0069](0069-the-desktop-grows-as-one.md) replaces the rows of three and the four-row cap with one packed grid)
 - Date: 2026-11-19
 - Deciders: Benny (owner: asked for fuller views on the desktop and for the slot menu to be rethought); drafted by Claude from that request, the code as built and [0039](0039-the-console-is-the-only-desktop.md)
 - Amends: [0032](0032-a-slot-runs-a-portals-card.md) (the slot count and empty slots go) and [0038](0038-the-console-and-pinned-bodies.md), decision 6 (six kept, the hidden tile, the order)
