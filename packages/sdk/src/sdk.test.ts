@@ -10,6 +10,7 @@ import {
   namedEventProblems,
   ownerOf,
   SDK_API_VERSION,
+  sizesProblems,
 } from './index.ts'
 
 const action = (name: string) =>
@@ -138,5 +139,40 @@ describe('browserDrawnHosts (ADR-0052)', () => {
       })
     expect(manifest(['shop.example.com']).browserDrawnHosts).toEqual(['shop.example.com'])
     expect(() => manifest(['other.example.com'])).toThrow(/browserDrawnHosts/)
+  })
+})
+
+describe('sizes (ADR-0069)', () => {
+  const fine = { compact: { width: 360 }, wide: { width: 656, height: 760 }, tile: 1 } as const
+
+  it('takes a compact width, a wide pane and a tile of 1 or 2', () => {
+    expect(sizesProblems(undefined)).toEqual([])
+    expect(sizesProblems(fine)).toEqual([])
+    expect(sizesProblems({ ...fine, wide: { width: 1600, height: 1000 }, tile: 2 })).toEqual([])
+  })
+
+  it('names the field that is out of bounds', () => {
+    expect(sizesProblems({ ...fine, compact: { width: 657 } })).toEqual([
+      expect.stringContaining('sizes.compact.width'),
+    ])
+    expect(sizesProblems({ ...fine, wide: { width: 640, height: 1001 } })).toEqual([
+      expect.stringContaining('sizes.wide.width'),
+      expect.stringContaining('sizes.wide.height'),
+    ])
+    expect(sizesProblems({ ...fine, tile: 3 as 1 })).toEqual(['sizes.tile must be 1 or 2'])
+    expect(sizesProblems({ tile: 1 } as never)).toHaveLength(3)
+  })
+
+  it('stops a manifest whose sizes are wrong', () => {
+    expect(() =>
+      defineManifest({
+        id: 'zorb',
+        name: 'Zorb',
+        version: '0.1.0',
+        description: 'x',
+        apiVersion: SDK_API_VERSION,
+        sizes: { ...fine, compact: { width: 12.5 } },
+      }),
+    ).toThrow(/sizes\.compact\.width/)
   })
 })
