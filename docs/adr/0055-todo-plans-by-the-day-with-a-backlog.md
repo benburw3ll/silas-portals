@@ -1,6 +1,6 @@
 # 0055. To-do plans by the day, with a Backlog
 
-- Status: Accepted
+- Status: Accepted; amended in part by [0075](0075-a-photos-list-is-loose.md) (point 8: where rooms are set up and shown)
 - Date: 2026-11-22
 - Deciders: Benny (owner), drafted by Claude
 

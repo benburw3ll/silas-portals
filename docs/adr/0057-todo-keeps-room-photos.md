@@ -1,6 +1,6 @@
 # 0057. A room's photo is kept with its room, and its list is worked out by talking
 
-- Status: Accepted
+- Status: Accepted; amended in part by [0075](0075-a-photos-list-is-loose.md) (decisions 2 to 6: the widget's photo step)
 - Date: 2026-11-22
 - Deciders: Benny (owner: asked for a room's photo to become a list worked out with Silas, kept and mapped to its room); the calls below were made by Claude while building #1099 and are named in its pull request
 - Extends: [0055](0055-todo-plans-by-the-day-with-a-backlog.md) (point 8, rooms). Changes a promise: To-do's "the photo is never kept".
