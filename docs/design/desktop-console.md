@@ -140,13 +140,14 @@ Left to right: the mark (a violet diamond and the assistant's name in capitals),
 | All clear, closed  | The tiles and the strip: `ALL CLEAR`, the next due item if any, the clock. The rest of the desktop is the owner's.                                          |
 | Something overdue  | The chip red with its count, the ticker with the portal, its words and the time since. The tiles and kept bodies do not move.                               |
 | Waits on the owner | The chip amber with its count; the row of each such portal carries its state word in amber.                                                                 |
+| A tile in trouble  | Its border glows softly in its tone until its portal is opened, or its tone is good or neutral again (section 18).                                          |
 | Open, no body      | The rail and the summary in the pane.                                                                                                                       |
 | A body in the pane | The portal's body in the rectangle, in its compact layout, its row selected.                                                                                |
 | Grown              | The console taller and wider around the body, which is in its wide layout. Tiles and kept bodies are packed around it, or left out until it shrinks.        |
 | Kept               | The body as a block of the grid, back after a shell or core restart.                                                                                        |
 | Core offline       | `OFFLINE` on the chip, every row "Offline", tiles as `desktop-scene.md` section 8 says, the hub's fallback reachable, kept bodies close until core is back. |
 | Empty home         | The strip with `ALL CLEAR`, an empty rail that says how to switch a portal on, the hub reachable.                                                           |
-| Reduced motion     | No pulse, and nothing slides: the console and every block are at their end places at once (section 18). Every state readable.                               |
+| Reduced motion     | No pulse, no breathing and nothing slides: the console and every block are at their end places at once (section 18). Every state readable.                  |
 
 ## 11. Plain where it matters
 
@@ -324,6 +325,7 @@ The owner, 2026-11-26: expanding a portal should make the whole desktop grow wit
 - **The region** of the scene window is the box around the start and the end while anything moves, and the end's rectangles after.
 - **Reduced motion** (Windows' animation setting; `prefers-reduced-motion` in the page): nothing slides. The console and every block are at the same end places at once. The red chip's pulse stops as before (section 6).
 - **A tile says when something happened.** When what a tile shows changes after its first paint, a 2 px arc of light goes once round its border in 1.4 s, in the tile's tone colour when its tone is good, warn or bad and the accent otherwise, then the border is as before. A value that ticks by itself never lights it (a `due` view's countdown, clock words such as "4 days ago"), nor does a load, core coming back, or a second change within 20 s. A card tile, whose own window covers the tile, has no cue. Under reduced motion nothing travels: the border holds the colour for the same time and fades back.
+- **A tile in trouble keeps a glow** (#1299; the owner chose both: one arc on any change, and a glow so trouble cannot be missed). From the moment a tile turns warn or bad after the page's first paint, the same ring glows softly in its tone, breathing about every 3 s, low in contrast and on the border alone, so the tile's size never changes. A tile already warn or bad at the first paint glows too, with no arc. The arc and the glow never run together: the arc goes round first, then the glow. Opening the tile's portal in the pane clears it; while its tone stays warn or bad it stays clear until what the tile shows changes again, by the arc's rule. A tone back at good or neutral ends it by itself, and core going and coming back changes nothing. A card tile and a neutral tile never glow. Under reduced motion the ring holds the tone at one strength, with no breathing. What a tile has seen is kept in the page's memory only, so a reload starts over; nothing is sent, stored, said or lit anywhere else.
 - **Nothing else moves.** A hover and a selection stay instant; the spring is only for a change of place or size.
 
 | Move                     | What the owner sees                                                                                                                                                         | Under reduced motion                                     |
