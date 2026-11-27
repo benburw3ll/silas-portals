@@ -46,7 +46,7 @@ One body from its own width (340 px, as a kept body) to the console's 656 px pan
 - `red-light.updated` (retained), sent when a run is recorded or a light turns red or back: `{ at }`, for the widget. No named events: nothing happens in it that another portal would wait for.
 - Glance `line` (the portal's own; the same words go to the frame's `compact`): "Red light · 12 min" (tone `bad`: a red light is a goal overdue) while a light is red, "Overdue" (tone `neutral`) while a goal is overdue with no light held, else the last 7 days' three counts, all three always, "2 dodged · 1 late · 1 failed", or "Nothing came due" when no run ended in them, each with the muted state text "last 7 days" (tone `neutral`). On a console tile it is a sentence-length line: the counts on the first line, the period on the second.
 - Glance `next` (shape `due`, #701): while a light is red, what is red ("Example Lamp is red", "2 lights are red", or "A light is red" when the lights portal can't say), since when, and "Red"; no item otherwise. A rule's next deadline isn't offered: core gives a portal's server no read of its nudges' times.
-- Daily line: "Red lights: 2 dodged, 1 late, 0 failed, red for 14 min." when a light was red that day, else "Red lights: 2 dodged, 0 late, 0 failed."; nothing for a day with no runs. Past days' stored lines keep their older words.
+- Daily line: "Red lights: 2 dodged, 1 late, 0 failed, red for 14 min." when a light was red that day, else "Red lights: 2 dodged, 0 late, 0 failed."; nothing for a day with none of the three (no runs, or only open and unlit ones). Past days' stored lines keep their older words.
 
 ## Data
 

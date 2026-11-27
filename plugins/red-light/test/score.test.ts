@@ -2,7 +2,15 @@
 // the newest runs, the middle late time and the one way a time red is written.
 import { describe, expect, it } from 'vitest'
 import { redTime } from '../line.ts'
-import { addDays, markOf, median, recentOf, rollingOf, type Run } from '../server/score.ts'
+import {
+  addDays,
+  dailyLineOf,
+  markOf,
+  median,
+  recentOf,
+  rollingOf,
+  type Run,
+} from '../server/score.ts'
 
 const TODAY = '2026-11-19'
 /** A day before noon today: a run with no end that started earlier is lost. */
@@ -82,6 +90,14 @@ describe('the red-light score', () => {
     expect(median([])).toBeNull()
     expect(median([300, 60, 900])).toBe(300)
     expect(median([60, 121])).toBe(91)
+  })
+
+  it('writes no daily line for a day with only open or unlit runs', () => {
+    const open = run(TODAY, null, { startedAt: `${TODAY}T09:00:00.000Z` })
+    expect(dailyLineOf([open, run(TODAY, 'unlit', { nudge: B })], TODAY, OPEN_FROM)).toBeNull()
+    expect(dailyLineOf([run(TODAY, 'dodged')], TODAY, OPEN_FROM)).toBe(
+      'Red lights: 1 dodged, 0 late, 0 failed.',
+    )
   })
 
   it('writes a time red one way: seconds, minutes, hours and minutes, days and hours', () => {

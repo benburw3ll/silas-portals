@@ -281,12 +281,14 @@ export function weekOf(
 
 /**
  * The day's line: "Red lights: 2 dodged, 1 late, 0 failed, red for 14 min." when a light was red
- * that day, else the counts alone; null for a day with no runs. An open run counts in none.
+ * that day, else the counts alone. An open run counts in none, and a day with none of the three
+ * (no runs, or only open and unlit ones) has no line.
  */
 export function dailyLineOf(rows: readonly Run[], day: string, openFrom: string): string | null {
   const mine = rows.filter((r) => r.day === day)
-  if (mine.length === 0) return null
   const { dodged, late, failed } = countsOf(mine, openFrom)
+  // A day whose only runs are still open or held no light has none of the three to say.
+  if (dodged + late + failed === 0) return null
   const counts = `Red lights: ${String(dodged)} dodged, ${String(late)} late, ${String(failed)} failed`
   const red = redSeconds(mine)
   return red > 0 ? `${counts}, red for ${redTime(red)}.` : `${counts}.`
