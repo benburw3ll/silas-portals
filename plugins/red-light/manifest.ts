@@ -4,7 +4,7 @@ export const manifest = defineManifest({
   id: 'red-light',
   name: 'Red Light',
   version: '0.1.0',
-  description: 'Keeps the score of red lights dodged and fixed, and holds the lock rules.',
+  description: 'Keeps the score of red lights dodged, late and failed, and holds the lock rules.',
   apiVersion: SDK_API_VERSION,
   sizes: { compact: { width: 380 }, wide: { width: 656, height: 760 }, tile: 1 },
   keywords: ['red light', 'red lights', 'dodged'],

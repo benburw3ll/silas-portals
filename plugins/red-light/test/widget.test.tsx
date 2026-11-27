@@ -2,35 +2,56 @@
 // Red Light's widget (#491, #588), on MockCore with invented portals and synthetic days.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { Button } from '@silas/ui'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { draftRule, score, type Score } from '../contract.ts'
+import { draftRule, score, type DayMark, type Score } from '../contract.ts'
 import Widget from '../ui/index.tsx'
 
 const NOW = new Date('2026-11-19T12:00:00.000Z')
-const DAYS = ['16', '17', '18', '19', '20', '21', '22'].map((d) => `2026-11-${d}`)
+const A = 'example-portal.goalA'
+/** 6 to 19 Nov, each day's worst outcome: the 7 before the period, then the period. */
+const MARKS: DayMark[] = [
+  ...['none', 'dodged', 'failed', 'dodged', 'none', 'late', 'dodged'],
+  ...['dodged', 'none', 'failed', 'failed', 'none', 'late', 'dodged'],
+] as DayMark[]
+const dayOf = (i: number) => `2026-11-${String(6 + i).padStart(2, '0')}`
 
 const base = (over: Partial<Score> = {}): Score => ({
-  week: '2026-11-16',
-  dodged: 3,
-  fixed: 1,
-  gaveUp: 1,
-  fastestFixSeconds: 300,
-  redMinutes: 14,
-  lastWeekRedMinutes: 20,
-  bulbs: DAYS.map((day, i) => ({ day, bulb: i === 0 ? 'warm' : i < 4 ? 'red' : 'grey' })),
-  cleanWeeks: 2,
+  period: { from: '2026-11-13', to: '2026-11-19' },
+  last7: {
+    dodged: 2,
+    late: 1,
+    failed: 2,
+    unlit: 1,
+    lateSeconds: { typical: 720, fastest: 720, longest: 720 },
+  },
+  previous7: { dodged: 3, late: 1, failed: 1 },
+  days: MARKS.map((mark, i) => ({ day: dayOf(i), mark })),
+  recent: [
+    { day: '2026-11-19', nudge: A, outcome: 'dodged', redSeconds: null },
+    { day: '2026-11-18', nudge: A, outcome: 'late', redSeconds: 720 },
+    { day: '2026-11-16', nudge: A, outcome: 'failed', redSeconds: 3900 },
+    // A goal core no longer names, whose end was lost.
+    { day: '2026-11-15', nudge: 'example-gone.goalB', outcome: 'failed', redSeconds: null },
+    { day: '2026-11-13', nudge: A, outcome: 'dodged', redSeconds: null },
+    { day: '2026-11-12', nudge: A, outcome: 'dodged', redSeconds: null },
+    { day: '2026-11-11', nudge: A, outcome: 'late', redSeconds: 600 },
+  ],
+  allTime: {
+    dodged: 34,
+    late: 12,
+    failed: 3,
+    fastestLateSeconds: 45,
+    longRed: 2,
+    cleanWeeks: 2,
+    recordWeek: { week: '2026-11-09', measure: 'dodged', count: 5 },
+  },
   anyRuns: true,
-  fixedAllTime: 12,
-  dodgedAllTime: 34,
-  longRed: 2,
-  fastestFixEverSeconds: 45,
-  recordWeek: { week: '2026-11-09', measure: 'dodged', count: 5 },
   red: null,
   overdue: [],
   at: NOW.toISOString(),
@@ -39,7 +60,7 @@ const base = (over: Partial<Score> = {}): Score => ({
 const RED = {
   since: '2026-11-19T11:48:00.000Z',
   open: true,
-  nudges: ['example-portal.goalA'],
+  nudges: [A],
 }
 
 const nudge = (
@@ -104,7 +125,8 @@ describe('the Red Light widget', () => {
     await screen.findByText('Zorb the widget is overdue')
     const alarm = view.container.querySelector('[data-rl-body]')?.firstElementChild
     expect(alarm?.getAttribute('data-alarm')).toBe('red')
-    expect(sections(view)).toEqual(['Alarm', 'Rules', 'Bulbs', 'Last 14 days', 'Score'])
+    // The outcomes right under the alarm, then the rules and bulbs, all time last.
+    expect(sections(view)).toEqual(['Alarm', 'Last 7 days', 'Rules', 'Bulbs', 'All time'])
     const since = () => view.container.querySelector('[data-time-since]')?.textContent
     expect(since()).toBe('for00:12:00')
     expect(alarm?.textContent).toContain('Ends when Zorb the widget is done.')
@@ -114,8 +136,11 @@ describe('the Red Light widget', () => {
       vi.advanceTimersByTime(3000)
     })
     expect(since()).toBe('for00:12:03')
-    // Nothing ends a lock: the only button with no rule on is the score's.
-    expect(screen.queryAllByRole('button').map((b) => b.textContent)).toEqual(['Score ›'])
+    // Nothing ends a lock: with no rule on, the only buttons are the recent runs' and all time's.
+    expect(screen.queryAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Show 2 more',
+      'All time ›',
+    ])
   })
 
   it('shows a goal overdue with no light held as quieter than red, never as a red light (#673)', async () => {
@@ -182,43 +207,112 @@ describe('the Red Light widget', () => {
     }
   })
 
-  it('shows the last 14 days from the score, and the score as one line that opens the panels', async () => {
-    const { view, mock } = show(() => base())
-    await screen.findByText('Last 14 days')
-    // Every week answers the same synthetic days here: the 14 days are those up to today.
-    await waitFor(() => {
-      expect(
-        [...view.container.querySelectorAll('[data-day]')].map((d) => d.getAttribute('data-day')),
-      ).toEqual(['warm', 'red', 'red', 'red'])
-    })
-    expect(view.container.querySelector('[data-days-count]')?.textContent).toBe('1 dodged · 3 red')
-    // The two weeks before this one are asked by a day in each (the server takes its Monday).
-    expect(mock.calls.filter((c) => c.action === 'red-light.score').map((c) => c.input)).toEqual(
-      expect.arrayContaining([{}, { week: '2026-11-12' }, { week: '2026-11-05' }]),
+  it('shows the last 7 days as three outcomes in their tones, how long late lights were red, and the 7 before', async () => {
+    const { view, mock } = show(() => base(), TWO)
+    await screen.findByText('Last 7 days')
+    const outcomes = () =>
+      [...view.container.querySelectorAll('[data-outcome]')].map((o) => [
+        o.getAttribute('data-tone'),
+        o.textContent,
+      ])
+    expect(outcomes()).toEqual([
+      ['plain', 'Dodged2done before the time'],
+      ['warn', 'Late1done after the light went red'],
+      ['bad', 'Failed2never done'],
+    ])
+    expect(view.container.querySelector('[data-period]')?.textContent).toMatch(
+      /^(13 Nov to 19 Nov|Nov 13 to Nov 19)$/,
     )
-    expect(view.container.querySelector('[data-strip]')?.textContent).toMatch(
-      /^Score3 dodged14 red min1 fixed/,
+    const text = (attr: string) => view.container.querySelector(`[data-${attr}]`)?.textContent
+    expect(text('late')).toBe('The late light was red 12 min')
+    expect(text('previous')).toBe('The 7 days before: 3 dodged · 1 late · 1 failed')
+    expect(text('unlit')).toBe('1 more came due with no light held')
+    // Only the rolling score is read: no week is asked for.
+    const inputs = mock.calls.filter((c) => c.action === 'red-light.score').map((c) => c.input)
+    expect(inputs.every((i) => JSON.stringify(i) === '{}')).toBe(true)
+    cleanup()
+    client?.close()
+    // Several late lights: the middle one, the quickest and the longest; a zero is muted.
+    const last7 = { dodged: 0, late: 3, failed: 0, unlit: 0 }
+    const lateSeconds = { typical: 720, fastest: 40, longest: 3900 }
+    const none = { dodged: 0, late: 0, failed: 0 }
+    const many = show(() => base({ last7: { ...last7, lateSeconds }, previous7: none }))
+    await screen.findByText('Last 7 days')
+    expect(many.view.container.querySelector('[data-late]')?.textContent).toBe(
+      'Late lights were red 12 min typically · fastest 40 s · longest 1 h 05 min',
     )
-    expect(screen.queryByText('Dodged this week')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Score ›' }))
-    await screen.findByText('Dodged this week')
-    screen.getByText(/^record 5, week of (9 Nov|Nov 9)$/)
+    expect(
+      [...many.view.container.querySelectorAll('[data-outcome]')].map((o) =>
+        o.getAttribute('data-tone'),
+      ),
+    ).toEqual(['muted', 'warn', 'muted'])
+    expect(many.view.container.querySelector('[data-previous]')).toBeNull()
+    expect(many.view.container.querySelector('[data-unlit]')).toBeNull()
+  })
+
+  it('draws the 14 days by their worst outcome, the period apart, and a recent row for each outcome', async () => {
+    const red = base().days.map((d) =>
+      d.day === '2026-11-19' ? { ...d, mark: 'red' as const } : d,
+    )
+    const { view } = show(() => base({ days: red }), TWO)
+    await screen.findByText('Recent')
+    const days = [...view.container.querySelectorAll('[data-day]')]
+    expect(days.map((d) => d.getAttribute('data-day'))).toEqual([...MARKS.slice(0, 13), 'red'])
+    expect(days[12]?.getAttribute('title')).toMatch(/^Wed,? (18 Nov|Nov 18): late$/)
+    expect(view.container.querySelector('[data-today]')?.getAttribute('title')).toMatch(
+      /: red now$/,
+    )
+    // The period's 7 sit apart from the 7 before.
+    expect(days[6]?.parentElement).not.toBe(days[7]?.parentElement)
+    expect(days[7]?.parentElement).toBe(days[13]?.parentElement)
+    expect(view.container.querySelector('[data-legend]')?.textContent).toBe('DodgedLateFailed')
+    // One row a run: the day, the goal, how it went, and how long a late or failed light was red.
+    const rows = () =>
+      [...view.container.querySelectorAll('[data-run]')].map((r) =>
+        [...r.children].map((c) => c.textContent),
+      )
+    expect(rows().slice(0, 2)).toEqual([
+      ['Today', 'Zorb the widget', 'Dodged', ''],
+      ['Yesterday', 'Zorb the widget', 'Late', 'red 12 min'],
+    ])
+    expect(rows()[2]?.[0]).toMatch(/^Mon,? (16 Nov|Nov 16)$/)
+    expect(rows()[2]?.slice(1)).toEqual(['Zorb the widget', 'Failed', 'red 1 h 05 min'])
+    // A goal core no longer names, whose end was lost: failed, with no time.
+    expect(rows()[3]?.slice(1)).toEqual(['A goal', 'Failed', ''])
+    expect(rows()).toHaveLength(5)
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 more' }))
+    expect(rows()).toHaveLength(7)
+    fireEvent.click(screen.getByRole('button', { name: 'Show fewer' }))
+    expect(rows()).toHaveLength(5)
+  })
+
+  it('folds all time behind one button at every width', async () => {
+    show(() => base())
+    await screen.findByText('Last 7 days')
+    expect(screen.queryByText('Best week')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'All time ›' }))
+    const allTime = screen.getByRole('region', { name: 'All time' })
     const panels: [string, string][] = [
-      ['Turned off', '12'],
       ['Dodged', '34'],
-      ['Fastest fix', '45 s'],
+      ['Late', '12'],
+      ['Failed', '3'],
+      ['Fastest late', '45 s'],
       ['Red over 4 h', '2'],
+      ['Clean weeks', '2'],
     ]
     for (const [label, value] of panels) {
-      expect(screen.getByText(label).parentElement?.textContent).toContain(value)
+      expect(within(allTime).getByText(label).parentElement?.textContent).toContain(value)
     }
+    within(allTime).getByText(/^dodged, week of (9 Nov|Nov 9)$/)
     fireEvent.click(screen.getByRole('button', { name: 'Less' }))
-    expect(screen.queryByText('Dodged this week')).toBeNull()
+    expect(screen.queryByText('Best week')).toBeNull()
   })
 
   it('shows nothing to count before any lock nudge has run', async () => {
-    show(() => base({ anyRuns: false, dodged: 0, fixed: 0, gaveUp: 0 }))
+    show(() => base({ anyRuns: false, recent: [] }))
     await screen.findByText('Nothing to count yet')
+    expect(screen.queryByText('Last 7 days')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'All time ›' })).toBeNull()
   })
 
   it('uses tokens, never inline colour values, and sets no width above the frame', () => {

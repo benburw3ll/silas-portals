@@ -460,7 +460,7 @@ export const CHECKIN = {
  * Red Light's one rule: the gratitude entry by 21:30, or bulb 4 turns red. The rule itself is the
  * Gratitude master's values (core's table, `lightRulePatch` below); Red Light's own table holds
  * its runs: a light dodged on each day with a gratitude line, and one that stayed red for
- * `redMinutes` and was given up on each day without.
+ * `redMinutes` and failed (never done) on each day without.
  */
 export const LIGHT_RULE = {
   portal: 'gratitude',

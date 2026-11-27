@@ -12,12 +12,26 @@ const A = 'example-portal.goalA'
 const B = 'example-portal.goalB'
 /** Thursday of the week from Monday 2026-11-16, at noon UTC. */
 const THU = new Date('2026-11-19T12:00:00.000Z')
+/** The calendar week's fields, only for a caller that sends `week`. */
+const WEEK_KEYS = [
+  'week',
+  'dodged',
+  'fixed',
+  'gaveUp',
+  'fastestFixSeconds',
+  'redMinutes',
+  'lastWeekRedMinutes',
+  'bulbs',
+  'fixedAllTime',
+  'dodgedAllTime',
+  'fastestFixEverSeconds',
+]
 
-function setup(calls?: Record<string, () => unknown>) {
+function setup(calls?: Record<string, () => unknown>, timeZone = 'UTC') {
   const plugin = redLightPlugin()
   const db = testDb(plugin.migrations)
   const at = (now: Date) =>
-    fakeContext({ now, db, owner: { timeZone: 'UTC' }, ...(calls === undefined ? {} : { calls }) })
+    fakeContext({ now, db, owner: { timeZone }, ...(calls === undefined ? {} : { calls }) })
   const send = async (topic: string, payload: object, now = THU) => {
     const listener = plugin.listeners.find((l) => l.topic === topic)
     if (listener === undefined) throw new Error(`no listener for ${topic}`)
@@ -48,7 +62,10 @@ function setup(calls?: Record<string, () => unknown>) {
   return { plugin, at, send, action, scoreAt, dodge, start, end }
 }
 
-/** Last week: 690 red seconds; this week: three dodges, a fix, a give-up and one still open. */
+/**
+ * The 7 days before the period (6 to 12 Nov): a late light and a failed one, 690 red seconds. The
+ * period (13 to 19 Nov): three dodges, a late one, a failed one and one still open.
+ */
 async function twoWeeks(t: ReturnType<typeof setup>, lock = true) {
   await t.start(A, '2026-11-09', '09:00:00', lock)
   await t.end(A, '2026-11-09', 'acted', 600, lock)
@@ -63,6 +80,10 @@ async function twoWeeks(t: ReturnType<typeof setup>, lock = true) {
   await t.start(B, '2026-11-19', '11:48:00', lock)
 }
 
+/** The days of the strip with a mark, as "MM-DD mark". */
+const marked = (s: Score) =>
+  s.days.filter((d) => d.mark !== 'none').map((d) => `${d.day.slice(5)} ${d.mark}`)
+
 describe('red-light on the server', () => {
   it('reports ready, and has no line for a day with no runs', async () => {
     const t = setup()
@@ -74,10 +95,51 @@ describe('red-light on the server', () => {
     expect((await t.scoreAt()).anyRuns).toBe(false)
   })
 
-  it('scores this week and last from synthetic nudge events', async () => {
+  it('counts the last 7 days and the 7 before in three outcomes, with the 14 days and the newest runs', async () => {
     const t = setup()
     await twoWeeks(t)
     const s = await t.scoreAt()
+    expect(s).toMatchObject({
+      period: { from: '2026-11-13', to: '2026-11-19' },
+      last7: {
+        dodged: 3,
+        late: 1,
+        failed: 1,
+        unlit: 0,
+        lateSeconds: { typical: 300, fastest: 300, longest: 300 },
+      },
+      previous7: { dodged: 0, late: 1, failed: 1 },
+      red: { since: '2026-11-19T11:48:00.000Z', open: true, nudges: [B] },
+    })
+    // Each day's worst; today's open run is red while its light is.
+    expect(s.days[0]?.day).toBe('2026-11-06')
+    expect(marked(s)).toEqual([
+      '11-09 late',
+      '11-10 failed',
+      '11-16 dodged',
+      '11-17 late',
+      '11-18 failed',
+      '11-19 red',
+    ])
+    // Newest first, by day and then by end; the open run is not among them.
+    expect(s.recent).toEqual([
+      { day: '2026-11-19', nudge: A, outcome: 'dodged', redSeconds: null },
+      { day: '2026-11-18', nudge: A, outcome: 'failed', redSeconds: 120 },
+      { day: '2026-11-17', nudge: A, outcome: 'late', redSeconds: 300 },
+      { day: '2026-11-17', nudge: B, outcome: 'dodged', redSeconds: null },
+      { day: '2026-11-16', nudge: A, outcome: 'dodged', redSeconds: null },
+      { day: '2026-11-10', nudge: A, outcome: 'failed', redSeconds: 90 },
+      { day: '2026-11-09', nudge: A, outcome: 'late', redSeconds: 600 },
+    ])
+    // A call with no `week` carries none of the calendar week's fields.
+    const raw = await t.action(score).run({}, t.at(THU).ctx)
+    for (const key of WEEK_KEYS) expect(raw).not.toHaveProperty(key)
+  })
+
+  it('still answers a calendar week’s numbers, as before, for a caller that sends `week`', async () => {
+    const t = setup()
+    await twoWeeks(t)
+    const s = await t.scoreAt(THU, '2026-11-19')
     expect(s).toMatchObject({
       week: '2026-11-16',
       dodged: 3,
@@ -86,13 +148,16 @@ describe('red-light on the server', () => {
       fastestFixSeconds: 300,
       redMinutes: 7,
       lastWeekRedMinutes: 12,
-      cleanWeeks: 0,
-      red: { since: '2026-11-19T11:48:00.000Z', open: true, nudges: [B] },
+      fixedAllTime: 2,
+      dodgedAllTime: 3,
+      fastestFixEverSeconds: 300,
+      // The rolling part comes too.
+      last7: { dodged: 3, late: 1, failed: 1 },
     })
-    expect(s.bulbs.map((b) => b.bulb)).toEqual([
+    expect(s.bulbs?.map((b) => b.bulb)).toEqual([
       'warm', // a dodge, no red
-      'red', // fixed after 5 minutes
-      'red', // given up
+      'red', // late after 5 minutes
+      'red', // failed
       'red', // still open
       'grey', // not yet
       'grey',
@@ -110,10 +175,9 @@ describe('red-light on the server', () => {
     })
   })
 
-  it('counts red from when the lock held, and a run no lock held as unlit (#685)', async () => {
+  it('counts red from when the lock held, and a run no lock held as unlit, apart from the three (#685)', async () => {
     const t = setup()
     await twoWeeks(t)
-    const before = await t.scoreAt()
     const ended = (nudge: string, day: string, outcome: string, lockedSeconds: number) =>
       t.send('core.nudgeEnded', {
         nudge,
@@ -129,18 +193,21 @@ describe('red-light on the server', () => {
     // A lock step skipped: 60 minutes open, no light held.
     await ended(B, '2026-11-16', 'acted', 0)
     const unlit = await t.scoreAt()
-    expect(unlit).toMatchObject({
-      fixed: before.fixed,
-      gaveUp: before.gaveUp,
-      fastestFixSeconds: before.fastestFixSeconds,
-      redMinutes: before.redMinutes,
-      longRed: before.longRed,
-      fastestFixEverSeconds: before.fastestFixEverSeconds,
+    expect(unlit.last7).toEqual({
+      dodged: 3,
+      late: 1,
+      failed: 1,
+      unlit: 1,
+      lateSeconds: { typical: 300, fastest: 300, longest: 300 },
     })
-    expect(unlit.bulbs[0]?.bulb).toBe('warm')
+    expect(unlit.days.find((d) => d.day === '2026-11-16')?.mark).toBe('dodged')
+    expect(unlit.recent.some((r) => r.nudge === B && r.day === '2026-11-16')).toBe(false)
     // A lock that held from 09:05 to 09:20 in a run that started at 09:00: 15 red minutes.
     await ended(B, '2026-11-18', 'acted', 900)
-    expect((await t.scoreAt()).redMinutes).toBe(before.redMinutes + 15)
+    expect((await t.scoreAt()).last7).toMatchObject({
+      late: 2,
+      lateSeconds: { typical: 600, fastest: 300, longest: 900 },
+    })
   })
 
   it('changes nothing for events whose lock is off', async () => {
@@ -149,15 +216,13 @@ describe('red-light on the server', () => {
     expect(await t.dodge(B, '2026-11-20', false)).toEqual([]) // and nothing is announced
     const s = await t.scoreAt()
     expect(s).toMatchObject({
-      dodged: 0,
-      fixed: 0,
-      gaveUp: 0,
-      fastestFixSeconds: null,
-      redMinutes: 0,
-      lastWeekRedMinutes: 0,
+      anyRuns: false,
+      last7: { dodged: 0, late: 0, failed: 0, unlit: 0, lateSeconds: null },
+      previous7: { dodged: 0, late: 0, failed: 0 },
+      recent: [],
       red: null,
     })
-    expect(s.bulbs.every((b) => b.bulb === 'grey')).toBe(true)
+    expect(marked(s)).toEqual([])
   })
 
   it('keeps one row per nudge and day through repeated events', async () => {
@@ -171,49 +236,58 @@ describe('red-light on the server', () => {
     await t.dodge(B, '2026-11-19')
     await t.dodge(B, '2026-11-19')
     expect(await t.scoreAt()).toMatchObject({
-      dodged: 1,
-      fixed: 1,
-      gaveUp: 0,
-      redMinutes: 4,
+      last7: { dodged: 1, late: 1, failed: 0, lateSeconds: { typical: 240 } },
       red: null,
     })
   })
 
   it('counts a clean week only once it has finished, with at least three warm days', async () => {
     const t = setup()
+    const clean = async (now?: Date) => (await t.scoreAt(now)).allTime.cleanWeeks
     // The week of 2026-11-09: two warm days only.
     await t.dodge(A, '2026-11-09')
     await t.dodge(A, '2026-11-10')
-    // This week: three warm days; a fix with no red seconds doesn't turn its day red.
+    // This week: three warm days; a late run with no red seconds doesn't turn its day red.
     await t.dodge(A, '2026-11-16')
     await t.dodge(A, '2026-11-17')
     await t.dodge(A, '2026-11-18')
     await t.end(B, '2026-11-18', 'acted', 0)
-    expect((await t.scoreAt()).cleanWeeks).toBe(0)
-    const nextMonday = new Date('2026-11-23T08:00:00.000Z')
-    expect((await t.scoreAt(nextMonday)).cleanWeeks).toBe(1)
+    expect(await clean()).toBe(0)
+    expect(await clean(new Date('2026-11-23T08:00:00.000Z'))).toBe(1)
     // A red day spoils a week, however many are warm.
     await t.dodge(A, '2026-11-23', true)
     await t.dodge(A, '2026-11-24')
     await t.dodge(A, '2026-11-25')
     await t.end(A, '2026-11-26', 'expired', 30)
-    expect((await t.scoreAt(new Date('2026-12-01T08:00:00.000Z'))).cleanWeeks).toBe(1)
+    expect(await clean(new Date('2026-12-01T08:00:00.000Z'))).toBe(1)
   })
 
-  it('takes the week in the owner’s time zone', async () => {
-    const t = setup()
-    const sundayUtc = new Date('2026-11-15T12:00:00.000Z') // Monday the 16th at UTC+14
-    const { ctx } = fakeContext({
-      now: sundayUtc,
-      db: testDb(t.plugin.migrations),
-      owner: { timeZone: 'Etc/GMT-14' },
+  it('counts the period from the owner’s today, not the UTC date', async () => {
+    // At noon UTC on Thursday the 19th it is already Friday the 20th at UTC+14.
+    const count = async (timeZone: string) => {
+      const t = setup(undefined, timeZone)
+      await t.end(A, '2026-11-13', 'acted', 60)
+      await t.dodge(A, '2026-11-14')
+      return t.scoreAt()
+    }
+    const utc = await count('UTC')
+    expect(utc).toMatchObject({
+      period: { from: '2026-11-13', to: '2026-11-19' },
+      last7: { dodged: 1, late: 1 },
+      previous7: { late: 0 },
     })
-    expect(Score.parse(await t.action(score).run({}, ctx)).week).toBe('2026-11-16')
+    const ahead = await count('Etc/GMT-14')
+    expect(ahead).toMatchObject({
+      period: { from: '2026-11-14', to: '2026-11-20' },
+      last7: { dodged: 1, late: 0 },
+      previous7: { late: 1 },
+    })
+    expect(ahead.days.at(-1)?.day).toBe('2026-11-20')
   })
 
-  it('counts all time: turned off, dodged, red over 4 hours, the fastest fix and the record week', async () => {
+  it('counts all time: dodged, late, failed, red over 4 hours, the fastest late light and the record week', async () => {
     const t = setup()
-    // The week of 2026-11-02: three dodges, a 45-second fix, a 5-hour fix, a 4-hour give-up.
+    // The week of 2026-11-02: three dodges, a 45-second late light, a 5-hour one, a 4-hour failed one.
     await t.dodge(A, '2026-11-02')
     await t.dodge(A, '2026-11-03')
     await t.dodge(A, '2026-11-04')
@@ -224,20 +298,26 @@ describe('red-light on the server', () => {
     // An open run red for over 4 hours counts only once it ends.
     await t.start(A, '2026-11-20', '00:00:00')
     const friday = new Date('2026-11-20T08:00:00.000Z')
-    expect(await t.scoreAt(friday)).toMatchObject({
-      fixedAllTime: 4,
-      dodgedAllTime: 6,
+    expect((await t.scoreAt(friday)).allTime).toEqual({
+      dodged: 6,
+      late: 4,
+      failed: 3,
+      fastestLateSeconds: 45,
       longRed: 1,
-      fastestFixEverSeconds: 45,
+      cleanWeeks: 0,
       // Three dodges in both weeks: the earliest holds the record.
       recordWeek: { week: '2026-11-02', measure: 'dodged', count: 3 },
     })
-    // All time whatever the week asked.
-    expect((await t.scoreAt(friday, '2026-11-02')).dodgedAllTime).toBe(6)
+    // The week's older all-time names say the same.
+    expect(await t.scoreAt(friday, '2026-11-02')).toMatchObject({
+      fixedAllTime: 4,
+      dodgedAllTime: 6,
+      fastestFixEverSeconds: 45,
+    })
     await t.end(A, '2026-11-20', 'acted', 4 * 3600 + 1)
     await t.dodge(B, '2026-11-21')
-    expect(await t.scoreAt(friday)).toMatchObject({
-      fixedAllTime: 5,
+    expect((await t.scoreAt(friday)).allTime).toMatchObject({
+      late: 5,
       longRed: 2,
       recordWeek: { week: '2026-11-16', measure: 'dodged', count: 4 },
     })
@@ -246,7 +326,9 @@ describe('red-light on the server', () => {
   it('picks the record week by RECORD_MEASURE alone', () => {
     const run = (day: string, outcome: Run['outcome']): Run => ({
       day,
+      nudge: A,
       startedAt: null,
+      endedAt: null,
       outcome,
       seconds: outcome === 'fixed' ? 60 : null,
     })
@@ -339,58 +421,73 @@ describe('red-light on the server', () => {
     })
   })
 
-  it('leaves today’s bulb unlit for an open run that holds no light, red only while one is held (#685)', async () => {
+  it('marks a day red only while a light is held, and a run whose end was lost as failed (#685)', async () => {
     const lamp = { id: '11', label: 'Example Lamp', room: null, kind: 'color', reachable: true }
     let locked = false
     const t = setup({ 'hue.lights': () => ({ choices: [{ ...lamp, locked }] }) })
-    const bulb = (s: Score, day: string) => s.bulbs.find((b) => b.day === day)?.bulb
-    // A run left open from yesterday (a lost end) keeps its day red, as before.
-    await t.start(A, '2026-11-18', '13:00:00')
+    const mark = (s: Score, day: string) => s.days.find((d) => d.day === day)?.mark
+    // A run left open since yesterday morning: over a day, so its end was lost.
+    await t.start(A, '2026-11-18', '09:00:00')
     // Today's run started, and its lock step was skipped (the lock action at Ask): no light held.
     await t.start(B, '2026-11-19', '09:00:00')
     const skipped = await t.scoreAt()
     expect(skipped.red).toBeNull()
-    expect(bulb(skipped, '2026-11-19')).toBe('grey')
-    expect(bulb(skipped, '2026-11-18')).toBe('red')
+    expect(mark(skipped, '2026-11-19')).toBe('none')
+    expect(mark(skipped, '2026-11-18')).toBe('failed')
+    expect(skipped.recent).toEqual([
+      { day: '2026-11-18', nudge: A, outcome: 'failed', redSeconds: null },
+    ])
     // The line says the goal is overdue, never a red light (#673).
     const { ctx } = t.at(THU)
     expect(LinePayload.parse(await t.plugin.glance?.('line', ctx))).toMatchObject({
       value: 'Overdue',
     })
-    // The lights portal holds the lamp (read again after its minute): today's bulb is red.
+    // The lights portal holds the lamp (read again after its minute): today is red.
     locked = true
     const held = await t.scoreAt(new Date(THU.getTime() + 61_000))
     expect(held.red).not.toBeNull()
-    expect(bulb(held, '2026-11-19')).toBe('red')
+    expect(mark(held, '2026-11-19')).toBe('red')
   })
 
-  it('opens a run older than a day no more', async () => {
+  it('counts an open run in none, and once it is older than a day, as failed with no time', async () => {
     const t = setup()
     await t.start(B, '2026-11-19', '11:40:00')
-    const later = new Date('2026-11-20T12:00:00.000Z')
-    expect((await t.scoreAt(later)).red).toBeNull()
+    expect((await t.scoreAt()).last7).toMatchObject({ dodged: 0, late: 0, failed: 0 })
+    const later = await t.scoreAt(new Date('2026-11-20T12:00:00.000Z'))
+    expect(later.red).toBeNull()
+    expect(later.last7).toMatchObject({ failed: 1, lateSeconds: null })
+    expect(later.recent).toEqual([
+      { day: '2026-11-19', nudge: B, outcome: 'failed', redSeconds: null },
+    ])
   })
 
-  it('gives the line and the daily line their shapes', async () => {
+  it('gives the line and the daily line their words', async () => {
     const t = setup()
     await twoWeeks(t)
     const { ctx } = t.at(THU)
-    expect(LinePayload.parse(await t.plugin.glance?.('line', ctx))).toEqual({
-      value: 'Red light · 12 min',
-      state: '',
-      tone: 'bad',
-    })
+    const line = async (now: Date) =>
+      LinePayload.parse(await t.plugin.glance?.('line', t.at(now).ctx))
+    expect(await line(THU)).toEqual({ value: 'Red light · 12 min', state: '', tone: 'bad' })
     await t.end(B, '2026-11-19', 'acted', 720)
-    expect(LinePayload.parse(await t.plugin.glance?.('line', t.at(THU).ctx))).toEqual({
-      value: '3 dodged · 19 red min',
-      state: '',
+    expect(await line(THU)).toEqual({
+      value: '3 dodged · 2 late · 1 failed',
+      state: 'last 7 days',
+      tone: 'neutral',
+    })
+    // Two weeks on, nothing came due in the period.
+    expect(await line(new Date('2026-12-03T12:00:00.000Z'))).toEqual({
+      value: 'Nothing came due',
+      state: 'last 7 days',
       tone: 'neutral',
     })
     expect(await t.plugin.knows?.dailyLine('2026-11-17', ctx)).toBe(
-      'Red lights: 1 dodged, 1 fixed, 5 minutes red.',
+      'Red lights: 1 dodged, 1 late, 0 failed, red for 5 min.',
+    )
+    expect(await t.plugin.knows?.dailyLine('2026-11-18', ctx)).toBe(
+      'Red lights: 0 dodged, 0 late, 1 failed, red for 2 min.',
     )
     expect(await t.plugin.knows?.dailyLine('2026-11-16', ctx)).toBe(
-      'Red lights: 1 dodged, 0 fixed, 0 minutes red.',
+      'Red lights: 1 dodged, 0 late, 0 failed.',
     )
   })
 })

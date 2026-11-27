@@ -12,7 +12,7 @@ import { Button, Num, useWidgetPage } from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { z } from 'zod'
 import { draftRule } from '../contract.ts'
-import { duration, elapsedMinutes } from '../line.ts'
+import { elapsedSeconds, redTime } from '../line.ts'
 
 /** What the Rules section reads of core's nudge list. */
 export interface RuleNudge {
@@ -141,8 +141,8 @@ const tableRow = (wide: boolean): CSSProperties => ({
   rowGap: 2,
   minHeight: 32,
 })
-/** A plain chip: the alarm's rule, and a rule's state word. */
-const plainChip: CSSProperties = {
+/** A plain chip: the alarm's rule, a rule's state word, and a recent run's outcome. */
+export const plainChip: CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
   gap: 6,
@@ -864,6 +864,7 @@ export function Rules({
   now,
   timeZone,
   wide,
+  beforeRules,
 }: {
   nudges: readonly RuleNudge[] | null
   /** Whether core's lock can run now; null from an older core (then a rule shows as armed). */
@@ -878,6 +879,8 @@ export function Rules({
   timeZone: string | undefined
   /** The body is wide (the console's pane, the hub page): the table on one line a rule. */
   wide: boolean
+  /** What the body shows between the alarm's rule chips and the rules: the score's outcomes. */
+  beforeRules?: ReactNode
 }) {
   const [round, setRound] = useState(0)
   // In the gate's disc (the focus view offers the page): the come-back line on hover only.
@@ -899,7 +902,7 @@ export function Rules({
   const ruleOf = new Map<string, RuleNudge>()
   for (const n of goals) for (const id of n.lights) ruleOf.set(id, n)
 
-  const redMinutes = redSince === null ? null : duration(elapsedMinutes(redSince, now))
+  const redFor = redSince === null ? null : redTime(elapsedSeconds(redSince, now))
   // A lock runs only when core says it can (#673): otherwise no rule is armed.
   const blocked = lock !== null && !lock.ready
   const groups = goals
@@ -984,7 +987,7 @@ export function Rules({
                 n={g.n}
                 row={r}
                 day={dayOf(g.n.nextStart, now, timeZone)}
-                redFor={redMinutes}
+                redFor={redFor}
                 others={g.rows.length - 1}
                 ring={ring}
                 wide={wide}
@@ -1175,6 +1178,7 @@ export function Rules({
   return (
     <>
       {chips}
+      {beforeRules}
       {rulesPart}
       {lampsPart}
     </>

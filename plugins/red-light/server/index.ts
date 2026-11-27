@@ -19,10 +19,14 @@ import { draft, Lights } from './draft.ts'
 import { scoreLine } from '../line.ts'
 import { manifest } from '../manifest.ts'
 import { runs } from './schema.ts'
-import { allTimeOf, cleanWeeksOf, dailyLineOf, mondayOf, weekOf } from './score.ts'
+import { dailyLineOf, mondayOf, OPEN_FOR_MS, rollingOf, weekOf } from './score.ts'
 
-/** A run longer than a nudge's longest window is no longer open, so a lost end can't hang on. */
-const OPEN_FOR_MS = 86_400_000
+/**
+ * Where open runs start: a run with no end that started before it is no longer open, so a lost
+ * end can't hang on; nor can a lock with no "back" event.
+ */
+const openFromOf = (ctx: PluginContext): string =>
+  new Date(ctx.now().getTime() - OPEN_FOR_MS).toISOString()
 /** How long the lights portal's "a light is held" answer is kept before it is read again. */
 const HELD_FOR_MS = 60_000
 
@@ -64,13 +68,13 @@ export function redLightPlugin() {
   }
 
   /** Lock runs started within a day and not yet ended. */
-  const openRuns = async (ctx: PluginContext) => {
-    const cutoff = new Date(ctx.now().getTime() - OPEN_FOR_MS).toISOString()
-    return ctx.db
+  const openRuns = async (ctx: PluginContext) =>
+    ctx.db
       .select({ nudge: runs.nudge, startedAt: runs.startedAt })
       .from(runs)
-      .where(and(isNull(runs.outcome), isNotNull(runs.startedAt), gte(runs.startedAt, cutoff)))
-  }
+      .where(
+        and(isNull(runs.outcome), isNotNull(runs.startedAt), gte(runs.startedAt, openFromOf(ctx))),
+      )
 
   /**
    * Whether the lights portal holds a light now (`hue.lights`' `locked`), or null when it can't
@@ -114,7 +118,7 @@ export function redLightPlugin() {
     const open = await openRuns(ctx)
     const nudges = [...new Set(open.map((r) => r.nudge))]
     // A lock older than a day is a lost "back" event, like a lost end: it no longer counts.
-    const cutoff = new Date(ctx.now().getTime() - OPEN_FOR_MS).toISOString()
+    const cutoff = openFromOf(ctx)
     const runStarts = open.map((r) => r.startedAt ?? '').sort()
     const starts = seenLock
       ? [...locked.values()].filter((since) => since >= cutoff).sort()
@@ -128,18 +132,22 @@ export function redLightPlugin() {
       : { red: null, overdue: nudges }
   }
 
+  /** The score: the rolling 7 days always, and a calendar week's numbers only for a `week`. */
   const scoreOf = async (ctx: PluginContext, week?: string): Promise<Score> => {
     const today = ctx.dayOf()
+    const openFrom = openFromOf(ctx)
     const rows = await ctx.db.select().from(runs)
-    // Whether a light is red now comes first: today's open run makes its bulb red only then (#685).
+    // Whether a light is red now comes first: an open run marks its day red only then (#685).
     const now = await redNow(ctx)
+    const rolling = rollingOf(rows, today, openFrom, now.red !== null)
     return {
-      ...weekOf(rows, mondayOf(week ?? today), today, now.red !== null),
-      cleanWeeks: cleanWeeksOf(rows, today),
+      ...rolling,
       anyRuns: rows.length > 0,
-      ...allTimeOf(rows),
       ...now,
       at: ctx.now().toISOString(),
+      ...(week === undefined
+        ? {}
+        : weekOf(rows, mondayOf(week), today, now.red !== null, rolling.allTime)),
     }
   }
 
@@ -155,17 +163,17 @@ export function redLightPlugin() {
     if (viewId === 'next') {
       return s.red === null ? null : { title: redTitle(), at: s.red.since, state: 'Red' }
     }
-    return s.anyRuns || s.red !== null || s.overdue.length > 0
-      ? { ...scoreLine(s, ctx.now()), state: '' }
-      : null
+    return s.anyRuns || s.red !== null || s.overdue.length > 0 ? scoreLine(s, ctx.now()) : null
   }
 
   return definePlugin({
     manifest,
     status: () => READY,
     knows: {
-      dailyLine: async (day, ctx) =>
-        dailyLineOf(await ctx.db.select().from(runs).where(eq(runs.day, day)), day),
+      dailyLine: async (day, ctx) => {
+        const rows = await ctx.db.select().from(runs).where(eq(runs.day, day))
+        return dailyLineOf(rows, day, openFromOf(ctx))
+      },
     },
     glance,
     actions: [
@@ -229,7 +237,7 @@ export function redLightPlugin() {
       }),
       defineListener({
         topic: 'core.nudgeEnded',
-        description: 'Closes a lock nudge run as fixed, given up or unlit, with its red seconds.',
+        description: 'Closes a lock nudge run as late, failed or unlit, with its red seconds.',
         run: async (event, ctx) => {
           const e = Ended.parse(event.payload)
           if (!e.lock) return

@@ -185,9 +185,9 @@ export const PORTAL_SCENARIOS: readonly Scenario[] = [
   {
     id: 'red-light-score',
     feature: 'red-light',
-    turns: ['How are my red lights going this week?'],
+    turns: ['How are my red lights going?'],
     rubric:
-      "Gives this week's score from the data: the lights dodged, the ones given up and the red minutes, matching the state after, and that no light is red now. Invents no figure.",
+      'Gives the score of the last 7 days from the data and says that is the period: the lights dodged, late and failed (it may compare the 7 days before, or say how long the failed ones were red), matching the state after, and that no light is red now. Invents no figure.',
     tools: { want: ['red-light.score'] },
     after: [{ action: 'red-light.score' }],
   },
