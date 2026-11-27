@@ -1,0 +1,88 @@
+/* The consent grid (#112): the classes down, the destinations across, a switch a cell, on the
+   card's hairlines. More destinations than the column holds scroll inside the card, never the page.
+   Colour only for a state: the violet dot of a cell changed from the default (as the console's
+   changed row, #1300) and the violet edge of the cell being asked about (the selection). */
+.scroll {
+  overflow-x: auto;
+}
+
+.grid {
+  width: 100%;
+  border-spacing: 0;
+  font-size: 13px;
+}
+
+.grid th,
+.grid td {
+  padding: 7px 6px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.grid thead th {
+  padding-top: 0;
+  color: var(--wb-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.grid tbody tr > * {
+  border-top: 1px solid var(--wb-card-border);
+}
+
+.grid th[scope='row'] {
+  padding-left: 0;
+  font-weight: 400;
+  text-align: left;
+}
+
+.name {
+  display: block;
+  color: var(--wb-text);
+  font-weight: 600;
+}
+
+.covers {
+  display: block;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+}
+
+.cell {
+  white-space: nowrap;
+}
+
+.cell button {
+  vertical-align: middle;
+}
+
+.cell[data-asking] {
+  border-radius: var(--wb-control-radius);
+  box-shadow: inset 0 0 0 1px var(--wb-tone-info);
+}
+
+/* Every cell keeps the dot's room, so the switches line up whether a dot is there or not. */
+.changed,
+.slot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
+.changed {
+  background: var(--wb-tone-info);
+}
+
+/* Secrets: fixed, in words, with no switch. */
+.fixed td {
+  color: var(--wb-text-muted);
+}
+
+.ask {
+  margin: 0;
+  color: var(--wb-text);
+}
