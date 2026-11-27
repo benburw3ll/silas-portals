@@ -1,13 +1,15 @@
 // Plugins' Telegram commands (ADR-0014): which plugin answers a slash command, which one claims a
 // whole plain message or a photo (#211) before the assistant sees it, and their replies as
-// Telegram messages. Also the portals that keep every photo a door fetched (ADR-0041).
-// Commands of a plugin in shadow mode don't answer: v0.1 still owns them until the cutover.
-// Logs name the command, never the message, its argument or the reply.
+// Telegram messages. Also the portals that keep every photo a door fetched (ADR-0041), and every
+// video and file (ADR-0078). Commands of a plugin in shadow mode don't answer: v0.1 still owns
+// them until the cutover. Logs name the command, never the message, its argument or the reply.
 import {
   ActionError,
+  KEEP_FILE_TIMEOUT_MS,
   KEEP_PHOTO_TIMEOUT_MS,
   MAX_BUTTON_DATA_BYTES,
   type CommandReply,
+  type IncomingFile,
   type IncomingPhoto,
   type PluginContext,
 } from '@silas/sdk'
@@ -177,6 +179,39 @@ export class PluginCommands {
         this.#log.warn({ plugin: pluginId, error, ms }, 'a portal failed to keep a photo')
       }
     }
+  }
+
+  /** Whether any portal keeps videos and files (ADR-0078): without one, none is fetched. */
+  keepsFiles(): boolean {
+    return this.#host.registry.plugins.some((p) => p.keepFile !== null)
+  }
+
+  /**
+   * Hands a video or file a door fetched to every portal that keeps files (ADR-0078), one at a
+   * time; the first one's line is the reply, null when none answered. One that fails or is slow
+   * is logged with its id and the error's name, and changes nothing else. Throws only an abort.
+   */
+  async keepFile(file: IncomingFile, signal: AbortSignal): Promise<string | null> {
+    let line: string | null = null
+    for (const plugin of this.#host.registry.plugins) {
+      const keep = plugin.keepFile
+      if (keep === null) continue
+      const pluginId = plugin.manifest.id
+      const limited = AbortSignal.any([AbortSignal.timeout(KEEP_FILE_TIMEOUT_MS), signal])
+      const t0 = performance.now()
+      try {
+        const site = `${pluginId}.keepFile`
+        const ctx = this.#host.context(pluginId, limited, undefined, undefined, site)
+        const said = await abortable(keep(file, ctx), limited)
+        line ??= said
+      } catch (err) {
+        if (signal.aborted) throw err
+        const error = timedOut(limited) ? 'timeout' : err instanceof Error ? err.name : typeof err
+        const ms = Math.round(performance.now() - t0)
+        this.#log.warn({ plugin: pluginId, error, ms }, 'a portal failed to keep a file')
+      }
+    }
+    return line
   }
 
   /** Runs a command under its time limit; its reply as a Telegram message. */

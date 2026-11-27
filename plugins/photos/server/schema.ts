@@ -3,14 +3,24 @@
 // commit the new folder under migrations/. Never edit a migration that has been merged.
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
-/** One row per kept photo; its bytes are a blob (ADR-0016), the same bytes are one row. */
+/**
+ * One row per kept photo, video or file (ADR-0041, ADR-0078); its bytes are a blob (ADR-0016),
+ * the same bytes are one row.
+ */
 export const items = sqliteTable(
   'photos_items',
   {
     /** A UUIDv7: the time first, so ids sort by when they were kept. */
     id: text('id').primaryKey(),
+    /** "photo", "video" or "file": the tab it shows under. Rows from before ADR-0078 are photos. */
+    kind: text('kind').notNull().default('photo'),
     blobId: text('blob_id').notNull().unique(),
+    /** A photo's or MP4's type from its bytes; for any other file, the type Telegram named. */
     mediaType: text('media_type').notNull(),
+    /** A video's or file's name as the sender's app gave it, made safe; "" for a photo. */
+    name: text('name').notNull().default(''),
+    /** A video's length in seconds; 0 otherwise. */
+    seconds: integer('seconds').notNull().default(0),
     width: integer('width').notNull(),
     height: integer('height').notNull(),
     bytes: integer('bytes').notNull(),
@@ -26,5 +36,5 @@ export const items = sqliteTable(
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
-  (t) => [index('photos_items_day').on(t.day)],
+  (t) => [index('photos_items_day').on(t.day), index('photos_items_kind').on(t.kind)],
 )

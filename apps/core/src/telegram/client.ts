@@ -53,6 +53,23 @@ export const TgVoice = z.object({
 export type TgVoice = z.output<typeof TgVoice>
 
 /**
+ * A video, video note, audio file or document (ADR-0078): what core reads to fetch it for the
+ * portal that keeps files. Its name and type are the sender's app's word, never trusted.
+ */
+export const TgAttachment = z.object({
+  file_id: z.string(),
+  file_size: opt(z.number()),
+  file_name: opt(z.string()),
+  mime_type: opt(z.string()),
+  width: opt(z.number()),
+  height: opt(z.number()),
+  /** A video note is square: its side is its `length`. */
+  length: opt(z.number()),
+  duration: opt(z.number()),
+})
+export type TgAttachment = z.output<typeof TgAttachment>
+
+/**
  * A shared location (#509). Its fields go only to the presence portal's internal action, never to
  * a log, the journal or chat memory (ADR-0036 decisions 6 and 7).
  */
@@ -88,10 +105,12 @@ export const TgMessage = z.object({
   media_group_id: opt(z.string()),
   // Kinds Silas can't read yet (kinds.ts names them); only their presence is kept in mind.
   animation: present,
-  audio: present,
+  /** An audio file, kept as a file when a portal keeps files (ADR-0078); null when it doesn't read as one. */
+  audio: opt(TgAttachment.nullable().catch(null)),
   contact: present,
   dice: present,
-  document: present,
+  /** A file, kept when a portal keeps files (ADR-0078); null when it doesn't read as one. */
+  document: opt(TgAttachment.nullable().catch(null)),
   /** A location (#509); null when it doesn't read as one, so it is still known to be there. */
   location: opt(TgLocation.nullable().catch(null)),
   poll: present,
@@ -113,8 +132,9 @@ export const TgMessage = z.object({
   is_automatic_forward: flag,
   /** Sent through an inline bot: a result someone picked, not the owner's own location. */
   via_bot: flag,
-  video: present,
-  video_note: present,
+  /** A video, kept when a portal keeps files (ADR-0078); null when it doesn't read as one. */
+  video: opt(TgAttachment.nullable().catch(null)),
+  video_note: opt(TgAttachment.nullable().catch(null)),
   /** A voice note (#212); null when it doesn't read as one, so it is still known to be there. */
   voice: opt(TgVoice.nullable().catch(null)),
 })

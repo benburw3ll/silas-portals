@@ -57,7 +57,7 @@ describe("Photos's rail line", () => {
     const later = fakeContext({ now: LATER, db }).ctx
     expect(await plugin.knows?.dailyLine(later.dayOf(), later)).toBeNull()
     expect(await railLine(later)).toEqual({
-      value: '2 photos',
+      value: '2 kept',
       state: 'Newest 4 days ago',
       tone: 'neutral',
     })

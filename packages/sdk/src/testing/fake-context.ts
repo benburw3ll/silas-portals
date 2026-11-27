@@ -5,10 +5,12 @@ import { ActionError } from '../action.ts'
 import type { AiEstimate, AiModel, AiReply, AiRequest, AiUsageStatus, PluginAi } from '../ai.ts'
 import type { AlertMessage, AlertStatus, PluginAlerts } from '../alert.ts'
 import {
-  BLOB_TYPES,
+  blobTypeFor,
   blobTypesMessage,
+  DEFAULT_BLOB_TYPES,
   MAX_BLOB_BYTES,
   sniffBlobType,
+  type BlobType,
   type PluginBlobs,
 } from '../blobs.ts'
 import {
@@ -282,31 +284,35 @@ function fakeSecrets(secrets: Map<string, string>): PluginSecrets {
 const hex = (bytes: ArrayBuffer) =>
   [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('')
 
-/** ctx.blobs over a map, with core's checks: images and MP4s only, named by their SHA-256. */
+/**
+ * ctx.blobs over a map, with core's checks: images and MP4s, and other files for a caller that
+ * names FILE_BLOB_TYPE, named by their SHA-256.
+ */
 function fakeBlobs(blobs: Map<string, Uint8Array>): PluginBlobs {
+  const types = new Map<string, BlobType>()
   return {
     put: async (data, opts) => {
-      const types = opts?.types ?? BLOB_TYPES
-      const type = sniffBlobType(data)
-      if (
-        data.length === 0 ||
-        data.length > MAX_BLOB_BYTES ||
-        type === null ||
-        !types.includes(type)
-      ) {
-        throw new ActionError('invalid_blob', blobTypesMessage(types), 400)
+      const allowed = opts?.types ?? DEFAULT_BLOB_TYPES
+      const type = blobTypeFor(data, allowed)
+      if (data.length === 0 || data.length > MAX_BLOB_BYTES || type === null) {
+        throw new ActionError('invalid_blob', blobTypesMessage(allowed), 400)
       }
       const id = hex(await crypto.subtle.digest('SHA-256', new Uint8Array(data)))
       blobs.set(id, data)
+      types.set(id, type)
       return { id, type, bytes: data.length }
     },
     get: (id) => {
       const data = blobs.get(id)
-      const type = data === undefined ? null : sniffBlobType(data)
+      // A blob a test put in the map itself has no type kept: told from its bytes, as core does.
+      const type = types.get(id) ?? (data === undefined ? null : sniffBlobType(data))
       if (data === undefined || type === null) return Promise.resolve(null)
       return Promise.resolve({ id, type, bytes: data.length, data })
     },
-    delete: (id) => Promise.resolve(blobs.delete(id)),
+    delete: (id) => {
+      types.delete(id)
+      return Promise.resolve(blobs.delete(id))
+    },
   }
 }
 

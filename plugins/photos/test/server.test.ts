@@ -1,11 +1,11 @@
 // Photos on the server (ADR-0041), with synthetic bytes behind a JPEG header: keeping, the bare
 // photo's claim, the list and deleting.
-import type { IncomingPhoto } from '@silas/sdk'
+import type { IncomingFile, IncomingPhoto } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { list, ListOutput, remove } from '../contract.ts'
+import { file, list, ListOutput, remove } from '../contract.ts'
 import plugin, { fileNameOf, keep } from '../server/index.ts'
 
 const NOW = new Date('2026-01-02T03:04:05.000Z')
@@ -90,7 +90,52 @@ describe('photos on the server', () => {
     expect(arg).toBe('')
     await plugin.keepPhoto?.(bare, fake.ctx)
     const reply = await claim?.run(arg ?? '', bare, fake.ctx)
-    expect(reply?.text).toBe('Saved to Photos (1 today).')
+    expect(reply?.text).toBe('Saved to Files (1 photo today).')
+  })
+
+  it('keeps a video and any other file under their own tabs, and hands a file back as it came (ADR-0078)', async () => {
+    const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+    const mp4 = new Uint8Array([0, 0, 0, 24, ...Buffer.from('ftypisom'), ...randomBytes(64)])
+    const pdf = new Uint8Array([...Buffer.from('%PDF-1.7\n'), ...randomBytes(64)])
+    const fileOf = (kind: 'video' | 'file', data: Uint8Array, name: string): IncomingFile => ({
+      kind,
+      data,
+      name,
+      mediaType: kind === 'video' ? 'video/mp4' : 'application/pdf',
+      width: 0,
+      height: 0,
+      seconds: kind === 'video' ? 12 : 0,
+      caption: '',
+    })
+    expect(await plugin.keepFile?.(fileOf('video', mp4, 'clip.mp4'), fake.ctx)).toBe(
+      'Saved to Files (1 video today).',
+    )
+    expect(await plugin.keepFile?.(fileOf('file', pdf, 'example form.pdf'), fake.ctx)).toBe(
+      'Saved to Files (1 video and 1 file today).',
+    )
+    expect(await plugin.keepFile?.(fileOf('file', pdf, 'again.pdf'), fake.ctx)).toBe(
+      'That file is in Files already.',
+    )
+    const files = ListOutput.parse(
+      await action(list).run({ kind: 'file', limit: 24, offset: 0 }, fake.ctx),
+    )
+    expect(files.counts).toEqual({ photo: 0, video: 1, file: 1 })
+    expect(files.total).toBe(1)
+    expect(files.items[0]).toMatchObject({
+      kind: 'file',
+      name: 'example form.pdf',
+      mediaType: 'application/pdf',
+    })
+    expect(files.items[0]?.fileName).toMatch(/\.pdf$/)
+    const got = (await action(file).run({ id: files.items[0]?.id }, fake.ctx)) as {
+      type: string
+      name: string
+      data: string
+    }
+    expect(got.type).toBe('application/octet-stream')
+    expect(got.name).toBe('example form.pdf')
+    expect(Buffer.from(got.data, 'base64').equals(Buffer.from(pdf))).toBe(true)
+    expect(await plugin.knows?.dailyLine('2026-01-02', fake.ctx)).toBe('1 video and 1 file kept.')
   })
 
   it('names a file by when it came, in the owner’s time zone', () => {

@@ -81,6 +81,29 @@ export interface IncomingPhoto {
 }
 
 /**
+ * A video or another file the owner sent through a door (ADR-0078). Core holds it in memory only
+ * and hands it to the portals that keep files; nothing else reads it, and no AI sees it.
+ */
+export interface IncomingFile {
+  /** A video (Telegram's video or video note) or any other file (a document, an audio file). */
+  kind: 'video' | 'file'
+  data: Uint8Array
+  /**
+   * The file's name as the sender's app gave it, cut to a safe plain name; "" when it had none.
+   * Never a path: only for showing and for the name it is saved under.
+   */
+  name: string
+  /** The type Telegram says it is ("application/pdf"); a hint only, never trusted to open it. */
+  mediaType: string
+  /** A video's size and length, when Telegram gave them; 0 otherwise. */
+  width: number
+  height: number
+  seconds: number
+  /** The caption, trimmed; "" when it has none. */
+  caption: string
+}
+
+/**
  * How a command takes a photo away from Silas, at no AI cost. `claim` follows the rules of a text
  * claim: decide by the caption, on an exact keyword, never a sentence, or by the portal's own open
  * request (an ask it sent that is still open, #686), and answer fast (2 seconds at most, no AI; a
