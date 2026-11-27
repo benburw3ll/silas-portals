@@ -1,5 +1,5 @@
 // #975 (ADR-0049): the desktop prompt's plan. One message becomes a list of held calls across
-// portals, and nothing is written before the owner's Save. The fake AI client, the real Gratitude
+// portals, and nothing is written before the owner's Save. The fake AI client, the real Weight
 // and To-do portals, a synthetic portal, and invented words only.
 import type Anthropic from '@anthropic-ai/sdk'
 import {
@@ -14,8 +14,8 @@ import {
 import { pino } from 'pino'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { gratitudePlugin } from '../../../plugins/gratitude/server/index.ts'
 import todoPlugin from '../../../plugins/todo/server/index.ts'
+import { weightPlugin } from '../../../plugins/weight/server/index.ts'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
 import { DESKTOP_PLAN_CHAT } from '../src/assistant/actions.ts'
 import { PLAN_LINE } from '../src/assistant/prompt.ts'
@@ -138,30 +138,30 @@ describe('/v1/commands/plan (#975)', () => {
     const log = pino({ level: 'debug' }, { write: (s: string) => lines.push(s) })
     const tasks = [{ title: 'Polish the zorbulon' }, { title: 'Feed the blorp' }]
     const t = await testApp({
-      plugins: [gratitudePlugin(), todoPlugin],
+      plugins: [todoPlugin, weightPlugin()],
       respond: script(
         {
-          content: [
-            use('gratitude.add', { text: 'the quiet zorbulon' }),
-            use('todo.addMany', { tasks }),
-          ],
+          content: [use('weight.log', { weight: 180.2 }), use('todo.addMany', { tasks })],
         },
         { text: 'Two entries are on the list.' },
       ),
       log,
     })
     const p = await prompt(t)
-    const answer = await p.plan('Grateful for the quiet zorbulon. Polish it, and feed the blorp.')
+    const answer = await p.plan('Weighed 180.2. Polish the zorbulon, and feed the blorp.')
     expect(answer.text).toBe('Two entries are on the list.')
     expect(typeof answer.usd).toBe('number')
     expect(answer.plan?.items).toEqual([
       {
         n: 1,
-        portal: 'gratitude',
-        portalName: 'Gratitude',
-        action: 'gratitude.add',
-        label: 'Save a gratitude entry',
-        input: { text: 'the quiet zorbulon' },
+        portal: 'weight',
+        portalName: 'Weight',
+        action: 'weight.log',
+        label: 'Log a weigh-in',
+        input: { weight: 180.2 },
+        // Weight words the call as a line that says its whole input (#1117).
+        line: 'Log 180.2 kg for today',
+        covers: true,
       },
       {
         n: 2,
@@ -173,7 +173,7 @@ describe('/v1/commands/plan (#975)', () => {
       },
     ])
     // Nothing is written before Save, and nothing went to Telegram.
-    expect(count(t, 'gratitude_entries')).toBe(0)
+    expect(count(t, 'weight_entries')).toBe(0)
     expect(count(t, 'todo_tasks')).toBe(0)
     expect(t.fakeTelegram.sent).toEqual([])
     // Claude knew it was planning before its first call, and came in through the desktop.
@@ -192,7 +192,7 @@ describe('/v1/commands/plan (#975)', () => {
     expect(saved.status).toBe(200)
     expect(await saved.json()).toEqual({ results: [{ n: 2, ok: true, message: DONE_LINE }] })
     expect(count(t, 'todo_tasks')).toBe(2)
-    expect(count(t, 'gratitude_entries')).toBe(0)
+    expect(count(t, 'weight_entries')).toBe(0)
     expect(t.fakeAi.requests).toHaveLength(asked)
     // The same plan runs once: again, or cancelled after, answers 409 and writes nothing.
     const again = await p.run(id, [1])
@@ -200,12 +200,13 @@ describe('/v1/commands/plan (#975)', () => {
     expect(await again.json()).toMatchObject({ error: 'not_pending' })
     expect((await p.cancel(id)).status).toBe(409)
     expect((await p.run(id + 100, [1])).status).toBe(404)
-    expect(count(t, 'gratitude_entries')).toBe(0)
+    expect(count(t, 'weight_entries')).toBe(0)
     // The log holds the plan's id, the actions' names and counts: never the text or an input.
     const logged = lines.join('\n')
     expect(logged).toContain('"actions":["todo.addMany"]')
     expect(logged).not.toContain('zorbulon')
     expect(logged).not.toContain('blorp')
+    expect(logged).not.toContain('180.2')
   })
 
   it('holds an auto write, never offers a never one, and runs a read', async () => {

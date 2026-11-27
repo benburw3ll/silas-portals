@@ -1,17 +1,17 @@
-// The rooms and their photos (ADR-0055 point 8, ADR-0057, #1097, #1314): one fold, closed until
-// pressed. A room is added from one field at the foot ("Add"), one at a time. Every open task is
-// grouped by room in the owner's order, "No room" last as its heading and count, its rows one
-// "Show" away (they are the rest of the list, shown above). A room's heading has its open count
-// and, when it is quiet, one muted plain line ("Nothing done in 16 days"), never red and never a
-// count of what was missed. Rows are the day's own rows; one not on today says where it is
-// planned ("Thursday", "Backlog") beside its start. Under its rows a room has the three things the
-// owner does with it: "Add a task here" (a quick line, added in that room), "Put tasks here" (the
-// open tasks in no room, each one tick away from this room) and "Photo to list" (the photo step
-// with this room chosen, ui/photo.tsx). "Remove" asks once: the room's tasks and photos stay, in
-// no room. A room with kept photos says how many and when the last was taken, and its "Photos"
-// opens them newest first (ui/room-photos.tsx), read only then. Photos in no room get a small
-// group of their own after the rooms, hidden while there are none. With no room yet, the fold
-// says what a room is for and still offers "Photo to list".
+// The Rooms view (ADR-0055 point 8, ADR-0057 as amended, #1097, #1314): the body's second view,
+// beside the List. A room is added from one field at the foot ("Add"), one at a time. Every open
+// task is grouped by room in the owner's order, "No room" last as its heading and count, its rows
+// one "Show" away (they are the rest of the list, which the List view shows). A room's heading has
+// its open count and, when it is quiet, one muted plain line ("Nothing done in 16 days"), never
+// red and never a count of what was missed. Rows are the day's own rows; one not on today says
+// where it is planned ("Thursday", "Backlog") beside its start. Under its rows a room has the two
+// things the owner does with it: "Add a task here" (a quick line, added in that room) and "Put
+// tasks here" (the open tasks in no room, each one tick away from this room). "Remove" asks once:
+// the room's tasks and photos stay, in no room. A room with kept photos says how many and when the
+// last was taken, and its "Photos" opens them newest first (ui/room-photos.tsx), read only then.
+// Photos in no room (the List view's Photo to list keeps its photos there) get one quiet group of
+// their own after the rooms, where each can be placed in a room or deleted; hidden while there are
+// none. A photo is never started from a room: Photo to list is the List view's (ui/photo.tsx).
 import { Button, Num } from '@silas/ui'
 import { useState, type CSSProperties, type SyntheticEvent } from 'react'
 import {
@@ -27,8 +27,7 @@ import {
 } from '../contract.ts'
 import { addInput } from './add.tsx'
 import { useChange } from './hooks.ts'
-import { Fold, TaskRow, type RowPlace } from './list.tsx'
-import { PhotoPanel } from './photo.tsx'
+import { TaskRow, type RowPlace } from './list.tsx'
 import { PastDay, PhotoRows, RoomPhotosShown, usePagedPhotos } from './room-photos.tsx'
 import {
   alertLine,
@@ -61,16 +60,8 @@ export function whenOf(t: Task, today: string): string | undefined {
 /** The rooms in the owner's order. */
 const inOrder = (rooms: readonly Room[]) => [...rooms].sort((x, y) => x.sort - y.sort)
 
-/** The Rooms fold, for the body's folds. */
-export function RoomsFold({ b }: { b: Board }) {
-  return (
-    <Fold label="Rooms and photos" count={b.rooms.length === 0 ? undefined : b.rooms.length}>
-      {() => <RoomsPanel b={b} />}
-    </Fold>
-  )
-}
-
-function RoomsPanel({ b }: { b: Board }) {
+/** The Rooms view: every room with its open tasks and photos, then the photos in no room. */
+export function RoomsView({ b }: { b: Board }) {
   const open = b.tasks.filter((t) => t.status === 'open')
   const ordered = inOrder(b.rooms)
   const known = new Set(ordered.map((r) => r.id))
@@ -78,9 +69,7 @@ function RoomsPanel({ b }: { b: Board }) {
   return (
     <div style={stack(14)} data-rooms="">
       {ordered.length === 0 && (
-        <p style={muted}>
-          A room is where a task is, beside its category. Add one, then put tasks and photos in it.
-        </p>
+        <p style={muted}>A room says where a task is, beside its category. Add one to start.</p>
       )}
       {ordered.map((r) => (
         <RoomGroup
@@ -94,15 +83,14 @@ function RoomsPanel({ b }: { b: Board }) {
       {ordered.length > 0 && loose.length > 0 && (
         <RoomGroup room={null} tasks={loose} loose={[]} b={b} />
       )}
-      <LoosePhotos b={b} />
       <AddRoom rooms={ordered} />
-      {ordered.length === 0 && <NoRoomPhoto b={b} />}
+      <LoosePhotos b={b} />
     </div>
   )
 }
 
 /** What a room's foot has open: one at a time. */
-type Open = 'add' | 'put' | 'photo' | 'remove' | null
+type Open = 'add' | 'put' | 'remove' | null
 
 /**
  * One room's heading, its open tasks and what the owner does with it; `room` null is the tasks in
@@ -239,24 +227,10 @@ function RoomGroup(props: {
                 Put tasks here
               </Button>
             )}
-            <Button
-              style={quiet}
-              aria-expanded={open === 'photo'}
-              aria-label={`Photo to list for ${name}`}
-              title="A photo of this room becomes a list of small tasks."
-              onClick={() => {
-                toggle('photo')
-              }}
-            >
-              Photo to list
-            </Button>
           </span>
           {open === 'add' && <RoomAdd b={b} room={room} onClose={close} />}
           {/* Gone with its last task: nothing is left to put here. */}
           {open === 'put' && loose.length > 0 && <PutHere room={room} loose={loose} />}
-          {open === 'photo' && (
-            <PhotoPanel areas={b.areas} rooms={b.rooms} room={room.id} onDone={close} />
-          )}
         </>
       )}
     </section>
@@ -467,39 +441,10 @@ function AddRoom({ rooms }: { rooms: readonly Room[] }) {
   )
 }
 
-/** With no room yet, a photo still makes a list: the photo step, in no room. */
-function NoRoomPhoto({ b }: { b: Board }) {
-  const [shown, setShown] = useState(false)
-  return (
-    <div style={stack(8)}>
-      <span>
-        <Button
-          style={quiet}
-          aria-expanded={shown}
-          title="A photo becomes a list of small tasks."
-          onClick={() => {
-            setShown(!shown)
-          }}
-        >
-          Photo to list
-        </Button>
-      </span>
-      {shown && (
-        <PhotoPanel
-          areas={b.areas}
-          rooms={b.rooms}
-          onDone={() => {
-            setShown(false)
-          }}
-        />
-      )}
-    </div>
-  )
-}
-
 /**
- * The photos in no room (none was named, or their room was removed): a heading with their count,
- * the rows one "Show" away, so they can be placed or deleted. Nothing at all while there are none.
+ * The photos in no room (a photo to list from the body, none named in Telegram, or their room was
+ * removed): one quiet group at the end, a heading with their count and the rows one "Show" away,
+ * so they can be placed in a room or deleted. Nothing at all while there are none.
  */
 function LoosePhotos({ b }: { b: Board }) {
   const [shown, setShown] = useState(false)

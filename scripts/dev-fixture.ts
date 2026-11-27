@@ -1,6 +1,6 @@
 // `pnpm dev:fixture` (or `node scripts/dev-fixture.ts`): loads the proof of the brain's fixture
-// home (#207) into a dev home: two weeks of synthetic data in Meal, Quit That, Weight and
-// Gratitude, up to today, with their daily lines. Then `pnpm dev:chat` on the same home can ask
+// home (#207) into a dev home: two weeks of synthetic data in Meal, Quit That and Weight, up to
+// today, with their daily lines. Then `pnpm dev:chat` on the same home can ask
 // its question, with the fake AI or once with the dev key (docs/testing/telegram-door.md).
 //   SILAS_HOME   the dev home (default <repo>/.dev-fixture-home); never the real one, and only a
 //                new home or one a dev core made, with nothing in the fixture's tables

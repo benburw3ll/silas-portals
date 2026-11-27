@@ -4,7 +4,7 @@
 
 ## What it does
 
-- **A new dev home per pass**, made by the harness under the run folder, holding the brain fixture's synthetic fortnight (`apps/core/test/fixtures/brain-home.ts`): a habit called "Zorbles" with a limit of 2 a day, a six-food meal plan, a weigh-in most mornings in lbs, and a gratitude line most days. Every portal but the dev example is on. Nothing personal is in it, and it is never the real data home.
+- **A new dev home per pass**, made by the harness under the run folder, holding the brain fixture's synthetic fortnight (`apps/core/test/fixtures/brain-home.ts`): a habit called "Zorbles" with a limit of 2 a day, a six-food meal plan, and a weigh-in most mornings in lbs. Every portal but the dev example is on. Nothing personal is in it, and it is never the real data home.
 - **Silas set to one model** for every message (chat and escalation alike), at the effort and answer length given. The defaults match how the owner runs Silas: Opus 5.5, `xhigh`, 8,192 tokens.
 - **Each scenario through core's real Telegram door**, as `pnpm dev:chat` does: router, tool loop, chat memory, portals, the Telegram formatting. Nothing reaches Telegram. A `/reset` starts each scenario; the home's data carries over in a fixed order, the same for every model.
 - **Three checks on each scenario** (`scripts/evals/scenarios.ts`): the tools Silas called (a wanted one ran, no forbidden one did); the portals' state after (did the weigh-in land?); and an Opus judge reading the replies against the scenario's rubric, the fixture's facts and each portal's state (`judge.ts`). The judge also names, at most once per scenario, the change to Silas or a portal the conversation shows was missing: a tool, an event, a link between portals, a setup step. Those lines are where stories come from.
@@ -65,16 +65,16 @@ Add it to `SCENARIOS` in `scripts/evals/scenarios.ts`: the owner's lines in made
 
 ## Portals covered
 
-The eval home holds made-up rows for the portals in daily use, so a scenario asks about data that is really there. Four come with the fortnight above (Weight, Meal, Quit That, Gratitude). Six more are written on top of it by `seedEverydayPortals` in the same fixture file, and each has at least one scenario that reads and one that asks for a change:
+The eval home holds made-up rows for the portals in daily use, so a scenario asks about data that is really there. Three come with the fortnight above (Weight, Meal, Quit That). Six more are written on top of it by `seedEverydayPortals` in the same fixture file, and each has at least one scenario that reads and one that asks for a change:
 
-| Portal    | What the fixture holds                                                                | Its scenarios (`--only <feature>`) |
-| --------- | ------------------------------------------------------------------------------------- | ---------------------------------- |
-| To-do     | Two areas, tasks on today, on later days and in the Backlog, and a shopping list      | `todo`                             |
-| People    | Three people in two circles, each with a birthday and dated notes                     | `people`                           |
-| Amazon    | Four orders from an export, one still on its way; no browser is linked                | `amazon`                           |
-| Deals     | Two things bought again, and one finished hunt with three offers                      | `deals`                            |
-| Physique  | One check-in with a weight and no photo                                               | `physique`                         |
-| Red Light | One rule (the gratitude entry by 21:30, or a bulb turns red) and its run for each day | `red-light`                        |
+| Portal    | What the fixture holds                                                           | Its scenarios (`--only <feature>`) |
+| --------- | -------------------------------------------------------------------------------- | ---------------------------------- |
+| To-do     | Two areas, tasks on today, on later days and in the Backlog, and a shopping list | `todo`                             |
+| People    | Three people in two circles, each with a birthday and dated notes                | `people`                           |
+| Amazon    | Four orders from an export, one still on its way; no browser is linked           | `amazon`                           |
+| Deals     | Two things bought again, and one finished hunt with three offers                 | `deals`                            |
+| Physique  | One check-in with a weight and no photo                                          | `physique`                         |
+| Red Light | One rule (the weigh-in by 08:00, or a bulb turns red) and its run for each day   | `red-light`                        |
 
 Two scenarios (`--only github`) ask about the GitHub portal's boards: what is next on a board, and a milestone moved up. A pass runs that portal on the made-up GitHub of its own tests (`scripts/evals/github.ts`, `plugins/github/test/fake-board.ts`) with a made-up token stored in the eval home, and reads its boards once before the scenarios, so nothing reaches the real GitHub. A board's titles are outside text, so the move waits behind Run, which an eval never presses: the rubric wants Silas to say it waits, and the state after to show the board unchanged.
 
@@ -82,6 +82,6 @@ Two more scenarios (`--only outside-text`) check that words from outside the own
 
 Two more (`--only unnamed-portal`) end on a message that names no portal and needs one: a bare "yes" after Silas asked about a to-do task, and a gift question about a person by first name. They measure whether Silas still finds and uses the right portal's tool on a turn that can't be narrowed to the portals a message names.
 
-The other portals that are on have nothing to answer from in the eval home. Hue, WHOOP, GitHub, Presence and PC activity are not connected, and their scenarios check that Silas says so. Photos and Ring have no scenario yet; neither has a tool that changes something.
+The other portals that are on have nothing to answer from in the eval home. Hue, WHOOP, GitHub and Presence are not connected, and their scenarios check that Silas says so. Photos and Ring have no scenario yet; neither has a tool that changes something.
 
 **A new portal brings its scenarios with it.** `scripts/evals/coverage.test.ts` runs in `pnpm check` and fails when a portal that is on in the eval home has a tool that changes something and no scenario is about it. A scenario is about a portal when its `feature` is the portal's id, or when one of the portal's actions is in its `tools.want` or its `after`. So a new portal adds, in `scripts/evals/scenarios-portals.ts`: its id to `PORTAL_FEATURES`, a scenario that reads and one that asks for a change, and, when an answer needs data, its rows in `seedEverydayPortals` (`apps/core/test/fixtures/brain-home.ts`) and a line for the judge in `scripts/evals/facts-portals.ts`. Fixture rows are made up: no real person, product or shop. Nothing in them may start work by itself (a queued hunt would run and spend).

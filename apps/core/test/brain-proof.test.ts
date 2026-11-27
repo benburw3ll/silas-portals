@@ -2,14 +2,16 @@
 // home with two weeks of synthetic data (fixtures/brain-home.ts). With the fake AI client, it
 // checks what Silas is offered: the three portals' masters and no other, each one's daily lines
 // for today and the past week within ADR-0025's limits, only their tools, and tool results that
-// carry the numbers an answer needs. `missing()` names whatever is short, so the second case
-// shows the check fails when one portal's daily line is gone.
+// carry the numbers an answer needs. Physique, with one check-in, is the portal the question
+// doesn't touch. `missing()` names whatever is short, so the second case shows the check fails
+// when one portal's daily line is gone.
 import type Anthropic from '@anthropic-ai/sdk'
 import type { PluginDef } from '@silas/sdk'
 import { pino } from 'pino'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { gratitudePlugin } from '../../../plugins/gratitude/server/index.ts'
 import { mealPlugin } from '../../../plugins/meal/server/index.ts'
+import { physiquePlugin } from '../../../plugins/physique/server/index.ts'
+import { checkins } from '../../../plugins/physique/server/schema.ts'
 import { quitThatPlugin } from '../../../plugins/quit-that/server/index.ts'
 import { weightPlugin } from '../../../plugins/weight/server/index.ts'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
@@ -114,7 +116,7 @@ function missing(
   const turn = textOf(first?.messages.at(-1)?.content)
   const at = turn.indexOf(TODAY_HEAD)
   const today = at < 0 ? '' : turn.slice(at, turn.indexOf(QUESTION)).trim()
-  if (today.includes('- Gratitude')) out.push('daily lines: an untouched portal')
+  if (today.includes('- Physique')) out.push('daily lines: an untouched portal')
   for (const { name } of TOUCHED) {
     const lines = linesOf(today, name)
     if (lines === null) {
@@ -170,6 +172,20 @@ async function ask(plugins: PluginDef[]) {
   })
   await t.profile.update({ units: { weight: 'lb', length: 'cm', temperature: 'c' } })
   await seedBrainHome(t.db.plugins)
+  // The untouched portal's one row, a check-in before the fortnight: a daily line on every day.
+  await t.db.plugins.insert(checkins).values({
+    ord: 0,
+    data: JSON.stringify({
+      date: '2030-02-28',
+      saved_at: '2030-02-28T07:30:00.000+00:00',
+      kind: 'checkin',
+      weight: null,
+      note: '',
+      photos: [],
+      status: 'pending review',
+      scores: null,
+    }),
+  })
   await t.daily.backfill(DAYS.length - 1)
   const result = await t.assistant.ask('hub', 'hub', QUESTION, AbortSignal.timeout(10_000))
   const [first, second] = t.fakeAi.requests
@@ -183,8 +199,8 @@ afterEach(() => {
 describe('proof of the brain: one question across three portals (#207)', () => {
   it('offers Silas the three masters, their daily lines uncut and the numbers in tool results', async () => {
     const { result, first, second, logged } = await ask([
-      gratitudePlugin(),
       mealPlugin(),
+      physiquePlugin(),
       quitThatPlugin(),
       weightPlugin(),
     ])
@@ -214,8 +230,8 @@ describe('proof of the brain: one question across three portals (#207)', () => {
       knows: { dailyLine: () => null, ...(active === undefined ? {} : { active }) },
     }
     const { first, second, logged } = await ask([
-      gratitudePlugin(),
       noLine,
+      physiquePlugin(),
       quitThatPlugin(),
       weightPlugin(),
     ])

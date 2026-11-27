@@ -1,6 +1,6 @@
 # 0036. What Silas may sense, and how it is kept
 
-- Status: Accepted 2026-11-22 (the owner said yes that day to the first thing Silas reads from a sense, home or away and the day's PC time as summaries (#1083), and left the rest of this call to the session; proposed 2026-11-16, from the owner's wish that Silas knows where the owner is and what the owner is doing; it moves to Accepted on the owner's OK, before the first sense is built)
+- Status: Accepted 2026-11-22 (the owner said yes that day to the first thing Silas reads from a sense, home or away and the day's PC time as summaries (#1083), and left the rest of this call to the session; proposed 2026-11-16, from the owner's wish that Silas knows where the owner is and what the owner is doing; it moves to Accepted on the owner's OK, before the first sense is built); superseded in part by [0074](0074-retired-portals.md) (the PC activity sense and its sample route)
 - Date: 2026-11-16
 - Deciders: Benny (owner: Silas should know where the owner is and what the owner is doing, so it can suggest automations and act on them); drafted by Claude from #507 and the O17 design
 - Amends: [0020](0020-data-and-database-rules.md) (the class list, rule 8) and [0024](0024-telegram-door-holds.md) (a shared location gets an answer)

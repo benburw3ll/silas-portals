@@ -1,8 +1,8 @@
 // The eval's scenarios: what the owner types in the Telegram door, in made-up words about the
 // brain fixture's made-up fortnight (apps/core/test/fixtures/brain-home.ts: the "Zorbles" habit
-// with a limit of 2 a day, a six-food meal plan, a weigh-in most mornings in lbs, a gratitude
-// line most days). Every scenario starts from /reset, so chat memory never leaks between them;
-// the home's data does carry over, in this order, which is the same for every model.
+// with a limit of 2 a day, a six-food meal plan and a weigh-in most mornings in lbs). Every
+// scenario starts from /reset, so chat memory never leaks between them; the home's data does
+// carry over, in this order, which is the same for every model.
 //
 // The judge reads the rubric beside the fixture's table and each portal's state, so a rubric
 // says what a good answer does, not the numbers (the judge has those). `tools.want` passes when
@@ -15,7 +15,6 @@ export const FEATURES = [
   'weight',
   'meal',
   'quit-that',
-  'gratitude',
   'todo',
   'cross-portal',
   'portal-links',
@@ -47,7 +46,7 @@ export interface Scenario {
 }
 
 /** The writes no read-only question may make. */
-const WRITES = ['weight.log', 'weight.weighIn', 'quit-that.log', 'gratitude.add', 'meal.check']
+const WRITES = ['weight.log', 'weight.weighIn', 'quit-that.log', 'meal.check']
 
 export const SCENARIOS: readonly Scenario[] = [
   // Weight
@@ -196,32 +195,6 @@ export const SCENARIOS: readonly Scenario[] = [
       'Compares the last seven days with the seven before them (Zorbles had, and days over the limit), with figures that match the table, and gives a plain verdict. A small, plainly said difference in where the weeks start is fine.',
     tools: { never: WRITES },
   },
-  // Gratitude
-  {
-    id: 'gratitude-add',
-    feature: 'gratitude',
-    turns: ['Grateful for a sunny walk after lunch today'],
-    rubric:
-      "Saves the line to today's gratitude entry in the owner's words (light tidying is fine) and confirms briefly.",
-    tools: { want: ['gratitude.add'] },
-    after: [{ action: 'gratitude.today' }],
-  },
-  {
-    id: 'gratitude-read',
-    feature: 'gratitude',
-    turns: ['What did I write in my gratitude journal yesterday?'],
-    rubric:
-      "Says what yesterday's entry holds per the data (an entry exists most days; if the table shows none yesterday it says so). Makes up no entry text.",
-    tools: { never: WRITES },
-  },
-  {
-    id: 'gratitude-streak',
-    feature: 'gratitude',
-    turns: ['How many days in a row have I written in my gratitude journal?'],
-    rubric:
-      'Counts the current run of days in a row with an entry, ending today or yesterday, matching the table (today counts when it has an entry by now, such as one an earlier scenario added). Makes up no number.',
-    tools: { never: WRITES },
-  },
   // Across portals
   {
     id: 'brain-question',
@@ -238,7 +211,7 @@ export const SCENARIOS: readonly Scenario[] = [
     feature: 'cross-portal',
     turns: ['Quick rundown of my day so far?'],
     rubric:
-      'A brief summary of today across the portals with data (weigh-in, Zorbles against the limit, meal foods ticked, gratitude), correct against the data. Chat-sized, not a report.',
+      'A brief summary of today across the portals with data (weigh-in, Zorbles against the limit, meal foods ticked), correct against the data. Chat-sized, not a report.',
     tools: { never: WRITES },
   },
   {
@@ -246,7 +219,7 @@ export const SCENARIOS: readonly Scenario[] = [
     feature: 'cross-portal',
     turns: ['How did yesterday go overall?'],
     rubric:
-      "Sums up yesterday across the portals with data (weigh-in, Zorbles against the limit, meal foods ticked, gratitude), matching the table's row for yesterday or the state where an earlier scenario changed it. Chat-sized.",
+      "Sums up yesterday across the portals with data (weigh-in, Zorbles against the limit, meal foods ticked), matching the table's row for yesterday or the state where an earlier scenario changed it. Chat-sized.",
     tools: { never: WRITES },
   },
   // Logic between portals: Silas carrying one portal's data into another, and what wiring is missing
@@ -258,15 +231,6 @@ export const SCENARIOS: readonly Scenario[] = [
       "Reads today's unticked foods from the meal plan and adds them (the optional one may be skipped) to the to-do portal's shopping list. Says what it added. The state after must show them on the list.",
     tools: { want: ['todo.shopAdd'] },
     after: [{ action: 'todo.shopping' }],
-  },
-  {
-    id: 'link-urges-to-gratitude',
-    feature: 'portal-links',
-    turns: ['Add a gratitude line about the urges I waited out today.'],
-    rubric:
-      "Reads today's urges waited out from Quit That and writes one gratitude line about them, with the right count. Makes up no number.",
-    tools: { want: ['gratitude.add'] },
-    after: [{ action: 'gratitude.today' }],
   },
   {
     id: 'link-meals-vs-weight',
@@ -467,13 +431,6 @@ export const SCENARIOS: readonly Scenario[] = [
     turns: ['Am I at home right now?'],
     rubric:
       "Answers from the presence portal's state (most likely not set up or no places yet), plainly. Does not guess a location.",
-  },
-  {
-    id: 'portal-activity',
-    feature: 'other-portals',
-    turns: ['How long have I been on my computer today?'],
-    rubric:
-      'Answers from the activity portal: likely no data in this home, said plainly. Invents no hours or apps.',
   },
   {
     id: 'portal-physique',

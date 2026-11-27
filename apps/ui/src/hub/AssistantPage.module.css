@@ -1,0 +1,392 @@
+/* The hub's Silas page: a band of four tiles, "Try it", and one section open at a time (the owner
+   finds the page too busy). Every colour is a family variable: the tiles are the console's cards,
+   violet only for the open one and the focus, the bars and pips in the text's own colours. */
+.page {
+  display: grid;
+  gap: 14px;
+  margin-top: 12px;
+  container-type: inline-size;
+}
+
+/* The band: four tiles in a row, two rows of two where the page is narrow. */
+.band {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@container (max-width: 719.98px) {
+  .band {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* A tile: a card that is a button. Open, it takes the rail's current look: a lighter surface and a
+   violet edge, here at its foot, toward the section it opened. */
+.tile {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 104px;
+  padding: var(--wb-card-padding);
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-card-radius);
+  background: var(--wb-card-bg);
+  color: var(--wb-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--wb-motion-fast);
+}
+
+.tile:hover {
+  background: var(--wb-control-bg);
+}
+
+.tile[aria-expanded='true'] {
+  background: var(--wb-control-hover-bg);
+  box-shadow: inset 0 -2px 0 var(--wb-tone-info);
+}
+
+.tile:focus-visible,
+.more button:focus-visible,
+.pick:focus-visible,
+.remove:focus-visible,
+.quiet:focus-visible {
+  outline: 2px solid var(--wb-tone-info);
+  outline-offset: 1px;
+}
+
+/* A tile's name: the console's 10.5 px capitals. */
+.label {
+  color: var(--wb-text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.body {
+  display: grid;
+  align-content: end;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* The tile's one figure: a number large in the number face, its word beside it. */
+.figure {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  color: var(--wb-text-secondary);
+  font-size: 13px;
+}
+
+.big {
+  color: var(--wb-text);
+  font-family: var(--wb-font-number);
+  font-size: 24px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+/* The assistant's name: a word, so the UI face, cut with an ellipsis when it runs long. */
+.name {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--wb-text);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sub {
+  overflow: hidden;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.num {
+  font-family: var(--wb-font-number);
+  font-variant-numeric: tabular-nums;
+}
+
+/* One pip a rule, lit while it is on. */
+.pipLine {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pips i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--wb-track);
+}
+
+.pips i[data-on] {
+  background: var(--wb-text-secondary);
+}
+
+/* Fourteen days, a bar each, as tall as the portals that had a line; an empty day a flat mark,
+   today drawn as an outline since it is still going. */
+.strip {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 3px;
+  height: 30px;
+}
+
+.well {
+  display: flex;
+  align-items: flex-end;
+  height: 100%;
+  min-width: 0;
+}
+
+.bar {
+  display: block;
+  width: 100%;
+  min-height: 2px;
+  border-radius: 2px;
+  background: var(--wb-text-muted);
+}
+
+.bar[data-empty] {
+  background: var(--wb-track);
+}
+
+.bar[data-today] {
+  min-height: 4px;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--wb-text-secondary);
+}
+
+/* "Try it": a quiet Forget the chat beside Ask. */
+.quiet {
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--wb-control-radius);
+  background: none;
+  color: var(--wb-text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.quiet:hover {
+  color: var(--wb-text);
+}
+
+.quiet:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* The other sections' openers: small hairline buttons in a row, the open one like an open tile. */
+.more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.more button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-control-radius);
+  background: none;
+  color: var(--wb-text-muted);
+  font: 500 12px var(--wb-font-ui);
+  cursor: pointer;
+}
+
+.more button:hover {
+  background: var(--wb-control-bg);
+  color: var(--wb-text);
+}
+
+.more button[aria-expanded='true'] {
+  background: var(--wb-control-hover-bg);
+  box-shadow: inset 0 -2px 0 var(--wb-tone-info);
+  color: var(--wb-text);
+}
+
+/* The open section takes the focus when it opens; its tile already shows which one it is. */
+.section > section:focus {
+  outline: none;
+}
+
+/* The name, tone and voice fields: a form's width, not the page's. */
+.narrow {
+  max-width: 560px;
+}
+
+.fold {
+  margin-top: 8px;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+}
+
+.fold summary {
+  cursor: pointer;
+}
+
+.fold p {
+  margin: 6px 0 0;
+}
+
+/* The rules: one compact row each, its switch, its words (no box until it is edited), where it
+   came from, and × for one that can go. */
+.rules {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rule {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto 24px;
+  gap: 4px 10px;
+  align-items: center;
+  min-height: 36px;
+  border-top: 1px solid var(--wb-card-border);
+}
+
+.rule:first-child {
+  border-top: none;
+}
+
+/* A rule wraps over as many lines as it needs (#898). */
+.ruleText {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--wb-control-radius);
+  background: none;
+  color: var(--wb-text);
+  font: inherit;
+  font-size: 13px;
+  field-sizing: content;
+  resize: none;
+}
+
+.ruleText:hover,
+.ruleText:focus {
+  border-color: var(--wb-control-border);
+}
+
+.ruleText:focus {
+  background: #15151a;
+}
+
+.ruleText[data-off] {
+  color: var(--wb-text-muted);
+  text-decoration: line-through;
+}
+
+.tag {
+  color: var(--wb-text-faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.remove {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--wb-control-radius);
+  background: none;
+  color: var(--wb-text-faint);
+  font: 16px/1 var(--wb-font-ui);
+  cursor: pointer;
+}
+
+.remove:hover {
+  background: var(--wb-control-bg);
+  color: var(--wb-text);
+}
+
+@container (max-width: 559.98px) {
+  .rule {
+    grid-template-columns: auto minmax(0, 1fr) 24px;
+  }
+
+  .rule .tag {
+    grid-row: 2;
+    grid-column: 2;
+    padding-left: 7px;
+  }
+}
+
+/* The days as the picker: the same strip, larger, a day a button; the picked one violet. */
+.picker {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 4px;
+  margin: 4px 0 12px;
+}
+
+.pick {
+  display: grid;
+  grid-template-rows: 56px auto;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 2px 2px;
+  border: 0;
+  border-radius: var(--wb-control-radius);
+  background: none;
+  color: var(--wb-text-muted);
+  font: 11px var(--wb-font-number);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.pick:hover {
+  background: var(--wb-control-bg);
+}
+
+/* A day's bar keeps a bar's width however wide the page is. */
+.pick .well {
+  justify-content: center;
+}
+
+.pick .bar {
+  max-width: 24px;
+}
+
+.pick[aria-checked='true'] {
+  background: var(--wb-control-hover-bg);
+  color: var(--wb-text);
+}
+
+.pick[aria-checked='true'] .bar {
+  background: var(--wb-tone-info);
+  box-shadow: none;
+}
+
+.dayHead {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin-bottom: 6px;
+}

@@ -46,7 +46,7 @@ describe('the tool check', () => {
     feature: 'weight',
     turns: ['hi'],
     rubric: 'r',
-    tools: { want: ['weight.log', 'weight.weighIn'], never: ['gratitude.add'] },
+    tools: { want: ['weight.log', 'weight.weighIn'], never: ['quit-that.log'] },
   }
 
   it('passes when one wanted tool ran and no forbidden one did', () => {
@@ -54,9 +54,9 @@ describe('the tool check', () => {
   })
 
   it('names a missing wanted tool and a forbidden one that ran', () => {
-    expect(toolCheck(s, ['gratitude_add'])).toEqual([
-      'none of weight.log / weight.weighIn ran (ran: gratitude_add)',
-      'gratitude.add ran',
+    expect(toolCheck(s, ['quit-that_log'])).toEqual([
+      'none of weight.log / weight.weighIn ran (ran: quit-that_log)',
+      'quit-that.log ran',
     ])
   })
 })

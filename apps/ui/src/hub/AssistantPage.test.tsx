@@ -236,40 +236,108 @@ function show(initial?: AssistantSettings) {
 
 const prompt = () => screen.getByLabelText('System prompt')
 
+/** Every section the page opens, each by its name (a tile's, or a button's under "Try it"). */
+const SECTIONS = [
+  'Name, tone and voice',
+  'Your rules',
+  'Days',
+  'Exact prompt',
+  'Limits and model',
+  'Telegram',
+  'Nudges, for every portal',
+  'A portal gone quiet',
+]
+
+/** Opens a section by its tile or its button, and gives its region. */
+async function open(name: string) {
+  fireEvent.click(await screen.findByRole('button', { name }))
+  return screen.getByRole('region', { name })
+}
+
 describe('the Silas page', () => {
-  it('has the Assistant tab’s cards; the inbox is on Automations (#613), alerts on Alerts (#937)', async () => {
+  it('opens on the band and “Try it”, with no section open; the inbox and alerts are elsewhere', async () => {
     show()
-    await screen.findByRole('region', { name: 'Name, tone and voice' })
-    for (const name of [
-      'Your rules',
-      'Always follows',
-      'Limits and model',
-      'Telegram',
-      'Nudges, for every portal',
-      'Days',
-      'Exact prompt',
-      'Try it',
-    ]) {
-      expect(screen.getByRole('region', { name })).toBeTruthy()
-    }
+    const band = await screen.findByRole('group', { name: 'Silas at a glance' })
+    expect(
+      within(band)
+        .getAllByRole('button')
+        .map((b) => b.getAttribute('aria-label')),
+    ).toEqual(['Name, tone and voice', 'Your rules', 'Days', 'Exact prompt'])
+    expect(screen.getByRole('region', { name: 'Try it' })).toBeTruthy()
+    for (const name of SECTIONS) expect(screen.queryByRole('region', { name })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Waiting for your yes' })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Alerts' })).toBeNull()
+  })
+
+  it('opens one section at a time: another swaps it, the same one closes it', async () => {
+    show()
+    const rules = await screen.findByRole('button', { name: 'Your rules' })
+    fireEvent.click(rules)
+    expect(rules.getAttribute('aria-expanded')).toBe('true')
+    // The focus follows the press into the section.
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Your rules' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Exact prompt' }))
+    expect(screen.queryByRole('region', { name: 'Your rules' })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Exact prompt' })).toBeTruthy()
+    expect(rules.getAttribute('aria-expanded')).toBe('false')
+    // The quiet row's sections open in the same place, and its button closes its own.
+    const telegram = screen.getByRole('button', { name: 'Telegram' })
+    fireEvent.click(telegram)
+    expect(screen.queryByRole('region', { name: 'Exact prompt' })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Telegram' })).toBeTruthy()
+    fireEvent.click(telegram)
+    expect(screen.queryByRole('region', { name: 'Telegram' })).toBeNull()
+    // Nothing the page had is lost: every section still opens.
+    for (const name of SECTIONS) expect(await open(name)).toBeTruthy()
+  })
+
+  it('counts the rules that are on in its tile, a pip each, and follows a switch', async () => {
+    const builtIn = { id: 'd1', text: 'Be kind.', on: false, from: 'default' as const, added: '' }
+    show({ ...SETTINGS, rules: [builtIn, ...SETTINGS.rules] })
+    const tile = await screen.findByRole('button', { name: 'Your rules' })
+    expect(tile.textContent).toContain('1 on')
+    expect(tile.textContent).toContain('1 off')
+    expect(tile.querySelectorAll('i')).toHaveLength(2)
+    expect(tile.querySelectorAll('i[data-on]')).toHaveLength(1)
+    await open('Your rules')
+    fireEvent.click(screen.getByRole('switch', { name: 'Rule 1 on' }))
+    expect(tile.textContent).toContain('2 on')
+    expect(tile.textContent).not.toContain('off')
+    expect(tile.querySelectorAll('i[data-on]')).toHaveLength(2)
   })
 })
 
 describe('the Assistant tab', () => {
-  it('shows the last days in the Days card: today so far, and a day not built yet', async () => {
+  it('picks a day on the Days strip and shows only its lines: today first', async () => {
     show()
-    const today = await screen.findByRole('group', { name: '2026-11-03' })
-    expect(within(today).getByText('Two rooms on.')).toBeTruthy()
-    expect(within(today).getByText('so far')).toBeTruthy()
+    await open('Days')
+    const days = await screen.findAllByRole('radio')
+    expect(days).toHaveLength(14)
+    const [yesterday, today] = days.slice(12)
+    if (yesterday === undefined || today === undefined) throw new Error('the strip is short')
+    expect(today.getAttribute('aria-checked')).toBe('true')
+    expect(today.getAttribute('aria-label')).toBe('Today: 1 portal')
+    const shown = screen.getByRole('group', { name: '2026-11-03' })
+    expect(within(shown).getByText('Two rooms on.')).toBeTruthy()
+    expect(within(shown).getByText('so far')).toBeTruthy()
+    fireEvent.click(yesterday)
+    expect(screen.queryByText('Two rooms on.')).toBeNull()
     const before = screen.getByRole('group', { name: '2026-11-02' })
     expect(within(before).getByText('Not built.')).toBeTruthy()
     expect(screen.getByText('cli daily backfill')).toBeTruthy()
+    // The arrows move the pick, and the focus with it.
+    fireEvent.keyDown(yesterday, { key: 'ArrowRight' })
+    expect(today.getAttribute('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(today)
   })
 
   it('shows the system prompt exactly as core sends it, and the message format', async () => {
     show()
+    const tile = await screen.findByRole('button', { name: 'Exact prompt' })
+    // The tile's figures: the tools loaded, and those found by search (ADR-0058).
+    expect(tile.textContent).toContain('2 tools loaded')
+    expect(tile.textContent).toContain('5 found by search')
+    fireEvent.click(tile)
     await waitFor(() => {
       expect(prompt().textContent).toBe(systemFor(SETTINGS))
     })
@@ -280,18 +348,22 @@ describe('the Assistant tab', () => {
     expect(screen.getByLabelText('Tools on this prompt').textContent).toBe(
       '2 tools loaded in full, 5 deferred: the assistant finds those by search when a message names no portal.',
     )
+    await open('Your rules')
     expect(screen.getByText('taught in a chat')).toBeTruthy()
     expect(screen.getByText("Sam won't name the portal.")).toBeTruthy()
+    await open('Telegram')
     const bot = await screen.findByText('State')
     expect(bot.nextElementSibling?.textContent).toBe('Off')
   })
 
   it('saves edited and new rules, and shows the prompt core sends back', async () => {
     const core = show()
-    const first = await screen.findByLabelText('Rule 1')
+    await open('Your rules')
+    const first = screen.getByLabelText('Rule 1')
     fireEvent.change(first, { target: { value: 'Keep it very short.' } })
     fireEvent.change(screen.getByLabelText('New rule'), { target: { value: 'Use bullets.' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await open('Exact prompt')
     expect(
       screen.getByText('This is the saved version. Save to see your changes here.'),
     ).toBeTruthy()
@@ -316,10 +388,15 @@ describe('the Assistant tab', () => {
 
   it('renames the assistant, picks its tone and gives it a voice on one line', async () => {
     const core = show()
-    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Ada' } })
+    await open('Name, tone and voice')
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Ada' } })
     fireEvent.change(screen.getByLabelText('Tone'), { target: { value: 'direct' } })
     fireEvent.change(screen.getByLabelText(/^Voice/), { target: { value: 'Dry\n and brief.' } })
+    // The Voice tile follows the draft: the name, the tone's chip and the voice line.
+    const tile = screen.getByRole('button', { name: 'Name, tone and voice' })
+    expect(tile.textContent).toBe('VoiceAdaDirectDry and brief.')
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await open('Exact prompt')
     await waitFor(() => {
       expect(prompt().textContent).toContain("You are Ada, Sam's coach")
     })
@@ -329,22 +406,26 @@ describe('the Assistant tab', () => {
     ])
   })
 
-  it('gives a rule’s text its own line, with its switch, badge and Delete under it (#1274)', async () => {
+  it('gives each rule one compact row: its switch, its words, where it came from, and ×', async () => {
     show()
-    const text = await screen.findByLabelText('Rule 1')
+    await open('Your rules')
+    const text = screen.getByLabelText('Rule 1')
     const row = text.closest('li')
-    expect(row?.children).toHaveLength(2)
-    expect(row?.firstElementChild).toBe(text)
-    const foot = text.nextElementSibling as HTMLElement
-    expect(within(foot).getByRole('switch', { name: 'Rule 1 on' })).toBeTruthy()
-    expect(within(foot).getByText('taught in a chat')).toBeTruthy()
-    expect(within(foot).getByRole('button', { name: 'Delete rule 1' })).toBeTruthy()
+    if (row === null) throw new Error('the rule has no row')
+    expect(row.children).toHaveLength(4)
+    expect(row.children[0]).toBe(within(row).getByRole('switch', { name: 'Rule 1 on' }))
+    expect(row.children[1]).toBe(text)
+    expect(row.children[2]?.textContent).toBe('taught in a chat')
+    expect(row.children[3]).toBe(within(row).getByRole('button', { name: 'Delete rule 1' }))
   })
 
-  it('has no Delete for a built-in rule, whose switch turns it off (#1274)', async () => {
+  it('lists the owner’s rules before the built-in one, which has no Delete (#1274)', async () => {
     const builtIn = { id: 'd1', text: 'Be kind.', on: true, from: 'default' as const, added: '' }
     const core = show({ ...SETTINGS, rules: [builtIn, ...SETTINGS.rules] })
-    await screen.findByLabelText('Rule 1')
+    await open('Your rules')
+    // Each keeps its number in the saved list, as core's own words count it.
+    const texts = screen.getAllByRole('textbox', { name: /^Rule \d+$/ })
+    expect(texts.map((t) => t.getAttribute('aria-label'))).toEqual(['Rule 2', 'Rule 1'])
     expect(screen.getByText('built in')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Delete rule 1' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Delete rule 2' })).toBeTruthy()
@@ -362,7 +443,8 @@ describe('the Assistant tab', () => {
 
   it('discards a draft back to the saved settings', async () => {
     show()
-    const first = await screen.findByLabelText('Rule 1')
+    await open('Your rules')
+    const first = screen.getByLabelText('Rule 1')
     fireEvent.click(screen.getByRole('switch', { name: 'Rule 1 on' }))
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
     expect(screen.getByRole('switch', { name: 'Rule 1 on' }).getAttribute('aria-checked')).toBe(
@@ -395,7 +477,8 @@ describe('the Assistant tab', () => {
 
   it('reads the settings again after “Try it”, so a rule it added shows and a later Save keeps it', async () => {
     const core = show()
-    fireEvent.change(await screen.findByLabelText('Message to the assistant'), {
+    await open('Your rules')
+    fireEvent.change(screen.getByLabelText('Message to the assistant'), {
       target: { value: 'From now on, answer in haiku.' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
@@ -414,8 +497,9 @@ describe('the Assistant tab', () => {
 
   it('adds a rule “Try it” made to unsaved edits, so Save keeps both', async () => {
     const core = show()
+    await open('Your rules')
     // An edit waits unsaved: rule 1 switched off.
-    fireEvent.click(await screen.findByRole('switch', { name: 'Rule 1 on' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Rule 1 on' }))
     expect(await screen.findByRole('region', { name: 'Unsaved changes' })).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Message to the assistant'), {
       target: { value: 'From now on, answer in haiku.' },
@@ -455,6 +539,7 @@ describe('the Assistant tab', () => {
 
   it('makes a pairing code from the Telegram card while no chat is set (#297)', async () => {
     show()
+    await open('Telegram')
     fireEvent.click(await screen.findByRole('button', { name: 'Pair a chat' }))
     expect(await screen.findByText('ZORBUL')).toBeTruthy()
     expect(screen.getByText(/expires in 5 minutes/)).toBeTruthy()

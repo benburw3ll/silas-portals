@@ -3,9 +3,10 @@
 // tomorrow. It never refuses: no length takes the task's default, no #tag sends no category (the
 // server puts it in "Other"), and no day word puts it on the day being looked at (today when that
 // is today or a past day). A title already open adds nothing: the line says where that task is
-// and points at its row. No autoFocus: the body never grabs the keyboard.
+// and points at its row. No autoFocus: the body never grabs the keyboard. Beside Add, the List
+// view puts its Photo to list (ui/photo.tsx).
 import { Button } from '@silas/ui'
-import { useState, type SyntheticEvent } from 'react'
+import { useState, type ReactNode, type SyntheticEvent } from 'react'
 import { add, MAX_TITLE_CHARS, type Area, type Board, type Task } from '../contract.ts'
 import { areaKey, parseQuickAdd, whenToDay } from '../quick.ts'
 import { useChange } from './hooks.ts'
@@ -70,6 +71,8 @@ export function AddLine(props: {
   onPoint: (id: string | null) => void
   /** Shows a day: null is today. */
   onShow: (day: string | null) => void
+  /** What sits beside Add: the List view's Photo to list. */
+  aside?: ReactNode
 }) {
   const { b, viewDay, onPoint, onShow } = props
   const shown = props.shownDays ?? [viewDay]
@@ -134,6 +137,7 @@ export function AddLine(props: {
         <Button type="submit" disabled={input === null}>
           Add
         </Button>
+        {props.aside}
       </div>
       {said !== null && (
         <p role="status" data-add-said="" style={{ ...secondary, ...buttons, gap: 6 }}>

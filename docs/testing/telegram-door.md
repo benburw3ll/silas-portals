@@ -48,7 +48,7 @@ you › :p 4
 
 ### A fixture home to ask across portals: `pnpm dev:fixture`
 
-`pnpm dev:fixture` loads the fixture home from the proof of the brain (#207, `apps/core/test/fixtures/brain-home.ts`) into a dev home: two weeks of synthetic data in Meal, Quit That, Weight and Gratitude, moved so its last day is today, with their daily lines. It prints the question the proof asks.
+`pnpm dev:fixture` loads the fixture home from the proof of the brain (#207, `apps/core/test/fixtures/brain-home.ts`) into a dev home: two weeks of synthetic data in Meal, Quit That and Weight, moved so its last day is today, with their daily lines. It prints the question the proof asks.
 
 - **Where:** `SILAS_HOME`, or `.dev-fixture-home` in the checkout. It refuses the real data home, a database no dev core made, and a home that already has data in those portals.
 - **Ask with the fake AI:** set `SILAS_HOME` to that folder, run `pnpm dev:chat`, and type the question. `/day` shows the lines.

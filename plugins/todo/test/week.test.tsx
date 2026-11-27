@@ -233,17 +233,11 @@ describe("To-do's full page, the week", () => {
     expect(daysHolding(container, 'Thursday example')).toEqual(['2026-03-05'])
     expect(within(backlogCol(container)).getByText('Backlog example')).toBeTruthy()
     expect(screen.queryByText('Next week example')).toBeNull()
-    // The rest is folded under the week, closed.
+    // The rest is folded under the week, closed; the rooms are a view of their own.
     const folds = [...container.querySelectorAll('[data-folds] > [data-fold]')].map((f) =>
       f.getAttribute('data-fold'),
     )
-    expect(folds).toEqual([
-      'Shopping',
-      'Patterns and notes',
-      'Rooms and photos',
-      'Done and dropped',
-      'Numbers',
-    ])
+    expect(folds).toEqual(['Shopping', 'Patterns and notes', 'Done and dropped', 'Numbers'])
     expect(container.querySelector('[data-numbers]')).toBeNull()
   })
 

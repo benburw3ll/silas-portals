@@ -30,7 +30,6 @@ const BEFORE: readonly string[] = [
   'weight.dashboard',
   'meal.today',
   'quit-that.dashboard',
-  'gratitude.today',
   'todo.board',
   'todo.shopping',
 ]

@@ -1,15 +1,14 @@
 // A fixture home for the proof of the brain (#207): two weeks of synthetic data in three portals
-// that make one question together (a habit, the meal plan and the scale), plus a fourth portal
-// the question doesn't touch. Every value is made up. On the days the owner had more than the
-// habit's limit, the meal plan slipped; the scale went down slowly either way.
+// that make one question together (a habit, the meal plan and the scale). Every value is made up.
+// On the days the owner had more than the habit's limit, the meal plan slipped; the scale went
+// down slowly either way.
 //
 // The rows are written in each plugin's own table shapes, as the plugins' actions would leave
 // them: Quit That's entries per decision, meal's history record per ended day (from its own
 // End day code) and ticks by weekday for the week in progress, one weigh-in a day in lbs.
 //
 // The second half (#1149) is opt-in: `seedEverydayPortals` adds rows for the six other portals in
-// daily use, for the real-model eval's home. The proof of the brain builds a home of four
-// portals with no tables for those six, so it never calls it.
+// daily use, for the real-model eval's home. The proof of the brain never calls it.
 import type { PluginDb } from '@silas/sdk'
 import {
   lines as amazonLines,
@@ -22,7 +21,6 @@ import {
   purchases,
 } from '../../../../plugins/deals/server/schema.ts'
 import { itemKey } from '../../../../plugins/deals/server/staples.ts'
-import { entries as gratitude } from '../../../../plugins/gratitude/server/schema.ts'
 import { fromLegacy, type Plan } from '../../../../plugins/meal/server/plan.ts'
 import {
   checks,
@@ -120,8 +118,8 @@ const dayMs = (day: string) => Date.parse(`${day}T00:00:00.000Z`)
 const moved = (day: string, by: number) =>
   new Date(dayMs(day) + by * DAY_MS).toISOString().slice(0, 10)
 
-/** Whether the fixture's day `k` (its place in DAYS) has a gratitude line: all but each third. */
-export const wroteGratitude = (k: number): boolean => k % 3 !== 0
+/** Whether the fixture's day `k` (its place in DAYS) has a weigh-in: Red Light's rule dodged. */
+export const weighedIn = (k: number): boolean => (DAYS[k]?.lbs ?? null) !== null
 
 /**
  * Writes the fixture's rows into a home's plugin tables. With `today`, every day moves so that
@@ -218,19 +216,6 @@ export async function seedBrainHome(db: PluginDb, today: string = TODAY): Promis
               },
             ],
       ),
-    ),
-    // The portal the question doesn't touch: a journal line most days.
-    db.insert(gratitude).values(
-      days
-        .filter((_, k) => wroteGratitude(k))
-        .map((d) => ({
-          day: d.day,
-          slot: 1,
-          text: 'A synthetic entry.',
-          correction: false,
-          savedAt: at(d.day, 21),
-          savedAtText: `${d.day}T21:00:00`,
-        })),
     ),
   ])
 }
@@ -457,16 +442,16 @@ export const CHECKIN = {
 } as const
 
 /**
- * Red Light's one rule: the gratitude entry by 21:30, or bulb 4 turns red. The rule itself is the
- * Gratitude master's values (core's table, `lightRulePatch` below); Red Light's own table holds
- * its runs: a light dodged on each day with a gratitude line, and one that stayed red for
+ * Red Light's one rule: the weigh-in by 08:00, or bulb 4 turns red. The rule itself is the Weight
+ * master's values (core's table, `lightRulePatch` below); Red Light's own table holds its runs: a
+ * light dodged on each day with a weigh-in (they are logged at 07:00), and one that stayed red for
  * `redMinutes` and failed (never done) on each day without.
  */
 export const LIGHT_RULE = {
-  portal: 'gratitude',
-  nudge: 'gratitude.entry',
-  want: 'entryBy',
-  time: '21:30',
+  portal: 'weight',
+  nudge: 'weight.weighIn',
+  want: 'weighInBy',
+  time: '08:00',
   light: '4',
   redMinutes: 30,
 } as const
@@ -721,9 +706,9 @@ export async function seedEverydayPortals(db: PluginDb, today: string = TODAY): 
         scores: null,
       }),
     }),
-    // Red Light: the rule's run on each ended day, by whether the day has a gratitude line.
+    // Red Light: the rule's run on each ended day, by whether the day has a weigh-in.
     db.insert(lightRuns).values(
-      DAYS.map((d, k) => ({ day: moved(d.day, shift), dodged: wroteGratitude(k) }))
+      DAYS.map((d, k) => ({ day: moved(d.day, shift), dodged: weighedIn(k) }))
         .filter((d) => d.day < today)
         .map((d) => {
           const due = ruleAt(d.day)
