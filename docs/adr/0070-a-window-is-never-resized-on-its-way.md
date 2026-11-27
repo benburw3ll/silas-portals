@@ -1,6 +1,6 @@
 # 0070. A window is never resized on its way, and every block starts together
 
-- Status: Accepted (2026-11-26: the owner's finding on the built desktop, and the ask to fix it)
+- Status: Accepted (2026-11-26: the owner's finding on the built desktop, and the ask to fix it); decisions 2 and 3 superseded by [0071](0071-tiles-keep-their-rows.md)
 - Date: 2026-11-26
 - Deciders: Benny (owner: saw the panes flash and stutter as they expanded); drafted by Claude from a recording and a probe of the installed app that day
 - Supersedes in part: [0069](0069-the-desktop-grows-as-one.md) (decision 5: the stagger; decision 8: how the shell's windows follow the page)

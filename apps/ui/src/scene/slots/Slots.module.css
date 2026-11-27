@@ -134,3 +134,91 @@
   outline: 2px solid var(--wb-tone-info);
   outline-offset: -2px;
 }
+
+/* A tile's cue (cue.ts): once, when what it shows changes, a short arc of light goes round its
+   border in the tile's tone, or the accent. It is drawn on the border's ring, inside the tile's
+   rectangle: it takes no room, catches no click, and the page sets and clears it. */
+@property --cue-turn {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.place[data-cue]::after {
+  --cue-color: var(--wb-tone-info);
+
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  box-sizing: border-box;
+  padding: 2px;
+  border-radius: var(--wb-window-radius);
+  background: conic-gradient(
+    from var(--cue-turn),
+    transparent 0deg 290deg,
+    color-mix(in srgb, var(--cue-color) 30%, transparent) 320deg,
+    var(--cue-color) 356deg,
+    transparent 360deg
+  );
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  pointer-events: none;
+  animation: cue-sweep 1400ms ease-in-out both;
+}
+
+.place[data-cue-tone='good']::after {
+  --cue-color: var(--wb-tone-good);
+}
+
+.place[data-cue-tone='warn']::after {
+  --cue-color: var(--wb-tone-warn);
+}
+
+.place[data-cue-tone='bad']::after {
+  --cue-color: var(--wb-tone-bad);
+}
+
+/* Under reduced motion nothing travels: the ring holds the colour, then fades back. */
+.place[data-cue='still']::after {
+  background: var(--cue-color);
+  animation: cue-hold 1400ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .place[data-cue]::after {
+    background: var(--cue-color);
+    animation: cue-hold 1400ms ease-out both;
+  }
+}
+
+@keyframes cue-sweep {
+  0% {
+    --cue-turn: 0deg;
+
+    opacity: 0;
+  }
+
+  12%,
+  82% {
+    opacity: 1;
+  }
+
+  100% {
+    --cue-turn: 360deg;
+
+    opacity: 0;
+  }
+}
+
+@keyframes cue-hold {
+  0%,
+  60% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}

@@ -107,19 +107,31 @@ pub fn between(from: &LRect, to: &LRect, x: f64) -> LRect {
     }
 }
 
-/// Where a window the shell moves is at `x` of its move (ADR-0070): its top-left where the
-/// spring has it (`between`), at the smaller of its two sizes each way, until the end, when it
-/// takes `to`. So a window is never resized on its way: a web view resized every frame lays its
-/// page out again each time and its picture trails its frame, which made every move choppy. What
-/// it does not cover of a growing or sinking pane is the console's surface, the body's own
-/// colour, so the pane reads as one.
+/// The share of its time at which a move first reaches its place: where the spring first passes
+/// 1 (about 0.4055), the first root of `cos(Ω_d·x) + (ζΩ/Ω_d)·sin(Ω_d·x)` past 0.
+pub fn arrival() -> f64 {
+    let damped = OMEGA * (1.0 - ZETA * ZETA).sqrt();
+    (std::f64::consts::PI - (damped / (ZETA * OMEGA)).atan()) / damped
+}
+
+/// Where a window the shell moves is at `x` of its move (ADR-0070, ADR-0071): its top-left where
+/// the spring has it (`between`), and each way one of its two sizes. A width or height that
+/// shrinks is its end size from the start; one that grows keeps its start size until the move
+/// first reaches its place (`arrival`, about 0.4 of the time), then is its end size for the rest
+/// of the move. So a window is resized once and never on its way: a web view resized every frame
+/// lays its page out again each time and its picture trails its frame, which made every move
+/// choppy. A growing window takes its end size as the pane the page draws arrives, so a body
+/// never shows its small layout in the corner of a pane that has landed. What it does not cover
+/// of a moving pane is the console's surface, the body's own colour, so the pane reads as one.
 pub fn riding(from: &LRect, to: &LRect, x: f64) -> LRect {
     if x >= 1.0 {
         return *to;
     }
+    let arrived = x >= arrival();
+    let size = |a: f64, b: f64| if b <= a || arrived { b } else { a };
     LRect {
-        width: from.width.min(to.width),
-        height: from.height.min(to.height),
+        width: size(from.width, to.width),
+        height: size(from.height, to.height),
         ..between(from, to, x)
     }
 }
@@ -282,7 +294,24 @@ mod tests {
     }
 
     #[test]
-    fn a_moving_window_keeps_its_smaller_size_inside_the_pane_until_it_lands() {
+    fn the_spring_first_reaches_its_place_at_its_arrival() {
+        let at = arrival();
+        assert!((0.405..0.406).contains(&at), "{at}");
+        // Short of its place before it; at or past it from there until its tail, where it comes
+        // back under its place by under 0.18% of the travel and lands on it exactly at the end.
+        for x in samples() {
+            if x < at {
+                assert!(spring(x) < 1.0, "{x}");
+            } else if x < 0.95 {
+                assert!(spring(x) >= 1.0, "{x}");
+            } else {
+                assert!(spring(x) > 1.0 - 0.0018, "{x}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_growing_window_takes_its_end_size_as_it_arrives_and_a_sinking_one_at_once() {
         let pane = LRect {
             x: 248.0,
             y: 684.0,
@@ -295,15 +324,44 @@ mod tests {
             width: 951.0,
             height: 799.0,
         };
+        // The panel's border round the pane on its right and bottom (layout.rs BORDER).
+        let border = 1.0;
         for (from, to) in [(pane, grown), (grown, pane)] {
+            let mut sizes = Vec::new();
             for x in samples().filter(|&x| x < 1.0) {
                 let (window, around) = (riding(&from, &to, x), between(&from, &to, x));
-                // One size all the way, the smaller one, at the pane's own top-left, and so
-                // never past the pane the page draws round it.
-                assert_eq!((window.width, window.height), (655.0, 631.0), "{x}");
+                let size = (window.width, window.height);
+                if !sizes.contains(&size) {
+                    sizes.push(size);
+                }
+                // Growing: the pane's size until the console first reaches its place, then the
+                // grown pane's; sinking: the pane's all the way. Always at the pane's own top-left.
+                let want = if from == pane && x < arrival() {
+                    (655.0, 631.0)
+                } else {
+                    (to.width, to.height)
+                };
+                assert_eq!(size, want, "{x}");
                 assert_eq!((window.x, window.y), (around.x, around.y), "{x}");
-                assert!(window.width <= around.width && window.height <= around.height);
+                // Inside the pane the page draws round it: wholly while the spring is at or past
+                // its place, and in its tail by under the panel's 1 px border.
+                let slack = if spring(x) < 1.0 && x >= arrival() {
+                    border
+                } else {
+                    1e-9
+                };
+                assert!(
+                    window.right() <= around.right() + slack,
+                    "{x}: {window:?} {around:?}"
+                );
+                assert!(
+                    window.bottom() <= around.bottom() + slack,
+                    "{x}: {window:?} {around:?}"
+                );
             }
+            // Resized once: growing, its two sizes on the way; sinking, its end size from the
+            // first frame.
+            assert_eq!(sizes.len(), if from == pane { 2 } else { 1 }, "{sizes:?}");
             assert_eq!(riding(&from, &to, 1.0), to);
         }
     }

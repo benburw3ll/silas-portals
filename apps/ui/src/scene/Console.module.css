@@ -215,8 +215,10 @@ button.ticker {
   background: transparent;
 }
 
+/* The strip's and the Overview's line icons. A portal's glyph is drawn as authored (art/glyphs.tsx):
+   an outline on its filled parts would close the gaps that tell two glyphs apart at 16 px. */
 .icon svg,
-.row svg {
+.row svg:not([data-glyph]) {
   width: 16px;
   height: 16px;
   fill: none;
@@ -371,7 +373,8 @@ button.ticker {
   cursor: default;
 }
 
-/* The row's short value, in the room the name leaves; a figure adds .num. */
+/* The row's short value, in the room the name leaves: words in the UI face, each number in the
+   number face (Num), a bare figure wholly in it. */
 .value {
   flex: 1 1 auto;
   min-width: 0;

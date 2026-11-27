@@ -9,7 +9,7 @@ export const manifest = defineManifest({
   apiVersion: SDK_API_VERSION,
   sizes: { compact: { width: 360 }, wide: { width: 656, height: 760 }, tile: 1 },
   keywords: [],
-  scene: { glyph: 'generic' },
+  scene: { glyph: 'monitor' },
   master: defineMaster({
     knows: {
       catalog: [

@@ -4,7 +4,7 @@ import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { COMPACT_STATE_TEXT, SlotCardContext, WidgetPageContext } from '@silas/ui'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
@@ -118,25 +118,64 @@ function eight(): Data {
   return d
 }
 
-function history(): z.input<typeof recent.output> {
+type Weeks = z.input<typeof recent.output>
+
+function history(): Weeks {
+  const none = { trained: [], missed: [], weight: null }
   const days = Array.from({ length: 28 }, (_, i) => {
     const date = new Date(Date.UTC(2026, 1, 9 + i)).toISOString().slice(0, 10)
     const day = DAYS[i % 7] ?? 'Mon'
-    if (date === '2026-03-02') return { date, day, state: 'perfect' as const, done: 4, due: 4 }
-    if (date === '2026-03-04') return { date, day, state: 'today' as const, done: 1, due: 4 }
+    if (date === '2026-03-02') {
+      return { date, day, state: 'perfect' as const, done: 4, due: 4, ...none }
+    }
+    if (date === '2026-03-04') {
+      return { date, day, state: 'today' as const, done: 1, due: 4, ...none }
+    }
     return date > '2026-03-04'
-      ? { date, day, state: 'future' as const, done: null, due: null }
-      : { date, day, state: 'untracked' as const, done: null, due: null }
+      ? { date, day, state: 'future' as const, done: null, due: null, ...none }
+      : { date, day, state: 'untracked' as const, done: null, due: null, ...none }
   })
   return {
     today: '2026-03-04',
     days,
+    weightUnit: null,
+    training: [],
     perfectDays: 1,
     bestStreak: 1,
     donePct: 100,
     missedMost: [{ item: 'Lunch box: Frobnut rice (1 cup)', missed: 2 }],
     lately: [{ date: '2026-03-02', day: 'Mon', perfect: true, done: 4, due: 4, missed: [] }],
   }
+}
+
+/**
+ * The weeks with training and weigh-ins: a fail day, a rest day, a split day that names no
+ * muscle, a partial day with misses and a perfect day weighed, then today.
+ */
+function trainedWeeks(): Weeks {
+  const w = history()
+  const set = (date: string, change: Partial<Weeks['days'][number]>) => {
+    w.days = w.days.map((d) => (d.date === date ? { ...d, ...change } : d))
+  }
+  set('2026-02-27', { state: 'partial', done: 3, due: 4, trained: ['Zumba'], missed: ['Gone'] })
+  set('2026-02-28', { state: 'failed', done: 1, due: 4, missed: ['Gone'] })
+  set('2026-03-01', { state: 'perfect', done: 4, due: 4, trained: ['Rest'] })
+  set('2026-03-02', { trained: ['Pull'], weight: 180.44 })
+  set('2026-03-03', {
+    state: 'partial',
+    done: 2,
+    due: 4,
+    trained: ['Back & Traps'],
+    missed: ['Lunch box: Frobnut rice (1 cup)', 'Wibble soup (1 bowl)'],
+  })
+  set('2026-03-04', { trained: ['Push'], weight: 179.9 })
+  w.weightUnit = 'lb'
+  w.training = [
+    { split: 'Push', days: 1, last: '2026-03-04' },
+    { split: 'Pull', days: 2, last: '2026-03-02' },
+    { split: 'Rest', days: 1, last: '2026-03-01' },
+  ]
+  return w
 }
 
 let client: CoreClient | undefined
@@ -148,10 +187,10 @@ afterEach(() => {
   tickSaved = undefined
 })
 
-function show(make: () => Data = data, page = false) {
+function show(make: () => Data = data, page = false, weeks: () => Weeks = history) {
   const mock = new MockCore()
     .handle(dashboard, () => make())
-    .handle(recent, () => history())
+    .handle(recent, () => weeks())
     .handle(toggle, (input) => {
       tickSaved?.(input)
       return make()
@@ -412,10 +451,19 @@ describe('the meal widget', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await landed(3)
-    // Removes take two taps: the first arms the control and says so.
+    // Removes take two taps: the first arms the control and says so. The controls are quiet
+    // until pointed at, and a remove takes the bad tone only once armed.
     const removeFolder = () => screen.getByRole('button', { name: 'Remove folder Spare folder' })
+    const rename = screen.getByRole('button', { name: 'Rename Spare folder' })
+    expect(rename.style.color).toBe('var(--wb-text-muted)')
+    fireEvent.mouseEnter(rename)
+    expect(rename.style.color).toBe('var(--wb-control-primary)')
+    expect(removeFolder().style.color).toBe('var(--wb-text-muted)')
+    fireEvent.mouseEnter(removeFolder())
+    expect(removeFolder().style.color).toBe('var(--wb-text)')
     fireEvent.click(removeFolder())
     expect(removeFolder().textContent).toBe('Tap again to remove')
+    expect(removeFolder().style.color).toBe('var(--wb-tone-bad)')
     expect(calls()).toHaveLength(3)
     fireEvent.click(removeFolder())
     await landed(4)
@@ -472,7 +520,7 @@ describe('the meal widget', () => {
     }
     fits()
     fold('This week')
-    expect(await screen.findByLabelText('Lately')).toBeTruthy()
+    expect(await screen.findByRole('region', { name: 'The day' })).toBeTruthy()
     fits()
     fold('Ask or change the plan')
     fits()
@@ -515,10 +563,13 @@ describe('the meal widget', () => {
   })
 
   it('has no colour values in its source, only the family’s tokens', () => {
-    const src = readFileSync(join(import.meta.dirname, '..', 'ui', 'index.tsx'), 'utf8')
-    // A colour sits in a string ('#fff', 'rgb(...)', '1px solid #fff'); "(#358)" in a comment
-    // is an issue.
-    expect(src).not.toMatch(/rgba?\(|hsla?\(|['"`\s]#[0-9a-f]{3,8}\b/i)
+    const dir = join(import.meta.dirname, '..', 'ui')
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.tsx'))) {
+      const src = readFileSync(join(dir, file), 'utf8')
+      // A colour sits in a string ('#fff', 'rgb(...)', '1px solid #fff'); "(#358)" in a comment
+      // is an issue.
+      expect(src, file).not.toMatch(/rgba?\(|hsla?\(|['"`\s]#[0-9a-f]{3,8}\b/i)
+    }
   })
 
   it('logs the day’s training from the chips under the bar, without opening a fold', async () => {
@@ -560,7 +611,7 @@ describe('the meal widget', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mon: 1 of 6' }))
     expect(screen.getByRole('meter', { name: '1 of 6 foods on Mon' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Quibble eggs (3) on Mon' }))
-    expect(await screen.findByRole('img', { name: '2026-03-02: perfect, 4 of 4' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Mon 2 Mar: perfect, 4 of 4' })).toBeTruthy()
     expect(screen.getByText('Lunch box: Frobnut rice (1 cup)')).toBeTruthy()
     await waitFor(() => {
       expect(inputs(mock, 'meal.toggle')).toEqual([{ day: 'Mon', id: 'a2', done: true }])
@@ -735,6 +786,111 @@ describe('the meal widget', () => {
   })
 })
 
+describe('the calendar under This week', () => {
+  /** A day's button on the calendar, by the start of its words. */
+  const dayButton = (start: string) =>
+    screen.getByRole('button', { name: new RegExp(`^${start}: `) })
+  const panel = () => within(screen.getByRole('region', { name: 'The day' }))
+  /** The plates lit in the accent under an element. */
+  const lit = (el: Element) => el.querySelectorAll('path[fill="var(--wb-tone-info)"]').length
+
+  it('opens a pressed day in the panel: its state, misses, training and weigh-in', async () => {
+    const mock = show(data, false, trainedWeeks)
+    await screen.findByRole('region', { name: 'Lunch box' })
+    fold('This week')
+    // Today until a day is pressed.
+    expect(await screen.findByText('Wednesday · Mar 4')).toBeTruthy()
+    expect(panel().getByText('Today · 1 of 4')).toBeTruthy()
+    expect(panel().getByText(reads('Weight 179.9 lb'))).toBeTruthy()
+    expect(dayButton('Wed 4 Mar').getAttribute('aria-pressed')).toBe('true')
+    // The checklist shows today already.
+    expect(panel().queryByRole('button', { name: "Show this day's list" })).toBeNull()
+
+    fireEvent.click(dayButton('Tue 3 Mar'))
+    expect(dayButton('Tue 3 Mar').getAttribute('aria-label')).toBe(
+      'Tue 3 Mar: partly done, 2 of 4, trained Back & Traps',
+    )
+    expect(dayButton('Tue 3 Mar').getAttribute('aria-pressed')).toBe('true')
+    expect(dayButton('Wed 4 Mar').getAttribute('aria-pressed')).toBe('false')
+    expect(panel().getByText('Tuesday · Mar 3')).toBeTruthy()
+    expect(panel().getByText('2 of 4')).toBeTruthy()
+    // The missed items by name, without their folder or amount; the caption names the split day.
+    expect(panel().getByText('Frobnut rice')).toBeTruthy()
+    expect(panel().getByText('Wibble soup')).toBeTruthy()
+    expect(panel().getByText('Back & Traps')).toBeTruthy()
+    expect(panel().getByText('No weigh-in')).toBeTruthy()
+
+    fireEvent.click(dayButton('Mon 2 Mar'))
+    expect(panel().getByText('Perfect')).toBeTruthy()
+    expect(panel().getByText('Nothing missed')).toBeTruthy()
+    expect(panel().getByText(reads('Weight 180.4 lb'))).toBeTruthy()
+    // A day of this week shows its list on the checklist above.
+    fireEvent.click(panel().getByRole('button', { name: "Show this day's list" }))
+    expect(screen.getByRole('meter', { name: '1 of 6 foods on Mon' })).toBeTruthy()
+    expect(panel().queryByRole('button', { name: "Show this day's list" })).toBeNull()
+
+    fireEvent.click(dayButton('Sat 28 Feb'))
+    expect(panel().getByText('Fail day')).toBeTruthy()
+    expect(panel().getByText('No training logged')).toBeTruthy()
+    // Last week's days have no list to show.
+    expect(panel().queryByRole('button', { name: "Show this day's list" })).toBeNull()
+    expect(inputs(mock, 'meal.toggle')).toEqual([])
+  })
+
+  it('draws each day’s figure by what it was, and leaves a day to come disabled', async () => {
+    show(data, false, trainedWeeks)
+    await screen.findByRole('region', { name: 'Lunch box' })
+    fold('This week')
+    await screen.findByRole('region', { name: 'The day' })
+    // A split day lights its muscles, front and back: the traps' two plates in front, and the
+    // traps and the back's three behind.
+    const tue = dayButton('Tue 3 Mar')
+    expect(tue.querySelector('svg[data-view="front"]')).not.toBeNull()
+    expect(tue.querySelector('svg[data-view="back"]')).not.toBeNull()
+    expect(lit(tue)).toBe(6)
+    // A name that lights nothing lights everything, faint.
+    const fri = dayButton('Fri 27 Feb')
+    expect(fri.querySelector<SVGElement>('svg[data-view="front"]')?.style.opacity).toBe('0.45')
+    expect(lit(fri)).toBeGreaterThan(lit(tue))
+    expect(dayButton('Sun 1 Mar').querySelector('svg[data-view="rest"]')).not.toBeNull()
+    expect(dayButton('Sat 28 Feb').querySelector('svg[data-view="fail"]')).not.toBeNull()
+    // A day not tracked has no figure and can still be pressed; a day to come can't.
+    const untracked = dayButton('Tue 24 Feb')
+    expect(untracked.querySelector('svg')).toBeNull()
+    expect(untracked.hasAttribute('disabled')).toBe(false)
+    const thu = dayButton('Thu 5 Mar')
+    expect(thu.hasAttribute('disabled')).toBe(true)
+    expect(thu.querySelector('svg')).toBeNull()
+  })
+
+  it('lists the training over the four weeks, and says how to log it when there is none', async () => {
+    show(data, false, trainedWeeks)
+    await screen.findByRole('region', { name: 'Lunch box' })
+    fold('This week')
+    const rows = within(await screen.findByRole('region', { name: 'Training, last four weeks' }))
+    expect(rows.getByText('Push')).toBeTruthy()
+    expect(rows.getByText(reads('2 days'))).toBeTruthy()
+    expect(rows.getByText('Mon 2')).toBeTruthy()
+    expect(rows.getByText('Wed 4')).toBeTruthy()
+    expect(
+      screen
+        .getByRole('region', { name: 'Training, last four weeks' })
+        .querySelector('svg[data-view="rest"]'),
+    ).not.toBeNull()
+    cleanup()
+    show()
+    await screen.findByRole('region', { name: 'Lunch box' })
+    fold('This week')
+    expect(
+      await screen.findByText(
+        'No training logged yet. Tap what you trained under the checklist, or tell Silas.',
+      ),
+    ).toBeTruthy()
+    // Weight off: no weight line at all.
+    expect(panel().queryByText(/weigh-in|Weight/)).toBeNull()
+  })
+})
+
 /** An invented week for the page: one folder of two foods, nothing ticked yet. */
 function example(): Data {
   const d = data()
@@ -758,7 +914,15 @@ describe('the meal widget on the portal’s page (#470)', () => {
     expect(screen.getByRole('heading', { name: 'Edit the list' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Ask or change the plan' })).toBeTruthy()
     expect(screen.getByLabelText('Change the plan or ask')).toBeTruthy()
+    // The edit section lists the plan a second time, so it waits behind its heading's button.
+    expect(screen.queryByLabelText('New food')).toBeNull()
+    expect(screen.getAllByText('Item A')).toHaveLength(1)
+    const edit = screen.getByRole('button', { name: 'Edit the list' })
+    expect(edit.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(edit)
+    expect(edit.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByLabelText('New food')).toBeTruthy()
+    expect(screen.getByText('Item A (1 cup)')).toBeTruthy()
     expect(screen.getByText('Item B')).toBeTruthy()
     expect(screen.getByText('2 tbsp')).toBeTruthy()
     expect(document.querySelector('[data-wb-page="wide"]')).not.toBeNull()
@@ -767,9 +931,8 @@ describe('the meal widget on the portal’s page (#470)', () => {
     expect(grid.style.display).toBe('flex')
     expect([...grid.children].map((c) => (c as HTMLElement).style.flexGrow)).toEqual(['5', '7'])
     expect(grid.querySelector('style')).toBeNull()
-    // No fold lines on the page: each section is open under its heading.
+    // No other fold lines on the page: each section is open under its heading.
     expect(screen.queryByRole('button', { name: /^This week/ })).toBeNull()
-    expect(screen.queryByRole('button', { expanded: false, name: /^Edit the list/ })).toBeNull()
     expect(screen.queryByRole('button', { expanded: false, name: /^More/ })).toBeNull()
   })
 
@@ -836,9 +999,10 @@ describe('the meal widget on the portal’s page (#470)', () => {
     }
     cleanup()
 
-    // The page: all of them at once, with nothing to open first.
+    // The page: all of them at once, with only the edit section to open first.
     show(data, true)
-    await screen.findByLabelText('Lately')
+    await screen.findByRole('region', { name: 'The day' })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the list' }))
     for (const [, buttons, fields] of ring) present(buttons, fields)
     // The ones that appear on use: Ask and Change once there is text, Back to today off today.
     fireEvent.change(screen.getByLabelText('Change the plan or ask'), { target: { value: 'x' } })

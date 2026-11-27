@@ -3,11 +3,12 @@
 // A food's circle ticks it; a folder's circle ticks every food in it, one cell at a time; a food
 // dragged onto a folder moves into it, and onto "Not in a folder" out of it. Under the day's bar,
 // "Trained today": the split's days and Rest as chips that log the day's training. Everything else
-// waits behind four folded lines at the bottom: This week (the week strip and History), Ask or
-// change the plan (the AI box), Edit the list (add a food, make, rename or
-// remove a folder, remove a food, with no AI) and More (End day, Fail day, a coach's PDF, Clear
-// this week). On the portal's page on the hub screen (#470) the same pieces lie open side by side:
-// the day's list and the edit section on the left, the week, the plan box and More on the right.
+// waits behind four folded lines at the bottom: This week (the week strip and the calendar,
+// ./calendar.tsx), Ask or change the plan (the AI box), Edit the list (add a food, make, rename
+// or remove a folder, remove a food, with no AI) and More (End day, Fail day, a coach's PDF,
+// Clear this week). On the portal's page on the hub screen (#470) the same pieces lie open side
+// by side: the day's list on the left with the edit section folded under it (it lists the plan a
+// second time), the week, the plan box and More on the right.
 // The Fail days tile (`cards`, at the end) is the slot card with the last 7 days' fail days.
 import { useAction, useConnection, useQuery } from '@silas/sdk/react'
 import {
@@ -22,14 +23,7 @@ import {
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
-import {
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type DragEvent,
-  type ReactNode,
-} from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from 'react'
 import type { z } from 'zod'
 import {
   ask,
@@ -51,7 +45,6 @@ import {
   updated,
   type Dashboard,
   type Day,
-  type Recent,
 } from '../contract.ts'
 import {
   countOn,
@@ -64,31 +57,30 @@ import {
   type Item,
   type Row,
 } from '../glance.ts'
+import { History } from './calendar.tsx'
+import {
+  BAD,
+  card,
+  ellipsis,
+  GOOD,
+  label,
+  muted,
+  plain,
+  PRIMARY,
+  Quiet,
+  TRACK,
+  WARN,
+  WEEKDAY,
+  days,
+} from './styles.tsx'
 
 type Change = z.input<typeof changePlan.input>['changes'][number]
 type ChangeAction = ReturnType<typeof useAction<typeof changePlan>>
 type MoveAction = ReturnType<typeof useAction<typeof move>>
 
 const WIDTH = 340
-// Colours come from the family's tokens only (#358): no colour values in this file.
-const GOOD = 'var(--wb-tone-good)'
-const WARN = 'var(--wb-tone-warn)'
-const BAD = 'var(--wb-tone-bad)'
-const PRIMARY = 'var(--wb-control-primary)'
-const TRACK = 'var(--wb-track)'
+// Colours come from the family's tokens only (#358, ./styles.tsx): no colour values in this file.
 
-const muted: CSSProperties = { color: 'var(--wb-text-muted)' }
-const label: CSSProperties = { ...muted, fontSize: 11, letterSpacing: 0.3 }
-const card: CSSProperties = {
-  background: 'var(--wb-card-bg)',
-  border: '1px solid var(--wb-card-border)',
-  borderRadius: 14,
-  padding: '10px 12px',
-  marginTop: 8,
-  fontSize: 13,
-  boxSizing: 'border-box',
-}
-const plain: CSSProperties = { all: 'unset', cursor: 'pointer', boxSizing: 'border-box' }
 const pill = (bg = 'var(--wb-control-bg)', color = 'var(--wb-text)'): CSSProperties => ({
   ...plain,
   display: 'inline-flex',
@@ -112,30 +104,6 @@ const input: CSSProperties = {
   font: 'inherit',
   fontSize: 12,
 }
-// A one-line text cut with an ellipsis, taking its row's room. Its length never counts in the
-// body's narrowest width (`contain`): in the console's pane that width decides whether the body
-// moves out to the stage, and a long "Lately" line once sent the whole body there when This week
-// opened (the owner's finding, 2026-11-20).
-const ellipsis: CSSProperties = {
-  flex: 1,
-  minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  contain: 'inline-size',
-}
-
-const WEEKDAY: Record<Day, string> = {
-  Mon: 'Monday',
-  Tue: 'Tuesday',
-  Wed: 'Wednesday',
-  Thu: 'Thursday',
-  Fri: 'Friday',
-  Sat: 'Saturday',
-  Sun: 'Sunday',
-}
-
-const days = (n: number) => `${String(n)} ${n === 1 ? 'day' : 'days'}`
 
 /** The compact line (#295): the foods done today, the day in progress and the streak. */
 export function compactLine(
@@ -372,6 +340,8 @@ function Body({ data }: { data: Dashboard }) {
   if (page) {
     // The grown console (ADR-0069): the list on the left with the edit section under it, the
     // rest open on the right; one column when the console has no room for two, the list first.
+    // The edit section lists the whole plan again, so it waits behind its heading here too.
+    const editing = fold === 'edit'
     return (
       <div data-testid="meal-page" style={columns}>
         <div style={column(5)}>
@@ -385,8 +355,19 @@ function Body({ data }: { data: Dashboard }) {
             {rows}
           </section>
           <section style={{ marginTop: 20 }}>
-            <h3 style={heading}>Edit the list</h3>
-            <EditList data={data} change={change} moving={moving} busy={busy} />
+            <h3 style={{ ...heading, margin: '0 0 8px' }}>
+              <button
+                type="button"
+                aria-expanded={editing}
+                onClick={() => {
+                  setFold(editing ? null : 'edit')
+                }}
+                style={{ ...plain, padding: '0 2px', borderRadius: 6 }}
+              >
+                Edit the list <span aria-hidden="true">{editing ? '▴' : '▾'}</span>
+              </button>
+            </h3>
+            {editing && <EditList data={data} change={change} moving={moving} busy={busy} />}
           </section>
         </div>
         <div style={column(7)}>
@@ -706,9 +687,10 @@ function EditList(props: {
       }}
     >
       <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{r.text}</span>
-      <button
-        type="button"
-        aria-label={`Remove ${r.text}`}
+      <Quiet
+        label={`Remove ${r.text}`}
+        armed={armed === `food:${r.id}`}
+        size={armed === `food:${r.id}` ? 11 : 14}
         disabled={busy}
         onBlur={disarm}
         onClick={() => {
@@ -717,10 +699,9 @@ function EditList(props: {
             run({ op: 'remove_item', id: r.id })
           })
         }}
-        style={{ ...plain, fontSize: 11, color: BAD, flex: 'none' }}
       >
         {armed === `food:${r.id}` ? 'Tap again to remove' : '×'}
-      </button>
+      </Quiet>
     </div>
   )
   return (
@@ -830,20 +811,19 @@ function EditList(props: {
                   ) : (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span style={{ ...ellipsis, fontWeight: 600 }}>{s.name}</span>
-                      <button
-                        type="button"
-                        aria-label={`Rename ${s.name}`}
+                      <Quiet
+                        label={`Rename ${s.name}`}
+                        hot={PRIMARY}
                         disabled={busy}
                         onClick={() => {
                           setRenaming({ name: s.name, text: s.name })
                         }}
-                        style={{ ...plain, fontSize: 11, color: PRIMARY, flex: 'none' }}
                       >
                         Rename
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Remove folder ${s.name}`}
+                      </Quiet>
+                      <Quiet
+                        label={`Remove folder ${s.name}`}
+                        armed={armed === `folder:${s.name}`}
                         disabled={busy}
                         onBlur={disarm}
                         onClick={() => {
@@ -851,10 +831,9 @@ function EditList(props: {
                             run({ op: 'remove_folder', folder: s.name })
                           })
                         }}
-                        style={{ ...plain, fontSize: 11, color: BAD, flex: 'none' }}
                       >
                         {armed === `folder:${s.name}` ? 'Tap again to remove' : 'Remove folder'}
-                      </button>
+                      </Quiet>
                     </div>
                   )}
                   {s.items.length === 0 ? (
@@ -930,14 +909,20 @@ function Training({ data }: { data: Dashboard }) {
 }
 
 /**
- * "This week": the strip of seven days (tap one to see or fix it) and History. On the page the
- * strip sits with the list instead, and History's grid keeps its ring size.
+ * "This week": the strip of seven days (tap one to see or fix it) and the calendar of the last
+ * four weeks (./calendar.tsx), whose day panel can show a day of this week on the list too. On
+ * the page the strip sits with the list instead.
  */
 function Week(props: { data: Dashboard; day: Day; onDay: (d: Day) => void; page?: boolean }) {
   return (
     <div style={{ marginTop: 8 }}>
       {props.page !== true && <DayStrip data={props.data} day={props.day} onDay={props.onDay} />}
-      <History page={props.page === true} />
+      <History
+        page={props.page === true}
+        week={props.data.week}
+        day={props.day}
+        onDay={props.onDay}
+      />
     </div>
   )
 }
@@ -1072,141 +1057,6 @@ function Menu({ data }: { data: Dashboard }) {
           {error.message}
         </p>
       )}
-    </div>
-  )
-}
-
-const CELL: Record<Recent['days'][number]['state'], CSSProperties> = {
-  perfect: { background: GOOD },
-  partial: { background: WARN, opacity: 0.6 },
-  missed: { background: BAD, opacity: 0.5 },
-  failed: { background: BAD },
-  untracked: { border: '1px dashed var(--wb-text-faint)' },
-  today: { border: `2px solid ${PRIMARY}` },
-  future: { background: TRACK },
-}
-
-const STATE_WORDS: Record<Recent['days'][number]['state'], string> = {
-  perfect: 'perfect',
-  partial: 'partly done',
-  missed: 'nothing ticked',
-  failed: 'fail day',
-  untracked: 'not tracked',
-  today: 'today',
-  future: 'to come',
-}
-
-/**
- * The last four weeks from meal.recent, and a few stats. On the page the day grid keeps about its
- * ring size: square cells across a wide column would push the plan box off the screen.
- */
-function History({ page = false }: { page?: boolean }) {
-  const query = useQuery(recent, {}, { refreshOn: [updated] })
-  const r = query.data
-  if (query.error !== null) return <p role="alert">{query.error.message}</p>
-  if (r === undefined) return <p style={{ ...muted, marginTop: 12 }}>Loading…</p>
-  const logged = r.days.some((d) => d.done !== null && d.state !== 'today')
-  return (
-    <section aria-label="History" style={{ marginTop: 12 }}>
-      <div style={{ ...label, marginBottom: 6 }}>Last four weeks</div>
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(7, 1fr)',
-          gap: 5,
-          textAlign: 'center',
-          maxWidth: page ? 320 : undefined,
-        }}
-      >
-        {DAYS.map((d) => (
-          <div key={d} style={label}>
-            {d.slice(0, 1)}
-          </div>
-        ))}
-        {r.days.map((d) => (
-          <div
-            key={d.date}
-            role="img"
-            aria-label={`${d.date}: ${STATE_WORDS[d.state]}${d.due === null ? '' : `, ${String(d.done)} of ${String(d.due)}`}`}
-            title={`${d.day} ${d.date.slice(5)}: ${STATE_WORDS[d.state]}`}
-            style={{ aspectRatio: '1', borderRadius: 6, boxSizing: 'border-box', ...CELL[d.state] }}
-          />
-        ))}
-      </div>
-      <div style={{ display: 'flex', gap: 10, marginTop: 8, ...label }}>
-        <Key style={CELL.perfect}>perfect</Key>
-        <Key style={CELL.partial}>partial</Key>
-        <Key style={CELL.failed}>fail day</Key>
-        <Key style={CELL.untracked}>not tracked</Key>
-      </div>
-
-      {!logged ? (
-        <p style={{ ...muted, fontSize: 12, margin: '12px 2px 0' }}>
-          No days logged yet. Each morning the day before lands here, and Silas reads the same
-          record.
-        </p>
-      ) : (
-        <>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(3, 1fr)',
-              gap: 6,
-              marginTop: 12,
-            }}
-          >
-            <Tile name="Perfect" value={String(r.perfectDays)} />
-            <Tile name="Best run" value={String(r.bestStreak)} />
-            <Tile name="Done" value={r.donePct === null ? '–' : `${String(r.donePct)}%`} />
-          </div>
-          {r.missedMost.length > 0 && (
-            <div style={card}>
-              <div style={{ ...label, marginBottom: 4 }}>Most missed</div>
-              {r.missedMost.map((m) => (
-                <div key={m.item} style={{ display: 'flex', gap: 8, padding: '3px 0' }}>
-                  <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{m.item}</span>
-                  <span style={{ ...muted, flex: 'none' }}>{days(m.missed)}</span>
-                </div>
-              ))}
-            </div>
-          )}
-          <div style={card} aria-label="Lately">
-            {r.lately.map((d) => (
-              <div key={d.date} style={{ display: 'flex', gap: 10, padding: '4px 0' }}>
-                <span style={{ ...muted, width: 52, flex: 'none' }}>
-                  {d.day} {Number(d.date.slice(8))}
-                </span>
-                <span style={ellipsis}>
-                  {d.done}/{d.due}
-                  {d.missed.length > 0 &&
-                    ` · ${d.missed.map((x) => splitItem(x.replace(/^[^:]*:\s*/, '')).name).join(', ')}`}
-                </span>
-                {d.perfect && <span style={{ color: GOOD }}>✓</span>}
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-    </section>
-  )
-}
-
-function Key({ style, children }: { style: CSSProperties; children: ReactNode }) {
-  return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-      <span style={{ width: 8, height: 8, borderRadius: 2, boxSizing: 'border-box', ...style }} />
-      {children}
-    </span>
-  )
-}
-
-function Tile({ name, value }: { name: string; value: string }) {
-  return (
-    <div style={{ ...card, marginTop: 0, padding: '8px 10px' }}>
-      <div style={label}>{name}</div>
-      <div style={{ fontSize: 18, fontWeight: 600 }}>
-        <Num>{value}</Num>
-      </div>
     </div>
   )
 }

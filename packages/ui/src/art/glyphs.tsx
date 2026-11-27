@@ -1,6 +1,8 @@
 // The orb glyphs (#394, docs/design/desktop-scene.md section 11): one silhouette for each of the
 // manifest's names (GLYPHS in @silas/sdk), re-authored from the designer's 48 px study of
-// 2026-11-08; `bulb` (#491) is drawn in the lamp's style. One colour (currentColor), no status colour, main marks 3.5 to 5 px on the 48 grid.
+// 2026-11-08; `bulb` (#491) is drawn in the lamp's style, and so are the eight of 2026-11-26
+// (`monitor` to `house`), so no two portals share one. One colour (currentColor), no status
+// colour, main marks 3.5 to 5 px on the 48 grid.
 // Any use under 40 px draws the separate simplified 24 grid drawing, never a shrink.
 import type { Glyph } from '@silas/sdk'
 import type { ReactNode } from 'react'
@@ -85,6 +87,66 @@ const FULL: Record<Glyph, ReactNode> = {
       <path d="M15 11h18c0 6-4 9-7 12 3 3 7 6 7 14H15c0-8 4-11 7-14-3-3-7-6-7-12z" />
     </g>
   ),
+  monitor: (
+    <>
+      <rect x="5" y="7" width="38" height="25" rx="4" {...S(4)} />
+      <g {...F}>
+        <path d="M21 32h6l1.5 6h-9z" />
+        <rect x="13" y="38" width="22" height="4" rx="2" />
+      </g>
+    </>
+  ),
+  speaker: (
+    <>
+      <g {...F}>
+        <path d="M5.9 32A14 14 0 1 1 30.1 32z" />
+        <path d="M8.2 35h19.6A14 14 0 0 1 8.2 35z" />
+      </g>
+      <path d="M32.6 12.8a19 19 0 0 1 0 24.4M39.3 10.1a26 26 0 0 1 0 29.8" {...S(4)} />
+    </>
+  ),
+  branch: (
+    <>
+      <g {...F}>
+        <circle cx="15" cy="10" r="5" />
+        <circle cx="15" cy="38" r="5" />
+        <circle cx="33" cy="14" r="5" />
+      </g>
+      <path d="M15 15v18M33 19c0 9-18 6-18 14" {...S(4)} />
+    </>
+  ),
+  people: (
+    <g {...F}>
+      <circle cx="18" cy="15" r="6.5" />
+      <path d="M5 40c0-8.3 5.8-14 13-14s13 5.7 13 14z" />
+      <circle cx="32" cy="13" r="5" />
+      <path d="M26.6 23.6c1.6-1 3.4-1.6 5.4-1.6 6.1 0 11 4.9 11 11v2h-9.7c-.6-4.6-3.2-8.7-6.7-11.4z" />
+    </g>
+  ),
+  parcel: (
+    <>
+      <path d="M24 5 41 14v20L24 43 7 34V14z" {...S(4)} />
+      <path d="m7 14 17 9 17-9M24 23v20M15.5 9.5l17 9" {...S(4)} />
+    </>
+  ),
+  tag: (
+    <>
+      <path d="M7 7h16l18 18-16 16L7 23z" {...S(4)} />
+      <circle cx="15" cy="15" r="3.5" {...F} />
+    </>
+  ),
+  figure: (
+    <g {...F}>
+      <circle cx="24" cy="9.5" r="5" />
+      <path d="M13 18.5h22a6 6 0 0 1 5.8 7.5L32 41.5a2.5 2.5 0 0 1-2.4 2H18.4a2.5 2.5 0 0 1-2.4-2L7.2 26A6 6 0 0 1 13 18.5z" />
+    </g>
+  ),
+  house: (
+    <>
+      <path d="M7 20 24 6l17 14v20a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z" {...S(4)} />
+      <rect x="19.5" y="28" width="9" height="14" rx="1.5" {...F} />
+    </>
+  ),
   generic: (
     <>
       <circle cx="24" cy="24" r="18" {...S(4)} />
@@ -94,7 +156,8 @@ const FULL: Record<Glyph, ReactNode> = {
 }
 
 /** The simplified 24 grid drawings: thin details dropped (the dish's knob, the chain's break
- * marks, the scale's needle, the star's points), marks 2 to 2.5 units. */
+ * marks, the scale's needle, the star's points, the speaker's ring and outer arc, the parcel's
+ * tape), marks 2 to 2.5 units. */
 const SMALL: Record<Glyph, ReactNode> = {
   lamp: (
     <g {...F}>
@@ -157,6 +220,63 @@ const SMALL: Record<Glyph, ReactNode> = {
       <rect x="4" y="19.5" width="16" height="2.5" rx="1.25" />
       <path d="M7 5.5h10c0 3-2 5-4 6.5 2 1.5 4 3.5 4 6.5H7c0-3 2-5 4-6.5-2-1.5-4-3.5-4-6.5z" />
     </g>
+  ),
+  monitor: (
+    <>
+      <rect x="2.5" y="3.5" width="19" height="13" rx="2" {...S(2)} />
+      <g {...F}>
+        <path d="M10.5 16.5h3l.5 3h-4z" />
+        <rect x="6.5" y="19.5" width="11" height="2.5" rx="1.25" />
+      </g>
+    </>
+  ),
+  speaker: (
+    <>
+      <path d="M3.4 17.5A7.5 7.5 0 1 1 14.6 17.5z" {...F} />
+      <path d="M17.7 5.7a11 11 0 0 1 0 13.6" {...S(2)} />
+    </>
+  ),
+  branch: (
+    <>
+      <g {...F}>
+        <circle cx="7.5" cy="5" r="2.75" />
+        <circle cx="7.5" cy="19" r="2.75" />
+        <circle cx="16.5" cy="7" r="2.75" />
+      </g>
+      <path d="M7.5 7.5v9M16.5 9.5c0 4.5-9 3-9 7" {...S(2)} />
+    </>
+  ),
+  people: (
+    <g {...F}>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 21c0-4.2 2.9-7 6.5-7s6.5 2.8 6.5 7z" />
+      <circle cx="17" cy="7" r="2.5" />
+      <path d="M13.6 12.6c.8-.4 1.6-.6 2.4-.6 3.3 0 5.5 2.6 5.5 6v1h-4.1c-.3-2.6-1.6-4.7-3.8-6.4z" />
+    </g>
+  ),
+  parcel: (
+    <>
+      <path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z" {...S(2)} />
+      <path d="M3.5 7 12 11.5 20.5 7M12 11.5v10" {...S(2)} />
+    </>
+  ),
+  tag: (
+    <>
+      <path d="M3.5 3.5h8l9 9-8 8-9-9z" {...S(2)} />
+      <circle cx="7.6" cy="7.6" r="1.6" {...F} />
+    </>
+  ),
+  figure: (
+    <g {...F}>
+      <circle cx="12" cy="4.75" r="2.75" />
+      <path d="M6.5 9.5h11a3 3 0 0 1 2.9 3.8l-4.3 7.2a1.5 1.5 0 0 1-1.4 1H9.3a1.5 1.5 0 0 1-1.4-1l-4.3-7.2a3 3 0 0 1 2.9-3.8z" />
+    </g>
+  ),
+  house: (
+    <>
+      <path d="M4 10.5 12 3.5l8 7V20a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z" {...S(2)} />
+      <rect x="10" y="14.5" width="4" height="6.5" {...F} />
+    </>
   ),
   generic: (
     <>

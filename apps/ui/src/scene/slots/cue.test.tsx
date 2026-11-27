@@ -1,0 +1,202 @@
+// @vitest-environment jsdom
+// A tile's cue (cue.ts): its border lights once when what it shows changes, never on a first
+// paint, never for what changes by the clock alone, at most once every 20 s, and still under
+// reduced motion. The hook on a bare element first, then once through the rail with a core.
+import { CoreClient } from '@silas/sdk/client'
+import { MockCore } from '@silas/sdk/testing'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { useRef } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import { CUE_MS, CUE_QUIET_MS, cueToneOf, shownOf, useCue } from './cue.ts'
+import { SlotRail } from './SlotRail.tsx'
+import { GLANCE_CHANGED, type SlotData } from './useSlotViews.ts'
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+type ViewData = Extract<SlotData, { kind: 'view' }>
+
+const view = (shape: 'line' | 'due' | 'card', payload: unknown, at = 0): ViewData => ({
+  kind: 'view',
+  name: 'Example Portal',
+  shape,
+  state: 'ready',
+  payload,
+  updatedAt: new Date(at),
+  src: null,
+})
+const line = (value: string, tone = 'neutral', state = '') => view('line', { value, state, tone })
+const due = (title: string, state: string, at: number) =>
+  view('due', { title, at: '2000-01-01T18:30:00.000Z', state }, at)
+
+function Tile({
+  data,
+  at = '0 0 288 80',
+  reduced = false,
+}: {
+  data: SlotData | null
+  at?: string
+  reduced?: boolean
+}) {
+  const el = useRef<HTMLDivElement>(null)
+  useCue(el, data, at, reduced)
+  return <div ref={el} data-testid="tile" />
+}
+
+/** The tile, drawn at each step after `wait` ms, and its cue after each. */
+function steps(first: SlotData | null, opts: { reduced?: boolean } = {}) {
+  vi.useFakeTimers()
+  const { rerender, unmount } = render(<Tile data={first} {...opts} />)
+  const tile = screen.getByTestId('tile')
+  return {
+    tile,
+    unmount,
+    next(data: SlotData | null, wait = 0, at?: string) {
+      act(() => {
+        vi.advanceTimersByTime(wait)
+      })
+      rerender(<Tile data={data} {...opts} {...(at === undefined ? {} : { at })} />)
+      return tile.dataset.cue
+    },
+    after(ms: number) {
+      act(() => {
+        vi.advanceTimersByTime(ms)
+      })
+      return tile.dataset.cue
+    },
+  }
+}
+
+describe('a tile’s cue', () => {
+  it('lights once when what the tile shows changes, in the accent, and then clears', () => {
+    const t = steps(line('3 notes'))
+    expect(t.tile.dataset.cue).toBeUndefined()
+    expect(t.next(line('4 notes'), CUE_QUIET_MS)).toBe('sweep')
+    // A ready line in no tone of its own: the accent, no tone named.
+    expect(t.tile.dataset.cueTone).toBeUndefined()
+    expect(t.after(CUE_MS - 1)).toBe('sweep')
+    expect(t.after(1)).toBeUndefined()
+    // Drawn again with the same view: nothing.
+    expect(t.next(line('4 notes'), CUE_QUIET_MS)).toBeUndefined()
+  })
+
+  it('takes the tile’s tone when it is good, warn or bad', () => {
+    const t = steps(line('3 notes'))
+    expect(t.next(line('Not responding', 'bad'), CUE_QUIET_MS)).toBe('sweep')
+    expect(t.tile.dataset.cueTone).toBe('bad')
+    expect(cueToneOf({ ...line('x'), state: 'needsSetup' })).toBe('warn')
+    expect(cueToneOf(line('x', 'info'))).toBeNull()
+  })
+
+  it('never lights on a first paint: not while loading, not when the view first comes', () => {
+    const t = steps({ kind: 'loading', name: 'Example Portal' })
+    expect(t.next(line('3 notes'), CUE_QUIET_MS)).toBeUndefined()
+    expect(t.next(line('3 notes'), CUE_QUIET_MS)).toBeUndefined()
+  })
+
+  it('lights at most once every 20 s, its first paint counting as one', () => {
+    const t = steps(line('1'))
+    expect(t.next(line('2'), 5_000)).toBeUndefined()
+    expect(t.next(line('3'), CUE_QUIET_MS - 5_000)).toBe('sweep')
+    expect(t.next(line('4'), CUE_MS)).toBeUndefined()
+    expect(t.next(line('5'), CUE_QUIET_MS - CUE_MS - 1)).toBeUndefined()
+    expect(t.next(line('6'), 1)).toBe('sweep')
+  })
+
+  it('does not light for what the clock changes by itself: a due’s countdown, a day’s words', () => {
+    const t = steps(due('Polish the Zorbulon', 'in 6 days', 0))
+    // A new read a day later: the same item, its state word counted down, its read time newer.
+    const day = 86_400_000
+    expect(t.next(due('Polish the Zorbulon', 'in 5 days', day), CUE_QUIET_MS)).toBeUndefined()
+    expect(t.next(due('Polish the Zorbulon', "time's up", day), CUE_QUIET_MS)).toBeUndefined()
+    expect(t.next(due('Wax the Zorbulon', "time's up", day), CUE_QUIET_MS)).toBe('sweep')
+    expect(shownOf(line('Last order 4 days ago'))).toBe(shownOf(line('Last order 5 days ago')))
+    expect(shownOf(line('Birthday today'))).toBe(shownOf(line('Birthday tomorrow')))
+    expect(shownOf(line('3 orders'))).not.toBe(shownOf(line('4 orders')))
+  })
+
+  it('does not light for core going and coming back, nor for a card', () => {
+    const t = steps(line('3 notes'))
+    const offline = { ...line('3 notes'), state: 'offline' as const }
+    expect(t.next(offline, CUE_QUIET_MS)).toBeUndefined()
+    expect(t.next(line('3 notes'), CUE_QUIET_MS)).toBeUndefined()
+    expect(shownOf(view('card', null))).toBeNull()
+  })
+
+  it('holds still under reduced motion', () => {
+    const t = steps(line('3 notes'), { reduced: true })
+    expect(t.next(line('4 notes'), CUE_QUIET_MS)).toBe('still')
+    expect(t.after(CUE_MS)).toBeUndefined()
+  })
+
+  it('ends on its way when the tile moves or leaves', () => {
+    const t = steps(line('3 notes'))
+    expect(t.next(line('4 notes'), CUE_QUIET_MS)).toBe('sweep')
+    expect(t.next(line('4 notes'), 100, '8 0 288 80')).toBeUndefined()
+    expect(t.next(line('5 notes'), CUE_QUIET_MS, '8 0 288 80')).toBe('sweep')
+    t.unmount()
+    expect(t.tile.dataset.cue).toBeUndefined()
+    expect(t.after(CUE_MS)).toBeUndefined()
+  })
+})
+
+describe('a tile’s cue on the rail', () => {
+  it('lights the tile whose glance changed, once its quiet time is past', async () => {
+    let clock = 1_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    const mock = new MockCore()
+    const answer = { value: '3 notes', state: '', tone: 'neutral' }
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const path = new URL(input instanceof Request ? input.url : input).pathname
+      const res = await mock.fetch(input, init)
+      const json = (body: unknown) => Response.json(body)
+      if (path === '/v1/plugins') {
+        const glance = [{ id: 'line', shape: 'line' }]
+        return json({ plugins: [{ id: 'zorbulon', name: 'Example Portal', scene: { glance } }] })
+      }
+      if (path === '/v1/portals/zorbulon/glance/line') {
+        const updatedAt = new Date(clock).toISOString()
+        return json({ shape: 'line', state: 'ready', updatedAt, payload: { ...answer } })
+      }
+      return res
+    }
+    const client = new CoreClient({
+      baseUrl: 'http://core.test',
+      token: mock.token,
+      fetch,
+      WebSocket: mock.WebSocket,
+    })
+    const core = { client, still: () => Promise.resolve(null) }
+    const rects = [{ x: 10, y: 10, width: 288, height: 80 }]
+    const slots = { count: 1, views: [{ portal: 'zorbulon', view: 'line' }] }
+    render(<SlotRail rects={rects} slots={slots} core={core} variant="console" />)
+    await screen.findByText('3 notes')
+    const tile = document.querySelector<HTMLElement>('[data-slot="1"]')
+    expect(tile?.dataset.cue).toBeUndefined()
+    const changed = {
+      topic: GLANCE_CHANGED,
+      description: 'test',
+      payload: z.object({ portal: z.string(), view: z.string() }),
+      retain: true,
+    }
+    clock += CUE_QUIET_MS
+    answer.value = '4 notes'
+    answer.tone = 'warn'
+    act(() => {
+      mock.emit(changed, { portal: 'zorbulon', view: 'line' })
+    })
+    await screen.findByText('4 notes')
+    expect(tile?.dataset.cue).toBe('sweep')
+    expect(tile?.dataset.cueTone).toBe('warn')
+    await waitFor(
+      () => {
+        expect(tile?.dataset.cue).toBeUndefined()
+      },
+      { timeout: CUE_MS + 1_000 },
+    )
+  })
+})

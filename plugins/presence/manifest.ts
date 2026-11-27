@@ -8,7 +8,7 @@ export const manifest = defineManifest({
   apiVersion: SDK_API_VERSION,
   sizes: { compact: { width: 340 }, wide: { width: 656, height: 760 }, tile: 1 },
   keywords: ['home', 'away'],
-  scene: { glyph: 'door' },
+  scene: { glyph: 'house' },
   master: defineMaster({
     knows: {
       catalog: ['Home or away and since when, read with presence.status: no place or device.'],

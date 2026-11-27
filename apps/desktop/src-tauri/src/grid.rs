@@ -101,8 +101,15 @@ pub fn body_span(band: &Band, width: f64) -> usize {
 ///   proportion to their spans, gutters kept. When the tiles left would fill the shelf and
 ///   leave under half a shelf for the next row, they are split evenly between the two rows
 ///   instead (four on three columns: two and two).
-/// - The tiles shown are a prefix of their order: when they don't all fit, the last is left out
-///   and the rest packed again.
+/// - A tile keeps its row (ADR-0071): a row over the console is chosen for the console's own
+///   CONSOLE_COLS columns however wide the console is now, and a wider shelf (the grown
+///   console's) only stretches it. So growing or shrinking the console never moves a tile to
+///   another row or another place in its row: tiles only rise and widen. When those rows cannot
+///   all be placed (the stack is taller, so it may not fit under `top`), or some would go beside
+///   the console where rows chosen for the whole shelf all fit over it, the tiles are packed
+///   with rows chosen for the whole shelf instead.
+/// - The tiles shown are a prefix of their order: when they don't all fit either way, the last
+///   is left out and the rest packed again.
 pub fn pack(
     band: &Band,
     console: &LRect,
@@ -131,7 +138,17 @@ pub fn pack(
         .collect();
     for n in (0..=tiles.len()).rev() {
         let shown: Vec<Block> = tiles[..n].iter().map(|&i| blocks[i]).collect();
-        if let Some(rects) = grid.clone().pack_tiles(&shown, &over_console) {
+        let packed = |kept_rows| grid.clone().pack_tiles(&shown, &over_console, kept_rows);
+        // Kept rows wholly over the console, else whole-shelf rows wholly over it, else kept
+        // rows that spill beside it, else whole-shelf rows that do.
+        let rects = match packed(true) {
+            Some((rects, false)) => Some(rects),
+            kept => match packed(false) {
+                Some((rects, false)) => Some(rects),
+                whole => kept.or(whole).map(|(rects, _)| rects),
+            },
+        };
+        if let Some(rects) = rects {
             for (&i, r) in tiles.iter().zip(rects) {
                 out[i] = Some(r);
             }
@@ -257,19 +274,39 @@ impl Grid {
         })
     }
 
-    /// Every tile placed, or None when one has no shelf under `top`.
-    fn pack_tiles(&mut self, tiles: &[Block], over_console: &[bool]) -> Option<Vec<LRect>> {
+    /// Every tile placed, and whether any went on a shelf beside the console; None when one has
+    /// no shelf under `top`. With `kept_rows`, a shelf over the console longer than the console's
+    /// own CONSOLE_COLS columns (a grown console's) takes the row those columns would, stretched
+    /// across it (ADR-0071), so a tile keeps its row whatever the console's width; without it,
+    /// the row is chosen for the whole shelf. Shelves beside the console are filled whole.
+    fn pack_tiles(
+        &mut self,
+        tiles: &[Block],
+        over_console: &[bool],
+        kept_rows: bool,
+    ) -> Option<(Vec<LRect>, bool)> {
         let beside: Vec<bool> = over_console.iter().map(|c| !c).collect();
         let span = |i: usize| tiles[i].span.max(1);
         let mut out = vec![None; tiles.len()];
         let mut left: Vec<usize> = (0..tiles.len()).collect();
+        let mut went_beside = false;
         while !left.is_empty() {
             let least = left.iter().map(|&i| span(i)).min()?;
             let h = left.iter().map(|&i| tiles[i].height).fold(0.0, f64::max);
-            let (level, start, len) = self
-                .shelf_in(least, h, over_console)
-                .or_else(|| self.shelf_in(least, h, &beside))?;
-            let row = row_for(len, &left, span);
+            let (level, start, len, over) = match self.shelf_in(least, h, over_console) {
+                Some((level, start, len)) => (level, start, len, true),
+                None => {
+                    let (level, start, len) = self.shelf_in(least, h, &beside)?;
+                    (level, start, len, false)
+                }
+            };
+            went_beside |= !over;
+            let chosen = if kept_rows && over {
+                len.min(CONSOLE_COLS)
+            } else {
+                len
+            };
+            let row = row_for(chosen, &left, span);
             if row.is_empty() {
                 return None;
             }
@@ -279,7 +316,9 @@ impl Grid {
             }
             left.retain(|i| !row.contains(i));
         }
-        out.into_iter().collect()
+        out.into_iter()
+            .collect::<Option<Vec<_>>>()
+            .map(|rects| (rects, went_beside))
     }
 
     /// The row's tiles side by side on the shelf, from its left, its whole width shared in
@@ -325,10 +364,12 @@ impl Grid {
     }
 }
 
-/// Which of `left` (in the owner's order) go on a shelf `len` columns wide: from the left in
+/// Which of `left` (in the owner's order) go on a row chosen for `len` columns: from the left in
 /// order, a later tile taken first when the next does not fit what is left. When they fill it and
-/// leave under half a shelf for the next row, the lower share of the most even split in order
-/// instead, when that is more even.
+/// leave under half a row for the next one, the lower share of the most even split in order
+/// instead, when that is more even. `len` is the shelf's length, or the console's own
+/// CONSOLE_COLS for a longer shelf over a grown console (pack_tiles), which the row then
+/// stretches across.
 fn row_for(len: usize, left: &[usize], span: impl Fn(usize) -> usize) -> Vec<usize> {
     let mut room = len;
     let mut row = Vec::new();
@@ -576,6 +617,100 @@ mod tests {
                 Some([x4, b.floor - 256.0, 288.0, TILE]),
             ]
         );
+    }
+
+    /// Each tile's row (0 the lowest) and its place in that row from the left.
+    fn row_places(out: &[Option<LRect>]) -> Vec<(usize, usize)> {
+        let shown: Vec<LRect> = out.iter().map(|r| r.unwrap()).collect();
+        let mut ys: Vec<f64> = shown.iter().map(|r| r.y).collect();
+        ys.sort_by(|a, z| z.total_cmp(a));
+        ys.dedup();
+        shown
+            .iter()
+            .map(|r| {
+                let row = ys.iter().position(|&y| y == r.y).unwrap();
+                let place = shown.iter().filter(|o| o.y == r.y && o.x < r.x).count();
+                (row, place)
+            })
+            .collect()
+    }
+
+    /// How many tiles each row holds, the lowest row first.
+    fn row_counts(out: &[Option<LRect>]) -> Vec<usize> {
+        let places = row_places(out);
+        let rows = places.iter().map(|&(row, _)| row + 1).max().unwrap_or(0);
+        (0..rows)
+            .map(|k| places.iter().filter(|&&(row, _)| row == k).count())
+            .collect()
+    }
+
+    #[test]
+    fn a_tile_keeps_its_row_and_its_place_in_it_when_the_console_grows() {
+        // A portrait screen 1440 wide: four columns, the console on three, one free beside it.
+        let b = band(&area(0.0, 0.0, 1440.0, 2512.0), 880.0);
+        assert_eq!(b.cols, 4);
+        let open = console(&b, 3, b.floor - OPEN_H);
+        // Grown four columns wide and 168 taller.
+        let grown = console(&b, 4, b.floor - OPEN_H - 168.0);
+        let tiles = [tile(1); 7];
+        let (was, now) = (pack(&b, &open, &[], &tiles), pack(&b, &grown, &[], &tiles));
+        assert_eq!(row_counts(&was), [3, 2, 2]);
+        assert_eq!(row_counts(&now), [3, 2, 2]);
+        // The same row and the same place in it: the tiles only rise and widen.
+        assert_eq!(row_places(&was), row_places(&now));
+        let places = row_places(&was);
+        for (i, (a, z)) in was.iter().zip(&now).enumerate() {
+            let (a, z) = (a.unwrap(), z.unwrap());
+            assert!(z.y < a.y && z.width > a.width, "{i}: {a:?} then {z:?}");
+            // No two tiles of a row swap their centres' order on the way.
+            let centre = |r: &Option<LRect>| r.unwrap().x + r.unwrap().width / 2.0;
+            for j in (i + 1..tiles.len()).filter(|&j| places[j].0 == places[i].0) {
+                assert_eq!(
+                    centre(&was[i]) < centre(&was[j]),
+                    centre(&now[i]) < centre(&now[j]),
+                    "{i} and {j}"
+                );
+            }
+        }
+        // Each row spans its shelf's whole width: the console's.
+        for (out, c) in [(&was, open), (&now, grown)] {
+            for k in 0..3 {
+                let row: Vec<LRect> = out
+                    .iter()
+                    .zip(&places)
+                    .filter(|(_, p)| p.0 == k)
+                    .map(|(r, _)| r.unwrap())
+                    .collect();
+                let left = row.iter().map(|r| r.x).fold(f64::MAX, f64::min);
+                let right = row.iter().map(LRect::right).fold(0.0, f64::max);
+                assert!((left - c.x).abs() < 1e-9 && (right - c.right()).abs() < 1e-9);
+            }
+        }
+    }
+
+    #[test]
+    fn rows_that_no_longer_fit_kept_fall_back_to_rows_for_the_whole_shelf() {
+        // The portrait band, its console grown four columns wide nearly to the top: two rows
+        // fit over it and three do not, so the kept [3, 2, 2] gives way to [4, 3].
+        let b = band(&area(0.0, 0.0, 1440.0, 2512.0), 880.0);
+        let tall = console(&b, 4, 240.0);
+        let tiles = [tile(1); 7];
+        let out = pack(&b, &tall, &[], &tiles);
+        assert_eq!(row_counts(&out), [4, 3]);
+        let mut old = Grid {
+            band: b,
+            rects: vec![tall],
+        };
+        let (rects, beside) = old.pack_tiles(&tiles, &[true; 4], false).unwrap();
+        assert!(!beside);
+        assert_eq!(out, rects.into_iter().map(Some).collect::<Vec<_>>());
+        // On a wide band the kept rows would put the last two beside the console, where the
+        // whole shelf's rows all fit over it: those are taken.
+        let b = wide();
+        let tall = console(&b, 4, 240.0);
+        let out = pack(&b, &tall, &[], &tiles);
+        assert_eq!(row_counts(&out), [4, 3]);
+        assert!(out.iter().all(|r| r.unwrap().bottom() <= tall.y - 8.0));
     }
 
     #[test]

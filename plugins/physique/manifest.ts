@@ -20,7 +20,7 @@ export const manifest = defineManifest({
   sizes: { compact: { width: 380 }, wide: { width: 680, height: 800 }, tile: 1 },
   // Its own line view (#942): the trend in numbers on the console's tile and the Portals page,
   // falling back to the daily line's words before there is a trend.
-  scene: { glyph: 'frame', glance: [{ id: 'line', label: 'Body trend', shape: 'line' }] },
+  scene: { glyph: 'figure', glance: [{ id: 'line', label: 'Body trend', shape: 'line' }] },
   keywords: [
     'progress photo',
     'body',

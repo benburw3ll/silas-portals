@@ -421,8 +421,31 @@ export const Recent = z.object({
       /** Non-optional items done and due; null when the day wasn't logged. */
       done: z.number().nullable(),
       due: z.number().nullable(),
+      /**
+       * What was trained that day, split day names or Rest: an ended day's from its record, the
+       * day in progress's as logged so far. Empty when nothing was logged, and on a day to come.
+       */
+      trained: z.array(z.string()),
+      /**
+       * The non-optional items left undone on an ended day, as its record names them ("Folder:
+       * text", or the text alone). Empty on a day that wasn't logged, in progress or to come.
+       */
+      missed: z.array(z.string()),
+      /**
+       * The day's weigh-in from the Weight portal (`uses`), in `weightUnit`; null with none that
+       * day, and on every day when Weight is off or can't be read.
+       */
+      weight: z.number().nullable(),
     }),
   ),
+  /** The weigh-ins' unit; null when Weight is off or can't be read. */
+  weightUnit: z.enum(['kg', 'lb']).nullable(),
+  /**
+   * The split days trained over the four weeks, the day in progress included, in the plan's
+   * order with Rest last: how many days each, and the last one's date. A name the plan no longer
+   * has follows them. Empty when nothing was logged.
+   */
+  training: z.array(z.object({ split: z.string(), days: z.number(), last: z.iso.date() })),
   perfectDays: z.number(),
   bestStreak: z.number(),
   /** Non-optional items done of due over the logged days, 0–100; null with none logged. */
