@@ -1,6 +1,6 @@
 # 0022. Silas, one assistant, many doors
 
-- Status: Accepted; MCP as a door superseded in part by [0064](0064-mcp-is-not-a-door.md) (no MCP door is planned; the rest stands)
+- Status: Accepted; MCP as a door superseded in part by [0064](0064-mcp-is-not-a-door.md) (no MCP door is planned; the rest stands); the class grid's "finance on Telegram starts off" cell superseded by [0077](0077-consent-by-class.md)
 - Date: 2026-11-05
 - Deciders: Benny, drafted by Claude
 - Amends: the meaning of "portal" in [ADR-0018](0018-the-product-is-silas-portals.md), and chat memory per channel in [ADR-0011](0011-assistant-and-telegram-in-core.md)
