@@ -1,10 +1,14 @@
 // Ring's widget (#357, docs/design/v1-screens.md section 2): the header's status line is the first
 // camera's name and battery, with a "Live" chip while live view runs; the body is the camera's
-// latest still, the three latest events (the rest of the fifteen behind "View all"), and three
-// buttons: Live view, Snapshot (wakes the camera for a new one) and History. Live view (WebRTC,
-// ./live.ts) and clips play inside the widget, in the still's place, and the widget widens while
-// one plays (the shell fits its window to it). When Ring is down or wants a sign-in, its note or
-// the sign-in card (Ring's email, password and 2FA code) takes the still's place.
+// latest still with three buttons at its foot, Live view (the one primary), Snapshot (wakes the
+// camera for a new one) and History, then the three latest events (the rest of the fifteen behind
+// "View all"). Live view (WebRTC, ./live.ts) and clips play inside the widget, in the still's
+// place, and the widget widens while one plays (the shell fits its window to it). When Ring is
+// down or wants a sign-in, its note or the sign-in card (Ring's email, password and 2FA code)
+// takes the still's place. While a fresh dashboard is on its way (it may wait for a due snapshot),
+// the body shows what is stored, with its age (#1301). In the grown console (ADR-0069) the still
+// takes the pane's width at its own aspect ratio and ten events lie open under it, so History
+// needs no button there.
 import { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useCore, useOwner, useQuery } from '@silas/sdk/react'
 import {
@@ -14,6 +18,7 @@ import {
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
   StaleBadge,
+  useWidgetPage,
   WidgetFrame,
   type CompactLine,
   type Tone,
@@ -42,6 +47,8 @@ const WIDE = 640
 const LOW_BATTERY = 20
 /** Events shown before "View all". */
 const SHOWN = 3
+/** Events shown before "View all" in the grown console, where History's list lies open. */
+const SHOWN_GROWN = 10
 /** Events the widget lists at most (the dashboard's fifteen). */
 const MOST = 15
 /** Live view and clips are 16:9 (Ring's live view comes at 848x480). */
@@ -80,8 +87,6 @@ const field: CSSProperties = {
   font: 'inherit',
 }
 const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }
-/** The three buttons share the row evenly. */
-const grow: CSSProperties = { flex: 1, minWidth: 0, justifyContent: 'center' }
 
 // ---------------------------------------------------------------------------------------------
 // Words and times, as v0.1 shows them
@@ -197,6 +202,12 @@ function useNow(): Date {
 export default function Widget() {
   // The server fetches a snapshot only when one is due, so polling the dashboard is cheap.
   const query = useQuery(dashboard, {}, { refreshOn: [updated], refetchIntervalMs: 30_000 })
+  // What is stored, at once (#1301): the body opens on the last still and events while the fresh
+  // read waits for a due snapshot. No read of Ring; asked only until the fresh one has answered,
+  // and shown only once Ring has been read at all, so nothing never reads as "no cameras".
+  const stored = useQuery(dashboard, { stored: true }, { enabled: query.data === undefined })
+  const kept = stored.data?.updatedAt == null ? undefined : stored.data
+  const { page } = useWidgetPage()
   const offline = useConnection() === 'offline'
   const timeZone = useOwner()?.timeZone
   const now = useNow()
@@ -206,7 +217,7 @@ export default function Widget() {
   const [large, setLarge] = useState(true)
   const [all, setAll] = useState(false)
 
-  const data = query.data
+  const data = query.data ?? kept
   const camera = data?.cameras[0]
   const status = data?.connection.status
   const liveOn = live.state.status === 'starting' || live.state.status === 'on'
@@ -218,7 +229,8 @@ export default function Widget() {
   const troubled = status === 'down' || status === 'reauth_needed' || status === 'signed_out'
   // Ring wants a sign-in: its card is the body's one action, so no button row and no age badge.
   const signingIn = status === 'reauth_needed' || status === 'signed_out'
-  const moreEvents = (data?.events.length ?? 0) > SHOWN
+  const shownEvents = page ? SHOWN_GROWN : SHOWN
+  const moreEvents = (data?.events.length ?? 0) > shownEvents
 
   const goLive = () => {
     if (!canLive) return
@@ -245,6 +257,7 @@ export default function Widget() {
       family="glass"
       title="Ring"
       width={width}
+      page={page ? 'wide' : undefined}
       compact={compactLine(data, query.error !== null, offline, timeZone)}
       subtitle={<span style={toneText(line.tone)}>{line.text}</span>}
       actions={
@@ -292,11 +305,42 @@ export default function Widget() {
           camera={camera}
           caption={data === undefined ? '' : latestStill(data, now, timeZone).caption}
           ok={status === 'ok'}
+          grown={page}
           onClick={canLive ? goLive : undefined}
         />
       ) : (
         data !== undefined &&
         status === 'ok' && <p style={muted}>No Ring cameras on this account.</p>
+      )}
+      {data !== undefined && !signingIn && (
+        // At the picture's foot, each its own size. One primary action per view: while live view
+        // runs, its Stop is the primary. In the grown console History's list is already open.
+        <div role="group" aria-label="Camera" style={{ ...row, marginTop: 10 }}>
+          {!liveOn && (
+            <Button variant="primary" disabled={!canLive} onClick={goLive}>
+              Live view
+            </Button>
+          )}
+          <Button
+            disabled={camera === undefined || snapshot.isPending}
+            onClick={() => {
+              if (camera !== undefined) snapshot.mutate({ cameraId: camera.id })
+            }}
+          >
+            Snapshot
+          </Button>
+          {!page && (
+            <Button
+              aria-expanded={all}
+              disabled={!moreEvents}
+              onClick={() => {
+                setAll(!all)
+              }}
+            >
+              History
+            </Button>
+          )}
+        </div>
       )}
       {snapshot.isPending && (
         <p role="status" style={muted}>
@@ -311,42 +355,16 @@ export default function Widget() {
       {data !== undefined && (data.events.length > 0 || status === 'ok') && (
         <RecentEvents
           events={data.events}
+          shown={shownEvents}
           all={all}
+          // The pane keeps the long list in a box of its own; the grown console has the room.
+          scroll={!page}
           onAll={setAll}
           timeZone={timeZone}
           now={now}
           playing={clipOf?.id ?? null}
           onPlay={play}
         />
-      )}
-      {data !== undefined && !signingIn && (
-        // One primary action per view: while live view runs, its Stop is the primary.
-        <div style={{ ...row, marginTop: 10 }}>
-          {!liveOn && (
-            <Button variant="primary" disabled={!canLive} onClick={goLive} style={grow}>
-              Live view
-            </Button>
-          )}
-          <Button
-            disabled={camera === undefined || snapshot.isPending}
-            onClick={() => {
-              if (camera !== undefined) snapshot.mutate({ cameraId: camera.id })
-            }}
-            style={grow}
-          >
-            Snapshot
-          </Button>
-          <Button
-            aria-expanded={all}
-            disabled={!moreEvents}
-            onClick={() => {
-              setAll(!all)
-            }}
-            style={grow}
-          >
-            History
-          </Button>
-        </div>
       )}
     </WidgetFrame>
   )
@@ -388,14 +406,20 @@ function useSnapshot(id: string | null): { src: string | null; failed: boolean }
   return { src: shown?.src ?? null, failed: q.isError }
 }
 
+/** A snapshot's shape until its picture has loaded: Ring's stills and live view are 16:9. */
+const STILL_RATIO = 16 / 9
+
 function CameraCard(props: {
   camera: Camera
   caption: string
   ok: boolean
+  /** In the grown console: the pane's width at the picture's own aspect ratio. */
+  grown: boolean
   onClick: (() => void) | undefined
 }) {
   const { camera } = props
   const snap = useSnapshot(camera.snapshot?.id ?? null)
+  const [ratio, setRatio] = useState(STILL_RATIO)
   // No snapshot taken yet: the caption in the corner says so, and nothing is loading (#856).
   const note =
     snap.src !== null
@@ -411,16 +435,28 @@ function CameraCard(props: {
     <div
       onClick={props.onClick}
       title={props.onClick === undefined ? undefined : 'Live view'}
+      data-ring-still={props.grown ? 'grown' : 'pane'}
       style={{
         position: 'relative',
-        height: 200,
+        // Grown, a portrait still stops short of the pane's height and shows whole.
+        ...(props.grown ? { aspectRatio: String(ratio), maxHeight: '62vh' } : { height: 200 }),
         overflow: 'hidden',
         borderRadius: 16,
         background: 'var(--wb-track)',
         cursor: props.onClick === undefined ? 'default' : 'pointer',
       }}
     >
-      {snap.src !== null && <img src={snap.src} alt={`${camera.name} snapshot`} style={fill} />}
+      {snap.src !== null && (
+        <img
+          src={snap.src}
+          alt={`${camera.name} snapshot`}
+          style={props.grown ? { ...fill, objectFit: 'contain' } : fill}
+          onLoad={(e) => {
+            const { naturalWidth: w, naturalHeight: h } = e.currentTarget
+            if (w > 0 && h > 0) setRatio(w / h)
+          }}
+        />
+      )}
       {note !== null && <div style={centred}>{note}</div>}
       <div
         aria-hidden
@@ -710,7 +746,11 @@ const link: CSSProperties = {
 
 function RecentEvents(props: {
   events: readonly RingEvent[]
+  /** Rows before "View all". */
+  shown: number
   all: boolean
+  /** The whole list scrolls in its own box (the pane), or lies open (the grown console). */
+  scroll: boolean
   onAll: (all: boolean) => void
   timeZone: string | undefined
   now: Date
@@ -718,7 +758,8 @@ function RecentEvents(props: {
   onPlay: (e: RingEvent) => void
 }) {
   const { events, all } = props
-  const shown = events.slice(0, all ? MOST : SHOWN)
+  const shown = events.slice(0, all ? MOST : props.shown)
+  const boxed = all && props.scroll
   return (
     <>
       <div style={{ ...row, margin: '12px 4px 4px' }}>
@@ -733,7 +774,7 @@ function RecentEvents(props: {
         >
           Recent events
         </h2>
-        {events.length > SHOWN && (
+        {events.length > props.shown && (
           <button
             type="button"
             aria-expanded={all}
@@ -755,8 +796,8 @@ function RecentEvents(props: {
             listStyle: 'none',
             margin: 0,
             padding: 0,
-            maxHeight: all ? 300 : undefined,
-            overflowY: all ? 'auto' : undefined,
+            maxHeight: boxed ? 300 : undefined,
+            overflowY: boxed ? 'auto' : undefined,
             // WebView2 draws a bright white scrollbar on the dark card otherwise.
             scrollbarWidth: 'thin',
             scrollbarColor: 'var(--wb-control-border) transparent',

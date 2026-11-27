@@ -826,7 +826,10 @@ export function ringPlugin(opts: RingOptions = {}) {
         }
       }),
 
-      implement(dashboard, async (_input, ctx) => {
+      implement(dashboard, async ({ stored }, ctx) => {
+        // What is stored, at once (#1301): the body shows it while the full read below is on its
+        // way. It reads nothing from Ring and waits for no snapshot.
+        if (stored === true) return await view(ctx)
         if ((await readState(ctx)).readAt === null) await pollNow(ctx)
         // A fresh snapshot only when the battery rule allows one, never forced.
         const due = Promise.all(

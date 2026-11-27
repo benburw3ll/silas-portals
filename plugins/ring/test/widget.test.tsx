@@ -6,9 +6,10 @@ import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
+import { WidgetPageContext } from '@silas/ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
-import { Dashboard, dashboard, image, liveEnd, liveStart, takeSnapshot } from '../contract.ts'
+import { clip, Dashboard, dashboard, image, liveEnd, liveStart, takeSnapshot } from '../contract.ts'
 import { latestStill } from '../glance.ts'
 import Widget from '../ui/index.tsx'
 
@@ -67,15 +68,26 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function show(mock: MockCore) {
+function show(mock: MockCore, { grown = false }: { grown?: boolean } = {}) {
   mock.owner = { ...mock.owner, timeZone: 'Asia/Tokyo' }
   mock.handle(image, () => ({ type: 'image/jpeg', data: btoa('\xff\xd8\xff\xd9') }))
   client = mock.client({ plugin: 'ring' })
   return render(
     <CoreProvider client={client}>
-      <Widget />
+      <WidgetPageContext.Provider value={{ page: grown }}>
+        <Widget />
+      </WidgetPageContext.Provider>
     </CoreProvider>,
   )
+}
+
+/** A dashboard answer held until `release`: the fresh read, waiting for a due snapshot. */
+function held(): { answer: Promise<DashboardIn>; release: (d: DashboardIn) => void } {
+  let release: (d: DashboardIn) => void = () => undefined
+  const answer = new Promise<DashboardIn>((resolve) => {
+    release = resolve
+  })
+  return { answer, release }
 }
 
 /** Just enough of RTCPeerConnection (jsdom has none): ICE gathering completes at once. */
@@ -158,6 +170,102 @@ describe('the Ring widget', () => {
     expect(within(list).getAllByRole('listitem')).toHaveLength(3)
     await userEvent.click(screen.getByRole('button', { name: 'History' }))
     expect(within(list).getAllByRole('listitem')).toHaveLength(5)
+  })
+
+  it('opens on the stored still and events, with their age, while the fresh read waits', async () => {
+    const fresh = held()
+    const mock = new MockCore().handle(dashboard, (input) =>
+      input.stored === true ? data({ updatedAt: ago(20) }) : fresh.answer,
+    )
+    show(mock)
+    await screen.findByText('Snapshot 2:55 PM')
+    expect(screen.getByText('Side Gate · Battery 87%')).toBeTruthy()
+    const list = screen.getByRole('list', { name: 'Recent events' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(3)
+    expect(screen.getByText('Stale · 20 min old')).toBeTruthy()
+    expect(screen.queryByText('Connecting…')).toBeNull()
+    expect(mock.calls.filter((c) => c.action === 'ring.dashboard').map((c) => c.input)).toEqual(
+      expect.arrayContaining([{}, { stored: true }]),
+    )
+
+    // The fresh read lands: its newer age takes over, and the badge goes.
+    fresh.release(data())
+    await vi.waitFor(() => {
+      expect(screen.queryByText('Stale · 20 min old')).toBeNull()
+    })
+    expect(screen.getByText('Snapshot 2:55 PM')).toBeTruthy()
+  })
+
+  it('says only Connecting… while nothing has been read from Ring yet', async () => {
+    const fresh = held()
+    const nothing = data({ cameras: [], events: [], updatedAt: null })
+    show(
+      new MockCore().handle(dashboard, (input) => (input.stored === true ? nothing : fresh.answer)),
+    )
+    await screen.findByText('Connecting…')
+    await screen.findByText('No data yet')
+    // Not "no cameras" and no dead buttons: nothing is known yet.
+    expect(screen.queryByText('No Ring cameras on this account.')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Live view' })).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Recent events' })).toBeNull()
+    fresh.release(data())
+    await screen.findByText('Snapshot 2:55 PM')
+  })
+
+  it('sets Live view, Snapshot and History at the still’s foot, each its own size', async () => {
+    const { container } = show(new MockCore().handle(dashboard, () => data()))
+    const group = await screen.findByRole('group', { name: 'Camera' })
+    const buttons = within(group).getAllByRole('button')
+    expect(buttons.map((b) => b.textContent)).toEqual(['Live view', 'Snapshot', 'History'])
+    // Normal-size buttons: none stretched across the row.
+    for (const b of buttons) {
+      expect(b.style.flex).toBe('')
+      expect(b.style.width).toBe('')
+    }
+    // Only Live view is the primary; the others are plain.
+    const primary = buttons.map((b) => b.className.includes('primary'))
+    expect(primary).toEqual([true, false, false])
+    // Right under the still, before the events.
+    const still = container.querySelector('[data-ring-still="pane"]')
+    const list = screen.getByRole('list', { name: 'Recent events' })
+    expect(still?.compareDocumentPosition(group)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(group.compareDocumentPosition(list)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
+  it('grown, takes the pane’s width at the still’s own shape and lays ten events open', async () => {
+    // jsdom makes no object URLs: a clip's video gets an invented one.
+    const objectUrls = URL as unknown as Record<string, unknown>
+    const had = { create: objectUrls.createObjectURL, revoke: objectUrls.revokeObjectURL }
+    objectUrls.createObjectURL = () => 'blob:synthetic-clip'
+    objectUrls.revokeObjectURL = () => undefined
+    try {
+      const mock = new MockCore()
+        .handle(dashboard, () => data())
+        .handle(clip, () => ({ type: 'video/mp4' as const, data: btoa('synthetic clip') }))
+      const { container } = show(mock, { grown: true })
+      await screen.findByText('Snapshot 2:55 PM')
+      expect(container.querySelector('[data-wb-page="wide"]')).not.toBeNull()
+      const still = container.querySelector<HTMLElement>('[data-ring-still="grown"]')
+      expect(still?.style.height).toBe('')
+      expect(still?.style.aspectRatio).not.toBe('')
+      // History's list lies open: ten rows, no History button.
+      const rows = () =>
+        within(screen.getByRole('list', { name: 'Recent events' })).getAllByRole('listitem')
+      expect(rows()).toHaveLength(10)
+      expect(screen.queryByRole('button', { name: 'History' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Live view' })).toBeTruthy()
+      await userEvent.click(screen.getByRole('button', { name: 'View all →' }))
+      expect(rows()).toHaveLength(15)
+      // Each row still plays its clip.
+      await userEvent.click(within(rows()[1] ?? document.body).getByRole('button'))
+      await screen.findByLabelText('Clip: Person detected')
+      expect(mock.calls.filter((c) => c.action === 'ring.clip').map((c) => c.input)).toEqual([
+        { eventId: events()[1]?.id },
+      ])
+    } finally {
+      objectUrls.createObjectURL = had.create
+      objectUrls.revokeObjectURL = had.revoke
+    }
   })
 
   it('has Live view, Snapshot and History, and Snapshot wakes the camera', async () => {
