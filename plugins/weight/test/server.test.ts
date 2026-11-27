@@ -151,6 +151,15 @@ describe('the weight plugin', () => {
 
     expect(await line(175)).toBe('Set the goal weight to 175 lb, in place of 180 lb')
     expect(await a.run({ weight: 175 }, f.ctx)).toEqual({ unit: 'lb', goal: 175, replaced: 180 })
+    // The side a goal is reached from is the average's, not today's weigh-in's: at an average
+    // of 191 with 189 on the scale today, a goal of 190 is still 1 lb down, not reached.
+    const day = (n: number) => `2026-03-0${String(n)}`
+    await t.action('weight.log').run({ weight: 193, date: day(3) }, f.ctx)
+    await t.action('weight.log').run({ weight: 191, date: day(4) }, f.ctx)
+    await t.action('weight.log').run({ weight: 189 }, f.ctx)
+    await a.run({ weight: 190 }, f.ctx)
+    expect((await board()).goal).toEqual({ weight: 190, toGo: 1, reached: false })
+    await a.run({ weight: 175 }, f.ctx)
     expect(await line(null)).toBe('Clear the goal weight (175 lb)')
     expect(await a.run({ weight: null }, f.ctx)).toEqual({ unit: 'lb', goal: null, replaced: 175 })
     expect((await board()).goal).toBeNull()

@@ -17,7 +17,7 @@ The body is shown in the console's pane, kept open beside the console, or on the
 
 ## Goal weight
 
-`weight.setGoal` keeps one goal weight in `weight_goal`, in the owner's unit; null clears it. The owner sets it in the Goal tile or by asking Silas, who holds it for a Save like any write. What is measured against it is the 7-day average, or the latest weigh-in when the last 7 days have none. The goal remembers the latest weigh-in when it was set, which says whether the way to it is down or up: it is reached once the measure is at the goal or past it on that side. A goal set before any weigh-in has no side and is reached only at the goal itself.
+`weight.setGoal` keeps one goal weight in `weight_goal`, in the owner's unit; null clears it. The owner sets it in the Goal tile or by asking Silas, who holds it for a Save like any write. What is measured against it is the 7-day average, or the latest weigh-in when the last 7 days have none. The goal remembers where that measure stood when it was set, which says whether the way to it is down or up: it is reached once the measure is at the goal or past it on that side. A goal set before any weigh-in has no side and is reached only at the goal itself.
 
 ## Weigh-in time and nudge
 
@@ -59,7 +59,7 @@ Answered by core without the assistant, so it costs no AI (ADR-0014, #680):
 - `logged_at` in UTC;
 - `logged_at_text`, the local time as written; rows that came from v0.1 keep its formats, and the export reproduces them.
 
-`weight_goal` holds at most one row (`id` 1): `lbs`, `from_lbs` (the latest weigh-in when it was set, or null) and `set_at` in UTC.
+`weight_goal` holds at most one row (`id` 1): `lbs`, `from_lbs` (the 7-day average when it was set, the latest weigh-in when the last 7 days had none, or null) and `set_at` in UTC.
 
 ## Differences from v0.1
 

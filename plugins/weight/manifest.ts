@@ -38,7 +38,7 @@ export const manifest = defineManifest({
         {
           name: 'weight_goal',
           kind: 'table',
-          about: 'The goal weight, in pounds, with the latest weigh-in when it was set',
+          about: 'The goal weight, in pounds, with the 7-day average when it was set',
           granularity: 'latest',
           class: 'health',
           readBy: ['weight.history', 'weight.setGoal', 'weight.dashboard'],

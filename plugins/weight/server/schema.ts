@@ -19,8 +19,9 @@ export const goal = sqliteTable('weight_goal', {
   id: integer('id').primaryKey(),
   lbs: real('lbs').notNull(),
   /**
-   * The latest weigh-in when the goal was set, which says whether the way to it is down or up;
-   * null when there was none.
+   * Where the owner stood when the goal was set (the 7-day average, or the latest weigh-in
+   * when the last 7 days had none), which says whether the way to it is down or up; null when
+   * there was no weigh-in.
    */
   fromLbs: real('from_lbs'),
   setAt: text('set_at').notNull(),

@@ -2,7 +2,7 @@
 import { DuePayload, GLANCE_TIMEOUT_MS, LinePayload } from '@silas/sdk'
 import { fakeContext, fakeEvent } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { score, Score } from '../contract.ts'
 import { redLightPlugin } from '../server/index.ts'
 import { RECORD_MEASURE, recordWeekOf, type Run } from '../server/score.ts'
@@ -432,13 +432,14 @@ describe('red-light on the server', () => {
     // A bridge slower than a glance view's whole second: the read lands only when let go.
     let land = (): void => undefined
     let asked = 0
+    let lit = true
     const t = setup({
       'hue.lights': async () => {
         asked++
         await new Promise<void>((resolve) => {
           land = resolve
         })
-        return { choices: [{ ...lamp, locked: true }] }
+        return { choices: [{ ...lamp, locked: lit }] }
       },
     })
     await t.start(B, '2026-11-19', '11:40:00')
@@ -461,6 +462,56 @@ describe('red-light on the server', () => {
       'Example Lamp is red',
     )
     expect(asked).toBe(1)
+
+    // A read begun before a lock change is out of date when it lands: after the change a new
+    // one is asked, and the old one's answer (still "held") is never believed.
+    const later = t.at(new Date(THU.getTime() + 61_000))
+    const slow = t.plugin.glance?.('next', later.ctx)
+    await vi.waitFor(() => {
+      expect(asked).toBe(2)
+    })
+    const old = land
+    await t.send('hue.lockChanged', {
+      roomId: '7',
+      locked: false,
+      at: '2026-11-19T12:01:00.000Z',
+    })
+    await slow
+    old()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    lit = false
+    const after = t.plugin.glance?.('next', later.ctx)
+    await vi.waitFor(() => {
+      expect(asked).toBe(3)
+    })
+    land()
+    expect(await after).toBeNull()
+  })
+
+  it('keeps nothing from a read its caller cut off, so the next score asks again', async () => {
+    const lamp = { id: '11', label: 'Example Lamp', room: null, kind: 'color', reachable: true }
+    let asked = 0
+    const cut = new AbortController()
+    const t = setup({
+      'hue.lights': () => {
+        asked++
+        // The first read ends as core ends it at its caller's deadline; the second answers.
+        if (asked === 1) {
+          cut.abort()
+          throw new Error('aborted')
+        }
+        return { choices: [{ ...lamp, locked: true }] }
+      },
+    })
+    await t.start(B, '2026-11-19', '11:40:00')
+    const f = t.at(THU)
+    const first = await t.plugin.glance?.('next', { ...f.ctx, signal: cut.signal })
+    expect(DuePayload.parse(first).title).toBe('A light is red')
+    // Not kept for ten seconds as a bridge that can't be read is: asked again at once.
+    expect(DuePayload.parse(await t.plugin.glance?.('next', f.ctx)).title).toBe(
+      'Example Lamp is red',
+    )
+    expect(asked).toBe(2)
   })
 
   it('marks a day red only while a light is held, and a run whose end was lost as failed (#685)', async () => {

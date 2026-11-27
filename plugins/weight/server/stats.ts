@@ -6,7 +6,7 @@ import type { Dashboard, Goal, History } from '../contract.ts'
 import type { WeightRow } from './csv.ts'
 
 export type Unit = 'kg' | 'lb'
-/** The goal as stored: in lbs, with the latest weigh-in when it was set (null with none). */
+/** The goal as stored: in lbs, with where the owner stood when it was set (null with no weigh-in). */
 export interface GoalRow {
   lbs: number
   fromLbs: number | null

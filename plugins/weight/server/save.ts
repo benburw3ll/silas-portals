@@ -104,8 +104,9 @@ export async function goalLine(
 
 /**
  * Sets the goal weight in the owner's unit, or clears it with null: weight.setGoal's body. It
- * keeps the latest weigh-in beside it, which says whether the way to the goal is down or up.
- * Throws `out_of_range` before it writes anything.
+ * keeps beside it where the owner stood then, by the measure the goal is held against (the
+ * 7-day average, or the latest weigh-in when the last 7 days have none), which says whether
+ * the way to the goal is down or up. Throws `out_of_range` before it writes anything.
  */
 export async function saveGoal(
   ctx: PluginContext,
@@ -121,7 +122,8 @@ export async function saveGoal(
   } else {
     const lbs = stats.toLbs(weight, unit)
     if (!(lbs >= MIN_LBS && lbs <= MAX_LBS)) throw outOfRange(unit)
-    const set = { lbs, fromLbs: rows.at(-1)?.lbs ?? null, setAt: now.toISOString() }
+    const fromLbs = stats.average7(rows, ctx.dayOf(), 'lb')?.weight ?? rows.at(-1)?.lbs ?? null
+    const set = { lbs, fromLbs, setAt: now.toISOString() }
     await ctx.db
       .insert(goal)
       .values({ id: GOAL_ID, ...set })
