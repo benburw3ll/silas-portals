@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import type { DataClass } from './data-catalog.ts'
 
 /** The Claude models plugins can ask for. Core prices each one, and refuses any other. */
 export const AI_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const
@@ -55,6 +56,12 @@ export interface AiRequest {
    * askJson throws (a plain Error) when given it.
    */
   web?: AiWebTools
+  /**
+   * The data classes this request carries (#112, the data catalog's classes). Left out, it
+   * carries every class of the portal's `knows.data`. Core refuses the request before anything
+   * is reserved when the owner keeps one of them from the AI.
+   */
+  classes?: readonly DataClass[]
 }
 
 /** The web tools of one call, and their limits. */

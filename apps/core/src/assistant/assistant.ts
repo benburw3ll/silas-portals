@@ -9,6 +9,8 @@
 import type { AiImageType, AiModel, May, OwnerProfile, PluginDef, PortalStatus } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
 import type { Plan, PlanChat, PlanEdit } from '../confirm/plan.ts'
+import type { Consent } from '../consent/consent.ts'
+import type { ConsentDestination } from '../consent/grid.ts'
 import type { DailySummary } from '../daily/summary.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { Logger } from '../log.ts'
@@ -52,6 +54,7 @@ import {
   toolGroups,
   userTurn,
   withStatuses,
+  type ClassOff,
   type GroupTool,
   type SentTool,
   type ToolGroup,
@@ -271,7 +274,17 @@ export interface AssistantDeps {
    * it: the switch is `TOOL_SEARCH_ON` in prompt.ts. A test passes false to run the fallback.
    */
   toolSearch?: boolean
+  /**
+   * The owner's consent by class (#112): a tool whose result carries a class kept from the AI,
+   * or from a Telegram turn's door, isn't offered, and each turn runs on its door so recall and
+   * the per-row readers keep to it. Without it every tool is offered, as before #112.
+   */
+  consent?: Pick<Consent, 'forTool' | 'onTurn' | 'inTurn'>
 }
+
+/** The chat door a channel's answers rest on outside the hub PC (#112): Telegram's only. */
+export const consentDoor = (channel: Channel): ConsentDestination | null =>
+  channel === 'telegram' ? 'telegram' : null
 
 /** The portals Silas has tools for, as selection sees them, in the groups' order. */
 export const portalsOf = (
@@ -336,10 +349,12 @@ export class Assistant {
   readonly #plans: PlanBook | undefined
   readonly #toolSearch: boolean
   readonly #facts: Pick<MemoryStore, 'list'> | undefined
+  readonly #consent: AssistantDeps['consent']
   /** The last `<memory>` block sent (#153), for the hub; kept in memory only. */
   #lastRecall: LastRecall | null = null
 
   constructor(deps: AssistantDeps) {
+    this.#consent = deps.consent
     this.#toolSearch = deps.toolSearch ?? TOOL_SEARCH_ON
     this.#facts = deps.facts
     this.#plans = deps.plans
@@ -368,21 +383,47 @@ export class Assistant {
 
   /**
    * The tool groups for these settings. The tool that changes a waiting list is only in a plan
-   * turn's (`plan`, ADR-0050): no other turn offers or names it.
+   * turn's (`plan`, ADR-0050): no other turn offers or names it. A tool whose result carries a
+   * class the owner keeps from the AI, or from the turn's `door`, is kept back (#112).
    */
-  #groups(settings: AssistantSettings, plan = false): ToolGroup[] {
+  #groups(
+    settings: AssistantSettings,
+    plan = false,
+    door: ConsentDestination | null = null,
+  ): ToolGroup[] {
     const groups = toolGroups({
       plugins: this.#host.registry.plugins,
       actions: this.#host.actions(),
       settings,
       masters: this.#masters,
     })
-    if (plan) return groups
-    return groups.map((g) =>
-      g.key === ASSISTANT_PLUGIN
-        ? { ...g, tools: g.tools.filter((t) => t.action !== PLAN_EDIT_ACTION) }
-        : g,
-    )
+    const own = plan
+      ? groups
+      : groups.map((g) =>
+          g.key === ASSISTANT_PLUGIN
+            ? { ...g, tools: g.tools.filter((t) => t.action !== PLAN_EDIT_ACTION) }
+            : g,
+        )
+    return this.#consented(own, door)
+  }
+
+  /**
+   * Each group without its tools whose result carries a class the owner keeps from the AI, or
+   * from `door` (#112): they go to `classOff`, never offered, and a call of one is refused.
+   */
+  #consented(groups: ToolGroup[], door: ConsentDestination | null): ToolGroup[] {
+    const consent = this.#consent
+    if (consent === undefined) return groups
+    const to: ConsentDestination[] = door === null ? ['ai'] : ['ai', door]
+    return groups.map((g) => {
+      const off = g.tools.flatMap((t): ClassOff[] => {
+        const refusal = consent.forTool(t.action, to)
+        return refusal === null ? [] : [{ tool: t.tool, action: t.action, ...refusal }]
+      })
+      if (off.length === 0) return g
+      const kept = new Set(off.map((o) => o.tool))
+      return { ...g, tools: g.tools.filter((t) => !kept.has(t.tool)), classOff: off }
+    })
   }
 
   /** Core's AI service: a door turns a voice note into text with it (#212). */
@@ -536,13 +577,15 @@ export class Assistant {
     statuses: ReadonlyMap<string, PortalStatus> = new Map(),
     /** A plan turn (ADR-0050): it alone carries the tool that changes the waiting list. */
     plan = false,
+    /** The turn's chat door (#112): its answer goes there, so its tools keep to that door too. */
+    door: ConsentDestination | null = null,
   ): AssistantPrompt {
     // A turn that loads only some portals sends every other one deferred (#1184): nothing is ever
     // out of reach. Where tool search is off it carries its picked portals only, as before.
     const reach = this.#reaches(picked)
     const attached = picked === null || picked.all || reach ? null : new Set(picked.ids)
     const focus = planFocus(picked)
-    const ready = withStatuses(this.#groups(settings, plan), statuses)
+    const ready = withStatuses(this.#groups(settings, plan, door), statuses)
     const carried = (g: ToolGroup): ToolGroup =>
       focus === null ||
       g.key === ASSISTANT_PLUGIN ||
@@ -799,6 +842,12 @@ export class Assistant {
       plan?: boolean | 'second'
     } = {},
   ): Promise<AskResult> {
+    // The turn runs on its door (#112): recall, the memory tool and the days tool keep to it too.
+    const door = consentDoor(channel)
+    const consent = this.#consent
+    if (consent !== undefined && !consent.inTurn(door)) {
+      return await consent.onTurn(door, () => this.ask(channel, chat, text, signal, opts))
+    }
     const settings = this.store.get()
     // A change made with `cli masters` reaches a running core here.
     await this.#masters.refresh()
@@ -887,7 +936,12 @@ export class Assistant {
       last: settings.escalation.sticky ? await this.#memory.lastRoute(channel, chat) : null,
       now: at,
     })
-    const deps = { ai: this.#ai, host: this.#host, log: this.#log }
+    const deps = {
+      ai: this.#ai,
+      host: this.#host,
+      log: this.#log,
+      ...(consent === undefined ? {} : { consent }),
+    }
     // A photo that reached the chat is something the owner already got: a retry would take and
     // send another (and wake the camera again), so it doesn't run.
     const sent = { photo: false }
@@ -959,7 +1013,9 @@ export class Assistant {
     const block = recalled?.block ?? null
     // Built once: every round, and a retry, send these same tools and system prompt.
     const input = {
-      prompt: this.prompt(settings, picked, statuses, planning),
+      prompt: this.prompt(settings, picked, statuses, planning, door),
+      // Where its tools' results go (#112): checked again as each call runs.
+      doors: door === null ? (['ai'] as const) : (['ai', door] as const),
       settings,
       history,
       message: userTurn(

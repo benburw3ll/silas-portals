@@ -108,6 +108,19 @@ export interface ToolGroup {
    * one is refused with the words that a change here needs the portal named.
    */
   writesOff?: readonly string[]
+  /**
+   * The tools whose result carries a class the owner keeps from the AI, or from this turn's door
+   * (#112): left out of `tools`, so never offered, and a call of one is refused as unavailable.
+   */
+  classOff?: readonly ClassOff[]
+}
+
+/** A tool consent keeps back (#112): its name, its action, the class and where it may not go. */
+export interface ClassOff {
+  tool: string
+  action: string
+  class: string
+  to: string
 }
 
 /** The coach's rules (#144); {owner} is the owner's name. */

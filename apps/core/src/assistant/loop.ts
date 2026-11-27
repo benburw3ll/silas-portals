@@ -33,6 +33,8 @@ import { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
 import type { AiStreamListener } from '../ai/client.ts'
 import { TOOL_SEARCH_NAMES, type AiService } from '../ai/service.ts'
+import type { Consent } from '../consent/consent.ts'
+import type { ConsentDestination } from '../consent/grid.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { AssistantPrompt } from './assistant.ts'
@@ -239,7 +241,18 @@ export interface TurnInput {
    * tools run. None: the turn answers once, as before. Either way the calls are the same.
    */
   onProgress?: ProgressListener | null
+  /**
+   * Where the tools' results go (#112): the AI, and the turn's chat door. Each call is checked
+   * against the owner's consent again as it runs; `['ai']` when not given.
+   */
+  doors?: readonly ConsentDestination[]
 }
+
+/** What Claude gets for a tool consent keeps back (#112): unavailable, and why in plain words. */
+export const classOffText = (to: string): string =>
+  to === 'ai'
+    ? "Unavailable: the owner keeps this tool's kind of data from the AI. Don't guess what it would say."
+    : "Unavailable in this chat: the owner keeps this tool's kind of data off it. Say it can be seen in the hub, and don't guess what it would say."
 
 /**
  * How many changes of one kind a plain Telegram message runs at once (ADR-0062): its first and
@@ -369,11 +382,20 @@ const textOf = (content: readonly Anthropic.ContentBlock[]): string =>
     .trim()
 
 export async function runTurn(
-  deps: { ai: AiService; host: PluginHost; log: Logger },
+  deps: {
+    ai: AiService
+    host: PluginHost
+    log: Logger
+    /** The owner's consent (#112): each call is checked again as it runs. */
+    consent?: Pick<Consent, 'forTool'>
+  },
   input: TurnInput,
 ): Promise<TurnResult> {
   const { prompt, settings, signal } = input
   const offered = new Map(offeredTools(prompt.groups).map((t) => [t.tool, t]))
+  /** The tools consent kept back from the prompt (#112): refused as unavailable, never run. */
+  const classOff = new Map(prompt.groups.flatMap((g) => (g.classOff ?? []).map((o) => [o.tool, o])))
+  const doors = input.doors ?? ['ai']
   /** The tools of a portal that needs setup (#206): never offered, and answered with its step. */
   const notSetUp = new Map(
     prompt.groups.flatMap((g) =>
@@ -503,6 +525,13 @@ export async function runTurn(
     let photo: HandedOver | null = null
     let kept = false
     const impl = tool === undefined ? undefined : deps.host.action(tool.action)
+    // A tool whose result carries a class the owner keeps from the AI or this turn's door (#112):
+    // left out of the prompt, or blocked since it was built. Refused before anything else: it is
+    // never run and never held.
+    const refusal = tool === undefined ? null : (deps.consent?.forTool(tool.action, doors) ?? null)
+    const withheld =
+      classOff.get(call.name) ??
+      (tool === undefined || refusal === null ? undefined : { action: tool.action, ...refusal })
     // A call that only reads (#989): a read action, or the list of a tool that also writes.
     const reads = impl !== undefined && onlyReads(impl.contract, call.input)
     // A turn that read outside text holds every write (#306), and so does an old message (#86),
@@ -534,6 +563,7 @@ export async function runTurn(
     let first = false
     if (
       holdAfter !== null &&
+      withheld === undefined &&
       why === null &&
       own === undefined &&
       tool !== undefined &&
@@ -575,7 +605,19 @@ export async function runTurn(
     }
     const step = notSetUp.get(call.name)
     const portal = unnamed.get(call.name)
-    if (tool === undefined && step !== undefined) {
+    if (withheld !== undefined) {
+      failed = true
+      result = {
+        error: 'failed',
+        code: 'class_blocked',
+        message: classOffText(withheld.to),
+      } satisfies ToolError
+      // The class, where it may not go and the action's name: never its input.
+      deps.log.info(
+        { class: withheld.class, destination: withheld.to, action: withheld.action },
+        'a tool call was kept back: the owner keeps its class from there',
+      )
+    } else if (tool === undefined && step !== undefined) {
       failed = true
       result = { error: NOT_SET_UP, step } satisfies ToolError
     } else if (tool === undefined && portal !== undefined) {

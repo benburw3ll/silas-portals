@@ -312,6 +312,8 @@ export function wireAssistant(
       ai: deps.ai,
       log,
       profile: () => profile.get(),
+      // A tool whose result carries a class the owner keeps from the AI or the turn's door (#112).
+      consent,
     })
     return { trust, plans, assistant, turns }
   }

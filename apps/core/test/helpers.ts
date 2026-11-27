@@ -330,6 +330,7 @@ export async function testApp(
     log,
     owner: () => profile.get(),
     voice: { settings: () => voice.get(), transcriber: () => fakeVoice },
+    consent,
   })
   const assistantStore = await AssistantStore.open(db, log, () => dayKey(new Date(), 'UTC'))
   const fakeTelegram = new FakeTelegramClient()
@@ -539,6 +540,7 @@ export async function testApp(
     ai,
     log,
     profile: () => profile.get(),
+    consent,
   })
   const scheduler = new Scheduler({ db, log, scrubber, timeZone })
   for (const job of host.jobs()) await scheduler.add(job)
