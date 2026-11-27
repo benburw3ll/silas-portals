@@ -197,6 +197,32 @@ describe("a photo's list, worked out by talking", () => {
     expect((await run(suggestion, { id: made.id })).suggestion?.roomId).toBeNull()
   })
 
+  it('adds a few numbers at a time, where each goes, the rest waiting until none is left', async () => {
+    const set = await run(setRooms, { rooms: ['Example Room', 'Study'] })
+    const made = await run(fromPhoto, photo(1))
+    // One on today, in no room: the rest wait on the open list by their own numbers.
+    const first = await run(suggestionAdd, { only: [2] }, on(0, 1))
+    expect(first.added.map((t) => [t.title, t.day, t.roomId])).toEqual([
+      ['Wipe the desk', '2026-03-02', null],
+    ])
+    const open = (await run(suggestion, {}, on(0, 2))).suggestion
+    expect([open?.id, open?.tasks.map((t) => t.n), open?.addedAt]).toEqual([made.id, [1, 3], null])
+    // A room says where, not when: in the Backlog, in that room. A number gone is refused.
+    const study = set.rooms[1]?.id
+    const shelved = await run(suggestionAdd, { only: [3], day: null, room: 'Study' }, on(0, 3))
+    expect(shelved.added.map((t) => [t.title, t.day, t.roomId])).toEqual([
+      ['Shelve the books', null, study],
+    ])
+    await expect(run(suggestionAdd, { only: [2] }, on(0, 4))).rejects.toMatchObject({
+      code: 'unknown_number',
+    })
+    // The last one placed closes the list.
+    await run(suggestionAdd, { only: [1], day: '2026-03-03' }, on(0, 5))
+    expect((await run(suggestion, {}, on(0, 6))).suggestion).toBeNull()
+    expect((await run(suggestion, { id: made.id }, on(0, 6))).suggestion?.addedAt).not.toBeNull()
+    expect((await run(board, {}, on(0, 6))).tasks).toHaveLength(3)
+  })
+
   it('answers no open list once the newest is added, never an older one of the same day', async () => {
     const older = await run(fromPhoto, photo(1), on(0))
     const newer = await run(fromPhoto, photo(2), on(0, 1))

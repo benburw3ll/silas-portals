@@ -1,8 +1,9 @@
 // A photo's list (ADR-0057): what Claude made of a photo, stored in todo_suggestions, then worked
 // out by talking (todo.suggestion, todo.suggestionEdit) or in the widget, and added only on the
-// owner's OK (todo.suggestionAdd, the Telegram buttons, the widget's button). No AI anywhere here,
-// so Silas may call these as tools (#138). Each task keeps its number for the list's whole life: a
-// dropped number is never given again (next_n). Logs hold ids and counts, never a title.
+// owner's OK (todo.suggestionAdd, the Telegram buttons, the widget's rows and buttons), all of it
+// or a few numbers at a time. No AI anywhere here, so Silas may call these as tools (#138). Each
+// task keeps its number for the list's whole life: a dropped or added number is never given again
+// (next_n). Logs hold ids and counts, never a title.
 import { ActionError, type PluginContext } from '@silas/sdk'
 import { and, desc, eq, gte, isNull } from 'drizzle-orm'
 import { z } from 'zod'
@@ -297,45 +298,78 @@ export interface SuggestionAdded extends Added {
   again: boolean
 }
 
+export interface SuggestionAdd {
+  id?: string | undefined
+  drop?: number[] | undefined
+  /** Only these numbers: the rest keep waiting, and the list stays open while any are left. */
+  only?: number[] | undefined
+  day?: string | null | undefined
+  /** The room the tasks go in instead of the list's own (a name or id); null for none. */
+  room?: string | null | undefined
+}
+
 /**
- * Adds a list as it now stands (after `drop`) to the to-do list, in its room, on `day` (today when
- * not given, null the Backlog), with the source 'photo', and stamps it added. A list added before
- * adds nothing and says so in `again`; one put away, or with nothing left, is refused.
+ * Adds a list as it now stands (after `drop`) to the to-do list, in its room (or `room`), on `day`
+ * (today when not given, null the Backlog), with the source 'photo', and stamps it added. With
+ * `only`, just those numbers are added and taken off the list; the rest keep waiting, and the list
+ * is stamped added once nothing is left on it. A list added before adds nothing and says so in
+ * `again`; one put away, a number it doesn't have, or nothing to add, is refused.
  */
 export async function addSuggestion(
   ctx: PluginContext,
-  input: { id?: string | undefined; drop?: number[] | undefined; day?: string | null | undefined },
+  input: SuggestionAdd,
 ): Promise<SuggestionAdded> {
   const s = await target(ctx, input.id)
   if (s.addedAt !== null) return { suggestion: s, added: [], already: [], again: true }
   if (s.closedAt !== null) throw putAway()
-  const tasks = dropped(s.tasks, input.drop ?? [])
+  const left = dropped(s.tasks, input.drop ?? [])
+  const only = input.only
+  for (const n of only ?? []) if (!left.some((t) => t.n === n)) throw unknownNumber(n)
+  const tasks = only === undefined ? left : left.filter((t) => only.includes(t.n))
+  const rest = only === undefined ? [] : left.filter((t) => !only.includes(t.n))
   if (tasks.length === 0) {
     throw new ActionError('empty_list', 'Nothing is left on that list to add.', 400)
   }
   const known = new Set((await allAreas(ctx)).map((a) => a.id))
+  const room = input.room === undefined ? s.roomId : input.room
   const out = await addTasks(
     ctx,
     tasks.map((t) => ({
       title: t.title,
       minutes: t.minutes,
       area: t.areaId !== null && known.has(t.areaId) ? t.areaId : null,
-      room: s.roomId,
+      room,
       ...(input.day === undefined ? {} : { day: input.day }),
     })),
     'photo',
   )
   const at = ctx.now().toISOString()
+  // Nothing left: the list is added and closes. Else the rest wait, by their own numbers.
+  const closes = rest.length === 0
   await ctx.db
     .update(suggestions)
-    .set({ tasks: JSON.stringify(tasks), addedAt: at, updatedAt: at })
+    .set(
+      closes
+        ? { tasks: JSON.stringify(tasks), addedAt: at, updatedAt: at }
+        : { tasks: JSON.stringify(rest), updatedAt: at },
+    )
     .where(and(eq(suggestions.id, s.id), isNull(suggestions.addedAt)))
   ctx.log.info(
-    { suggestion: s.id, added: out.added.length, already: out.already.length },
+    {
+      suggestion: s.id,
+      added: out.added.length,
+      already: out.already.length,
+      left: rest.length,
+      room: input.room !== undefined,
+    },
     'photo list added',
   )
   changed(ctx)
-  return { ...out, suggestion: { ...s, tasks, addedAt: at }, again: false }
+  return {
+    ...out,
+    suggestion: { ...s, tasks: closes ? tasks : rest, addedAt: closes ? at : null },
+    again: false,
+  }
 }
 
 /** todo.suggestion: the list by id, or the open one; null when there is none. */
