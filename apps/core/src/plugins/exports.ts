@@ -3,10 +3,12 @@
 // "<folder>\<plugin name>\", and straight into the portal's own folder when the owner set one
 // (ADR-0041); a portal removes its copies with remove(). Each write is atomic (a .tmp beside the file, then a rename), keeps
 // the previous copy as .bak, and is skipped when the bytes haven't changed. A missing or failing
-// folder is reported and logged by its index, never its path, and doesn't stop the others.
+// folder is reported and logged by its index, never its path, and doesn't stop the others. A
+// portal with a class the owner keeps from the export folders (#112) writes nothing at all.
 import { exportPathSegments, OWN_FOLDER, type ExportResult, type PluginExports } from '@silas/sdk'
 import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import type { Consent } from '../consent/consent.ts'
 import type { Logger } from '../log.ts'
 
 /** What Windows refuses in a folder name: these characters, and control characters. */
@@ -46,20 +48,30 @@ async function replace(from: string, to: string): Promise<void> {
 const same = (a: Uint8Array, b: Uint8Array) =>
   a.length === b.length && a.every((byte, i) => byte === b[i])
 
+/** What a write answers for each folder of a portal the owner keeps from the exports (#112). */
+export const EXPORT_KEPT_BACK = 'class_blocked'
+
 export class ExportService {
   readonly #folders: () => readonly string[]
   readonly #portalFolder: (id: string) => Promise<string | null>
   readonly #log: Logger
+  readonly #consent: Pick<Consent, 'forPortal'> | undefined
 
   constructor(opts: {
     folders: () => readonly string[]
     /** The portal's own folder (ADR-0041), read at each write: the owner may set it any time. */
     portalFolder?: (id: string) => Promise<string | null>
     log: Logger
+    /**
+     * The owner's consent by class (#112), asked at each write: a portal with a class kept from
+     * the exports writes nothing, and each folder answers `failed` with EXPORT_KEPT_BACK.
+     */
+    consent?: Pick<Consent, 'forPortal'>
   }) {
     this.#folders = opts.folders
     this.#portalFolder = opts.portalFolder ?? (() => Promise.resolve(null))
     this.#log = opts.log
+    this.#consent = opts.consent
   }
 
   /** Core with no export folders at all, for tests that don't export. */
@@ -76,6 +88,19 @@ export class ExportService {
     return {
       write: async (path, data) => {
         exportPathSegments(path)
+        const refusal = this.#consent?.forPortal(id, ['exports']) ?? null
+        if (refusal !== null) {
+          // Nothing is written; the class and the portal are logged, never the path or the data.
+          log.info(
+            { class: refusal.class, destination: refusal.to, portal: id },
+            'an export was kept back: the owner keeps its class from the export folders',
+          )
+          const own = await this.#portalFolder(id)
+          return [
+            ...this.#folders().map((_, folder) => folder),
+            ...(own === null ? [] : [OWN_FOLDER]),
+          ].map((folder) => ({ folder, status: 'failed' as const, error: EXPORT_KEPT_BACK }))
+        }
         const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data
         const results: ExportResult[] = []
         for (const [folder, root] of this.#folders().entries()) {

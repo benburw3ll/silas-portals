@@ -380,6 +380,7 @@ export async function testApp(
     ...(opts.now === undefined ? {} : { now: opts.now }),
     noteSent: (chat, note) => assistant.noteSent('telegram', String(chat), note),
     bus,
+    consent,
   })
   const secrets = await SecretStore.open(db, randomBytes(32), scrubber)
   const masters = await MasterStore.open(db)
@@ -576,7 +577,7 @@ export async function testApp(
     )
   }
   // One for the bot and the command bar, as core builds it (#504).
-  const commands = new PluginCommands(host, log)
+  const commands = new PluginCommands(host, log, consent)
   // Its folder is made only when a capture is kept: a test that keeps one passes blobsDir.
   const findingBlobs = opts.blobsDir ?? join(tmpdir(), `silas-findings-${randomUUID()}`)
   const findings = new FindingsStore({

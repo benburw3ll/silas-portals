@@ -37,6 +37,7 @@ import {
 import { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
 import type { SentNote } from '../assistant/notes.ts'
+import { NEUTRAL_LINE, NEUTRAL_NUDGE, type Consent } from '../consent/consent.ts'
 import type { Db } from '../db/client.ts'
 import type { EventBus } from '../events/bus.ts'
 import { freshCause } from '../events/cause.ts'
@@ -182,6 +183,7 @@ export class AlertService implements AlertButtons {
   readonly #bus: Pick<EventBus, 'publish'> | null
   readonly #hidden: ReadonlySet<string>
   readonly #doorAnswered: () => number | null
+  readonly #consent: Pick<Consent, 'forPortal'> | undefined
   /** Keys whose send surely did not land, by name and key (#1192). */
   readonly #failing = new Map<string, Failing>()
   /** Keys whose failure's stack is logged already, until a send lands (#1192). */
@@ -224,7 +226,14 @@ export class AlertService implements AlertButtons {
      * has answered since; with none, only another send landing or the retry's expiry frees it.
      */
     doorAnswered?: () => number | null
+    /**
+     * The owner's consent by class (#112): a portal with a class kept off Telegram sends its
+     * alerts and nudges as one neutral line, with no photo and no button, and no resolve line.
+     * Without it every alert goes as written, as before #112.
+     */
+    consent?: Pick<Consent, 'forPortal'>
   }) {
+    this.#consent = deps.consent
     this.#bus = deps.bus ?? null
     this.#doorAnswered = deps.doorAnswered ?? (() => null)
     this.#hidden = new Set(deps.hidden ?? [])
@@ -308,10 +317,41 @@ export class AlertService implements AlertButtons {
     const chat = await this.#chat()
     if (chat === null) return this.#logged(def, 'no-telegram')
     await this.#outbox.load()
-    if (await this.#waitsForDoor(def, key, message)) {
+    // What goes is what consent lets go (#112): kept as such in the outbox and the note too.
+    const outward = this.#outward(def, message)
+    if (await this.#waitsForDoor(def, key, outward)) {
       return this.#logged(def, 'failed', 'waiting for the door')
     }
-    return this.#deliver(def, key, message, chat, { since: this.#now().getTime() })
+    return this.#deliver(def, key, outward, chat, { since: this.#now().getTime() })
+  }
+
+  /**
+   * Whether the owner keeps a class of this alert's portal off Telegram (#112); core's own alerts
+   * carry no portal's data. Logs the class and the alert's name, never its text.
+   */
+  #keptOff(def: AlertDef, what = 'an alert went as a neutral line'): boolean {
+    const portal = ownerOf(def.name)
+    if (portal === 'core' || this.#consent === undefined) return false
+    const refusal = this.#consent.forPortal(portal, ['telegram'])
+    if (refusal === null) return false
+    this.#log.info(
+      { class: refusal.class, destination: refusal.to, alert: def.name },
+      `${what}: the owner keeps its class off Telegram`,
+    )
+    return true
+  }
+
+  /**
+   * The message as Telegram may get it (#112): itself, or for a portal whose class the owner
+   * keeps off Telegram one neutral line with no photo and no button (a nudge's says a check-in
+   * is due).
+   */
+  #outward(def: AlertDef, message: AlertMessage): AlertMessage {
+    if (!this.#keptOff(def)) return message
+    return {
+      text: this.#hidden.has(def.name) ? NEUTRAL_NUDGE : NEUTRAL_LINE,
+      ...(message.silent === true ? { silent: true } : {}),
+    }
   }
 
   /**
@@ -364,8 +404,10 @@ export class AlertService implements AlertButtons {
       if (row === undefined || row.state === 'resolved') return this.#raise(def, key, message)
       const chat = await this.#chat()
       if (chat === null) return this.#logged(def, 'no-telegram')
+      // A repeat keeps to consent as the first did (#112).
+      const outward = this.#outward(def, message)
       try {
-        await this.#send(chat, row.id, message)
+        await this.#send(chat, row.id, outward)
         this.#landed()
       } catch (err) {
         if (!mayHaveLanded(err)) {
@@ -373,7 +415,7 @@ export class AlertService implements AlertButtons {
           return this.#logged(def, 'failed')
         }
       }
-      await this.#notedAlert(chat, def, 'alert', message)
+      await this.#notedAlert(chat, def, 'alert', outward)
       return this.#logged(def, 'sent')
     })
   }
@@ -540,13 +582,17 @@ export class AlertService implements AlertButtons {
     if (this.#closing.has(name)) await this.#store.resolve(row, now)
   }
 
-  /** A resolve's line, as a plain message; it counts toward the hour, never held back by it. */
+  /**
+   * A resolve's line, as a plain message; it counts toward the hour, never held back by it. None
+   * for a portal whose class the owner keeps off Telegram (#112): its alert said nothing to end.
+   */
   async #sendNote(
     def: AlertDef,
     chat: number,
     text: string,
     opts: { silent: boolean },
   ): Promise<void> {
+    if (this.#keptOff(def, 'a resolve line was kept back')) return
     const now = this.#now()
     const sent = await sendReply(
       this.#client,
@@ -825,10 +871,14 @@ export class AlertService implements AlertButtons {
     signal: AbortSignal,
   ): Promise<void> {
     const t0 = performance.now()
-    const say = (text: string, apart = false) => this.#reply(chat, message, text, apart)
     const m = PRESS.exec(data)
     const row = m === null ? undefined : await this.#store.byId(Number(m[1]))
     const def = row === undefined ? undefined : this.#defs.get(row.name)
+    // A press on an alert sent before the owner kept its portal's class off Telegram (#112): the
+    // press still counts, and whatever answers it goes as the neutral line.
+    const neutral = def !== undefined && this.#keptOff(def, "an alert button's answer went neutral")
+    const say = (text: string, apart = false) =>
+      this.#reply(chat, message, neutral ? esc(NEUTRAL_LINE) : text, apart)
     const off = row === undefined || def !== undefined ? undefined : this.#off(ownerOf(row.name))
     if (off !== undefined) {
       // Its portal is switched off (#201): said apart, so the buttons stay for when it's back.
@@ -895,11 +945,12 @@ export class AlertService implements AlertButtons {
       { alert: def.name, button, at: now.toISOString() },
       { retain: ALERT_ANSWERED.retain, cause: freshCause('command') },
     )
-    const landed = await this.#reply(chat, message, md2html(answer.text))
+    const said = neutral ? NEUTRAL_LINE : answer.text
+    const landed = await this.#reply(chat, message, md2html(said))
     // The answer joins the conversation too (#257), unless it surely never reached the chat. The
     // press and its write are done by now, and #noted never throws, so a note can't undo them.
     if (landed !== 'no') {
-      await this.#notedAlert(chat, def, 'alert-answer', { text: answer.text }, button)
+      await this.#notedAlert(chat, def, 'alert-answer', { text: said }, button)
     }
   }
 

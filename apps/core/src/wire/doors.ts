@@ -69,7 +69,7 @@ export function wireDoors(
   deps: {
     registry: PluginRegistry
     pluginIds: readonly string[]
-    stores: Pick<Stores, 'secrets' | 'timeZone' | 'assistantStore'>
+    stores: Pick<Stores, 'secrets' | 'timeZone' | 'assistantStore' | 'consent'>
     /** The nudges' hidden alerts (wire/automations.ts). */
     nudgeDefs: readonly AlertDef[]
     /** The host and Silas, made after this step: read at call time, never while wiring. */
@@ -79,7 +79,7 @@ export function wireDoors(
 ): DoorsWiring {
   const { config, opts, db, log, scrubber, bus } = base
   const { registry } = deps
-  const { secrets, timeZone, assistantStore } = deps.stores
+  const { secrets, timeZone, assistantStore, consent } = deps.stores
   const telegramClient = opts.telegramClient ?? createTelegramClient(config, secrets, scrubber)
   const telegramStore = new TelegramStore(db)
   // The bot, once made below: its poller's last good poll says the door answers again (#1192).
@@ -103,6 +103,8 @@ export function wireDoors(
       const at = door?.status().lastPollAt ?? null
       return at === null ? null : Date.parse(at)
     },
+    // A portal with a class the owner keeps off Telegram sends a neutral line (#112).
+    consent,
   })
   return {
     telegramClient,
@@ -112,7 +114,7 @@ export function wireDoors(
       const { host, brain } = made
       const { assistant, trust, plans, turns } = made.silas
       // Once, for the bot and the command bar (#504), so a home with no bot still has the bar.
-      const commands = new PluginCommands(host, log)
+      const commands = new PluginCommands(host, log, consent)
       const telegram = createTelegram({
         config,
         db,

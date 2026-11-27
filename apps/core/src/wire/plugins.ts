@@ -156,6 +156,8 @@ function wireHost(
       folders: () => profile.exportFolders(),
       portalFolder: async (id) => (await readPortalFolders(db))[id] ?? null,
       log,
+      // A portal with a class the owner keeps from the export folders writes nothing (#112).
+      consent,
     }),
     secrets,
     blobs: new BlobService({ dir: paths.blobs, log }),

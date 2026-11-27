@@ -18,6 +18,14 @@ import type { MemoryPolicy } from '../memory/fact.ts'
 import type { ConsentDestination, ConsentGrid, PolicyDestination } from './grid.ts'
 import type { ConsentStore } from './store.ts'
 
+/**
+ * What a portal with a class the owner keeps off Telegram sends there instead of its alert or its
+ * command's reply: one neutral line, with no photo and no button, naming nothing.
+ */
+export const NEUTRAL_LINE = 'Something needs you in the hub.'
+/** The same for a nudge's message (#145): no values, no names. */
+export const NEUTRAL_NUDGE = 'A check-in is due.'
+
 /** Why something was kept back: the class the owner keeps from the destination. */
 export interface Refusal {
   class: string
