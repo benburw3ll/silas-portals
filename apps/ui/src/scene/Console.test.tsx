@@ -68,7 +68,6 @@ const lineChanged = (core: ReturnType<typeof renderConsole>, portal: string) => 
     core.mock.emit(event, { portal, view: 'line' })
   })
 }
-const CHANGED = 'Changed since you opened it'
 const railRow = (id: string) => {
   const row = document.querySelector<HTMLElement>(`button[data-row="${id}"]`)
   if (row === null) throw new Error(`no row ${id}`)
@@ -151,7 +150,7 @@ describe('the console (#697)', () => {
     })
   })
 
-  it('lists the belt first, then by name, and says "Set up" in place of a value', async () => {
+  it('lists the belt first, then by name, and says "Set up" on the row’s tooltip', async () => {
     const names = { 'portal-a': 'Zorbulon', 'portal-t': 'Aardvark Example' }
     renderConsole({ belt: 2, names, views: true })
     await waitFor(() => {
@@ -164,26 +163,23 @@ describe('the console (#697)', () => {
       'Aardvark Example',
       'Portal C',
     ])
-    expect(nth(list, 1).textContent).toBe('Portal Bportal-b reading')
+    expect(nth(list, 1).textContent).toBe('Portal B')
+    expect(nth(list, 1).title).toBe('portal-b reading')
     await waitFor(() => {
-      expect(nth(list, 3).textContent).toBe('Portal CSet up')
+      expect(nth(list, 3).title).toBe('Set up')
     })
+    expect(nth(list, 3).textContent).toBe('Portal C')
     expect(nameOf(nth(list, 20))).toBe('Overview')
   })
 
-  it('keeps every row to one line: a short value at its end, a longer one only on the row’s tooltip, numbers in the number face, and never cuts a name (#749)', async () => {
+  it('draws a row as its glyph and name alone, its line only on its tooltip (the owner, 2026-11-27)', async () => {
     const sentence = 'Polished 2 of 5 Zorbulons since breakfast, as last seen.'
-    const short = '2 Zorbulons up.'
     const values = {
       'portal-a': sentence,
       'portal-b': '182.4 lb',
-      'portal-d': short,
       'portal-e': sentence,
-      'portal-f': 'No data yet',
       'portal-g': '1 zorbulon',
-      'portal-h': '4 of 11 lit',
       'portal-i': '72%',
-      'portal-j': '−0.6',
     }
     const names = { 'portal-a': 'Zorbulon Workshop' }
     const tones = { 'portal-e': 'bad' } as const
@@ -191,58 +187,30 @@ describe('the console (#697)', () => {
     await waitFor(() => {
       expect(rows()).toHaveLength(21)
     })
-    const valueOf = (row: HTMLElement) => row.querySelector('[data-text]')
     const row = (name: string) => rows().find((r) => nameOf(r) === name) ?? nth(rows(), 20)
     await waitFor(() => {
-      expect(valueOf(row('Portal B'))).not.toBeNull()
-      expect(valueOf(row('Portal D'))).not.toBeNull()
-      expect(valueOf(row('Portal J'))).not.toBeNull()
+      expect(row('Portal B').title).toBe('182.4 lb')
     })
-    const [a, d, e, f] = [
-      row('Zorbulon Workshop'),
-      row('Portal D'),
-      row('Portal E'),
-      row('Portal F'),
-    ]
-    // A sentence is never drawn on its row: the whole of it is the row's tooltip.
-    expect(a.textContent).toBe('Zorbulon Workshop')
-    expect(a.title).toBe(sentence)
-    // One rule for every row (2026-11-26): words in the UI face, each number in the number face,
-    // a short line without its full stop, a count with its noun and a unit word alike.
-    const numbers = (r: HTMLElement) =>
-      [...(valueOf(r)?.querySelectorAll('span') ?? [])].map((s) => s.textContent)
-    expect(d.title).toBe(short)
-    expect(valueOf(d)?.textContent).toBe('2 Zorbulons up')
-    for (const [name, text, nums] of [
-      ['Portal D', '2 Zorbulons up', ['2']],
-      ['Portal B', '182.4 lb', ['182.4']],
-      ['Portal G', '1 zorbulon', ['1']],
-      ['Portal H', '4 of 11 lit', ['4', '11']],
-    ] as const) {
-      expect(valueOf(row(name))?.getAttribute('data-text'), name).toBe('words')
-      expect(valueOf(row(name))?.textContent, name).toBe(text)
-      expect(numbers(row(name)), name).toEqual(nums)
-    }
-    // Only a bare figure, a number with at most a sign and a unit sign, is whole in the number face.
-    for (const [name, text] of [
+    // No value, figure or dot on any row, whatever its line or tone: its name, and its tooltip.
+    for (const [name, title] of [
+      ['Portal B', '182.4 lb'],
+      ['Portal E', sentence],
+      ['Portal G', '1 zorbulon'],
       ['Portal I', '72%'],
-      ['Portal J', '−0.6'],
     ] as const) {
-      expect(valueOf(row(name))?.getAttribute('data-text'), name).toBe('figure')
-      expect(numbers(row(name)), name).toEqual([text])
+      expect(row(name).textContent, name).toBe(name)
+      expect(row(name).title, name).toBe(title)
+      expect(within(row(name)).queryByRole('img'), name).toBeNull()
     }
-    // A sentence from a portal that wants the owner leaves a dot in its tone, named by it.
-    const flag = within(e).getByRole('img', { name: sentence })
-    expect(flag.getAttribute('data-tone')).toBe('bad')
-    expect(flag.textContent).toBe('')
-    // A portal with nothing yet is its name alone.
-    expect(f.textContent).toBe('Portal F')
-    expect(within(f).queryByRole('img')).toBeNull()
-    // The name is whole, with the kept mark after it.
-    expect(nameOf(a)).toBe('Zorbulon Workshop')
-    expect(a.querySelector('span + [role="img"]')).not.toBeNull()
-    // The sheet (jsdom lays nothing out): every row is one line of one height, the name is
-    // never cut, and the value takes the room left at the right.
+    // A kept row keeps its mark after its whole name, and nothing else.
+    const a = row('Zorbulon Workshop')
+    expect(a.textContent).toBe('Zorbulon Workshop')
+    expect(
+      within(a)
+        .getAllByRole('img')
+        .map((m) => m.getAttribute('aria-label')),
+    ).toEqual(['Kept open'])
+    // The sheet (jsdom lays nothing out): every row is one line of one height, the name never cut.
     const css = await readFile(join(import.meta.dirname, 'Console.module.css'), 'utf8')
     const rule = (selector: string) =>
       css
@@ -252,8 +220,6 @@ describe('the console (#697)', () => {
     expect(rule('.name')).not.toMatch(/text-overflow|overflow|max-width|width/)
     expect(rule('.row')).not.toMatch(/flex-wrap/)
     expect(rule('.row')).toMatch(/\n\s+height: var\(--row-h\)/)
-    expect(rule('.value')).toMatch(/text-align: right/)
-    expect(rule('.value')).not.toMatch(/max-width/)
   })
 
   it('keeps the console’s rectangle with 20 portals as with 2, opened by the page with no shell', async () => {
@@ -383,7 +349,7 @@ describe('the console (#697)', () => {
     expect(document.activeElement).toBe(rail.querySelector('button[data-row="portal-a"]'))
   })
 
-  it('says OFFLINE on the chip and every row, and the hub’s control still works', async () => {
+  it('says OFFLINE on the chip and every row’s tooltip, and the hub’s control still works', async () => {
     const { mock, shell } = renderConsole()
     await waitFor(() => {
       expect(rows()).toHaveLength(21)
@@ -394,7 +360,7 @@ describe('the console (#697)', () => {
     await waitFor(() => {
       expect(chip().textContent).toBe('OFFLINE')
     })
-    for (const r of rows().slice(0, 20)) expect(r.textContent).toMatch(/Offline$/)
+    for (const r of rows().slice(0, 20)) expect(r.title).toBe('Offline')
     // The ticker says what is wrong and that nothing is asked of the owner (#835).
     expect(strip().textContent).toContain('Core is not answering. Trying again.')
     fireEvent.click(screen.getByRole('button', { name: 'Open the hub' }))
@@ -471,84 +437,24 @@ describe('the console (#697)', () => {
     expect(date.parentElement?.textContent).toBe('SAT 1 JAN 12:00:00')
   })
 
-  it('keeps a dot on a row whose line changed while another portal was open, in its tone, until its portal is opened (#1300)', async () => {
-    const values: Record<string, string> = { 'portal-b': '3 notes', 'portal-d': '2 Zorbulons' }
-    const tones: Record<string, 'good' | 'warn' | 'bad'> = {}
+  it('sets no dot on a row whose line changed while another portal was open (the owner, 2026-11-27)', async () => {
+    const values: Record<string, string> = { 'portal-b': '3 notes' }
     const core = renderConsole({
       views: true,
       values,
-      tones,
+      tones: { 'portal-b': 'warn' },
       rects: { ...rectsFor(true), focusOpen: 'portal-a' },
     })
     await waitFor(() => {
       expect(railRow('portal-b').title).toBe('3 notes')
     })
-    // A load sets none.
-    expect(screen.queryAllByRole('img', { name: CHANGED })).toHaveLength(0)
     values['portal-b'] = '4 notes'
-    tones['portal-b'] = 'warn'
     lineChanged(core, 'portal-b')
     await waitFor(() => {
       expect(railRow('portal-b').title).toBe('4 notes')
     })
-    const dot = within(railRow('portal-b')).getByRole('img', { name: CHANGED })
-    expect(dot.getAttribute('data-tone')).toBe('warn')
-    // After its value, at the row's end; the row's tooltip keeps the whole line.
-    expect(dot.previousElementSibling?.getAttribute('data-text')).toBe('words')
-    expect(dot.nextElementSibling).toBeNull()
-    expect(screen.getAllByRole('img', { name: CHANGED })).toHaveLength(1)
-    // A row in no tone takes the accent: no tone named.
-    values['portal-d'] = '3 Zorbulons'
-    lineChanged(core, 'portal-d')
-    await waitFor(() => {
-      expect(within(railRow('portal-d')).getByRole('img', { name: CHANGED })).toBeTruthy()
-    })
-    expect(
-      within(railRow('portal-d')).getByRole('img', { name: CHANGED }).hasAttribute('data-tone'),
-    ).toBe(false)
-    // Opening B clears its dot and leaves D's; back on the Overview, B's stays clear.
-    core.redraw({ ...rectsFor(true), focusOpen: 'portal-b' })
-    expect(within(railRow('portal-b')).queryByRole('img', { name: CHANGED })).toBeNull()
-    expect(within(railRow('portal-d')).getByRole('img', { name: CHANGED })).toBeTruthy()
-    core.redraw(rectsFor(true))
-    expect(within(railRow('portal-b')).queryByRole('img', { name: CHANGED })).toBeNull()
-  })
-
-  it('never dots the open row or a value that only ticks, and never shows the dot and the flag together (#1300)', async () => {
-    const sentence = 'Polished 2 of 5 Zorbulons since breakfast, as last seen.'
-    const values: Record<string, string> = {
-      'portal-b': '3 notes',
-      'portal-d': 'Fed 4 days ago',
-      'portal-e': sentence,
-    }
-    const core = renderConsole({
-      views: true,
-      values,
-      tones: { 'portal-e': 'bad' },
-      rects: { ...rectsFor(true), focusOpen: 'portal-b' },
-    })
-    await waitFor(() => {
-      expect(within(railRow('portal-e')).getByRole('img', { name: sentence })).toBeTruthy()
-    })
-    values['portal-b'] = '4 notes'
-    values['portal-d'] = 'Fed 5 days ago'
-    lineChanged(core, 'portal-b')
-    lineChanged(core, 'portal-d')
-    await waitFor(() => {
-      expect(railRow('portal-b').title).toBe('4 notes')
-      expect(railRow('portal-d').title).toBe('Fed 5 days ago')
-    })
-    expect(screen.queryAllByRole('img', { name: CHANGED })).toHaveLength(0)
-    // Another sentence, still bad: the changed dot in the flag's place, in its tone, and one dot.
-    const other = 'Polished 3 of 5 Zorbulons since breakfast, as last seen.'
-    values['portal-e'] = other
-    lineChanged(core, 'portal-e')
-    await waitFor(() => {
-      expect(railRow('portal-e').title).toBe(other)
-    })
-    const marks = within(railRow('portal-e')).getAllByRole('img')
-    expect(marks.map((m) => m.getAttribute('aria-label'))).toEqual([CHANGED])
-    expect(marks[0]?.getAttribute('data-tone')).toBe('bad')
+    expect(railRow('portal-b').textContent).toBe('Portal B')
+    expect(within(railRow('portal-b')).queryByRole('img')).toBeNull()
   })
 
   it('pulses the red dot only with motion, and marks the page still under reduced motion', async () => {

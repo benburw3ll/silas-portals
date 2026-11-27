@@ -1,11 +1,11 @@
-// One rule for "what a portal shows has changed" (#1293, #1299, #1300), for a tile's arc and its
-// glow (slots/cue.ts) and a rail row's dot (Console.tsx). What a portal shows is one string to compare, its clock words masked, or null
-// while there is nothing to compare: still loading, off, offline (core going and coming back is
-// not the portal's news) or a `card`, which the portal's own window draws over its tile. A change
-// is a new string after the first: the first read is no change, and nothing to compare changes
-// nothing. Pure: what the page has seen is its caller's, kept in the page's memory only, so a
-// reload starts over.
-import type { Portal } from './data.ts'
+// One rule for "what a portal shows has changed" (#1293, #1299), for a tile's arc and its glow
+// (slots/cue.ts). The rail's rows once had a dot by it too (#1300), retired with their values
+// (the owner, 2026-11-27). What a portal shows is one string to compare, its clock words masked,
+// or null while there is nothing to compare: still loading, off, offline (core going and coming
+// back is not the portal's news) or a `card`, which the portal's own window draws over its tile.
+// A change is a new string after the first: the first read is no change, and nothing to compare
+// changes nothing. Pure: what the page has seen is its caller's, kept in the page's memory only,
+// so a reload starts over.
 import type { SlotData } from './slots/useSlotViews.ts'
 
 /**
@@ -74,17 +74,8 @@ export function shownOf(data: SlotData | null): string | null {
 }
 
 /**
- * What a rail row shows (its portal's line: its value, its state word and its tone), or null
- * while its line loads, while it is off and while core is away.
- */
-export function lineShownOf(p: Portal, online: boolean): string | null {
-  if (!online || p.state.off || p.loading === true) return null
-  return JSON.stringify([masked(p.value ?? ''), masked(p.state.word), p.state.tone])
-}
-
-/**
  * What the page has seen of a portal: what it showed last, and whether it is marked, changed
- * since its portal was last open (a row's dot; with a tone of warn or bad, a tile's glow).
+ * since its portal was last open (with a tone of warn or bad, a tile's glow).
  */
 export interface Seen {
   shown: string
@@ -111,28 +102,4 @@ export function see(
   if (last === null) return { shown, marked: first && !open }
   const marked = !open && (last.marked || last.shown !== shown)
   return marked === last.marked && shown === last.shown ? last : { shown, marked }
-}
-
-/**
- * The rail's rows read once more (#1300): each by `see`, its portal open when it is the one in the
- * pane or is kept open beside the console (whose row opens nothing, so a mark could never clear).
- * A portal that left the rail is forgotten, so it starts over when it comes back. `seen` itself
- * when nothing moved, so a caller keeping it as state draws again only on a change.
- */
-export function seeRows(
-  seen: ReadonlyMap<string, Seen>,
-  rail: readonly Portal[],
-  online: boolean,
-  open: string | null,
-  kept: readonly string[],
-): ReadonlyMap<string, Seen> {
-  const next = new Map<string, Seen>()
-  let moved = false
-  for (const p of rail) {
-    const last = seen.get(p.id) ?? null
-    const now = see(last, lineShownOf(p, online), open === p.id || kept.includes(p.id))
-    if (now !== last) moved = true
-    if (now !== null) next.set(p.id, now)
-  }
-  return moved || next.size !== seen.size ? next : seen
 }

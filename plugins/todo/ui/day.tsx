@@ -120,13 +120,7 @@ export function TodayRows(props: {
   return (
     <>
       {open.length > 0 && (
-        <Rows
-          tasks={open}
-          b={b}
-          place="today"
-          pointed={pointed}
-          stacked={stacked}
-        />
+        <Rows tasks={open} b={b} place="today" pointed={pointed} stacked={stacked} />
       )}
       {open.length === 0 && ticked.length > 0 && carried.length === 0 && (
         <p style={muted}>All clear for today.</p>
