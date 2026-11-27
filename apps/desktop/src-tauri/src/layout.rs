@@ -313,8 +313,8 @@ pub mod scene {
         /// The console's own rects: what `rects()` sends as `console`. `panel` and `tiles` are
         /// where they are now; `strip`, `body`, `rail` and `pane` are always the open state's, so
         /// the page can lay out before it opens, and the grown console's while it is grown.
-        /// `prompt` is the prompt's row, open or closed: its own window (bar.rs), never part of
-        /// the scene window's region.
+        /// `prompt` is the prompt's row, open, closed or grown: its own window (bar.rs), never
+        /// part of the scene window's region, as wide as the panel is now (#1295).
         #[derive(Clone, Debug, PartialEq)]
         pub struct ConsoleParts {
             pub panel: LRect,
@@ -403,8 +403,9 @@ pub mod scene {
 
         /// The whole placement rule for the console. The body takes 632, or what a short work
         /// area leaves over the prompt's row. While it is grown (open, with `grown`), the panel
-        /// grows up and to the right from the open panel's bottom-left corner; the prompt's row,
-        /// the zone and the hub screen stay the open console's. The tiles and the kept bodies are
+        /// grows up and to the right from the open panel's bottom-left corner, and the prompt's
+        /// row keeps its foot and its left edge and is as wide as the panel (#1295); the zone and
+        /// the hub screen stay the open console's. The tiles and the kept bodies are
         /// the grid's (`place_blocks`), around the console as it is now: a tile left out leaves
         /// the last one shown a switcher over the rest.
         pub fn place_console(input: &ConsoleInput) -> ConsolePlan {
@@ -415,13 +416,13 @@ pub mod scene {
 
             let x = work.x + SCENE_PAD;
             // The prompt is the lowest part; the panel stands PROMPT_GAP above it.
-            let prompt = LRect {
+            let row = LRect {
                 x,
                 y: work.bottom() - SCENE_PAD - PROMPT_H,
                 width,
                 height: PROMPT_H,
             };
-            let bottom = prompt.y - PROMPT_GAP;
+            let bottom = row.y - PROMPT_GAP;
             let [open_panel, strip, body, rail, pane] = panel_parts(x, bottom, width, body_h);
             let closed_panel = LRect {
                 y: bottom - STRIP_H,
@@ -436,6 +437,12 @@ pub mod scene {
                 Some(parts) => parts,
                 None if input.open => [open_panel, strip, body, rail, pane],
                 None => [closed_panel, strip, body, rail, pane],
+            };
+            // The prompt's row is as wide as the panel is now, at the same foot (#1295): the open
+            // console's width, and the grown one's while it is grown.
+            let prompt = LRect {
+                width: panel.width,
+                ..row
             };
             let mut console = ConsoleParts {
                 panel,
@@ -453,7 +460,7 @@ pub mod scene {
             console.tiles = tiles;
             let shown = console.tiles.len();
 
-            let zone = bounding(&[open_panel, prompt]);
+            let zone = bounding(&[open_panel, row]);
             // No slot rail along the top: the hub screen may start 24 px under the work area's top.
             let screen = screen_rect(work, &zone, work.y);
             let stage = stage_rect(work, &screen);
@@ -518,7 +525,8 @@ pub mod scene {
         /// - closed, `above` sits over the tiles, PROMPT_GAP above the strip, the console's
         ///   width, as tall as the work area allows under SCENE_PAD from its top;
         /// - open, it sits in the pane beside the rail, from the pane's foot upward, at most the
-        ///   pane's height; grown (ADR-0069), in the grown pane as far as the row's right edge.
+        ///   pane's height; grown (ADR-0069), in the grown pane, whose panel's width the row has
+        ///   too (#1295).
         ///
         /// The row keeps the prompt's bottom edge and width, PROMPT_H to PROMPT_ROW_MAX tall; a
         /// row grown past the strip pushes `above` up, never into itself. Anything that is not
@@ -542,8 +550,8 @@ pub mod scene {
                 above.clamp(0.0, PROMPT_ABOVE_MAX)
             };
             let (x, width, top, foot) = if c.open {
-                // Never past the row's right edge: the window is the row's width, and a grown
-                // pane (ADR-0069) is wider.
+                // Never past the row's right edge: the window is the row's width, the panel's
+                // whether it is grown or not (#1295).
                 let width = c.pane.width.min(row.right() - c.pane.x).max(0.0);
                 (c.pane.x, width, c.pane.y, c.pane.bottom())
             } else {
@@ -1218,14 +1226,21 @@ mod tests {
     }
 
     #[test]
-    fn with_the_console_grown_the_prompt_stays_in_its_row_and_opens_in_the_grown_pane() {
-        // ADR-0069: the grown pane is wider and taller than the row; what the prompt opens sits
-        // in it, from its foot upward, never past the row's right edge or over the rail.
+    fn with_the_console_grown_the_prompt_row_is_as_wide_and_opens_in_the_grown_pane() {
+        // ADR-0069: the grown pane is wider and taller than the open one. The prompt's row keeps
+        // its foot and its left edge and is the grown panel's width (#1295); what the prompt
+        // opens sits in the grown pane, from its foot upward, never past the row's right edge or
+        // over the rail.
         let m = monitor("a", true, 0, (2560, 1440), 1.0, Bar::Bottom);
         let work = scene_work(&m);
         let open = console_at(work, 3, true).console;
         let c = grown_at(work, 3, (1200.0, 800.0)).console;
-        assert_eq!(c.prompt, open.prompt);
+        assert_eq!(
+            (c.prompt.x, c.prompt.bottom(), c.prompt.height),
+            (open.prompt.x, open.prompt.bottom(), open.prompt.height)
+        );
+        assert_eq!((c.prompt.x, c.prompt.right()), (c.panel.x, c.panel.right()));
+        assert!(c.prompt.width > open.prompt.width);
         for want in [60.0, 480.0, 5000.0] {
             let g = console::prompt_grown(&work, &c, 44.0, want);
             let above = g.above.expect("room in the grown pane");
@@ -1235,9 +1250,13 @@ mod tests {
             );
             assert!(!above.intersects(&c.rail) && !above.intersects(&c.strip));
             assert_eq!(above.bottom(), c.pane.bottom());
-            assert_eq!((above.x, above.right()), (c.pane.x, c.prompt.right()));
+            // The whole grown pane, which ends inside the panel's border: a pixel short of the
+            // row's right edge.
+            assert_eq!((above.x, above.right()), (c.pane.x, c.pane.right()));
+            assert_eq!(above.right(), c.prompt.right() - 1.0);
             assert_eq!(above.height, want.min(c.pane.height));
             assert_eq!(xywh(&g.row), xywh(&c.prompt));
+            assert_eq!((g.window.x, g.window.width), (c.prompt.x, c.prompt.width));
             assert_eq!(g.left(), c.rail.width);
             // Its region stays inside its window.
             let w = scene_physical(&m, &g.window);
@@ -1246,6 +1265,68 @@ mod tests {
                 assert!(r.y + r.height <= w.height, "{r:?}");
             }
         }
+    }
+
+    #[test]
+    fn on_a_portrait_screen_the_prompt_row_is_the_consoles_width_open_grown_and_shrunk() {
+        // #1295 on the owner's primary screen's shape: portrait, 1440 logical px wide, a band of
+        // four 288 px columns. Open, the console takes three of them and one is free beside it;
+        // grown, it takes all four. The prompt's row has the console's left and right edges
+        // each way, and keeps its own foot and height.
+        let m = monitor("tall", true, 0, (2160, 3840), 1.5, Bar::Bottom);
+        let work = scene_work(&m);
+        assert_eq!(work.width, 1440.0);
+        let band = crate::grid::band(&work, 880.0);
+        assert_eq!((band.cols, crate::grid::span_width(&band, 4)), (4, 1176.0));
+        let open = console_at(work, 7, true).console;
+        let grown = grown_at(work, 7, (1200.0, 800.0)).console;
+        let shrunk = console_at(work, 7, true).console;
+        assert_eq!((open.panel.width, grown.panel.width), (880.0, 1176.0));
+        for c in [&open, &grown, &shrunk] {
+            assert_eq!((c.prompt.x, c.prompt.right()), (c.panel.x, c.panel.right()));
+            assert_eq!(
+                (c.prompt.bottom(), c.prompt.height),
+                (work.bottom() - 24.0, 44.0)
+            );
+            assert_eq!(c.panel.bottom(), c.prompt.y - 8.0);
+        }
+        assert_eq!(shrunk.prompt, open.prompt);
+        // As its window: the row alone is the whole window (1320 and 1764 physical px at 150%),
+        // its region the window's own shape at that width.
+        let row = |c: &console::ConsoleParts| console::prompt_grown(&work, c, 44.0, 0.0);
+        assert_eq!(scene_physical(&m, &row(&open).window).width, 1320);
+        assert_eq!(scene_physical(&m, &row(&grown).window).width, 1764);
+        assert_eq!(console::prompt_region(&m, &row(&grown)), None);
+        // A command list, a reply or the chat at the grown width (#1004): in the grown pane,
+        // never over the strip or the rail, and its region inside the window, the row as wide.
+        for want in [60.0, 480.0, 5000.0] {
+            let g = console::prompt_grown(&work, &grown, 44.0, want);
+            let above = g.above.expect("room in the grown pane");
+            assert!(above.inside(&grown.pane), "{want}: {above:?}");
+            assert!(!above.intersects(&grown.strip) && !above.intersects(&grown.rail));
+            assert!(!g.row.intersects(&grown.strip));
+            let w = scene_physical(&m, &g.window);
+            assert_eq!(w.width, 1764);
+            let shapes = console::prompt_region(&m, &g).unwrap();
+            let Shape::Rect(foot) = shapes[1];
+            assert_eq!(
+                (foot.x, foot.width, foot.y + foot.height),
+                (0, 1764, w.height)
+            );
+            for Shape::Rect(r) in shapes {
+                assert!(r.x >= 0 && r.x + r.width <= w.width && r.y + r.height <= w.height);
+            }
+        }
+        // No tile is over the grown row: the band has no column beside the grown console.
+        for t in &grown.tiles {
+            assert!(!t.intersects(&grown.prompt), "{t:?}");
+        }
+        // The zone and the hub screen stay the open console's.
+        let (o, g) = (
+            console_at(work, 7, true).plan,
+            grown_at(work, 7, (1200.0, 800.0)).plan,
+        );
+        assert_eq!((o.zone, o.screen), (g.zone, g.screen));
     }
 
     #[test]
@@ -1601,7 +1682,9 @@ mod tests {
         assert_eq!(xywh(&g.strip), [24.0, 472.0, 1472.0, 44.0]);
         assert_eq!(xywh(&g.rail), [24.0, 516.0, 224.0, 800.0]);
         assert_eq!(xywh(&g.pane), [248.0, 516.0, 1247.0, 799.0]);
-        assert_eq!(g.prompt, open.prompt);
+        // The prompt's row is the grown panel's width at the same foot (#1295).
+        assert_eq!(xywh(&g.prompt), [24.0, 1324.0, 1472.0, 44.0]);
+        assert_eq!(open.prompt.width, 880.0);
         // The pane's own 656 by 632 is the open console, three columns: nothing grows. An ask of
         // 656 wide and taller stays three columns and only grows taller.
         let least = grown_at(landscape(), 3, (656.0, 632.0)).console;
@@ -1646,9 +1729,14 @@ mod tests {
                         for r in [c.panel, c.strip, c.body, c.rail, c.pane, c.prompt] {
                             assert!(r.inside(&work), "{case}: {r:?} leaves the work area");
                         }
-                        // The foot and the prompt stay; it is never smaller than open.
+                        // The foot stays, and the prompt's row with it, as wide as the panel
+                        // (#1295); it is never smaller than open.
                         assert_eq!((c.panel.x, c.panel.bottom()), (o.panel.x, o.panel.bottom()));
-                        assert_eq!(c.prompt, o.prompt, "{case}");
+                        let row = LRect {
+                            width: c.panel.width,
+                            ..o.prompt
+                        };
+                        assert_eq!(c.prompt, row, "{case}");
                         assert!(c.panel.width >= o.panel.width, "{case}");
                         assert!(c.body.height >= o.body.height, "{case}");
                         // Whole columns of the band, the console's three at least.

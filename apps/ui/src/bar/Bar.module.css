@@ -3,7 +3,9 @@
    page says how tall its row is and how much it has above it (Bar.tsx); the shell sizes the
    window and decides where the upper part goes, so it never covers the console's strip, nor its
    rail while the console is open. The window's region is the two plates below and nothing
-   between them, which is where the strip shows through. */
+   between them, which is where the strip shows through. The window is as wide as the console,
+   three columns open and more while a pane is grown (#1295): nothing here fixes a width, and
+   the field takes what the row has left. */
 .bar {
   box-sizing: border-box;
   height: 100vh;

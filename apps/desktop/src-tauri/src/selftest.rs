@@ -25,7 +25,8 @@
 // opens with `desktop=renderer` in its address and no widget window). slotOpen (#472): a tile
 // opens only its own portal's body, in the pane (slot_open_check). grow (#1268, ADR-0069): a body
 // grows the console around it and sinks it back, the same window never reloaded, the console and
-// the window back at the rects they had, and a grown console shrinks first (grow_check). slotCard
+// the window back at the rects they had, the prompt's row as wide as the console each way with
+// only its two widths on the way (#1295), and a grown console shrinks first (grow_check). slotCard
 // (ADR-0032): the
 // example portal's card in a slot window of its own (slot_card_check). console (#695): the
 // console's region, a body in its pane, open and close, and the prompt not focused by the strip's
@@ -1064,9 +1065,38 @@ impl Watched {
     }
 }
 
-fn watch_move(app: &AppHandle, h: Hwnd) -> Watched {
+/// What the prompt's row did while the console moved round it (#1295): each width its window
+/// had, and the looks whose window region did not end at the window's right edge, counted only
+/// when the next look found the same (its region and its size land a moment apart, in one run on
+/// the main thread).
+#[derive(Default)]
+struct RowWatched {
+    looks: u32,
+    widths: Vec<i32>,
+    off: u32,
+}
+
+impl RowWatched {
+    fn ok(&self) -> bool {
+        self.looks > 0 && self.widths.len() <= 2 && self.off == 0
+    }
+}
+
+/// Whether the region of the window `h`, at `r`, ends at its right edge on its row's middle line
+/// (22 logical px up from its foot, clear of the rounded corners): the window's whole width
+/// shows, and nothing of a wider shape is left past it.
+fn region_ends_at_its_edge(h: Hwnd, r: Rect, scale: f64) -> bool {
+    let y = r.height - (22.0 * scale).round() as i32;
+    region::contains(h, r.width - 2, y) && !region::contains(h, r.width + 1, y)
+}
+
+/// The body's window `h` and the prompt's row, looked at together while the console moves.
+fn watch_move(app: &AppHandle, h: Hwnd) -> (Watched, RowWatched) {
     let scene = scene_hwnd(app);
-    let mut seen = Watched::default();
+    let row = app.get_webview_window(BAR).map_or(0, |w| hwnd(&w));
+    let scale = scene::placed(app).map_or(1.0, |(m, _)| m.scale);
+    let (mut seen, mut prompt) = (Watched::default(), RowWatched::default());
+    let mut was_off = false;
     let t = Instant::now();
     while t.elapsed() < Duration::from_millis(1500) {
         seen.looks += 1;
@@ -1076,21 +1106,60 @@ fn watch_move(app: &AppHandle, h: Hwnd) -> Watched {
         {
             seen.sizes.push((r.width, r.height));
         }
+        if let Some(r) = rect_of(row) {
+            prompt.looks += 1;
+            if !prompt.widths.contains(&r.width) {
+                prompt.widths.push(r.width);
+            }
+            let off = !region_ends_at_its_edge(row, r, scale);
+            prompt.off += u32::from(off && was_off);
+            was_off = off;
+        }
         sleep(Duration::from_millis(2));
     }
-    seen
+    (seen, prompt)
 }
+
+/// Whether the prompt's row is the console `c`'s width (#1295): its left and right edges the
+/// panel's at its own foot, and its window there, its left edge, its width and its foot (what it
+/// has open above the row changes only its top).
+fn prompt_row_at(app: &AppHandle, c: Option<&geo::console::ConsoleParts>) -> bool {
+    let Some(((m, _), c)) = scene::placed(app).zip(c) else {
+        return false;
+    };
+    let spans = c.prompt.x == c.panel.x && c.prompt.right() == c.panel.right();
+    let want = scene_physical(&m, &c.prompt);
+    let at = app
+        .get_webview_window(BAR)
+        .and_then(|w| rect_of(hwnd(&w)))
+        .is_some_and(|g| {
+            (g.x - want.x).abs() <= 1
+                && (g.width - want.width).abs() <= 1
+                && (g.y + g.height - (want.y + want.height)).abs() <= 1
+        });
+    spans && at
+}
+
+/// What the grow stage's body asks for expanded (scene::set_wide): wider than the open pane, so
+/// the console takes the band's columns beside it where there are any (four of 288 on a portrait
+/// screen 1440 wide), and the prompt's row has two widths to keep to (#1295).
+const GROW_WIDE: (f64, f64) = (1200.0, 760.0);
 
 /// grow (#1268, ADR-0069, decision 2): a body in the pane grows the console through its own
 /// widget_page (the frame's expand control), and sinks it back. Grown, it is the same window (the
 /// same handle, its page not served again and a mark the stage set in its address still there),
 /// at the grown pane's rect with no region, the console grown and larger; shrunk, the console's
-/// rects and the window's are exactly what they were. A grown console shrinks first: entering
-/// the hub closes the body and leaves the console ungrown, and so does closing the console. Each
-/// measure waits for the move to settle. Ends with nothing open and the console closed.
+/// rects and the window's are exactly what they were. The body asks for GROW_WIDE, so the console
+/// grows wider where the band has the columns. The prompt's row is the console's width while it
+/// is grown and after it shrinks, its left and right edges the panel's; while the console grows
+/// and sinks its window has only its two widths, and its region ends at the window's right edge
+/// (#1295). A grown console shrinks first: entering the hub closes the body and leaves the
+/// console ungrown, and so does closing the console. Each measure waits for the move to settle.
+/// Ends with nothing open, the console closed and the body's own wide layout back.
 fn grow_check(app: &AppHandle, portal: &str) -> Value {
     use scene::FocusPlace::{Grown, Pane};
     let label = format!("{WIDGET_PREFIX}{portal}");
+    scene::set_wide(app, Some(GROW_WIDE));
     let _ = scene::request_focus(app, None, false);
     let opened = scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
     settle(app);
@@ -1112,7 +1181,7 @@ fn grow_check(app: &AppHandle, portal: &str) -> Value {
     if let Some(w) = app.get_webview_window(&label) {
         let _ = w.eval("window.__TAURI_INTERNALS__.invoke('widget_page', { on: true })");
     }
-    let growing = watch_move(app, before);
+    let (growing, row_growing) = watch_move(app, before);
     let grew = wait_place(app, &label, Grown);
     settle(app);
     let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
@@ -1127,8 +1196,13 @@ fn grow_check(app: &AppHandle, portal: &str) -> Value {
                 && g.panel.width >= o.panel.width
                 && g.panel.height >= o.panel.height
                 && (g.panel.width > o.panel.width || g.panel.height > o.panel.height)
-                && g.prompt == o.prompt
+                && (g.prompt.bottom(), g.prompt.height) == (o.prompt.bottom(), o.prompt.height)
         });
+    let wider = grown
+        .as_ref()
+        .zip(console_was.as_ref())
+        .is_some_and(|(g, o)| g.panel.width > o.panel.width);
+    let row_grown = prompt_row_at(app, grown.as_ref());
     let at_grown = scene::placed(app)
         .zip(rect_of(h))
         .zip(grown.as_ref())
@@ -1140,9 +1214,10 @@ fn grow_check(app: &AppHandle, portal: &str) -> Value {
     if let Some(w) = app.get_webview_window(&label) {
         let _ = w.eval("window.__TAURI_INTERNALS__.invoke('widget_page', { on: false })");
     }
-    let sinking = watch_move(app, before);
+    let (sinking, row_sinking) = watch_move(app, before);
     let shrank = wait_place(app, &label, Pane);
     settle(app);
+    let row_back = prompt_row_at(app, scene::console(app).as_ref());
     let h2 = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
     let back = shrank
         && h2 == before
@@ -1171,13 +1246,23 @@ fn grow_check(app: &AppHandle, portal: &str) -> Value {
         && scene::focus_plugin(app).is_none()
         && focus_windows(app).is_empty()
         && scene::console(app).is_some_and(|c| !c.grown && !c.open);
+    scene::set_wide(app, None);
+    let rows = row_grown && row_back && row_growing.ok() && row_sinking.ok();
     json!({
         "ok": opened && home == Some(Pane) && mark_set && grew && same_window && larger && at_grown
-            && no_region && back && hub_shrank && console_shrank && growing.ok() && sinking.ok(),
+            && no_region && back && hub_shrank && console_shrank && growing.ok() && sinking.ok()
+            && rows,
         "whileGrowing": { "underTheScene": growing.under, "looks": growing.looks,
             "sizes": growing.sizes.len() },
         "whileShrinking": { "underTheScene": sinking.under, "looks": sinking.looks,
             "sizes": sinking.sizes.len() },
+        "consoleWider": wider,
+        "promptRowSpansTheGrownConsole": row_grown,
+        "promptRowSpansTheConsoleAfterTheShrink": row_back,
+        "promptWhileGrowing": { "looks": row_growing.looks, "widths": row_growing.widths.len(),
+            "regionOff": row_growing.off },
+        "promptWhileShrinking": { "looks": row_sinking.looks, "widths": row_sinking.widths.len(),
+            "regionOff": row_sinking.off },
         "portal": portal,
         "openedIn": home.map(scene::FocusPlace::word),
         "markSet": mark_set,

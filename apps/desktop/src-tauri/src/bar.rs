@@ -1,9 +1,9 @@
 // The prompt (#974, #504): the command bar's own window (label `bar`, bar.html, apps/ui/src/bar),
-// docked by the shell at the foot of the console: a row the console's width and 44 px tall
-// (layout.rs, the console's `prompt`). It is there whenever the console is: scene.rs opens,
-// places, hides, shows and closes it with the scene's windows on every apply, so it moves with
-// the console (a display change, another gate monitor). Typing runs a portal's command, `/` lists
-// them, and a free line reaches Silas.
+// docked by the shell at the foot of the console: a row the console's width, the grown console's
+// while a pane is grown (#1295), and 44 px tall (layout.rs, the console's `prompt`). It is there
+// whenever the console is: scene.rs opens, places, hides, shows and closes it with the scene's
+// windows on every apply, so it moves with the console (a display change, another gate monitor).
+// Typing runs a portal's command, `/` lists them, and a free line reaches Silas.
 // - Its token holds only the `commands` scope: one minted when the scene's windows open it, kept
 //   while they are open, revoked when it closes with them or when core goes; core coming back
 //   opens it again with a fresh one. Its capability grants no shell command: the page asks only
@@ -19,6 +19,12 @@
 //   (and the row alone) has the strip's rounded corners in the region (#993). The shell
 //   tells the page where its two parts are with two CSS variables (the gap between them, and
 //   how far the upper one starts from the left); the page still asks only through its title.
+// - While the console moves (scene.rs, step_windows), its window has only its two places, as
+//   every window of the shell (ADR-0071, #1295): the stepper gives it its end place once (land),
+//   with the region for that size, as the console first reaches its own place when the window
+//   grows and as the move starts when it shrinks. Its own placing (on a placement, on a change of
+//   its page's title) waits meanwhile and runs once when the move ends (after_move), so the two
+//   never fight. A lone prompt (#1043) has no console to wait for.
 // - The focus: only the owner's click in it, its hotkey (shortcuts.rs) or the strip's control
 //   (scene.rs, scene_bar) gives it the keyboard; opening it never does, and no page can. It
 //   remembers the window that had the foreground before it, however it got the keyboard (#990:
@@ -47,11 +53,13 @@ use tauri::{
 
 use crate::core_api::Core;
 use crate::layout::scene::console::{
-    PANEL_W, PROMPT_ABOVE_MAX, PROMPT_H, PROMPT_RADIUS, PROMPT_ROW_MAX, prompt_grown, prompt_region,
+    ConsoleParts, PANEL_W, PROMPT_ABOVE_MAX, PROMPT_H, PROMPT_RADIUS, PROMPT_ROW_MAX, prompt_grown,
+    prompt_region,
 };
 use crate::layout::scene::{LRect, Shape, scene_physical, scene_work};
 use crate::layout::{Monitor, Rect};
 use crate::log::{error, info, warn};
+use crate::motion;
 use crate::scene;
 use crate::win::{self, Hwnd, monitors};
 use crate::windows;
@@ -76,6 +84,9 @@ static ABOVE: AtomicU32 = AtomicU32::new(0);
 static FOCUSED: AtomicBool = AtomicBool::new(false);
 /// The window that had the foreground when the shell gave the prompt the focus, else 0.
 static BEFORE: AtomicIsize = AtomicIsize::new(0);
+/// A change of the page's title came while the console moved (held): the move's end places the
+/// window and puts it where on_top says (catch_up).
+static PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Where the prompt is in the z-order (on_top).
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -250,7 +261,7 @@ pub fn reconcile(app: &AppHandle, wanted: bool) {
     }
     match (app.get_webview_window(BAR), wanted) {
         (Some(_), false) => close_now(app),
-        (Some(w), true) => place(app, &w),
+        (Some(w), true) => catch_up(app, &w),
         (None, true) => {
             if let Err(e) = open(app) {
                 warn!("the prompt could not open: {e}");
@@ -271,6 +282,7 @@ fn open(app: &AppHandle) -> Result<(), String> {
     ABOVE.store(0, Ordering::SeqCst);
     FOCUSED.store(false, Ordering::SeqCst);
     BEFORE.store(0, Ordering::SeqCst);
+    PENDING.store(false, Ordering::SeqCst);
     let w = match build(app, &core, &minted.token) {
         Ok(w) => w,
         Err(e) => {
@@ -393,13 +405,52 @@ fn build(app: &AppHandle, core: &Core, token: &str) -> Result<WebviewWindow, Str
         .map_err(|e| e.to_string())
 }
 
+/// Where the docked prompt's window goes on a console (#1004, #1295): its rect in physical px,
+/// its region's parts with the strip's corners (#993), and the two numbers its page lays itself
+/// out by, in CSS px: where it leaves the strip its room, and where its upper part starts.
+#[derive(Clone, Debug, PartialEq)]
+struct Docked {
+    rect: Rect,
+    shapes: Vec<Shape>,
+    radius: i32,
+    hole: f64,
+    left: f64,
+}
+
+/// The docked prompt's place on `console` on `m`, for a row `row_h` tall with `above` asked over
+/// it (`prompt_grown`): one rectangle from the top of what is open above the row to the row's
+/// bottom edge, the row's width, which is the console's as it is now (#1295).
+fn docked(m: &Monitor, console: &ConsoleParts, row_h: f64, above: f64) -> Docked {
+    let g = prompt_grown(&scene_work(m), console, row_h, above);
+    let rect = scene_physical(m, &g.window);
+    Docked {
+        // Its two parts, or the row alone, each with the strip's corners (#993).
+        shapes: prompt_region(m, &g).unwrap_or_else(|| whole(&rect)),
+        rect,
+        radius: corner(m),
+        hole: g.hole().round(),
+        left: g.left().round(),
+    }
+}
+
+/// Tells the page where its two parts are: numbers only, in CSS px. The page lays itself out
+/// from them (Bar.module.css). Any thread.
+fn tell(w: &WebviewWindow, d: &Docked) {
+    let _ = w.eval(format!(
+        "document.documentElement.style.setProperty('--prompt-hole','{}px');\
+         document.documentElement.style.setProperty('--prompt-left','{}px')",
+        d.hole, d.left,
+    ));
+}
+
 /// Puts the window where the page asked (ROW_H, ABOVE) and the console allows (#1004,
 /// `prompt_grown`): the prompt's row, or one rectangle from the top of what is open above it to
 /// the row's bottom edge, with a region of the two parts so the strip between them stays the
 /// console's. A shrink is sized before it moves and a growth moved before it is sized, so its
 /// bottom edge never passes the row's; sized again after the move, which may have brought it to a
 /// monitor of another scale. The region follows on the main thread, and the page is told where
-/// its two parts are. Any thread; scene.rs calls it again whenever the console opens or closes.
+/// its two parts are. Any thread; scene.rs calls it again whenever the console opens or closes,
+/// or when its move ends (catch_up).
 fn place(app: &AppHandle, w: &WebviewWindow) {
     if LONE.load(Ordering::SeqCst) {
         place_lone(app, w);
@@ -410,13 +461,11 @@ fn place(app: &AppHandle, w: &WebviewWindow) {
     };
     let row_h = f64::from(ROW_H.load(Ordering::SeqCst));
     let above = f64::from(ABOVE.load(Ordering::SeqCst));
-    let g = prompt_grown(&scene_work(&m), &console, row_h, above);
-    let r = scene_physical(&m, &g.window);
+    let d = docked(&m, &console, row_h, above);
+    let r = d.rect;
     let size = PhysicalSize::new(r.width.max(1) as u32, r.height.max(1) as u32);
     let shrinks = w.outer_size().is_ok_and(|s| s.height > size.height);
-    // Its two parts, or the row alone, each with the strip's corners (#993).
-    let shapes = prompt_region(&m, &g).unwrap_or_else(|| whole(&r));
-    let radius = corner(&m);
+    let (shapes, radius) = (d.shapes.clone(), d.radius);
     let h = windows::hwnd(w);
     let shape = move || {
         if !win::region::set_rounded(h, &shapes, radius) {
@@ -430,14 +479,133 @@ fn place(app: &AppHandle, w: &WebviewWindow) {
     let _ = w.set_position(PhysicalPosition::new(r.x, r.y));
     let _ = w.set_size(size);
     let _ = app.run_on_main_thread(shape);
-    // Numbers only, in CSS px: where the page leaves the strip its room, and where its upper
-    // part starts. The page lays itself out from them (Bar.module.css).
-    let _ = w.eval(format!(
-        "document.documentElement.style.setProperty('--prompt-hole','{}px');\
-         document.documentElement.style.setProperty('--prompt-left','{}px')",
-        g.hole().round(),
-        g.left().round(),
-    ));
+    tell(w, &d);
+}
+
+/// The console is moving: the stepper gives the docked prompt its place (land) and the move's
+/// end places it once (after_move), so its own placing waits. A lone prompt (#1043) has no
+/// console.
+fn held(app: &AppHandle) -> bool {
+    !LONE.load(Ordering::SeqCst) && scene::moving(app)
+}
+
+/// Places the window for what the page asked and puts it where on_top says: on top before it
+/// grows over the tiles or the pane; as the row, down again once it is placed, unless it has the
+/// focus. Main thread.
+fn arrange(app: &AppHandle, w: &WebviewWindow, h: Hwnd) {
+    let focused = FOCUSED.load(Ordering::SeqCst);
+    if grown() {
+        settle(h, focused);
+        place(app, w);
+    } else {
+        place(app, w);
+        settle(h, focused);
+    }
+}
+
+/// The prompt in step with the console placed last, unless the console is moving, whose end
+/// does it (after_move): placed, and put where on_top says when a change of its page's title
+/// waited for it (PENDING). Not on the main thread.
+fn catch_up(app: &AppHandle, w: &WebviewWindow) {
+    if held(app) {
+        return;
+    }
+    if PENDING.swap(false, Ordering::SeqCst) {
+        let (a, w) = (app.clone(), w.clone());
+        let _ = app.run_on_main_thread(move || {
+            let h = windows::hwnd(&w);
+            arrange(&a, &w, h);
+        });
+    } else {
+        place(app, w);
+    }
+}
+
+/// A move of the console ended (scene.rs, end_move): the docked prompt is placed once for the
+/// console as it is now, with what its page asked meanwhile (catch_up). Not on the main thread.
+pub fn after_move(app: &AppHandle) {
+    let _one = one();
+    if let Some(w) = app.get_webview_window(BAR) {
+        catch_up(app, &w);
+    }
+}
+
+/// The prompt's part of a move of the console (scene.rs, step_windows; ADR-0071, #1295): the
+/// place the stepper gives its window once, and whether that place is wider or taller than the
+/// window is now, which says when (`due`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ride {
+    to: Docked,
+    grows: bool,
+}
+
+impl Ride {
+    /// Whether the stepper gives the window its place `x` of the way through the move: growing,
+    /// as the console the page draws first reaches its own place; shrinking, as the move starts
+    /// (motion::docked).
+    pub fn due(&self, x: f64) -> bool {
+        motion::docked(self.grows, x)
+    }
+}
+
+/// The docked prompt's ride to `console` on `m` as a move starts (scene.rs, move_windows), for
+/// what its page asked last: None with no docked prompt (none open, or a lone one, #1043), or
+/// with its window there already. Not on the main thread.
+pub fn ride(app: &AppHandle, m: &Monitor, console: &ConsoleParts) -> Option<Ride> {
+    if LONE.load(Ordering::SeqCst) {
+        return None;
+    }
+    let w = app.get_webview_window(BAR)?;
+    let (p, s) = (w.outer_position().ok()?, w.outer_size().ok()?);
+    let now = Rect {
+        x: p.x,
+        y: p.y,
+        width: i32::try_from(s.width).unwrap_or(i32::MAX),
+        height: i32::try_from(s.height).unwrap_or(i32::MAX),
+    };
+    let row_h = f64::from(ROW_H.load(Ordering::SeqCst));
+    let above = f64::from(ABOVE.load(Ordering::SeqCst));
+    ride_from(now, docked(m, console, row_h, above))
+}
+
+/// The ride of a window at `now` to `to`, in physical px: none when it is there.
+fn ride_from(now: Rect, to: Docked) -> Option<Ride> {
+    if now == to.rect {
+        return None;
+    }
+    let grows = to.rect.width > now.width || to.rect.height > now.height;
+    Some(Ride { to, grows })
+}
+
+/// The stepper's frame that gives the prompt's window its end place (scene.rs, step_windows): its
+/// region and its bounds in one run on the main thread, the region first when it grows (so no
+/// part of the window is cut off) and after when it shrinks (so nothing of the older shape shows
+/// past it), its place in the z-order kept; then its page hears where its parts are. Not on the
+/// main thread.
+pub fn land(app: &AppHandle, ride: &Ride) {
+    if LONE.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(w) = app.get_webview_window(BAR) else {
+        return;
+    };
+    let h = windows::hwnd(&w);
+    let (rect, grows) = (ride.to.rect, ride.grows);
+    let (shapes, radius) = (ride.to.shapes.clone(), ride.to.radius);
+    let shaped = windows::on_main(app, move || {
+        if grows {
+            let shaped = win::region::set_rounded(h, &shapes, radius);
+            scene::set_bounds(h, rect);
+            shaped
+        } else {
+            scene::set_bounds(h, rect);
+            win::region::set_rounded(h, &shapes, radius)
+        }
+    });
+    if shaped != Some(true) {
+        warn!("the prompt: could not set its window region as the console moved");
+    }
+    tell(&w, &ride.to);
 }
 
 /// The page's title changed (its event, on the main thread): the row, grown, or the row with the
@@ -461,17 +629,13 @@ fn asked(w: &WebviewWindow, title: &str) {
             std::thread::spawn(move || close(&a));
             return;
         }
-        let focused = FOCUSED.load(Ordering::SeqCst);
         let changed = ROW_H.swap(row, Ordering::SeqCst) != row;
         if (ABOVE.swap(above, Ordering::SeqCst) != above) || changed {
-            // On top before it grows over the tiles or the pane; as the row, down again once it
-            // is placed, unless it has the focus (on_top).
-            if row > ROW || above > 0 {
-                settle(h, focused);
-                place(&a, &w);
-            } else {
-                place(&a, &w);
-                settle(h, focused);
+            // While the console moves, the move's end places it (catch_up): the stepper may be
+            // giving it its place right now. Marked first, so a move ending meanwhile takes it.
+            PENDING.store(true, Ordering::SeqCst);
+            if !held(&a) && PENDING.swap(false, Ordering::SeqCst) {
+                arrange(&a, &w, h);
             }
         }
         if ask == Ask::Close && win::focus::foreground() == h && !LONE.load(Ordering::SeqCst) {
@@ -674,6 +838,71 @@ mod tests {
             serde_json::from_str(include_str!("../capabilities/bar.json")).unwrap();
         assert_eq!(cap["windows"], serde_json::json!([BAR]));
         assert_eq!(cap["permissions"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn a_move_gives_the_prompts_window_its_end_place_once_growing_as_the_console_arrives() {
+        use crate::layout::scene::console::{ConsoleInput, place_console};
+        // #1295 on a portrait screen 1440 logical px wide at 150%: the row under the open
+        // console (three columns, 1320 physical px) and under the grown one (four, 1764).
+        let m = Monitor {
+            key: "tall".into(),
+            primary: true,
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 2160,
+                height: 3840,
+            },
+            work: Rect {
+                x: 0,
+                y: 0,
+                width: 2160,
+                height: 3768,
+            },
+            scale: 1.5,
+        };
+        let console = |grown: Option<(f64, f64)>| {
+            place_console(&ConsoleInput {
+                work: scene_work(&m),
+                tiles: &[1; 7],
+                bodies: &[],
+                open: true,
+                grown,
+            })
+            .console
+        };
+        let (open, wide) = (console(None), console(Some((1200.0, 800.0))));
+        let (row, grown) = (docked(&m, &open, 44.0, 0.0), docked(&m, &wide, 44.0, 0.0));
+        assert_eq!((row.rect.x, row.rect.width), (36, 1320));
+        assert_eq!((grown.rect.x, grown.rect.width), (36, 1764));
+        let foot = |d: &Docked| d.rect.y + d.rect.height;
+        assert_eq!(foot(&grown), foot(&row));
+        // Its region is the window's own shape at the width it has, with the strip's corners.
+        let whole_row = Rect {
+            x: 0,
+            y: 0,
+            width: 1764,
+            height: 66,
+        };
+        assert_eq!(grown.shapes, vec![Shape::Rect(whole_row)]);
+        assert_eq!(grown.radius, 15);
+        // Growing: wider, so it takes the grown place as the console first reaches its own.
+        let up = ride_from(row.rect, grown.clone()).unwrap();
+        assert!(up.grows && !up.due(0.0) && !up.due(0.4));
+        assert!(up.due(motion::arrival()) && up.due(1.0));
+        // Shrinking: the open place from the move's start.
+        let down = ride_from(grown.rect, row.clone()).unwrap();
+        assert!(!down.grows && down.due(0.0));
+        // There already: nothing to ride.
+        assert_eq!(ride_from(row.rect, row.clone()), None);
+        // With a result open in the grown pane, the window keeps the row's width and foot, and
+        // what it opened starts past the rail.
+        let chat = docked(&m, &wide, 44.0, 300.0);
+        assert_eq!((chat.rect.x, chat.rect.width), (36, 1764));
+        assert_eq!(foot(&chat), foot(&row));
+        assert_eq!(chat.left, 224.0);
+        assert_eq!(chat.shapes.len(), 2);
     }
 
     #[test]
