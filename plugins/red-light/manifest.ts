@@ -38,5 +38,21 @@ export const manifest = defineManifest({
   // the hub: a manifest can't ship a `may` for another's action.
   // Its draft is its own widget's alone: shipped at Never, so another portal that names it in
   // `uses` is refused, while its own widget's call (its own scope) never meets `may`.
-  master: defineMaster({ may: { 'red-light.draftRule': 'never' } }),
+  master: defineMaster({
+    // The data catalog (#106): each run says whether a goal the owner set (a weigh-in, the
+    // meals, a habit) was done before its light went red, so the runs are habits: health.
+    knows: {
+      data: [
+        {
+          name: 'red_light_runs',
+          kind: 'table',
+          about: 'One run per lock nudge and day: when its light went red, when it ended and how',
+          granularity: 'day',
+          class: 'health',
+          readBy: ['red-light.score'],
+        },
+      ],
+    },
+    may: { 'red-light.draftRule': 'never' },
+  }),
 })

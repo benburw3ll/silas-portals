@@ -177,9 +177,11 @@ describe("Quit That's master", () => {
     const master = manifest.master
     if (master === undefined) throw new Error('no master')
     const events = ['quit-that.updated', 'quit-that.logged', 'quit-that.checkedIn']
-    expect(
-      masterProblems('quit-that', master, { actions: [], commands: ['quit'], events }),
-    ).toEqual([])
+    const actions = quitThatPlugin().actions.map((a) => ({
+      name: a.contract.name,
+      mutates: a.contract.mutates,
+    }))
+    expect(masterProblems('quit-that', master, { actions, commands: ['quit'], events })).toEqual([])
     for (const n of master.nudges ?? []) {
       if (!('text' in n)) continue
       expect(n.resolveOn).toEqual({ topic: 'quit-that.checkedIn', key: 'habitId' })

@@ -34,15 +34,34 @@ What each portal keeps, one entry per table (#106, [ADR-0020](adr/0020-data-and-
 
 ## Amazon (`amazon`)
 
-No entries yet.
+| Name               | Kind  | About                                                                              | Unit  | Granularity | Class   | Read by                                                                                                                                                                   |
+| ------------------ | ----- | ---------------------------------------------------------------------------------- | ----- | ----------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `amazon_orders`    | table | Amazon orders: day, total, status, expected and delivered day, and the store       |       | moment      | general | `amazon.overview`, `amazon.orders`, `amazon.arriving`, `amazon.order`, `amazon.orderList`                                                                                 |
+| `amazon_lines`     | table | The products on each order: name, quantity, price of one, status and picture       |       | moment      | general | `amazon.overview`, `amazon.orders`, `amazon.arriving`, `amazon.order`, `amazon.orderList`, `amazon.usual`, `amazon.prices`, `amazon.basketAdd`, `amazon.shop`             |
+| `amazon_unread`    | table | Orders the reader saw but could not read yet: id, day and store                    |       | moment      | general | `amazon.orders`                                                                                                                                                           |
+| `amazon_prices`    | table | Today's price of each product the owner bought, one per product and day            | minor | day         | general | `amazon.usual`, `amazon.prices`                                                                                                                                           |
+| `amazon_basket`    | table | The basket Silas keeps before Amazon: each product, how many, its state and price  |       | latest      | general | `amazon.overview`, `amazon.basket`, `amazon.cart`, `amazon.basketAdd`, `amazon.basketSet`, `amazon.basketClear`, `amazon.shop`, `amazon.wishPick`, `amazon.basketConfirm` |
+| `amazon_wishes`    | table | Things the owner asked to shop for, each with up to five candidates from the store |       | moment      | general | `amazon.shop`, `amazon.product`, `amazon.wishes`, `amazon.wishPick`, `amazon.wishDrop`                                                                                    |
+| `amazon_checkouts` | table | Checkouts reached for the owner's confirm: how far each got, its checks and total  |       | moment      | general | `amazon.basketConfirm`                                                                                                                                                    |
+| `amazon_state`     | table | Where reading the store stands: the last reads, the attention line and counters    |       | latest      | general | `amazon.overview`, `amazon.refresh`                                                                                                                                       |
 
 ## Deals (`deals`)
 
-No entries yet.
+| Name              | Kind  | About                                                                               | Unit | Granularity | Class   | Read by                                                                                                                       |
+| ----------------- | ----- | ----------------------------------------------------------------------------------- | ---- | ----------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `deals_hunts`     | table | Hunts for a product for less: what was asked, status, baseline, verdict and cost    |      | moment      | general | `deals.overview`, `deals.find`, `deals.compare`, `deals.findMany`, `deals.results`, `deals.hunts`, `deals.cancel`             |
+| `deals_offers`    | table | Offers a hunt found: store, title, link, price, coupon, landed price and verdict    |      | moment      | general | `deals.overview`, `deals.compare`, `deals.results`, `deals.hunts`, `deals.items`, `deals.watch`, `deals.bought`, `deals.rate` |
+| `deals_items`     | table | Things the owner buys again: last price, how often, the store and whether watched   |      | latest      | general | `deals.overview`, `deals.compare`, `deals.findMany`, `deals.items`, `deals.watch`, `deals.bought`, `deals.forget`             |
+| `deals_purchases` | table | Each purchase of an item: store, price, quantity, day and where it was noted        |      | moment      | general | `deals.compare`, `deals.items`, `deals.bought`                                                                                |
+| `deals_receipts`  | table | Receipts read: store, total, day, line count and what reading cost; never the image |      | moment      | general |                                                                                                                               |
 
 ## Echo (`echo`)
 
-No entries yet.
+| Name            | Kind  | About                                                                  | Unit | Granularity | Class   | Read by                                                                                 |
+| --------------- | ----- | ---------------------------------------------------------------------- | ---- | ----------- | ------- | --------------------------------------------------------------------------------------- |
+| `echo_switches` | table | Named switches the Echo turns on and off by voice, and which are on    |      | latest      | general | `echo.status`, `echo.switches`, `echo.addSwitch`, `echo.removeSwitch`, `echo.setSwitch` |
+| `echo_sayings`  | table | Named sayings an Echo routine speaks on, and when each was last said   |      | latest      | general | `echo.sayings`, `echo.addSaying`, `echo.removeSaying`, `echo.say`                       |
+| `echo_settings` | table | The network adapter the bridge is pinned to, or none for every adapter |      | latest      | general | `echo.status`                                                                           |
 
 ## Example (`example`)
 
@@ -52,47 +71,120 @@ No entries yet.
 
 ## GitHub (`github`)
 
-No entries yet.
+| Name                     | Kind  | About                                                                                 | Unit | Granularity | Class   | Read by                                            |
+| ------------------------ | ----- | ------------------------------------------------------------------------------------- | ---- | ----------- | ------- | -------------------------------------------------- |
+| `github_snapshot`        | table | The last look at GitHub: pull requests, checks and runners, and how the look went     |      | latest      | general | `github.status`, `github.runners`                  |
+| `github_settings`        | table | Which repositories it watches, and the words a board is found by                      |      | latest      | general | `github.status`                                    |
+| `github_etags`           | table | GitHub's answers by address with their ETags, so a repeat look costs no call          |      | latest      | general | `github.runners`                                   |
+| `github_pulls`           | table | Each pull request seen: its checks, and when it opened and merged                     |      | moment      | general |                                                    |
+| `github_boards`          | table | Each repository's board: its lanes, open milestones and what waits on the owner       |      | latest      | general | `github.boards`, `github.board`, `github.moveCard` |
+| `github_board_cards`     | table | Each milestone card on a board: code, name, lane, place, and issues closed and in all |      | latest      | general | `github.boards`, `github.board`, `github.moveCard` |
+| `github_board_issues`    | table | The issues read under a card: number, title, open or closed, and their place          |      | latest      | general | `github.board`, `github.moveIssue`                 |
+| `github_issue_summaries` | table | AI summaries of a card's open issues, for the board's panel only                      |      | latest      | general | `github.issueSummaries`                            |
+| `github_writes`          | table | Each move or delete on a board: kind, repository, number and outcome, never a title   |      | moment      | general |                                                    |
 
 ## Hue (`hue`)
 
-No entries yet.
+| Name              | Kind  | About                                                                           | Unit | Granularity | Class   | Read by                                               |
+| ----------------- | ----- | ------------------------------------------------------------------------------- | ---- | ----------- | ------- | ----------------------------------------------------- |
+| `hue_onsince`     | table | The rooms and zones that are on, and since when                                 |      | latest      | general | `hue.status`, `hue.set`, `hue.paint`, `hue.dashboard` |
+| `hue_locks`       | table | Locks holding a room or lights in a colour: room, colour, fade, state and times |      | latest      | general | `hue.dashboard`, `hue.lights`                         |
+| `hue_lock_rooms`  | table | A locked room's lights as they were before its lock                             |      | latest      | general |                                                       |
+| `hue_after_lock`  | table | The state a rule gave a locked light, put on it when its lock ends              |      | latest      | general |                                                       |
+| `hue_kept_lights` | table | Saved states of lights a restore gave up on, kept for a week                    |      | latest      | general |                                                       |
+| `hue_holds`       | table | Rooms an automation turned on for some minutes, and when they turn off          |      | latest      | general |                                                       |
+| `hue_all_off`     | table | The lights the all-lights switch turned off, each as it was                     |      | latest      | general | `hue.dashboard`                                       |
+| `hue_effects`     | table | Animations running in a room: effect, theme, speed, times and the lights before |      | latest      | general |                                                       |
+| `hue_themes`      | table | The owner's own light themes: name, colours, white and brightness               |      | latest      | general | `hue.themes`                                          |
 
 ## Meal (`meal`)
 
-No entries yet.
+| Name                 | Kind  | About                                                                             | Unit | Granularity | Class  | Read by                                                                         |
+| -------------------- | ----- | --------------------------------------------------------------------------------- | ---- | ----------- | ------ | ------------------------------------------------------------------------------- |
+| `meal_plan_versions` | table | Every meal plan the owner has had: foods, folders, supplements and training split |      | moment      | health | `meal.today`, `meal.plan`, `meal.check`, `meal.change_plan`, `meal.dashboard`   |
+| `meal_state`         | table | The week and meal day in progress, the split chips and what was trained today     |      | latest      | health | `meal.today`, `meal.train`, `meal.end_day`, `meal.clear_week`, `meal.dashboard` |
+| `meal_checks`        | table | The week's ticks, one per food and day, with the time of each                     |      | day         | health | `meal.today`, `meal.check`, `meal.clear_week`, `meal.dashboard`                 |
+| `meal_history`       | table | One record per ended meal day: what was ticked, the training, perfect or failed   |      | day         | health | `meal.history`, `meal.end_day`, `meal.ask`, `meal.recent`                       |
+| `meal_perfect`       | table | The perfect days the streak counts                                                |      | day         | health | `meal.history`, `meal.dashboard`, `meal.recent`                                 |
+| `meal_fail_days`     | table | The days the owner counted as off the plan                                        |      | day         | health | `meal.fail_day`, `meal.fail_days`, `meal.recent`                                |
+| `meal_training`      | table | A past day's training put right on a day with no record                           |      | day         | health | `meal.train`, `meal.recent`                                                     |
 
 ## People (`people`)
 
-No entries yet.
+| Name                | Kind  | About                                                                         | Unit | Granularity | Class   | Read by                                                                                                                         |
+| ------------------- | ----- | ----------------------------------------------------------------------------- | ---- | ----------- | ------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `people_people`     | table | The people the owner knows: name, nickname, circle, how they met and birthday |      | latest      | general | `people.find`, `people.upcoming`, `people.get`, `people.list`, `people.circles`, `people.add`, `people.update`, `people.remove` |
+| `people_circles`    | table | The circles people are grouped in, such as Family or Work                     |      | latest      | general | `people.find`, `people.get`, `people.list`, `people.circles`, `people.setCircle`, `people.removeCircle`                         |
+| `people_details`    | table | A person's contact details: addresses, phones, emails, other dates and links  |      | latest      | general | `people.get`, `people.setDetail`, `people.removeDetail`                                                                         |
+| `people_notes`      | table | Dated notes about a person, such as something they said, like or want         |      | moment      | general | `people.find`, `people.get`, `people.note`, `people.removeNote`, `people.giftIdeas`                                             |
+| `people_gift_ideas` | table | Gift ideas worked out ahead of a birthday text, one row per person and day    |      | day         | general |                                                                                                                                 |
 
 ## Photos (`photos`)
 
-No entries yet.
+| Name           | Kind  | About                                                                  | Unit | Granularity | Class | Read by                       |
+| -------------- | ----- | ---------------------------------------------------------------------- | ---- | ----------- | ----- | ----------------------------- |
+| `photos_items` | table | Every photo sent to the bot: its stored picture, size, caption and day |      | moment      | media | `photos.list`, `photos.image` |
 
 ## Physique (`physique`)
 
-No entries yet.
+| Name                      | Kind  | About                                                                              | Unit | Granularity | Class  | Read by                                                        |
+| ------------------------- | ----- | ---------------------------------------------------------------------------------- | ---- | ----------- | ------ | -------------------------------------------------------------- |
+| `physique_checkins`       | table | Progress check-ins: day, photos, an optional weight, a note and scores once judged |      | moment      | health | `physique.checkins`, `physique.progress`, `physique.dashboard` |
+| `physique_files`          | table | Each check-in and inspiration image: the original, a smaller copy and a thumbnail  |      | moment      | media  | `physique.dashboard`, `physique.photo`                         |
+| `physique_inspiration`    | table | The inspiration board: images, each with an optional label and note                |      | moment      | media  | `physique.dashboard`                                           |
+| `physique_appearance`     | table | Appearance checks: when asked and answered, the photo, scores and what to do next  |      | moment      | health | `physique.appearanceChecks`, `physique.dashboard`              |
+| `physique_progress_reads` | table | The weekly read of what changed in the photos, one per week                        |      | moment      | health | `physique.progress`                                            |
+| `physique_settings`       | table | Compare, the judging prompts and focus, and whether the weekly read runs by itself |      | latest      | health | `physique.dashboard`                                           |
 
 ## Presence (`presence`)
 
-No entries yet.
+| Name                 | Kind  | About                                                                             | Unit | Granularity | Class    | Read by                            |
+| -------------------- | ----- | --------------------------------------------------------------------------------- | ---- | ----------- | -------- | ---------------------------------- |
+| `presence_changes`   | table | Each arrival and departure, home or a named place, with its time and day          |      | moment      | activity | `presence.status`, `presence.kept` |
+| `presence_sightings` | table | When each named device was last seen on the home network, kept a day              |      | latest      | activity | `presence.kept`                    |
+| `presence_fixes`     | table | The last location the owner shared: coordinates, accuracy and the place it is in  |      | latest      | activity | `presence.kept`                    |
+| `presence_places`    | table | The owner's named places: label, centre, radius and whether it counts as home     |      | latest      | activity | `presence.places`                  |
+| `presence_settings`  | table | The minutes with no sighting that count as away, and whether the portal is paused |      | latest      | general  | `presence.status`                  |
 
 ## Quit That (`quit-that`)
 
-No entries yet.
+| Name                 | Kind  | About                                                                                 | Unit | Granularity | Class  | Read by                                                                                                                                                                                           |
+| -------------------- | ----- | ------------------------------------------------------------------------------------- | ---- | ----------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `quit_that_habits`   | table | Habits being quit or cut down: name, step-down plan, limits, waking day and benefits  |      | latest      | health | `quit-that.habits`, `quit-that.checkIn`, `quit-that.log`, `quit-that.history`, `quit-that.addHabit`, `quit-that.updateHabit`, `quit-that.habitChoices`, `quit-that.series`, `quit-that.dashboard` |
+| `quit_that_entries`  | table | Each use had or urge waited out, with its time, day, amount and method                |      | moment      | health | `quit-that.habits`, `quit-that.checkIn`, `quit-that.log`, `quit-that.history`, `quit-that.undo`, `quit-that.series`, `quit-that.freshTake`, `quit-that.dashboard`                                 |
+| `quit_that_evidence` | table | Researched findings on the benefits of waiting, each with its source and review state |      | latest      | health | `quit-that.checkIn`, `quit-that.evidence`, `quit-that.dashboard`                                                                                                                                  |
 
 ## Red Light (`red-light`)
 
-No entries yet.
+| Name             | Kind  | About                                                                          | Unit | Granularity | Class  | Read by           |
+| ---------------- | ----- | ------------------------------------------------------------------------------ | ---- | ----------- | ------ | ----------------- |
+| `red_light_runs` | table | One run per lock nudge and day: when its light went red, when it ended and how |      | day         | health | `red-light.score` |
 
 ## Ring (`ring`)
 
-No entries yet.
+| Name             | Kind  | About                                                                            | Unit | Granularity | Class   | Read by                                                               |
+| ---------------- | ----- | -------------------------------------------------------------------------------- | ---- | ----------- | ------- | --------------------------------------------------------------------- |
+| `ring_cameras`   | table | The Ring cameras in order: name, model and battery                               |      | latest      | general | `ring.events`, `ring.snapshot`, `ring.dashboard`, `ring.takeSnapshot` |
+| `ring_events`    | table | Doorbell rings and motion events: camera, kind, detection and time, kept 90 days |      | moment      | general | `ring.events`, `ring.dashboard`                                       |
+| `ring_snapshots` | table | Each camera's latest snapshot: the stored picture and when it was taken          |      | latest      | media   | `ring.snapshot`, `ring.dashboard`, `ring.image`, `ring.takeSnapshot`  |
+| `ring_clips`     | table | Each event's recorded video clip, stored once it is fetched                      |      | moment      | media   | `ring.clip`                                                           |
+| `ring_state`     | table | The connection to Ring: its state, since when, its message and the last read     |      | latest      | general | `ring.dashboard`                                                      |
 
 ## To-do (`todo`)
 
-No entries yet.
+| Name               | Kind  | About                                                                                 | Unit | Granularity | Class   | Read by                                                                                                                                                                                                                                                                               |
+| ------------------ | ----- | ------------------------------------------------------------------------------------- | ---- | ----------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `todo_tasks`       | table | Tasks, open, done and dropped: title, area, room, day, timer length and repeat        |      | moment      | general | `todo.board`, `todo.next`, `todo.days`, `todo.areas`, `todo.patterns`, `todo.history`, `todo.review`, `todo.rooms`, `todo.add`, `todo.addMany`, `todo.update`, `todo.done`, `todo.reopen`, `todo.plan`, `todo.settle`, `todo.skip`, `todo.remove`, `todo.suggestionAdd`, `todo.start` |
+| `todo_areas`       | table | To-do areas: name, colour and block length                                            |      | latest      | general | `todo.board`, `todo.areas`, `todo.patterns`, `todo.review`, `todo.setArea`, `todo.removeArea`                                                                                                                                                                                         |
+| `todo_rooms`       | table | The rooms of the owner's home, in order, and when each was last named as quiet        |      | latest      | general | `todo.rooms`, `todo.setRooms`, `todo.renameRoom`, `todo.suggestion`, `todo.roomPhotos`                                                                                                                                                                                                |
+| `todo_sessions`    | table | Every timed block, work or break: its task, planned and real length, and how it ended |      | moment      | general | `todo.next`, `todo.patterns`, `todo.history`, `todo.start`, `todo.takeBreak`, `todo.stop`, `todo.pause`, `todo.resume`, `todo.extend`, `todo.closeDay`                                                                                                                                |
+| `todo_days`        | table | The days the owner closed out                                                         |      | day         | general | `todo.closeDay`                                                                                                                                                                                                                                                                       |
+| `todo_settings`    | table | The timer's defaults, the most blocks a day and the muted finding kinds               |      | latest      | general | `todo.setSettings`                                                                                                                                                                                                                                                                    |
+| `todo_notes`       | table | Notes on how the owner works best                                                     |      | latest      | general | `todo.patterns`, `todo.notes`, `todo.remember`, `todo.forget`                                                                                                                                                                                                                         |
+| `todo_insights`    | table | The "what am I missing" read-outs the owner asked for                                 |      | moment      | general | `todo.insights`                                                                                                                                                                                                                                                                       |
+| `todo_shopping`    | table | The shopping list: what to buy, how many, a note, and what was bought                 |      | moment      | general | `todo.shopping`, `todo.shopPrices`, `todo.shopAdd`, `todo.shopBought`, `todo.shopRemove`                                                                                                                                                                                              |
+| `todo_suggestions` | table | A list worked out from a room's photo: its tasks, tips and room, before any is added  |      | moment      | general | `todo.suggestion`, `todo.suggestionEdit`, `todo.suggestionAdd`, `todo.roomPhotos`                                                                                                                                                                                                     |
+| `todo_room_photos` | table | Kept photos of rooms: the stored picture, its room, day, type and size                |      | moment      | media   | `todo.roomPhotos`, `todo.roomPhoto`, `todo.placeRoomPhoto`, `todo.removeRoomPhoto`                                                                                                                                                                                                    |
 
 ## Weight (`weight`)
 
@@ -102,4 +194,7 @@ No entries yet.
 
 ## WHOOP (`whoop`)
 
-No entries yet.
+| Name             | Kind  | About                                                                               | Unit | Granularity | Class  | Read by                         |
+| ---------------- | ----- | ----------------------------------------------------------------------------------- | ---- | ----------- | ------ | ------------------------------- |
+| `whoop_snapshot` | table | WHOOP's latest data: recovery, HRV, resting heart rate, strain, sleep and 7 days    |      | latest      | health | `whoop.data`, `whoop.dashboard` |
+| `whoop_days`     | table | One row per day woken into: recovery, day strain, hours slept and sleep performance |      | day         | health | `whoop.days`                    |

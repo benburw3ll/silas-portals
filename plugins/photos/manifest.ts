@@ -19,6 +19,17 @@ export const manifest = defineManifest({
         'Every photo the owner sent the bot: when it came, its size and its caption.',
         'Whether a copy of each is in the folder the owner set for this portal.',
       ],
+      // The data catalog (#106): each row is a photo, by its stored picture: media.
+      data: [
+        {
+          name: 'photos_items',
+          kind: 'table',
+          about: 'Every photo sent to the bot: its stored picture, size, caption and day',
+          granularity: 'moment',
+          class: 'media',
+          readBy: ['photos.list', 'photos.image'],
+        },
+      ],
     },
     may: { 'photos.delete': 'ask' },
   }),

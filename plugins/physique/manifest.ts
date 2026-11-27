@@ -45,6 +45,62 @@ export const manifest = defineManifest({
         'A weekly read of what changed in the photos against earlier check-ins, at most one a week.',
         'Appearance checks: scores, what the judge saw, what to do next with a YouTube how-to search.',
       ],
+      // The data catalog (#106): check-ins, scores, reads and the judging prompts are the body:
+      // health. The rows that are pictures (the image files and the inspiration board) are media.
+      data: [
+        {
+          name: 'physique_checkins',
+          kind: 'table',
+          about:
+            'Progress check-ins: day, photos, an optional weight, a note and scores once judged',
+          granularity: 'moment',
+          class: 'health',
+          readBy: ['physique.checkins', 'physique.progress', 'physique.dashboard'],
+        },
+        {
+          name: 'physique_files',
+          kind: 'table',
+          about:
+            'Each check-in and inspiration image: the original, a smaller copy and a thumbnail',
+          granularity: 'moment',
+          class: 'media',
+          readBy: ['physique.dashboard', 'physique.photo'],
+        },
+        {
+          name: 'physique_inspiration',
+          kind: 'table',
+          about: 'The inspiration board: images, each with an optional label and note',
+          granularity: 'moment',
+          class: 'media',
+          readBy: ['physique.dashboard'],
+        },
+        {
+          name: 'physique_appearance',
+          kind: 'table',
+          about:
+            'Appearance checks: when asked and answered, the photo, scores and what to do next',
+          granularity: 'moment',
+          class: 'health',
+          readBy: ['physique.appearanceChecks', 'physique.dashboard'],
+        },
+        {
+          name: 'physique_progress_reads',
+          kind: 'table',
+          about: 'The weekly read of what changed in the photos, one per week',
+          granularity: 'moment',
+          class: 'health',
+          readBy: ['physique.progress'],
+        },
+        {
+          name: 'physique_settings',
+          kind: 'table',
+          about:
+            'Compare, the judging prompts and focus, and whether the weekly read runs by itself',
+          granularity: 'latest',
+          class: 'health',
+          readBy: ['physique.dashboard'],
+        },
+      ],
     },
     wants: z.object({
       appearanceCheck: z

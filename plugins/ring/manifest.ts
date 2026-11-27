@@ -26,5 +26,52 @@ export const manifest = defineManifest({
   uses: ['hue.lightFor', 'hue.rooms'],
   // The portal master (ADR-0025): no goals or nudges shipped, and its one automation ships off;
   // reads are auto and writes ask, until the owner says otherwise.
-  master: defineMaster({}),
+  master: defineMaster({
+    // The data catalog (#106): the snapshots and clips are pictures and video: media. The
+    // cameras, the events and the connection are general.
+    knows: {
+      data: [
+        {
+          name: 'ring_cameras',
+          kind: 'table',
+          about: 'The Ring cameras in order: name, model and battery',
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['ring.events', 'ring.snapshot', 'ring.dashboard', 'ring.takeSnapshot'],
+        },
+        {
+          name: 'ring_events',
+          kind: 'table',
+          about: 'Doorbell rings and motion events: camera, kind, detection and time, kept 90 days',
+          granularity: 'moment',
+          class: 'general',
+          readBy: ['ring.events', 'ring.dashboard'],
+        },
+        {
+          name: 'ring_snapshots',
+          kind: 'table',
+          about: "Each camera's latest snapshot: the stored picture and when it was taken",
+          granularity: 'latest',
+          class: 'media',
+          readBy: ['ring.snapshot', 'ring.dashboard', 'ring.image', 'ring.takeSnapshot'],
+        },
+        {
+          name: 'ring_clips',
+          kind: 'table',
+          about: "Each event's recorded video clip, stored once it is fetched",
+          granularity: 'moment',
+          class: 'media',
+          readBy: ['ring.clip'],
+        },
+        {
+          name: 'ring_state',
+          kind: 'table',
+          about: 'The connection to Ring: its state, since when, its message and the last read',
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['ring.dashboard'],
+        },
+      ],
+    },
+  }),
 })

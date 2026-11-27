@@ -32,6 +32,57 @@ export const manifest = defineManifest({
   // off (#514); reads are auto and writes ask, until the owner says otherwise, so
   // quit-that.startCheckIn needs the owner's Auto for a one-press check-in.
   master: defineMaster({
+    // The data catalog (#106): the habits being quit, every use and urge, and the research behind
+    // the benefits of waiting are habits: all health.
+    knows: {
+      data: [
+        {
+          name: 'quit_that_habits',
+          kind: 'table',
+          about:
+            'Habits being quit or cut down: name, step-down plan, limits, waking day and benefits',
+          granularity: 'latest',
+          class: 'health',
+          readBy: [
+            'quit-that.habits',
+            'quit-that.checkIn',
+            'quit-that.log',
+            'quit-that.history',
+            'quit-that.addHabit',
+            'quit-that.updateHabit',
+            'quit-that.habitChoices',
+            'quit-that.series',
+            'quit-that.dashboard',
+          ],
+        },
+        {
+          name: 'quit_that_entries',
+          kind: 'table',
+          about: 'Each use had or urge waited out, with its time, day, amount and method',
+          granularity: 'moment',
+          class: 'health',
+          readBy: [
+            'quit-that.habits',
+            'quit-that.checkIn',
+            'quit-that.log',
+            'quit-that.history',
+            'quit-that.undo',
+            'quit-that.series',
+            'quit-that.freshTake',
+            'quit-that.dashboard',
+          ],
+        },
+        {
+          name: 'quit_that_evidence',
+          kind: 'table',
+          about:
+            'Researched findings on the benefits of waiting, each with its source and review state',
+          granularity: 'latest',
+          class: 'health',
+          readBy: ['quit-that.checkIn', 'quit-that.evidence', 'quit-that.dashboard'],
+        },
+      ],
+    },
     nudges: [
       {
         name: 'quit-that.before',
