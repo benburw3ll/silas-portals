@@ -396,6 +396,23 @@ button.ticker {
   background: currentColor;
 }
 
+/* Changed since its portal was last opened (#1300): a dot after the value, or in its place, in
+   the row's tone (warn and bad below, good here) or the accent. No count and no motion; it stands
+   in for the flag, so a row never shows two. */
+.changed {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: currentColor;
+  color: var(--wb-tone-info);
+}
+
+.changed[data-tone='good'] {
+  color: var(--wb-tone-good);
+}
+
 .root [data-tone='warn'] {
   color: var(--wb-tone-warn);
 }

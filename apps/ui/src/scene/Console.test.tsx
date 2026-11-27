@@ -8,7 +8,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { consoleRects } from './console.ts'
+import { GLANCE_CHANGED } from './data.ts'
 import { Scene, type Rects } from './Scene.tsx'
 import { sceneCore, type SceneCoreOptions } from './testing.ts'
 
@@ -39,17 +41,38 @@ function renderConsole(opts: SceneCoreOptions & { rects?: Rects | null; reduced?
     bar: vi.fn(),
   }
   const rects = opts.rects === undefined ? rectsFor(true) : opts.rects
-  render(
-    <CoreProvider client={core.client} queryClient={createQueryClient()}>
-      <Scene
-        rects={rects}
-        shell={shell}
-        core={{ client: core.client, still: () => Promise.resolve(null) }}
-        clock={clock}
-      />
-    </CoreProvider>,
+  const queryClient = createQueryClient()
+  const slotCore = { client: core.client, still: () => Promise.resolve(null) }
+  const tree = (r: Rects | null) => (
+    <CoreProvider client={core.client} queryClient={queryClient}>
+      <Scene rects={r} shell={shell} core={slotCore} clock={clock} />
+    </CoreProvider>
   )
-  return { ...core, shell, rects }
+  const { rerender } = render(tree(rects))
+  /** The page drawn again at new rects, as when the shell opens another body. */
+  const redraw = (r: Rects | null) => {
+    rerender(tree(r))
+  }
+  return { ...core, shell, rects, redraw }
+}
+
+/** A portal's line view changed: core says so, and the page reads it again. */
+const lineChanged = (core: ReturnType<typeof renderConsole>, portal: string) => {
+  const event = {
+    topic: GLANCE_CHANGED,
+    description: 'test',
+    payload: z.object({ portal: z.string(), view: z.string() }),
+    retain: true,
+  }
+  act(() => {
+    core.mock.emit(event, { portal, view: 'line' })
+  })
+}
+const CHANGED = 'Changed since you opened it'
+const railRow = (id: string) => {
+  const row = document.querySelector<HTMLElement>(`button[data-row="${id}"]`)
+  if (row === null) throw new Error(`no row ${id}`)
+  return row
 }
 
 const strip = () => screen.getByRole('region', { name: 'The console' })
@@ -406,6 +429,86 @@ describe('the console (#697)', () => {
     // The date is an element of its own (the sheet hides it under 800 px); the time is not in it.
     const date = within(strip()).getByText('SAT 1 JAN')
     expect(date.parentElement?.textContent).toBe('SAT 1 JAN 12:00:00')
+  })
+
+  it('keeps a dot on a row whose line changed while another portal was open, in its tone, until its portal is opened (#1300)', async () => {
+    const values: Record<string, string> = { 'portal-b': '3 notes', 'portal-d': '2 Zorbulons' }
+    const tones: Record<string, 'good' | 'warn' | 'bad'> = {}
+    const core = renderConsole({
+      views: true,
+      values,
+      tones,
+      rects: { ...rectsFor(true), focusOpen: 'portal-a' },
+    })
+    await waitFor(() => {
+      expect(railRow('portal-b').title).toBe('3 notes')
+    })
+    // A load sets none.
+    expect(screen.queryAllByRole('img', { name: CHANGED })).toHaveLength(0)
+    values['portal-b'] = '4 notes'
+    tones['portal-b'] = 'warn'
+    lineChanged(core, 'portal-b')
+    await waitFor(() => {
+      expect(railRow('portal-b').title).toBe('4 notes')
+    })
+    const dot = within(railRow('portal-b')).getByRole('img', { name: CHANGED })
+    expect(dot.getAttribute('data-tone')).toBe('warn')
+    // After its value, at the row's end; the row's tooltip keeps the whole line.
+    expect(dot.previousElementSibling?.getAttribute('data-text')).toBe('words')
+    expect(dot.nextElementSibling).toBeNull()
+    expect(screen.getAllByRole('img', { name: CHANGED })).toHaveLength(1)
+    // A row in no tone takes the accent: no tone named.
+    values['portal-d'] = '3 Zorbulons'
+    lineChanged(core, 'portal-d')
+    await waitFor(() => {
+      expect(within(railRow('portal-d')).getByRole('img', { name: CHANGED })).toBeTruthy()
+    })
+    expect(
+      within(railRow('portal-d')).getByRole('img', { name: CHANGED }).hasAttribute('data-tone'),
+    ).toBe(false)
+    // Opening B clears its dot and leaves D's; back on the Overview, B's stays clear.
+    core.redraw({ ...rectsFor(true), focusOpen: 'portal-b' })
+    expect(within(railRow('portal-b')).queryByRole('img', { name: CHANGED })).toBeNull()
+    expect(within(railRow('portal-d')).getByRole('img', { name: CHANGED })).toBeTruthy()
+    core.redraw(rectsFor(true))
+    expect(within(railRow('portal-b')).queryByRole('img', { name: CHANGED })).toBeNull()
+  })
+
+  it('never dots the open row or a value that only ticks, and never shows the dot and the flag together (#1300)', async () => {
+    const sentence = 'Polished 2 of 5 Zorbulons since breakfast, as last seen.'
+    const values: Record<string, string> = {
+      'portal-b': '3 notes',
+      'portal-d': 'Fed 4 days ago',
+      'portal-e': sentence,
+    }
+    const core = renderConsole({
+      views: true,
+      values,
+      tones: { 'portal-e': 'bad' },
+      rects: { ...rectsFor(true), focusOpen: 'portal-b' },
+    })
+    await waitFor(() => {
+      expect(within(railRow('portal-e')).getByRole('img', { name: sentence })).toBeTruthy()
+    })
+    values['portal-b'] = '4 notes'
+    values['portal-d'] = 'Fed 5 days ago'
+    lineChanged(core, 'portal-b')
+    lineChanged(core, 'portal-d')
+    await waitFor(() => {
+      expect(railRow('portal-b').title).toBe('4 notes')
+      expect(railRow('portal-d').title).toBe('Fed 5 days ago')
+    })
+    expect(screen.queryAllByRole('img', { name: CHANGED })).toHaveLength(0)
+    // Another sentence, still bad: the changed dot in the flag's place, in its tone, and one dot.
+    const other = 'Polished 3 of 5 Zorbulons since breakfast, as last seen.'
+    values['portal-e'] = other
+    lineChanged(core, 'portal-e')
+    await waitFor(() => {
+      expect(railRow('portal-e').title).toBe(other)
+    })
+    const marks = within(railRow('portal-e')).getAllByRole('img')
+    expect(marks.map((m) => m.getAttribute('aria-label'))).toEqual([CHANGED])
+    expect(marks[0]?.getAttribute('data-tone')).toBe('bad')
   })
 
   it('pulses the red dot only with motion, and marks the page still under reduced motion', async () => {
