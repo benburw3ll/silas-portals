@@ -68,6 +68,11 @@ describe('a scaffolded portal', { timeout: 30_000 }, () => {
     }
   })
 
+  it('passes the checks as `pnpm new:plugin` writes it, with no table and no data catalog entry', async () => {
+    await scaffoldPlugin(dir, { id: 'bare' })
+    expect(await checkDefinition(join(dir, 'bare'), 'bare')).toEqual([])
+  })
+
   it('keeps quotes, backslashes and ${ in its name and description as written', async () => {
     const name = `Pat's "odd" \\ \`log\` \${x}`
     const all = { command: true, alert: true, table: true, devOnly: true }

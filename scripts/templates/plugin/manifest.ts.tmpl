@@ -21,7 +21,29 @@ export const manifest = defineManifest({
   scene: { glyph: 'generic' },
   // The portal master (ADR-0025): what it knows, wants, watches, nudges, may do and learns. Wants
   // default to no goal, nudges and automations ship off, and a write ships as ask, never auto.
+//#if !table
+  // Each table it adds gets an entry in knows.data, the data catalog (#106, docs/catalog.md).
   master: defineMaster({}),
+//#end
+//#if table
+  master: defineMaster({
+    knows: {
+      // The data catalog (#106, docs/catalog.md): one entry per table, with its class (ADR-0020
+      // rule 8) and the actions whose result carries it. Every tool is named by some entry.
+      data: [
+        {
+          name: '__TABLE___days',
+          kind: 'table',
+          about: 'One row per day: how many times it happened that day',
+          unit: 'count',
+          granularity: 'day',
+          class: 'general',
+          readBy: ['__ID__.status', '__ID__.add'],
+        },
+      ],
+    },
+  }),
+//#end
 //#if devOnly
   // For development only (examples, fixtures): see devOnly in packages/sdk/src/manifest.ts.
   devOnly: true,
