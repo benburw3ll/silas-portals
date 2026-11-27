@@ -57,6 +57,7 @@ export function createdNames(sql: string): string[] {
  * The tables a plugin's migrations leave once all have run, given each migration's SQL in the
  * order they run: what CREATE TABLE makes, less what DROP TABLE drops, after each ALTER TABLE …
  * RENAME TO. drizzle-kit rebuilds a table as `__new_<name>`, drops the old one and renames the new.
+ * Line (`-- …`) and block (`/* … *\/`) comments are dropped first: a statement in one is no table.
  */
 export function liveTables(sqls: readonly string[]): string[] {
   const name = '[`"\\[]?([A-Za-z_]\\w*)[`"\\]]?'
@@ -70,7 +71,8 @@ export function liveTables(sqls: readonly string[]): string[] {
   )
   const live = new Set<string>()
   for (const sql of sqls) {
-    for (const [, created, dropped, from, to] of sql.matchAll(statement)) {
+    const code = sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, '')
+    for (const [, created, dropped, from, to] of code.matchAll(statement)) {
       if (created !== undefined) live.add(created)
       else if (dropped !== undefined) live.delete(dropped)
       else if (from !== undefined && to !== undefined) {

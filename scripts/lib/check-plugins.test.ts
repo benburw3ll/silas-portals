@@ -554,6 +554,15 @@ describe('the data catalog (#106)', () => {
     ).toEqual(['notes_a', 'notes_fts'])
   })
 
+  it('reads no table from a statement in a SQL comment', () => {
+    expect(
+      liveTables([
+        '-- CREATE TABLE `notes_old` (`id` integer);\nCREATE TABLE `notes_a` (`id` integer); -- DROP TABLE notes_a;',
+        '/* CREATE TABLE notes_draft (id);\n   ALTER TABLE notes_a RENAME TO notes_b; */\nCREATE TABLE notes_c (id);',
+      ]),
+    ).toEqual(['notes_a', 'notes_c'])
+  })
+
   it('refuses a fixture portal with a table or a tool no entry names, and an entry for no table', async () => {
     const problems = await fixture(
       [entry('zorbulon_moods', ['zorbulon.moods']), entry('zorbulon_gone')],
