@@ -44,7 +44,7 @@ const SKIP: Readonly<Record<string, string>> = {
  * Portals whose grown layout is held to the height as well: no more than a third of the room it
  * asks for left empty under what it draws. A portal joins once its grown layout is fitted.
  */
-const TALL: ReadonlySet<string> = new Set(['ring', 'whoop'])
+const TALL: ReadonlySet<string> = new Set(['quit-that', 'ring', 'weight', 'whoop'])
 
 const shots = process.env.SILAS_E2E_SHOTS
 

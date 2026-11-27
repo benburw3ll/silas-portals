@@ -124,6 +124,21 @@ describe('the Gratitude widget', () => {
     expect(container.querySelectorAll(`button[class="${reflectButton.className}"]`)).toHaveLength(1)
   })
 
+  it('draws Reflect as a button of its own size, at the left under the prompts (#1303)', async () => {
+    show(new MockCore().handle(today, () => data()))
+    const reflectButton = await screen.findByRole('button', { name: 'Reflect on my journey' })
+    // Not stretched across the body: no width of its own, and a plain block holds it at the left.
+    expect(reflectButton.style.width).toBe('')
+    const holder = reflectButton.parentElement
+    expect(holder?.tagName).toBe('DIV')
+    expect(holder?.style.display).toBe('')
+    expect(holder?.style.justifyContent).toBe('')
+    expect(holder?.style.textAlign).toBe('')
+    // Under the last prompt.
+    const last = screen.getByRole('region', { name: 'Prompt 3' })
+    expect(last.compareDocumentPosition(reflectButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
   it('rewrites a saved entry as a correction, and Escape leaves it as it was', async () => {
     const mock = new MockCore()
       .handle(today, () => data())

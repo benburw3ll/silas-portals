@@ -112,6 +112,20 @@ export function limitLine(s: StatusData): string {
   return `${today}${next}${plan.held ? ' (last step held)' : ''}`
 }
 
+/**
+ * A day's total against its limit, as a habit's row says it (#1303): "0 today · 1 under", "6 today ·
+ * 1 over", "5 today · at the limit", "0 today · at your goal" at a limit of none, and the count
+ * alone while the plan measures (no limit yet).
+ */
+export function dayStanding(total: number, limit: number | null): string {
+  const today = `${perDay(total)} today`
+  if (limit === null) return today
+  if (limit === 0 && total === 0) return `${today} · at your goal`
+  if (total < limit) return `${today} · ${perDay(limit - total)} under`
+  if (total > limit) return `${today} · ${perDay(total - limit)} over`
+  return `${today} · at the limit`
+}
+
 /** The calendar day (YYYY-MM-DD) of `at` in the owner's time zone. */
 const dayIn = (at: Date, timeZone: string): string =>
   new Intl.DateTimeFormat('en-CA', { timeZone }).format(at)

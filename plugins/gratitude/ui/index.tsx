@@ -244,7 +244,10 @@ function Prompt({ n, saved, prompt }: { n: number; saved: string | null; prompt:
   )
 }
 
-/** "Reflect on my journey", the view's one primary action: the reflection opens under it. */
+/**
+ * "Reflect on my journey", the view's one primary action: a button of its own size, at the left
+ * under the prompts (#1303), so it never outweighs them; the reflection opens under it.
+ */
 function ReflectionArea({ data }: { data: Today }) {
   const [open, setOpen] = useState(false)
   const run = useAction(reflect, { invalidates: [today] })
@@ -271,26 +274,27 @@ function ReflectionArea({ data }: { data: Today }) {
   const shown = run.data ?? data.reflection
   return (
     <>
-      <Button
-        // Nothing to reflect on yet: a plain button, so no gold sits on what can't be pressed.
-        {...(empty ? {} : { variant: 'primary' as const })}
-        disabled={run.isPending || empty}
-        onClick={() => {
-          if (reflectedToday) setOpen((o) => !o)
-          else
-            run.mutate(
-              {},
-              {
-                onSuccess: () => {
-                  setOpen(true)
+      <div style={{ marginTop: 2 }}>
+        <Button
+          // Nothing to reflect on yet: a plain button, so no gold sits on what can't be pressed.
+          {...(empty ? {} : { variant: 'primary' as const })}
+          disabled={run.isPending || empty}
+          onClick={() => {
+            if (reflectedToday) setOpen((o) => !o)
+            else
+              run.mutate(
+                {},
+                {
+                  onSuccess: () => {
+                    setOpen(true)
+                  },
                 },
-              },
-            )
-        }}
-        style={{ width: '100%', marginTop: 2 }}
-      >
-        {label}
-      </Button>
+              )
+          }}
+        >
+          {label}
+        </Button>
+      </div>
       {run.error !== null && (
         <p role="alert" style={{ ...muted, ...wrap, color: 'var(--wb-tone-warn-to)' }}>
           {run.error.message}

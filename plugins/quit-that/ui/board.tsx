@@ -1,8 +1,7 @@
-// Quit That's graphs board (#469): the portal's page on the hub screen. One switch for 30 or 90
-// days rules the whole board; the comparison of every habit comes first across the full width,
-// then a panel per active habit with its name, its 7-day average, its trend in words, its day
-// chart and its hour pattern. The grid fits as many 420 px columns as the page has room for and
-// falls to one column on a narrow page. The charts are the Graphs view's own (graphs.tsx).
+// Quit That's graphs in the grown console (#469, #1303): beside the habits, the picked habit's
+// panel (its name, its 7-day average, its trend in words, its day chart and its hour pattern),
+// then every habit's 7-day average compared. One switch for 30 or 90 days rules both. The charts
+// are the Graphs view's own (graphs.tsx).
 import { useConnection, useQuery } from '@silas/sdk/react'
 import { RangePicker } from '@silas/ui'
 import { useState, type CSSProperties } from 'react'
@@ -33,29 +32,22 @@ const panel: CSSProperties = {
   borderRadius: 'var(--wb-card-radius)',
   padding: 'var(--wb-card-padding)',
 }
-const grid: CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 420px), 1fr))',
-  alignItems: 'start',
-  gap: 12,
-}
-/** The drawing boxes' widths: about a panel's and the page's, so the charts keep the ring's
- *  proportions and text size instead of growing tall as the panel widens. */
+/** The drawing boxes' width: about a panel's, so the charts keep the ring's proportions and text
+ *  size instead of growing tall as the panel widens. */
 const PANEL_W = 420
-const BOARD_W = 900
 const heading: CSSProperties = { margin: 0, fontSize: 13, fontWeight: 600 }
 const numberFont: CSSProperties = {
   fontFamily: 'var(--wb-font-number)',
   fontVariantNumeric: 'tabular-nums',
 }
 
-/** The page's body: `habits` are the active habits the widget already has, `null` while loading. */
-export function Board({ habits }: { habits: readonly HabitName[] | null }) {
+/** The graphs beside the habits: `habit` is the picked one, `null` with none or while `loading`. */
+export function Board({ habit, loading }: { habit: HabitName | null; loading: boolean }) {
   const [range, setRange] = useState<Range>('30 days')
   const days = rangeDays(range)
   const offline = useConnection() === 'offline'
   return (
-    <div role="region" aria-label="Graphs for every habit" data-testid="graphs-board">
+    <div role="region" aria-label="Graphs" data-testid="graphs-board">
       <div style={{ ...row, justifyContent: 'space-between', marginBottom: 12 }}>
         <h2 style={heading}>Graphs</h2>
         <RangePicker options={RANGES} value={range} onChange={setRange} label="Range" />
@@ -63,20 +55,19 @@ export function Board({ habits }: { habits: readonly HabitName[] | null }) {
       {offline && (
         <p style={muted}>Core is not reachable right now; the graphs show what was last loaded.</p>
       )}
-      {habits === null ? (
+      {loading ? (
         <p style={muted}>Loading…</p>
-      ) : habits.length === 0 ? (
-        <p style={muted}>No habits yet. Add one in the ring, and its graphs show here.</p>
+      ) : habit === null ? (
+        <p style={muted}>No habits yet. Add one, and its graphs show here.</p>
       ) : (
-        <div style={grid}>
-          <div role="region" aria-label="Every habit" style={{ ...panel, gridColumn: '1 / -1' }}>
+        <div style={{ display: 'grid', gap: 12 }}>
+          {/* Keyed by the habit, so a new pick starts on its own series. */}
+          <HabitPanel key={habit.id} habit={habit} days={days} />
+          <div role="region" aria-label="Every habit" style={panel}>
             <h3 style={heading}>Every habit</h3>
             <p style={muted}>Each habit’s 7-day average on one scale.</p>
-            <Compare days={days} w={BOARD_W} />
+            <Compare days={days} w={PANEL_W} />
           </div>
-          {habits.map((h) => (
-            <HabitPanel key={h.id} habit={h} days={days} />
-          ))}
         </div>
       )}
     </div>

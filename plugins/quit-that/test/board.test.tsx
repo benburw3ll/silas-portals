@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// Quit That on the portal's page (#469): the graphs board, and the ring's "Graphs" control that
-// asks for it. A mock core with three invented habits; Habit C has no entries.
+// Quit That in the grown console (#469, #1303): the rows on the left and the picked habit's graphs
+// open beside them, and the pane's "Graphs" control that grows the console. A mock core with three
+// invented habits; Habit C has no entries.
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
@@ -95,42 +96,62 @@ function show(page: WidgetPage) {
   return asked
 }
 
-describe('the graphs board on the portal page', () => {
-  it('shows the comparison and a panel per habit, and one switch changes every panel', async () => {
+describe('the graphs beside the habits in the grown console', () => {
+  it('opens the first habit’s graphs beside the rows, and a row’s click picks another', async () => {
     const asked = show({ page: true, popIn: () => undefined })
     const board = await screen.findByTestId('graphs-board')
     expect(document.querySelector('[data-wb-page="wide"]')).not.toBeNull()
-    // The ring's rows are not on the page.
-    expect(screen.queryByRole('list', { name: 'Habits' })).toBeNull()
+    // The rows on the left and the graphs on the right, with no press: the first habit picked.
+    const list = await screen.findByRole('list', { name: 'Habits' })
+    const body = screen.getByTestId('quit-that-body')
+    expect(body.style.display).toBe('flex')
+    expect(body.children).toHaveLength(2)
+    expect(body.children[0]?.contains(list)).toBe(true)
+    expect(body.children[1]?.contains(board)).toBe(true)
+    const row = (name: string) =>
+      within(list).getByRole('button', { name: new RegExp(`^${name}:`) })
+    expect(row('Habit A').getAttribute('aria-current')).toBe('true')
+    expect(row('Habit B').getAttribute('aria-current')).toBeNull()
+    // The graphs are open already: no "Graphs" control in the grown console.
+    expect(screen.queryByRole('button', { name: 'Graphs for every habit' })).toBeNull()
 
-    for (const name of ['Habit A', 'Habit B']) {
-      const panel = await within(board).findByRole('region', { name })
-      expect(await within(panel).findByTestId('graph-bars')).toBeTruthy()
-      expect(within(panel).getByTestId('graph-bars').querySelectorAll('rect')).toHaveLength(30)
-      expect(within(panel).getByTestId('graph-hours')).toBeTruthy()
-      expect(within(panel).getByTestId('graph-trend').textContent).toBe('Not yet falling.')
-    }
-    const empty = within(board).getByRole('region', { name: 'Habit C' })
-    expect(await within(empty).findByText('No entries yet.')).toBeTruthy()
-    expect(within(empty).queryByRole('img')).toBeNull()
+    const a = await within(board).findByRole('region', { name: 'Habit A' })
+    expect(await within(a).findByTestId('graph-bars')).toBeTruthy()
+    expect(within(a).getByTestId('graph-bars').querySelectorAll('rect')).toHaveLength(30)
+    expect(within(a).getByTestId('graph-hours')).toBeTruthy()
+    expect(within(a).getByTestId('graph-trend').textContent).toBe('Not yet falling.')
+    expect(within(board).queryByRole('region', { name: 'Habit B' })).toBeNull()
     const compare = await within(board).findByTestId('graph-compare')
     expect(
       [...compare.querySelectorAll('path[data-habit]')].map((p) => p.getAttribute('data-habit')),
     ).toEqual(['Habit A', 'Habit B', 'Habit C'])
 
+    // A row's click picks its habit and opens its card, with no Graphs button in it.
+    await userEvent.click(row('Habit B'))
+    const b = await within(board).findByRole('region', { name: 'Habit B' })
+    expect(await within(b).findByTestId('graph-bars')).toBeTruthy()
+    expect(within(board).queryByRole('region', { name: 'Habit A' })).toBeNull()
+    expect(row('Habit B').getAttribute('aria-current')).toBe('true')
+    expect(screen.getByRole('button', { name: 'I want one' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Graphs for Habit B' })).toBeNull()
+
+    // A habit with no entries says so, and draws no chart.
+    await userEvent.click(row('Habit C'))
+    const empty = await within(board).findByRole('region', { name: 'Habit C' })
+    expect(await within(empty).findByText('No entries yet.')).toBeTruthy()
+    expect(within(empty).queryByRole('img')).toBeNull()
+
+    // One switch changes the picked habit's panel and the comparison.
+    await userEvent.click(row('Habit B'))
     await userEvent.click(within(board).getByRole('button', { name: '90 days' }))
-    const a = within(board).getByRole('region', { name: 'Habit A' })
-    await within(a).findByRole('img', { name: /over the last 90 days/ })
+    const picked = within(board).getByRole('region', { name: 'Habit B' })
+    await within(picked).findByRole('img', { name: /over the last 90 days/ })
     await within(board).findByRole('img', { name: /average over the last 90 days/ })
+    expect(within(picked).getByTestId('graph-bars').querySelectorAll('rect')).toHaveLength(90)
     for (const habit of ['aaaa0001', 'bbbb0002', 'cccc0003']) {
       expect(asked.filter((q) => q.habit === habit).map((q) => q.days)).toEqual(
         expect.arrayContaining([30, 90]),
       )
-    }
-    const b = within(board).getByRole('region', { name: 'Habit B' })
-    await within(b).findByRole('img', { name: /over the last 90 days/ })
-    for (const panel of [a, b]) {
-      expect(within(panel).getByTestId('graph-bars').querySelectorAll('rect')).toHaveLength(90)
     }
   })
 })

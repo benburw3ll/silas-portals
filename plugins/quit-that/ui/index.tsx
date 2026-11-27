@@ -6,7 +6,9 @@
 // one" or "I'll wait", with an undo for a while. The gear edits a habit: name, Telegram aliases,
 // plan, the waking day pacing spreads uses across, benefits, the fresh AI switch, and archiving.
 // The last row adds a habit, and has Claude draft its benefits. The header's chip and the compact line show the longest
-// streak of days at or under the limit.
+// streak of days at or under the limit. In the grown console (ADR-0069, #1303) the picked habit's
+// graphs stand open beside the rows (./board.tsx), the first habit picked to start; a row's click
+// picks it as well as opening its card, so neither "Graphs" control shows there.
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
@@ -288,6 +290,21 @@ const countCol: CSSProperties = {
   flexDirection: 'column',
   alignItems: 'flex-end',
 }
+/** The picked row in the grown console: a lighter surface and the selection's edge. */
+const pickedRow: CSSProperties = {
+  background: 'var(--wb-control-bg)',
+  boxShadow: 'inset 2px 0 0 var(--wb-tone-info)',
+}
+
+// The grown console's two columns, the rows on the left and the graphs on the right, as Meals
+// lays out its own (plugins/meal): each at least COLUMN wide, so a console grown less than two of
+// them wraps to one, the rows first.
+const COLUMN = 320
+const columns: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'start' }
+const column = (share: number): CSSProperties => ({
+  flex: `${String(share)} 1 0`,
+  minWidth: COLUMN,
+})
 
 export default function Widget() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
@@ -296,6 +313,7 @@ export default function Widget() {
   const [adding, setAdding] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
+  const [picked, setPicked] = useState<string | null>(null)
   const data = query.data
   const rows = data?.habits ?? []
   const streak = Math.max(0, ...rows.map((r) => r.status.streakDays))
@@ -311,9 +329,10 @@ export default function Widget() {
           tone: streak > 0 ? 'good' : 'neutral',
         }
   const daysOf = (id: string) => days.data?.habits.find((h) => h.habitId === id)?.days ?? []
-  // On the portal's page (#469) the body is the graphs board; in the ring a "Graphs" control asks
-  // the focus view for that page, and is left out where there is none (window mode).
+  // In the pane a "Graphs" control grows the console (#469), and is left out where the frame
+  // offers no way to (window mode); grown, the picked habit's graphs are already open.
   const { page, popOut } = useWidgetPage()
+  const pick = rows.find((r) => r.habit.id === picked) ?? rows[0]
   return (
     <WidgetFrame
       family="glass"
@@ -345,83 +364,90 @@ export default function Widget() {
       }
     >
       {query.error !== null && <p role="alert">{query.error.message}</p>}
-      {page && (
-        <Board
-          habits={data === undefined && query.error === null ? null : rows.map((r) => r.habit)}
-        />
-      )}
-      {/* The ring's rows stay mounted while the page shows, so an open check-in, its undo or
-          unsaved settings survive a trip to the page and back. */}
-      <div hidden={page}>
-        {popOut !== undefined && (
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
-            <Button aria-label="Graphs for every habit" onClick={popOut}>
-              Graphs
-            </Button>
-          </div>
-        )}
-        {data?.habits.length === 0 && !adding && (
-          <Card>
-            <p style={{ margin: 0 }}>
-              Add something you want to quit or cut down on with <b>Add a habit</b>. Then check in
-              here, or send its name to the bot, before each one.
-            </p>
-          </Card>
-        )}
-        {(data !== undefined || query.error !== null) && (
-          <ul aria-label="Habits" style={list}>
-            {rows.map((r, i) => (
-              <li
-                key={r.habit.id}
-                style={i === 0 ? undefined : { borderTop: '1px solid var(--wb-card-border)' }}
-              >
-                <HabitRow
-                  data={r}
-                  days={daysOf(r.habit.id)}
-                  open={open === r.habit.id}
-                  onToggle={() => {
-                    setOpen((o) => (o === r.habit.id ? null : r.habit.id))
-                    setOpened((ids) => new Set([...ids, r.habit.id]))
-                  }}
-                />
-                {/* A card stays mounted once opened, so a check-in, its undo or unsaved
+      {/* One tree in both places, so an open check-in, its undo or unsaved settings survive
+          growing the console and shrinking it back: grown, the rows take the left column. */}
+      <div data-testid="quit-that-body" style={page ? columns : undefined}>
+        <div style={page ? column(4) : undefined}>
+          {popOut !== undefined && !page && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
+              <Button aria-label="Graphs for every habit" onClick={popOut}>
+                Graphs
+              </Button>
+            </div>
+          )}
+          {data?.habits.length === 0 && !adding && (
+            <Card>
+              <p style={{ margin: 0 }}>
+                Add something you want to quit or cut down on with <b>Add a habit</b>. Then check in
+                here, or send its name to the bot, before each one.
+              </p>
+            </Card>
+          )}
+          {(data !== undefined || query.error !== null) && (
+            <ul aria-label="Habits" style={list}>
+              {rows.map((r, i) => (
+                <li
+                  key={r.habit.id}
+                  style={i === 0 ? undefined : { borderTop: '1px solid var(--wb-card-border)' }}
+                >
+                  <HabitRow
+                    data={r}
+                    days={daysOf(r.habit.id)}
+                    open={open === r.habit.id}
+                    picked={page && pick?.habit.id === r.habit.id}
+                    onToggle={() => {
+                      setOpen((o) => (o === r.habit.id ? null : r.habit.id))
+                      setOpened((ids) => new Set([...ids, r.habit.id]))
+                      setPicked(r.habit.id)
+                    }}
+                  />
+                  {/* A card stays mounted once opened, so a check-in, its undo or unsaved
                   settings survive opening another row; only the open one shows. */}
-                {opened.has(r.habit.id) && (
-                  <div hidden={open !== r.habit.id} style={{ padding: '0 6px 6px' }}>
-                    <HabitCard data={r} />
+                  {opened.has(r.habit.id) && (
+                    <div hidden={open !== r.habit.id} style={{ padding: '0 6px 6px' }}>
+                      <HabitCard data={r} />
+                    </div>
+                  )}
+                </li>
+              ))}
+              <li
+                style={
+                  rows.length === 0 ? undefined : { borderTop: '1px solid var(--wb-card-border)' }
+                }
+              >
+                <button
+                  type="button"
+                  aria-expanded={adding}
+                  style={rowButton}
+                  onClick={() => {
+                    setAdding((a) => !a)
+                  }}
+                >
+                  <span style={tile} aria-hidden>
+                    {adding ? '×' : '+'}
+                  </span>
+                  <span style={nameCol}>{adding ? 'Close the new habit form' : 'Add a habit'}</span>
+                </button>
+                {adding && (
+                  <div style={{ padding: '0 6px 6px' }}>
+                    <AddHabit
+                      onDone={() => {
+                        setAdding(false)
+                      }}
+                    />
                   </div>
                 )}
               </li>
-            ))}
-            <li
-              style={
-                rows.length === 0 ? undefined : { borderTop: '1px solid var(--wb-card-border)' }
-              }
-            >
-              <button
-                type="button"
-                aria-expanded={adding}
-                style={rowButton}
-                onClick={() => {
-                  setAdding((a) => !a)
-                }}
-              >
-                <span style={tile} aria-hidden>
-                  {adding ? '×' : '+'}
-                </span>
-                <span style={nameCol}>{adding ? 'Close the new habit form' : 'Add a habit'}</span>
-              </button>
-              {adding && (
-                <div style={{ padding: '0 6px 6px' }}>
-                  <AddHabit
-                    onDone={() => {
-                      setAdding(false)
-                    }}
-                  />
-                </div>
-              )}
-            </li>
-          </ul>
+            </ul>
+          )}
+        </div>
+        {page && (
+          <div style={column(6)}>
+            <Board
+              habit={pick?.habit ?? null}
+              loading={data === undefined && query.error === null}
+            />
+          </div>
         )}
       </div>
     </WidgetFrame>
@@ -433,11 +459,14 @@ function HabitRow({
   data,
   days,
   open,
+  picked = false,
   onToggle,
 }: {
   data: Row
   days: readonly HistoryDay[]
   open: boolean
+  /** Its graphs stand beside the rows (the grown console). */
+  picked?: boolean
   onToggle: () => void
 }) {
   const { habit, status: s } = data
@@ -446,8 +475,9 @@ function HabitRow({
     <button
       type="button"
       aria-expanded={open}
+      aria-current={picked ? 'true' : undefined}
       aria-label={`${habit.name}: ${perDay(s.total)} today${diff === null ? '' : `, ${diff.label}`}; ${rowLimit(s)}`}
-      style={rowButton}
+      style={picked ? { ...rowButton, ...pickedRow } : rowButton}
       onClick={onToggle}
     >
       <span style={tile} aria-hidden>
@@ -503,6 +533,8 @@ function planMeta(s: StatusData): string {
 function HabitCard({ data }: { data: Row }) {
   const timeZone = useOwner()?.timeZone ?? 'UTC'
   const now = useNow()
+  // Grown, the habit's graphs are open beside the rows: no second way to them here.
+  const { page } = useWidgetPage()
   const [view, setView] = useState<'card' | 'check-in' | 'settings' | 'graphs'>('card')
   const { habit, status: s } = data
   const tone = TONE[s.verdict]
@@ -564,14 +596,16 @@ function HabitCard({ data }: { data: Row }) {
           >
             I want one
           </Button>
-          <Button
-            aria-label={`Graphs for ${habit.name}`}
-            onClick={() => {
-              setView('graphs')
-            }}
-          >
-            Graphs
-          </Button>
+          {!page && (
+            <Button
+              aria-label={`Graphs for ${habit.name}`}
+              onClick={() => {
+                setView('graphs')
+              }}
+            >
+              Graphs
+            </Button>
+          )}
           <Button
             aria-label={`Settings for ${habit.name}`}
             onClick={() => {
