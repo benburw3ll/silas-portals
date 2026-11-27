@@ -3,9 +3,17 @@
 // lands or the move fails and the card goes back. Keys and drops all plan here, so they call the
 // same two actions the same way. The Done lane gives and takes nothing (a milestone gets there by
 // closing), the findings card stays first in its lane, and the cards with no lane only move among
-// themselves or into a lane.
+// themselves or into a lane. The two deletes (#1309) plan here too: what leaves the board at once,
+// and comes back when GitHub refuses.
 import type { z } from 'zod'
-import type { BoardCard, BoardIssue, moveCard, moveIssue } from '../contract.ts'
+import type {
+  BoardCard,
+  BoardIssue,
+  deleteIssue,
+  deleteMilestone,
+  moveCard,
+  moveIssue,
+} from '../contract.ts'
 
 /** The board's columns, as board.tsx makes them. */
 export interface LaneGroup {
@@ -197,4 +205,41 @@ export function issueToMilestone(
 ): IssuePlan | null {
   if (milestone === current || !open.some((i) => i.number === issue)) return null
   return { input: { repo, issue, milestone }, issues: open.filter((i) => i.number !== issue) }
+}
+
+/** Delete issue (#1309): the action's input, and the open issues without it, as they show at once. */
+export interface IssueDrop {
+  input: z.input<(typeof deleteIssue)['input']>
+  issues: BoardIssue[]
+}
+
+/** An open issue out of its milestone's list: what Delete issue's Yes shows at once. */
+export function dropIssue(
+  repo: string,
+  open: readonly BoardIssue[],
+  issue: number,
+): IssueDrop | null {
+  if (!open.some((i) => i.number === issue)) return null
+  return { input: { repo, issue }, issues: open.filter((i) => i.number !== issue) }
+}
+
+/** Delete milestone (#1309): the action's input, and the board's cards without it. */
+export interface CardDrop {
+  input: z.input<(typeof deleteMilestone)['input']>
+  cards: BoardCard[]
+}
+
+/**
+ * A milestone's card off the board: what Delete milestone's Yes shows at once. Never the findings
+ * card, which has no milestone, nor a card in Done.
+ */
+export function dropCard(
+  repo: string,
+  cards: readonly BoardCard[],
+  groups: readonly LaneGroup[],
+  card: number,
+): CardDrop | null {
+  const gone = cards.find((c) => c.number === card)
+  if (gone === undefined || !movable(groups, gone)) return null
+  return { input: { repo, card }, cards: cards.filter((c) => c.number !== card) }
 }

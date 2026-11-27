@@ -263,7 +263,7 @@ describe("GitHub's body with long titles and names (#1271)", () => {
       const issue = await screen.findByRole('button', { name: `#1300 ${LONG}` })
       fireEvent.click(issue)
       fireEvent.click(screen.getByRole('button', { name: /^Closed/ }))
-      await screen.findByText(MIXED, { selector: '[data-closed-issue] span' })
+      await screen.findByText(MIXED, { selector: '[data-closed-issue] a' })
       expectEveryLongLineFits(body)
       // A repo's tab is cut at a most, its whole name on hover.
       const tab = screen.getByRole('tab', { name: `${LONGEST}, waits on you` })

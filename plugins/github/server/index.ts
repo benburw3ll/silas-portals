@@ -9,6 +9,9 @@ import {
   boards,
   boardsUpdated,
   checksFailed,
+  deleteIssue,
+  deleteMilestone,
+  issueSummaries,
   moveCard,
   moveIssue,
   pullMerged,
@@ -17,12 +20,14 @@ import {
   runnersChanged,
   setSettings,
   status,
+  summarizeIssues,
   updated,
   type Snapshot,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { TOKEN_SECRET, type Fetch } from './api.ts'
 import { boardTerms, readBoard, readBoards, readBoardsNow } from './boards.ts'
+import { runIssueDelete, runMilestoneDelete } from './deletes.ts'
 import { dailyLine, githubStatus, glance, SETUP_STEP } from './knows.ts'
 import { look } from './look.ts'
 import {
@@ -41,6 +46,7 @@ import {
   saveSettings,
   type Stored,
 } from './store.ts'
+import { readSummaries, summarizeCard } from './summaries.ts'
 
 /** Below this many calls left this hour, the poll looks only every PACED_MS. */
 const FEW_CALLS = 300
@@ -183,6 +189,28 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
         },
         { describe: describeIssueMove },
       ),
+
+      // The deletes (#1309, ADR-0072): the owner's press in the body alone.
+      implement(deleteIssue, async (input, ctx) => {
+        await needToken(ctx)
+        return await runIssueDelete(ctx, http, input)
+      }),
+
+      implement(deleteMilestone, async (input, ctx) => {
+        await needToken(ctx)
+        return await runMilestoneDelete(ctx, http, input)
+      }),
+
+      // The issues' summaries (#1308): the panel's alone. Only the owner's press asks AI.
+      implement(issueSummaries, async (input, ctx) => {
+        await needToken(ctx)
+        return await readSummaries(ctx, input)
+      }),
+
+      implement(summarizeIssues, async (input, ctx) => {
+        await needToken(ctx)
+        return await summarizeCard(ctx, http, input)
+      }),
     ],
     events: [updated, checksFailed, pullMerged, runnersChanged, boardsUpdated],
     jobs: [

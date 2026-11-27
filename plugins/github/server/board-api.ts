@@ -2,9 +2,10 @@
 // and items, a repository's open milestones and a card's sub-issues. Every path is built here
 // from names checked first; from a `Link` header only the `after` cursor is taken. Each answer is
 // cut down to what the board reads before it is cached: a card's body is read for its marker and
-// dropped, and no other body is kept.
+// dropped, and no other body is kept. An issue's body is read only for a summary the owner asked
+// for (issueTextsOf), cut, and never cached.
 import { z } from 'zod'
-import { RepoName, TITLE_CHARS } from '../contract.ts'
+import { RepoName, SUMMARY_BODY_CHARS, TITLE_CHARS } from '../contract.ts'
 import { cut, GitHubError, iso, type GitHubClient } from './api.ts'
 
 /** A GitHub login as it may sit in a path. */
@@ -106,6 +107,7 @@ const RawContent = z.looseObject({
   number: z.int().min(1),
   title: z.string(),
   state: z.string(),
+  state_reason: z.string().nullish(),
   body: z.string().nullish(),
   milestone: z.looseObject({ number: z.int().min(1) }).nullish(),
   sub_issues_summary: z.looseObject({ total: z.int().min(0), completed: z.int().min(0) }).nullish(),
@@ -138,6 +140,17 @@ function issueOf(raw: unknown): { item: RawItem; content: RawContent; repo: stri
   if (!RepoName.safeParse(named).success) return null
   return { item: item.data, content: content.data, repo: named }
 }
+
+/**
+ * Closed as not planned: what the board's deletes leave (ADR-0072), so the board reads it as
+ * gone, a card off the board and an issue off its card.
+ */
+const dropped = (i: { state: string; state_reason?: string | null | undefined }): boolean =>
+  i.state === 'closed' && i.state_reason === 'not_planned'
+
+/** Whether GitHub's `repository_url` names `repo`: a card's sub-issue may be another's. */
+export const inRepo = (url: string | null, repo: string): boolean =>
+  url?.toLowerCase().endsWith(`/repos/${repo}`.toLowerCase()) === true
 
 /** The option an item's single-select value names, by id or by name; null when unset. */
 function optionOf(value: unknown, field: StoredField): string | null {
@@ -218,7 +231,7 @@ export async function cardPageOf(
       for (const one of list) {
         const found = issueOf(one)
         const marker = MARKER.exec((found?.content.body ?? '').trimStart())?.[1]
-        if (found === null || marker === undefined) continue
+        if (found === null || marker === undefined || dropped(found.content)) continue
         const value = found.item.fields?.find((f) => f.id === lane?.id)?.value
         const summary = found.content.sub_issues_summary
         cards.push({
@@ -299,6 +312,8 @@ export async function milestonesOf(client: GitHubClient, repo: string) {
   )
 }
 
+// `bug` and `updatedAt` are required: a body cached before them can't be read back, so it is
+// asked for again in full (api.ts), and the next read of a card has both.
 export const StoredSubIssue = z.object({
   id: z.int(),
   number: z.int(),
@@ -306,31 +321,171 @@ export const StoredSubIssue = z.object({
   open: z.boolean(),
   openedAt: z.string(),
   milestone: z.int().nullable(),
+  /** Whether it carries the `bug` label (#1307). */
+  bug: z.boolean(),
+  /** GitHub's own stamp of its last change. */
+  updatedAt: z.string(),
 })
 export type StoredSubIssue = z.infer<typeof StoredSubIssue>
-const RawSubIssue = z
-  .looseObject({
-    id: z.int().min(1),
-    number: z.int().min(1),
-    title: z.string(),
-    state: z.string(),
-    created_at: z.string(),
-    milestone: z.looseObject({ number: z.int().min(1) }).nullish(),
-  })
-  .transform((i): StoredSubIssue => ({
-    id: i.id,
-    number: i.number,
-    title: cut(i.title, TITLE_CHARS),
-    open: i.state === 'open',
-    openedAt: iso(i.created_at),
-    milestone: i.milestone?.number ?? null,
-  }))
+/** A label as GitHub lists it on an issue: an object with its name, or the bare name. */
+const RawLabel = z.union([z.string(), z.looseObject({ name: z.string().nullish() })])
+const BUG = 'bug'
+const RawSubIssueFields = z.looseObject({
+  id: z.int().min(1),
+  number: z.int().min(1),
+  title: z.string(),
+  state: z.string(),
+  state_reason: z.string().nullish(),
+  created_at: z.string(),
+  updated_at: z.string().nullish(),
+  labels: z.array(RawLabel).nullish(),
+  milestone: z.looseObject({ number: z.int().min(1) }).nullish(),
+})
+type RawSubIssueFields = z.infer<typeof RawSubIssueFields>
+const storedSubIssue = (i: RawSubIssueFields): StoredSubIssue => ({
+  id: i.id,
+  number: i.number,
+  title: cut(i.title, TITLE_CHARS),
+  open: i.state === 'open',
+  openedAt: iso(i.created_at),
+  milestone: i.milestone?.number ?? null,
+  bug: (i.labels ?? []).some(
+    (l) => (typeof l === 'string' ? l : (l.name ?? '')).toLowerCase() === BUG,
+  ),
+  updatedAt: iso(i.updated_at ?? i.created_at),
+})
 
 /** The path of a card's sub-issues: the cache key the board read keeps for each card it read. */
 export const subIssuesPath = (repo: string, card: number): string =>
   `/repos/${repoPath(repo)}/issues/${n(card)}/sub_issues?per_page=100`
 
-/** A card's issues in the card's order (one page of 100). */
+/** A card's issues in the card's order (one page of 100), those closed as not planned left out. */
 export async function subIssuesOf(client: GitHubClient, repo: string, card: number) {
-  return await client.read(subIssuesPath(repo, card), z.array(RawSubIssue), z.array(StoredSubIssue))
+  return await client.read(
+    subIssuesPath(repo, card),
+    z
+      .array(RawSubIssueFields)
+      .transform((list) => list.filter((i) => !dropped(i)).map(storedSubIssue)),
+    z.array(StoredSubIssue),
+  )
+}
+
+/**
+ * A card's issue with where it lives: a sub-issue may be another repository's, which
+ * `repositoryUrl` (GitHub's `repository_url`, null when it sent none) says. What a delete checks.
+ */
+export const IssueAt = StoredSubIssue.extend({
+  repositoryUrl: z.string().nullable(),
+  /** Why a closed issue closed ("not_planned", "completed"); null while open or unsaid. */
+  stateReason: z.string().nullable(),
+})
+export type IssueAt = z.infer<typeof IssueAt>
+const RawIssueAtFields = RawSubIssueFields.extend({ repository_url: z.string().nullish() })
+const issueAt = (i: z.infer<typeof RawIssueAtFields>): IssueAt => ({
+  ...storedSubIssue(i),
+  repositoryUrl: i.repository_url ?? null,
+  stateReason: i.state_reason ?? null,
+})
+
+/** A card's issues with where each lives, closed ones too (one page of 100): never cached. */
+export async function issuesAtOf(client: GitHubClient, repo: string, card: number) {
+  return await client.read(
+    subIssuesPath(repo, card),
+    z.array(RawIssueAtFields.transform(issueAt)),
+    z.array(IssueAt),
+  )
+}
+
+/** One issue of a repository by its number, with where it lives: never cached; null on a 404. */
+export async function issueAtOf(
+  client: GitHubClient,
+  repo: string,
+  number: number,
+): Promise<IssueAt | null> {
+  try {
+    return await client.read(
+      `/repos/${repoPath(repo)}/issues/${n(number)}`,
+      RawIssueAtFields.transform(issueAt),
+      IssueAt,
+    )
+  } catch (err) {
+    if (err instanceof GitHubError && err.status === 404) return null
+    throw err
+  }
+}
+
+/** A card's issue with its body cut to SUMMARY_BODY_CHARS: what a summary is written from. */
+export const IssueText = IssueAt.extend({ body: z.string() })
+export type IssueText = z.infer<typeof IssueText>
+const RawIssueText = RawIssueAtFields.extend({ body: z.string().nullish() }).transform(
+  (i): IssueText => ({ ...issueAt(i), body: cut(i.body ?? '', SUMMARY_BODY_CHARS) }),
+)
+
+/**
+ * A card's issues with their bodies, in the card's order (one page of 100): the read behind a
+ * summary the owner asked for. The caller's client holds no cache and nothing it got is stored,
+ * so GitHub answers in full and no body is kept.
+ */
+export async function issueTextsOf(client: GitHubClient, repo: string, card: number) {
+  return await client.read(subIssuesPath(repo, card), z.array(RawIssueText), z.array(IssueText))
+}
+
+// --- A milestone, for its delete ------------------------------------------------------------
+
+/** Whether a repository's milestone is there: GitHub answers 404 once it is deleted. */
+export async function milestoneThere(
+  client: GitHubClient,
+  repo: string,
+  milestone: number,
+): Promise<boolean> {
+  const One = z.object({ number: z.int() })
+  try {
+    await client.read(
+      `/repos/${repoPath(repo)}/milestones/${n(milestone)}`,
+      z.looseObject({ number: z.int() }).transform((m) => ({ number: m.number })),
+      One,
+    )
+    return true
+  } catch (err) {
+    if (err instanceof GitHubError && err.status === 404) return false
+    throw err
+  }
+}
+
+/** The most of a milestone's open issues one delete reads, and so closes, at a press. */
+export const MILESTONE_PAGE = 100
+
+/** One of a milestone's open issues, as its delete reads it. */
+export const MilestoneIssue = z.object({
+  number: z.int(),
+  open: z.boolean(),
+  milestone: z.int().nullable(),
+  repositoryUrl: z.string().nullable(),
+  /** A pull request: GitHub lists those among a repository's issues. Never closed here. */
+  pull: z.boolean(),
+})
+export type MilestoneIssue = z.infer<typeof MilestoneIssue>
+const RawMilestoneIssue = z
+  .looseObject({
+    number: z.int().min(1),
+    state: z.string(),
+    milestone: z.looseObject({ number: z.int().min(1) }).nullish(),
+    repository_url: z.string().nullish(),
+    pull_request: z.unknown().optional(),
+  })
+  .transform((i): MilestoneIssue => ({
+    number: i.number,
+    open: i.state === 'open',
+    milestone: i.milestone?.number ?? null,
+    repositoryUrl: i.repository_url ?? null,
+    pull: i.pull_request !== undefined && i.pull_request !== null,
+  }))
+
+/** A milestone's open issues, by its number (one page of MILESTONE_PAGE): never cached. */
+export async function openIssuesOf(client: GitHubClient, repo: string, milestone: number) {
+  return await client.read(
+    `/repos/${repoPath(repo)}/issues?milestone=${n(milestone)}&state=open&per_page=${String(MILESTONE_PAGE)}`,
+    z.array(RawMilestoneIssue),
+    z.array(MilestoneIssue),
+  )
 }

@@ -1,5 +1,8 @@
-// The portal's only writes to GitHub (ADR-0067 decision 2): a card's lane, a card's place, an
-// issue's milestone and an issue's place under its card, by kind, and nothing else. No caller
+// The portal's only writes to GitHub (ADR-0067 decision 2, ADR-0072 decision 1): a card's lane, a
+// card's place, an issue's milestone and an issue's place under its card; and for the deletes, an
+// issue closed as not planned with its milestone cleared, an issue taken off its card, an issue
+// closed as not planned alone, and a milestone deleted. By kind, and nothing else: no issue is
+// deleted for good. No caller
 // hands this file a path, a method or a query: it builds each request itself from ids it checks
 // first, never follows a redirect, and sends the one constant document for a card's place.
 // No other file of the portal's server names a write method (test/write-surface.test.ts).
@@ -45,6 +48,14 @@ export type Write =
       issue: number
       place: { after: number } | { before: number }
     }
+  /** Delete issue: closed as not planned, its milestone cleared (ADR-0072). */
+  | { kind: 'issue-close'; repo: string; issue: number }
+  /** Delete issue's second step: off its card, by the card's number and the issue's REST id. */
+  | { kind: 'issue-unlink'; repo: string; card: number; issue: number }
+  /** Closed as not planned alone: a deleted milestone's open issue, and its card's own issue. */
+  | { kind: 'issue-drop'; repo: string; issue: number }
+  /** A milestone deleted for good, by its number. */
+  | { kind: 'milestone-delete'; repo: string; milestone: number }
 
 const wrong = () => new GitHubError('A move named something that looked wrong.')
 const num = (v: number): number => {
@@ -64,8 +75,12 @@ const repo = (v: string): string => {
   return v
 }
 
-/** The request for one write, from checked ids only. */
-function requestOf(w: Write): { method: 'PATCH' | 'POST'; path: string; body: object } {
+/** The request for one write, from checked ids only; a delete has no body. */
+function requestOf(w: Write): {
+  method: 'PATCH' | 'POST' | 'DELETE'
+  path: string
+  body: object | null
+} {
   switch (w.kind) {
     case 'card-lane':
       return {
@@ -103,6 +118,30 @@ function requestOf(w: Write): { method: 'PATCH' | 'POST'; path: string; body: ob
             : { before_id: num(w.place.before) }),
         },
       }
+    case 'issue-close':
+      return {
+        method: 'PATCH',
+        path: `/repos/${repo(w.repo)}/issues/${String(num(w.issue))}`,
+        body: { state: 'closed', state_reason: 'not_planned', milestone: null },
+      }
+    case 'issue-unlink':
+      return {
+        method: 'DELETE',
+        path: `/repos/${repo(w.repo)}/issues/${String(num(w.card))}/sub_issue`,
+        body: { sub_issue_id: num(w.issue) },
+      }
+    case 'issue-drop':
+      return {
+        method: 'PATCH',
+        path: `/repos/${repo(w.repo)}/issues/${String(num(w.issue))}`,
+        body: { state: 'closed', state_reason: 'not_planned' },
+      }
+    case 'milestone-delete':
+      return {
+        method: 'DELETE',
+        path: `/repos/${repo(w.repo)}/milestones/${String(num(w.milestone))}`,
+        body: null,
+      }
   }
 }
 
@@ -115,6 +154,10 @@ function refusal(status: number): string {
   if (status === 422) return "GitHub didn't take this change."
   return `GitHub answered ${String(status)}.`
 }
+
+/** Whether a write failed because GitHub didn't let the token make it (403, not a spent limit). */
+export const forbidden = (err: unknown): boolean =>
+  err instanceof GitHubError && err.status === 403 && err.message === refusal(403)
 
 /** GitHub's answer to the place document: a failure comes back as 200 with `errors`. */
 const Placed = z.looseObject({
@@ -137,8 +180,11 @@ export async function write(
   try {
     res = await http(`${API}${req.path}`, {
       method: req.method,
-      headers: { ...apiHeaders(token), 'content-type': 'application/json' },
-      body: JSON.stringify(req.body),
+      headers:
+        req.body === null
+          ? apiHeaders(token)
+          : { ...apiHeaders(token), 'content-type': 'application/json' },
+      ...(req.body === null ? {} : { body: JSON.stringify(req.body) }),
       redirect: 'error',
       signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(CALL_MS)]),
     })

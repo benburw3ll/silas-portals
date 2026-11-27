@@ -49,7 +49,7 @@ import {
   type StoredWaiting,
 } from './board-api.ts'
 import { eachLimited } from './look.ts'
-import { boardCards, boardIssues, boards as boardsTable, etags } from './schema.ts'
+import { boardCards, boardIssues, boards as boardsTable, etags, summaries } from './schema.ts'
 import {
   boardAccess,
   emptyView,
@@ -250,6 +250,8 @@ export async function readBoard(
       open: i.open,
       openedAt: i.openedAt,
       waitsOnOwner: waiting.has(i.number),
+      bug: i.bug,
+      updatedAt: i.updatedAt,
     })),
     openIssues: full ? Math.max(open.length, card.total - card.closed) : open.length,
     closedIssues: full ? Math.max(closed.length, card.closed) : closed.length,
@@ -620,6 +622,8 @@ async function readAll(ctx: PluginContext, http: Fetch): Promise<void> {
         return mine.length === 0 ? [] : [ctx.db.insert(boardCards).values(mine)]
       }),
       ctx.db.delete(boardIssues).where(notInArray(boardIssues.repo, allRepos)),
+      // A repository's issue summaries go with its board (#1308).
+      ctx.db.delete(summaries).where(notInArray(summaries.repo, allRepos)),
       ...rows.map((b) =>
         ctx.db.delete(boardIssues).where(
           and(

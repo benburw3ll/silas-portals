@@ -277,6 +277,13 @@ export const BoardIssue = z.object({
   open: z.boolean(),
   openedAt: z.iso.datetime(),
   waitsOnOwner: z.boolean(),
+  /** Whether it carries the `bug` label (#1307). Left out by a read from before the field. */
+  bug: z.boolean().optional(),
+  /**
+   * When it last changed on GitHub (#1308): what a kept summary is compared with, to say it was
+   * written before the issue's last change. Left out by a read from before the field.
+   */
+  updatedAt: z.iso.datetime().optional(),
 })
 export type BoardIssue = z.infer<typeof BoardIssue>
 
@@ -434,6 +441,170 @@ export const moveIssue = defineAction({
       ),
   }),
   output: Moved,
+})
+
+// ---------------------------------------------------------------------------------------------
+// The board's deletes (#1309, ADR-0072): an issue closed as not planned, or a whole milestone
+// gone. The owner's press in the body alone, after its "Are you sure?": never Silas (not tools,
+// and refused when called), an automation, another portal or a job. Nothing is deleted for good
+// but a milestone, and the portal edits no file of a repository.
+
+/** What Delete issue did: the issue closed as not planned, out of its milestone and off its card. */
+export const IssueDeleted = z.object({
+  /** Issues this press closed as not planned: 1, or 0 for a press that only finished the rest. */
+  closed: z.int().min(0).max(1),
+  /**
+   * What happened, in one plain line ("#14 is closed as not planned, out of O2 and off its
+   * card."); when GitHub refused the second step, what is left and how to finish it.
+   */
+  line: z.string().max(300),
+  /**
+   * Whether it is still under its card on GitHub, so the card still counts it: GitHub refused
+   * taking it off. A second press on it finishes, or the owner takes it off the card on GitHub.
+   */
+  onCard: z.boolean().optional(),
+})
+export type IssueDeleted = z.infer<typeof IssueDeleted>
+
+/**
+ * What Delete milestone did, and how far it got: its steps run in order (its open issues closed
+ * as not planned, the milestone deleted, the card's own issue closed as not planned) and stop at
+ * the first GitHub refuses. A second press does only what is left.
+ */
+export const MilestoneDeleted = z.object({
+  /** The milestone's open issues this press closed as not planned. */
+  closed: z.int().min(0),
+  /** Its open issues still open after this press: those a stop left. */
+  open: z.int().min(0),
+  /** Whether the milestone is gone from GitHub now, by this press or an earlier one. */
+  milestoneGone: z.boolean(),
+  /** Whether the card's own issue is closed now, so the card is off the board. */
+  cardClosed: z.boolean(),
+  /** Every step done. False when GitHub refused one: `line` says how far it got and why. */
+  finished: z.boolean(),
+  line: z.string().max(300),
+})
+export type MilestoneDeleted = z.infer<typeof MilestoneDeleted>
+
+export const deleteIssue = defineAction({
+  name: 'github.deleteIssue',
+  label: 'Delete an issue',
+  description:
+    "Closes one open issue of a repository's board as not planned, clears its milestone and takes it off its milestone's card, on GitHub; it can be reopened and put back there. Only the owner's press in the board's issues panel, after its Are you sure?: never Silas, an automation, another portal or a job.",
+  outside: true,
+  // The owner's press alone (ADR-0072 decision 2).
+  automatable: false,
+  mutates: true,
+  risk: 'delete',
+  input: z.object({
+    repo: RepoName.describe('The repository the issue is in, as "<account>/<name>".'),
+    issue: z
+      .int()
+      .min(1)
+      .describe("The issue's number, one the board's issues panel lists under its card."),
+  }),
+  output: IssueDeleted,
+  tool: false,
+})
+
+export const deleteMilestone = defineAction({
+  name: 'github.deleteMilestone',
+  label: 'Delete a milestone',
+  description:
+    "Deletes one milestone of a repository's board on GitHub, for good: closes its open issues as not planned, deletes the milestone, then closes the card's own issue as not planned so the card leaves the board. Its closed issues are not touched. Stops at the first step GitHub refuses and says how far it got; a second press finishes. Only the owner's press in the board, after its Are you sure?: never Silas, an automation, another portal or a job.",
+  outside: true,
+  automatable: false,
+  mutates: true,
+  risk: 'delete',
+  // One call an open issue, then two more.
+  timeoutMs: 120_000,
+  input: z.object({
+    repo: RepoName.describe('The repository whose board the card is on, as "<account>/<name>".'),
+    card: z
+      .int()
+      .min(1)
+      .describe(
+        "The milestone's card: its `number` from the board, not the milestone's. The findings card has no milestone to delete.",
+      ),
+  }),
+  output: MilestoneDeleted,
+  tool: false,
+})
+
+// ---------------------------------------------------------------------------------------------
+// The issues' summaries (#1308): one or two plain sentences an issue, written by AI only when the
+// owner presses Summarize in the board's issues panel, and kept. A summary is model text made
+// from an issue's title and body, which are outside text: it never rides on BoardIssue or
+// github.board, never reaches Silas, GitHub or Telegram, and both actions are the panel's alone.
+
+/** The most issues one AI call sends, the most of each body it sends, and a summary's length. */
+export const SUMMARY_BATCH = 20
+export const SUMMARY_BODY_CHARS = 4_000
+export const SUMMARY_CHARS = 400
+
+/** One kept summary, as plain text on one line. */
+export const IssueSummary = z.object({
+  number: z.int().min(1),
+  summary: z.string().min(1).max(SUMMARY_CHARS),
+  /**
+   * The issue's `updatedAt` when the summary was written: a later `updatedAt` on the board's
+   * issue means the summary was written before its last change.
+   */
+  issueUpdatedAt: z.iso.datetime(),
+})
+export type IssueSummary = z.infer<typeof IssueSummary>
+
+export const issueSummaries = defineAction({
+  name: 'github.issueSummaries',
+  label: 'Show the issues’ summaries',
+  description:
+    "The summaries kept for some of a repository's issues, for the board's issues panel: one or two plain sentences an issue, with the issue's last change when each was written. Reads the portal's table only: no call to GitHub and no AI. The panel calls it.",
+  outside: true,
+  input: z.object({
+    repo: RepoName.describe('The repository the issues are in, as "<account>/<name>".'),
+    numbers: z
+      .array(z.int().min(1))
+      .min(1)
+      .max(MAX_ISSUES)
+      .describe("The issues' numbers, as the panel lists them under a card."),
+  }),
+  output: z.object({
+    /** The kept ones among `numbers`, in their order; an issue with none is left out. */
+    summaries: z.array(IssueSummary).max(MAX_ISSUES),
+  }),
+  tool: false,
+})
+
+export const summarizeIssues = defineAction({
+  name: 'github.summarizeIssues',
+  label: 'Summarize the issues with AI',
+  description:
+    "Writes one or two plain sentences with AI under each open issue of one milestone card that has no summary, or one written before the issue's last change, and keeps them for the board's issues panel. Reads that card's open issues and their text from GitHub; writes nothing to GitHub. Only the owner's press in the panel: never Silas, an automation or a job.",
+  outside: true,
+  // The owner's press alone (#1308): never an automation, a job, a refresh or the panel opening.
+  automatable: false,
+  mutates: true,
+  // Up to three AI calls of 20 issues each, after GitHub's answer.
+  timeoutMs: 120_000,
+  input: z.object({
+    repo: RepoName.describe('The repository whose board the card is on, as "<account>/<name>".'),
+    card: z
+      .int()
+      .min(1)
+      .describe(
+        "The card whose open issues to summarize: its `number` from the board, not the milestone's.",
+      ),
+  }),
+  output: z.object({
+    /** How many issues went to the model: those with no summary, or one from before a change. */
+    asked: z.int().min(0),
+    /**
+     * The summaries this press wrote, in the card's order. An issue the answer left out keeps
+     * the one it had, which github.issueSummaries still gives.
+     */
+    summaries: z.array(IssueSummary).max(MAX_ISSUES),
+  }),
+  tool: false,
 })
 
 /** For the portal's own widget: the whole snapshot after every look. */

@@ -4,11 +4,13 @@
 // declared compact width too; grown at the room it asks for, Pulls sets the repositories side by
 // side, and both span the pane. Board is a column per lane (#1305): in the grown console on a
 // portrait screen (951 px) every lane shows with no sideways scroll, and in the 655 px pane the
-// board scrolls sideways by column; a card's panel lies over the board's right side. The shell
+// board scrolls sideways by column; a card's panel lies over the board's right side, the board
+// area's full height (#1307), the board's cards in each state's colour. The shell
 // hears the body's narrowest width (its min-content), so that is what is measured. GitHub is off
 // in the e2e home and needs a token, so the room check (wide.spec.ts) never opens it: its answers
 // are routed in here, synthetic data only, and nothing reaches GitHub or the dev core's GitHub.
-// With SILAS_E2E_SHOTS set, the board is saved there at both widths and with its panel open.
+// The two deletes (#1309) ask in place and send nothing without Yes. With SILAS_E2E_SHOTS set,
+// the board is saved there at both widths, with its panel open, and with each delete's question.
 import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './fixtures.ts'
 
@@ -94,11 +96,14 @@ const card = (number: number, lane: string, over: Record<string, unknown> = {}) 
   dueOn: null,
   ...over,
 })
+// A card in each state (#1307): started, past due, untouched and complete.
 const cards = [
   card(900, 'L1', { code: null, title: 'Findings', milestone: null, closed: 0, total: 4 }),
   card(140, 'L1', { waitsOnOwner: true }),
   card(141, 'L1', { title: BARE, dueOn: ago(48) }),
   card(142, 'L2'),
+  card(143, 'L2', { title: 'Quillet varnish for the zorb', closed: 0, total: 5 }),
+  card(144, 'L2', { title: 'Lintwhistle gadget', closed: 9, total: 9 }),
   card(150, 'L3'),
   card(101, 'L4', { closed: 12 }),
 ]
@@ -114,15 +119,37 @@ const boards = {
   checkedAt: ago(0.1),
   error: null,
 }
+// One waits on the owner, one is a bug, and one is 45 days old; each last changed 12 hours ago.
 const issues = [
   ...Array.from({ length: 6 }, (_, i) => ({
     number: 1300 + i,
     title: i === 2 ? BARE : `${LONG} ${String(i)}`,
     open: true,
-    openedAt: ago(24 * (i + 1)),
+    openedAt: ago(24 * (i === 4 ? 45 : i + 1)),
     waitsOnOwner: i === 1,
+    bug: i === 3,
+    updatedAt: ago(12),
   })),
-  { number: 1200, title: LONG, open: false, openedAt: ago(400), waitsOnOwner: false },
+  { number: 1200, title: LONG, open: false, openedAt: ago(400), waitsOnOwner: false, bug: true },
+]
+// Three kept summaries (#1308): #1301's written before its issue's last change.
+const summaries = [
+  {
+    number: 1300,
+    summary:
+      'The gadget reads each zorb twice and keeps the frobnicator in step; what is left is the wibble check before the owner says so.',
+    issueUpdatedAt: ago(12),
+  },
+  {
+    number: 1301,
+    summary: 'Waits on the owner to pick how the quillet varnish dries.',
+    issueUpdatedAt: ago(48),
+  },
+  {
+    number: 1302,
+    summary: 'The refill code branch lands the family size; nothing is left.',
+    issueUpdatedAt: ago(12),
+  },
 ]
 const view = (input: { repo: string; card?: number }) => ({
   repo: input.repo,
@@ -188,7 +215,12 @@ async function answer(page: Page, token: boolean) {
       await route.fulfill({ status: 503, json: { error: 'not_set_up', message } })
       return
     }
-    const input = (route.request().postDataJSON() ?? {}) as { repo: string; card?: number }
+    const input = (route.request().postDataJSON() ?? {}) as {
+      repo: string
+      card?: number
+      numbers?: number[]
+    }
+    // The summaries' read answers from the kept ones; a press writes nothing here.
     const output =
       name === 'github.status'
         ? status
@@ -196,7 +228,11 @@ async function answer(page: Page, token: boolean) {
           ? boards
           : name === 'github.board'
             ? view(input)
-            : undefined
+            : name === 'github.issueSummaries'
+              ? { summaries: summaries.filter((s) => input.numbers?.includes(s.number) === true) }
+              : name === 'github.summarizeIssues'
+                ? { asked: 0, summaries: [] }
+                : undefined
     await (output === undefined ? route.continue() : route.fulfill({ json: { output } }))
   })
 }
@@ -343,11 +379,11 @@ test("GitHub's board shows every lane side by side in the grown console at 951 p
 }) => {
   await page.setViewportSize(GROWN)
   const where = await openBoard(page, 'grown')
-  await shoot(page, 'github-board-951')
   const folded = await where.evaluate(lanesOf)
   // Every lane opened too: four whole columns, still with no sideways scroll.
   await unfoldAll(where)
   await expect(where.locator('[data-card="150"]')).toBeVisible()
+  await shoot(page, 'github-colour-board')
   const open = await where.evaluate(lanesOf)
   console.log(`GitHub's board at ${String(GROWN.width)} px: ${JSON.stringify({ folded, open })}`)
   for (const [v, fit] of Object.entries({ folded, open })) {
@@ -397,7 +433,7 @@ for (const [place, size] of [
   ['grown', GROWN],
   ['pane', PANE],
 ] as const) {
-  test(`GitHub's card panel lies over the board's right side at ${String(size.width)} px, a column left to drop on`, async ({
+  test(`GitHub's card panel lies over the board's right side at ${String(size.width)} px, its full height, a column left to drop on`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: size.width, height: size.height })
@@ -405,24 +441,42 @@ for (const [place, size] of [
     await where.locator('[data-card="140"]').click()
     const panel = where.getByRole('region', { name: 'Picked milestone' })
     await expect(panel.locator('[data-issue="1300"]')).toBeVisible()
-    // Its slide in is over in well under a second.
+    // A picked row with its tools, and a title pointed at, its ↗ showing.
+    await panel.locator('[data-issue="1301"] button').first().click()
+    await expect(panel.getByRole('group', { name: 'Move the issue' })).toBeVisible()
+    await panel.locator('[data-issue="1300"] [data-issue-title]').hover()
+    await expect(panel.locator('[data-issue="1300"] [data-out]')).toBeVisible()
+    // Its slide in is over in well under a second; the body back at its top for the picture.
     await page.waitForTimeout(400)
-    await shoot(page, place === 'grown' ? 'github-board-panel' : 'github-board-panel-655')
+    await where.evaluate((at) => {
+      at.firstElementChild?.scrollTo({ top: 0 })
+    })
+    await shoot(page, place === 'grown' ? 'github-colour-panel' : 'github-colour-panel-655')
     const sits = await where.evaluate((at) => {
+      const stage = at.querySelector('[data-gh-stage]')?.getBoundingClientRect()
       const row = at.querySelector('[data-gh-lanes]')?.getBoundingClientRect()
       const pane = at.querySelector('[data-pane]')?.getBoundingClientRect()
       const first = at.querySelector('section[data-lane]')?.getBoundingClientRect()
-      if (row === undefined || pane === undefined || first === undefined) return null
+      if (stage === undefined || row === undefined || pane === undefined || first === undefined) {
+        return null
+      }
       return {
         width: Math.round(pane.width),
         right: Math.round(row.right - pane.right),
         clear: Math.round(pane.left - first.right),
+        top: Math.round(pane.top - stage.top),
+        bottom: Math.round(stage.bottom - pane.bottom),
+        taller: Math.round(pane.height - row.height),
       }
     })
     console.log(`GitHub's panel at ${String(size.width)} px: ${JSON.stringify(sits)}`)
     expect(sits?.width).toBeGreaterThanOrEqual(300)
     expect(sits?.width).toBeLessThanOrEqual(421)
     expect(Math.abs(sits?.right ?? 99)).toBeLessThanOrEqual(1)
+    // The board area's full height: from its top to its foot, never shorter than the board.
+    expect(Math.abs(sits?.top ?? 99)).toBeLessThanOrEqual(1)
+    expect(Math.abs(sits?.bottom ?? 99)).toBeLessThanOrEqual(1)
+    expect(sits?.taller).toBeGreaterThanOrEqual(-1)
     // The first column is left whole beside it, to drop on.
     expect(sits?.clear).toBeGreaterThanOrEqual(0)
     // A click on the board outside a card shuts it.
@@ -430,3 +484,65 @@ for (const [place, size] of [
     await expect(panel).toHaveCount(0)
   })
 }
+
+test("GitHub's panel shows each open issue's kept summary under its title, and no AI without the button", async ({
+  page,
+}) => {
+  await page.setViewportSize(GROWN)
+  const presses: string[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/github.summarizeIssues')) presses.push(r.url())
+  })
+  const where = await openBoard(page, 'grown')
+  await where.locator('[data-card="140"]').click()
+  const panel = where.getByRole('region', { name: 'Picked milestone' })
+  await expect(panel.locator('[data-issue="1300"] [data-summary]')).toBeVisible()
+  await expect(panel.locator('[data-issue="1301"] [data-stale]')).toHaveText(
+    'written before its last change',
+  )
+  await expect(panel.locator('[data-issue="1303"] [data-summary]')).toHaveCount(0)
+  // One stale and three missing.
+  await expect(panel.locator('[data-summarize]')).toHaveText('Summarize 4 new')
+  await page.waitForTimeout(400)
+  await shoot(page, 'github-summaries-panel')
+  expect(presses).toEqual([])
+})
+
+test("GitHub's deletes ask in place, a double click lands on No, and nothing goes without Yes", async ({
+  page,
+}) => {
+  await page.setViewportSize(GROWN)
+  const deletes: string[] = []
+  page.on('request', (r) => {
+    if (r.url().includes('/github.delete')) deletes.push(r.url())
+  })
+  const where = await openBoard(page, 'grown')
+  await where.locator('[data-card="140"]').click()
+  const panel = where.getByRole('region', { name: 'Picked milestone' })
+  await panel.locator('[data-issue="1301"] button').first().click()
+  const issue = panel.locator('[data-confirm="issue"] button')
+  // A double click in the real layout: its second press lands on No, in the button's own spot.
+  await panel.getByRole('button', { name: 'Delete issue' }).dblclick()
+  await expect(panel.getByRole('button', { name: 'Delete issue' })).toBeVisible()
+  await expect(issue).toHaveCount(1)
+  await panel.getByRole('button', { name: 'Delete issue' }).click()
+  await expect(panel.getByRole('group', { name: 'Are you sure?' })).toBeVisible()
+  await expect(page.locator(':focus')).toHaveText('No')
+  await page.waitForTimeout(400)
+  await shoot(page, 'github-delete-issue-confirm')
+  // Escape closes the question, not the panel nor the body.
+  await page.keyboard.press('Escape')
+  await expect(panel.getByRole('button', { name: 'Delete issue' })).toBeVisible()
+  await panel.getByRole('button', { name: 'Delete milestone' }).dblclick()
+  await expect(panel.getByRole('button', { name: 'Delete milestone' })).toBeVisible()
+  await panel.getByRole('button', { name: 'Delete milestone' }).click()
+  await expect(
+    panel.getByRole('group', {
+      name: 'Are you sure? This closes its 9 open issues and removes the milestone from GitHub for good.',
+    }),
+  ).toBeVisible()
+  await shoot(page, 'github-delete-milestone-confirm')
+  await panel.getByRole('button', { name: 'No' }).click()
+  await expect(panel.getByRole('button', { name: 'Delete milestone' })).toBeVisible()
+  expect(deletes).toEqual([])
+})

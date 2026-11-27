@@ -2,7 +2,7 @@
 // their fields, items, milestones and sub-issues as GitHub's REST API answers them, and the four
 // writes a move makes (ADR-0067), applied to the world so a re-read sees them.
 // Synthetic data only.
-import { ALPHA, fakeGitHub, harness, LOGIN, world } from './fake-github.ts'
+import { ALPHA, fakeGitHub, harness, LOGIN, world, type FakeAi } from './fake-github.ts'
 
 export const BETA = `${LOGIN}/beta`
 export const GAMMA = `${LOGIN}/gamma`
@@ -19,7 +19,15 @@ export interface FakeIssue {
   body: string | null
   /** Its sub-issues' numbers, in the card's order. */
   subs: number[]
+  /** GitHub's stamp of its last change; DEFAULT_UPDATED when left out. */
+  updatedAt?: string
+  /** Sub-issues of other repositories, after `subs`: GitHub lets a card hold them. */
+  elsewhere?: { repo: string; number: number }[]
+  /** Why a closed issue closed: "completed" when left out. */
+  stateReason?: string
 }
+/** The last-changed stamp of an issue that names none. */
+export const DEFAULT_UPDATED = '2026-03-02T10:00:00Z'
 interface FakeField {
   id: number
   name: string
@@ -169,8 +177,12 @@ export function boardWorld() {
       ],
       [GAMMA]: [],
     } as Record<string, { number: number; title: string; due_on: string | null }[]>,
-    /** A status every write answers with instead of doing it; null does them. */
+    /** A status every write answers with instead of doing it, from the `failAfter`-th write the
+     * world has taken on; null does them. */
     failWrites: null as number | null,
+    failAfter: 0,
+    /** The writes the world has taken. */
+    written: 0,
     /** GraphQL answers 200 with `errors`. */
     graphqlErrors: false,
   }
@@ -191,9 +203,11 @@ function issueJson(w: BoardWorld, i: FakeIssue) {
     number: i.number,
     title: i.title,
     state: i.open ? 'open' : 'closed',
+    state_reason: i.open ? null : (i.stateReason ?? 'completed'),
     html_url: `https://github.com/${i.repo}/issues/${String(i.number)}`,
     body: i.body,
     created_at: '2026-03-01T10:00:00Z',
+    updated_at: i.updatedAt ?? DEFAULT_UPDATED,
     closed_at: i.open ? null : '2026-03-05T10:00:00Z',
     labels: i.labels.map((name) => ({ name })),
     milestone: i.milestone === null ? null : { number: i.milestone, title: 'A made-up milestone' },
@@ -203,6 +217,7 @@ function issueJson(w: BoardWorld, i: FakeIssue) {
       percent_completed: 0,
     },
     repository: { full_name: i.repo, private: true, owner: { login: LOGIN, type: 'User' } },
+    repository_url: `https://api.github.com/repos/${i.repo}`,
   }
 }
 
@@ -294,14 +309,31 @@ function route(path: string, w: BoardWorld): unknown {
   const repo = m?.[1] ?? ''
   const rest = m?.[2] ?? ''
   if (rest === 'milestones') return w.milestones[repo] ?? 404
+  const milestone = /^milestones\/(\d+)$/.exec(rest)
+  if (milestone !== null) {
+    return w.milestones[repo]?.find((x) => x.number === Number(milestone[1])) ?? 404
+  }
+  // A repository's issues by milestone and state, as the deletes read them.
+  if (rest === 'issues') {
+    const wanted = Number(url.searchParams.get('milestone'))
+    const open = url.searchParams.get('state') === 'open'
+    return w.issues
+      .filter((i) => i.repo === repo && i.milestone === wanted && (!open || i.open))
+      .map((i) => issueJson(w, i))
+  }
+  const single = /^issues\/(\d+)$/.exec(rest)
+  if (single !== null) {
+    const found = findIssue(w, repo, Number(single[1]))
+    return found === undefined ? 404 : issueJson(w, found)
+  }
   const sub = /^issues\/(\d+)\/sub_issues$/.exec(rest)
   if (sub !== null) {
     const parent = findIssue(w, repo, Number(sub[1]))
     if (parent === undefined) return 404
-    return parent.subs.flatMap((n) => {
-      const i = findIssue(w, repo, n)
-      return i === undefined ? [] : [issueJson(w, i)]
-    })
+    const elsewhere = (parent.elsewhere ?? []).flatMap((e) => findIssue(w, e.repo, e.number) ?? [])
+    return [...parent.subs.flatMap((n) => findIssue(w, repo, n) ?? []), ...elsewhere].map((i) =>
+      issueJson(w, i),
+    )
   }
   return undefined
 }
@@ -320,10 +352,39 @@ function link(path: string, w: BoardWorld): string | null {
   return `<${next.href}>; rel="next"`
 }
 
-/** The four writes, applied to the world. */
+/** The writes, applied to the world. */
 function write(method: string, path: string, body: unknown, w: BoardWorld): unknown {
-  if (w.failWrites !== null) return w.failWrites
+  if (w.failWrites !== null && w.written >= w.failAfter) return w.failWrites
+  w.written += 1
   const b = (body ?? {}) as Record<string, unknown>
+  // A sub-issue taken off its parent, by the sub-issue's REST id.
+  const unlink = /^\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/sub_issue$/.exec(path)
+  if (method === 'DELETE' && unlink !== null) {
+    const parent = findIssue(w, unlink[1] ?? '', Number(unlink[2]))
+    const child = w.issues.find((i) => i.id === b.sub_issue_id)
+    if (parent === undefined || child === undefined) return 404
+    if (child.repo === parent.repo && parent.subs.includes(child.number)) {
+      parent.subs = parent.subs.filter((n) => n !== child.number)
+    } else if (parent.elsewhere?.some((e) => e.repo === child.repo && e.number === child.number)) {
+      parent.elsewhere = parent.elsewhere.filter(
+        (e) => !(e.repo === child.repo && e.number === child.number),
+      )
+    } else {
+      return 404
+    }
+    return issueJson(w, parent)
+  }
+  const gone = /^\/repos\/([^/]+\/[^/]+)\/milestones\/(\d+)$/.exec(path)
+  if (method === 'DELETE' && gone !== null) {
+    const repo = gone[1] ?? ''
+    const number = Number(gone[2])
+    const list = w.milestones[repo] ?? []
+    if (!list.some((x) => x.number === number)) return 404
+    w.milestones[repo] = list.filter((x) => x.number !== number)
+    // GitHub takes a deleted milestone off its issues.
+    for (const i of w.issues) if (i.repo === repo && i.milestone === number) i.milestone = null
+    return {}
+  }
   if (method === 'POST' && path === '/graphql') {
     if (w.graphqlErrors) return { errors: [{ type: 'FORBIDDEN', message: 'Made-up refusal' }] }
     const v = (b.variables ?? {}) as { p?: string; i?: string; a?: string }
@@ -363,7 +424,11 @@ function write(method: string, path: string, body: unknown, w: BoardWorld): unkn
   if (one !== null) {
     const i = findIssue(w, one[1] ?? '', Number(one[2]))
     if (i === undefined) return 404
-    i.milestone = b.milestone as number
+    if ('milestone' in b) i.milestone = b.milestone as number | null
+    if (b.state === 'closed') {
+      i.open = false
+      i.stateReason = b.state_reason as string
+    }
     return issueJson(w, i)
   }
   return 404
@@ -374,7 +439,7 @@ export function boardFetch(w = boardWorld()) {
   return fakeGitHub(w, { route, link, write })
 }
 
-/** The plugin on the board's fake GitHub, its token able to read boards. */
-export function boardHarness(w = boardWorld()) {
-  return harness(boardFetch(w), w)
+/** The plugin on the board's fake GitHub, its token able to read boards, and the fake ctx.ai. */
+export function boardHarness(w = boardWorld(), ai: FakeAi = {}) {
+  return harness(boardFetch(w), w, ai)
 }

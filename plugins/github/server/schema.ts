@@ -175,10 +175,40 @@ export const boardIssues = sqliteTable(
   ],
 )
 
+/**
+ * A short summary of each issue (#1308), written by AI only when the owner presses Summarize in
+ * the board's issues panel: model text from the issue's title and body, kept as plain text on one
+ * line. Never sent to GitHub, Telegram or Silas. A summary belongs to the issue as it was at
+ * `issue_updated_at`, GitHub's stamp of its last change; a press writes it again once that moves.
+ * A card's closed issues lose theirs at the next press, and a repository's go with its board.
+ */
+export const summaries = sqliteTable(
+  'github_issue_summaries',
+  {
+    /** "<account>/<name>". */
+    repo: text('repo').notNull(),
+    number: integer('number').notNull(),
+    summary: text('summary').notNull(),
+    issueUpdatedAt: text('issue_updated_at').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.repo, t.number] })],
+)
+
 /** Who pressed: the owner in the body, Silas's tool, or anything else (always refused). */
 export const DOORS = ['body', 'silas', 'other'] as const
-/** The four writes (ADR-0067 decision 2). */
-export const WRITE_KINDS = ['card-lane', 'card-place', 'issue-milestone', 'issue-place'] as const
+/** The writes (ADR-0067 decision 2), and the deletes' four (ADR-0072 decision 1). */
+export const WRITE_KINDS = [
+  'card-lane',
+  'card-place',
+  'issue-milestone',
+  'issue-place',
+  'issue-close',
+  'issue-unlink',
+  'issue-drop',
+  'milestone-delete',
+] as const
 export const OUTCOMES = ['done', 'refused', 'failed'] as const
 
 /**

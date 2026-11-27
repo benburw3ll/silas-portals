@@ -183,6 +183,30 @@ describe('the boards', () => {
     expect(moved.line).toBe('#14 now sits in O2.')
   })
 
+  it('says which of a milestone’s issues is a bug, and when each last changed (#1307)', async () => {
+    const w = boardWorld()
+    const alpha = (n: number) => w.issues.find((i) => i.repo === ALPHA && i.number === n)
+    const ten = alpha(10)
+    const eleven = alpha(11)
+    if (ten === undefined || eleven === undefined) throw new Error('fixture')
+    ten.labels = ['area: made-up', 'bug']
+    eleven.updatedAt = '2026-03-09T08:30:00Z'
+    const t = boardHarness(w)
+    await t.job('github.poll')
+
+    const got = await view(t, { repo: ALPHA, milestone: 1 })
+    expect(got.issues.map((i) => [i.number, i.bug, i.updatedAt])).toEqual([
+      [10, true, '2026-03-02T10:00:00.000Z'],
+      [11, false, '2026-03-09T08:30:00.000Z'],
+      [12, false, '2026-03-02T10:00:00.000Z'],
+    ])
+
+    // The label taken off on GitHub, the next read says so.
+    ten.labels = ['area: made-up']
+    const again = await view(t, { repo: ALPHA, milestone: 1 })
+    expect(again.issues.find((i) => i.number === 10)?.bug).toBe(false)
+  })
+
   it('keeps a board word that a settings change leaves out', async () => {
     const t = boardHarness()
     await t.job('github.poll')
