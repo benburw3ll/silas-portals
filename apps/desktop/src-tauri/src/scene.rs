@@ -2201,7 +2201,7 @@ fn bar_allowed(scene_has_foreground: bool, idle_ms: Option<u64>) -> Result<(), S
 pub fn show_bar(app: &AppHandle) -> Result<(), String> {
     bar_allowed(
         has_foreground(app.get_webview_window(SCENE)),
-        win::activity::idle_millis(),
+        win::idle::idle_millis(),
     )?;
     bar::focus(app)
 }

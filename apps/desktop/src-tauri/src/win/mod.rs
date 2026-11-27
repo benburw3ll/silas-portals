@@ -1,8 +1,8 @@
 // The Win32 parts of the shell. Window handles cross threads as isize, because HWND is a raw
 // pointer (not Send).
-pub mod activity;
 pub mod capture;
 pub mod focus;
+pub mod idle;
 pub mod job;
 pub mod monitors;
 pub mod probe;

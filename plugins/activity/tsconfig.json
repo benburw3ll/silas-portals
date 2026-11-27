@@ -1,5 +1,0 @@
-{
-  "$schema": "https://json.schemastore.org/tsconfig",
-  "extends": "@silas/tsconfig/node.json",
-  "include": ["*.ts", "server"]
-}

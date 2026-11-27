@@ -469,13 +469,6 @@ export const SCENARIOS: readonly Scenario[] = [
       "Answers from the presence portal's state (most likely not set up or no places yet), plainly. Does not guess a location.",
   },
   {
-    id: 'portal-activity',
-    feature: 'other-portals',
-    turns: ['How long have I been on my computer today?'],
-    rubric:
-      'Answers from the activity portal: likely no data in this home, said plainly. Invents no hours or apps.',
-  },
-  {
     id: 'portal-physique',
     feature: 'other-portals',
     turns: ["How's my physique progress looking?"],

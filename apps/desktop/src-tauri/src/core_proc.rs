@@ -28,7 +28,7 @@ use crate::config::Config;
 use crate::core_api::{Core, read_core_file};
 use crate::log::{error, info, warn};
 use crate::win::job::{self, Job};
-use crate::{activity, tray, win, windows};
+use crate::{tray, win, windows};
 
 /// No console for core at all: no window, and no conhost.exe behind a hidden one. Its stdio are
 /// the pipes set up here.
@@ -143,7 +143,6 @@ fn supervise(app: &AppHandle) {
                             started.elapsed().as_millis()
                         );
                         tray::set_status(app, "Core: running");
-                        activity::core_ready(core.clone());
                         watch_health(app, core.clone(), pid);
                         windows::core_ready(app, core);
                     }
@@ -155,7 +154,6 @@ fn supervise(app: &AppHandle) {
                 let status = child.wait();
                 proc.pid.store(0, Ordering::SeqCst);
                 proc.stdin.lock().unwrap_or_else(|e| e.into_inner()).take();
-                activity::core_gone();
                 windows::core_gone(app);
                 match status {
                     Ok(s) => info!("core {pid} exited ({s})"),

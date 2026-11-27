@@ -40,7 +40,6 @@ It runs on a PC in my house that never sleeps. I text it on Telegram like a frie
 - **Progress photos** (Physique): check-in photos judged and scored; once a week, at a moment I can't predict, it asks for one.
 - **Photos**: every photo sent to the bot, kept in a gallery, and as plain files in a folder I pick.
 - **Home or away** (Presence): from the phone being on the home network. Off until switched on.
-- **Screen time** (PC activity): what the PC is used for, as events. Off until switched on.
 - **Echo**: "Alexa, turn on Focus mode" lands in the hub as a switch, and the hub can make the Echo speak. Off until switched on.
 - **Red light**: the score of every goal that turned the lights red, and how fast it was fixed.
 - **To-do**: one task at a time on a timer, rotating across today's few areas; a photo of a space turned into a short list.

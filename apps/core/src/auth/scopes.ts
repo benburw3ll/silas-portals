@@ -24,13 +24,6 @@ export const SCENE = 'scene'
 export const COMMANDS = 'commands'
 
 /**
- * The shell's PC activity sampler (#510, ADR-0036): PUT /v1/activity/sample and nothing else. Its
- * own token, minted at start; never a window's, a widget's or the admin's. No colon, so no
- * wildcard grants it.
- */
-export const ACTIVITY = 'activity'
-
-/**
  * The browser link's (ADR-0051, #1015): the native messaging host's token, made when the owner
  * links a browser, which can only take core's page asks and answer them (/v1/browser/socket) and
  * nothing else: no action, event, setting or admin route. Exact only, so admin can't stand in for
