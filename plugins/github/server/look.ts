@@ -215,13 +215,12 @@ function notePulls(
   for (const r of looks) {
     for (const p of r.open) {
       const old = rows.get(keyOf(r.name, p.number))
-      if (old?.checks === p.checks) continue
-      put(
-        old === undefined
-          ? fresh(r.name, p, p.checks)
-          : { ...old, checks: p.checks, updatedAt: at },
-      )
-      if (countsAsFailing(p) && (old !== undefined || !quiet(r.name))) failed.push(p.number)
+      // A draft's failing checks are kept as none: they don't count, and the day it is marked
+      // ready with them still failing is the day they fail, so that look says so once.
+      const checks: Checks = p.checks === 'failing' && !countsAsFailing(p) ? 'none' : p.checks
+      if (old?.checks === checks) continue
+      put(old === undefined ? fresh(r.name, p, checks) : { ...old, checks, updatedAt: at })
+      if (checks === 'failing' && (old !== undefined || !quiet(r.name))) failed.push(p.number)
     }
     for (const p of r.merged) {
       const old = rows.get(keyOf(r.name, p.number))

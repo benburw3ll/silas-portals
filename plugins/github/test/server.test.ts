@@ -293,6 +293,10 @@ describe('github on the server', () => {
       state: 'pull requests open',
       tone: 'good',
     })
+    // Marked ready with its checks still failing: it counts from now, and says so once.
+    ;(t.s.pulls[ALPHA]?.open[1] as Record<string, unknown>).draft = false
+    expect(t.named(await t.poll(later(3))).map((e) => e.topic)).toEqual(['github.checksFailed'])
+    expect(t.named(await t.poll(later(4)))).toEqual([])
   })
 
   it('reuses the stored answers when GitHub says nothing changed (304)', async () => {
