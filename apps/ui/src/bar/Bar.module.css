@@ -140,14 +140,14 @@
    has; without it WebView2 draws the system's light bar. */
 .above::-webkit-scrollbar,
 .thread::-webkit-scrollbar,
-.pinned::-webkit-scrollbar,
+.planItems::-webkit-scrollbar,
 .field::-webkit-scrollbar {
   width: 6px;
 }
 
 .above::-webkit-scrollbar-thumb,
 .thread::-webkit-scrollbar-thumb,
-.pinned::-webkit-scrollbar-thumb,
+.planItems::-webkit-scrollbar-thumb,
 .field::-webkit-scrollbar-thumb {
   border-radius: 3px;
   background: rgb(255 255 255 / 0.16);
@@ -308,12 +308,15 @@
 }
 
 /* The open plan, under the thread and above the field: it keeps its place while the thread
-   scrolls, and scrolls by itself once it is taller than its share of the window. */
+   scrolls. Taller than its share of the window, its list scrolls and its two buttons stay in
+   view under it: a Save is never cut off. */
 .pinned {
   flex: 0 1 auto;
   min-height: 0;
-  max-height: 60%;
-  overflow-y: auto;
+  max-height: 70%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   margin-top: 6px;
   border-top: 1px solid var(--wb-card-border);
 }
@@ -321,7 +324,23 @@
 /* Silas's plan (#976): each portal's entries as ticked boxes with their numbers and inputs. Gold
    is the one Save; amber says the plan waits or is gone; red is a failed entry. */
 .plan {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   padding: 6px 2px 0;
+}
+
+/* The items: the part of a pinned plan that scrolls. In the thread a saved plan is as tall as
+   its items, and nothing scrolls here. */
+.planItems {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.planItems > .portalGroup:first-child {
+  margin-top: 2px;
 }
 
 .plan p {
@@ -344,7 +363,7 @@
 }
 
 .item {
-  padding: 6px 8px;
+  padding: 8px 10px;
   border: 1px solid var(--wb-card-border);
   border-radius: var(--wb-card-radius);
   background: var(--wb-card-bg);
@@ -374,6 +393,25 @@
 .itemHead input:focus-visible {
   outline: none;
   box-shadow: var(--wb-focus);
+}
+
+/* Where the box was, once the plan is saved: a tick in the good tone, a cross for a failure, a
+   quiet dash for an item left out. The item's words beside it say the same. */
+.itemMark {
+  flex: none;
+  width: 13px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--wb-tone-good-to);
+}
+
+.itemMark[data-tone='bad'] {
+  color: var(--wb-tone-bad);
+}
+
+.itemMark[data-tone='left'] {
+  color: var(--wb-text-muted);
 }
 
 /* An item's number on the list: what "the second one" means when the owner says it. */
@@ -445,16 +483,46 @@
   overflow-wrap: anywhere;
 }
 
+/* Under the list, always in view: what stands (nothing is saved yet) at the left, and the two
+   buttons at the right, the gold Save last. */
 .planFoot {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-  margin-top: 8px;
+  justify-content: space-between;
+  padding: 8px 0 2px;
 }
 
 .planFoot p {
   flex-basis: 100%;
+}
+
+.planNote {
+  color: var(--wb-text-muted);
+  font-size: 12px;
+}
+
+.planButtons {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.planButtons button {
+  min-width: 72px;
+}
+
+/* What a Save came to, under its items: quiet when all went well, red when one failed. */
+.plan .planDone {
+  margin: 6px 0 0;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+}
+
+.plan .planDone[data-tone='bad'] {
+  color: var(--wb-tone-bad);
 }
 
 .waits {

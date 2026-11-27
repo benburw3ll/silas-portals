@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest'
 import type { WeightRow } from '../server/csv.ts'
 import {
   addDays,
+  average7,
   dashboard,
+  goalOf,
   history,
   toLbs,
   toUnit,
@@ -100,6 +102,44 @@ describe('the dashboard', () => {
     // Today plus 4/28 back to 4/1 is a gap at 4/29, so the streak is today's 1.
     expect(d.streak).toBe(1)
     expect(d.logged).toEqual({ days: 29, of: 81 })
+  })
+
+  it('averages the last 7 days, today included, and measures the goal against it', () => {
+    const today = '2026-04-30'
+    // 4/23 is 8 days back and stays out; 4/24, 4/28 and 4/30 are in.
+    const rows = [
+      row('2026-04-23', 190),
+      row('2026-04-24', 186),
+      row('2026-04-28', 185),
+      row(today, 184),
+    ]
+    expect(average7(rows, today, 'lb')).toEqual({ weight: 185, n: 3 })
+    expect(average7(rows, '2026-05-08', 'lb')).toBeNull()
+    const at = (lbs: number, fromLbs: number | null) => goalOf({ lbs, fromLbs }, rows, today, 'lb')
+    expect(goalOf(null, rows, today, 'lb')).toBeNull()
+    // Down from 190: 5 to go at 180, reached at the average and once past it.
+    expect(at(180, 190)).toEqual({ weight: 180, toGo: 5, reached: false })
+    expect(at(185, 190)).toEqual({ weight: 185, toGo: 0, reached: true })
+    expect(at(186, 190)).toEqual({ weight: 186, toGo: 0, reached: true })
+    // Up from 180, the same average is still 1 short of 186.
+    expect(at(186, 180)).toEqual({ weight: 186, toGo: 1, reached: false })
+    // No weigh-in in the last 7 days: the latest one stands in. None at all: nothing to say.
+    expect(goalOf({ lbs: 180, fromLbs: 190 }, rows, '2026-05-08', 'lb')?.toGo).toBe(4)
+    expect(goalOf({ lbs: 180, fromLbs: null }, [], today, 'lb')).toEqual({
+      weight: 180,
+      toGo: null,
+      reached: false,
+    })
+    const d = dashboard(rows, {
+      today,
+      unit: 'kg',
+      loggedAtUtc: () => null,
+      goal: { lbs: 176.4, fromLbs: 190 },
+    })
+    expect(d.avg7).toEqual({ weight: 83.9, n: 3 })
+    expect(d.goal).toEqual({ weight: 80, toGo: 3.9, reached: false })
+    const h = history(rows, { today, unit: 'lb', goal: { lbs: 180, fromLbs: 190 } })
+    expect([h.avg7, h.goal]).toEqual([185, { weight: 180, toGo: 5, reached: false }])
   })
 
   it('counts the streak from yesterday until today is logged, and needs two entries', () => {

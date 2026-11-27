@@ -8,9 +8,9 @@ import { MockCore } from '@silas/sdk/testing'
 import { WidgetPageContext } from '@silas/ui'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
-import { Dashboard, dashboard, log } from '../contract.ts'
+import { Dashboard, dashboard, log, setGoal } from '../contract.ts'
 import { weightTrend } from '../glance.ts'
-import Widget from '../ui/index.tsx'
+import Widget, { cards } from '../ui/index.tsx'
 
 let client: CoreClient | undefined
 afterEach(() => {
@@ -31,6 +31,8 @@ function data(overrides: Partial<z.input<typeof Dashboard>> = {}): z.input<typeo
       { date: '2026-03-04', weight: 179.2, avg7: 179.6 },
     ],
     current: { date: '2026-03-04', weight: 179.2 },
+    avg7: { weight: 179.6, n: 2 },
+    goal: null,
     change7: { delta: -0.8, from: { date: '2026-02-28', weight: 180 } },
     change30: null,
     sinceStart: { delta: -1.8, from: { date: '2026-02-20', weight: 181 } },
@@ -58,16 +60,20 @@ function show(mock: MockCore, { grown = false }: { grown?: boolean } = {}) {
 }
 
 describe('the Weight widget', () => {
-  it('draws four stats over one sparkline in glass at the column width', async () => {
+  it('draws six stats over one sparkline in glass at the column width', async () => {
     const { container } = show(new MockCore().handle(dashboard, () => data()))
     await screen.findByText('No weigh-in today')
     expect(container.querySelector('[data-wb-family="glass"]')).not.toBeNull()
     expect(
       container.querySelector('[data-wb-family="glass"] > * > [style="width: 340px;"]'),
     ).not.toBeNull()
-    const regions = ['Current', 'Change 7d', 'Change 30d', 'Since start']
+    const regions = ['Current', '7-day average', 'Goal', 'Change 7d', 'Change 30d', 'Since start']
     for (const name of regions) expect(screen.getByRole('region', { name })).toBeTruthy()
     expect(screen.getByRole('region', { name: 'Current' }).textContent).toContain('179.2')
+    expect(screen.getByRole('region', { name: '7-day average' }).textContent).toBe(
+      '7-day average179.6lbsof 2 weigh-ins',
+    )
+    expect(screen.getByRole('region', { name: 'Goal' }).textContent).toBe('GoalSet--no goal yet')
     // A change below zero is good news: the value is in the good tone.
     const down = screen.getByText('−0.8')
     expect(down.getAttribute('style')).toContain('--wb-tone-good-to')
@@ -116,6 +122,7 @@ describe('the Weight widget', () => {
     const empty = data({
       series: [],
       current: null,
+      avg7: null,
       change7: null,
       change30: null,
       sinceStart: null,
@@ -124,7 +131,7 @@ describe('the Weight widget', () => {
     })
     const { container } = show(new MockCore().handle(dashboard, () => empty))
     await screen.findByText('Log your first weigh-in below')
-    for (const name of ['Current', 'Change 7d', 'Change 30d', 'Since start']) {
+    for (const name of ['Current', '7-day average', 'Change 7d', 'Change 30d', 'Since start']) {
       const tile = screen.getByRole('region', { name }).textContent
       expect(tile).toContain('--')
       expect(tile).toContain('no data yet')
@@ -189,7 +196,7 @@ describe('the Weight widget', () => {
     }
   })
 
-  it('grown, sets the stats in one row over the daily chart, with the history as a table', async () => {
+  it('grown, sets the stats in rows of three over the daily chart, with the history as a table', async () => {
     const { container } = show(
       new MockCore().handle(dashboard, () => data()),
       { grown: true },
@@ -197,8 +204,15 @@ describe('the Weight widget', () => {
     await screen.findByText('No weigh-in today')
     expect(container.querySelector('[data-wb-page="wide"]')).not.toBeNull()
     const stats = container.querySelector<HTMLElement>('[data-weight-tiles]')
-    expect(stats?.style.gridTemplateColumns).toBe('repeat(4, minmax(0, 1fr))')
-    for (const name of ['Current', 'Change 7d', 'Change 30d', 'Since start']) {
+    expect(stats?.style.gridTemplateColumns).toBe('repeat(3, minmax(0, 1fr))')
+    for (const name of [
+      'Current',
+      '7-day average',
+      'Goal',
+      'Change 7d',
+      'Change 30d',
+      'Since start',
+    ]) {
       expect(stats?.contains(screen.getByRole('region', { name }))).toBe(true)
     }
     // Nothing folded: the daily chart is the chart, taller than More's, and no sparkline.
@@ -264,5 +278,69 @@ describe('the Weight widget', () => {
     expect(mock.calls.filter((c) => c.action === 'weight.log')).toEqual([
       { action: 'weight.log', input: { weight: 178.6 } },
     ])
+  })
+
+  it('sets the goal in its tile, says how far the average is from it, and clears it', async () => {
+    let goal: z.input<typeof Dashboard>['goal'] = null
+    const mock = new MockCore()
+      .handle(dashboard, () => data({ goal }))
+      .handle(setGoal, ({ weight }) => {
+        goal = weight === null ? null : { weight, toGo: 4.6, reached: false }
+        return { unit: 'lb' as const, goal: weight }
+      })
+    show(mock)
+    const tile = () => screen.getByRole('region', { name: 'Goal' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Set' }))
+    const box = screen.getByLabelText('Goal weight in lbs')
+    await userEvent.type(box, '20')
+    await userEvent.click(within(tile()).getByRole('button', { name: 'Save' }))
+    expect(within(tile()).getByText('Between 50 and 700 lbs.')).toBeTruthy()
+    expect(mock.calls.filter((c) => c.action === 'weight.setGoal')).toEqual([])
+
+    await userEvent.clear(box)
+    await userEvent.type(box, '175')
+    await userEvent.click(within(tile()).getByRole('button', { name: 'Save' }))
+    await within(tile()).findByText('Change')
+    expect(tile().textContent).toBe('GoalChange175.0lbs4.6 lbs to go')
+
+    await userEvent.click(within(tile()).getByRole('button', { name: 'Change' }))
+    await userEvent.click(within(tile()).getByRole('button', { name: 'Clear' }))
+    await within(tile()).findByText('no goal yet')
+    expect(mock.calls.filter((c) => c.action === 'weight.setGoal').map((c) => c.input)).toEqual([
+      { weight: 175 },
+      { weight: null },
+    ])
+  })
+
+  it('the Weigh-in and goal tile lights its lamp once today has a weigh-in', async () => {
+    const Tile = cards.goal
+    const draw = (d: z.input<typeof Dashboard>) => {
+      client = new MockCore().handle(dashboard, () => d).client({ plugin: 'weight' })
+      return render(
+        <CoreProvider client={client}>
+          <Tile />
+        </CoreProvider>,
+      )
+    }
+    const first = draw(data({ goal: { weight: 175, toGo: 4.6, reached: false } }))
+    const tile = await screen.findByRole('button', { name: /Not yet/ })
+    expect(tile.textContent).toBe('Not yet179.67-day avg175.0Goal4.6lbs to go')
+    expect(
+      first.container.querySelector('[data-weight-lamp]')?.getAttribute('data-weight-lamp'),
+    ).toBe('dark')
+    first.unmount()
+    client?.close()
+
+    // Weighed, at the goal, and no average yet reads "--" rather than a made-up number.
+    const second = draw(
+      data({
+        todayEntry: { weight: 175, loggedAt: null },
+        avg7: null,
+        goal: { weight: 175, toGo: 0, reached: true },
+      }),
+    )
+    const lit = await screen.findByRole('button', { name: /Weighed in/ })
+    expect(lit.textContent).toBe('Weighed in--7-day avg175.0Goal0.0At goal')
+    expect(second.container.querySelector('[data-weight-lamp="lit"]')).not.toBeNull()
   })
 })

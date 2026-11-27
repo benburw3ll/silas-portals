@@ -9,6 +9,17 @@ const Day = z.iso.date()
 
 export const WeightPoint = z.object({ date: Day, weight: z.number() })
 
+/**
+ * The goal weight and where the owner stands against it. `toGo` is how far the 7-day average
+ * (the latest weigh-in when the last 7 days have none) is from the goal, 0 once it is reached
+ * and null with no weigh-in at all.
+ */
+export const Goal = z.object({
+  weight: z.number(),
+  toGo: z.number().nullable(),
+  reached: z.boolean(),
+})
+
 export const History = z.object({
   unit: Unit,
   /** Only when nothing has been logged yet. */
@@ -24,6 +35,10 @@ export const History = z.object({
   min: z.number().optional(),
   max: z.number().optional(),
   avg: z.number().optional(),
+  /** The last 7 days' average, today included, whatever the range; absent with no weigh-in in them. */
+  avg7: z.number().optional(),
+  /** The goal weight, when one is set. */
+  goal: Goal.optional(),
   lastBeforeRange: WeightPoint.optional(),
   /** Each weigh-in, up to 90 of them. */
   entries: z.array(WeightPoint).optional(),
@@ -34,7 +49,7 @@ export const History = z.object({
 export const history = defineAction({
   name: 'weight.history',
   description:
-    'Weight log (daily scale weigh-ins): entries and stats (start, end, change, min, max, average) for a date range; defaults to the last 30 days. Use for any question about body weight, trend or progress.',
+    'Weight log (daily scale weigh-ins): entries and stats (start, end, change, min, max, average) for a date range; defaults to the last 30 days. Also the average of the last 7 days (avg7) and, when one is set, the goal weight with how far that average is from it. Use for any question about body weight, trend, progress or the goal.',
   input: z.object({
     from: Day.optional().describe('First day, inclusive (YYYY-MM-DD).'),
     to: Day.optional().describe('Last day, inclusive (YYYY-MM-DD); default today.'),
@@ -59,6 +74,28 @@ export const log = defineAction({
   mutates: true,
 })
 
+export const setGoal = defineAction({
+  name: 'weight.setGoal',
+  label: 'Set the goal weight',
+  description:
+    'Weight log: set or change the goal weight in the owner\'s unit ("my goal weight is 190", "aim for 185"); null clears it. The widget and the desktop tile then show how far the 7-day average is from it. Not a weigh-in: use weight.log for those.',
+  input: z.object({
+    weight: z
+      .number()
+      .nullable()
+      .describe("The goal weight, in the owner's unit; null for no goal."),
+  }),
+  output: z.object({
+    unit: Unit,
+    /** The goal now; null when it was cleared. */
+    goal: z.number().nullable(),
+    /** The goal it replaced, when there was one. */
+    replaced: z.number().optional(),
+  }),
+  mutates: true,
+  automatable: false,
+})
+
 const Delta = z.object({ delta: z.number(), from: WeightPoint }).nullable()
 
 export const Dashboard = z.object({
@@ -70,6 +107,10 @@ export const Dashboard = z.object({
   /** Every weigh-in, oldest first, with v0.1's trailing 7-day average. */
   series: z.array(z.object({ date: Day, weight: z.number(), avg7: z.number() })),
   current: WeightPoint.nullable(),
+  /** The average of the last 7 days' weigh-ins, today included, and how many; null with none. */
+  avg7: z.object({ weight: z.number(), n: z.number().int() }).nullable(),
+  /** The goal weight; null when none is set. */
+  goal: Goal.nullable(),
   change7: Delta,
   change30: Delta,
   sinceStart: Delta,

@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { clock, GONE_LINE, LEFT_OUT, OUTSIDE_MARK, TILE_MARKS } from './Plan.tsx'
+import { clock, GONE_LINE, LEFT_OUT, OUTSIDE_MARK, RESULT_MARKS, TILE_MARKS } from './Plan.tsx'
 import {
   ABOVE_EDGE,
   Bar,
@@ -552,10 +552,16 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
       '2:',
       'title:Feed the blorp',
     ])
-    // The one gold button counts what is ticked; the cost and the time it runs out are beside it.
-    expect(screen.getByRole('button', { name: 'Save 3' })).toBeTruthy()
-    expect(t.plan.textContent).toContain('Silas · $0.01')
-    expect(t.plan.textContent).toContain(`runs out at ${clock(PLAN.plan.expires)}`)
+    // One gold Save, plainly named while every box is ticked, last in the row after Cancel; what
+    // stands and until when is beside them. The turn's cost is under Silas's answer, not here.
+    const save = screen.getByRole('button', { name: 'Save' })
+    expect(save.title).toBe('Save (Ctrl+Enter)')
+    expect(save.previousElementSibling?.textContent).toBe('Cancel')
+    expect(t.plan.textContent).toContain(
+      `Nothing is saved yet · waits until ${clock(PLAN.plan.expires)}`,
+    )
+    expect(t.plan.textContent).not.toContain('$')
+    expect(within(screen.getByRole('log')).getByText('Silas · $0.01')).toBeTruthy()
     // Nothing was saved yet. The line is in the thread now, so the field is free for the next.
     expect(t.calls).toEqual([{ path: '/v1/commands/plan', body: { text: LINE } }])
     expect(t.field.value).toBe('')
@@ -577,7 +583,8 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     // The boxes are in the page's order, by portal: the third is the Lab's, item 2.
     fireEvent.click(t.box(2))
     expect(t.boxes().map((b) => b.checked)).toEqual([true, true, false])
-    fireEvent.click(screen.getByRole('button', { name: 'Save 2' }))
+    // With one left out the button says how many of the list it saves.
+    fireEvent.click(screen.getByRole('button', { name: 'Save 2 of 3' }))
     await waitFor(() => {
       expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan/7/run', body: { keep: [1, 3] } })
     })
@@ -588,15 +595,19 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     expect(within(saved).getByText('Done')).toBeTruthy()
     expect(within(saved).getByText('The Example Portal portal is off.').dataset.tone).toBe('bad')
     expect(within(saved).getByText(LEFT_OUT)).toBeTruthy()
-    expect(within(saved).getByRole('status').textContent).toContain(
-      'Saved 1 · 1 failed · 1 left out',
-    )
-    // Saved: the boxes are set, and there is no second Save.
+    expect(within(saved).getByRole('status').textContent).toBe('Saved 1 · 1 failed · 1 left out')
+    // Saved: each box gives way to a mark for how its item went, and there is no second Save.
+    expect(within(saved).queryAllByRole('checkbox')).toEqual([])
     expect(
-      within(saved)
-        .getAllByRole<HTMLInputElement>('checkbox')
-        .every((b) => b.disabled),
-    ).toBe(true)
+      [...saved.querySelectorAll('label > span:first-of-type')].map((m) => [
+        m.textContent,
+        (m as HTMLElement).dataset.tone,
+      ]),
+    ).toEqual([
+      [RESULT_MARKS.done, 'done'],
+      [RESULT_MARKS.bad, 'bad'],
+      [RESULT_MARKS.left, 'left'],
+    ])
     expect(screen.queryByRole('button', { name: /^Save/ })).toBeNull()
   })
 
@@ -608,13 +619,15 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     })
     const saved = await screen.findByRole('region', { name: 'What was saved' })
     expect(within(saved).getAllByText('Done')).toHaveLength(3)
+    // Everything saved: one word, no count.
+    expect(within(saved).getByRole('status').textContent).toBe('Saved')
     expect(t.calls).toHaveLength(2)
   })
 
   it('turns Save off with nothing ticked, keeps the plan on Escape, and ends it on Cancel', async () => {
     const t = await planned()
     for (const b of t.boxes()) fireEvent.click(b)
-    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save 0' })
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' })
     expect(save.disabled).toBe(true)
     fireEvent.keyDown(t.field, { key: 'Enter', ctrlKey: true })
     expect(t.calls).toHaveLength(1)
@@ -644,7 +657,7 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     const t = await planned()
     type(t.field, 'Make the glow five, not three.')
     // The plan stays while the owner types on.
-    expect(screen.getByRole('button', { name: 'Save 3' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
     fireEvent.keyDown(t.field, { key: 'Enter', ctrlKey: true })
     await waitFor(() => {
       expect(t.calls.at(-1)).toEqual({
@@ -668,14 +681,14 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     type(t.field, 'and')
     expect(screen.queryByText('Glowing')).toBeNull()
     expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(2)
-    expect(screen.getByRole('button', { name: 'Save 3' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
   })
 
   it('says so for a plan that is gone, shows no item as done, and lets it be closed', async () => {
     const t = await planned({
       run: () => json({ error: 'not_pending', message: 'That plan was already saved.' }, 409),
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Save 3' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await within(t.plan).findByText(GONE_LINE)).toBeTruthy()
     expect(within(t.plan).queryByText('Done')).toBeNull()
     expect(screen.queryByRole('button', { name: /^Save/ })).toBeNull()
@@ -750,7 +763,7 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     // The tiles stand in for the raw rows of ids.
     expect(within(t.plan).queryByText('tiles:')).toBeNull()
     // Save sends the item's number, as for any other.
-    fireEvent.click(screen.getByRole('button', { name: 'Save 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => {
       expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan/7/run', body: { keep: [1] } })
     })
@@ -901,9 +914,8 @@ describe('the chat above the prompt (#1001)', () => {
       ['4', true],
     ])
     expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(4)
-    // Both turns' cost, and one Save for the list that stands.
-    expect(pinned().textContent).toContain('Silas · $0.03')
-    fireEvent.click(screen.getByRole('button', { name: 'Save 2' }))
+    // One Save for the list that stands, which says what it leaves out.
+    fireEvent.click(screen.getByRole('button', { name: 'Save 2 of 3' }))
     await waitFor(() => {
       expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan/8/run', body: { keep: [1, 4] } })
     })
@@ -933,7 +945,7 @@ describe('the chat above the prompt (#1001)', () => {
     expect(screen.queryByRole('log')).toBeNull()
     const first = await open()
     expect(first).toEqual(chat.turns.map((e) => e.text))
-    expect(screen.getByRole('button', { name: 'Save 1' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
     // The close control closes it with the mouse alone, and takes the keyboard nowhere.
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('log')).toBeNull()
@@ -943,7 +955,7 @@ describe('the chat above the prompt (#1001)', () => {
     cleanup()
     show({ chat })
     expect(await open()).toEqual(first)
-    expect(screen.getByRole('button', { name: 'Save 1' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
     expect(window.localStorage.length + window.sessionStorage.length).toBe(0)
     expect(t.calls).toEqual([])
   })
@@ -956,7 +968,7 @@ describe('the chat above the prompt (#1001)', () => {
     expect(t.calls).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: 'Keep it' }))
     expect(screen.queryByText(NEW_CHAT_ASK)).toBeNull()
-    expect(screen.getByRole('button', { name: 'Save 3' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
     fireEvent.click(screen.getByRole('button', { name: 'Yes, new chat' }))
     // Core forgets the chat and cancels the plan in one call; the page shows the row alone.

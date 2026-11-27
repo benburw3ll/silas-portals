@@ -4,17 +4,22 @@ Daily scale weigh-ins, ported from v0.1's weight widget. No AI.
 
 ## The widget
 
-The body is shown in the console's pane, kept open beside the console, or on the hub screen as the portal's page (`docs/design/desktop-console.md`, sections 8 and 9). It passes `family="glass"` and takes the `console` family on where the page that shows it says so; its glance views are the free `line` (its state words and daily line, in the rail) and `trend`. Its parts, as section 2 of `docs/design/v1-screens.md` first drew them:
+The body is shown in the console's pane, kept open beside the console, or on the hub screen as the portal's page (`docs/design/desktop-console.md`, sections 8 and 9). It passes `family="glass"` and takes the `console` family on where the page that shows it says so; its glance views are the free `line` (its state words and daily line, in the rail), `trend` and the card `goal`. Its parts, as section 2 of `docs/design/v1-screens.md` first drew them:
 
 - **Header:** the title and the subtitle ("Weighed today at 7:12 AM", or "No weigh-in today" in the warn tone).
 - **One-line words** (`compact`, #295; nothing draws them since ADR-0039, when the rail's `line` glance took that place): today's weight and the 7-day change, or "No weigh-in today".
-- **Four stats in two rows of two:** Current (with the day it is from), Change 7d, Change 30d and Since start. A change is signed, in the good tone when the weight went down and the warn tone when it went up; with too little data a stat shows "--" and the reason ("no data yet", "need 7+ days" and so on).
+- **Six stats in three rows of two** (two rows of three in the grown console): Current (with the day it is from), 7-day average (the mean of the weigh-ins in the 7 days ending today, with how many), Goal, Change 7d, Change 30d and Since start. Goal shows the goal weight and how far the 7-day average is from it ("4.6 lbs to go", or "Reached"); Set, or Change, in its title row opens a field in the tile with Save, Clear and Cancel. A change is signed, in the good tone when the weight went down and the warn tone when it went up; with too little data a stat shows "--" and the reason ("no data yet", "need 7+ days" and so on).
 - **The sparkline:** the last 30 days of weigh-ins, with the high and low at its left and the first and last days under it. With fewer than two weigh-ins it is a flat empty line.
 - **The weigh-in box:** the field, the unit and the Log button. It asks before replacing today's weigh-in.
 - **In the desktop scene** (#388): the `scale` glyph and the glance view `trend`, a graph of the sparkline's points with the latest weight and the 30-day change, built by `weightTrend` in `glance.ts`, which the sparkline draws from too.
+- **The Weigh-in and goal tile** (the card `goal`, ADR-0032; the owner picks it, it fills no slot by default): a lamp that is lit green once today has a weigh-in ("Weighed in") and dark until then ("Not yet"), then the 7-day average, the goal weight and how far the average is from it. A press opens the body under the tile.
 - **More** (closed by default): the daily chart with its 7-day average over 30d, 90d, 1y or All; the weekly averages over 12 weeks; and the 12-week logging heatmap with the streak.
 
-## Goal and nudge
+## Goal weight
+
+`weight.setGoal` keeps one goal weight in `weight_goal`, in the owner's unit; null clears it. The owner sets it in the Goal tile or by asking Silas, who holds it for a Save like any write. What is measured against it is the 7-day average, or the latest weigh-in when the last 7 days have none. The goal remembers where that measure stood when it was set, which says whether the way to it is down or up: it is reached once the measure is at the goal or past it on that side. A goal set before any weigh-in has no side and is reached only at the goal itself.
+
+## Weigh-in time and nudge
 
 - **Want `weighInBy`:** "Weigh in by", a time of day; no goal by default. `met` is true for a day once that day has a weigh-in in `weight_entries`, for the day asked about, never today's state.
 - **Nudge `weight.weighIn`** (ADR-0033): at that time, if the day has no weigh-in, a room's lights lock in one colour; 45 minutes later a message names the weigh-in. It ends when `weight.logged` arrives and `met` is true for the nudge's day, on Not today, when the owner switches it off, or when its day ends (`window: 'untilDayEnd'`). It ships off, and so does its lock.
@@ -35,14 +40,15 @@ Answered by core without the assistant, so it costs no AI (ADR-0014, #680):
 
 ## Actions, events and jobs
 
-| Name                                | What                                                                                                                                                                                                                                                                                                     |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `weight.history { from?, to? }`     | v0.1's `weight_history`: the range (default the 31 days up to today), the count, the whole log's size, first and latest weigh-ins, start, end, change, min, max, average and the last weigh-in before the range. It lists entries up to 90, and Monday-based weekly averages beyond that. A Claude tool. |
-| `weight.log { weight, date? }`      | v0.1's `weight_log`: today by default, 50–700 lbs (the same in kg), no future days. It replaces an existing day and returns the old value. A Claude tool.                                                                                                                                                |
-| `weight.dashboard {}`               | Everything the widget draws. Not a tool.                                                                                                                                                                                                                                                                 |
-| `weight.updated`                    | Sent after a log. It carries a time and a count, never a weight.                                                                                                                                                                                                                                         |
-| `weight.logged`                     | Named event (ADR-0026), not retained: a weigh-in was saved. `{ day, replaced, at }`: the day it's for, whether it replaced that day's earlier one, and when. Never a weight.                                                                                                                             |
-| `weight.export` (03:45, catches up) | The export to the owner's export folders, if any.                                                                                                                                                                                                                                                        |
+| Name                                | What                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `weight.history { from?, to? }`     | v0.1's `weight_history`: the range (default the 31 days up to today), the count, the whole log's size, first and latest weigh-ins, start, end, change, min, max, average, the last 7 days' average (`avg7`), the goal when one is set and the last weigh-in before the range. It lists entries up to 90, and Monday-based weekly averages beyond that. A Claude tool. |
+| `weight.log { weight, date? }`      | v0.1's `weight_log`: today by default, 50–700 lbs (the same in kg), no future days. It replaces an existing day and returns the old value. A Claude tool.                                                                                                                                                                                                             |
+| `weight.setGoal { weight }`         | Sets the goal weight (50–700 lbs, the same in kg), or clears it with null. It returns the goal now and the one it replaced. A Claude tool; not automatable.                                                                                                                                                                                                           |
+| `weight.dashboard {}`               | Everything the widget and the tile draw, with `avg7` and `goal`. Not a tool.                                                                                                                                                                                                                                                                                          |
+| `weight.updated`                    | Sent after a log or a change to the goal. It carries a time and a count, never a weight.                                                                                                                                                                                                                                                                              |
+| `weight.logged`                     | Named event (ADR-0026), not retained: a weigh-in was saved. `{ day, replaced, at }`: the day it's for, whether it replaced that day's earlier one, and when. Never a weight.                                                                                                                                                                                          |
+| `weight.export` (03:45, catches up) | The export to the owner's export folders, if any.                                                                                                                                                                                                                                                                                                                     |
 
 ## Data
 
@@ -52,6 +58,8 @@ Answered by core without the assistant, so it costs no AI (ADR-0014, #680):
 - `lbs`, as v0.1's file has them;
 - `logged_at` in UTC;
 - `logged_at_text`, the local time as written; rows that came from v0.1 keep its formats, and the export reproduces them.
+
+`weight_goal` holds at most one row (`id` 1): `lbs`, `from_lbs` (the 7-day average when it was set, the latest weigh-in when the last 7 days had none, or null) and `set_at` in UTC.
 
 ## Differences from v0.1
 

@@ -29,6 +29,13 @@ const openFromOf = (ctx: PluginContext): string =>
   new Date(ctx.now().getTime() - OPEN_FOR_MS).toISOString()
 /** How long the lights portal's "a light is held" answer is kept before it is read again. */
 const HELD_FOR_MS = 60_000
+/** How long an answer that could not be read is kept before the lights portal is asked again. */
+const HELD_RETRY_MS = 10_000
+/**
+ * How long a score waits for the lights portal before it goes on without it. Well inside the
+ * second a glance view has (GLANCE_TIMEOUT_MS), with room left for the score's own reads.
+ */
+export const HELD_WAIT_MS = 400
 
 // Core's nudge events and the lights portal's lock event, parsed with Red Light's own schemas.
 const Nudge = z.object({
@@ -61,7 +68,17 @@ export function redLightPlugin() {
    * The lights portal's last answer to "is a light held", when it was read (#673), and the names
    * of the lights it held then, for the due view's title (#701).
    */
-  let held: { at: number; value: boolean | null; names: readonly string[] } | null = null
+  let held: {
+    at: number
+    /** How long this answer is kept: a minute, or less for one that could not be read. */
+    keep: number
+    value: boolean | null
+    names: readonly string[]
+  } | null = null
+  /** The read of the lights portal that is under way, if one is. */
+  let reading: Promise<void> | null = null
+  /** Goes up with each lock change: a read begun before one is out of date when it lands. */
+  let heldGen = 0
 
   const touched = (ctx: PluginContext) => {
     ctx.emit(updated, { at: ctx.now().toISOString() })
@@ -83,20 +100,61 @@ export function redLightPlugin() {
   const heldNow = async (ctx: PluginContext): Promise<boolean | null> => {
     const at = ctx.now().getTime()
     // Kept a minute, so the scene's glance and the widget don't each ask the bridge.
-    if (held !== null && at - held.at >= 0 && at - held.at < HELD_FOR_MS) return held.value
-    let value: boolean | null
-    let names: string[] = []
+    if (held !== null && at - held.at >= 0 && at - held.at < held.keep) return held.value
+    // One read at a time: the line, the due view and the widget's score share it.
+    if (reading === null) {
+      const mine = readHeld(ctx, at).finally(() => {
+        // A lock change may have let a newer read start since: only its own place is cleared.
+        if (reading === mine) reading = null
+      })
+      reading = mine
+    }
+    // The bridge can take longer than a glance view's whole second, and a view that is late
+    // reads "Not responding" in the rail and the tiles while the light is red and all is well.
+    // So the answer never waits long for it: past HELD_WAIT_MS the last answer stands (or, with
+    // none, the lock events and the open runs). A read that lands in its caller's time is kept
+    // for the next score; one cut off by its caller's deadline is asked again by the next.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, HELD_WAIT_MS)
+    })
+    const read = reading
+    const gen = heldGen
+    await Promise.race([read, late])
+    clearTimeout(timer)
+    const answered = held?.value ?? null
+    // A read that lands later with another answer says so, and the views are built again. A lock
+    // change in between has said so already.
+    void read.then(() => {
+      if (gen !== heldGen || (held?.value ?? null) === answered) return
+      try {
+        touched(ctx)
+      } catch {
+        // The caller's context is over: the next score has the answer anyway.
+      }
+    })
+    return answered
+  }
+
+  /** Asks the lights portal which lights a lock holds, and keeps the answer in `held`. */
+  const readHeld = async (ctx: PluginContext, at: number): Promise<void> => {
+    const gen = heldGen
     try {
       const lit = (await ctx.call('hue.lights', {}, { output: Lights })).choices.filter(
         (l) => l.locked,
       )
-      value = lit.length > 0
-      names = lit.map((l) => l.label)
+      // A lock changed while it was asked: what it says is from before, and is not kept.
+      if (gen !== heldGen) return
+      held = { at, keep: HELD_FOR_MS, value: lit.length > 0, names: lit.map((l) => l.label) }
     } catch {
-      value = null
+      // Out of date, or cut off by its caller's deadline (the call ends with the caller's
+      // signal, a glance view's after a second): nothing was learned, so nothing is kept and
+      // the next score asks again.
+      if (gen !== heldGen || ctx.signal.aborted) return
+      // It can't be read: the last answer stands, with none the lock events and the open runs
+      // do, and it is asked again sooner than a good answer.
+      held = { at, keep: HELD_RETRY_MS, value: held?.value ?? null, names: held?.names ?? [] }
     }
-    held = { at, value, names }
-    return value
   }
 
   /**
@@ -277,8 +335,11 @@ export function redLightPlugin() {
           seenLock = true
           if (!e.locked) locked.delete(e.roomId)
           else if (!locked.has(e.roomId)) locked.set(e.roomId, e.at)
-          // A lock changed: the next score asks the lights portal again.
+          // A lock changed: the next score asks the lights portal again, and a read under way
+          // from before the change is not waited for or believed.
           held = null
+          reading = null
+          heldGen++
           touched(ctx)
         },
       }),

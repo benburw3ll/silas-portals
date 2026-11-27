@@ -1,10 +1,13 @@
 // Weight's widget in the glass family at the column's width (#359, docs/design/v1-screens.md):
-// four stats in two rows of two over a 30-day sparkline, then the weigh-in box. The daily chart
-// with its range buttons, the weekly averages, the logging heatmap and the streak are folded
-// under "More", closed by default. In the grown console (ADR-0069, #1303) the four stats stand in
-// one row over the daily chart at the pane's width and taller, and what More holds lies open
-// under the weigh-in box: the weigh-ins of the chart's range as a table (date, weight, change)
-// beside the weekly averages and the logging heatmap.
+// six stats in three rows of two (the latest weight, the 7-day average, the goal with its own
+// Set control, and the three changes) over a 30-day sparkline, then the weigh-in box. The daily
+// chart with its range buttons, the weekly averages, the logging heatmap and the streak are
+// folded under "More", closed by default. In the grown console (ADR-0069, #1303) the stats stand
+// in two rows of three over the daily chart at the pane's width and taller, and what More holds
+// lies open under the weigh-in box: the weigh-ins of the chart's range as a table (date, weight,
+// change) beside the weekly averages and the logging heatmap. The Weigh-in and goal tile
+// (`cards`, at the end) is the slot card: a lamp that is lit once today has a weigh-in, the
+// 7-day average, the goal and how far the average is from it.
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
@@ -23,6 +26,7 @@ import {
   StaleBadge,
   Stat,
   TimeSeries,
+  useSlotCard,
   useWidgetPage,
   weekdayIndex,
   WidgetFrame,
@@ -38,8 +42,8 @@ import {
   type SyntheticEvent,
 } from 'react'
 import type { z } from 'zod'
-import { dashboard, log, updated, type Dashboard } from '../contract.ts'
-import { TREND_DAYS, weightTrend } from '../glance.ts'
+import { dashboard, log, setGoal, updated, type Dashboard } from '../contract.ts'
+import { TREND_DAYS, WEIGHT_GOAL_VIEW, weightTrend } from '../glance.ts'
 
 type Data = z.output<typeof Dashboard>
 type Delta = Data['change7']
@@ -64,10 +68,10 @@ const f1 = (v: number) => v.toFixed(1)
 /** A change with its sign: "+1.7", "−0.8", "0.0" when flat. */
 const signed = (d: number) => `${d > 0.05 ? '+' : d < -0.05 ? '−' : ''}${f1(Math.abs(d))}`
 /**
- * The four stats: two rows of two in the column and the pane, one row of four grown. Each tile
- * sits in its own cell, so the cards' stacking margin never applies.
+ * The six stats: three rows of two in the column and the pane, two rows of three grown. Each
+ * tile sits in its own cell, so the cards' stacking margin never applies.
  */
-const tiles = (columns: 2 | 4): CSSProperties => ({
+const tiles = (columns: 2 | 3): CSSProperties => ({
   display: 'grid',
   gridTemplateColumns: `repeat(${String(columns)}, minmax(0, 1fr))`,
   gap: 8,
@@ -80,6 +84,17 @@ const lower: CSSProperties = {
   gap: 10,
   alignItems: 'start',
   marginTop: 10,
+}
+/** A weight's field: the weigh-in box's and the goal's. */
+const field: CSSProperties = {
+  width: 72,
+  padding: '3px 6px',
+  background: 'var(--wb-control-bg)',
+  color: 'var(--wb-text-secondary)',
+  border: '1px solid var(--wb-card-border)',
+  borderRadius: 'var(--wb-control-radius)',
+  fontFamily: 'var(--wb-font-number)',
+  fontSize: 15,
 }
 /** The first day a range shows. */
 const rangeFrom = (data: Data, range: Range) =>
@@ -198,7 +213,7 @@ function Body({ data }: { data: Data }) {
   const [range, setRange] = useState<Range>('30d')
   return (
     <>
-      <Tiles data={data} columns={page ? 4 : 2} />
+      <Tiles data={data} columns={page ? 3 : 2} />
       {page ? (
         <DailyCard data={data} range={range} onRange={setRange} height={220} />
       ) : (
@@ -220,8 +235,11 @@ function Body({ data }: { data: Data }) {
   )
 }
 
-/** The four stats: today's weight and the changes over 7 days, 30 days and since the start. */
-function Tiles({ data, columns }: { data: Data; columns: 2 | 4 }) {
+/**
+ * The six stats: the latest weight, the 7-day average and the goal, then the changes over 7
+ * days, 30 days and since the start.
+ */
+function Tiles({ data, columns }: { data: Data; columns: 2 | 3 }) {
   const unit = unitWord(data.unit)
   const none = data.current === null
   return (
@@ -248,6 +266,24 @@ function Tiles({ data, columns }: { data: Data; columns: 2 | 4 }) {
           )}
         </Card>
       </div>
+      <div>
+        <Card title="7-day average">
+          {data.avg7 === null ? (
+            <Stat value="--" sub={none ? 'no data yet' : 'no weigh-in in 7 days'} />
+          ) : (
+            <Stat
+              value={f1(data.avg7.weight)}
+              unit={unit}
+              sub={
+                <>
+                  of <Num>{data.avg7.n}</Num> {data.avg7.n === 1 ? 'weigh-in' : 'weigh-ins'}
+                </>
+              }
+            />
+          )}
+        </Card>
+      </div>
+      <GoalTile data={data} />
       <DeltaTile
         title="Change 7d"
         delta={data.change7}
@@ -266,6 +302,143 @@ function Tiles({ data, columns }: { data: Data; columns: 2 | 4 }) {
         unit={unit}
         empty={none ? 'no data yet' : need(2, 'entries')}
       />
+    </div>
+  )
+}
+
+/** A small quiet control in a card's title row or beside its field: text, no box. */
+const quiet: CSSProperties = {
+  all: 'unset',
+  boxSizing: 'border-box',
+  cursor: 'pointer',
+  padding: '1px 4px',
+  borderRadius: 4,
+  color: 'var(--wb-text-secondary)',
+  fontSize: 11,
+  fontWeight: 600,
+}
+
+/** How far from the goal, in words: "4.6 lbs to go", "Reached", or what is still missing. */
+function GoalSub({ data }: { data: Data }) {
+  const goal = data.goal
+  if (goal === null) return <>no goal yet</>
+  if (goal.toGo === null) return <>no weigh-in yet</>
+  if (goal.reached) return <span style={tone('good')}>Reached</span>
+  return (
+    <>
+      <Num>{f1(goal.toGo)}</Num> {unitWord(data.unit)} to go
+    </>
+  )
+}
+
+/**
+ * The goal: the goal weight and how far the 7-day average is from it, with Set (or Change) in
+ * the title row. That opens a field in the tile: Save keeps the typed weight, Clear takes the
+ * goal away, Cancel puts the tile back.
+ */
+function GoalTile({ data }: { data: Data }) {
+  const [editing, setEditing] = useState(false)
+  const [text, setText] = useState('')
+  const [note, setNote] = useState<string | null>(null)
+  const save = useAction(setGoal, { invalidates: [dashboard] })
+  const unit = unitWord(data.unit)
+  const [lo, hi] = LIMITS[data.unit]
+  const goal = data.goal
+  const close = () => {
+    setEditing(false)
+    setText('')
+    setNote(null)
+  }
+  const send = (weight: number | null) => {
+    save.mutate(
+      { weight },
+      {
+        onSuccess: close,
+        onError: (err: CoreError) => {
+          setNote(err.message || "Couldn't save - please try again.")
+        },
+      },
+    )
+  }
+  const submit = (e: SyntheticEvent) => {
+    e.preventDefault()
+    const v = Number(text.trim().replace(',', '.'))
+    if (text.trim() === '' || !Number.isFinite(v) || v < lo || v > hi) {
+      setNote(`Between ${String(lo)} and ${String(hi)} ${unit}.`)
+      return
+    }
+    send(Math.round(v * 10) / 10)
+  }
+  return (
+    <div>
+      <Card
+        title="Goal"
+        aside={
+          editing ? undefined : (
+            <button
+              type="button"
+              style={quiet}
+              onClick={() => {
+                setEditing(true)
+              }}
+            >
+              {goal === null ? 'Set' : 'Change'}
+            </button>
+          )
+        }
+      >
+        {editing ? (
+          <form
+            onSubmit={submit}
+            style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}
+          >
+            <input
+              aria-label={`Goal weight in ${unit}`}
+              inputMode="decimal"
+              maxLength={6}
+              autoFocus
+              placeholder={goal === null ? undefined : f1(goal.weight)}
+              value={text}
+              style={field}
+              onChange={(e) => {
+                setText(e.currentTarget.value)
+                setNote(null)
+              }}
+            />
+            <Button type="submit" variant="primary" disabled={save.isPending}>
+              Save
+            </Button>
+            <span style={{ display: 'inline-flex', gap: 2 }}>
+              {goal !== null && (
+                <button
+                  type="button"
+                  style={quiet}
+                  disabled={save.isPending}
+                  onClick={() => {
+                    send(null)
+                  }}
+                >
+                  Clear
+                </button>
+              )}
+              <button type="button" style={quiet} onClick={close}>
+                Cancel
+              </button>
+            </span>
+            {note !== null && (
+              <span role="status" style={{ ...tone('warn'), fontSize: 11 }}>
+                {note}
+              </span>
+            )}
+          </form>
+        ) : (
+          <Stat
+            value={goal === null ? '--' : f1(goal.weight)}
+            {...(goal === null ? {} : { unit })}
+            sub={<GoalSub data={data} />}
+          />
+        )}
+      </Card>
     </div>
   )
 }
@@ -648,16 +821,6 @@ function LogBox({ data }: { data: Data }) {
     }
     send(rounded)
   }
-  const box: CSSProperties = {
-    width: 72,
-    padding: '3px 6px',
-    background: 'var(--wb-control-bg)',
-    color: 'var(--wb-text-secondary)',
-    border: '1px solid var(--wb-card-border)',
-    borderRadius: 'var(--wb-control-radius)',
-    fontFamily: 'var(--wb-font-number)',
-    fontSize: 15,
-  }
   return (
     <form
       onSubmit={submit}
@@ -670,7 +833,7 @@ function LogBox({ data }: { data: Data }) {
         // The latest weight shows the format and where the owner left off (#832).
         placeholder={data.current === null ? undefined : f1(data.current.weight)}
         value={text}
-        style={box}
+        style={field}
         onChange={(e) => {
           setText(e.currentTarget.value)
           // A new value starts fresh: the last answer no longer applies (#893).
@@ -717,3 +880,134 @@ function LogBox({ data }: { data: Data }) {
     </form>
   )
 }
+
+const cellLabel: CSSProperties = {
+  ...muted,
+  fontSize: 10,
+  fontWeight: 600,
+  letterSpacing: '0.07em',
+  textTransform: 'uppercase',
+  whiteSpace: 'nowrap',
+}
+const cellValue: CSSProperties = {
+  fontFamily: 'var(--wb-font-number)',
+  fontSize: 16,
+  lineHeight: '20px',
+  fontWeight: 600,
+  fontVariantNumeric: 'tabular-nums',
+  color: 'var(--wb-text)',
+  whiteSpace: 'nowrap',
+}
+
+/** One of the tile's numbers over its small capital label; "--" where there is none. */
+function TileCell({
+  label,
+  value,
+  good = false,
+}: {
+  label: string
+  value: number | null
+  good?: boolean
+}) {
+  return (
+    <span style={{ display: 'grid', minWidth: 0, justifyItems: 'start' }}>
+      <span style={{ ...cellValue, ...(good ? tone('good') : {}) }}>
+        {value === null ? '--' : f1(value)}
+      </span>
+      <span style={cellLabel}>{label}</span>
+    </span>
+  )
+}
+
+/**
+ * The lamp: lit in the good tone, with a glow, once today has a weigh-in; a dark ring until
+ * then. Its word under it says the same, so the colour is never the only sign.
+ */
+function Lamp({ lit }: { lit: boolean }) {
+  return (
+    <span style={{ display: 'grid', minWidth: 0, justifyItems: 'start' }}>
+      <span style={{ display: 'grid', height: 20, alignItems: 'center' }}>
+        <span
+          data-weight-lamp={lit ? 'lit' : 'dark'}
+          aria-hidden
+          style={{
+            display: 'block',
+            width: 26,
+            height: 12,
+            borderRadius: 6,
+            boxSizing: 'border-box',
+            border: `1px solid ${lit ? 'var(--wb-tone-good-to)' : 'var(--wb-control-border)'}`,
+            background: lit ? 'var(--wb-tone-good)' : 'transparent',
+            boxShadow: lit ? '0 0 10px 1px var(--wb-tone-good)' : 'none',
+            transition: 'background-color 200ms, box-shadow 200ms, border-color 200ms',
+          }}
+        />
+      </span>
+      <span style={{ ...cellLabel, ...(lit ? tone('good') : {}) }}>
+        {lit ? 'Weighed in' : 'Not yet'}
+      </span>
+    </span>
+  )
+}
+
+/**
+ * The Weigh-in and goal tile (the `goal` card view, ADR-0032), drawn in a 288 by 80 slot under
+ * the portal's name: the lamp for today's weigh-in, then the 7-day average, the goal weight and
+ * how far the average is from it, in the owner's unit. A press opens the body under the slot,
+ * where the weigh-in box and the goal's Set are. The owner picks it; it fills no slot by default.
+ */
+export function GoalCard() {
+  const q = useQuery(dashboard, {}, { refreshOn: [updated] })
+  const offline = useConnection() === 'offline'
+  const { expand } = useSlotCard()
+  const data = q.data
+  const words =
+    offline || data === undefined
+      ? offline
+        ? COMPACT_STATE_TEXT.offline
+        : q.error !== null
+          ? COMPACT_STATE_TEXT.failing
+          : 'Connecting…'
+      : null
+  const goal = data?.goal ?? null
+  return (
+    <button
+      type="button"
+      title="Open Weight"
+      data-weight-goal-tile=""
+      onClick={() => {
+        expand()
+      }}
+      style={{
+        all: 'unset',
+        boxSizing: 'border-box',
+        cursor: 'pointer',
+        display: 'grid',
+        gridTemplateColumns: 'auto repeat(3, minmax(0, 1fr))',
+        columnGap: 14,
+        alignItems: 'center',
+        width: '100%',
+        minWidth: 0,
+        borderRadius: 6,
+      }}
+    >
+      {words !== null || data === undefined ? (
+        <span style={{ ...muted, fontSize: 12, gridColumn: '1 / -1' }}>{words}</span>
+      ) : (
+        <>
+          <Lamp lit={data.todayEntry !== null} />
+          <TileCell label="7-day avg" value={data.avg7?.weight ?? null} />
+          <TileCell label="Goal" value={goal?.weight ?? null} />
+          <TileCell
+            label={goal?.reached === true ? 'At goal' : `${unitWord(data.unit)} to go`}
+            value={goal?.toGo ?? null}
+            good={goal?.reached === true}
+          />
+        </>
+      )}
+    </button>
+  )
+}
+
+/** The cards this portal draws in a slot window, by glance view id (manifest.ts). */
+export const cards = { [WEIGHT_GOAL_VIEW]: GoalCard }
