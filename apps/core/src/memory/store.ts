@@ -338,6 +338,23 @@ export class MemoryStore {
     return row
   }
 
+  /**
+   * Why a fact can't hold this text, or null: it looks like a secret or a card number, or holds a
+   * value core keeps as a stored secret. Both the text as given and as squashed are checked, so a
+   * stored secret with a tab or a run of spaces in it is caught too. The `memory` proposal kind
+   * runs it at propose and edit; `add` and `edit` run it again. The reason never holds the value.
+   */
+  secretIn(raw: string): string | null {
+    for (const text of new Set([raw, squash(raw)])) {
+      const shape = secretShapeIn(text) ?? (cardNumberIn(text) ? 'card or account number' : null)
+      if (shape !== null) return `A fact never holds a secret: this looks like a ${shape}.`
+      if (this.#secrets.scrubText(text) !== text) {
+        return 'A fact never holds a secret: this holds a stored one.'
+      }
+    }
+    return null
+  }
+
   /** The text as kept: one line, 1 to 300 characters, holding no secret. */
   #text(raw: string): string {
     const text = squash(raw)
@@ -347,13 +364,8 @@ export class MemoryStore {
         `A fact is one line of 1 to ${String(MEMORY_RULES.maxText)} characters.`,
       )
     }
-    const shape = secretShapeIn(text) ?? (cardNumberIn(text) ? 'card or account number' : null)
-    if (shape !== null) {
-      throw new MemoryError('secret', `A fact never holds a secret: this looks like a ${shape}.`)
-    }
-    if (this.#secrets.scrubText(text) !== text) {
-      throw new MemoryError('secret', 'A fact never holds a secret: this holds a stored one.')
-    }
+    const secret = this.secretIn(raw)
+    if (secret !== null) throw new MemoryError('secret', secret)
     return text
   }
 

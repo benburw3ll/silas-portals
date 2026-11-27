@@ -286,6 +286,83 @@ describe('the memory store (#151)', () => {
       code: 'invalid_proposal',
     })
   })
+
+  it("takes a portal's suggested fact only under itself, while its memory is on", async () => {
+    const t = await testApp()
+    const propose = (portal: string) =>
+      t.host.context('example', new AbortController().signal).proposals.propose({
+        kind: 'memory',
+        title: 'Remember the glow',
+        why: 'The example saw it three evenings running',
+        payload: { text: 'Example glows best in the evening', portal },
+      })
+    // The example's master ships learns.memory off.
+    await expect(propose('example')).rejects.toMatchObject({
+      code: 'invalid_proposal',
+      message: expect.stringContaining('memory is off') as unknown,
+    })
+    await t.masters.update(examplePlugin, { memory: true })
+    for (const other of ['zorbulon', 'general']) {
+      await expect(propose(other)).rejects.toMatchObject({
+        code: 'invalid_proposal',
+        message: expect.stringContaining('only under itself') as unknown,
+      })
+    }
+    expect(await t.proposals.store.pending()).toEqual([])
+
+    const own = await propose('example')
+    expect(own.state).toBe('pending')
+    // The owner's Edit may still move it.
+    const moved = await t.proposals.edit(
+      own.id,
+      { payload: { text: 'Example glows best in the evening', portal: 'general' } },
+      'hub',
+    )
+    expect((await t.proposals.approve(moved.id, 'hub')).state).toBe('approved')
+    expect((await t.memory.list()).map((f) => f.portal)).toEqual(['general'])
+  })
+
+  it('refuses a stored secret at propose and at edit, so it never waits in the inbox', async () => {
+    const t = await testApp()
+    await t.secrets.set('example.zorbulon-code', 'quux-glow-7731')
+    const input = (text: string) => ({
+      kind: 'memory',
+      from: 'silas',
+      portal: 'example',
+      title: 'Remember the quux door',
+      why: 'The owner mentioned it',
+      payload: { text, portal: 'example' },
+    })
+    const err: unknown = await t.proposals
+      .propose(input('The quux door code is quux-glow-7731'), 'silas')
+      .catch((e: unknown) => e)
+    expect(err).toMatchObject({ code: 'invalid_proposal' })
+    expect(JSON.stringify(err) + String(err)).not.toContain('quux-glow-7731')
+    expect(await t.proposals.store.pending()).toEqual([])
+
+    const clean = await t.proposals.propose(input('The quux door is blue'), 'silas')
+    await expect(
+      t.proposals.edit(
+        clean.id,
+        { payload: { text: 'The quux door code is quux-glow-7731', portal: 'example' } },
+        'hub',
+      ),
+    ).rejects.toMatchObject({ code: 'invalid_proposal' })
+    expect((await t.proposals.store.pending()).map((p) => p.id)).toEqual([clean.id])
+  })
+
+  it('refuses a fact whose text holds a stored secret with a tab in it', async () => {
+    const t = await testApp()
+    await t.secrets.set('example.zorbulon-pair', 'quux\tglow-7731')
+    await expect(
+      t.memory.add({
+        text: 'The zorbulon pairing is quux\tglow-7731 tonight',
+        portal: 'general',
+        source: 'owner',
+      }),
+    ).rejects.toMatchObject({ code: 'secret' })
+    expect(await t.memory.count()).toBe(0)
+  })
 })
 
 describe('cli memory export and forget (#151)', () => {

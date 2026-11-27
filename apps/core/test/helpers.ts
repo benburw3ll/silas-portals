@@ -460,6 +460,12 @@ export async function testApp(
       const master = registry.plugins.find((p) => p.manifest.id === portal)?.manifest.master
       return wantsOf(master, masters.values(portal))
     },
+    // A portal's memory switch (#150), read afresh as core does: it suggests facts only while on.
+    memoryOn: async (portal) => {
+      await masters.refresh()
+      const master = registry.plugins.find((p) => p.manifest.id === portal)?.manifest.master
+      return memoryOn(master, masters.values(portal))
+    },
     // An automations test's plugins read its clock too (ctx.now()).
     ...((opts.automations === true || opts.nudges === true) && opts.now !== undefined
       ? { now: opts.now }

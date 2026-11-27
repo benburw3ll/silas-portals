@@ -165,13 +165,17 @@ export function automationKind(deps: {
 
 /**
  * A memory fact (#151): Approve saves the payload (as the owner left it after any Edit) with its
- * source and the proposal's id, through the store's every check; one that fails (a stored secret,
- * a portal that is off, the 1,000 facts) fails with the store's reason and saves nothing. Reject
- * saves nothing: the applier never runs.
+ * source and the proposal's id, through the store's every check; one that fails (a portal that is
+ * off, the 1,000 facts) fails with the store's reason and saves nothing. Reject saves nothing: the
+ * applier never runs. The store's secret check is part of the schema, so text holding a stored
+ * secret is refused at propose and at edit too, and never waits in the inbox or reaches a door.
  */
-export function memoryKind(store: Pick<MemoryStore, 'add'>): ProposalKindDef {
+export function memoryKind(store: Pick<MemoryStore, 'add' | 'secretIn'>): ProposalKindDef {
   return {
-    schema: MemoryPayload,
+    schema: MemoryPayload.superRefine((p, ctx) => {
+      const secret = store.secretIn(p.text)
+      if (secret !== null) ctx.addIssue({ code: 'custom', path: ['text'], message: secret })
+    }),
     apply: async (payload, { proposal }) => {
       const p = payload as MemoryPayload
       const fact = await store.add({

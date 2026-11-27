@@ -27,8 +27,9 @@ export type ProposalKind = (typeof PROPOSAL_KINDS)[number]
  * A memory fact (#151): its line, cleaned as the store cleans it, the portal it is filed under
  * (a plugin id or `general`) and, when not the portal's default, its class. `source` is the
  * fact's (a chat's when not given: Silas noticed it), never the owner's own; a stats fact carries
- * its strength as `confidence` and its finding's key. The store checks the rest on Approve (a
- * secret, the class, the portal, the caps); the owner's Edit may change the text, portal or class.
+ * its strength as `confidence` and its finding's key. `memoryKind` adds the store's secret check
+ * (a stored secret, a card number) to this schema; the store checks the rest on Approve (the
+ * class, the portal, the caps). The owner's Edit may change the text, portal or class.
  */
 export const MemoryPayload = z.strictObject({
   // A secret shape is refused before it ever waits in the inbox; the store checks again.

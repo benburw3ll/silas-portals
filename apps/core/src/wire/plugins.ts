@@ -12,7 +12,7 @@ import { DailySummary } from '../daily/summary.ts'
 import { Delivery } from '../events/delivery.ts'
 import { coreJobs } from '../jobs/core-jobs.ts'
 import { Scheduler } from '../jobs/scheduler.ts'
-import { wantsOf } from '../masters/masters.ts'
+import { memoryOn, wantsOf } from '../masters/masters.ts'
 import type { NudgeEngine } from '../nudges/engine.ts'
 import { CallAudit } from '../plugins/audit.ts'
 import { BlobService } from '../plugins/blobs.ts'
@@ -178,6 +178,12 @@ function wireHost(
       await masters.refresh()
       const master = registry.plugins.find((p) => p.manifest.id === portal)?.manifest.master
       return wantsOf(master, masters.values(portal))
+    },
+    // A portal's memory switch (#150), read afresh: it suggests facts only while it is on.
+    memoryOn: async (portal) => {
+      await masters.refresh()
+      const master = registry.plugins.find((p) => p.manifest.id === portal)?.manifest.master
+      return memoryOn(master, masters.values(portal))
     },
   })
   const daily = new DailySummary({ db, host, log, timeZone, bus })
