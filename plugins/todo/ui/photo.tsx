@@ -95,6 +95,8 @@ function RoomPick(props: {
 export function PhotoPanel(props: {
   areas: Area[]
   rooms: readonly Room[]
+  /** The room the photo step starts with: the one it was opened from (ui/rooms.tsx). */
+  room?: string
   onDone: () => void
 }): ReactElement {
   const { areas, rooms, onDone } = props
@@ -102,7 +104,7 @@ export function PhotoPanel(props: {
   const photo = shown?.file ?? null
   const preview = shown?.url ?? null
   const [question, setQuestion] = useState('')
-  const [room, setRoom] = useState('')
+  const [room, setRoom] = useState(props.room ?? '')
   const [error, setError] = useState<string | null>(null)
   const [preparing, setPreparing] = useState(false)
   // A new photo while a list is open: the list stays kept, and shows again if this is let go.
